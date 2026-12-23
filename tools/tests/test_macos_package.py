@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools import package_core, package_interactive
+from tools import package_core, package_interactive, verify_package
 from tools import verify_macos_package as macos
 
 
@@ -25,8 +25,8 @@ def macho(cpu, *commands):
     return struct.pack("<8I", 0xFEEDFACF, cpu, 0, 2, len(commands), len(data), 0, 0) + data
 
 
-def universal(platform=1, wide=False):
-    x86 = macho(0x01000007, struct.pack("<4I", 0x24, 16, 0x0A0E00, 0x0B0000))
+def universal(platform=1, wide=False, *, first_slice=None):
+    x86 = first_slice or macho(0x01000007, struct.pack("<4I", 0x24, 16, 0x0A0E00, 0x0B0000))
     arm = macho(0x0100000C, build_version(platform))
     first = 72 if wide else 48
     fmt = ">IIQQI4x" if wide else ">5I"
@@ -123,6 +123,40 @@ class MacOSPackageTests(unittest.TestCase):
         path.write_bytes(plistlib.dumps(info))
         with self.assertRaisesRegex(ValueError, 'Invalid macOS CFBundleIconFile'):
             self.check('app')
+
+    def test_release_inspector_checks_declared_icon(self):
+        root = self.roots['app']
+        path = root / 'Contents/Info.plist'
+        info = plistlib.loads(path.read_bytes())
+        info['CFBundleIconFile'] = 'Cavetto'
+        path.write_bytes(plistlib.dumps(info))
+        icon = root / 'Contents/Resources/Cavetto.icns'
+        with self.assertRaisesRegex(ValueError, 'Cavetto.icns'):
+            verify_package.verify_desktop_dir(root, 'macos', ['arm64'])
+        self.put(icon, b'icon fixture')
+        self.assertEqual(verify_package.verify_desktop_dir(root, 'macos', ['arm64'])['arches'], ['arm64'])
+        self.assertEqual(self.check('app')['status'], 'PASS')
+
+    def test_segment_file_range_must_fit_its_own_slice(self):
+        root = self.roots['app']
+        path = root / 'Contents/MacOS/Cavetto'
+        # 32-byte header + 24-byte build version + 72-byte LC_SEGMENT_64.
+        segment = struct.pack('<II16s4Q4I', 0x19, 72, b'__LINKEDIT', 0, 4096, 128, 8, 1, 1, 0, 0)
+        for fat in (False, True):
+            cpu = 0x01000007 if fat else 0x0100000C
+            arches = ['x86_64', 'arm64'] if fat else ['arm64']
+            for complete in (True, False):
+                data = macho(cpu, build_version(), segment) + (bytes(8) if complete else b'')
+                # Even when the next slice provides enough bytes, it cannot supply this segment.
+                path.write_bytes(universal(first_slice=data) if fat else data)
+                for inspect in (lambda: verify_package.verify_desktop_dir(root, 'macos', arches),
+                                lambda: macos.verify(root, 'app', arches)):
+                    with self.subTest(fat=fat, complete=complete):
+                        if complete:
+                            self.assertEqual(inspect()['platform'], 'macos')
+                        else:
+                            with self.assertRaisesRegex(ValueError, 'segment'):
+                                inspect()
 
     def test_every_required_file_missing_is_rejected(self):
         for layout, root in self.roots.items():

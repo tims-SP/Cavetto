@@ -11,8 +11,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import plistlib
-import stat
 import struct
 import sys
 from xml.parsers.expat import ExpatError
@@ -29,35 +27,7 @@ CORE_APPS = ("shell", "shell-deck", "feed-reader", "staging-board", "file-manage
 NOTICES = ("README.txt", "FFmpeg.LICENSE.txt", "FFmpeg.RELINK.txt", "miniaudio.LICENSE.txt")
 
 
-def required_file(root: Path, relative: str, executable=False) -> Path:
-    """Reject redirects and mode-bit unreadability even when inspecting as root."""
-    path = root / relative
-    for directory in (root, *[root / p for p in Path(relative).parents if p != Path('.')]):
-        if (directory.is_symlink() or not directory.is_dir()
-                or not directory.stat().st_mode & 0o111 or not os.access(directory, os.X_OK)):
-            raise ValueError(f"Missing, redirected or unsearchable directory: {directory}")
-    if path.is_symlink() or not path.is_file():
-        raise ValueError(f"Missing or redirected file: {relative}")
-    mode = path.stat().st_mode
-    if not stat.S_ISREG(mode) or not mode & 0o444 or not os.access(path, os.R_OK):
-        raise ValueError(f"Unreadable file: {relative}")
-    if executable and (not mode & 0o111 or not os.access(path, os.X_OK)):
-        raise ValueError(f"Not executable: {relative}")
-    if not path.stat().st_size:
-        raise ValueError(f"Empty file: {relative}")
-    return path
-
-
-macos_target = verify_package.macos_target
-
-
-def binary(root: Path, relative: str, arches: list[str]) -> None:
-    path = required_file(root, relative, executable=True)
-    with path.open('rb') as stream:
-        actual = verify_package._macho_slices(stream, path.stat().st_size)
-        macos_target(stream, relative)
-    if sorted(actual) != sorted(arches):
-        raise ValueError(f"Mach-O architecture mismatch for {relative}: {actual}, expected {arches}")
+required_file = verify_package.macos_file
 
 
 def command(root: Path, name: str, expected: str) -> None:
@@ -92,19 +62,6 @@ def bundle(root: Path, name: str, debug=False) -> None:
         raise ValueError(f"Invalid bundle digest: {name}")
 
 
-def check_icon(root: Path, info: dict) -> None:
-    """Check an explicit icon file in the public app layout."""
-    if "CFBundleIconFile" not in info:
-        return
-    name = info["CFBundleIconFile"]
-    if (not isinstance(name, str) or not name.strip() or name in (".", "..")
-            or any(char in name for char in ("/", "\\", "\0"))):
-        raise ValueError("Invalid macOS CFBundleIconFile")
-    if not Path(name).suffix:
-        name += ".icns"
-    required_file(root, "Contents/Resources/" + name)
-
-
 def verify(root: Path, layout: str, arches: list[str]) -> dict:
     if not arches or len(set(arches)) != len(arches) or set(arches) - {'arm64', 'x86_64'}:
         raise ValueError('Expected distinct arm64 and/or x86_64 architectures')
@@ -116,7 +73,7 @@ def verify(root: Path, layout: str, arches: list[str]) -> dict:
         raise ValueError('Redirected package root')
     if layout == 'core':
         for name in ('cavetto-dev', 'cavetto-dev-host'):
-            binary(root, 'bin/' + name, arches)
+            verify_package.macos_binary(root, 'bin/' + name, arches)
         for motion in (False, True):
             name, text = package_core.launcher('macos', motion)
             command(root, name, text)
@@ -126,17 +83,14 @@ def verify(root: Path, layout: str, arches: list[str]) -> dict:
             bundle(root, name)
     elif layout == 'interactive':
         for name in ('cavetto-dev', 'cavetto-dev-host'):
-            binary(root, name, arches)
+            verify_package.macos_binary(root, name, arches)
         command(root, 'run-interactive.command', package_interactive.UNIX)
         required_file(root, 'README.txt')
         for name in package_interactive.APPS:
             bundle(root, name + '.debug', debug=True)
     else:
-        plist = required_file(root, 'Contents/Info.plist')
-        binary(root, 'Contents/MacOS/Cavetto', arches)
         try:
             verify_package.verify_desktop_dir(root, 'macos', arches)
-            check_icon(root, plistlib.loads(plist.read_bytes()))
         except ExpatError as exc:
             raise ValueError('Invalid Cavetto desktop Info.plist') from exc
         for name in NOTICES:

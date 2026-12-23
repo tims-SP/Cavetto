@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import plistlib
+import stat
 import struct
 import subprocess
 import tarfile
@@ -102,7 +103,48 @@ def _desktop_file(root: Path, name: str) -> Path:
     return path
 
 
-def _macho_slices(file, size):
+def macos_file(root: Path, relative: str, executable=False) -> Path:
+    """Reject redirects and mode-bit unreadability even when inspecting as root."""
+    path = root / relative
+    for directory in (root, *[root / p for p in Path(relative).parents if p != Path('.')]):
+        if (directory.is_symlink() or not directory.is_dir()
+                or not directory.stat().st_mode & 0o111 or not os.access(directory, os.X_OK)):
+            raise ValueError(f"Missing, redirected or unsearchable directory: {directory}")
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"Missing or redirected file: {relative}")
+    mode = path.stat().st_mode
+    if not stat.S_ISREG(mode) or not mode & 0o444 or not os.access(path, os.R_OK):
+        raise ValueError(f"Unreadable file: {relative}")
+    if executable and (not mode & 0o111 or not os.access(path, os.X_OK)):
+        raise ValueError(f"Invalid executable mode: {relative}")
+    if not path.stat().st_size:
+        raise ValueError(f"Empty file: {relative}")
+    return path
+
+
+def _check_macos_icon(root: Path, info: dict) -> None:
+    """Check an explicit icon file in the public app layout."""
+    if "CFBundleIconFile" not in info:
+        return
+    name = info["CFBundleIconFile"]
+    if (not isinstance(name, str) or not name.strip() or name in (".", "..")
+            or any(char in name for char in ("/", "\\", "\0"))):
+        raise ValueError("Invalid macOS CFBundleIconFile")
+    if not Path(name).suffix:
+        name += ".icns"
+    macos_file(root, "Contents/Resources/" + name)
+
+
+def macos_binary(root: Path, relative: str, arches: list[str]) -> list[str]:
+    path = macos_file(root, relative, executable=True)
+    with path.open('rb') as stream:
+        actual = _macho_slices(stream, path.stat().st_size, relative)
+    if sorted(actual) != sorted(arches):
+        raise ValueError(f"Mach-O architecture mismatch for {relative}: {actual}, expected {arches}")
+    return actual
+
+
+def _macho_slices(file, size, relative):
     """Check each executable, including its real CPU type, rather than trusting a fat index."""
     header = file.read(80)
     if len(header) < 32:
@@ -114,6 +156,8 @@ def _macho_slices(file, size):
         if count != 2:
             raise ValueError("Expected two universal desktop slices")
         end = 8 + stride * count
+        if len(header) < end:
+            raise ValueError("Truncated universal desktop slice table")
         for index in range(count):
             cpu, _, offset, length, align = struct.unpack_from(
                 ">IIIII" if stride == 20 else ">IIQQI", header, 8 + index * stride)
@@ -135,48 +179,43 @@ def _macho_slices(file, size):
                 or total + 32 > length or (cpu is not None and actual != cpu)
                 or actual not in MACHO_CPUTYPES or MACHO_CPUTYPES[actual] in arches):
             raise ValueError("Expected a 64-bit desktop Mach-O executable matching its index")
+        _macos_commands(file, relative, offset, length, commands, total)
         arches.append(MACHO_CPUTYPES[actual])
     return arches
 
 
-def macos_target(stream, relative: str) -> None:
-    """Inspect the platform of each slice already bounded by _macho_slices."""
-    stream.seek(0)
-    header = stream.read(72)
-    magic, count = struct.unpack_from(">II", header)
-    if magic in (0xCAFEBABE, 0xCAFEBABF):
-        stride, fmt = (20, ">I") if magic == 0xCAFEBABE else (32, ">Q")
-        offsets = [struct.unpack_from(fmt, header, 16 + i * stride)[0] for i in range(count)]
-    else:
-        offsets = [0]
-
-    for offset in offsets:
-        stream.seek(offset + 16)
-        commands, remaining = struct.unpack("<II", stream.read(8))
-        position = offset + 32
-        macos = False
-        for _ in range(commands):
-            if remaining < 8:
-                raise ValueError(f"Truncated Mach-O load command: {relative}")
-            stream.seek(position)
-            cmd, size = struct.unpack("<II", stream.read(8))
-            if size < 8 or size % 8 or size > remaining:
-                raise ValueError(f"Invalid Mach-O load command size: {relative}")
-            if cmd == 0x32:  # LC_BUILD_VERSION
-                if size < 24:
-                    raise ValueError(f"Truncated Mach-O build version: {relative}")
-                platform, _, _, tools = struct.unpack("<4I", stream.read(16))
-                if platform != 1 or size != 24 + tools * 8:
-                    raise ValueError(f"Expected macOS build version: {relative}")
-                macos = True
-            elif cmd == 0x24 and size == 16:  # LC_VERSION_MIN_MACOSX
-                macos = True
-            elif cmd in (0x24, 0x25, 0x2F, 0x30):
-                raise ValueError(f"Invalid macOS minimum version command: {relative}")
-            position += size
-            remaining -= size
-        if remaining or not macos:
-            raise ValueError(f"Expected macOS platform in Mach-O: {relative}")
+def _macos_commands(stream, relative, offset, length, commands, remaining):
+    position = offset + 32
+    macos = False
+    for _ in range(commands):
+        if remaining < 8:
+            raise ValueError(f"Truncated Mach-O load command: {relative}")
+        stream.seek(position)
+        cmd, size = struct.unpack("<II", stream.read(8))
+        if size < 8 or size % 8 or size > remaining:
+            raise ValueError(f"Invalid Mach-O load command size: {relative}")
+        if cmd == 0x19:  # LC_SEGMENT_64, file offsets are relative to this slice.
+            if size < 72:
+                raise ValueError(f"Truncated Mach-O segment command: {relative}")
+            stream.seek(position + 40)
+            fileoff, filesize, _, _, sections = struct.unpack("<QQIII", stream.read(28))
+            if size != 72 + 80 * sections or fileoff + filesize > length:
+                raise ValueError(f"Invalid Mach-O segment extent: {relative}")
+        elif cmd == 0x32:  # LC_BUILD_VERSION
+            if size < 24:
+                raise ValueError(f"Truncated Mach-O build version: {relative}")
+            platform, _, _, tools = struct.unpack("<4I", stream.read(16))
+            if platform != 1 or size != 24 + tools * 8:
+                raise ValueError(f"Expected macOS build version: {relative}")
+            macos = True
+        elif cmd == 0x24 and size == 16:  # LC_VERSION_MIN_MACOSX
+            macos = True
+        elif cmd in (0x24, 0x25, 0x2F, 0x30):
+            raise ValueError(f"Invalid macOS minimum version command: {relative}")
+        position += size
+        remaining -= size
+    if remaining or not macos:
+        raise ValueError(f"Expected macOS platform in Mach-O: {relative}")
 
 
 def verify_desktop_dir(root: Path, system: str, arches: list[str]) -> dict:
@@ -199,7 +238,7 @@ def verify_desktop_dir(root: Path, system: str, arches: list[str]) -> dict:
             raise ValueError("Expected a PE32+ Windows desktop executable")
         result["arch"] = arch
     elif system == "macos":
-        plist = _desktop_file(root, "Contents/Info.plist")
+        plist = macos_file(root, "Contents/Info.plist")
         info = plistlib.loads(plist.read_bytes())
         if (not isinstance(info, dict) or info.get("CFBundleExecutable") != "Cavetto"
                 or info.get("CFBundleIdentifier") != DESKTOP_BUNDLE_ID
@@ -207,12 +246,9 @@ def verify_desktop_dir(root: Path, system: str, arches: list[str]) -> dict:
                 or info.get("CFBundleSupportedPlatforms") != ["MacOSX"]
                 or not info.get("CFBundleShortVersionString") or not info.get("CFBundleVersion")):
             raise ValueError("Invalid Cavetto desktop Info.plist")
-        exe = _desktop_file(root, "Contents/MacOS/Cavetto")
-        with exe.open("rb") as stream:
-            actual = _macho_slices(stream, exe.stat().st_size)
-            macos_target(stream, "Contents/MacOS/Cavetto")
-        if sorted(actual) != sorted(arches) or not os.access(exe, os.X_OK):
-            raise ValueError("Unexpected macOS desktop architecture or executable mode")
+        _check_macos_icon(root, info)
+        exe = root / "Contents/MacOS/Cavetto"
+        actual = macos_binary(root, "Contents/MacOS/Cavetto", arches)
         result.update(arches=actual, version=info["CFBundleShortVersionString"])
     else:
         raise ValueError("Desktop package inspection requires windows or macos")
