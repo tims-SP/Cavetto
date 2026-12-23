@@ -5,6 +5,7 @@
 mod access;
 use super::{BundleSource, Runtime, Workspace};
 use access::Selection;
+use crate::desktop::managed::ManagedApp;
 use cavetto_core::install::AppCatalog;
 use cavetto_foundation::{DesktopContext, DesktopRequest, InstalledSummary};
 use cavetto_scene_mutation::contract::HostEvent;
@@ -12,7 +13,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io,
     path::{Path, PathBuf},
-    process::{Child, Command},
+    process::{Child, Command, ExitStatus},
     sync::Arc,
     thread::{Builder, JoinHandle},
     time::{Duration, Instant},
@@ -48,6 +49,20 @@ fn summaries(catalog: &AppCatalog) -> Vec<InstalledSummary> {
 
 type Scan = io::Result<(AppCatalog, Vec<InstalledSummary>)>;
 
+enum DesktopChild {
+    Manager(Child),
+    Installed(ManagedApp),
+}
+
+impl DesktopChild {
+    fn poll_exit(&mut self) -> io::Result<Option<ExitStatus>> {
+        match self {
+            Self::Manager(child) => child.try_wait(),
+            Self::Installed(app) => app.poll_exit().map(|exit| exit.map(|exit| exit.status)),
+        }
+    }
+}
+
 pub(super) struct Desktop {
     profile: Option<PathBuf>,
     context: DesktopContext,
@@ -55,7 +70,7 @@ pub(super) struct Desktop {
     selection: Option<Selection>,
     scanning: Option<JoinHandle<Scan>>,
     next_scan: Instant,
-    children: BTreeMap<Option<String>, Child>,
+    children: BTreeMap<Option<String>, DesktopChild>,
     next_poll: Instant,
 }
 
@@ -245,13 +260,14 @@ impl Desktop {
                     .catalog
                     .enabled_digest(id)
                     .ok_or("unknown or disabled application")?;
-                crate::desktop::launch_app(root, id, digest)
+                ManagedApp::open(root, id, digest).map(DesktopChild::Installed)
             }
             None => Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
                 .arg("--data-dir")
                 .arg(root)
                 .arg("--apps")
-                .spawn(),
+                .spawn()
+                .map(DesktopChild::Manager),
         }
         .map_err(|e| e.to_string())?;
         self.children.insert(id, child);
@@ -275,7 +291,7 @@ impl Desktop {
             if now >= self.next_poll {
                 let previous = self.children.len();
                 let mut failed = false;
-                self.children.retain(|_, child| match child.try_wait() {
+                self.children.retain(|_, child| match child.poll_exit() {
                     Ok(None) => true,
                     result => {
                         self.next_scan = now;
