@@ -169,6 +169,27 @@ test("old approval cannot approve a new drop and invalidation aborts an approved
   assert.deepEqual(f.deliveries, []);
 });
 
+test("a read cannot deliver after a scope change or synchronous dialog cleanup cancellation", () => {
+  for (const change of ["during read", "focus retarget", "focus cancel"]) {
+    const f = fixture();
+    f.drag("dragenter");
+    f.drag("drop");
+    const dialog = f.modal();
+    const close = dialog.close.bind(dialog);
+    dialog.close = () => {
+      close();
+      if (change === "focus retarget") f.scope({...f.initial, instance: "B"});
+      if (change === "focus cancel") f.binding.cancel();
+    };
+    dialog.children[1].fire("click", {button: 0});
+    if (change === "during read") f.scope({...f.initial, generation: 2});
+    assert.equal(f.reads.length, 1, change);
+    f.readers[0].complete();
+    assert.deepEqual(f.deliveries, [], change);
+    assert.equal(f.modal(), undefined, change);
+  }
+});
+
 test("multiple files, path-like names and oversized files cannot open review", () => {
   for (const files of [[new File(), new File()], [new File("folder/example.txt")], [new File("big.txt", 17)]]) {
     const f = fixture(files);

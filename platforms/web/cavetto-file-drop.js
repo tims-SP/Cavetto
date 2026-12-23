@@ -13,6 +13,7 @@ export function bindFileDrop({zone, recipient, deliver, maxBytes, timeoutMs = 12
   const listeners = new AbortController();
   let hovered;
   let pending;
+  let cancellation = 0;
 
   function active({scope, deadline}) {
     if (document.visibilityState !== "visible" || view.performance.now() >= deadline) return false;
@@ -31,6 +32,7 @@ export function bindFileDrop({zone, recipient, deliver, maxBytes, timeoutMs = 12
   }
 
   function cancel() {
+    cancellation++;
     hovered = undefined;
     if (pending) finish(pending);
   }
@@ -75,9 +77,13 @@ export function bindFileDrop({zone, recipient, deliver, maxBytes, timeoutMs = 12
     reader.onload = () => {
       if (pending !== selection) return;
       const bytes = reader.result;
-      const allowed = active(selection) && bytes instanceof ArrayBuffer && bytes.byteLength === file.size;
+      const beforeClose = cancellation;
       finish(selection);
-      if (allowed) deliver(selection.scope, {name: file.name, bytes});
+      // Closing the dialog can synchronously restore focus and retire the target.
+      if (cancellation === beforeClose && !pending && active(selection) &&
+          bytes instanceof ArrayBuffer && bytes.byteLength === file.size) {
+        deliver(selection.scope, {name: file.name, bytes});
+      }
     };
     reader.onerror = reader.onabort = () => finish(selection);
     try {
