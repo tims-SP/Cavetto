@@ -193,17 +193,50 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
   // A denied snapshot has no rows. Keep only an ordinal, never the private text.
   // A confirmed append changes the count and releases the previous selection.
   const excerptCount = createMemo(() => excerpts().length);
-  const noteId = (index: number) => excerptCount() + ":" + index;
-  const notes = createCursor(excerpts, note => noteId(note.index),
-    () => noteId(excerpts().at(-1)?.index ?? -1));
+  // A raw book ID can survive a TXT/Markdown replacement. Scope manual
+  // selection to the parsed book and keep the provider's original index.
+  const selectionScope = createMemo<string | undefined>(previous => {
+    const current = state().current;
+    return excerptCount() ? JSON.stringify([current?.id, current?.revision, excerptCount()]) : previous;
+  });
+  const [pinnedIndex, pinIndex] = createSignal<number | undefined>(() => {
+    selectionScope();
+    return undefined;
+  });
+  const preferredNote = createMemo(() => {
+    const current = state().current;
+    const items = excerpts();
+    if (!current) return items.at(-1);
+    const match = items.findLast(note => note.revision === current.revision && note.matchesCurrent === true);
+    if (match) return match;
+    // Legacy hosts without match flags expose a library browser. Paging
+    // must not change its selection before an explicit Save excerpt.
+    if (items.every(note => note.matchesCurrent === undefined)) return items.at(-1);
+    // A lone legacy Web snapshot can still be exported as an orphan.
+    // Its raw digest never grants passage navigation.
+    const only = items.length === 1 ? items[0] : undefined;
+    if (only?.matchesCurrent === null && only.revision &&
+        only.revision === state().shelf.find(entry => entry.id === current.id)?.revision) return only;
+  });
+  // With no match, leave the selection empty until the reader picks a snapshot.
+  const selectedNote = createMemo(() => {
+    const index = pinnedIndex();
+    return (index === undefined ? undefined : excerpts().find(note => note.index === index)) ?? preferredNote();
+  });
+  function moveNote(step: -1 | 1) {
+    const note = selectedNote();
+    const items = excerpts();
+    if (!note || !items.length) return;
+    pinIndex(items[(items.indexOf(note) + step + items.length) % items.length]?.index);
+  }
   // A delayed pointer event must stay tied to the reading position or quotation that created it.
   const pageKey = () => {
     const page = state().current;
     return page && JSON.stringify([page.id, page.revision, page.position, page.text]);
   };
   const noteKey = () => {
-    const note = notes.item();
-    return note && JSON.stringify([note.index, note.revision, note.passage, note.text]);
+    const note = selectedNote();
+    return note && JSON.stringify([state().current?.revision, note.index, note.revision, note.passage, note.text]);
   };
   const bookmarks = createMemo(() => {
     const current = state().current;
@@ -228,7 +261,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
   }
   // Raw-byte IDs remain stable, but only a matching parsed context may locate an excerpt.
   const excerptSource = createMemo(() => {
-    const note = notes.item();
+    const note = selectedNote();
     if (!note?.revision || !/^[0-9a-f]{64}$/.test(note.revision) || !Number.isSafeInteger(note.passage)) return;
     const matches = state().shelf.filter(entry => entry.context === note.revision);
     const source = matches[0];
@@ -250,7 +283,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
   }
   function excerptPosition() {
     const current = state().current;
-    const note = notes.item();
+    const note = selectedNote();
     if (!current || !note || note.revision !== current.revision || excerptSource()?.id !== current.id) return;
     const position = note.passage - 1;
     if (position >= 0 && position < current.passages && position !== current.position) return position;
@@ -302,7 +335,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     removal().cancel();
     const existing = savedExcerpt();
     if (existing) {
-      notes.pin(existing);
+      pinIndex(existing.index);
       return;
     }
     // Append only against the confirmed library snapshot. A replay with
@@ -310,7 +343,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     request("books_excerpt", { revision: current.revision, position: current.position, index: excerptCount() });
   }
   function exportExcerpt() {
-    const note = notes.item();
+    const note = selectedNote();
     if (note) request("books_export", { index: note.index });
   }
   function choose(entry: BookSummary) {
@@ -506,31 +539,31 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
           <label id="book-excerpts" fontSize={16} fontWeight="semibold" color={theme().ink}>
             {"Excerpts · " + excerptCount()}
           </label>
-          <Show when={excerptCount() > 1}>
-            <WorkList id="excerpt" items={excerpts()} selected={notes.item()}
+          <Show when={excerptCount() > 1 || (excerptCount() === 1 && !selectedNote())}>
+            <WorkList id="excerpt" items={excerpts()} selected={selectedNote()}
               title={(note) => note.title + " · " + note.passage}
               keywords={(note) => [note.chapter, note.text]}
-              placeholder="Search excerpts" onPick={note => notes.pin(note)} />
+              placeholder="Search excerpts" onPick={note => pinIndex(note.index)} />
           </Show>
           <Show when={noteKey()} keyed>
             {_note => (
               <column minWidth={0} padding={14} gap={9} radius={10} background={theme().group}>
                 <label id="book-excerpt-location" color={theme().muted} fontSize={13}>
-                  {notes.item()?.title + " · " + notes.item()?.chapter + " · " + notes.item()?.passage}
+                  {selectedNote()?.title + " · " + selectedNote()?.chapter + " · " + selectedNote()?.passage}
                 </label>
                 <Show when={state().sharingSetup === undefined}>
                   <label id="book-sharing-unavailable" color={theme().muted}>Sharing to Board is unavailable on this host.</label>
                 </Show>
-                <Show when={notes.item()?.revision && !excerptSource()}>
+                <Show when={selectedNote()?.revision && !excerptSource()}>
                   <label id="book-excerpt-missing" fontSize={13} color={theme().muted}>
                     Source unavailable. You can still export this excerpt.
                   </label>
                 </Show>
-                <label id="book-excerpt-text" width="full" color={theme().ink}>{notes.item()?.text}</label>
+                <label id="book-excerpt-text" width="full" color={theme().ink}>{selectedNote()?.text}</label>
                 <row flexWrap={true} gap={6}>
                   <Show when={excerptCount() > 1}>
-                    <Action id="book-excerpt-prev" compact onClick={() => notes.move(-1)}>Previous excerpt</Action>
-                    <Action id="book-excerpt-next" compact onClick={() => notes.move(1)}>Next excerpt</Action>
+                    <Action id="book-excerpt-prev" compact onClick={() => moveNote(-1)}>Previous excerpt</Action>
+                    <Action id="book-excerpt-next" compact onClick={() => moveNote(1)}>Next excerpt</Action>
                   </Show>
                   <Show when={excerptSource() && excerptSource()?.id !== state().current?.id}>
                     <Action id="book-excerpt-open" compact onClick={() => openBook(excerptSource())}>Open source book</Action>
@@ -538,9 +571,9 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
                   <Show when={excerptPosition() !== undefined}>
                     <Action id="book-excerpt-return" compact onClick={() => jump(excerptPosition())}>Go to passage</Action>
                   </Show>
-                <Show keyed when={notes.item()?.key}>{key =>
+                <Show keyed when={selectedNote()?.key}>{key =>
                   <Action id="book-collect" compact disabled={state().canCollect !== true}
-                    onClick={() => {const note = notes.item(); if (state().canCollect === true && note?.key === key) request("books_collect", {index:note.index, key});}}>Add to board</Action>
+                    onClick={() => {const note = selectedNote(); if (state().canCollect === true && note?.key === key) request("books_collect", {index:note.index, key});}}>Add to board</Action>
                 }</Show>
                   <Action id="book-export" compact onClick={exportExcerpt}>Export excerpt</Action>
                 </row>
