@@ -29,8 +29,13 @@ const localFiles = input("platforms/web/cavetto-local-file.js", "local-file.js")
 const { readLocalFeed } = await import("data:text/javascript;base64," + Buffer.from(localFiles).toString("base64"));
 const consent = between(application, "const homeReadError", "// Bind once per live app generation");
 const checkedArticles = between(foundation, "async function checkedArticles(records)", "// Private to Foundation.");
-const review = between(foundation, "  function readerVisible()", "  async function readSelection(selection)");
+const review = between(foundation, "  const reviewPicker", "  async function readSelection(selection)");
+const select = between(foundation, "  async function readSelection(selection)", "  async function pollBookScan()");
+const poll = between(foundation, "  async function poll() {", "  async function loadShellBundle");
+const unmount = between(foundation,
+  "    if (!mounted.includes(1)) {\n      const reviewCancelled", "    if (boardEditing) {");
 const registration = between(foundation, '    if (profile === "release" && !boot.installation && canOpenFeed && identities["feed-reader"]', "    bindBooksRead");
+const launch = application.slice(application.indexOf("export async function launch(")).replace("export ", "");
 const sha = value => createHash("sha256").update(value).digest("hex");
 const feature = Array.from(Buffer.from("parse_local_feed"));
 const hostModule = new WebAssembly.Module(Uint8Array.of(
@@ -51,6 +56,7 @@ class Element extends EventTarget {
   children = [];
   style = {};
   append(...children) { this.children.push(...children); }
+  appendChild(child) { this.append(child); }
   setAttribute() {}
   showModal() { this.open = true; }
   close() { this.open = false; this.dispatchEvent(new Event("close")); }
@@ -62,11 +68,55 @@ class Element extends EventTarget {
   }
 }
 
-function workspace({ declared = true, reads = [], parses = [] } = {}) {
+function documentFixture() {
   const body = new Element();
-  const document = Object.assign(new EventTarget(), {
+  return Object.assign(new EventTarget(), {
     body, createElement:() => new Element(), visibilityState:"visible",
   });
+}
+
+async function launchFixture(document, window, readerSources, supported) {
+  // Run the public launcher. Intercept only the asset/engine boundaries and
+  // the Rune Worker constructor, whose resource argument is then used by the
+  // real coordinator routines below.
+  let resources;
+  const wasm = Object.assign(Object.create(WebAssembly), {compileStreaming:async () => hostModule});
+  const checkedAsset = path => assert.equal(path, "/pkg/cavetto_rune_web_host_bg.wasm");
+  const state = {
+    document, window, self:window, top:window, isSecureContext:supported,
+    File, Worker, HTMLDialogElement:Element, AbortController, AbortSignal,
+    TextDecoder, TextEncoder, WebAssembly:wasm, crypto, performance,
+    setTimeout:(callback, delay) => setTimeout(callback, delay).unref(), clearTimeout, queueMicrotask,
+    asset:checkedAsset, prepareEngine:async () => {}, init:async () => {},
+    parse_local_feed() {}, navigator:{platform:"Linux", vendor:"", userActivation:{isActive:true}},
+    cavetto_web_snapshot:() => "{}", cavetto_web_start() {}, innerWidth:800, innerHeight:600,
+    CavettoCaptions:{},
+    boardShareConfirmation:() => () => { throw Error("Unexpected Board share"); },
+    homeFileReadGate:() => () => { throw Error("Unexpected Home read"); },
+    createImageShareAdapter() { throw Error("Unexpected Images call"); },
+    SpiderMonkeyWorker:class {
+      constructor(_validate, _media, published) { resources = published; }
+      mediaFrame() {}
+      postMessage(command) {
+        assert.equal(command.type, "init");
+        this.onmessage({data:{type:"ready", proof:{instances:8, revision:1}}});
+        window.__cavettoWebHostOnFrame(1, 1, true);
+      }
+    },
+    warn(message) { throw Error(message); },
+    fail() {},
+    readerSources, resources:{},
+    hostModule:undefined,
+  };
+  await vm.runInNewContext([
+    localFiles.replace(/^export /gm, ""), consent, launch, "launch(warn, fail, readerSources)",
+  ].join("\n"), state);
+  return resources;
+}
+
+async function workspace({ declared = true, reads = [], parses = [], publicLaunch = false, supported = true } = {}) {
+  const document = documentFixture();
+  const body = document.body;
   const lifetime = new AbortController();
   const xml = sourceId => "<rss version='2.0'><channel><title>" + sourceId + "</title></channel></rss>";
   class Source extends File {
@@ -75,11 +125,13 @@ function workspace({ declared = true, reads = [], parses = [] } = {}) {
       return super.arrayBuffer();
     }
   }
-  const declaration = declared ? {version:1, sources:["a","b"].map(sourceId => ({
+  const declaration = declared ? (publicLaunch ? {version:1, selection:"local-file"} : {version:1, sources:["a","b"].map(sourceId => ({
     sourceId, version:"1", file:new Source([xml(sourceId)], sourceId + ".rss"),
-  }))} : undefined;
+  }))}) : undefined;
   const window = new EventTarget();
-  const readerResourceReview = vm.runInNewContext(consent + "\nlocalReaderReview(declaration, lifetime)", {
+  const launchResources = publicLaunch ? await launchFixture(document, window, declaration, supported) : {};
+  const readerResourceReview = publicLaunch ? launchResources.readerResourceReview :
+    vm.runInNewContext(consent + "\nlocalReaderReview(declaration, lifetime)", {
     declaration, lifetime:lifetime.signal, document, window, self:window, top:window, isSecureContext:true,
     File, Worker, WebAssembly, hostModule, HTMLDialogElement:Element, AbortController, AbortSignal, readLocalFeed,
   });
@@ -99,9 +151,12 @@ function workspace({ declared = true, reads = [], parses = [] } = {}) {
       payload = structuredClone(value);
     },
     publish:async () => ({}), wake() {},
+    skin:"columns", boardSharingChanged:false, filesPreviewChanged:false, epubImport:null,
+    pollBookScan:async () => false, catalogChanged:false, playbackChanged:false,
+    player:{pending:false}, observe:() => false,
     library:new Proxy({}, {get(_storage, operation) { throw Error("Unexpected storage access: " + String(operation)); }}),
     fetch() { throw Error("This fixture must remain offline"); },
-    resources:{readerResourceReview, async parseFeed(raw, signal) {
+    resources:{...launchResources, readerResourceReview, async parseFeed(raw, signal) {
       signal.throwIfAborted();
       parses.push(raw);
       const sourceId = ["a","b"].find(id => xml(id) === raw);
@@ -114,8 +169,9 @@ function workspace({ declared = true, reads = [], parses = [] } = {}) {
   };
   const host = vm.runInNewContext([
     "let readerReviewProvider, readerReview, readerSaveBusy; const readerReviewSources = new Map();",
-    checkedArticles, review, registration,
-    "({updateReader, applyReaderReview, pollReaderReview, cancelReaderReview})",
+    checkedArticles, review, select, poll, registration,
+    "async function unmountReader(mounted) { section = 'apps';", unmount, "}",
+    "({updateReader, applyReaderReview, pollReaderReview, cancelReaderReview, selectFeed, poll, unmountReader})",
   ].join("\n"), context);
   function action(id, type, requestId) {
     const suffix = type === "review_subscription" ? "review" : "cancel";
@@ -130,13 +186,24 @@ function workspace({ declared = true, reads = [], parses = [] } = {}) {
     phase:id => payload.feed.resourceReview?.sources.find(source => source.sourceId === id),
     row:id => payload.feed.onlineSubscriptions?.sources.find(source => source.sourceId === id),
     input:() => payload,
+    chooser() { return body.children.find(child => child.type === "file" && !child.removed); },
+    choose(sourceId) {
+      const chooser = this.chooser();
+      assert.ok(chooser, "a chooser must be open");
+      chooser.files = [new Source([xml(sourceId)], sourceId + ".rss")];
+      chooser.dispatchEvent(new Event("change"));
+    },
     button(index) { return dialog()?.children.at(-1).children[index]; },
-    stop() { host.cancelReaderReview(); lifetime.abort(); },
+    stop() {
+      host.cancelReaderReview();
+      lifetime.abort();
+      window.dispatchEvent(new Event("runepanic"));
+    },
   };
 }
 
 test("no trusted registration leaves legacy reading state available", async () => {
-  const app = workspace({declared:false});
+  const app = await workspace({declared:false});
   await app.host.updateReader();
   assert.equal(app.input().feed.resourceReview, undefined);
   assert.equal(app.input().feed.onlineSubscriptions, undefined);
@@ -149,7 +216,7 @@ test("no trusted registration leaves legacy reading state available", async () =
 });
 
 test("decline and cancel read nothing; cold reopen needs fresh approval", async () => {
-  const app = workspace();
+  const app = await workspace();
   await app.host.updateReader();
   const b = app.row("b");
   assert.equal(app.input().feed.resourceReview.version, 1);
@@ -185,7 +252,7 @@ test("decline and cancel read nothing; cold reopen needs fresh approval", async 
   assert.deepEqual(app.parses, []);
   app.stop();
 
-  const fresh = workspace({reads:app.reads, parses:app.parses});
+  const fresh = await workspace({reads:app.reads, parses:app.parses});
   await fresh.host.updateReader();
   await fresh.host.pollReaderReview();
   assert.equal(fresh.dialog(), undefined);
@@ -204,7 +271,7 @@ test("decline and cancel read nothing; cold reopen needs fresh approval", async 
 });
 
 test("approval reads and parses only the selected local file once", async () => {
-  const app = workspace();
+  const app = await workspace();
   await app.host.updateReader();
   const b = app.row("b");
   await app.action("a","review_subscription");
@@ -229,7 +296,7 @@ test("approval reads and parses only the selected local file once", async () => 
 });
 
 test("declining A preserves a previously reviewed B without a second read", async () => {
-  const app = workspace();
+  const app = await workspace();
   await app.host.updateReader();
   await app.action("b","review_subscription");
   app.button(1).click();
@@ -253,4 +320,133 @@ test("declining A preserves a previously reviewed B without a second read", asyn
   assert.deepEqual(app.input().progress, progress);
   assert.deepEqual(app.boardWrites, []);
   app.stop();
+});
+
+async function registerFromPicker(app, id) {
+  await app.host.selectFeed(() => true);
+  assert.ok(app.chooser());
+  app.choose(id);
+  await setImmediate();
+  await app.host.poll();
+  const row = app.input().feed.onlineSubscriptions.sources.find(source => source.title === id + ".rss");
+  assert.ok(row, "the picker must register the selected source");
+  assert.equal(row.revision, null);
+  return row.sourceId;
+}
+
+test("public launch separates missing picker authority from the ordinary legacy launch", async () => {
+  const legacy = await workspace({publicLaunch:true, declared:false});
+  await legacy.host.updateReader();
+  assert.equal(legacy.input().feed.canOpen, true);
+  assert.equal(legacy.input().feed.resourceReview, undefined);
+  assert.deepEqual(legacy.input().articles, local);
+  assert.deepEqual(legacy.input().progress, progress);
+  assert.deepEqual(legacy.reads, []);
+  legacy.stop();
+
+  const unavailable = await workspace({publicLaunch:true, supported:false});
+  await unavailable.host.updateReader();
+  assert.equal(unavailable.input().feed.canOpen, false);
+  assert.equal(unavailable.input().feed.resourceReview, undefined);
+  assert.match(unavailable.input().feed.notice, /review is unavailable/);
+  await unavailable.host.selectFeed(() => true);
+  assert.equal(unavailable.chooser(), undefined);
+  await assert.rejects(unavailable.action("a","review_subscription"), /registered source action/);
+  assert.deepEqual(unavailable.reads, []);
+  unavailable.stop();
+});
+
+test("public picker registers A and B without reading; Allow once consumes only A", async () => {
+  const app = await workspace({publicLaunch:true});
+  await app.host.updateReader();
+  assert.equal(app.input().feed.canOpen, true);
+  assert.deepEqual(app.input().feed.resourceReview.sources, []);
+
+  await app.host.selectFeed(() => false);
+  await setImmediate();
+  await app.host.poll();
+  assert.equal(app.chooser(), undefined);
+  assert.deepEqual(app.input().feed.resourceReview.sources, []);
+
+  const a = await registerFromPicker(app, "a");
+  const b = await registerFromPicker(app, "b");
+  assert.notEqual(a, b);
+  const untouchedB = app.row(b);
+  assert.deepEqual(app.reads, []);
+  assert.deepEqual(app.parses, []);
+  assert.match(app.input().feed.status, /Choose Review access/);
+  assert.deepEqual(app.input().articles, local);
+  assert.deepEqual(app.input().progress, progress);
+  await app.action(a,"review_subscription");
+  assert.ok(app.dialog());
+  assert.deepEqual(app.reads, []);
+  app.button(1).click();
+  await setImmediate();
+  await app.host.poll();
+  assert.equal(app.phase(a).phase, "refreshing");
+  assert.deepEqual(app.reads, []);
+  await app.host.poll();
+  await setImmediate();
+  await app.host.poll();
+  await app.host.poll();
+  assert.deepEqual(app.reads, ["a.rss"]);
+  assert.equal(app.parses.length, 1);
+  assert.equal(app.row(a).articles[0].title, "Refreshed a");
+  assert.deepEqual(app.row(b), untouchedB);
+  assert.deepEqual(app.boardWrites, []);
+  app.stop();
+});
+
+test("picker cancellation, source switch and a cold launcher retire old approvals", async () => {
+  const app = await workspace({publicLaunch:true});
+  await app.host.updateReader();
+  await app.host.selectFeed(() => true);
+  app.chooser().dispatchEvent(new Event("cancel"));
+  await setImmediate();
+  await app.host.poll();
+  assert.deepEqual(app.input().feed.resourceReview.sources, []);
+
+  const a = await registerFromPicker(app, "a");
+  const b = await registerFromPicker(app, "b");
+  await app.action(a,"review_subscription");
+  const staleApproval = app.button(1);
+  staleApproval.click();
+  await setImmediate();
+  await app.host.poll();
+  assert.equal(app.phase(a).phase, "refreshing");
+  await app.action(b,"review_subscription");
+  staleApproval.click();
+  app.button(0).click();
+  await setImmediate();
+  await app.host.poll();
+  assert.equal(app.row(a).refresh, "cancelled");
+  assert.equal(app.phase(b).phase, "declined");
+  assert.deepEqual(app.reads, []);
+
+  // Leave Reader after selection but before the host consumes registration.
+  await app.host.selectFeed(() => true);
+  app.choose("a");
+  await setImmediate();
+  await app.host.unmountReader([]);
+  await app.host.poll();
+  assert.equal(app.input().feed.resourceReview.sources.length, 2);
+  assert.deepEqual(app.reads, []);
+  assert.deepEqual(app.parses, []);
+  app.stop();
+
+  const fresh = await workspace({publicLaunch:true, reads:app.reads, parses:app.parses});
+  await fresh.host.updateReader();
+  await fresh.host.poll();
+  assert.deepEqual(fresh.input().feed.resourceReview.sources, []);
+  assert.deepEqual(fresh.reads, []);
+  await assert.rejects(fresh.action(a,"review_subscription"), /registered source action/);
+  const newA = await registerFromPicker(fresh, "a");
+  assert.notEqual(newA, a);
+  assert.deepEqual(fresh.reads, []);
+  await fresh.action(newA,"review_subscription");
+  assert.ok(fresh.dialog());
+  assert.deepEqual(fresh.reads, []);
+  assert.deepEqual(fresh.input().articles, local);
+  assert.deepEqual(fresh.input().progress, progress);
+  fresh.stop();
 });
