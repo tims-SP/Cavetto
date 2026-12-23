@@ -145,6 +145,26 @@ pub struct NetworkGateway {
     pub(crate) test_loopback: bool,
 }
 
+/// Release the registration even if the caller cannot take its ID.
+struct RequestRegistration<'a> {
+    permissions: &'a DynamicPermissionEngine,
+    id: Option<uuid::Uuid>,
+}
+
+impl RequestRegistration<'_> {
+    fn finish(&mut self) -> bool {
+        self.id
+            .take()
+            .is_some_and(|id| self.permissions.finish_request(id))
+    }
+}
+
+impl Drop for RequestRegistration<'_> {
+    fn drop(&mut self) {
+        self.finish();
+    }
+}
+
 impl Drop for NetworkGateway {
     fn drop(&mut self) {
         // Dev Runtime owners may themselves live in a Tokio context.
@@ -357,7 +377,7 @@ impl NetworkGateway {
         ctx: &ExecutionContext,
         spec: HttpRequestSpec,
     ) -> Result<HttpResponseData, String> {
-        self.execute_guarded(ctx, spec, ())
+        self.execute_guarded(ctx, spec, (), |_| Ok(()))
     }
 
     /// Keep generation admission locked through request registration only.
@@ -367,14 +387,23 @@ impl NetworkGateway {
         ctx: &ExecutionContext,
         spec: HttpRequestSpec,
         admission: impl Sized,
+        on_registered: impl FnOnce(uuid::Uuid) -> Result<(), String>,
     ) -> Result<HttpResponseData, String> {
-        let (id, cancelled) = self
+        let (id, mut cancelled) = self
             .permissions
             .begin_request(CAP_NET_HTTP, &ctx.generation_id)
             .map_err(|error| error.to_string())?;
+        let mut registration = RequestRegistration {
+            permissions: &self.permissions,
+            id: Some(id),
+        };
         drop(admission);
+        on_registered(id)?;
+        if !matches!(cancelled.try_recv(), Err(tokio::sync::oneshot::error::TryRecvError::Empty)) {
+            return Err("network request cancelled".into());
+        }
         let result = self.request(ctx, spec, cancelled);
-        if !self.permissions.finish_request(id) {
+        if !registration.finish() {
             return Err("network request cancelled".into());
         }
         result
@@ -622,5 +651,163 @@ impl NetworkGateway {
         }
 
         Err("unexpected redirect loop exit".into())
+    }
+}
+
+#[cfg(test)]
+mod request_tests {
+    use super::*;
+    use crate::{AppGateway, GrantScope};
+    use std::{
+        io::{Read, Write},
+        net::{TcpListener, TcpStream},
+        sync::mpsc,
+        thread,
+        time::Instant,
+    };
+
+    fn spec(url: String) -> HttpRequestSpec {
+        serde_json::from_value(serde_json::json!({"url": url, "method": "GET"})).unwrap()
+    }
+
+    fn accept_request(listener: &TcpListener) -> TcpStream {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut socket = loop {
+            match listener.accept() {
+                Ok((socket, _)) => break socket,
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(
+                        Instant::now() < deadline,
+                        "request never reached the listener"
+                    );
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(err) => panic!("accept: {err}"),
+            }
+        };
+        socket.set_nonblocking(false).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let mut headers = Vec::new();
+        while !headers.ends_with(b"\r\n\r\n") {
+            let mut byte = [0];
+            socket.read_exact(&mut byte).unwrap();
+            headers.push(byte[0]);
+            assert!(headers.len() < 8192);
+        }
+        socket
+    }
+
+    #[test]
+    fn concurrent_requests_cancel_independently_and_discard_late_completion() {
+        let permissions = Arc::new(DynamicPermissionEngine::new(None, None).unwrap());
+        let ctx = ExecutionContext {
+            runtime_process_instance_id: "test-process".into(),
+            session_id: "test-session".into(),
+            generation_id: "current".into(),
+            operation_id: None,
+            scenario_run_id: None,
+            trace_id: "test-trace".into(),
+            current_span_id: None,
+        };
+        let mut gateway = NetworkGateway::new(permissions.clone(), None).unwrap();
+        gateway.test_loopback = true;
+        permissions
+            .grant(
+                &ctx,
+                CAP_NET_HTTP,
+                GrantScope::HostLocked {
+                    hosts: vec!["127.0.0.1".into()],
+                },
+            )
+            .unwrap();
+        let first_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let other_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        first_listener.set_nonblocking(true).unwrap();
+        other_listener.set_nonblocking(true).unwrap();
+        let (first_ids, first_registered) = mpsc::sync_channel(1);
+        let (other_ids, other_registered) = mpsc::sync_channel(1);
+
+        thread::scope(|scope| {
+            let first = scope.spawn(|| {
+                gateway.execute_guarded(
+                    &ctx,
+                    spec(format!("http://{}/", first_listener.local_addr().unwrap())),
+                    (),
+                    |id| first_ids.send(id).map_err(|err| err.to_string()),
+                )
+            });
+            let other = scope.spawn(|| {
+                gateway.execute_guarded(
+                    &ctx,
+                    spec(format!("http://{}/", other_listener.local_addr().unwrap())),
+                    (),
+                    |id| other_ids.send(id).map_err(|err| err.to_string()),
+                )
+            });
+            let first_id = first_registered
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap();
+            let other_id = other_registered
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap();
+            let mut first_socket = accept_request(&first_listener);
+            let mut other_socket = accept_request(&other_listener);
+            assert!(!permissions.cancel_request(CAP_NET_HTTP, "retired", first_id));
+            assert!(!permissions.cancel_request("storage.app", "current", first_id));
+            assert!(permissions.cancel_request(CAP_NET_HTTP, "current", first_id));
+            assert!(!permissions.cancel_request(CAP_NET_HTTP, "current", first_id));
+
+            let _ = first_socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nlate");
+            other_socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                .unwrap();
+            assert_eq!(
+                first.join().unwrap().unwrap_err(),
+                "network request cancelled"
+            );
+            assert_eq!(other.join().unwrap().unwrap().body, "ok");
+            assert!(!permissions.finish_request(first_id));
+            assert!(!permissions.finish_request(other_id));
+        });
+    }
+
+    #[test]
+    fn host_can_cancel_before_dispatch_and_old_generation_cannot_cancel() {
+        let root = tempfile::tempdir().unwrap();
+        let gateway = AppGateway::session(root.path().into(), "current").unwrap();
+        let result = gateway.request_http_with_registration(
+            "current",
+            spec("http://127.0.0.1/".into()),
+            |id| {
+                assert!(gateway.cancel_http_request("retired", id).is_err());
+                assert!(gateway.cancel_http_request("current", id)?);
+                assert!(!gateway.cancel_http_request("current", id)?);
+                Ok(())
+            },
+        );
+        assert_eq!(result.unwrap_err(), "network request cancelled");
+    }
+
+    #[test]
+    fn rejected_registration_releases_capacity_without_sending() {
+        let root = tempfile::tempdir().unwrap();
+        let gateway = AppGateway::session(root.path().into(), "current").unwrap();
+        for _ in 0..64 {
+            let mut published_id = None;
+            let result = gateway.request_http_with_registration(
+                "current",
+                spec("http://127.0.0.1/".into()),
+                |id| {
+                    published_id = Some(id);
+                    Err("registration recipient closed".into())
+                },
+            );
+            assert_eq!(result.unwrap_err(), "registration recipient closed");
+            assert!(!gateway
+                .cancel_http_request("current", published_id.unwrap())
+                .unwrap());
+        }
     }
 }

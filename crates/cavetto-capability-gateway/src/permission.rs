@@ -952,7 +952,17 @@ impl DynamicPermissionEngine {
         Ok((id, rx))
     }
 
-    /// Serialize completion against withdrawal. A late result cannot win.
+    /// Cancel just one request owned by the given capability and generation.
+    pub(crate) fn cancel_request(&self, capability: &str, generation: &str, id: Uuid) -> bool {
+        let mut inner = self.inner.lock();
+        let owns_request = inner
+            .requests
+            .get(&id)
+            .is_some_and(|(owner, epoch, _)| owner == capability && epoch == generation);
+        owns_request && inner.requests.remove(&id).is_some()
+    }
+
+    /// Serialize completion against cancellation and withdrawal. A late result cannot win.
     pub(crate) fn finish_request(&self, id: Uuid) -> bool {
         self.inner.lock().requests.remove(&id).is_some()
     }
