@@ -79,6 +79,15 @@ fn save(root: &Path, note: &str) -> PathBuf {
     file
 }
 
+fn confirm_action(manager: &Manager) -> Result<Action> {
+    let (_, actions) = view::render(manager).map_err(anyhow::Error::msg)?;
+    actions
+        .values()
+        .copied()
+        .find(|action| matches!(action, Action::Confirm(_)))
+        .context("No native confirmation control was rendered")
+}
+
 fn remove(root: &Path) {
     Core::open_apps(root)
         .unwrap()
@@ -95,26 +104,28 @@ fn stale_confirmations_cannot_remove_reinstalled_data_or_a_new_tombstone() -> Re
     manager.act(Action::Request(Change::Remove(
         UninstallLevel::DeleteAppData,
     )))?;
+    let confirm = confirm_action(&manager)?;
     remove(&root);
     let file = save(&root, "B");
-    assert!(manager.act(Action::Confirm).is_err());
+    assert!(manager.act(confirm).is_err());
     assert_eq!(fs::read_to_string(&file)?, "B");
-    assert!(manager.act(Action::Confirm).is_err());
+    assert!(manager.act(confirm).is_err());
 
     remove(&root);
     manager.act(Action::Library)?;
     manager.act(Action::Details(0))?;
     manager.act(Action::Request(Change::Purge))?;
+    let confirm = confirm_action(&manager)?;
     let file = save(&root, "C");
     remove(&root);
-    assert!(manager.act(Action::Confirm).is_err());
+    assert!(manager.act(confirm).is_err());
     assert_eq!(fs::read_to_string(&file)?, "C");
 
     // A new, explicit request can still delete the reviewed retained data.
     manager.act(Action::Library)?;
     manager.act(Action::Details(0))?;
     manager.act(Action::Request(Change::Purge))?;
-    manager.act(Action::Confirm)?;
+    manager.act(confirm_action(&manager)?)?;
     assert!(!file.try_exists()?);
     assert!(manager.library.is_empty());
     fs::remove_dir_all(root)?;
@@ -130,8 +141,9 @@ fn rejected_purge_refreshes_the_reinstalled_app_without_reusing_consent() -> Res
     manager.act(Action::Details(0))?;
     manager.act(Action::Request(Change::Purge))?;
 
+    let confirm = confirm_action(&manager)?;
     let file = save(&root, "after");
-    assert!(manager.act(Action::Confirm).is_err());
+    assert!(manager.act(confirm).is_err());
     let Page::Details {
         index,
         pending: None,
@@ -145,8 +157,8 @@ fn rejected_purge_refreshes_the_reinstalled_app_without_reusing_consent() -> Res
     let (_, actions) = view::render(&manager).map_err(anyhow::Error::msg)?;
     assert!(!actions
         .values()
-        .any(|action| matches!(action, Action::Confirm | Action::Request(Change::Purge))));
-    assert!(manager.act(Action::Confirm).is_err());
+        .any(|action| matches!(action, Action::Confirm(_) | Action::Request(Change::Purge))));
+    assert!(manager.act(confirm).is_err());
     assert_eq!(fs::read_to_string(file)?, "after");
     fs::remove_dir_all(root)?;
     Ok(())
@@ -298,7 +310,7 @@ fn partial_inventory_never_claims_the_user_has_no_apps() -> Result<()> {
     assert_eq!(manager.library[0].status.id, APP);
     manager.act(Action::Details(0))?;
     manager.act(Action::Request(Change::Availability))?;
-    manager.act(Action::Confirm)?;
+    manager.act(confirm_action(&manager)?)?;
     assert!(!manager.library[0].status.enabled);
     assert_eq!(fs::read_to_string(note)?, "keep");
     fs::remove_dir(damaged)?;
@@ -392,6 +404,54 @@ fn a_running_child_must_be_closed_before_removal_and_poll_clears_it() -> Result<
     assert_eq!(fs::read_to_string(&file)?, "keep");
 
     fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn cancelled_permission_review_cannot_confirm_or_cancel_another_resource() -> Result<()> {
+    let work = profile();
+    let root = work.join("profile");
+    let key = work.join("publisher.pub");
+    cavetto_install::foundation::generate_key(&work.join("secret"), &key)
+        .map_err(anyhow::Error::msg)?;
+    let (_, package) = signed_source(&work, 1, "void 0", &["storage.app", "file.picker"])?;
+    {
+        let mut core = Core::open_apps(&root)?;
+        core.import_app(&package, &fs::read(key)?)?;
+        let installed = core.begin_trusted_app(APP)?;
+        core.confirm_app(&installed)?;
+    }
+
+    let mut manager = Manager::new(root.clone(), None, None)?;
+    manager.act(Action::Details(0))?;
+    manager.act(Action::Access(Permission::Storage))?;
+    let Action::Confirm(old) = confirm_action(&manager)? else {
+        unreachable!("confirmation helper only returns a confirm action");
+    };
+    choose(&mut manager, "Cancel")?;
+
+    manager.act(Action::Access(Permission::Feed))?;
+    let confirm = confirm_action(&manager)?;
+    assert!(manager.act(Action::Confirm(old)).is_err());
+    assert!(manager.act(Action::CancelReview(old)).is_err());
+    {
+        let mut core = Core::open_apps(&root)?;
+        assert_eq!(core.app_access_history(APP, "storage.app")?, json!([]));
+        assert_eq!(core.app_access_history(APP, "file.picker")?, json!([]));
+    }
+    manager.act(confirm)?;
+    assert!(manager.act(confirm).is_err());
+    {
+        let mut core = Core::open_apps(&root)?;
+        assert_eq!(core.app_access_history(APP, "storage.app")?, json!([]));
+        let history = core.app_access_history(APP, "file.picker")?;
+        assert_eq!(history.as_array().map(Vec::len), Some(2));
+        assert_eq!(
+            core.review_app_access(APP, "file.picker")?.change(),
+            Some(app::AccessChange::Restore)
+        );
+    }
+    fs::remove_dir_all(work)?;
     Ok(())
 }
 
