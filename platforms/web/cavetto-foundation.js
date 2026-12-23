@@ -688,7 +688,8 @@ async function importFile(library, extensions, file, cancelled) {
     return "Choose a visible file with a shorter, plain name.";
   }
   if (!supportedImport(name, extensions)) {
-    return "Unsupported format. Choose a photo, text or HTML book, or video.";
+    return extensions.includes("epub") ? "Unsupported format. Choose a photo, book or video."
+      : "Unsupported format. Choose a photo, text or HTML book, or video.";
   }
   const caption = CAPTION_EXTENSIONS.includes(name.split(".").pop().toLowerCase());
   if (caption && (!file.size || file.size > CAPTION_LIMIT)) return "Choose nonempty subtitles up to 512 KiB.";
@@ -1417,12 +1418,13 @@ function validMediaIndex(key, value) {
            !item.collections.every(imageCollectionName) || new Set(item.collections).size !== item.collections.length)) return false;
     } else if (!mediaString(item.title)) return false;
     else if (books) {
+      const epub = /\.epub$/i.test(item.name);
       if (item.author !== undefined && !mediaString(item.author)) return false;
       if ((item.context !== undefined && (typeof item.context !== "string" || (item.context !== "" && !/^[0-9a-f]{64}$/.test(item.context)))) ||
           !mediaString(item.revision) || !/^[0-9a-f]{64}$/.test(item.revision) ||
           !item.revision.startsWith(item.id) || !Array.isArray(item.passages) ||
           item.passages.length < 1 || item.passages.length > 120000 ||
-          !item.passages.every(line => mediaString(line) && line.length <= 900)) return false;
+          !item.passages.every(line => mediaString(line) && (epub || line.length <= 900))) return false;
       // The original text importer wrote books without chapter metadata.
       if (item.chapters !== undefined && (!Array.isArray(item.chapters) || item.chapters.length > 4096 ||
           !item.chapters.every(pair => Array.isArray(pair) && pair.length === 2 &&
@@ -1714,8 +1716,12 @@ export async function foundation(boot, open, wake, validate, resources, localFil
 
   const NAMES = ["", "reader", "board", "files", "home", "images", "books", "video"];
   const BOOK_IMPORT_EXT = ["txt", "md", "markdown", "htm", "html"];
-  const BOOK_NAME_ONLY_EXT = ["epub"];
-  const importExtensions = [...IMAGE_EXT, ...BOOK_IMPORT_EXT,
+  // The embedding host provides this only when local EPUB decoding is available.
+  const parseLocalEpub = resources.parseLocalEpub;
+  const canParseEpub = typeof parseLocalEpub === "function";
+  const bookImportFormats = canParseEpub ? [...BOOK_IMPORT_EXT, "epub"] : BOOK_IMPORT_EXT;
+  const epubCandidates = () => library.scanHome(["epub"], BOOK_LIMIT, {namesOnly:true});
+  const importExtensions = [...IMAGE_EXT, ...bookImportFormats,
     ...VIDEO_EXTENSIONS, ...CAPTION_EXTENSIONS];
   function defaultHome() {
     return {
@@ -2400,7 +2406,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     }
     return {
       shelf:books.shelf.map(book => ({id:book.id, context:book.context, name:book.name, title:book.title, author:book.author || "", revision:book.revision, passages:book.passages.length})),
-      available:[], importFormats:BOOK_IMPORT_EXT, current, excerpts:books.excerpts.map((e, index) => ({
+      available:[], importFormats:bookImportFormats, current, excerpts:books.excerpts.map((e, index) => ({
         ...e, index, matchesCurrent:record?.context === e.revision ? record.passages[e.passage - 1] === e.text : null,
       })),
       status:books.status, receipt:books.receipt,
@@ -2412,11 +2418,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   async function checkedBooks(value) {
     if (!validMediaIndex(indexes.books, value)) return null;
     const payload = bookPayload(value);
-    let supported = [], unsupported = [];
+    let supported = [], epubs = [];
     try {
       supported = await library.scanHome(BOOK_IMPORT_EXT, BOOK_LIMIT);
-      // These paths explain the format restriction. No size check or file value is needed.
-      unsupported = await library.scanHome(BOOK_NAME_ONLY_EXT, BOOK_LIMIT, {namesOnly:true});
+      // Showing the filename never requires reading an EPUB value.
+      epubs = await epubCandidates();
     } catch (error) {
       // A denied Home candidate must not block an already validated private shelf.
       if (!["NotAllowedError", "SecurityError", "NotReadableError"].includes(error?.name)) throw error;
@@ -2427,7 +2433,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       return vms[6].fitsMailbox({message:stateMessage(state)}) ? state : null;
     }
     // Name-only candidates get their own scan allowance and cannot displace importable files.
-    return (unsupported.length ? project([...supported, ...unsupported].sort()) : null) ?? project(supported);
+    return (epubs.length ? project([...supported, ...epubs].sort()) : null) ?? project(supported);
   }
   async function previousBooks() {
     try {
@@ -3109,10 +3115,14 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const books = {...previous, shelf:[...previous.shelf], positions:{...previous.positions}, bookmarks:{...previous.bookmarks}, annotations:{...previous.annotations}, excerpts:[...previous.excerpts], receipt:null};
     if (action === "books_import") {
       const extension = typeof path === "string" ? path.split(".").pop().toLowerCase() : "";
-      if (extension === "epub") throw new Error("EPUB import is unavailable in this browser");
-      if (!BOOK_IMPORT_EXT.includes(extension)) throw new Error("Choose an available file in Home");
+      const epub = extension === "epub";
+      if (epub && !canParseEpub) throw new Error("EPUB import is unavailable in this browser");
+      if (!bookImportFormats.includes(extension)) throw new Error("Choose an available file in Home");
       if (books.shelf.length >= 64) throw new Error("Bookshelf supports up to 64 books");
-      await chooseFile(path, BOOK_IMPORT_EXT, BOOK_LIMIT);
+      const filename = path.split("/").at(-1);
+      if (epub) {
+        if (!plainImportName(filename) || !(await epubCandidates()).includes(path)) throw new Error("Choose an available file in Home");
+      } else await chooseFile(path, BOOK_IMPORT_EXT, BOOK_LIMIT);
       const bytes = await library.readHome(path, BOOK_LIMIT);
       const revision = await digest(bytes);
       const id = revision.slice(0, 16);
@@ -3120,12 +3130,22 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         books.receipt = {status:"conflict", reason:"book already imported"};
         books.status = "Book already imported";
       } else {
-        const book = webBook(path, bytes);
-        const record = {id, name:path, ...book, author:"", revision};
-        record.context = await bookRenderedContext(record);
+        let book;
+        if (epub) {
+          try { book = await parseLocalEpub(filename, new Uint8Array(bytes), AbortSignal.timeout(6500)); }
+          catch { throw new Error("Could not parse this EPUB."); }
+          if (closed) throw Error("Retired workspace");
+        } else book = {...webBook(path, bytes), author:""};
+        const {title, chapters, passages, author} = book ?? {};
+        const record = {id, name:path, title, chapters, passages, author, revision};
         books.shelf.push(record);
         books.current = id;
         books.positions[id] = 0;
+        if (epub && (typeof author !== "string" || !validMediaIndex(indexes.books, books) ||
+            !chapters?.length || chapters[0]?.[0] !== 0 ||
+            Array.from(chapters).some((chapter, index) => !chapter || (index > 0 && chapters[index - 1][0] >= chapter[0])) ||
+            Array.from(passages).some(text => !text?.length))) throw Error("Invalid EPUB reading projection.");
+        record.context = await bookRenderedContext(record);
         books.status = "Book imported";
         books.receipt = null;
       }
