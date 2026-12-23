@@ -376,12 +376,25 @@ impl Desktop {
 struct PendingRegisteredSave {
     app: String,
     launch: ManagedLaunch,
-    task: TaskId,
     binding: RegisteredSave<ManagedLaunch>,
 }
 
 #[cfg(unix)]
 impl PendingRegisteredSave {
+    fn matches(&self, launch: &ManagedLaunch, task: &TaskId) -> bool {
+        self.launch.same_launch(launch) && self.binding.task_id() == task
+    }
+
+    fn abandon_after_error(&self, workspace: &mut Workspace, cause: io::Error) -> io::Error {
+        match workspace.abandon_registered_save(&self.binding) {
+            Ok(()) => cause,
+            Err(cleanup) => io::Error::new(
+                cause.kind(),
+                format!("{cause}; could not abandon the registered Save reservation: {cleanup}"),
+            ),
+        }
+    }
+
     fn read_approval(
         &self,
         workspace: &mut Workspace,
@@ -389,7 +402,7 @@ impl PendingRegisteredSave {
         task: &TaskId,
         verify_live: impl FnOnce(&ManagedLaunch, &Subject, &Subject) -> io::Result<()>,
     ) -> Option<[u8; 32]> {
-        if !self.launch.same_launch(launch) || self.task != *task {
+        if !self.matches(launch, task) {
             return None;
         }
         workspace.read_registered_save_approval(&self.binding, task, |registered, caller, provider| {
@@ -404,37 +417,56 @@ impl PendingRegisteredSave {
 #[cfg(unix)]
 #[allow(dead_code, reason = "The original Save request owner is wired separately.")]
 impl Desktop {
-    /// Start a proof for this pending Save without accepting or consuming it.
+    /// Reserve the current Workspace offer and start the proof on the same host turn.
+    /// The task ID comes exclusively from the Workspace's binding.
     pub(super) fn begin_registered_save(
         &mut self,
         workspace: &mut Workspace,
         app: &str,
         launch: &ManagedLaunch,
-        task: &TaskId,
         verify_live: impl Fn(&ManagedLaunch, &Subject, &Subject) -> io::Result<()>,
-    ) -> io::Result<()> {
-        if self.pending_registered_save.is_some() {
+    ) -> io::Result<TaskId> {
+        if self.pending_registered_save.is_some() || self.registered_save_activity.is_some() || workspace.saving() {
             return Err(io::ErrorKind::WouldBlock.into());
         }
         self.registered_child(app, launch)?;
-        let binding = workspace
-            .bind_registered_save(launch.clone(), task, &verify_live)
-            .ok_or(io::ErrorKind::PermissionDenied)?;
-        let pending = PendingRegisteredSave {
-            app: app.to_owned(),
-            launch: launch.clone(),
-            task: task.clone(),
-            binding,
-        };
-        self.begin_managed_task_binding(app, launch, task, |live, original| {
+        let binding = workspace.reserve_registered_save(launch.clone(), &verify_live)
+            .map_err(io::Error::other)?;
+        let task = binding.task_id().clone();
+        let pending = PendingRegisteredSave { app: app.to_owned(), launch: launch.clone(), binding };
+        if let Err(error) = self.begin_managed_task_binding(app, launch, &task, |live, original| {
             pending.read_approval(workspace, live, original, &verify_live)
-        })?;
+        }) {
+            return Err(pending.abandon_after_error(workspace, error));
+        }
         self.pending_registered_save = Some(pending);
-        Ok(())
+        Ok(task)
     }
 
-    /// Poll the exact in-flight Save. Only invoke the task owner's consumer
-    /// during the verified reply's Workspace turn, after checking the offer again.
+    /// Abandon the exact pending proof, before the task owner's consumer is invoked.
+    pub(super) fn abandon_pending_registered_save(
+        &mut self,
+        workspace: &mut Workspace,
+        launch: &ManagedLaunch,
+        task: &TaskId,
+    ) -> io::Result<()> {
+        let pending = self.take_pending_registered_save(launch, task)?;
+        workspace.abandon_registered_save(&pending.binding).map_err(io::Error::other)
+    }
+
+    fn take_pending_registered_save(
+        &mut self,
+        launch: &ManagedLaunch,
+        task: &TaskId,
+    ) -> io::Result<PendingRegisteredSave> {
+        if !self.pending_registered_save.as_ref().is_some_and(|pending| pending.matches(launch, task)) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        self.pending_registered_save.take().ok_or(io::ErrorKind::PermissionDenied.into())
+    }
+
+    /// Poll the exact in-flight Save. Invoke the task owner's consumer on the
+    /// verified reply's Workspace turn, after checking the original offer again.
     pub(super) fn poll_registered_save<T>(
         &mut self,
         workspace: &mut Workspace,
@@ -443,25 +475,27 @@ impl Desktop {
         verify_live: impl Fn(&ManagedLaunch, &Subject, &Subject) -> io::Result<()>,
         consume: impl FnOnce(&mut Workspace, &RegisteredSave<ManagedLaunch>, &TaskId) -> io::Result<T>,
     ) -> io::Result<Option<T>> {
-        if !self.pending_registered_save.as_ref().is_some_and(|pending| {
-            pending.launch.same_launch(launch) && pending.task == *task
-        }) {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
-        let pending = self.pending_registered_save.take().ok_or(io::ErrorKind::PermissionDenied)?;
+        let pending = self.take_pending_registered_save(launch, task)?;
         match self.poll_managed_task_binding(&pending.app, launch, task, |live, original| {
             pending.read_approval(workspace, live, original, &verify_live)
-        })? {
-            None => {
+        }) {
+            Ok(None) => {
                 self.pending_registered_save = Some(pending);
                 Ok(None)
             }
-            Some(()) => {
-                self.registered_child(&pending.app, launch)?;
-                pending.read_approval(workspace, launch, task, &verify_live)
-                    .ok_or(io::ErrorKind::PermissionDenied)?;
-                consume(workspace, &pending.binding, task).map(Some)
+            Ok(Some(())) => {
+                let verified = self.registered_child(&pending.app, launch).and_then(|_| {
+                    pending.read_approval(workspace, launch, task, &verify_live)
+                        .ok_or(io::ErrorKind::PermissionDenied.into())
+                });
+                if let Err(error) = verified {
+                    return Err(pending.abandon_after_error(workspace, error));
+                }
+                // The callback can fail after admission. It owns reconciliation
+                // of that original ID; the pending-proof cleanup stops here.
+                consume(workspace, &pending.binding, pending.binding.task_id()).map(Some)
             }
+            Err(error) => Err(pending.abandon_after_error(workspace, error)),
         }
     }
 }
