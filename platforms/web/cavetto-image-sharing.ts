@@ -28,7 +28,10 @@ interface HostEvent {
   readonly origin_node_id?: number | null;
 }
 
+type ShareOutcome = "sent" | "cancelled" | "unconfirmed";
+
 interface SharingProjection {
+  readonly outcome?: ShareOutcome;
   readonly selection?: {
     readonly id: string;
     readonly selectionId: string;
@@ -83,6 +86,7 @@ export function createImageShareAdapter(host: ShareHost): ImageShareAdapter {
   let selecting = false;
   let selected: Selection | undefined;
   let pending: PendingShare | undefined;
+  let outcome: ShareOutcome | undefined;
 
   function readSource(): ShareSource | undefined {
     return selecting || host.lifetime.aborted ? undefined : host.readSelection();
@@ -107,6 +111,7 @@ export function createImageShareAdapter(host: ShareHost): ImageShareAdapter {
     if (!selected) return;
     selected = undefined;
     pending = undefined;
+    outcome = undefined;
     sender.select();
   }
   host.lifetime.addEventListener("abort", invalidate, { once: true });
@@ -131,8 +136,11 @@ export function createImageShareAdapter(host: ShareHost): ImageShareAdapter {
       if (host.lifetime.aborted) return;
       const current = currentSelection();
       if (!current) return {};
-      return { selection: { id: current.source.id, selectionId: current.selectionId,
-        selectionGeneration: generation, ...(pending && { requestId: pending.requestId }) } };
+      return {
+        selection: { id: current.source.id, selectionId: current.selectionId,
+          selectionGeneration: generation, ...(pending && { requestId: pending.requestId }) },
+        ...(outcome && { outcome }),
+      };
     },
     invalidate,
     async dispatch(owner, events, request, gesture) {
@@ -171,6 +179,7 @@ export function createImageShareAdapter(host: ShareHost): ImageShareAdapter {
         if (!pending || action.requestId !== pending.requestId || button !== "image-share-board-cancel-" + key + "-" + pending.requestId
           || !hasFields(action, "action", "selectionId", "selectionGeneration", "requestId")) return "rejected";
         pending = undefined;
+        outcome = "cancelled";
         sender.cancel();
         return "handled";
       }
@@ -178,11 +187,16 @@ export function createImageShareAdapter(host: ShareHost): ImageShareAdapter {
         || !hasFields(action, "action", "selectionId", "selectionGeneration")) return "rejected";
       const operation = { selection: current, requestId: crypto.randomUUID(), gesture };
       pending = operation;
+      outcome = undefined;
       // Return control while the trusted confirmation is open, so cancellation can dispatch.
-      void sender.send().then(() => {
+      void sender.send().then(result => {
         if (pending !== operation) return;
         pending = undefined;
-        if (!host.lifetime.aborted) host.wake();
+        if (host.lifetime.aborted) return;
+        if (currentSelection() === operation.selection) {
+          outcome = result === "sent" || result === "cancelled" ? result : "unconfirmed";
+        }
+        host.wake();
       });
       return "handled";
     },

@@ -7,6 +7,7 @@ import { BoardList } from "./board-list.ts";
 import { BoardArticleEditor, type BoardArticleEdit } from "./board-article-editor.tsx";
 import { BoardDocumentTransport } from "./board-document-transport.ts";
 import { receiveFilesTextSnapshot, type FilesTextSnapshot } from "./board-files-share-receiver.ts";
+import type {HistoryTextSnapshot} from "./history-item-sender.ts";
 import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 
 interface BoardItem {
@@ -20,6 +21,10 @@ interface BoardItem {
   metadataTruncated?: boolean;
 }
 
+type SharedSnapshot =
+  | {kind:"image-item"; snapshotId:string; preview:string; bytes:number}
+  | (HistoryTextSnapshot & {snapshotId:string});
+
 interface BoardState {
   items: BoardItem[];
   view?: BoardListProjection;
@@ -30,6 +35,10 @@ interface BoardState {
   articleEdit?: BoardArticleEdit;
   fileSnapshots?: readonly unknown[];
   fileSnapshotError?: string;
+  boardImages?: readonly string[];
+  boardHistory?: readonly string[];
+  boardSnapshot?: SharedSnapshot;
+  boardItemError?: string;
   excerpt?: {id:string; offset:number; next:number; total:number; text:string};
 }
 
@@ -229,6 +238,42 @@ start<BoardState>({ items: [] }, (incoming, request) => {
           )}</Show>
         </column>
       </Show>
+      <Show when={state().boardItemError}>
+        <label id="board-shared-item-error" role="status">{state().boardItemError}</label>
+      </Show>
+      <For each={[
+        {kind:"image-item", heading:"Shared images", ids:state().boardImages},
+        {kind:"history-text", heading:"Shared history", ids:state().boardHistory},
+      ]}>{group => (
+        <Show when={group.ids?.length}>
+          <column id={`board-shared-${group.kind}`} gap={8} minWidth={0}>
+            <Heading level={2}>{group.heading}</Heading>
+            <row gap={8} flexWrap={true}>
+              <For each={group.ids}>{(id, index) => (
+                <Action id={`board-snapshot-${group.kind}-${id}`} compact
+                  onClick={() => request("board_open_snapshot", {kind:group.kind, id})}>
+                  {group.kind === "image-item" ? `Open image ${index() + 1}` : `Open history item ${index() + 1}`}
+                </Action>
+              )}</For>
+            </row>
+          </column>
+        </Show>
+      )}</For>
+      <Show when={state().boardSnapshot} keyed>{snapshot => (
+        <column gap={8} minWidth={0}>
+          {snapshot.kind === "image-item" ? (
+            <image id="board-shared-image" src={snapshot.preview} alt="Shared image" width="full" height={240} fit="contain" />
+          ) : (
+            <>
+              <label id="board-shared-history-text" width="full" selectable>{snapshot.text}</label>
+              <label id="board-shared-history-details" width="full" selectable>
+                {`${snapshot.source.ownerId} · ${snapshot.source.state} · ${new Date(snapshot.source.capturedAt).toLocaleString()}`}
+              </label>
+            </>
+          )}
+          <Action id="board-close-snapshot" quiet onClick={() => request("board_close_snapshot")}>Close shared item</Action>
+        </column>
+      )}</Show>
       <Show when={!state().unavailable} fallback={
         <column gap={10} minWidth={0} background={theme().group} padding={16} radius={12}>
           <label id="board-unavailable" color={theme().bad}>
@@ -395,4 +440,4 @@ start<BoardState>({ items: [] }, (incoming, request) => {
       /^(Invalid collection|Unknown or unreadable collection format|Unknown collection|Collection exceeds|Collection entry changed|Collection transaction expired or changed|A collected snapshot changed identity)/.test(error.message))) return null;
     throw error;
   }
-},board_list_protocol:()=>({version:1}),board_file_text_protocol:()=>({version:1})});
+},board_list_protocol:()=>({version:1}),board_file_text_protocol:()=>({version:1}),board_item_protocol:()=>({version:1})});

@@ -109,6 +109,7 @@ test("only the direct Images share action opens one confirmation for the selecte
   approve(0);
   await completed.promise;
   assert.equal(selection().requestId, undefined);
+  assert.equal(adapter.projection()?.outcome, "sent");
   assert.equal(deliveries.length, 1);
   assert.deepEqual(duplicateClaims, [false]);
   const item = deliveries[0];
@@ -124,6 +125,7 @@ test("an expired input gesture produces no confirmation or delivery", async () =
   assert.equal(await adapter.dispatch(5, [click(button)], action, () => false), "handled");
   await completed.promise;
   assert.equal(selection().requestId, undefined);
+  assert.equal(adapter.projection()?.outcome, "cancelled");
   assert.deepEqual(confirmations, []);
   assert.deepEqual(deliveries, []);
 });
@@ -138,7 +140,9 @@ test("cancellation binds to the currently projected request and late consent del
   const cancel = { ...action, action: "images_cancel_share", requestId };
   assert.equal(await adapter.dispatch(5, [click(cancelButton)], cancel), "handled");
   assert.equal(confirmations[0]?.signal.aborted, true);
+  assert.equal(adapter.projection()?.outcome, "cancelled");
   assert.equal(await adapter.dispatch(5, [click(button)], action, trusted), "handled");
+  assert.equal(adapter.projection()?.outcome, undefined);
   assert.notEqual(selection().requestId, requestId);
   assert.equal(await adapter.dispatch(5, [click(cancelButton)], cancel), "rejected");
   approve(0, "cancelled");
@@ -146,6 +150,7 @@ test("cancellation binds to the currently projected request and late consent del
   approve(1, "current");
   await completed.promise;
   assert.deepEqual(deliveries.map(item => item.snapshotId), ["current"]);
+  assert.equal(adapter.projection()?.outcome, "sent");
 });
 
 test("a public reselection retires the old binding before awaiting the legacy host update", async () => {
@@ -200,6 +205,7 @@ for (const [change, next] of Object.entries(changedSources)) {
     write.resolve();
     await completed.promise;
     assert.deepEqual(deliveries, []);
+    assert.equal(adapter.projection()?.outcome, undefined);
     assert.equal(await adapter.dispatch(5, [click(button)], action, trusted), "rejected");
   });
 }
