@@ -5,7 +5,7 @@
 mod access;
 use super::{BundleSource, Runtime, Workspace};
 use access::Selection;
-use crate::desktop::managed::ManagedApp;
+use crate::desktop::managed::{ManagedApp, ManagedAppExit, RetiredLaunch};
 use cavetto_core::install::AppCatalog;
 use cavetto_foundation::{DesktopContext, DesktopRequest, InstalledSummary};
 use cavetto_scene_mutation::contract::HostEvent;
@@ -13,7 +13,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io,
     path::{Path, PathBuf},
-    process::{Child, Command, ExitStatus},
+    process::{Child, Command},
     sync::Arc,
     thread::{Builder, JoinHandle},
     time::{Duration, Instant},
@@ -55,10 +55,12 @@ enum DesktopChild {
 }
 
 impl DesktopChild {
-    fn poll_exit(&mut self) -> io::Result<Option<ExitStatus>> {
+    fn poll_exit(&mut self) -> io::Result<Option<ManagedAppExit>> {
         match self {
-            Self::Manager(child) => child.try_wait(),
-            Self::Installed(app) => app.poll_exit().map(|exit| exit.map(|exit| exit.status)),
+            Self::Manager(child) => child.try_wait().map(|status| {
+                status.map(|status| ManagedAppExit { status, retired: None })
+            }),
+            Self::Installed(app) => app.poll_exit(),
         }
     }
 }
@@ -71,6 +73,7 @@ pub(super) struct Desktop {
     scanning: Option<JoinHandle<Scan>>,
     next_scan: Instant,
     children: BTreeMap<Option<String>, DesktopChild>,
+    retired_children: BTreeMap<String, RetiredLaunch>,
     next_poll: Instant,
 }
 
@@ -108,6 +111,7 @@ impl Desktop {
             scanning: None,
             next_scan: Instant::now(),
             children: BTreeMap::new(),
+            retired_children: BTreeMap::new(),
             next_poll: Instant::now(),
         }
     }
@@ -275,6 +279,24 @@ impl Desktop {
         Ok(())
     }
 
+    fn poll_children(&mut self, now: Instant) -> bool {
+        let mut failed = false;
+        self.children.retain(|id, child| {
+            match child.poll_exit() {
+                Ok(None) => return true,
+                Ok(Some(exit)) if exit.status.success() => {
+                    if let (Some(id), Some(proof)) = (id, exit.retired) {
+                        self.retired_children.insert(id.clone(), proof);
+                    }
+                }
+                Ok(Some(_)) | Err(_) => failed = true,
+            }
+            self.next_scan = now;
+            false
+        });
+        failed
+    }
+
     // Return the time until the next pending job. A workspace with no open
     // child and a hidden Apps tab sleeps on its command queue indefinitely.
     pub(super) fn tick(
@@ -290,15 +312,7 @@ impl Desktop {
         if !self.children.is_empty() {
             if now >= self.next_poll {
                 let previous = self.children.len();
-                let mut failed = false;
-                self.children.retain(|_, child| match child.poll_exit() {
-                    Ok(None) => true,
-                    result => {
-                        self.next_scan = now;
-                        failed |= !matches!(result, Ok(Some(status)) if status.success());
-                        false
-                    }
-                });
+                let failed = self.poll_children(now);
                 self.next_poll = now + APP_POLL;
                 if previous != self.children.len() {
                     self.refresh(workspace, rt, None)?;
@@ -335,6 +349,10 @@ impl Desktop {
             // view. Retry a failed publication with the next read-only scan.
             self.catalog = Arc::default();
             self.refresh(workspace, rt, Some((installed, incomplete)))?;
+            if !incomplete {
+                let installed: BTreeSet<&str> = next.entries().map(|(app, _)| app.id.as_str()).collect();
+                self.retired_children.retain(|id, _| installed.contains(id.as_str()));
+            }
             self.catalog = Arc::new(next);
         }
         if workspace.apps_visible() {
