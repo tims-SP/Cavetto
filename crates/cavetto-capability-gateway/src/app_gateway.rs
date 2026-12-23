@@ -13,6 +13,9 @@ use std::path::Path;
 use std::sync::Arc;
 use uuid::Uuid;
 
+mod source_consent;
+use source_consent::SourceConsents;
+
 pub struct AppGateway {
     ctx: ExecutionContext,
     permissions: Arc<DynamicPermissionEngine>,
@@ -55,6 +58,7 @@ struct State {
     os_denied: BTreeSet<String>,
     // Rotated on withdrawal. A later re-grant cannot revive a stale OS prompt.
     picker_lease: Arc<()>,
+    source_consents: Option<SourceConsents>,
     // Release the installation lock only after dropping its resources.
     installation: Option<FileLock>,
     closed: bool,
@@ -220,13 +224,14 @@ impl AppGateway {
             Some(grants),
             Some(lock),
             credential_owner,
+            declarations.iter().any(|id| id == crate::CAP_NET_HTTP),
         )
     }
 
     /// A staged source generation cannot inherit durable grants from a VM
     /// running alongside it. The host supplies the private storage root.
     pub fn session(storage: std::path::PathBuf, generation: &str) -> Result<Self, String> {
-        Self::bind(storage, generation, None, None, None).map_err(|error| error.to_string())
+        Self::bind(storage, generation, None, None, None, false).map_err(|error| error.to_string())
     }
 
     pub fn permissions(&self) -> &Arc<DynamicPermissionEngine> {
@@ -243,6 +248,7 @@ impl AppGateway {
         grants: Option<std::path::PathBuf>,
         installation: Option<FileLock>,
         credential_owner: Option<&str>,
+        source_http_declared: bool,
     ) -> io::Result<Self> {
         if generation.trim().is_empty() {
             return Err(io::Error::new(
@@ -273,6 +279,7 @@ impl AppGateway {
                 resources: BTreeMap::new(),
                 os_denied: BTreeSet::new(),
                 picker_lease: Arc::new(()),
+                source_consents: source_http_declared.then(SourceConsents::default),
                 installation,
                 closed: false,
             }),
@@ -541,6 +548,11 @@ impl AppGateway {
             .map_err(|error| error.to_string());
         if capability == "file.picker" {
             state.picker_lease = Arc::new(());
+        }
+        if capability == crate::CAP_NET_HTTP {
+            if let Some(sources) = state.source_consents.as_mut() {
+                sources.revoke_all();
+            }
         }
         let retired = state.resources.remove(capability);
         if let Some(released) = &retired {
