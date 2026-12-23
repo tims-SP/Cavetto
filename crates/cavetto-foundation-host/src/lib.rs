@@ -2260,6 +2260,11 @@ impl Workspace {
         use Action::*;
         self.access.dismiss();
         self.books_update_review = None;
+        // A renewed grant can reload Books state before dispatch.
+        let selected_excerpt = match (owner, &action) {
+            (BOOKS, BooksExport { index }) => self.media.books.export_snapshot(*index),
+            _ => None,
+        };
         let operation = self.storage_for_action(owner, &action)?;
         match (owner, action) {
             (SHELL, DismissProviderAccess {}) if self.apps_visible() => {
@@ -2718,8 +2723,53 @@ impl Workspace {
                 self.active = BOARD;
             }
             (BOOKS, BooksExport { index }) => {
-                let business = self.core.data_dir(&self.apps[&BOOKS].subject)?;
-                self.media.books.export(&self.core, &business, index)?;
+                let excerpt = selected_excerpt.ok_or("excerpt unavailable")?;
+                let lease = operation.ok_or(provider_storage::DENIED)?;
+                let app = &self.apps[&BOOKS];
+                let subject = &app.subject;
+                let target = app.target;
+                let generation = runtime.subject(target)?.clone();
+                let business = self.core.data_dir(subject)?;
+                let check = |runtime: &Runtime, books: &BooksState| -> Result<(), String> {
+                    let authorized = || {
+                        lease.permits(subject)
+                            && runtime.subject(target).is_ok_and(|live| live == &generation)
+                    };
+                    if !authorized() {
+                        return Err(provider_storage::DENIED.into());
+                    }
+                    books.check_export_snapshot(&business, index, &excerpt)?;
+                    authorized().then_some(()).ok_or_else(|| provider_storage::DENIED.into())
+                };
+
+                check(runtime, &self.media.books)?;
+                // Confirm the public operation with synthetic data before sending the selection.
+                const PROBE_TEXT: &str = "Cavetto Books export probe";
+                let probe = json!({"type":"book_export_excerpt","value":{
+                    "title":"", "chapter":"", "passage":"1", "revision":"0".repeat(64),
+                    "text":PROBE_TEXT,
+                }});
+                if !runtime.message(target, &probe).is_ok_and(|reply| {
+                    reply.as_str().is_some_and(|text| {
+                        text.strip_prefix(PROBE_TEXT).is_some_and(|rest| rest.starts_with('\n'))
+                    })
+                }) {
+                    return Err("Open the current Books interface to export this excerpt.".into());
+                }
+
+                check(runtime, &self.media.books)?;
+                let message = json!({"type":"book_export_excerpt","value":{
+                    "title":excerpt.title, "chapter":excerpt.chapter,
+                    "passage":excerpt.passage.to_string(), "revision":excerpt.revision,
+                    "text":excerpt.text,
+                }});
+                let reply = runtime.message(target, &message)?;
+                check(runtime, &self.media.books)?;
+                let text = reply.as_str().filter(|text| !text.is_empty())
+                    .ok_or("Could not format the saved excerpt.")?;
+                self.media.books.export_formatted(&self.core, &business, text.as_bytes(), |books| {
+                    check(runtime, books)
+                })?;
                 self.status = format!("Books · {}", self.media.books.status);
             }
             (BOOKS, BooksRemove { id }) => {
@@ -2992,6 +3042,136 @@ impl Workspace {
 
 #[cfg(test)]
 mod permissions;
+
+#[cfg(test)]
+mod books_export_tests {
+    use super::*;
+
+    fn sources() -> Result<Sources, String> {
+        let script = r#"
+            cavettoEmit(JSON.stringify([
+                ["create",1,"fragment","",""], ["create",2,"element","button",""],
+                ["attr",2,"id","books"], ["insert",1,2,null]
+            ]));
+            let refuse = false;
+            const messages = [];
+            globalThis.__cavettoReceive = ({type,value}) => {
+                if (type === "test_messages") return JSON.stringify(messages);
+                if (type === "test_refuse") { refuse = true; return "null"; }
+                if (type !== "book_export_excerpt") return "null";
+                const {title, chapter, passage, revision, text} = value;
+                messages.push({keys:Object.keys(value).sort(), text, passage});
+                if (refuse) return "null";
+                return JSON.stringify(text + "\n\n— " + title + " · " + chapter +
+                    " · passage " + passage + " · SHA-256 " + revision + "\n");
+            };
+        "#;
+        let manifest = json!({
+            "artifact_id": "books:release",
+            "artifact_digest": sha256_hex(script.as_bytes()),
+        });
+        let mut sources = permissions::dashboard_sources();
+        sources.bundles[BOOKS] = Bundle::from_trusted_manifest(&manifest.to_string(), script.into())?;
+        Ok(sources)
+    }
+
+    #[test]
+    fn native_books_export_without_marker_keeps_legacy_bytes() -> Result<(), String> {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let spaces = Workspace::native_spaces(home.clone(), temp.path().join("system"))?;
+        let mut runtime = Runtime::new_with_spaces(spaces.clone(), std::time::Duration::from_secs(30))?;
+        let mut initial = Workspace::start_with_spaces(&mut runtime, sources()?, spaces.clone())?;
+        fs::write(home.join("source.txt"), "Synthetic source").unwrap();
+        initial.apply(&mut runtime, SHELL, Action::Books)?;
+        initial.apply(&mut runtime, BOOKS, Action::BooksImport { path: "source.txt".into() })?;
+        let state = initial.provider_payload(BOOKS)?.ok_or("missing Books projection")?;
+        initial.apply(&mut runtime, BOOKS, Action::BooksAnnotation {
+            id: state["current"]["id"].as_str().ok_or("missing book id")?.into(),
+            revision: state["current"]["revision"].as_str().ok_or("missing book revision")?.into(),
+            position: 0,
+            expected: Value::Null,
+            value: json!({"note":"private annotation fixture"}),
+        })?;
+
+        // Populate the historical index shape before the production host reloads it.
+        let business = initial.core.data_dir(&initial.apps[&BOOKS].subject)?;
+        let index = business.join("books.json");
+        let mut legacy: Value = serde_json::from_slice(&fs::read(&index).unwrap()).unwrap();
+        let unit = "第一行\r\n第二行 e\u{301} 🙂";
+        let text = unit.repeat((512 * 1024) / unit.len() + 1);
+        let revision = "a".repeat(64);
+        legacy["excerpts"] = json!([{
+            "title": "旧书 \"原题\" 🙂", "chapter": "旧章", "passage": 1,
+            "revision": revision, "text": text,
+        }]);
+        fs::write(&index, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        initial.close(&mut runtime);
+
+        let mut app = Workspace::start_with_spaces(&mut runtime, sources()?, spaces)?;
+        app.apply(&mut runtime, SHELL, Action::Books)?;
+        app.apply(&mut runtime, BOOKS, Action::BooksExport { index: 0 })?;
+
+        let expected = format!(
+            "{text}\n\n— 旧书 \"原题\" 🙂 · 旧章 · passage 1 · SHA-256 {revision}\n"
+        );
+        assert_eq!(expected.len(), 524_417);
+        let digest = sha256_hex(expected.as_bytes());
+        let relative = format!("Documents/books/excerpt-{}.md", &digest[..12]);
+        let file = home.join(&relative);
+        assert_eq!(fs::read(&file).unwrap(), expected.as_bytes());
+        let checkpoint: Value = serde_json::from_slice(&fs::read(&index).unwrap()).unwrap();
+        assert_eq!(checkpoint["receipt"], json!({
+            "status": "saved", "file": relative, "bytes": expected.len(), "sha256": digest,
+        }));
+        assert_eq!(checkpoint["excerpts"], legacy["excerpts"]);
+        assert_eq!(checkpoint["annotations"], legacy["annotations"]);
+
+        let target = app.apps[&BOOKS].target;
+        let captured = runtime.message(target, &json!({"type":"test_messages"}))?;
+        let keys = ["chapter", "passage", "revision", "text", "title"];
+        assert_eq!(captured, json!([
+            {"keys": keys, "text": "Cavetto Books export probe", "passage": "1"},
+            {"keys": keys, "text": text, "passage": "1"},
+        ]));
+
+        let owner = app.apps[&BOOKS].subject.clone();
+        app.core.gateway(&owner)?.revoke(owner.generation(), "storage.app")?;
+        let mut replaced = checkpoint;
+        replaced["excerpts"][0]["text"] = json!("replacement at the same index");
+        let replaced = serde_json::to_vec(&replaced).unwrap();
+        fs::write(&index, &replaced).unwrap();
+        app.core.gateway(&owner)?.grant(owner.generation(), "storage.app",
+            serde_json::from_value(json!({"kind":"session"})).unwrap())?;
+        assert_eq!(
+            app.apply(&mut runtime, BOOKS, Action::BooksExport { index: 0 }).unwrap_err(),
+            "excerpt changed",
+        );
+
+        let target = app.apps[&BOOKS].target;
+        runtime.message(target, &json!({"type":"test_refuse"}))?;
+        assert_eq!(
+            app.apply(&mut runtime, BOOKS, Action::BooksExport { index: 0 }).unwrap_err(),
+            "Open the current Books interface to export this excerpt.",
+        );
+        let messages = runtime.message(target, &json!({"type":"test_messages"}))?;
+        assert_eq!(messages.as_array().unwrap().len(), 3);
+        assert_eq!(messages[2], captured[0]);
+
+        app.core.gateway(&owner)?.revoke(owner.generation(), "storage.app")?;
+        assert_eq!(
+            app.apply(&mut runtime, BOOKS, Action::BooksExport { index: 0 }).unwrap_err(),
+            provider_storage::DENIED,
+        );
+        assert_eq!(runtime.message(target, &json!({"type":"test_messages"}))?, messages);
+        assert_eq!(fs::read(&index).unwrap(), replaced);
+        assert_eq!(fs::read(&file).unwrap(), expected.as_bytes());
+        assert_eq!(fs::read_dir(home.join("Documents/books")).unwrap().count(), 1);
+        app.close(&mut runtime);
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod android_images_upgrade_tests;
 
