@@ -15,6 +15,25 @@ recovery = import_module("run-linux-board-recovery")
 access = import_module("run-linux-connections")
 
 
+def read_reference_ids(raw, expected, stage):
+    """Validate the complete article-only index before projecting IDs for the report."""
+    def unique_fields(pairs):
+        fields = dict(pairs)
+        require(len(fields) == len(pairs), f"{stage}: duplicate Board index field")
+        return fields
+
+    actual = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields)
+    if isinstance(actual, dict):
+        # The fixture owns exactly these articles. Do not filter out other
+        # entry kinds or fields before checking identity and order.
+        document = {"version": 2, "entries": [{"kind": "article", "id": digest} for digest in expected]}
+        require(type(actual.get("version")) is int and actual == document,
+                f"{stage}: unexpected Board references, expected ordered article IDs {expected}")
+        return [entry["id"] for entry in actual["entries"]]
+    require(actual == expected, f"{stage}: unexpected Board references, expected ordered article IDs {expected}")
+    return actual
+
+
 def drive(options, env, *, host, cli, storage, read_file, **_):
     title, link = "Project log", "https://example.org/issue"
     bodies = ("First entry. Original text.", "First entry. Revised text.")
@@ -33,8 +52,7 @@ def drive(options, env, *, host, cli, storage, read_file, **_):
     index = storage.parents[1] / "sandboxes" / key / "business" / "board.json"
 
     def check(stage, expected, exports):
-        actual = json.loads(index.read_bytes())
-        require(actual == expected, f"{stage}: unexpected Board references {actual}")
+        actual = read_reference_ids(index.read_bytes(), expected, stage)
         require(sorted(p.relative_to(storage).as_posix() for p in storage.rglob("*.txt"))
                 == sorted(files[:exports]), f"{stage}: unexpected exports")
         for i in range(exports):
