@@ -18,6 +18,10 @@ use std::time::{Duration, Instant, SystemTime};
 use tempfile::NamedTempFile;
 use uuid::Uuid;
 
+pub mod admission;
+
+use admission::{current_authority, AdmissionStore, VerifyAuthority};
+
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ACTIVE: usize = 4;
 const MAX_TASKS: usize = 128;
@@ -161,6 +165,8 @@ struct Record {
     provider: Owner,
     created: SystemTime,
     snapshot: Snapshot,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    admission_authority: Option<[u8; 16]>,
 }
 
 #[cfg(unix)]
@@ -535,14 +541,135 @@ impl Tasks {
         Ok(record)
     }
 
+    /// Persist an ID before delivery. The owner must retain this ID and both
+    /// participants must commit their cursor before acceptance can enable work.
+    ///
+    /// # Errors
+    /// Denies expired authority or a failed reservation.
+    pub fn reserve_admission(
+        &mut self,
+        caller: &Subject,
+        provider: &Subject,
+        verify: &VerifyAuthority<'_>,
+    ) -> Result<TaskId, String> {
+        AdmissionStore(&self.root).reserve(caller, provider, verify)
+    }
+
+    /// Check a known reservation and get the requester's initial terminal cursor.
+    ///
+    /// # Errors
+    /// Rejects unrelated subjects, unusable IDs, and changed authority.
+    pub fn admission_cursor(
+        &self,
+        requester: &Subject,
+        id: &TaskId,
+        caller: &Subject,
+        provider: &Subject,
+        verify: &VerifyAuthority<'_>,
+    ) -> Result<TaskCursor, String> {
+        if requester != caller && requester != provider {
+            return Err("task admission denied".into());
+        }
+        AdmissionStore(&self.root).verify(id, caller, provider, verify)?;
+        Ok(TaskCursor::new(requester, id, false))
+    }
+
+    /// Accept the original ID once. The adapter resolves `provider` from the
+    /// authenticated invoker and serializes admission with grant changes.
+    ///
+    /// # Errors
+    /// An uncertain or failed acceptance requires read-only reconciliation.
+    /// Only a successful acceptance can enable the original work once.
+    pub fn accept_admission(
+        &mut self,
+        id: &TaskId,
+        caller: &Subject,
+        provider: &Subject,
+        total: usize,
+        verify: &VerifyAuthority<'_>,
+    ) -> Result<(), String> {
+        let authority = AdmissionStore(&self.root).consume(id, caller, provider, verify)?;
+        self.record_acceptance(id, caller, provider, total, Some(authority))?;
+        Ok(())
+    }
+
+    /// Read a missed terminal result and the cursor to commit on consumption.
+    /// No producer call or journal write occurs. An unchanged cursor can
+    /// recover the same uncommitted result after another disconnect.
+    ///
+    /// # Errors
+    /// Denies invalid checkpoints, other subjects, and changed authority.
+    pub fn read_admission_result(
+        &self,
+        requester: &Subject,
+        id: &TaskId,
+        committed: &TaskCursor,
+        caller: &Subject,
+        provider: &Subject,
+        verify: &VerifyAuthority<'_>,
+    ) -> Result<Option<(Snapshot, TaskCursor)>, String> {
+        if requester != caller && requester != provider {
+            return Err("task admission denied".into());
+        }
+        let authority = current_authority(caller, provider, verify)?;
+        let job = self.jobs.get(id).ok_or("task unavailable: RESYNC_REQUIRED")?;
+        {
+            let record = job.record.lock().unwrap();
+            if record.admission_authority != Some(authority)
+                || !record.caller.matches(caller, false)
+                || !record.provider.matches(provider, false)
+            {
+                return Err("task admission denied".into());
+            }
+        }
+        let mut watch = Self::resume_watch(Self::watch_job(requester, job), id, committed)?;
+        watch
+            .take_initial()?
+            .map(|result| Ok((result, watch.cursor()?)))
+            .transpose()
+    }
+
+    /// Discard a pending reservation belonging to the current caller installation.
+    ///
+    /// # Errors
+    /// Denies other subjects, unknown IDs, or a failed removal.
+    pub fn discard_admission(&mut self, id: &TaskId, caller: &Subject) -> Result<(), String> {
+        AdmissionStore(&self.root).discard(id, caller)
+    }
+
     fn admit(
         &mut self,
         caller: &Subject,
         provider: &Subject,
         len: usize,
     ) -> Result<(TaskId, Arc<Job>), String> {
+        let id = TaskId(Uuid::new_v4().to_string());
+        let job = self.record_acceptance(&id, caller, provider, len, None)?;
+        // A worker slot has been reserved. Mark the operation running before
+        // making it possible to request cancellation.
+        job.advance(0);
+        Ok((id, job))
+    }
+
+    fn record_acceptance(
+        &mut self,
+        id: &TaskId,
+        caller: &Subject,
+        provider: &Subject,
+        len: usize,
+        admission_authority: Option<[u8; 16]>,
+    ) -> Result<Arc<Job>, String> {
         if !caller.is_live() || !provider.is_live() || len > MAX_BYTES {
             return Err("retired participant or payload too large".into());
+        }
+        if self.jobs.contains_key(id)
+            || self
+                .root
+                .join(format!("{}.json", id.0))
+                .try_exists()
+                .map_err(|e| e.to_string())?
+        {
+            return Err("task ID already in use".into());
         }
         self.workers.retain(|_, worker| !worker.is_finished());
         if self.workers.len() >= MAX_ACTIVE {
@@ -568,7 +695,6 @@ impl Tasks {
                 .map_err(|e| e.to_string())?;
             self.jobs.remove(&oldest);
         }
-        let id = TaskId(Uuid::new_v4().to_string());
         let record = Record {
             caller: Owner::new(caller),
             provider: Owner::new(provider),
@@ -580,14 +706,12 @@ impl Tasks {
                 total: len as u64,
                 status: Status::Accepted,
             },
+            admission_authority,
         };
         record.persist(&self.root).map_err(|e| e.to_string())?;
         let job = Job::new(record);
-        // A worker slot has been reserved. Mark the operation running before
-        // making it possible to request cancellation.
-        job.advance(0);
         self.jobs.insert(id.clone(), job.clone());
-        Ok((id, job))
+        Ok(job)
     }
 
     pub fn save(
@@ -665,7 +789,8 @@ impl Tasks {
             .jobs
             .get(id)
             .ok_or("task unavailable: RESYNC_REQUIRED")?;
-        if !who.is_live() || !job.record.lock().unwrap().permits(who) {
+        let record = job.record.lock().unwrap();
+        if !who.is_live() || record.admission_authority.is_some() || !record.permits(who) {
             return Err("task access denied".into());
         }
         Ok(job)
@@ -682,8 +807,7 @@ impl Tasks {
             .values()
             .filter_map(|job| {
                 let record = job.record.lock().unwrap();
-                record
-                    .permits(who)
+                (record.admission_authority.is_none() && record.permits(who))
                     .then(|| (record.created, record.snapshot.clone()))
             })
             .collect();
@@ -702,14 +826,17 @@ impl Tasks {
     }
 
     pub fn watch(&self, who: &Subject, id: &TaskId) -> Result<Watch, String> {
-        let job = self.lookup(who, id)?;
+        Ok(Self::watch_job(who, self.lookup(who, id)?))
+    }
+
+    fn watch_job(who: &Subject, job: &Arc<Job>) -> Watch {
         let initial = job.record.lock().unwrap().snapshot.clone();
-        Ok(Watch {
+        Watch {
             who: who.clone(),
             job: job.clone(),
             seen: initial.revision,
             first: Some(initial),
-        })
+        }
     }
 
     /// Resume observation after a consumer checkpoint. Recheck the live
@@ -721,7 +848,11 @@ impl Tasks {
     /// Denies stale authority. Expired, mismatched or ahead-of-stream
     /// checkpoints require a fresh snapshot (`RESYNC_REQUIRED`).
     pub fn resume(&self, who: &Subject, id: &TaskId, cursor: &TaskCursor) -> Result<Watch, String> {
-        let mut watch = self.watch(who, id)?;
+        Self::resume_watch(self.watch(who, id)?, id, cursor)
+    }
+
+    fn resume_watch(mut watch: Watch, id: &TaskId, cursor: &TaskCursor) -> Result<Watch, String> {
+        let who = &watch.who;
         let initial = watch
             .first
             .as_ref()
