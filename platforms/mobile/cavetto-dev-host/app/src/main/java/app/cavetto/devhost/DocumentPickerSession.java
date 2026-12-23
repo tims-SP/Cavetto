@@ -24,7 +24,7 @@ public final class DocumentPickerSession extends Fragment {
     private static native void registerHost(String cacheRoot);
     private static native boolean complete(long id, String path, boolean failed);
     private long ticket;
-    private boolean resultReceived;
+    private final DocumentPickerResult resultReceipt = new DocumentPickerResult(false);
     private boolean handedOff;
     private volatile boolean closed;
     private File allocation, staged;
@@ -56,18 +56,17 @@ public final class DocumentPickerSession extends Fragment {
         super.onCreate(state);
         if (state != null || pending != this || ticket == 0) { cancel(); return; }
         try {
-            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
-                    .addCategory(Intent.CATEGORY_OPENABLE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivityForResult(intent, 1);
+            startActivityForResult(resultReceipt.intent(), 1);
         } catch (RuntimeException error) { fail(); }
     }
     @Override public void onActivityResult(int request, int result, Intent data) {
-        if (request != 1 || pending != this || closed || resultReceived) return;
-        resultReceived = true;
-        if (result == Activity.RESULT_CANCELED) { finishWithoutFile(false); return; }
-        Uri uri = data == null ? null : data.getData();
-        if (result != Activity.RESULT_OK || uri == null || !"content".equals(uri.getScheme())) { fail(); return; }
+        if (request != 1 || pending != this || closed) return;
         Activity activity = getActivity();
+        DocumentPickerResult.Receipt receipt = resultReceipt.take(activity, result, data);
+        if (receipt == null) return;
+        if (receipt.status == DocumentPickerResult.Status.CANCELLED) { finishWithoutFile(false); return; }
+        if (receipt.status == DocumentPickerResult.Status.FAILED) { fail(); return; }
+        Uri uri = receipt.documents.get(0);
         if (activity == null || activity != owner.get() || activity.isFinishing()) { fail(); return; }
         new Thread(() -> copy(activity, uri), "cavetto-saf-copy").start();
     }
@@ -113,6 +112,7 @@ public final class DocumentPickerSession extends Fragment {
     private synchronized void cancel() {
         if (closed) return;
         closed = true;
+        resultReceipt.retire();
         InputStream input = reading;
         if (input != null) try { input.close(); } catch (Exception ignored) { }
         if (pending == this) pending = null;
