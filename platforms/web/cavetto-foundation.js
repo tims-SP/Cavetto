@@ -2754,6 +2754,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   const stateMessage = value => ({type:"state", value:workspace ? {...value, theme} : value});
   const state = (index, value) => message(index, stateMessage(value));
   let readerSaveBusy = false;
+  const reviewPicker = resources.readerSourcePicker === true;
+  function canChooseReaderFeed() {
+    return Boolean(canOpenFeed && (!reviewPicker || typeof readerReviewProvider?.choose === "function"));
+  }
   function readerVisible() {
     return !closed && section === "home" && (active === 1 || companionFor(active) === 1) && !stopped(1);
   }
@@ -2770,16 +2774,25 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       }))},
     };
   }
+  function projectReaderReviewSource(source) {
+    readerReviewSources.set(source.sourceId,
+      {source, phase:"idle", refresh:"idle", requestId:null, revision:null, articles:[]});
+  }
   async function updateReader(openArticle) {
     const saveBusy = Boolean(task);
     const value = {articles:Array.from(entries.values(), item => item.reader), trackProgress:true, progress};
     if (openArticle) value.openArticle = openArticle;
     if (feedSource) {
-      const notice = feedSource === "override" ? "This session uses the specified feed. Saved articles are unchanged." :
+      let notice = feedSource === "override" ? "This session uses the specified feed. Saved articles are unchanged." :
         canOpenFeed ? "Choose one RSS or Atom file (up to 2 MiB). This computer processes it locally. This browser saves a copy of the articles." :
         boot.installation ? "Local feed selection is not granted to this installed package." :
         "Open a local Web Preview on this computer to choose files.";
-      value.feed = {source:feedSource, revision:feedRevision, canOpen:Boolean(canOpenFeed), saveBusy,
+      if (reviewPicker && feedSource !== "override") {
+        notice = canChooseReaderFeed()
+          ? "Choose one RSS or Atom file (up to 2 MiB), then use Review access to allow one read."
+          : "Local source review is unavailable.";
+      }
+      value.feed = {source:feedSource, revision:feedRevision, canOpen:canChooseReaderFeed(), saveBusy,
         pending:Boolean(feedTask || opmlTask || opmlBusy), status:feedStatus, notice,
         ...readerReviewProjection(),
         opml:{available:canOpenOpml, catalog:opmlCatalog, preview:opmlPreview, unavailable:opmlUnavailable, status:opmlStatus}};
@@ -2934,16 +2947,35 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return {records:await checkedArticles(records)};
   }
   function selectFeed(gesture) {
-    if (task || feedTask || opmlTask || opmlBusy || !canOpenFeed) return;
-    const selection = localFiles.chooseLocalFile(gesture);
+    if (task || feedTask || opmlTask || opmlBusy || !canChooseReaderFeed()) return;
+    cancelReaderReview();
+    const selection = reviewPicker ? readerReviewProvider.choose(gesture) : localFiles.chooseLocalFile(gesture);
     feedTask = selection;
     feedStatus = "";
-    readSelection(selection).catch(() => ({code:"READER_UNAVAILABLE"})).then(outcome => {
+    const result = reviewPicker ? selection.result : readSelection(selection);
+    result.catch(() => ({code:"READER_UNAVAILABLE"})).then(outcome => {
       if (closed || selection !== feedTask) return;
       selection.outcome = outcome;
       wake();
     });
     return updateReader();
+  }
+  function finishReaderSourceSelection(selection) {
+    if (!readerVisible() || task) selection.cancel();
+    const {register, code} = selection.outcome;
+    const candidate = register ? register() : {code};
+    if (candidate.source) {
+      projectReaderReviewSource(candidate.source);
+      return "Source added. Choose Review access to allow one read.";
+    }
+    return {
+      CANCELLED:"Selection cancelled.",
+      DENIED:"Choose the source directly in Reader.",
+      TIMEOUT:"Selection timed out. Choose a file again.",
+      BUSY:"Finish choosing the other file first.",
+      INVALID_FILE:"Choose one RSS or Atom file up to 2 MiB.",
+      REGISTRY_FULL:"This session has reached its local source limit.",
+    }[candidate.code] ?? "Could not add the local source. Choose a file again.";
   }
   async function pollBookScan() {
     const scan = bookScan;
@@ -3048,6 +3080,12 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     if (videoChanged) videos = await consumePlayback(videos);
     if (!feedTask?.outcome) return observe() || refreshApps || bookChanged || sharingChanged || (videoChanged && section === "home" && active === 7)
       ? publish() : null;
+    if (reviewPicker) {
+      feedStatus = finishReaderSourceSelection(feedTask);
+      feedTask = null;
+      if (!stopped(1)) await updateReader();
+      return publish();
+    }
     const {records, code} = feedTask.outcome;
     if (records) {
       try {
@@ -3429,7 +3467,16 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const companion = companionFor(active, layout);
     const aux = stopped(companion) ? null : companion;
     const mounted = shellOnly ? [] : aux && aux !== active ? [active, aux] : [active];
-    if (!mounted.includes(1) && cancelReaderReview() && !stopped(1)) await updateReader();
+    if (!mounted.includes(1)) {
+      const reviewCancelled = cancelReaderReview();
+      const selectionCancelled = reviewPicker && Boolean(feedTask);
+      if (selectionCancelled) {
+        feedTask.cancel();
+        feedTask = null;
+        feedStatus = "Selection cancelled.";
+      }
+      if ((reviewCancelled || selectionCancelled) && !stopped(1)) await updateReader();
+    }
     if (boardEditing) {
       if (!mounted.includes(2)) boardEditing.retire();
       if (section !== "apps") boardEditing.cancel();
@@ -4551,7 +4598,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         (action.action === "open_opml" ? typeof gesture !== "function" : !gesture?.()))) {
       throw Error("Choose the OPML action directly in Reader.");
     }
-    if (readerReview && owner === 1 && (action?.action === "open_feed" || action?.action === "open_opml") &&
+    if (readerReview && owner === 1 && action?.action === "open_opml" &&
         cancelReaderReview()) await updateReader();
     if (action?.action === "video_play" && (owner !== 7 || events.length !== 1 ||
         events[0].phase !== "target" || events[0].origin_node_id != null ||
@@ -4630,10 +4677,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     if (profile === "release" && !boot.installation && canOpenFeed && identities["feed-reader"] &&
         vms[1].signal instanceof AbortSignal && typeof resources.readerResourceReview?.confirm === "function") {
       readerReviewProvider = resources.readerResourceReview;
-      for (const source of readerReviewProvider.sources) {
-        readerReviewSources.set(source.sourceId,
-          {source, phase:"idle", refresh:"idle", requestId:null, revision:null, articles:[]});
-      }
+      for (const source of readerReviewProvider.sources) projectReaderReviewSource(source);
     }
     bindBooksRead(identities.books, vms[6]);
     bindFilesRead(identities["file-manager"], vms[3]);
