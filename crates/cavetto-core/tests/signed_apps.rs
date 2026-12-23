@@ -63,7 +63,11 @@ impl Publisher {
     }
 
     fn package(&self, id: &str, version: u64) -> Vec<u8> {
-        self.build(self.sidecar(id, version));
+        self.package_with_sidecar(id, version, self.sidecar(id, version))
+    }
+
+    fn package_with_sidecar(&self, id: &str, version: u64, metadata: Value) -> Vec<u8> {
+        self.build(metadata);
         let path = self.dir.path().join(format!("{id}-{version}.cavetto"));
         let info = app::pack(self.dir.path(), &self.secret, &path).unwrap();
         assert_eq!(info.publisher, sha256(&self.public));
@@ -188,6 +192,106 @@ fn confirmed_http_read_preserves_the_ordinary_installation_declaration_boundary(
     assert!(gateway
         .cancel_confirmed_http_read(generation, &request)
         .unwrap());
+}
+
+// The fixture uses real signing, installation, and the native installed owner,
+// with no app VM or transport started.
+#[test]
+fn installed_resource_review_v1_requires_a_grant_and_the_exact_approved_resource() {
+    use cavetto_capability_gateway::{GrantScope, CAP_NET_HTTP};
+    use std::sync::Arc;
+
+    const RESOURCE: &str = "https://review.example.invalid/registered-a";
+    const OTHER_RESOURCE: &str = "https://review.example.invalid/registered-b";
+
+    let publisher = Publisher::new();
+    let root = tempdir().unwrap();
+    let mut core = Core::open_apps(root.path()).unwrap();
+    let grant = |owner: &SourceGeneration| {
+        owner
+            .gateway()
+            .grant(
+                owner.subject().generation(),
+                CAP_NET_HTTP,
+                GrantScope::HostLocked {
+                    hosts: vec!["review.example.invalid".into()],
+                },
+            )
+            .unwrap();
+    };
+
+    let mut old = publisher.sidecar(OTHER, 2);
+    old["capabilities"] = json!(["file.picker"]);
+    let legacy = publisher.package_with_sidecar(OTHER, 2, old);
+    core.import_app(&legacy, &publisher.public).unwrap();
+    let legacy = core.begin_trusted_app(OTHER).unwrap();
+    core.confirm_app(&legacy).unwrap();
+    let (legacy, _) = endpoint(&legacy);
+    grant(&legacy);
+    assert!(!legacy.declares_resource_review_v1());
+    assert_eq!(
+        legacy.review_http_read(RESOURCE).unwrap_err(),
+        ConfirmedReadError::Denied
+    );
+
+    let mut metadata = publisher.sidecar(ID, 2);
+    metadata["capabilities"] = json!(["file.picker"]);
+    metadata["resourceReview"] = json!({"version":1});
+    let package = publisher.package_with_sidecar(ID, 2, metadata);
+    core.import_app(&package, &publisher.public).unwrap();
+    let installed = core.begin_trusted_app(ID).unwrap();
+    core.confirm_app(&installed).unwrap();
+    let (mut owner, execution) = endpoint(&installed);
+    assert!(owner.declares_resource_review_v1());
+    assert_eq!(
+        owner.review_http_read(RESOURCE).unwrap_err(),
+        ConfirmedReadError::Denied
+    );
+    grant(&owner);
+
+    let gateway = owner.gateway();
+    let generation = owner.subject().generation();
+    let reviewed = owner.review_http_read(RESOURCE).unwrap();
+    assert_eq!(reviewed.resource(), RESOURCE);
+    // A trusted refusal drops the review without queueing a read.
+    drop(reviewed);
+    assert_eq!(gateway.permissions().generation_handle_count(generation), 0);
+
+    let reviewed = owner.review_http_read(RESOURCE).unwrap();
+    let confirmed = Arc::new(reviewed.confirm().unwrap());
+    assert_ne!(confirmed.id(), uuid::Uuid::nil());
+    // The app endpoint still needs its legacy network declaration.
+    assert_eq!(
+        execution.read_confirmed_http(&confirmed, RESOURCE).unwrap_err(),
+        ConfirmedReadError::Denied
+    );
+    assert_eq!(
+        owner
+            .read_confirmed_http_for_delivery(&confirmed, OTHER_RESOURCE)
+            .unwrap_err(),
+        ConfirmedReadError::Denied
+    );
+
+    gateway.revoke(generation, CAP_NET_HTTP).unwrap();
+    grant(&owner);
+    assert_eq!(
+        owner
+            .read_confirmed_http_for_delivery(&confirmed, RESOURCE)
+            .unwrap_err(),
+        ConfirmedReadError::Retired
+    );
+    // Revocation invalidates the lease immediately. Dropping the host receipt
+    // removes its inactive record.
+    drop(confirmed);
+    assert_eq!(gateway.permissions().generation_handle_count(generation), 0);
+
+    let fresh = Arc::new(owner.review_http_read(RESOURCE).unwrap().confirm().unwrap());
+    owner.retire();
+    assert!(!owner.declares_resource_review_v1());
+    assert_eq!(
+        owner.read_confirmed_http_for_delivery(&fresh, RESOURCE).unwrap_err(),
+        ConfirmedReadError::Denied
+    );
 }
 
 #[test]

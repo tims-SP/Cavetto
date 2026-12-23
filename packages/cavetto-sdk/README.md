@@ -119,6 +119,7 @@ cavetto.json 只接受以下四个字段。
 - name 为 1 到 80 个 Unicode 标量值。允许自然书写的从右向左文字和组合表情。名称不能仅由空白和常见零宽字符组成，也不能包含控制字符、双向控制符或换行分隔符。
 - version 是正的 JavaScript 安全整数。发行新版本时递增。
 - permissions 接受空数组，或由 "storage.app"、"file.picker"、"notifications" 和 "clipboard" 组成的任意无重复子集。构建保留声明顺序。声明权限后仍由宿主对每次操作授权。
+- 可选的 `"resourceReview": {"version": 1}` 独立于 permissions。签名清单保留该声明，供支持它的受信宿主识别单项资源申请。实际资源由宿主核对，读取仍须经过用户确认及当前授权。省略时沿用原清单格式。
 
 SDK 的公开入口包括以下接口。
 

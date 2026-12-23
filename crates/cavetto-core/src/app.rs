@@ -325,6 +325,7 @@ pub struct InstalledApp {
     pub sandbox_dir: PathBuf,
     /// Stable installation authority root; kept separate from versioned business directories.
     pub(crate) authority_root: PathBuf,
+    pub(crate) resource_review: Option<crate::package::ResourceReview>,
     protected_profile: Option<PathBuf>,
     /// Whether this launch needs a first-frame confirmation.
     pub needs_confirmation: bool,
@@ -541,6 +542,7 @@ impl Core {
             source: verified.source.to_owned(),
             sandbox_dir,
             authority_root,
+            resource_review: verified.manifest.resource_review,
             protected_profile: self
                 .spaces()
                 .system_root
