@@ -522,8 +522,22 @@ fn usable_controls(
         })
 }
 
-/// Sink used by any UI backend to deliver captured event chains back into the active app runtime.
+/// The first drawn frame containing current, visible Scene content for one window start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowFirstFrame {
+    pub generation: u64,
+    pub scene_revision: u64,
+}
+
+/// Sink used by any UI backend to report window and input events to its host.
 pub trait UiEventSink: Send + Sync {
+    /// Optional one-shot startup receipt from the window opened with this sink.
+    /// Bind a distinct sink per attempt. The callback runs inline and must
+    /// not block or re-enter the backend. Revalidate the generation before
+    /// acting on a frame. This is draw completion, not display scanout.
+    /// Synchronous setup errors are still returned by `run_window`.
+    fn window_start_finished(&self, _result: Result<WindowFirstFrame, String>) {}
+
     /// Request a window's own Find UI. The backend retains the raw key and
     /// modifiers. This is never a click or a user grant. Only an explicitly
     /// interested window consumes the shortcut, all other sinks decline.

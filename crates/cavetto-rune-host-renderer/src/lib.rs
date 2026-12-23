@@ -75,6 +75,8 @@ pub struct RuneView {
     // Keep its wake channel alive until the registered state is torn down.
     #[cfg(target_os = "android")]
     _wake_lease: Option<backend::WakeLease>,
+    #[cfg(target_os = "android")]
+    window_start: Cell<Option<Arc<backend::WindowStart>>>,
 }
 
 impl RuneView {
@@ -112,6 +114,8 @@ impl RuneView {
             pending: std::cell::RefCell::new(None),
             #[cfg(target_os = "android")]
             _wake_lease: None,
+            #[cfg(target_os = "android")]
+            window_start: Cell::new(None),
         };
         state.refresh(true);
         state
@@ -603,6 +607,12 @@ pub fn frame_drawn_with_viewports(
             host.last_t0_to_t3_us = now.saturating_duration_since(start).as_micros() as u64;
         }
     }
+    #[cfg(target_os = "android")]
+    let first_frame = (!host.painted_bounds.is_empty() && state.scene.same_snapshot(&host.scene))
+        .then_some(cavetto_scene_mutation::ui_backend::WindowFirstFrame {
+            generation: state.generation,
+            scene_revision: rev,
+        });
     drop(host);
     state.shared.1.notify_all();
     drop(retired);
@@ -610,4 +620,10 @@ pub fn frame_drawn_with_viewports(
     // may enqueue JS work, so no host or Motion lock may be held here.
     #[cfg(not(target_family = "wasm"))]
     backend::confirm_drawn_scroll(rt);
+    #[cfg(target_os = "android")]
+    if let Some((frame, startup)) =
+        first_frame.and_then(|frame| state.window_start.take().map(|startup| (frame, startup)))
+    {
+        startup.finish(|sink| sink.window_start_finished(Ok(frame)));
+    }
 }
