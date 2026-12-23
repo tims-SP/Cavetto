@@ -441,6 +441,41 @@ impl Runtime {
             .ok_or_else(|| "failed application requires reload".into())
     }
 
+    /// Read the current worker's phase, effective allowance and completed-turn counters.
+    ///
+    /// # Errors
+    /// Rejects a stale, closed or failed Target.
+    pub fn target_lifecycle(&self, target: Target) -> Result<crate::LifecycleSnapshot, String> {
+        self.subject(target)?;
+        let worker = self
+            .lookup(target)?
+            .worker
+            .as_ref()
+            .ok_or("application worker unavailable")?;
+        Ok(worker.lifecycle())
+    }
+
+    /// Update this live generation between turns. No VM is recreated. The
+    /// allowance cannot exceed this generation's original launch limit.
+    /// This is an execution-time cap, not CPU quota or timer-frequency throttling.
+    ///
+    /// # Errors
+    /// Rejects retired Targets, stale update sequences, an in-flight turn,
+    /// invalid timestamps and allowances outside the original launch limit.
+    pub fn update_target_lifecycle(
+        &mut self,
+        target: Target,
+        update: crate::LifecycleUpdate,
+    ) -> Result<crate::LifecycleSnapshot, String> {
+        self.subject(target)?;
+        let worker = self
+            .lookup_mut(target)?
+            .worker
+            .as_mut()
+            .ok_or("application worker unavailable")?;
+        worker.update_lifecycle(update)
+    }
+
     /// Cumulative CPU time of this generation's main VM thread at the last
     /// completed checkpoint, including startup and synchronous host work.
     /// Excludes helper threads and child workers. Returns None if the Linux

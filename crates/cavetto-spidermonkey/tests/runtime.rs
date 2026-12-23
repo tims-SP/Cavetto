@@ -939,3 +939,92 @@ fn gc_heap_limit_is_per_installation_and_reloadable() -> Result<(), String> {
     runtime.dispatch(reset, &[click("heap")])?;
     Ok(())
 }
+
+#[test]
+fn lifecycle_changes_live_budget_without_replacing_the_generation() -> Result<(), String> {
+    use cavetto_spidermonkey::{ExecutionPhase, LifecycleUpdate};
+    use std::time::Instant;
+    let root = tempfile::tempdir().unwrap();
+    let original = Duration::from_secs(2);
+    let mut runtime = Runtime::new(root.path().into(), original)?;
+    let app = bundle(
+        "lifecycle-budget",
+        r#"
+        globalThis.count = 0;
+        globalThis.__cavettoReceive = () => JSON.stringify(++count);
+    "#,
+    );
+    let target = runtime.activate(app.clone(), &[])?;
+    let subject = runtime.subject(target)?.clone();
+    let update = |sequence, phase, turn_budget| LifecycleUpdate {
+        sequence,
+        phase,
+        turn_budget,
+        requested_at: Instant::now(),
+        expires_at: Instant::now() + Duration::from_secs(5),
+    };
+    let background = runtime.update_target_lifecycle(
+        target,
+        update(
+            1,
+            ExecutionPhase::Background,
+            Some(Duration::from_millis(100)),
+        ),
+    )?;
+    assert_eq!(background.turn_budget, Duration::from_millis(100));
+    assert_eq!(runtime.message(target, &json!(null))?, 1);
+    let before = runtime.target_lifecycle(target)?;
+    assert!(runtime
+        .update_target_lifecycle(target, update(1, ExecutionPhase::Foreground, None))
+        .is_err());
+    assert_eq!(runtime.target_lifecycle(target)?, before);
+    runtime.update_target_lifecycle(target, update(2, ExecutionPhase::Foreground, None))?;
+    assert_eq!(runtime.app_turn_budget(target)?, original);
+    assert_eq!(runtime.subject(target)?, &subject);
+    assert_eq!(runtime.message(target, &json!(null))?, 2);
+    let resumed = runtime.target_lifecycle(target)?;
+    assert_eq!(
+        (
+            resumed.phase_changes,
+            resumed.background_turns,
+            resumed.foreground_turns
+        ),
+        (2, 1, 1)
+    );
+    assert_eq!(resumed.completed_turns, 2);
+    assert!(resumed.resume_latency.is_some());
+    // Original future-generation policy remains separate from this live override.
+    runtime.set_app_turn_budget(&app, Duration::from_millis(200))?;
+    assert_eq!(runtime.app_turn_budget(target)?, original);
+    let next = runtime.reload(target, app, &[])?;
+    let before = runtime.target_lifecycle(next)?;
+    assert!(runtime
+        .update_target_lifecycle(target, update(3, ExecutionPhase::Background, None))
+        .is_err());
+    assert_eq!(runtime.target_lifecycle(next)?, before);
+    assert_eq!(runtime.app_turn_budget(next)?, Duration::from_millis(200));
+    runtime.update_target_lifecycle(
+        next,
+        update(
+            1,
+            ExecutionPhase::Background,
+            Some(Duration::from_millis(50)),
+        ),
+    )?;
+    runtime.update_target_lifecycle(next, update(2, ExecutionPhase::Foreground, None))?;
+    assert_eq!(runtime.app_turn_budget(next)?, Duration::from_millis(200));
+    let before = runtime.target_lifecycle(next)?;
+    assert!(runtime
+        .update_target_lifecycle(
+            next,
+            update(
+                3,
+                ExecutionPhase::Background,
+                Some(Duration::from_millis(500))
+            )
+        )
+        .is_err());
+    assert_eq!(runtime.target_lifecycle(next)?, before);
+    runtime.close(next)?;
+    Ok(())
+}
