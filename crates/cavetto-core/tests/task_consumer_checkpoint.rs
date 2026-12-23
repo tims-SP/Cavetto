@@ -208,6 +208,125 @@ fn only_explicit_durable_acknowledgements_advance_the_exact_consumer_subscriptio
     assert_eq!(fs::read(destination.join("original")).unwrap(), CONTENT);
 }
 
+#[test]
+fn unguarded_legacy_marker_has_no_consumer_acknowledgement_provenance() {
+    let root = tempfile::tempdir().unwrap();
+    let caller = participant(root.path(), "caller");
+    let provider = participant(root.path(), "provider");
+    let (caller, provider) = (caller.subject(), provider.subject());
+    let verify = |c: &Subject, p: &Subject| (c == caller && p == provider).then_some(AUTHORITY);
+    let consumer = TaskConsumer {
+        requester: caller,
+        caller,
+        provider,
+        authority: ConsumerAuthority::Live(&verify),
+    };
+    let journal = root.path().join("control-journal");
+    let destination = root.path().join("destination");
+    fs::create_dir(&destination).unwrap();
+    let mut control = Tasks::open(&journal).unwrap();
+    let id = control
+        .reserve_admission(caller, provider, &verify)
+        .unwrap();
+    let cursor = control
+        .admission_cursor(caller, &id, caller, provider, &verify)
+        .unwrap();
+    let initial = control.prepare_consumer_initial(&consumer, &id).unwrap();
+    let subscription = initial.subscription();
+    control
+        .commit_consumer_checkpoint(&consumer, &id, subscription, &initial)
+        .unwrap();
+    control
+        .accept_admission(&id, caller, provider, CONTENT.len(), &verify)
+        .unwrap();
+    control
+        .save_admitted_with_journal(&id, caller, provider, &verify, input(&destination))
+        .unwrap();
+    let delivery = terminal(|| {
+        control
+            .read_consumer_result(&consumer, &id, subscription)
+            .unwrap()
+    });
+
+    let task_record = format!("{}.json", id.as_str());
+    let checkpoint_dir = Path::new("consumer-checkpoints").join(id.as_str());
+    let initial_path = checkpoint_dir.join(format!("{subscription}.initial"));
+    let marker_path = checkpoint_dir.join(format!("{subscription}.terminal"));
+    let copy = root.path().join("residue-journal");
+    fs::create_dir_all(copy.join(&checkpoint_dir)).unwrap();
+    fs::copy(journal.join(&task_record), copy.join(&task_record)).unwrap();
+    fs::copy(journal.join(&initial_path), copy.join(&initial_path)).unwrap();
+    let mut residue = Tasks::open(&copy).unwrap();
+    let unread = residue
+        .read_consumer_result(&consumer, &id, subscription)
+        .unwrap()
+        .unwrap();
+    assert_eq!(unread.snapshot(), delivery.snapshot());
+
+    // Only the control has a successful acknowledgement call. Construct the
+    // copied journal's pre-guard residue with the same bytes and no such call.
+    control
+        .commit_consumer_checkpoint(&consumer, &id, subscription, &delivery)
+        .unwrap();
+    fs::copy(journal.join(&marker_path), copy.join(&marker_path)).unwrap();
+    let committed_marker = fs::read(journal.join(&marker_path)).unwrap();
+    assert_eq!(fs::read(copy.join(&marker_path)).unwrap(), committed_marker);
+    for root in [&journal, &copy] {
+        assert!(!root
+            .join(&marker_path)
+            .with_extension("terminal-pending")
+            .exists());
+    }
+
+    // Report the current interpretation without requiring future readers to
+    // trust an unguarded marker, and never acknowledge the copied delivery.
+    let readout = match residue.read_consumer_result(&consumer, &id, subscription) {
+        Ok(None) => "no unread delivery",
+        Ok(Some(result)) => {
+            assert_eq!(result.snapshot(), delivery.snapshot());
+            "original result still unread"
+        }
+        Err(_) => "read rejected",
+    };
+    println!("Legacy marker with no acknowledged delivery in the copied journal: {readout}");
+    let (original, _) = residue
+        .read_admission_result(caller, &id, &cursor, caller, provider, &verify)
+        .unwrap()
+        .unwrap();
+    assert_eq!(Some(&original), delivery.snapshot());
+
+    let copied_destination = root.path().join("residue-destination");
+    fs::create_dir(&copied_destination).unwrap();
+    let result_path = copied_destination.join("original");
+    fs::copy(destination.join("original"), &result_path).unwrap();
+    let result_mtime = fs::metadata(&result_path).unwrap().modified().unwrap();
+    let producer_before = fs::read(copy.join(&task_record)).unwrap();
+    assert!(residue
+        .save_admitted_with_journal(
+            &id,
+            caller,
+            provider,
+            &verify,
+            AdmittedSave {
+                name: "replay",
+                ..input(&copied_destination)
+            },
+        )
+        .is_err());
+    assert!(!copied_destination.join("replay").exists());
+    assert_eq!(fs::read(&result_path).unwrap(), CONTENT);
+    assert_eq!(
+        fs::metadata(result_path).unwrap().modified().unwrap(),
+        result_mtime
+    );
+    assert_eq!(fs::read(copy.join(&task_record)).unwrap(), producer_before);
+    assert_eq!(fs::read(copy.join(&marker_path)).unwrap(), committed_marker);
+    assert_eq!(
+        fs::read(copy.join(&initial_path)).unwrap(),
+        fs::read(journal.join(initial_path)).unwrap()
+    );
+}
+
 fn import(core: &mut Core, id: &str, key: &[u8]) {
     let build = tempfile::tempdir().unwrap();
     let source = b"void 0;\n";
