@@ -1,0 +1,2 @@
+-r architecture-requirements.txt
+-r tests/requirements.txt

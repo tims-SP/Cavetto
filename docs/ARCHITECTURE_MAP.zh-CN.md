@@ -329,3 +329,76 @@ python3 -m unittest discover -s tools/tests -v
 ```
 
 > 历史 PR 演进核查归档于 [ARCHITECTURE_PR_REVIEW.zh-CN.md](evidence/ARCHITECTURE_PR_REVIEW.zh-CN.md)；已退役引擎（Hermes）设计与旧评测仅保留在 [benchmarks/results/](../benchmarks/results/README.md) 与 [docs/archive/](archive/) 作历史对照，不参与现行架构判断。
+
+## 6. 架构增量门禁
+
+方向见 [AGENTS](../AGENTS.md#新增代码与历史偏差)。[策略](architecture-policy.json#/ratchet) 固定初始冻结的 Git 对象、六端、受限依赖和迁移范围。对象必须在本地可读。运行时从该提交直接抽取事实，不维护第二份任务进度。依赖图继续使用 [原检查器](../tools/architecture_check.py)，增量比较使用 [门禁](../tools/architecture_gate.py) 和 [语法分析](../tools/architecture_facts.py)。安装 Python 3.12 和 Node，使用完整 Git 历史。
+
+```sh
+python3 -m pip install -r tools/architecture-requirements.txt
+python3 tools/architecture_tests.py
+python3 tools/architecture_check.py plan --base HEAD --path crates/cavetto-host-feeds/src/lib.rs
+python3 tools/architecture_check.py check --base HEAD --diff --json
+python3 tools/architecture_check.py check --base "$BASE" --candidate "$CANDIDATE" --affected
+python3 tools/architecture_check.py check --base "$BASE" --candidate "$CANDIDATE" --all
+```
+
+- 派工前按 §5 查询目录。plan 汇合已变更路径、源码归属、Cargo 和 JS 反向依赖与登记契约。新建任务尚无 diff 时传入可重复的 --path。结果代表候选影响范围。删除路径、共享数据、平台适配和 §4.6 邻居要人工复核。
+- 本地 diff 包含暂存、未暂存及未跟踪的非忽略文件。正式集成从可信父版本运行，候选必须包含父版本，按 Git 对象重建临时快照。检查器不导入候选代码。affected 校验完整依赖图、目录和变化的源文件。all 对全部受管生产和测试源重算。每次合入后以新父版本重做多会话组合检查。
+- 对每个违规身份，允许数为冻结点和可信父版本的较小值。身份包含规则、路径、符号、目标或字段，已登记的 Cargo 例外和受限依赖还区分依赖类型、平台与 default/all。已确认的受限依赖新增、复发和平台扩大分别判定。对冻结后已存在于父版本的历史声明，保留 INFO-LEGACY 位置供迁移复查。新增、复发和扩大仍需复核。旧业务函数内部逻辑变动、公共签名、断言削弱、原生胶水与锁文件需要独立审核。观测数含合法的现有入口和候选项，不能当成缺陷数。
+- 退出码 0 表示所选静态检查通过，1 表示新增违规，2 表示等待独立审查，3 表示缺少输入或验证失败。任何非零值都不能直接作为集成成功。plan 仅查询。CI 必须运行可信版本的检查器，不能使用功能分支自行提交的豁免。变更本规则时先单独评审并重放新旧版本正反例，禁止自动重冻。新决策按[规范裁决政策](standards-policy.md)记录批准依据。
+- 门禁按证据来源决定结果。词法线索只能提示，不能请求审批或拒绝。结构变化进入独立复核，明确的受限依赖、政策和证据约束可以拒绝。新规则必须用同名合法、异名违规和缺少证据三个用例验证。单个 API 误判保留在回归测试中。语法分析覆盖显式语法和已知事实，动态路径、宏展开、隐式别名、同语义复刻、JSX 细节、真实状态所有权及平台专属代码仍须类型检查、运行测试和人工审查。命中疑似误报时在独立规则变更中补合法正例和非法反例。使用实际构建的锁定 Cargo 图、Web ABI、许可证核查与 Node 行为测试补足静态边界。
+
+### 6.1 存量迁移与验收
+
+| 边界 | 现有入口与迁移目标 | 必须保持的行为 |
+|---|---|---|
+| L1 安装 | Foundation 角色、契约清单归可信产品配置。保留通用信任校验和旧数据迁移 | 签名失败拒绝，回滚身份一致，卸载保留 Home |
+| L2 Reader | 订阅、解析、目录与刷新迁往共享应用。保留受控读写和安全上限 | OPML 预览不联网，失败保留原快照，撤权停止 |
+| L2 WebDAV | 协议、冲突、重试归共享 Files。Host 提供通用受权 HTTP、存储、取消 | 旧文件不覆盖，重启不重复外部写入 |
+| L2 Home、Books | 布局编辑、书架、章节和摘录归应用。Host 保留安全文档原语 | 布局不能导入权限，旧书架与摘录兼容，冲突不修改检查点 |
+| L2 媒体及 L6 State | 通用图像、音视频处理按批准设计保留，图库、播放列表与恢复策略共用业务所有者 | 原生和 Web 共用夹具校验修订，撤销后无采集，恢复位置来自已确认记录 |
+| L3 Exchange、任务 | 主体、资源修订、租约和取消归 Core。收集与保存决策归应用 | 跨主体、过期代次和撤销租约被拒绝，旧凭据不得重放 |
+| L3 界面、L4 引擎 | 组件交互策略归 UI Kit，输入样本、事务、命中和绘制走共享路径 | 节点同号不串应用，旧事件拒绝，输入与绘制版本一致 |
+| L5 接入、L6 组装 | 工具只走公共授权接口。产品、开发和基准按实际入口装配 | 工具断开后会话存续，无第二核心或内嵌模型，Preview 单独验收 |
+
+按应用切换唯一写入者，先用旧版本数据和失败用例验证迁移及回滚，再移除旧调用和旧实现。将 `--retired Reader` 等选项加到 check，可要求对应旧范围内所标记的声明归零。状态混合文件需先独立评审通用职责的提取。此项只证明被识别的旧声明已退出，还须核查共享替代实现、数据兼容与实际消费者。
+
+### 6.2 宿主证据与触发
+
+在正式六端验收时，给 exact candidate 检查附加 `--host-receipts <外部证据目录>`。Windows、macOS、Linux、Android、iOS、Web 各自提供 receipt.json，包含 candidate、scope、result=passed、input=host、engine=spidermonkey、scene=cavetto、backend=rune、executionMode（原生 native-window，Web web-wasi-worker）、正整数 frames，以及 trace、frame 两个包含相对 path 和 sha256 的对象。校验器复用 [Host 核查](../tools/verify_core_evidence.py) 检查后端和模式，核对文件摘要与完整性，随后要求独立审查可信执行者、真实交互和显示内容。此接口不产生任何验收数据，不能用自报字段、虚拟调用或 Preview 替代实际 Host。日常静态预检不要求构建六端。
+
+[工作流模板](../tools/architecture-boundary.yml.example) 尚未启用。当前由主 Agent 和各会话按根指南执行。若获准启用，模板覆盖 PR、merge_group、main 和 delivery 分支推送，无路径过滤。配置保护后只将最终的 architecture-boundary 作为必需结论。首次安装先由负责人在可信父版本独立审查门禁补丁。配置要求代码所有者审批、撤销陈旧批准、禁止自批、保护工作流及 architecture-review 环境并指定独立审核人，确认后在该环境设置 ARCHITECTURE_REVIEW_CONFIGURED=true。缺少可信父检查器或未配置审核时不得把审查结果当成已通过。分支规则和环境保护属于仓库端配置，工作流文件本身无法保证。新分支首次 push 没有有效父引用时需通过带有效父版本的 PR 或独立集成入口验收。
+
+### 6.3 在本地复核规则和行为
+
+[规则索引](../tools/architecture_rules.json)记录适用依据、检查集合和仍需核实的行为。derived 表示由多处修复归纳的待裁决方向。它们不单凭文字约束开发。检查器从[已登记入口](../tools/architecture_rules.py)选择实际用例。同一用例关联多条规则时只运行一次。
+
+主分支以安装前的 `967a9032` 冻结现状。32 条边界与交付版 `1bfaa6c8` 一致，测试按当前检出的实现登记。主分支使用现有的受控输入、重挂载、选择器、任务恢复、回放、Web 打包和已编译应用用例。交付版独有的订阅、Board、文件保存、受控读取与新启动流程等专项测试暂未进入主分支。后续引入这些功能时需一并迁入对应测试并更新索引和最低用例数。现有用例不能证明这些后续功能已经验收。
+
+在可信开发副本使用 Python 3.12、Node 22.18 以上、完整 Git 历史和锁定的 npm 依赖。Rust 组需要已准备好依赖和目标工具链的 Cargo 环境。
+
+```sh
+python3 -m venv ../cavetto-audit-env
+. ../cavetto-audit-env/bin/activate
+python3 -m pip install -r tools/architecture-audit-requirements.txt
+npm ci
+python3 tools/architecture_check.py audit --list
+python3 tools/architecture_check.py audit
+python3 tools/architecture_check.py audit --rule 10 --rule 11
+python3 tools/architecture_check.py audit --full --json
+python3 tools/architecture_check.py audit --base "$BASE" --candidate "$CANDIDATE"
+python3 tools/architecture_check.py audit --rule 22 --rust
+```
+
+- 开发时以 HEAD 为父提交检查工作树。已提交的变更需传入 `--base` 指定可信父提交。快速模式运行静态增量、门禁自身正反例和轻量契约。指定规则时也运行该规则较慢的非 Rust 用例。完整模式扫描所有受支持源文件并增加构建、类型、证据和目录用例。Rust 离线组用 `--rust` 单独开启。所有模式保留全局静态诊断。
+- 主 Agent 和开发会话须按[根指南](../AGENTS.md#新增代码与历史偏差)执行。首次安装时旧父版本尚无入口，需要独立核对补丁，先运行新检查器自测和精确候选重放，记录待审结果。后续不得用候选自身的脚本替代可信父版本的静态裁决。
+- 合入前的 audit 要求显式 --base 和 --candidate，自动启用完整模式，拒绝按单条规则缩小范围，运行前后均核对 HEAD 和工作树。真实目标验收与按影响选用的 --rust 另行核对。
+- 本地 audit 会执行当前工作树的测试，正式集成须使用 §6 的可信父提交和精确候选检查。退出码沿用 §6。失败或跳过的套件不计通过。JSON 中 static 为全局诊断，suites 为实际命令、耗时和结果，rules 提供对应关系。gate 只证明检查器的回归样本。partial 表示有局部测试证据，not-run 表示未运行，remaining 必须另核。任何结果都不自动改变交付状态。
+- 规则 05 可在干净提交上附加 `--providers <文件>`，只接受同一完整提交的装配前记录。下例展示单项格式。每种实际配置导出所有活跃候选。权威模式要求所有候选指向同一个在场的 primary，aggregation 与 field_composition 允许显式组合。重复身份、冲突策略或不明确选择会使快照验证失败。还需核查导出是否完整、运行时是否服从策略。不要用测试夹具声明真实宿主通过。
+
+```json
+{"revision":"<完整 HEAD>","stage":"before-insert","active":[
+  {"platform":"Linux","profile":"prod","assembly":"main","domain":"media","capability":"video","provider":"a","policy":"authoritative_source","primary":"a"}
+]}
+```

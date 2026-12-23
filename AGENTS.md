@@ -1,6 +1,6 @@
 # Cavetto — Agent 指南
 
-Cavetto 是面向 Windows、Linux、macOS、Android、iOS 和 Web 的轻量应用环境。全仓只维护这一份协作指南。先理解系统如何协作，再按任务读所属规范。
+Cavetto 是面向 Windows、Linux、macOS、Android、iOS 和 Web 的轻量应用环境。每个执行席位启动或切换目标路径时，先阅读并遵守仓库根及目标路径适用的 AGENTS.md。本仓库目前只维护根指南。先理解系统如何协作，再按任务读所属规范。
 
 ## 接手已有项目
 
@@ -10,7 +10,7 @@ Cavetto 是面向 Windows、Linux、macOS、Android、iOS 和 Web 的轻量应�
 2. **定位功能**。读 [README](README.md)、[文档索引](docs/README.md) 和[架构总览](docs/ARCHITECTURE_MAP.zh-CN.md) §1、§2、§4.6。按索引的文章保存示例，用 `tools/docs_catalog.py` 的 `--trace` 查操作、路径或符号，`--context` 查功能验收与状态。无结果或只有历史时查别名、调用点与最近提交。
 3. **联检使用方**。对功能、共享契约和组件分别查 `--impact`。目录只列登记的直接关系，结合总览 §4.6、规范的「必须联检的邻居」和实际读写方，查清谁共享状态、权限、事件或数据格式。消费者的公开行为也变时继续向外查。
 
-动手前在对话中简述目标与验收、复用路径、受影响的功能和平台、要保持的行为及验证方法。局部修复只追相关路径，纯问答按需取证。
+派工、开工和合入前，说明适用规则的位置、通用与业务边界及验证依据。发现越层先纠正，确认合规后才可合入。动手前在对话中简述目标与验收、复用路径、受影响的功能和平台、要保持的行为及验证方法。局部修复只追相关路径，纯问答按需取证。
 
 ## 宏观架构
 
@@ -22,7 +22,19 @@ Cavetto 是面向 Windows、Linux、macOS、Android、iOS 和 Web 的轻量应�
 
 - **界面与输入**。Solid 2 应用在 SpiderMonkey 中生成 Mutation，Rust Scene 按批次原子提交。Rune Host 采样 Motion、布局、命中、绘制，再把事件送回应用。原生端在线程间共享场景，Web 由 WASI Worker 向主线程提交。改一处几何或时序，要一起核对画面、输入和观测结果。
 - **能力与数据**。应用经 Capability Gateway 访问 Host Provider。网关按主体、权限、代次和平台可用性裁决，OS 许可不能代替应用授权。System、App Sandbox、Cavetto Home 各有归属，分级卸载保留 Cavetto Home。
-- **依赖与组装**。L1 定义契约与原语，L2 提供宿主服务，L3 的 Core 协调应用，CavettoRuntime 持有宿主会话、观察、控制与调试能力。应用和 Core 只依赖自有契约，不直接依赖引擎与后端。L4 隔离各适配器，L5 负责 CLI、MCP 等接入，L6 组装宿主并按需连接工具。具体依赖见[架构策略](docs/architecture-policy.json)。第三方引擎只用公开 API，禁止修改私有实现或新增补丁脚本。依赖与验证边界见 [Rune 后端规范](docs/specs/rune-backend.md)。
+- **依赖与组装**。L1 定义契约与原语，L2 提供宿主服务，L3 的 Core 协调应用，CavettoRuntime 持有宿主会话、观察、控制与调试能力。应用和 Core 只依赖自有契约，不直接依赖引擎与后端。Rust 库必须通用、可复用，禁止引入或依赖上层业务库，禁止承载具体应用的业务模型、流程或策略。具体应用业务留在所属应用。核查接口和实际依赖，禁止以业务特判、改名、套壳或间接依赖绕过边界。L4 隔离各适配器，L5 负责 CLI、MCP 等接入，L6 组装宿主并按需连接工具。具体依赖见[架构策略](docs/architecture-policy.json)。第三方引擎只用公开 API，禁止修改私有实现或新增补丁脚本。依赖与验证边界见 [Rune 后端规范](docs/specs/rune-backend.md)。
+
+### 新增代码与历史偏差
+
+主 Agent、所有开发和复核会话都必须执行以下检查。按[架构总览 §6](docs/ARCHITECTURE_MAP.zh-CN.md#6-架构增量门禁)准备依赖。主 Agent 记录最新目标分支的完整提交号为 `BASE`，随派工传递。不得用已改动的 HEAD 代替原基线。
+
+1. **每次开发前**，主 Agent 派工前和接手会话开工前分别运行 `python3 tools/architecture_check.py plan --base "$BASE"`（可追加 `--path` 指定计划路径）及 `python3 tools/architecture_check.py audit --base "$BASE"`。确认归属、影响和已有失败。切换任务或基线后重跑。
+2. **每次交付前**，开发会话在实际工作树重跑 `python3 tools/architecture_check.py audit --base "$BASE"`，补跑受影响的契约、Rust 和真实宿主测试。报告基线、候选、结果、待审项和未验证范围。
+3. **每次合入前**，主 Agent 或独立复核会话在可信父版本运行 `python3 tools/architecture_check.py check --base "$BASE" --candidate "$CANDIDATE" --all`。确认代码可信后，在实际组装提交的干净检出运行 `python3 tools/architecture_check.py audit --base "$BASE" --candidate "$CANDIDATE"`。两次均使用相同完整提交号。基线推进、变基或重新组装使旧结论失效。
+4. **合入条件**。失败或检查未完成不得合入。待审项必须由独立复核人逐项裁决，结论绑定相同提交并留在原 PR 或交接回执。不得自批、跳过或以快速检查代替合入验收。基线已有失败只允许在保留首败证据后做修复，不能据此扩大例外。
+
+- 历史偏差只允许按具体事实维持或缩小。禁止新增、扩展至新调用方或平台、等量替换、恢复已清理偏差。修复须保持职责范围，安全和数据损坏风险另行处置。功能提交不得自行扩大例外、变更分类逃避检查、修改冻结点或删减验证。
+- 每项能力应有唯一决策来源、状态写入边界、公共接口和正反例。无法判别时先区分混合职责、接口遗漏与观测不足，分别拆分、收窄或补真实验收。未决审查和缺失证据不得标通过。调整方向须用户批准并单独评审规则与回归测试。
 
 ## 项目方向
 

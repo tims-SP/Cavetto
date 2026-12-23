@@ -175,6 +175,31 @@
     }
   },
   "known_violations": [],
+  "ratchet": {
+    "anchor": "967a90322246d42e68f1006b31271a87ba77dd33",
+    "targets": ["Windows", "macOS", "Linux", "Android", "iOS", "Web"],
+    "business_dependencies": ["cavetto-host-feeds", "cavetto-host-home", "feed-rs", "rss", "atom_syndication", "webdav-client", "dav-server"],
+    "official_ai_dependencies": ["openai", "async-openai", "anthropic", "@anthropic-ai/sdk", "ollama-rs", "@ai-sdk/openai"],
+    "engine_dependencies": ["mozjs", "rune", "boa_engine", "deno_core", "rquickjs", "quick-js", "v8", "wasmtime", "@solidjs/web"],
+    "restricted_features": {"cavetto-host-files": ["webdav"]},
+    "authority_edges": {
+      "CMP-CAPABILITY-GATEWAY": [
+        "crates/cavetto-spidermonkey/src/native.rs", "crates/cavetto-spidermonkey/src/node_host.rs",
+        "crates/cavetto-spidermonkey/src/node_io.rs", "platforms/web/site/article-webdav.js",
+        "platforms/web/site/files-webdav.js"
+      ],
+      "CMP-PLATFORM-CORE": []
+    },
+    "retirement": {
+      "Reader": ["crates/cavetto-host-feeds/src/", "crates/cavetto-foundation-host/src/feed.rs", "crates/cavetto-dev-host/src/sm_host/picker.rs"],
+      "WebDAV": ["crates/cavetto-host-files/src/dav.rs"],
+      "Home": ["crates/cavetto-host-home/src/"],
+      "Books": ["crates/cavetto-host-books/src/"],
+      "State": ["crates/cavetto-foundation-host/src/providers.rs", "platforms/web/cavetto-foundation.js"],
+      "Exchange": ["crates/cavetto-core/src/exchange.rs", "crates/cavetto-core/src/file_import.rs"],
+      "Install": ["crates/cavetto-install/src/foundation/"]
+    }
+  },
   "js_unit_dirs": [
     "apps/foundation",
     "apps/settings-redux",
