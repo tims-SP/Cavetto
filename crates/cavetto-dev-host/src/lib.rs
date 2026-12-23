@@ -50,7 +50,10 @@ impl UiEventSink for JsQueue {
         origin: &Scene,
         events: Vec<HostEvent>,
     ) -> Result<(), String> {
-        if events.first().is_some_and(|event| event.event_type == "input" && event.text.is_some()) {
+        if events.first().is_some_and(|event| {
+            (event.event_type == "input" && event.text.is_some())
+                || (event.event_type == "drag" && event.pointer_capture)
+        }) {
             self.send(JsCmd::NativeEdit { generation, origin: origin.clone(), events })
         } else {
             self.send(JsCmd::DispatchEvents { native: true, generation, events, reply: None })
@@ -240,7 +243,7 @@ pub enum JsCmd {
     ControlAttached(bool),
     /// A desktop window command, never a HostEvent or a trusted activation.
     WindowFind { generation: u64, origin: Scene },
-    /// Complete text values from the platform input method, never RPC or replay.
+    /// Captured native input with its original Scene, never RPC or replay.
     NativeEdit {
         generation: u64,
         origin: Scene,

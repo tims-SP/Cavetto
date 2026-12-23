@@ -5,6 +5,7 @@
 #[cfg(test)]
 mod behavior;
 mod command;
+mod drag;
 mod fields;
 mod grid;
 mod menu;
@@ -39,6 +40,7 @@ pub(crate) struct InputState {
     scene: Scene,
     fields: BTreeMap<u64, fields::Field>,
     slider_preview: BTreeMap<u64, f64>,
+    drags: drag::Captures,
     drawer_preview: BTreeMap<u64, overlay::DrawerPreview>,
     retired_back: bool,
     returning: return_focus::State,
@@ -56,6 +58,7 @@ impl InputState {
                 self.returning = return_focus::State::default();
             }
             self.fields.clear();
+            self.drags.clear();
             self.focused = None;
             self.pressed_button = None;
             self.generation = generation;
@@ -64,6 +67,7 @@ impl InputState {
         }
         self.secondary_starts.clear();
         self.slider_preview.clear();
+        self.drags.retain(|id, capture| scene.same_drag_binding(&capture.origin, *id));
         // The preview belongs to the old Scene, but Android can still deliver
         // its terminal event after any number of intervening publications.
         self.retired_back |= self
@@ -338,7 +342,7 @@ pub(crate) fn interactive(view: &RuneView, node: &SceneNode, el: El) -> El {
             .role("textbox")
             .focus_within_ring(2., 2., ring_color(node));
     }
-    focus_target(view, node, el)
+    focus_target(view, node, drag::attach(view, node, el))
 }
 
 /// Locate the nearest attached viewport in this input's owning surface.
