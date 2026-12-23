@@ -244,8 +244,23 @@ impl Job {
     }
 
     fn cancel(&self) -> bool {
+        self.request_cancel(&mut self.record.lock().unwrap().snapshot)
+    }
+
+    fn cancel_admitted(&self, root: &Path) -> bool {
         let mut record = self.record.lock().unwrap();
-        let state = &mut record.snapshot;
+        let unstarted = record.snapshot.status == Status::Accepted;
+        let requested = self.request_cancel(&mut record.snapshot);
+        drop(record);
+        // An accepted but unstarted task has no worker to record cancellation.
+        // The transition above also prevents any later execution of this ID.
+        if unstarted {
+            self.complete(root, Status::Cancelled);
+        }
+        requested
+    }
+
+    fn request_cancel(&self, state: &mut Snapshot) -> bool {
         if state.is_terminal() {
             return false;
         }
@@ -505,6 +520,45 @@ impl Watch {
     }
 }
 
+/// A coalesced progress observer for one admitted task. The trusted Host
+/// supplies fresh authority on every poll. Terminal delivery uses a task cursor
+/// through [Tasks::read_admission_result].
+pub struct AdmittedWatch {
+    requester: Subject,
+    caller: Subject,
+    provider: Subject,
+    job: Arc<Job>,
+    seen: Option<u64>,
+}
+
+impl AdmittedWatch {
+    /// Read the next available progress update without waiting. Missing
+    /// progress or a terminal task returns `None`.
+    ///
+    /// # Errors
+    /// Denies another requester, a retired participant, or changed authority.
+    pub fn try_next(
+        &mut self,
+        requester: &Subject,
+        verify: &VerifyAuthority<'_>,
+    ) -> Result<Option<Snapshot>, String> {
+        if *requester != self.requester {
+            return Err("task admission denied".into());
+        }
+        let authority = current_authority(&self.caller, &self.provider, verify)?;
+        let record = self.job.record.lock().unwrap();
+        if record.admission_authority != Some(authority) {
+            return Err("task admission denied".into());
+        }
+        let snapshot = &record.snapshot;
+        if snapshot.is_terminal() || self.seen == Some(snapshot.revision) {
+            return Ok(None);
+        }
+        self.seen = Some(snapshot.revision);
+        Ok(Some(snapshot.clone()))
+    }
+}
+
 /// An already authorized create-only file operation supplied by the Host.
 pub struct AdmittedSave<'a> {
     pub directory: &'a Path,
@@ -516,7 +570,9 @@ pub struct AdmittedSave<'a> {
 impl std::fmt::Debug for AdmittedSave<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // Destination names, file bytes and the provider journal are private.
-        formatter.debug_struct("AdmittedSave").finish_non_exhaustive()
+        formatter
+            .debug_struct("AdmittedSave")
+            .finish_non_exhaustive()
     }
 }
 
@@ -700,11 +756,86 @@ impl Tasks {
         provider: &Subject,
         verify: &VerifyAuthority<'_>,
     ) -> Result<Option<(Snapshot, TaskCursor)>, String> {
-        if requester != caller && requester != provider {
-            return Err("task admission denied".into());
-        }
-        let job = self.admitted_job(id, caller, provider, verify)?;
+        let job = self.admitted_participant(requester, id, caller, provider, verify)?;
         Self::read_terminal_after(requester, id, committed, job)
+    }
+
+    /// Inspect current progress for a live original participant and grant.
+    /// A terminal task returns `None`; use the cursor-based result reader.
+    ///
+    /// # Errors
+    /// Denies foreign participants, an absent task or changed authority.
+    pub fn snapshot_admitted(
+        &self,
+        requester: &Subject,
+        id: &TaskId,
+        caller: &Subject,
+        provider: &Subject,
+        verify: &VerifyAuthority<'_>,
+    ) -> Result<Option<Snapshot>, String> {
+        let job = self.admitted_participant(requester, id, caller, provider, verify)?;
+        let record = job.record.lock().unwrap();
+        Ok((!record.snapshot.is_terminal()).then(|| record.snapshot.clone()))
+    }
+
+    /// Observe progress on the original ID with the live admission authority.
+    /// The Host serializes opening and polling with grant changes.
+    ///
+    /// # Errors
+    /// Denies foreign participants, an absent task or changed authority.
+    pub fn watch_admitted(
+        &self,
+        requester: &Subject,
+        id: &TaskId,
+        caller: &Subject,
+        provider: &Subject,
+        verify: &VerifyAuthority<'_>,
+    ) -> Result<AdmittedWatch, String> {
+        let job = self.admitted_participant(requester, id, caller, provider, verify)?;
+        Ok(AdmittedWatch {
+            requester: requester.clone(),
+            caller: caller.clone(),
+            provider: provider.clone(),
+            job: job.clone(),
+            seen: None,
+        })
+    }
+
+    /// Request cancellation under the original live grant. True acknowledges
+    /// the request; publication may already have crossed its commit boundary.
+    ///
+    /// # Errors
+    /// Denies foreign participants, an absent task or changed authority.
+    pub fn cancel_admitted(
+        &self,
+        requester: &Subject,
+        id: &TaskId,
+        caller: &Subject,
+        provider: &Subject,
+        verify: &VerifyAuthority<'_>,
+    ) -> Result<bool, String> {
+        let job = self.admitted_participant(requester, id, caller, provider, verify)?;
+        Ok(job.cancel_admitted(&self.root))
+    }
+
+    /// Trusted Host cleanup on revocation or retirement. Use the original
+    /// pair and ID, and the same current authority check as admission.
+    /// Serialize this with grant changes. No progress or receipt is exposed.
+    ///
+    /// # Errors
+    /// Denies other pairs, an absent task or a still-current grant.
+    pub fn cancel_revoked_admission(
+        &self,
+        id: &TaskId,
+        caller: &Subject,
+        provider: &Subject,
+        verify: &VerifyAuthority<'_>,
+    ) -> Result<bool, String> {
+        let (job, original) = self.original_admission(id, caller, provider)?;
+        if current_authority(caller, provider, verify).ok() == Some(original) {
+            return Err("task admission is still authorized".into());
+        }
+        Ok(job.cancel_admitted(&self.root))
     }
 
     /// Read an unconsumed terminal result as a verified successor. The task
@@ -723,7 +854,10 @@ impl Tasks {
         provider: &Subject,
         checks: ReconnectChecks<'_>,
     ) -> Result<Option<(Snapshot, TaskCursor)>, String> {
-        let job = self.jobs.get(id).ok_or("task unavailable: RESYNC_REQUIRED")?;
+        let job = self
+            .jobs
+            .get(id)
+            .ok_or("task unavailable: RESYNC_REQUIRED")?;
         let record = job.record.lock().unwrap().clone();
         if !record.snapshot.is_terminal() || record.admission_authority.is_none() {
             return Err("task continuation denied".into());
@@ -777,15 +911,43 @@ impl Tasks {
         verify: &VerifyAuthority<'_>,
     ) -> Result<&Arc<Job>, String> {
         let authority = current_authority(caller, provider, verify)?;
-        let job = self.jobs.get(id).ok_or("task unavailable: RESYNC_REQUIRED")?;
-        let record = job.record.lock().unwrap();
-        if record.admission_authority != Some(authority)
-            || !record.caller.matches(caller, false)
-            || !record.provider.matches(provider, false)
-        {
+        let (job, original) = self.original_admission(id, caller, provider)?;
+        if original != authority {
             return Err("task admission denied".into());
         }
         Ok(job)
+    }
+
+    fn admitted_participant(
+        &self,
+        requester: &Subject,
+        id: &TaskId,
+        caller: &Subject,
+        provider: &Subject,
+        verify: &VerifyAuthority<'_>,
+    ) -> Result<&Arc<Job>, String> {
+        if requester != caller && requester != provider {
+            return Err("task admission denied".into());
+        }
+        self.admitted_job(id, caller, provider, verify)
+    }
+
+    fn original_admission(
+        &self,
+        id: &TaskId,
+        caller: &Subject,
+        provider: &Subject,
+    ) -> Result<(&Arc<Job>, [u8; 16]), String> {
+        let job = self
+            .jobs
+            .get(id)
+            .ok_or("task unavailable: RESYNC_REQUIRED")?;
+        let record = job.record.lock().unwrap();
+        if !record.caller.matches(caller, false) || !record.provider.matches(provider, false) {
+            return Err("task admission denied".into());
+        }
+        let authority = record.admission_authority.ok_or("task admission denied")?;
+        Ok((job, authority))
     }
 
     /// Discard a pending reservation belonging to the current caller installation.
