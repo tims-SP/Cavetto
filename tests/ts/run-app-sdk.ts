@@ -262,7 +262,31 @@ async function checkScene(bundle: string): Promise<void> {
 function checkCapabilityModules(conditions: string[]): void {
   const test = spawnSync(process.execPath, [...conditions, "--input-type=module", "-e", `
     import assert from "node:assert/strict";
-    import { clipboard, notifications, picker } from "@cavetto/sdk";
+    import { clipboard, notifications, picker, readAdmissionResult, storage } from "@cavetto/sdk";
+    // The external app has a saved checkpoint, but this host has no Task reader.
+    const saved = Object.freeze({
+      taskId: "00000000-0000-4000-8000-000000000001",
+      committedCursor: Object.freeze(Array(32).fill(0)),
+      count: 1,
+    });
+    let state = saved;
+    async function reconcile() {
+      const result = await readAdmissionResult({
+        taskId: state.taskId,
+        committedCursor: state.committedCursor,
+      });
+      if (!result.ok) return result.code;
+      if (result.value === null) return;
+      assert.equal(result.value.snapshot.id, state.taskId);
+      const next = { ...state, committedCursor: result.value.cursor, count: state.count + 1 };
+      const persisted = storage.set("task-consumption", next);
+      if (persisted.ok) state = next;
+    }
+    assert.equal(await reconcile(), "UNSUPPORTED_CAPABILITY");
+    globalThis.__cavettoCapabilityCall = () => assert.fail("Unsupported Task read must not call a host or write storage");
+    assert.equal(await reconcile(), "UNSUPPORTED_CAPABILITY");
+    assert.equal(state, saved);
+    delete globalThis.__cavettoCapabilityCall;
     assert.equal(clipboard.readText().code, "UNSUPPORTED_CAPABILITY");
     assert.equal(clipboard.writeText("x").code, "UNSUPPORTED_CAPABILITY");
     let writes = 0;
