@@ -1,5 +1,6 @@
 import { createMemo, createSignal, For, Show, type Element } from "solid-js";
 import { themes } from "../tokens.js";
+import { Button } from "./base.jsx";
 import { Slider } from "./inputs.jsx";
 import type { ControlProps } from "./control";
 
@@ -189,22 +190,62 @@ export { Calendar, DatePicker } from "./calendar";
 export { Carousel, Pagination } from "./navigation";
 
 /** UI Kit primitive for the `Chart` component. */
-export function Chart(props: ChartProps) {
+export function Chart(props: ChartProps): Element {
+  const values = () => props.values ?? [];
+  const points = createMemo(() => values().flatMap((value, index) =>
+    Number.isFinite(value) && value > 0 ? [{ index, value }] : []));
+  const indices = createMemo(() => points().map(point => point.index));
+  const [selected, select] = createSignal<number | undefined>(previous => {
+    const available = indices();
+    return previous !== undefined && available.includes(previous) ? previous : undefined;
+  });
+  const pointName = (index: number) => `Point ${index + 1}: ${values()[index]}`;
+  const selectedName = () => {
+    const index = selected();
+    return index === undefined ? undefined : pointName(index);
+  };
+
   const commands = createMemo(() => {
-    const values = props.values ?? [];
-    const max = values.reduce((high, value) => Number.isFinite(value) ? Math.max(high, value) : high, 122);
-    return values.flatMap((value, index) => {
-      if (!(value > 0 && Number.isFinite(value))) return [];
+    const data = points();
+    const max = data.reduce((high, point) => Math.max(high, point.value), 122);
+    return data.map(({ index, value }) => {
       const height = value * (122 / max);
-      return [{
+      return {
         kind: "rect", x: 12 + index * 38, y: 130 - height, w: 26, h: height,
         color: { r: 0.51, g: 0.616, b: 0.537, a: 1.0 },
         radius: Math.min(4, height / 2),
-      }];
+      };
     });
   });
-  return <custom_paint id={props.id} name={props.name} width={props.width} height={props.height}
-    onClick={props.onClick} paintCommands={commands()} />;
+
+  return (
+    <column gap={4}>
+      <custom_paint id={props.id} name={props.name} width={props.width} height={props.height}
+        onClick={props.onClick} paintCommands={commands()} />
+      <Show when={indices().length > 0}>
+        {/* The host's radio group keeps one Tab stop and routes arrow keys to the choices. */}
+        <row id={props.id ? `${props.id}-points` : undefined} role="radiogroup"
+          name={props.name || "Chart data points"} gap={4} flexWrap={true}>
+          <For each={indices()}>
+            {(index: number) => {
+              const active = () => selected() === index;
+              return (
+                <Button id={props.id ? `${props.id}-point-${index + 1}` : undefined}
+                  name={pointName(index)} label={String(index + 1)} size="sm" role="radio"
+                  focusable={true} checked={active()} selected={active()}
+                  variant={active() ? "default" : "secondary"} onClick={() => select(index)} />
+              );
+            }}
+          </For>
+        </row>
+        <Show when={selectedName()}>
+          <label id={props.id ? `${props.id}-selection` : undefined} role="status" name={selectedName()}>
+            {selectedName()}
+          </label>
+        </Show>
+      </Show>
+    </column>
+  );
 }
 
 /** UI Kit primitive for the `Bubble` component. */

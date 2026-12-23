@@ -62,3 +62,51 @@ test("Chart empty and invalid values do not invent bars or non-finite geometry",
     for (const key of ["x", "y", "w", "h", "radius"]) assert(Number.isFinite(bar[key]), key);
   }
 });
+
+test("Chart exposes only painted data slots as focusable, named choices", () => {
+  const view = mount({ name: "Daily pages", values: [0, 12, NaN, 24, Infinity] });
+  const group = view.node("chart-test-points");
+  assert.equal(group.attrs.role, "radiogroup");
+  assert.equal(group.attrs.name, "Daily pages");
+  assert.deepEqual(Array.from(group.children, child => child.attrs.id),
+    ["chart-test-point-2", "chart-test-point-4"]);
+  for (const [slot, value] of [[2, 12], [4, 24]]) {
+    const point = view.node(`chart-test-point-${slot}`);
+    assert.equal(point.attrs.role, "radio");
+    assert.equal(point.attrs.focusable, true);
+    assert.equal(point.attrs.checked, false);
+    assert.equal(point.attrs.name, `Point ${slot}: ${value}`);
+  }
+  assert.equal(mount({ values: [0, NaN] }).node("chart-test-points"), undefined);
+});
+
+test("Chart point activation updates the readable selection and preserves canvas clicks", () => {
+  const events = [];
+  const view = mount({ values: [12, 24], onClick: event => events.push(event) });
+  const canvas = view.node("chart-test");
+  const paint = canvas.attrs.paintCommands;
+  const first = view.node("chart-test-point-1");
+  const second = view.node("chart-test-point-2");
+
+  assert.equal(view.node("chart-test-selection"), undefined);
+  assert.equal(view.click("chart-test-point-1"), true);
+  assert.equal(first.attrs.selected, true);
+  assert.equal(view.node("chart-test-selection").attrs.name, "Point 1: 12");
+  assert.equal(view.click("chart-test-point-2"), true);
+  assert.equal(first.attrs.checked, false);
+  assert.equal(first.attrs.selected, false);
+  assert.equal(second.attrs.checked, true);
+  assert.equal(second.attrs.selected, true);
+  const value = view.node("chart-test-selection");
+  assert.equal(value.attrs.name, "Point 2: 24");
+  assert.equal(value.children[0].data, "Point 2: 24");
+
+  assert.equal(view.node("chart-test-point-2"), second);
+  assert.equal(view.node("chart-test"), canvas);
+  assert.deepEqual(canvas.attrs.paintCommands, paint);
+  assert.deepEqual(events, []);
+  assert.equal(view.click("chart-test"), true);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].target, canvas);
+  assert.equal(second.attrs.selected, true);
+});
