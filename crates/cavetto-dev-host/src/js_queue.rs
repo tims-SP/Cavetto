@@ -81,24 +81,24 @@ fn observation(event: &HostEvent) -> bool {
 // These two observations carry absolute values. Preserve every barrier,
 // including a different listener route, Scene, generation or reply channel.
 fn replaces(new: &JsCmd, previous: &JsCmd) -> bool {
-    let (
-        JsCmd::DispatchEvents {
-            generation: g,
-            native: true,
-            events: a,
-            reply: None,
-        },
-        JsCmd::DispatchEvents {
-            generation: h,
-            native: true,
-            events: b,
-            reply: None,
-        },
-    ) = (new, previous)
-    else {
+    fn queued(command: &JsCmd) -> Option<(u64, &[HostEvent], Option<&cavetto_scene_mutation::Scene>)> {
+        match command {
+            JsCmd::DispatchEvents { generation, native: true, events, reply: None } =>
+                Some((*generation, events, None)),
+            JsCmd::NativeEdit { generation, origin, events } =>
+                Some((*generation, events, Some(origin))),
+            _ => None,
+        }
+    }
+    let (Some((g, a, origin)), Some((h, b, previous_origin))) = (queued(new), queued(previous)) else {
         return false;
     };
-    g == h
+    let same_origin = match (origin, previous_origin) {
+        (Some(first), Some(second)) => first.same_snapshot(second),
+        (None, None) => true,
+        _ => false,
+    };
+    g == h && same_origin
         && !a.is_empty()
         && a.len() == b.len()
         && a.iter().zip(b).all(|(a, b)| {
@@ -112,6 +112,8 @@ fn replaces(new: &JsCmd, previous: &JsCmd) -> bool {
                 && a.origin_node_id == b.origin_node_id
                 && a.modifiers == b.modifiers
                 && a.public_id == b.public_id
+                && a.value.as_ref().and_then(|value| value.get("gesture"))
+                    == b.value.as_ref().and_then(|value| value.get("gesture"))
         })
 }
 
@@ -477,6 +479,25 @@ mod tests {
             }],
             reply: None,
         }
+    }
+
+    #[test]
+    fn captured_drag_moves_replace_only_within_one_gesture_and_snapshot() {
+        let scene = cavetto_scene_mutation::Scene::default();
+        let native = |phase, gesture, origin: &cavetto_scene_mutation::Scene| {
+            let JsCmd::DispatchEvents { mut events, .. } = drag(phase, 1, 1, 1) else {
+                unreachable!();
+            };
+            events[0].value.as_mut().unwrap()["gesture"] = json!(gesture);
+            JsCmd::NativeEdit { generation: 1, origin: origin.clone(), events }
+        };
+        let move_one = native("move", "1", &scene);
+        assert!(replaces(&native("move", "1", &scene), &move_one));
+        assert!(!replaces(&native("move", "2", &scene), &move_one));
+        assert!(!replaces(&native("end", "1", &scene), &move_one));
+        assert!(!replaces(&native("cancel", "1", &scene), &move_one));
+        let new_scene = cavetto_scene_mutation::Scene::default();
+        assert!(!replaces(&native("move", "1", &new_scene), &move_one));
     }
 
     #[test]

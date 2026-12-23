@@ -107,7 +107,7 @@ impl LocalInput {
         let runtime = page()?;
         let host = runtime.shared.0.lock();
         if host.generation != self.generation
-            || !host.scene.accept_local_edit(&self.origin, &mut self.chain)
+            || !host.scene.accept_native_input(&self.origin, &mut self.chain)
         {
             return Err(JsValue::from_str("Stale input revision or binding"));
         }

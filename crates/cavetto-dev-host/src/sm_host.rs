@@ -579,7 +579,7 @@ impl App {
             }
             JsCmd::NativeEdit { generation, origin, mut events } => {
                 if generation != self.generation
-                    || !self.scene().is_ok_and(|scene| scene.accept_local_edit(&origin, &mut events))
+                    || !self.scene().is_ok_and(|scene| scene.accept_native_input(&origin, &mut events))
                 {
                     self.shared.0.lock().stale_dispatches += 1;
                     return;

@@ -134,29 +134,46 @@ for (const kind of ["Pagination", "Carousel"]) {
 }
 console.log("UI_KIT_PAGING_BOUNDARIES_OK");
 
+function capturedDrag(view, id, phase, x = 0, extra = {}) {
+  return view.dispatch(id, "drag", {
+    pointerCapture: true,
+    value: { gesture: "one", phase, delta: [x, 0], velocity: [0, 0], size: [160, 60], ...extra },
+  });
+}
+
 {
   const events = [];
   const view = render("Carousel", {
     id: "slides", items: ["one", "two"], onIndexChange: index => events.push(index),
   });
-  const content = view.node("slides-content");
-  const snap = (value, phase = "target") => view.dispatch("slides-content", "carouselsnap", { value, phase });
+  const id = "slides-content";
+  const content = view.node(id);
+  const transform = () => content.children[0].attrs?.transform2d;
   assert.equal(content.attrs.name, "Slide 1 / 2");
-  assert.equal(content.attrs["data-carousel-prev"], false);
-  assert.equal(content.attrs["data-carousel-next"], true);
-  snap(-1);
-  snap(2);
-  snap("1");
+  assert.equal(content.attrs["data-drag-axis"], "horizontal");
+  capturedDrag(view, id, "end", -80);
+  capturedDrag(view, id, "start");
+  capturedDrag(view, id, "move", 80);
+  assert.equal(transform(), undefined);
+  capturedDrag(view, id, "move", -80);
+  assert.equal(transform().translateX, -80);
+  assert.equal(content.attrs.name, "Slide 1 / 2");
   assert.deepEqual(events, []);
-  snap(1, "bubble");
+  capturedDrag(view, id, "cancel");
+  capturedDrag(view, id, "end", -80);
+  assert.equal(transform(), undefined);
   assert.deepEqual(events, []);
-  snap(1);
+
+  capturedDrag(view, id, "start");
+  capturedDrag(view, id, "end", -80, { gesture: "stale" });
+  assert.deepEqual(events, []);
+  capturedDrag(view, id, "end", -80);
   assert.equal(content.attrs.name, "Slide 2 / 2");
-  assert.equal(content.attrs["data-carousel-prev"], true);
-  assert.equal(content.attrs["data-carousel-next"], false);
-  snap(1);
-  assert.deepEqual(events, [1]);
-  snap(-1);
+  capturedDrag(view, id, "start");
+  capturedDrag(view, id, "move", 80);
+  assert.equal(transform().translateX, 80);
+  capturedDrag(view, id, "end", 80);
+  assert.equal(content.attrs.name, "Slide 1 / 2");
   assert.deepEqual(events, [1, 0]);
 }
 
@@ -166,9 +183,20 @@ for (const disabled of [false, true]) {
     id: "controlled-slides", items: ["one", "two"], index: 1, disabled,
     onIndexChange: index => events.push(index),
   });
-  const content = view.node("controlled-slides-content");
-  view.dispatch("controlled-slides-content", "carouselsnap", { value: -1 });
+  const id = "controlled-slides-content";
+  assert.equal(view.node(id).attrs["data-drag-axis"], disabled ? undefined : "horizontal");
+  capturedDrag(view, id, "start");
+  capturedDrag(view, id, "end", 80);
   assert.deepEqual(events, disabled ? [] : [0]);
-  assert.equal(content.attrs.name, "Slide 2 / 2", "Only the owner can change the controlled selection");
+  assert.equal(view.node(id).attrs.name, "Slide 2 / 2", "Only the owner can change the controlled selection");
 }
-console.log("UI_KIT_CAROUSEL_SNAP_OK");
+
+{
+  let clicked = 0;
+  const view = render("Button", { id: "ordinary", label: "Ordinary", onClick: () => ++clicked });
+  assert.equal(capturedDrag(view, "ordinary", "start"), false);
+  assert.equal(capturedDrag(view, "ordinary", "end", 80), false);
+  view.click("ordinary");
+  assert.equal(clicked, 1);
+}
+console.log("UI_KIT_CAROUSEL_DRAG_OK");

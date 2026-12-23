@@ -107,6 +107,21 @@ def exercise(page, context, record):
     record("open-data", wait("tab-collections-btn", "s => true"))
     page.mouse.click(*screen(center(observe("tab-collections-btn")["bounds"])))
     before = readback(1)
+    base_tab = wait("tab-base-btn", "s => true")
+    x, y = center(base_tab["bounds"])
+    page.mouse.move(*screen((x, y)))
+    page.mouse.down()
+    try:
+        page.mouse.move(*screen((x + base_tab["bounds"]["width"], y)), steps=8)
+    finally:
+        page.mouse.up()
+    advance_input()
+    assert selected(observe(), 1), "Dragging off a regular button changed the Carousel or its section"
+    record("ordinary-button-drag", observe())
+    page.mouse.click(*screen((x, y)))
+    record("ordinary-button-click", wait("showcase-base-panel", "s => true"))
+    page.mouse.click(*screen(center(observe("tab-collections-btn")["bounds"])))
+    before = readback(1)
     assert not observe(CAROUSEL + "-prev")["enabled"], "Previous is enabled at the first slide"
 
     page.mouse.click(*screen(center(observe(CAROUSEL + "-next")["bounds"])))
@@ -144,6 +159,13 @@ def exercise(page, context, record):
     page.mouse.up()
     advance_input()
     record("first-edge", at_rest(first))
+
+    mouse_drag(bounds, 0.85, 0.15)
+    page.mouse.up()
+    other = readback(2, first)
+    record("opposite-mouse-release", other)
+    page.mouse.click(*screen(center(observe(CAROUSEL + "-prev")["bounds"])))
+    first = readback(1, other)
 
     cdp = context.new_cdp_session(page)
     touch(cdp, "touchStart", center(bounds, 0.85))

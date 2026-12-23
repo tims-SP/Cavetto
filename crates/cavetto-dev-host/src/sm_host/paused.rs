@@ -110,7 +110,10 @@ impl Pump<'_> {
                         generation,
                         origin,
                         events,
-                    } if *generation == current && events.len() == 1 => {
+                    } if *generation == current
+                        && events.len() == 1
+                        && events[0].event_type == "input" =>
+                    {
                         // Keep the queued command intact if this field is a barrier.
                         edit = events[0].clone();
                         let scene = workspace.scene();
