@@ -12,6 +12,8 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::Duration;
 
+mod confirmed_read;
+
 /// Pending callbacks per generation, excluding the callback already executing.
 pub const QUEUE_LIMIT: usize = 16;
 
