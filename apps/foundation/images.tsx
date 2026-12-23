@@ -1,5 +1,5 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, flush, For, Show } from "solid-js";
 import { start, Heading, Action, theme } from "./app.tsx";
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { WorkList } from "./work-list.tsx";
@@ -36,7 +36,17 @@ interface ImageState {
   // Emitted only by the Android host for its exact legacy Images installation.
   cameraUpdate?: "available" | "confirm" | null;
   receipt?: Record<string, unknown> | null;
+  readonly imageSharing?: {
+    readonly selection?: {
+      readonly id: string;
+      readonly selectionId: string;
+      readonly selectionGeneration: number;
+      readonly requestId?: string;
+    };
+  };
 }
+
+const SHARE_TOKEN = /^[A-Za-z0-9_-]{1,256}$/;
 
 function tagError(tag: string, tags: readonly string[]) {
   if (tags.length >= 16) return "Remove a tag before adding another.";
@@ -170,6 +180,33 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
   // Keep the same controls across thumbnail refreshes, but retire both the
   // listener and its confirmation when the displayed image or candidate changes.
   const displayedId = createMemo(() => item()?.id);
+  const [selectionGeneration, setSelectionGeneration] = createSignal(0);
+  const shareSelection = createMemo(() => {
+    const selected = state().imageSharing?.selection;
+    if (selected && selected.id === displayedId() && selected.selectionGeneration === selectionGeneration()
+      && typeof selected.selectionId === "string" && SHARE_TOKEN.test(selected.selectionId)
+      && (selected.requestId === undefined
+        || (typeof selected.requestId === "string" && SHARE_TOKEN.test(selected.requestId)))) return selected;
+  });
+  const shareKey = createMemo(() => {
+    const selected = shareSelection();
+    return selected && selected.selectionGeneration + "-" + selected.selectionId;
+  });
+  function selectImage(id: string | undefined, legacy = id !== undefined) {
+    // Count gestures even when the same image remains visible.
+    const generation = selectionGeneration() + 1;
+    setSelectionGeneration(generation);
+    if (state().imageSharing) request("images_select", { id: id ?? null, selectionGeneration: generation });
+    else if (legacy) request("images_select", { id });
+  }
+  function dispatchImageShare(key: string, requestId?: string) {
+    flush();
+    const selected = shareSelection();
+    if (!selected || shareKey() !== key || selected.requestId !== requestId) return;
+    const { selectionId, selectionGeneration } = selected;
+    if (requestId === undefined) request("images_share_item", { selectionId, selectionGeneration });
+    else request("images_cancel_share", { selectionId, selectionGeneration, requestId });
+  }
   const candidate = createMemo(files.item);
   const removal = createMemo(() => {
     const id = displayedId(), path = candidate();
@@ -191,7 +228,7 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
   function choose(entry: ImageItem) {
     removal().cancel();
     images.pin(entry);
-    request("images_select", { id: entry.id });
+    selectImage(entry.id);
   }
   function switchView(group: View) {
     const target = state().items.find(entry => matches(entry, group));
@@ -200,7 +237,7 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     setView(group);
     setCollection(undefined);
     setBrowseCollections(false);
-    if (target && target.id !== state().selected) request("images_select", { id: target.id });
+    selectImage(target?.id, !!target && target.id !== state().selected);
   }
   function selectCollection(name?: string) {
     if (name !== undefined && !collectionNames().includes(name)) return;
@@ -210,12 +247,12 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     setCollection(name);
     setBrowseCollections(false);
     if (target) images.pin(target);
-    if (target && target.id !== state().selected) request("images_select", { id: target.id });
+    selectImage(target?.id, !!target && target.id !== state().selected);
   }
   function move(step: -1 | 1) {
     removal().cancel();
     const target = images.move(step);
-    if (target) request("images_select", { id: target.id });
+    if (target) selectImage(target.id);
   }
   function edit(operation: keyof Omit<ImageItem["edits"], "rotation" | "brightness"> |
     "rotate" | "brightness_up" | "brightness_down" | "hidden" | "favorite") {
@@ -286,6 +323,15 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
             <row width="full" minWidth={0} justify="between" align="center" flexWrap={true} gap={8}>
               <label id="image-name" fontWeight="semibold" fontSize={19} color={theme().ink}>{item()?.name}</label>
               <Action id="image-export" primary onClick={() => request("images_export", { id: item()?.id })}>Export PNG</Action>
+              <Show when={shareKey()} keyed>{key => (
+                <Show when={shareSelection()?.requestId} keyed fallback={
+                  <Action id={"image-share-board-" + key} compact
+                    onClick={() => dispatchImageShare(key)}>Share to Board…</Action>
+                }>{requestId => (
+                  <Action id={"image-share-board-cancel-" + key + "-" + requestId} compact
+                    onClick={() => dispatchImageShare(key, requestId)}>Cancel share</Action>
+                )}</Show>
+              )}</Show>
               <Show when={state().receipt?.status === "conflict" && state().receipt?.copyFor === item()?.id}>
                 <Action id="image-export-copy" compact onClick={() => request("images_export", { id: item()?.id, copy: true })}>
                   Save a copy
@@ -295,7 +341,7 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
             <column background="#08080A" radius={12} minWidth={0} width="full" minHeight={248}
               align="center" justify="center" overflow="hidden">
               <Show when={item()?.preview} fallback={
-                <Action id="image-select" onClick={() => request("images_select", { id: item()?.id })}>Load preview</Action>
+                <Action id="image-select" onClick={() => selectImage(item()?.id)}>Load preview</Action>
               }>
                 <image id="image-preview" src={item()?.preview} alt={item()?.name} width="full" height={264} fit="contain" />
               </Show>
