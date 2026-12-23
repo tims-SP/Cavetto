@@ -5,3 +5,12 @@
 /tools/docs_catalog.py @tims-SP
 /tools/architecture_check.py @tims-SP
 /.github/workflows/docs-catalog-check.yml @tims-SP
+/AGENTS.md @tims-SP
+/.github/CODEOWNERS @tims-SP
+/.github/workflows/ @tims-SP
+/tools/architecture* @tims-SP
+/tools/rune_web_assets.py @tims-SP
+/tools/verify* @tims-SP
+/tools/tests/test_docs_catalog.py @tims-SP
+/tools/matrix_spec.json @tims-SP
+/docs/product/catalog.json @tims-SP

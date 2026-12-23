@@ -273,7 +273,8 @@ test("Scene interventions are debug-only while both profiles can save and retry"
   const hooks = [
     "__cavettoHmr", "__cavettoHmrApply", "__cavettoReadProviders", "__cavettoEditProvider",
     "__cavettoDispatchStoreAction", "__cavettoHostOverrides", "__cavettoInstallHostOverride",
-    "__cavettoRemoveHostOverride",
+    "__cavettoRemoveHostOverride", "__cavettoSetDependencyBridge", "__cavettoTakeDependencyCalls",
+    "__cavettoResolveDependencyCall", "__cavettoRejectDependencyCalls",
   ];
   for (const profile of ["release", "debug"]) {
     const output = path.join(dist, profile + ".js");
@@ -303,12 +304,22 @@ test("Scene interventions are debug-only while both profiles can save and retry"
       assert.equal(host.__cavettoDispatchEvent({ publicId, eventType: "click" }), true, publicId);
       host.__cavettoTick();
     }
+    // saveWithRetry awaits the dependency bridge before publishing a terminal state.
+    async function clickAndWait(publicId, message) {
+      const first = messages.length;
+      click(publicId);
+      for (let turn = 0; turn < 8; turn++) {
+        if (messages.slice(first).includes(message)) return;
+        await new Promise(resolve => setImmediate(resolve));
+        host.__cavettoTick();
+      }
+      assert.fail(profile + " did not emit " + message);
+    }
     click("retries-inc-btn");
-    click("save-btn");
+    await clickAndWait("save-btn", "save:fault");
     assert(messages.includes("save:fault"));
     assert.equal(requests.length, 0);
-    click("retry-save-btn");
-    await new Promise(resolve => setImmediate(resolve));
+    await clickAndWait("retry-save-btn", "save:saved");
     assert.equal(requests.length, 1);
     assert.equal(requests[0].body.retries, 2);
     assert(messages.includes("save:saved"));
@@ -323,8 +334,18 @@ test("Scene interventions are debug-only while both profiles can save and retry"
       assert.equal(host.__cavettoHmrApply("apps/settings-redux/App.tsx", "rev-test").ok, true);
       assert.equal(read().hmrVersion, 2);
       assert.equal(read().retries, 5);
+      assert.equal(JSON.parse(host.__cavettoSetDependencyBridge({ enabled: true })).enabled, true);
       host.__cavettoInstallHostOverride({ override_id: "fault", port_id: "settings.storage", fault: true });
       click("save-btn");
+      const calls = JSON.parse(host.__cavettoTakeDependencyCalls());
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].port, "settings.storage");
+      assert.equal(read().saveState, "saving");
+      assert.equal(JSON.parse(host.__cavettoResolveDependencyCall({
+        id: calls[0].id, error: "fixture storage failure",
+      })).resolved, true);
+      await new Promise(resolve => setImmediate(resolve));
+      host.__cavettoTick();
       assert.equal(read().saveState, "fault");
       assert.equal(requests.length, 1);
       assert.equal(JSON.parse(host.__cavettoRemoveHostOverride("fault")).removed, true);

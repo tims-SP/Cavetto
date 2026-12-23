@@ -24,6 +24,18 @@ Cavetto 是面向 Windows、Linux、macOS、Android、iOS 和 Web 的轻量应�
 - **能力与数据**。应用经 Capability Gateway 访问 Host Provider。网关按主体、权限、代次和平台可用性裁决，OS 许可不能代替应用授权。System、App Sandbox、Cavetto Home 各有归属，分级卸载保留 Cavetto Home。
 - **依赖与组装**。L1 定义契约与原语，L2 提供宿主服务，L3 的 Core 协调应用，CavettoRuntime 持有宿主会话、观察、控制与调试能力。应用和 Core 只依赖自有契约，不直接依赖引擎与后端。Rust 库必须通用、可复用，禁止引入或依赖上层业务库，禁止承载具体应用的业务模型、流程或策略。具体应用业务留在所属应用。核查接口和实际依赖，禁止以业务特判、改名、套壳或间接依赖绕过边界。L4 隔离各适配器，L5 负责 CLI、MCP 等接入，L6 组装宿主并按需连接工具。具体依赖见[架构策略](docs/architecture-policy.json)。第三方引擎只用公开 API，禁止修改私有实现或新增补丁脚本。依赖与验证边界见 [Rune 后端规范](docs/specs/rune-backend.md)。
 
+### 新增代码与历史偏差
+
+主 Agent、所有开发和复核会话都必须执行以下检查。按[架构总览 §6](docs/ARCHITECTURE_MAP.zh-CN.md#6-架构增量门禁)准备依赖。主 Agent 记录最新目标分支的完整提交号为 `BASE`，随派工传递。不得用已改动的 HEAD 代替原基线。
+
+1. **每次开发前**，主 Agent 派工前和接手会话开工前分别运行 `python3 tools/architecture_check.py plan --base "$BASE"`（可追加 `--path` 指定计划路径）及 `python3 tools/architecture_check.py audit --base "$BASE"`。确认归属、影响和已有失败。切换任务或基线后重跑。
+2. **每次交付前**，开发会话在实际工作树重跑 `python3 tools/architecture_check.py audit --base "$BASE"`，补跑受影响的契约、Rust 和真实宿主测试。报告基线、候选、结果、待审项和未验证范围。
+3. **每次合入前**，主 Agent 或独立复核会话在可信父版本运行 `python3 tools/architecture_check.py check --base "$BASE" --candidate "$CANDIDATE" --all`。确认代码可信后，在实际组装提交的干净检出运行 `python3 tools/architecture_check.py audit --base "$BASE" --candidate "$CANDIDATE"`。两次均使用相同完整提交号。基线推进、变基或重新组装使旧结论失效。
+4. **合入条件**。失败或检查未完成不得合入。待审项必须由独立复核人逐项裁决，结论绑定相同提交并留在原 PR 或交接回执。不得自批、跳过或以快速检查代替合入验收。基线已有失败只允许在保留首败证据后做修复，不能据此扩大例外。
+
+- 历史偏差只允许按具体事实维持或缩小。禁止新增、扩展至新调用方或平台、等量替换、恢复已清理偏差。修复须保持职责范围，安全和数据损坏风险另行处置。功能提交不得自行扩大例外、变更分类逃避检查、修改冻结点或删减验证。
+- 每项能力应有唯一决策来源、状态写入边界、公共接口和正反例。无法判别时先区分混合职责、接口遗漏与观测不足，分别拆分、收窄或补真实验收。未决审查和缺失证据不得标通过。调整方向须用户批准并单独评审规则与回归测试。
+
 ## 项目方向
 
 按各使用方的真实功能、性能、稳定性、跨端兼容与长期维护成本权衡，保护其他应用的默认行为。性能结论以实测为准。

@@ -1,0 +1,78 @@
+name: Cavetto architecture
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main, 'delivery/**']
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      review: ${{ steps.verify.outputs.review }}
+    env:
+      BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+      CANDIDATE: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select trusted parent checker
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          git merge-base --is-ancestor "$BASE" "$CANDIDATE"
+          git worktree add --detach "$RUNNER_TEMP/trusted" "$BASE"
+          test -f "$RUNNER_TEMP/trusted/tools/architecture_gate.py" || {
+            echo "Install and review the first gate separately on the protected base."
+            exit 1
+          }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install trusted parsers
+        run: |
+          cd "$RUNNER_TEMP/trusted"
+          python3 -m pip install --only-binary=:all: -r tools/architecture-requirements.txt
+      - name: Check exact merged tree with parent rules
+        id: verify
+        run: |
+          cd "$RUNNER_TEMP/trusted"
+          python3 tools/architecture_tests.py
+          rc=0
+          python3 tools/architecture_check.py check --all --base "$BASE" --candidate "$CANDIDATE" || rc=$?
+          case "$rc" in
+            0) echo 'review=no' >> "$GITHUB_OUTPUT" ;;
+            2) echo 'review=yes' >> "$GITHUB_OUTPUT" ;;
+            *) exit "$rc" ;;
+          esac
+  independent-review:
+    needs: scan
+    if: needs.scan.outputs.review == 'yes'
+    runs-on: ubuntu-24.04
+    environment: architecture-review
+    steps:
+      - name: Require prior configuration of protected reviewers
+        env:
+          REVIEW_READY: ${{ vars.ARCHITECTURE_REVIEW_CONFIGURED }}
+        run: test "$REVIEW_READY" = "true"
+  architecture-boundary:
+    if: always()
+    needs: [scan, independent-review]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require success for the candidate and all requested reviews
+        env:
+          SCAN: ${{ needs.scan.result }}
+          REVIEW: ${{ needs.independent-review.result }}
+          NEEDED: ${{ needs.scan.outputs.review }}
+        run: |
+          test "$SCAN" = success
+          case "$NEEDED:$REVIEW" in
+            no:skipped|yes:success) exit 0 ;;
+            *) exit 1 ;;
+          esac

@@ -506,7 +506,36 @@ _JS_SIDE_EFFECT_RE = re.compile(r"""\bimport\s*["']([^"']+)["']""")
 _JS_DYNAMIC_RE = re.compile(r"""\b(?:require|import)\s*\(\s*["']([^"']+)["']\s*\)""")
 
 
-def extract_js_imports(text: str) -> list[tuple[str, int]]:
+def extract_js_imports(text: str, suffix: str = ".js") -> list[tuple[str, int]]:
+    """Prefer syntax over spellings. Keep standalone catalog use without extra wheels."""
+    try:
+        if __package__:
+            from .architecture_facts import PARSERS, local_require
+        else:
+            from architecture_facts import PARSERS, local_require
+    except ModuleNotFoundError:
+        # The required boundary job imports architecture_facts unconditionally.
+        return _legacy_js_imports(text)
+    pending = [PARSERS[suffix].parse(text.encode()).root_node]
+    imports = []
+    while pending:
+        node = pending.pop()
+        pending.extend(reversed(node.named_children))
+        src = None
+        if node.type in ("import_statement", "export_statement"):
+            src = node.child_by_field_name("source")
+        elif node.type == "call_expression":
+            callee = node.child_by_field_name("function")
+            args = node.child_by_field_name("arguments")
+            if (callee and args and args.named_children and
+                    (callee.type == "import" or (callee.text == b"require" and not local_require(node)))):
+                src = next((a for a in args.named_children if a.type != "comment"), None)
+        if src and src.type == "string":
+            imports.append((src.text.decode()[1:-1], src.start_point.row + 1))
+    return imports
+
+
+def _legacy_js_imports(text: str) -> list[tuple[str, int]]:
     cleaned = _strip_js_comments(text)
     found: dict[int, str] = {}
     for regex in (_JS_FROM_RE, _JS_SIDE_EFFECT_RE, _JS_DYNAMIC_RE):
@@ -608,7 +637,7 @@ def _collect_js_imports(repo_root: Path, js_units: list[dict], all_units_by_dir:
                     continue
                 raise ValueError(f"unscanned JS/TS source file: {rel} (declare a JS unit or add js_scan_exempt)")
             text = path.read_text(encoding="utf-8", errors="replace")
-            for spec, line in extract_js_imports(text):
+            for spec, line in extract_js_imports(text, path.suffix):
                 try:
                     kind, value = _resolve_js_specifier(repo_root, path, spec)
                 except ValueError as exc:
@@ -1230,6 +1259,11 @@ def validate_architecture_policy(repo_root: Path, catalog: dict, *, today: datet
                         seen.add(target)
                         queue.append((target, new_path))
 
+    # Preserve the deployment scope of individual edges for debt comparisons.
+    scopes = {
+        (u["name"], profile, edge["dep_kind"], edge["target"])
+        for u in rust_units for profile, edges in u["_active"].items() for edge in edges
+    }
     for unit in rust_units:
         unit["_active"] = {}  # drop bulky working state from returned model
 
@@ -1242,6 +1276,7 @@ def validate_architecture_policy(repo_root: Path, catalog: dict, *, today: datet
         "rune_revision": revision,
         "units": units,
         "unit_exceptions": unit_exceptions,
+        "scopes": sorted(scopes),
     }
 
 
@@ -1387,3 +1422,16 @@ def check_mermaid_blocks(repo_root: Path, markdown_files: list[Path]) -> int:
             if _MERMAID_HTMLLABELS_TRUE_RE.search(line):
                 raise ValueError(f"{rel}:{line_no}: Mermaid block enables htmlLabels: true (A3)")
     return count
+
+
+if __name__ == "__main__":
+    import sys
+    if sys.argv[1:2] == ["audit"]:
+        from architecture_rules import main as audit
+        raise SystemExit(audit(sys.argv[2:]))
+    try:
+        from architecture_gate import main
+    except ImportError as exc:
+        print(f"INCOMPLETE: {exc}. Install tools/architecture-requirements.txt", file=sys.stderr)
+        raise SystemExit(3)
+    raise SystemExit(main())
