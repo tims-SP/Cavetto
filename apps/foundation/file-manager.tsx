@@ -1,8 +1,9 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md, docs/product/features/FTR-ECO-003-article-save.md
 import { start, Heading, Action, searchKey, theme } from "./app.tsx";
-import { createMemo, createSignal, flush, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, flush, For, Show } from "solid-js";
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { FilterSummary } from "./work-list.tsx";
+import { FileReceiptDetails } from "./file-receipt-details.tsx";
 
 interface SaveReceipt {
   status?: string;
@@ -210,7 +211,13 @@ start<FileState>({ files: [] }, (state, request) => {
   // A one-use grant may disappear before its result arrives. A matching
   // local basename does not make a remote receipt a Cavetto Home reference.
   const [remoteResult, setRemoteResult] = createSignal(false);
-  const receipt = createMemo(() => publicReceipt(state().receipt, remoteResult() || !!state().remoteCheck));
+  const publicResult = createMemo(() => {
+    const frame = state();
+    const receipt = publicReceipt(frame.receipt, remoteResult() || !!frame.remoteCheck);
+    const value = receiptValue(receipt);
+    return { receipt, value, key: JSON.stringify([frame.task?.id, value]) };
+  });
+  const receipt = () => publicResult().receipt;
   const saving = () => state().task && state().task?.phase !== "finished";
   // A held press follows progress on one task, never a replacement save.
   const cancellableId = () => {
@@ -258,8 +265,12 @@ start<FileState>({ files: [] }, (state, request) => {
       ? [{file, id: `${epoch}:${index}`}] : []);
   });
   const listing = () => state().listError || matches().join("\n") || (active() ? "" : "No saved files yet.");
-  // A digest may be shared by multiple saves to different destinations.
-  const receiptKey = () => JSON.stringify([state().task?.id, receipt()?.status, receipt()?.file, receipt()?.sha256]);
+  // A different task can publish identical receipt fields. Track both the
+  // task and the exact public value already emitted on the status node.
+  const receiptKey = createMemo(() => publicResult().key);
+  createEffect(receiptKey, (key, previous) => {
+    if (key !== previous) setReceiptDetails(undefined);
+  });
   const receiptPath = createMemo(() => {
     const result = receipt();
     if (!result?.file || !["saved", "recovered", "conflict"].includes(result.status ?? "")) return;
@@ -381,15 +392,17 @@ start<FileState>({ files: [] }, (state, request) => {
       <Show when={receipt()}>
         <column gap={8} minWidth={0}>
           <row align="center" flexWrap={true} gap={10}>
-            <label id="file-receipt" role="status" value={receiptValue(receipt())}
+            <label id="file-receipt" role="status" value={publicResult().value}
               width={receipt()?.status === "saved" ? undefined : "full"} minWidth={0}
               color={receipt()?.status === "saved" ? theme().good : theme().ink}>{detail(receipt())}</label>
-            <Show when={hasDetails()}>
-              <Action id="file-receipt-toggle" compact quiet
-                onClick={() => setReceiptDetails(expanded() ? undefined : receiptKey())}>
+            <Show when={hasDetails() && receiptKey()} keyed>{key => (
+              <Action id="file-receipt-toggle" compact quiet onClick={() => {
+                flush();
+                if (hasDetails() && receiptKey() === key) setReceiptDetails(expanded() ? undefined : key);
+              }}>
                 {expanded() ? "Hide receipt" : "Show receipt"}
               </Action>
-            </Show>
+            )}</Show>
           </row>
           <Show when={check()} keyed>
             {current => {
@@ -407,11 +420,9 @@ start<FileState>({ files: [] }, (state, request) => {
           <Show when={!saving() && !state().picker && recovery(receipt())}>
             <label id="file-recovery" width="full" fontSize={13} color={theme().muted}>{recovery(receipt())}</label>
           </Show>
-          <Show when={expanded()}>
+          <Show when={expanded() && receiptKey()} keyed>{key => (
             <column gap={8} radius={9} padding={10} background={theme().group}>
-              <Show when={receiptPath()}>
-                <label id="file-receipt-path" color={theme().ink}>{receiptPath()}</label>
-              </Show>
+              <FileReceiptDetails receiptKey={key} receiptValue={publicResult().value} />
               <Show when={receiptPath() && !state().listError}>
                 <Show when={listed()} fallback={
                   <label role="status" color={theme().warn} fontSize={13}>This path is no longer listed in Home.</label>
@@ -428,14 +439,8 @@ start<FileState>({ files: [] }, (state, request) => {
                   </Show>
                 </Show>
               </Show>
-              <Show when={verifiedDigest()}>
-                <label color={theme().muted} fontSize={13}>SHA-256</label>
-                <label id="file-digest" fontSize={13} color={theme().ink}>
-                  {verifiedDigest()?.match(/.{1,16}/g)?.join(" ")}
-                </label>
-              </Show>
             </column>
-          </Show>
+          )}</Show>
         </column>
       </Show>
       <row minWidth={0} gap={14} flexWrap={true} align="start">
