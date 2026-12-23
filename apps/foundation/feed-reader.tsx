@@ -138,7 +138,9 @@ function OnlineSubscriptionPanel(props: {
           <column id={prefix} gap={4} width="full">
             <label color={theme().ink}>{source.title + " · " + source.url}</label>
             <label id={prefix + "-authorization"}>{subscriptionAuthorizationLabels[source.authorization]}</label>
-            <label id={prefix + "-refresh-state"} role="status">{subscriptionRefreshLabels[source.refresh]}</label>
+            <Show when={source.authorization === "authorized" || source.refresh !== "refreshing"}>
+              <label id={prefix + "-refresh-state"} role="status">{subscriptionRefreshLabels[source.refresh]}</label>
+            </Show>
             <Show when={source.revision !== null}>
               <label id={prefix + "-saved"}>{source.articles.length + " saved articles"}</label>
               <Show when={source.articles.length > 0}>
