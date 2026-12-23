@@ -63,6 +63,22 @@ class IosSpiderMonkeyBuildTest(unittest.TestCase):
         self.assertIn("macosx", env["HOST_CXXFLAGS"])
         self.assertIn("ios", env["TARGET_CXXFLAGS"])
 
+    @patch.dict(os.environ, {"SDKROOT": "/old/sdk"}, clear=True)
+    @patch("subprocess.check_output", return_value="/mock/Xcode")
+    def test_legacy_environment_survives_explicit_simulator_build(self, xcode):
+        # The Node compatibility workflow still calls this with os.environ alone.
+        legacy = ios.target_environment(os.environ)
+        simulator = ios.target_environment(os.environ, "aarch64-apple-ios-sim")
+        for key in ("TARGET_CFLAGS", "TARGET_CXXFLAGS"):
+            self.assertEqual(legacy[key], f"-mios-version-min={ios.MIN_IOS}")
+            self.assertEqual(simulator[key], f"-mios-simulator-version-min={ios.MIN_IOS}")
+        self.assertEqual(ios.target_environment(os.environ), legacy)
+        self.assertNotIn("SDKROOT", legacy)
+        self.assertEqual(dict(os.environ), {"SDKROOT": "/old/sdk"})
+        xcode.assert_called_with(["xcode-select", "-p"], text=True)
+        with self.assertRaisesRegex(ValueError, "Unsupported"):
+            ios.target_environment(os.environ, "")
+
     def test_deployment_flags_follow_each_target_in_the_same_build(self):
         original = {"SDKROOT": "/old/path"}
         with patch("subprocess.check_output", return_value="/Applications/Xcode.app/Contents/Developer\n"):

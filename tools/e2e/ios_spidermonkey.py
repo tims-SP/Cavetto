@@ -56,7 +56,8 @@ def prepare(directory: Path) -> str:
     return "paths=" + json.dumps([str(source.resolve())])
 
 
-def target_environment(env: dict, target: str) -> dict:
+def target_environment(env: dict, target: str = "aarch64-apple-ios") -> dict:
+    """Preserve the original deployment flags for callers that omit the target."""
     if target == "aarch64-apple-ios":
         minimum = f"-mios-version-min={MIN_IOS}"
     elif target in ("aarch64-apple-ios-sim", "x86_64-apple-ios"):
