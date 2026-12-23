@@ -1512,6 +1512,18 @@ mod registered_save_tests {
     #[test]
     #[ignore = "requires the matching Files debug bundle"]
     fn files_choice_for_registered_save_never_uses_ordinary_admission() -> Result<(), String> {
+        check_files_choice_for_registered_save(&[
+            "consumer-initial", "rejected-reservation", "unverified", "unsigned", "ordinary",
+        ])
+    }
+
+    #[test]
+    #[ignore = "requires the matching Files debug bundle"]
+    fn confirmation_without_first_turn_does_not_publish_or_consume() -> Result<(), String> {
+        check_files_choice_for_registered_save(&["missing-offer-turn"])
+    }
+
+    fn check_files_choice_for_registered_save(modes: &[&str]) -> Result<(), String> {
         let dist = PathBuf::from(std::env::var("CAVETTO_TEST_REGISTERED_FILES_DIST")
             .map_err(|error| error.to_string())?);
         let manifest = std::fs::read_to_string(dist.join("file-manager.debug.js.manifest.json"))
@@ -1519,7 +1531,7 @@ mod registered_save_tests {
         let script = std::fs::read_to_string(dist.join("file-manager.debug.js"))
             .map_err(|error| error.to_string())?;
 
-        for mode in ["consumer-initial", "rejected-reservation", "unverified", "unsigned", "ordinary"] {
+        for &mode in modes {
             let profile = tempfile::tempdir().unwrap();
             let home = profile.path().join("home");
             let mut sources = dashboard_sources();
@@ -1567,6 +1579,55 @@ mod registered_save_tests {
             app.apply(&mut runtime, READER, Action::Collect { id: article.clone() })?;
             app.apply(&mut runtime, BOARD, Action::SaveAs { id: article.clone() })?;
             app.publish(&mut runtime)?;
+
+            if mode == "missing-offer-turn" {
+                let verify_live = |_: &(), owner: &Subject, receiver: &Subject| {
+                    verify_pair(owner, receiver)
+                };
+                let mut binding = app.reserve_registered_save((), verify_live)?;
+                let task = binding.task_id().clone();
+                let epoch = app.core.exchange().save_epoch(&caller, &provider).unwrap();
+                let verify_epoch = |owner: &Subject, receiver: &Subject| {
+                    verify_pair(owner, receiver).ok().map(|()| epoch)
+                };
+                let cursor = app.core.tasks().admission_cursor(
+                    &provider, &task, &caller, &provider, &verify_epoch,
+                )?;
+                let revision = app.scene().revision();
+                let click = gesture(&app, "save-archive", Value::Null);
+                let error = app
+                    .dispatch_with_before_publish(&mut runtime, &[click], |app, runtime| {
+                        assert_eq!(
+                            app.registered_save_destination(&task).map(storage::Folder::name),
+                            Some("Archive"),
+                        );
+                        app.with_registered_save_consumer_choice(
+                            runtime,
+                            &mut binding,
+                            verify_live,
+                            |_, _, _, _| panic!("confirmation reached a port before the offer"),
+                        )
+                    })
+                    .unwrap_err();
+                assert_eq!(error, "Unexpected registered save consumer choice turn");
+                assert_eq!(app.scene().revision(), revision);
+                assert!(binding.choice_delivery.is_none());
+                assert!(matches!(binding.consumer, RegisteredSaveConsumer::AwaitingInitial));
+                assert!(app.picker.as_ref().is_some_and(|picker| picker.lease == binding.offer));
+                assert_eq!(
+                    app.core.tasks().admission_cursor(
+                        &provider, &task, &caller, &provider, &verify_epoch,
+                    )?,
+                    cursor,
+                );
+                assert!(!app.core.spaces().system_root.join("tasks/consumer-checkpoints").exists());
+                assert!(app.active_task.is_none());
+                assert!(app.core.tasks().history(&provider)?.is_empty());
+                assert!(!home.join("Archive").exists());
+                assert!(!app.core.data_dir(&provider)?.join("last-save.json").exists());
+                app.close(&mut runtime);
+                continue;
+            }
 
             if mode == "consumer-initial" {
                 let verify_live = |_: &(), owner: &Subject, receiver: &Subject| {
