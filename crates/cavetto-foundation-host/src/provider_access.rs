@@ -1,6 +1,7 @@
 //! Spec: docs/specs/runtime-and-core.md (CON-EXCHANGE-LEASE, CTR-APP-ECOSYSTEM-ARCH)
 //! Authority for the built-in v1 links, including separately reviewed Books sharing. The renderer sees descriptions,
 //! never installation IDs, resource handles or the rights to grant access.
+mod approval_origin;
 mod selection;
 use super::{
     generation::Applications, storage, workspace::Section, Core, Operation, Runtime, Subject,
@@ -449,7 +450,28 @@ impl Workspace {
     }
 
     pub(super) fn save_recovery_approval(&mut self) -> Option<SaveApproval> {
-        if !self.provider_allowed(Link::Save) {
+        let connection = self.connection(Link::Save).ok()?;
+        self.live_save_policy(&connection)?.save_approval
+    }
+
+    /// Read the committed, explicit approval for the exact live Save endpoints.
+    /// The trusted Host supplies authenticated subjects. Use the resulting
+    /// generation as the durable approval check for D02 task continuation.
+    pub fn read_confirmed_save_approval(
+        &mut self,
+        caller: &Subject,
+        provider: &Subject,
+    ) -> Option<[u8; 32]> {
+        let connection = self.connection(Link::Save).ok()?;
+        if connection.caller != *caller || connection.provider != *provider {
+            return None;
+        }
+        let policy = self.live_save_policy(&connection)?;
+        approval_origin::read(&self.core, &policy)
+    }
+
+    fn live_save_policy(&mut self, connection: &Connection) -> Option<Policy> {
+        if !connection.allowed(&mut self.core) {
             return None;
         }
         let policy = self.access.policy.as_ref()?;
@@ -460,7 +482,7 @@ impl Workspace {
         {
             return None;
         }
-        stored.save_approval
+        Some(stored)
     }
 
     // Mobile hosts can expose built-in article links independently of desktop role management.
@@ -763,6 +785,14 @@ impl Workspace {
                 }
             }
             request.connection.grant(&mut self.core)?;
+            if link == Link::Save && request.change == Change::Confirm {
+                // The original policy was durably committed above. Persist
+                // separate evidence of that confirmation without changing
+                // the ordinary permission if this optional record fails.
+                if let Some(policy) = self.access.policy.as_ref() {
+                    approval_origin::record(&self.core, policy);
+                }
+            }
             self.status = "Access allowed for the current installation.".into();
         } else if retry {
             self.status = "Revocation saved. Other paused connections may return on restart.".into();
