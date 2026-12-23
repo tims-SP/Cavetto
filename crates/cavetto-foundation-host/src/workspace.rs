@@ -10,7 +10,10 @@ use cavetto_core::execution::{
     HttpReadReview, HttpResponseData, PendingConfirmedHttpRead, PendingRegisteredHttpRead,
     RegisteredHttpResource,
 };
-use cavetto_core::tasks::{SaveError, Snapshot};
+use cavetto_core::{
+    exchange::{Lease, Operation},
+    tasks::{SaveError, Snapshot, TaskId},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, path::PathBuf};
@@ -294,7 +297,87 @@ fn result_summary(receipt: &Receipt) -> Value {
     }
 }
 
+/// One pending save bound to the host's registered launch and original task.
+/// Keep this in the trusted host while the private process check is in flight.
+pub struct RegisteredSave<Launch> {
+    launch: Launch,
+    task: TaskId,
+    offer: Lease,
+    approval: [u8; 32],
+}
+
+impl<Launch> std::fmt::Debug for RegisteredSave<Launch> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("RegisteredSave").finish_non_exhaustive()
+    }
+}
+
 impl Workspace {
+    /// Bind the current Save offer to an already registered native launch and
+    /// the original, still-unaccepted task. The trusted host verifies both
+    /// exact subjects against its live launch registry.
+    ///
+    /// This operation only reads authority. It neither accepts the task nor
+    /// consumes the pending offer.
+    pub fn bind_registered_save<Launch>(
+        &mut self,
+        launch: Launch,
+        task: &TaskId,
+        verify_registered: impl FnOnce(&Launch, &Subject, &Subject) -> std::io::Result<()>,
+    ) -> Option<RegisteredSave<Launch>> {
+        let offer = self.picker.as_ref()?.lease.clone();
+        let approval = self.pending_save_task_approval(task, |caller, provider| {
+            verify_registered(&launch, caller, provider)
+        })?;
+        Some(RegisteredSave {
+            launch,
+            task: task.clone(),
+            offer,
+            approval,
+        })
+    }
+
+    /// Recheck the same offer, original task, and explicit approval through
+    /// the current live registry. Use this in both native challenge callbacks.
+    /// After the verified reply, recheck and consume the offer on the same
+    /// workspace turn as admission, serialized with revocation.
+    pub fn read_registered_save_approval<Launch>(
+        &mut self,
+        binding: &RegisteredSave<Launch>,
+        task: &TaskId,
+        verify_registered: impl FnOnce(&Launch, &Subject, &Subject) -> std::io::Result<()>,
+    ) -> Option<[u8; 32]> {
+        if task != &binding.task || self.picker.as_ref()?.lease != binding.offer {
+            return None;
+        }
+        self.pending_save_task_approval(task, |caller, provider| {
+            verify_registered(&binding.launch, caller, provider)
+        })
+        .filter(|approval| approval == &binding.approval)
+    }
+
+    fn pending_save_task_approval(
+        &mut self,
+        task: &TaskId,
+        verify_live: impl FnOnce(&Subject, &Subject) -> std::io::Result<()>,
+    ) -> Option<[u8; 32]> {
+        let caller = self.collect_provider().ok()?;
+        let provider = self.mounted_save_recipient(&caller).ok()?;
+        let exchange = self.core.exchange();
+        if !exchange.has_grant(&caller, &provider, Operation::Save, 1) {
+            return None;
+        }
+        let epoch = exchange.save_epoch(&caller, &provider)?;
+        let verify_epoch = |owner: &Subject, receiver: &Subject| {
+            (owner == &caller && receiver == &provider).then_some(epoch)
+        };
+        self.core
+            .tasks()
+            .admission_cursor(&caller, task, &caller, &provider, &verify_epoch)
+            .ok()?;
+        self.read_pending_verified_save_approval(&caller, &provider, verify_live)
+    }
+
     fn mounted_resource_owner(&self, target: Target) -> Result<&Subject, String> {
         self.apps
             .values()
@@ -942,6 +1025,145 @@ mod resource_review_tests {
         assert_eq!(review.resource(), EXACT);
         drop(review);
         assert_eq!(gateway.permissions().generation_handle_count(owner.generation()), 0);
+        workspace.close(&mut runtime);
+        Ok(())
+    }
+}
+
+
+#[cfg(test)]
+mod registered_save_tests {
+    use super::*;
+    use crate::{
+        permissions::{dashboard_sources, gesture},
+        BOARD,
+    };
+    use std::{io, sync::Arc, time::Duration};
+
+    #[test]
+    fn managed_binding_requires_the_original_task_offer_and_live_approval() -> Result<(), String> {
+        let profile = tempfile::tempdir().unwrap();
+        let home = profile.path().join("home");
+        let mut runtime = Runtime::new(profile.path().into(), Duration::from_secs(30))?;
+        let mut workspace = Workspace::start(&mut runtime, dashboard_sources(), home.clone())?;
+        workspace.set_desktop_context(
+            &mut runtime,
+            DesktopContext {
+                platform: "linux".into(),
+                provider_access_available: true,
+                ..DesktopContext::default()
+            },
+        )?;
+        workspace.open_section(Section::Apps)?;
+        workspace.publish(&mut runtime)?;
+        let original_caller = workspace.apps[&BOARD].subject.clone();
+        let original_provider = workspace.apps[&FILES].subject.clone();
+        let verify_pair = |caller: &Subject, provider: &Subject| -> io::Result<()> {
+            if caller == &original_caller && provider == &original_provider {
+                Ok(())
+            } else {
+                Err(io::ErrorKind::PermissionDenied.into())
+            }
+        };
+        for change in ["revoke", "allow", "confirm"] {
+            let event = gesture(
+                &workspace,
+                &format!("provider-save-{change}"),
+                json!({"action":"provider_access", "capability":"save", "change":change}),
+            );
+            workspace.dispatch(&mut runtime, &[event])?;
+            let Some(DesktopRequest::ProviderAccess(review)) = workspace.take_desktop_request()
+            else {
+                return Err("missing Save approval gesture".into());
+            };
+            if review.confirms_save() {
+                workspace.confirm_save_with_live_subjects(&mut runtime, review, verify_pair)?;
+            } else {
+                workspace.apply_provider_access(&mut runtime, review)?;
+            }
+        }
+
+        workspace.open_section(Section::Home)?;
+        let article = workspace.articles[0].id.clone();
+        workspace.apply(&mut runtime, READER, Action::Collect { id: article.clone() })?;
+        workspace.apply(&mut runtime, BOARD, Action::SaveAs { id: article.clone() })?;
+
+        let epoch = workspace
+            .core
+            .exchange()
+            .save_epoch(&original_caller, &original_provider)
+            .ok_or("missing Save authorization")?;
+        let verify_epoch = |caller: &Subject, provider: &Subject| {
+            verify_pair(caller, provider).ok().map(|()| epoch)
+        };
+        let original = workspace.core.tasks().reserve_admission(
+            &original_caller, &original_provider, &verify_epoch,
+        )?;
+        let other = workspace.core.tasks().reserve_admission(
+            &original_caller, &original_provider, &verify_epoch,
+        )?;
+        let registered = Arc::new(());
+        let verify_launch = |observed: &Arc<()>, caller: &Subject, provider: &Subject| {
+            if !Arc::ptr_eq(observed, &registered) {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            verify_pair(caller, provider)
+        };
+        let binding = workspace
+            .bind_registered_save(Arc::clone(&registered), &original, verify_launch)
+            .ok_or("missing registered Save binding")?;
+        let approval = workspace
+            .read_confirmed_save_approval(&original_caller, &original_provider)
+            .ok_or("missing explicit approval")?;
+        assert_eq!(
+            workspace.read_registered_save_approval(&binding, &original, verify_launch),
+            Some(approval),
+        );
+        assert_eq!(
+            workspace.read_registered_save_approval(&binding, &other, verify_launch),
+            None,
+        );
+        let replacement = Arc::new(());
+        assert!(workspace
+            .read_registered_save_approval(&binding, &original, |observed, caller, provider| {
+                if !Arc::ptr_eq(observed, &replacement) {
+                    return Err(io::ErrorKind::PermissionDenied.into());
+                }
+                verify_pair(caller, provider)
+            })
+            .is_none());
+
+        workspace.apply(&mut runtime, FILES, Action::Cancel)?;
+        workspace.apply(&mut runtime, BOARD, Action::SaveAs { id: article })?;
+        assert_eq!(
+            workspace.read_pending_verified_save_approval(
+                &original_caller, &original_provider, verify_pair,
+            ),
+            Some(approval),
+        );
+        assert!(workspace
+            .read_registered_save_approval(&binding, &original, |_, _, _| {
+                panic!("a replaced offer must not reach native launch verification")
+            })
+            .is_none());
+
+        let current = workspace
+            .bind_registered_save(replacement, &other, |_, caller, provider| {
+                verify_pair(caller, provider)
+            })
+            .ok_or("missing binding for the new offer")?;
+        let exchange = workspace.core.exchange();
+        exchange.revoke(&original_caller, &original_provider, Operation::Save, 1);
+        exchange.grant(&original_caller, &original_provider, Operation::Save, 1)?;
+        assert!(workspace
+            .read_registered_save_approval(&current, &other, |_, caller, provider| {
+                verify_pair(caller, provider)
+            })
+            .is_none());
+        assert!(workspace.picker.is_some() && !workspace.saving());
+        assert!(!home.join("Documents").exists());
+        assert!(!home.join("Archive").exists());
+        assert!(workspace.core.tasks().history(&original_provider)?.is_empty());
         workspace.close(&mut runtime);
         Ok(())
     }
