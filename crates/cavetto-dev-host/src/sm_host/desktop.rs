@@ -19,6 +19,8 @@ use cavetto_core::{
 use resource_confirmation::{Registration, ResourceConfirmation, ResourceRead};
 use uuid::Uuid;
 use cavetto_foundation::{DesktopContext, DesktopRequest, FeedRequest, InstalledSummary};
+#[cfg(unix)]
+use cavetto_foundation::RegisteredSave;
 use cavetto_scene_mutation::contract::HostEvent;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -297,6 +299,9 @@ pub(super) struct Desktop {
     next_scan: Instant,
     children: BTreeMap<Option<String>, DesktopChild>,
     retired_children: BTreeMap<String, RetiredLaunch>,
+    #[cfg(unix)]
+    #[allow(dead_code, reason = "The original Save request owner is wired separately.")]
+    pending_registered_save: Option<PendingRegisteredSave>,
     next_poll: Instant,
 }
 
@@ -371,6 +376,100 @@ impl Desktop {
     }
 }
 
+#[cfg(unix)]
+struct PendingRegisteredSave {
+    app: String,
+    launch: ManagedLaunch,
+    task: TaskId,
+    binding: RegisteredSave<ManagedLaunch>,
+}
+
+#[cfg(unix)]
+impl PendingRegisteredSave {
+    fn read_approval(
+        &self,
+        workspace: &mut Workspace,
+        launch: &ManagedLaunch,
+        task: &TaskId,
+        verify_live: impl FnOnce(&ManagedLaunch, &Subject, &Subject) -> io::Result<()>,
+    ) -> Option<[u8; 32]> {
+        if !self.launch.same_launch(launch) || self.task != *task {
+            return None;
+        }
+        workspace.read_registered_save_approval(&self.binding, task, |registered, caller, provider| {
+            if !registered.same_launch(launch) {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            verify_live(registered, caller, provider)
+        })
+    }
+}
+
+#[cfg(unix)]
+#[allow(dead_code, reason = "The original Save request owner is wired separately.")]
+impl Desktop {
+    /// Start a proof for this pending Save without accepting or consuming it.
+    pub(super) fn begin_registered_save(
+        &mut self,
+        workspace: &mut Workspace,
+        app: &str,
+        launch: &ManagedLaunch,
+        task: &TaskId,
+        verify_live: impl Fn(&ManagedLaunch, &Subject, &Subject) -> io::Result<()>,
+    ) -> io::Result<()> {
+        if self.pending_registered_save.is_some() {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        self.registered_task_child(app, launch)?;
+        let binding = workspace
+            .bind_registered_save(launch.clone(), task, &verify_live)
+            .ok_or(io::ErrorKind::PermissionDenied)?;
+        let pending = PendingRegisteredSave {
+            app: app.to_owned(),
+            launch: launch.clone(),
+            task: task.clone(),
+            binding,
+        };
+        self.begin_managed_task_binding(app, launch, task, |live, original| {
+            pending.read_approval(workspace, live, original, &verify_live)
+        })?;
+        self.pending_registered_save = Some(pending);
+        Ok(())
+    }
+
+    /// Poll the exact in-flight Save. Only invoke the task owner's consumer
+    /// during the verified reply's Workspace turn, after checking the offer again.
+    pub(super) fn poll_registered_save<T>(
+        &mut self,
+        workspace: &mut Workspace,
+        launch: &ManagedLaunch,
+        task: &TaskId,
+        verify_live: impl Fn(&ManagedLaunch, &Subject, &Subject) -> io::Result<()>,
+        consume: impl FnOnce(&mut Workspace, &RegisteredSave<ManagedLaunch>, &TaskId) -> io::Result<T>,
+    ) -> io::Result<Option<T>> {
+        if !self.pending_registered_save.as_ref().is_some_and(|pending| {
+            pending.launch.same_launch(launch) && pending.task == *task
+        }) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let pending = self.pending_registered_save.take().ok_or(io::ErrorKind::PermissionDenied)?;
+        match self.poll_managed_task_binding(&pending.app, launch, task, |live, original| {
+            pending.read_approval(workspace, live, original, &verify_live)
+        })? {
+            None => {
+                self.pending_registered_save = Some(pending);
+                Ok(None)
+            }
+            Some(()) => {
+                self.registered_task_child(&pending.app, launch)?;
+                pending.read_approval(workspace, launch, task, &verify_live)
+                    .ok_or(io::ErrorKind::PermissionDenied)?;
+                consume(workspace, &pending.binding, task).map(Some)
+            }
+        }
+    }
+}
+
 impl Desktop {
     pub(super) fn new(source: Option<&BundleSource>, root: &Path) -> Self {
         let profile = match source {
@@ -408,6 +507,8 @@ impl Desktop {
             next_scan: Instant::now(),
             children: BTreeMap::new(),
             retired_children: BTreeMap::new(),
+            #[cfg(unix)]
+            pending_registered_save: None,
             next_poll: Instant::now(),
         }
     }
