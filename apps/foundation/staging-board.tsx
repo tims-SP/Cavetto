@@ -6,6 +6,7 @@ import type { BoardCursor, BoardListProjection } from "./board-list.ts";
 import { BoardList } from "./board-list.ts";
 import { BoardArticleEditor, type BoardArticleEdit } from "./board-article-editor.tsx";
 import { BoardDocumentTransport } from "./board-document-transport.ts";
+import { receiveFilesTextSnapshot, type FilesTextSnapshot } from "./board-files-share-receiver.ts";
 import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 
 interface BoardItem {
@@ -27,6 +28,8 @@ interface BoardState {
   storageDenied?: boolean;
   displayError?: string;
   articleEdit?: BoardArticleEdit;
+  fileSnapshots?: readonly unknown[];
+  fileSnapshotError?: string;
   excerpt?: {id:string; offset:number; next:number; total:number; text:string};
 }
 
@@ -43,6 +46,17 @@ start<BoardState>({ items: [] }, (incoming, request) => {
         (after.cursor.view<before.cursor.view || (after.cursor.view===before.cursor.view && after.sequence<before.sequence))))) return previous;
     return next;
   });
+  const sharedFiles = createMemo(() => {
+    const received = new Map<string, FilesTextSnapshot>();
+    for (const snapshot of state().fileSnapshots ?? []) {
+      receiveFilesTextSnapshot(snapshot, {transact(id, apply) {
+        return apply(received.get(id), value => received.set(id, value));
+      }});
+    }
+    return [...received.values()];
+  });
+  const [openSharedFile, setOpenSharedFile] = createSignal<string>();
+  const selectedSharedFile = () => sharedFiles().find(row => row.snapshotId === openSharedFile());
   const [query,setQuery]=createSignal("");
   let pendingQuery=0;
   let pendingQueryData:string | undefined;
@@ -194,6 +208,27 @@ start<BoardState>({ items: [] }, (incoming, request) => {
           </label>
         </Show>
       </row>
+      <Show when={state().fileSnapshotError}>
+        <label id="board-file-share-error" role="status">{state().fileSnapshotError}</label>
+      </Show>
+      <Show when={sharedFiles().length > 0}>
+        <column id="board-file-shares" gap={8} minWidth={0}>
+          <Heading level={2}>Text shared from Files</Heading>
+          <row gap={8} flexWrap={true}>
+            <For each={sharedFiles()}>{(row, index) => (
+              <Action id={`board-file-share-${row.snapshotId}`} compact onClick={() => setOpenSharedFile(row.snapshotId)}>
+                {`Open shared text ${index() + 1}`}
+              </Action>
+            )}</For>
+          </row>
+          <Show when={selectedSharedFile()} keyed>{row => (
+            <column gap={8} minWidth={0}>
+              <label id="board-file-share-text" width="full" selectable>{row.text}</label>
+              <Action id="board-file-share-close" quiet onClick={() => setOpenSharedFile(undefined)}>Close shared text</Action>
+            </column>
+          )}</Show>
+        </column>
+      </Show>
       <Show when={!state().unavailable} fallback={
         <column gap={10} minWidth={0} background={theme().group} padding={16} radius={12}>
           <label id="board-unavailable" color={theme().bad}>
@@ -360,4 +395,4 @@ start<BoardState>({ items: [] }, (incoming, request) => {
       /^(Invalid collection|Unknown or unreadable collection format|Unknown collection|Collection exceeds|Collection entry changed|Collection transaction expired or changed|A collected snapshot changed identity)/.test(error.message))) return null;
     throw error;
   }
-},board_list_protocol:()=>({version:1})});
+},board_list_protocol:()=>({version:1}),board_file_text_protocol:()=>({version:1})});

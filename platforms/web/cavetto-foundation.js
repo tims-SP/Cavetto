@@ -11,6 +11,28 @@ const APPS = ["shell", "feed-reader", "staging-board", "file-manager", "home", "
 const NAMESPACE = 2 ** 32;
 const FOLDERS = {documents: "Documents", archive: "Archive"};
 const FILE_PREVIEW_LIMIT = 64 << 10;
+const BOARD_FILE_SNAPSHOTS = "board-file-snapshots.json";
+const BOARD_FILE_LIMIT = 256 << 10;
+const FILE_SHARE_POLICY = "files-board-sharing.json";
+const FILE_SHARE_POLICY_LIMIT = 1024;
+const sameFileBytes = (data, wanted) => data instanceof ArrayBuffer && data.byteLength === wanted.length &&
+  new Uint8Array(data).every((byte, index) => byte === wanted[index]);
+
+function fileSharePolicy(value) {
+  if (value === undefined) return {generation:0, blocked:false};
+  if (value?.version !== 1 || Object.keys(value).length !== 3 || !Number.isSafeInteger(value.generation) ||
+      value.generation < 1 || typeof value.blocked !== "boolean") throw Error("Invalid Files sharing policy");
+  return {generation:value.generation, blocked:value.blocked};
+}
+
+function boardFileSnapshots(value) {
+  if (value === undefined) return [];
+  if (value?.version !== 1 || Object.keys(value).length !== 2 || !Array.isArray(value.snapshots) ||
+      value.snapshots.length > 32 || !value.snapshots.every(item => item?.kind === "file-text" &&
+        Object.keys(item).length === 3 && typeof item.snapshotId === "string" && /^[a-f0-9-]{36}$/.test(item.snapshotId) &&
+        typeof item.text === "string")) throw Error("Invalid Board file snapshot store");
+  return value.snapshots;
+}
 const readableExport = path => /^(Documents|Archive)\/(article|excerpt)-[a-f0-9]{16}\.txt$/.test(path);
 
 async function existing(dir, name) {
@@ -329,6 +351,8 @@ const STATE_PATHS = {
   "builtin-access.json": ["system", "presentation", "builtin-access.json"],
   "builtin-denial-intent.json": ["system", "presentation", "builtin-denial-intent.json"],
   "board.json": ["sandboxes", "staging-board", "business", "board.json"],
+  [BOARD_FILE_SNAPSHOTS]: ["sandboxes", "staging-board", "business", BOARD_FILE_SNAPSHOTS],
+  [FILE_SHARE_POLICY]: ["system", "presentation", FILE_SHARE_POLICY],
   [BOARD_EDIT_ACCESS]: ["sandboxes", "staging-board", "business", BOARD_EDIT_ACCESS],
   [BOARD_EDITS]: ["sandboxes", "staging-board", "business", BOARD_EDITS],
   "reader-progress.json": ["sandboxes", "feed-reader", "business", "reader-progress.json"],
@@ -883,9 +907,11 @@ export async function openLibrary(installation, authority) {
     const homeRecord = async relative => readPath(root, await versionPath(relative), undefined, 1024);
     const rememberHome = async (relative, file, sha256, guard) => {
       const path = await versionPath(relative);
-      await writePath(root, path, {version:crypto.randomUUID(), sha256, bytes:file.size, modified:file.lastModified}, 1024, guard);
+      const record = {version:crypto.randomUUID(), sha256, bytes:file.size, modified:file.lastModified};
+      await writePath(root, path, record, 1024, guard);
+      return record;
     };
-    const withHomeSelection = async (relative, limit, signal, use) => {
+    const withHomeSelection = async (relative, limit, signal, use, capture) => {
       const parts = relativeParts(relative);
       const find = async () => existing(await directoryPath(home, parts.slice(0, -1), false), parts.at(-1));
       const entry = await find();
@@ -912,7 +938,9 @@ export async function openLibrary(installation, authority) {
         const sha256 = await digest(bytes);
         requireScopeGuard(guard);
         if (saved && saved.sha256 !== sha256) throw Error("Home file changed");
-        if (!saved) await rememberHome(relative, file, sha256, guard);
+        const record = saved ?? await rememberHome(relative, file, sha256, guard);
+        requireScopeGuard(guard);
+        capture?.({...record, entry});
         return bytes;
       }));
     };
@@ -953,7 +981,7 @@ export async function openLibrary(installation, authority) {
         }
       });
     };
-    const replaceState = (key, value, limit, validateCurrent, scopeGuard, authority) => navigator.locks.request(lock, async () => {
+    const replaceState = (key, value, limit, validateCurrent, scopeGuard, authority, source) => navigator.locks.request(lock, async () => {
       const current = await readPath(root, statePath(key), undefined, limit);
       validateCurrent(current);
       const checks = Array.isArray(authority) ? authority : authority ? [authority] : [];
@@ -962,7 +990,17 @@ export async function openLibrary(installation, authority) {
         requireScopeGuard(()=>check.condition(policy));
       }
       requireScopeGuard(scopeGuard);
-      await writePath(root, statePath(key), value, limit, scopeGuard, key === "board.json");
+      if (source) {
+        const {file, pin, contents} = source;
+        const current = await homeVersion(file);
+        checkHomeVersion(current, pin, contents.length);
+        if (current.modified !== pin.modified || !await current.entry.isSameEntry(pin.entry)) throw Error("Home file changed");
+        const selected = await current.entry.getFile();
+        requireScopeGuard(scopeGuard);
+        if (selected.lastModified !== pin.modified || selected.size !== pin.bytes ||
+            !sameFileBytes(await selected.arrayBuffer(), contents)) throw Error("Home file changed");
+      }
+      await writePath(root, statePath(key), value, limit, scopeGuard, key === "board.json" || key === BOARD_FILE_SNAPSHOTS);
     });
     const scanHome = async (extensions, limit, {namesOnly = false} = {}) => {
       const found = [];
@@ -1128,9 +1166,9 @@ export async function openLibrary(installation, authority) {
       compareAndStore:(key, expected, value, limit = Infinity, scopeGuard) => replaceState(key, value, limit, current => {
         if (JSON.stringify(current) !== JSON.stringify(expected)) throw Error("Saved state changed in another session");
       }, scopeGuard),
-      compareAndStoreAuthorized:(key,expected,value,limit,scopeGuard,authority) => replaceState(key,value,limit,current=>{
+      compareAndStoreAuthorized:(key,expected,value,limit,scopeGuard,authority,source) => replaceState(key,value,limit,current=>{
         if (JSON.stringify(current)!==JSON.stringify(expected)) throw Error("Saved state changed in another session");
-      },scopeGuard,authority),
+      },scopeGuard,authority,source),
       list:() => files(home),
       save:(folder, record, verifying) => save(home, folder, record, verifying, rememberHome),
       // startSave owns this backend's writer lock from policy read through
@@ -1225,24 +1263,39 @@ export async function openLibrary(installation, authority) {
       host_directory_sync_note: "UNSUPPORTED_CAPABILITY: host-directory sync is deferred across all 6 platforms (Web IndexedDB included)",
     };
   };
-  const replaceState = (key, value, limit, validateCurrent, scopeGuard, authority) => {
+  const replaceState = (key, value, limit, validateCurrent, scopeGuard, authority, source) => {
     if (Number.isFinite(limit) && encodedSize(value) > limit) throw Error("Saved state exceeds the size limit");
+    source?.signal.throwIfAborted();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction("state", "readwrite");
+      const tx = db.transaction(source ? ["state", "files"] : "state", "readwrite");
       const state = tx.objectStore("state");
       const path = idbStateKey(key);
       const request = state.get(path);
       const checks = Array.isArray(authority) ? authority : authority ? [authority] : [];
       let failure, dataReady=false, missing=checks.length;
       const policies=[];
+      function checked(operation) {
+        try { requireScopeGuard(scopeGuard); operation(); }
+        catch (error) { failure = error; tx.abort(); }
+      }
+      const store = () => state.put(value, path);
       const publish=()=>{
         if (!dataReady || missing) return;
-        try {
+        checked(() => {
           validateCurrent(request.result);
           checks.forEach((check,index)=>requireScopeGuard(()=>check.condition(policies[index])));
-          requireScopeGuard(scopeGuard);
-          state.put(value,path);
-        } catch(error) {failure=error;tx.abort();}
+          if (!source) { store(); return; }
+          const {file, pin, contents} = source;
+          const meta = state.get(versionKey(file));
+          meta.onsuccess = () => checked(() => {
+            checkHomeVersion(meta.result, pin, contents.length);
+            const raw = tx.objectStore("files").get(file);
+            raw.onsuccess = () => checked(() => {
+              if (!sameFileBytes(raw.result, contents)) throw Error("Home file changed");
+              store();
+            });
+          });
+        });
       };
       request.onsuccess=()=>{dataReady=true;publish();};
       checks.forEach((check,index)=>{
@@ -1253,8 +1306,13 @@ export async function openLibrary(installation, authority) {
           missing--;publish();
         };
       });
-      tx.oncomplete = () => resolve();
-      tx.onabort = () => reject(failure || tx.error || Error("Library update aborted"));
+      const cancel = () => {
+        try { tx.abort(); } catch { /* The transaction has already finished. */ }
+      };
+      source?.signal.addEventListener("abort", cancel, {once:true});
+      const cleanup = () => source?.signal.removeEventListener("abort", cancel);
+      tx.oncomplete = () => { cleanup(); resolve(); };
+      tx.onabort = () => { cleanup(); reject(failure || tx.error || Error("Library update aborted")); };
     });
   };
   async function saveIdb(record,verifying,authority) {
@@ -1386,7 +1444,7 @@ export async function openLibrary(installation, authority) {
       });
       if (!match) await transaction("state", "readwrite", table => table.add(value, key));
     },
-    async withHomeSelection(relative, limit, signal, use) {
+    async withHomeSelection(relative, limit, signal, use, capture) {
       const key = relativeParts(relative).join("/");
       const saved = await this.homeVersion(key);
       if (saved) {
@@ -1395,6 +1453,7 @@ export async function openLibrary(installation, authority) {
           const bytes = await this.readVersionedHome(key, saved, limit, guard);
           if (await digest(bytes) !== saved.sha256) throw Error("Home file changed");
           requireScopeGuard(guard);
+          capture?.(saved);
           return bytes;
         });
       }
@@ -1477,6 +1536,7 @@ export async function openLibrary(installation, authority) {
           });
           await done;
           requireScopeGuard(guard);
+          capture?.({version, sha256, bytes:bytes.byteLength});
           return bytes;
         });
       } finally {
@@ -1607,9 +1667,9 @@ export async function openLibrary(installation, authority) {
     compareAndStore:(key, expected, value, limit = Infinity, scopeGuard) => replaceState(key, value, limit, current => {
       if (JSON.stringify(current) !== JSON.stringify(expected)) throw Error("Saved state changed in another session");
     }, scopeGuard),
-    compareAndStoreAuthorized:(key,expected,value,limit,scopeGuard,authority) => replaceState(key,value,limit,current=>{
+    compareAndStoreAuthorized:(key,expected,value,limit,scopeGuard,authority,source) => replaceState(key,value,limit,current=>{
       if (JSON.stringify(current)!==JSON.stringify(expected)) throw Error("Saved state changed in another session");
-    },scopeGuard,authority),
+    },scopeGuard,authority,source),
     list:() => transaction("files", "readonly", t => t.getAllKeys()),
     stats:idbSpaceReport,
     cleanupCaches:cleanupIdbCaches,
@@ -1781,8 +1841,76 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   let task = null, snapshot = null, sequence = 0;
   let importTask = null, importStatus = "", importChanged = false, recentImport = null;
   const booksLifetime = new AbortController();
-  let filesRead, filesFrame, filesPreview, filesPreviewStatus, filesOperation;
+  let filesRead, filesFrame, filesPreview, filesPreviewStatus, filesOperation, filesPreviewPin;
+  let filesBoard, filesShare, filesShareStatus, filesPolicy, boardSnapshotRows;
   let filesRequest = 0;
+
+  function liveFilesBoard() {
+    return !closed && filesBoard && filesBoard.sender === vms[3] && filesBoard.recipient === vms[2] &&
+      !filesBoard.sender.signal.aborted && !filesBoard.recipient.signal.aborted;
+  }
+
+  function cancelFilesShare() {
+    filesShare?.controller.abort();
+    filesShare = undefined;
+  }
+
+  function startFilesShare(selection, gesture) {
+    const source = filesPreviewPin;
+    if (!liveFilesBoard() || !filesVisible() || !source || typeof gesture !== "function" || filesShare ||
+        task || picker || importTask || source.selection !== selection || source.requestId !== filesRequest) return;
+    const controller = new AbortController();
+    const endpoints = filesBoard;
+    const signal = AbortSignal.any([controller.signal, endpoints.sender.signal, endpoints.recipient.signal]);
+    const op = {source, endpoints, controller, snapshotId:crypto.randomUUID()};
+    filesShare = op;
+    filesShareStatus = undefined;
+    const live = () => filesShare === op && !signal.aborted && liveFilesBoard() && filesBoard === endpoints &&
+      filesVisible() && !task && !picker && !importTask && filesPreviewPin === source && filesRequest === source.requestId;
+    async function share() {
+      const policy = fileSharePolicy(await library.read(FILE_SHARE_POLICY, undefined, FILE_SHARE_POLICY_LIMIT));
+      if (!live() || policy.blocked) throw Error("Files to Board access expired");
+      await resources.confirmFilesBoardShare({name:source.file, gesture, signal}, async approved => {
+        const guard = () => Boolean(live() && !approved.aborted && document.visibilityState === "visible");
+        requireScopeGuard(guard);
+        const previous = await library.read(BOARD_FILE_SNAPSHOTS, undefined, BOARD_FILE_LIMIT);
+        const snapshots = boardFileSnapshots(previous);
+        if (snapshots.length >= 32) throw Error("Board file snapshot store is full");
+        const snapshot = {kind:"file-text", snapshotId:op.snapshotId, text:source.preview.text};
+        await library.compareAndStoreAuthorized(BOARD_FILE_SNAPSHOTS, previous, {version:1, snapshots:[...snapshots,snapshot]},
+          BOARD_FILE_LIMIT, guard, {key:FILE_SHARE_POLICY, limit:FILE_SHARE_POLICY_LIMIT, condition(value) {
+            const current = fileSharePolicy(value);
+            return !current.blocked && current.generation === policy.generation;
+          }}, {...source, signal:approved});
+      });
+    }
+    void share().then(() => {
+      if (live()) filesShareStatus = "Shared with Board.";
+    }).catch(error => {
+      if (filesShare === op && filesVisible()) filesShareStatus = error?.code === "DENIED"
+        ? "File share cancelled." : "Could not share this file. Check Board sharing and select it again.";
+    }).finally(() => {
+      if (filesShare !== op) return;
+      filesShare = undefined;
+      filesPreviewChanged = true;
+      if (!closed) wake();
+    });
+  }
+
+  async function setFilesSharePolicy(generation, gesture) {
+    if (!liveFilesBoard() || !filesVisible() || !gesture?.()) return;
+    cancelFilesShare();
+    filesShareStatus = undefined;
+    try {
+      const raw = await library.read(FILE_SHARE_POLICY, undefined, FILE_SHARE_POLICY_LIMIT);
+      const policy = fileSharePolicy(raw);
+      if (policy.generation !== generation || generation >= Number.MAX_SAFE_INTEGER) throw Error("Files sharing policy changed");
+      await library.compareAndStore(FILE_SHARE_POLICY, raw,
+        {version:1, generation:generation + 1, blocked:!policy.blocked}, FILE_SHARE_POLICY_LIMIT,
+        () => Boolean(liveFilesBoard() && filesVisible()));
+      filesShareStatus = policy.blocked ? "Files can request permission to share with Board." : "Files sharing with Board blocked.";
+    } catch { filesShareStatus = "Could not change Files sharing. Reopen Files and try again."; }
+  }
   let filesPreviewChanged = false;
   let filesStorage, filesStorageError;
 
@@ -1791,6 +1919,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   }
 
   function clearFilesPreview() {
+    cancelFilesShare();
+    filesPreviewPin = undefined;
     filesOperation?.controller.abort();
     filesOperation = undefined;
     filesPreview = undefined;
@@ -1833,15 +1963,18 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const signal = AbortSignal.any([controller.signal, vms[3].signal, AbortSignal.timeout(65000)]);
     const op = {frame:filesFrame, file, candidateId, controller, signal, gesture, requestId:++filesRequest};
     filesOperation = op;
+    let pin;
     void library.withHomeSelection(file, FILE_PREVIEW_LIMIT, signal, (version, read) => {
       if (filesOperation !== op || signal.aborted) throw Error("File selection expired");
       op.version = version;
       op.read = read;
       return filesRead({candidateId, requestId:op.requestId, maxBytes:FILE_PREVIEW_LIMIT, signal});
-    }).then(bytes => {
+    }, selected => { pin = selected; }).then(bytes => {
       if (filesOperation !== op || signal.aborted || !filesVisible()) return;
       const text = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true}).decode(bytes);
       filesPreview = {file, text};
+      if (pin && liveFilesBoard()) filesPreviewPin = {file, pin, contents:bytes, preview:filesPreview,
+        requestId:op.requestId, selection:crypto.randomUUID()};
     }).catch(error => {
       if (filesOperation !== op || !filesVisible()) return;
       filesPreviewStatus = error?.code === "DENIED" ? "File preview cancelled." : "Could not preview this file. Select it again.";
@@ -2899,7 +3032,15 @@ export async function foundation(boot, open, wake, validate, resources, localFil
           clearFilesPreview();
           filesFrame = {epoch:crypto.randomUUID(), files:data.files};
         }
-        const projected = {...data, filePreviewEpoch:filesFrame.epoch, filePreview:filesPreview, filePreviewStatus:filesPreviewStatus};
+        if (liveFilesBoard() && !filesOperation) {
+          try { filesPolicy = fileSharePolicy(await library.read(FILE_SHARE_POLICY, undefined, FILE_SHARE_POLICY_LIMIT)); }
+          catch { filesPolicy = undefined; }
+        }
+        const sharing = liveFilesBoard() && filesPolicy && {generation:filesPolicy.generation,
+          blocked:filesPolicy.blocked, selection:filesPolicy.blocked ? undefined : filesPreviewPin?.selection,
+          status:filesShareStatus};
+        const projected = {...data, filePreviewEpoch:filesFrame.epoch, filePreview:filesPreview,
+          filePreviewStatus:filesPreviewStatus, fileSharing:sharing || undefined};
         if (vms[3].fitsMailbox({message:stateMessage(projected)})) return projected;
         if (filesPreview) {
           const bounded = {...data, filePreviewEpoch:filesFrame.epoch, filePreviewStatus:"This preview exceeds the display limit."};
@@ -2963,7 +3104,16 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       clearFilesPreview();
       filesFrame = undefined;
     }
-    const providerStates = await Promise.all(mounted.map(index => providerPayload(index, layout, filesPreviewOnly)));
+    const providerStates = await Promise.all(mounted.map(async index => {
+      const payload = await providerPayload(index, layout, filesPreviewOnly);
+      if (index !== 2 || !liveFilesBoard()) return payload;
+      try {
+        if (!filesOperation) boardSnapshotRows = boardFileSnapshots(await library.read(BOARD_FILE_SNAPSHOTS, undefined, BOARD_FILE_LIMIT));
+        const withSnapshots = {...payload, fileSnapshots:boardSnapshotRows};
+        if (vms[2].fitsMailbox({message:stateMessage(withSnapshots)})) return withSnapshots;
+      } catch { /* Keep previously saved snapshots and the existing Board view. */ }
+      return {...payload, fileSnapshotError:"Shared text could not be displayed. Saved snapshots are unchanged."};
+    }));
     let nextStatus = layout === skin ? status : "Skin · " + layout;
     if (resetLayout) nextStatus = "Shell layout reset";
     const failed = failedProviders();
@@ -3901,7 +4051,18 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       else clearFilesPreview();
       return publish(skin, {filesPreviewOnly:true});
     }
+    if (action?.action === "share_home_export" || action?.action === "set_files_board_sharing") {
+      const first = events[0];
+      const share = action.action === "share_home_export";
+      const target = share ? `files-share-board-${action.id}` : "files-board-sharing-policy";
+      if (owner !== 3 || events.length !== 1 || first.phase !== "target" || first.origin_node_id != null ||
+          first.event_type !== "click" || first.public_id !== target) throw Error("Choose the Board action directly in Files.");
+      if (share) startFilesShare(action.id, gesture);
+      else await setFilesSharePolicy(action.generation, gesture);
+      return publish(skin, {filesPreviewOnly:true});
+    }
     if (filesOperation) clearFilesPreview();
+    if (filesShare) cancelFilesShare();
     if (action?.action === "provider_access" || action?.action === "dismiss_provider_access" || action?.action === "retry_builtin_access") {
       const first=events[0], cap=action.capability, change=action.change;
       const expected=action.action === "dismiss_provider_access" ? ["provider-books_collect-cancel","provider-save-cancel","provider-board_edit-cancel","connections-back"]
@@ -4071,6 +4232,14 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const identities=Object.fromEntries(APPS.map((role,index)=>[role,builtinIdentity(role,bundles[index])]));
     bindBooksRead(identities.books, vms[6]);
     bindFilesRead(identities["file-manager"], vms[3]);
+    if (!boot.installation && identities["file-manager"] && identities["staging-board"] &&
+        vms[3].signal instanceof AbortSignal && vms[2].signal instanceof AbortSignal &&
+        typeof resources.confirmFilesBoardShare === "function") {
+      try {
+        const protocol = await message(2, {type:"board_file_text_protocol"});
+        if (protocol?.version === 1) filesBoard = Object.freeze({sender:vms[3], recipient:vms[2]});
+      } catch { /* Earlier Board releases retain their existing entry points. */ }
+    }
     // Only the standard static release fetch plus successful WASI open supplies
     // this identity. Preview and installed packages cannot borrow these grants.
     if (profile === "release" && !boot.installation && ["shell","feed-reader","staging-board","file-manager","books"].every(role=>identities[role])) {
