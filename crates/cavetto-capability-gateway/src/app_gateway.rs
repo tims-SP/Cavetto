@@ -650,6 +650,8 @@ impl AppGateway {
     }
 }
 
+pub(crate) mod confirmed_read;
+
 #[cfg(test)]
 mod tests {
     use super::*;

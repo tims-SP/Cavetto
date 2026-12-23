@@ -2,7 +2,7 @@
 //! exercise the state machine. Real frame confirmation belongs to the Host E2E.
 use cavetto_core::{
     app::{self, InstalledApp},
-    execution::{Execution, SourceGeneration},
+    execution::{ConfirmedReadError, Execution, SourceGeneration},
     install::AppCatalog,
     package::Manifest,
     storage::{CleanupScope, UninstallLevel},
@@ -139,6 +139,55 @@ fn packaging_requires_a_bound_sdk_release_and_never_overwrites_files() {
         .set_len(app::MAX_PACKAGE_BYTES as u64 + 1)
         .unwrap();
     assert!(app::read_package(&dest).is_err());
+}
+
+#[test]
+fn confirmed_http_read_preserves_the_ordinary_installation_declaration_boundary() {
+    use cavetto_capability_gateway::{GrantScope, CAP_NET_HTTP};
+
+    let publisher = Publisher::new();
+    let root = tempdir().unwrap();
+    let mut core = Core::open_apps(root.path()).unwrap();
+    let package = publisher.package(ID, 1);
+    core.import_app(&package, &publisher.public).unwrap();
+    let installed = core.begin_trusted_app(ID).unwrap();
+    core.confirm_app(&installed).unwrap();
+    let (owner, execution) = endpoint(&installed);
+    let resource = "https://example.org/synthetic";
+    assert!(!owner.declares(CAP_NET_HTTP));
+    // A lower-level host grant must not substitute for a manifest declaration.
+    let gateway = owner.gateway();
+    let generation = owner.subject().generation();
+    gateway
+        .grant(
+            generation,
+            CAP_NET_HTTP,
+            GrantScope::HostLocked {
+                hosts: vec!["example.org".into()],
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        owner.review_http_read(resource).unwrap_err(),
+        ConfirmedReadError::Denied
+    );
+    // This ticket is a trusted Gateway fixture, not an installed App approval.
+    let request = gateway
+        .review_http_read(generation, resource)
+        .unwrap()
+        .confirm()
+        .unwrap();
+    assert_eq!(
+        execution.read_confirmed_http(&request, resource).unwrap_err(),
+        ConfirmedReadError::Denied
+    );
+    assert_eq!(
+        execution.cancel_confirmed_http_read(&request).unwrap_err(),
+        ConfirmedReadError::Denied
+    );
+    assert!(gateway
+        .cancel_confirmed_http_read(generation, &request)
+        .unwrap());
 }
 
 #[test]
