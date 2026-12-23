@@ -404,6 +404,43 @@ impl Core {
         self.tasks.save(caller, provider, &directory, name, bytes)
     }
 
+    /// Start an owned, Host-confirmed save under its already accepted ID.
+    /// Observe the terminal result through `Tasks::read_admission_result`.
+    ///
+    /// # Errors
+    /// Applies the same destination checks as `save_owned` and rejects an
+    /// unknown, already executed, or no longer authorized admission.
+    pub fn save_owned_admitted(
+        &mut self,
+        id: &tasks::TaskId,
+        caller: &Subject,
+        provider: &Subject,
+        root: &Path,
+        name: &str,
+        bytes: Vec<u8>,
+    ) -> Result<(), String> {
+        let directory = self.authorize_save(caller, provider, root, name)?;
+        let exchange = &self.exchange;
+        let verify = |caller: &Subject, provider: &Subject| {
+            exchange
+                .authorize(caller, provider, exchange::Operation::Save)
+                .ok()?;
+            exchange.save_epoch(caller, provider)
+        };
+        self.tasks.save_admitted_with_journal(
+            id,
+            caller,
+            provider,
+            &verify,
+            tasks::AdmittedSave {
+                directory: &directory,
+                name,
+                content: bytes,
+                journal: None,
+            },
+        )
+    }
+
     /// Check a single Host-confirmed selection and return its canonical
     /// directory. Use it immediately for the named save. This does not transfer
     /// resource ownership or grant future access. For borrowed content the Host

@@ -234,6 +234,21 @@ impl Job {
         true
     }
 
+    fn start_accepted(&self, total: usize) -> Result<(), String> {
+        let mut record = self.record.lock().unwrap();
+        let snapshot = &mut record.snapshot;
+        if snapshot.status != Status::Accepted {
+            return Err("task is no longer awaiting execution".into());
+        }
+        if snapshot.total != total as u64 {
+            return Err("task payload size differs from acceptance".into());
+        }
+        snapshot.status = Status::Running;
+        snapshot.revision += 1;
+        self.changed.notify_all();
+        Ok(())
+    }
+
     fn complete(&self, root: &Path, status: Status) {
         let mut final_record = self.record.lock().unwrap().clone();
         final_record.snapshot.finish(status);
@@ -450,6 +465,21 @@ impl Watch {
     }
 }
 
+/// An already authorized create-only file operation supplied by the Host.
+pub struct AdmittedSave<'a> {
+    pub directory: &'a Path,
+    pub name: &'a str,
+    pub content: Vec<u8>,
+    pub journal: Option<Box<dyn SaveJournal>>,
+}
+
+impl std::fmt::Debug for AdmittedSave<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Destination names, file bytes and the provider journal are private.
+        formatter.debug_struct("AdmittedSave").finish_non_exhaustive()
+    }
+}
+
 /// Host service. Only the trusted File Manager adapter chooses the existing
 /// destination directory after grant and user-intent checks.
 pub struct Tasks {
@@ -611,22 +641,31 @@ impl Tasks {
         if requester != caller && requester != provider {
             return Err("task admission denied".into());
         }
-        let authority = current_authority(caller, provider, verify)?;
-        let job = self.jobs.get(id).ok_or("task unavailable: RESYNC_REQUIRED")?;
-        {
-            let record = job.record.lock().unwrap();
-            if record.admission_authority != Some(authority)
-                || !record.caller.matches(caller, false)
-                || !record.provider.matches(provider, false)
-            {
-                return Err("task admission denied".into());
-            }
-        }
+        let job = self.admitted_job(id, caller, provider, verify)?;
         let mut watch = Self::resume_watch(Self::watch_job(requester, job), id, committed)?;
         watch
             .take_initial()?
             .map(|result| Ok((result, watch.cursor()?)))
             .transpose()
+    }
+
+    fn admitted_job(
+        &self,
+        id: &TaskId,
+        caller: &Subject,
+        provider: &Subject,
+        verify: &VerifyAuthority<'_>,
+    ) -> Result<&Arc<Job>, String> {
+        let authority = current_authority(caller, provider, verify)?;
+        let job = self.jobs.get(id).ok_or("task unavailable: RESYNC_REQUIRED")?;
+        let record = job.record.lock().unwrap();
+        if record.admission_authority != Some(authority)
+            || !record.caller.matches(caller, false)
+            || !record.provider.matches(provider, false)
+        {
+            return Err("task admission denied".into());
+        }
+        Ok(job)
     }
 
     /// Discard a pending reservation belonging to the current caller installation.
@@ -671,10 +710,7 @@ impl Tasks {
         {
             return Err("task ID already in use".into());
         }
-        self.workers.retain(|_, worker| !worker.is_finished());
-        if self.workers.len() >= MAX_ACTIVE {
-            return Err("save workers busy".into());
-        }
+        self.check_worker_slot()?;
         // Bounded receipt retention. Existing watches can still consume an
         // evicted terminal result, but reopening its id requires resync.
         if self.jobs.len() >= MAX_TASKS {
@@ -738,13 +774,52 @@ impl Tasks {
         directory: &Path,
         name: &str,
         content: Vec<u8>,
-        mut journal: Option<Box<dyn SaveJournal>>,
+        journal: Option<Box<dyn SaveJournal>>,
     ) -> Result<TaskId, String> {
+        let dir = Self::prepare_save(directory, name, journal.as_deref())?;
+        let (id, job) = self.admit(caller, provider, content.len())?;
+        self.start_save_worker(&id, job, dir, name, content, journal);
+        Ok(id)
+    }
+
+    /// Start the create-only operation for an accepted ID. The trusted Host
+    /// resolves both live subjects and validates its own destination selection.
+    /// Use the original ID plus the committed cursor to observe the result.
+    ///
+    /// # Errors
+    /// Rejects missing, already started, or terminal IDs, changed authority,
+    /// or invalid input. An interrupted operation has an unknown outcome.
+    pub fn save_admitted_with_journal(
+        &mut self,
+        id: &TaskId,
+        caller: &Subject,
+        provider: &Subject,
+        verify: &VerifyAuthority<'_>,
+        save: AdmittedSave<'_>,
+    ) -> Result<(), String> {
+        let dir = Self::prepare_save(save.directory, save.name, save.journal.as_deref())?;
+        let job = self.admitted_job(id, caller, provider, verify)?.clone();
+        self.check_worker_slot()?;
+        job.start_accepted(save.content.len())?;
+        self.start_save_worker(id, job, dir, save.name, save.content, save.journal);
+        Ok(())
+    }
+
+    fn check_worker_slot(&mut self) -> Result<(), String> {
+        self.workers.retain(|_, worker| !worker.is_finished());
+        if self.workers.len() >= MAX_ACTIVE {
+            return Err("save workers busy".into());
+        }
+        Ok(())
+    }
+
+    fn prepare_save(
+        directory: &Path,
+        name: &str,
+        journal: Option<&dyn SaveJournal>,
+    ) -> Result<PathBuf, String> {
         let check_producer = || {
-            if journal
-                .as_ref()
-                .is_some_and(|writer| !writer.is_authorized())
-            {
+            if journal.is_some_and(|writer| !writer.is_authorized()) {
                 Err("save authority expired".to_string())
             } else {
                 Ok(())
@@ -760,10 +835,20 @@ impl Tasks {
         if journal.is_some() && dir != directory {
             return Err("save destination changed after approval".into());
         }
-        // Resolving the destination may block. A grant revoked in the
-        // meantime must not create an entry in the user's task history.
+        // Resolving the destination may block. Recheck before assigning work.
         check_producer()?;
-        let (id, job) = self.admit(caller, provider, content.len())?;
+        Ok(dir)
+    }
+
+    fn start_save_worker(
+        &mut self,
+        id: &TaskId,
+        job: Arc<Job>,
+        dir: PathBuf,
+        name: &str,
+        content: Vec<u8>,
+        mut journal: Option<Box<dyn SaveJournal>>,
+    ) {
         let content = content.into_boxed_slice();
         let root = self.root.clone();
         let name = name.to_owned();
@@ -781,7 +866,6 @@ impl Tasks {
             }
             Err(_) => job.complete(&self.root, Status::Failed(SaveError::Io)),
         }
-        Ok(id)
     }
 
     fn lookup(&self, who: &Subject, id: &TaskId) -> Result<&Arc<Job>, String> {
