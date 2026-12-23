@@ -5,7 +5,7 @@ mod activity;
 use super::{
     sha256_hex,
     storage::{self, Folder, Receipt, ARTICLE_LIMIT},
-    Operation, Workspace, BOARD, FILES,
+    Operation, RegisteredSave, Workspace, BOARD, FILES,
 };
 use cavetto_core::{
     storage::AppStorageLease,
@@ -100,56 +100,62 @@ impl Workspace {
         Some(sha256_hex(&serde_json::to_vec(&proof).ok()?))
     }
 
-    /// Consume the original reservation for bytes accepted from this picker.
-    /// The host owner must have committed both initial cursors and matched the
-    /// approval reply to this task and the same registered live launches.
-    #[allow(dead_code, reason = "the managed Save handoff is not wired yet")]
-    pub(super) fn queue_recoverable_save(
+    /// Execute the pending Files destination after the trusted native host
+    /// receives the managed reply and commits both initial task cursors.
+    /// The approval value is the one rechecked when the native reply arrived.
+    ///
+    /// # Errors
+    /// Rejects a changed request, task, launch, approval, or destination.
+    /// After consuming the request, failures must reconcile the original ID.
+    pub fn execute_registered_save<Launch>(
         &mut self,
-        task: RecoverableSave<'_>,
-        folder: Folder,
-        data: Vec<u8>,
-        storage: AppStorageLease,
-        source: Option<(Subject, AppStorageLease)>,
-        verify_live: impl FnOnce(&Subject, &Subject) -> io::Result<()>,
-    ) -> Result<(TaskId, String), &'static str> {
-        if self.saving() || self.save_provider().ok().as_ref() != Some(task.provider) {
-            return Err("Save destination changed or busy");
-        }
+        binding: RegisteredSave<Launch>,
+        task: &TaskId,
+        destination: &str,
+        reply_approval: [u8; 32],
+        verify_registered: impl FnOnce(&Launch, &Subject, &Subject) -> io::Result<()>,
+    ) -> Result<(), String> {
+        let folder = [Folder::Documents, Folder::Archive]
+            .into_iter()
+            .find(|folder| folder.name() == destination)
+            .ok_or("Invalid save destination")?;
         let approval = self
-            .read_live_save_approval(task.caller, task.provider, verify_live)
-            .filter(|current| *current == task.approval)
-            .ok_or("Recoverable save approval expired or denied")?;
+            .read_registered_save_approval(&binding, task, verify_registered)
+            .filter(|current| *current == reply_approval)
+            .ok_or("Registered save request or approval changed")?;
+        let caller = self.collect_provider()?;
+        let provider = self.mounted_save_recipient(&caller)?;
         let exchange = self.core.exchange();
         let authority = exchange
-            .save_epoch(task.caller, task.provider)
-            .filter(|_| exchange.has_grant(task.caller, task.provider, Operation::Save, 1))
+            .save_epoch(&caller, &provider)
+            .filter(|_| exchange.has_grant(&caller, &provider, Operation::Save, 1))
             .ok_or("Save access expired or denied")?;
 
+        // The registered offer was checked above on this Workspace turn.
+        // Passing its original request to Exchange also checks the delegation.
+        let picker = self.picker.take().ok_or("No save request")?;
+        let data = exchange.accept_save(&provider, picker.request);
+        exchange.release(&picker.lease);
+        if let Some((owner, resource)) = &picker.offer {
+            let _ = exchange.unpublish(owner, resource);
+        }
         queue_save_inner(
             &mut self.core,
-            task.caller,
-            task.provider,
-            storage,
+            &caller,
+            &provider,
+            picker.storage,
             &self.root,
             folder,
-            data,
-            source,
+            data?,
+            picker.source_storage,
             SaveAdmission::Recoverable {
-                id: task.id,
+                id: task,
                 authority,
                 approval,
             },
-        )
+        )?;
+        Ok(())
     }
-}
-
-#[allow(dead_code, reason = "the managed Save handoff is not wired yet")]
-pub(super) struct RecoverableSave<'a> {
-    pub(super) id: &'a TaskId,
-    pub(super) caller: &'a Subject,
-    pub(super) provider: &'a Subject,
-    pub(super) approval: [u8; 32],
 }
 
 enum SaveAdmission<'a> {
@@ -635,6 +641,103 @@ mod tests {
             lease: None,
             authorized: Box::new(|| true),
         }
+    }
+
+    #[test]
+    fn registered_save_execution_rejects_replaced_request_on_original_task() -> Result<(), String> {
+        use crate::{
+            permissions::{dashboard_sources, gesture},
+            workspace::Section,
+            Action, DesktopContext, DesktopRequest, Runtime, READER,
+        };
+        use serde_json::json;
+
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("library");
+        let mut runtime = Runtime::new(temp.path().join("vm"), Duration::from_secs(30))?;
+        let mut app = Workspace::start(&mut runtime, dashboard_sources(), home.clone())?;
+        let caller = app.apps[&BOARD].subject.clone();
+        let provider = app.apps[&FILES].subject.clone();
+        let verify_pair = |board: &Subject, files: &Subject| {
+            if board == &caller && files == &provider {
+                Ok(())
+            } else {
+                Err(io::ErrorKind::PermissionDenied.into())
+            }
+        };
+        let verify_registered = |_: &(), board: &Subject, files: &Subject| verify_pair(board, files);
+        app.set_desktop_context(
+            &mut runtime,
+            DesktopContext {
+                platform: "linux".into(),
+                provider_access_available: true,
+                ..DesktopContext::default()
+            },
+        )?;
+        app.open_section(Section::Apps)?;
+        app.publish(&mut runtime)?;
+        for change in ["revoke", "allow", "confirm"] {
+            let review = gesture(
+                &app,
+                &format!("provider-save-{change}"),
+                json!({ "action": "provider_access", "capability": "save", "change": change }),
+            );
+            app.dispatch(&mut runtime, &[review])?;
+            let Some(DesktopRequest::ProviderAccess(request)) = app.take_desktop_request() else {
+                return Err("missing Save approval gesture".into());
+            };
+            if request.confirms_save() {
+                app.confirm_save_with_live_subjects(&mut runtime, request, verify_pair)?;
+            } else {
+                app.apply_provider_access(&mut runtime, request)?;
+            }
+        }
+
+        app.open_section(Section::Home)?;
+        let article = app.articles[0].id.clone();
+        app.apply(&mut runtime, READER, Action::Collect { id: article.clone() })?;
+        app.apply(&mut runtime, BOARD, Action::SaveAs { id: article.clone() })?;
+        let initial_offer = app.picker.as_ref().unwrap().lease.clone();
+        let epoch = app.core.exchange().save_epoch(&caller, &provider)
+            .ok_or("missing active Save grant")?;
+        let verify_epoch = |board: &Subject, files: &Subject| {
+            verify_pair(board, files).ok().map(|()| epoch)
+        };
+        let task = app.core.tasks().reserve_admission(&caller, &provider, &verify_epoch)?;
+        let cursor = app.core.tasks()
+            .admission_cursor(&provider, &task, &caller, &provider, &verify_epoch)?;
+        let binding = app.bind_registered_save((), &task, verify_registered)
+            .ok_or("missing original Save binding")?;
+        let reply_approval = app.read_registered_save_approval(&binding, &task, verify_registered)
+            .ok_or("original Save approval did not verify")?;
+
+        app.apply(&mut runtime, FILES, Action::Cancel)?;
+        app.apply(&mut runtime, BOARD, Action::SaveAs { id: article })?;
+        let replacement = app.picker.as_ref().unwrap().lease.clone();
+        assert_ne!(replacement, initial_offer);
+        assert_eq!(
+            app.read_pending_verified_save_approval(&caller, &provider, verify_pair),
+            Some(reply_approval),
+        );
+        assert_eq!(
+            app.execute_registered_save(
+                binding, &task, Folder::Archive.name(), reply_approval, |_, _, _| {
+                    panic!("a replaced offer must be rejected before verifying the launch")
+                },
+            ).unwrap_err(),
+            "Registered save request or approval changed",
+        );
+        assert_eq!(app.picker.as_ref().unwrap().lease, replacement);
+        assert_eq!(
+            app.core.tasks().admission_cursor(&provider, &task, &caller, &provider, &verify_epoch)?,
+            cursor,
+        );
+        assert!(app.core.tasks().history(&provider)?.is_empty());
+        assert!(!home.join(Folder::Archive.name()).exists());
+        assert!(!home.join(".save.lock").exists());
+        assert!(read_record(&app.core.data_dir(&provider)?).unwrap().is_none());
+        app.close(&mut runtime);
+        Ok(())
     }
 
     #[test]
