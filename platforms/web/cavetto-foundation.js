@@ -880,7 +880,7 @@ export async function openLibrary(installation, authority) {
       requireScopeGuard(scopeGuard);
       await writePath(root, statePath(key), value, limit, scopeGuard, key === "board.json");
     });
-    const scanHome = async (extensions, limit) => {
+    const scanHome = async (extensions, limit, {namesOnly = false} = {}) => {
       const found = [];
       const count = scanLimit(extensions);
       const walk = async (dir, prefix, depth) => {
@@ -893,8 +893,7 @@ export async function openLibrary(installation, authority) {
             await walk(handle, rel, depth + 1);
           } else if (handle.kind === "file") {
             const ext = entryName.split(".").pop().toLowerCase();
-            const file = await handle.getFile();
-            if (extensions.includes(ext) && file.size <= limit) found.push(rel);
+            if (extensions.includes(ext) && (namesOnly || (await handle.getFile()).size <= limit)) found.push(rel);
           }
         }
       };
@@ -1302,7 +1301,7 @@ export async function openLibrary(installation, authority) {
         throw error;
       }
     },
-    async scanHome(extensions, limit) {
+    async scanHome(extensions, limit, {namesOnly = false} = {}) {
       const keys = await transaction("files", "readonly", t => t.getAllKeys());
       const count = scanLimit(extensions);
       const result = [];
@@ -1312,8 +1311,7 @@ export async function openLibrary(installation, authority) {
         if (parts.length > 4 || parts.some(part => part.startsWith("."))) continue;
         const ext = rel.split(".").pop().toLowerCase();
         if (!extensions.includes(ext)) continue;
-        const data = await read("files", key);
-        if (data && data.byteLength <= limit) result.push(rel);
+        if (namesOnly || (await read("files", key))?.byteLength <= limit) result.push(rel);
         if (result.length >= count) break;
       }
       return result;
@@ -1709,8 +1707,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   const shellBundleCache = new Map([["shell", {manifest:boot.manifest, source:boot.source, builtinIntegrity:boot.builtinIntegrity}]]);
 
   const NAMES = ["", "reader", "board", "files", "home", "images", "books", "video"];
-  const BOOK_EXT = ["txt", "md", "markdown", "htm", "html", "epub"];
-  const BOOK_IMPORT_EXT = BOOK_EXT.filter(ext => ext !== "epub");
+  const BOOK_IMPORT_EXT = ["txt", "md", "markdown", "htm", "html"];
+  const BOOK_NAME_ONLY_EXT = ["epub"];
   const importExtensions = [...IMAGE_EXT, ...BOOK_IMPORT_EXT,
     ...VIDEO_EXTENSIONS, ...CAPTION_EXTENSIONS];
   function defaultHome() {
@@ -2406,15 +2404,22 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   async function checkedBooks(value) {
     if (!validMediaIndex(indexes.books, value)) return null;
     const payload = bookPayload(value);
+    let supported = [], unsupported = [];
     try {
-      payload.available = await library.scanHome(BOOK_EXT, BOOK_LIMIT);
+      supported = await library.scanHome(BOOK_IMPORT_EXT, BOOK_LIMIT);
+      // These paths explain the format restriction. No size check or file value is needed.
+      unsupported = await library.scanHome(BOOK_NAME_ONLY_EXT, BOOK_LIMIT, {namesOnly:true});
     } catch (error) {
       // A denied Home candidate must not block an already validated private shelf.
       if (!["NotAllowedError", "SecurityError", "NotReadableError"].includes(error?.name)) throw error;
     }
-    if (recentImport && payload.available.includes(recentImport)) payload.recentImport = recentImport;
-    // Include repeated fields, the import hint and theme in the Worker limit.
-    return vms[6].fitsMailbox({message:stateMessage(payload)}) ? payload : null;
+    function project(available) {
+      const state = {...payload, available};
+      if (recentImport && available.includes(recentImport)) state.recentImport = recentImport;
+      return vms[6].fitsMailbox({message:stateMessage(state)}) ? state : null;
+    }
+    // Name-only candidates get their own scan allowance and cannot displace importable files.
+    return (unsupported.length ? project([...supported, ...unsupported].sort()) : null) ?? project(supported);
   }
   async function previousBooks() {
     try {
@@ -3074,9 +3079,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   async function applyBooks(previous, {action, path, id, delta, index, position, bookmarks, revision, expected, value}) {
     const books = {...previous, shelf:[...previous.shelf], positions:{...previous.positions}, bookmarks:{...previous.bookmarks}, annotations:{...previous.annotations}, excerpts:[...previous.excerpts], receipt:null};
     if (action === "books_import") {
+      const extension = typeof path === "string" ? path.split(".").pop().toLowerCase() : "";
+      if (extension === "epub") throw new Error("EPUB import is unavailable in this browser");
+      if (!BOOK_IMPORT_EXT.includes(extension)) throw new Error("Choose an available file in Home");
       if (books.shelf.length >= 64) throw new Error("Bookshelf supports up to 64 books");
-      await chooseFile(path, BOOK_EXT, BOOK_LIMIT);
-      if (/\.epub$/i.test(path)) throw new Error("EPUB import is unavailable in this browser");
+      await chooseFile(path, BOOK_IMPORT_EXT, BOOK_LIMIT);
       const bytes = await library.readHome(path, BOOK_LIMIT);
       const revision = await digest(bytes);
       const id = revision.slice(0, 16);

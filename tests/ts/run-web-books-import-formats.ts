@@ -23,10 +23,11 @@ const existing = {
 const books = { shelf: [existing], current: existing.id, positions: { [existing.id]: 1 },
   bookmarks: {}, annotations: {}, excerpts: [], status: "", receipt: null };
 const paths = [epub, ...supported, existing.name];
+const scans: unknown[] = [];
 let reads = 0;
 let writes = 0;
 const host = vm.runInNewContext(`(() => {
-  ${section("  const BOOK_EXT", "  function defaultHome(")}
+  ${section("  const BOOK_IMPORT_EXT", "  function defaultHome(")}
   ${section("function chapterAt(", "async function exportData(")}
   ${section("  async function chooseFile(", "  // Only the standalone site")}
   ${section("  function bookPayload(", "  async function previousBooks(")}
@@ -38,7 +39,8 @@ const host = vm.runInNewContext(`(() => {
   recentImport: undefined, validMediaIndex: () => true,
   vms: { 6: { fitsMailbox: () => true } }, stateMessage: (payload: unknown) => payload,
   library: {
-    async scanHome(extensions: string[]) {
+    async scanHome(extensions: string[], _limit: number, options: { namesOnly?: boolean } = {}) {
+      scans.push({ extensions: [...extensions], namesOnly: options.namesOnly ?? false });
       return paths.filter(path => extensions.includes(path.split(".").at(-1)!.toLowerCase()));
     },
     async readHome() { reads++; assert.fail("Unsupported EPUB must not be read"); },
@@ -49,7 +51,11 @@ const host = vm.runInNewContext(`(() => {
 });
 const original = structuredClone(books);
 const browser = await host.checkedBooks(books);
-assert.deepEqual([...browser.available], paths);
+assert.deepEqual([...browser.available], [...paths].sort());
+assert.deepEqual(scans.splice(0), [
+  { extensions: ["txt", "md", "markdown", "htm", "html"], namesOnly: false },
+  { extensions: ["epub"], namesOnly: true },
+]);
 assert.equal(browser.current.text, "The existing passage");
 assert.equal(browser.current.position, 1);
 
@@ -76,15 +82,16 @@ function open(payload: Record<string, unknown>) {
   return { node, hasText, disabled, click };
 }
 
-const web = open(browser);
+const web = open({ ...browser, recentImport: epub });
 assert.ok(web.hasText(epub), "the Home file must remain visible");
 assert.ok(web.hasText("The existing passage") && web.hasText("Books · 1"));
 assert.ok(web.node("book-import-unavailable"), "unsupported candidate must explain the limit");
 assert.ok(web.disabled("book-import"), "unsupported candidate must not offer an active import");
 assert.equal(web.click("book-import"), null);
 assert.equal(web.click("book-file-next"), null, "browsing must not import or change the current book");
-assert.deepEqual(web.click("book-import"), { action: "books_import", path: supported[0] });
+assert.deepEqual(web.click("book-import"), { action: "books_import", path: [...supported].sort()[0] });
 await assert.rejects(host.applyBooks(books, { action: "books_import", path: epub }), /EPUB import is unavailable/);
+assert.deepEqual(scans, [], "a direct EPUB request must be rejected before any candidate scan");
 assert.equal(reads, 0);
 assert.equal(writes, 0);
 assert.deepEqual(books, original);
