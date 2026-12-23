@@ -2,10 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   receiveFilesTextSnapshot,
-  type FilesTextShareAuthority,
-  type FilesTextShareOffer,
-  type FilesTextShareTransaction,
-  type ReceivedFilesTextSnapshot,
+  type FilesTextSnapshot,
+  type FilesTextSnapshotStore,
 } from "../../apps/foundation/board-files-share-receiver.ts";
 import {
   readBoardDocument,
@@ -13,116 +11,143 @@ import {
   type BoardDocument,
 } from "../../apps/foundation/board-document.ts";
 
-const fileA = { resourceRef: "selected-a", objectVersion: "a-1" };
-const fileB = { resourceRef: "selected-b", objectVersion: "b-1" };
-const offer = {
-  requestId: "share-a",
-  approvalId: "approval-a",
-  source: fileA,
-  sender: { id: "installed-files", generationId: "files-1" },
-  board: { id: "installed-board", generationId: "board-1" },
-} satisfies FilesTextShareOffer;
-const approved = { ...offer, purpose: "share-text", active: true } as const;
-const selectedSnapshot = { source: fileA, text: "confirmed A\r\n📚", privateNote: "private annotation" };
-const priorSnapshot: ReceivedFilesTextSnapshot = {
-  requestId: "prior-share", source: { resourceRef: "prior-file", objectVersion: "prior-1" }, text: "retained snapshot",
+interface FixtureFile {
+  readonly resourceRef: string;
+  readonly objectVersion: string;
+  readonly displayName: string;
+  readonly text: string;
+  readonly privateNote: string;
+  readonly path: string;
+}
+
+const fileA: FixtureFile = Object.freeze({
+  resourceRef: "selected-a", objectVersion: "a-1", displayName: "export.txt",
+  text: "confirmed A\r\n📚", privateNote: "local note", path: "private/a",
+});
+const fileB: FixtureFile = Object.freeze({ ...fileA, resourceRef: "selected-b", objectVersion: "b-1", text: "confirmed B" });
+const priorSnapshot: FilesTextSnapshot = { kind: "file-text", snapshotId: "prior", text: "retained snapshot" };
+const approval = {
+  requestId: "request-a", snapshotId: "host-snapshot-a", operation: "share-text",
+  senderId: "local-files", boardId: "known-board", boardGeneration: "board-1", grantGeneration: "grant-1",
+  resourceRef: fileA.resourceRef, objectVersion: fileA.objectVersion,
 };
 
-function fixture(overrides: Partial<Omit<FilesTextShareTransaction, "commit">> = {}) {
-  const stored: ReceivedFilesTextSnapshot[] = [priorSnapshot];
-  let commitCalls = 0;
-  const authority: FilesTextShareAuthority = {
-    withShareTransaction(requestId, receive) {
-      assert.equal(requestId, offer.requestId);
-      return receive({
-        cancelled: false,
-        approval: approved,
-        sender: offer.sender,
-        board: offer.board,
-        selectedFile: fileA,
-        confirmedSnapshot: selectedSnapshot,
-        ...overrides,
-        commit(snapshot) {
-          commitCalls++;
-          if (stored.some((entry) => entry.requestId === snapshot.requestId)) return "already-received";
-          stored.push(snapshot);
-          return "stored";
-        },
+interface HostState {
+  requestId: string;
+  senderId: string;
+  boardId: string;
+  boardGeneration: string;
+  grantGeneration: string;
+  selection: FixtureFile;
+  confirmedFile: FixtureFile;
+  cancelled: boolean;
+  revoked: boolean;
+  confirmation: "share-text" | "preview";
+}
+
+function receiver() {
+  const stored = new Map([[priorSnapshot.snapshotId, priorSnapshot]]);
+  const store: FilesTextSnapshotStore = {
+    transact(snapshotId, receive) {
+      return receive(stored.get(snapshotId), (snapshot) => {
+        assert.equal(stored.has(snapshotId), false);
+        stored.set(snapshotId, snapshot);
       });
     },
   };
-  return { authority, stored, commitCalls: () => commitCalls };
+  return { stored, store };
 }
 
-function assertRejected(
-  reason: "cancelled" | "not-authorized" | "stale-installation" | "stale-selection",
-  overrides: Partial<Omit<FilesTextShareTransaction, "commit">>,
-  request: FilesTextShareOffer = offer,
-) {
-  const { authority, stored, commitCalls } = fixture(overrides);
-  assert.deepEqual(receiveFilesTextSnapshot(request, authority), { status: "rejected", reason });
-  assert.equal(commitCalls(), 0);
-  assert.deepEqual(stored, [priorSnapshot]);
+/** Models the Host commit check for this isolated receiver test. */
+function deliverFromHostFixture(overrides: Partial<HostState> = {}) {
+  const { stored, store } = receiver();
+  const state: HostState = {
+    requestId: approval.requestId, senderId: approval.senderId, boardId: approval.boardId,
+    boardGeneration: approval.boardGeneration, grantGeneration: approval.grantGeneration,
+    selection: fileA, confirmedFile: fileA, cancelled: false, revoked: false, confirmation: "share-text",
+    ...overrides,
+  };
+  if (state.cancelled || state.revoked || state.confirmation !== approval.operation ||
+      state.requestId !== approval.requestId || state.senderId !== approval.senderId ||
+      state.boardId !== approval.boardId || state.boardGeneration !== approval.boardGeneration ||
+      state.grantGeneration !== approval.grantGeneration ||
+      state.selection.resourceRef !== approval.resourceRef || state.selection.objectVersion !== approval.objectVersion ||
+      state.confirmedFile.resourceRef !== approval.resourceRef ||
+      state.confirmedFile.objectVersion !== approval.objectVersion) {
+    return { stored, delivery: undefined, receipt: undefined };
+  }
+  const delivery: FilesTextSnapshot = {
+    kind: "file-text", snapshotId: approval.snapshotId, text: state.confirmedFile.text,
+  };
+  return { stored, delivery, receipt: receiveFilesTextSnapshot(delivery, store) };
 }
 
-test("receives only confirmed text from the selected A version and binds its receipt", () => {
-  const { authority, stored, commitCalls } = fixture();
-  assert.deepEqual(receiveFilesTextSnapshot(offer, authority), {
-    status: "received", receipt: { requestId: offer.requestId, source: fileA },
-  });
-  assert.deepEqual(stored, [priorSnapshot, { requestId: offer.requestId, source: fileA, text: selectedSnapshot.text }]);
-  assert.equal(commitCalls(), 1);
-  assert.deepEqual(receiveFilesTextSnapshot(offer, authority), { status: "rejected", reason: "already-received" });
-  assert.equal(stored.length, 2);
+function assertNoDelivery(result: ReturnType<typeof deliverFromHostFixture>) {
+  assert.equal(result.delivery, undefined);
+  assert.equal(result.receipt, undefined);
+  assert.deepEqual([...result.stored.values()], [priorSnapshot]);
+}
+
+test("A and B with the same title only consume the snapshot bound to selected A", () => {
+  assert.equal(fileA.displayName, fileB.displayName);
+  const result = deliverFromHostFixture();
+  const expected = { kind: "file-text", snapshotId: approval.snapshotId, text: fileA.text };
+  assert.deepEqual(result.delivery, expected);
+  assert.deepEqual(result.receipt, { status: "received", snapshotId: approval.snapshotId });
+  assert.deepEqual([...result.stored.values()], [priorSnapshot, expected]);
+  assertNoDelivery(deliverFromHostFixture({ selection: fileB }));
+  assertNoDelivery(deliverFromHostFixture({ confirmedFile: fileB }));
 });
 
-test("does not substitute B for A, including when only the confirmed snapshot is mismatched", () => {
-  assertRejected("stale-selection", { selectedFile: fileB });
-  assertRejected("stale-selection", { confirmedSnapshot: { source: fileB, text: "confirmed B" } });
-  assertRejected("stale-selection", {}, { ...offer, source: fileB });
+test("the same Board ID in a new generation rejects the old confirmation while A and B are unchanged", () => {
+  assertNoDelivery(deliverFromHostFixture({ boardGeneration: "board-2" }));
+  const result = deliverFromHostFixture();
+  assert.equal(result.delivery?.text, fileA.text);
+  assert.equal(fileB.objectVersion, "b-1");
 });
 
-test("a newer version of A cannot use A's old approval", () => {
+test("a different request, sender, object version, recipient, or grant generation does not deliver", () => {
   const revisedA = { ...fileA, objectVersion: "a-2" };
-  assertRejected("stale-selection", {
-    selectedFile: revisedA, confirmedSnapshot: { source: revisedA, text: "new version of A" },
+  assertNoDelivery(deliverFromHostFixture({ selection: revisedA, confirmedFile: revisedA }));
+  assertNoDelivery(deliverFromHostFixture({ requestId: "request-b" }));
+  assertNoDelivery(deliverFromHostFixture({ senderId: "other-files" }));
+  assertNoDelivery(deliverFromHostFixture({ boardId: "other-board" }));
+  assertNoDelivery(deliverFromHostFixture({ grantGeneration: "grant-2" }));
+});
+
+test("cancel, revocation, and preview-only authorization leave prior snapshots intact", () => {
+  assertNoDelivery(deliverFromHostFixture({ cancelled: true }));
+  assertNoDelivery(deliverFromHostFixture({ revoked: true }));
+  assertNoDelivery(deliverFromHostFixture({ confirmation: "preview" }));
+});
+
+test("the receiver is idempotent and rejects a reused snapshot ID with different text", () => {
+  const { stored, store } = receiver();
+  const snapshot = { kind: "file-text", snapshotId: approval.snapshotId, text: fileA.text } as const;
+  const receipt = receiveFilesTextSnapshot(snapshot, store);
+  assert.deepEqual(receipt, { status: "received", snapshotId: snapshot.snapshotId });
+  assert.deepEqual(receiveFilesTextSnapshot({ ...snapshot }, store), receipt);
+  assert.deepEqual(receiveFilesTextSnapshot({ ...snapshot, text: fileB.text }, store), {
+    status: "rejected", reason: "snapshot-conflict",
   });
+  assert.deepEqual([...stored.values()], [priorSnapshot, snapshot]);
 });
 
-test("with same-title A and B unchanged, the same Board ID in a new generation rejects the old offer", () => {
-  const unchangedA = Object.freeze({ ...fileA, displayName: "export.txt" });
-  const unchangedB = Object.freeze({ ...fileB, displayName: "export.txt" });
-  const source = unchangedA;
-  assert.equal(unchangedA.displayName, unchangedB.displayName);
-  assert.notEqual(unchangedA.resourceRef, unchangedB.resourceRef);
-
-  const { authority, stored, commitCalls } = fixture({
-    selectedFile: source,
-    confirmedSnapshot: { ...selectedSnapshot, source },
-    board: { ...offer.board, generationId: "board-2" },
-  });
-  assert.deepEqual(receiveFilesTextSnapshot(offer, authority), { status: "rejected", reason: "stale-installation" });
-  assert.equal(commitCalls(), 0);
-  assert.deepEqual(stored, [priorSnapshot]);
+test("the receiver rejects extra fields, preview tickets, and incomplete snapshots", () => {
+  const { stored, store } = receiver();
+  const snapshot = { kind: "file-text", snapshotId: approval.snapshotId, text: fileA.text };
+  for (const delivery of [
+    { ...snapshot, path: fileA.path },
+    { ...snapshot, privateNote: fileA.privateNote },
+    { ...snapshot, previewTicket: "preview" },
+    { kind: "file-text", snapshotId: approval.snapshotId },
+  ]) {
+    assert.deepEqual(receiveFilesTextSnapshot(delivery, store), { status: "rejected", reason: "invalid-snapshot" });
+  }
+  assert.deepEqual([...stored.values()], [priorSnapshot]);
 });
 
-test("rejects a different Board or an older sender generation", () => {
-  assertRejected("stale-installation", { board: { ...offer.board, id: "other-board" } });
-  assertRejected("stale-installation", { sender: { ...offer.sender, generationId: "files-2" } });
-});
-
-test("revocation, missing approval, and preview permission cannot produce a new snapshot", () => {
-  assertRejected("not-authorized", { approval: { ...approved, active: false } });
-  assertRejected("not-authorized", { approval: undefined });
-  assertRejected("not-authorized", { approval: { ...approved, purpose: "preview" } });
-  assertRejected("not-authorized", { approval: { ...approved, requestId: "different-request" } });
-});
-
-test("cancellation leaves existing snapshots untouched and returns no success receipt", () => {
-  assertRejected("cancelled", { cancelled: true });
-});
-
-test("old Board v2 round-trips article and excerpt entries and still rejects a file entry", () => {
+test("old Board v2 round-trips article and excerpt entries and still rejects a file snapshot", () => {
   const board: BoardDocument = {
     version: 2,
     entries: [
@@ -136,7 +161,7 @@ test("old Board v2 round-trips article and excerpt entries and still rejects a f
   const original = writeBoardDocument(board);
   assert.deepEqual(readBoardDocument(original), board);
   assert.throws(
-    () => readBoardDocument(JSON.stringify({ version: 2, entries: [{ kind: "file", id: "aa".repeat(32) }] })),
+    () => readBoardDocument(JSON.stringify({ version: 2, entries: [{ ...priorSnapshot, id: "aa".repeat(32) }] })),
     /Unknown collection entry type/,
   );
   assert.equal(writeBoardDocument(readBoardDocument(original)), original);
