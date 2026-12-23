@@ -236,6 +236,30 @@ sources([north, south]);
 sources([updated(revoking, 99, "Old grant result"), south]);
 assert.equal(text(offlineBody), "North updated");
 
+// A subsequent revocation must not forget an earlier cancelled refresh.
+sources([cancelling, south]);
+sources([updated(cancelling, 90, "Replayed cancelled result"), south]);
+assert.equal(text(offlineBody), "North updated", "replaying progress must not revive a cancelled refresh");
+assert.equal(text(prefix + "refresh-state"), "No refresh in progress");
+
+click(prefix + "refresh", action("refresh_subscription"));
+const currentRequest: OnlineSubscriptionSource = {...committed, refresh: "refreshing", requestId: "north-current"};
+sources([currentRequest, south]);
+const retiredRevoke = node(prefix + "revoke")[0];
+click(prefix + "revoke", action("revoke_subscription"));
+// Authorization and refresh are independent fields. A revocation can be
+// reported with the last terminal refresh rather than the current request.
+sources([{...cancelling, authorization: "unauthorized", refresh: "cancelled"}, south]);
+assert.equal(text(prefix + "authorization"), "Not authorized", "old refresh status must not hide revocation");
+assert.equal(text(offlineBody), "North updated");
+assert.ok(!find(prefix + "refresh") && !find(prefix + "cancel") && !find(prefix + "revoke"));
+assert.ok(!find(prefix + "refresh-state"), "a revoked source must not display the stale active refresh");
+click(prefix + "revoke", null, retiredRevoke);
+click(prefix + "review", action("review_subscription"));
+sources([{...revoked, authorization: "reviewing", reviewId: "after-revoke"}, south]);
+click(prefix + "confirm", action("confirm_subscription", {reviewId: "after-revoke"}));
+sources([north, south]);
+
 click(prefix + "refresh", action("refresh_subscription"));
 const resumed: OnlineSubscriptionSource = {...committed, refresh: "refreshing", requestId: "north-resume"};
 sources([resumed, south]);

@@ -138,7 +138,9 @@ function OnlineSubscriptionPanel(props: {
           <column id={prefix} gap={4} width="full">
             <label color={theme().ink}>{source.title + " · " + source.url}</label>
             <label id={prefix + "-authorization"}>{subscriptionAuthorizationLabels[source.authorization]}</label>
-            <label id={prefix + "-refresh-state"} role="status">{subscriptionRefreshLabels[source.refresh]}</label>
+            <Show when={source.authorization === "authorized" || source.refresh !== "refreshing"}>
+              <label id={prefix + "-refresh-state"} role="status">{subscriptionRefreshLabels[source.refresh]}</label>
+            </Show>
             <Show when={source.revision !== null}>
               <label id={prefix + "-saved"}>{source.articles.length + " saved articles"}</label>
               <Show when={source.articles.length > 0}>
@@ -342,7 +344,15 @@ start<FeedState>({ articles: [] }, (state, request) => {
   const feedback = createMemo(() => feedFeedback(feed()));
   const choosing = () => !!feed()?.pending || feed()?.upgrade === "confirm";
   const sourceBusy = () => !!feed()?.pending || !!feed()?.saveBusy;
-  const retiredSubscriptionRequests = new Map<string, string>();
+  const retiredSubscriptionRequests = new Map<string, Set<string>>();
+  function retireSubscriptionRequest(sourceId: string, requestId: string) {
+    let requests = retiredSubscriptionRequests.get(sourceId);
+    if (!requests) {
+      requests = new Set();
+      retiredSubscriptionRequests.set(sourceId, requests);
+    }
+    requests.add(requestId);
+  }
   const onlineSubscriptions = createMemo<OnlineSubscriptions>(previous =>
     mergeOnlineSubscriptions(previous, feed()?.onlineSubscriptions, retiredSubscriptionRequests));
   const [onlineReading, setOnlineReading] = createSignal<OnlineReading>({ positions: new Map() });
@@ -522,7 +532,7 @@ start<FeedState>({ articles: [] }, (state, request) => {
           <SubscriptionPanel value={feed()?.opml} pending={sourceBusy()} request={request} />
           <OnlineSubscriptionPanel value={onlineSubscriptions()} pending={sourceBusy()} request={request}
             reading={onlineReading()} setReading={setOnlineReading}
-            retireRequest={(sourceId, requestId) => { retiredSubscriptionRequests.set(sourceId, requestId); }} />
+            retireRequest={retireSubscriptionRequest} />
           <Show when={feedback()}>
             <label id="reader-feed-status" width="full" color={theme().ink}>{feedback()}</label>
           </Show>

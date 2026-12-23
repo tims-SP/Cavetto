@@ -103,7 +103,7 @@ function retainContent(current: OnlineSubscriptionSource, previous: OnlineSubscr
 export function mergeOnlineSubscriptions(
   previous: OnlineSubscriptions | undefined,
   input: unknown,
-  retired: ReadonlyMap<string, string>,
+  retired: ReadonlyMap<string, ReadonlySet<string>>,
 ): OnlineSubscriptions {
   const current = readOnlineSubscriptions(input);
   if (!previous) return current;
@@ -114,11 +114,16 @@ export function mergeOnlineSubscriptions(
   return {
     available: current.available,
     sources: current.sources.map(source => {
-      const before = sources.get(source.sourceId);
-      if (!before || before.url !== source.url) return source;
-      if (source.refresh === "idle") return retainContent(source, before);
+      const previousSource = sources.get(source.sourceId);
+      if (!previousSource || previousSource.url !== source.url) return source;
+      if (source.refresh === "idle") return retainContent(source, previousSource);
+      // Revocation belongs to the registration, even when its frame carries
+      // an unrelated refresh result. Keep the last accepted refresh state.
+      const before = source.authorization === "unauthorized" && previousSource.authorization !== "unauthorized"
+        ? { ...previousSource, authorization: source.authorization, reviewId: null }
+        : previousSource;
       const sameRequest = source.requestId === before.requestId;
-      const retiredRequest = retired.get(source.sourceId) === source.requestId;
+      const retiredRequest = source.requestId !== null && retired.get(source.sourceId)?.has(source.requestId);
       if (source.refresh === "refreshing") {
         return source.authorization !== "authorized" || retiredRequest
           || (sameRequest && before.refresh !== "refreshing") ? before : retainContent(source, before);
