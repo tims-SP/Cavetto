@@ -1,3 +1,2 @@
 -r architecture-requirements.txt
 -r tests/requirements.txt
-playwright==1.62.0
