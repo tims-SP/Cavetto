@@ -1,6 +1,6 @@
 //! Durable source selection for the Linux Reader. A prepared selection is
 //! separate from the source published to Reader and Board.
-use super::{sha256_hex, storage, CHANGED, FILE, STORAGE};
+use super::{sha256_hex, storage, FILE, STORAGE};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
