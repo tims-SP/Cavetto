@@ -7,6 +7,7 @@ mod paused;
 use desktop::Desktop;
 use super::{
     js_queue, mobile_bundles::*, BundleSource, JsCmd, JsQueue, RuntimeBundle, SharedHostState,
+    SignedLaunch,
 };
 use cavetto_spidermonkey::{Bundle, Runtime, Target};
 #[cfg(feature = "devtools")]
@@ -988,13 +989,18 @@ impl App {
     }
 }
 
+pub(super) struct Startup {
+    pub engine_version: String,
+    pub signed_launch: Option<SignedLaunch>,
+}
+
 pub(super) fn spawn(
     bundle: RuntimeBundle,
     data_root: PathBuf,
     shared: Arc<(Mutex<SharedHostState>, Condvar)>,
     wake: async_channel::Sender<()>,
     services: HostServices,
-) -> Result<(JsQueue, String, std::thread::JoinHandle<()>), String> {
+) -> Result<(JsQueue, Startup, std::thread::JoinHandle<()>), String> {
     let (mut tx, rx) = js_queue::channel();
     tx.workspace_find = matches!(&bundle, RuntimeBundle::Foundation(_));
     #[cfg(feature = "node-compat")]
@@ -1006,7 +1012,7 @@ pub(super) fn spawn(
     let owner = std::thread::Builder::new()
         .name("cavetto-core".into())
         .spawn(move || {
-            let start = || -> Result<App, String> {
+            let start = || -> Result<(App, Option<SignedLaunch>), String> {
                 let system_root = data_root.parent().unwrap_or(&data_root).join("system");
                 let root = data_root.join("foundation");
                 let desktop = Desktop::new(services.source.as_ref(), data_root.parent().unwrap_or(&data_root));
@@ -1028,16 +1034,23 @@ pub(super) fn spawn(
                     },
                     notify,
                 );
-                let (workspace, target) = match bundle {
+                let (workspace, target, signed_launch) = match bundle {
                     RuntimeBundle::App(bundle) => {
-                        let declarations: Vec<_> = bundle.declarations.iter().map(String::as_str).collect();
-                        let target = match bundle.installed {
-                            Some(app) => crate::launch_limits::activate(
-                                &mut core, bundle.script, app, services.limits.as_ref(),
-                            )?,
-                            None => core.activate(bundle.script, &declarations)?,
+                        let (target, signed_launch) = if let Some(app) = bundle.installed {
+                            let target = crate::launch_limits::activate(
+                                &mut core,
+                                bundle.script,
+                                app.clone(),
+                                services.limits.as_ref(),
+                            )?;
+                            let launch = SignedLaunch::bind(core.subject(target)?, &app)?;
+                            (target, Some(launch))
+                        } else {
+                            let declarations: Vec<_> =
+                                bundle.declarations.iter().map(String::as_str).collect();
+                            (core.activate(bundle.script, &declarations)?, None)
                         };
-                        (None, target)
+                        (None, target, signed_launch)
                     }
                     RuntimeBundle::Foundation(sources) => {
                         let mut app = Workspace::start_with_spaces(&mut core, sources, spaces)?;
@@ -1070,7 +1083,7 @@ pub(super) fn spawn(
                             })?;
                         }
                         let target = app.shell();
-                        (Some(app), target)
+                        (Some(app), target, None)
                     }
                 };
                 #[cfg(feature = "devtools")]
@@ -1096,11 +1109,14 @@ pub(super) fn spawn(
                     tools: services.tools,
                 };
                 app.publish(None)?;
-                Ok(app)
+                Ok((app, signed_launch))
             };
             match start() {
-                Ok(mut app) => {
-                    let _ = ready.send(Ok(app.core.engine_version()));
+                Ok((mut app, signed_launch)) => {
+                    let _ = ready.send(Ok(Startup {
+                        engine_version: app.core.engine_version(),
+                        signed_launch,
+                    }));
                     while let Some(command) = app.next_command(&rx) {
                         if rx.is_closed() {
                             app.picker.retire();
@@ -1138,7 +1154,7 @@ pub(super) fn spawn(
         })
         .map_err(|e| e.to_string())?;
     match startup.recv() {
-        Ok(Ok(version)) => Ok((tx, version, owner)),
+        Ok(Ok(startup)) => Ok((tx, startup, owner)),
         Ok(Err(message)) => {
             let _ = owner.join();
             Err(message)

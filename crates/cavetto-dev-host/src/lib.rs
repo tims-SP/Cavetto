@@ -8,6 +8,7 @@ use cavetto_runtime::{
     CavettoRuntime, DebugTargetDescriptor, HostDriver, RuntimeServices, SessionState,
 };
 use cavetto_capability_gateway::default_host_backend;
+use cavetto_core::{app::InstalledApp, Subject};
 use cavetto_scene_mutation::contract::{BoundsRect, HostEvent};
 use cavetto_scene_mutation::ui_backend::UiInputPermit;
 pub use cavetto_scene_mutation::ui_backend::{
@@ -1390,6 +1391,44 @@ impl HostDriver for LiveBridge {
 }
 
 
+/// The executing VM's subject and the verified package identity for a signed launch.
+///
+/// Task authorization and recovery still require a separate Core decision.
+pub struct SignedLaunch {
+    subject: Subject,
+    publisher: String,
+    archive_digest: String,
+}
+
+impl SignedLaunch {
+    fn bind(subject: &Subject, app: &InstalledApp) -> Result<Self, String> {
+        if !subject.is_live()
+            || subject.app() != app.info.id
+            || subject.installation() != app.installation
+            || subject.version() != app.info.version
+        {
+            return Err("signed launch subject does not match the verified installation".into());
+        }
+        Ok(Self {
+            subject: subject.clone(),
+            publisher: app.info.publisher.clone(),
+            archive_digest: app.info.digest.clone(),
+        })
+    }
+
+    pub fn subject(&self) -> &Subject {
+        &self.subject
+    }
+
+    pub fn publisher(&self) -> &str {
+        &self.publisher
+    }
+
+    pub fn archive_digest(&self) -> &str {
+        &self.archive_digest
+    }
+}
+
 /// Own the runtime and JS worker for the lifetime of the application window.
 /// An attached control server can come and go independently.
 #[must_use]
@@ -1400,6 +1439,16 @@ pub struct HostLifetime {
     pub watch: Option<project::watch::Watch>,
     queue: JsQueue,
     owner: Option<std::thread::JoinHandle<()>>,
+    signed_launch: Option<SignedLaunch>,
+}
+
+impl HostLifetime {
+    /// Process-local identity from the signed VM startup, while its subject is live.
+    pub fn signed_launch(&self) -> Option<&SignedLaunch> {
+        self.signed_launch
+            .as_ref()
+            .filter(|launch| launch.subject.is_live())
+    }
 }
 
 impl Drop for HostLifetime {
@@ -1536,7 +1585,7 @@ fn start_configured(
     let ui_backend_identity = ui_backend.identity();
     #[cfg(feature = "devtools")]
     let dependency: sm_host::DependencySlot = Default::default();
-    let (js_tx, engine_version, owner) = sm_host::spawn(
+    let (js_tx, startup, owner) = sm_host::spawn(
         bundle,
         data_dir.join("apps"),
         shared.clone(),
@@ -1580,7 +1629,7 @@ fn start_configured(
         framework: framework.clone(),
         session_id,
         process_id,
-        engine_version,
+        engine_version: startup.engine_version,
     });
 
     let runtime = CavettoRuntime::bind(session, services, driver);
@@ -1622,6 +1671,7 @@ fn start_configured(
             watch,
             queue: js_tx.clone(),
             owner: Some(owner),
+            signed_launch: startup.signed_launch,
         },
         shared,
         js_tx,
