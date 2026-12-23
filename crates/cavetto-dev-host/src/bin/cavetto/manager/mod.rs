@@ -11,7 +11,10 @@ mod view;
 use super::DESKTOP_ID;
 use anyhow::{bail, ensure, Context, Result};
 use cavetto_capability_gateway::{FileDialog, FileDialogResult, InstallationFile};
-use cavetto_dev_host::desktop::{launch_app, matches_visible_click};
+use cavetto_dev_host::desktop::{
+    managed::{ManagedApp, RetiredLaunch},
+    matches_visible_click,
+};
 use cavetto_install::Lease;
 use cavetto_rune_host_renderer::RuneUiBackend;
 use cavetto_scene_mutation::{
@@ -25,7 +28,6 @@ use parking_lot::{Condvar, Mutex};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    process::Child,
     sync::{mpsc, Arc},
     time::{Duration, Instant},
 };
@@ -69,7 +71,8 @@ struct Manager {
     page: Page,
     review_ids: ReviewIds,
     dialog: Option<FileDialog>,
-    children: BTreeMap<String, Child>,
+    children: BTreeMap<String, ManagedApp>,
+    retired: BTreeMap<String, RetiredLaunch>,
     notice: String,
     pending_uninstall_receipt: Option<&'static str>,
     error: bool,
@@ -90,6 +93,7 @@ impl Manager {
             review_ids: ReviewIds::default(),
             dialog: None,
             children: BTreeMap::new(),
+            retired: BTreeMap::new(),
             notice: String::new(),
             pending_uninstall_receipt: None,
             error: false,
@@ -103,6 +107,9 @@ impl Manager {
         self.library.clear();
         self.unavailable = 0;
         (self.library, self.unavailable) = Entry::list(&self.root)?;
+        self.retired.retain(|id, _| {
+            self.library.iter().any(|entry| &entry.status.id == id)
+        });
         self.page = Page::Library;
         if let Some(receipt) = self.pending_uninstall_receipt.take() {
             self.notice = receipt.into();
@@ -205,7 +212,7 @@ impl Manager {
                     entry.status.enabled && !self.children.contains_key(&app.id),
                     "The app is disabled or already open."
                 );
-                let child = launch_app(&self.root, &app.id, &app.digest)?;
+                let child = ManagedApp::open(&self.root, &app.id, &app.digest)?;
                 self.children.insert(app.id.clone(), child);
                 self.notice = "Opening in a separate window…".into();
             }
@@ -317,10 +324,19 @@ impl Manager {
             _ => None,
         };
         let mut closed = None;
-        self.children.retain(|id, child| match child.try_wait() {
+        let retired = &mut self.retired;
+        self.children.retain(|id, child| match child.poll_exit() {
             Ok(None) => true,
             result => {
-                failed |= !matches!(result, Ok(Some(status)) if status.success());
+                match result {
+                    Ok(Some(exit)) => {
+                        failed |= !exit.status.success();
+                        if let Some(proof) = exit.retired {
+                            retired.insert(id.clone(), proof);
+                        }
+                    }
+                    _ => failed = true,
+                }
                 if selected.as_ref() == Some(id) {
                     closed = selected.take();
                 }

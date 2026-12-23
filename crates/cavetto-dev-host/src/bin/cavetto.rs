@@ -123,7 +123,7 @@ fn run(args: Args) -> Result<()> {
     if let Some(id) = args.app {
         let root = profile_dir(args.data_dir)?;
         let mut core = Core::open_apps(&root)?;
-        if let Some(digest) = args.expect_digest {
+        if let Some(digest) = args.expect_digest.as_deref() {
             // Check before marking a launch trial under this same lease.
             if core.trusted_app_info(&id)?.digest != digest {
                 bail!("The installed app changed. Refresh the app list before opening it.");
@@ -140,7 +140,13 @@ fn run(args: Args) -> Result<()> {
             .join("host");
         let app = Arc::new(core.begin_trusted_app(&id)?);
         let candidate = app.needs_confirmation.then_some(app.info.version);
-        let result = open_installed(core, app, &cache, args.runtime_policy);
+        let result = open_installed(
+            core,
+            app,
+            &cache,
+            args.runtime_policy,
+            args.expect_digest.is_some(),
+        );
         return match candidate {
             Some(version) => result.with_context(|| trial::failure(&root, &id, version)),
             None => result,
@@ -178,6 +184,7 @@ fn open_installed(
     app: Arc<InstalledApp>,
     cache: &Path,
     limits: Option<LaunchLimits>,
+    checked_archive_pin: bool,
 ) -> Result<()> {
     // A confirmed application now owns its own VM lease. Release the
     // profile transaction before starting any publisher-supplied code.
@@ -190,6 +197,11 @@ fn open_installed(
     )
     .map_err(anyhow::Error::msg)
     .context("Could not open the installed application")?;
+    if checked_archive_pin {
+        if let Some(launch) = init.lifetime.signed_launch() {
+            cavetto_dev_host::desktop::managed::report_signed_launch(launch);
+        }
+    }
     let title = format!("{} — Cavetto", app.info.name);
     if let Some(core) = trial {
         return trial::launch(init, title, core, app);
