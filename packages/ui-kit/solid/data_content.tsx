@@ -252,9 +252,13 @@ export function Message(props: MessageProps) {
   );
 }
 
-/** UI Kit primitive for the `MessageScroller` component. */
+/** A transcript that follows the latest message until the reader scrolls away. */
 export function MessageScroller(props: ScrollAreaProps) {
-  return <scroll id={props.id} height={props.height || 240}>{props.children}</scroll>;
+  return (
+    <scroll id={props.id} height={props.height || 240} width={props.width} data-message-scroller={true}>
+      {props.children}
+    </scroll>
+  );
 }
 
 /** UI Kit primitive for the `Attachment` component. */
