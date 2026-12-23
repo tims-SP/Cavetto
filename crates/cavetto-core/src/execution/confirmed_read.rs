@@ -1,7 +1,7 @@
 //! Spec: docs/specs/capability-and-platform.md (CTR-NETWORK-GATEWAY).
 //! Trusted host entry points for a Core-managed installed generation.
 
-use crate::{Core, Running, Subject};
+use crate::{package::ResourceReview, Core, Running, Subject};
 use cavetto_capability_gateway::{AppGateway, HeldHttpResponse, CAP_NET_HTTP};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -14,6 +14,8 @@ pub struct PendingConfirmedHttpRead {
     subject: Subject,
     gateway: Arc<AppGateway>,
     request: Arc<ConfirmedHttpRead>,
+    resource: Arc<str>,
+    requires_current_resource: bool,
     pending: Option<Pending<Result<HeldHttpResponse, ConfirmedReadError>>>,
 }
 
@@ -23,18 +25,47 @@ impl PendingConfirmedHttpRead {
         self.request.id()
     }
 
-    /// Take raw HTTP response bytes after rechecking the original approval.
+    /// Take raw bytes for the legacy confirmed read after rechecking approval.
+    /// Version 1 uses [Self::try_take_for_resource].
     ///
     /// # Errors
-    /// Rejects withdrawn approval, cancellation, stale generations, transport
-    /// failure and attempts to take a terminal result twice.
+    /// Rejects v1 requests, withdrawn approval, cancellation, stale generations,
+    /// transport failure and attempts to take a terminal result twice.
     pub fn try_take(
         &mut self,
         current: &Subject,
     ) -> Result<Option<HttpResponseData>, ConfirmedReadError> {
+        if self.requires_current_resource || *current != self.subject {
+            return Err(ConfirmedReadError::Denied);
+        }
+        self.take_current(current)
+    }
+
+    /// Take raw bytes for the same subject and original registration.
+    /// Resolve the original registration again and pass `None` if it is gone.
+    ///
+    /// # Errors
+    /// Rejects a foreign subject, changed or missing registration, stale
+    /// generations, withdrawn approval, cancellation and transport failure.
+    pub fn try_take_for_resource(
+        &mut self,
+        current: &Subject,
+        registered_resource: Option<&str>,
+    ) -> Result<Option<HttpResponseData>, ConfirmedReadError> {
         if *current != self.subject {
             return Err(ConfirmedReadError::Denied);
         }
+        if registered_resource != Some(self.resource.as_ref()) {
+            drop(self.cancel());
+            return Err(ConfirmedReadError::Denied);
+        }
+        self.take_current(current)
+    }
+
+    fn take_current(
+        &mut self,
+        current: &Subject,
+    ) -> Result<Option<HttpResponseData>, ConfirmedReadError> {
         if !current.is_live() {
             drop(self.cancel());
             return Err(ConfirmedReadError::Retired);
@@ -94,24 +125,25 @@ impl Drop for PendingConfirmedHttpRead {
 
 
 impl Core {
-    fn confirmed_http_owner(&self, subject: &Subject) -> Result<&Running, ConfirmedReadError> {
+    fn confirmed_http_owner(
+        &self,
+        subject: &Subject,
+    ) -> Result<(&Running, bool), ConfirmedReadError> {
         self.running
             .get(subject.app())
-            .filter(|running| {
-                running.subject == *subject
-                    && subject.is_live()
-                    && running
-                        .manifest
-                        .as_ref()
-                        .is_some_and(|manifest| {
-                            manifest.capabilities.iter().any(|id| id == CAP_NET_HTTP)
-                        })
+            .filter(|running| running.subject == *subject && subject.is_live())
+            .and_then(|running| {
+                let manifest = running.manifest.as_ref()?;
+                let review_v1 = manifest.resource_review == Some(ResourceReview::V1);
+                (review_v1 || manifest.capabilities.iter().any(|id| id == CAP_NET_HTTP))
+                    .then_some((running, review_v1))
             })
             .ok_or(ConfirmedReadError::Denied)
     }
 
     /// Review one exact resource for an installed app already owned by Core.
-    /// The returned review stays with the trusted host until explicit confirmation.
+    /// Resolve `resource` from the host's current registration. The returned
+    /// review stays with the trusted host until explicit confirmation.
     ///
     /// # Errors
     /// Rejects foreign or retired subjects, absent declarations and resources
@@ -121,9 +153,8 @@ impl Core {
         subject: &Subject,
         resource: &str,
     ) -> Result<HttpReadReview, ConfirmedReadError> {
-        self.confirmed_http_owner(subject)?
-            .gateway
-            .review_http_read(subject.generation(), resource)
+        let (running, _) = self.confirmed_http_owner(subject)?;
+        running.gateway.review_http_read(subject.generation(), resource)
     }
 
     /// Queue an approved resource on its original installed execution owner.
@@ -137,30 +168,40 @@ impl Core {
         request: ConfirmedHttpRead,
         resource: String,
     ) -> Result<PendingConfirmedHttpRead, String> {
-        let gateway = self
+        let (running, review_v1) = self
             .confirmed_http_owner(subject)
-            .map_err(|error| error.to_string())?
-            .gateway
-            .clone();
+            .map_err(|error| error.to_string())?;
+        let gateway = running.gateway.clone();
         let request = Arc::new(request);
+        let resource: Arc<str> = resource.into();
         let queued = request.clone();
+        let queued_resource = resource.clone();
         let pending = self.dispatch(subject, move |execution| {
-            let outcome = execution
-                .check_declaration(CAP_NET_HTTP)
-                .map_err(|_| ConfirmedReadError::Denied)
-                .and_then(|()| {
-                    execution.gateway.read_confirmed_http_for_delivery(
-                        execution.subject.generation(),
-                        &queued,
-                        &resource,
-                    )
-                });
+            let admission = if review_v1 {
+                execution
+                    .is_live()
+                    .then_some(())
+                    .ok_or(ConfirmedReadError::Retired)
+            } else {
+                execution
+                    .check_declaration(CAP_NET_HTTP)
+                    .map_err(|_| ConfirmedReadError::Denied)
+            };
+            let outcome = admission.and_then(|()| {
+                execution.gateway.read_confirmed_http_for_delivery(
+                    execution.subject.generation(),
+                    &queued,
+                    &queued_resource,
+                )
+            });
             Ok(outcome)
         })?;
         Ok(PendingConfirmedHttpRead {
             subject: subject.clone(),
             gateway,
             request,
+            resource,
+            requires_current_resource: review_v1,
             pending: Some(pending),
         })
     }
@@ -175,7 +216,8 @@ impl Core {
         subject: &Subject,
         request: &ConfirmedHttpRead,
     ) -> Result<bool, ConfirmedReadError> {
-        self.confirmed_http_owner(subject)?
+        let (running, _) = self.confirmed_http_owner(subject)?;
+        running
             .gateway
             .cancel_confirmed_http_read(subject.generation(), request)
     }
@@ -220,6 +262,133 @@ mod tests {
                 },
             )
             .unwrap();
+    }
+
+    #[test]
+    fn workspace_resource_review_requires_opt_in_and_the_live_registration() {
+        const REGISTERED: &str = "https://example.org/workspace-a";
+        const ANOTHER: &str = "https://example.org/workspace-b";
+        let dir = tempfile::tempdir().unwrap();
+        let mut core = Core::open(dir.path()).unwrap();
+        let mut manifest = Manifest::new("workspace-resource", "test-host", 3, 1);
+        manifest.capabilities.push("file.picker".into());
+        manifest.resource_review = Some(crate::package::ResourceReview::V1);
+        let package = manifest.pack(b"isolated workspace resource").unwrap();
+        core.import_package(&package, &cavetto_install::sha256(&package))
+            .unwrap();
+        let subject = core.activate(&manifest.app, |_| Ok(())).unwrap();
+
+        let mut legacy = manifest.clone();
+        legacy.app = "workspace-legacy".into();
+        legacy.version = 2;
+        legacy.resource_review = None;
+        let legacy_package = legacy.pack(b"isolated legacy workspace").unwrap();
+        core.import_package(&legacy_package, &cavetto_install::sha256(&legacy_package))
+            .unwrap();
+        let legacy = core.activate(&legacy.app, |_| Ok(())).unwrap();
+        grant_fixture(&core, &legacy);
+        assert_eq!(
+            core.review_http_read(&legacy, REGISTERED).unwrap_err(),
+            ConfirmedReadError::Denied
+        );
+        assert_eq!(
+            core.review_http_read(&subject, REGISTERED).unwrap_err(),
+            ConfirmedReadError::Denied
+        );
+        grant_fixture(&core, &subject);
+        let review = core.review_http_read(&subject, REGISTERED).unwrap();
+        assert_eq!(review.resource(), REGISTERED);
+        drop(review);
+        let gateway = core.gateway(&subject).unwrap();
+        assert_eq!(
+            gateway.permissions().generation_handle_count(subject.generation()),
+            0
+        );
+
+        let approved = core
+            .review_http_read(&subject, REGISTERED)
+            .unwrap()
+            .confirm()
+            .unwrap();
+        let mut mismatched = core
+            .dispatch_confirmed_http_read(&subject, approved, ANOTHER.into())
+            .unwrap();
+        core.dispatch(&subject, |_| Ok(()))
+            .unwrap()
+            .wait(WAIT)
+            .unwrap();
+        assert_eq!(
+            mismatched
+                .try_take_for_resource(&subject, Some(ANOTHER))
+                .unwrap_err(),
+            ConfirmedReadError::Denied
+        );
+
+        let (ready_tx, ready_rx) = mpsc::sync_channel(1);
+        let (unblock_tx, unblock_rx) = mpsc::channel();
+        let blocker = core
+            .dispatch(&subject, move |_| {
+                ready_tx.send(()).map_err(|error| error.to_string())?;
+                unblock_rx
+                    .recv_timeout(WAIT)
+                    .map_err(|error| error.to_string())
+            })
+            .unwrap();
+        ready_rx.recv_timeout(WAIT).unwrap();
+
+        let approved = core
+            .review_http_read(&subject, REGISTERED)
+            .unwrap()
+            .confirm()
+            .unwrap();
+        let mut removed = core
+            .dispatch_confirmed_http_read(&subject, approved, REGISTERED.into())
+            .unwrap();
+        assert_eq!(
+            removed.try_take(&subject).unwrap_err(),
+            ConfirmedReadError::Denied
+        );
+        assert_eq!(
+            removed.try_take_for_resource(&legacy, None).unwrap_err(),
+            ConfirmedReadError::Denied
+        );
+        assert!(removed
+            .try_take_for_resource(&subject, Some(REGISTERED))
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            removed.try_take_for_resource(&subject, None).unwrap_err(),
+            ConfirmedReadError::Denied
+        );
+        assert_eq!(
+            removed
+                .try_take_for_resource(&subject, Some(REGISTERED))
+                .unwrap_err(),
+            ConfirmedReadError::Retired
+        );
+
+        let approved = core
+            .review_http_read(&subject, REGISTERED)
+            .unwrap()
+            .confirm()
+            .unwrap();
+        let mut revoked = core
+            .dispatch_confirmed_http_read(&subject, approved, REGISTERED.into())
+            .unwrap();
+        gateway.revoke(subject.generation(), CAP_NET_HTTP).unwrap();
+        grant_fixture(&core, &subject);
+        unblock_tx.send(()).unwrap();
+        blocker.wait(WAIT).unwrap();
+        core.dispatch(&subject, |_| Ok(()))
+            .unwrap()
+            .wait(WAIT)
+            .unwrap();
+        assert_eq!(
+            revoked
+                .try_take_for_resource(&subject, Some(REGISTERED))
+                .unwrap_err(),
+            ConfirmedReadError::Retired
+        );
     }
 
     #[test]
