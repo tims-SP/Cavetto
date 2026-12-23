@@ -26,6 +26,12 @@ def pe(cpu=0x8664, flags=2):
 
 
 class DesktopReleaseTest(unittest.TestCase):
+    windows_notices = ("README.txt", "FFmpeg.LICENSE.txt", "FFmpeg.RELINK.txt", "miniaudio.LICENSE.txt")
+
+    def write_windows_notices(self, root):
+        for name in self.windows_notices:
+            (root / name).write_text(name, encoding="utf-8")
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="Cavetto 桌面 ")
         self.addCleanup(temp.cleanup)
@@ -54,6 +60,7 @@ class DesktopReleaseTest(unittest.TestCase):
             verify.verify_desktop_dir(self.root, "windows", ["x86_64"])
         exe = self.root / "Cavetto.exe"
         exe.write_bytes(pe())
+        self.write_windows_notices(self.root)
         report = self.inspect("windows", self.root)
         self.assertEqual(report["arch"], "x86_64")
         self.assertEqual(report["signature"], "unchecked")
@@ -61,6 +68,29 @@ class DesktopReleaseTest(unittest.TestCase):
             exe.write_bytes(invalid)
             with self.assertRaises(ValueError):
                 verify.verify_desktop_dir(self.root, "windows", ["x86_64"])
+
+    def test_windows_release_inspection_requires_packaged_notices(self):
+        root = self.root / "Cavetto"
+        root.mkdir()
+        (root / "Cavetto.exe").write_bytes(pe())
+        self.write_windows_notices(root)
+        self.assertEqual(self.inspect("windows", root)["status"], "PASS")
+
+        for name in self.windows_notices:
+            with self.subTest(missing=name):
+                path = root / name
+                path.unlink()
+                try:
+                    with self.assertRaises(subprocess.CalledProcessError) as error:
+                        self.inspect("windows", root)
+                    self.assertIn(f"Missing or redirected desktop file {name}".encode(), error.exception.stderr)
+                finally:
+                    path.write_text(name, encoding="utf-8")
+
+        (root / "FFmpeg.RELINK.txt").write_bytes(b"")
+        with self.assertRaises(subprocess.CalledProcessError) as error:
+            self.inspect("windows", root)
+        self.assertIn(b"Empty Windows desktop notice FFmpeg.RELINK.txt", error.exception.stderr)
 
     def test_macos_inspects_slices_and_identity(self):
         report = self.inspect("macos", self.app, "--arches", "arm64,x86_64")
