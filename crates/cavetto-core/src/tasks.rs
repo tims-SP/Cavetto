@@ -184,6 +184,10 @@ fn sync_directory(_: &Path) -> io::Result<()> {
     Ok(())
 }
 
+fn result_commit_path(root: &Path, id: &TaskId) -> PathBuf {
+    root.join(format!("{}.committed", id.as_str()))
+}
+
 impl Record {
     fn persist(&self, root: &Path) -> io::Result<()> {
         let mut file = NamedTempFile::new_in(root)?;
@@ -191,6 +195,33 @@ impl Record {
         file.as_file().sync_all()?;
         file.persist(root.join(format!("{}.json", self.snapshot.id.0)))?;
         sync_directory(root)
+    }
+
+    fn result_digest(&self) -> io::Result<[u8; 32]> {
+        Ok(Sha256::digest(serde_json::to_vec(self)?).into())
+    }
+
+    fn persist_result_commit(&self, root: &Path) -> io::Result<()> {
+        let mut file = NamedTempFile::new_in(root)?;
+        file.write_all(&self.result_digest()?)?;
+        file.as_file().sync_all()?;
+        file.persist_noclobber(result_commit_path(root, &self.snapshot.id))?;
+        sync_directory(root)
+    }
+
+    fn has_committed_result(&self, root: &Path) -> bool {
+        let path = result_commit_path(root, &self.snapshot.id);
+        let mut stored = [0; 32];
+        if !path
+            .symlink_metadata()
+            .is_ok_and(|metadata| metadata.is_file() && metadata.len() == stored.len() as u64)
+        {
+            return false;
+        }
+        File::open(path)
+            .and_then(|mut file| file.read_exact(&mut stored))
+            .is_ok()
+            && self.result_digest().is_ok_and(|digest| digest == stored)
     }
 
     fn permits(&self, who: &Subject) -> bool {
@@ -263,6 +294,10 @@ impl Job {
             final_record
                 .snapshot
                 .finish(Status::Failed(SaveError::UnknownOutcome));
+        } else if final_record.recovery_binding.is_some() {
+            // Only the original successful commit can certify the result.
+            // A restart may reconcile uncertainty, but never creates this proof.
+            let _ = final_record.persist_result_commit(root);
         }
         *self.record.lock().unwrap() = final_record;
         self.changed.notify_all();
@@ -677,8 +712,8 @@ impl Tasks {
     /// The original record and consumer checkpoint are never changed here.
     ///
     /// # Errors
-    /// Denies legacy records without a binding, nonterminal tasks, invalid
-    /// cursors, changed approval or releases, and unfenced generations.
+    /// Denies records without a binding or a committed result, invalid cursors,
+    /// changed approval or releases, and unfenced generations.
     pub fn read_rebound_admission_result(
         &self,
         requester: &Subject,
@@ -689,21 +724,16 @@ impl Tasks {
         checks: ReconnectChecks<'_>,
     ) -> Result<Option<(Snapshot, TaskCursor)>, String> {
         let job = self.jobs.get(id).ok_or("task unavailable: RESYNC_REQUIRED")?;
-        let (original_caller, original_provider, original_binding) = {
-            let record = job.record.lock().unwrap();
-            if !record.snapshot.is_terminal() || record.admission_authority.is_none() {
-                return Err("task continuation denied".into());
-            }
-            (
-                record.caller.clone(),
-                record.provider.clone(),
-                record.recovery_binding.clone(),
-            )
-        };
+        let record = job.record.lock().unwrap().clone();
+        if !record.snapshot.is_terminal() || record.admission_authority.is_none() {
+            return Err("task continuation denied".into());
+        }
+        let original_caller = &record.caller;
+        let original_provider = &record.provider;
         let original = if requester == caller {
-            &original_caller
+            original_caller
         } else if requester == provider {
-            &original_provider
+            original_provider
         } else {
             return Err("task continuation denied".into());
         };
@@ -714,11 +744,12 @@ impl Tasks {
             return Err("task continuation denied".into());
         }
         let current = RecoveryBinding::capture(caller, provider, checks.approval)?;
-        if original_binding.as_ref() != Some(&current)
+        if record.recovery_binding.as_ref() != Some(&current)
             || (original_caller.generation != caller.generation()
                 && !(checks.successor)(&original_caller.generation, caller))
             || (original_provider.generation != provider.generation()
                 && !(checks.successor)(&original_provider.generation, provider))
+            || !record.has_committed_result(&self.root)
         {
             return Err("task continuation denied".into());
         }
@@ -820,6 +851,8 @@ impl Tasks {
             fs::remove_file(self.root.join(format!("{}.json", oldest.0)))
                 .map_err(|e| e.to_string())?;
             self.jobs.remove(&oldest);
+            // An orphaned proof cannot recreate an evicted task.
+            let _ = fs::remove_file(result_commit_path(&self.root, &oldest));
         }
         let record = Record {
             caller: Owner::new(caller),

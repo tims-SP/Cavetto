@@ -148,12 +148,47 @@ fn verified_signed_successor_reads_once_per_committed_cursor_and_never_executes(
     tasks
         .accept_admission(&legacy, caller, &original, 0, &live)
         .unwrap();
+    // This task was accepted under the same approval but never executed.
+    let interrupted = tasks.reserve_admission(caller, &original, &live).unwrap();
+    let interrupted_cursor = tasks
+        .admission_cursor(&original, &interrupted, caller, &original, &live)
+        .unwrap();
+    tasks
+        .accept_recoverable_admission(&interrupted, caller, &original, 0, &live, &verify_approval)
+        .unwrap();
+    let uncommitted = tasks.reserve_admission(caller, &original, &live).unwrap();
+    let uncommitted_cursor = tasks
+        .admission_cursor(&original, &uncommitted, caller, &original, &live)
+        .unwrap();
+    tasks
+        .accept_recoverable_admission(
+            &uncommitted,
+            caller,
+            &original,
+            CONTENT.len(),
+            &live,
+            &verify_approval,
+        )
+        .unwrap();
     let record = journal.join(format!("{}.json", id.as_str()));
     let original_file = destination.path().join("original.txt");
     let receipt = fs::read(&record).unwrap();
     let receipt_mtime = fs::metadata(&record).unwrap().modified().unwrap();
     let output_mtime = fs::metadata(&original_file).unwrap().modified().unwrap();
     drop(tasks);
+
+    // A prior task already published these same bytes at the named path.
+    // Simulate a visible terminal journal replacement without this task's
+    // commit proof. The original receipt and destination stay untouched.
+    let uncommitted_path = journal.join(format!("{}.json", uncommitted.as_str()));
+    let mut visible: serde_json::Value =
+        serde_json::from_slice(&fs::read(&uncommitted_path).unwrap()).unwrap();
+    let mut apparent_result = result.clone();
+    apparent_result.id = uncommitted.clone();
+    visible["snapshot"] = serde_json::to_value(apparent_result).unwrap();
+    let visible = serde_json::to_vec(&visible).unwrap();
+    fs::write(&uncommitted_path, &visible).unwrap();
+    let uncommitted_mtime = fs::metadata(&uncommitted_path).unwrap().modified().unwrap();
 
     provider.retire();
     drop(provider_app);
@@ -164,6 +199,51 @@ fn verified_signed_successor_reads_once_per_committed_cursor_and_never_executes(
     assert_eq!(original.installation(), replacement.installation());
     assert_ne!(original.generation(), replacement.generation());
     let mut tasks = Tasks::open(&journal).unwrap();
+    assert!(
+        tasks
+            .read_rebound_admission_result(
+                &replacement,
+                &uncommitted,
+                &uncommitted_cursor,
+                caller,
+                &replacement,
+                checks,
+            )
+            .is_err(),
+        "matching old bytes must not certify this task or yield a committed cursor"
+    );
+    assert!(tasks
+        .save_admitted_with_journal(
+            &uncommitted,
+            caller,
+            &replacement,
+            &live,
+            input("unexpected.txt"),
+        )
+        .is_err());
+    assert_eq!(fs::read(&uncommitted_path).unwrap(), visible);
+    assert_eq!(
+        fs::metadata(&uncommitted_path).unwrap().modified().unwrap(),
+        uncommitted_mtime
+    );
+    assert_eq!(fs::read(&original_file).unwrap(), CONTENT);
+    assert_eq!(
+        fs::metadata(&original_file).unwrap().modified().unwrap(),
+        output_mtime
+    );
+    assert!(
+        tasks
+            .read_rebound_admission_result(
+                &replacement,
+                &interrupted,
+                &interrupted_cursor,
+                caller,
+                &replacement,
+                checks,
+            )
+            .is_err(),
+        "startup reconciliation must not certify a terminal receipt"
+    );
     let no_fence = ReconnectChecks {
         approval: &verify_approval,
         successor: &|_, _| false,
@@ -196,6 +276,15 @@ fn verified_signed_successor_reads_once_per_committed_cursor_and_never_executes(
     assert!(tasks
         .save_admitted_with_journal(&id, caller, &replacement, &live, input("duplicate.txt"))
         .is_err());
+    let committed_record = journal.join(format!("{}.committed", id.as_str()));
+    let proof = fs::read(&committed_record).unwrap();
+    let mut damaged = proof.clone();
+    damaged[0] ^= 1;
+    fs::write(&committed_record, damaged).unwrap();
+    assert!(tasks
+        .read_rebound_admission_result(&replacement, &id, &before, caller, &replacement, checks)
+        .is_err());
+    fs::write(committed_record, proof).unwrap();
     exchange
         .borrow_mut()
         .revoke(caller, &replacement, Operation::Save, 1);
