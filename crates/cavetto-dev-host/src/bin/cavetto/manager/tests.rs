@@ -523,6 +523,86 @@ fn storage_review_requires_a_confirmed_idle_app_and_current_permission() -> Resu
 }
 
 #[test]
+fn signed_host_binds_subject_to_the_running_installation() -> Result<()> {
+    use cavetto_dev_host::{start_host, start_signed_host, BundleSource};
+    use cavetto_scene_mutation::ui_backend::NullUiBackend;
+
+    let work = profile();
+    let root = work.join("profile");
+    let key = work.join("publisher.pub");
+    cavetto_install::foundation::generate_key(&work.join("secret"), &key)
+        .map_err(anyhow::Error::msg)?;
+    let source = r#"
+        cavettoEmit(JSON.stringify([
+            ["create", 1, "fragment", "", ""],
+            ["create", 2, "text", "", "Signed host"],
+            ["insert", 1, 2, null]
+        ]));
+    "#;
+    let (info, package) = signed_source(&work, 1, source, &[])?;
+    Core::open_apps(&root)?.import_app(&package, &fs::read(key)?)?;
+
+    let launch = || -> Result<_> {
+        let mut core = Core::open_apps(&root)?;
+        let app = Arc::new(core.begin_trusted_app(APP)?);
+        let host = start_signed_host(
+            app.clone(),
+            None,
+            &work.join("signed-host"),
+            Arc::new(NullUiBackend),
+        )
+        .map_err(anyhow::Error::msg)?;
+        let verified = host.lifetime.signed_launch().expect("signed VM subject");
+        assert!(verified.subject().is_live());
+        assert_eq!(verified.subject().app(), APP);
+        assert_eq!(verified.subject().installation(), app.installation);
+        assert_eq!(verified.subject().version(), info.version);
+        assert_eq!(verified.publisher(), info.publisher);
+        assert_eq!(verified.archive_digest(), info.digest);
+        let subject = verified.subject().clone();
+        // Acknowledge the trial for this headless test.
+        if app.needs_confirmation {
+            core.confirm_app(&app)?;
+        }
+        Ok((host, subject))
+    };
+
+    let (host, original) = launch()?;
+    drop(host);
+    assert!(!original.is_live());
+    let (reopened, current) = launch()?;
+    assert_eq!(current.installation(), original.installation());
+    assert_ne!(current.generation(), original.generation());
+    assert!(!original.is_live());
+    drop(reopened);
+
+    let unsigned_path = work.join("unsigned.js");
+    fs::write(&unsigned_path, source)?;
+    fs::write(
+        work.join("unsigned.js.manifest.json"),
+        json!({
+            "artifact_id": "unsigned-fixture:release",
+            "artifact_digest": cavetto_install::sha256(source.as_bytes()),
+        }).to_string(),
+    )?;
+    let unsigned = start_host(
+        BundleSource::FilePath {
+            path: unsigned_path,
+            profile: "release".into(),
+        },
+        "solid".into(),
+        "release".into(),
+        &work.join("unsigned-host"),
+        Arc::new(NullUiBackend),
+    )
+    .map_err(anyhow::Error::msg)?;
+    assert!(unsigned.lifetime.signed_launch().is_none());
+    drop(unsigned);
+    fs::remove_dir_all(work)?;
+    Ok(())
+}
+
+#[test]
 fn signed_vm_observes_manager_decisions_and_recovers_the_private_note() -> Result<()> {
     use cavetto_spidermonkey::{Bundle, Runtime};
 
