@@ -1106,12 +1106,24 @@ pub(super) fn run(
             #[cfg(not(target_os = "wasi"))]
             Input::Admission { argument, delivery } => {
                 let host = state.host.as_ref().ok_or("missing task recipient")?;
-                host.delivery.set(Some(delivery));
-                let reply = call(cx, global, c"__cavettoReceive", &argument, result.handle_mut());
-                // Close before result coercion, Promise jobs, inspector updates
-                // or any later message, including when the listener threw.
-                host.delivery.set(None);
-                reply.and_then(|_| value_string(cx, result.handle()))
+                let name = c"__cavettoAdmissionAvailable";
+                let mut present = false;
+                // SAFETY: The realm owns the rooted global and context. The
+                // name and boolean output remain live throughout this query.
+                if !unsafe { api::JS_HasOwnProperty(cx, global, name.as_ptr(), &mut present) } {
+                    Err(exception(cx))
+                } else if !present {
+                    Ok("false".into())
+                } else {
+                    host.delivery.set(Some(delivery));
+                    let reply = call(cx, global, name, &argument, result.handle_mut());
+                    // Close before Promise jobs or any later message. Do not
+                    // run application conversion code to get an acknowledgement.
+                    host.delivery.set(None);
+                    reply.map(|_| {
+                        (result.get().is_boolean() && result.get().to_boolean()).to_string()
+                    })
+                }
             }
             Input::Call { name, argument } => {
                 call(cx, global, name, &argument, result.handle_mut()).and_then(|_| {
@@ -1305,7 +1317,10 @@ unsafe extern "C" fn read_admission(cx: *mut RawJSContext, argc: u32, vp: *mut V
     let handler = |state: &State, cx: &mut JSContext, args: &CallArgs| -> Result<(), String> {
         let host = state.host.as_ref().ok_or("missing application host")?;
         #[cfg(feature = "devtools")]
-        let paused = state.debug.as_ref().is_some_and(|debug| debug.is_paused_flag());
+        let paused = state
+            .debug
+            .as_ref()
+            .is_some_and(|debug| debug.is_paused_flag());
         #[cfg(not(feature = "devtools"))]
         let paused = false;
         let payload = if argc == 1 && state.active.get() && !paused {

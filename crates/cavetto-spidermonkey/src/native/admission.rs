@@ -6,7 +6,7 @@ use cavetto_core::{
     Subject,
 };
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::json;
 
 #[derive(Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -25,6 +25,9 @@ impl Runtime {
     /// The trusted owner reads through Core and serializes the whole call with
     /// grant changes. JS gets only the task ID until it supplies its checkpoint.
     ///
+    /// Returns whether a listener accepted the notification. Only the
+    /// application can acknowledge a business effect in its private store.
+    ///
     /// # Errors
     /// Rejects an unconfirmed or retired target, a denied read, a mismatched
     /// result, or a failed message turn. No checkpoint is committed here.
@@ -38,7 +41,7 @@ impl Runtime {
             &TaskId,
             &TaskCursor,
         ) -> Result<Option<(Snapshot, TaskCursor)>, String>,
-    ) -> Result<Value, String> {
+    ) -> Result<bool, String> {
         let requester = self.subject(target)?;
         let AppStorage::Signed(_, app) = &self.lookup(target)?.sandbox_dir else {
             return Err("task delivery requires a signed application".into());
@@ -67,7 +70,10 @@ impl Runtime {
         let argument = json!({ "type": "task.result", "taskId": id }).to_string();
         let instance = self.lookup_mut(target)?;
         let start = instance.send(Input::Admission { argument, delivery })?;
-        instance.receive_message(start)
+        instance
+            .receive_message(start)?
+            .as_bool()
+            .ok_or_else(|| "invalid task notification response".into())
     }
 }
 

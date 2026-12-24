@@ -11,7 +11,6 @@ use cavetto_core::{
     Subject,
 };
 use cavetto_spidermonkey::{Runtime, Target};
-use serde_json::Value;
 use std::io;
 
 const DENIED: &str = "unavailable signed task endpoints";
@@ -121,7 +120,7 @@ impl SignedTaskPair {
         id: &TaskId,
         committed: &TaskCursor,
         live: &VerifyAuthority<'_>,
-    ) -> Result<Value, String> {
+    ) -> Result<bool, String> {
         self.validate_runtime(runtime, recipient)?;
         runtime.deliver_admission_result(recipient, id, committed, |who, id, cursor| {
             tasks.read_admission_result(
@@ -150,7 +149,7 @@ impl SignedTaskPair {
         checkpoint: (&TaskId, &TaskCursor),
         retired: &RetiredLaunch,
         approval: &VerifyApproval<'_>,
-    ) -> Result<Value, String> {
+    ) -> Result<bool, String> {
         self.validate_runtime(runtime, recipient)?;
         let original_caller = &retired.0.primary;
         let original_provider = retired.0.provider.as_ref().ok_or(DENIED)?;

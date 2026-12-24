@@ -19,24 +19,31 @@ const stored = () => __cavettoCapabilityCall("storage.app", "get", JSON.stringif
 const commit = value => __cavettoCapabilityCall("storage.app", "set", JSON.stringify({key, value})).ok;
 let mode = "read", observation = null;
 globalThis.__cavettoReceive = message => {
+  if (message.type === "prepare" || message.type === "mode") {
+    globalThis.__cavettoAdmissionAvailable = onResult;
+  }
   if (message.type === "prepare") return JSON.stringify(commit(message.value));
   if (message.type === "state") return JSON.stringify(stored());
   if (message.type === "observe") return JSON.stringify(observation);
   if (message.type === "mode") { mode = message.value; return "true"; }
+  return "false";
+};
+function onResult(message) {
   const {taskId, committedCursor, count} = stored();
+  if (message.type !== "task.result" || message.taskId !== taskId) return false;
   const read = () => JSON.parse(__cavettoReadAdmissionResult(JSON.stringify({
     taskId, committedCursor: mode === "wrong" ? Array(32).fill(0) : committedCursor,
   })));
   if (mode === "late") {
     Promise.resolve().then(() => { observation = read(); });
-    return "true";
+    return true;
   }
   const first = read();
   observation = {first, second: read()};
   if (mode === "commit" && first.value?.snapshot.status.Succeeded) {
     observation.committed = commit({ taskId, committedCursor: first.value.cursor, count: count + 1 });
   }
-  return "true";
+  return true;
 };
 "#;
 
@@ -175,12 +182,9 @@ fn save_in_owned_child() {
             .unwrap()
     });
     assert!(matches!(done.status, Status::Succeeded(_)));
-    assert_eq!(
-        launches
-            .deliver(&mut runtime, targets[1], &tasks, &id, &cursors[1], &verify)
-            .unwrap(),
-        true
-    );
+    assert!(launches
+        .deliver(&mut runtime, targets[1], &tasks, &id, &cursors[1], &verify)
+        .unwrap());
     let observed = runtime
         .message(targets[1], &json!({"type":"observe"}))
         .unwrap();
@@ -201,6 +205,11 @@ fn save_in_owned_child() {
 #[test]
 fn two_signed_vms_recover_one_result_after_owned_process_exit() {
     exercise(RECEIVER);
+    if let Some(file) = std::env::var_os("CAVETTO_TEST_ADMISSION_SDK") {
+        let bundle = fs::read_to_string(file).expect("compiled external SDK application");
+        exercise(&bundle);
+        eprintln!("signed SDK continuation passed");
+    }
 }
 
 fn exercise(source: &str) {
@@ -326,6 +335,9 @@ fn exercise(source: &str) {
             initial,
             json!({"taskId":id,"committedCursor":before,"count":0})
         );
+        // No listener yet. Do not route to a generic handler or retire this VM.
+        assert!(!deliver(&mut runtime, &before).unwrap());
+        assert_eq!(ask(&mut runtime, "state"), initial);
         mode(&mut runtime, "wrong");
         deliver(&mut runtime, &before).unwrap();
         assert_eq!(ask(&mut runtime, "observe")["first"]["code"], "DENIED");
@@ -385,7 +397,7 @@ fn exercise(source: &str) {
                 &approval(&work, &reopened.exchange),
             )
         };
-        check_approval().unwrap();
+        assert!(!check_approval().unwrap());
         fs::remove_file(&decision).unwrap();
         assert!(check_approval().is_err());
         approve();

@@ -11,8 +11,8 @@ export { picker } from "./picker.ts";
 export type { PickTextFailure, PickTextResult } from "./picker.ts";
 export { storage } from "./storage.ts";
 export type { JsonValue, StorageResult } from "./storage.ts";
-export { readAdmissionResult } from "./admission-result.ts";
-export type { AdmissionCheckpoint, AdmissionResult, AdmissionResultRead } from "./admission-result.ts";
+export { onAdmissionAvailable, readAdmissionResult } from "./admission-result.ts";
+export type { AdmissionCheckpoint, AdmissionResult, AdmissionResultRead, AdmissionSubscription } from "./admission-result.ts";
 
 /**
  * Mount the root Solid component once per application generation.
