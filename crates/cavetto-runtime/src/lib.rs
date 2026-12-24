@@ -188,6 +188,7 @@ pub struct QueryCriteria {
     pub role: Option<String>,
     pub name: Option<String>,
     pub text: Option<String>,
+    #[serde(alias = "testId")]
     pub test_id: Option<String>,
     #[serde(default, alias = "allowAmbiguous")]
     pub allow_ambiguous: bool,
@@ -5656,6 +5657,10 @@ fn collect_matches(
             ok = false;
         }
     }
+    // GCP exposes one effective ID, preferring the explicit id over testId.
+    if crit.test_id.as_ref().is_some_and(|id| id != &el.id) {
+        ok = false;
+    }
     if let Some(ref role) = crit.role {
         if &el.role != role {
             ok = false;
@@ -5713,6 +5718,33 @@ mod tests {
     use cavetto_scene_mutation::{contract::BoundsRect, Scene};
     use std::collections::BTreeMap;
     use tempfile::TempDir;
+
+    #[test]
+    fn test_selector_matches_only_the_effective_public_id() {
+        let mut scene = Scene::default();
+        let batch = json!([
+            ["create", 1, "fragment", "", ""],
+            ["create", 2, "element", "button", ""],
+            ["attr", 2, "testId", "fallback"],
+            ["insert", 1, 2, null],
+            ["create", 3, "element", "button", ""],
+            ["attr", 3, "id", "primary"],
+            ["attr", 3, "testId", "shadowed"],
+            ["insert", 1, 3, null]
+        ]);
+        scene.apply_batch(batch.as_array().unwrap()).unwrap();
+        let tree = scene.to_gcp_element(1, None, &BTreeMap::new(), None).unwrap();
+        let matches = |params| {
+            let criteria: QueryCriteria = serde_json::from_value(params).unwrap();
+            let mut result = Vec::new();
+            collect_matches(&tree, &criteria, 0, &mut result);
+            result.into_iter().map(|el| el.id).collect::<Vec<_>>()
+        };
+        assert_eq!(matches(json!({"testId":"fallback"})), ["fallback"]);
+        assert_eq!(matches(json!({"test_id":"primary"})), ["primary"]);
+        assert!(matches(json!({"testId":"shadowed"})).is_empty());
+        assert!(matches(json!({"id":"primary","test_id":"fallback"})).is_empty());
+    }
 
     struct MockHost {
         fixture_install_error: Mutex<bool>,
