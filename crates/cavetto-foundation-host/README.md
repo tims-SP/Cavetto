@@ -102,3 +102,13 @@ rechecks the operator policy and reopens the workspace once. It can confirm
 the latest result only when both applications, the user's approval, the
 committed task and the saved bytes still match. Check Activity and Files
 before trying again. Closing both processes discards the in-memory proof.
+
+After building the release JavaScript, run the following from the repository
+root on Linux with the desktop test dependencies (Xvfb, xfwm4, xdotool,
+ImageMagick, Python with Pillow, and Tesseract English). Each test uses
+an isolated profile and signs only the local release artifacts.
+
+```sh
+cargo test --locked -p cavetto-dev-host --no-default-features --features bundled-desktop \
+  --test registered_save -- --include-ignored --test-threads=1
+```
