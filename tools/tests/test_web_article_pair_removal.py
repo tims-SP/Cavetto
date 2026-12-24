@@ -133,7 +133,7 @@ class ArticlePairTests(unittest.TestCase):
 
     def test_packaged_manifest_string_is_decoded_and_source_digest_is_checked(self):
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
+            root = Path(temp).resolve()
             dist, site = root / "dist", root / "site"
             dist.mkdir()
             for name in package_web.APPS:

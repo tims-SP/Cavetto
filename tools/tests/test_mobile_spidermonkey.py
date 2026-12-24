@@ -37,7 +37,7 @@ class MobileSourceTest(unittest.TestCase):
             result = build_all(Path("build"))
             compiler.assert_not_called()
         self.assertEqual(len(result), 21)
-        self.assertEqual(Path(result["CAVETTO_DEV_FEED_XML"]), self.feed)
+        self.assertEqual(Path(result["CAVETTO_DEV_FEED_XML"]), self.feed.resolve())
         for package in ("SOLID", "UIKIT", "SHELL", "READER", "FILES", "BOARD", "HOME", "IMAGES", "BOOKS", "VIDEO"):
             for suffix in ("JS", "MANIFEST"):
                 path = Path(result[f"CAVETTO_DEV_{package}_{suffix}"])
@@ -67,8 +67,19 @@ class MobileSourceTest(unittest.TestCase):
             explicit = build_all(Path("build"))
         with patch.dict(os.environ, explicit, clear=True):
             rebuilt = build_all(Path("build"))
-        self.assertEqual(rebuilt["CAVETTO_DEV_FEED_XML"], missing)
+        expected = str(Path(missing).resolve())
+        self.assertEqual(explicit["CAVETTO_DEV_FEED_XML"], expected)
+        self.assertEqual(rebuilt["CAVETTO_DEV_FEED_XML"], expected)
         self.assertNotIn("CAVETTO_DEV_WELCOME_XML", rebuilt)
+
+    def test_explicit_feed_through_symlinked_directory_stays_explicit(self):
+        alias = Path("feed-root")
+        alias.symlink_to(self.feed.parent, target_is_directory=True)
+        via_link = alias / self.feed.name
+        with patch.dict(os.environ, CAVETTO_DEV_FEED_XML=str(via_link), clear=True):
+            result = build_all(Path("build"))
+        self.assertEqual(Path(result["CAVETTO_DEV_FEED_XML"]), self.feed.resolve())
+        self.assertNotIn("CAVETTO_DEV_WELCOME_XML", result)
 
     def test_invalid_engine_cannot_select_a_compiler(self):
         with self.assertRaisesRegex(ValueError, "Unknown mobile engine"):

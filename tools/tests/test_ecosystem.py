@@ -150,8 +150,9 @@ class ProjectChecks(unittest.TestCase):
         root = self.project.root
         sdk = root / "sdk.tgz"
         sdk.write_bytes(b"first")
+        resolved = root.resolve(strict=True)
         args = SimpleNamespace(sdk=sdk, dev_home=root, out=root)
-        first = SimpleNamespace(root=root / "notes", home=root, output=root, env={"a": "1"},
+        first = SimpleNamespace(root=root / "notes", home=resolved, output=resolved, env={"a": "1"},
                                 report={"versions": {sdk.name: sha256(sdk)}, "events": []})
         with patch.object(NotesProject, "run", side_effect=AssertionError("unexpected scaffold")):
             second = NotesProject(args, root, "web", [], existing=first)
