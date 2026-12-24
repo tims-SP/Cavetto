@@ -130,7 +130,15 @@ console.log("PASS source export byte boundary includes metadata and full Unicode
 const direct = {...snapshot, passage: "2"};
 assert.equal(formatBookExport(direct),
   "Body **with** its source\n\n— A source 🙂 · A chapter · passage 2 · SHA-256 " + revision + "\n");
-for (const invalid of [null, {}, snapshot, {...direct, passage: "02"}, {...direct, text: null}]) {
+for (const invalid of [
+  null, {}, snapshot, {...direct, passage: "02"}, {...direct, text: null},
+  {...direct, passage: "0"}, {...direct, passage: "9007199254740992"},
+  {...direct, passage: "1e1"}, {...direct, passage: "1\n"},
+  {...direct, revision: "not-a-digest"}, {...direct, revision: "A".repeat(64)},
+  {...direct, title: "\ud800"}, {...direct, chapter: "\udc00"}, {...direct, text: "x\ud800"},
+  {...direct, privateNote: "extra"},
+]) {
   assert.equal(formatBookExport(invalid), null);
 }
+assert.ok(formatBookExport({...direct, passage: String(Number.MAX_SAFE_INTEGER)})?.includes("passage 9007199254740991"));
 console.log("PASS Books export: exact Markdown, Unicode and rejected malformed requests");

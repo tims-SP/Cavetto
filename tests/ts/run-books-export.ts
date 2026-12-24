@@ -114,6 +114,13 @@ for (const mismatch of [false, null]) {
   reopened.message("state", { shelf: [], current: null, excerpts: [] });
   assert.equal(reopened.click("book-export"), null);
   assert.equal(reopened.message(format, { ...probe, passage: 1, note: "private note" }), null);
+  for (const change of [
+    { passage: "0" }, { passage: "9007199254740992" }, { revision: "bad" },
+    { text: "broken\udc00" }, { note: "private note" },
+  ]) {
+    assert.equal(reopened.message(format, { ...probe, ...change }), null);
+  }
+  assert.ok(String(reopened.message(format, probe)).startsWith(probe.text + "\n"));
   assert.equal(reopened.message("drain"), null);
 }
 
