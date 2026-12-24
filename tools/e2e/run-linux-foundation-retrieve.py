@@ -11,6 +11,7 @@ from xml.etree import ElementTree
 
 from PIL import Image
 
+from book_fixture import plain_text_revision
 from foundation_task import hold_writer
 from media_scenario import check_preview
 from foundation_x11 import FoundationWindow, run_linux_check
@@ -27,7 +28,7 @@ def expected_exports(feed):
     name = f"Documents/article-{hashlib.sha256(article).hexdigest()[:16]}.txt"
     # Books treats each nonempty line as a passage. A plain-text book without
     # chapter headings uses the source name as both title and chapter.
-    excerpt = f"{body}\n\n— {name} · {name} · passage 2 · SHA-256 {hashlib.sha256(article).hexdigest()}\n".encode()
+    excerpt = f"{body}\n\n— {name} · {name} · passage 2 · SHA-256 {plain_text_revision(name, article)}\n".encode()
     quote = f"Documents/books/excerpt-{hashlib.sha256(excerpt).hexdigest()[:12]}.md"
     return title, body, {name: article, quote: excerpt}
 
@@ -223,7 +224,9 @@ def drive(options, env, *, host, cli, storage, read_file, no_files, **_):
             view.click("book-source-pick-0", "book-import")
             view.node("book-candidate", quote)
             view.click("book-import", "book-selection", quote)
-            view.node("book-excerpt-text", body)
+            require(not cli("query", "--id", "book-export")["matches"],
+                    "Imported Markdown implicitly selected a different source's excerpt")
+            view.click("excerpt-pick-0", "book-excerpt-text", body)
             view.snapshot("markdown")
             view.click("book-excerpt-open", "book-passage", title)
             view.node("book-selection", article)
