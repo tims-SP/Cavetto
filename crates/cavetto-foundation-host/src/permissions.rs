@@ -1547,6 +1547,46 @@ fn only_reader_can_checkpoint_a_current_article_and_valid_page() -> Result<(), S
     Ok(())
 }
 
+#[test]
+fn private_view_preferences_follow_the_current_storage_lease() -> Result<(), String> {
+    let temp = tempfile::tempdir().unwrap();
+    let spaces = Workspace::native_spaces(temp.path().join("home"), temp.path().join("system"))?;
+    let mut runtime = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let mut app = Workspace::start_with_spaces(&mut runtime, dashboard_sources(), spaces.clone())?;
+    app.apply(&mut runtime, SHELL, Action::Books)?;
+    let read = |app: &mut Workspace| -> Result<Value, String> {
+        let payload = app.provider_payload(BOOKS)?.ok_or("no surface")?;
+        Ok(payload.get("viewPreferences").cloned().unwrap_or(Value::Null))
+    };
+    let change = |expected: Value, value: &str| {
+        serde_json::from_value::<Action>(json!({
+            "action":"store_view_preferences", "expected":expected, "value":value
+        })).unwrap()
+    };
+    assert_eq!(read(&mut app)?, json!({"version":1,"value":null}));
+    app.apply(&mut runtime, BOOKS, change(Value::Null, "first"))?;
+    assert!(app.apply(&mut runtime, BOOKS, change(Value::Null, "stale")).is_err());
+    assert!(app.apply(&mut runtime, BOOKS, change(json!("first"), &"界".repeat(200))).is_err());
+    assert!(app.apply(&mut runtime, FILES, change(json!("first"), "foreign")).is_err());
+    assert_eq!(read(&mut app)?, json!({"version":1,"value":"first"}));
+    app.close(&mut runtime);
+
+    let mut app = Workspace::start_with_spaces(&mut runtime, dashboard_sources(), spaces)?;
+    app.apply(&mut runtime, SHELL, Action::Books)?;
+    assert_eq!(read(&mut app)?, json!({"version":1,"value":"first"}));
+    let owner = app.apps[&BOOKS].subject.clone();
+    app.core.gateway(&owner)?.revoke(owner.generation(), "storage.app")?;
+    assert!(read(&mut app)?.is_null());
+    assert!(app.apply(&mut runtime, BOOKS, change(json!("first"), "denied")).is_err());
+    app.core.gateway(&owner)?.grant(owner.generation(), "storage.app",
+        serde_json::from_value(json!({"kind":"session"})).unwrap())?;
+    assert_eq!(read(&mut app)?, json!({"version":1,"value":"first"}));
+    app.apply(&mut runtime, BOOKS, change(json!("first"), "second"))?;
+    assert_eq!(read(&mut app)?, json!({"version":1,"value":"second"}));
+    app.close(&mut runtime);
+    Ok(())
+}
+
 pub(super) fn dashboard_sources() -> Sources {
     let mut bundles: Vec<_> = APPS.into_iter().map(provider).collect();
     bundles[FILES] = versioned_provider("file-manager", &[], Some(7));

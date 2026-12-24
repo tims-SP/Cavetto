@@ -12,6 +12,15 @@ use std::collections::BTreeMap;
 
 pub(super) const DENIED: &str = "Storage access is unavailable for this app.";
 
+// One opaque document per installed provider. Only the application interprets
+// it. The mounted caller cannot name another sandbox or choose a storage key.
+const VIEW_KEY: &str = "cavetto.view.preferences.v1";
+const VIEW_LIMIT: usize = 512;
+
+fn valid_snapshot(value: &Value) -> bool {
+    value.is_null() || value.as_str().is_some_and(|s| s.len() <= VIEW_LIMIT)
+}
+
 enum Projection {
     Visible(AppStorageLease),
     Denied(u64),
@@ -28,6 +37,41 @@ fn owns_private_data(role: usize) -> bool {
 }
 
 impl Workspace {
+    pub(super) fn view_preferences(&self, role: usize) -> Option<Value> {
+        let lease = self.provider_storage(role, ()).ok()?;
+        let subject = &self.apps.get(&role)?.subject;
+        let result = self.core.gateway(subject).ok()?.invoke(
+            subject.generation(), "storage.app", "get", &json!({"key":VIEW_KEY}),
+        ).ok()?;
+        let value = result.get("value")?;
+        (lease.permits(subject) && result["key"] == VIEW_KEY && valid_snapshot(value))
+            .then(|| json!({"version":1, "value":value}))
+    }
+
+    pub(super) fn store_view_preferences(
+        &self,
+        role: usize,
+        expected: Value,
+        value: String,
+        lease: &AppStorageLease,
+    ) -> Result<(), String> {
+        if !self.current_storage(role, lease) {
+            return Err(DENIED.into());
+        }
+        if !valid_snapshot(&expected) || value.len() > VIEW_LIMIT {
+            return Err("Invalid view preferences".into());
+        }
+        let subject = &self.apps[&role].subject;
+        let receipt = self.core.gateway(subject)?.invoke(
+            subject.generation(), "storage.app", "set",
+            &json!({"key":VIEW_KEY,"expected":expected,"value":value}),
+        )?;
+        if receipt["key"] != VIEW_KEY || receipt["ok"] != true || !lease.permits(subject) {
+            return Err("Could not confirm view preferences".into());
+        }
+        Ok(())
+    }
+
     pub(super) fn provider_storage<T: Send + 'static>(
         &self,
         role: usize,

@@ -271,6 +271,7 @@ enum Action {
     Appearance {
         theme: workspace::Theme,
     },
+    StoreViewPreferences { expected: Value, value: String },
     FollowActivityTask {
         id: String,
         revision: u64,
@@ -527,6 +528,9 @@ impl Action {
             (BOOKS, BooksCollect { .. }) => Some("Cannot add this excerpt. Check Books to Board sharing and saved data."),
             (BOOKS, BooksImport { .. } | BooksSelect { .. }) => {
                 Some("Cannot open this book. Check its format and file access.")
+            }
+            (BOOKS, StoreViewPreferences { .. }) => {
+                Some("Could not confirm view settings. Check the current settings and retry.")
             }
             (
                 BOOKS,
@@ -1531,6 +1535,9 @@ impl Workspace {
             IMAGES => Ok(Some(self.media.images.payload(&self.root))),
             BOOKS => {
                 let mut payload = self.media.books.payload(&self.root, &self.core.data_dir(&self.apps[&BOOKS].subject)?);
+                if let Some(preferences) = self.view_preferences(index) {
+                    payload["viewPreferences"] = preferences;
+                }
                 payload["sharingSetup"] = self.books_update_state();
                 payload["canCollect"] = json!(payload["sharingSetup"]["sharing"] == "allowed" && self.permits_projection(BOARD));
                 if payload["sharingSetup"]["interfaceReady"] == json!(false) {
@@ -2713,6 +2720,12 @@ impl Workspace {
                     target:self.apps[&BOOKS].target, storage:operation.ok_or(provider_storage::DENIED)? });
             }
             (BOOKS, BooksCancelSearch) => { self.book_scan = None; }
+            (BOOKS, StoreViewPreferences { expected, value }) => {
+                let lease = operation.as_ref().ok_or(provider_storage::DENIED)?;
+                self.store_view_preferences(owner, expected, value, lease)?;
+                self.media.books.status = "View settings saved".into();
+                self.status = self.media.books.status.clone();
+            }
             (BOOKS, BooksLocate { id, revision, position }) => {
                 let business = self.core.data_dir(&self.apps[&BOOKS].subject)?;
                 self.media.books.locate(&business, &id, &revision, position)?;
