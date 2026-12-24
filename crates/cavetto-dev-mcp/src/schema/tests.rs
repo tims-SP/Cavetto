@@ -1,5 +1,68 @@
 use crate::mcp_tools_manifest;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
+
+#[test]
+fn every_listed_tool_has_an_explicit_input_contract() {
+    let manifest = mcp_tools_manifest();
+    let tools = manifest["tools"].as_array().unwrap();
+    let mut names = BTreeSet::new();
+    let mut parameterless = BTreeSet::new();
+    for tool in tools {
+        let name = tool["name"].as_str().unwrap();
+        assert!(names.insert(name), "duplicate tool {name}");
+        let input = &tool["inputSchema"];
+        assert_eq!(input["type"], "object", "{name}");
+        let fields = input["properties"].as_object().unwrap();
+        assert_eq!(fields["leaseEpoch"]["type"], "integer", "{name}");
+        assert_eq!(fields["leaseEpoch"]["minimum"], 0, "{name}");
+        for required in input["required"].as_array().into_iter().flatten() {
+            let key = required.as_str().unwrap();
+            assert_ne!(key, "leaseEpoch", "{name}");
+            assert!(
+                fields.contains_key(key),
+                "{name} requires unknown field {key}"
+            );
+        }
+        if fields.len() == 1 {
+            assert_eq!(input["additionalProperties"], false, "{name}");
+            parameterless.insert(name);
+        }
+    }
+    assert_eq!(names.len(), 146);
+    // A method losing its useful properties must not silently look parameterless.
+    assert_eq!(
+        parameterless,
+        BTreeSet::from([
+            "session.status",
+            "session.capabilities",
+            "app.status",
+            "ui.capture_frame",
+            "inspect.catalog",
+            "debug.targets.list",
+            "debug.pause",
+            "debug.detach",
+            "debug.snapshot",
+            "dev.hook.list",
+            "motion.graph",
+            "capability.list",
+            "state.list",
+            "fixture.list",
+            "app.update.status",
+            "app.update.eval_bench",
+            "runtime.budgets.get",
+            "job.list",
+            "record.stop",
+            "perf.snapshot",
+            "perf.record.stop",
+            "flight.status",
+            "flight.dump",
+            "platform.matrix",
+            "storage.usage",
+            "storage.sync"
+        ])
+    );
+}
 
 fn listed(name: &str) -> Value {
     mcp_tools_manifest()["tools"]

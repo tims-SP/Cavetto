@@ -228,7 +228,7 @@ fn inspection_schema(name: &str) -> Value {
     if let Some(schema) = schema::inputs(name) {
         return schema;
     }
-    let mut schema = json!({"type":"object","additionalProperties":true});
+    let mut schema = json!({"type":"object","properties":{},"additionalProperties":true});
     match name {
         "motion.compare" => {
             schema["required"] = json!(["baseline"]);
@@ -289,10 +289,20 @@ fn inspection_schema(name: &str) -> Value {
                 "x":{"type":"number","description":"Window logical X"},
                 "y":{"type":"number","description":"Window logical Y"},
                 "expectedTargetId":{"type":"string","description":"Optional expected public control ID"},
+                "expectedId":{"type":"string","description":"Alias of expectedTargetId"},
             });
             schema["required"] = json!(["x","y"]);
         }
-        _ => {}
+        "session.status" | "session.capabilities" | "app.status" | "ui.capture_frame"
+        | "inspect.catalog" | "debug.targets.list" | "debug.pause" | "debug.detach"
+        | "debug.snapshot" | "dev.hook.list" | "motion.graph" | "capability.list"
+        | "state.list" | "fixture.list" | "app.update.status" | "app.update.eval_bench"
+        | "runtime.budgets.get" | "job.list" | "record.stop" | "perf.snapshot"
+        | "perf.record.stop" | "flight.status" | "flight.dump" | "platform.matrix" => {
+            schema["additionalProperties"] = json!(false);
+            schema["description"] = json!("No operation arguments. The optional lease epoch belongs to the request envelope.");
+        }
+        _ => unreachable!("missing input contract for a statically listed MCP tool: {name}"),
     }
     schema
 }
@@ -927,6 +937,7 @@ mod tests {
         let lines: Vec<Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         assert_eq!(lines[0]["result"]["protocolVersion"], "2025-11-25");
         assert!(lines[1]["result"]["tools"].as_array().unwrap().len() >= 25);
+        assert_eq!(lines[1]["result"], mcp_tools_manifest());
         assert_eq!(lines[2]["result"]["structuredContent"]["ok"], true);
     }
 
@@ -1039,6 +1050,21 @@ mod tests {
                 .unwrap();
             assert_eq!(r403.status().as_u16(), 403, "{origin}");
         }
+
+        let listed = client
+            .post(&url)
+            .header("Authorization", "Bearer obs-tok")
+            .header("Origin", format!("https://127.0.0.1:{}", srv.addr.port()))
+            .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        assert_eq!(listed["result"], mcp_tools_manifest());
 
         // Observer can inspect, but CANNOT perform mutating host.input
         let r_obs = client

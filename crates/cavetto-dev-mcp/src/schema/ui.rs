@@ -167,6 +167,17 @@ pub(super) fn inputs(name: &str) -> Option<Value> {
             &["targetId", "action"],
         ),
         "capture.render" => geometry(),
+        "capture.annotated" => {
+            let mut schema = geometry();
+            let props = &mut schema["properties"];
+            for field in ["basePngPath", "basePngBase64", "highlightId", "id"] {
+                props[field] = string();
+            }
+            props["x"] = json!({"type":"number"});
+            props["y"] = json!({"type":"number"});
+            schema["not"] = json!({"required":["basePngPath","basePngBase64"]});
+            schema
+        }
         "golden.compare" | "golden.diff" | "golden.update" => golden(name),
         "evidence.artifact.read" => object(
             json!({

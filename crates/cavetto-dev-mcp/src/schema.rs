@@ -3,6 +3,9 @@
 use serde_json::{json, Value};
 
 mod automation;
+mod control;
+mod diagnostics;
+mod history;
 mod operations;
 #[cfg(test)]
 mod tests;
@@ -57,6 +60,22 @@ fn any_key(keys: &[&str]) -> Value {
     json!({"anyOf":options})
 }
 
+fn require_one(schema: &mut Value, keys: &[&str]) {
+    if schema.get("allOf").is_none() {
+        schema["allOf"] = json!([]);
+    }
+    if let Some(rules) = schema["allOf"].as_array_mut() {
+        rules.push(any_key(keys));
+    }
+}
+
+fn named(mut schema: Value, key: &str, alternate: &str) -> Value {
+    schema["properties"][key] = string();
+    fallback(&mut schema, key, alternate);
+    require_one(&mut schema, &[key, alternate]);
+    schema
+}
+
 // These readers use get(primary).or_else(get(fallback)). Unlike Serde
 // aliases they accept both spellings and prefer the first.
 fn fallback(schema: &mut Value, name: &str, alternate: &str) {
@@ -80,4 +99,7 @@ pub(super) fn inputs(name: &str) -> Option<Value> {
     ui::inputs(name)
         .or_else(|| operations::inputs(name))
         .or_else(|| automation::inputs(name))
+        .or_else(|| control::inputs(name))
+        .or_else(|| history::inputs(name))
+        .or_else(|| diagnostics::inputs(name))
 }

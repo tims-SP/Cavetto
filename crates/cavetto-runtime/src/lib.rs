@@ -2045,8 +2045,8 @@ impl CavettoRuntime {
                 if grant && p.get("picked_path").is_some() {
                     return Err(("CAPABILITY_DENIED_OR_UNSUPPORTED", "Only the trusted host can confirm a file selection.".into(), false));
                 }
-                // MCP forwards leaseEpoch alongside the operation arguments. Never
-                // silently apply an app-targeted change to the runtime registry.
+                // Older callers may also include leaseEpoch in the arguments.
+                // Check it before applying any change to the runtime registry.
                 if let Some(epoch) = p.get("leaseEpoch") {
                     if epoch.as_u64() != Some(s.lease_epoch) {
                         return Err(("INVALID_ARGUMENT", "invalid controller lease epoch".into(), false));
