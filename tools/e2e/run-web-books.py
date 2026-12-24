@@ -13,7 +13,7 @@ source_text=('Complete Unicode source 甲乙 😀 é. '*550+'needle final targe
 source_excerpt=source_text
 book=('Plain acceptance\n\n'+'\n\n'.join('Passage '+str(i) for i in range(24))+'\n\n'+source_text+'\n').encode()
 report['inputSourceLineBytes']=len(source_text.encode())
-with sync_playwright() as pw, tempfile.TemporaryDirectory(dir='/workspace/scratch/browser-tmp') as profile:
+with sync_playwright() as pw, tempfile.TemporaryDirectory(prefix='cavetto-profile-') as profile:
  with product['serve'](a.site,[]) as origin:
   context=pw.chromium.launch_persistent_context(profile,executable_path='/usr/bin/chromium',viewport={'width':1400,'height':1500})
   if a.storage=='IndexedDB':context.add_init_script("Object.defineProperty(navigator.storage,'getDirectory',{value:undefined});")

@@ -33,7 +33,7 @@ def deployment_server(site,requests):
   finally:server.shutdown();thread.join()
 
 report={'scope':'compatibility fixture using genuine historical application artifacts under current generic coordinator; not historical release acceptance','storage':a.storage,'steps':[],'errors':[],'phase':'startup'}
-with tempfile.TemporaryDirectory(dir='/workspace/scratch',prefix='builtin-deployment-') as deployment,tempfile.TemporaryDirectory(dir='/workspace/scratch/browser-tmp') as profile,sync_playwright() as pw:
+with tempfile.TemporaryDirectory(prefix='builtin-deployment-') as deployment,tempfile.TemporaryDirectory(prefix='cavetto-profile-') as profile,sync_playwright() as pw:
  live=Path(deployment)/'site';live.symlink_to(a.old_fixture.resolve(),target_is_directory=True)
  with deployment_server(live,report.setdefault('workerRequests',[])) as origin:
   c=pw.chromium.launch_persistent_context(profile,executable_path='/usr/bin/chromium',viewport={'width':1400,'height':1500})
