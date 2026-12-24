@@ -336,6 +336,8 @@ enum Action {
     },
     ReviewFeedUpdate {},
     ConfirmFeedUpdate {},
+    ReviewSubscriptionUpdate {},
+    ConfirmSubscriptionUpdate {},
     CancelFeedUpdate {},
     ReadProgress {
         id: String,

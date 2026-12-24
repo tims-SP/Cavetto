@@ -37,6 +37,8 @@ enum Source {
 enum Intent {
     Review,
     Confirm,
+    ReviewUpdate,
+    ConfirmUpdate,
     Cancel,
     Open,
     OpenOpml,
@@ -108,6 +110,7 @@ pub(super) struct Feed {
     #[cfg(all(test, target_os = "linux"))]
     android_picker_ready: Option<bool>,
     review: Option<InstallReview>,
+    native_review: bool,
     status: Option<Status>,
     opml: opml::Opml,
     opening_opml: bool,
@@ -134,6 +137,7 @@ impl Feed {
             #[cfg(all(test, target_os = "linux"))]
             android_picker_ready: None,
             review: None,
+            native_review: false,
             status: None,
             opml: opml::Opml::default(),
             opening_opml: false,
@@ -167,7 +171,7 @@ impl Feed {
             self.source = Source::Legacy;
             return;
         }
-        if !upgrade::matches_role(core, owner, 2) {
+        if !upgrade::local_files(core, owner) {
             self.source = Source::Unavailable;
             return;
         }
@@ -309,6 +313,35 @@ impl Workspace {
         self.can_select_feed()
     }
 
+    /// Advertise an independent, native one-read confirmation control.
+    /// This grants no access. When the control goes away, retire any
+    /// outstanding review of the optional installation immediately.
+    ///
+    /// # Errors
+    /// Propagates failures publishing the change to the mounted generation.
+    pub fn set_resource_review_available(
+        &mut self,
+        runtime: &mut Runtime,
+        available: bool,
+    ) -> Result<(), String> {
+        if self.feed.native_review == available {
+            return Ok(());
+        }
+        self.feed.native_review = available;
+        if !available && self.feed.review.as_ref().is_some_and(|r| r.status().version == Some(2)) {
+            self.feed.dismiss();
+        }
+        self.refresh_reader_appearance(runtime)?;
+        self.publish(runtime)
+    }
+
+    fn can_update_resources(&self) -> bool {
+        self.feed.native_review && self.dashboard.provider_management()
+            && matches!(self.feed.source, Source::Welcome | Source::Local)
+            && self.apps[&READER].subject.version() == 2
+            && self.reader_installation().is_some()
+    }
+
     fn can_upgrade_reader(&self) -> bool {
         if self.feed.source != Source::Legacy {
             return false;
@@ -326,7 +359,8 @@ impl Workspace {
 
     pub(super) fn feed_state(&self) -> Value {
         let can_open = self.can_open_feed();
-        let upgrade = if self.can_upgrade_reader() {
+        let resources = self.can_update_resources();
+        let upgrade = if resources || self.can_upgrade_reader() {
             Some(if self.feed.review.is_some() {
                 "confirm"
             } else {
@@ -342,7 +376,7 @@ impl Workspace {
         };
         let notice = if self.feed.session_only() {
             "This launch uses the specified feed. It won’t change your saved reading list."
-        } else if upgrade.is_some() {
+        } else if upgrade.is_some() && !resources {
             "Local files require a Reader update. Review the change before enabling file selection."
         } else if can_open {
             "Choose one RSS or Atom file (.xml, .rss, .atom) up to 2 MiB. Reader keeps a private copy. Reopen a file to refresh it."
@@ -358,7 +392,8 @@ impl Workspace {
         };
         json!({"source":source, "revision":self.feed.revision, "canOpen":can_open, "notice":notice,
             "titleAnchor":self.title_anchor(), "opml":self.feed.opml.state(self.can_select_feed()),
-            "pending":self.feed.selecting(), "saveBusy":self.saving(), "status":status, "selectionError":selection_error, "upgrade":upgrade})
+            "pending":self.feed.selecting(), "saveBusy":self.saving(), "status":status, "selectionError":selection_error,
+            "upgrade":upgrade, "upgradeTo":upgrade.map(|_| if resources { 3 } else { 2 })})
     }
 
     fn accepts_feed_intent(&self, intent: Intent) -> bool {
@@ -370,12 +405,17 @@ impl Workspace {
             && !self.access.reviewing()
             && self.apps[&READER].subject.is_live()
             && match intent {
-                Intent::Open => self.can_open_feed(),
+                Intent::Open => self.feed.review.is_none() && self.can_open_feed(),
                 Intent::ReviewHttp(_) => !self.feed.session_only() && self.feed.review.is_none(),
-                Intent::OpenOpml | Intent::ConfirmOpml | Intent::CancelOpml | Intent::ExportOpml => self.can_select_feed(),
+                Intent::OpenOpml | Intent::ConfirmOpml | Intent::CancelOpml | Intent::ExportOpml =>
+                    self.feed.review.is_none() && self.can_select_feed(),
                 Intent::Review => self.feed.review.is_none() && self.can_upgrade_reader(),
-                Intent::Confirm | Intent::Cancel => {
-                    self.feed.review.is_some()
+                Intent::ReviewUpdate => self.feed.review.is_none() && self.can_update_resources(),
+                Intent::ConfirmUpdate => self.feed.review.as_ref().is_some_and(|r| r.status().version == Some(2))
+                    && self.can_update_resources(),
+                Intent::Cancel => self.feed.review.is_some(),
+                Intent::Confirm => {
+                    self.feed.review.as_ref().is_some_and(|r| r.status().version == Some(1))
                         && (self.can_upgrade_reader() || self.dashboard.android_connections())
                 }
             }
@@ -448,6 +488,8 @@ impl Workspace {
                 Action::ExportOpml { .. } => (Intent::ExportOpml, "reader-export-opml"),
                 Action::ReviewFeedUpdate {} => (Intent::Review, "reader-feed-upgrade"),
                 Action::ConfirmFeedUpdate {} => (Intent::Confirm, "reader-feed-confirm"),
+                Action::ReviewSubscriptionUpdate {} => (Intent::ReviewUpdate, "reader-subscriptions-upgrade"),
+                Action::ConfirmSubscriptionUpdate {} => (Intent::ConfirmUpdate, "reader-subscriptions-confirm"),
                 Action::CancelFeedUpdate {} => (Intent::Cancel, "reader-feed-cancel"),
                 _ => return Ok(None),
             }
@@ -540,7 +582,8 @@ impl Workspace {
                 let dir=self.core.data_dir(&request.caller)?;
                 if let Err(error)=self.feed.opml.export(&dir,&self.core,request.payload["name"].as_str().ok_or(DENIED)?) {self.feed.opml.fail(error);}
             }
-            Intent::Review => self.review_reader(),
+            Intent::Review | Intent::ReviewUpdate => self.review_reader(),
+            Intent::ConfirmUpdate => self.upgrade_reader(runtime)?,
             Intent::Confirm => {
                 if !self.can_upgrade_reader() {
                     self.feed.review = None;
@@ -609,7 +652,7 @@ impl Workspace {
             return Err(DENIED.into());
         }
         let owner = &self.apps[&READER].subject;
-        if !upgrade::matches_role(&self.core, owner, 2) {
+        if !upgrade::local_files(&self.core, owner) {
             return Err(DENIED.into());
         }
         let dir = self.core.data_dir(owner).map_err(|_| STORAGE)?;

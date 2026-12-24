@@ -21,6 +21,8 @@ fn default_sources() -> Sources {
             "reader-feed-upgrade",
             "reader-feed-confirm",
             "reader-feed-cancel",
+            "reader-subscriptions-upgrade",
+            "reader-subscriptions-confirm",
             "reader-open-feed",
         ],
     );
@@ -724,6 +726,87 @@ fn android_legacy_reader_keeps_data_and_requires_separate_connection_reviews() -
     assert_eq!(reopened.board.as_slice(), &[item]);
     assert_eq!(fs::read(private.join(FILE)).unwrap(), TWO);
     assert_eq!(fs::read(saved).unwrap(), receipt_bytes);
+    reopened.close(&mut rt);
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn optional_subscription_upgrade_keeps_local_data_but_never_grants_a_read() -> Result<(), String> {
+    use cavetto_core::package::ResourceReview;
+    let dir = tempfile::tempdir().unwrap();
+    let spaces = StorageSpaces::unified(dir.path());
+    let mut rt = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let mut app = Workspace::start_with_spaces(&mut rt, default_sources(), spaces.clone())?;
+    app.set_desktop_context(&mut rt, DesktopContext {
+        platform: "linux".into(), provider_access_available: true,
+        file_picker_available: true, ..Default::default()
+    })?;
+    app.open_app(READER)?;
+    app.replace_feed(ONE)?;
+    app.publish(&mut rt)?;
+    let old = app.apps[&READER].subject.clone();
+    let target = app.apps[&READER].target;
+    let private = app.core.data_dir(&old)?;
+    let id = app.articles[0].id.clone();
+    Position { id: id.clone(), page: 0 }.save(&private, false).unwrap();
+    let original = fs::read(private.join("reader-progress.json")).unwrap();
+    let review = |app: &mut Workspace, rt: &mut Runtime| {
+        request(app, rt, "reader-subscriptions-upgrade", "review_subscription_update")
+    };
+    let confirm = |app: &mut Workspace, rt: &mut Runtime| {
+        request(app, rt, "reader-subscriptions-confirm", "confirm_subscription_update")
+    };
+    assert!(app.feed_state()["upgrade"].is_null());
+    assert!(review(&mut app, &mut rt).is_err());
+    app.set_resource_review_available(&mut rt, true)?;
+    assert_eq!(app.feed_state()["upgrade"], "available");
+    assert_eq!(app.feed_state()["upgradeTo"], 3);
+    assert!(confirm(&mut app, &mut rt).is_err());
+    assert!(request(&mut app, &mut rt, "reader-feed-upgrade", "review_feed_update").is_err());
+    let open = review(&mut app, &mut rt)?;
+    app.apply_feed_request(&mut rt, open)?;
+    assert_eq!(app.feed_state()["upgrade"], "confirm");
+    assert!(request(&mut app, &mut rt, "reader-feed-confirm", "confirm_feed_update").is_err());
+    let cancel = request(&mut app, &mut rt, "reader-feed-cancel", "cancel_feed_update")?;
+    app.apply_feed_request(&mut rt, cancel)?;
+    assert!(old.is_live() && app.provider_allowed(Link::Collect));
+    assert_eq!(app.core.manifest(APPS[READER])?.version, 2);
+    let open = review(&mut app, &mut rt)?;
+    app.apply_feed_request(&mut rt, open)?;
+    let stale = confirm(&mut app, &mut rt)?;
+    app.set_resource_review_available(&mut rt, false)?;
+    assert!(app.apply_feed_request(&mut rt, stale).is_err());
+    app.set_resource_review_available(&mut rt, true)?;
+    assert!(confirm(&mut app, &mut rt).is_err());
+    let open = review(&mut app, &mut rt)?;
+    app.apply_feed_request(&mut rt, open)?;
+    let accept = confirm(&mut app, &mut rt)?;
+    app.apply_feed_request(&mut rt, accept.clone())?;
+    assert!(app.apply_feed_request(&mut rt, accept).is_err());
+    let owner = &app.apps[&READER].subject;
+    assert!(!old.is_live());
+    assert_eq!(owner.version(), 3);
+    assert_eq!(app.apps[&READER].target, target);
+    assert_eq!(owner.installation(), old.installation());
+    let package = app.core.manifest(APPS[READER])?;
+    assert_eq!(package.resource_review, Some(ResourceReview::V1));
+    assert_eq!(package.capabilities, ["file.picker", "storage.app"]);
+    assert!(app.core.review_http_read(owner, "https://example.org/feed").is_err());
+    assert!(app.core.hold_app_storage(owner, ()).is_ok());
+    assert!(!app.provider_allowed(Link::Collect));
+    assert!(app.provider_allowed(Link::Save));
+    assert_eq!(app.articles[0].id, id);
+    assert_eq!(fs::read(private.join(FILE)).unwrap(), ONE);
+    assert_eq!(fs::read(private.join("reader-progress.json")).unwrap(), original);
+    app.close(&mut rt);
+    let mut reopened = Workspace::start_with_spaces(&mut rt, default_sources(), spaces)?;
+    assert_eq!(reopened.apps[&READER].subject.version(), 3);
+    assert_eq!(reopened.articles[0].id, id);
+    assert_eq!(reopened.feed.source, Source::Local);
+    assert!(!reopened.provider_allowed(Link::Collect));
+    reopened.replace_feed(TWO)?;
+    assert_eq!(fs::read(private.join(FILE)).unwrap(), TWO);
     reopened.close(&mut rt);
     Ok(())
 }
