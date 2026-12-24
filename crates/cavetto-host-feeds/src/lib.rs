@@ -356,6 +356,48 @@ fn plain(input: &str) -> String {
         .join(" ")
 }
 
+// Inline formatting does not separate words. Use block boundaries instead,
+// including when an XHTML section has no surrounding whitespace. The XML
+// node budget bounds this explicit stack even for deeply nested input.
+fn rich_text(root: Node<'_, '_>) -> String {
+    let mut text = String::new();
+    let mut stack = vec![Some(root)];
+    while let Some(entry) = stack.pop() {
+        let Some(node) = entry else {
+            text.push(' ');
+            continue;
+        };
+        if node.is_text() {
+            text.push_str(node.text().unwrap_or_default());
+        } else if node.is_element() {
+            match node.tag_name().name() {
+                "script" | "style" | "template" => continue,
+                "br" | "p" | "div" | "li" | "section" | "blockquote" | "tr" | "td"
+                | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                    text.push(' ');
+                    stack.push(None);
+                }
+                _ => {}
+            }
+            stack.extend(node.children().rev().map(Some));
+        }
+    }
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn xml_title(node: Node<'_, '_>, atom: bool) -> String {
+    if node.children().any(|child| child.is_element()) {
+        return rich_text(node);
+    }
+    let title: String = node.children().filter(|child| child.is_text())
+        .filter_map(|child| child.text()).collect();
+    if atom && node.attribute("type") == Some("html") {
+        plain(&title)
+    } else {
+        title.trim().to_owned()
+    }
+}
+
 struct RawArticle {
     key: String,
     title: String,
@@ -457,6 +499,9 @@ fn read_data(source: &str, bytes: &[u8]) -> Result<(String, Vec<RawArticle>), St
                 .into_iter()
                 .filter_map(|name| child(item, name))
                 .map(|n| {
+                    if atom && n.attribute("type") == Some("xhtml") {
+                        return rich_text(n);
+                    }
                     let raw = n
                         .descendants()
                         .filter_map(|v| v.is_text().then(|| v.text()).flatten())
@@ -472,15 +517,15 @@ fn read_data(source: &str, bytes: &[u8]) -> Result<(String, Vec<RawArticle>), St
                 .unwrap_or_default();
             articles.push(RawArticle {
                 key: get(if atom { "id" } else { "guid" }).into(),
-                title: get("title").into(),
+                title: child(item, field("title")).map(|n| xml_title(n, atom)).unwrap_or_default(),
                 text,
                 link: link.into(),
             });
         }
         child(channel, field("title"))
-            .and_then(|n| n.text())
-            .unwrap_or(source)
-            .to_string()
+            .map(|n| xml_title(n, atom))
+            .filter(|title| !title.is_empty())
+            .unwrap_or_else(|| source.to_owned())
     };
     Ok((title, articles))
 }
@@ -575,6 +620,33 @@ fn foundation_channel(title: String, articles: Vec<RawArticle>) -> Result<Channe
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn titles_preserve_inline_runs_across_local_and_subscribed_feeds() {
+        let xml = r#"<feed xmlns="http://www.w3.org/2005/Atom">
+          <title type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml">茶<em>园</em> Notes</div></title>
+          <entry><id>first</id><title type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml">初<b>夏</b> · Tea<i>time</i>!<script>skip</script></div></title>
+            <content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>早<b>安</b>！</p><p>Next line</p></div></content></entry>
+          <entry><id>last</id><title type="html">North &amp;amp; &lt;i&gt;South&lt;/i&gt;</title>
+            <summary>One &lt; two</summary></entry>
+        </feed>"#;
+        for feed in [parse_foundation("example", xml.as_bytes()), read_local_feed(xml.as_bytes())] {
+            let feed = feed.unwrap();
+            assert_eq!(feed.title, "茶园 Notes");
+            assert_eq!(feed.stories[0].title, "初夏 · Teatime!");
+            assert_eq!(feed.stories[0].text, "早安！ Next line");
+            assert_eq!(feed.stories[0].id, "first");
+            assert_eq!(feed.stories[1].title, "North & South");
+            assert_eq!(feed.stories[1].text, "One < two");
+        }
+        let rss = br#"<rss><channel><title>North <i>and</i> South</title><item>
+          <title>Tea<b>time</b> today</title><description>A cup</description></item></channel></rss>"#;
+        let feed = read_local_feed(rss).unwrap();
+        assert_eq!(feed.title, "North and South");
+        assert_eq!(feed.stories[0].title, "Teatime today");
+        let too_long = format!("<feed><entry><title type='xhtml'><div><b>{}</b>!</div></title><content>valid</content></entry></feed>", "茶".repeat(1024));
+        assert!(read_local_feed(too_long.as_bytes()).is_err());
+    }
 
     #[test]
     fn atom_and_json_are_normalized_and_source_scoped() {
