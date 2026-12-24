@@ -130,7 +130,9 @@ fn retained_authority_after_exit() {
     assert_eq!(api.invoke(CAP, "get", &key).unwrap()["value"], "stable");
 
     println!("owner read failures preserved both IO causes; reinstall rebound and read stable");
-    // Deterministic read and write faults, including when run as root.
+    // An app sees the same stable error for unreadable, malformed and
+    // unwritable stores. Check the distinct disk outcomes independently.
+    const UNAVAILABLE: &str = "STORAGE_ERROR: app store unavailable";
     let storage = app.sandbox_dir.join("storage");
     let store = storage.join("kv.json");
     let saved = fs::read(&store).unwrap();
@@ -139,27 +141,22 @@ fn retained_authority_after_exit() {
     fs::rename(&store, &backup).unwrap();
     fs::create_dir(&store).unwrap();
     for (action, args) in [("get", &key), ("set", &edit)] {
-        assert!(api
-            .invoke(CAP, action, args)
-            .unwrap_err()
-            .contains("read app store"));
+        assert_eq!(api.invoke(CAP, action, args).unwrap_err(), UNAVAILABLE);
         assert!(store.is_dir());
+        assert_eq!(fs::read(&backup).unwrap(), saved);
     }
     fs::remove_dir(&store).unwrap();
     fs::rename(&backup, &store).unwrap();
     fs::write(&store, b"{").unwrap();
     for (action, args) in [("get", &key), ("set", &edit)] {
-        assert!(api
-            .invoke(CAP, action, args)
-            .unwrap_err()
-            .contains("parse app store"));
+        assert_eq!(api.invoke(CAP, action, args).unwrap_err(), UNAVAILABLE);
         assert_eq!(fs::read(&store).unwrap(), b"{");
     }
     fs::write(&store, &saved).unwrap();
     let lock = storage.join("kv.lock");
     fs::rename(&lock, storage.join("saved.lock")).unwrap();
     fs::create_dir(&lock).unwrap();
-    assert!(api.invoke(CAP, "set", &edit).is_err());
+    assert_eq!(api.invoke(CAP, "set", &edit).unwrap_err(), UNAVAILABLE);
     assert_eq!(fs::read(&store).unwrap(), saved);
     fs::remove_dir(&lock).unwrap();
     fs::rename(storage.join("saved.lock"), &lock).unwrap();
