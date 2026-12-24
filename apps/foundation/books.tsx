@@ -11,6 +11,7 @@ import type { BookSearchState } from "./book-search.ts";
 import { formatBookExport } from "./source-excerpt.ts";
 import { BoardDocumentTransport } from "./board-document-transport.ts";
 import { passageAnnotationValue, readPassageAnnotation } from "./book-annotations.ts";
+import { defaultAppearance, pageColors, pageTones, savedAppearance, type Appearance } from "./book-appearance.ts";
 
 const excerptDocuments = new BoardDocumentTransport();
 const MAX_EXCERPTS = 500;
@@ -42,6 +43,7 @@ interface BookCurrent {
 }
 
 interface BookState {
+  viewPreferences?: unknown;
   recovery?: { available: boolean; error: string };
   shelf: BookSummary[];
   available?: string[];
@@ -58,7 +60,11 @@ interface BookState {
 }
 
 start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (state, request) => {
-  const [size, setSize] = createSignal(18);
+  const [temporary, setTemporary] = createSignal(defaultAppearance);
+  const saved = createMemo(() => savedAppearance(state().viewPreferences));
+  const appearance = () => saved()?.settings ?? temporary();
+  const tone = () => pageTones[appearance().tone];
+  const colors = () => pageColors(appearance().tone, theme());
   const [query, setQuery] = createSignal("");
   const [search, setSearch] = createSignal<BookSearchState>();
   const [searchError, setSearchError] = createSignal("");
@@ -304,9 +310,15 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     const current = state().current;
     if (current) jump(current.position + step);
   }
-  function changeSize(value: number) {
+  function changeAppearance(patch: Partial<Pick<Appearance, "size" | "tone">>) {
     removal().cancel();
-    setSize(value);
+    const settings = { ...appearance(), ...patch };
+    const prior = saved();
+    if (!prior) {
+      setTemporary(settings);
+      return;
+    }
+    request("store_view_preferences", { expected: prior.expected, value: JSON.stringify(settings) });
   }
   const importUnavailable = () => {
     const path = files.item();
@@ -453,7 +465,10 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
             {_page => (
               <column width="full" minWidth={0} gap={16}>
             <row align="center" justify="between" gap={8} flexWrap={true}>
-              <ReadingSize id="book" size={size()} onChange={changeSize} />
+              <ReadingSize id="book" size={appearance().size} onChange={size => changeAppearance({ size })} />
+              <Action id="book-theme" compact onClick={() => changeAppearance({ tone: tone().next })}>
+                {"Page · " + tone().label}
+              </Action>
               <Action id="book-bookmark" onClick={toggleBookmark}>
                 {bookmarks().marked ? "Remove bookmark" : "Bookmark"}
               </Action>
@@ -488,9 +503,14 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
               </label>
             </column>
             <panel width="full" padding={8} radius={6}
-              background={currentAnnotation()?.highlight ? (theme().name === "dark" ? "#594d23" : "#edd596") : "transparent"}>
-              <label id="book-passage" width="full" fontSize={size()} color={theme().ink}>{state().current?.text || ""}</label>
+              background={currentAnnotation()?.highlight ? colors().highlight : colors().background}>
+              <label id="book-passage" width="full" fontSize={appearance().size} color={colors().ink}>{state().current?.text || ""}</label>
             </panel>
+            <Show when={!saved()}>
+              <label id="book-view-temporary" role="status" fontSize={14} color={theme().muted}>
+                Page settings apply only while Books stays open.
+              </label>
+            </Show>
             <Show when={currentAnnotation()} fallback={
               <label id="book-annotation-unavailable" color={theme().bad}>{state().current?.annotationLegacy
                 ? "Earlier notes are retained. Their book format could not be verified, so they have not been applied."

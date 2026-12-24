@@ -371,6 +371,7 @@ const STATE_PATHS = {
   "images.json": ["sandboxes", "images", "business", "images.json"],
   "images.export.json": ["sandboxes", "images", "business", "images.export.json"],
   "books.json": ["sandboxes", "books", "business", "books.json"],
+  "books.view.json": ["sandboxes", "books", "storage", "view.json"],
   "books.export.json": ["sandboxes", "books", "business", "books.export.json"],
   "books.previous.json": ["sandboxes", "books", "business", "books.previous.json"],
   "books.damaged.json": ["sandboxes", "books", "business", "books.damaged.json"],
@@ -2187,7 +2188,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       if (!closed) wake();
     });
   }
-  let epubRead, epubImport, epubStatus, epubRequest = 0;
+  let epubRead, epubImport, bookNotice, epubRequest = 0;
   let epubOffers = new Map();
   let closed = false, player;
   const packageReview = profile === "release" && !boot.installation
@@ -3118,15 +3119,50 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return null;
   }
   let offeredBooks, recoveryError = "";
+  // View preferences are a small opaque application document. Changing the
+  // page appearance must not rewrite the shelf or rotate its recovery copy.
+  let bookView;
+  async function readBookView() {
+    try {
+      const value = await library.read("books.view.json", undefined, 4096);
+      if (value === undefined || (typeof value === "string" && new TextEncoder().encode(value).length <= 512)) {
+        return {version:1, value:value ?? null};
+      }
+    } catch { /* Keep the original file and allow session-only changes. */ }
+    return null;
+  }
+
+  async function saveBookView({expected, value}) {
+    const actor = vms[6];
+    const valid = () => !closed && actor && actor === vms[6] && !stopped(6) &&
+      booksVisible() && !unavailable.has(indexes.books) && !epubImport;
+    try {
+      if (!valid() || !bookView || bookView.value !== expected || typeof value !== "string" ||
+          new TextEncoder().encode(value).length > 512) throw Error("Invalid view preferences");
+      await library.compareAndStore("books.view.json", expected ?? undefined, value, 4096, valid);
+      if (!valid()) return;
+      bookView = {version:1, value};
+      bookNotice = "View settings saved";
+    } catch {
+      if (!valid()) return;
+      bookView = await readBookView();
+      bookNotice = "Could not confirm view settings. Check the current settings and retry.";
+    }
+  }
+
   async function bookStatePayload() {
     epubOffers = new Map();
     if (!unavailable.has(indexes.books)) {
       const payload = await checkedBooks(books);
       if (payload) {
+        if (bookView === undefined) bookView = await readBookView();
         payload.excerpts = await Promise.all(payload.excerpts.map(async excerpt => ({...excerpt, key: await digest(new TextEncoder().encode(JSON.stringify({title:excerpt.title,chapter:excerpt.chapter,passage:excerpt.passage,revision:excerpt.revision,text:excerpt.text})))})));
-        const state = {...payload, status:epubStatus ?? payload.status, epubImportBusy:Boolean(epubImport),
+        const state = {...payload, status:bookNotice ?? payload.status, epubImportBusy:Boolean(epubImport),
           canCollect:builtinAccess?.allowed("books_collect") === true,
           ...(builtinAccess ? {sharingSetup:{sharing:builtinAccess.allowed("books_collect") ? "allowed" : "review", status:"Review Books to Board in Apps. Only selected excerpts are shared."}} : {})};
+        if (bookView && vms[6].fitsMailbox({message:stateMessage({...state, viewPreferences:bookView})})) {
+          state.viewPreferences = bookView;
+        }
         if (epubRead && !stopped(6)) {
           const candidates = await Promise.all(payload.available.filter(path => supportedImport(path, ["epub"]))
             .map(async path => [path, await library.homeVersion(path).catch(() => undefined)]));
@@ -3699,6 +3735,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       bookReadChunk(books.shelf.find(item => item.id === id), id, revision, 0);
       bookScan = {id, revision, token, query, offset:0, within:0, snapshot:books};
       requestAnimationFrame(() => { if (!closed && bookScan) wake(); });
+    } else if (owner === 6 && action === "store_view_preferences") {
+      await saveBookView(request);
     } else if (owner === 6 && action === "books_cancel_search") {
       bookScan = null;
     } else if (owner === 6 && action === "books_cancel_import") {
@@ -3707,7 +3745,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         supportedImport(request.path, ["epub"])) {
       startEpubImport(request, gesture);
     } else if (owner === 6) {
-      epubStatus = undefined;
+      bookNotice = undefined;
       books = await updateMedia("books.json", books, applyBooks, request);
     } else if (owner === 7) {
       videos = await updateMedia("videos.json", videos, applyVideos, {...request, gesture});
@@ -3867,7 +3905,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     if (!epubImport) return;
     epubImport.controller.abort();
     epubImport = undefined;
-    epubStatus = "EPUB import cancelled.";
+    bookNotice = "EPUB import cancelled.";
   }
 
   function bindBooksRead(identity, actor) {
@@ -3907,7 +3945,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const selected = epubOffers.get(path);
     if (!epubRead || !selected || selected.version !== candidateVersion || typeof gesture !== "function" ||
         !booksVisible() || unavailable.has(indexes.books)) {
-      epubStatus = "EPUB import is unavailable in this browser";
+      bookNotice = "EPUB import is unavailable in this browser";
       return;
     }
     const actor = vms[6];
@@ -3918,7 +3956,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const operation = {actor, path, name, selected, gesture, controller, signal,
       previous:books, expected:mediaSnapshots.get(indexes.books), requestId:++epubRequest};
     epubImport = operation;
-    epubStatus = "Review access to this EPUB.";
+    bookNotice = "Review access to this EPUB.";
     const retire = () => {
       if (epubImport !== operation) return;
       cancelEpubImport();
@@ -3953,7 +3991,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       const {book, code} = operation.outcome;
       if (!guard() || books !== operation.previous) throw Error("Book import expired");
       if (code) {
-        epubStatus = code === "DENIED" ? "EPUB access was not allowed."
+        bookNotice = code === "DENIED" ? "EPUB access was not allowed."
           : "Could not open this EPUB. Choose the file again.";
         return;
       }
@@ -3969,7 +4007,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         requireScopeGuard(beforeCommit);
         const revision = operation.selected.sha256, id = revision.slice(0, 16);
         if (previous.shelf.some(record => record.id === id)) {
-          epubStatus = "Book already imported";
+          bookNotice = "Book already imported";
           return;
         }
         const {title, author, chapters, passages} = book ?? {};
@@ -3989,7 +4027,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         await library.compareAndStore(indexes.books, operation.expected, next, BOOK_INDEX_LIMIT, beforeCommit);
         mediaSnapshots.set(indexes.books, structuredClone(next));
         books = next;
-        epubStatus = checkpointReadable ? undefined : "Books saved. Could not update the recovery copy.";
+        bookNotice = checkpointReadable ? undefined : "Books saved. Could not update the recovery copy.";
         if (!checkpointReadable) return;
         try {
           await library.compareAndStoreAuthorized(checkpointKey, checkpoint, copy, bookCopyLimit, guard, {
@@ -3997,11 +4035,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
             condition:current => JSON.stringify(current) === JSON.stringify(next),
           });
         } catch {
-          if (guard()) epubStatus = "Books saved. Could not update the recovery copy.";
+          if (guard()) bookNotice = "Books saved. Could not update the recovery copy.";
         }
       });
     } catch {
-      if (epubImport === operation) epubStatus = "Could not import this EPUB. Choose the file again.";
+      if (epubImport === operation) bookNotice = "Could not import this EPUB. Choose the file again.";
     } finally {
       if (epubImport === operation) epubImport = undefined;
       operation.controller.abort();

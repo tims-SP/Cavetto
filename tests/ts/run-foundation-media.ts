@@ -968,6 +968,35 @@ console.log("Foundation media control contracts passed");
 
 {
   const books = open("books");
+  const id = "1".repeat(16), revision = "a".repeat(64);
+  const current = {id, revision, title:"River", author:"", chapter:"One", position:0,
+    passages:2, text:"Upstream", bookmarks:[], annotation:null};
+  const load = (value: unknown) => books.load({shelf:[{id, name:"river.txt", title:"River"}],
+    current, available:[], excerpts:[], viewPreferences:{version:1, value}});
+  const larger = JSON.stringify({version:1, size:20, tone:"system"});
+  const paper = JSON.stringify({version:1, size:20, tone:"paper"});
+  await load(null);
+  await books.click("book-larger", {action:"store_view_preferences", expected:null, value:larger});
+  // No confirmation means the old settings still own the next edit.
+  await books.click("book-larger", {action:"store_view_preferences", expected:null, value:larger});
+  await load(larger);
+  books.rendered("20 px");
+  await books.click("book-theme", {action:"store_view_preferences", expected:larger, value:paper});
+  await load(paper);
+  books.rendered("Page · Paper");
+  await books.click("book-smaller", {action:"store_view_preferences", expected:paper,
+    value:JSON.stringify({version:1, size:18, tone:"paper"})});
+  for (const bad of ["{", 18, '{"version":2,"size":18,"tone":"paper"}',
+    '{"version":1,"size":19,"tone":"paper"}', '{"version":1,"size":18,"tone":"custom"}',
+    '{"version":1,"size":18,"tone":"paper","extra":true}']) {
+    await load(bad);
+    await books.click("book-larger");
+  }
+  books.clean();
+}
+
+{
+  const books = open("books");
   const id = "e".repeat(16), revision = "e".repeat(64);
   const current = {id, revision, title:"Annotated book", author:"", chapter:"Chapter", position:1, passages:2, text:"The selected body", bookmarks:[], annotation:null};
   const value = {shelf:[{id, name:"annotated.txt", title:current.title, author:"", passages:2}], current, excerpts:[], available:[]};
