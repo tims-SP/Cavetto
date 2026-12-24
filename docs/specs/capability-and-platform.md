@@ -38,6 +38,10 @@
 - Linux 没有图形会话配置时，系统剪贴板报告 `temporarily_unavailable`。此时保留单个 Provider 内的文本，响应额外注明 `backend: "cavetto-host-clipboard"`。Android、iOS、Web 和 Web Preview 不使用此桌面适配。
 - Linux 装好 `xvfb-run`、`xauth` 和 `xclip` 后执行 `cargo test --locked -p cavetto-runtime --lib clipboard_tests -- --include-ignored`。测试使用独立 X11 会话和无桌面子进程，覆盖跨进程双向传输、实例隔离及录制脱敏。Wayland、macOS 和 Windows 需在对应桌面另验。
 
+## 私有键值的条件保存
+
+原生应用的 [私有键值存储](../../crates/cavetto-capability-gateway/src/persistence.rs::kv_app_storage) 允许宿主在 `storage.app` 的 `set` 参数里附带 `expected`。写入方在同一个安装目录的写锁内读取、比较和发布。若当前值与预期不同，保留原文件并返回失败。首次写入可用 `expected: null`，与读取缺失键时的返回值一致。省略 `expected` 时仍按原有方式写入。调用仍须由当前代次的网关授权。
+
 ## 第三方应用单次选择订阅文件
 
 [应用清单](../../crates/cavetto-core/src/app/artifact.rs) 只接受由 `storage.app`、`file.picker`、`notifications` 与 `clipboard` 组成的无重复列表，可为空。清单顺序随构建和签名保存。声明 `file.picker` 允许请求系统对话框，不授予路径读取权。应用通过 [SDK](../../packages/cavetto-sdk/README.md) 的 `picker.pickText({ kind: "feed" })` 发起单次选择。

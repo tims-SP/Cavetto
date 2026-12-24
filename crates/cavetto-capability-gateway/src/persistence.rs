@@ -71,6 +71,13 @@ pub(crate) fn kv_app_storage(root: &Path, action: &str, args: &Value) -> Result<
                 .get("key")
                 .and_then(Value::as_str)
                 .ok_or("missing key")?;
+            // Compare under the same installation lock as publication. The
+            // absent-key value matches the result returned by get.
+            if let Some(expected) = args.get("expected") {
+                if map.get(key).unwrap_or(&Value::Null) != expected {
+                    return Err("Saved value changed. Reopen it and retry.".into());
+                }
+            }
             let val = args.get("value").cloned().unwrap_or(Value::Null);
             map.insert(key.to_string(), val);
             let bytes = serde_json::to_vec_pretty(&map).map_err(|_| STORAGE_FAILURE.to_owned())?;
@@ -84,6 +91,24 @@ pub(crate) fn kv_app_storage(root: &Path, action: &str, args: &Value) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conditional_storage_writes_keep_a_newer_value_and_unrelated_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |args: Value| kv_app_storage(dir.path(), "set", &args);
+        write(json!({"key":"neighbor","value":[1,2]})).unwrap();
+        write(json!({"key":"view","expected":null,"value":"first"})).unwrap();
+        let path = dir.path().join("kv.json");
+        let before = std::fs::read(&path).unwrap();
+        for expected in [Value::Null, json!("stale"), json!(["first"])] {
+            let result = write(json!({"key":"view","expected":expected,"value":"replacement"}));
+            assert!(result.is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+        }
+        write(json!({"key":"view","expected":"first","value":"second"})).unwrap();
+        let saved: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(saved, json!({"view":"second","neighbor":[1,2]}));
+    }
 
     #[test]
     fn corrupt_store_get_and_set_are_storage_errors_and_preserve_original() {
