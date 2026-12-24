@@ -7,7 +7,7 @@ mod app_gateway;
 mod installed_access;
 pub use installed_access::{AccessChange, AccessOrigin, InstalledAccess};
 pub use app_gateway::confirmed_read::{
-    ConfirmedHttpRead, ConfirmedReadError, HeldHttpResponse, HttpReadReview,
+    ConfirmedHttpRead, ConfirmedReadError, HeldHttpResponse, HttpReadReview, HttpSiteReview,
 };
 pub use app_gateway::{AppGateway, FileLock};
 

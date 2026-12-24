@@ -52,6 +52,68 @@ fn never_read(
 }
 
 #[test]
+fn site_decisions_bind_the_installed_owner_and_preserve_other_sites() {
+    const OTHER: &str = "https://news.example.org/path";
+    let dir = tempfile::tempdir().unwrap();
+    let gateway = installed(dir.path(), "installed");
+    let another = tempfile::tempdir().unwrap();
+    let foreign = installed(another.path(), "foreign");
+    let review = |url| gateway.review_http_site(GENERATION, url).unwrap();
+    let change = |url, allowed| gateway.apply_http_site(GENERATION, review(url), allowed).unwrap();
+    let original = review(RESOURCE);
+    assert_eq!(original.host(), HOST);
+    assert!(!original.allowed());
+    assert!(gateway.review_http_read(GENERATION, RESOURCE).is_err());
+    assert!(foreign.apply_http_site(GENERATION, original, true).is_err());
+    assert!(foreign.review_http_read(GENERATION, RESOURCE).is_err());
+    assert!(gateway.review_http_site("stale", RESOURCE).is_err());
+    let stale = review(OTHER);
+    change(RESOURCE, true);
+    assert!(gateway.apply_http_site(GENERATION, stale, true).is_err());
+    assert!(review(NEIGHBOR).allowed());
+    assert!(!review(OTHER).allowed());
+    assert!(gateway.review_http_read(GENERATION, OTHER).is_err());
+    change(OTHER, true);
+    let prior = gateway.review_http_read(GENERATION, RESOURCE).unwrap();
+    let stale = review(RESOURCE);
+    change(RESOURCE, false);
+    assert!(!review(RESOURCE).allowed());
+    assert!(review(OTHER).allowed());
+    assert!(gateway.review_http_read(GENERATION, RESOURCE).is_err());
+    assert!(gateway.review_http_read(GENERATION, OTHER).is_ok());
+    change(RESOURCE, true);
+    assert!(gateway.apply_http_site(GENERATION, stale, false).is_err());
+    assert_eq!(prior.confirm().unwrap_err(), ConfirmedReadError::Retired);
+    change(OTHER, false);
+    let previous = review(RESOURCE);
+    gateway.shutdown();
+    let fresh = installed(dir.path(), "installed");
+    assert!(fresh.review_http_site(GENERATION, RESOURCE).unwrap().allowed());
+    assert!(!fresh.review_http_site(GENERATION, OTHER).unwrap().allowed());
+    assert!(fresh.apply_http_site(GENERATION, previous, false).is_err());
+    let remove = fresh.review_http_site(GENERATION, RESOURCE).unwrap();
+    fresh.apply_http_site(GENERATION, remove, false).unwrap();
+    assert!(fresh.review_http_read(GENERATION, RESOURCE).is_err());
+}
+
+#[test]
+fn only_installed_active_gateways_can_apply_a_site_decision() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = AppGateway::session(dir.path().into(), GENERATION).unwrap();
+    assert!(session.review_http_site(GENERATION, RESOURCE).is_err());
+    let gateway = installed(dir.path(), "installed");
+    for url in ["https://example.org/path#fragment", "https://example.org/path bad", "invalid"] {
+        assert!(gateway.review_http_site(GENERATION, url).is_err());
+    }
+    let choice = gateway.review_http_site(GENERATION, RESOURCE).unwrap();
+    gateway.set_os_denied(GENERATION, CAP_NET_HTTP, true).unwrap();
+    assert!(gateway.apply_http_site(GENERATION, choice, true).is_err());
+    assert!(gateway.review_http_site(GENERATION, RESOURCE).is_err());
+    gateway.set_os_denied(GENERATION, CAP_NET_HTTP, false).unwrap();
+    assert!(gateway.review_http_read(GENERATION, RESOURCE).is_err());
+}
+
+#[test]
 fn confirmed_read_requires_an_installed_host_grant_and_one_exact_request() {
     let root = tempfile::tempdir().unwrap();
     let gateway = installed(&root.path().join("first"), "installed-a");

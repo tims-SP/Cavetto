@@ -16,6 +16,8 @@ use std::sync::Arc;
 use thiserror::Error;
 use uuid::Uuid;
 
+pub(crate) mod http_sites;
+
 // Policy changes govern future picker requests. No file has been selected.
 pub(crate) const FILE_REQUEST_SCOPE: &str = "user_file_selection_requests";
 
@@ -887,6 +889,19 @@ impl DynamicPermissionEngine {
         } else {
             PermissionState::Denied
         };
+        self.withdraw_locked(guard, ctx, capability_id, (next_state, GrantScope::Session), reason)
+    }
+
+    // Narrowing the allowed hosts is also a withdrawal. Retire all handles
+    // issued under the old scope before publishing its replacement.
+    fn withdraw_locked(
+        &self,
+        guard: parking_lot::MutexGuard<'_, EngineInner>,
+        ctx: &ExecutionContext,
+        capability_id: &str,
+        (next_state, scope): (PermissionState, GrantScope),
+        reason: &str,
+    ) -> Result<(), PermissionError> {
         let (terminated_handles, cancels, persist_res, seq, wake) = {
             let mut g = guard;
             g.session_grants.remove(capability_id);
@@ -895,7 +910,7 @@ impl DynamicPermissionEngine {
             let stored = StoredGrant {
                 capability_id: capability_id.to_string(),
                 state: next_state,
-                scope: GrantScope::Session,
+                scope,
                 updated_utc: Utc::now().to_rfc3339(),
             };
             g.grants.insert(capability_id.to_string(), stored);
@@ -916,6 +931,7 @@ impl DynamicPermissionEngine {
             g.requests.retain(|_, (cap, _, _)| cap != capability_id);
             let persist_res = Self::persist_grants(&g, true);
             g.audit_seq += 1;
+            g.last_grant_seq = g.audit_seq;
             (dropped, cancels, persist_res, g.audit_seq, g.change_waker.as_ref().and_then(std::sync::Weak::upgrade))
         };
         for cancel in cancels {

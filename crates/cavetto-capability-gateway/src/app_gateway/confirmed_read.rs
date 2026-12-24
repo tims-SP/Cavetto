@@ -158,7 +158,82 @@ enum Delivery {
     AtHost,
 }
 
+/// A trusted host's private review of a single site's persistent permission.
+/// It carries no authority to perform a read.
+pub struct HttpSiteReview {
+    owner: std::sync::Weak<crate::DynamicPermissionEngine>,
+    host: String,
+    decision: crate::permission::http_sites::Decision,
+}
+
+impl HttpSiteReview {
+    /// Exact hostname to display in the native permission prompt.
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    /// Whether the reviewed site is covered by the current host lock.
+    pub fn allowed(&self) -> bool {
+        self.decision.permits(&self.host)
+    }
+}
+
+fn read_scope(resource: &str) -> Result<HttpScope, ConfirmedReadError> {
+    if resource.contains(['#', '\\']) || resource.bytes().any(|byte| byte <= 32 || byte == 127) {
+        return Err(ConfirmedReadError::InvalidResource);
+    }
+    let prefix = resource.split_once('?').map_or(resource, |(prefix, _)| prefix);
+    HttpScope::new("GET", prefix).map_err(|_| ConfirmedReadError::InvalidResource)
+}
+
 impl AppGateway {
+    /// Inspect the site of a host-resolved resource for a native decision.
+    /// The host must check the installation and resource again on acceptance.
+    ///
+    /// # Errors
+    /// Rejects unavailable installations, OS policy denials and invalid URLs.
+    pub fn review_http_site(
+        &self,
+        generation: &str,
+        resource: &str,
+    ) -> Result<HttpSiteReview, ConfirmedReadError> {
+        if !resource.starts_with("https://") {
+            return Err(ConfirmedReadError::InvalidResource);
+        }
+        let scope = read_scope(resource)?;
+        let admission = self.admitted(generation, CAP_NET_HTTP)
+            .map_err(|_| ConfirmedReadError::Denied)?;
+        if admission.installation.is_none() {
+            return Err(ConfirmedReadError::Denied);
+        }
+        let decision = self.permissions.review_sites().map_err(|_| ConfirmedReadError::Denied)?;
+        Ok(HttpSiteReview {
+            owner: Arc::downgrade(&self.permissions),
+            host: scope.host().into(),
+            decision,
+        })
+    }
+
+    /// Consume a decision after explicit native approval. A site grant alone
+    /// never substitutes for a one-read confirmation.
+    ///
+    /// # Errors
+    /// Rejects a stale owner, policy or review, and failures persisting the decision.
+    pub fn apply_http_site(
+        &self,
+        generation: &str,
+        review: HttpSiteReview,
+        allow: bool,
+    ) -> Result<(), ConfirmedReadError> {
+        let admission = self.admitted(generation, CAP_NET_HTTP)
+            .map_err(|_| ConfirmedReadError::Denied)?;
+        if admission.installation.is_none() || !review.owner.ptr_eq(&Arc::downgrade(&self.permissions)) {
+            return Err(ConfirmedReadError::Denied);
+        }
+        self.permissions.change_site(&self.ctx, review.decision, review.host, allow)
+            .map_err(|_| ConfirmedReadError::Denied)
+    }
+
     /// Prepare one exact HTTP GET for an installed application. This can only
     /// narrow an existing host-locked grant. Preparing a review performs no I/O
     /// on the resource.
@@ -173,15 +248,7 @@ impl AppGateway {
     ) -> Result<HttpReadReview, ConfirmedReadError> {
         // Validate the same wire path as a scoped request. Keep the original
         // query in the binding so a same-host substitution cannot reuse it.
-        if resource.contains(['#', '\\']) || resource.bytes().any(|byte| byte <= 32 || byte == 127)
-        {
-            return Err(ConfirmedReadError::InvalidResource);
-        }
-        let prefix = resource
-            .split_once('?')
-            .map_or(resource, |(prefix, _)| prefix);
-        let scope =
-            HttpScope::new("GET", prefix).map_err(|_| ConfirmedReadError::InvalidResource)?;
+        let scope = read_scope(resource)?;
         let admission = self
             .admitted(generation, CAP_NET_HTTP)
             .map_err(|_| ConfirmedReadError::Denied)?;
