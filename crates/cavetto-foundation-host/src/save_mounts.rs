@@ -755,6 +755,8 @@ mod tests {
         app.apply_provider_access(&mut runtime, confirm.clone())?;
         assert!(app.apply_provider_access(&mut runtime, confirm.clone()).is_err());
         assert_eq!(app.save_provider()?, b);
+        assert!(app.register_pending_save(&runtime, &caller, &a).is_err());
+        assert!(app.register_pending_save(&runtime, &caller, &b)?.is_none());
         assert!(!app.core.exchange().has_grant(&caller, &a, Operation::Save, VERSION));
         let approved = frame(&mut app, &runtime);
         for verb in ["allow", "confirm"] {
@@ -810,6 +812,7 @@ mod tests {
         let revoke = access(&mut app, &mut runtime, "save", "revoke", json!("revoke"))?;
         assert_eq!(revoke.provider(), b.app());
         app.apply_provider_access(&mut runtime, revoke)?;
+        assert!(app.register_pending_save(&runtime, &caller, &b).is_err());
         let revoked = frame(&mut app, &runtime);
         assert_eq!(row(&revoked, b.app())["allowed"], false);
         assert_ne!(row(&revoked, b.app())["choice"], row(&before_revoke, b.app())["choice"]);

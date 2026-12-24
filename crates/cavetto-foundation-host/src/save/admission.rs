@@ -71,9 +71,6 @@ impl Workspace {
         let Some(mounts) = &self.signed_save else {
             return Ok(None);
         };
-        if !self.access.has_live_save_confirmation() {
-            return Ok(None);
-        }
         let board = mounts.board(&self.core, runtime).map_err(|_| DENIED)?;
         let files = mounts
             .resolve(&self.core, runtime, provider)
@@ -82,6 +79,16 @@ impl Workspace {
             return Err(DENIED);
         }
         let targets = [board.target, files.target];
+        if !self.access.requires_save_registration().ok_or(DENIED)? {
+            // Only the ordinary path may use normal task history. Check
+            // both the selected pair and the still-committed permission.
+            if self.save_provider().as_ref() != Ok(provider)
+                || self.save_recovery_approval().is_none()
+            {
+                return Err(DENIED);
+            }
+            return Ok(None);
+        }
         let verify = |registered: &[crate::Target; 2], a: &Subject, b: &Subject| {
             if *registered == targets
                 && runtime

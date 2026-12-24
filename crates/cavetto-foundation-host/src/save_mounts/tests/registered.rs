@@ -88,6 +88,9 @@ fn signed_save_uses_one_registered_id_and_two_private_cursors() -> Result<(), St
     let caller = app.apps[&BOARD].subject.clone();
     let other = app.apps[&FILES].subject.clone();
     let provider = app.core.subject(&selected_id)?;
+    assert!(app
+        .register_pending_save(&runtime, &caller, &provider)
+        .is_err());
     press(&mut app, &mut runtime, "nav-apps")?;
     let view = app.workspace_state(&runtime);
     let choice = view["access"]["links"]
@@ -107,6 +110,40 @@ fn signed_save_uses_one_registered_id_and_two_private_cursors() -> Result<(), St
     app.apply_desktop_provider_access(&mut runtime, request)?;
     let request = access(&mut app, &mut runtime, "save", "confirm")?;
     assert_eq!(request.caller(), caller.app());
+    assert_eq!(request.provider(), provider.app());
+    // Retain the ordinary connection, but never silently downgrade an
+    // explicitly live-verified gesture when its proof cannot be recorded.
+    let origin = spaces
+        .system_root
+        .join("presentation/provider-approval-origin-v1.bin");
+    fs::create_dir(&origin).unwrap();
+    app.apply_desktop_provider_access(&mut runtime, request)?;
+    assert_eq!(app.save_provider()?, provider);
+    assert!(app
+        .read_confirmed_save_approval(&caller, &provider)
+        .is_none());
+    assert!(app
+        .status
+        .contains("save confirmation could not be recorded"));
+    assert!(app
+        .register_pending_save(&runtime, &caller, &provider)
+        .is_err());
+    assert!(registrations.try_recv().is_err() && app.core.tasks().history(&provider)?.is_empty());
+    assert!(!spaces.system_root.join("tasks/admissions").exists());
+    fs::remove_dir(&origin).unwrap();
+    let revoke = access(&mut app, &mut runtime, "save", "revoke")?;
+    app.apply_desktop_provider_access(&mut runtime, revoke)?;
+    assert!(app
+        .register_pending_save(&runtime, &caller, &provider)
+        .is_err());
+    press(
+        &mut app,
+        &mut runtime,
+        &format!("provider-save-choice-{choice}"),
+    )?;
+    let select = access(&mut app, &mut runtime, "save", "allow")?;
+    app.apply_desktop_provider_access(&mut runtime, select)?;
+    let request = access(&mut app, &mut runtime, "save", "confirm")?;
     assert_eq!(request.provider(), provider.app());
     app.apply_desktop_provider_access(&mut runtime, request.clone())?;
     assert!(app

@@ -317,6 +317,14 @@ struct LiveSaveApproval {
     origin: [u8; 32],
 }
 
+#[derive(Default)]
+enum SaveAdmission {
+    #[default]
+    Ordinary,
+    MissingProof,
+    Verified(Box<LiveSaveApproval>),
+}
+
 type VerifyLiveSave<'a> = dyn FnMut(&Subject, &Subject) -> io::Result<()> + 'a;
 
 #[derive(Default)]
@@ -325,15 +333,19 @@ pub(super) struct ProviderAccess {
     confirmation: Option<Connection>,
     mounted_review: Option<SaveReview>,
     save: Option<SaveBinding>,
-    live_save_approval: Option<LiveSaveApproval>,
+    save_admission: SaveAdmission,
     // Keep the last verified policy for comparison only. Neither endpoint
     // nor the scope of the failed revocation may be supplied by the Shell.
     retry_revoke: Option<Connection>,
 }
 
 impl ProviderAccess {
-    pub(super) fn has_live_save_confirmation(&self) -> bool {
-        self.live_save_approval.is_some()
+    pub(super) fn requires_save_registration(&self) -> Option<bool> {
+        match &self.save_admission {
+            SaveAdmission::Ordinary => Some(false),
+            SaveAdmission::MissingProof => None,
+            SaveAdmission::Verified(_) => Some(true),
+        }
     }
 
     pub(super) fn activate(
@@ -426,7 +438,7 @@ impl ProviderAccess {
             confirmation: None,
             mounted_review: None,
             save,
-            live_save_approval: None,
+            save_admission: SaveAdmission::Ordinary,
             retry_revoke: None,
         })
     }
@@ -496,7 +508,7 @@ impl Workspace {
         provider: &Subject,
         verify_live: impl FnOnce(&Subject, &Subject) -> io::Result<()>,
     ) -> Option<[u8; 32]> {
-        let current = self.access.live_save_approval.as_ref()?;
+        let SaveAdmission::Verified(current) = &self.access.save_admission else { return None };
         if current.connection.caller != *caller
             || current.connection.provider != *provider
             || !caller.is_live()
@@ -835,7 +847,11 @@ impl Workspace {
         };
         self.access.dismiss();
         if link == Link::Save {
-            self.access.live_save_approval = None;
+            self.access.save_admission = if live_save || !grant {
+                SaveAdmission::MissingProof
+            } else {
+                SaveAdmission::Ordinary
+            };
         }
         if grant && link == Link::Save {
             policy.issue_save_approval(&request.connection.caller)?;
@@ -905,16 +921,20 @@ impl Workspace {
                     if let Some(origin) = origin.filter(|_| live_save) {
                         let Connection { caller, provider, .. } = &request.connection;
                         if let Some(grant_epoch) = self.core.exchange().save_epoch(caller, provider) {
-                            self.access.live_save_approval = Some(LiveSaveApproval {
+                            self.access.save_admission = SaveAdmission::Verified(Box::new(LiveSaveApproval {
                                 connection: request.connection.clone(),
                                 grant_epoch,
                                 origin,
-                            });
+                            }));
                         }
                     }
                 }
             }
-            self.status = "Access allowed for the current installation.".into();
+            self.status = if live_save && self.access.requires_save_registration().is_none() {
+                "Connection allowed, but save confirmation could not be recorded. Check storage, revoke access and allow it again."
+            } else {
+                "Access allowed for the current installation."
+            }.into();
         } else if retry {
             self.status = "Revocation saved. Other paused connections may return on restart.".into();
         } else {
@@ -969,7 +989,7 @@ impl Workspace {
     fn suspend_access(&mut self) {
         self.access.dismiss();
         self.access.policy = None;
-        self.access.live_save_approval = None;
+        self.access.save_admission = SaveAdmission::MissingProof;
         self.access.retry_revoke = None;
         for link in Link::ALL {
             if link == Link::Save && self.signed_save.is_some() {
