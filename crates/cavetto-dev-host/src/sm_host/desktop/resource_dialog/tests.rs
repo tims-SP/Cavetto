@@ -1,0 +1,172 @@
+//! Opt-in isolated Xvfb test. Only site changes receive a positive OS
+//! gesture. The one-read prompt is dismissed without network traffic.
+use super::*;
+use crate::{sm_host::desktop::resource_confirmation::tests::TestDirectory, BundleSource};
+use cavetto_core::storage::StorageSpaces;
+use cavetto_scene_mutation::contract::{extract_public_id, HostEvent};
+use serde_json::json;
+use std::{
+    fs,
+    process::Command,
+    thread,
+    time::{Duration, Instant},
+};
+
+const URL: &str = "https://example.org/news?view=1";
+
+fn click(
+    desktop: &mut Desktop,
+    app: &mut Workspace,
+    rt: &mut Runtime,
+    id: &str,
+    native: bool,
+) -> Result<(), String> {
+    let scene = app.scene();
+    let node = scene
+        .find_by_public_id(id)
+        .unwrap_or_else(|| panic!("missing {id}"));
+    let mut event: HostEvent = serde_json::from_value(json!({
+        "event_id": 1, "event_type": "click", "target_node_id": node, "window_id": "test",
+        "scene_revision": scene.revision(), "phase": "target",
+        "pointer_capture": false, "sequence": 1, "timestamp_monotonic_ns": 0
+    }))
+    .unwrap();
+    event.public_id = Some(id.into());
+    desktop.dispatch(app, rt, &[event], native)
+}
+
+fn button(app: &Workspace, suffix: &str) -> String {
+    app.scene()
+        .nodes()
+        .values()
+        .filter_map(|n| extract_public_id(&n.attrs))
+        .find(|id| id.starts_with("reader-online-") && id.ends_with(suffix))
+        .unwrap_or_else(|| panic!("missing {suffix}"))
+}
+
+fn answer(
+    desktop: &mut Desktop,
+    app: &mut Workspace,
+    rt: &mut Runtime,
+    approve_site: bool,
+) -> Result<(), String> {
+    let pending = desktop.pending.as_ref().expect("native approval");
+    if approve_site {
+        assert!(matches!(pending.dialog, Some((Decision::Site(..), _))));
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let geometry = loop {
+        let out = Command::new("xdotool")
+            .args([
+                "search",
+                "--onlyvisible",
+                "--name",
+                "^Cavetto - Resource access$",
+                "getwindowgeometry",
+                "--shell",
+            ])
+            .output()
+            .unwrap();
+        if out.status.success() && !out.stdout.is_empty() {
+            break String::from_utf8(out.stdout).unwrap();
+        }
+        assert!(Instant::now() < deadline, "no X11 prompt");
+        thread::sleep(Duration::from_millis(20));
+    };
+    let field = |key| {
+        geometry
+            .lines()
+            .find_map(|line| line.strip_prefix(key))
+            .unwrap()
+    };
+    let height = field("HEIGHT=").parse::<u32>().unwrap();
+    assert!(Command::new("xdotool")
+        .args([
+            "mousemove",
+            "--window",
+            field("WINDOW="),
+            if approve_site { "90" } else { "28" },
+            &(height - 16).to_string(),
+            "click",
+            "1"
+        ])
+        .status()
+        .unwrap()
+        .success());
+    while desktop.pending.is_some() {
+        assert!(Instant::now() < deadline, "prompt not consumed");
+        desktop.tick(app, rt)?;
+        thread::sleep(Duration::from_millis(15));
+    }
+    assert!(desktop.pending_resource_review().is_none());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires isolated Xvfb, xmessage and xdotool"]
+fn bundled_desktop_requires_separate_site_and_read_gestures() -> Result<(), String> {
+    assert_eq!(
+        std::env::var("CAVETTO_TEST_ISOLATED_XVFB").as_deref(),
+        Ok("1")
+    );
+    let dir = TestDirectory(std::env::temp_dir().join(format!("review-{}", Uuid::new_v4())));
+    fs::create_dir(&dir.0).unwrap();
+    let spaces = StorageSpaces::unified(&dir.0);
+    let mut rt = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let mut app =
+        Workspace::start_with_spaces(&mut rt, crate::bundled::sources(None)?, spaces.clone())?;
+    let owner = app.core().subject("feed-reader")?;
+    let data = app.core().data_dir(&owner)?;
+    fs::write(
+        data.join("reader-subscriptions.json"),
+        json!({
+            "version":1, "entries":[{"title":"Site test","folder":"","url":URL}]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    app.close(&mut rt);
+
+    let mut app = Workspace::start_with_spaces(&mut rt, crate::bundled::sources(None)?, spaces)?;
+    let mut desktop = Desktop::new(Some(&BundleSource::Bundled { feed: None }), &dir.0);
+    desktop.project(&mut app, &mut rt)?;
+    for id in [
+        "nav-reader",
+        "reader-source-menu",
+        "reader-subscriptions-upgrade",
+        "reader-subscriptions-confirm",
+    ] {
+        click(&mut desktop, &mut app, &mut rt, id, true)?;
+    }
+    let owner = app.core().subject("feed-reader")?;
+    assert_eq!(owner.version(), 3);
+    let site = button(&app, "-site");
+    assert!(click(&mut desktop, &mut app, &mut rt, &site, false).is_err());
+    assert!(desktop.pending.is_none());
+    click(&mut desktop, &mut app, &mut rt, &site, true)?;
+    answer(&mut desktop, &mut app, &mut rt, false)?;
+    assert!(app.core().review_http_read(&owner, URL).is_err());
+    click(&mut desktop, &mut app, &mut rt, &site, true)?;
+    answer(&mut desktop, &mut app, &mut rt, true)?;
+    assert!(app.core().review_http_read(&owner, URL).is_ok());
+    assert!(desktop.resource_reads.active.is_none());
+    let read = button(&app, "-review");
+    click(&mut desktop, &mut app, &mut rt, &read, true)?;
+    assert_eq!(desktop.pending_resource_review().unwrap().2, URL);
+    answer(&mut desktop, &mut app, &mut rt, false)?;
+    assert!(desktop.resource_reads.active.is_none());
+    click(&mut desktop, &mut app, &mut rt, &read, true)?;
+    click(&mut desktop, &mut app, &mut rt, "nav-board", true)?;
+    desktop.tick(&mut app, &mut rt)?;
+    assert!(desktop.pending.is_none() && desktop.pending_resource_review().is_none());
+    click(&mut desktop, &mut app, &mut rt, "nav-reader", true)?;
+    if app.scene().find_by_public_id(&site).is_none() {
+        click(&mut desktop, &mut app, &mut rt, "reader-source-menu", true)?;
+    }
+    click(&mut desktop, &mut app, &mut rt, &site, true)?;
+    answer(&mut desktop, &mut app, &mut rt, true)?;
+    assert!(app.core().review_http_read(&owner, URL).is_err());
+    assert!(app.scene().find_by_public_id(&read).is_none());
+    app.close(&mut rt);
+    Ok(())
+}

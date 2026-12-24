@@ -132,6 +132,33 @@ impl Workspace {
                 .is_some_and(|a| a.id == id && a.token == token)
     }
 
+    /// Dispose of an abandoned native operation, including after a policy
+    /// change. A stale receiver must never clear a newer operation.
+    ///
+    /// # Errors
+    /// Returns an error if the restored scene could not be published.
+    pub fn retire_resource(
+        &mut self,
+        rt: &mut Runtime,
+        target: Target,
+        id: &str,
+        token: &str,
+    ) -> Result<(), String> {
+        if self.apps[&READER].target == target
+            && self
+                .feed
+                .transfer
+                .active
+                .as_ref()
+                .is_some_and(|a| a.id == id && a.token == token)
+        {
+            self.feed.transfer.reset();
+            self.refresh_reader_appearance(rt)?;
+            self.publish(rt)?;
+        }
+        Ok(())
+    }
+
     /// Bind a fresh native review or advance its matching operation.
     ///
     /// # Errors

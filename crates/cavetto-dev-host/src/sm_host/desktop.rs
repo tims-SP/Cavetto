@@ -4,6 +4,7 @@
 //! external commands, verification handles or launch authority.
 mod access;
 mod resource_confirmation;
+mod resource_dialog;
 use super::{BundleSource, Runtime, Target, Workspace};
 use access::Selection;
 use crate::desktop::managed::ManagedApp;
@@ -71,7 +72,6 @@ impl DesktopChild {
 }
 
 /// An internal action whose IDs come from the Workspace's trusted request.
-#[allow(dead_code, reason = "The Workspace confirmation route is wired separately.")]
 pub(super) enum ResourceAction {
     Review(Uuid),
     Confirm(Uuid),
@@ -80,7 +80,6 @@ pub(super) enum ResourceAction {
     Cancel(Uuid),
 }
 
-#[allow(dead_code, reason = "The Workspace confirmation route is wired separately.")]
 pub(super) enum ResourceReply {
     Review { id: Uuid, resource: String },
     Pending(Uuid),
@@ -285,6 +284,7 @@ pub(super) struct Desktop {
     context: DesktopContext,
     resource_reads: ResourceReads,
     resource_target: Option<Target>,
+    pending: Option<resource_dialog::Pending>,
     catalog: Arc<AppCatalog>,
     selection: Option<Selection>,
     scanning: Option<JoinHandle<Scan>>,
@@ -324,6 +324,7 @@ impl Desktop {
             context,
             resource_reads: ResourceReads::default(),
             resource_target: None,
+            pending: None,
             catalog: Arc::default(),
             selection: None,
             scanning: None,
@@ -353,7 +354,8 @@ impl Desktop {
         workspace: &mut Workspace,
         rt: &mut Runtime,
     ) -> Result<(), String> {
-        workspace.set_desktop_context(rt, self.context.clone())
+        workspace.set_desktop_context(rt, self.context.clone())?;
+        workspace.set_resource_review_available(rt, self.has_review_control())
     }
 
     #[cfg(feature = "devtools")]
@@ -435,35 +437,7 @@ impl Desktop {
         result
     }
 
-    fn dispatch_feed_request(
-        &mut self,
-        workspace: &mut Workspace,
-        rt: &mut Runtime,
-        request: FeedRequest,
-        user_click: bool,
-    ) -> Result<(), String> {
-        let reviewed = workspace.with_feed_resource_review(
-            rt,
-            &request,
-            |target, core, owner, recipient, registered| {
-                if !DESKTOP {
-                    return Err(ConfirmedReadError::Denied.to_string());
-                }
-                self.resource_action(
-                    core, owner, recipient, user_click, ResourceAction::Review(registered.id()),
-                )?;
-                self.resource_target = Some(target);
-                Ok(())
-            },
-        )?;
-        if reviewed.is_none() {
-            workspace.apply_feed_request(rt, request)?;
-        }
-        Ok(())
-    }
-
     /// Disclosure for a trusted native confirmation control.
-    #[allow(dead_code, reason = "The native confirmation control is wired separately.")]
     pub(super) fn pending_resource_review(&self) -> Option<(Target, Uuid, &str)> {
         let target = self.resource_target?;
         let review = self.resource_reads.review.as_ref()?;
@@ -474,7 +448,6 @@ impl Desktop {
 
     /// Only a fresh native action may approve, dismiss, or cancel. A poll
     /// takes an existing read from the exact same mounted target.
-    #[allow(dead_code, reason = "The native confirmation control is wired separately.")]
     pub(super) fn finish_resource_action(
         &mut self,
         workspace: &Workspace,
@@ -581,6 +554,7 @@ impl Desktop {
         if self.profile.is_none() {
             return Ok(None);
         }
+        self.poll_resource(workspace, rt)?;
         let now = Instant::now();
         let mut wait = None;
         if !self.children.is_empty() {
@@ -657,7 +631,7 @@ impl Desktop {
         } else {
             self.next_scan = now;
         }
-        if self.scanning.is_some() || self.selection.as_ref().is_some_and(Selection::pending) {
+        if self.pending.is_some() || self.scanning.is_some() || self.selection.as_ref().is_some_and(Selection::pending) {
             return Ok(Some(WORKER_POLL));
         }
         Ok(wait)
