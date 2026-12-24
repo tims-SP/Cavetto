@@ -12,7 +12,7 @@ use cavetto_core::{
 use cavetto_foundation::{save_mounts::SignedRelease, Workspace};
 use cavetto_spidermonkey::Runtime;
 use sha2::{Digest, Sha256};
-use std::{io, path::Path, process::Command};
+use std::{io, os::unix::net::UnixDatagram, path::Path, process::Command};
 
 struct ReleasePin {
     app: String,
@@ -85,6 +85,18 @@ impl Pins {
     }
 }
 
+fn publish_registration(
+    socket: &UnixDatagram,
+    last: &mut Option<[LaunchIdentity; 2]>,
+    pair: [LaunchIdentity; 2],
+) {
+    // Either application can be replaced while its peer stays live.
+    // Remember only a pair delivered to this launch's private channel.
+    if last.as_ref() != Some(&pair) && send_pair(socket, &pair).is_ok() {
+        *last = Some(pair);
+    }
+}
+
 impl DesktopSaveMounts {
     /// Attach the manager's private output channel to this exact policy.
     ///
@@ -143,11 +155,7 @@ impl DesktopSaveMounts {
                     else {
                         return;
                     };
-                    if last.as_deref() != Some(provider.generation())
-                        && send_pair(&socket, &[board, files]).is_ok()
-                    {
-                        last = Some(provider.generation().to_owned());
-                    }
+                    publish_registration(&socket, &mut last, [board, files]);
                 });
             }
         }
@@ -203,4 +211,41 @@ impl DesktopSaveMounts {
         }
         Ok(ManagedAppExit { status, retired })
     }
+}
+
+#[test]
+fn registration_tracks_both_generations_and_retries_an_unsent_pair() -> io::Result<()> {
+    let identity = |id: &str, generation: &str| LaunchIdentity {
+        app: id.to_owned(),
+        installation: format!("{id}-install"),
+        version: 1,
+        publisher: "1".repeat(64),
+        digest: "2".repeat(64),
+        generation: generation.to_owned(),
+    };
+    let pair = |a: &str, b: &str| {
+        [
+            identity("org.example.board", a),
+            identity("org.example.files", b),
+        ]
+    };
+    let (rx, tx) = UnixDatagram::pair()?;
+    rx.set_nonblocking(true)?;
+    let mut last = None;
+    publish_registration(&UnixDatagram::unbound()?, &mut last, pair("a1", "b1"));
+    assert!(last.is_none());
+    let mut bytes = [0_u8; super::MAX_RECEIPT_BYTES];
+    for (caller, receiver) in [("a1", "b1"), ("a2", "b1"), ("a2", "b2")] {
+        publish_registration(&tx, &mut last, pair(caller, receiver));
+        let len = rx.recv(&mut bytes)?;
+        let [a, b]: [LaunchIdentity; 2] = serde_json::from_slice(&bytes[..len])?;
+        assert_eq!(a.generation, caller);
+        assert_eq!(b.generation, receiver);
+        publish_registration(&tx, &mut last, pair(caller, receiver));
+        assert_eq!(
+            rx.recv(&mut bytes).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+    }
+    Ok(())
 }

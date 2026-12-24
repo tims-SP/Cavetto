@@ -31,6 +31,7 @@ const RECEIPT_CHANNEL: &str = "CAVETTO_MANAGED_LAUNCH_RECEIPT";
 #[cfg(unix)]
 const MAX_RECEIPT_BYTES: usize = 1024;
 
+#[derive(PartialEq, Eq)]
 #[cfg_attr(unix, derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(unix, serde(deny_unknown_fields))]
 struct LaunchIdentity {
