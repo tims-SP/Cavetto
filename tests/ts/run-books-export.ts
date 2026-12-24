@@ -123,11 +123,14 @@ for (const mismatch of [false, null]) {
   assert.equal(reopened.click("book-export"), null);
   assert.equal(reopened.message(format, { ...probe, passage: 1, note: "private note" }), null);
   for (const change of [
-    { passage: "0" }, { passage: "9007199254740992" }, { revision: "bad" },
+    { passage: "0" }, { passage: "9007199254740992" }, { passage: "9007199254740993" },
+    { passage: "01" }, { passage: "1e1" }, { revision: "bad" },
     { text: "broken\udc00" }, { note: "private note" },
   ]) {
     assert.equal(reopened.message(format, { ...probe, ...change }), null);
   }
+  const largest = reopened.message(format, { ...probe, passage: "9007199254740991" });
+  assert.ok(typeof largest === "string" && largest.includes(" · passage 9007199254740991 · SHA-256 "));
   assert.ok(String(reopened.message(format, probe)).startsWith(probe.text + "\n"));
   assert.equal(reopened.message("drain"), null);
 }
