@@ -266,6 +266,8 @@ impl Drop for InputTraceLifetime {
     }
 }
 
+/// Per-command receipt sink for HostInputJob. Native window callbacks remain
+/// registered on the long-lived JsQueue passed to UiBackendHost::run_window.
 #[cfg(feature = "devtools")]
 struct TracedInputSink {
     queue: JsQueue,
