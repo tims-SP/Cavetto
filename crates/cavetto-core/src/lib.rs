@@ -108,8 +108,14 @@ impl Subject {
     pub fn version(&self) -> u64 {
         self.version
     }
+    /// Installed generations also expire when their host releases the launch
+    /// lease, even if the VM has not finished shutting down.
     pub fn is_live(&self) -> bool {
         self.live.strong_count() != 0
+            && self
+                .signed_launch_lease
+                .as_ref()
+                .is_none_or(|lease| lease.strong_count() != 0)
     }
 
     #[cfg(test)]

@@ -152,10 +152,12 @@ fn only_the_owned_child_exit_retires_its_verified_generation() {
     assert!(running.poll_exit().unwrap().unwrap().retired.is_none());
 
     {
-        let (_installed, _generation, reopened) = verified_app(&work);
+        let (installed, _generation, reopened) = verified_app(&work);
         assert_ne!(generation, reopened.subject().generation());
         assert!(retired.fences(&generation, &reopened));
         assert!(!retired.fences(reopened.subject().generation(), &reopened));
+        drop(installed);
+        assert!(!retired.fences(&generation, &reopened));
     }
 
     let mut unbound = spawn_fixture(&work, &digest, true);

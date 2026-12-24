@@ -298,11 +298,17 @@ fn verified_signed_successor_reads_once_per_committed_cursor_and_never_executes(
         .read_rebound_admission_result(&replacement, &id, &before, caller, &replacement, checks)
         .is_err());
     approval.set(Some(APPROVAL));
+    // A delayed VM shutdown cannot extend the signed launch. The installation
+    // lock may already belong to another process even while the VM survives.
+    drop(new_app);
+    assert!(tasks
+        .read_rebound_admission_result(&replacement, &id, &before, caller, &replacement, checks)
+        .is_err());
+    assert!(!replacement.is_live());
     new_provider.retire();
     assert!(tasks
         .read_rebound_admission_result(&replacement, &id, &before, caller, &replacement, checks)
         .is_err());
-    drop(new_app);
     import_release(&mut core, "test.provider", 2, key.as_ref());
     let (_upgraded_app, upgraded) = launch(&mut core, "test.provider");
     let upgraded = upgraded.subject();
