@@ -402,6 +402,23 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   enter("home", { tasks: [] });
   assert.ok(contains("No saves yet."));
   act("home-save-reader", { action: "reader" });
+  // An independently authorized save can provide a result without exposing
+  // a single row through general history. Do not invent a selectable task.
+  for (const [latestSave, label] of [
+    [{ status: "saved", bytes: 193 }, "Saved · 193 bytes"],
+    [{ status: "unknown" }, "Check Files"],
+  ] as const) {
+    enter("home", { tasks: [], latestSave });
+    assert.ok(contains(label) && !contains("No saves yet."));
+    assert.ok(!created("home-save-0") && !contains("Add an article from Reader to your board, then choose Save as."));
+    act("home-save-files", { action: "files" });
+    enter("activity", { tasks: [], latestSave });
+    assert.ok(contains(label) && contains("No other entries to show."));
+    assert.ok(!contains("No save tasks in this profile.") && !created("activity-review-board"));
+    act("activity-open-files", { action: "files" });
+  }
+  enter("home", { tasks: null, latestSave: { status: "unknown" } });
+  assert.ok(contains("Task history is unavailable.") && contains("Check Files"));
   enter("home", { blockedConnection: "save" });
   assert.ok(created("shell-connections") && contains("Review saving access"));
   act("shell-connections", { action: "workspace", section: "apps" });

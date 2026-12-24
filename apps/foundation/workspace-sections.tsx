@@ -27,6 +27,11 @@ function warning(phase: string) {
   return ["failed", "unknown", "conflict"].includes(phase);
 }
 
+function resultLabel(result: { status: string; bytes?: number }) {
+  return (phases[result.status] || result.status)
+    + (result.bytes === undefined ? "" : " · " + result.bytes + " bytes");
+}
+
 function pending(phase: string) {
   return ["waiting", "preparing", "committing", "verifying", "cancelling"].includes(phase);
 }
@@ -66,6 +71,7 @@ function SaveRow(props: { task: Task; id?: string; follow?: (() => void) | undef
 
 export function RecentSaves(props: PaneProps) {
   const tasks = () => props.state.workspace?.tasks;
+  const latest = () => props.state.workspace?.latestSave;
   return (
     <column id="home-saves" width="full" minWidth={0} flexShrink={0} padding={14} gap={12} radius={14}
       background={theme().surface} borderColor={theme().line} borderWidth={1}>
@@ -77,10 +83,18 @@ export function RecentSaves(props: PaneProps) {
       </row>
       <Show when={tasks()?.length} fallback={
         <column gap={6} minWidth={0}>
-          <label color={theme().ink} fontSize={14}>
-            {tasks() ? "No saves yet." : "Task history is unavailable."}
-          </label>
-          <Show when={tasks()}>
+          <Show when={latest()}>
+            {result => (
+              <label role="status" fontSize={14} color={warning(result().status) ? theme().warn : theme().ink}>
+                {resultLabel(result())}
+              </label>
+            )}
+          </Show>
+          <Show when={!tasks()}>
+            <label color={theme().muted} fontSize={14}>Task history is unavailable.</label>
+          </Show>
+          <Show when={tasks() && !latest()}>
+            <label color={theme().ink} fontSize={14}>No saves yet.</label>
             <label color={theme().muted} width="full" fontSize={13}>
               Add an article from Reader to your board, then choose Save as.
             </label>
@@ -92,7 +106,7 @@ export function RecentSaves(props: PaneProps) {
         </For>
       </Show>
       <row gap={8} flexWrap={true}>
-        <Show when={tasks()?.length === 0}>
+        <Show when={tasks()?.length === 0 && !latest()}>
           <Action id="home-save-reader" compact onClick={() => props.request("reader")}>Open Reader</Action>
         </Show>
         <Action id="home-save-files" compact onClick={() => props.request("files")}>Open Files</Action>
@@ -138,8 +152,7 @@ function Activity(props: PaneProps) {
           {result => (
             <column gap={6} minWidth={0}>
               <label id="activity-result" role="status" color={warning(result().status) ? theme().warn : theme().ink}>
-                {(phases[result().status] || result().status)
-                  + (result().bytes === undefined ? "" : " · " + result().bytes + " bytes")}
+                {resultLabel(result())}
               </label>
               <label id="activity-tip" color={theme().muted} width="full">{tips[result().status]}</label>
             </column>
@@ -176,7 +189,8 @@ function Activity(props: PaneProps) {
         </Show>
         <Show when={tasks()?.length} fallback={
           <label id="activity-empty" color={theme().muted}>
-            {tasks() ? "No save tasks in this profile." : "Task history is unavailable."}
+            {!tasks() ? "Task history is unavailable."
+              : latest() ? "No other entries to show." : "No save tasks in this profile."}
           </label>
         }>
           <row gap={8} align="center" flexWrap={true}>
