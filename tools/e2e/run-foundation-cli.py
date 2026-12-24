@@ -606,12 +606,12 @@ def verify(args, env, root, browser=None, *, driver=None):
             if browser:
                 interrupt_web_result()
             else:
-                from foundation_task import interrupt_native_publication, verify_native_recovery
+                from foundation_task import interrupt_native_publication, verify_native_recovery, verify_restarted_task
                 interruption = interrupt_native_publication(storage, saved, click, node, receipt, until)
             assert cli("app", "reload")["new_generation"] == "gen-2"
             click("nav-files")
             if not browser:
-                native_recovery = verify_native_recovery(interruption, saved, click, node, receipt, until)
+                verify_native_recovery(interruption, saved, click, node, receipt, until)
             assert until(receipt) == dict(saved, status="recovered")
             assert read_file(file) == contents
             capture("08-recovered")
@@ -664,6 +664,8 @@ def verify(args, env, root, browser=None, *, driver=None):
         assert install.status()["active"]["version"] == 1
         with host():
             assert install.confirmed(1)["recovery"]
+            if not browser:
+                native_recovery = verify_restarted_task(interruption)
             click("nav-files")
             assert until(receipt)["status"] == "conflict"
             assert node("skin-switch")["name"] == "Top tabs v1"

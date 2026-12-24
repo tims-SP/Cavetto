@@ -136,11 +136,11 @@ def interrupt_native_publication(storage, saved, click, node, receipt, until):
     proof, = (root / "sandboxes").rglob("last-save.json")
     record = json.loads(proof.read_bytes())
     assert record["result"] == saved and record["binding"]["task"] == task and record["binding"]["access"]
-    return task, journal, proof, proof.read_bytes()
+    return task, journal, accepted, proof, proof.read_bytes()
 
 
 def verify_native_recovery(interruption, saved, click, node, receipt, until):
-    task, journal, proof, published = interruption
+    task, journal, accepted, proof, published = interruption
     label = task[:8]
     # Matching bytes alone cannot turn a failed job into a success. Activity
     # must recheck this exact task under the still-live Files authorization.
@@ -150,7 +150,14 @@ def verify_native_recovery(interruption, saved, click, node, receipt, until):
     assert node("activity-result")["name"] == f"Recovered after interruption · {saved['bytes']} bytes"
     click("activity-open-files")
     assert "Original save unconfirmed" in node("file-receipt")["name"]
+    # App reload replaces the VM. The live Core still owns the task and
+    # must leave both original records intact until the next process start.
+    assert journal.read_bytes() == accepted and proof.read_bytes() == published
+
+
+def verify_restarted_task(interruption):
+    task, journal, accepted, _, _ = interruption
     result = json.loads(journal.read_bytes())["snapshot"]
     assert result["id"] == task and result["status"] == {"Failed": "UnknownOutcome"}
-    assert proof.read_bytes() == published
-    return {"task": label, "outcome": "unknown", "publication_unchanged": True}
+    assert result["revision"] > json.loads(accepted)["snapshot"]["revision"]
+    return {"task": task[:8], "outcome": "unknown", "publication_unchanged": True}
