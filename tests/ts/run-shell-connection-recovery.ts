@@ -80,4 +80,22 @@ for (const blocked of [
   board.click("board-read", stillReadable ? readAction : null, read);
   board.click("board-read", readAction);
 }
+// A per-entry save grant can change independently of the readable reference.
+const denied = articles.map(item => ({ ...item, canSave: false }));
+const granted = articles.map(item => ({ ...item, canSave: true }));
+board.update({ items: denied });
+const pendingRead = board.target("board-read");
+const deniedSave = board.target("save-as");
+board.click("save-as", null);
+board.update({ items: granted });
+board.click("board-read", readAction, pendingRead);
+board.click("save-as", null, deniedSave);
+const grantedSave = board.target("save-as");
+board.click("save-as", { action: "save_as", id: article.id }, grantedSave);
+board.update({ items: denied });
+board.click("save-as", null, grantedSave);
+board.click("board-read", readAction, pendingRead);
+board.click("board-next", null);
+board.click("board-read", null, pendingRead);
+board.click("board-read", { action: "read_collected", id: "first" });
 console.log("SHELL_CONNECTION_RECOVERY_OK");

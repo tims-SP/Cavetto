@@ -132,13 +132,17 @@ start<BoardState>({ items: [] }, (incoming, request) => {
     return Math.max(0, items.findIndex(entry => entry.id === selected.id));
   };
   const item = () => state().view?.selected ?? state().items[position()];
-  const [selectedBinding]=createSignal<{key:string;entry:BoardItem;cursor?:BoardCursor} | undefined>(previous=>{
-    const entry=item();
-    const cursor=state().view?.cursor;
+  // A paged reference belongs to one projection. In the legacy list a
+  // save-only permission change retires the save button, not the Reader link.
+  const [selectedBinding] = createSignal<{ key: string; id: string; cursor?: BoardCursor } | undefined>(previous => {
+    const entry = item();
     if (!entry) return;
-    const key=entry.id+(cursor ? `/${cursor.generation}/${cursor.data}/${cursor.view}` : `/legacy/${entry.canRead}/${entry.canSave}/${state().saveBlocked}`);
-    if (previous?.key===key) return previous;
-    return {key,entry,...(cursor ? {cursor} : {})};
+    const cursor = state().view?.cursor;
+    const key = cursor
+      ? JSON.stringify([entry.id, cursor.generation, cursor.data, cursor.view])
+      : JSON.stringify([entry.id, entry.kind, entry.canRead]);
+    if (previous?.key === key) return previous;
+    return { key, id: entry.id, ...(cursor ? { cursor } : {}) };
   });
   const articleEdit = () => {
     const { articleEdit: edit, unavailable, storageDenied, view } = state();
@@ -172,8 +176,9 @@ start<BoardState>({ items: [] }, (incoming, request) => {
     if (!id || id === item()?.id || state().unavailable) return;
     return state().items.find(entry => entry.id === id && entry.canRead === true && saveAllowed(entry));
   });
-  function saveAs(entry=item(),cursor=state().view?.cursor) {
-    if (!entry || state().unavailable || !saveAllowed(entry)) return;
+  function saveAs(id: string, cursor?: BoardCursor) {
+    const entry = item();
+    if (!entry || entry.id !== id || state().unavailable || !saveAllowed(entry)) return;
     setLastRequest(entry.canRead === true ? entry.id : undefined);
     boundRequest("save_as", { id: entry.id },cursor);
   }
@@ -203,8 +208,9 @@ start<BoardState>({ items: [] }, (incoming, request) => {
     const entry = items[next];
     if (entry) choose(entry);
   };
-  const readCollected = (entry: BoardItem,cursor=state().view?.cursor) => {
-    if (entry.canRead !== true || state().unavailable === true) return;
+  const readCollected = (id: string, cursor?: BoardCursor) => {
+    const entry = item();
+    if (!entry || entry.id !== id || entry.canRead !== true || state().unavailable) return;
     boundRequest("read_collected", { id: entry.id },cursor);
   };
   return (
@@ -334,7 +340,7 @@ start<BoardState>({ items: [] }, (incoming, request) => {
                 </Show>
               </column>
             </Show>
-            <Show when={selectedBinding()} keyed>{({entry:selected,cursor})=>(
+            <Show when={selectedBinding()} keyed>{({id: selectedId, cursor}) => (
             <column width={368} flexGrow={3} flexShrink={1} minWidth={236} gap={12} padding={2}>
               <label id="board-title" selectable={item()?.canRead === true}
                 width="full" color={theme().ink} fontWeight="bold" fontSize={24}>
@@ -349,25 +355,25 @@ start<BoardState>({ items: [] }, (incoming, request) => {
                     <Show when={item()?.canRead === true ? "ready" : "blocked"} keyed>
                       {access => (
                         <Action id="board-read" disabled={access === "blocked"}
-                          onClick={() => readCollected(selected,cursor)}>Open in Reader</Action>
+                          onClick={() => readCollected(selectedId, cursor)}>Open in Reader</Action>
                       )}
                     </Show>
                     </Show>
                     <Show when={!saveAllowed(item()) ? "blocked" : "ready"} keyed>
                       {access => (
                         <row restoreFocus={true}>
-                          <Action id="save-as" primary disabled={access === "blocked"} onClick={()=>saveAs(selected,cursor)}>Save as…</Action>
+                          <Action id="save-as" primary disabled={access === "blocked"} onClick={()=>saveAs(selectedId, cursor)}>Save as…</Action>
                         </row>
                       )}
                     </Show>
-                    <Action id="board-remove" danger onClick={() => boundRequest("remove", { id:selected.id },cursor)}>Remove from board</Action>
+                    <Action id="board-remove" danger onClick={() => boundRequest("remove", { id:selectedId },cursor)}>Remove from board</Action>
                   </row>
                 )}
               </Show>
               <Show when={item()?.kind === "excerpt" && item()?.canRead === true}>
                 <label id="board-excerpt-source" color={theme().muted}>{item()?.chapter + " · passage " + item()?.passage + (item()?.metadataTruncated ? " · source label shortened" : "")}</label>
                 <Show when={state().excerpt?.id === item()?.id} fallback={
-                  <Action id="board-excerpt-read" onClick={() => {const entry = item(); if (entry) {setExcerptHistory({id:entry.id,offsets:[]}); boundRequest("board_read_excerpt", {id:selected.id,offset:0},cursor);}}}>Read excerpt</Action>
+                  <Action id="board-excerpt-read" onClick={() => {const entry = item(); if (entry) {setExcerptHistory({id:entry.id,offsets:[]}); boundRequest("board_read_excerpt", {id:selectedId,offset:0},cursor);}}}>Read excerpt</Action>
                 }>
                   <label id="board-excerpt-text" width="full" color={theme().ink}>{state().excerpt?.text}</label>
                   <Show when={(state().excerpt?.offset ?? 0) > 0 || (state().excerpt?.next ?? 0) < (state().excerpt?.total ?? 0)}>
@@ -377,12 +383,12 @@ start<BoardState>({ items: [] }, (incoming, request) => {
                     <Show when={(excerptHistory()?.id === item()?.id ? excerptHistory()?.offsets.length : 0) || (state().excerpt?.offset ?? 0) > 0}>
                       <Action id="board-excerpt-prev" onClick={() => {const view = state().excerpt; if (!view || view.id !== item()?.id) return;
                         const prior = excerptHistory()?.id === view.id ? excerptHistory()?.offsets ?? [] : [];
-                        const offset = prior[prior.length - 1] ?? 0; setExcerptHistory({id:view.id,offsets:prior.slice(0,-1)}); boundRequest("board_read_excerpt", {id:selected.id,offset},cursor);}}>Previous part</Action>
+                        const offset = prior[prior.length - 1] ?? 0; setExcerptHistory({id:view.id,offsets:prior.slice(0,-1)}); boundRequest("board_read_excerpt", {id:selectedId,offset},cursor);}}>Previous part</Action>
                     </Show>
                     <Show when={(state().excerpt?.next ?? 0) < (state().excerpt?.total ?? 0)}>
                       <Action id="board-excerpt-next" onClick={() => {const view = state().excerpt; if (!view || view.id !== item()?.id) return;
                         const prior = excerptHistory()?.id === view.id ? excerptHistory()?.offsets ?? [] : [];
-                        setExcerptHistory({id:view.id,offsets:[...prior,view.offset]}); boundRequest("board_read_excerpt", {id:selected.id,offset:view.next},cursor);}}>Next part</Action>
+                        setExcerptHistory({id:view.id,offsets:[...prior,view.offset]}); boundRequest("board_read_excerpt", {id:selectedId,offset:view.next},cursor);}}>Next part</Action>
                     </Show>
                   </row>
                 </Show>
