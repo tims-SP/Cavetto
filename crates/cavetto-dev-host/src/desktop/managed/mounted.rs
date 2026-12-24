@@ -185,32 +185,57 @@ impl DesktopSaveMounts {
         if let Some(feed) = feed {
             command.arg("--feed").arg(feed);
         }
-        let mut child = ManagedApp::spawn(&mut command, &pins.board.app, &pins.board.digest)?;
-        let status = child.child.wait()?;
-        let mut retired = None;
-        // The child may have changed its selected receiver. Do not reuse the
-        // first pair when a later registration belongs to a different peer.
-        while child.receipt.is_some() {
-            child.receive_binding();
-            let Some(pair) = child.binding.take() else {
-                break;
-            };
-            if !pins.board.matches(&pair.primary)
-                || !pair
-                    .provider
-                    .as_ref()
-                    .is_some_and(|peer| pins.receivers.iter().any(|pin| pin.matches(peer)))
-            {
-                retired = None;
+        let child = ManagedApp::spawn(&mut command, &pins.board.app, &pins.board.digest)?;
+        wait_for_mounts(child, &pins)
+    }
+}
+
+fn wait_for_mounts(mut child: ManagedApp, pins: &Pins) -> io::Result<ManagedAppExit> {
+    // Keep the receive queue moving throughout a long-lived workspace.
+    // Datagram peers do not signal process exit. Only the owned Child does.
+    if let Some(socket) = &child.receipt {
+        let timeout = std::time::Duration::from_millis(100);
+        if socket
+            .set_read_timeout(Some(timeout))
+            .and_then(|()| socket.set_nonblocking(false))
+            .is_err()
+        {
+            child.receipt = None;
+        }
+    }
+    let mut latest = None;
+    let mut exited = false;
+    while let Some(socket) = &child.receipt {
+        if !exited && child.child.try_wait()?.is_some() {
+            exited = true;
+            // Drain messages queued immediately before exit without waiting
+            // for another write. No proof is published while the child runs.
+            if socket.set_nonblocking(true).is_err() {
+                child.receipt = None;
                 break;
             }
-            retired = Some(RetiredLaunch(pair));
         }
-        if child.receipt.is_none() {
-            retired = None;
+        child.receive_binding();
+        let Some(pair) = child.binding.take() else {
+            if exited {
+                break;
+            }
+            continue;
+        };
+        if !pins.board.matches(&pair.primary)
+            || !pair
+                .provider
+                .as_ref()
+                .is_some_and(|peer| pins.receivers.iter().any(|pin| pin.matches(peer)))
+        {
+            child.receipt = None;
+            break;
         }
-        Ok(ManagedAppExit { status, retired })
+        latest = Some(pair);
     }
+    let status = child.child.wait()?;
+    let retired = child.receipt.and(latest).map(RetiredLaunch);
+    Ok(ManagedAppExit { status, retired })
 }
 
 #[test]
@@ -248,4 +273,99 @@ fn registration_tracks_both_generations_and_retries_an_unsent_pair() -> io::Resu
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod burst {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    const COUNT: usize = 2048;
+    const MODE: &str = "CAVETTO_TEST_SIGNED_MOUNT_BURST";
+
+    fn pin(id: &str) -> ReleasePin {
+        ReleasePin {
+            app: id.to_owned(),
+            publisher: "3".repeat(64),
+            digest: "4".repeat(64),
+        }
+    }
+
+    fn pins() -> Pins {
+        Pins {
+            board: pin("org.example.board"),
+            receivers: vec![pin("org.example.first"), pin("org.example.second")],
+        }
+    }
+
+    fn identity(pin: &ReleasePin, generation: String) -> LaunchIdentity {
+        LaunchIdentity {
+            app: pin.app.clone(),
+            installation: format!("{}-install", pin.app),
+            version: 1,
+            publisher: pin.publisher.clone(),
+            digest: pin.digest.clone(),
+            generation,
+        }
+    }
+
+    #[test]
+    #[ignore = "only run by the supervisor on its own receipt channel"]
+    fn sender() -> io::Result<()> {
+        let Ok(mode) = std::env::var(MODE) else {
+            return Ok(());
+        };
+        let socket = manager_channel().unwrap();
+        let pins = pins();
+        let start = Instant::now();
+        for i in 0..COUNT {
+            let mut pair = [
+                identity(&pins.board, format!("board-{i}")),
+                identity(&pins.receivers[i % 2], format!("receiver-{i}")),
+            ];
+            if i + 1 == COUNT && mode == "invalid" {
+                pair[1].publisher = "unrelated".into();
+            }
+            // The synthetic writer deliberately outpaces a human. Darwin
+            // reports ENOBUFS here while Linux reports WouldBlock.
+            loop {
+                match send_pair(&socket, &pair) {
+                    Ok(()) => break,
+                    Err(_) if start.elapsed() < Duration::from_secs(5) => {
+                        std::thread::sleep(Duration::from_millis(1))
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn drain_before_exit_and_never_reuse_an_earlier_receipt() -> io::Result<()> {
+        let pins = pins();
+        for mode in ["complete", "invalid"] {
+            let mut command = Command::new(std::env::current_exe()?);
+            command
+                .args([
+                    "--exact",
+                    "desktop::managed::mounted::burst::sender",
+                    "--ignored",
+                ])
+                .env(MODE, mode);
+            let child = ManagedApp::spawn(&mut command, &pins.board.app, &pins.board.digest)?;
+            let exit = wait_for_mounts(child, &pins)?;
+            assert!(exit.status.success(), "sender stalled in {mode}");
+            if mode == "invalid" {
+                assert!(exit.retired.is_none());
+            } else {
+                let last = exit.retired.unwrap().0;
+                assert_eq!(last.primary.generation, format!("board-{}", COUNT - 1));
+                let receiver = last.provider.unwrap();
+                assert_eq!(receiver.app, "org.example.second");
+                assert_eq!(receiver.generation, format!("receiver-{}", COUNT - 1));
+            }
+        }
+        Ok(())
+    }
 }

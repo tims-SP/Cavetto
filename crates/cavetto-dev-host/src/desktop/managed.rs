@@ -248,10 +248,25 @@ impl ManagedApp {
             return;
         };
         let mut bytes = [0; MAX_RECEIPT_BYTES + 1];
-        let result = receipt.recv(&mut bytes);
-        if matches!(&result, Err(error) if error.kind() == io::ErrorKind::WouldBlock) {
-            return;
-        }
+        #[cfg(target_os = "macos")]
+        let mut saw_reset = false;
+        let result = loop {
+            match receipt.recv(&mut bytes) {
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                // Darwin can report a pending ECONNRESET on peer close. Drain
+                // once more: only complete datagrams are evidence, and only
+                // Child::wait can attest retirement.
+                #[cfg(target_os = "macos")]
+                Err(error) if error.kind() == io::ErrorKind::ConnectionReset && !saw_reset => {
+                    saw_reset = true;
+                }
+                Err(error) if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) => return,
+                received => break received,
+            }
+        };
         // Only the endpoint of this spawn can supply its launch receipt.
         self.binding = result
             .ok()
