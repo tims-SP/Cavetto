@@ -7,6 +7,7 @@ pub(super) fn native_input(command: &JsCmd) -> bool {
     matches!(
         command,
         JsCmd::NativeEdit { .. }
+            | JsCmd::WindowFocus { .. }
             | JsCmd::DispatchEvents {
                 native: true,
                 reply: None,
@@ -22,6 +23,7 @@ pub(crate) fn cancel(command: JsCmd, reason: &str) {
     }
 
     match command {
+        JsCmd::WindowFocus { .. } => {}
         JsCmd::UpdateLifecycle { reply, .. } => reject(reply, reason),
         JsCmd::ReadLifecycle { reply, .. } => reject(reply, reason),
         #[cfg(feature = "node-compat")]

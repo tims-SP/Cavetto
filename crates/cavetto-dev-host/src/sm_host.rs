@@ -260,6 +260,7 @@ pub(super) struct HostServices {
 struct App {
     core: Runtime,
     target: Target,
+    focus_budget: Option<lifecycle::FocusBudget>,
     workspace: Option<Workspace>,
     desktop: Desktop,
     picker: picker::Picker,
@@ -575,6 +576,11 @@ impl App {
             }
         }
         match command {
+            JsCmd::WindowFocus { generation, focused, requested_at } => {
+                if let Err(error) = self.window_focus_changed(generation, focused, requested_at) {
+                    eprintln!("Cavetto window focus update rejected: {error}");
+                }
+            }
             JsCmd::UpdateLifecycle { generation, target, update, reply } => {
                 let result = self.update_lifecycle(generation, target, update);
                 // The owner has finished; a departed observer cannot undo the update.
@@ -1068,6 +1074,9 @@ pub(super) fn spawn(
 ) -> Result<(JsQueue, Startup, std::thread::JoinHandle<()>), String> {
     let (mut tx, rx) = js_queue::channel();
     tx.workspace_find = matches!(&bundle, RuntimeBundle::Foundation(_));
+    let unfocused = services.limits.as_ref().and_then(crate::LaunchLimits::unfocused_turn_budget);
+    tx.window_focus = unfocused.is_some()
+        && matches!(&bundle, RuntimeBundle::App(app) if app.installed.is_some());
     #[cfg(feature = "node-compat")]
     let notify = tx.node_waker();
     let storage_wake = tx.storage_waker();
@@ -1171,6 +1180,8 @@ pub(super) fn spawn(
                 let mut app = App {
                     core,
                     target,
+                    focus_budget: unfocused.filter(|_| signed_launch.is_some())
+                        .map(|limit| lifecycle::FocusBudget::new(target, limit)),
                     workspace,
                     desktop,
                     picker,

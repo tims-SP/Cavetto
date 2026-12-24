@@ -54,6 +54,7 @@ struct Args {
     app: Option<String>,
 
     /// Inline JSON with turn_ms, gc_heap_bytes, total_workers and group_workers.
+    /// Optional unfocused_turn_ms (1..=turn_ms) applies only while the window lacks focus.
     /// Only this Runtime counts main workers. The selected app forms its own group.
     #[arg(long, value_name = "JSON", requires = "app", conflicts_with = "check")]
     runtime_policy: Option<LaunchLimits>,

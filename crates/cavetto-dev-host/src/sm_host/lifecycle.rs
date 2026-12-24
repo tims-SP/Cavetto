@@ -1,9 +1,70 @@
 //! Single-application owner lifecycle. Platform signals and budget policy are
 //! supplied by the trusted Host; Workspace scheduling is deliberately unsupported.
 use super::App;
-use cavetto_spidermonkey::{LifecycleSnapshot, LifecycleUpdate, Target};
+use cavetto_spidermonkey::{ExecutionPhase, LifecycleSnapshot, LifecycleUpdate, Target};
+use std::time::{Duration, Instant};
+
+pub(super) struct FocusBudget {
+    target: Target,
+    unfocused: Duration,
+    last_at: Option<Instant>,
+}
+
+impl FocusBudget {
+    pub(super) fn new(target: Target, unfocused: Duration) -> Self {
+        Self {
+            target,
+            unfocused,
+            last_at: None,
+        }
+    }
+}
 
 impl App {
+    pub(super) fn window_focus_changed(
+        &mut self,
+        generation: u64,
+        focused: bool,
+        requested_at: Instant,
+    ) -> Result<(), String> {
+        let Some(policy) = &self.focus_budget else {
+            return Ok(());
+        };
+        let (target, current) = self.read_lifecycle(generation)?;
+        if policy.target != target || policy.last_at.is_some_and(|at| requested_at < at) {
+            return Err("STALE_LIFECYCLE: outdated window focus".into());
+        }
+        let update = LifecycleUpdate {
+            sequence: current
+                .sequence
+                .checked_add(1)
+                .ok_or("lifecycle sequence exhausted")?,
+            phase: if focused {
+                ExecutionPhase::Foreground
+            } else {
+                ExecutionPhase::Background
+            },
+            turn_budget: (!focused).then_some(policy.unfocused),
+            requested_at,
+            // Never apply an event that sat through a long owner stall.
+            expires_at: requested_at
+                .checked_add(Duration::from_secs(30))
+                .ok_or("invalid window event time")?,
+        };
+        let applied = self.update_lifecycle(generation, target, update)?;
+        if let Some(policy) = &mut self.focus_budget {
+            policy.last_at = Some(requested_at);
+        }
+        eprintln!(
+            "Cavetto window focus: {:?}, turn {} ms, changes {}, completed {}",
+            applied.phase,
+            applied.turn_budget.as_millis(),
+            applied.phase_changes,
+            applied.completed_turns,
+        );
+        Ok(())
+    }
+
     fn lifecycle_target(&self, generation: u64) -> Result<Target, String> {
         if generation != self.generation {
             return Err("STALE_LIFECYCLE: host generation changed".into());

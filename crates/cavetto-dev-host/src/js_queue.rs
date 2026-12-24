@@ -46,6 +46,7 @@ pub struct JsQueue {
     ready: Arc<mpsc::Sender<Signal>>,
     // Set by the owner before publishing clones. The role cannot change on reload.
     pub(super) workspace_find: bool,
+    pub(super) window_focus: bool,
     #[cfg(feature = "devtools")]
     pub(super) owner_recording: Arc<Mutex<Option<Arc<crate::OwnerRecording>>>>,
 }
@@ -63,6 +64,7 @@ pub(super) fn channel() -> (JsQueue, Commands) {
             state: state.clone(),
             ready: Arc::new(wake),
             workspace_find: false,
+            window_focus: false,
             #[cfg(feature = "devtools")]
             owner_recording: Default::default(),
         },
@@ -89,6 +91,13 @@ fn observation(event: &HostEvent) -> bool {
 // These two observations carry absolute values. Preserve every barrier,
 // including a different listener route, Scene, generation or reply channel.
 fn replaces(new: &JsCmd, previous: &JsCmd) -> bool {
+    if let (
+        JsCmd::WindowFocus { generation: g, requested_at: now, .. },
+        JsCmd::WindowFocus { generation: h, requested_at: before, .. },
+    ) = (new, previous) {
+        // No intervening work observes the intermediate state.
+        return g == h && now >= before;
+    }
     fn queued(command: &JsCmd) -> Option<(u64, &[HostEvent], Option<&cavetto_scene_mutation::Scene>)> {
         match command {
             JsCmd::DispatchEvents { generation, native: true, events, reply: None, .. } =>
@@ -333,6 +342,36 @@ mod tests {
     use cavetto_scene_mutation::ui_backend::UiEventSink;
 
     #[test]
+    fn window_focus_is_opt_in_and_preserves_fifo_barriers() {
+        let (mut queue, receiver) = channel();
+        assert!(queue.window_focus_handler(1).is_none());
+        queue.window_focus = true;
+        let focus = queue.window_focus_handler(1).unwrap();
+        let old = Instant::now();
+        let now = old + Duration::from_millis(1);
+        focus(false, old);
+        focus(true, now);
+        queue.send(JsCmd::ControlAttached(false)).unwrap();
+        focus(false, now);
+        focus(true, old);
+        queue.window_focus_handler(2).unwrap()(false, now);
+        assert_eq!(queue.telemetry()["pending"], 5);
+        let observed = || match receiver.recv().unwrap() {
+            JsCmd::WindowFocus { generation, focused, requested_at } =>
+                (generation, focused, requested_at),
+            _ => panic!("focus must arrive as a host observation"),
+        };
+        assert_eq!(observed(), (1, true, now));
+        assert!(matches!(receiver.recv(), Ok(JsCmd::ControlAttached(false))));
+        assert_eq!(observed(), (1, false, now));
+        assert_eq!(observed(), (1, true, old));
+        assert_eq!(observed(), (2, false, now));
+        queue.close();
+        focus(false, now);
+        assert_eq!(queue.telemetry()["pending"], 0);
+    }
+
+    #[test]
     fn storage_changes_wake_an_idle_owner_without_pinning_its_queue() {
         let (queue, receiver) = channel();
         let wake = queue.storage_waker();
@@ -415,6 +454,27 @@ mod tests {
             assert_eq!(events[0].sequence, seq);
             assert_eq!(events[0].origin_node_id, Some(origin));
         }
+    }
+
+    #[test]
+    fn a_busy_queue_admits_focus_restoration_after_native_work() {
+        let (mut queue, receiver) = channel();
+        queue.window_focus = true;
+        for _ in 0..REQUEST_LIMIT {
+            queue.send(JsCmd::StorageUsage { reply: mpsc::channel().0 }).unwrap();
+        }
+        let report = queue.window_focus_handler(1).unwrap();
+        report(false, Instant::now());
+        queue.send(drag("end", 1, 1, 1)).unwrap();
+        report(true, Instant::now());
+        assert_eq!(queue.telemetry()["native_pending"], 3);
+        for _ in 0..REQUEST_LIMIT {
+            assert!(matches!(receiver.recv(), Ok(JsCmd::StorageUsage { .. })));
+        }
+        assert!(matches!(receiver.recv(), Ok(JsCmd::WindowFocus { focused: false, .. })));
+        assert!(matches!(receiver.recv(), Ok(JsCmd::DispatchEvents { .. })));
+        assert!(matches!(receiver.recv(), Ok(JsCmd::WindowFocus { focused: true, .. })));
+        assert_eq!(queue.telemetry()["native_pending"], 0);
     }
 
     #[test]

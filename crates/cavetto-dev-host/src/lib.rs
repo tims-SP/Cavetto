@@ -42,6 +42,20 @@ mod reload;
 pub use js_queue::JsQueue;
 
 impl UiEventSink for JsQueue {
+    fn window_focus_handler(
+        &self,
+        generation: u64,
+    ) -> Option<cavetto_scene_mutation::ui_backend::WindowFocusHandler> {
+        if !self.window_focus {
+            return None;
+        }
+        let owner = self.clone();
+        Some(Box::new(move |focused, requested_at| {
+            // Native observations remain admissible until the owner closes.
+            drop(owner.send(JsCmd::WindowFocus { generation, focused, requested_at }));
+        }))
+    }
+
     fn request_find(&self, generation: u64, origin: &Scene) -> bool {
         self.workspace_find
             && self.send(JsCmd::WindowFind { generation, origin: origin.clone() }).is_ok()
@@ -285,6 +299,12 @@ impl UiEventSink for TracedInputSink {
 }
 
 pub enum JsCmd {
+    /// Native focus observation only. The owner supplies the target and limits.
+    WindowFocus {
+        generation: u64,
+        focused: bool,
+        requested_at: Instant,
+    },
     /// Trusted host lifecycle notification. Serialized with all other owner commands.
     UpdateLifecycle {
         generation: u64,
