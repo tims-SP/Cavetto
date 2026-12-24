@@ -173,6 +173,23 @@ pub struct ManagedApp {
 }
 
 impl ManagedApp {
+    /// Track a child without a private launch channel. Its exit releases
+    /// the manager's busy state but can never prove a signed VM retired.
+    pub fn unbound(child: Child) -> Self {
+        Self {
+            child,
+            #[cfg(unix)]
+            receipt: None,
+            #[cfg(unix)]
+            app: String::new(),
+            #[cfg(unix)]
+            digest: String::new(),
+            binding: None,
+            #[cfg(unix)]
+            task_binding: task_binding::TaskBinding::default(),
+        }
+    }
+
     /// Start the same installed-app entry as the ordinary desktop launcher.
     ///
     /// # Errors
@@ -185,10 +202,7 @@ impl ManagedApp {
         }
         #[cfg(not(unix))]
         {
-            Ok(Self {
-                child: command.spawn()?,
-                binding: None,
-            })
+            command.spawn().map(Self::unbound)
         }
     }
 
@@ -210,7 +224,7 @@ impl ManagedApp {
                 command.stdin(Stdio::null()).env_remove(RECEIPT_CHANNEL);
                 (child?, Some(reader))
             }
-            Err(_) => (command.env_remove(RECEIPT_CHANNEL).spawn()?, None),
+            Err(_) => return command.env_remove(RECEIPT_CHANNEL).spawn().map(Self::unbound),
         };
         Ok(Self {
             child,

@@ -369,10 +369,10 @@ fn a_running_child_must_be_closed_before_removal_and_poll_clears_it() -> Result<
         .arg("--list")
         .stdout(std::process::Stdio::null())
         .spawn()?;
-    child.wait()?;
+    assert!(child.wait()?.success());
     let mut manager = Manager::new(root.clone(), None, None)?;
     manager.act(Action::Details(0))?;
-    manager.children.insert(APP.into(), child);
+    manager.children.insert(APP.into(), ManagedApp::unbound(child));
     // A still-running child leaves the cached entry stale in memory.
     manager.library[0].status.needs_confirmation = true;
 
@@ -389,6 +389,7 @@ fn a_running_child_must_be_closed_before_removal_and_poll_clears_it() -> Result<
 
     assert!(manager.poll()?);
     assert!(manager.children.is_empty());
+    assert!(manager.retired.is_empty());
     // Polling re-reads the profile and refreshes the stale in-memory entry.
     assert!(!manager.library[0].status.needs_confirmation);
     let (_, actions) = view::render(&manager).map_err(anyhow::Error::msg)?;
@@ -989,8 +990,20 @@ fn readding_notifications_after_rollback_requires_fresh_consent() -> Result<()> 
 
 #[test]
 fn failed_launch_suggests_closing_an_existing_window_before_retry() -> Result<()> {
-    let root = profile();
-    let file = save(&root, "keep");
+    let work = profile();
+    let root = work.join("profile");
+    let key = work.join("publisher.pub");
+    cavetto_install::foundation::generate_key(&work.join("secret"), &key)
+        .map_err(anyhow::Error::msg)?;
+    let (_, package) = signed_source(&work, 1, "void 0", &["storage.app"])?;
+    let file = {
+        let mut core = Core::open_apps(&root)?;
+        core.import_app(&package, &fs::read(key)?)?;
+        let installed = core.begin_trusted_app(APP)?;
+        core.confirm_app(&installed)?;
+        installed.sandbox_dir.join("note")
+    };
+    fs::write(&file, "keep")?;
     let mut manager = Manager::new(root.clone(), None, None)?;
     let app = manager.library[0].info.as_ref().context("Expected a verified app")?;
     // The unit-test executable rejects the native app arguments. Observe that
@@ -1019,6 +1032,6 @@ fn failed_launch_suggests_closing_an_existing_window_before_retry() -> Result<()
     assert!(manager.children.is_empty());
     assert_eq!(manager.library[0].status.id, APP);
     assert_eq!(fs::read_to_string(file)?, "keep");
-    fs::remove_dir_all(root)?;
+    fs::remove_dir_all(work)?;
     Ok(())
 }
