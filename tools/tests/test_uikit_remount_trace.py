@@ -1,0 +1,142 @@
+"""Strict delta accounting for long Motion remount runs."""
+import unittest
+
+from tools.e2e.uikit_remount_trace import checked_delta
+
+
+def make_events(first, last):
+    return [{'seq': seq, 'kind': 'scroll', 'dy': seq} for seq in range(first, last + 1)]
+
+
+def make_response(total, capacity, dropped_events=0):
+    return {
+        'events': make_events(dropped_events + 1, total),
+        'stats': {
+            'capacity': capacity,
+            'total_emitted': total,
+            'dropped_events': dropped_events,
+        },
+    }
+
+
+class CheckedDeltaTest(unittest.TestCase):
+    def assert_rejected(self, response, previous, dropped):
+        with self.assertRaises(AssertionError):
+            checked_delta(response, previous, dropped)
+
+    def test_natural_scroll(self):
+        self.assertEqual(
+            checked_delta(make_response(4, 8), 0, 0),
+            make_events(1, 4),
+        )
+        second = make_response(7, 8)
+        self.assertEqual(checked_delta(second, 4, 0), make_events(5, 7))
+        self.assertEqual(checked_delta(second, 7, 0), [])
+
+    def test_dropped_events_with_previously_collected_prefix(self):
+        response = make_response(4145, 4096, 49)
+        delta = checked_delta(response, 4061, 49)
+        self.assertEqual(len(delta), 84)
+        self.assertEqual([e['seq'] for e in delta], list(range(4062, 4146)))
+        self.assert_rejected(response, 0, 49)
+
+    def test_dropped_event_count_must_match_snapshot(self):
+        response = make_response(4145, 4096, 49)
+        response['stats']['dropped_events'] = 48
+        self.assert_rejected(response, 4061, 49)
+
+        response = make_response(4145, 4096, 49)
+        self.assert_rejected(response, 4061, 48)
+
+    def test_counters_do_not_authorize_partial_or_reset_history(self):
+        self.assertEqual(checked_delta(make_response(0, 8), 0, 0), [])
+        self.assert_rejected(make_response(9, 8, 2), 4, 2)
+        self.assert_rejected(make_response(9, 8, 0), 4, 0)
+        self.assert_rejected(make_response(6, 8, 1), 3, 1)
+        tail = make_response(10, 8, 2)
+        tail["events"] = make_events(7, 10)
+        self.assertEqual(checked_delta(tail, 8, 2), make_events(9, 10))
+        self.assert_rejected(tail, 5, 2)
+        tail["events"].clear()
+        self.assert_rejected(tail, 10, 2)
+
+    def test_capacity_overflow_rejected(self):
+        self.assert_rejected(make_response(4, 3), 0, 0)
+
+    def test_truncated_retreating_or_head_missing_snapshot_rejected(self):
+        response = make_response(6, 8)
+        response['events'] = response['events'][:-1]
+        self.assert_rejected(response, 3, 0)
+
+        self.assert_rejected(make_response(5, 8), 6, 0)
+
+        response = make_response(5, 8)
+        response['events'] = make_events(2, 5)
+        self.assert_rejected(response, 0, 0)
+
+    def test_gap_duplicate_disorder_and_future_seq_rejected(self):
+        cases = [
+            ([1, 2, 4, 5], 5),
+            ([1, 1, 2, 3], 3),
+            ([1, 3, 2], 3),
+            ([1, 2, 3, 4], 3),
+        ]
+        for raw_seqs, total in cases:
+            with self.subTest(raw_seqs=raw_seqs):
+                response = {
+                    'events': [{'seq': seq} for seq in raw_seqs],
+                    'stats': {
+                        'capacity': 8,
+                        'total_emitted': total,
+                        'dropped_events': 0,
+                    },
+                }
+                self.assert_rejected(response, 0, 0)
+
+    def test_type_confusion_rejected(self):
+        self.assert_rejected(None, 0, 0)
+        self.assert_rejected([], 0, 0)
+        self.assert_rejected({'events': [], 'stats': []}, 0, 0)
+
+        for seq_value in (True, '2', 2.0, None):
+            response = make_response(3, 8)
+            response['events'][0]['seq'] = seq_value
+            self.assert_rejected(response, 0, 0)
+
+        response = make_response(3, 8)
+        response['events'][1] = 2
+        self.assert_rejected(response, 0, 0)
+
+        for field, value in (
+            ('capacity', '8'),
+            ('capacity', 8.0),
+            ('total_emitted', '3'),
+            ('total_emitted', 3.0),
+            ('dropped_events', '0'),
+            ('dropped_events', 0.0),
+        ):
+            response = make_response(3, 8)
+            response['stats'][field] = value
+            self.assert_rejected(response, 0, 0)
+
+        response = make_response(1, 1)
+        response['stats']['capacity'] = True
+        self.assert_rejected(response, 0, 0)
+
+        response = make_response(1, 8)
+        response['stats']['total_emitted'] = True
+        self.assert_rejected(response, 0, 0)
+
+        response = make_response(3, 8)
+        response['stats']['dropped_events'] = False
+        self.assert_rejected(response, 0, 0)
+
+        self.assert_rejected(make_response(3, 8), True, 0)
+        self.assert_rejected(make_response(3, 8), '0', 0)
+        self.assert_rejected(make_response(3, 8), 0.0, 0)
+        self.assert_rejected(make_response(3, 8), 0, True)
+        self.assert_rejected(make_response(3, 8), 0, '0')
+
+
+if __name__ == '__main__':
+    unittest.main()
