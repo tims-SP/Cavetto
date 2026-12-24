@@ -707,7 +707,9 @@ impl InstallStore {
             };
             record.active = Some(revision.clone());
         }
-        if revision.signed_app()
+        // Verified mounted packages also have a manifest, but their signed
+        // envelope is checked at mount time instead of stored as a JS archive.
+        if (revision.signed_app() || revision.manifest.is_some())
             && record.installation.is_none()
             && matches!(record.data, DataState::Owned(_))
         {
@@ -1303,6 +1305,55 @@ mod tests {
             .unwrap()
             .credential_cleanup
             .is_none());
+    }
+
+    #[test]
+    fn retained_package_rebinds_only_on_compatible_reinstall() {
+        use cavetto_capability_gateway::{AppGateway, GrantScope};
+
+        let root = tempdir().unwrap();
+        let mut store = InstallStore::open(root.path()).unwrap();
+        let mut package = Manifest::new(APP, "trusted", 1, 1);
+        package.capabilities.push("storage.app".into());
+        store.install_package(&package, b"app", None).unwrap();
+        let original = store.active(APP).unwrap().installation;
+        let data = store.data_dir(APP).unwrap();
+        let owner = data.join("grant-owner");
+        let grants = data.join("grants.json");
+        let open = |installation: &str| {
+            AppGateway::open_declared_with_storage(
+                &data,
+                data.join("storage"),
+                installation,
+                "generation",
+                &package.capabilities,
+            )
+        };
+        let gateway = open(&original).unwrap();
+        gateway
+            .grant("generation", "storage.app", GrantScope::Persistent)
+            .unwrap();
+        drop(gateway);
+        let decisions = fs::read(&grants).unwrap();
+        let draft = data.join("storage").join("draft");
+        fs::write(&draft, b"draft").unwrap();
+        store.install_package(&package, b"app", None).unwrap();
+        assert_eq!(store.active(APP).unwrap().installation, original);
+        store.uninstall(APP, DataPolicy::Retain).unwrap();
+        let mut incompatible = package.clone();
+        incompatible.schema += 1;
+        assert!(store.install_package(&incompatible, b"app", None).is_err());
+        assert_eq!(fs::read(&grants).unwrap(), decisions);
+        assert_eq!(fs::read_to_string(&owner).unwrap(), original);
+
+        store.install_package(&package, b"app", None).unwrap();
+        let next = store.active(APP).unwrap().installation;
+        assert_ne!(next, original);
+        assert_eq!(fs::read_to_string(&owner).unwrap(), next);
+        assert!(!grants.exists());
+        assert!(open(&original).is_err());
+        drop(open(&next).unwrap());
+        assert_eq!(fs::read(draft).unwrap(), b"draft");
     }
 
     #[test]
