@@ -135,14 +135,13 @@ export class BoardList {
     const hasReadable = rows.some(row => row.canRead);
     if (!hasReadable) {
       // A withdrawn source must not leave title fragments in the search box.
-      // Return to the page containing the current ID when access comes back.
       this.query = "";
-      const position = Math.max(0, ids.indexOf(this.selected ?? ""));
-      this.offset = Math.floor(position / BOARD_PAGE_SIZE) * BOARD_PAGE_SIZE;
     }
     const searchTitles=new Map(document.entries.map(entry=>[publicId(entry),entry.kind === "article" ? (labels.get(entry.id) ?? "Article unavailable")
       : (readable === undefined || readable.has(entry.id) ? entry.snapshot.title : "Excerpt unavailable")]));
-    const matching=(query:string)=>rows.filter(row=>normalized(searchTitles.get(row.id) ?? row.title).includes(normalized(query.trim())));
+    const matching=(query:string)=>hasReadable
+      ? rows.filter(row=>normalized(searchTitles.get(row.id) ?? row.title).includes(normalized(query.trim())))
+      : [];
     let stale=false;
     let accepted=true;
     if (intent.kind === "refresh") {
@@ -152,7 +151,8 @@ export class BoardList {
       const ordered=natural(intent.sequence) && intent.sequence>this.sequence;
       const bound=token && token.generation===generation && token.data===this.data &&
         (intent.kind === "query" || token.view===this.view);
-      if (!ordered || !bound || (!hasReadable && intent.kind === "query")) {stale=true;accepted=false;}
+      const needsTitles = intent.kind === "query" || intent.kind === "page" || intent.kind === "select";
+      if (!ordered || !bound || (!hasReadable && needsTitles)) {stale=true;accepted=false;}
       else {
         this.sequence=intent.sequence;
         if (intent.kind === "query") {
@@ -193,11 +193,16 @@ export class BoardList {
     }
     const matches=matching(this.query);
     const pages=Math.ceil(matches.length/BOARD_PAGE_SIZE);
-    this.offset=Math.min(this.offset,Math.max(0,(pages-1)*BOARD_PAGE_SIZE));
+    const position = Math.max(0, ids.indexOf(this.selected ?? ""));
+    // A disconnected selection can still move. Keep its page for reconnect
+    // without publishing an offset into an empty result set.
+    this.offset = hasReadable ? Math.min(this.offset, Math.max(0, (pages - 1) * BOARD_PAGE_SIZE))
+      : Math.floor(position / BOARD_PAGE_SIZE) * BOARD_PAGE_SIZE;
+    const offset = hasReadable ? this.offset : 0;
     const selected=rows.find(row=>row.id===this.selected);
     const result:BoardListProjection={cursor:{generation,data:this.data,view:this.view},sequence:this.sequence,total:rows.length,matched:matches.length,
-      offset:this.offset,pages,query:this.query,hasReadable,...(selected ? {selected} : {}),position:Math.max(0,ids.indexOf(this.selected ?? "")),
-      items:matches.slice(this.offset,this.offset+BOARD_PAGE_SIZE),accepted,stale};
+      offset,pages,query:this.query,hasReadable,...(selected ? {selected} : {}),position,
+      items:matches.slice(offset,offset+BOARD_PAGE_SIZE),accepted,stale};
     const previous=rows.find(row=>row.id===this.previous && row.id!==this.selected);
     if (previous) result.previous=previous;
     if (boardByteLength(JSON.stringify(result))>VIEW_BYTES) throw new Error("Board page exceeds its projection limit");
