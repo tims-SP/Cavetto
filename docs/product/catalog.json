@@ -4437,11 +4437,15 @@
         "crates/cavetto-runtime/src/protocol.rs",
         "crates/cavetto-runtime/src/lib.rs",
         "crates/cavetto-dev-mcp/src/lib.rs",
+        "crates/cavetto-dev-mcp/src/schema/tests.rs::every_listed_tool_has_an_explicit_input_contract",
+        "crates/cavetto-dev-mcp/src/lib.rs::listed_ui_query_fields_match_the_shared_runtime",
         "crates/cavetto-test-sdk/tests/sdk_and_mcp_e2e.rs::rust_sdk_rd3_https_cli_mcp_stdio_and_db4b_bundle_work_end_to_end"
       ],
       "evidence": [
         "cargo test -p cavetto-runtime",
-        "cargo test -p cavetto-dev-mcp"
+        "cargo test -p cavetto-dev-mcp",
+        "cargo run --locked -q -p cavetto-dev-mcp --example manifest",
+        "cargo test --locked -p cavetto-dev-mcp listed_ui_query_fields_match_the_shared_runtime"
       ],
       "platforms": "Native loopback first; transport glue adapted for Web/mobile in P9.",
       "aliases": [
@@ -4458,6 +4462,7 @@
         "crates/cavetto-runtime/src/lib.rs::CavettoRuntime::bind",
         "crates/cavetto-runtime/src/lib.rs::ObserveOptions",
         "crates/cavetto-runtime/src/lib.rs::QueryCriteria",
+        "crates/cavetto-dev-mcp/src/lib.rs::mcp_tools_manifest",
         "crates/cavetto-dev-cli/src/main.rs::Cli"
       ]
     },

@@ -15,5 +15,7 @@
 - `src/`：stdio/HTTP MCP 适配与协议映射；`examples/`：接入示例。
 
 ## 测试与验证入口
+- 在仓库根运行 `cargo run --locked -q -p cavetto-dev-mcp --example manifest`，可离线查看与 stdio 和 HTTPS 的 `tools/list` 相同的工具清单。输出仅含 `result` 正文，无需启动或连接应用。
+- 用 `cargo test --locked -p cavetto-dev-mcp listed_ui_query_fields_match_the_shared_runtime` 核对 [查询示例](../../docs/specs/dev-runtime-control-plane.md)和真实的运行时返回值。
 - `cargo test -p cavetto-dev-mcp`（需 Rust 工具链）。
 - 文档/架构校验（仓库根）：`python3 tools/docs_catalog.py --check`；架构负向测试：`python3 -m unittest discover -s tools/tests`。

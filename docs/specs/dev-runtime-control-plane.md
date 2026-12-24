@@ -22,6 +22,18 @@
 - 原生控制命令在窗口首次修改状态前检查本次请求的截止时间。`HOST_ACTION_EXPIRED` 表示超时已取消，窗口不会补执行该输入。`HOST_ACTION_RESULT_UNKNOWN` 表示窗口已接受操作，调用方尚未确认结果。两种情况都先重新观察当前代次和控件状态，禁止自动重放。真实用户的输入不使用控制命令的时限。
 - **实测身份**。`session.status` 的 `data.target`、`debug.targets.list` 的每个目标、CLI `engine` 的 `data` 分开报告 `backend` 与 `execution_mode`。Rune 使用 `rune`。原生窗口、原生无窗口和浏览器 Worker 分别报告 `native-window`、`native-headless` 和 `web-wasi-worker`。无窗口测试不能代替窗口验收。标准套件 `cavetto-standard-suite/v2` 从目标读取这两项，命令行期望值只作断言。
 
+#### 从工具清单发起查询
+
+本地 stdio 和已认证的 HTTPS 客户端通过 `tools/list` 取得[同一份工具清单](../../crates/cavetto-dev-mcp/src/lib.rs::mcp_tools_manifest)。在源码根运行 `cargo run --locked -q -p cavetto-dev-mcp --example manifest` 也能离线查看其 `result`。先读取目标工具的 `inputSchema`，再用 `tools/call` 传入 `arguments`。例如，先用 `ui.observe` 找到当前界面中的控件，将示例中的 `save-note` 换成它的实际 ID。
+
+~~~json
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ui.query","arguments":{"rootId":"save-note","maxDepth":0,"testId":"save-note","limit":1}}}
+~~~
+
+这里 `maxDepth: 0` 只查指定根节点。读取 `result.isError` 后再核对 `result.structuredContent.data.totalMatches` 和 `matches`。`testId` 与 `test_id` 是同一字段的两种拼写，选其一。若另外传入非空值的 `id`，查询按 `id` 匹配。
+
+清单描述输入形状，运行时仍会按当前目标、角色和租约裁决每次操作。显式传入的有效 `leaseEpoch` 由 MCP 适配器放入请求信封。没有业务参数的工具也允许该字段。修改运行预算时，`runtime.budgets.set` 先校验整次提交，再一起应用，省略或传 `null` 的字段保留原值。可用 `runtime.budgets.get` 在失败后核对原预算。
+
 ### 1.1 Linux 与 Web Preview 并行开发
 
 若 [Web Preview 启动页](../../platforms/web/cavetto-web-runtime.html)提示连接失败，请先确认本地预览进程仍在运行。提示 JavaScript 模块、Rune WebAssembly、SpiderMonkey WebAssembly 或 Worker 加载失败时，请检查开发包文件是否完整且版本匹配。修复后在原地址选择 **Try again**。同一地址只能有一个活动控制页，先关闭占用它的标签页再重试。页面出现背景或空画布时应用可能仍在启动，须等到应用内容绘制、预览控件启用后再操作。
