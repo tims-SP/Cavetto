@@ -279,3 +279,146 @@ N0→N1 测提示与导航重构，N1→N2 测紧凑检索，N2→N3 测自动�
 | 不立即重写产品、不合并旧 PR，先新草稿收敛，后续实测才确认 | 开头、§8–10 |
 
 本提案以可追溯的设计意图作为后续推导起点，尚无新方案的运行、性能、加载效果或架构改善结论。不得将候选示例当作已实现接口或已取得的产品证据。
+
+## 12. 补充研究：语义提示词反推与压缩实验（2026-12-24）
+
+**状态：外部小型开源项目的已执行研究；作为 R3 / R5 的候选证据与实验设计参考，非 Cavetto 现行规范。** 本节没有改动 Cavetto 产品、AGENTS.md、目录权威、架构策略、CI 或门禁；不得把以下外部小项目结果当成 Cavetto 已验证的防漂移或交付收益。
+
+### 12.1 研究问题与用户澄清
+
+本次讨论从“能否由程序反推提示词”出发，进一步区分以下问题：
+
+1. 反推的输入可以是需求、程序源码、确定性输入/输出、已有测试与验收约束的组合，不只是一段函数。源码提供现行实现证据，需求定义希望保留的行为，测试提供独立判定；三者不保证完全等价。
+2. 反推的目标可以分为函数级、功能级、组件级、项目级和抽象需求级；应回答“重建什么、维持哪些契约、允许哪些不同实现”。模型输出不同源码但满足给定契约，与逐字节恢复原源码，是不同的成功标准。提示词也可能比源码更长，不能假定结构化自然语言天然比较紧凑。
+3. 研究重点不是仅依赖 Markdown 结构、Skill、规则堆叠或删除字句，而是**将模型已有知识、已有概念、标准术语、版本化项目引用与残余差异一起作为信息编码方式**。一个短项目名、概念、算法或设计模式可能唤起大量先验知识；模型之间掌握的知识、同一术语的解释、版本与默认行为可能不同。
+4. 区分参考项目和正式依赖、参考概念和复制实现、当前选型和公共契约。概念引用不能自动引入整套上游架构、资产、额外兼容债或实现并不需要的功能。对 Cavetto 尤其如此：“可插拔”若被模型解释为动态插件、注册中心、多后端兼容，将错误扩大需求；应使用已确认的“源码级可替换性”及必要非目标和验证，而非仅替换成另一个含糊名词。
+5. 优化目标是更小的有效上下文、更好的结果、更快的实际交付和更稳健的功能。衡量完整交付而非仅文本长度、上下文注入次数或模型自述；不能为了压缩移除必要行为、禁止项、安全边界、性能要求或独立验收。主张的是**面向模型的语义编码**，不是无损数据压缩、通用程序恢复或模型已永久记住项目知识。
+
+### 12.2 第一轮实测：固定项目版本、独立生成和确定性验收
+
+使用四个完整的小型 JS package entry point；从固定版本获取原始源码、测试和许可证。原始文件核验 Git blob SHA；生成模型仅看任务提示与固定格式/隔离指令，不提供原源码、测试、其他试次或网络检索。Codex CLI 在独立空临时目录执行，每次独立上下文，推理 effort 为 low，使用当时 CLI 默认模型（JSON 结果未提供可确认的精确底层模型标识）；20 次正式生成（5 种策略 × 4 项目，各 1 次），另有一项独立 pilot。并发限定为 2；首批远端输出连接丢失的运行不计入，正式结果以持久化重跑为准；生成代码均在本地独立验收，不在生成环境执行。所有正式结果均无工具调用事件。
+
+| 项目/固定版本 | 原源码 Token | 上游测试断言 | 固定种子额外差分用例 |
+|---|---:|---:|---:|
+| [is-number 7.0.0](https://github.com/jonschlinkert/is-number/tree/7.0.0) | 113 | 111 | 1,540 |
+| [escape-string-regexp 5.0.0](https://github.com/sindresorhus/escape-string-regexp/tree/v5.0.0) | 119 | 3 | 1,067 |
+| [decamelize 6.0.0](https://github.com/sindresorhus/decamelize/tree/v6.0.0) | 545 | 35 | 2,055 |
+| [leven 4.0.0](https://github.com/sindresorhus/leven/tree/v4.0.0) | 490 | 14 | 4,514 |
+| **合计** | **1,267** | **163** | **9,176** |
+
+参考实现全部通过。原始 test.js 保持不变；为了脱离 npm 安装，使用仅覆盖上述同步断言接口的 AVA/Mocha 兼容适配器执行，故不能称为完整 upstream npm build/lint/CI 通过。额外差分测试覆盖 Unicode、代理项、特殊标点、空值/非法输入、数值格式、分隔符与选项、固定种子字符串组合；错误按异常类型比较，不保证消息逐字一致。有限测试不证明全域语义等价。源文件长度包含源码注释和许可证声明等原有文本。
+
+| 任务提示策略 | is-number | escape-string-regexp | decamelize | leven | 两套测试全通过 |
+|---|---:|---:|---:|---:|---:|
+| A：项目名＋版本 | 8 PASS | 10 PASS | 9 PASS | 7 PASS | 4/4 |
+| B：抽象概念 | 10 PASS | 14 FAIL | 14 FAIL | 7 PASS | 2/4 |
+| C：高密度技术词汇（不引用项目名） | 18 PASS | 26 PASS | 47 FAIL | 22 PASS | 3/4 |
+| D：项目引用＋关键残余约束 | 23 PASS | 27 PASS | 35 PASS | 27 PASS | 4/4 |
+| E：较完整自然语言需求 | 115 PASS | 99 PASS | 163 FAIL | 105 PASS | 3/4 |
+
+表中 Token 为任务文本计量（统一 o200k_base，不是假称模型专用 tokenizer/实际 provider token）。PASS 必须同时通过该项目的原始断言及额外差分测试。正式 20 次中 16 次两套测试均通过；A/D 均 4/4，仅表示此次四个小项目各单次通过，不是跨模型、跨项目或重跑概率为 100%。
+
+- A 总任务文本 34 Token，相对原源码 1,267 Token 减少约 97.3%；加所有共同指令后的完整用户 Prompt 为 158 Token。该结果可能依赖模型在预训练中见过热门包及其公共行为，不能等同于将这些源码无损压缩到 34 Token。
+- D 总任务文本 112 Token，E 为 482 Token（D 少约 76.8%），此次 D 全通过 4/4，E 为 3/4。长描述仍可能遗漏关键边界；短引用也可能产生跨版本解释或过度推断。
+- A/D/E 的生成 wall time 中位数分别为 10.895s / 9.989s / 10.282s；小样本未证明短提示必然生成更快。A/E 实际 CLI API 输入 token 平均约 13,874 / 13,986，固定工具/系统上下文巨大，减任务 Token 不等于同比减少完整推理成本。
+- 独立 pilot 的仅 `is-number@7.0.0` 引用也通过 111/111 + 1,540/1,540；其共同指令略不同，单列 pilot，不能把它冒充正式同条件重复次数。
+
+### 12.3 失败案例：什么信息不能用短概念替代
+
+| 策略/项目 | 上游通过 | 额外差分通过 | 实际观察 |
+|---|---:|---:|---|
+| B / escape-string-regexp | 1/3 | 219/1,067 | “Unicode regex literal escape” 激活了更广的转义语义，类似较新的 RegExp.escape，错误转义原固定版本保留的前导 ASCII/空白等。引用、标准名及版本有实质影响。 |
+| B / decamelize | 14/35 | 443/2,055 | 通用 camelCase/PascalCase→snake_case 概念不足以描述 Unicode、缩写、选项及其边界。 |
+| C / decamelize | 33/35 | 1,867/2,055 | 高密度词汇仍未完全表达原项目的具体选项语义，不能仅以技术术语密度判定完整性。 |
+| E / decamelize | 35/35 | 1,899/2,055 | 较长描述通过全部上游测试，但漏掉自定义 separator 含 `$&`、`$1`、`$$` 等的旧版替换串行为；模型生成的 literal separator 不同于固定版实际行为。该差异是确定性兼容结果，不代表应把原项目的所有偶然实现 quirks 定为新产品规范。 |
+
+该结果提醒：需求有歧义时，应先明确契约与非目标；使用确定性边界测试，而不是因大多数输入通过就宣称一致。与 Cavetto 的正式契约/当前实现/候选不同：偶然现行行为不能自行升格为承诺，也不能为了简化而无授权破坏真正公共承诺。
+
+### 12.4 本地性能微基准：功能通过不等于实现质量一致
+
+`leven` 的 B 类仅任务文本 `Levenshtein edit distance.`（7 Token），通过 14 上游断言及 4,514 条额外差分用例，但未采用原项目的公共前后缀裁剪；A 类 `leven@4.0.0` 亦为 7 Token，却产生包含该优化的实现。对公共长前后缀用例执行五轮本地微基准（Node v24.24.0，分别记录各轮、取 per-call 中位数，另有无关字符串负载）：
+
+| `leven` 实现 | 任务 Token | 长公共前后缀场景中位 ms/call |
+|---|---:|---:|
+| 原项目 | 490（源码） | 0.119 |
+| A：版本化项目引用 | 7 | 0.015 |
+| B：概念描述 | 7 | 38.612 |
+| C：高密度技术词汇 | 22 | 36.590 |
+| D：引用＋关键约束 | 27 | 0.107 |
+| E：完整需求 | 105 | 0.010 |
+
+各生成实现的该项目功能测试通过。此场景的真实数量级差异说明相同任务 Token 数不等于相同语义或算法选择；微小用时受 JIT、计时分辨率及运行负载影响，不能把具体倍率作为稳定性能承诺，不能泛化到所有输入。功能、算法复杂度、性能、资源消耗、架构正确性应分开验证；性能要求本身若是验收的一部分，不得在反推时被遗漏。
+
+### 12.5 复现所用任务提示（保留原样，供对照而非项目指令）
+
+固定共同指令模板（项目指定 ESM default export / CommonJS module.exports，格式按下面 JSON 中 format；{description} 仅替换对应策略文本）：
+
+```text
+Return only standalone JavaScript source ({format}). Do not use tools, read files, search, import dependencies, or run commands. Implement: {description}
+```
+
+以下是正式 20 个任务文本，未将任何一个失败结果用事后改写的提示冒充。
+
+```json
+{
+  "escape-string-regexp": {
+    "format": "ESM default export",
+    "reference": "escape-string-regexp@5.0.0",
+    "concept": "Escape literal text for ECMAScript RegExp, including Unicode mode.",
+    "dense": "ECMAScript Unicode-safe literal regex escape; metacharacters backslash, hyphen hex 2d, reject nonstrings.",
+    "hybrid": "escape-string-regexp@5.0.0; Unicode/PCRE-safe hyphen \\x2d; reject nonstrings.",
+    "verbose": "Implement a function that accepts a string and returns the escaped string. Prefix regular expression special characters (backslash, vertical bar, curly braces, parentheses, square brackets, caret, dollar, plus, asterisk, question mark and period) with a backslash. Replace every hyphen with a lowercase hexadecimal escape \\x2d so the output is valid both inside and outside character classes and when the Unicode flag is used. Leave all other characters unchanged. Throw TypeError for a non-string argument."
+  },
+  "is-number": {
+    "format": "CommonJS module.exports",
+    "reference": "is-number@7.0.0",
+    "concept": "Predicate for finite numbers or JavaScript numeric strings.",
+    "dense": "Finite number OR nonblank primitive string with finite Number() coercion; reject all others.",
+    "hybrid": "is-number@7.0.0; finite primitive numbers and nonblank finite Number-coercible strings only.",
+    "verbose": "Implement a boolean predicate. Return true for a primitive number if it is finite. For a primitive string, first check that trimming Unicode whitespace does not produce an empty string and then determine whether the JavaScript Number conversion of the complete string is finite. This includes decimal and exponent notation and JavaScript hexadecimal, binary and octal strings; reject invalid suffixes, NaN and both infinities. Always return false for every other JavaScript type, including null, undefined, booleans, arrays, objects, boxed primitives, symbols and bigints; do not coerce them."
+  },
+  "decamelize": {
+    "format": "ESM default export",
+    "reference": "decamelize@6.0.0",
+    "concept": "Unicode camelCase/PascalCase to snake_case, acronym-aware.",
+    "dense": "Unicode Ll/digit→Lu and acronym→titlecase splitting; options separator='_', preserveConsecutiveUppercase=false; preserve Lu/digit runs, lowercase isolated capitals (except length<2); retain other chars; string types required.",
+    "hybrid": "decamelize@6.0.0; Unicode acronym boundaries; options separator='_', preserveConsecutiveUppercase=false; preserve uppercase/digit runs, single-char exception.",
+    "verbose": "Implement converting camelCase and PascalCase strings to separated words. Accept text and an optional object with separator defaulting to underscore and preserveConsecutiveUppercase defaulting to false. Throw TypeError when text or separator is not a primitive string. For length less than two, return unchanged if preserving consecutive uppercase, otherwise lowercase. First split the boundary between a Unicode lowercase letter or a digit and a following Unicode uppercase letter. If not preserving uppercase, split the last uppercase letter of an uppercase run when followed by lowercase letters, then lowercase the entire result. If preserving uppercase, lowercase isolated uppercase letters that are not adjacent to uppercase letters or digits, leaving uppercase runs and digits intact; then separate an uppercase run from a following capitalized word and lowercase that word. Leave existing separators and punctuation intact; handle empty or custom separators."
+  },
+  "leven": {
+    "format": "ESM default export",
+    "reference": "leven@4.0.0",
+    "concept": "Levenshtein edit distance.",
+    "dense": "Unit-cost Levenshtein distance on UTF-16 code units; O(min(m,n)) auxiliary memory.",
+    "hybrid": "leven@4.0.0; UTF-16 code-unit Levenshtein, rolling DP, trim common prefix/suffix.",
+    "verbose": "Accept two strings and return the minimum number of single UTF-16 code unit insertions, deletions or substitutions needed to transform the first into the second. All three edit operations have unit cost; transposition is not a single edit. Return zero for identical strings, and the length of the other when one is empty. Compare JavaScript UTF-16 code units rather than Unicode code points or grapheme clusters. Implement dynamic programming using only a row proportional to the shorter string; eliminate equal prefixes and suffixes to improve performance."
+  }
+}
+```
+
+原始可复现实验交付物（用户已保存，不作为仓库内文件，也不公开私人会话、账号或完整模型日志）：`Semantic-Prompt-Reconstruction-Round1-20261224.zip`。其中 `upstream/`（原始版本、tests、许可与 provenance）、`prompts.json`、`token-counts.json`、`results/trials.jsonl`（独立生成代码和 usage）、`results/evaluated.json` / `summary.csv`（实际判定）、`results/leven-perf*.jsonl`（微基准各轮）、`evaluate.mjs` / `differential.mjs` / `evaluate_results.py` / `leven-perf.mjs`（验证器）可用于复核；`minimax_benchmark.py` 已编写、语法检查和 dry-run 验证。MiniMax 独立复验尚未取得可用授权调用入口，未运行模型、无 MiniMax 成绩；不得替代、模拟或把 Codex 数据算作 MiniMax。下一轮应按同一用例、同一 A–E 提示及明确模型版本复验，正式记录实际 token、工具调用、完成质量和多次独立生成稳定性。
+
+### 12.6 对 Cavetto 的候选启示：从权威语义生成高信息密度任务上下文
+
+不新增一套独立知识库、模板系统、产品 AI 运行时或未经验证的 Prompt 编译器。先将“编译”理解为候选**知识表达/任务上下文转换过程**，复用 §5–7 已有规范、术语、目录、测试、查询入口和精确版本引用，优先手工与现有脚本验证是否有效。
+
+```text
+权威：目标 / 非目标 / 概念 / 所有者 / 公共语义 / 现行版本 / 证据
+  ↓ 任务定位与真实需求、基线、相关契约、性能/资源/安全要求
+相关概念及精确引用 + 与默认/参考实现的残余差异 + 不可省略的硬边界
+  ↓ 在当前模型中验证是否具体、可找到、可理解，不盲目删除信息
+最小有效任务上下文 + 必要代码/查询入口 + 独立验收（可按需展开）
+  ↓ 独立生成 / 实际实现 / 测试 / 责任与状态权威审计 / 性能验收
+验证失败 → 定位具体歧义或遗漏，补足最小事实；成功才考虑删除冗余与重跑
+```
+
+- **权威与表达分层。** 保留模型无关、唯一来源、可追溯的产品语义；短 Prompt 只是从这些事实导出的当前模型上下文。模型无法凭术语准确理解时，按需展开原文，不因曾有一个模型成功就删除权威文档或行为证明。真实需求、约束、公共契约、性能预算、证据不能由术语猜测替代。
+- **词语本身是变量。** “源码级可替换性”配合“单一现行选型；非动态插件、非多后端兼容层；除非真实需求明确授权”比抽象“可插拔”更贴近用户要求。采用真实责任边界术语（应用拥有业务 / Core 协调 / 宿主提供通用机制）、现有契约 ID、版本、依赖和测试入口；警惕类似行业术语可能唤起别的架构默认值。版本化引用只承载明确参考意图，不自动拉入包或增加依赖。
+- **残余差异与不变式。** 只引用已知算法/项目不等于 Cavetto 需求。补上与参考不同的语义、唯一授权/状态权威、JS/TS 业务归属、已选实现、六端差异、生命周期、错误/取消、真实输入输出、性能硬要求及原有反例。安全与正式合入门禁不参与删除优化；由可执行校验和独立审查承担能机械证明的部分。
+- **按需用上下文而非强制全读。** 利用现有 product catalog、docs_catalog.py、相关源代码与确定性测试，生成或查找最小相关视图；允许查不到或多义时回退至原始权威，并记录真实加载和查询。先验证术语/引用确实减少理解错误、查找和返工；不先设计额外复杂机制。
+- **跨模型、跨任务、长上下文验证。** 将词语/概念/参考引用的编码方案视为独立 treatment，与 §10 的 N0–N3（入口、查询、hook）渐进实验分开；同一 exact BASE、同一任务需求、同一已确认语义、安全和验收预算，不让某组暗中拥有正确答案或更宽松门禁。使用 WebDAV / 跨应用授权 / UTF-8 picker 三个真实任务的同样独立判定；先重复小型 A–E 筛选，允许无效果即淘汰。对新模型、私有项目术语、未曾见过的功能、长上下文及恢复情形分别记录，不能由热门 npm 包样本直接外推。
+- **目标函数是有质量下限的交付成本，而非最少 token 的竞赛。** 统计每次完整模型输入/输出及可核实 token、提示长度和实际载入内容、生成 wall time、真实执行/回归测试时间、重试/返工次数、完成率、确认漂移、缺陷/误拦截、净修改范围、算法/资源和最终端到端验收。报告失败、未知、版本差异和真实环境阻塞。仅满足质量与安全边界，再比较 Pareto 前沿；最短可行提示是特定模型和任务的**观测上界**，不是已证明的全局最小值。
+- **最小充分落地。** 只有当真实对照支持改进，才按 §9 R6 将胜出的必要表述、导航与检查并回唯一现行来源；不得将实验输出、本 RFC 或大段统计常驻加载，亦不得让生成提示或测试改变产品核心边界。先测试、独立裁决、正式 CI，合入仍须另行授权。
+
+本节补充的是术语/概念/模型先验知识及提示编码这一独立研究变量，并记录真实实验和负例，不改变 §9–10 已规划的 Cavetto 架构及知识重建范围。原始外部试验完成；MiniMax、Cavetto 真实任务应用、跨模型泛化、最短边界与长期复用效果均仍待独立验证。
+
