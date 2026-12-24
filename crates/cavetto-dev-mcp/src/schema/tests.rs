@@ -81,7 +81,13 @@ fn replay_accepts_sequence_maps_and_rule_lists() {
         let choices = &schema["properties"]["overrides"]["oneOf"];
         assert_eq!(choices[0]["type"], "object", "{name}");
         assert_eq!(choices[0]["additionalProperties"], true);
-        assert_eq!(choices[1], json!({"type":"array","items":{}}));
+        assert_eq!(choices[0]["patternProperties"]["^(0|[1-9][0-9]*)$"], json!({}));
+        assert_eq!(choices[1]["type"], "array");
+        let rule = &choices[1]["items"];
+        assert_eq!(rule["type"], "object");
+        assert_eq!(rule["required"], json!(["rec_seq"]));
+        assert_eq!(rule["properties"]["rec_seq"], json!({"type":"integer","minimum":0}));
+        assert_eq!(rule["properties"]["payload"], json!({}));
     }
 }
 

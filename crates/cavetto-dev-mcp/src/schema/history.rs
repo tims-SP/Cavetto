@@ -48,8 +48,9 @@ fn ingest() -> Value {
 fn replay_overrides() -> Value {
     json!({"oneOf":[
         {"type":"object","additionalProperties":true,
-            "description":"Replacement payloads keyed by recording sequence number."},
-        array(json!({}))
+            "patternProperties":{"^(0|[1-9][0-9]*)$":{}},
+            "description":"Decimal sequence keys replace payloads. Other keys are retained as branch metadata only."},
+        array(object(json!({"rec_seq":uint(), "payload":{}}), &["rec_seq"]))
     ]})
 }
 
