@@ -34,6 +34,7 @@ def drive(options, env, *, host, cli, storage, **_):
         view.node("book-passage", "Bravo third")
         reading("book-select", "book-passage", "Alpha second")
         reading("book-larger", "book-size", "20 px")
+        reading("book-theme", "book-theme", "Page · Paper")
         reading("book-page-next", "book-passage", "Alpha third")
         reading("book-page-prev", "book-passage", "Alpha second")
         reading("book-bookmark", "book-bookmark", "Remove bookmark")
@@ -49,6 +50,8 @@ def drive(options, env, *, host, cli, storage, **_):
     with view.session():
         view.click("nav-books", "book-passage", "Bravo third")
         view.node("book-bookmark", "Remove bookmark")
+        view.node("book-size", "20 px")
+        view.node("book-theme", "Page · Paper")
         absent("book-remove-confirm")
         view.snapshot("without-original")
     (storage / "parked").rename(original)
