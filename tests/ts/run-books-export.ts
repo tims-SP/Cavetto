@@ -56,6 +56,34 @@ for (const mismatch of [false, null]) {
       excerpts: rows.map(row => ({ ...row, matchesCurrent: row.revision === book.current.revision ? true : mismatch })),
     };
   }
+  // A saved copy may be open while the user picks a quotation from its
+  // source. Native and Web report different values for the unrelated book.
+  const reader = openBooks();
+  const earlier = { ...first, passage: 2, text: "First quotation" };
+  const later = { ...first, index: 17, passage: 3, text: "Last quotation" };
+  const original = { ...a.shelf, passages: 3 };
+  const loaded = (book: typeof a, selections: Entry[]) => ({
+    ...snapshot(book, selections), shelf: [original, b.shelf],
+    current: { ...book.current, passages: book === a ? 3 : 1 },
+  });
+  reader.message("state", loaded(b, [earlier, later]));
+  assert.equal(reader.click("book-export"), null);
+  reader.click("excerpt-pick-0");
+  assert.equal(reader.click("book-excerpt-return"), null);
+  assert.deepEqual(reader.click("book-excerpt-open"), { action: "books_select", id: a.shelf.id });
+  reader.message("state", loaded(a, [earlier, later]));
+  assert.deepEqual(reader.click("book-excerpt-return"),
+    { action: "books_locate", id: a.shelf.id, revision: a.current.revision, position: 1 });
+  checkExport(reader, earlier);
+  reader.message("state", loaded(b, [earlier, later]));
+  reader.click("excerpt-pick-0");
+  assert.deepEqual(reader.click("book-excerpt-open"), { action: "books_select", id: a.shelf.id });
+  const changed = loaded(a, [earlier]);
+  changed.excerpts[0]!.matchesCurrent = false;
+  reader.message("state", changed);
+  assert.equal(reader.click("book-excerpt-return"), null);
+  assert.equal(reader.click("book-export"), null);
+
   const app = openBooks();
   app.message("state", snapshot(a, [first, other]));
   checkExport(app, first);

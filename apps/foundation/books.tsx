@@ -185,14 +185,23 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
   const excerptCount = createMemo(() => excerpts().length);
   // A raw book ID can survive a TXT/Markdown replacement. Scope manual
   // selection to the parsed book and keep the provider's original index.
-  const selectionScope = createMemo<string | undefined>(previous => {
+  // Open source first restores the book checkpoint. Carry only the locator
+  // across that response, and only pin a quotation the host checked there.
+  let openingSource: { id: string; revision: string; index: number; passage: number; key: string | undefined } | undefined;
+  const selectionScope = createMemo<{ scope: string; pin: number | undefined } | undefined>(previous => {
     const current = state().current;
-    return excerptCount() ? JSON.stringify([current?.id, current?.revision, excerptCount()]) : previous;
+    const opening = openingSource;
+    openingSource = undefined;
+    if (!excerptCount()) return previous;
+    const scope = JSON.stringify([current?.id, current?.revision, excerptCount()]);
+    if (previous?.scope === scope) return previous;
+    const match = opening && current?.id === opening.id && current.revision === opening.revision
+      ? excerpts().find(note => note.index === opening.index && note.key === opening.key &&
+          note.passage === opening.passage && note.revision === opening.revision && note.matchesCurrent === true)
+      : undefined;
+    return { scope, pin: match?.index };
   });
-  const [pinnedIndex, pinIndex] = createSignal<number | undefined>(() => {
-    selectionScope();
-    return undefined;
-  });
+  const [pinnedIndex, pinIndex] = createSignal<number | undefined>(() => selectionScope()?.pin);
   const preferredNote = createMemo(() => {
     const current = state().current;
     const items = excerpts();
@@ -255,11 +264,11 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     if (!note?.revision || !/^[0-9a-f]{64}$/.test(note.revision) || !Number.isSafeInteger(note.passage)) return;
     const matches = state().shelf.filter(entry => entry.context === note.revision);
     const source = matches[0];
-    if (source?.id === state().current?.id && note.revision !== state().current?.revision) return;
-    if (matches.length !== 1 || !source || !Number.isSafeInteger(source.passages)
-      || source.context !== note.revision || note.matchesCurrent === false
-      || (source.id === state().current?.id && state().current?.revision && state().current?.revision !== note.revision)
-      || note.passage < 1 || note.passage > source.passages) return;
+    if (matches.length !== 1 || !source || source.missingCopy ||
+        !Number.isSafeInteger(source.passages) || note.passage < 1 || note.passage > source.passages) return;
+    // matchesCurrent describes the open book, not other shelf entries.
+    const current = state().current;
+    if (source.id === current?.id && (current.revision !== note.revision || note.matchesCurrent === false)) return;
     return source;
   });
   // Opening a highlighted book changes the reading context without moving
@@ -270,6 +279,13 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     // Open the saved checkpoint first. Only the returned Host state can
     // tell us the correct delta for a subsequent Go to passage action.
     request("books_select", { id: source.id });
+  }
+  function openExcerptSource() {
+    const note = selectedNote();
+    const source = excerptSource();
+    if (!note?.revision || !source || source.id === state().current?.id) return;
+    openingSource = { id: source.id, revision: note.revision, index: note.index, passage: note.passage, key: note.key };
+    openBook(source);
   }
   function excerptPosition() {
     const current = state().current;
@@ -556,7 +572,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
                     <Action id="book-excerpt-next" compact onClick={() => moveNote(1)}>Next excerpt</Action>
                   </Show>
                   <Show when={excerptSource() && excerptSource()?.id !== state().current?.id}>
-                    <Action id="book-excerpt-open" compact onClick={() => openBook(excerptSource())}>Open source book</Action>
+                    <Action id="book-excerpt-open" compact onClick={openExcerptSource}>Open source book</Action>
                   </Show>
                   <Show when={excerptPosition() !== undefined}>
                     <Action id="book-excerpt-return" compact onClick={() => jump(excerptPosition())}>Go to passage</Action>
