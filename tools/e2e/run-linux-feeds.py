@@ -3,6 +3,7 @@
 import argparse
 from contextlib import contextmanager
 import hashlib
+from importlib import import_module
 import json
 from pathlib import Path
 import shutil
@@ -16,6 +17,7 @@ from manager_x11 import (button_text, choose, has_phrase, manager_buttons, porta
 from project_sdk import require, sha256, until
 from project_x11 import X11, ocr
 
+read_reference_ids = import_module("run-linux-board-references").read_reference_ids
 
 TITLE = "Autumn harvest"
 BODY = "Fresh apples at the market."
@@ -205,8 +207,15 @@ class Reader:
         self.frame(phase + "-original", TITLE, BODY, absent=ARTICLES[5])
         boards = list((self.root / "profile").rglob("board.json"))
         digest = hashlib.sha256(f"{TITLE}\n\n{BODY}\n".encode()).hexdigest()
-        require(len(boards) == 1 and json.loads(boards[0].read_bytes()) == [digest],
-                "Expected only the original fifth article on Board")
+        require(len(boards) == 1, "Expected one private Board index")
+        raw = boards[0].read_bytes()
+        # This fresh profile collected the article in the current release.
+        # Require a v2 document and check every field against the original export.
+        require(raw.lstrip().startswith(b"{"), "Expected a new Board document, not a legacy index")
+        read_reference_ids(raw, [digest], phase)
+        fingerprint = hashlib.sha256(raw).hexdigest()
+        require(self.report.setdefault("boardDocumentSha256", fingerprint) == fingerprint,
+                "Reopening the reordered feed changed the Board index")
         self.report.setdefault("boardReferences", {})[phase] = digest
 
     def reorder(self):
