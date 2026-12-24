@@ -69,7 +69,10 @@ impl Workspace {
         provider: &Subject,
     ) -> Result<Option<Pending>, &'static str> {
         let Some(mounts) = &self.signed_save else {
-            return Ok(None);
+            return match self.access.requires_save_registration() {
+                Some(false) => Ok(None),
+                _ => Err(DENIED),
+            };
         };
         let board = mounts.board(&self.core, runtime).map_err(|_| DENIED)?;
         let files = mounts
