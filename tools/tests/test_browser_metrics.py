@@ -48,6 +48,24 @@ class TestBrowserMetrics(unittest.TestCase):
         self.assertIsNone(browser_metrics.process_rss_kib(2**31 - 1))
         self.assertIsNone(browser_metrics.process_tree_rss_kib(2**31 - 1))
 
+    def test_darwin_tree_uses_one_numeric_sample_without_unrelated_processes(self):
+        rows = "  10  9  80\n 11 10 15\n 12 11 4\n 13 9 16\n invalid row\n"
+        with patch.object(sys, "platform", "darwin"), patch(
+            "subprocess.check_output", return_value=rows
+        ) as sample:
+            self.assertEqual(browser_metrics.process_tree_rss_kib(10), 99)
+            sample.assert_called_once()
+            self.assertEqual(browser_metrics.process_rss_kib(10), 80)
+            self.assertEqual(set(browser_metrics.process_tree_pids(10)), {10, 11, 12})
+            self.assertIsNone(browser_metrics.process_tree_rss_kib(19))
+
+    def test_darwin_failed_sample_has_no_memory_value(self):
+        with patch.object(sys, "platform", "darwin"), patch(
+            "subprocess.check_output", side_effect=OSError("unavailable")
+        ):
+            self.assertIsNone(browser_metrics.process_tree_rss_kib(os.getpid()))
+            self.assertIsNone(browser_metrics.process_rss_kib(os.getpid()))
+
 
 class TestWebMetricCells(unittest.TestCase):
     def _cell(self, **overrides):
