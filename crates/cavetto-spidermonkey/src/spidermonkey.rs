@@ -385,6 +385,11 @@ unsafe extern "C" fn track_rejection(
 }
 
 pub(crate) enum Input {
+    #[cfg(not(target_os = "wasi"))]
+    Admission {
+        argument: String,
+        delivery: Box<crate::native::Delivery>,
+    },
     #[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
     PickerEvents(String),
     Events(String),
@@ -572,6 +577,20 @@ pub(super) fn run(
             let install_callback = !state.isolated();
             #[cfg(all(target_os = "wasi", not(feature = "devtools")))]
             let install_callback = state.storage.is_some();
+            #[cfg(not(target_os = "wasi"))]
+            if state.host.as_ref().is_some_and(|host| host.confirmed_install)
+                && api::JS_DefineFunction(
+                    cx,
+                    global,
+                    c"__cavettoReadAdmissionResult".as_ptr(),
+                    Some(read_admission),
+                    1,
+                    0,
+                )
+                .is_null()
+            {
+                return Err(exception(cx));
+            }
             if install_callback
                 && api::JS_DefineFunction(
                     cx,
@@ -1084,6 +1103,16 @@ pub(super) fn run(
                 result.handle_mut(),
             )
             .and_then(|_| value_string(cx, result.handle())),
+            #[cfg(not(target_os = "wasi"))]
+            Input::Admission { argument, delivery } => {
+                let host = state.host.as_ref().ok_or("missing task recipient")?;
+                host.delivery.set(Some(delivery));
+                let reply = call(cx, global, c"__cavettoReceive", &argument, result.handle_mut());
+                // Close before result coercion, Promise jobs, inspector updates
+                // or any later message, including when the listener threw.
+                host.delivery.set(None);
+                reply.and_then(|_| value_string(cx, result.handle()))
+            }
             Input::Call { name, argument } => {
                 call(cx, global, name, &argument, result.handle_mut()).and_then(|_| {
                     // Resume a suspended Node timer batch only after the previous
@@ -1266,6 +1295,33 @@ unsafe extern "C" fn emit(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> b
     };
     // SAFETY: JSAPI calls this native function with a live context, argv
     // pointer, and argument count valid for the duration of the call.
+    unsafe { callback(cx, argc, vp, handler) }
+}
+
+#[cfg(not(target_os = "wasi"))]
+// SAFETY: A signed VM registers this native entry with the JSAPI callback ABI.
+// The shared trampoline checks the live context and contains panics.
+unsafe extern "C" fn read_admission(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+    let handler = |state: &State, cx: &mut JSContext, args: &CallArgs| -> Result<(), String> {
+        let host = state.host.as_ref().ok_or("missing application host")?;
+        #[cfg(feature = "devtools")]
+        let paused = state.debug.as_ref().is_some_and(|debug| debug.is_paused_flag());
+        #[cfg(not(feature = "devtools"))]
+        let paused = false;
+        let payload = if argc == 1 && state.active.get() && !paused {
+            string_arg(cx, args, 0).ok()
+        } else {
+            None
+        };
+        let reply = host.read_delivery(payload.as_deref());
+        // SAFETY: the native call owns this live return slot.
+        let out = unsafe { mozjs::rust::MutableHandle::from_raw(args.rval()) };
+        if !new_js_string(cx, &reply, out) {
+            return Err("cannot encode task result".into());
+        }
+        Ok(())
+    };
+    // SAFETY: JSAPI supplies the context and argument vector for this invocation.
     unsafe { callback(cx, argc, vp, handler) }
 }
 
@@ -2026,7 +2082,7 @@ unsafe extern "C" fn structured_clone(cx: *mut RawJSContext, argc: u32, vp: *mut
         )
     }
 }
-#[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+#[cfg(not(target_os = "wasi"))]
 fn new_js_string(cx: &mut JSContext, text: &str, mut out: mozjs::rust::MutableHandleValue) -> bool {
     let units: Vec<u16> = text.encode_utf16().collect();
     // SAFETY: `cx` is live and `units` remains allocated for the call; the

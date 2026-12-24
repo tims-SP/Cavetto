@@ -2,6 +2,8 @@
 use super::node_server::{NodeServer, LISTEN_CAPABILITY, UNIX_LISTEN};
 #[cfg(feature = "node-compat")]
 use super::node_tasks::{NodeTasks, DNS_CAPABILITY, FS_CAPABILITY};
+mod admission;
+pub(crate) use admission::Delivery;
 mod picker;
 mod worker_limits;
 use super::spidermonkey::{self, Input, Worker};
@@ -71,7 +73,8 @@ pub struct InputDispatchReceipt {
 pub(super) struct Host {
     pub(super) gc_heap_bytes: u32,
     execution: Execution,
-    confirmed_install: bool,
+    pub(super) confirmed_install: bool,
+    pub(super) delivery: std::cell::Cell<Option<Box<Delivery>>>,
     #[cfg(feature = "node-compat")]
     pub(super) node: Option<std::cell::RefCell<NodeHost>>,
 }
@@ -1269,6 +1272,7 @@ impl Runtime {
                 .copied()
                 .unwrap_or(spidermonkey::APP_GC_HEAP_BYTES),
             execution: endpoint,
+            delivery: Default::default(),
             confirmed_install: matches!(&sandbox_dir, AppStorage::Signed(_, app) if !app.needs_confirmation),
             #[cfg(feature = "node-compat")]
             node,
