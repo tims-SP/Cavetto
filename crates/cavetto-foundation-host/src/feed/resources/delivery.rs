@@ -258,7 +258,6 @@ impl Workspace {
         if response.status != 200
             || response.truncated
             || response.bytes_read != response.body.len()
-            || response.body.contains('\u{fffd}')
         {
             return Err(UNAVAILABLE.into());
         }

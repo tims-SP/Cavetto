@@ -298,7 +298,8 @@ impl AppGateway {
     /// The worker returns a held response to the trusted host.
     ///
     /// # Errors
-    /// Rejects the same conditions as [Self::read_confirmed_http].
+    /// Rejects the same conditions as [Self::read_confirmed_http] and
+    /// incomplete or invalid UTF-8 before the original bytes are discarded.
     pub fn read_confirmed_http_for_delivery(
         &self,
         generation: &str,
@@ -306,7 +307,10 @@ impl AppGateway {
         resource: &str,
     ) -> Result<HeldHttpResponse, ConfirmedReadError> {
         self.read_for_delivery_with(generation, request, resource, |spec, register| {
-            self.request_http_with_registration(generation, spec, register)
+            let admission = self.admitted(generation, CAP_NET_HTTP)?;
+            self.network.execute_text(
+                &self.ctx, spec, admission, register, crate::network::ResponseText::Utf8,
+            )
         })
     }
 

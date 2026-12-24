@@ -174,6 +174,23 @@ impl Drop for NetworkGateway {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum ResponseText {
+    Lossy,
+    Utf8,
+}
+
+impl ResponseText {
+    fn decode(self, bytes: Vec<u8>) -> Result<String, String> {
+        match String::from_utf8(bytes) {
+            Ok(text) => Ok(text),
+            Err(error) if matches!(self, Self::Lossy) =>
+                Ok(String::from_utf8_lossy(error.as_bytes()).into_owned()),
+            Err(_) => Err("Expected a UTF-8 response".into()),
+        }
+    }
+}
+
 impl NetworkGateway {
     pub fn new(
         permissions: Arc<DynamicPermissionEngine>,
@@ -389,6 +406,17 @@ impl NetworkGateway {
         admission: impl Sized,
         on_registered: impl FnOnce(uuid::Uuid) -> Result<(), String>,
     ) -> Result<HttpResponseData, String> {
+        self.execute_text(ctx, spec, admission, on_registered, ResponseText::Lossy)
+    }
+
+    pub(crate) fn execute_text(
+        &self,
+        ctx: &ExecutionContext,
+        spec: HttpRequestSpec,
+        admission: impl Sized,
+        on_registered: impl FnOnce(uuid::Uuid) -> Result<(), String>,
+        decoding: ResponseText,
+    ) -> Result<HttpResponseData, String> {
         let (id, mut cancelled) = self
             .permissions
             .begin_request(CAP_NET_HTTP, &ctx.generation_id)
@@ -402,7 +430,7 @@ impl NetworkGateway {
         if !matches!(cancelled.try_recv(), Err(tokio::sync::oneshot::error::TryRecvError::Empty)) {
             return Err("network request cancelled".into());
         }
-        let result = self.request(ctx, spec, cancelled);
+        let result = self.request(ctx, spec, cancelled, decoding);
         if !registration.finish() {
             return Err("network request cancelled".into());
         }
@@ -414,6 +442,7 @@ impl NetworkGateway {
         ctx: &ExecutionContext,
         mut spec: HttpRequestSpec,
         mut cancelled: tokio::sync::oneshot::Receiver<()>,
+        decoding: ResponseText,
     ) -> Result<HttpResponseData, String> {
         let deadline = std::time::Instant::now()
             .checked_add(Duration::from_millis(spec.timeout_ms))
@@ -644,8 +673,7 @@ impl NetworkGateway {
                 status: status_u16,
                 final_url_redacted: redacted,
                 bytes_read: buf.len(),
-                body: String::from_utf8(buf)
-                    .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
+                body: decoding.decode(buf)?,
                 truncated,
             });
         }
@@ -668,6 +696,17 @@ mod request_tests {
 
     fn spec(url: String) -> HttpRequestSpec {
         serde_json::from_value(serde_json::json!({"url": url, "method": "GET"})).unwrap()
+    }
+
+    #[test]
+    fn strict_delivery_preserves_literal_replacement_and_rejects_incomplete_utf8() {
+        let literal = "茶�".as_bytes().to_vec();
+        assert_eq!(ResponseText::Utf8.decode(literal).unwrap(), "茶�");
+        // Lossy replacement has the same encoded length as these three
+        // bytes, so comparing lengths after decoding is insufficient.
+        let incomplete = vec![0xf0, 0x9f, 0x8c];
+        assert!(ResponseText::Utf8.decode(incomplete.clone()).is_err());
+        assert_eq!(ResponseText::Lossy.decode(incomplete).unwrap(), "�");
     }
 
     fn accept_request(listener: &TcpListener) -> TcpStream {

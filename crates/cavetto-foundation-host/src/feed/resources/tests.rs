@@ -181,11 +181,11 @@ fn release_resource_delivery_keeps_verified_pages_and_reopens_without_a_network_
     let cache = app.resource_path(url, &app.provider_storage(READER, ())?)?;
     let saved = std::fs::read(&cache).unwrap();
     let atom = fixture(
-        r#"<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>a1</id><title>Second</title><content>Changed</content></entry></feed>"#,
+        r#"<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>a1</id><title type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml">初<b>夏</b>!</div></title><content>Literal �</content></entry></feed>"#,
     );
     begin(&mut app, &mut rt, "blocked")?;
     crate::storage::block_next_replace(&cache);
-    app.resource_event(&mut rt, target, &id, Finish("blocked", Some(&atom)))?;
+    app.resource_event(&mut rt, target, &id, Finish("blocked", Some(&response)))?;
     // The fault injector moves the original aside and puts a directory
     // in the way of the last rename. Remove only that test obstruction.
     let backup = cache.with_extension("backup");
@@ -202,7 +202,7 @@ fn release_resource_delivery_keeps_verified_pages_and_reopens_without_a_network_
     let mut concurrent = saved.clone();
     concurrent.push(b' ');
     std::fs::write(&cache, &concurrent).unwrap();
-    app.resource_event(&mut rt, target, &id, Finish("conflict", Some(&atom)))?;
+    app.resource_event(&mut rt, target, &id, Finish("conflict", Some(&response)))?;
     assert_eq!(std::fs::read(&cache).unwrap(), concurrent);
     assert_eq!(
         text(&app, &format!("{prefix}-refresh-state")).as_deref(),
@@ -214,6 +214,19 @@ fn release_resource_delivery_keeps_verified_pages_and_reopens_without_a_network_
     for (token, body, revision) in [("retry", &atom, 2), ("json", &json_feed, 3)] {
         begin(&mut app, &mut rt, token)?;
         app.resource_event(&mut rt, target, &id, Finish(token, Some(body)))?;
+        let (title, text_body) = if token == "retry" {
+            ("初夏!", "Literal �")
+        } else {
+            ("Third", "Saved page")
+        };
+        assert_eq!(
+            text(&app, "reader-online-article-title").as_deref(),
+            Some(title)
+        );
+        assert_eq!(
+            text(&app, "reader-online-article-body").as_deref(),
+            Some(text_body)
+        );
         assert_eq!(
             app.feed_state()["resourceRecords"]["entries"][0]["snapshot"]["revision"],
             revision
