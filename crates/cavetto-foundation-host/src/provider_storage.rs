@@ -78,7 +78,7 @@ impl Workspace {
         resource: T,
     ) -> Result<AppStorageLease, String> {
         let owner = self.apps.get(&role).ok_or(DENIED)?;
-        if !owns_private_data(role) || owner.subject.app() != APPS[role] {
+        if (!owns_private_data(role) && role != READER) || owner.subject.app() != APPS[role] {
             return Err(DENIED.into());
         }
         self.core
@@ -161,7 +161,12 @@ impl Workspace {
         if reader {
             // Do not inspect Board's storage on behalf of a disconnected Reader.
             let denied = sharing && !self.permits_projection(BOARD);
-            if self.projections.board_denied != denied {
+            let renew = self.feed_has_registrations() && match self.projections.visible.get(&READER) {
+                Some(Projection::Visible(lease)) => !self.current_storage(READER, lease),
+                Some(Projection::Denied(revision)) => self.grant_revision(READER) != Some(*revision),
+                None => true,
+            };
+            if self.projections.board_denied != denied || renew {
                 self.projections.board_denied = denied;
                 self.refresh_reader_appearance(runtime)?;
             }

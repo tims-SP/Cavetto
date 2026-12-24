@@ -39,7 +39,7 @@ use cavetto_scene_mutation::{
 };
 use cavetto_spidermonkey::{Bundle, Runtime, Target};
 use generation::{close_targets, Applications, MediaState, Mounted, Restore, Staged};
-pub use feed::FeedRequest;
+pub use feed::{FeedRequest, ResourceEvent};
 #[cfg(any(target_os = "ios", test))]
 pub use feed::ReaderPoll;
 pub use provider_access::ProviderAccessRequest;
@@ -313,6 +313,11 @@ enum Action {
     ReviewSubscription {
         #[serde(rename = "sourceId")]
         source_id: String,
+    },
+    ReviewSubscriptionSite {
+        #[serde(rename = "sourceId")]
+        source_id: String,
+        allow: bool,
     },
     ConfirmSubscription {
         #[serde(rename = "sourceId")]
