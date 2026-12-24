@@ -391,6 +391,8 @@ impl MountedSaveInputs {
 
 #[cfg(test)]
 mod tests {
+    mod registered;
+
     use super::*;
     use crate::{activate_core_app, install_bundled, save::queue_save, sha256_hex, Folder, READER};
     use serde_json::json;
