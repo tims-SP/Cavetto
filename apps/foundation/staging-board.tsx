@@ -324,7 +324,7 @@ start<BoardState>({ items: [] }, (incoming, request) => {
                     <For each={rowBindings()}>{({entry,cursor})=>(
                       <Show when={entry.id===item()?.id} fallback={
                         <Action id={"board-pick-"+entry.id} fullWidth quiet onClick={()=>windowRequest({kind:"select",id:entry.id},cursor)}>{rowTitle(entry)}</Action>
-                      }><label id="board-list-selected" color={theme().ink}>{rowTitle(entry)}</label></Show>
+                      }><label id="board-selected" color={theme().ink}>{rowTitle(entry)}</label></Show>
                     )}</For>
                   </Show>
                 </Show>

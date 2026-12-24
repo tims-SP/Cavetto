@@ -535,6 +535,7 @@ fn restored_split_view_keeps_independent_article_and_board_selections() -> Resul
     let first = text(&app, "board-title").expect("selected reference");
     let second = text(&app, "article-title").expect("current article");
     assert_ne!(first, second);
+    assert_eq!(text(&app, "board-selected").as_ref(), Some(&first));
     assert_eq!(text(&app, "board-position").as_deref(), Some("2 / 2"));
     let board = app.apps[&BOARD].subject.clone();
     let path = app.core.data_dir(&board)?.join("board.json");
