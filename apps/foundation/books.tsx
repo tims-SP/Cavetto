@@ -36,6 +36,7 @@ interface BookCurrent {
   author: string;
   chapter: string;
   chapterWindow?: unknown;
+  chapterStarts?: unknown;
   position: number;
   passages: number;
   text: string;

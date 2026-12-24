@@ -342,16 +342,6 @@ function chapterAt(record, position) {
   return record.chapters?.findLast(([start]) => start <= position)?.[1] ?? "Section 1";
 }
 
-function chapterWindow(record, position) {
-  const chapters = record.chapters;
-  // Older indexes can lack offsets or have ambiguous ordering. Preserve
-  // ordinary reading without publishing a speculative navigation target.
-  if (!chapters || chapters.length < 2 || chapters[0][0] !== 0 ||
-      chapters.some(([start], index) => index > 0 && chapters[index - 1][0] >= start)) return;
-  const index = chapters.findLastIndex(([start]) => start <= position);
-  return {previous:chapters[index - 1]?.[0] ?? null, start:chapters[index][0], next:chapters[index + 1]?.[0] ?? null};
-}
-
 async function exportData(folder, record) {
   const bytes = new TextEncoder().encode(record.text);
   const sha256 = await digest(bytes);
@@ -3082,7 +3072,6 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       current = {
         id:record.id, revision:record.context, title:record.title, author:record.author || "", chapter:chapterAt(record, position),
         position, passages:record.passages.length, text:record.passages[position] || "",
-        chapterWindow:chapterWindow(record, position),
         bookmarks:marks, annotation:books.annotations?.[record.context]?.[position] ??
           (books.annotations?.[record.id]?.[position] ? {legacyContextUnavailable:true} : null),
         annotationLegacy:!books.annotations?.[record.context]?.[position] && Boolean(books.annotations?.[record.id]?.[position]),
@@ -3130,49 +3119,28 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return null;
   }
   let offeredBooks, recoveryError = "";
-  // View preferences are a small opaque application document. Changing the
-  // page appearance must not rewrite the shelf or rotate its recovery copy.
-  let bookView;
-  async function readBookView() {
-    try {
-      const value = await library.read("books.view.json", undefined, 4096);
-      if (value === undefined || (typeof value === "string" && new TextEncoder().encode(value).length <= 512)) {
-        return {version:1, value:value ?? null};
-      }
-    } catch { /* Keep the original file and allow session-only changes. */ }
-    return null;
-  }
-
-  async function saveBookView({expected, value}) {
-    const actor = vms[6];
-    const valid = () => !closed && actor && actor === vms[6] && !stopped(6) &&
-      booksVisible() && !unavailable.has(indexes.books) && !epubImport;
-    try {
-      if (!valid() || !bookView || bookView.value !== expected || typeof value !== "string" ||
-          new TextEncoder().encode(value).length > 512) throw Error("Invalid view preferences");
-      await library.compareAndStore("books.view.json", expected ?? undefined, value, 4096, valid);
-      if (!valid()) return;
-      bookView = {version:1, value};
-      bookNotice = "View settings saved";
-    } catch {
-      if (!valid()) return;
-      bookView = await readBookView();
-      bookNotice = "Could not confirm view settings. Check the current settings and retry.";
-    }
-  }
-
   async function bookStatePayload() {
     epubOffers = new Map();
     if (!unavailable.has(indexes.books)) {
       const payload = await checkedBooks(books);
       if (payload) {
-        if (bookView === undefined) bookView = await readBookView();
         payload.excerpts = await Promise.all(payload.excerpts.map(async excerpt => ({...excerpt, key: await digest(new TextEncoder().encode(JSON.stringify({title:excerpt.title,chapter:excerpt.chapter,passage:excerpt.passage,revision:excerpt.revision,text:excerpt.text})))})));
         const state = {...payload, status:bookNotice ?? payload.status, epubImportBusy:Boolean(epubImport),
           canCollect:builtinAccess?.allowed("books_collect") === true,
           ...(builtinAccess ? {sharingSetup:{sharing:builtinAccess.allowed("books_collect") ? "allowed" : "review", status:"Review Books to Board in Apps. Only selected excerpts are shared."}} : {})};
-        if (bookView && vms[6].fitsMailbox({message:stateMessage({...state, viewPreferences:bookView})})) {
-          state.viewPreferences = bookView;
+        // Keep optional metadata outside the shelf's admission budget.
+        const starts = books.shelf.find(item => item.id === books.current)?.chapters?.map(pair => pair[0]);
+        if (starts && state.current && vms[6].fitsMailbox({message:stateMessage({
+          ...state, current:{...state.current, chapterStarts:starts},
+        })})) state.current.chapterStarts = starts;
+        // Re-read even after an interrupted publication or a transient read failure.
+        // Only the app interprets the opaque document.
+        const value = await library.read("books.view.json", undefined, 4096).catch(() => null);
+        if (value === undefined || typeof value === "string") {
+          const viewPreferences = {version:1, value:value ?? null};
+          if (vms[6].fitsMailbox({message:stateMessage({...state, viewPreferences})})) {
+            state.viewPreferences = viewPreferences;
+          }
         }
         if (epubRead && !stopped(6)) {
           const candidates = await Promise.all(payload.available.filter(path => supportedImport(path, ["epub"]))
@@ -3747,7 +3715,17 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       bookScan = {id, revision, token, query, offset:0, within:0, snapshot:books};
       requestAnimationFrame(() => { if (!closed && bookScan) wake(); });
     } else if (owner === 6 && action === "store_view_preferences") {
-      await saveBookView(request);
+      const actor = vms[owner], {expected, value} = request;
+      const valid = () => !closed && actor && actor === vms[owner] && !stopped(owner) &&
+        booksVisible() && !unavailable.has(indexes.books) && !epubImport;
+      if (!valid() || (expected !== null && typeof expected !== "string") ||
+          typeof value !== "string" || new TextEncoder().encode(value).length > 512) throw Error("Invalid view document");
+      try {
+        await library.compareAndStore("books.view.json", expected ?? undefined, value, 4096, valid);
+        if (valid()) bookNotice = "View settings saved";
+      } catch {
+        if (valid()) bookNotice = "Could not confirm view settings. Check the current settings.";
+      }
     } else if (owner === 6 && action === "books_cancel_search") {
       bookScan = null;
     } else if (owner === 6 && action === "books_cancel_import") {

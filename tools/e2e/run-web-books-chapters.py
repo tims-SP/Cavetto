@@ -78,6 +78,16 @@ def exercise(chromium, executable, bundle, backend, profile):
         assert current["revision"] != raw, current
         assert record["chapters"] == [[0, PASSAGES[0]], [2, PASSAGES[2]]], record
         assert record["passages"] == PASSAGES, record
+        page.evaluate("click('book-chapter-prev')")
+        current_at(page, book_id, 0)
+        page.evaluate("click('book-chapter-next')")
+        current_at(page, book_id, 2)
+        page.evaluate("click('book-page-next')")
+        current_at(page, book_id, 3)
+        page.evaluate("click('book-theme')")
+        settings = page.evaluate("lib.read('books.view.json')")
+        assert json.loads(settings)["tone"] == "paper"
+        assert read_index(page) == saved
 
     # End the Chromium process, then reopen the same disposable profile and origin.
     with chromium.launch_persistent_context(profile, executable_path=executable) as context:
@@ -85,10 +95,32 @@ def exercise(chromium, executable, bundle, backend, profile):
         assert current_at(page, book_id, 3) == current
         assert read_index(page) == saved
         assert page.evaluate("audit.writes") == []
+        assert page.evaluate("booksState.viewPreferences.value") == settings
+        # Another window updated the same document. A stale click cannot
+        # overwrite it, and the next gesture must start from the stored value.
+        other = json.dumps(dict(version=1, size=24, tone="night"))
+        page.evaluate("([old, value]) => lib.compareAndStore('books.view.json', old, value)", [settings, other])
+        page.evaluate("click('book-larger')")
+        assert page.evaluate("lib.read('books.view.json')") == other
+        assert page.evaluate("booksState.viewPreferences.value") == other
+        page.evaluate("click('book-smaller')")
+        latest = page.evaluate("lib.read('books.view.json')")
+        assert json.loads(latest)["size"] == 22
+        assert read_index(page) == saved
+        # An unreadable document must not be overwritten by session-only
+        # changes. A repaired file is visible without restarting the VM.
+        page.evaluate("old => lib.compareAndStore('books.view.json', old, 'x'.repeat(5000))", latest)
+        page.evaluate("click('book-page-prev')")
+        assert page.evaluate("booksState.viewPreferences === undefined")
+        page.evaluate("click('book-larger')")
+        assert page.evaluate("lib.read('books.view.json')") == "x" * 5000
+        page.evaluate("value => lib.compareAndStore('books.view.json', 'x'.repeat(5000), value)", latest)
+        page.evaluate("click('book-page-next')")
+        assert page.evaluate("booksState.viewPreferences.value") == latest
         page.evaluate("click('book-bookmark-prev')")
         current_at(page, book_id, 1)
         assert read_index(page)["positions"] == {book_id: 1}
-    print(backend, "PASS two chapters, bookmark jumps, durable passage and cold reopen")
+    print(backend, "PASS chapters, bookmarks, cold reopen, settings conflict and recovery")
 
 
 def main():

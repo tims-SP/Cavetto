@@ -984,6 +984,21 @@ console.log("Foundation media control contracts passed");
   await books.click("book-chapter-next", locate(9));
   await load(window, "a".repeat(64));
   await books.click("book-chapter-next", null, stale);
+  const loadStarts = (chapterStarts: unknown) => books.load({
+    shelf:[{id, name:"crossing.md", title:current.title}], available:[], excerpts:[],
+    current:{...current, chapterStarts},
+  });
+  await loadStarts([0,4,9]);
+  await books.click("book-chapter-prev", locate(0));
+  await books.click("book-chapter-start", locate(4));
+  await books.click("book-chapter-next", locate(9));
+  for (const bad of [[], [0], [1,4], [0,4,4], [0,9,4], [0,4,11], [0,4.5,9], [0,"4",9], [0,null,9]]) {
+    await loadStarts(bad);
+    await books.click("book-chapter-prev");
+    await books.click("book-chapter-start");
+    await books.click("book-chapter-next");
+    await books.click("book-page-next", locate(6));
+  }
   for (const invalid of [undefined, null, {...window, next:11}, {...window, next:5},
     {...window, previous:4}, {...window, previous:-1}, {...window, start:6}, {...window, start:4.1}]) {
     await load(invalid);
