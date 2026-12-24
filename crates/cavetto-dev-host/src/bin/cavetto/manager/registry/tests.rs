@@ -2,6 +2,7 @@
 //! CLI tests separately start and stop the actual registry service.
 use super::*;
 use cavetto_core::Core;
+use cavetto_dev_host::desktop::managed::ManagedApp;
 use serde_json::json;
 use std::{
     fs,
@@ -613,8 +614,9 @@ fn refresh_uses_the_recovered_installation_and_discards_unreadable_versions() ->
         .stdout(std::process::Stdio::null())
         .spawn()?;
     assert!(child.wait()?.success());
-    manager.children.insert(APP.into(), child);
+    manager.children.insert(APP.into(), ManagedApp::unbound(child));
     assert!(manager.poll()?);
+    assert!(manager.retired.is_empty());
     assert_eq!(manager.library[0].status, recovered);
     assert!(shows(&manager, "All releases")?);
     assert!(shows(&manager, "Installed version 1")?);
