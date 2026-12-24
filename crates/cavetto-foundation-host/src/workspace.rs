@@ -425,7 +425,7 @@ impl Workspace {
             return Err(DENIED.into());
         }
         self.with_mounted_http_resource_context(runtime, target, |core, owner, recipient| {
-            if caller != owner {
+            if caller != owner || !self.feed_resource_current(source_id) {
                 return Err(DENIED.into());
             }
             let registered = core
@@ -828,6 +828,7 @@ impl Workspace {
         runtime: &mut Runtime,
         open_article: Option<&str>,
     ) -> Result<(), String> {
+        self.sync_resource_registrations(runtime)?;
         let blocked = !self.provider_allowed(super::provider_access::Link::Collect);
         let reader = &self.apps[&READER];
         let progress = super::Position::load(&self.core.data_dir(&reader.subject)?, &self.articles, self.feed.session_only());

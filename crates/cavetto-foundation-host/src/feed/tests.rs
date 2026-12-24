@@ -732,6 +732,82 @@ fn android_legacy_reader_keeps_data_and_requires_separate_connection_reviews() -
 
 #[cfg(target_os = "linux")]
 #[test]
+fn resource_ids_come_only_from_the_current_confirmed_directory() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let spaces = StorageSpaces::unified(dir.path());
+    let mut rt = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let mut app = Workspace::start_with_spaces(&mut rt, default_sources(), spaces.clone())?;
+    let desktop = DesktopContext {
+        platform: "linux".into(), provider_access_available: true,
+        file_picker_available: true, ..Default::default()
+    };
+    app.set_desktop_context(&mut rt, desktop.clone())?;
+    app.set_resource_review_available(&mut rt, true)?;
+    app.open_app(READER)?;
+    app.publish(&mut rt)?;
+    let private = app.core.data_dir(&app.apps[&READER].subject)?;
+    let directory = private.join("reader-subscriptions.json");
+    let url = "https://example.org/path?item=1";
+    let raw = br#"<opml><body><outline text="News" xmlUrl="https://example.org/path?item=1"/>
+        <outline text="Archive" xmlUrl="https://example.org/a%2Fb"/></body></opml>"#;
+    app.feed.opml.preview(raw)?;
+    let preview = app.feed_state()["opml"]["preview"].clone();
+    assert_eq!(preview["entries"].as_array().unwrap().len(), 2);
+    assert!(app.feed_state()["resourceReview"].is_null());
+    let catalog = json!({"version":1,"entries":preview["entries"]});
+    app.feed.opml.confirm(&private, preview["token"].as_str().unwrap(), catalog.clone())?;
+    app.refresh_reader_appearance(&mut rt)?;
+    assert!(app.feed_state()["resourceReview"].is_null(), "v2 cannot register URLs");
+    for (button, action) in [
+        ("reader-subscriptions-upgrade", "review_subscription_update"),
+        ("reader-subscriptions-confirm", "confirm_subscription_update"),
+    ] {
+        let req = request(&mut app, &mut rt, button, action)?;
+        app.apply_feed_request(&mut rt, req)?;
+    }
+    let review = app.feed_state()["resourceReview"].clone();
+    assert_eq!(review["version"], 1);
+    assert_eq!(review["sources"].as_array().unwrap().len(), 1);
+    let item = &review["sources"][0];
+    let id = item["sourceId"].as_str().unwrap();
+    let reader = app.apps[&READER].target;
+    assert_eq!(item["url"], url);
+    assert_eq!(item["phase"], "idle");
+    assert_eq!(app.mounted_http_resource(&rt, reader, id)?.exact_url(), url);
+    assert!(app.review_mounted_http_resource(&rt, reader, id).is_err());
+    assert_eq!(app.feed_state()["opml"]["catalog"], catalog);
+    app.refresh_reader_appearance(&mut rt)?;
+    assert_eq!(app.feed_state()["resourceReview"], review);
+    app.feed.opml.preview(br#"<opml><body><outline text="Other" xmlUrl="https://example.org/new"/></body></opml>"#)?;
+    app.refresh_reader_appearance(&mut rt)?;
+    assert_eq!(app.feed_state()["resourceReview"], review);
+    app.feed.opml.cancel();
+    let before = fs::read(&directory).unwrap();
+    fs::write(&directory, b"invalid").unwrap();
+    app.refresh_reader_appearance(&mut rt)?;
+    assert!(app.mounted_http_resource(&rt, reader, id).is_err());
+    assert!(app.feed_state()["resourceReview"].is_null());
+    assert_eq!(app.feed_state()["opml"]["unavailable"], true);
+    fs::write(&directory, before).unwrap();
+    app.feed.opml.restore(&private);
+    app.refresh_reader_appearance(&mut rt)?;
+    let new_id = app.feed_state()["resourceReview"]["sources"][0]["sourceId"].as_str().unwrap().to_owned();
+    assert_ne!(new_id, id);
+    app.set_resource_review_available(&mut rt, false)?;
+    assert!(app.mounted_http_resource(&rt, reader, &new_id).is_err());
+    app.close(&mut rt);
+    let mut session = default_sources();
+    session.default_feed = false;
+    let mut app = Workspace::start_with_spaces(&mut rt, session, spaces)?;
+    app.set_desktop_context(&mut rt, desktop)?;
+    app.set_resource_review_available(&mut rt, true)?;
+    assert!(app.feed_state()["resourceReview"].is_null());
+    app.close(&mut rt);
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn optional_subscription_upgrade_keeps_local_data_but_never_grants_a_read() -> Result<(), String> {
     use cavetto_core::package::ResourceReview;
     let dir = tempfile::tempdir().unwrap();

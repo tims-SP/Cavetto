@@ -22,6 +22,21 @@ pub(super) struct Opml {
     selection: u64,
 }
 impl Opml {
+    pub(super) fn current(&self, dir: &Path) -> bool {
+        !self.unavailable && storage::read_index(&dir.join(FILE), LIMIT)
+            .is_ok_and(|bytes| bytes == self.saved)
+    }
+
+    pub(super) fn addresses(&mut self, dir: &Path) -> Option<Vec<String>> {
+        if !self.current(dir) {
+            self.unavailable = true;
+            self.preview = None;
+            self.status = "Subscriptions changed. Reopen or choose a file to recheck the saved directory.".into();
+            return None;
+        }
+        Some(self.catalog.entries.iter().map(|entry| entry.url.clone()).collect())
+    }
+
     pub(super) fn restore(&mut self, dir: &Path) {
         self.preview = None;
         let restored = storage::read_index(&dir.join(FILE), LIMIT)

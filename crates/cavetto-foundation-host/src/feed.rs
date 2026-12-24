@@ -3,6 +3,7 @@
 //! override has its own position and never reads the saved feed into its VM.
 mod upgrade;
 mod opml;
+mod resources;
 #[cfg(target_os = "linux")]
 mod persistence;
 
@@ -111,6 +112,7 @@ pub(super) struct Feed {
     android_picker_ready: Option<bool>,
     review: Option<InstallReview>,
     native_review: bool,
+    registrations: Option<Vec<cavetto_core::execution::RegisteredHttpResource>>,
     status: Option<Status>,
     opml: opml::Opml,
     opening_opml: bool,
@@ -138,6 +140,7 @@ impl Feed {
             android_picker_ready: None,
             review: None,
             native_review: false,
+            registrations: None,
             status: None,
             opml: opml::Opml::default(),
             opening_opml: false,
@@ -390,10 +393,12 @@ impl Workspace {
             Some(Status::SelectionError(error)) => (None, Some(selection_code(*error))),
             None => (None, None),
         };
-        json!({"source":source, "revision":self.feed.revision, "canOpen":can_open, "notice":notice,
+        let mut state = json!({"source":source, "revision":self.feed.revision, "canOpen":can_open, "notice":notice,
             "titleAnchor":self.title_anchor(), "opml":self.feed.opml.state(self.can_select_feed()),
             "pending":self.feed.selecting(), "saveBusy":self.saving(), "status":status, "selectionError":selection_error,
-            "upgrade":upgrade, "upgradeTo":upgrade.map(|_| if resources { 3 } else { 2 })})
+            "upgrade":upgrade, "upgradeTo":upgrade.map(|_| if resources { 3 } else { 2 })});
+        self.project_resource_review(&mut state);
+        state
     }
 
     fn accepts_feed_intent(&self, intent: Intent) -> bool {
