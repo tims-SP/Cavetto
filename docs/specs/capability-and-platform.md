@@ -40,7 +40,7 @@
 
 ## 私有键值的条件保存
 
-原生应用的 [私有键值存储](../../crates/cavetto-capability-gateway/src/persistence.rs::kv_app_storage) 允许宿主在 `storage.app` 的 `set` 参数里附带 `expected`。写入方在同一个安装目录的写锁内读取、比较和发布。若当前值与预期不同，保留原文件并返回失败。首次写入可用 `expected: null`，与读取缺失键时的返回值一致。省略 `expected` 时仍按原有方式写入。调用仍须由当前代次的网关授权。
+原生应用使用[私有键值存储](../../crates/cavetto-capability-gateway/src/persistence.rs::kv_app_storage) 时，可由调用方提供预期的旧值。宿主将该值作为 `storage.app` 的 `set` 参数 `expected` 传给存储实现。存储实现在同一个安装目录的写锁内读取、比较和发布。若当前值与预期不同，保留原文件并返回失败。首次写入可用 `expected: null`，与读取缺失键时的返回值一致。省略 `expected` 时仍按原有方式写入。调用仍须由当前代次的网关授权。
 
 ## 第三方应用单次选择订阅文件
 
