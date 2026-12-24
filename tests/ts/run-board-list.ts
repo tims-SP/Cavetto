@@ -62,6 +62,16 @@ page=list.project(mixed,{context:display,intent:{kind:"query",cursor:page.cursor
 assert.equal(page.matched,1,"search uses complete application titles, not shortened metadata");
 assert.equal(page.items[0]?.id,"excerpt:"+id(0));assert.equal(page.items[0]?.metadataTruncated,true);
 assert.ok(boardByteLength(page.items[0]?.title ?? "")<=512);
+const exactTitle = "甲".repeat(168) + "🙂🙂";
+for (const suffix of ["", "字"]) {
+  const entry = mixed.entries[1];
+  assert.ok(entry?.kind === "excerpt");
+  const boundary = new BoardList().project({
+    version:2, entries:[{...entry, snapshot:{...entry.snapshot, title:exactTitle + suffix, chapter:"Intro"}}],
+  }, {context:{...display, articles:[]}, intent:{kind:"refresh"}}, "title-limit");
+  assert.equal(boundary.items[0]?.title, exactTitle);
+  assert.equal(boundary.items[0]?.metadataTruncated, suffix !== "");
+}
 page=list.project(mixed,{context:display,intent:{kind:"select",cursor:page.cursor,sequence:2,id:"excerpt:"+id(0)}},"mix");
 assert.equal(page.selected?.kind,"excerpt","same digest namespaces remain independent");
 const before=page.cursor;

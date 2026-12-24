@@ -106,6 +106,8 @@ def exercise(chromium, executable, bundle, backend, profile):
         page.evaluate("click('book-smaller')")
         latest = page.evaluate("lib.read('books.view.json')")
         assert json.loads(latest)["size"] == 22
+        assert json.loads(latest)["tone"] == "night"
+        assert page.evaluate("booksState.viewPreferences.value") == latest
         assert read_index(page) == saved
         # An unreadable document must not be overwritten by session-only
         # changes. A repaired file is visible without restarting the VM.

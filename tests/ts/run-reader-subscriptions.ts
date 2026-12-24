@@ -11,4 +11,15 @@ assert.deepEqual(plan.catalog.entries,[old,added]);
 const full: SubscriptionDirectory={version:1,entries:Array.from({length:32},(_,i)=>({...old,url:"https://example.com/"+i}))};
 assert.equal(planSubscriptions(full,{token:"empty",entries:[added],skipped:0}).added.length,0);
 assert.deepEqual(planSubscriptions(directory,{token:"empty",entries:[],skipped:0}).catalog,directory);
+const nearlyFull: SubscriptionDirectory = {version:1, entries:full.entries.slice(0, 31)};
+const pending = {...added};
+const final = planSubscriptions(nearlyFull, {
+  token:"last-slot", entries:[{...old, url:"https://example.com/0"}, pending, old], skipped:1,
+});
+assert.equal(final.catalog.entries.length, 32);
+assert.deepEqual(final.added, [added]);
+assert.equal(final.skipped, 3);
+pending.title = "Changed preview";
+assert.deepEqual(final.catalog.entries[31], added);
+assert.equal(nearlyFull.entries.length, 31);
 console.log("READER_SUBSCRIPTIONS_MODEL_OK");

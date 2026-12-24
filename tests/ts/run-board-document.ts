@@ -4,6 +4,12 @@ import {BOARD_BYTES, BOARD_ENTRIES, boardByteLength, changeBoardDocument, readBo
 const first = "1".repeat(64), second = "2".repeat(64), revision = "3".repeat(64);
 const snapshot = {title:"A source 🙂", chapter:"A chapter", passage:2, revision, text:"Body **with** its source"};
 const excerpt = {kind:"excerpt" as const, id:first, snapshot};
+const firstPassage = {...excerpt, snapshot:{...snapshot, passage:1}};
+assert.deepEqual(readBoardDocument(JSON.stringify({version:2, entries:[firstPassage]})).entries, [firstPassage]);
+for (const point of [0x7f, 0x80, 0x7ff, 0x800, 0xffff, 0x10000, 0x10ffff]) {
+  const character = String.fromCodePoint(point);
+  assert.equal(boardByteLength(character), new TextEncoder().encode(character).byteLength);
+}
 const original = JSON.stringify([first, second]);
 const migrated = readBoardDocument(changeBoardDocument(original, {type:"collect", entry:excerpt}));
 assert.deepEqual(migrated.entries, [excerpt, {kind:"article", id:first}, {kind:"article", id:second}]);

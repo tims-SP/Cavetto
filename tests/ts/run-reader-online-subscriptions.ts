@@ -227,6 +227,12 @@ function checkRegisteredDirectory() {
     {id:"article",title:"Autumn",pages:["山".repeat(319)+"🌤","第二页"]},
   ]});
   const done = {...allowed, snapshot, result:"succeeded", requestId:"read-1"};
+  for (const revision of [0, -1, 1.25, Number.MAX_SAFE_INTEGER + 1, "1", null]) {
+    show({...allowed, snapshot:{...snapshot, revision}});
+    assert.ok(!find(prefix+"read-saved"), "an invalid revision must not restore the saved article");
+  }
+  show({...allowed, snapshot:{...snapshot, revision:Number.MAX_SAFE_INTEGER}});
+  assert.ok(find(prefix+"read-saved"), "the last safe positive revision remains readable");
   show(done);
   assert.equal(prepare(), null, "only a pending request can prepare content");
   click(prefix+"read-saved");
@@ -265,6 +271,9 @@ function checkRegisteredDirectory() {
   assert.ok(!find(prefix+"read-saved"));
   click("reader-online-reopened-read-saved");
   assert.equal(text("reader-online-article-title"), "Autumn");
+  show({...item, sourceId:newId, snapshot:null}, {sourceId:newId, phase:"idle"});
+  assert.ok(!find("reader-online-article-title") && !find("reader-online-reopened-read-saved"));
+  assert.ok(find("reader-online-reopened-site"), "the same source remains registered after clearing its snapshot");
   show({...item,snapshot:null});
   assert.ok(!find("reader-online-article-title") && !find(prefix+"read-saved"));
 }
