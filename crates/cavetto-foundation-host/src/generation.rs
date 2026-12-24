@@ -20,6 +20,17 @@ pub(super) struct Mounted {
     pub(super) mount: MountId,
 }
 
+impl Mounted {
+    // Verified Board and Files register the exact VM generation in Core.
+    // These app IDs lack the profile suffix used by bundled workers.
+    pub(super) fn shares_verified_generation(&self, index: usize, vm: &Subject) -> bool {
+        matches!(index, BOARD | FILES)
+            && vm == &self.subject
+            && vm.is_live()
+            && vm.app() == self.subject.app()
+    }
+}
+
 pub(super) type Applications = BTreeMap<usize, Mounted>;
 
 #[derive(Default)]

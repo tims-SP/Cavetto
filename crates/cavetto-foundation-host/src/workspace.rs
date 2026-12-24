@@ -850,7 +850,9 @@ impl Workspace {
             // contract. Show the running VM's release, including after a
             // signed upgrade, rather than that independent protocol number.
             let source = runtime.subject(app.target).ok();
-            let release = source.filter(|s| s.app().ends_with(":release"));
+            let release = source.filter(|s| {
+                s.app().ends_with(":release") || app.shares_verified_generation(index, s)
+            });
             json!({
                 "name": if index == SHELL { app.subject.app() } else { SELECTED[index] },
                 "version": release.map_or(0, |s| s.version()),

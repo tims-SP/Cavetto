@@ -967,6 +967,8 @@ mod tests {
         }
         let old_offer = offer(&frame(&mut app, &runtime), &b_id);
         let old_b = app.save_provider()?;
+        let original_mount = app.apps[&FILES].clone();
+        assert!(original_mount.shares_verified_generation(FILES, runtime.subject(original_mount.target)?));
         assert_eq!(old_offer["allowed"], true);
         let article = app.articles[0].id.clone();
         app.apply(&mut runtime, READER, Action::Collect { id: article.clone() })?;
@@ -1015,6 +1017,11 @@ mod tests {
         approve(&mut app, &mut runtime, &b_id)?;
         assert_eq!(app.save_provider()?, installed_b);
         assert!(app.provider_allowed(Link::Save));
+        let replacement = &app.apps[&FILES];
+        let live = runtime.subject(replacement.target)?;
+        assert!(replacement.shares_verified_generation(FILES, live));
+        assert!(!original_mount.shares_verified_generation(FILES, live));
+        assert!(!original_mount.shares_verified_generation(FILES, &old_b));
         let reinstalled_identity = identity(&app, &runtime)?;
         assert_eq!(new_offer["releaseVersion"], b_identity.0);
         assert_eq!(new_offer["generation"], reinstalled_identity.1);

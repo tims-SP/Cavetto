@@ -201,11 +201,11 @@ impl Installation {
         let app = &apps[&index];
         let subject = runtime.subject(app.target)?;
         let role = app.subject.app();
-        if !subject
+        let bundled = subject
             .app()
             .split_once(':')
-            .is_some_and(|(name, _)| name == role)
-        {
+            .is_some_and(|(name, _)| name == role);
+        if !bundled && !app.shares_verified_generation(index, subject) {
             return Err(DENIED.into());
         }
         Ok(Self {
