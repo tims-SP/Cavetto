@@ -31,6 +31,10 @@
 
 `Runtime::update_target_lifecycle` 只在轮次之间修改当前代的执行时限，不重建 VM。显式额度必须为正且不超过该代原启动额度；未指定额度时沿用原启动额度，不推断产品后台分档。原 `set_app_turn_budget` 继续只影响未来代次。快照区分前后台分派轮数、完成轮数、阶段变化数、请求到生效延迟和恢复请求到首个完成轮次的延迟，不包含初始化。完成轮数包含检查器等维护回合，不等于成功业务数。单轮执行时限不是 CPU 配额、后台频率节流或 RSS 上限，恢复延迟不是窗口首帧。引擎耗时和平台真实前后台压力需独立验收。
 
+桌面发行版启动单个已签名应用时，可显式传入 `--app <ID> --runtime-policy '{"turn_ms":500,"unfocused_turn_ms":40,"gc_heap_bytes":33554432,"total_workers":1,"group_workers":1}'`。示例中的窗口失焦时限为 40 毫秒，重新获得焦点后恢复启动时限 500 毫秒。省略 `unfocused_turn_ms` 时不订阅焦点变化。该值必须是 1 到 `turn_ms` 的整数，每个进程单独计数。焦点变化不修改 GC 堆限额、工作线程上限或权限，也不代表系统已挂起该进程。
+
+窗口以创建时的 Host generation 订阅，只有对应的单应用 owner 能将焦点事件转换为该次签名启动的预算变更。连续且同代的焦点事件可以在队尾合并，不能跨越输入和其他任务。早于上次生效时间的事件、未来时间或排队已达 30 秒的事件无效。Linux [签名窗口验收](../../crates/cavetto-dev-host/tests/focus_budget.rs) 检查实际窗口切换、原实例连续交互和旧事件拒绝。
+
 ### 1.1 WASI Worker 调试边界（`CTR-SPIDERMONKEY-RUNTIME`）
 
 - 当前 Web/[WASI Worker](../../crates/cavetto-spidermonkey/src/spidermonkey/worker.rs::Worker::start) **不提供** paused VM 栈帧与作用域变量调试。对 `debug.snapshot`、`debug.set_variable`、`debug.eval_frame`、`debug.breakpoints.set` 必须 **fail-closed** 返回 [`UNSUPPORTED_CAPABILITY`](dev-runtime-control-plane.md)，不得伪造快照或静默成功。
