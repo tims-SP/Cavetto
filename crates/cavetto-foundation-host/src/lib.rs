@@ -2539,11 +2539,14 @@ impl Workspace {
                 if self.stop_active_save()? {
                     self.status = "Cancelling…".into();
                 }
-                let snap = self.save_snapshot(&files_sub, &active_id)?;
+                let Some(snap) = self.save_snapshot(&files_sub, &active_id)? else {
+                    return Ok(());
+                };
                 self.last_task_rev = snap.revision;
                 self.snapshot = Some(task_to_json(&snap));
             }
             (FILES, choice @ (Documents | Archive)) if !self.saving() => {
+                self.picker.as_ref().ok_or("no save request")?;
                 let files_provider = self.save_provider()?;
                 let board_sub = self.apps[&BOARD].subject.clone();
                 let registered = match self.register_pending_save(runtime, &board_sub, &files_provider) {
@@ -2555,7 +2558,12 @@ impl Workspace {
                         return Ok(());
                     }
                 };
-                let picker = self.picker.take().ok_or("no save request")?;
+                let Some(picker) = self.picker.take() else {
+                    if let Some(request) = registered {
+                        request.discard(&mut self.core, &board_sub)?;
+                    }
+                    return Err("no save request".into());
+                };
                 if !picker.storage.permits(&board_sub) || picker.source_storage.as_ref().is_some_and(|(owner,lease)| !lease.permits(owner)) {
                     self.core.exchange().release(&picker.lease);
                     if let Some((owner,resource)) = &picker.offer {let _ = self.core.exchange().unpublish(owner,resource);}
@@ -2611,11 +2619,13 @@ impl Workspace {
                     }
                 };
                 self.active_admission = registered.map(save::admission::Pending::into_positions);
-                let snap = self.save_snapshot(&files_provider, &task_id)?;
+                self.active_source = Some(picker.link);
+                self.active_task = Some((task_id.clone(), rel_file));
+                let Some(snap) = self.save_snapshot(&files_provider, &task_id)? else {
+                    return Ok(());
+                };
                 self.last_task_rev = snap.revision;
                 self.snapshot = Some(task_to_json(&snap));
-                self.active_source = Some(picker.link);
-                self.active_task = Some((task_id, rel_file));
                 self.status = "Saving…".into();
                 self.refresh_reader_appearance(runtime)?;
             }
@@ -3041,12 +3051,7 @@ impl Workspace {
             // The receiver slot is fixed until this task is terminal.
             let provider = &self.apps[&FILES].subject;
             if !provider.is_live() {
-                self.active_task = None;
-                self.active_admission = None;
-                self.active_source = None;
-                self.snapshot = None;
-                self.receipt = Some(Receipt::Unknown);
-                self.status = "Save result unknown. Check Files.".into();
+                self.mark_save_unknown();
                 return Ok(true);
             }
             provider.clone()
@@ -3054,19 +3059,8 @@ impl Workspace {
             self.save_provider()?
         };
         let task_id = task_id.clone();
-        let snap = match self.save_snapshot(&files_provider, &task_id) {
-            Ok(snap) => snap,
-            Err(_) if self.active_admission.is_some() => {
-                let _ = self.stop_active_save();
-                self.active_task = None;
-                self.active_admission = None;
-                self.active_source = None;
-                self.snapshot = None;
-                self.receipt = Some(Receipt::Unknown);
-                self.status = "Save result unknown. Check Files.".into();
-                return Ok(true);
-            }
-            Err(error) => return Err(error),
+        let Some(snap) = self.save_snapshot(&files_provider, &task_id)? else {
+            return Ok(true);
         };
         if !snap.is_terminal() {
             if snap.revision == self.last_task_rev {

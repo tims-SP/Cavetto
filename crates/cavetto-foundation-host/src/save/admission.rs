@@ -122,16 +122,37 @@ impl Workspace {
         result.map(Some)
     }
 
+    pub(crate) fn mark_save_unknown(&mut self) {
+        let _ = self.stop_active_save();
+        self.active_task = None;
+        self.active_admission = None;
+        self.active_source = None;
+        self.snapshot = None;
+        self.receipt = Some(super::Receipt::Unknown);
+        self.status = "Save result unknown. Check Files.".into();
+    }
+
     pub(crate) fn save_snapshot(
         &mut self,
         provider: &Subject,
         id: &TaskId,
-    ) -> Result<Snapshot, String> {
-        match &self.active_admission {
+    ) -> Result<Option<Snapshot>, String> {
+        let result = match &self.active_admission {
             Some(positions) => {
                 positions.snapshot(&mut self.core, &self.apps[&BOARD].subject, provider, id)
             }
             None => self.core.tasks().snapshot(provider, id),
+        };
+        match result {
+            Ok(snapshot) => Ok(Some(snapshot)),
+            Err(_) if self.active_admission.is_some() => {
+                self.mark_save_unknown();
+                Ok(None)
+            }
+            Err(error) => {
+                self.mark_save_unknown();
+                Err(error)
+            }
         }
     }
 

@@ -120,10 +120,16 @@ fn signed_save_uses_one_registered_id_and_two_private_cursors() -> Result<(), St
     press(&mut app, &mut runtime, "collect")?;
     assert!(app.board.as_slice().contains(&article));
     let index = spaces.system_root.join("presentation/registered-save.json");
+    let admissions = spaces.system_root.join("tasks/admissions");
+    assert_eq!(
+        app.apply(&mut runtime, FILES, crate::Action::Documents)
+            .unwrap_err(),
+        "no save request"
+    );
+    assert!(!admissions.exists() && !index.exists() && app.receipt.is_none());
     press(&mut app, &mut runtime, "save-as")?;
     assert!(!index.try_exists().unwrap());
     let journal = app.core.data_dir(&provider)?.join("last-save.json");
-    let admissions = spaces.system_root.join("tasks/admissions");
     let epoch = app.core.exchange().save_epoch(&caller, &provider);
     let live = |a: &Subject, b: &Subject| {
         if a == &caller && b == &provider {
@@ -169,6 +175,19 @@ fn signed_save_uses_one_registered_id_and_two_private_cursors() -> Result<(), St
         .read_admission_result(&caller, &old, &before, &caller, &provider, &live)?
         .ok_or("unstarted task has no terminal outcome")?;
     assert_eq!(snapshot.status, Status::Cancelled);
+    // A first observation from a different receiver cannot stand in for
+    // the accepted ID. Drop only runtime tracking, leaving its record intact.
+    app.active_task = Some((old.clone(), "unpublished".to_owned()));
+    app.active_admission = Some(pending.into_positions());
+    assert!(app.save_snapshot(&other, &old)?.is_none());
+    assert!(!app.saving() && app.active_admission.is_none() && app.snapshot.is_none());
+    assert!(matches!(app.receipt, Some(Receipt::Unknown)));
+    let (unchanged, _) = app
+        .core
+        .tasks()
+        .read_admission_result(&caller, &old, &before, &caller, &provider, &live)?
+        .ok_or("cancelled outcome disappeared after a failed observation")?;
+    assert_eq!(unchanged, snapshot);
     assert!(!journal.exists() && !removed.exists());
     assert_eq!(fs::read_dir(&admissions).unwrap().count(), 0);
     assert_eq!(app.core.storage_usage()?.cavetto_home.file_count, count);
@@ -221,6 +240,13 @@ fn signed_save_uses_one_registered_id_and_two_private_cursors() -> Result<(), St
         assert!(tasks.snapshot(participant, &id).is_err());
     }
     assert!(tasks.history(&other)?.is_empty());
+    assert_eq!(
+        app.apply(&mut runtime, FILES, crate::Action::Documents)
+            .unwrap_err(),
+        "no save request"
+    );
+    assert!(matches!(app.receipt, Some(Receipt::Saved { .. })));
+    assert_eq!(fs::read_dir(&admissions).unwrap().count(), 0);
     press(&mut app, &mut runtime, "nav-activity")?;
     assert!(matches!(app.receipt, Some(Receipt::Saved { .. })));
     let old = [
