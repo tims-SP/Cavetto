@@ -234,7 +234,7 @@ def run_on_display(work_dir, env, app_bin, cli_bin, bundle, framework, mode,
     ready_file = work_dir / "ready.json"
     if framework == "uikit":
         env = compositor_env(env, uikit_renderer)
-    app_fw = "solid" if framework in ("uikit", "redux") else framework
+    app_fw = "solid" if framework == "uikit" else framework
     token = session_token()
     app_cmd = [
         app_bin,
