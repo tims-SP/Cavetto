@@ -634,6 +634,18 @@ fn media_exports_keep_the_home_result_when_the_private_index_is_blocked() -> Res
         fs::rename(&index, &backup).unwrap();
         fs::create_dir(&index).unwrap();
 
+        if owner == BOOKS {
+            // An unreadable source is a rejection before publication, not a
+            // successful export with an index warning.
+            let err = send(&mut app, &mut runtime, owner, export.clone()).unwrap_err();
+            assert!(err.contains("invalid or oversized file"), "{err}");
+            assert!(!documents.join(role).exists());
+            assert_eq!(fs::read(&backup).unwrap(), original);
+            fs::remove_dir(&index).unwrap();
+            fs::rename(&backup, &index).unwrap();
+            storage::block_next_replace(&index);
+        }
+
         send(&mut app, &mut runtime, owner, export.clone())?;
         let state = app.provider_payload(owner)?.unwrap();
         let receipt = &state["receipt"];
@@ -662,6 +674,12 @@ fn media_exports_keep_the_home_result_when_the_private_index_is_blocked() -> Res
 
         // A user may have edited the exported copy before retrying.
         fs::write(home.join(file), b"user edits").unwrap();
+        if owner == BOOKS {
+            assert_eq!(fs::read(&backup).unwrap(), original);
+            fs::remove_dir(&index).unwrap();
+            fs::rename(&backup, &index).unwrap();
+            storage::block_next_replace(&index);
+        }
         send(&mut app, &mut runtime, owner, export.clone())?;
         let conflict = &app.provider_payload(owner)?.unwrap()["receipt"];
         assert_eq!(conflict["status"], "conflict");
@@ -716,8 +734,7 @@ fn release_media_exports_show_saved_receipts_and_index_warnings() -> Result<(), 
             format!("{prefix}-export"),
         ] {
             if id.ends_with("-export") {
-                fs::rename(&index, index.with_extension("backup")).unwrap();
-                fs::create_dir(&index).unwrap();
+                storage::block_next_replace(&index);
             }
             let mut event = gesture(&app, &id, Value::Null);
             event.public_id = Some(id);

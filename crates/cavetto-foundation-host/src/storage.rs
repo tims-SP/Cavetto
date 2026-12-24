@@ -143,6 +143,18 @@ pub fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
     write_private_checked(path, data, || Ok(()))
 }
 
+// Keep the index readable for export authorization. Obstruct only the
+// matched atomic replacement on the test thread, after the last check.
+#[cfg(test)]
+thread_local! {
+    static BLOCK_REPLACE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(super) fn block_next_replace(path: &Path) {
+    BLOCK_REPLACE.with(|slot| assert!(slot.replace(Some(path.to_owned())).is_none()));
+}
+
 pub(super) fn write_private_checked(
     path: &Path,
     data: &[u8],
@@ -152,6 +164,14 @@ pub(super) fn write_private_checked(
     tmp.write_all(data)?;
     tmp.as_file().sync_all()?;
     check()?;
+    #[cfg(test)]
+    BLOCK_REPLACE.with(|slot| {
+        if slot.borrow().as_deref() == Some(path) {
+            slot.take();
+            fs::rename(path, path.with_extension("backup")).unwrap();
+            fs::create_dir(path).unwrap();
+        }
+    });
     tmp.persist(path)?;
     #[cfg(unix)]
     File::open(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?.sync_all()?;
