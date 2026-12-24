@@ -529,8 +529,17 @@ pub struct WindowFirstFrame {
     pub scene_revision: u64,
 }
 
+/// Receives the new focus state and the monotonic time of the native event.
+pub type WindowFocusHandler = Box<dyn Fn(bool, Instant) + Send + Sync>;
+
 /// Sink used by any UI backend to report window and input events to its host.
 pub trait UiEventSink: Send + Sync {
+    /// Subscribe for this window's initial host generation. This observation
+    /// conveys no input authority. Callbacks must not block or re-enter the UI.
+    fn window_focus_handler(&self, _generation: u64) -> Option<WindowFocusHandler> {
+        None
+    }
+
     /// Optional one-shot startup receipt from the window opened with this sink.
     /// Bind a distinct sink per attempt. The callback runs inline and must
     /// not block or re-enter the backend. Revalidate the generation before

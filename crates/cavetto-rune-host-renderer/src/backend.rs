@@ -215,6 +215,11 @@ impl UiBackendHost for RuneUiBackend {
         rune::orderly_exit();
         #[cfg(target_os = "android")]
         let startup = Arc::new(WindowStart::new(Arc::clone(&sink)));
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        let focus = {
+            let generation = shared.0.lock().generation;
+            sink.window_focus_handler(generation)
+        };
         let state = RuneView::new(shared.clone(), sink);
         #[cfg(target_os = "android")]
         let state = RuneView {
@@ -238,6 +243,9 @@ impl UiBackendHost for RuneUiBackend {
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         {
             app = app.on_key_capture(shortcut::capture);
+            if let Some(report) = focus {
+                app = app.on_window_focus(move |event| report(event.focused(), event.at()));
+            }
         }
         if let Some(id) = self.application_id {
             app = app.app_id(id);
