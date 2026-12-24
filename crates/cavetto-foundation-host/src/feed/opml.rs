@@ -4,11 +4,19 @@ use cavetto_host_feeds::directory::{self, Directory};
 
 const FILE: &str = "reader-subscriptions.json";
 const LIMIT: u64 = 256 * 1024;
+
+#[derive(serde::Serialize)]
+struct Preview {
+    token: String,
+    #[serde(flatten)]
+    selection: directory::Preview,
+}
+
 #[derive(Default)]
 pub(super) struct Opml {
     catalog: Directory,
     saved: Option<Vec<u8>>,
-    preview: Option<Value>,
+    preview: Option<Preview>,
     unavailable: bool,
     status: String,
     selection: u64,
@@ -58,9 +66,7 @@ impl Opml {
             .selection
             .checked_add(1)
             .ok_or("Preview counter exhausted")?;
-        self.preview = Some(
-            json!({"token":format!("opml-{}",self.selection),"entries":parsed.entries,"skipped":parsed.skipped}),
-        );
+        self.preview = Some(Preview { token: format!("opml-{}", self.selection), selection: parsed });
         self.status =
             "Review the proposed subscriptions. Nothing has been imported or fetched.".into();
         Ok(())
@@ -70,14 +76,22 @@ impl Opml {
         self.status = "Import cancelled. Subscriptions unchanged.".into();
     }
     pub(super) fn confirm(&mut self, dir: &Path, token: &str, value: Value) -> Result<(), String> {
-        if self.unavailable
-            || self.preview.as_ref().and_then(|p| p["token"].as_str()) != Some(token)
-        {
-            return Err("Preview the OPML file again.".into());
-        }
+        let preview = self.preview.as_ref()
+            .filter(|p| !self.unavailable && p.token == token)
+            .ok_or("Preview the OPML file again.")?;
         let catalog: Directory =
             serde_json::from_value(value).map_err(|_| "Invalid subscription directory")?;
         catalog.cache()?;
+        // The application chooses the proposed additions and order. A token
+        // from the picker covers only the exact entries it disclosed. It
+        // cannot authorize a changed address, label or deletion.
+        if !self.catalog.entries.iter().all(|row| catalog.entries.contains(row))
+            || catalog.entries.iter().any(|row| {
+                !self.catalog.entries.contains(row) && !preview.selection.entries.contains(row)
+            })
+        {
+            return Err("Subscriptions do not match the selected file. Preview it again.".into());
+        }
         let current = storage::read_index(&dir.join(FILE), LIMIT).map_err(|_| {
             self.unavailable = true;
             STORAGE
@@ -91,7 +105,13 @@ impl Opml {
         if bytes.len() as u64 > LIMIT {
             return Err(STORAGE.into());
         }
-        storage::write_private(&dir.join(FILE), &bytes).map_err(|_| {
+        let path = dir.join(FILE);
+        storage::write_private_checked(&path, &bytes, || {
+            if storage::read_index(&path, LIMIT)? != self.saved {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+            Ok(())
+        }).map_err(|_| {
             self.unavailable = true;
             STORAGE
         })?;
@@ -127,6 +147,34 @@ impl Opml {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_previously_saved_or_previewed_rows_can_be_confirmed() {
+        let profile = tempfile::tempdir().unwrap();
+        let dir = profile.path();
+        let mut picker = Opml::default();
+        let first = br#"<opml><body><outline text="North" xmlUrl="https://example.com/one"/></body></opml>"#;
+        let second = br#"<opml><body><outline text="South" xmlUrl="https://example.com/two"/></body></opml>"#;
+        picker.preview(first).unwrap();
+        let row = picker.state(true)["preview"]["entries"][0].clone();
+        let mut changed = row.clone();
+        changed["url"] = json!("https://example.com/unseen");
+        let single = |item: &Value| json!({"version":1,"entries":[item]});
+        assert!(picker.confirm(dir, "opml-1", single(&changed)).is_err());
+        assert!(!dir.join(FILE).exists());
+        picker.confirm(dir, "opml-1", single(&row)).unwrap();
+        let prior = std::fs::read(dir.join(FILE)).unwrap();
+        picker.preview(second).unwrap();
+        let added = picker.state(true)["preview"]["entries"][0].clone();
+        assert!(picker.confirm(dir, "opml-2", single(&added)).is_err());
+        let mut mislabeled = added.clone();
+        mislabeled["title"] = row["title"].clone();
+        assert!(picker.confirm(dir, "opml-2", json!({"version":1,"entries":[row,mislabeled]})).is_err());
+        assert_eq!(std::fs::read(dir.join(FILE)).unwrap(), prior);
+        let both = json!({"version":1,"entries":[row,added]});
+        picker.confirm(dir, "opml-2", both.clone()).unwrap();
+        assert_eq!(picker.state(true)["catalog"], both);
+    }
+
     #[test]
     fn opml_cancel_confirm_reopen_export_and_conflict_keep_sources_separate() {
         let profile = tempfile::tempdir().unwrap();
