@@ -8,23 +8,13 @@ import { createCursor, createImportCursor, createRemoval, publicMediaReceipt } f
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { acceptBookChunk, beginBookSearch, searchText } from "./book-search.ts";
 import type { BookSearchState } from "./book-search.ts";
+import { formatBookExport } from "./source-excerpt.ts";
 import { BoardDocumentTransport } from "./board-document-transport.ts";
 import { passageAnnotationValue, readPassageAnnotation } from "./book-annotations.ts";
 
 const excerptDocuments = new BoardDocumentTransport();
 const MAX_EXCERPTS = 500;
 let receivePassages: (value: unknown) => boolean = () => false;
-
-// Direct Books Markdown has its own historical format. Hosts supply the
-// saved snapshot and own the write, receipt and final-byte digest.
-function formatBookExport(value: unknown): string | null {
-  const { title, chapter, passage, revision, text } = (value ?? {}) as Record<string, unknown>;
-  if (typeof title !== "string" || typeof chapter !== "string" || typeof text !== "string" ||
-      typeof revision !== "string" || typeof passage !== "string" || !/^(0|[1-9][0-9]*)$/.test(passage)) {
-    return null;
-  }
-  return text + "\n\n— " + title + " · " + chapter + " · passage " + passage + " · SHA-256 " + revision + "\n";
-}
 
 interface BookSummary {
   missingCopy?: boolean;

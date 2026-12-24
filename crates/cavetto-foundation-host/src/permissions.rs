@@ -86,6 +86,8 @@ fn provider_script(
         let request = null;
         globalThis.__cavettoDispatchEvent = ([event]) => { request = event.value; };
         globalThis.__cavettoReceive = message => {
+            if (role === "books" && message.type === "book_export_excerpt")
+                return JSON.stringify(cavettoBoardDocumentFixture.formatBookExport(message.value));
             if (documents && message.type === documentChannel) return JSON.stringify(documents.receive(message.value));
             if (message.type === "state") {
                 if (message.value.workspace?.findRequest && role !== "shell")
@@ -120,6 +122,7 @@ fn board_document_fixture() -> &'static str {
     let manifest: Value = serde_json::from_str(include_str!("../../../tests/fixtures/board-document.runtime.js.json")).unwrap();
     assert_eq!(sha256_hex(output.as_bytes()), manifest["digest"], "Board model fixture bytes changed");
     for (path, source) in [
+        ("tests/fixtures/board-model-entry.ts", include_bytes!("../../../tests/fixtures/board-model-entry.ts").as_slice()),
         ("apps/foundation/board-document.ts", include_bytes!("../../../apps/foundation/board-document.ts").as_slice()),
         ("apps/foundation/board-document-transport.ts", include_bytes!("../../../apps/foundation/board-document-transport.ts").as_slice()),
         ("apps/foundation/source-excerpt.ts", include_bytes!("../../../apps/foundation/source-excerpt.ts").as_slice()),

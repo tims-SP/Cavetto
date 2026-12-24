@@ -103,7 +103,7 @@ assert.throws(() => replay.receive({op:"chunk", generation:"vm-7", transaction:1
 assert.throws(() => replay.receive({op:"begin", generation:"vm-7", transaction:1, now:102, snapshot:"missing", bytes:0}));
 console.log("PASS Board transport: bounded Unicode chunks, VM/transaction binding, ordered completion, replay/expiry fail closed");
 
-const {exportSourceExcerpt} = await import("../../apps/foundation/source-excerpt.ts");
+const {exportSourceExcerpt, formatBookExport} = await import("../../apps/foundation/source-excerpt.ts");
 const expectedCopy = snapshot.text + "\n\n— A source 🙂 · A chapter · passage 2\nSource revision: " + revision + "\n";
 assert.equal(exportSourceExcerpt(snapshot), expectedCopy);
 assert.throws(() => exportSourceExcerpt({...snapshot, revision:""}));
@@ -125,3 +125,12 @@ const atLimit = exportSourceExcerpt({...snapshot,text:"x".repeat(fileLimit - ove
 assert.equal(boardByteLength(atLimit), fileLimit);
 assert.equal(boardByteLength(exportSourceExcerpt({...snapshot,text:"x".repeat(fileLimit - overhead) + "🙂"})), fileLimit + 4);
 console.log("PASS source export byte boundary includes metadata and full Unicode bytes without truncation");
+
+// Direct Books exports have a distinct, stable format and filename digest.
+const direct = {...snapshot, passage: "2"};
+assert.equal(formatBookExport(direct),
+  "Body **with** its source\n\n— A source 🙂 · A chapter · passage 2 · SHA-256 " + revision + "\n");
+for (const invalid of [null, {}, snapshot, {...direct, passage: "02"}, {...direct, text: null}]) {
+  assert.equal(formatBookExport(invalid), null);
+}
+console.log("PASS Books export: exact Markdown, Unicode and rejected malformed requests");
