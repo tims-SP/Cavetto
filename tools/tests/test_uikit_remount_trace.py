@@ -1,7 +1,12 @@
 """Strict delta accounting for long Motion remount runs."""
+import hashlib
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
-from tools.e2e.uikit_remount_trace import checked_delta
+from tools.e2e.uikit_remount import check_transition
+from tools.e2e.uikit_remount_trace import MotionArchive, STAGES, checked_delta
 
 
 def make_events(first, last):
@@ -138,5 +143,68 @@ class CheckedDeltaTest(unittest.TestCase):
         self.assert_rejected(make_response(3, 8), 0, '0')
 
 
-if __name__ == '__main__':
+class TraceRecordTest(unittest.TestCase):
+    endpoints = ("hero-detail", "hero-thumb")
+
+    def setUp(self):
+        self.trace = make_response(1, 8)
+        self.trace["events"] = [dict(seq=1, kind="session_started", element_id="hero-detail", frame_index=4)]
+        self.view = dict(frame_index=4, trace_dropped_events=0)
+        self.archive = MotionArchive(lambda *args: self.trace)
+
+    def evict(self, node="hero-detail"):
+        self.trace["events"].append(dict(seq=2, kind="session_evicted", element_id=node, frame_index=4))
+        self.trace["stats"] = dict(capacity=8, dropped_events=0, total_emitted=2)
+
+    def test_reverse_source_can_retire_first_and_empty_segments_are_saved(self):
+        self.archive.record("active", self.view, self.endpoints)
+        self.evict()
+        for stage in STAGES[1:]:
+            self.archive.record(stage, self.view, self.endpoints)
+        with TemporaryDirectory() as d:
+            meta = self.archive.save(Path(d), 7)
+            raw = (Path(d) / "cycle-7-trace.json").read_bytes()
+            self.assertEqual(meta["sha256"], hashlib.sha256(raw).hexdigest())
+            self.assertEqual(meta["total_emitted"], 2)
+            self.assertEqual([len(s["events"]) for s in json.loads(raw)], [1, 1, 0, 0])
+            with self.assertRaises(AssertionError):
+                self.archive.save(Path(d), 8)
+
+    def test_changed_overlap_wrong_owner_reset_and_missing_checkpoint(self):
+        self.archive.record("active", self.view, self.endpoints)
+        self.evict("stranger")
+        with self.assertRaises(AssertionError):
+            self.archive.record("evicted", self.view, self.endpoints)
+        self.trace["events"][1]["element_id"] = "hero-thumb"
+        with self.assertRaises(AssertionError):
+            self.archive.record("evicted", dict(self.view, frame_index=3), self.endpoints)
+        self.trace["events"][0] = dict(self.trace["events"][0], kind="diagnostic_emitted")
+        with self.assertRaises(AssertionError):
+            self.archive.record("evicted", self.view, self.endpoints)
+        self.trace["events"].pop(0)
+        with self.assertRaises(AssertionError):
+            self.archive.record("evicted", self.view, self.endpoints)
+
+    def test_wrong_direction_capacity_change_and_extra_session(self):
+        with self.assertRaises(AssertionError):
+            self.archive.record("active", self.view, self.endpoints[::-1])
+        self.archive.record("active", self.view, self.endpoints)
+        self.evict()
+        self.trace["stats"]["capacity"] = 10
+        with self.assertRaises(AssertionError):
+            self.archive.record("evicted", self.view, self.endpoints)
+        self.trace["stats"] = dict(capacity=8, dropped_events=0, total_emitted=3)
+        self.trace["events"].append(dict(self.trace["events"][0], seq=3))
+        with self.assertRaises(AssertionError):
+            self.archive.record("evicted", self.view, self.endpoints)
+
+    def test_v1_still_requires_zero_overwrites(self):
+        view = dict(self.view, clock_mode="deterministic_test", sessions=[{}])
+        for value in (1, False):
+            with self.assertRaisesRegex(AssertionError, "overwritten"):
+                check_transition(dict(snapshot=dict(view, trace_dropped_events=value),
+                                      presentation=dict(proxies=[])), self.endpoints, True)
+
+
+if __name__ == "__main__":
     unittest.main()

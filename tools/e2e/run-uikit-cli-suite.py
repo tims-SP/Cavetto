@@ -485,11 +485,13 @@ def run_suite(args: argparse.Namespace) -> dict:
                     switch_panel, act, lambda previous: await_live_draw(cli_bin, ready_file, previous),
                     lambda path: capture_and_verify_png(cli_bin, ready_file, path), screenshots_dir,
                     lambda: process_tree_rss_kib((chrome_proc or bridge_proc).pid),
+                    archive_motion_trace=args.archive_motion_trace,
                 )
                 check_action_frames(details["cycles"], routed, "linux" if native else "web")
                 if digest != hashlib.sha256(bundle_path.read_bytes()).hexdigest():
                     raise AssertionError("UI Kit bundle changed during the acceptance run")
-                return {"schema": "cavetto-uikit-remount/v1", "bundle_sha256": digest,
+                version = "v2" if args.archive_motion_trace else "v1"
+                return {"schema": f"cavetto-uikit-remount/{version}", "bundle_sha256": digest,
                         "host": "native" if native else "web",
                         "display": "Xvfb", "engine": target.get("engine"), "backend": target["backend"],
                         "executionMode": target["execution_mode"], "worker_proof": proof,
@@ -933,7 +935,11 @@ def main() -> int:
     ap.add_argument("--out")
     ap.add_argument("--remount-cycles", type=int, metavar="N",
                     help="Run N isolated motion and dialog remounts on X11 instead of the full suite")
+    ap.add_argument("--archive-motion-trace", action="store_true",
+                    help="Record a continuous v2 Motion history across bounded trace windows")
     args = ap.parse_args()
+    if args.archive_motion_trace and args.remount_cycles is None:
+        ap.error("--archive-motion-trace requires --remount-cycles")
     if args.remount_cycles is not None and (not sys.platform.startswith("linux") or args.remount_cycles < 2):
         ap.error("--remount-cycles requires Linux and at least two cycles")
 
