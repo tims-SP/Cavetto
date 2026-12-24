@@ -243,6 +243,22 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(prefix='cavetto-profil
     assert retained['shelf']==0 and retained['excerpt']==stored['excerpts'][0]
     assert retained['text']==expected
     report['afterSourceRemoval']=retained
+    # Retrieve the actual Board copy after removing its original publication.
+    click('nav-books','book-exports')
+    click('book-exports','book-source-pick-0',exported_path)
+    click('book-source-pick-0','book-candidate',exported_path)
+    click('book-import','book-status','Book imported')
+    page.reload();snapshot=boot()
+    click('nav-books','book-passage',source_excerpt[:20])
+    library=page.evaluate('''async()=>{
+      const lib=await (await import('/cavetto-foundation.js')).openLibrary();
+      try{return await lib.read('books.json',null,64*1024*1024);}finally{lib.close?.();}
+    }''')
+    assert len(library['shelf'])==1 and library['excerpts']==stored['excerpts']
+    copy=library['shelf'][0]
+    assert copy['name']==exported_path and copy['revision']==exported_digest
+    assert library['current']==copy['id'] and copy['id']!=stored['shelf'][0]['id']
+    report['retrievedBoardCopy']={'file':copy['name'],'sha256':copy['revision']}
    page.screenshot(path=a.out/'reopened.png')
    assert not report['errors'],report['errors'];report['passed']=True
   except Exception:

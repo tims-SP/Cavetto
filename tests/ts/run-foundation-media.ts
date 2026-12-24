@@ -612,6 +612,23 @@ async function verifyHomeSearch() {
 }
 
 async function verifyExportRetrieval() {
+  const reader = open("books");
+  const copies = ["Documents/excerpt-0123456789abcdef.txt", "Archive/excerpt-0123456789abcdef.txt"];
+  const otherPaths = [
+    "Imports/excerpt-0123456789abcdef.txt", copies[0] + ".backup",
+    "Documents/excerpt-0123456789abcde.txt", "Documents/excerpt-0123456789abcdef0.txt",
+    "Documents/excerpt-0123456789ABCDEF.txt", "Documents/excerpt-0123456789abcdeg.txt",
+    "Documents/books/excerpt-0123456789abcdef.txt",
+  ];
+  for (const path of copies) {
+    await reader.load({ shelf: [], available: [...otherPaths, path] });
+    await reader.click("book-exports");
+    reader.rendered("Choose a saved copy to import.");
+    await reader.click("book-source-pick-0");
+    await reader.click("book-import", { action: "books_import", path });
+  }
+  reader.clean();
+
   for (const [name, prefix, collection, first, second, other] of [
     ["books", "book", "shelf", "Documents/article-0123456789abcdef.txt",
       "Archive/article-0123456789abcdef.txt", "Documents/books/excerpt-0123456789ab.md"],

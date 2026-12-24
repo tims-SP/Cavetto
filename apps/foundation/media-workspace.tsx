@@ -19,7 +19,7 @@ export function MediaImport(props: ImportProps) {
   const exports = createMemo(() => props.candidates.items().filter(path => {
     if (props.id === "image") return /^Documents\/images\/image-[0-9a-f]{16}\.png$/.test(path);
     if (props.id === "book") {
-      return /^(?:Documents|Archive)\/article-[0-9a-f]{16}\.txt$/.test(path)
+      return /^(?:Documents|Archive)\/(?:article|excerpt)-[0-9a-f]{16}\.txt$/.test(path)
         || /^Documents\/books\/excerpt-[0-9a-f]{12}\.md$/.test(path);
     }
     return false;

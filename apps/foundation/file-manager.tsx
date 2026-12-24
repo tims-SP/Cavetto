@@ -431,7 +431,7 @@ start<FileState>({ files: [] }, (state, request) => {
                   <row gap={8} flexWrap={true}>
                     <Action id="file-receipt-locate" compact onClick={locate}>Find in Home</Action>
                   </row>
-                  <Show when={receipt()?.status === "conflict" || receiptPath()?.includes("/article-")}>
+                  <Show when={receipt()?.status === "conflict" || receiptPath()?.includes("/article-") || receiptPath()?.includes("/excerpt-")}>
                     <label color={theme().muted} fontSize={13}>
                       {receipt()?.status === "conflict"
                         ? "The existing file was not verified. Check its contents before using it."
