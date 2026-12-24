@@ -287,10 +287,15 @@ fn signed_save_uses_one_registered_id_and_two_private_cursors() -> Result<(), St
     assert_eq!(dashboard["saveHistoryLimited"], true);
     assert!(dashboard["latestSave"].is_null());
     assert!(dashboard["tasks"].as_array().unwrap().is_empty());
+    // The Files slot follows the persisted receiver choice, which was
+    // deliberately the second provider. Check the actual signed identity.
     let current = [
         app.apps[&BOARD].subject.clone(),
-        app.apps[&FILES].subject.clone(),
+        app.core.subject(&selected_id)?,
     ];
+    assert_eq!(app.apps[&FILES].subject, current[1]);
+    assert_eq!(app.save_provider()?, current[1]);
+    assert_ne!(current[1].app(), other.app());
     assert_ne!(current[0].generation(), old[0]);
     assert_ne!(current[1].generation(), old[1]);
     let previous = |a: &Subject, b: &Subject| {
