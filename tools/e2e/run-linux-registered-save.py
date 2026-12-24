@@ -143,7 +143,8 @@ def run(client, root, mode, work, session):
         reopened.close()
         require(owner.wait(timeout=20) == 0, "Replacement workspace did not close cleanly")
         require(persistence(profile)[1] == before, "Reopen changed the task, commitment, cursors or file")
-        print(f"PASS {mode}, selected receiver, verified activity and files, one unchanged task and copy")
+        outcome = "verified" if known else "unconfirmed"
+        print(f"PASS {mode}, selected receiver, Activity and Files {outcome}, one unchanged task and copy")
     finally:
         if owner.poll() is None:
             os.killpg(owner.pid, signal.SIGKILL)
