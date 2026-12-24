@@ -97,22 +97,19 @@ fn signed_save_uses_one_registered_id_and_two_private_cursors() -> Result<(), St
     )?;
     let request = access(&mut app, &mut runtime, "save", "allow")?;
     assert_eq!(request.provider(), selected_id);
-    app.apply_provider_access(&mut runtime, request)?;
+    app.apply_desktop_provider_access(&mut runtime, request)?;
     let request = access(&mut app, &mut runtime, "save", "confirm")?;
-    app.confirm_save_with_live_subjects(&mut runtime, request, |a, b| {
-        if a == &caller && b == &provider && a.is_live() && b.is_live() {
-            Ok(())
-        } else {
-            Err(std::io::ErrorKind::PermissionDenied.into())
-        }
-    })?;
+    assert_eq!(request.caller(), caller.app());
+    assert_eq!(request.provider(), provider.app());
+    app.apply_desktop_provider_access(&mut runtime, request)?;
+    assert!(caller.is_live() && provider.is_live());
     assert_eq!(app.save_provider()?, provider);
     assert!(app
         .read_confirmed_save_approval(&caller, &provider)
         .is_some());
     for verb in ["allow", "confirm"] {
         let request = access(&mut app, &mut runtime, "collect", verb)?;
-        app.apply_provider_access(&mut runtime, request)?;
+        app.apply_desktop_provider_access(&mut runtime, request)?;
     }
     press(&mut app, &mut runtime, "nav-home")?;
     press(&mut app, &mut runtime, "nav-reader")?;

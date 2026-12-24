@@ -726,6 +726,29 @@ impl Workspace {
         self.apply_provider_access_inner(runtime, request, None)
     }
 
+    /// Consume one physical desktop press. Only signed Save confirmation
+    /// binds the two current VM owners for recoverable tasks.
+    ///
+    /// # Errors
+    /// Rejects stale clicks, mismatched mounts and unavailable launches.
+    pub fn apply_desktop_provider_access(
+        &mut self,
+        runtime: &mut Runtime,
+        request: ProviderAccessRequest,
+    ) -> Result<(), String> {
+        let Some(mounts) = self.signed_save.as_ref().filter(|_| request.confirms_save()) else {
+            return self.apply_provider_access(runtime, request);
+        };
+        let board = mounts.board(&self.core, runtime)?.subject.clone();
+        let files = mounts.resolve(&self.core, runtime, &request.connection.provider)?.subject.clone();
+        self.confirm_save_with_live_subjects(runtime, request, |caller, provider| {
+            if caller != &board || provider != &files || !board.is_live() || !files.is_live() {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            Ok(())
+        })
+    }
+
     /// Confirm Save with the trusted launch owner checking the exact Core
     /// subjects resolved for this click. The verifier must check ownership
     /// and liveness of their signed launches. It may not infer a match from an

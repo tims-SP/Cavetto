@@ -423,7 +423,7 @@ impl Desktop {
             DesktopRequest::Books(request) => workspace.apply_books_update_request(rt, request),
             #[cfg(target_os = "android")]
             DesktopRequest::AndroidImagesCamera(request) => workspace.apply_android_images_camera_update(rt, request),
-            DesktopRequest::ProviderAccess(request) => workspace.apply_provider_access(rt, request),
+            DesktopRequest::ProviderAccess(request) => workspace.apply_desktop_provider_access(rt, request),
         };
         if result.is_err() {
             self.next_scan = Instant::now();
