@@ -17,7 +17,7 @@ fn frame(edit: bool) -> Value {
     let mut schema = named(schema, "pauseId", "pause_id");
     if edit {
         schema["properties"]["name"] = json!({"type":"string","minLength":1,"maxLength":512,
-            "description":"Variable name, at most 512 UTF-8 bytes."});
+            "description":"The schema bounds characters. Runtime additionally checks that the encoded name fits in 512 UTF-8 bytes."});
         schema["properties"]["value"] = json!({});
         schema["required"] = json!(["name", "value"]);
         schema

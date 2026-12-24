@@ -124,12 +124,17 @@ pub(super) fn inputs(name: &str) -> Option<Value> {
             schema
         }
         "capability.network.request" => network(),
-        "lifecycle.phase.set" => object(
-            json!({
-                "phase":strings(&["active","inactive","background","suspended","terminating"])
-            }),
-            &[],
-        ),
+        "lifecycle.phase.set" => {
+            let mut phase = strings(&[
+                "active",
+                "inactive",
+                "background",
+                "suspended",
+                "terminating",
+            ]);
+            phase["default"] = json!("active");
+            object(json!({"phase":phase}), &[])
+        }
         "state.register_provider" => register_provider(),
         "state.read" => object(json!({"providerId":string(),"provider_id":string()}), &[]),
         "state.edit" => edit(),

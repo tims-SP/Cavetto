@@ -852,6 +852,30 @@ mod tests {
     }
 
     #[test]
+    fn lifecycle_defaults_and_utf8_limits_match_the_runtime() {
+        let (_dir, rt) = make_rt();
+        let lease = controller_call(&rt, "session.lease.acquire", json!({}));
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+        let mode = controller_call(&rt, "lifecycle.phase.set", json!({"leaseEpoch":epoch}));
+        assert_eq!(mode["ok"], true, "{mode}");
+        let phase = inspection_schema("lifecycle.phase.set");
+        assert_eq!(phase["properties"]["phase"]["default"], "active");
+
+        // A stale revision stops the valid name before any frame is accessed.
+        // The next single byte must instead be rejected at input validation.
+        let name = "界".repeat(170) + "é";
+        assert_eq!(name.len(), 512);
+        let check = |name: &str| controller_call(&rt, "debug.set_variable", json!({
+            "name":name, "value":1, "pauseId":"unused", "frameIndex":0,
+            "leaseEpoch":epoch, "expectedCodeRevision":"deliberately-stale"
+        }));
+        let accepted = check(&name);
+        assert_eq!(accepted["error"]["code"], "REVISION_MISMATCH", "{accepted}");
+        let rejected = check(&(name + "x"));
+        assert_eq!(rejected["error"]["code"], "INVALID_ARGUMENT", "{rejected}");
+    }
+
+    #[test]
     fn strict_storage_methods_receive_only_operation_arguments() {
         let (_dir, rt) = make_rt();
         let lease = controller_call(&rt, "session.lease.acquire", json!({}));
