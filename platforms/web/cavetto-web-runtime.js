@@ -2596,8 +2596,12 @@ async function launchPreview(onFailure) {
           hostErrors:[{source:"startup", message, timestampMs:Date.now()}],
         }),
       }).catch(() => {});
-    } else if (latestFrameSeq && !allHostErrors.some(item => item.message === message)) {
-      recordHostError({source:"startup", message, timestampMs:Date.now()});
+    } else if (latestBrowserReports.pageBootId) {
+      // Worker.onerror may have queued this error before rejecting startup.
+      // The controller closes when we return, before its flush timer can run.
+      if (!allHostErrors.some(item => item.message === message)) {
+        recordHostError({source:"startup", message, timestampMs:Date.now()});
+      }
       await pushTelemetryNow().catch(() => {});
     }
     throw failure;

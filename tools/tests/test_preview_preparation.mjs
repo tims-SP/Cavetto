@@ -58,3 +58,40 @@ for (const stall of ["initWasm", "prepareEngine", "probeDb5Storage", "source", n
     assert.equal(timers.size, 0);
   });
 }
+
+const launchEnd = runtime.indexOf("const BUSY_MESSAGE", end);
+assert.ok(launchEnd > end);
+const launch = new vm.Script(runtime.slice(end, launchEnd), { filename: "cavetto-web-runtime.js" });
+
+for (const alreadyRecorded of [true, false]) {
+  test(`A failed Worker delivers one error before releasing Preview ownership (queued=${alreadyRecorded})`, async () => {
+    const message = "trial-boot-failure";
+    const pending = alreadyRecorded ? [{ source: "worker-onerror", message }] : [];
+    const acknowledged = Promise.withResolvers();
+    const events = [];
+    const context = {
+      main: async () => { throw new Error(message); },
+      latestBrowserReports: { pageBootId: "faulty-release" },
+      telemetrySequence: 1, latestFrameSeq: 2, startupFailed: false,
+      allHostErrors: pending, pendingHostErrors: pending,
+      recordHostError(item) { pending.push(item); },
+      pushTelemetryNow() {
+        events.push("send");
+        return acknowledged.promise;
+      },
+    };
+    launch.runInNewContext(context);
+    const outcome = assert.rejects(
+      context.launchPreview(() => events.push("retry")).finally(() => events.push("release")),
+      /trial-boot-failure/,
+    );
+    await turn();
+    assert.equal(context.startupFailed, true);
+    assert.deepEqual(events, ["retry", "send"]);
+    assert.equal(pending.length, 1);
+    assert.equal(pending[0].source, alreadyRecorded ? "worker-onerror" : "startup");
+    acknowledged.resolve();
+    await outcome;
+    assert.deepEqual(events, ["retry", "send", "release"]);
+  });
+}
