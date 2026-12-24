@@ -247,6 +247,7 @@ interface LocalFeed {
   status?: string | null;
   selectionError?: string | null;
   upgrade?: "available" | "confirm";
+  upgradeTo?: 2 | 3;
   opml?: OpmlState;
   onlineSubscriptions?: OnlineSubscriptions;
   resourceReview?: unknown;
@@ -373,7 +374,8 @@ start<FeedState>({ articles: [] }, (state, request) => {
   const feed = () => state().feed;
   const feedback = createMemo(() => feedFeedback(feed()));
   const choosing = () => !!feed()?.pending || feed()?.upgrade === "confirm";
-  const sourceBusy = () => !!feed()?.pending || !!feed()?.saveBusy;
+  const sourceBusy = () => choosing() || !!feed()?.saveBusy;
+  const updateSubscriptions = () => feed()?.upgradeTo === 3;
   const retiredSubscriptionRequests = new Map<string, Set<string>>();
   function retireSubscriptionRequest(sourceId: string, requestId: string) {
     let requests = retiredSubscriptionRequests.get(sourceId);
@@ -541,24 +543,36 @@ start<FeedState>({ articles: [] }, (state, request) => {
           <Show when={feed()?.notice}>
             <label id="reader-feed-notice" width="full" color={theme().muted}>{feed()?.notice}</label>
           </Show>
-          <Show when={feed()?.upgrade === "available"}>
+          <Show when={feed()?.upgrade === "available" && !updateSubscriptions()}>
             <Action id="reader-feed-upgrade" compact onClick={() => request("review_feed_update")}>
               Enable local feeds
             </Action>
           </Show>
+          <Show when={feed()?.upgrade === "available" && updateSubscriptions()}>
+            <Action id="reader-subscriptions-upgrade" compact disabled={sourceBusy()}
+              onClick={() => request("review_subscription_update")}>Review subscription update</Action>
+          </Show>
           <Show when={feed()?.upgrade === "confirm"}>
             <label id="reader-feed-policy" width="full" color={theme().warn}>
-              Reader will ask you to choose one file at a time. The update keeps your data and turns off sharing with Board.
-              To share again, allow Reader in Apps.
+              {updateSubscriptions()
+                ? "Reader can store articles in private storage for offline reading. You choose which sites to allow and approve each refresh. Updating keeps local feeds and turns off sharing with Board. Allow Reader again in Apps to share."
+                : "Reader will ask you to choose one file at a time. The update keeps your data and turns off sharing with Board. To share again, allow Reader in Apps."}
             </label>
             <row gap={8} flexWrap={true}>
               <Action id="reader-feed-cancel" compact onClick={() => request("cancel_feed_update")}>Cancel</Action>
-              <Action id="reader-feed-confirm" compact primary onClick={() => request("confirm_feed_update")}>
-                Update Reader
-              </Action>
+              <Show when={updateSubscriptions()}>
+                <Action id="reader-subscriptions-confirm" compact primary
+                  onClick={() => request("confirm_subscription_update")}>Update Reader</Action>
+              </Show>
+              <Show when={!updateSubscriptions()}>
+                <Action id="reader-feed-confirm" compact primary onClick={() => request("confirm_feed_update")}>
+                  Update Reader
+                </Action>
+              </Show>
             </row>
           </Show>
-          <Show when={feed()?.canOpen && !feed()?.upgrade && feed()?.source !== "override"}>
+          <Show when={feed()?.canOpen && (!feed()?.upgrade || (updateSubscriptions() && feed()?.upgrade === "available"))
+            && feed()?.source !== "override"}>
             <Action id="reader-open-feed" compact primary disabled={sourceBusy()}
               onClick={() => request("open_feed")}>
               {feed()?.pending ? "Choosing file…" : feed()?.saveBusy ? "Saving…" : "Open feed"}

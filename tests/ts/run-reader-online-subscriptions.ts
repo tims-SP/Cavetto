@@ -188,6 +188,36 @@ function checkResourceReviewResults() {
   assert.equal(text("reader-online-article-body"), "New arrival");
 }
 
+function checkSubscriptionUpdate() {
+  function show(upgrade: "available" | "confirm", upgradeTo?: number) {
+    receive({type:"state", value:{articles, feed:{...feed, upgrade, upgradeTo}}});
+    tick();
+  }
+  show("available", 3);
+  click("reader-source-menu");
+  assert.ok(find("reader-open-feed"), "a v2 user can decline and still choose files");
+  assert.ok(!find("reader-feed-upgrade"));
+  click("reader-subscriptions-upgrade", {action:"review_subscription_update"});
+  show("confirm", 3);
+  assert.ok(!find("reader-feed-confirm") && !find("reader-open-feed"));
+  assert.match(text("reader-feed-policy"), /private|offline/i);
+  assert.match(text("reader-feed-policy"), /Board/);
+  assert.match(text("reader-feed-policy"), /each (read|refresh|request)/i);
+  click("reader-feed-cancel", {action:"cancel_feed_update"});
+  show("available", 3);
+  click("reader-subscriptions-upgrade", {action:"review_subscription_update"});
+  show("confirm", 3);
+  click("reader-subscriptions-confirm", {action:"confirm_subscription_update"});
+  assert.equal(text("article-body"), "Local page");
+  show("available");
+  assert.ok(!find("reader-subscriptions-upgrade"));
+  click("reader-feed-upgrade", {action:"review_feed_update"});
+  show("confirm");
+  click("reader-feed-confirm", {action:"confirm_feed_update"});
+}
+
+checkSubscriptionUpdate();
+({receive, dispatch, tick} = mountReader());
 checkResourceReviewResults();
 if (process.argv.includes("--resource-review-results")) {
   console.log("Reader v1 result matching and source isolation passed (compiled component)");
