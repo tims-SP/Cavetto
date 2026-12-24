@@ -17,6 +17,8 @@ fn staging_dir(system: &Path, prefix: &str) -> io::Result<TempDir> {
         use std::os::unix::fs::PermissionsExt;
         // TempDir otherwise inherits the process umask and may fail private().
         builder.permissions(fs::Permissions::from_mode(0o700));
+        // A failed ownership check must never recursively remove a replacement.
+        builder.disable_cleanup(true);
     }
     builder.tempdir_in(system)
 }
@@ -37,14 +39,9 @@ impl Stage {
             let _ = (key, artifact);
             ".install-".to_string()
         };
-        let mut temp = staging_dir(system, &prefix)?;
-        // The Linux staging namespace may contain an unrecognized replacement.
-        // Never let TempDir recursively clean this path after a failed check.
+        let temp = staging_dir(system, &prefix)?;
         #[cfg(target_os = "linux")]
-        let directory = {
-            temp.disable_cleanup(true);
-            linux::directory_handle(temp.path())?
-        };
+        let directory = linux::directory_handle(temp.path())?;
         Ok(Self {
             temp,
             #[cfg(target_os = "linux")]
@@ -444,6 +441,16 @@ mod linux {
         use super::*;
 
         const ARCHIVE: &[u8] = b"exact verified bytes from the same release";
+
+        #[test]
+        fn first_install_creates_an_owner_only_staging_directory() -> io::Result<()> {
+            let system = tempfile::tempdir()?;
+            let stage = Stage::prepare(system.path(), "app", "publisher", "digest", ARCHIVE)?;
+            let metadata = fs::metadata(stage.path())?;
+            assert_eq!(metadata.mode() & 0o777, 0o700);
+            assert_eq!(metadata.uid(), fs::metadata(system.path())?.uid());
+            Ok(())
+        }
 
         fn partial(system: &Path, key: &str) -> io::Result<PathBuf> {
             let prefix = prepare(system, key, ARCHIVE)?;
