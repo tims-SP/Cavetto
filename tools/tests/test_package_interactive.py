@@ -49,7 +49,10 @@ class InteractivePackageTests(unittest.TestCase):
                 "sourcemap_digest": hashlib.sha256(source_map.read_bytes()).hexdigest(),
             }))
         for name in ("cavetto-dev-host", "cavetto-dev", "cavetto-dev-host.exe", "cavetto-dev.exe", "cavetto-web-bridge"):
-            (self.root / "target/release" / name).write_text(name)
+            binary = self.root / "target/release" / name
+            binary.write_text(name)
+            if not name.endswith(".exe"):
+                binary.chmod(0o755)
         for name in WEB_ASSETS:
             (self.root / "platforms/web" / ("cavetto-" + name)).write_text(name)
         pkg = self.root / "pkg"
@@ -206,3 +209,45 @@ class InteractivePackageTests(unittest.TestCase):
         with self.assertRaisesRegex(FileNotFoundError, "cavetto-web-bridge"):
             stage("web", dest, self.root)
         self.assertFalse(dest.exists())
+
+    def test_rejects_empty_host_and_bridge(self):
+        cases = (
+            ("linux", "cavetto-dev-host"),
+            ("macos", "cavetto-dev-host"),
+            ("windows", "cavetto-dev-host.exe"),
+            ("web", "cavetto-web-bridge"),
+        )
+        for target, binary in cases:
+            with self.subTest(target=target, binary=binary):
+                path = self.root / "target/release" / binary
+                original = path.read_bytes()
+                try:
+                    path.write_bytes(b"")
+                    out = self.root / ("empty " + target)
+                    with self.assertRaises(ValueError):
+                        stage(target, out, self.root)
+                    self.assertFalse(out.exists())
+                finally:
+                    path.write_bytes(original)
+
+    def test_rejects_non_executable_cli_and_bridge(self):
+        import os
+        if os.name == "nt":
+            self.skipTest("chmod is not meaningful on Windows")
+        cases = (
+            ("linux", "cavetto-dev"),
+            ("macos", "cavetto-dev"),
+            ("web", "cavetto-web-bridge"),
+        )
+        for target, binary in cases:
+            with self.subTest(target=target, binary=binary):
+                path = self.root / "target/release" / binary
+                original_mode = path.stat().st_mode & 0o7777
+                try:
+                    path.chmod(original_mode & ~0o111)
+                    out = self.root / ("non-executable " + target)
+                    with self.assertRaises(ValueError):
+                        stage(target, out, self.root)
+                    self.assertFalse(out.exists())
+                finally:
+                    path.chmod(original_mode)

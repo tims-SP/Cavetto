@@ -1,7 +1,9 @@
 """Stage the standard suite's interactive Settings/UI Kit packages from a release build."""
 import argparse
+import os
 from pathlib import Path
 import shutil
+import stat
 import tempfile
 
 if __package__:
@@ -62,6 +64,16 @@ os.execl("./cavetto-web-bridge", "cavetto-web-bridge", "--web-listen", f"127.0.0
 '''
 
 
+def _required_file(path: Path, executable: bool = False) -> None:
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError(f"Expected a regular non-empty file: {path}")
+    if info.st_size == 0:
+        raise ValueError(f"Expected a non-empty regular file: {path}")
+    if executable and os.name != "nt" and not (info.st_mode & 0o111):
+        raise ValueError(f"Expected an executable file on Unix: {path}")
+
+
 def stage(target: str, dest: Path, source: Path = Path(".")) -> None:
     """Publish the directory only after all required assets have been checked."""
     if dest.exists():
@@ -93,7 +105,9 @@ def stage(target: str, dest: Path, source: Path = Path(".")) -> None:
         else:
             raise ValueError(f"Unknown target {target}")
         for name in names:
-            shutil.copy2(source / "target/release" / name, root)
+            binary = source / "target/release" / name
+            _required_file(binary, executable=target != "windows")
+            shutil.copy2(binary, root)
         launcher = root / filename
         launcher.write_bytes(text.encode("utf-8"))
         launcher.chmod(0o755)
