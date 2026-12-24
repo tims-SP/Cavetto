@@ -41,6 +41,21 @@ impl fmt::Debug for RegisteredHttpResource {
 }
 
 impl RegisteredHttpResource {
+    /// Test one candidate against the registration format before submitting
+    /// a collection. This neither contacts the server nor checks or grants
+    /// access. Registration repeats the same check for every entry.
+    pub fn supports_url(url: &str) -> bool {
+        if !url.starts_with("https://")
+            || url.len() > MAX_VALUE_BYTES
+            || url.contains(['#', '\\'])
+            || url.bytes().any(|byte| byte <= 32 || byte == 127)
+        {
+            return false;
+        }
+        let prefix = url.split_once('?').map_or(url, |(prefix, _)| prefix);
+        HttpScope::new("GET", prefix).is_ok()
+    }
+
     /// Host-issued identifier for this exact value in its owning generation.
     pub fn id(&self) -> Uuid {
         self.id
@@ -72,15 +87,10 @@ impl ResourceRegistrations {
                 || key.len() > MAX_VALUE_BYTES
                 || key.chars().any(char::is_control)
                 || next.contains_key(key)
-                || !url.starts_with("https://")
-                || url.len() > MAX_VALUE_BYTES
-                || url.contains(['#', '\\'])
-                || url.bytes().any(|byte| byte <= 32 || byte == 127)
+                || !RegisteredHttpResource::supports_url(url)
             {
                 return Err(Invalid);
             }
-            let prefix = url.split_once('?').map_or(url, |(prefix, _)| prefix);
-            HttpScope::new("GET", prefix).map_err(|_| Invalid)?;
             let registration = self
                 .0
                 .get(key)
@@ -206,6 +216,30 @@ mod tests {
         core.import_package(&bytes, &cavetto_install::sha256(&bytes))
             .unwrap();
         core.activate(app, |_| Ok(())).unwrap()
+    }
+
+    #[test]
+    fn individual_candidate_checks_match_registration_without_changing_the_registry() {
+        let root = tempfile::tempdir().unwrap();
+        let mut core = Core::open(root.path()).unwrap();
+        let owner = install(&mut core, "resource-owner", true);
+        let current = core.replace_http_resource_registrations(&owner, &[("current", A)]).unwrap();
+        for (url, expected) in [
+            (A, true),
+            (B, true),
+            ("http://example.org/resource", false),
+            ("https://example.org/path%2Fmore", false),
+            ("https://example.org/resource#fragment", false),
+            ("https://example.org/resource?value=one two", false),
+        ] {
+            assert_eq!(RegisteredHttpResource::supports_url(url), expected);
+            assert_eq!(core.registered_http_resource(&owner, current[0].id()).unwrap().exact_url(), A);
+        }
+        assert!(core.review_http_read(&owner, A).is_err());
+        for url in [A, B, "https://example.org/path%2Fmore"] {
+            let offered = RegisteredHttpResource::supports_url(url);
+            assert_eq!(core.replace_http_resource_registrations(&owner, &[("key", url)]).is_ok(), offered);
+        }
     }
 
     #[test]
