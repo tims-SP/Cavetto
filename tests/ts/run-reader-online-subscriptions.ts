@@ -271,12 +271,15 @@ function checkRegisteredDirectory() {
 
 function checkSubscriptionUpdate() {
   function show(upgrade: "available" | "confirm", upgradeTo?: number) {
-    receive({type:"state", value:{articles, feed:{...feed, upgrade, upgradeTo}}});
+    receive({type:"state", value:{articles, feed:{...feed, upgrade, upgradeTo,
+      opml:{available:true, catalog:{version:1, entries:[]}}}}});
     tick();
   }
   show("available", 3);
   click("reader-source-menu");
   assert.ok(find("reader-open-feed"), "a v2 user can decline and still choose files");
+  assert.ok(!find("reader-online-unavailable"), "an offered upgrade is not a Host support error");
+  assert.ok(find("reader-open-opml") && !find("reader-export-opml"), "an empty directory can import but has nothing to export");
   assert.ok(!find("reader-feed-upgrade"));
   click("reader-subscriptions-upgrade", {action:"review_subscription_update"});
   show("confirm", 3);

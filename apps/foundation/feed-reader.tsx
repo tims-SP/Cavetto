@@ -34,11 +34,15 @@ function SubscriptionPanel(props: {
   });
   return (
     <column id="reader-subscriptions" gap={8} width="full">
-      <Heading level={3}>Subscriptions · OPML</Heading>
-      <label color={theme().muted}>Import previews a local directory. No feed is fetched and your current article stays open.</label>
-      <Show when={props.value?.available} fallback={<label color={theme().muted}>OPML is unavailable in this Host build.</label>}>
-        <label id="reader-subscription-count" color={theme().ink}>{(props.value?.unavailable ? "Directory unavailable · last known " : "Saved directory · ") + (props.value?.catalog.entries.length ?? 0) + " subscriptions"}</label>
-        <Action id="reader-open-opml" compact disabled={props.pending} onClick={() => props.request("open_opml")}>Preview OPML file</Action>
+      <row align="center" gap={12} flexWrap={true}>
+        <Heading level={3}>Subscriptions · OPML</Heading>
+        <Show when={props.value?.available} fallback={<label color={theme().muted}>OPML is unavailable in this Host build.</label>}>
+          <label id="reader-subscription-count" color={theme().ink}>{(props.value?.unavailable ? "Directory unavailable · last known " : "Saved directory · ") + (props.value?.catalog.entries.length ?? 0) + " subscriptions"}</label>
+          <Action id="reader-open-opml" compact disabled={props.pending} onClick={() => props.request("open_opml")}>Preview OPML file</Action>
+        </Show>
+      </row>
+      <Show when={props.value?.available}>
+        <label color={theme().muted}>Import previews a local directory. No feed is fetched and your current article stays open.</label>
         <Show when={plan()} keyed>{selected => (
           <column gap={6}>
             <label id="reader-opml-preview" role="status" color={theme().ink}>{selected.added.length} new · {selected.skipped} skipped</label>
@@ -50,9 +54,13 @@ function SubscriptionPanel(props: {
             </row>
           </column>
         )}</Show>
-        <Input id="reader-opml-name" name="OPML export filename" value={name()} onInput={setName} theme={theme().name} />
-        <Action id="reader-export-opml" compact disabled={props.pending || !props.value?.catalog.entries.length || !!props.value?.unavailable}
-          onClick={() => props.request("export_opml", {name: name()})}>Export OPML to Files</Action>
+        <Show when={!!props.value?.catalog.entries.length}>
+          <row align="center" gap={8} flexWrap={true}>
+            <Input id="reader-opml-name" name="OPML export filename" value={name()} onInput={setName} theme={theme().name} />
+            <Action id="reader-export-opml" compact disabled={props.pending || !!props.value?.unavailable}
+              onClick={() => props.request("export_opml", {name: name()})}>Export OPML to Files</Action>
+          </row>
+        </Show>
       </Show>
       <Show when={props.value?.status}><label id="reader-opml-status" role="status" color={theme().ink}>{props.value?.status}</label></Show>
     </column>
@@ -644,11 +652,13 @@ start<FeedState>({ articles: [] }, (state, request) => {
             </Action>
           </Show>
           <SubscriptionPanel value={feed()?.opml} pending={sourceBusy() || transferBusy()} request={request} />
-          <OnlineSubscriptionPanel value={visibleSubscriptions()} resourceReview={resourceReview()}
-            pending={sourceBusy()} request={request}
-            transferBusy={transferBusy()} reading={onlineReading()} setReading={setOnlineReading}
-            retireRequest={retireSubscriptionRequest}
-            isRequestRetired={(sourceId, requestId) => retiredSubscriptionRequests.get(sourceId)?.has(requestId) === true} />
+          <Show when={!updateSubscriptions() || !!visibleSubscriptions().sources.length}>
+            <OnlineSubscriptionPanel value={visibleSubscriptions()} resourceReview={resourceReview()}
+              pending={sourceBusy()} request={request}
+              transferBusy={transferBusy()} reading={onlineReading()} setReading={setOnlineReading}
+              retireRequest={retireSubscriptionRequest}
+              isRequestRetired={(sourceId, requestId) => retiredSubscriptionRequests.get(sourceId)?.has(requestId) === true} />
+          </Show>
           <Show when={feedback()}>
             <label id="reader-feed-status" width="full" color={theme().ink}>{feedback()}</label>
           </Show>
