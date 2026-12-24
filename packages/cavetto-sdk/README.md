@@ -125,7 +125,7 @@ SDK 的公开入口包括以下接口。
 
 | 导入 | 用途 |
 | --- | --- |
-| @cavetto/sdk | mount、storage、JsonValue、StorageResult |
+| @cavetto/sdk | mount、storage、JsonValue、StorageResult、readAdmissionResult、AdmissionCheckpoint、AdmissionResultRead |
 | @cavetto/sdk/ui | 与内置应用同源的 81 个 Solid UI Kit 组件及其属性类型 |
 | @cavetto/sdk/tokens | 主题、尺寸和组件样式 |
 | solid-js | createSignal、createMemo 等响应式接口 |
@@ -167,6 +167,14 @@ storage.get(key) 和 storage.set(key, value) 同步返回 StorageResult。只有
 | STORAGE_ERROR | 宿主调用或响应异常，向用户反馈失败并保留输入 |
 
 原生 Notes 的存档损坏、不可读或写入失败返回 STORAGE_ERROR，不表示应用缺少权限。读取失败不会把旧档当作空白数据，写入失败不会覆盖损坏原档；保留输入并先处理存储故障。真实撤权、未声明能力及过期代次仍返回 DENIED。正式 Web 的错误投影独立验收，原生结果不能代替。
+
+### 读取已受理任务的结果
+
+已接入任务投递的原生宿主会在确认签名应用、执行代次和当前授权后，给指定应用一个读取机会。应用在收到通知的同步回调内调用 `readAdmissionResult({ taskId, committedCursor })`，传入原任务编号和自己已保存的 32 字节游标。读取不会创建任务、重做保存或提交游标。应用应把业务结果和返回的 `cursor` 一起持久化，写入失败时保留旧游标。
+
+- 成功返回的 `value` 为 `null` 时，没有新的终态。其余结果应按 `snapshot.status` 区分成功、失败和取消。遇到 `Failed: "UnknownOutcome"`，先核对原目的地。
+- `INVALID_ARGUMENT` 表示检查点格式不正确。`DENIED` 表示本次读取未获准。`RESYNC_REQUIRED` 表示应向任务所有者核对原始记录。`READ_ERROR` 表示未取得可信回复。以上情况都保留原游标。
+- 未接入该投递的宿主、普通 Web 运行环境和缺少专用读取入口的应用返回 `UNSUPPORTED_CAPABILITY`。应用存储权限不能代替任务授权。
 
 ## 用同一个应用检查键盘、菜单和确认操作
 
