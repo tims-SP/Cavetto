@@ -10,7 +10,8 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
 const VERSION: u32 = 1;
-const MAX_RECEIVERS: usize = 8;
+/// Bound the receiver set before the host reads any release archives.
+pub const MAX_RECEIVERS: usize = 8;
 const UNAVAILABLE: &str = "selected Save receiver is unavailable";
 
 /// A complete Core envelope and its independent publisher pin. The caller

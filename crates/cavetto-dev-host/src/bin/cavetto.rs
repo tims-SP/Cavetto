@@ -11,7 +11,10 @@ use cavetto_core::{
     app::{default_data_dir, InstalledApp},
     Core,
 };
-use cavetto_dev_host::{start_host, start_signed_host, BundleSource, HostRuntimeInit, LaunchLimits};
+use cavetto_dev_host::{
+    desktop::save_mounts::DesktopSaveMounts, start_host, start_mounted_host, start_signed_host,
+    BundleSource, HostRuntimeInit, LaunchLimits,
+};
 use cavetto_install::Lease;
 use cavetto_rune_host_renderer::RuneUiBackend;
 use cavetto_scene_mutation::ui_backend::UiWindowSpec;
@@ -31,6 +34,11 @@ struct Args {
     /// Read a local RSS or Atom file in Reader instead of the included welcome feed.
     #[arg(long, value_name = "XML")]
     feed: Option<PathBuf>,
+
+    /// Use a trusted operator policy for installed, signed Board and Save roles.
+    /// With --check, verify only the supplied releases and bundled resources.
+    #[arg(long, value_name = "POLICY", conflicts_with_all = ["app", "apps", "install"])]
+    trusted_save_mounts: Option<PathBuf>,
 
     /// Open a signed app already installed for this user.
     #[arg(long, value_name = "ID", conflicts_with = "feed")]
@@ -153,12 +161,20 @@ fn run(args: Args) -> Result<()> {
         };
     }
 
-    let source = BundleSource::Bundled { feed: args.feed };
+    let mounts = args
+        .trusted_save_mounts
+        .as_deref()
+        .map(DesktopSaveMounts::read)
+        .transpose()
+        .context("Invalid trusted Save policy")?;
     if args.check {
-        source
+        BundleSource::Bundled { feed: args.feed }
             .load_bundle()
             .map_err(anyhow::Error::msg)
             .context("Invalid desktop resources")?;
+        if mounts.is_some() {
+            println!("Signed Save inputs verified. Installation and access have not been checked.");
+        }
         println!(
             "Cavetto {} desktop resources verified",
             env!("CARGO_PKG_VERSION")
@@ -167,13 +183,17 @@ fn run(args: Args) -> Result<()> {
     }
     let root = profile_dir(args.data_dir)?;
     let _profile = open_profile(&root)?;
-    let init = start_host(
-        source,
-        "foundation".into(),
-        "release".into(),
-        &root,
-        Arc::new(RuneUiBackend::for_application(DESKTOP_ID)),
-    )
+    let backend = Arc::new(RuneUiBackend::for_application(DESKTOP_ID));
+    let init = match mounts {
+        Some(mounts) => start_mounted_host(args.feed, mounts, &root, backend),
+        None => start_host(
+            BundleSource::Bundled { feed: args.feed },
+            "foundation".into(),
+            "release".into(),
+            &root,
+            backend,
+        ),
+    }
     .map_err(anyhow::Error::msg)
     .context("Could not open your Cavetto workspace")?;
     show(init, "Cavetto".into())
@@ -326,6 +346,16 @@ mod tests {
                 "The application window closed unexpectedly: Broken pipe"
             );
         }
+    }
+
+    #[test]
+    fn trusted_save_mounts_are_only_for_the_bundled_workspace() {
+        let cli = ["cavetto", "--trusted-save-mounts=pins.json"];
+        for arg in ["--install=package", "--app=org.example.demo", "--apps"] {
+            assert!(Args::try_parse_from(cli.into_iter().chain([arg])).is_err());
+        }
+        assert!(Args::try_parse_from(cli).is_ok());
+        assert!(Args::try_parse_from(cli.into_iter().chain(["--check", "--feed=feed.xml"])).is_ok());
     }
 
     #[test]

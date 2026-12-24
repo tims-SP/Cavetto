@@ -1,6 +1,8 @@
 //! Spec: docs/specs/rune-backend.md. Shared checks for trusted desktop
 //! actions in the packaged workspace and the standalone installer.
 pub mod managed;
+#[cfg(feature = "bundled-desktop")]
+pub mod save_mounts;
 
 use crate::SharedHostState;
 use cavetto_scene_mutation::{

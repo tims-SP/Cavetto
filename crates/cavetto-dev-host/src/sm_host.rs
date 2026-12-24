@@ -243,6 +243,8 @@ pub(super) type DependencySlot = Arc<Mutex<Option<DependencyConsumer>>>;
 #[derive(Default)]
 pub(super) struct HostServices {
     pub limits: Option<crate::LaunchLimits>,
+    #[cfg(feature = "bundled-desktop")]
+    pub mounts: Option<crate::desktop::save_mounts::DesktopSaveMounts>,
     #[cfg(feature = "node-compat")]
     pub node_artifacts: Vec<String>,
     #[cfg(feature = "devtools")]
@@ -1116,6 +1118,14 @@ pub(super) fn spawn(
                         (None, target, signed_launch)
                     }
                     RuntimeBundle::Foundation(sources) => {
+                        #[cfg(feature = "bundled-desktop")]
+                        let mut app = match services.mounts {
+                            Some(mounts) => Workspace::start_with_save_mount_inputs(
+                                &mut core, sources, spaces, mounts.verified()?,
+                            )?,
+                            None => Workspace::start_with_spaces(&mut core, sources, spaces)?,
+                        };
+                        #[cfg(not(feature = "bundled-desktop"))]
                         let mut app = Workspace::start_with_spaces(&mut core, sources, spaces)?;
                         app.set_storage_waker(storage_wake);
                         desktop.project(&mut app, &mut core)?;

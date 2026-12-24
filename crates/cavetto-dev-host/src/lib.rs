@@ -1621,7 +1621,7 @@ pub fn start_host_with_node_selection(
     selection: Option<&str>,
 ) -> Result<HostRuntimeInit, String> {
     start_configured(
-        bundle_source, framework, profile, data_dir, ui_backend, selection, None,
+        bundle_source, framework, profile, data_dir, ui_backend, selection, LaunchOptions::default(),
     )
 }
 
@@ -1642,8 +1642,38 @@ pub fn start_signed_host(
         data_dir,
         ui_backend,
         None,
-        limits,
+        LaunchOptions { limits, ..LaunchOptions::default() },
     )
+}
+
+/// Start the packaged workspace with explicitly pinned, installed Save roles.
+/// No developer bundle, installation or capability grant is accepted here.
+///
+/// # Errors
+/// Returns an error for invalid inputs or an unavailable installation.
+#[cfg(feature = "bundled-desktop")]
+pub fn start_mounted_host(
+    feed: Option<PathBuf>,
+    mounts: desktop::save_mounts::DesktopSaveMounts,
+    data_dir: &std::path::Path,
+    ui_backend: Arc<dyn UiBackendHost>,
+) -> Result<HostRuntimeInit, String> {
+    start_configured(
+        BundleSource::Bundled { feed },
+        "foundation".into(),
+        "release".into(),
+        data_dir,
+        ui_backend,
+        None,
+        LaunchOptions { limits: None, mounts: Some(mounts) },
+    )
+}
+
+#[derive(Default)]
+struct LaunchOptions {
+    limits: Option<LaunchLimits>,
+    #[cfg(feature = "bundled-desktop")]
+    mounts: Option<desktop::save_mounts::DesktopSaveMounts>,
 }
 
 fn start_configured(
@@ -1653,7 +1683,7 @@ fn start_configured(
     data_dir: &std::path::Path,
     ui_backend: Arc<dyn UiBackendHost>,
     selection: Option<&str>,
-    limits: Option<LaunchLimits>,
+    options: LaunchOptions,
 ) -> Result<HostRuntimeInit, String> {
     #[cfg(not(feature = "node-compat"))]
     if selection.is_some() {
@@ -1710,7 +1740,9 @@ fn start_configured(
         shared.clone(),
         wake_tx,
         sm_host::HostServices {
-            limits,
+            limits: options.limits,
+            #[cfg(feature = "bundled-desktop")]
+            mounts: options.mounts,
             #[cfg(feature = "node-compat")]
             node_artifacts,
             #[cfg(feature = "devtools")]

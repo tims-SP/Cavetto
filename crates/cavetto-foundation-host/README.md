@@ -55,8 +55,41 @@ current mount and approval epoch; a retired mount or revoked-and-restored
 grant cannot reuse the previous review. Close the mounts when their
 composition ends.
 
-This API does not add an installer, publisher pin, or SDK permission. The
-bundled eight-role launch and Apps page still use their existing stock Files
-composition. Integrating the opt-in mounts with Apps requires a trusted
-Native caller to supply the verified installation inputs and bind the
-selected surface through the existing review and save flow.
+The packaged desktop accepts an operator-selected policy. Its default
+launch continues to use the bundled Board and Files. For an isolated
+profile, provision each approved release through Core's existing
+`import_from` with its independent publisher pin before launching.
+The desktop checks the installed manifest and payload again. It never
+installs missing releases or falls back to another receiver.
+
+The following policy describes a Board that declares the default receiver
+and one alternative. Supply a separate raw 32-byte public key for each
+publisher from a trusted source. Each archive contains the exact bytes from
+`Manifest::pack` followed by the 64-byte Ed25519 signature over those bytes.
+Resolve paths relative to the trusted policy file. Keep this file and its
+key references under operator control, outside downloaded packages.
+
+```json
+{
+  "board": {"archive": "board.signed", "publisher": "cavetto", "public_key": "board.pub"},
+  "receivers": [
+    {"archive": "files.signed", "publisher": "cavetto", "public_key": "files.pub"},
+    {"archive": "archive.signed", "publisher": "archive publisher", "public_key": "archive.pub"}
+  ]
+}
+```
+
+```sh
+cavetto --check --trusted-save-mounts /trusted/save.json
+cavetto --data-dir /profiles/mounted --trusted-save-mounts /trusted/save.json
+```
+
+The first command checks bundled resources, signatures and declarations
+without opening a user profile. In the second, open Apps, choose the Save
+receiver, review its identity and confirm. Approve Collect separately if
+needed. Collect an article in Reader, open it in Board, choose Save As and
+confirm the destination in Files. Activity can show the result. A registered
+save requires the exact live launches at confirmation. After a restart,
+rechecking that result requires the owning manager's evidence that both
+previous launches exited. Without that evidence the outcome stays unknown,
+and the host never repeats the write.
