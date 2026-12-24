@@ -3,8 +3,21 @@ use super::{any_key, array, boolean, number, object, optional, string, strings, 
 use serde_json::{json, Value};
 
 fn clock(name: &str) -> Value {
-    let mode = json!({"type":"string","examples":["live","deterministic","virtual","profile"],
-        "description":"Live (live_debug), deterministic (deterministic_test, virtual) or profile (performance_profiling, perf)."});
+    // Publish the spellings shared by Rune's native and Web clock commands.
+    let mut modes = vec![
+        "live",
+        "live_debug",
+        "deterministic",
+        "deterministic_test",
+        "virtual",
+        "profile",
+        "performance_profiling",
+        "perf",
+    ];
+    if name == "test_control.clock.reset" {
+        modes.push("");
+    }
+    let mode = strings(&modes);
     let ms = json!({"type":"number","minimum":0,"maximum":60000});
     match name {
         "test_control.clock.set_mode" => object(json!({"mode":mode}), &["mode"]),

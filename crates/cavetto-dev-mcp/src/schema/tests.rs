@@ -127,6 +127,28 @@ fn clients_can_distinguish_batch_jobs_and_incremental_budget_updates() {
 }
 
 #[test]
+fn clock_modes_match_native_and_web_commands() {
+    let mut modes = vec![
+        "live",
+        "live_debug",
+        "deterministic",
+        "deterministic_test",
+        "virtual",
+        "profile",
+        "performance_profiling",
+        "perf",
+    ];
+    let set = listed("test_control.clock.set_mode");
+    assert_eq!(set["properties"]["mode"]["enum"], json!(modes));
+    assert_eq!(set["required"], json!(["mode"]));
+    // An omitted or empty mode preserves the clock mode on reset.
+    modes.push("");
+    let reset = listed("test_control.clock.reset");
+    assert_eq!(reset["properties"]["mode"]["enum"], json!(modes));
+    assert!(reset.get("required").is_none());
+}
+
+#[test]
 fn replay_clock_and_motion_cursors_bound_host_work() {
     let trajectory = listed("ui.trajectory");
     assert_eq!(trajectory, listed("motion.replay"));
