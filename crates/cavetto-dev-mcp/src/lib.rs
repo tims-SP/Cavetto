@@ -852,6 +852,27 @@ mod tests {
     }
 
     #[test]
+    fn recorded_coverage_can_be_explained_using_both_public_spellings() {
+        let (_dir, rt) = make_rt();
+        let lease = controller_call(&rt, "session.lease.acquire", json!({}));
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+        let record = |state: &str| controller_call(&rt, "coverage.record", json!({
+            "feature_id":"reading", "behavior_id":"locate", "state":state, "leaseEpoch":epoch
+        }));
+        assert_eq!(record("invented")["error"]["code"], "INVALID_ARGUMENT");
+        assert_eq!(record("executed")["ok"], true);
+        for (key, value) in [("feature_id", "reading"), ("behavior_id", "locate"),
+            ("featureId", "reading"), ("behaviorId", "locate"), ("target", "locate")] {
+            let reply = controller_call(&rt, "coverage.explain", json!({(key):value}));
+            assert_eq!(reply["data"]["query"], value, "{reply}");
+            assert_eq!(reply["data"]["match_count"], 1, "{reply}");
+        }
+        let preferred = controller_call(&rt, "coverage.explain",
+            json!({"target":"locate", "feature_id":"other"}));
+        assert_eq!(preferred["data"]["query"], "locate");
+    }
+
+    #[test]
     fn lifecycle_defaults_and_utf8_limits_match_the_runtime() {
         let (_dir, rt) = make_rt();
         let lease = controller_call(&rt, "session.lease.acquire", json!({}));

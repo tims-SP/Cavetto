@@ -69,7 +69,7 @@ fn coverage() -> Value {
         json!({
             "projectId":string(),"appId":string(),"featureId":string(),"dimension":string(),
             "targetProfile":{"type":"string","pattern":"\\S"},
-            "state":{"type":"string","default":"executed","examples":["uncovered","executed","asserted","evidenced",
+            "state":{"type":"string","default":"executed","enum":["uncovered","executed","asserted","evidenced",
                 "failed","inconclusive","unsupported","blocked"]},
             "runRef":string(),"evidenceRefs":array(string()),"metadata":{}
         }),
@@ -107,7 +107,18 @@ pub(super) fn inputs(name: &str) -> Option<Value> {
                 json!({"target":string(),"featureId":string(),"behaviorId":string()}),
                 &[],
             );
-            require_one(&mut schema, &["target", "featureId", "behaviorId"]);
+            fallback(&mut schema, "featureId", "feature_id");
+            fallback(&mut schema, "behaviorId", "behavior_id");
+            require_one(
+                &mut schema,
+                &[
+                    "target",
+                    "featureId",
+                    "behaviorId",
+                    "feature_id",
+                    "behavior_id",
+                ],
+            );
             schema
         }
         _ => return None,

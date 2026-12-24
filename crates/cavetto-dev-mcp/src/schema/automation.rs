@@ -222,10 +222,13 @@ fn scenario() -> Value {
     let mut schema = wrapped("scenario", definition);
     schema["properties"]["restartFrom"] = object(
         json!({
-            "pid":uint(),"sessionId":string(),"processInstanceId":string(),"leaseEpoch":uint()
+            "pid":uint(),"sessionId":string(),"processInstanceId":string(),
+            "leaseEpoch":{"type":"integer","minimum":0,
+                "description":"Optional previous process lease. Pass the active leaseEpoch at the root of the tool arguments."}
         }),
         &["pid", "sessionId", "processInstanceId"],
     );
+    // Discovery adds the current leaseEpoch to every tool's root properties.
     let restart = json!({"required":["lifecycle_policy"],"properties":{"lifecycle_policy":{"const":"restart_app"}}});
     schema["allOf"] = json!([{
         "if":{"anyOf":[{"required":["scenario"],"properties":{"scenario":restart}},

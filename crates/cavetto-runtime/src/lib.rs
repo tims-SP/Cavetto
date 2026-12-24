@@ -4145,7 +4145,8 @@ impl CavettoRuntime {
                 Ok(("coverage gaps".into(), gaps, vec![]))
             }
             "coverage.explain" => {
-                let target = p.get("target").or_else(|| p.get("featureId")).or_else(|| p.get("behaviorId")).and_then(Value::as_str)
+                let target = p.get("target").or_else(|| p.get("featureId")).or_else(|| p.get("behaviorId"))
+                    .or_else(|| p.get("feature_id")).or_else(|| p.get("behavior_id")).and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing target feature or behavior".into(), false))?;
                 let exp = self.coverage.explain(target).map_err(|e| ("STORE_ERROR", e, true))?;
                 Ok((format!("coverage explanation for '{target}'"), exp, vec![]))

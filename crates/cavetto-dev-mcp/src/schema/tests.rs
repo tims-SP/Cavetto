@@ -127,6 +127,61 @@ fn clients_can_distinguish_batch_jobs_and_incremental_budget_updates() {
 }
 
 #[test]
+fn coverage_describes_states_and_query_keys() {
+    let schema = listed("coverage.record");
+    let state = &schema["properties"]["state"];
+    assert_eq!(state["default"], "executed");
+    assert_eq!(
+        state["enum"],
+        json!([
+            "uncovered",
+            "executed",
+            "asserted",
+            "evidenced",
+            "failed",
+            "inconclusive",
+            "unsupported",
+            "blocked"
+        ])
+    );
+    let explain = listed("coverage.explain");
+    for key in [
+        "target",
+        "featureId",
+        "feature_id",
+        "behaviorId",
+        "behavior_id",
+    ] {
+        assert_eq!(explain["properties"][key]["type"], "string");
+    }
+}
+
+#[test]
+fn frame_edits_require_a_pause_as_well_as_both_edit_fields() {
+    let schema = listed("debug.set_variable");
+    assert_eq!(schema["required"], json!(["name", "value"]));
+    let pause = json!({"anyOf":[{"required":["pauseId"]},{"required":["pause_id"]}]});
+    assert!(schema["allOf"].as_array().unwrap().contains(&pause));
+}
+
+#[test]
+fn restart_distinguishes_current_lease_from_optional_previous_lease() {
+    let schema = listed("scenario.run");
+    let fields = &schema["properties"];
+    assert_eq!(fields["leaseEpoch"]["type"], "integer");
+    assert_eq!(
+        schema["allOf"][0]["then"]["required"],
+        json!(["leaseEpoch", "restartFrom"])
+    );
+    let previous = &fields["restartFrom"];
+    assert_eq!(previous["properties"]["leaseEpoch"]["type"], "integer");
+    assert_eq!(
+        previous["required"],
+        json!(["pid", "sessionId", "processInstanceId"])
+    );
+}
+
+#[test]
 fn clock_modes_match_native_and_web_commands() {
     let mut modes = vec![
         "live",
