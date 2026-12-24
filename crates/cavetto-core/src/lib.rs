@@ -108,6 +108,19 @@ impl Subject {
     pub fn version(&self) -> u64 {
         self.version
     }
+
+    /// Compare a manager's release receipt with this live signed generation.
+    /// This checks identity only. A task still needs its own current approval.
+    #[must_use]
+    pub fn matches_signed_release(&self, publisher: &str, digest: &str) -> bool {
+        self.is_live()
+            && self.signed_release.as_ref().is_some_and(|release| {
+                release.publisher == publisher
+                    && release.digest == digest
+                    && release.version == self.version
+            })
+    }
+
     /// Installed generations also expire when their host releases the launch
     /// lease, even if the VM has not finished shutting down.
     pub fn is_live(&self) -> bool {

@@ -61,12 +61,10 @@ impl LaunchIdentity {
             && subject.version() == self.version
     }
 
-    fn is_predecessor(&self, successor: &SignedLaunch) -> bool {
-        let current = successor.subject();
+    fn is_predecessor(&self, current: &Subject) -> bool {
         current.generation() != self.generation
             && self.matches_live_installation(current)
-            && successor.publisher() == self.publisher
-            && successor.archive_digest() == self.digest
+            && current.matches_signed_release(&self.publisher, &self.digest)
     }
 
     fn matches_live_subject(&self, subject: &Subject) -> bool {
@@ -140,7 +138,18 @@ impl RetiredLaunch {
     /// Match the original fenced generation to the same release in a live launch.
     /// Core separately checks the original approval and task checkpoint.
     pub fn fences(&self, original_generation: &str, successor: &SignedLaunch) -> bool {
-        self.0.primary.generation == original_generation && self.0.primary.is_predecessor(successor)
+        self.0.primary.generation == original_generation
+            && self.0.primary.is_predecessor(successor.subject())
+    }
+
+    /// Resolve both predecessor generations from one observed child exit.
+    /// Only the trusted native workspace can use these for a result recheck.
+    #[cfg(all(unix, feature = "spidermonkey"))]
+    pub fn save_predecessors(&self, caller: &Subject, provider: &Subject) -> Option<[String; 2]> {
+        let original = &self.0.primary;
+        let peer = self.0.provider.as_ref()?;
+        (original.is_predecessor(caller) && peer.is_predecessor(provider))
+            .then(|| [original.generation.clone(), peer.generation.clone()])
     }
 }
 

@@ -312,6 +312,9 @@ fn exercise(source: &str) {
         };
         assert!(tasks.history(&caller).unwrap().is_empty());
         assert!(tasks.snapshot(&provider, &id).is_err());
+        assert!(proof.save_predecessors(&caller, &provider).is_some());
+        assert!(proof.save_predecessors(&provider, &caller).is_none());
+        assert!(proof.save_predecessors(&caller, &caller).is_none());
         let single = RetiredLaunch(ManagedLaunch {
             primary: registered.primary.clone(),
             provider: None,

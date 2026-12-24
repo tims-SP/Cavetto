@@ -151,18 +151,11 @@ impl SignedTaskPair {
         approval: &VerifyApproval<'_>,
     ) -> Result<bool, String> {
         self.validate_runtime(runtime, recipient)?;
-        let original_caller = &retired.0.primary;
-        let original_provider = retired.0.provider.as_ref().ok_or(DENIED)?;
-        if !original_caller.is_predecessor(&self.caller)
-            || !original_provider.is_predecessor(&self.provider)
-        {
-            return Err(DENIED.into());
-        }
         let caller = self.caller.subject();
         let provider = self.provider.subject();
+        let [previous, peer] = retired.save_predecessors(caller, provider).ok_or(DENIED)?;
         let successor = |before: &str, current: &Subject| {
-            (current == caller && original_caller.generation == before)
-                || (current == provider && original_provider.generation == before)
+            (current == caller && previous == before) || (current == provider && peer == before)
         };
         runtime.deliver_admission_result(
             recipient,
