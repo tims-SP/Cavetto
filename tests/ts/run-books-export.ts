@@ -75,7 +75,15 @@ for (const mismatch of [false, null]) {
   assert.deepEqual(reader.click("book-excerpt-return"),
     { action: "books_locate", id: a.shelf.id, revision: a.current.revision, position: 1 });
   checkExport(reader, earlier);
+  // A pinned older quotation survives a refresh of this book. Appending
+  // a distinct quotation must release the pin even on the same revision.
+  reader.message("state", loaded(a, [earlier, later]));
+  checkExport(reader, earlier);
+  const appended = { ...later, index: 41, text: "A new quotation" };
+  reader.message("state", loaded(a, [earlier, later, appended]));
+  checkExport(reader, appended);
   reader.message("state", loaded(b, [earlier, later]));
+  assert.equal(reader.click("book-export"), null);
   reader.click("excerpt-pick-0");
   assert.deepEqual(reader.click("book-excerpt-open"), { action: "books_select", id: a.shelf.id });
   const changed = loaded(a, [earlier]);
@@ -130,4 +138,4 @@ const legacy = { ...first, title: '旧书 "原题" 🙂', chapter: "旧章", rev
 const library = openBooks();
 library.message("state", { shelf: [], current: null, excerpts: [legacy] });
 assert.equal(checkExport(library, legacy), 524_417);
-console.log("PASS Books export selection, same-byte TXT/MD reload, refusal and 524417-byte Markdown");
+console.log("PASS Books export selection, pin on source return, reset on append or book switch, same-byte TXT/MD reload, refusal and 524417-byte Markdown");

@@ -408,7 +408,8 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
     [{ status: "saved", bytes: 193 }, "Saved · 193 bytes"],
     [{ status: "unknown" }, "Check Files"],
   ] as const) {
-    enter("home", { tasks: [], saveHistoryLimited: true });
+    // Even an overbroad projection must not display a private receipt on Home.
+    enter("home", { tasks: [], saveHistoryLimited: true, latestSave });
     assert.ok(contains("Check Activity for the latest result.") && !contains("No saves yet."));
     assert.ok(!contains(label));
     assert.ok(!created("home-save-0") && !contains("Add an article from Reader to your board, then choose Save as."));
