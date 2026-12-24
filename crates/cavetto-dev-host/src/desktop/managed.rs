@@ -21,6 +21,8 @@ use std::{
 mod continuation;
 #[cfg(all(unix, feature = "spidermonkey"))]
 pub use continuation::SignedTaskPair;
+#[cfg(all(unix, feature = "bundled-desktop"))]
+mod mounted;
 #[cfg(unix)]
 mod task_binding;
 
@@ -405,9 +407,15 @@ pub fn serve_signed_launch(launch: &SignedLaunch, app: &Arc<InstalledApp>) {
 
 #[cfg(unix)]
 fn inherited_endpoint(launch: &SignedLaunch) -> Option<UnixDatagram> {
-    if !launch.subject().is_live()
-        || !std::env::var_os(RECEIPT_CHANNEL).is_some_and(|value| value == "1")
-    {
+    if !launch.subject().is_live() {
+        return None;
+    }
+    manager_channel()
+}
+
+#[cfg(unix)]
+fn manager_channel() -> Option<UnixDatagram> {
+    if !std::env::var_os(RECEIPT_CHANNEL).is_some_and(|value| value == "1") {
         return None;
     }
     io::stdin()
@@ -415,6 +423,15 @@ fn inherited_endpoint(launch: &SignedLaunch) -> Option<UnixDatagram> {
         .try_clone_to_owned()
         .ok()
         .map(UnixDatagram::from)
+}
+
+#[cfg(all(unix, feature = "spidermonkey"))]
+fn send_pair(socket: &UnixDatagram, pair: &[LaunchIdentity; 2]) -> io::Result<()> {
+    let message = serde_json::to_vec(pair).map_err(io::Error::other)?;
+    if message.len() > MAX_RECEIPT_BYTES || socket.send(&message)? != message.len() {
+        return Err(task_binding::denied());
+    }
+    Ok(())
 }
 
 #[cfg(unix)]

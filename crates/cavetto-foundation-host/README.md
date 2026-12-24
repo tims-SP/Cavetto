@@ -93,3 +93,12 @@ save requires the exact live launches at confirmation. After a restart,
 rechecking that result requires the owning manager's evidence that both
 previous launches exited. Without that evidence the outcome stays unknown,
 and the host never repeats the write.
+
+On Linux and macOS, add `--recover-after-crash` to the launch command to
+keep an owner process for this session. It observes a single child, receives
+the identity of the pair starting a registered save, and exits on normal
+window close. If the child exits abnormally after registration, the owner
+rechecks the operator policy and reopens the workspace once. It can confirm
+the latest result only when both applications, the user's approval, the
+committed task and the saved bytes still match. Check Activity and Files
+before trying again. Closing both processes discards the in-memory proof.

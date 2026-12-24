@@ -40,6 +40,15 @@ struct Args {
     #[arg(long, value_name = "POLICY", conflicts_with_all = ["app", "apps", "install"])]
     trusted_save_mounts: Option<PathBuf>,
 
+    /// Reopen once to check a registered save if the signed workspace crashes.
+    #[cfg(unix)]
+    #[arg(long, requires = "trusted_save_mounts", conflicts_with_all = ["check", "expect_save_digest"])]
+    recover_after_crash: bool,
+
+    #[cfg(unix)]
+    #[arg(long, requires = "trusted_save_mounts", conflicts_with = "check", hide = true)]
+    expect_save_digest: Option<String>,
+
     /// Open a signed app already installed for this user.
     #[arg(long, value_name = "ID", conflicts_with = "feed")]
     app: Option<String>,
@@ -182,6 +191,25 @@ fn run(args: Args) -> Result<()> {
         return Ok(());
     }
     let root = profile_dir(args.data_dir)?;
+    #[cfg(unix)]
+    let mounts = match (mounts, args.trusted_save_mounts.as_deref()) {
+        (Some(policy), Some(path)) if args.recover_after_crash => {
+            // The child owns the profile lease until the OS confirms its exit.
+            let exit = policy.supervise(&root, path, args.feed.as_deref())?;
+            if exit.status.success() {
+                return Ok(());
+            }
+            let proof = exit.retired.context(
+                "The signed workspace closed without a verified save registration. Reopen it to check Files.",
+            )?;
+            Some(policy.after_exit(path, proof)?)
+        }
+        (Some(policy), _) => Some(match args.expect_save_digest {
+            Some(pin) => policy.managed(&pin).map_err(anyhow::Error::msg)?,
+            None => policy,
+        }),
+        _ => None,
+    };
     let _profile = open_profile(&root)?;
     let backend = Arc::new(RuneUiBackend::for_application(DESKTOP_ID));
     let init = match mounts {
@@ -356,6 +384,13 @@ mod tests {
         }
         assert!(Args::try_parse_from(cli).is_ok());
         assert!(Args::try_parse_from(cli.into_iter().chain(["--check", "--feed=feed.xml"])).is_ok());
+        let recover = "--recover-after-crash";
+        let pin = "--expect-save-digest=changed";
+        assert!(Args::try_parse_from(["cavetto", recover]).is_err());
+        assert!(Args::try_parse_from(["cavetto", pin]).is_err());
+        assert!(Args::try_parse_from(cli.into_iter().chain([recover, pin])).is_err());
+        assert!(Args::try_parse_from(cli.into_iter().chain([recover, "--check"])).is_err());
+        assert!(Args::try_parse_from(cli.into_iter().chain([recover])).is_ok());
     }
 
     #[test]

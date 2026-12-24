@@ -1120,9 +1120,14 @@ pub(super) fn spawn(
                     RuntimeBundle::Foundation(sources) => {
                         #[cfg(feature = "bundled-desktop")]
                         let mut app = match services.mounts {
-                            Some(mounts) => Workspace::start_with_save_mount_inputs(
-                                &mut core, sources, spaces, mounts.verified()?,
-                            )?,
+                            Some(mounts) => {
+                                let mut workspace = Workspace::start_with_save_mount_inputs(
+                                    &mut core, sources, spaces, mounts.verified()?,
+                                )?;
+                                #[cfg(unix)]
+                                mounts.bind_owner(&mut workspace, &mut core)?;
+                                workspace
+                            }
                             None => Workspace::start_with_spaces(&mut core, sources, spaces)?,
                         };
                         #[cfg(not(feature = "bundled-desktop"))]

@@ -102,6 +102,15 @@ fn policy(path: &Path) -> Result<Policy> {
 pub struct DesktopSaveMounts {
     board: Release,
     receivers: Vec<Release>,
+    #[cfg(unix)]
+    pub(super) owner: MountOwner,
+}
+
+#[cfg(unix)]
+pub(super) enum MountOwner {
+    Standalone,
+    Managed(std::os::unix::net::UnixDatagram),
+    Reopen(super::managed::RetiredLaunch),
 }
 
 impl DesktopSaveMounts {
@@ -110,22 +119,33 @@ impl DesktopSaveMounts {
     /// # Errors
     /// Rejects invalid files, signatures or declarations before opening a profile.
     pub fn read(path: &Path) -> Result<Self> {
-        let pins = policy(path)?;
+        let parent = path.parent().context("Missing policy directory")?;
+        let root = if parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        }
+        .canonicalize()?;
+        let pins = policy(&root.join(path.file_name().context("Missing policy name")?))?;
         ensure!(
             (1..=MAX_RECEIVERS).contains(&pins.receivers.len()),
             "Invalid receiver count"
         );
-        let root = path.parent().context("Missing policy directory")?;
         let board = pins
             .board
-            .load(root)
+            .load(&root)
             .context("Could not read signed Board")?;
         let receivers = pins
             .receivers
             .into_iter()
-            .map(|pin| pin.load(root).context("Could not read signed receiver"))
+            .map(|pin| pin.load(&root).context("Could not read signed receiver"))
             .collect::<Result<Vec<_>>>()?;
-        let mounts = Self { board, receivers };
+        let mounts = Self {
+            board,
+            receivers,
+            #[cfg(unix)]
+            owner: MountOwner::Standalone,
+        };
         mounts.verified().map_err(anyhow::Error::msg)?;
         Ok(mounts)
     }
@@ -135,6 +155,11 @@ impl DesktopSaveMounts {
             self.board.signed(),
             self.receivers.iter().map(Release::signed).collect(),
         )
+    }
+
+    #[cfg(unix)]
+    pub(super) fn signed_inputs(&self) -> impl Iterator<Item = SignedRelease<'_>> {
+        std::iter::once(self.board.signed()).chain(self.receivers.iter().map(Release::signed))
     }
 }
 

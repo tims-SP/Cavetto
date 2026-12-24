@@ -1,6 +1,6 @@
 //! Two signed endpoints hosted by one managed process. The private launch
 //! receipt identifies both generations. It contains no approval or task data.
-use super::{inherited_endpoint, task_binding, LaunchIdentity, RetiredLaunch, MAX_RECEIPT_BYTES};
+use super::{inherited_endpoint, task_binding, LaunchIdentity, RetiredLaunch};
 use crate::SignedLaunch;
 use cavetto_core::{
     app::InstalledApp,
@@ -62,15 +62,10 @@ impl SignedTaskPair {
         if !self.provider.subject().is_live() {
             return Err(task_binding::denied());
         }
-        let message = serde_json::to_vec(&[
+        super::send_pair(&socket, &[
             LaunchIdentity::from_signed_launch(&self.caller),
             LaunchIdentity::from_signed_launch(&self.provider),
         ])
-        .map_err(io::Error::other)?;
-        if message.len() > MAX_RECEIPT_BYTES || socket.send(&message)? != message.len() {
-            return Err(task_binding::denied());
-        }
-        Ok(())
     }
 
     /// Use the original reservation after both consumers saved their positions.
