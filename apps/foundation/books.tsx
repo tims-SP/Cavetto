@@ -12,6 +12,7 @@ import { formatBookExport } from "./source-excerpt.ts";
 import { BoardDocumentTransport } from "./board-document-transport.ts";
 import { passageAnnotationValue, readPassageAnnotation } from "./book-annotations.ts";
 import { defaultAppearance, pageColors, pageTones, savedAppearance, type Appearance } from "./book-appearance.ts";
+import { chapterTargets } from "./book-chapters.ts";
 
 const excerptDocuments = new BoardDocumentTransport();
 const MAX_EXCERPTS = 500;
@@ -34,6 +35,7 @@ interface BookCurrent {
   title: string;
   author: string;
   chapter: string;
+  chapterWindow?: unknown;
   position: number;
   passages: number;
   text: string;
@@ -235,9 +237,10 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     pinIndex(items[(items.indexOf(note) + step + items.length) % items.length]?.index);
   }
   // A delayed pointer event must stay tied to the reading position or quotation that created it.
+  const chapters = createMemo(() => chapterTargets(state().current));
   const pageKey = () => {
     const page = state().current;
-    return page && JSON.stringify([page.id, page.revision, page.position, page.text]);
+    return page && JSON.stringify([page.id, page.revision, page.position, page.text, chapters()]);
   };
   const noteKey = () => {
     const note = selectedNote();
@@ -548,6 +551,19 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
                 {excerptFull() ? "Excerpt limit reached" : "Save excerpt"}
               </Action>
             </row>
+            <Show when={chapters()}>
+              <row flexWrap={true} gap={8}>
+                <Show when={chapters()?.previous !== undefined}>
+                  <Action id="book-chapter-prev" compact quiet onClick={() => jump(chapters()?.previous)}>Previous chapter</Action>
+                </Show>
+                <Show when={chapters()?.start !== undefined}>
+                  <Action id="book-chapter-start" compact quiet onClick={() => jump(chapters()?.start)}>Chapter start</Action>
+                </Show>
+                <Show when={chapters()?.next !== undefined}>
+                  <Action id="book-chapter-next" compact quiet onClick={() => jump(chapters()?.next)}>Next chapter</Action>
+                </Show>
+              </row>
+            </Show>
                 <Show when={bookmarks().previous !== undefined || bookmarks().next !== undefined}>
                   <row flexWrap={true} gap={8}>
                     <Show when={bookmarks().previous !== undefined}>

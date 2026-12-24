@@ -342,6 +342,16 @@ function chapterAt(record, position) {
   return record.chapters?.findLast(([start]) => start <= position)?.[1] ?? "Section 1";
 }
 
+function chapterWindow(record, position) {
+  const chapters = record.chapters;
+  // Older indexes can lack offsets or have ambiguous ordering. Preserve
+  // ordinary reading without publishing a speculative navigation target.
+  if (!chapters || chapters.length < 2 || chapters[0][0] !== 0 ||
+      chapters.some(([start], index) => index > 0 && chapters[index - 1][0] >= start)) return;
+  const index = chapters.findLastIndex(([start]) => start <= position);
+  return {previous:chapters[index - 1]?.[0] ?? null, start:chapters[index][0], next:chapters[index + 1]?.[0] ?? null};
+}
+
 async function exportData(folder, record) {
   const bytes = new TextEncoder().encode(record.text);
   const sha256 = await digest(bytes);
@@ -3072,6 +3082,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       current = {
         id:record.id, revision:record.context, title:record.title, author:record.author || "", chapter:chapterAt(record, position),
         position, passages:record.passages.length, text:record.passages[position] || "",
+        chapterWindow:chapterWindow(record, position),
         bookmarks:marks, annotation:books.annotations?.[record.context]?.[position] ??
           (books.annotations?.[record.id]?.[position] ? {legacyContextUnavailable:true} : null),
         annotationLegacy:!books.annotations?.[record.context]?.[position] && Boolean(books.annotations?.[record.id]?.[position]),

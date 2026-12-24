@@ -1208,12 +1208,21 @@ impl BooksState {
             let position = requested.min(book.passages.len().saturating_sub(1));
             let chapter = book.chapter(position);
             let chapter_title = book.chapters.get(chapter).map(|(_, title)| title.clone()).unwrap_or_default();
+            // Project only neighboring offsets from the verified parse. A
+            // large table of contents must not fill the provider mailbox.
+            let offset = |index| book.chapters.get(index).map(|(start, _)| *start);
+            let chapter_window = (book.chapters.len() > 1).then(|| json!({
+                "previous": chapter.checked_sub(1).and_then(offset),
+                "start": offset(chapter),
+                "next": offset(chapter + 1),
+            }));
             json!({
                 "id": record.id,
                 "revision": context,
                 "title": book.title,
                 "author": book.author,
                 "chapter": chapter_title,
+                "chapterWindow": chapter_window,
                 "position": position,
                 "passages": book.passages.len(),
                 "text": book.passages.get(position).cloned().unwrap_or_default(),
@@ -2148,6 +2157,29 @@ mod tests {
         assert!(BooksState::restore_copy(&dir, &record, text.as_bytes()).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "existing");
         assert_eq!(fs::read_to_string(&source).unwrap(), text);
+    }
+
+    #[test]
+    fn adjacent_chapter_offsets_follow_the_reopened_publication() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        let business = temp.path().join("business");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&business).unwrap();
+        fs::write(
+            root.join("multi.txt"),
+            "Chapter One\nFirst.\nStill here.\nChapter Two\nHarbor.\nChapter Three\nLast.",
+        ).unwrap();
+        let mut state = BooksState::default();
+        state.import(&business, &root, "multi.txt").unwrap();
+        let current = |state: &BooksState| state.payload(&root, &business)["current"].clone();
+        assert_eq!(current(&state)["chapterWindow"], json!({"previous":null,"start":0,"next":3}));
+        state.page(&business, 4).unwrap();
+        let mut reopened = BooksState::load(&business).unwrap();
+        assert_eq!(current(&reopened)["text"], "Harbor.");
+        assert_eq!(current(&reopened)["chapterWindow"], json!({"previous":0,"start":3,"next":5}));
+        reopened.page(&business, 1).unwrap();
+        assert_eq!(current(&reopened)["chapterWindow"], json!({"previous":3,"start":5,"next":null}));
     }
 
     #[test]

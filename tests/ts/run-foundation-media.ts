@@ -968,6 +968,35 @@ console.log("Foundation media control contracts passed");
 
 {
   const books = open("books");
+  const id = "c".repeat(16), revision = "d".repeat(64);
+  const current = {id, revision, title:"Crossing", author:"", chapter:"Two", position:5,
+    passages:11, text:"Harbor", bookmarks:[], annotation:null};
+  const load = (chapterWindow: unknown, version = revision) => books.load({
+    shelf:[{id, name:"crossing.md", title:current.title}], available:[], excerpts:[],
+    current:{ ...current, revision:version, chapterWindow },
+  });
+  const window = {previous:0, start:4, next:9};
+  const locate = (position: number) => ({action:"books_locate", id, revision, position});
+  await load(window);
+  const stale = books.handle("book-chapter-next");
+  await books.click("book-chapter-prev", locate(0));
+  await books.click("book-chapter-start", locate(4));
+  await books.click("book-chapter-next", locate(9));
+  await load(window, "a".repeat(64));
+  await books.click("book-chapter-next", null, stale);
+  for (const invalid of [undefined, null, {...window, next:11}, {...window, next:5},
+    {...window, previous:4}, {...window, previous:-1}, {...window, start:6}, {...window, start:4.1}]) {
+    await load(invalid);
+    await books.click("book-chapter-prev");
+    await books.click("book-chapter-next");
+    await books.click("book-chapter-start");
+    await books.click("book-page-next", locate(6));
+  }
+  books.clean();
+}
+
+{
+  const books = open("books");
   const id = "1".repeat(16), revision = "a".repeat(64);
   const current = {id, revision, title:"River", author:"", chapter:"One", position:0,
     passages:2, text:"Upstream", bookmarks:[], annotation:null};
