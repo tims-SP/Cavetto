@@ -803,6 +803,7 @@ pub struct Workspace {
     picker: Option<Picker>,
     library: library::Library,
     active_task: Option<(TaskId, String)>,
+    active_admission: Option<save::admission::Positions>,
     active_source: Option<provider_access::Link>,
     snapshot: Option<Value>,
     last_task_rev: u64,
@@ -996,6 +997,7 @@ impl Workspace {
                 picker: None,
                 library: library::Library::default(),
                 active_task: None,
+                active_admission: None,
                 active_source: None,
                 snapshot: None,
                 last_task_rev: 0,
@@ -1221,10 +1223,8 @@ impl Workspace {
         self.library.cancel();
         self.feed.dismiss();
         let _ = self.stop_playback();
-        if let Some((ref task_id, _)) = self.active_task {
-            if let Ok(files_provider) = self.save_provider() {
-                let _ = self.core.tasks().cancel(&files_provider, task_id);
-            }
+        if self.active_task.is_some() {
+            let _ = self.stop_active_save();
         }
         let signed = self.signed_save.is_some();
         for (role, app) in self.apps {
@@ -2531,20 +2531,31 @@ impl Workspace {
                     return Err("stale save task".into());
                 }
                 let files_sub = self.save_provider()?;
-                if self.core.tasks().cancel(&files_sub, active_id)? {
+                let active_id = active_id.clone();
+                if self.stop_active_save()? {
                     self.status = "Cancelling…".into();
                 }
-                let snap = self.core.tasks().snapshot(&files_sub, active_id)?;
+                let snap = self.save_snapshot(&files_sub, &active_id)?;
                 self.last_task_rev = snap.revision;
                 self.snapshot = Some(task_to_json(&snap));
             }
             (FILES, choice @ (Documents | Archive)) if !self.saving() => {
                 let files_provider = self.save_provider()?;
                 let board_sub = self.apps[&BOARD].subject.clone();
+                let registered = match self.register_pending_save(runtime, &board_sub, &files_provider) {
+                    Ok(request) => request,
+                    Err(reason) => {
+                        self.cancel();
+                        self.receipt = Some(Receipt::Failed { reason: reason.into() });
+                        self.status = reason.into();
+                        return Ok(());
+                    }
+                };
                 let picker = self.picker.take().ok_or("no save request")?;
                 if !picker.storage.permits(&board_sub) || picker.source_storage.as_ref().is_some_and(|(owner,lease)| !lease.permits(owner)) {
                     self.core.exchange().release(&picker.lease);
                     if let Some((owner,resource)) = &picker.offer {let _ = self.core.exchange().unpublish(owner,resource);}
+                    if let Some(request) = registered { request.discard(&mut self.core, &board_sub)?; }
                     return Err(provider_storage::DENIED.into());
                 }
                 let result = self
@@ -2556,6 +2567,7 @@ impl Workspace {
                 let data = match result {
                     Ok(bytes) => bytes,
                     Err(reason) => {
+                        if let Some(request) = registered { request.discard(&mut self.core, &board_sub)?; }
                         self.receipt = Some(Receipt::Failed { reason });
                         self.status = "Save access expired or revoked".into();
                         return Ok(());
@@ -2577,10 +2589,16 @@ impl Workspace {
                     data,
                     picker.source_storage,
                     recovery_access,
+                    registered.as_ref(),
                 );
                 let (task_id, rel_file) = match queued {
                     Ok(job) => job,
                     Err(reason) => {
+                        if let Some(request) = registered {
+                            // Acceptance consumes the reservation. Discard only
+                            // a request that did not reach that boundary.
+                            let _ = request.discard(&mut self.core, &board_sub);
+                        }
                         self.receipt = Some(Receipt::Failed {
                             reason: reason.into(),
                         });
@@ -2588,7 +2606,8 @@ impl Workspace {
                         return Ok(());
                     }
                 };
-                let snap = self.core.tasks().snapshot(&files_provider, &task_id)?;
+                self.active_admission = registered.map(save::admission::Pending::into_positions);
+                let snap = self.save_snapshot(&files_provider, &task_id)?;
                 self.last_task_rev = snap.revision;
                 self.snapshot = Some(task_to_json(&snap));
                 self.active_source = Some(picker.link);
@@ -3019,6 +3038,7 @@ impl Workspace {
             let provider = &self.apps[&FILES].subject;
             if !provider.is_live() {
                 self.active_task = None;
+                self.active_admission = None;
                 self.active_source = None;
                 self.snapshot = None;
                 self.receipt = Some(Receipt::Unknown);
@@ -3029,7 +3049,21 @@ impl Workspace {
         } else {
             self.save_provider()?
         };
-        let snap = self.core.tasks().snapshot(&files_provider, task_id)?;
+        let task_id = task_id.clone();
+        let snap = match self.save_snapshot(&files_provider, &task_id) {
+            Ok(snap) => snap,
+            Err(_) if self.active_admission.is_some() => {
+                let _ = self.stop_active_save();
+                self.active_task = None;
+                self.active_admission = None;
+                self.active_source = None;
+                self.snapshot = None;
+                self.receipt = Some(Receipt::Unknown);
+                self.status = "Save result unknown. Check Files.".into();
+                return Ok(true);
+            }
+            Err(error) => return Err(error),
+        };
         if !snap.is_terminal() {
             if snap.revision == self.last_task_rev {
                 return Ok(false);
@@ -3045,6 +3079,7 @@ impl Workspace {
             });
         }
         let (_, rel_file) = self.active_task.take().unwrap();
+        self.active_admission = None;
         self.active_source = None;
         self.last_task_rev = snap.revision;
         self.snapshot = Some(task_to_json(&snap));

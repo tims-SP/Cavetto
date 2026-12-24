@@ -1,6 +1,7 @@
 //! Files owns the library lock and recovery record. Core owns authorization,
 //! task lifetime, create-only publication, and independent verification.
 mod activity;
+pub(super) mod admission;
 
 use super::{
     sha256_hex,
@@ -9,7 +10,7 @@ use super::{
 };
 use cavetto_core::{
     storage::AppStorageLease,
-    tasks::{verify_saved_file, SaveError, SaveJournal, Status, TaskId},
+    tasks::{verify_saved_file, AdmittedSave, SaveError, SaveJournal, Status, TaskId},
     Core, Subject,
 };
 use serde::{Deserialize, Serialize};
@@ -141,9 +142,15 @@ impl LastSave {
         {
             return None;
         }
-        let tasks = core.tasks();
-        let row = tasks.snapshot(provider, &binding.task).ok()?;
-        tasks.snapshot(&caller, &binding.task).ok()?;
+        let row = match core.tasks().snapshot(provider, &binding.task) {
+            Ok(snapshot) => {
+                core.tasks().snapshot(&caller, &binding.task).ok()?;
+                snapshot
+            }
+            Err(_) => admission::Positions::load(core)?
+                .snapshot(core, &caller, provider, &binding.task)
+                .ok()?,
+        };
         if row.total != *bytes as u64 {
             return None;
         }
@@ -243,7 +250,7 @@ pub(super) fn queue_save(
     folder: Folder,
     data: Vec<u8>,
 ) -> Result<(TaskId, String), &'static str> {
-    queue_save_with_storage(core, caller, provider, storage, home, folder, data, None, None)
+    queue_save_with_storage(core, caller, provider, storage, home, folder, data, None, None, None)
 }
 
 // Generic additional authority for a producer's private snapshot. The existing
@@ -258,6 +265,7 @@ pub(super) fn queue_save_with_storage(
     data: Vec<u8>,
     source: Option<(Subject, AppStorageLease)>,
     recovery_access: Option<String>,
+    registered: Option<&admission::Pending>,
 ) -> Result<(TaskId, String), &'static str> {
     if !storage.permits(caller) {return Err("Board storage access expired");}
     if source.as_ref().is_some_and(|(owner, lease)| !lease.permits(owner)) {
@@ -299,17 +307,19 @@ pub(super) fn queue_save_with_storage(
         lease: None,
     };
     let scope = scope(&writer.home, &writer.record, caller, provider);
-    let id = core
-        .tasks()
-        .save_with_journal(
-            caller,
-            provider,
-            &approved,
-            &name,
-            data,
-            Some(Box::new(writer)),
-        )
-        .map_err(|_| "Could not start save")?;
+    let journal = Some(Box::new(writer) as Box<dyn SaveJournal>);
+    let id = if let Some(request) = registered {
+        request.start(core, caller, provider, AdmittedSave {
+            directory: &approved,
+            name: &name,
+            content: data,
+            journal,
+        })?
+    } else {
+        core.tasks()
+            .save_with_journal(caller, provider, &approved, &name, data, journal)
+            .map_err(|_| "Could not start save")?
+    };
     // A cancelled worker may already have dropped the receiver. Its task
     // remains authoritative even then.
     let _ = admit.send(Binding::new(id.clone(), &scope, recovery_access));

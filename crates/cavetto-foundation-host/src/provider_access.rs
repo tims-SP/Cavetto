@@ -332,6 +332,10 @@ pub(super) struct ProviderAccess {
 }
 
 impl ProviderAccess {
+    pub(super) fn has_live_save_confirmation(&self) -> bool {
+        self.live_save_approval.is_some()
+    }
+
     pub(super) fn activate(
         core: &mut Core,
         runtime: &Runtime,
@@ -917,11 +921,11 @@ impl Workspace {
         if self.picker.as_ref().is_some_and(|picker| affected(Some(picker.link))) {
             self.cancel();
         }
-        if let Some((task, _)) = &self.active_task {
+        if self.active_task.is_some() {
             if !affected(self.active_source) {return;}
             // An already committed copy stays in Home. Revoke can still
             // stop work before commit, and cannot grant access to a new copy.
-            let _ = self.core.tasks().cancel(&self.apps[&FILES].subject, task);
+            let _ = self.stop_active_save();
         }
     }
 
