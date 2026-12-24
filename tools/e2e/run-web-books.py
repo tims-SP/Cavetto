@@ -5,6 +5,9 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 p=argparse.ArgumentParser();p.add_argument('--site',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--sharing',action='store_true');p.add_argument('--faults',action='store_true');p.add_argument('--rapid',action='store_true');p.add_argument('--review-save',action='store_true');p.add_argument('--long-source',action='store_true');p.add_argument('--trace-input',action='store_true');p.add_argument('--storage',choices=['OPFS','IndexedDB'],default='OPFS');p.add_argument('--stale-edit',action='store_true',help="Queue a real edit and click from the same frame, then retry manually")
 a=p.parse_args()
+# Both branches exercise a shared Board excerpt. Never report a plain TXT
+# run as coverage of a requested fault or save-policy review.
+a.sharing = a.sharing or a.faults or a.review_save
 if a.rapid and a.stale_edit:p.error("Use one timing condition at a time")
 a.out.mkdir(parents=True,exist_ok=False)
 ROOT=Path(__file__).resolve().parents[2]
@@ -208,12 +211,24 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(prefix='cavetto-profil
     page.screenshot(path=a.out/'source-export.png')
     click('nav-apps','provider-books_collect-status','Allowed')
     if a.faults:
-     fault('write');click('provider-books_collect-revoke','provider-access-error');restore_fault('write')
+     fault('write');click('provider-books_collect-revoke','provider-revoke-failed','Connections are paused');restore_fault('write')
      unchanged=audit_access();assert unchanged['policy']['rules']['books_collect']['grant'] is not None
      assert unchanged['board']==source_audit['board'];page.screenshot(path=a.out/'connection-write-failure.png')
-     click('provider-access-retry','provider-books_collect-status','Allowed')
+     # The durable denial must override the old grant, including after restart.
+     denial=page.evaluate('''async()=>{
+       const lib=await (await import('/cavetto-foundation.js')).openLibrary();
+       try{return await lib.read('builtin-denial-intent.json');}finally{lib.close?.();}
+     }''')
+     assert 'books_collect' in denial['denied']
+     node('provider-books_collect-status','Not allowed')
+     page.reload();snapshot=boot()
+     click('nav-apps','provider-revoke-failed','Connections are paused')
+     node('provider-books_collect-status','Not allowed')
+     assert audit_access()['policy']==unchanged['policy']
+     report['reopenedPendingRevocation']=True
     click('provider-books_collect-revoke','provider-books_collect-status','Not allowed')
     if a.faults:
+     node('provider-books_collect-allow')
      before_confirm=audit_access();assert before_confirm['policy']['rules']['books_collect']['grant'] is None
      click('provider-books_collect-allow','provider-books_collect-confirm')
      fault('write');click('provider-books_collect-confirm','provider-access-error');restore_fault('confirm-write')
@@ -225,7 +240,11 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(prefix='cavetto-profil
      click('provider-books_collect-allow','provider-books_collect-confirm')
      click('provider-books_collect-confirm','provider-books_collect-status','Allowed')
      click('provider-books_collect-revoke','provider-books_collect-status','Not allowed')
-    click('nav-board','board-excerpt-text','needle final target')
+     # A reopened Board starts with no expanded source.
+     click('nav-board','board-title',stored['excerpts'][0]['title'])
+     read_board_snapshot()
+    else:
+     click('nav-board','board-excerpt-text','needle final target')
     click('nav-books','book-note','A saved passage note.')
    page.screenshot(path=a.out/'books-note-and-excerpt.png')
    if a.stale_edit:assert len(report['rejected'])==2
@@ -260,6 +279,9 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(prefix='cavetto-profil
     assert library['current']==copy['id'] and copy['id']!=stored['shelf'][0]['id']
     report['retrievedBoardCopy']={'file':copy['name'],'sha256':copy['revision']}
    page.screenshot(path=a.out/'reopened.png')
+   if a.faults:
+    assert report['reopenedPendingRevocation']
+    assert [entry['kind'] for entry in report['faults']]==['read','write','confirm-write']
    assert not report['errors'],report['errors'];report['passed']=True
   except Exception:
    page.screenshot(path=a.out/'first-failure.png');report['passed']=False;raise
