@@ -120,8 +120,19 @@ function OnlineSubscriptionPanel(props: {
   });
   function read(source: OnlineSubscriptionSource) {
     flush();
-    if (!props.value.sources.includes(source) || !source.articles.length) return;
-    props.setReading(previous => ({ ...previous, sourceKey: subscriptionKey(source) }));
+    const first = source.articles[0];
+    if (!props.value.sources.includes(source) || !first) return;
+    const sourceKey = subscriptionKey(source);
+    props.setReading(previous => {
+      const prior = previous.positions.get(sourceKey);
+      if (prior && source.articles.some(article => article.id === prior.articleId)) {
+        return { ...previous, sourceKey };
+      }
+      // Opening the first article is a selection, even without a page turn.
+      const positions = new Map(previous.positions);
+      positions.set(sourceKey, { articleId:first.id, page:0 });
+      return { positions, sourceKey };
+    });
   }
   function move(binding: string, articleOffset: number, pageOffset: number) {
     flush();

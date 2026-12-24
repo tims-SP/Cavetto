@@ -170,6 +170,22 @@ function checkResourceReviewResults() {
   assert.equal(text("reader-online-article-body"), "A committed");
   show({...retry, refresh: "cancelled"}, b, idleA, idleB);
   assert.equal(text(prefix + "refresh-state"), "Refresh cancelled");
+
+  // South was read but never paged. New stories arriving ahead of that
+  // first article must not change what the reader returns to.
+  const refresh = {...pendingB, requestId:"south-reordered"};
+  show(committedA, refresh, idleA, {...refreshingB, requestId:refresh.requestId});
+  const reordered = {...refresh, refresh:"succeeded" as const, revision:8,
+    articles:[{id:"front", title:"New arrival", pages:["New arrival"]}, ...b.articles]};
+  show(committedA, reordered, idleA, idleB);
+  assert.equal(text("reader-online-south-saved"), "2 saved articles");
+  click("reader-online-south-read-saved");
+  assert.equal(text("reader-online-article-body"), "B saved");
+  click("reader-online-previous-article");
+  assert.equal(text("reader-online-article-body"), "New arrival");
+  click("reader-online-close-reading");
+  click("reader-online-south-read-saved");
+  assert.equal(text("reader-online-article-body"), "New arrival");
 }
 
 checkResourceReviewResults();
