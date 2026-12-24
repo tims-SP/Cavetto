@@ -71,7 +71,7 @@ function SaveRow(props: { task: Task; id?: string; follow?: (() => void) | undef
 
 export function RecentSaves(props: PaneProps) {
   const tasks = () => props.state.workspace?.tasks;
-  const latest = () => props.state.workspace?.latestSave;
+  const limited = () => props.state.workspace?.saveHistoryLimited;
   return (
     <column id="home-saves" width="full" minWidth={0} flexShrink={0} padding={14} gap={12} radius={14}
       background={theme().surface} borderColor={theme().line} borderWidth={1}>
@@ -83,17 +83,16 @@ export function RecentSaves(props: PaneProps) {
       </row>
       <Show when={tasks()?.length} fallback={
         <column gap={6} minWidth={0}>
-          <Show when={latest()}>
-            {result => (
-              <label role="status" fontSize={14} color={warning(result().status) ? theme().warn : theme().ink}>
-                {resultLabel(result())}
-              </label>
-            )}
+          <Show when={tasks() && limited()}>
+            <label color={theme().ink} width="full" fontSize={14}>Check Activity for the latest result.</label>
+            <label color={theme().muted} width="full" fontSize={13}>
+              Some saves are only visible in Activity and Files.
+            </label>
           </Show>
           <Show when={!tasks()}>
             <label color={theme().muted} fontSize={14}>Task history is unavailable.</label>
           </Show>
-          <Show when={tasks() && !latest()}>
+          <Show when={tasks() && !limited()}>
             <label color={theme().ink} fontSize={14}>No saves yet.</label>
             <label color={theme().muted} width="full" fontSize={13}>
               Add an article from Reader to your board, then choose Save as.
@@ -106,7 +105,7 @@ export function RecentSaves(props: PaneProps) {
         </For>
       </Show>
       <row gap={8} flexWrap={true}>
-        <Show when={tasks()?.length === 0 && !latest()}>
+        <Show when={tasks()?.length === 0 && !limited()}>
           <Action id="home-save-reader" compact onClick={() => props.request("reader")}>Open Reader</Action>
         </Show>
         <Action id="home-save-files" compact onClick={() => props.request("files")}>Open Files</Action>

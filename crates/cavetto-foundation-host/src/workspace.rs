@@ -922,6 +922,9 @@ impl Workspace {
             "revision": self.scene.revision().saturating_add(1),
             "apps": apps,
             "tasks": tasks,
+            // Describes the launch mode even before a save. Home learns
+            // nothing about existence, status or contents of private tasks.
+            "saveHistoryLimited": self.signed_save.is_some(),
             "activityWatch": activity.then_some(&self.dashboard.activity),
             "latestSave": latest,
             "theme": self.dashboard.theme(),

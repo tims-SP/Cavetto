@@ -246,6 +246,9 @@ fn signed_save_uses_one_registered_id_and_two_private_cursors() -> Result<(), St
     assert_eq!(fs::read_dir(&admissions).unwrap().count(), 0);
     press(&mut app, &mut runtime, "nav-activity")?;
     assert!(matches!(app.receipt, Some(Receipt::Saved { .. })));
+    let activity = app.workspace_state(&runtime);
+    assert_eq!(activity["latestSave"]["status"], "saved");
+    assert!(activity["tasks"].as_array().unwrap().is_empty());
     let old = [
         caller.generation().to_owned(),
         provider.generation().to_owned(),
@@ -260,6 +263,10 @@ fn signed_save_uses_one_registered_id_and_two_private_cursors() -> Result<(), St
         matches!(app.receipt, Some(Receipt::Unknown)),
         "a restart alone is no retirement proof"
     );
+    let dashboard = app.workspace_state(&runtime);
+    assert_eq!(dashboard["saveHistoryLimited"], true);
+    assert!(dashboard["latestSave"].is_null());
+    assert!(dashboard["tasks"].as_array().unwrap().is_empty());
     let current = [
         app.apps[&BOARD].subject.clone(),
         app.apps[&FILES].subject.clone(),
