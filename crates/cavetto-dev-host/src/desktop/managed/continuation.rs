@@ -1,6 +1,6 @@
 //! Two signed endpoints hosted by one managed process. The private launch
 //! receipt identifies both generations. It contains no approval or task data.
-use super::{inherited_endpoint, task_binding, LaunchIdentity, RetiredLaunch};
+use super::{manager_channel, task_binding, LaunchIdentity, RetiredLaunch};
 use crate::SignedLaunch;
 use cavetto_core::{
     app::InstalledApp,
@@ -58,8 +58,8 @@ impl SignedTaskPair {
     /// # Errors
     /// No standalone fallback is possible without an inherited endpoint.
     pub fn report_launch(&self) -> io::Result<()> {
-        let socket = inherited_endpoint(&self.caller).ok_or_else(task_binding::denied)?;
-        if !self.provider.subject().is_live() {
+        let socket = manager_channel().ok_or_else(task_binding::denied)?;
+        if !self.caller.subject().is_live() || !self.provider.subject().is_live() {
             return Err(task_binding::denied());
         }
         super::send_pair(&socket, &[

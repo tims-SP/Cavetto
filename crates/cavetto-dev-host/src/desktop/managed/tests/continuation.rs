@@ -123,6 +123,15 @@ fn save_in_owned_child() {
         return;
     };
     let root = PathBuf::from(root);
+    // Use this child's actual inherited socket. A rejected attempt must
+    // leave the manager ready for the first complete, live pair below.
+    for retired in [0, 1] {
+        let mut pair = Pair::open(&root);
+        pair.runtime.close(pair.targets[retired]).unwrap();
+        assert_eq!(pair.caller.is_live(), retired != 0);
+        assert_eq!(pair.provider.is_live(), retired != 1);
+        assert_eq!(pair.launches.report_launch().unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    }
     let Pair {
         mut runtime,
         targets,
