@@ -20,6 +20,7 @@ pub enum ResourceEvent<'a> {
 
 struct Active {
     id: String,
+    registration: super::RegisteredHttpResource,
     token: String,
     receiver: Subject,
     owner: Subject,
@@ -81,6 +82,9 @@ impl Workspace {
         if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
             return Err(UNAVAILABLE.into());
         }
+        // Directory::cache rejects duplicate normalized URLs. The directory
+        // uses the exact URL as its stable source key. A registration UUID
+        // belongs to one execution and must never be restored from disk.
         let key = sha256_hex(format!("{}\0{url}", owner.installation()).as_bytes());
         Ok(dir.join(format!("resource-{key}.json")))
     }
@@ -113,7 +117,7 @@ impl Workspace {
                 .is_ok_and(|subject| *subject == active.receiver)
             && self
                 .mounted_http_resource(rt, mounted.target, &active.id)
-                .is_ok()
+                .is_ok_and(|entry| entry.exact_url() == active.registration.exact_url())
             && self
                 .core
                 .gateway(&active.owner)
@@ -178,13 +182,13 @@ impl Workspace {
             return Err(UNAVAILABLE.into());
         }
         let registered = self.mounted_http_resource(rt, target, id)?.clone();
-        let url = registered.exact_url();
         let owner = self.apps[&READER].subject.clone();
         let gateway = self.core.gateway(&owner)?;
         let revision = gateway.permissions().grant_revision();
         let matches = |token: &str, reading: bool| {
             self.feed.transfer.active.as_ref().is_some_and(|a| {
                 a.id == id
+                    && a.registration.exact_url() == registered.exact_url()
                     && a.owner == owner
                     && a.token == token
                     && a.expected.is_some() == reading
@@ -196,6 +200,7 @@ impl Workspace {
                 self.feed.transfer = Transfer {
                     active: Some(Active {
                         id: id.into(),
+                        registration: registered,
                         token: token.into(),
                         receiver: rt.subject(target)?.clone(),
                         lease: self.provider_storage(READER, ())?,
@@ -214,13 +219,14 @@ impl Workspace {
             Reading(token, request)
                 if matches(token, false) && !request.is_empty() && self.transfer_current(rt) =>
             {
+                let pending = self.feed.transfer.active.as_ref().ok_or(UNAVAILABLE)?;
+                let url = pending.registration.exact_url();
                 if !gateway
                     .review_http_site(owner.generation(), url)
                     .is_ok_and(|s| s.allowed())
                 {
                     return Err(UNAVAILABLE.into());
                 }
-                let pending = self.feed.transfer.active.as_ref().ok_or(UNAVAILABLE)?;
                 let (digest, _) = self.resource_snapshot(url, &pending.lease)?;
                 let pending = self.feed.transfer.active.as_mut().ok_or(UNAVAILABLE)?;
                 pending.token = request.into();
@@ -232,7 +238,7 @@ impl Workspace {
             }
             Finish(request, response) if matches(request, true) && self.transfer_current(rt) => {
                 let success =
-                    response.is_some_and(|r| self.persist_delivery(rt, target, url, r).is_ok());
+                    response.is_some_and(|r| self.persist_delivery(rt, target, r).is_ok());
                 self.feed.transfer.active = None;
                 self.feed.transfer.last = Some((
                     id.into(),
@@ -250,10 +256,10 @@ impl Workspace {
         &self,
         rt: &mut Runtime,
         target: Target,
-        url: &str,
         response: &HttpResponseData,
     ) -> Result<(), String> {
         let active = self.feed.transfer.active.as_ref().ok_or(UNAVAILABLE)?;
+        let url = active.registration.exact_url();
         let expected = active.expected.as_ref().ok_or(UNAVAILABLE)?;
         if response.status != 200
             || response.truncated
