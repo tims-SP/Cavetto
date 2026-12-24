@@ -511,10 +511,6 @@ start<FeedState>({ articles: [] }, (state, request) => {
     <column id="reader" gap={12} minWidth={0} width="full" flexShrink={0}>
       <row align="center" justify="between" flexWrap={true} gap={8}>
         <Heading>Feed reader</Heading>
-        <Show when={article()}>
-          <PassageSearch articles={articles()} index={index()} page={page()} select={select}
-            disabled={choosing()} open={panel() === "text"} onOpenChange={open => setPanel(open ? "text" : undefined)} />
-        </Show>
         <Show when={feed()}>
           <Action id="reader-source-menu" compact disabled={choosing()} onClick={() => toggle("source")}>
             {panel() === "source" ? "Close" : "Source"}
@@ -608,6 +604,9 @@ start<FeedState>({ articles: [] }, (state, request) => {
             <label id="article-title" selectable width="full" fontSize={24} fontWeight="bold" color={theme().ink}>
               {article()?.title || ""}
             </label>
+            {/* Keep the title above the search field in a narrow split pane. */}
+            <PassageSearch articles={articles()} index={index()} page={page()} select={select}
+              disabled={choosing()} open={panel() === "text"} onOpenChange={open => setPanel(open ? "text" : undefined)} />
             <row justify="between" align="center" flexWrap={true} gap={8}>
               <ReadingSize id="article" size={size()} onChange={setSize} />
               {/* Retire held presses across a storage or sharing decision, keeping the reading cursor. */}
