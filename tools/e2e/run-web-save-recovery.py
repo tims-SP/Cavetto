@@ -19,7 +19,7 @@ INTENT = {"folder": "Documents", "bytes": len(product.EXPORT), "sha256": product
 # calls from document start, including attempts to replay a conflicting write.
 PROBE = """(() => {
   const target = "%s";
-  const probe = window.saveProbe = {writes:[], faults:0};
+  const probe = window.saveProbe = {writes:[], versionWrites:[], faults:0};
   function watch(proto, method, key) {
     const original = proto[method];
     proto[method] = function(...args) {
@@ -40,9 +40,17 @@ PROBE = """(() => {
     watch(FileSystemFileHandle.prototype, method, function() { return this.name; });
   watch(FileSystemDirectoryHandle.prototype, "removeEntry", args => args[0]);
   for (const method of ["get", "put", "add", "delete"])
-    watch(IDBObjectStore.prototype, method, args =>
-      String(args[method === "add" || method === "put" ? 1 : 0]).split("/").pop());
-})();""" % Path(product.SAVED).name
+    watch(IDBObjectStore.prototype, method, function(args) {
+      const path = String(args[method === "add" || method === "put" ? 1 : 0]);
+      // The atomic publication updates two stores. A version lookup must
+      // never consume the one-shot fault intended for the actual file.
+      if (this.name === "state" && path === "system/home-versions/%s") {
+        if (method !== "get") probe.versionWrites.push(method);
+        return null;
+      }
+      return path.split("/").pop();
+    });
+})();""" % (Path(product.SAVED).name, product.SAVED)
 
 JOURNAL = """async record => {
   const library = await (await import("/cavetto-foundation.js")).openLibrary();
@@ -113,9 +121,10 @@ def exercise(pw, args, storage, origin, profile, out):
             assert record == journal, record
             assert receipt == expected, (step, receipt, expected)
             if restart:
-                assert probe == {"writes": [], "faults": 0}, probe
+                assert probe == {"writes": [], "versionWrites": [], "faults": 0}, probe
             else:
                 assert probe["faults"] == 1 and probe["writes"].count(Path(product.SAVED).name) == 1, probe
+                assert probe["versionWrites"] == (["put"] if storage == "IndexedDB" else []), probe
             actual = page.evaluate("""async path => {
               const library = await (await import("/cavetto-foundation.js")).openLibrary();
               try {

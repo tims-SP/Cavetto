@@ -116,13 +116,11 @@ def check(pw, args, origin, backend, profile):
             assert page.evaluate(INVENTORY, False) == damaged
             view.click("home-edit", "home-placement", "Files · Standard")
             if phase == "interrupt":
-                # An aborted edit has no successful revision to wait for.
-                rect = page.locator("canvas[data-rune-canvas]").bounding_box()
-                bounds = view.node("home-resize")[0]["bounds"]
+                # The application reports the failure in the current layout.
                 page.evaluate("homeProbe.armed = true")
-                page.mouse.click(rect["x"] + bounds["x"] + bounds["width"] / 2,
-                                 rect["y"] + bounds["y"] + bounds["height"] / 2)
-                page.locator("#notice span", has_text="The action could not finish").wait_for()
+                status = view.click("home-resize", "home-status", "Could not confirm layout save")
+                assert "unchanged" in status["name"] and "Retry" in status["name"], status
+                record["failure"] = status
                 assert page.evaluate("homeProbe.aborted") == 1
                 assert page.evaluate(INVENTORY, False) == damaged and visible("home-notice")
                 record["placement"] = view.node("home-placement", "Files · Standard")[0]
