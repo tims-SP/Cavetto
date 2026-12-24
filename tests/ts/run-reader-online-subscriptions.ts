@@ -245,8 +245,13 @@ function checkRegisteredDirectory() {
   assert.ok(!find(prefix+"review") && !find(prefix+"read-saved"));
   show(done, {phase:"idle",url:url+"?new"});
   assert.ok(!find(prefix+"read-saved"));
+  show(done);
+  click(prefix+"read-saved");
+  assert.equal(text("reader-online-article-title"), "Autumn");
   show(done, {phase:"idle"}, [selected, selected]);
   assert.ok(!find(prefix+"review"), "ambiguous directory rows are not actionable");
+  assert.ok(!find(prefix+"site") && !find(prefix+"read-saved"));
+  assert.ok(!find("reader-online-article-body"), "a previously open copy must also disappear");
   assert.equal(text("article-body"), "Local page");
   ({receive, dispatch, tick} = mountReader());
   const newId = "reopened";
