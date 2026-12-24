@@ -183,8 +183,10 @@ impl ResourceReads {
                 let result = self.active_read(owner, id)?.cancel(id, owner);
                 *self = Self::default();
                 match result {
-                    Ok(true) => Ok(ResourceReply::Closed(id)),
-                    Ok(false) => Err(ConfirmedReadError::Retired.to_string()),
+                    // A transport error can retire the worker before its
+                    // result reaches this window. The exact pending read
+                    // was still owned here and its delivery has been dropped.
+                    Ok(_) => Ok(ResourceReply::Closed(id)),
                     Err(error) => Err(error.to_string()),
                 }
             }

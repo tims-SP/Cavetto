@@ -97,6 +97,10 @@ impl Desktop {
                 })
                 .ok_or(UNAVAILABLE)?
                 .token;
+            if !workspace.resource_pending(rt, target, &source, token) {
+                self.clear_receiver();
+                return workspace.retire_resource(rt, target, &source, token);
+            }
             let reply = self.finish_resource_action(
                 workspace,
                 rt,

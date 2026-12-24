@@ -172,6 +172,9 @@ fn bundled_desktop_requires_separate_site_and_read_gestures() -> Result<(), Stri
         assert_eq!(status(&app), "Refreshing…");
         assert!(desktop.resource_reads.active.is_some());
         if cancel {
+            // Let an immediate DNS failure race the click. The worker may
+            // have exited, but the desktop hasn't polled or delivered it.
+            thread::sleep(Duration::from_millis(250));
             let stop = button(&app, "-cancel");
             click(&mut desktop, &mut app, &mut rt, &stop, true)?;
             assert_eq!(status(&app), "Refresh cancelled");
@@ -186,6 +189,14 @@ fn bundled_desktop_requires_separate_site_and_read_gestures() -> Result<(), Stri
         }
         desktop.tick(&mut app, &mut rt)?;
         assert!(desktop.pending.is_none() && desktop.resource_reads.active.is_none());
+        assert_eq!(
+            status(&app),
+            if cancel {
+                "Refresh cancelled"
+            } else {
+                "Refresh failed"
+            }
+        );
         assert!(app.scene().find_by_public_id(&read).is_some());
     }
     click(&mut desktop, &mut app, &mut rt, &read, true)?;
