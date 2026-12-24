@@ -259,11 +259,15 @@ fn release_resource_delivery_keeps_verified_pages_and_reopens_without_a_network_
         .resource_event(&mut rt, target, &id, Finish("expired", Some(&response)))
         .is_err());
     begin(&mut app, &mut rt, "replaced")?;
+    assert!(app.resource_pending(&rt, target, &id, "replaced"));
     let other = "https://example.org/source?view=2";
     let before = std::fs::read(&cache).unwrap();
     let registrations =
         app.replace_mounted_http_resource_registrations(&rt, target, &[(url, other)])?;
     assert_ne!(registrations[0].id().to_string(), id);
+    let replacement = registrations[0].id().to_string();
+    assert_eq!(registrations[0].exact_url(), other);
+    assert_eq!(app.mounted_http_resource(&rt, target, &replacement)?.exact_url(), other);
     assert!(!app.resource_pending(&rt, target, &id, "replaced"));
     assert!(app
         .resource_event(&mut rt, target, &id, Finish("replaced", Some(&response)))
