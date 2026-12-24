@@ -132,6 +132,14 @@ export class BoardList {
       return {id:publicId(entry),kind:entry.kind,title:canRead ? title.text : "Excerpt unavailable",canRead,canSave:canRead && display.canSave,
         ...(canRead ? {chapter:chapter.text,passage:entry.snapshot.passage,metadataTruncated:title.shortened || chapter.shortened} : {})};
     });
+    const hasReadable = rows.some(row => row.canRead);
+    if (!hasReadable) {
+      // A withdrawn source must not leave title fragments in the search box.
+      // Return to the page containing the current ID when access comes back.
+      this.query = "";
+      const position = Math.max(0, ids.indexOf(this.selected ?? ""));
+      this.offset = Math.floor(position / BOARD_PAGE_SIZE) * BOARD_PAGE_SIZE;
+    }
     const searchTitles=new Map(document.entries.map(entry=>[publicId(entry),entry.kind === "article" ? (labels.get(entry.id) ?? "Article unavailable")
       : (readable === undefined || readable.has(entry.id) ? entry.snapshot.title : "Excerpt unavailable")]));
     const matching=(query:string)=>rows.filter(row=>normalized(searchTitles.get(row.id) ?? row.title).includes(normalized(query.trim())));
@@ -144,7 +152,7 @@ export class BoardList {
       const ordered=natural(intent.sequence) && intent.sequence>this.sequence;
       const bound=token && token.generation===generation && token.data===this.data &&
         (intent.kind === "query" || token.view===this.view);
-      if (!ordered || !bound) {stale=true;accepted=false;}
+      if (!ordered || !bound || (!hasReadable && intent.kind === "query")) {stale=true;accepted=false;}
       else {
         this.sequence=intent.sequence;
         if (intent.kind === "query") {
@@ -188,7 +196,7 @@ export class BoardList {
     this.offset=Math.min(this.offset,Math.max(0,(pages-1)*BOARD_PAGE_SIZE));
     const selected=rows.find(row=>row.id===this.selected);
     const result:BoardListProjection={cursor:{generation,data:this.data,view:this.view},sequence:this.sequence,total:rows.length,matched:matches.length,
-      offset:this.offset,pages,query:this.query,hasReadable:rows.some(row=>row.canRead),...(selected ? {selected} : {}),position:Math.max(0,ids.indexOf(this.selected ?? "")),
+      offset:this.offset,pages,query:this.query,hasReadable,...(selected ? {selected} : {}),position:Math.max(0,ids.indexOf(this.selected ?? "")),
       items:matches.slice(this.offset,this.offset+BOARD_PAGE_SIZE),accepted,stale};
     const previous=rows.find(row=>row.id===this.previous && row.id!==this.selected);
     if (previous) result.previous=previous;

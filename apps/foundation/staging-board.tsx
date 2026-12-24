@@ -179,7 +179,7 @@ start<BoardState>({ items: [] }, (incoming, request) => {
   }
   // A disconnected Reader can leave the same references on Board with no
   // readable titles. Unmount the search field, but keep the selected ID.
-  const hasTitles = createMemo(() => state().view ? total()>0 : state().items.some(entry => entry.canRead !== false));
+  const hasTitles = createMemo(() => state().view?.hasReadable ?? state().items.some(entry => entry.canRead !== false));
   const nextReadable = createMemo(() => {
     if (item()?.canRead !== false || state().unavailable) return;
     if(state().view)return state().view?.hasReadable ? item() : undefined;
@@ -315,8 +315,12 @@ start<BoardState>({ items: [] }, (incoming, request) => {
                     <WorkList id="board" items={state().items} selected={item()}
                       title={referenceTitle} placeholder="Search collected titles" onPick={choose} />
                   }>
-                    <Input id="board-search" name="Search collected titles" value={query()} onInput={value=>{setQuery(value);windowRequest({kind:"query",query:value});}} />
-                    <label id="board-list-count" color={theme().muted}>{"Matches · "+(state().view?.matched ?? 0)}</label>
+                    <Input id="board-search" name="Search collected titles" theme={theme().name}
+                      placeholder="Search collected titles" value={query()}
+                      onInput={value=>{setQuery(value);windowRequest({kind:"query",query:value});}} />
+                    <label id="board-list-count" role="status" color={theme().muted}>
+                      {"Matches · " + (state().view?.matched ?? 0)}
+                    </label>
                     <row gap={6}>
                       <Action id="board-list-prev" compact disabled={(state().view?.offset ?? 0)===0} onClick={()=>windowRequest({kind:"page",delta:-1})}>Previous results</Action>
                       <Action id="board-list-next" compact disabled={(state().view?.offset ?? 0)+4>=(state().view?.matched ?? 0)} onClick={()=>windowRequest({kind:"page",delta:1})}>Next results</Action>

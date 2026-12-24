@@ -27,6 +27,20 @@ view=project(removed,{kind:"use",cursor:old,sequence:4,id:id(5),action:"remove"}
 const token=view.cursor;
 view=project(removed,{kind:"query",cursor:token,sequence:5,query:"unavailable"});assert.ok(view.matched>4000);assert.equal(view.selected?.id,id(6));
 view=project(removed,{kind:"query",cursor:token,sequence:6,query:"😀"});assert.equal(view.matched,63,"latest query edit in one data generation supersedes earlier typing");
+// A disconnected collection has no searchable titles. Forget the query
+// while keeping the selection, including when it lies beyond page one.
+const pending = view.cursor;
+view = project(removed, {kind:"refresh"}, {...context, articles:[]});
+assert.equal(view.hasReadable, false);
+assert.equal(view.query, "");
+assert.equal(view.selected?.id, id(6));
+assert.ok(view.items.every(row => !row.canRead && row.title === "Article unavailable"));
+view = project(removed, {kind:"query", cursor:pending, sequence:7, query:"😀"}, {...context, articles:[]});
+assert.ok(view.stale);
+view = project(removed, {kind:"refresh"});
+assert.equal(view.query, "");
+assert.equal(view.selected?.id, id(6));
+assert.ok(view.items.some(row => row.id === id(6)), "reconnected titles include the active selection");
 assert.throws(()=>project(removed,{kind:"refresh"},{...context,articles:[{id:id(0),title:"\ud800"}]}));
 assert.throws(()=>model.project(document,{context,intent:{kind:"refresh"}},"vm-2"));
 assert.deepEqual(document,original,"view operations never mutate durable documents");
