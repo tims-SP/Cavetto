@@ -804,6 +804,7 @@ pub struct Workspace {
     library: library::Library,
     active_task: Option<(TaskId, String)>,
     active_admission: Option<save::admission::Positions>,
+    reconnected_save: Option<save::admission::Reconnection>,
     active_source: Option<provider_access::Link>,
     snapshot: Option<Value>,
     last_task_rev: u64,
@@ -998,6 +999,7 @@ impl Workspace {
                 library: library::Library::default(),
                 active_task: None,
                 active_admission: None,
+                reconnected_save: None,
                 active_source: None,
                 snapshot: None,
                 last_task_rev: 0,
@@ -2456,6 +2458,7 @@ impl Workspace {
                 if end < title.len() {caption.push('…');}
                 self.picker = Some(Picker {reference: id.clone(), title:caption, storage:board_storage, link:provider_access::Link::BooksCollect, source_storage:Some((owner.clone(), source_storage)),
                     offer:Some((owner,resource)), lease, request});
+                self.reconnected_save = None;
                 self.receipt = None;
                 self.snapshot = None;
                 self.active = FILES;
@@ -2507,6 +2510,7 @@ impl Workspace {
                         }) {
                             self.core.exchange().release(&previous.lease);
                         }
+                        self.reconnected_save = None;
                         self.receipt = None;
                         self.snapshot = None;
                         self.active = FILES;

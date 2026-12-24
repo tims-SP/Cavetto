@@ -119,6 +119,16 @@ impl LastSave {
     // Only Files' durable post-publication receipt establishes that the
     // target was committed. Matching bytes alone could predate this task.
     fn bound_status(&self, core: &mut Core, home: &Path, provider: &Subject) -> Option<Status> {
+        self.check_bound_row(core, home, provider, None)
+    }
+
+    fn check_bound_row(
+        &self,
+        core: &mut Core,
+        home: &Path,
+        provider: &Subject,
+        rebound: Option<cavetto_core::tasks::Snapshot>,
+    ) -> Option<Status> {
         let binding = self.binding.as_ref()?;
         let Some(Receipt::Saved {
             file,
@@ -142,16 +152,20 @@ impl LastSave {
         {
             return None;
         }
-        let row = match core.tasks().snapshot(provider, &binding.task) {
-            Ok(snapshot) => {
-                core.tasks().snapshot(&caller, &binding.task).ok()?;
-                snapshot
+        let row = if let Some(verified) = rebound {
+            verified
+        } else {
+            match core.tasks().snapshot(provider, &binding.task) {
+                Ok(snapshot) => {
+                    core.tasks().snapshot(&caller, &binding.task).ok()?;
+                    snapshot
+                }
+                Err(_) => admission::Positions::load(core)?
+                    .snapshot(core, &caller, provider, &binding.task)
+                    .ok()?,
             }
-            Err(_) => admission::Positions::load(core)?
-                .snapshot(core, &caller, provider, &binding.task)
-                .ok()?,
         };
-        if row.total != *bytes as u64 {
+        if row.id != binding.task || row.total != *bytes as u64 {
             return None;
         }
         if let Status::Succeeded(receipt) = &row.status {

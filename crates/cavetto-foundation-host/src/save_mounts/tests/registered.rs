@@ -223,13 +223,75 @@ fn signed_save_uses_one_registered_id_and_two_private_cursors() -> Result<(), St
     assert!(tasks.history(&other)?.is_empty());
     press(&mut app, &mut runtime, "nav-activity")?;
     assert!(matches!(app.receipt, Some(Receipt::Saved { .. })));
+    let old = [
+        caller.generation().to_owned(),
+        provider.generation().to_owned(),
+    ];
+    let file_before = fs::metadata(&saved).unwrap().modified().unwrap();
+    let record_before = fs::read(&journal).unwrap();
+    let index_before = fs::read(&index).unwrap();
     app.close(&mut runtime);
-    let app = start(&mut runtime)?;
+    assert!(!caller.is_live() && !provider.is_live());
+    let mut app = start(&mut runtime)?;
     assert!(
         matches!(app.receipt, Some(Receipt::Unknown)),
         "a restart alone is no retirement proof"
     );
+    let current = [
+        app.apps[&BOARD].subject.clone(),
+        app.apps[&FILES].subject.clone(),
+    ];
+    assert_ne!(current[0].generation(), old[0]);
+    assert_ne!(current[1].generation(), old[1]);
+    let previous = |a: &Subject, b: &Subject| {
+        (a == &current[0] && b == &current[1] && !caller.is_live() && !provider.is_live())
+            .then(|| old.clone())
+    };
+    assert!(app
+        .recover_registered_save(&mut runtime, |_, _| None)
+        .is_err());
+    assert!(app
+        .recover_registered_save(&mut runtime, |_, _| {
+            Some([old[1].clone(), old[0].clone()])
+        })
+        .is_err());
+    let commitment = spaces
+        .system_root
+        .join(format!("tasks/{}.committed", id.as_str()));
+    let hidden = commitment.with_extension("paused");
+    fs::rename(&commitment, &hidden).unwrap();
+    assert!(app.recover_registered_save(&mut runtime, previous).is_err());
+    assert!(matches!(app.receipt, Some(Receipt::Unknown)));
+    fs::rename(&hidden, &commitment).unwrap();
+    app.recover_registered_save(&mut runtime, previous)?;
+    assert!(matches!(&app.receipt, Some(Receipt::Saved { file: current, .. }) if current == &file));
+    press(&mut app, &mut runtime, "nav-home")?;
+    press(&mut app, &mut runtime, "nav-activity")?;
+    assert!(matches!(app.receipt, Some(Receipt::Saved { .. })));
     assert_eq!(fs::read(&saved).unwrap(), content);
+    assert_eq!(
+        fs::metadata(&saved).unwrap().modified().unwrap(),
+        file_before
+    );
+    assert_eq!(fs::read(&journal).unwrap(), record_before);
+    assert_eq!(fs::read(&index).unwrap(), index_before);
+    assert_eq!(app.core.storage_usage()?.cavetto_home.file_count, count + 1);
+    press(&mut app, &mut runtime, "nav-home")?;
+    let mut changed = content.clone();
+    changed[0] ^= 1;
+    fs::write(&saved, &changed).unwrap();
+    press(&mut app, &mut runtime, "nav-activity")?;
+    assert!(matches!(app.receipt, Some(Receipt::Unknown)));
+    assert!(app.recover_registered_save(&mut runtime, previous).is_err());
+    assert_eq!(fs::read(&saved).unwrap(), changed);
+    assert_eq!(fs::read(&journal).unwrap(), record_before);
+    fs::write(&saved, content).unwrap();
+    app.recover_registered_save(&mut runtime, previous)?;
+    press(&mut app, &mut runtime, "nav-apps")?;
+    let request = access(&mut app, &mut runtime, "save", "revoke")?;
+    app.apply_provider_access(&mut runtime, request)?;
+    assert!(matches!(app.receipt, Some(Receipt::Unknown)));
+    assert!(app.recover_registered_save(&mut runtime, previous).is_err());
     app.close(&mut runtime);
     Ok(())
 }

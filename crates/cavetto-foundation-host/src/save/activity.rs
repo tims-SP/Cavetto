@@ -59,6 +59,10 @@ impl Workspace {
     // and the current content can attest to the latest saved copy today.
     // Interrupted writes have a separate recovery path below.
     fn recheck_activity_receipt(&mut self) {
+        if self.reconnected_save.is_some() {
+            self.recheck_registered_save();
+            return;
+        }
         let (file, sha256, bytes, recovered) = match &self.receipt {
             Some(Receipt::Saved {
                 file,

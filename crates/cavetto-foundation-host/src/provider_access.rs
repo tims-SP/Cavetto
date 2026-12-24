@@ -851,6 +851,7 @@ impl Workspace {
                 let changed = self.apps[&FILES].subject != request.connection.provider;
                 if changed {
                     self.revoke_mounted_save();
+                    self.reconnected_save = None;
                     self.receipt = None;
                     self.snapshot = None;
                     self.last_task_rev = 0;
@@ -917,6 +918,10 @@ impl Workspace {
     }
 
     fn cancel_transfer(&mut self, changed: Option<Link>) {
+        if (changed.is_none() || changed == Some(Link::Save)) && self.reconnected_save.take().is_some() {
+            self.receipt = Some(super::Receipt::Unknown);
+            self.snapshot = None;
+        }
         let affected = |origin: Option<Link>| changed.is_none() || changed == Some(Link::Save) || origin.is_none() || changed == origin;
         if self.picker.as_ref().is_some_and(|picker| affected(Some(picker.link))) {
             self.cancel();

@@ -1,5 +1,8 @@
 //! The native owner holds two private starting positions. Neither is an
 //! approval, a destination nor a commitment by an application.
+mod reconnect;
+pub(crate) use reconnect::Reconnection;
+
 use super::{storage, Core, Operation, Subject, TaskId, Workspace, BOARD, FILES};
 use crate::Runtime;
 use cavetto_core::tasks::{AdmittedSave, Snapshot, TaskCursor};
