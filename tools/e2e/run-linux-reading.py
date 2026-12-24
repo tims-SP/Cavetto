@@ -4,6 +4,7 @@
 Run from a workspace containing the nine Foundation bundles. The default RSS
 fixture has two distinct titles and the second contains "reading".
 """
+import hashlib
 import json
 from xml.etree import ElementTree
 
@@ -30,7 +31,7 @@ def inside(view, panel, *controls):
     return area
 
 
-def filter_titles(view, group, selected, match):
+def filter_titles(view, group, selected, match, *, pick, counter):
     """Type through the focused editor. Confirm the active item stays put."""
     search = group + "-search"
     title = group + "-title"
@@ -42,9 +43,9 @@ def filter_titles(view, group, selected, match):
     view.window.type(query)
     view.report.setdefault("edits", []).append(
         {"id": search, "focusClick": point, "characters": len(query)})
-    view.node(group + "-matches", "Matches · 1")
+    view.node(counter, "Matches · 1")
     view.node(title, selected)
-    view.node(group + "-pick-1", match)
+    view.node(pick, match)
     # The initial theme is dark. A dark-on-dark input once matched correctly
     # but the typed text stayed invisible. Exclude borders and a lone caret.
     with Image.open(view.snapshot(group + "-filtered")) as image:
@@ -53,7 +54,7 @@ def filter_titles(view, group, selected, match):
                       for u in range(crop.width))
         require(columns >= 8, f"No visible text in {search}")
         view.report[group + "TextColumns"] = columns
-    view.click(group + "-pick-1", title, match)
+    view.click(pick, title, match)
     view.click(group + "-titles", group + "-titles", "Titles")
     view.node(title, match)
     require(not view.cli("query", "--id", search)["matches"], "Dismissed search still mounted")
@@ -61,10 +62,14 @@ def filter_titles(view, group, selected, match):
 
 def drive(options, env, *, host, cli, **_):
     view = FoundationWindow(options, env, host, cli)
-    titles = [item.findtext("title") for item in ElementTree.parse(options.feed).findall("./channel/item")]
+    items = ElementTree.parse(options.feed).findall("./channel/item")
+    titles = [item.findtext("title") for item in items]
     require(len(titles) == 2 and "reading" not in titles[0].lower()
             and "reading" in titles[1].lower(), "Use apps/foundation/welcome.xml")
     first, second = titles
+    require(not items[1].findtext("link"), "Use the plain welcome feed")
+    second_copy = f"{second}\n\n{items[1].findtext('description')}\n".encode()
+    board_pick = "board-pick-" + hashlib.sha256(second_copy).hexdigest()
     reader_controls = ("article-prev", "article-next", "article-titles", "article-page", "collect")
     try:
         with view.session():
@@ -72,13 +77,13 @@ def drive(options, env, *, host, cli, **_):
             view.report["initial"] = inside(view, "app-surface", *reader_controls, "article-title")
             view.node("article-body", "Select Add to board")
             view.snapshot("initial")
-            filter_titles(view, "article", first, second)
+            filter_titles(view, "article", first, second, pick="article-pick-1", counter="article-matches")
             view.click("collect", "board-title", second)
             view.click("nav-reader", "article-title", second)
             view.click("article-prev", "article-title", first)
             view.click("collect", "board-title", first)
             view.node("board-count", "2")
-            filter_titles(view, "board", first, second)
+            filter_titles(view, "board", first, second, pick=board_pick, counter="board-list-count")
             view.report["board"] = inside(view, "app-surface", "board-prev", "board-next",
                                           "board-titles", "save-as")
             view.snapshot("board")
