@@ -1,5 +1,5 @@
-//! Opt-in isolated Xvfb test. Only site changes receive a positive OS
-//! gesture. The one-read prompt is dismissed without network traffic.
+//! Opt-in isolated Xvfb test. Use the reserved .invalid domain so a
+//! confirmed request exercises failure without contacting a feed server.
 use super::*;
 use crate::{sm_host::desktop::resource_confirmation::tests::TestDirectory, BundleSource};
 use cavetto_core::storage::StorageSpaces;
@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const URL: &str = "https://example.org/news?view=1";
+const URL: &str = "https://reader.invalid/news?view=1";
 
 fn click(
     desktop: &mut Desktop,
@@ -48,11 +48,11 @@ fn answer(
     desktop: &mut Desktop,
     app: &mut Workspace,
     rt: &mut Runtime,
-    approve_site: bool,
+    approve: bool,
 ) -> Result<(), String> {
     let pending = desktop.pending.as_ref().expect("native approval");
-    if approve_site {
-        assert!(matches!(pending.dialog, Some((Decision::Site(..), _))));
+    if approve && matches!(pending.dialog, Some((Decision::Read, _))) {
+        assert_eq!(desktop.pending_resource_review().unwrap().2, URL);
     }
     let deadline = Instant::now() + Duration::from_secs(5);
     let geometry = loop {
@@ -85,7 +85,7 @@ fn answer(
             "mousemove",
             "--window",
             field("WINDOW="),
-            if approve_site { "90" } else { "28" },
+            if approve { "90" } else { "28" },
             &(height - 16).to_string(),
             "click",
             "1"
@@ -93,7 +93,11 @@ fn answer(
         .status()
         .unwrap()
         .success());
-    while desktop.pending.is_some() {
+    while desktop
+        .pending
+        .as_ref()
+        .is_some_and(|pending| pending.dialog.is_some())
+    {
         assert!(Instant::now() < deadline, "prompt not consumed");
         desktop.tick(app, rt)?;
         thread::sleep(Duration::from_millis(15));
@@ -155,6 +159,35 @@ fn bundled_desktop_requires_separate_site_and_read_gestures() -> Result<(), Stri
     assert_eq!(desktop.pending_resource_review().unwrap().2, URL);
     answer(&mut desktop, &mut app, &mut rt, false)?;
     assert!(desktop.resource_reads.active.is_none());
+    let status = |app: &Workspace| {
+        let node = app
+            .scene()
+            .find_by_public_id(&button(app, "-refresh-state"))
+            .unwrap();
+        app.scene().text_content(node)
+    };
+    for cancel in [true, false] {
+        click(&mut desktop, &mut app, &mut rt, &read, true)?;
+        answer(&mut desktop, &mut app, &mut rt, true)?;
+        assert_eq!(status(&app), "Refreshing…");
+        assert!(desktop.resource_reads.active.is_some());
+        if cancel {
+            let stop = button(&app, "-cancel");
+            click(&mut desktop, &mut app, &mut rt, &stop, true)?;
+            assert_eq!(status(&app), "Refresh cancelled");
+        } else {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while desktop.pending.is_some() {
+                assert!(Instant::now() < deadline);
+                desktop.tick(&mut app, &mut rt)?;
+                thread::sleep(Duration::from_millis(20));
+            }
+            assert_eq!(status(&app), "Refresh failed");
+        }
+        desktop.tick(&mut app, &mut rt)?;
+        assert!(desktop.pending.is_none() && desktop.resource_reads.active.is_none());
+        assert!(app.scene().find_by_public_id(&read).is_some());
+    }
     click(&mut desktop, &mut app, &mut rt, &read, true)?;
     click(&mut desktop, &mut app, &mut rt, "nav-board", true)?;
     desktop.tick(&mut app, &mut rt)?;
