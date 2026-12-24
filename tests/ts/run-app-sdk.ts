@@ -263,7 +263,7 @@ async function checkScene(bundle: string): Promise<void> {
 function checkCapabilityModules(conditions: string[]): void {
   const test = spawnSync(process.execPath, [...conditions, "--input-type=module", "-e", `
     import assert from "node:assert/strict";
-    import { clipboard, notifications, picker, readAdmissionResult, storage } from "@cavetto/sdk";
+    import { clipboard, notifications, onAdmissionAvailable, picker, readAdmissionResult, storage } from "@cavetto/sdk";
     // Only the real SDK export is used to test capability availability.
     // Supplied replies below exercise the app's consumer, without a trusted host.
     const saved = Object.freeze({
@@ -356,6 +356,7 @@ function checkCapabilityModules(conditions: string[]): void {
     const reply = (value) => JSON.stringify({ ...before, value });
     const calls = [];
     let response = reply(complete);
+    assert.equal(onAdmissionAvailable(() => {}).code, "UNSUPPORTED_CAPABILITY");
     globalThis.__cavettoReadAdmissionResult = (payload) => {
       calls.push(JSON.parse(payload));
       return response;
@@ -372,6 +373,39 @@ function checkCapabilityModules(conditions: string[]): void {
     assert.deepEqual(calls, []);
     assert.deepEqual(await readAdmissionResult(before), { ok: true, value: complete });
     assert.deepEqual(calls, [before]);
+    const notice = { type: "task.result", taskId: before.taskId };
+    const consumed = [];
+    const listen = () => onAdmissionAvailable(taskId => {
+      assert.equal(taskId, before.taskId);
+      consumed.push(readAdmissionResult(before));
+    });
+    assert.equal(onAdmissionAvailable(null).code, "INVALID_ARGUMENT");
+    globalThis.__cavettoAdmissionAvailable = () => false;
+    assert.equal(listen().code, "UNSUPPORTED_CAPABILITY");
+    delete globalThis.__cavettoAdmissionAvailable;
+    const originalListener = listen();
+    assert.equal(originalListener.ok, true);
+    assert.equal(listen().code, "BUSY");
+    const notify = globalThis.__cavettoAdmissionAvailable;
+    for (const bad of [null, "task.result", { ...notice, taskId: "wrong" }, { ...notice, type: "other" },
+      { ...notice, provider: "x" }, { type: "task.result", get taskId() { throw Error(); } }]) {
+      assert.equal(notify(bad), false);
+    }
+    assert.deepEqual(consumed, []);
+    assert.equal(notify(notice), true);
+    assert.deepEqual(calls, [before, before]);
+    assert.deepEqual(await consumed[0], { ok: true, value: complete });
+    originalListener.dispose();
+    assert.equal(notify(notice), false);
+    const replacement = listen();
+    assert.equal(replacement.ok, true);
+    originalListener.dispose();
+    assert.equal(notify(notice), true);
+    assert.equal(consumed.length, 2);
+    replacement.dispose();
+    const throwing = onAdmissionAvailable(() => { throw Error("application unavailable"); });
+    assert.equal(notify(notice), false);
+    throwing.dispose();
     response = reply(null);
     assert.deepEqual(await readAdmissionResult(before), { ok: true, value: null });
     for (const status of ["Cancelled", { Failed: "Conflict" }, { Failed: "Io" }, { Failed: "UnknownOutcome" }]) {
@@ -476,6 +510,8 @@ function checkCapabilityModules(conditions: string[]): void {
     assert.equal(opened, 1);
     const receive = (requestId, result) => globalThis.__cavettoReceive({ type: "file.picker", requestId, result });
     assert.equal(receive(2, { ok: true, text: "wrong" }), false);
+    assert.equal(notify(notice), false);
+    assert.equal(globalThis.__cavettoReceive(notice), false);
     assert.equal(receive(1, { ok: true, text: "chosen", path: "private" }), true);
     assert.deepEqual(await first, { ok: true, text: "chosen" });
     assert.equal(receive(1, { ok: true, text: "late" }), false);
@@ -895,6 +931,12 @@ try {
   npm(project, ["run", "build"]);
   checkBundle(release);
   await checkScene(release);
+  // Compile the real consumer using the packed SDK, with no workspace imports.
+  fs.copyFileSync(path.join(root, "tools/e2e/admission-consumer.ts"), main);
+  npm(project, ["run", "build"]);
+  checkBundle(release);
+  const destination = process.env.CAVETTO_TEST_ADMISSION_SDK;
+  if (destination) fs.copyFileSync(release, destination, fs.constants.COPYFILE_EXCL);
   console.log("APP_SDK_ARCHIVE_PASS: init, install, debug maps, release, type errors, metadata, VM Scene + storage stub, draft, preferences, calendar, excerpt, context menu and picker guides");
 } finally {
   fs.rmSync(scratch, { recursive: true, force: true });

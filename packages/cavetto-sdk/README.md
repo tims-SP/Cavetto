@@ -125,7 +125,7 @@ SDK 的公开入口包括以下接口。
 
 | 导入 | 用途 |
 | --- | --- |
-| @cavetto/sdk | mount、storage、JsonValue、StorageResult、readAdmissionResult、AdmissionCheckpoint、AdmissionResultRead |
+| @cavetto/sdk | mount、storage、JsonValue、StorageResult、onAdmissionAvailable、AdmissionSubscription、readAdmissionResult、AdmissionCheckpoint、AdmissionResultRead |
 | @cavetto/sdk/ui | 与内置应用同源的 81 个 Solid UI Kit 组件及其属性类型 |
 | @cavetto/sdk/tokens | 主题、尺寸和组件样式 |
 | solid-js | createSignal、createMemo 等响应式接口 |
@@ -170,11 +170,23 @@ storage.get(key) 和 storage.set(key, value) 同步返回 StorageResult。只有
 
 ### 读取已受理任务的结果
 
-已接入任务投递的原生宿主会在确认签名应用、执行代次和当前授权后，给指定应用一个读取机会。应用在收到通知的同步回调内调用 `readAdmissionResult({ taskId, committedCursor })`，传入原任务编号和自己已保存的 32 字节游标。读取不会创建任务、重做保存或提交游标。应用应把业务结果和返回的 `cursor` 一起持久化，写入失败时保留旧游标。
+已接入任务投递的原生宿主会在确认签名应用、执行代次和当前授权后，给指定应用一次读取机会。用 `onAdmissionAvailable(taskId => { … })` 注册监听。每个执行代次同时只允许一个监听，重复注册会返回 `BUSY`。离开时对注册成功的返回值调用 `dispose()`，不会清除已保存的数据。
+
+通知只提供任务编号。用它查出自己的检查点，在回调的第一个 `await` 前调用 `readAdmissionResult({ taskId, committedCursor })`，传入原任务编号和自己已保存的 32 字节游标。可以等待这次调用的 Promise。若先等待其他操作再读取，本次机会已经结束。读取不会创建任务、重做保存或提交游标。应用应把业务结果和返回的 `cursor` 一起持久化，写入失败时保留旧游标。
 
 - 成功返回的 `value` 为 `null` 时，没有新的终态。其余结果应按 `snapshot.status` 区分成功、失败和取消。遇到 `Failed: "UnknownOutcome"`，先核对原目的地。
 - `INVALID_ARGUMENT` 表示检查点格式不正确。`DENIED` 表示本次读取未获准。`RESYNC_REQUIRED` 表示应向任务所有者核对原始记录。`READ_ERROR` 表示未取得可信回复。以上情况都保留原游标。
 - 未接入该投递的宿主、普通 Web 运行环境和缺少专用读取入口的应用返回 `UNSUPPORTED_CAPABILITY`。应用存储权限不能代替任务授权。
+
+仓库中的 `tools/e2e/admission-consumer.ts` 演示了检查点读取、重复投递和业务提交。可在支持 SpiderMonkey 的 Unix 桌面开发环境从仓库根目录运行以下命令。测试用 npm 归档编译外部应用，在受管子进程中启动两个签名实例，结束该进程后用原检查点继续。
+
+~~~sh
+work=$(mktemp -d)
+export CAVETTO_TEST_ADMISSION_SDK="$work/consumer.js"
+npm run test:app-sdk &&
+  cargo test --locked -p cavetto-dev-host --lib two_signed_vms_recover_one_result_after_owned_process_exit -- --nocapture
+unset CAVETTO_TEST_ADMISSION_SDK
+~~~
 
 ## 用同一个应用检查键盘、菜单和确认操作
 
