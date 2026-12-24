@@ -324,11 +324,17 @@ pub fn handle_mcp_jsonrpc(
         }),
         "tools/call" => {
             let tool_name = params.get("name").and_then(Value::as_str).unwrap_or("");
-            let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let mut args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let lease_epoch = args.get("leaseEpoch").and_then(Value::as_u64);
+            // Forward the envelope field exactly once. Leave malformed values
+            // visible to the existing strict argument checks.
+            if let (Some(_), Some(fields)) = (lease_epoch, args.as_object_mut()) {
+                fields.remove("leaseEpoch");
+            }
             let rt_req = RuntimeRequest {
                 request_id: format!("mcp-{}", Uuid::new_v4()),
                 principal_id: principal.principal_id.clone(),
-                lease_epoch: args.get("leaseEpoch").and_then(Value::as_u64),
+                lease_epoch,
                 method: tool_name.to_string(),
                 params: args,
             };
@@ -817,6 +823,75 @@ mod tests {
 
     fn make_rt() -> (TempDir, Arc<CavettoRuntime>) {
         with_host(DummyHost::default())
+    }
+
+    fn controller_call(rt: &CavettoRuntime, name: &str, arguments: Value) -> Value {
+        let principal = TokenPrincipal {
+            principal_id: "contract-test".into(),
+            max_role: LeaseRole::Controller,
+        };
+        handle_mcp_jsonrpc(rt, &principal, &json!({
+            "jsonrpc":"2.0","id":1,"method":"tools/call",
+            "params":{"name":name,"arguments":arguments}
+        }))["result"]["structuredContent"].clone()
+    }
+
+    #[test]
+    fn strict_storage_methods_receive_only_operation_arguments() {
+        let (_dir, rt) = make_rt();
+        let lease = controller_call(&rt, "session.lease.acquire", json!({}));
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+        for (method, mut args) in [
+            ("storage.cleanup", json!({"scope":"apps","app":"books"})),
+            ("storage.export", json!({"destDir":"out","paths":["first.txt"]})),
+            ("storage.uninstall", json!({"app":"books","level":"retain"})),
+        ] {
+            // This Host implements none of the storage actions. Reaching its
+            // explicit refusal distinguishes valid arguments from a parse error.
+            let call = |args: &Value| controller_call(&rt, method, args.clone());
+            assert_eq!(call(&args)["error"]["code"], "UNSUPPORTED_CAPABILITY");
+            args["leaseEpoch"] = json!(epoch);
+            let result = call(&args);
+            assert_eq!(result["error"]["code"], "UNSUPPORTED_CAPABILITY", "{result}");
+            args["leaseEpoch"] = json!(epoch + 1);
+            assert_eq!(call(&args)["error"]["code"], "PERMISSION_DENIED");
+            args["leaseEpoch"] = json!("invalid");
+            assert_eq!(call(&args)["error"]["code"], "INVALID_ARGUMENT");
+            args["leaseEpoch"] = json!(epoch);
+            args["extra"] = json!(true);
+            assert_eq!(call(&args)["error"]["code"], "INVALID_ARGUMENT");
+        }
+    }
+
+    #[test]
+    fn invalid_budget_patch_never_partially_changes_active_limits() {
+        let (_dir, rt) = make_rt();
+        let lease = controller_call(&rt, "session.lease.acquire", json!({}));
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+        let read = || controller_call(&rt, "runtime.budgets.get", json!({}))["data"].clone();
+        let set = |mut args: Value| {
+            args["leaseEpoch"] = json!(epoch);
+            controller_call(&rt, "runtime.budgets.set", args)
+        };
+        let before = read();
+        for patch in [
+            json!({"maxDurationMs":1000,"maxSteps":0}),
+            json!({"max_steps":42,"maxOutputBytes":63}),
+            json!({"max_steps":42,"maxMemoryMb":"ten"}),
+            json!({"max_steps":42,"maxConcurrency":-1}),
+            json!({"maxSteps":42,"max_steps":43}),
+        ] {
+            let result = set(patch);
+            assert_eq!(result["error"]["code"], "INVALID_ARGUMENT", "{result}");
+            assert_eq!(read(), before);
+        }
+        // The CLI serializes unspecified settings as null.
+        let result = set(json!({"maxDurationMs":1000,"max_steps":42,"maxConcurrency":null}));
+        assert_eq!(result["ok"], true, "{result}");
+        let mut expected = before;
+        expected["max_duration_ms"] = json!(1000);
+        expected["max_steps"] = json!(42);
+        assert_eq!(read(), expected);
     }
 
     fn with_host(host: DummyHost) -> (TempDir, Arc<CavettoRuntime>) {
