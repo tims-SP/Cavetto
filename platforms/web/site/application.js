@@ -365,10 +365,20 @@ export async function launch(warn, fail) {
       }
       const gesture = fileGesture(JSON.parse(json));
       const id = ++sequence;
-      pending.set(id, input);
+      const request = {input, stale:false};
+      pending.set(id, request);
       runtime.postMessage({
         type:"dispatch_events", id, gesture, expiresAt:performance.now() + 10000,
-        resolveInput:() => JSON.parse(input.resolve()),
+        resolveInput() {
+          // Only a rejection at the local Scene boundary proves that the
+          // application never received this input. Never replay an old hit.
+          try {
+            return JSON.parse(input.resolve());
+          } catch (error) {
+            request.stale = error === "Stale input revision or binding";
+            throw error;
+          }
+        },
       });
     };
     cavetto_web_start(innerWidth, innerHeight, 1n);
@@ -414,9 +424,14 @@ export async function launch(warn, fail) {
         ready = data.proof.revision;
         checkFrame();
       } else if (data.type === "cmd_result") {
-        pending.get(data.id)?.free();
+        const request = pending.get(data.id);
+        request?.input.free();
         pending.delete(data.id);
-        if (!data.ok && !data.providerStopped) warn("The action could not finish. Check the current view before trying again.");
+        if (!data.ok && !data.providerStopped) {
+          warn(request?.stale
+            ? "The view changed. Your last action was not applied. Check your input and try again."
+            : "The action could not finish. Check the current view before trying again.");
+        }
       }
       if (data.type === "provider_stopped" || data.providerStopped) {
         warn("An app stopped. You can keep using other apps. Reload the page to restart it.");

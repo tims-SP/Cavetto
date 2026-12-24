@@ -3,7 +3,9 @@
 import argparse,hashlib,json,runpy,tempfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-p=argparse.ArgumentParser();p.add_argument('--site',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--sharing',action='store_true');p.add_argument('--faults',action='store_true');p.add_argument('--rapid',action='store_true');p.add_argument('--review-save',action='store_true');p.add_argument('--long-source',action='store_true');p.add_argument('--trace-input',action='store_true');p.add_argument('--storage',choices=['OPFS','IndexedDB'],default='OPFS');a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('--site',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--sharing',action='store_true');p.add_argument('--faults',action='store_true');p.add_argument('--rapid',action='store_true');p.add_argument('--review-save',action='store_true');p.add_argument('--long-source',action='store_true');p.add_argument('--trace-input',action='store_true');p.add_argument('--storage',choices=['OPFS','IndexedDB'],default='OPFS');p.add_argument('--stale-edit',action='store_true',help="Queue a real edit and click from the same frame, then retry manually")
+a=p.parse_args()
+if a.rapid and a.stale_edit:p.error("Use one timing condition at a time")
 a.out.mkdir(parents=True,exist_ok=False)
 ROOT=Path(__file__).resolve().parents[2]
 product=runpy.run_path(str(ROOT/'tools/e2e/run-web-product.py'))
@@ -52,7 +54,47 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(prefix='cavetto-profil
     before,xy=point(key);page.mouse.click(*xy)
    chooser.value.set_files({'name':filename,'mimeType':'application/octet-stream','buffer':data})
    result=node(target,text,before['revision']);report['steps'].append({'action':key,'result':target,'name':result['name']});return result
+  def stale_edit(field,button,value):
+   # Hold the two genuine DOM commands at the queue boundary. Release their
+   # original handles in order, without changing a revision, event or reply.
+   page.evaluate('''async () => {
+    const {SpiderMonkeyWorker} = await import('/cavetto-spidermonkey.js');
+    const proto = SpiderMonkeyWorker.prototype, post = proto.postMessage, held = [];
+    proto.postMessage = function(command) {
+      if (!command.resolveInput) return post.call(this, command);
+      held.push(() => post.call(this, command));
+    };
+    window.releaseEditPair = () => {
+      proto.postMessage = post;
+      delete window.releaseEditPair;
+      for (const deliver of held) deliver();
+      return held.length;
+    };
+   }''')
+   before,xy=point(field)
+   page.mouse.click(*xy);page.keyboard.press('Control+A');page.keyboard.insert_text(value)
+   prior,xy=point(button);assert prior['revision']==before['revision']
+   page.mouse.click(*xy)
+   assert page.evaluate('releaseEditPair()')==2
+   notice=page.locator('#notice span')
+   notice.wait_for(timeout=12000)
+   assert 'was not applied' in notice.inner_text() and 'try again' in notice.inner_text(),notice.inner_text()
+   current=node(field,'',before['revision'])
+   assert current['value']==value,current
+   assert node(button)['revision']==current['revision']
+   if button=='book-find-text':assert not node('book-text-matches')['name']
+   if button=='book-save-note':
+    saved=page.evaluate('''async()=>{const lib=await (await import('/cavetto-foundation.js')).openLibrary();
+      try{return await lib.read('books.json',null,64*1024*1024);}finally{lib.close?.();}}''')
+    assert value not in json.dumps(saved),saved
+   page.screenshot(path=a.out/(field+'-retained.png'))
+   report.setdefault('rejected',[]).append({'field':field,'prior':before['revision'],'now':current['revision'],'notice':notice.inner_text()})
+   page.locator('#notice button').click()
+   assert notice.is_hidden()
   def fill(key,value):
+   if a.stale_edit:
+    stale_edit(key,{'book-text-search':'book-find-text','book-note-draft':'book-save-note'}[key],value)
+    return
    report['phase']=key;before,xy=point(key);page.mouse.click(*xy);page.keyboard.press('Control+A');page.keyboard.insert_text(value)
    if not a.rapid:page.wait_for_function("""({snapshot,key,value,after})=>{const snap=JSON.parse(snapshot(true));if(snap.sceneRevision<=after)return false;const stack=[snap.gcp?.root];while(stack.length){const node=stack.pop();if(!node)continue;if(node.id===key && node.value===value)return true;stack.push(...(node.children||[]));}return false;}""",arg={'snapshot':snapshot,'key':key,'value':value,'after':before['revision']},timeout=20000)
   def fault(kind):
@@ -186,6 +228,7 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(prefix='cavetto-profil
     click('nav-board','board-excerpt-text','needle final target')
     click('nav-books','book-note','A saved passage note.')
    page.screenshot(path=a.out/'books-note-and-excerpt.png')
+   if a.stale_edit:assert len(report['rejected'])==2
    if a.trace_input:report['initialInputTrace']=page.evaluate('()=>window.__inputTrace || []')
    report['phase']='reload';page.reload();snapshot=boot()
    click('nav-books','book-note','A saved passage note.');node('book-highlight','Clear highlight');node('book-passage','needle final target');node('book-excerpt-text','needle final target')
