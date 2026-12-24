@@ -2,6 +2,10 @@
 //! Spec: docs/specs/dev-runtime-control-plane.md (CTR-DEV-RUNTIME-DESIGN).
 use serde_json::{json, Value};
 
+mod automation;
+mod operations;
+#[cfg(test)]
+mod tests;
 mod ui;
 
 fn object(properties: Value, required: &[&str]) -> Value {
@@ -32,6 +36,33 @@ fn array(item: Value) -> Value {
     json!({"type":"array","items":item})
 }
 
+fn number() -> Value {
+    json!({"type":"number"})
+}
+
+fn optional(value: Value) -> Value {
+    json!({"anyOf":[value,{"type":"null"}]})
+}
+
+fn wrapped(key: &str, body: Value) -> Value {
+    let mut schema = object(body["properties"].clone(), &[]);
+    schema["properties"][key] = body.clone();
+    schema["if"] = json!({"not":{"required":[key]}});
+    schema["then"] = body;
+    schema
+}
+
+fn any_key(keys: &[&str]) -> Value {
+    let options: Vec<_> = keys.iter().map(|key| json!({"required":[key]})).collect();
+    json!({"anyOf":options})
+}
+
+// These readers use get(primary).or_else(get(fallback)). Unlike Serde
+// aliases they accept both spellings and prefer the first.
+fn fallback(schema: &mut Value, name: &str, alternate: &str) {
+    schema["properties"][alternate] = schema["properties"][name].clone();
+}
+
 fn aliases(schema: &mut Value, pairs: &[(&str, &str)]) {
     for &(name, alias) in pairs {
         schema["properties"][alias] = schema["properties"][name].clone();
@@ -47,4 +78,6 @@ fn aliases(schema: &mut Value, pairs: &[(&str, &str)]) {
 
 pub(super) fn inputs(name: &str) -> Option<Value> {
     ui::inputs(name)
+        .or_else(|| operations::inputs(name))
+        .or_else(|| automation::inputs(name))
 }

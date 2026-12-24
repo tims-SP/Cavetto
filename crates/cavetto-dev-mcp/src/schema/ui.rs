@@ -1,5 +1,5 @@
 //! UI inspection, input and visual evidence share the runtime's wire vocabulary.
-use super::{aliases, array, boolean, object, string, strings, uint};
+use super::{aliases, boolean, object, string, strings, uint};
 use serde_json::{json, Value};
 
 fn text() -> Value {
@@ -113,7 +113,7 @@ fn geometry() -> Value {
 }
 
 fn golden(name: &str) -> Value {
-    let mut schema = geometry();
+    let mut schema = object(json!({}), &[]);
     let props = &mut schema["properties"];
     props["actualPath"] = string();
     props["actualPngBase64"] = string();
@@ -138,6 +138,9 @@ fn golden(name: &str) -> Value {
             props["allowMismatch"] = boolean();
             props["persistArtifacts"] = boolean();
         }
+        props["scaleFactor"] = json!({"type":["number","null"],"minimum":0.25,"maximum":8,
+            "description":"Must match the selected visual profile."});
+        aliases(&mut schema, &[("scaleFactor", "scale_factor")]);
         schema["required"] = json!(["manifestPath", "entryName"]);
     }
     schema["not"] = json!({"required":["actualPath","actualPngBase64"]});
@@ -185,23 +188,6 @@ pub(super) fn inputs(name: &str) -> Option<Value> {
             }),
             &[],
         ),
-        "app.reload" | "app.update.reload" => {
-            let mut schema = object(
-                json!({
-                    "bundlePath":string(), "bundleBytesBase64":string(),"bundleBase64":string(),
-                    "manifest":{"type":["object","null"]},"reason":string(),
-                    "restoreProviders":array(object(json!({
-                        "providerId":string(),"field":string(),"value":{}
-                    }), &["providerId","field","value"]))
-                }),
-                &[],
-            );
-            schema["if"] = json!({"anyOf":[{"required":["bundlePath"]},
-                {"required":["bundleBytesBase64"]},{"required":["bundleBase64"]}]});
-            schema["then"] =
-                json!({"required":["manifest"],"properties":{"manifest":{"type":"object"}}});
-            schema
-        }
         _ => return None,
     })
 }

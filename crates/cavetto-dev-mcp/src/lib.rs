@@ -209,10 +209,15 @@ pub fn mcp_tools_manifest() -> Value {
     let defs: Vec<Value> = tools
         .into_iter()
         .map(|(name, desc)| {
+            let mut input = inspection_schema(name);
+            input["properties"]["leaseEpoch"] = json!({
+                "type":"integer","minimum":0,
+                "description":"Active lease epoch sent in the Runtime request envelope."
+            });
             json!({
                 "name": name,
                 "description": desc,
-                "inputSchema": inspection_schema(name)
+                "inputSchema": input
             })
         })
         .collect();
