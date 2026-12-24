@@ -1,3 +1,5 @@
+mod continuation;
+
 use super::*;
 use cavetto_core::{app, execution::SourceGeneration, Core};
 use std::{
@@ -75,16 +77,19 @@ fn spawn_child(root: &Path, digest: &str, omit: bool, serve: bool) -> ManagedApp
 }
 
 fn import_fixture(work: &Path) -> String {
+    import_source(work, APP, "void 0", &[])
+}
+
+fn import_source(work: &Path, app_id: &str, source: &str, capabilities: &[&str]) -> String {
     let secret = work.join("publisher.key");
     let key = work.join("publisher.pub");
     cavetto_install::foundation::generate_key(&secret, &key).unwrap();
-    let source = "void 0";
     let digest = cavetto_install::sha256(source.as_bytes());
     fs::write(work.join("app.js"), source).unwrap();
     fs::write(
         work.join("app.js.manifest.json"),
         serde_json::json!({
-            "artifact_id": APP, "name": "Managed", "version": 1, "capabilities": [],
+            "artifact_id": app_id, "name": "Managed", "version": 1, "capabilities": capabilities,
             "framework": "solid", "build_profile": "release", "artifact_format": "source_js",
             "artifact_digest": digest, "code_revision": format!("rev-{}", &digest[..12]),
             "sourcemap_file": null, "sourcemap_digest": null, "modules": []
@@ -238,7 +243,10 @@ fn approved_task_round_uses_owned_signed_child_without_transferring_authority() 
     drop(verified_app(&foreign_root));
     let mut foreign = spawn_child(&foreign_root, &digest, false, true);
     let foreign_launch = until(|| foreign.live_launch().unwrap());
-    assert_ne!(foreign_launch.0.installation, registered.0.installation);
+    assert_ne!(
+        foreign_launch.primary.installation,
+        registered.primary.installation
+    );
     assert!(foreign.begin_task_binding(&task, approve).is_err());
     fs::write(foreign_root.join("release-child"), []).unwrap();
     assert!(until(|| foreign.poll_exit().unwrap()).status.success());

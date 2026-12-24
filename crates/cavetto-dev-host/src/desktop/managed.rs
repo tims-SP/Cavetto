@@ -17,6 +17,10 @@ use std::{
     process::{Command, Stdio},
 };
 
+#[cfg(all(unix, feature = "spidermonkey"))]
+mod continuation;
+#[cfg(all(unix, feature = "spidermonkey"))]
+pub use continuation::SignedTaskPair;
 #[cfg(unix)]
 mod task_binding;
 
@@ -57,6 +61,14 @@ impl LaunchIdentity {
             && subject.version() == self.version
     }
 
+    fn is_predecessor(&self, successor: &SignedLaunch) -> bool {
+        let current = successor.subject();
+        current.generation() != self.generation
+            && self.matches_live_installation(current)
+            && successor.publisher() == self.publisher
+            && successor.archive_digest() == self.digest
+    }
+
     fn matches_live_subject(&self, subject: &Subject) -> bool {
         self.generation == subject.generation() && self.matches_live_installation(subject)
     }
@@ -65,11 +77,55 @@ impl LaunchIdentity {
 /// Process-local identity of a managed launch from its inherited endpoint.
 /// The trusted registration owner may retain it without granting authority.
 #[derive(Clone)]
-pub struct ManagedLaunch(Arc<LaunchIdentity>);
+pub struct ManagedLaunch {
+    primary: Arc<LaunchIdentity>,
+    #[cfg(all(unix, feature = "spidermonkey"))]
+    provider: Option<Arc<LaunchIdentity>>,
+}
+
+#[cfg(unix)]
+enum LaunchReceipt {
+    Single(LaunchIdentity),
+    #[cfg(feature = "spidermonkey")]
+    Pair([LaunchIdentity; 2]),
+}
+
+#[cfg(unix)]
+impl LaunchReceipt {
+    fn decode(bytes: &[u8]) -> Option<Self> {
+        match bytes.first()? {
+            b'{' => serde_json::from_slice(bytes).ok().map(Self::Single),
+            #[cfg(feature = "spidermonkey")]
+            b'[' => serde_json::from_slice(bytes).ok().map(Self::Pair),
+            _ => None,
+        }
+    }
+
+    fn register(self, app: &str, digest: &str) -> Option<ManagedLaunch> {
+        let launch = match self {
+            Self::Single(primary) => ManagedLaunch {
+                primary: Arc::new(primary),
+                #[cfg(feature = "spidermonkey")]
+                provider: None,
+            },
+            #[cfg(feature = "spidermonkey")]
+            Self::Pair([primary, provider]) => {
+                if primary.app == provider.app || primary.generation == provider.generation {
+                    return None;
+                }
+                ManagedLaunch {
+                    primary: Arc::new(primary),
+                    provider: Some(Arc::new(provider)),
+                }
+            }
+        };
+        (launch.primary.app == app && launch.primary.digest == digest).then_some(launch)
+    }
+}
 
 impl ManagedLaunch {
     pub fn same_launch(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
+        Arc::ptr_eq(&self.primary, &other.primary)
     }
 }
 
@@ -84,13 +140,7 @@ impl RetiredLaunch {
     /// Match the original fenced generation to the same release in a live launch.
     /// Core separately checks the original approval and task checkpoint.
     pub fn fences(&self, original_generation: &str, successor: &SignedLaunch) -> bool {
-        let launch = &self.0 .0;
-        let current = successor.subject();
-        launch.generation == original_generation
-            && current.generation() != original_generation
-            && launch.matches_live_installation(current)
-            && successor.publisher() == launch.publisher
-            && successor.archive_digest() == launch.digest
+        self.0.primary.generation == original_generation && self.0.primary.is_predecessor(successor)
     }
 }
 
@@ -180,9 +230,8 @@ impl ManagedApp {
         self.binding = result
             .ok()
             .filter(|size| *size <= MAX_RECEIPT_BYTES)
-            .and_then(|size| serde_json::from_slice::<LaunchIdentity>(&bytes[..size]).ok())
-            .filter(|launch| launch.app == self.app && launch.digest == self.digest)
-            .map(|launch| ManagedLaunch(Arc::new(launch)));
+            .and_then(|size| LaunchReceipt::decode(&bytes[..size]))
+            .and_then(|receipt| receipt.register(&self.app, &self.digest));
         if self.binding.is_none() {
             self.receipt = None;
         }
@@ -261,7 +310,7 @@ impl ManagedApp {
         if self.child.try_wait()?.is_some() {
             return Ok(None);
         }
-        Ok(self.binding.as_ref().map(|launch| launch.0.as_ref()))
+        Ok(self.binding.as_ref().map(|launch| launch.primary.as_ref()))
     }
 
     /// Check the owned process without waiting. A live or unobservable process
