@@ -188,6 +188,82 @@ function checkResourceReviewResults() {
   assert.equal(text("reader-online-article-body"), "New arrival");
 }
 
+function checkRegisteredDirectory() {
+  const url = registered.url;
+  const selected = {url, title: "News", folder: ""};
+  const item = {sourceId:"north", url, site:"required", snapshot:null};
+  function show(record: unknown, review: Record<string,unknown> = {phase:"idle"}, entries = [selected]) {
+    receive({type:"state", value:{articles, feed:{...feed,
+      opml:{available:true, catalog:{version:1, entries}},
+      resourceReview:{version:1, sources:[{sourceId:"north",url,...review}]},
+      resourceRecords:{version:1, entries:[record]},
+    }}});
+    tick();
+  }
+  const story = {id:"article", title:"Autumn", text:"山".repeat(319) + "🌤第二页", link:""};
+  const event = {sourceId:"north", url, requestId:"read-1", document:{stories:[story]}};
+  function prepare(fields: Record<string,unknown> = {}) {
+    return JSON.parse(receive({type:"prepare_resource",value:{...event, ...fields}}));
+  }
+  show(item);
+  click("reader-source-menu");
+  assert.ok(find(prefix+"site"), "a confirmed address should offer site review");
+  assert.ok(!find(prefix+"review"));
+  click(prefix+"site", {action:"review_subscription_site",sourceId:"north",allow:true});
+  assert.equal(prepare(), null);
+  const allowed = {...item,site:"allowed"};
+  show(allowed);
+  click(prefix+"site", {action:"review_subscription_site",sourceId:"north",allow:false});
+  click(prefix+"review", action("review_subscription"));
+  assert.equal(prepare(), null);
+  show(allowed, {phase:"refreshing",requestId:"read-1"});
+  assert.equal(prepare({sourceId:"other"}), null);
+  assert.equal(prepare({url:url+"?changed"}), null);
+  assert.equal(prepare({requestId:"old"}), null);
+  assert.equal(prepare({document:{stories:[]}}), null);
+  assert.equal(prepare({document:{stories:[story, {...story,text:"different"}]}}), null);
+  const snapshot = prepare();
+  assert.deepEqual(snapshot, {version:1,url,revision:1,articles:[
+    {id:"article",title:"Autumn",pages:["山".repeat(319)+"🌤","第二页"]},
+  ]});
+  const done = {...allowed, snapshot, result:"succeeded", requestId:"read-1"};
+  show(done);
+  assert.equal(prepare(), null, "only a pending request can prepare content");
+  click(prefix+"read-saved");
+  assert.equal(text("reader-online-article-title"), "Autumn");
+  click("reader-online-next-page");
+  assert.equal(text("reader-online-article-body"), "第二页");
+  show({...allowed, snapshot}, {phase:"refreshing",requestId:"read-2"});
+  assert.equal(prepare({requestId:"read-2"}).revision, 2);
+  click(prefix+"cancel", action("cancel_subscription_refresh",{requestId:"read-2"}));
+  assert.equal(prepare({requestId:"read-2"}), null);
+  show({...item,snapshot});
+  assert.equal(text("reader-online-article-body"), "第二页", "revoking network permission keeps the private copy");
+  show({...item,snapshot:{...snapshot,url:url+"?other"}});
+  assert.ok(!find(prefix+"read-saved") && !find("reader-online-article-body"));
+  show(done, {phase:"idle"}, []);
+  assert.ok(!find(prefix+"review") && !find(prefix+"read-saved"));
+  show(done, {phase:"idle",url:url+"?new"});
+  assert.ok(!find(prefix+"read-saved"));
+  show(done, {phase:"idle"}, [selected, selected]);
+  assert.ok(!find(prefix+"review"), "ambiguous directory rows are not actionable");
+  assert.equal(text("article-body"), "Local page");
+  ({receive, dispatch, tick} = mountReader());
+  const newId = "reopened";
+  receive({type:"state", value:{articles, feed:{...feed,
+    opml:{available:true, catalog:{version:1, entries:[selected]}},
+    resourceReview:{version:1,sources:[{sourceId:newId,url,phase:"idle"}]},
+    resourceRecords:{version:1,entries:[{...item,sourceId:newId,snapshot}]},
+  }}});
+  tick();
+  click("reader-source-menu");
+  assert.ok(!find(prefix+"read-saved"));
+  click("reader-online-reopened-read-saved");
+  assert.equal(text("reader-online-article-title"), "Autumn");
+  show({...item,snapshot:null});
+  assert.ok(!find("reader-online-article-title") && !find(prefix+"read-saved"));
+}
+
 function checkSubscriptionUpdate() {
   function show(upgrade: "available" | "confirm", upgradeTo?: number) {
     receive({type:"state", value:{articles, feed:{...feed, upgrade, upgradeTo}}});
@@ -216,6 +292,8 @@ function checkSubscriptionUpdate() {
   click("reader-feed-confirm", {action:"confirm_feed_update"});
 }
 
+checkRegisteredDirectory();
+({receive, dispatch, tick} = mountReader());
 checkSubscriptionUpdate();
 ({receive, dispatch, tick} = mountReader());
 checkResourceReviewResults();

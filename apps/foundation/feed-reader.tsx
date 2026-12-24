@@ -12,6 +12,7 @@ import {
 } from "./reader-online-subscriptions.ts";
 import { readResourceReview, readerResourceReviewDeclaration, type ResourceReviewSource } from "./reader-resource-review.ts";
 import { readSubscriptionCache, withSubscriptionCache } from "./reader-subscription-cache.ts";
+import { prepareResource, registeredSubscriptions } from "./reader-registered-resources.ts";
 
 interface OpmlState {
   available: boolean;
@@ -99,7 +100,10 @@ function OnlineSubscriptionPanel(props: {
     flush();
     if (props.pending || !props.value.sources.includes(source)
       || props.resourceReview?.get(source.sourceId) !== review || review.url !== source.url) return;
-    if (action.action === "review_subscription" && !canReview(source, review)) return;
+    if (action.action === "review_subscription" &&
+      (!canReview(source, review) || (source.site !== undefined && source.site !== "allowed"))) return;
+    if (action.action === "review_subscription_site" &&
+      (!canReview(source, review) || source.site !== (action.allow ? "required" : "allowed"))) return;
     if (review.phase === "refreshing") props.retireRequest(source.sourceId, review.requestId);
     const { action: name, ...data } = action;
     props.request(name, data);
@@ -183,11 +187,22 @@ function OnlineSubscriptionPanel(props: {
                 <Show when={review.phase === "reviewing"}>
                   <label id={prefix + "-review-state"} role="status">Waiting for approval…</label>
                 </Show>
-                <Show when={canReview(source, review)}>
-                  <Action id={prefix + "-review"} compact disabled={props.pending}
-                    onClick={() => send(source, review, { action: "review_subscription", sourceId })}>Review access</Action>
+                <Show when={canReview(source, review) && (source.site === "required" || source.site === "allowed")}>
+                  <Action id={prefix + "-site"} compact disabled={props.pending}
+                    onClick={() => send(source, review, {action:"review_subscription_site", sourceId, allow:source.site === "required"})}>
+                    {source.site === "allowed" ? "Remove site access" : "Review site access"}
+                  </Action>
                 </Show>
-                <Show when={review.phase === "reviewing" || review.phase === "refreshing"}>
+                <Show when={source.site === "unavailable"}>
+                  <label role="status" color={theme().muted}>Site access is unavailable.</label>
+                </Show>
+                <Show when={canReview(source, review) && (!source.site || source.site === "allowed")}>
+                  <Action id={prefix + "-review"} compact disabled={props.pending}
+                    onClick={() => send(source, review, { action: "review_subscription", sourceId })}>
+                    {source.site ? "Review refresh" : "Review access"}
+                  </Action>
+                </Show>
+                <Show when={!source.site && (review.phase === "reviewing" || review.phase === "refreshing")}>
                   <Action id={prefix + "-revoke"} compact disabled={props.pending}
                     onClick={() => send(source, review, { action: "revoke_subscription", sourceId })}>Revoke access</Action>
                 </Show>
@@ -251,6 +266,7 @@ interface LocalFeed {
   opml?: OpmlState;
   onlineSubscriptions?: OnlineSubscriptions;
   resourceReview?: unknown;
+  resourceRecords?: unknown;
   subscriptionStorage?: unknown;
 }
 
@@ -366,6 +382,7 @@ function PassageSearch(props: ReadingPosition & {
   );
 }
 
+let prepareDelivery: (value: unknown) => unknown = () => null;
 start<FeedState>({ articles: [] }, (state, request) => {
   const [size, setSize] = createSignal(18);
   type Panel = "titles" | "text" | "source";
@@ -386,9 +403,21 @@ start<FeedState>({ articles: [] }, (state, request) => {
     requests.add(requestId);
   }
   const resourceReview = createMemo(() => readResourceReview(feed()?.resourceReview, readerResourceReviewDeclaration));
-  const onlineSubscriptions = createMemo<OnlineSubscriptionState>(previous =>
-    mergeOnlineSubscriptions(previous, feed()?.onlineSubscriptions, retiredSubscriptionRequests, resourceReview()));
-  const storageConsent = () => feed()?.subscriptionStorage;
+  const onlineSubscriptions = createMemo<OnlineSubscriptionState>(previous => {
+    const current = feed();
+    if (current?.resourceRecords !== undefined) {
+      const directory = current.source !== "override" && !current.opml?.unavailable ? current.opml?.catalog : undefined;
+      return registeredSubscriptions(directory, resourceReview(), current.resourceRecords);
+    }
+    const legacy = previous?.sources.some(row => row.site !== undefined) ? undefined : previous;
+    return mergeOnlineSubscriptions(legacy, current?.onlineSubscriptions, retiredSubscriptionRequests, resourceReview());
+  });
+  prepareDelivery = value => {
+    flush();
+    if (feed()?.resourceRecords === undefined) return null;
+    return prepareResource(value, onlineSubscriptions(), retiredSubscriptionRequests);
+  };
+  const storageConsent = () => feed()?.resourceRecords === undefined ? feed()?.subscriptionStorage : undefined;
   const [cachedSubscriptions, setCachedSubscriptions] = createSignal<ReturnType<typeof readSubscriptionCache>>(new Map());
   createEffect(() => ({consent: storageConsent(), state: onlineSubscriptions(), reviews: resourceReview()}),
     ({consent, state, reviews}) => {
@@ -668,4 +697,4 @@ start<FeedState>({ articles: [] }, (state, request) => {
       </Show>
     </column>
   );
-});
+}, {prepare_resource:value => prepareDelivery(value)});

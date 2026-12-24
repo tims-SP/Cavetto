@@ -15,6 +15,8 @@ interface SubscriptionArticle {
 
 export interface OnlineSubscriptionSource {
   sourceId: string;
+  /** Presence identifies a registered native resource with a separate site decision. */
+  site?: "required" | "allowed" | "unavailable";
   title: string;
   url: string;
   authorization: SubscriptionAuthorization;
@@ -39,6 +41,7 @@ export interface OnlineSubscriptionState extends OnlineSubscriptions {
 }
 
 export type OnlineSubscriptionAction =
+  | { action: "review_subscription_site"; sourceId: string; allow: boolean }
   | { action: "review_subscription" | "refresh_subscription" | "revoke_subscription"; sourceId: string }
   | { action: "confirm_subscription"; sourceId: string; reviewId: string }
   | { action: "cancel_subscription_refresh"; sourceId: string; requestId: string };
