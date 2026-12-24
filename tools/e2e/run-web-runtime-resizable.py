@@ -24,12 +24,14 @@ report={'scope':'formal Web packaged Rune canvas; RuntimeApps table, real pointe
         'candidate':args.candidate,'storage':args.storage,'steps':[],'errors':[],'phase':'startup'}
 report['assets']={name:hashlib.sha256((args.site/name).read_bytes()).hexdigest()
                   for name in ['apps/shell.js.json','apps/shell-deck.js.json','cavetto-foundation.js','pkg/cavetto_rune_web_host_bg.wasm']}
-STATE="""({snapshot,expected,after})=>{
+STATE="""({snapshot,expected,after,previous})=>{
  const s=JSON.parse(snapshot(true));if(s.sceneRevision<=after||!s.gcp?.root)return false;
  const all=[];const visit=n=>{if(n.bounds?.width>0&&n.bounds.height>0)all.push(n);for(const c of n.children??[])visit(c);};visit(s.gcp.root);
  const rows=all.filter(n=>n.id?.startsWith('settings-status-')).sort((a,b)=>a.bounds.y-b.bounds.y).map(n=>n.id.slice('settings-status-'.length));
  if(expected&&JSON.stringify(rows)!==JSON.stringify(expected))return false;
- return {revision:s.sceneRevision,frame:s.frameSeq,rows,focus:all.find(n=>n.states?.focused)?.id,
+ const focus=all.find(n=>n.states?.focused)?.id;
+ if(previous&&(s.frameSeq<=previous.frame||!focus||focus===previous.focus))return false;
+ return {revision:s.sceneRevision,frame:s.frameSeq,rows,focus,
  page:all.find(n=>n.id==='settings-runtime-page')?.name,ids:all.map(n=>n.id)};
 }"""
 with sync_playwright() as pw, tempfile.TemporaryDirectory(prefix='cavetto-runtime-table-') as profile:
@@ -45,8 +47,8 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(prefix='cavetto-runtim
    handle=page.wait_for_function(product['LOOKUP'],arg={'snapshot':snapshot,'id':key,'text':text,'after':after},timeout=20000)
    try:return handle.json_value()
    finally:handle.dispose()
-  def state(expected=None,after=0):
-   handle=page.wait_for_function(STATE,arg={'snapshot':snapshot,'expected':expected,'after':after},timeout=20000)
+  def state(expected=None,after=0,previous=None):
+   handle=page.wait_for_function(STATE,arg={'snapshot':snapshot,'expected':expected,'after':after,'previous':previous},timeout=20000)
    try:return handle.json_value()
    finally:handle.dispose()
   def click(key,target,text=''):
@@ -106,9 +108,13 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(prefix='cavetto-runtim
    page.keyboard.press('End');measure(80);page.keyboard.press('ArrowRight');settled();measure(80)
    report['phase']='retire-captured-slider'
    drag(.3,False)
+   # A modifier can advance the frame before Tab moves focus. Wait for both.
+   cursor=state()
    for unused in range(35):
-    if geometry()['focus']=='settings-runtime-split-toggle':break
+    if cursor['focus']=='settings-runtime-split-toggle':break
     page.keyboard.press('Shift+Tab')
+    cursor=state(previous={'frame':cursor['frame'],'focus':cursor['focus']})
+    report.setdefault('reverseTab',[]).append({'frame':cursor['frame'],'focus':cursor['focus']})
    else:raise AssertionError('Could not keyboard-focus layout toggle')
    page.keyboard.press('Enter');node('settings-runtime-split-toggle','Resize runtime panels');page.mouse.up();settled()
    assert geometry()['control'] is None
