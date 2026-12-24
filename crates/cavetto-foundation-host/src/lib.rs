@@ -804,6 +804,7 @@ pub struct Workspace {
     library: library::Library,
     active_task: Option<(TaskId, String)>,
     active_admission: Option<save::admission::Positions>,
+    registration_observer: Option<save::admission::RegistrationObserver>,
     reconnected_save: Option<save::admission::Reconnection>,
     active_source: Option<provider_access::Link>,
     snapshot: Option<Value>,
@@ -999,6 +1000,7 @@ impl Workspace {
                 library: library::Library::default(),
                 active_task: None,
                 active_admission: None,
+                registration_observer: None,
                 reconnected_save: None,
                 active_source: None,
                 snapshot: None,
@@ -2619,6 +2621,9 @@ impl Workspace {
                     }
                 };
                 self.active_admission = registered.map(save::admission::Pending::into_positions);
+                if let (Some(_), Some(report)) = (&self.active_admission, &mut self.registration_observer) {
+                    report(&board_sub, &files_provider);
+                }
                 self.active_source = Some(picker.link);
                 self.active_task = Some((task_id.clone(), rel_file));
                 let Some(snap) = self.save_snapshot(&files_provider, &task_id)? else {

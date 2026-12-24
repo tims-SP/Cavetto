@@ -26,6 +26,8 @@ pub(crate) struct Pending {
     approval: [u8; 32],
 }
 
+pub(crate) type RegistrationObserver = Box<dyn FnMut(&Subject, &Subject) + Send>;
+
 fn index(core: &Core) -> PathBuf {
     core.spaces()
         .system_root
@@ -48,6 +50,16 @@ fn authority<'a>(
 }
 
 impl Workspace {
+    /// Notify the owning Native host once an approved pair starts a registered
+    /// save. This carries no offer, task ID, cursor or grant.
+    /// A registration alone cannot attest completion or process exit.
+    pub fn observe_save_registration(
+        &mut self,
+        observer: impl FnMut(&Subject, &Subject) + Send + 'static,
+    ) {
+        self.registration_observer = Some(Box::new(observer));
+    }
+
     // Called on the destination gesture while this exact offer is still live.
     // Bundled and ordinary signed saves retain their existing history semantics.
     pub(crate) fn register_pending_save(

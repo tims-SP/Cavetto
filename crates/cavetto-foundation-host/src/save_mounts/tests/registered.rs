@@ -78,6 +78,13 @@ fn signed_save_uses_one_registered_id_and_two_private_cursors() -> Result<(), St
         Ok::<_, String>(app)
     };
     let mut app = start(&mut runtime)?;
+    let (notifier, registrations) = std::sync::mpsc::channel();
+    app.observe_save_registration(move |a, b| {
+        assert!(a.is_live() && b.is_live());
+        notifier
+            .send([a.generation().to_owned(), b.generation().to_owned()])
+            .unwrap();
+    });
     let caller = app.apps[&BOARD].subject.clone();
     let other = app.apps[&FILES].subject.clone();
     let provider = app.core.subject(&selected_id)?;
@@ -101,7 +108,11 @@ fn signed_save_uses_one_registered_id_and_two_private_cursors() -> Result<(), St
     let request = access(&mut app, &mut runtime, "save", "confirm")?;
     assert_eq!(request.caller(), caller.app());
     assert_eq!(request.provider(), provider.app());
-    app.apply_desktop_provider_access(&mut runtime, request)?;
+    app.apply_desktop_provider_access(&mut runtime, request.clone())?;
+    assert!(app
+        .apply_desktop_provider_access(&mut runtime, request)
+        .is_err());
+    assert!(registrations.try_recv().is_err());
     assert!(caller.is_live() && provider.is_live());
     assert_eq!(app.save_provider()?, provider);
     assert!(app
@@ -141,6 +152,10 @@ fn signed_save_uses_one_registered_id_and_two_private_cursors() -> Result<(), St
     press(&mut app, &mut runtime, "save-documents")?;
     assert!(matches!(app.receipt, Some(Receipt::Failed { .. })));
     assert!(!app.saving() && !journal.exists());
+    assert!(
+        registrations.try_recv().is_err(),
+        "a failed checkpoint is not a started save"
+    );
     assert_eq!(fs::read_dir(&admissions).unwrap().count(), 0);
     assert_eq!(app.core.storage_usage()?.cavetto_home.file_count, count);
     fs::remove_dir(&index).unwrap();
@@ -189,6 +204,11 @@ fn signed_save_uses_one_registered_id_and_two_private_cursors() -> Result<(), St
     assert_eq!(fs::read_dir(&admissions).unwrap().count(), 0);
     assert_eq!(app.core.storage_usage()?.cavetto_home.file_count, count);
     press(&mut app, &mut runtime, "save-documents")?;
+    assert_eq!(
+        registrations.try_recv().unwrap(),
+        [caller.generation(), provider.generation()]
+    );
+    assert!(registrations.try_recv().is_err());
     let until = Instant::now() + Duration::from_secs(10);
     while app.saving() {
         assert!(
