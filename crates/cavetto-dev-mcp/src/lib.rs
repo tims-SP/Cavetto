@@ -55,6 +55,8 @@ impl RemoteEndpointConfig {
     }
 }
 
+mod schema;
+
 pub fn mcp_tools_manifest() -> Value {
     let tools = [
         ("session.status", "Inspect current Session, App Generation, target capabilities, and Evidence Store health"),
@@ -218,17 +220,11 @@ pub fn mcp_tools_manifest() -> Value {
 }
 
 fn inspection_schema(name: &str) -> Value {
+    if let Some(schema) = schema::inputs(name) {
+        return schema;
+    }
     let mut schema = json!({"type":"object","additionalProperties":true});
     match name {
-        "ui.observe" => {
-            schema["properties"] = json!({
-                "snapshotMode": {
-                    "type": ["string", "null"],
-                    "description": "Use \"logical\" to observe the current logical scene. Omit this field, pass null, or use any other string to observe the latest rendered scene when available, otherwise the logical scene.",
-                    "examples": ["logical"],
-                },
-            });
-        }
         "motion.compare" => {
             schema["required"] = json!(["baseline"]);
             schema["properties"] = json!({
@@ -620,6 +616,61 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn listed_ui_query_fields_match_the_shared_runtime() {
+        let (_dir, runtime) = make_rt();
+        let reader = TokenPrincipal {
+            principal_id: "schema-test".into(),
+            max_role: LeaseRole::Observer,
+        };
+        let call = |method: &str, params: Value| handle_mcp_jsonrpc(
+            runtime.as_ref(), &reader,
+            &json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}),
+        )["result"].clone();
+        let list = call("tools/list", json!({}));
+        let query = list["tools"].as_array().unwrap().iter()
+            .find(|tool| tool["name"] == "ui.query").unwrap();
+        let fields = &query["inputSchema"]["properties"];
+        for name in ["id", "role", "name", "text", "test_id", "testId", "rootId", "root_id", "detail"] {
+            assert_eq!(fields[name]["type"], json!(["string", "null"]), "{name}");
+        }
+        for name in ["maxDepth", "max_depth", "offset", "limit"] {
+            assert_eq!(fields[name]["type"], json!(["integer", "null"]), "{name}");
+            assert_eq!(fields[name]["minimum"], 0);
+        }
+        assert_eq!(fields["allowAmbiguous"]["type"], "boolean");
+        assert_eq!(fields["allow_ambiguous"]["type"], "boolean");
+        let query = |arguments: Value| call("tools/call", json!({"name":"ui.query","arguments":arguments}));
+        for args in [
+            json!({"id":"b1","maxDepth":1,"allowAmbiguous":false,"offset":0,"limit":1}),
+            json!({"rootId":"b1","id":"b1","max_depth":0,"allow_ambiguous":false,"detail":"summary"}),
+            json!({"test_id":"b1"}), json!({"testId":"b1"}),
+        ] {
+            let reply = query(args);
+            assert_eq!(reply["isError"], false, "{reply}");
+            let data = &reply["structuredContent"]["data"];
+            assert_eq!(data["totalMatches"], 1, "{reply}");
+            assert_eq!(data["matches"][0]["id"], "b1", "{reply}");
+        }
+        for args in [
+            json!({"id":"b1","maxDepth":0}),
+            json!({"test_id":"missing"}), json!({"testId":"missing","role":"button"}),
+        ] {
+            let reply = query(args);
+            assert_eq!(reply["isError"], false, "{reply}");
+            assert_eq!(reply["structuredContent"]["data"]["totalMatches"], 0, "{reply}");
+        }
+        for invalid in [
+            json!({"limit":-1}), json!({"maxDepth":"deep"}),
+            json!({"testId":"b1","test_id":"b1"}),
+            json!({"allowAmbiguous":true,"allow_ambiguous":false}),
+        ] {
+            let reply = query(invalid);
+            assert_eq!(reply["isError"], true, "{reply}");
+            assert_eq!(reply["structuredContent"]["error"]["code"], "INVALID_ARGUMENT", "{reply}");
+        }
+    }
 
     #[test]
     fn observe_tools_manifest_describes_optional_snapshot_mode() {
