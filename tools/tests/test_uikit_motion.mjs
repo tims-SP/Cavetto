@@ -107,3 +107,32 @@ test("a cached Animated panel restores current opacity without replaying its tra
   click("fade");
   assert.deepEqual(fades(), [[track, "first", 0.5, 1]]);
 });
+
+test("cached remount cycles keep one group owner and stable opacity without replay", () => {
+  const { click, node, motion, remount, ops } = mount();
+  const panel = node("panel");
+  const track = node("track");
+  const groups = () => motion("register_group").map(([, id, cmd]) => [id, cmd.group.group_id]);
+  const fades = () => motion("submit_track").map(([, id, { track }]) => [id, track.group_id, track.from.value, track.to.value]);
+  const opacity = () => ops.filter(([op, id, key]) => op === "attr" && id === track && key === "opacity");
+  const next = value => value === 1 ? 0 : value + 0.5;
+  let group = "first";
+  let value = 1;
+  for (let round = 0; round < 256; round++) {
+    click("rename");
+    group = group === "first" ? "second" : "first";
+    assert.deepEqual(groups(), [[panel, group]], `round ${round}: owner`);
+    assert.deepEqual(motion("submit_track").map(([, id, { track }]) => [id, track.group_id]), [[track, group]], `round ${round}: track group`);
+    remount("fade");
+    value = next(value);
+    assert.equal(node("track"), track);
+    assert.deepEqual(groups(), [[panel, group]], `round ${round}: restored owner`);
+    assert.deepEqual(fades(), [], `round ${round}: no replay`);
+    assert.deepEqual(opacity(), [["attr", track, "opacity", value]], `round ${round}: value`);
+  }
+  const from = value;
+  click("fade");
+  value = next(value);
+  assert.deepEqual(fades(), [[track, group, from, value]]);
+  assert.deepEqual(opacity(), [["attr", track, "opacity", value]]);
+});
