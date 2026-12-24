@@ -19,6 +19,8 @@ with patch.object(sys, "path", [str(E2E), *sys.path]):
 
 class AndroidBuildPreflightTests(unittest.TestCase):
     def setUp(self):
+        # Exercise the Linux fixture on any development host.
+        self.enterContext(patch.object(sys, "platform", "linux"))
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
@@ -80,6 +82,24 @@ class AndroidBuildPreflightTests(unittest.TestCase):
     def test_missing_cargo_ndk_fails_before_writes(self):
         del self.tools["cargo-ndk"]
         self.assert_prerequisite_error("missing executable cargo-ndk")
+
+    def test_macos_uses_darwin_prebuilt_for_both_android_targets(self):
+        prebuilt = self.ndk / "toolchains/llvm/prebuilt"
+        darwin = prebuilt / "darwin-x86_64"
+        (prebuilt / "linux-x86_64").rename(darwin)
+        with (
+            patch.object(sys, "platform", "darwin"),
+            patch.object(build.shutil, "which", side_effect=lambda name, **_: self.tools.get(name)),
+            patch.object(build.subprocess, "check_output", return_value=str(self.std)),
+            patch.object(build.subprocess, "run"),
+        ):
+            tools = build.check_local_build(self.project, list(build.TARGETS), self.environment)
+        for abi, triple in build.TARGETS.items():
+            self.assertEqual(tools.libcxx[abi], darwin / "sysroot/usr/lib" / triple / "libc++_shared.so")
+
+    def test_macos_does_not_fall_back_to_linux_compilers(self):
+        with patch.object(sys, "platform", "darwin"):
+            self.assert_prerequisite_error("missing executable API 31 NDK Clang for arm64-v8a")
 
     def test_wrong_ndk_version_fails_before_writes(self):
         self.write(self.metadata, "Pkg.Revision = 27.2.12479018")

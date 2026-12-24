@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 
 TARGETS = {"arm64-v8a": "aarch64-linux-android", "x86_64": "x86_64-linux-android"}
 MATRIX = Path(__file__).resolve().parents[1] / "matrix_spec.json"
@@ -61,7 +62,9 @@ def check_local_build(project: Path, abis: list[str], env: dict[str, str]) -> Bu
             break
     if revision != NDK_VERSION:
         raise RuntimeError(f"expected Android NDK {NDK_VERSION}, found {revision or 'unknown revision'}")
-    toolchain = ndk / "toolchains/llvm/prebuilt/linux-x86_64"
+    # The macOS NDK uses the same host tag on Intel and Apple Silicon.
+    host = "darwin-x86_64" if sys.platform == "darwin" else "linux-x86_64"
+    toolchain = ndk / "toolchains/llvm/prebuilt" / host
     libcxx = {}
     for abi in abis:
         triple = TARGETS[abi]
