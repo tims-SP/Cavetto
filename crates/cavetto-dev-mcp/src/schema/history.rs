@@ -45,6 +45,14 @@ fn ingest() -> Value {
     schema
 }
 
+fn replay_overrides() -> Value {
+    json!({"oneOf":[
+        {"type":"object","additionalProperties":true,
+            "description":"Replacement payloads keyed by recording sequence number."},
+        array(json!({}))
+    ]})
+}
+
 fn replay(name: &str) -> Value {
     let mut schema = named(object(json!({}), &[]), "replayId", "replay_id");
     match name {
@@ -54,7 +62,7 @@ fn replay(name: &str) -> Value {
             require_one(&mut schema, &["seq", "recSeq"]);
         }
         "replay.fork" => {
-            schema["properties"]["overrides"] = array(json!({}));
+            schema["properties"]["overrides"] = replay_overrides();
             schema["properties"]["seekSeq"] = uint();
             fallback(&mut schema, "seekSeq", "seq");
         }
@@ -92,7 +100,7 @@ pub(super) fn inputs(name: &str) -> Option<Value> {
         "record.ingest" => ingest(),
         "record.inspect" => named(object(json!({}), &[]), "recordingId", "recording_id"),
         "replay.open" => named(
-            object(json!({"overrides":array(json!({}))}), &[]),
+            object(json!({"overrides":replay_overrides()}), &[]),
             "recordingId",
             "recording_id",
         ),

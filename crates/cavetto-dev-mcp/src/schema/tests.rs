@@ -75,6 +75,17 @@ fn listed(name: &str) -> Value {
 }
 
 #[test]
+fn replay_accepts_sequence_maps_and_rule_lists() {
+    for name in ["replay.open", "replay.fork"] {
+        let schema = listed(name);
+        let choices = &schema["properties"]["overrides"]["oneOf"];
+        assert_eq!(choices[0]["type"], "object", "{name}");
+        assert_eq!(choices[0]["additionalProperties"], true);
+        assert_eq!(choices[1], json!({"type":"array","items":{}}));
+    }
+}
+
+#[test]
 fn storage_selection_is_closed_without_losing_the_lease_or_aliases() {
     for name in [
         "storage.usage",
