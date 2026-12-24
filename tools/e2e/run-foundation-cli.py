@@ -369,22 +369,10 @@ def verify(args, env, root, browser=None, *, driver=None):
           await stream.close();
         }""", [library, path.parent.name, path.name, content.decode()])
 
-    def interrupt_result():
-        # Remove only the completion field from this test library after an
-        # actual save. Native process-exit tests also cover both commit edges.
+    def interrupt_web_result():
+        # The Web journal stores the destination directly in OPFS or IndexedDB.
         key = "last-save.json"
-        if not browser:
-            path = storage / key
-            if not path.exists():
-                sandboxes = storage.parents[1] / "sandboxes"
-                matches = sorted(sandboxes.rglob(key))
-                assert len(matches) == 1, (key, matches)
-                path = matches[0]
-            record = json.loads(path.read_text())
-            assert record["result"] == saved
-            record["result"] = None
-            path.write_text(json.dumps(record))
-        elif boots[-1]["storage"] == "IndexedDB":
+        if boots[-1]["storage"] == "IndexedDB":
             page.evaluate("""async ([library, key]) => {
               const db = await new Promise((resolve, reject) => {
                 const req = indexedDB.open(library);
@@ -615,9 +603,15 @@ def verify(args, env, root, browser=None, *, driver=None):
         assert contents.decode().startswith(title + "\n") and first_page in contents.decode()
         capture("05-saved")
         if install:
-            interrupt_result()
+            if browser:
+                interrupt_web_result()
+            else:
+                from foundation_task import interrupt_native_publication, verify_native_recovery
+                interruption = interrupt_native_publication(storage, saved, click, node, receipt, until)
             assert cli("app", "reload")["new_generation"] == "gen-2"
             click("nav-files")
+            if not browser:
+                native_recovery = verify_native_recovery(interruption, saved, click, node, receipt, until)
             assert until(receipt) == dict(saved, status="recovered")
             assert read_file(file) == contents
             capture("08-recovered")
@@ -783,6 +777,7 @@ def verify(args, env, root, browser=None, *, driver=None):
         report["cache_cleanup"] = cache_cleanup
     if access:
         report["provider_access"] = access
+        report["native_recovery"] = native_recovery
     if task_watch:
         report["task_watch"] = task_watch
     if navigation:
