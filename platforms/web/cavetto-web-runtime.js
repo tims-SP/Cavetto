@@ -2472,13 +2472,25 @@ async function main() {
     ]).then(() => performance.now()),
     probeDb5Storage().then(probe => ({probe, ready:performance.now()})),
   ]);
-  // Share one source read even when compilation finishes first. Charge any
-  // remaining wait to the original 30 s initialization budget.
+  // Share one source read even when compilation finishes first. Charge the
+  // whole preparation phase, including modules and storage, to the original
+  // 30 s initialization budget.
+  const preparationDeadline = started + 30000;
   const preload = new AbortController();
-  const signal = AbortSignal.any([preload.signal, AbortSignal.timeout(30000)]);
-  const [[modulesReady, storage], candidate] = await Promise.all([
-    preparing, preloadDebugSource(preparing, signal),
-  ]).finally(() => preload.abort());
+  let preparationTimer;
+  const preparationTimeout = new Promise((_, reject) => {
+    preparationTimer = setTimeout(() => {
+      reject(Error("Preparing Web Preview timed out. Check the local preview host and try again."));
+      preload.abort();
+    }, Math.max(0, preparationDeadline - performance.now()));
+  });
+  const [[modulesReady, storage], candidate] = await Promise.race([
+    Promise.all([preparing, preloadDebugSource(preparing, preload.signal)]),
+    preparationTimeout,
+  ]).finally(() => {
+    clearTimeout(preparationTimer);
+    preload.abort();
+  });
   latestBrowserReports.db5Probe = storage.probe;
   document.addEventListener("runegpufallback", ({detail}) => {
     latestBrowserReports.gpuFallback = {stage:detail?.stage, reason:detail?.reason};

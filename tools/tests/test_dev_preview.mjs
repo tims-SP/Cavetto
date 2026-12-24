@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import "./test_preview_preparation.mjs";
 import { previewChange, previewPlan } from "../dev-preview.mjs";
 import { projectLock, retainReady } from "../project-dev.mjs";
 import { verifyVideoReactor } from "../../platforms/web/cavetto-wasi.js";

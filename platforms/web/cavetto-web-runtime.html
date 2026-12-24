@@ -479,8 +479,18 @@
 // Static imports fail before any of the runtime's own error handling can run.
 // Keep this entry independent of the host bindings and the controller lock.
 async function start() {
-  const runtime = await import("/platforms/web/cavetto-web-runtime.js").catch(cause => {
+  let timeoutId;
+  const runtime = await Promise.race([
+    import("/platforms/web/cavetto-web-runtime.js"),
+    new Promise((_, reject) => {
+      timeoutId = setTimeout(() => {
+        reject(Error("Module import timed out"));
+      }, 30000);
+    }),
+  ]).catch(cause => {
     throw Error("Could not load the JavaScript modules. Check the Web Preview kit and try again.", {cause});
+  }).finally(() => {
+    clearTimeout(timeoutId);
   });
   await runtime.startPreview(showFailure);
 }
