@@ -297,6 +297,63 @@ function checkSubscriptionUpdate() {
   click("reader-feed-confirm", {action:"confirm_feed_update"});
 }
 
+function checkAllSaved() {
+  const entries = ["north", "south"].map(name => ({
+    url:"https://example.invalid/" + name, title:name, folder:"",
+  }));
+  function show(names: string[], busy = false) {
+    const sources = names.map(sourceId => ({sourceId, url:"https://example.invalid/" + sourceId,
+      ...(busy && sourceId === "north" ? {phase:"refreshing", requestId:"active"} : {phase:"idle"})}));
+    receive({type:"state", value:{articles,feed:{...feed,
+      opml:{available:true, catalog:{version:1, entries}},
+      resourceReview:{version:1,sources},
+      resourceRecords:{version:1, entries:sources.map(({sourceId, url}) => ({
+        sourceId, url, site:"allowed", snapshot:{version:1,url,revision:1,articles:[0,1,2].map(index => ({
+          id:"post-" + index, title:"Shared " + index, pages:[sourceId + index, sourceId + index + " end"],
+        }))},
+      }))},
+    }}});
+    tick();
+  }
+  show(["north","south"]);
+  click("reader-source-menu");
+  const list = "reader-all-saved-";
+  const body = "reader-online-article-body";
+  assert.match(text(list + "pick-0"), /north.*Shared 0/);
+  assert.match(text(list + "pick-1"), /south.*Shared 0/);
+  click(list + "later");
+  click(list + "pick-5");
+  assert.equal(text(body), "south2");
+  click("reader-online-next-page");
+  click(list + "earlier");
+  click(list + "pick-1");
+  assert.equal(text(body), "south0");
+  click(list + "pick-0");
+  assert.equal(text(body), "north0");
+  dispatch({publicId:list + "search",eventType:"input",value:"south",inputEpoch:301});
+  tick();
+  assert.ok(!find(list + "pick-2"));
+  click(list + "pick-5");
+  assert.equal(text(body), "south2 end");
+  click(list + "clear");
+  show(["north","south"], true);
+  assert.ok(disabled("reader-online-south-review") && disabled("reader-online-south-site"));
+  assert.ok(!disabled(prefix+"cancel"));
+  click(prefix+"cancel", action("cancel_subscription_refresh", {requestId:"active"}));
+  show(["north","south"]);
+  click(list + "earlier");
+  const stale = node(list + "pick-0")[0];
+  show(["south","north"]);
+  click(list + "earlier");
+  click(list + "pick-0", null, stale);
+  assert.equal(text(body), "south2 end");
+  show(["north"]);
+  assert.ok(!find(body));
+  assert.equal(text("article-body"), "Local page");
+}
+
+checkAllSaved();
+({receive, dispatch, tick} = mountReader());
 checkRegisteredDirectory();
 ({receive, dispatch, tick} = mountReader());
 checkSubscriptionUpdate();
