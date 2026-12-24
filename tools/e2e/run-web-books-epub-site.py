@@ -93,6 +93,8 @@ def exercise(engine, options, storage, site, profile, out):
                 view.click("book-theme", "book-theme", "Page · Paper")
                 view.click("book-bookmark", "book-bookmark", "Remove bookmark")
                 view.click("book-page-next", "book-passage", "Last")
+                view.click("book-chapter-prev", "book-passage", "First")
+                view.click("book-chapter-next", "book-passage", "Last")
                 view.click("book-highlight", "book-highlight", "Clear highlight")
                 edit_note(view)
                 view.click("book-excerpt", "book-excerpt-text", "Last")
@@ -115,6 +117,8 @@ def exercise(engine, options, storage, site, profile, out):
                 view.click("book-bookmark-prev", "book-passage", "First")
                 view.node("book-chapter", "Section 1 · 1 / 2")
                 view.node("book-bookmark", "Remove bookmark")
+                view.click("book-chapter-next", "book-passage", "Last")
+                view.node("book-note", NOTE)
             assert not report["errors"], report["errors"]
         except Exception:
             page.screenshot(path=out / "first-failure.png")

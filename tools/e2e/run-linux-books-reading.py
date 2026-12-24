@@ -13,6 +13,8 @@ def drive(options, env, *, host, cli, storage, **_):
     for title in ("Alpha", "Bravo"):
         with (storage / f"{title}.txt").open("x") as source:
             source.writelines(f"{title} {page}\n" for page in ("first", "second", "third", "fourth"))
+            if title == "Bravo":
+                source.write("Chapter Two\nOn the water.\nChapter Three\nThe last page.\n")
 
     def absent(name):
         require(not cli("query", "--id", name)["matches"], f"Unexpected {name}")
@@ -53,6 +55,15 @@ def drive(options, env, *, host, cli, storage, **_):
         view.node("book-size", "20 px")
         view.node("book-theme", "Page · Paper")
         absent("book-remove-confirm")
+        view.click("book-chapter-next", "book-passage", "Chapter Two")
+        view.click("book-page-next", "book-passage", "On the water.")
+        view.click("book-chapter-start", "book-passage", "Chapter Two")
+        view.click("book-chapter-next", "book-passage", "Chapter Three")
+        absent("book-chapter-next")
+        view.click("book-chapter-prev", "book-passage", "Chapter Two")
+        view.click("book-chapter-prev", "book-passage", "Bravo first")
+        absent("book-chapter-prev")
+        view.click("book-bookmark-next", "book-passage", "Bravo third")
         view.snapshot("without-original")
     (storage / "parked").rename(original)
 
