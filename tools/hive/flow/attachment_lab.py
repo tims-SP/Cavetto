@@ -1,4 +1,5 @@
 """Compile the real settings renderer and exercise both attachment entry points."""
+from tree_paths import checkout_root
 from graph import I,Halt,label
 from agents import git
 from delivery import replace,regular,updated
@@ -156,7 +157,7 @@ def change(source):
     return {T:tests(source[T]),A:app(source[A]),U:kit(source[U])}
 def run(tag,window=False):
     name=label('attachment-'+tag)
-    stage=I/'verified'/('attachment-q2' if window else 'attachment-q1')
+    stage=checkout_root(I)/('attachment-q2' if window else 'attachment-q1')
     if git(stage,'status','--porcelain'):raise Halt('dirty fixture')
     original={k:regular(stage/k,stage) for k in PATHS}
     if any(original[k].encode()!=sp.check_output(['git','show',REV+':'+k],cwd=stage) for k in original):

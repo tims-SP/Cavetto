@@ -3,6 +3,7 @@
 The worker can only select enumerated alternatives. The same patch goes through
 isolated host tests, architecture audit and an independent model review.
 """
+from tree_paths import checkout_root
 import json, os, re, subprocess as sp, stat, sys
 from pathlib import Path
 from graph import Action, Spec, Result, Flow, I, label, Halt, identity, encode
@@ -65,7 +66,7 @@ def receipt(value,role):
     return out
 
 def preflight(name,stage,revision,paths):
-    path=I/'verified'/label(stage)
+    path=checkout_root(I)/label(stage)
     if not path.exists():
         if git(N,'rev-parse','HEAD')!=revision or git(N,'status','--porcelain'):
             raise Halt('product changed')
@@ -83,7 +84,7 @@ class Delivery(Workshop):
         self.tag=label(name)
         self.r=recipe
         stage=label(stage or name)
-        self.stage=I/'verified'/stage
+        self.stage=checkout_root(I)/stage
         self.folder=I/'logs'/name
         self.folder.mkdir(exist_ok=True)
         self.revision,self.base,self.local=revision,base,local

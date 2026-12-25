@@ -5,7 +5,8 @@ field=$2
 revision=$3
 mode=$4
 [[ $name =~ ^host-[a-z0-9-]{1,35}$ && $field =~ ^[a-z0-9-]+$ && $revision =~ ^[a-f0-9]{40}$ ]]
-cd "$I/verified/$field"
+trees=$(python3 -B "$I/../flow/tree_paths.py")
+cd "$trees/$field"
 test "$(git rev-parse HEAD)" = "$revision"
 test -z "$(git status --porcelain)"
 for actor in master worker;do

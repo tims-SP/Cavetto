@@ -1,6 +1,7 @@
 """One local product candidate at a time. Only trusted, versioned recipe code can edit.
 No model text is interpreted as code or an argument, including when tests or reviews fail.
 """
+from tree_paths import checkout_root
 import fcntl
 import json
 import os
@@ -43,7 +44,7 @@ class Workshop:
     def __init__(self,recipe,tag,stage,revision,base,*,local=False):
         self.tag=label(tag)
         self.r=recipe
-        self.stage=I/"verified"/label(stage)
+        self.stage=checkout_root(I)/label(stage)
         self.folder=I/"logs"/self.tag
         self.folder.mkdir(exist_ok=True)
         self.revision,self.base,self.local=revision,base,local

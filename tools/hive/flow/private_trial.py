@@ -1,4 +1,5 @@
 """Run a fixed local transform in an explicitly prepared private worktree."""
+from tree_paths import checkout_root
 import os,subprocess as sp,sys
 from types import SimpleNamespace
 from graph import I,label,Halt
@@ -11,7 +12,7 @@ from host_checks import run
 def trial(recipe,name,tag,script,check):
     label(name)
     label(tag)
-    repo=I/'verified'/name
+    repo=checkout_root(I)/name
     rev=recipe.REV
     with exclusive('checkout-'+name):
         if git(repo,'rev-parse','HEAD')!=rev or git(repo,'status','--porcelain'):raise Halt('invalid trial source')

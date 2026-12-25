@@ -23,8 +23,11 @@ def demand(c,revision,field):
     return 'admit' if disk_budget(c,1)['admitted'] else 'storage'
 
 class Pipeline:
-    def __init__(self,router,count,width,topics,selection=None):
+    def __init__(self,router,count,width,topics,selection=None,*,workers=None):
         if type(count)!=int or not 1<=count<=3:raise ValueError('one to three additional groups')
+        if workers is not None and (type(workers)!=int or not 1<=workers<=LIMIT):
+            raise ValueError('invalid worker count')
+        self.workers=workers
         self.router=router
         self.remaining=count
         self.width=width
@@ -68,7 +71,7 @@ class Pipeline:
                 self.status='moved'
                 self.remaining=0
                 return children,errors
-            result=frontier(revision=self.revision,apply=True,width=self.width,topics=self.topics,groups=1)
+            result=frontier(revision=self.revision,apply=True,width=self.width,topics=self.topics,groups=1,workers=self.workers)
             self.reports.append(dict(revision=self.revision,after=self.field,added=result['added'],
                 cases=sum(t['cases'] for t in result['batches']),remaining=len(result['remaining']),
                 capacity=result.get('capacity')))

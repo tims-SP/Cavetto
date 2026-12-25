@@ -28,9 +28,10 @@ function init(){
   set("revision","候选 "+data.revision.substring(0,12)+"　·　基线 "+data.base.substring(0,12));
   set("generated",new Date(data.now*1000).toLocaleString("zh-CN",{hour12:false}));
   set("active",data.active+" / "+data.limit);
+  set("peak",data.lease_peak??"—");
   for(let i=0;i<data.limit;i++)$("slots").append(make("span",i<data.active?"on":""));
   const models=data.provider.leases;
-  set("peak","模型租约 "+models+" · 其他 "+(data.active-models)+" · 调用峰值 "+data.timing.peak);
+  set("mix","模型租约 "+models+" · 其他 "+(data.active-models));
   set("live",live.length);
   set("held","无前置阻塞的就绪节点 "+ready.length+" · 待回收 "+data.expired);
   set("tasks",data.catalog.length);set("blocked","可推进 "+work.length+" · 等待 "+(data.catalog.length-work.length));
@@ -43,7 +44,10 @@ function init(){
   const route=limit.name+" · "+limit.model+"　";
   const cause=({rolling:"已达到 5 小时额度",weekly:"已达到周额度",monthly:"已达到月额度"})[limit.meter] ||
     (limit.cause==="429"?"触发限流":limit.cause==="network"?"传输异常":"需要检查访问条件");
-  set("notice",route+(gate?"模型通道"+cause+"，"+waiting+"。本地任务可继续。":"模型通道可接单。")+clause);
+  set("routeStatus",route+(gate?"模型通道"+cause+"，"+waiting+"。本地任务可继续。":"模型通道可接单。")+clause);
+  set("modelHistory",data.timing.calls?
+    "历史调用并发峰值 · 全部模型 "+data.timing.peak+" · 本模型 "+(limit.timing?.calls?limit.timing.peak:"暂无记录"):
+    "本机暂无模型调用记录");
 }
 const modes=["runs","plan","changes","inbox"];
 const issues=data.inbox||[];
@@ -98,7 +102,8 @@ function render(){
     if(mode==="plan"){
       btn.append(make("small","","风险 "+g.risk+" · 可解除 "+g.unlocks.length+" · 下游 "+g.downstream));
     }else{
-      btn.append(row(make("small","mono",(g.outcome.commit||g.revision).slice(0,10)),make("small","",(g.counts.done||0)+" / "+g.nodes.length+" 节点")),progress(g));
+      const peak=g.lease_peak==null?"":" · 租约峰值 "+g.lease_peak;
+      btn.append(row(make("small","mono",(g.outcome.commit||g.revision).slice(0,10)),make("small","",(g.counts.done||0)+" / "+g.nodes.length+" 节点"+peak)),progress(g));
     }
     target.append(btn);
   }
@@ -145,6 +150,7 @@ function describeBatch(g){
   if(g.review_changes)results.push("有 "+g.review_changes+" 个分片提出修改建议，须逐项核实");
   if(g.follow)results.push("首轮记录保留，后续结果按各自的候选版本归属");
   if(!results.length)results.push(Object.entries(g.counts).map(([k,v])=>(names[k]||k)+" "+v).join("　"));
+  if(g.lease_peak!=null)results.unshift("本批次租约峰值 "+g.lease_peak);
   return results.join("。");
 }
 function tasks(g,box){

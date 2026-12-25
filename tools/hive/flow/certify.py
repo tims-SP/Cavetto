@@ -1,4 +1,5 @@
 """Exact revision, trusted baseline, full existing checks and resumable independent rulings."""
+from tree_paths import ensure_root
 import os, json, re, subprocess as sp, sys, sqlite3
 from pathlib import Path
 from graph import Action, Spec, Flow, I, Result, identity, label, Halt
@@ -59,16 +60,26 @@ class ReviewBatch:
             parts.append(dict(group=k,files=names,sha256=rec['delta'],findings=issues,opinion=obj,log=path.name))
         return parts
 
+def check_tree(target, revision):
+    """Do not adopt another clone, a branch, a changed checkout or its parent."""
+    from checkout_cache import detached
+    detached(target,revision)
+    def common(repo):
+        return Path(git(repo,'rev-parse','--path-format=absolute','--git-common-dir')).resolve()
+    if Path(git(target,'rev-parse','--show-toplevel')).resolve()!=target or common(target)!=common(N):
+        raise Halt('unexpected checkout owner')
+
+
 def checkout(name,revision):
-    target=I/'verified'/label(name)
+    target=ensure_root(I)/label(name)
     if not re.fullmatch('[0-9a-f]{40}',revision):raise Halt('expected full revision')
     with exclusive('checkout-'+label(name)[:62]):
+        if target.is_symlink():raise Halt('unexpected checkout link')
         if not target.exists():
             sp.run(['git','worktree','add','--detach','--quiet',target,revision],cwd=N,check=True,timeout=100)
             from checkout_cache import fresh
             fresh(target,revision)
-        if target.is_symlink() or git(target,'rev-parse','HEAD')!=revision or git(target,'status','--porcelain'):
-            raise Halt('unexpected worktree')
+        check_tree(target,revision)
         marker=I/'plans'/name/'npm-deps'
         marker.parent.mkdir(exist_ok=True)
         fingerprint=identity([revision,*[digest((target/p/'package-lock.json').read_bytes()) for p in ('.','tools/node-compat')]])

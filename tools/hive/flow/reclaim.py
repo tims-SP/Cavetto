@@ -1,4 +1,5 @@
 """Recover only disposable npm ci caches in finished, clean isolated test worktrees."""
+from tree_paths import checkout_root
 from ledger import snapshot,DB
 from graph import label,Halt,I,identity
 from agents import git,digest
@@ -79,7 +80,7 @@ def consumed_lab(c,name,target):
     return dict(name=name,revision=REV)
 
 def reclaim(name,*,delivered=False,expected_stamp=None):
-    target=I/'verified'/label(name)
+    target=checkout_root(I)/label(name)
     with exclusive('definition-'+name),exclusive('checkout-'+name):
         with snapshot() as c:
             row=c.execute("""SELECT p.spec FROM flow_plan p JOIN flow_run r USING(name)
@@ -117,7 +118,7 @@ def reclaim(name,*,delivered=False,expected_stamp=None):
                 spec=json.loads(row[0])
                 if spec['mode'] not in ('test','acceptance') or spec['name']!=name:raise Halt('unsupported owner')
             else:raise Halt('no completed checkout')
-        if target.is_symlink() or target.resolve().parent!=(I/'verified').resolve():raise Halt('unexpected worktree')
+        if target.is_symlink() or target.resolve().parent!=(checkout_root(I)).resolve():raise Halt('unexpected worktree')
         if git(target,'rev-parse','HEAD')!=spec['revision'] or spec['name']!=name:raise Halt('work in progress')
         if delivered:match_patch(target,spec,patch)
         elif name!='sdk-init-lab' and git(target,'status','--porcelain'):raise Halt('work in progress')

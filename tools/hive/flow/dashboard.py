@@ -25,12 +25,14 @@ TITLES={
 }
 def public(data):
     selected={k:data[k] for k in ('now','base','revision','limit','active','expired','counts','timing','catalog')}
+    selected['lease_peak']=data.get('lease_peak')
     selected['inbox']=inbox(data)
     selected['provider']={k:v for k,v in data['provider'].items() if k in ('name','model','leases','timing','cause','until','probing','failures')}
     selected['groups']=[]
     by_name={g['name']:g for g in data['groups']}
     for g in data['groups']:
         row={k:g[k] for k in ('name','revision','base','counts','stage','review_changes','outcome','created')}
+        row['lease_peak']=g.get('lease_peak')
         row['title']=TITLES.get(g['name'],g['name'])
         next_run=g.get('supplement') or LINKS.get(g['name'])
         row['follow']=next_run if next_run in by_name else None

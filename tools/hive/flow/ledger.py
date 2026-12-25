@@ -79,6 +79,29 @@ def timing(usage,start=0,*,model=None):
     def pct(q):return round(intervals[max(0,math.ceil(len(intervals)*q)-1)],1) if intervals else 0
     return dict(peak=peak,calls=len(intervals),p50=pct(.5),p95=pct(.95),slots=len(slots),outcomes=dict(outcomes))
 
+def lease_history(c):
+    """Replay committed transitions once, including non-flow jobs in the shared peak."""
+    active={}
+    counts,peaks=Counter(),Counter()
+    peak=0
+    # Events in one transaction can share a timestamp. A paused run keeps its
+    # leases until finish or expiry, which the queue records as job transitions.
+    for key,run,attempt,state in c.execute("""
+            SELECT e.id,n.run,e.attempt,e.state FROM event e
+            LEFT JOIN flow_node n USING(id) ORDER BY e.rowid"""):
+        if state=='running':
+            held=key in active
+            active[key]=attempt
+            if held:continue
+            peak=max(peak,len(active))
+            if run is not None:
+                counts[run]+=1
+                peaks[run]=max(peaks[run],counts[run])
+        elif key in active and active[key]==attempt:
+            del active[key]
+            if run is not None:counts[run]-=1
+    return peak,peaks
+
 def risk(task):
     severity=5 if task['status']=='验收失败' or task['id'] in {
         'M1-SAVE','M1-RECOVERY','M1-INSTALL','M5-REPAIR','M5-CATALOG'} else max(1,4-task['effective'])
@@ -199,6 +222,8 @@ def report(db=DB,run=None,*,include_catalog=True):
     with snapshot(db,detached=True) as c:
         names=[run] if run else [x[0] for x in c.execute("SELECT name FROM flow_run r WHERE EXISTS (SELECT 1 FROM flow_node n WHERE n.run=r.name) ORDER BY created DESC")]
         groups=[nodes(c,n) for n in names]
+        lease_peak,peaks=lease_history(c)
+        for group in groups:group['lease_peak']=peaks[group['name']]
         from graph import requirements
         barriers={}
         if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_edge'").fetchone():
@@ -220,7 +245,7 @@ def report(db=DB,run=None,*,include_catalog=True):
     # The service does not expose a per-request concurrency counter. Completed
     # command intervals and SQLite leases are deliberately separate metrics.
     result=dict(now=now,base=BASE,revision=git(N,'rev-parse','HEAD'),limit=LIMIT,active=global_count,expired=expired,
-                provider=window,resources=busy,counts=total,groups=groups,barriers=barriers,
+                lease_peak=lease_peak,provider=window,resources=busy,counts=total,groups=groups,barriers=barriers,
                 timing=timing(I/'usage.jsonl',first or 0))
     if include_catalog:result['catalog']=catalog(sha=result['revision'])
     return result

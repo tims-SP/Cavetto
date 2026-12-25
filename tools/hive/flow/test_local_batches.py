@@ -1,0 +1,105 @@
+"""Local-only planning must never claim model jobs or silently widen test scope."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+
+from graph import LIMIT, Action, Flow, Halt, Result, Spec
+from station import Registry, Plan
+import frontier
+import cli
+
+
+class LocalBatchTests(TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.db = Path(folder.name) / 'queue.db'
+        self.registry = Registry(self.db)
+        self.rev = 'b'*40
+        self.rows = [dict(id=name, ready='ready', risk=5, unlocks=[], critical=2, downstream=1)
+                     for name in ('M1-SAVE','M1-CI','M1-INSTALL')]
+        self.enterContext(patch.object(frontier, 'Registry', wraps=Registry, return_value=self.registry))
+        self.enterContext(patch.object(frontier, 'catalog', return_value=self.rows))
+        self.enterContext(patch.object(frontier, 'git', side_effect=self.git))
+        self.enterContext(patch.object(frontier, 'exclusive'))
+        self.enterContext(patch.object(frontier, 'scoped'))
+        self.enterContext(patch.object(frontier, 'has_workspace', return_value=False))
+        self.enterContext(patch.object(frontier, 'workspace_space', return_value=5*1024**3))
+
+    def git(self, repo, what, *args):
+        return self.rev if what == 'rev-parse' else ''
+
+    def pick(self, **kw):
+        return frontier.local_batches(width=1, groups=1, workers=LIMIT, topics=(), linux=True, **kw)
+
+    def test_interrupted_local_batch_is_resumed_before_next_reservation(self):
+        first = self.pick()
+        plan = self.registry.load(first['fields'][0])
+        self.assertEqual(plan.workers, LIMIT)
+        self.assertEqual(len(first['reviews']), 1)
+        self.assertEqual(self.registry.blocked()[first['reviews'][0]].keys(), {plan.name})
+        second = self.pick()
+        self.assertEqual(second['fields'], first['fields'])
+        self.assertEqual(second['resuming'], first['fields'])
+        self.assertEqual(second['added'], [])
+        self.assertFalse(set(second['fields']) & set(first['reviews']))
+
+    def test_paused_batch_does_not_get_unpaused(self):
+        old = self.pick()['fields'][0]
+        flow = Flow(self.db, old, self.rev, frontier.BASE, {'start':Action(lambda _:Result({}))})
+        flow.add([Spec('read','start')])
+        flow.pause()
+        self.assertNotIn(old, self.pick()['fields'])
+        with flow.transaction() as c:
+            self.assertEqual(flow._run(c)['state'], 'paused')
+
+    def test_no_unrelated_or_wider_work(self):
+        self.registry.put(Plan('other', self.rev, topics=['M1-SAVE']))
+        self.registry.put(Plan('field-no-contract', self.rev, topics=['M1-INSTALL']))
+        first = self.pick()
+        self.assertEqual(len(first['fields']), 1)
+        self.assertEqual(self.registry.load(first['fields'][0]).topics,['M1-CI'])
+        empty = frontier.local_batches(width=1, groups=1, workers=LIMIT, topics=['M1-SAVE'], linux=True)
+        self.assertFalse(empty['fields'])
+
+    def test_no_invalid_or_dirty_reservation(self):
+        for limit in [0, LIMIT+1, True]:
+            with self.assertRaises(ValueError):
+                frontier.local_batches(width=1, groups=1, workers=limit, topics=(), linux=True)
+        with patch.object(frontier, 'git', return_value='changed'), self.assertRaises(Halt):
+            self.pick()
+        self.assertEqual(self.registry.pending(), [])
+
+    def test_an_interrupted_or_failed_suite_is_not_reported_as_done(self):
+        result={'fields':['field-a'], 'reviews':['assess-a'], 'remaining':[]}
+        with patch('frontier.local_batches', return_value=result), patch('cli.Station') as station, patch('cli.display'):
+            station.return_value.run.return_value = {'finished':False}
+            self.assertNotEqual(cli.main(['frontier','--run-local','--workers',str(LIMIT),'--seconds','30']),0)
+            station.return_value.run.assert_called_once_with(['field-a'], seconds=30, publish=None)
+
+    def test_no_space_can_never_report_a_pass(self):
+        with patch.object(frontier,'workspace_space',return_value=100),patch('cli.Station') as station,patch('cli.display'):
+            self.assertNotEqual(cli.main(['frontier','--run-local']),0)
+            station.assert_not_called()
+
+    def test_explicit_five_reconnects_to_default_capacity(self):
+        first=frontier.local_batches(width=1, groups=1, workers=None, topics=['M1-CI'], linux=True)
+        again=frontier.local_batches(width=1, groups=1, workers=min(5,LIMIT), topics=['M1-CI'], linux=True)
+        self.assertEqual(again['resuming'],first['fields'])
+        self.assertFalse(again['added'])
+
+    def test_no_selection_does_not_turn_a_paused_pair_or_wrong_capacity_into_a_pass(self):
+        first = frontier.local_batches(width=1, groups=1, workers=1, topics=['M1-CI'], linux=True)
+        field=first['fields'][0]
+        with patch('cli.Station') as station,patch('cli.display') as output:
+            args=['frontier','--run-local','--topic','M1-CI','--workers']
+            if LIMIT>1:
+                self.assertNotEqual(cli.main([*args,str(LIMIT)]),0)
+            flow=Flow(self.db,field,self.rev,frontier.BASE,{'start':Action(lambda _:Result({}))})
+            flow.add([Spec('start','start')])
+            flow.pause()
+            self.assertNotEqual(cli.main([*args,'1']),0)
+            self.assertEqual(output.call_args.args[0]['selection']['reserved'],{'M1-CI':[field]})
+            self.assertIsNone(output.call_args.args[0]['local'])
+            station.assert_not_called()

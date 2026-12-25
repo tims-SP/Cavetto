@@ -67,13 +67,14 @@ def save():
         folder=Path(tmp)/'state'
         folder.mkdir(mode=0o700)
         branch=git(N,'branch','--show-current')
-        if branch!='iterate/20261224-resume' or git(N,'status','--porcelain'):raise Halt('check product status')
+        if not branch or git(N,'status','--porcelain'):raise Halt('checkpoint needs a clean named branch')
+        ref='refs/heads/'+branch
         revision=git(N,'rev-parse','HEAD')
         if git(N,'merge-base',BASE,revision)!=BASE:raise Halt('invalid parent')
         bundle=folder/'cavetto.bundle'
-        sp.run(['git','bundle','create',bundle,branch,'^'+BASE],cwd=N,check=True,capture_output=True)
+        sp.run(['git','bundle','create',bundle,ref,'^'+BASE],cwd=N,check=True,capture_output=True)
         sp.run(['git','bundle','verify',bundle],cwd=N,check=True,capture_output=True)
-        if git(N,'bundle','list-heads',str(bundle)).split()!=[revision,'refs/heads/'+branch]:raise Halt('unexpected bundle')
+        if git(N,'bundle','list-heads',str(bundle)).split()!=[revision,ref]:raise Halt('unexpected bundle')
         db=folder/'dispatch.db'
         with snapshot(detached=True) as origin,sqlite3.connect(db) as target:
             origin.backup(target)
@@ -90,7 +91,9 @@ def save():
         (folder/'README.md').write_text('# 本地进度副本\n\n产品包为增量 Git bundle，需已有 manifest.json 的基线。工具和回执按工作区相对路径归档。dispatch.db 为在线只读快照，活动租约不代表完成。恢复前先校验 SHA256SUMS，优先沿用工作目录中的最新队列。不要覆盖运行中的数据库。快照不含供应商授权或生成依赖，工具链、原始工作树和未引用的现场材料仍留在原机。\n')
         checks=''.join(inspect(p.read_bytes())+'  '+p.name+'\n' for p in sorted(folder.iterdir()))
         (folder/'SHA256SUMS').write_text(checks)
-        if git(N,'rev-parse','HEAD')!=revision:raise Halt('candidate changed')
+        if (git(N,'rev-parse','HEAD')!=revision or git(N,'branch','--show-current')!=branch
+                or git(N,'status','--porcelain')):
+            raise Halt('candidate changed')
         if out.exists():raise Halt('checkpoint name in use')
         folder.rename(out)
         return out.name,meta

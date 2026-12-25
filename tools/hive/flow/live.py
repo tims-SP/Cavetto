@@ -1,7 +1,7 @@
 """Run the named foreground station with a temporary interactive model session."""
 import argparse,sys,json,os,contextlib
 from pathlib import Path
-from graph import I,Halt,Flow
+from graph import I,LIMIT,Halt,Flow
 from station import Station,Registry
 from ledger import snapshot
 from cli import publish
@@ -16,7 +16,7 @@ def admission(args):
         return names,None
     from frontier import frontier
     planned=frontier(apply=True,topics=tuple(args.topic),width=args.width if args.width is not None else 25,
-                     groups=args.frontier)
+                     groups=args.frontier, workers=getattr(args,'workers',None))
     names.extend(planned['added'])
     return list(dict.fromkeys(names)),dict(revision=planned['revision'],added=planned['added'],
         cases=sum(b['cases'] for b in planned['batches']),remaining=len(planned['remaining']),
@@ -58,6 +58,8 @@ def main(argv=None):
                    help='指定交付通过后，按交接版本累计追加至多 N 组回归和相应复核（1 到 4）')
     p.add_argument('--topic',action='append',default=[],help='只考虑指定目录主题，可重复')
     p.add_argument('--width',type=int,metavar='N',help='每组目标用例数，默认 25，同一主题保持完整')
+    p.add_argument('--workers',type=int,metavar='N',
+                   help=f'--frontier 新增及补位的每组本地回归并发上限，范围 1 到 {LIMIT}')
     p.add_argument('--seconds',type=int)
     p.add_argument('--board',action='store_true')
     p.add_argument('--retire-settled',action='store_true',
@@ -65,6 +67,8 @@ def main(argv=None):
     p.add_argument('--refill',type=int,choices=range(1,4),metavar='N',
                    help='本轮回归过半后按待处理量和磁盘余量分次再接入最多 N 组，限 1 到 3')
     args=p.parse_args(argv)
+    if args.workers is not None and (args.frontier is None or not 1<=args.workers<=LIMIT):
+        p.error(f'--workers requires --frontier and a value from 1 to {LIMIT}')
     if args.refill and (args.frontier,args.after_delivery) not in ((1,None),(None,1)):
         p.error('--refill requires --frontier 1 or --after-delivery 1')
     if args.seconds is not None and not 0<args.seconds<=86400:p.error('invalid --seconds')
@@ -92,7 +96,7 @@ def main(argv=None):
             print('frontier',json.dumps(selected),flush=True)
             if not (names or args.discover or args.settings or args.feed):
                 if args.board:publish()
-                return 0
+                return 2 if selected.get('remaining') else 0
         station=Station()
         if args.feed:connect_feed(station,args.resume)
         if args.settings:connect_settings(station,args.resume)
@@ -101,7 +105,7 @@ def main(argv=None):
         if args.refill:
             from refill import Pipeline
             from routing import Routing
-            pipeline=Pipeline(router or Routing(),args.refill,args.width or 25,args.topic,selected)
+            pipeline=Pipeline(router or Routing(),args.refill,args.width or 25,args.topic,selected,workers=args.workers)
         active=pipeline or router
         if args.retire_settled:
             from dependency_cache import Foreground

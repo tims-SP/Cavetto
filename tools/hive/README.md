@@ -34,6 +34,18 @@ python3 -m venv .venv
 
 启动器会优先使用该虚拟环境。安装依赖需要可用的软件包来源，回归测试本身不调用模型。浏览器专项还需要 Playwright 和 Chromium。产品验收沿用仓库的 Node、npm、Rust 和系统依赖，见[项目说明](../../README.md)。
 
+## 按风险接续本地检查
+
+以下命令会登记新的测试和复核配对，并只执行本地测试。它需要准备好产品依赖和所选平台。需要 Linux 补验的主题使用下文所述容器。
+
+```sh
+./hive flow frontier --run-local --workers 25 --groups 1 --width 25 --seconds 900 --board
+```
+
+- 重跑同一命令会先找同一版本、范围和并发设置相容的未完成批次。暂停的批次保持暂停。输出中的 `fields` 记录选中的本地批次，`reviews` 给出配对的复核名。没有执行批次时 `local` 为 `null`，退出码为 2。检查 `reserved`、`held`、`unregistered` 和 `capacity` 判断原因。
+- `--workers` 限制每组本地并发，默认最多 5。全局租约和独占资源仍然生效。状态页的历史租约峰值包含本地任务，模型调用峰值按已记录的实际调用区间单独计算。
+- `./hive doctor` 显示私有工作树根目录。调度器在仓库外准备副本，避免影响产品架构与文档检查。旧版若在 `iteration/verified/` 存有独立工作树，停机后核对 `git worktree list` 和当前提交，再逐个使用 `git worktree move` 迁移到新目录并保留原名。不要直接删除带改动的目录。
+
 ## 在当前会话里继续工作
 
 可以将下面的任务直接交给主控。
@@ -45,7 +57,7 @@ python3 -m venv .venv
 3. 当前接入依赖本机的 `~/.local/bin/dsh-agent`、`~/.local/bin/dsh` 和 `~/.local/share/dsh-runtime`。Linux 专项要求名为 `cavetto-p0` 的预备容器，内有 `/next`、与当前锁文件匹配的依赖、Rust 离线工具链和桌面测试环境。容器与供应商授权均需另备。前台退出后不会自动重启。
 
 ```sh
-./hive flow live --frontier 1 --width 25 --seconds 900 --board
+./hive flow live --frontier 1 --width 25 --workers 25 --seconds 900 --board
 ```
 
 `--seconds` 限制领取新工作的时长，在途工作仍会等待返回。`--width` 是用例分组目标。历史方案绑定原始本地提交，不能将远端等内容版本的旧回执直接用于新版本。新提交请从 `frontier` 建立新批次，并按项目要求复核基线。
@@ -53,7 +65,7 @@ python3 -m venv .venv
 ## 暂停、存档与恢复
 
 - 用 `./hive flow pause 批次名` 暂停新领取，核对 `./hive flow status` 后等待在途任务交还。重开终端后先看 `status` 和 `decisions`。用 `./hive flow live --resume 批次名 --board` 继续需要模型的工作。本地已登记任务可用 `./hive flow drain`。
-- 在干净的 `iterate/20261224-resume` 分支运行 `./hive checkpoint`。它在 `iteration/checkpoints/` 创建本地增量 Git 包、源文件、队列快照、已登记的证据和校验清单。请单独保管这些私有数据。运行中的快照可能还带有过期租约。
+- 在包含当前基线、工作区干净的具名分支运行 `./hive checkpoint`。它在 `iteration/checkpoints/` 创建本地增量 Git 包、源文件、队列快照、已登记的证据和校验清单。请单独保管这些私有数据。运行中的快照可能还带有过期租约。
 - 在检查点目录执行 `shasum -a 256 -c SHA256SUMS`。在有完整基线的 Git 仓库内执行 `git bundle verify /完整路径/cavetto.bundle`。跨机器恢复时先在空白副本核对清单中的分支与版本，按仓库相对路径恢复证据，停机后把数据库放在 `tools/hive/iteration/dispatch.db`。旧版仓库外的队列请在原工作区继续使用。避免覆盖运行中的数据库。
 - 产品分支只保存源码、测试、文档与固定夹具。实时队列、模型回执、生成看板、实验工作树和检查点都留在本机。提交前用 `git status --short` 复查。
 

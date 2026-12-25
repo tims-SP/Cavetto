@@ -26,7 +26,12 @@ def parser():
     s.add_argument('--history',action='store_true')
     s.add_argument('--json',action='store_true')
     s=command('frontier','按风险和可解除阻塞数选取同版未登记回归，并联动证据复核')
-    s.add_argument('--apply',action='store_true',help='将回归和独立研判一起登记，默认只展示')
+    action=s.add_mutually_exclusive_group()
+    action.add_argument('--apply',action='store_true',help='将回归和独立研判一起登记，默认只展示')
+    action.add_argument('--run-local',action='store_true',help='先接续同版未完成组，再按风险开新组。只执行本地回归，复核留在队列')
+    s.add_argument('--workers',type=int,help='本地回归组的执行上限，保留全局共享容量')
+    s.add_argument('--seconds',type=int,help='前台执行时长，到时停止领取新任务')
+    s.add_argument('--board',action='store_true',help='执行期间更新离线看板')
     s.add_argument('--topic',action='append',default=[],help='限定可派发的功能，可重复')
     s.add_argument('--width',type=int,default=25,help='每组目标用例数，功能保持完整')
     s.add_argument('--groups',type=int,default=1,help='一次登记 1 到 4 组')
@@ -40,6 +45,7 @@ def parser():
         s=command(key,h)
         if key in ('run','queue'):
             s.add_argument('name')
+            s.add_argument('--workers',type=int,help='指定本地回归批次的并发上限，默认 5，仍受全局容量和资源互斥约束')
             s.add_argument('--revision',help='默认使用当前候选的完整提交号')
             s.add_argument('--linux',action='store_true',help='将允许的跳过项派往版本一致的 Linux 容器')
             s.add_argument('--topic',action='append',default=[],metavar='M1-SAVE')
@@ -70,7 +76,8 @@ def status(a):
     if getattr(a,'json',False):display(v);return
     stats=v['timing']
     print('候选',v['revision'],' 基线',v['base'])
-    print('全局有效租约 %s/%s  待回收 %s  已记录本机调用重叠峰值 %s'%(v['active'],v['limit'],v['expired'],stats['peak']))
+    print('全局有效租约 %s/%s  待回收 %s  历史租约峰值 %s  已记录调用重叠峰值 %s'%(
+        v['active'],v['limit'],v['expired'],v['lease_peak'],stats['peak']))
     provider=v['provider']
     print(provider['name'],provider['model'],'模型租约',provider['leases'],'其他租约',v['active']-provider['leases'],
           '带模型标记的调用峰值',provider['timing']['peak'],'P95 秒',provider['timing']['p95'])
@@ -81,7 +88,7 @@ def status(a):
     print('任务目录',len(v['catalog']),dict(Counter(x['ready'] for x in v['catalog'])))
     for row in v['groups']:
         text=' '.join(f'{k}={n}' for k,n in row['counts'].items())
-        print(f"{row['name']:22} {row['revision'][:10]}  {row['stage']:11} {text}")
+        print(f"{row['name']:22} {row['revision'][:10]}  {row['stage']:11} {text} 租约峰值={row['lease_peak']}")
         if row.get('outcome'):print('  ',encode(row['outcome']))
         if row.get('supplement'):print('  已由同版补验',row['supplement'])
         if row['review_changes']:print('  分片建议复查',row['review_changes'])
@@ -111,9 +118,24 @@ def main(args=None):
                       '→',t['follow'] or ','.join(t['blocked']) or '—')
         return 0
     if a.action=='frontier':
-        from frontier import frontier
-        display(frontier(apply=a.apply,topics=a.topic,width=a.width,groups=a.groups,linux=not a.no_linux))
-        return 0
+        from frontier import frontier, local_batches
+        if not a.run_local:
+            if a.workers is not None or a.seconds is not None or a.board:
+                raise Halt('--workers, --seconds and --board require --run-local')
+            display(frontier(apply=a.apply,topics=a.topic,width=a.width,groups=a.groups,linux=not a.no_linux))
+            return 0
+        if a.seconds is not None and not 0<a.seconds<=86400:raise Halt('invalid duration')
+        selection=local_batches(topics=a.topic,width=a.width,groups=a.groups,workers=a.workers,linux=not a.no_linux)
+        fields=selection['fields']
+        result=None
+        if fields:
+            with contextlib.redirect_stdout(sys.stderr):
+                result=Station().run(fields,seconds=a.seconds,publish=publish if a.board else None)
+        elif a.board:publish()
+        display(dict(selection=selection,local=result))
+        # Reservations may denote paused, failed or differently scoped work.
+        # A no-op is distinguishable from both an executed failure and a pass.
+        return int(not result['finished']) if fields else 2
     if a.action=='verify':
         proof=audit_proofs(a.name);display(proof);return int(not proof['passed'])
     if a.action=='board':print(publish());return 0
@@ -127,6 +149,8 @@ def main(args=None):
     if getattr(a,'seconds',None) is not None and not 0<a.seconds<=86400:raise Halt('invalid duration')
     names=[]
     if a.action in ('queue','run'):
+        if a.workers is not None and any((a.contrast,a.focus,a.delivery,a.assess,a.host,a.manager,a.routes)):
+            raise Halt('--workers is only available for local regression batches')
         from focus import REGISTRY
         ids=[a.name,*a.with_focus] if a.focus else a.with_focus
         if not set(ids)<=REGISTRY.keys() or (a.focus and (a.revision or a.linux or a.topic)):raise Halt('unknown or modified fixed portfolio')
@@ -151,7 +175,7 @@ def main(args=None):
             if a.topic or a.revision or a.linux:raise Halt('delivery scope is fixed')
             from recipes import plan
             plans.insert(0,plan(a.name,a.after))
-        elif not a.focus:plans.insert(0,Plan(a.name,a.revision or git(N,'rev-parse','HEAD'),'acceptance' if a.contrast else 'test',a.topic,a.linux,after=a.after))
+        elif not a.focus:plans.insert(0,Plan(a.name,a.revision or git(N,'rev-parse','HEAD'),'acceptance' if a.contrast else 'test',a.topic,a.linux,after=a.after,workers=a.workers))
         if len(set(p.name for p in plans))!=len(plans):raise Halt('repeated plan')
         for p in plans:
             declare(p)

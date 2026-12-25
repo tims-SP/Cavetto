@@ -1,4 +1,5 @@
 """Privately installed npm trees may be retired only by the foreground session that observed them."""
+from tree_paths import checkout_root
 from pathlib import Path
 import hashlib,os,stat,threading,json
 from graph import I,Halt,label
@@ -63,11 +64,11 @@ class Foreground:
         self.results={}
     def fresh(self,p):
         if p.mode not in ('test','delivery'):return False
-        folder=I/'verified'/label(p.name)
+        folder=checkout_root(I)/label(p.name)
         return not folder.exists() and not folder.is_symlink()
     def register(self,p):
         try:
-            item=stamp(I/'verified'/label(p.name))
+            item=stamp(checkout_root(I)/label(p.name))
             with self.lock:self.owned[p.name]=(p,item)
         except (Halt,OSError) as exc:
             with self.lock:self.results[p.name]='kept-'+type(exc).__name__

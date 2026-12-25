@@ -1,4 +1,5 @@
 """Restore reproducible prerequisites for checked field snapshots before resuming."""
+from tree_paths import checkout_root
 import json,os,re,subprocess as sp
 from pathlib import Path
 from types import SimpleNamespace
@@ -54,7 +55,7 @@ def prepare_focus(source,revision,base,worker,paths):
     if not label(worker).endswith('-worker'):raise Halt('invalid worker plan')
     keys=(worker[:-7]+'-master',worker)
     with exclusive('definition-'+source):
-        repo=I/'verified'/source
+        repo=checkout_root(I)/source
         if repo.is_symlink() or not repo.is_dir() or git(repo,'rev-parse','HEAD')!=revision or git(repo,'status','--porcelain'):
             raise Halt('focus requires an existing clean snapshot')
         missing=[]
@@ -74,3 +75,32 @@ def prepare(p,parent):
         repo=checkout(parent.name,p.revision)
         for kind in ('master','worker'):
             prepare_one(p,repo,p.name+'-'+kind,[*paths,'docs/product/catalog.json'])
+
+
+def restore_field(p):
+    """Restore missing prerequisites from a checkpoint, never rerun completed cases.
+
+    The caller holds the definition lock and has verified the original receipts.
+    A complete local copy needs no npm installation, including after cache retirement.
+    """
+    from certify import check_tree
+    key = label(p.name) + '-field'
+    folder = I / 'plans' / key
+    marker = folder / 'ready'
+    paths = [path for _, _, path in select(p.topics).values()]
+    expected = identity([p.revision, paths, p.base])
+    if folder.exists() or folder.is_symlink():
+        check_folder(folder, p)
+    if marker.is_symlink() or (marker.exists() and marker.read_text() != expected):
+        raise Halt('field scope changed')
+    repo = checkout_root(I) / p.name
+    if repo.is_symlink():
+        raise Halt('unexpected field checkout link')
+    if repo.exists() and marker.is_file() and complete(folder, p):
+        check_tree(repo, p.revision)
+        return
+    repo = checkout(p.name, p.revision)
+    prepare_one(p, repo, key, ['tools/build.mjs', *paths])
+    if not marker.exists():
+        with marker.open('x') as output:
+            output.write(expected)

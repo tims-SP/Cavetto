@@ -5,6 +5,7 @@ import sys
 import tempfile
 from pathlib import Path
 from graph import Action, Flow, Result, Spec, I
+from tree_paths import checkout_root, ensure_root
 from capacity import LIMIT, ProviderWindow
 
 ROOT = I.parent.parent.parent
@@ -54,7 +55,8 @@ def initialize():
     from ledger import DB, catalog
     head = product()
     tasks = catalog(ROOT, head)
-    for folder in ('logs','plans','locks','verified','review','inputs','checkpoints'):
+    ensure_root(I)
+    for folder in ('logs','plans','locks','review','inputs','checkpoints'):
         (I/folder).mkdir(mode=0o700,exist_ok=True)
     Registry(DB)
     # A reserved empty run initializes the schema, and never claims jobs.
@@ -65,6 +67,7 @@ def initialize():
 def doctor():
     head=product()
     print(f'Python {sys.version.split()[0]} · {LIMIT} slots · HEAD {head}')
+    print('Private worktrees:', checkout_root(I))
     print('Queue:', 'ready' if (I/'dispatch.db').is_file() else 'run ./hive init')
     for tool in ('git','node','npm','cargo','docker'):
         print(tool, 'found' if shutil.which(tool) else 'missing')

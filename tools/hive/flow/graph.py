@@ -339,7 +339,7 @@ class Flow(Pool):
     def claim_many(self,amount):
         return [task for _,task in claim_group([self],amount)]
 
-    def _bind(self,c,key,rows,edges,now):
+    def _bind(self,c,key,rows,edges,*,until=None):
         row=rows[key]
         handle=self.actions[row['role']]
         def details(k):
@@ -353,6 +353,10 @@ class Flow(Pool):
             try:
                 if not ctx.alive():
                     raise Halt("stale lease")
+                # An already reserved slot may still wait for the executor
+                # or the queue writer. Do not charge an unstarted attempt.
+                if until is not None and time.time()>=until:
+                    return {"unstarted":True}
                 value=handle.work(ctx)
                 if not isinstance(value,Result) or not isinstance(value.data,dict):
                     raise Halt("invalid result")
@@ -367,6 +371,8 @@ class Flow(Pool):
                 # Persist error type only. Broker stderr and file contents are private.
                 raise RuntimeError(type(exc).__name__) from None
         job=Job(key,row['role'],invoke,writes=tuple(json.loads(row['resources'])),attempts=row['budget'])
+        now=time.time()
+        if until is not None and now>=until:return None
         claim=self.reserve(c,job,row['attempt'],now)
         token=claim[-1]
         # Individual processes also have their own kill timeout. This is a
@@ -386,6 +392,9 @@ class Flow(Pool):
     def defer(self,claim,reason):
         if not reason.shared:
             self.cooldown=max(self.cooldown,reason.until)
+        return self._return_claim(claim,reason)
+
+    def _return_claim(self,claim,reason):
         ok=super().defer(claim,reason)
         with self.transaction() as c:
             if self._run(c)['state']=='stale':
@@ -396,6 +405,8 @@ class Flow(Pool):
     def finish(self,claim,value,ok=True):
         job,n,token=claim
         key=job.key
+        if ok and value=={"unstarted":True}:
+            return self._return_claim(claim,'admission deadline')
         if isinstance(value,Result):
             value=asdict(value)
         with self.transaction() as c:
@@ -484,7 +495,7 @@ def progress_head(ready,rows,edges,now,releases):
     age=max(0,int((now-rows[k]['created'])/180))
     return k,(min(pr[0],-5-age),pr[1]-releases,pr[2]-1,pr[3])
 
-def claim_group(pools,amount):
+def claim_group(pools,amount,*,until=None):
     """One snapshot for all projects, then reserve disjoint workers in urgency order."""
     if amount<=0 or not pools:return []
     if any(p.db!=pools[0].db for p in pools) or len({p.run_id for p in pools})!=len(pools):
@@ -494,6 +505,8 @@ def claim_group(pools,amount):
         if id(p.window) not in windows:windows[id(p.window)]=p.window.status()
     with pools[0].transaction() as c:
         now=time.time()
+        # Both provider status and BEGIN IMMEDIATE can block.
+        if until is not None and now>=until:return []
         pools[0].expire(c,now)
         room=LIMIT-c.execute("SELECT count(*) FROM job WHERE state='running'").fetchone()[0]
         remote_active=c.execute("SELECT count(*) FROM flow_remote").fetchone()[0]
@@ -550,13 +563,14 @@ def claim_group(pools,amount):
         offers=[]
         seen=set()
         projected=remote_active
+        expires=now+1.6 if until is None else min(now+1.6,until)
         for pr,key,p,resources,rows,edges,remote in choices:
             if counts[p]<=0 or not seen.isdisjoint(resources):continue
             if remote:
                 if ceiling(p)<=projected:continue
                 projected+=1
             seen.update(resources)
-            offers.append((key,encode(pr),int(remote),now+1.6))
+            offers.append((key,encode(pr),int(remote),expires))
             counts[p]-=1
             if len(offers)>=min(amount,LIMIT):break
         external=list(c.execute("""SELECT o.id,o.priority,o.remote,n.resources FROM flow_offer o
@@ -573,7 +587,9 @@ def claim_group(pools,amount):
                 if remote_active>=ceiling(p or pools[0]):continue
                 remote_active+=1
             if p is not None:
-                selected.append((p,p._bind(c,key,rows,edges,time.time())))
+                task=p._bind(c,key,rows,edges,until=until)
+                if task is None:break
+                selected.append((p,task))
                 if remote and p in trial:
                     c.execute('INSERT INTO flow_probe VALUES(?,?,?)',(key,*trial[p]))
                     held.add(trial[p])
@@ -631,9 +647,11 @@ class Fleet:
                 ended=until is not None and now>=until
                 if not ended and refresh and now>=publish:
                     refresh(self)
-                    publish=time.time()+max(.1,interval)
+                    now=time.time()
+                    publish=now+max(.1,interval)
+                    ended=until is not None and now>=until
                 if not ended:
-                    batch=claim_group(self._snapshot(),self.parallel-len(pending))
+                    batch=claim_group(self._snapshot(),self.parallel-len(pending),until=until)
                     for p,task in batch:
                         pending.add(workers.submit(p._execute,task))
                 if pending:

@@ -77,7 +77,7 @@ class Frontier(unittest.TestCase):
             cap={}
             added=reserve(self.registry,self.rev,self.base,[group],capacity=cap)
             return len(added),cap['reserved'],cap['admitted']
-        with patch('frontier.shutil.disk_usage',return_value=one),ThreadPoolExecutor(2) as pool:
+        with patch('tree_paths.shutil.disk_usage',return_value=one),ThreadPoolExecutor(2) as pool:
             self.assertEqual(sorted(pool.map(run,self.groups()[:2])),[(0,1,0),(2,0,1)])
         self.assertEqual(len(self.registry.pending()),1)
         self.assertEqual(len(self.registry.blocked()),1)
@@ -90,7 +90,7 @@ class Frontier(unittest.TestCase):
         def space(n,after=0):
             available=SimpleNamespace(free=(HEADROOM_MIB+n*CHECKOUT_MIB)*MIB-1)
             cap={}
-            with patch('frontier.shutil.disk_usage',return_value=available):
+            with patch('tree_paths.shutil.disk_usage',return_value=available):
                 result=reserve(self.registry,self.rev,self.base,groups[after:],capacity=cap)
             return cap['admitted'],len(result)
         self.assertEqual(space(1),(0,0))

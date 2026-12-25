@@ -1,4 +1,5 @@
 """Retire installations created by our private npm ci jobs. Keep even rejected source trees intact."""
+from tree_paths import checkout_root
 import re,subprocess as sp,shutil,json,sys
 from graph import I,Halt,label
 from ledger import snapshot
@@ -17,7 +18,7 @@ SHARED['project-q1']='project-q1'
 def retire(name):
     if label(name) not in SESSION:raise Halt('unregistered cache')
     with exclusive('definition-'+name),exclusive('checkout-'+name):
-        path=I/'verified'/name
+        path=checkout_root(I)/name
         if path.resolve()!=path or not (path/'.git').is_file():raise Halt('unexpected checkout')
         cache=path/'node_modules'
         if not cache.exists():return

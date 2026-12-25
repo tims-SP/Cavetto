@@ -1,6 +1,7 @@
 """Trusted Linux jobs get the full pinned Git tree and a checked list of tracked edits.
 No execution from model output, no writes to the shared Linux source checkout.
 """
+from tree_paths import checkout_root
 import tempfile,os,subprocess as sp,re,tarfile,hashlib,shutil
 from pathlib import Path
 from graph import Halt,I,label
@@ -77,4 +78,4 @@ def run(repo,log,kind,*,revision=None,allowed=None,script=None):
 
 if __name__=='__main__':
     import sys
-    print(run(I/'verified'/label(sys.argv[1]),I/'logs'/(label(sys.argv[3])+'.log'),sys.argv[2]))
+    print(run(checkout_root(I)/label(sys.argv[1]),I/'logs'/(label(sys.argv[3])+'.log'),sys.argv[2]))

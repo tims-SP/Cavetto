@@ -1,4 +1,5 @@
 """Share identical, generated build files via local copy-on-write. Retain all paths and hashes."""
+from tree_paths import checkout_root
 import os,ctypes,sys,stat,hashlib,subprocess as sp,tempfile,shutil
 from graph import I,Halt,label
 from agents import git
@@ -81,7 +82,7 @@ def run(apply=False,fixtures=False,references=False,maps=False,medium=False,*,in
     clone=ctypes.CDLL(None,use_errno=True).clonefile if apply else None
     before=shutil.disk_usage(I).free
     for name,revision in completed():
-        root=I/'verified'/name
+        root=checkout_root(I)/name
         folder=root/'dist'
         if not folder.is_dir() or folder.resolve()!=folder:continue
         with exclusive('definition-'+name),exclusive('checkout-'+name):

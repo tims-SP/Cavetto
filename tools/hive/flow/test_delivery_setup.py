@@ -31,7 +31,7 @@ class SetupTest(unittest.TestCase):
         self.install(patch.multiple(setup,I=self.root,N=self.root/'product',checkout=checkout,git=git,
             prepare_one=prep,complete=lambda d,p:d.is_dir()))
         self.install(patch('workshop.I',self.root))
-        self.install(patch('delivery_setup.shutil.disk_usage',return_value=NS(free=2**31)))
+        self.install(patch('tree_paths.shutil.disk_usage',return_value=NS(free=2**31)))
     def install(self,m):
         self.addCleanup(m.stop)
         return m.start()
@@ -60,7 +60,7 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(self.calls,['candidate-one-master'])
         self.assertFalse(self.target.exists())
     def test_disk_pressure_is_recoverable(self):
-        with patch('delivery_setup.shutil.disk_usage',return_value=NS(free=1)):
+        with patch('tree_paths.shutil.disk_usage',return_value=NS(free=1)):
             with self.assertRaises(Halt):setup.prepare(self.p,self.e)
         self.assertFalse(self.calls)
         self.assertEqual(setup.prepare(self.p,self.e),self.target)

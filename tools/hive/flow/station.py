@@ -4,12 +4,13 @@ No shell fields, imports, credentials or provider payloads are accepted as work.
 An operator may select registered suites or a pinned local portfolio. A workflow
 can add children from its declared actions, subject to the shared writer leases.
 """
+from tree_paths import has_workspace
 import json,re,time,os,subprocess as sp
 from collections import Counter
 from dataclasses import dataclass,asdict
 from concurrent.futures import ThreadPoolExecutor,wait,FIRST_COMPLETED
 from pathlib import Path
-from graph import Fleet,Halt,encode,identity,label,I,requirements,install_dependencies
+from graph import LIMIT,Fleet,Halt,encode,identity,label,I,requirements,install_dependencies
 from ready import Pool
 from agents import git,N
 from investigate import BASE
@@ -29,8 +30,11 @@ class Plan:
     after:tuple=()
     contract:str=''
     observation:str=''
+    workers:int|None=None
 
     def record(self):
+        if self.workers is not None and (self.mode!='test' or type(self.workers) is not int or not 1<=self.workers<=LIMIT):
+            raise ValueError(f'expected 1..{LIMIT} local field workers')
         if len(label(self.name))>54:raise ValueError('name too long')
         if self.mode not in ('test','focus','acceptance','delivery','assess','sample','routes','host','manager'):raise ValueError('unregistered work')
         if self.mode not in ('sample','routes') and self.observation!='':raise ValueError('unexpected observation')
@@ -53,6 +57,7 @@ class Plan:
         if not isinstance(self.after,(list,tuple)) or len(self.after)>32 or any(label(n)==self.name for n in self.after):
             raise ValueError('invalid batch dependency')
         value=dict(asdict(self),topics=sorted(set(self.topics)),after=sorted(set(self.after)))
+        if self.workers is None:value.pop('workers')
         if not value['after']:value.pop('after')
         if not value['contract']:value.pop('contract')
         if not value['observation']:value.pop('observation')
@@ -198,7 +203,7 @@ def declare(plan):
         if plan.mode in ('test','acceptance','assess'):
             with snapshot() as c:
                 known=c.execute('SELECT 1 FROM flow_plan WHERE name=?',(plan.name,)).fetchone()
-            if not known and any((I/f/plan.name).exists() for f in ['verified','plans','logs']):
+            if not known and has_workspace(I,plan.name):
                 raise Halt('choose a fresh batch name')
         return reg.put(plan,adopt=plan.mode=='focus')
 
@@ -251,7 +256,11 @@ def build(p,*,cache=None):
         else:
             from field_suite import Field
             replay=replayable(p)
-            group=Field(p.name,p.revision,topics=p.topics,linux=p.linux,prepare=not replay)
+            if replay:
+                from assessment_gate import restore_field
+                if not audit_proofs(p.name)['passed']:raise Halt('changed field evidence')
+                restore_field(p)
+            group=Field(p.name,p.revision,topics=p.topics,linux=p.linux,prepare=not replay,workers=p.workers)
             if replay and (set(group.pool.states().values())!={'done'} or not audit_proofs(p.name)['passed']):
                 raise Halt('incomplete replay')
             if observe:cache.register(p)
@@ -321,10 +330,31 @@ class Station:
         warming={}
         warmed={}
         last=view=route=cursor=None
+        timed_out=False
+        def expired():
+            return end is not None and time.time()>=end
+        def stop_admission():
+            nonlocal timed_out
+            if expired():timed_out=True
+            return timed_out
+        def start(operation,*args,**kwargs):
+            # A queued preparation may outlive its slot in the foreground.
+            if not expired():return operation(*args,**kwargs)
+        def available(blocked):
+            if discover:return self.registry.pending(local_only=local_only)
+            return self.registry.prerequisites(requested,blocked,local_only=local_only)
+        def outstanding():
+            if loading or warming or route or self.fleet.pending():return True
+            # The last in-flight action may unlock a batch that the fleet
+            # never attached. Only count work in this invocation's scope.
+            blocked=self.registry.blocked()
+            unattached=set(requested).difference(self.checks,self.errors,blocked)
+            return bool(unattached or available(blocked))
         def refresh(fleet):
             nonlocal last,view,route,cursor
             for name,future in list(loading.items()):
                 if not future.done():continue
+                if expired():return
                 del loading[name]
                 explicit=name in explicit_names
                 try:
@@ -333,6 +363,7 @@ class Station:
                     if explicit and not discover and len(requested)==1:raise
                     self.errors[name]=type(exc).__name__
             if route and route.done():
+                if expired():return
                 try:
                     children,errors=route.result()
                     self.errors.update(errors)
@@ -344,6 +375,7 @@ class Station:
             blocked=self.registry.blocked()
             for key,job in list(warming.items()):
                 if not job.done():continue
+                if expired():return
                 del warming[key]
                 try:warmed[key]=job.result()
                 except Exception as exc:warmed[key]={'deferred':type(exc).__name__}
@@ -352,23 +384,25 @@ class Station:
                 ahead=prepare_ahead.select(self.registry,requested,self.checks,blocked,
                            set(warmed)|set(warming)|set(loading)|set(self.errors)|set(self.checks),discover=discover)
                 for key,parent in ahead[:2-len(warming)]:
-                    job=preparation.submit(prepare_ahead.prepare,self.registry,key,parent)
+                    if stop_admission():return
+                    job=preparation.submit(start,prepare_ahead.prepare,self.registry,key,parent)
                     warming[key]=job
                     job.add_done_callback(lambda _:fleet.signal.set())
             if router and not route:
                 stamp=router.stamp(self.registry,requested,blocked)
                 if stamp is not None and stamp!=cursor:
+                    if stop_admission():return
                     cursor=stamp
-                    route=decisions.submit(router.run,self.registry,tuple(requested),blocked,
+                    route=decisions.submit(start,router.run,self.registry,tuple(requested),blocked,
                                            discover=discover,local_only=local_only)
                     route.add_done_callback(lambda _:fleet.signal.set())
-            other=(self.registry.pending(local_only=local_only) if discover else
-                   self.registry.prerequisites(requested,blocked,local_only=local_only))
+            other=available(blocked)
             candidates=(*[k for k in requested if k not in blocked],*other)
             for name in candidates:
                 if name in self.checks or name in self.errors or name in loading or name in warming:continue
                 if len(loading)>=2:break
-                future=preparation.submit(self.prepare,name)
+                if stop_admission():return
+                future=preparation.submit(start,self.prepare,name)
                 loading[name]=future
                 future.add_done_callback(lambda _:fleet.signal.set())
             if view and view.done():
@@ -381,19 +415,18 @@ class Station:
                 if stamp!=last:
                     view=reporting.submit(publish)
                     last=stamp
-        timed_out=False
         with ThreadPoolExecutor(max_workers=2) as preparation, ThreadPoolExecutor(max_workers=1) as reporting, ThreadPoolExecutor(max_workers=1) as decisions:
             while True:
                 result=self.fleet.run(until=end,refresh=refresh,interval=.55)
-                if end is not None and time.time()>=end:
-                    timed_out=bool(loading or warming or route) or self.fleet.pending()
+                if expired():
+                    timed_out=timed_out or outstanding()
                     for job in warming.values():job.cancel()
                     if route:route.cancel()
                     for f in loading.values():f.cancel()
                     break
                 before=set(self.checks)
                 refresh(self.fleet)
-                if before!=set(self.checks):continue
+                if expired() or before!=set(self.checks):continue
                 if loading or warming or route:
                     wait((*loading.values(),*warming.values(),*([route] if route else [])),timeout=.4,return_when=FIRST_COMPLETED)
                     continue
@@ -402,6 +435,7 @@ class Station:
                     if 'blocked' not in result[p.run_id].values():continue
                     with snapshot(p.db) as c:
                         if p._run(c)['state']!='open':continue
+                    if stop_admission():break
                     if promote(p,round_limit=1):reopened=True
                 if not reopened:break
         if publish:

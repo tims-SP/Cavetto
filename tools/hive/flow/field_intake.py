@@ -2,6 +2,7 @@
 Only registered test paths from the pinned git tree are shown. Provider responses
 can request one independent challenge, never grant coverage or invoke commands.
 """
+from tree_paths import checkout_root
 from graph import Flow,Spec,Action,Result,Halt,label,identity,I
 from agents import git,digest
 from investigate import CONTRACT,send,validate
@@ -82,7 +83,7 @@ class Assessment:
         parent=source(p,reg)
         self.ref,self.facts=evidence(parent,reg)
         self.name=p.name
-        self.repo=I/'verified'/parent.name
+        self.repo=checkout_root(I)/parent.name
         preflight(p.name,self.repo,p.revision,p.base,{x['path'] for x in self.facts.values()})
         self.goals={r['id']:r for r in catalog(self.repo,p.revision)}
         self.samples={}

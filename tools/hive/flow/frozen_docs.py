@@ -1,4 +1,5 @@
 """Deduplicate immutable public fixtures in settled non-field, detached disposable checkouts."""
+from tree_paths import checkout_root
 from pathlib import Path
 import re,json,stat,hashlib,sys,os,ctypes,shutil,subprocess as sp
 from graph import I,Halt,label
@@ -21,7 +22,7 @@ def eligible():
     return {label(name):rev for name,rev in rows if not name.startswith('field-') and not name.endswith('-verify')}
 
 def source(name,rev):
-    root=I/'verified'/label(name)
+    root=checkout_root(I)/label(name)
     if root.resolve()!=root or not (root/'.git').is_file() or (root/'.git').is_symlink():return None
     proof=I/'plans'/name/'npm-deps'
     prepared=I/'plans'/(name+'-worker')/'work-sha'

@@ -1,4 +1,5 @@
 """Rerun trusted application tests on unchanged source and independent temporary contrasts."""
+from tree_paths import checkout_root
 from graph import I,identity,Halt,label
 from agents import git
 from delivery import regular,verify,proof
@@ -37,5 +38,5 @@ def compare(repo,name,revision):
         unresolved=summary['failed'],survived=summary['candidates'],evidence=[proof(benchmark),summary['evidence']])
 
 if __name__=='__main__':
-    stage=I/'verified'/label(sys.argv[1])
+    stage=checkout_root(I)/label(sys.argv[1])
     print(json.dumps(compare(stage,sys.argv[2],git(stage,'rev-parse','HEAD')),ensure_ascii=False,indent=2))

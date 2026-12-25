@@ -5,10 +5,17 @@ BASE=B
 from swarm import ruling_template
 import subprocess as sp, tempfile
 
-repo = I / ("base" if BASE == (I / "base-sha").read_text().strip() else "verified/current-base")
+def trusted_base():
+    """Prepare the exact parent independently of the candidate before running --all."""
+    sys.path.insert(0, str(I.parent / 'flow'))
+    from certify import checkout
+    if BASE != (I / "current-sha").read_text().strip():
+        raise ValueError("unexpected review baseline")
+    return checkout("baseline-" + BASE, BASE)
 
 
 def verify(tree, tag, logs, dispatch=None):
+    repo = trusted_base()
     target = here / tree
     sha = git(target, "rev-parse", "HEAD")
     assert git(repo, "rev-parse", "HEAD") == BASE and not git(repo, "status", "--porcelain")
@@ -33,7 +40,6 @@ def verify(tree, tag, logs, dispatch=None):
                 env=dict(
                     os.environ,
                     TMPDIR=os.path.realpath(tempfile.gettempdir()),
-                    CARGO_TARGET_DIR=os.environ["CARGO_TARGET_DIR"],
                 ),
             )
         result = (folder / (name + ".log")).read_text()

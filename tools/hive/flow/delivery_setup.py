@@ -1,4 +1,5 @@
 """Automatic preparation for a registered delivery, under Station's definition lock."""
+from tree_paths import checkout_root, workspace_space
 from graph import Halt,label,I,identity,encode
 from agents import N,git
 from delivery import accepted_path
@@ -6,7 +7,7 @@ from assessment_gate import complete,prepare_one
 from certify import checkout
 from workshop import exclusive
 from additions import creates
-import shutil,json
+import json
 
 def scope(recipe):
     paths=tuple(recipe.PATHS)
@@ -26,7 +27,7 @@ def prepare(p,entry):
     name=label(p.name)
     paths=scope(entry.source)
     root=I/'plans'/name
-    target=I/'verified'/name
+    target=checkout_root(I)/name
     stamp=root/'delivery-input.json'
     folders=[I/'plans'/(name+'-'+side) for side in ('master','worker')]
     spec={'contract':p.contract,'parent':p.revision,'base':p.base,'files':paths}
@@ -45,7 +46,7 @@ def prepare(p,entry):
         root.mkdir()
         with stamp.open('x') as f:f.write(encode(spec))
     from frontier import MIB,CHECKOUT_MIB,HEADROOM_MIB
-    if shutil.disk_usage(I).free//MIB < HEADROOM_MIB+CHECKOUT_MIB:
+    if workspace_space(I)//MIB < HEADROOM_MIB+CHECKOUT_MIB:
         raise Halt('insufficient delivery workspace')
     with exclusive('product-local'):
         product(p.revision)

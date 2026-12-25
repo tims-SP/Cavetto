@@ -1,8 +1,9 @@
 """Select registered acceptance suites and adapt to their real platform prerequisites."""
+from tree_paths import checkout_root
 import os,re,subprocess as sp,sys,json,tempfile
 from collections import Counter,defaultdict
 from pathlib import Path
-from graph import I, Action, Result, Spec, Flow, Fleet, Halt, label, identity
+from graph import LIMIT, I, Action, Result, Spec, Flow, Fleet, Halt, label, identity
 from agents import git,digest,save
 from certify import checkout
 from ledger import catalog
@@ -84,13 +85,15 @@ def pinned_linux(repo,revision,path,log,fixture=None):
             except sp.TimeoutExpired:return 124
 
 class Field:
-    def __init__(self,name,revision,*,topics=(),linux=False,prepare=True):
+    def __init__(self,name,revision,*,topics=(),linux=False,prepare=True,workers=None):
+        if workers is None:workers=min(5,LIMIT)
+        if type(workers) is not int or not 1<=workers<=LIMIT:raise ValueError("invalid field width")
         self.name=label(name)
         self.rev=revision
         self.linux=linux
         self.topics=tuple(sorted(set(topics)))
         self.files=select(self.topics)
-        repo=checkout(name,revision) if prepare else I/'verified'/name
+        repo=checkout(name,revision) if prepare else checkout_root(I)/name
         self.repo=repo
         self.folder=I/'logs'/name
         self.folder.mkdir(exist_ok=True)
@@ -110,7 +113,7 @@ class Field:
             'device':Action(self.device,version=version),
             'outcome':Action(self.outcome,version=version),
             'aggregate':Action(self.total,version=version)}
-        self.pool=Flow(I/'dispatch.db',name,revision,BASE,actions,max_nodes=4*len(CASES)+2,parallel=5,max_depth=3)
+        self.pool=Flow(I/'dispatch.db',name,revision,BASE,actions,max_nodes=4*len(CASES)+2,parallel=workers,max_depth=3)
         specs=[]
         needed=any(kind in ('script','node') for _,kind,_ in self.files.values())
         if needed:specs.append(Spec('build','bundle',attempts=1))

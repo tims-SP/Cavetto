@@ -1,4 +1,5 @@
 """Run the actual supervised desktop and signed Save fixtures in Linux, with no operator profile."""
+from tree_paths import checkout_root
 from graph import I,Halt
 from agents import git
 from workshop import exclusive
@@ -23,7 +24,7 @@ def verify(log):
         'test result: FAILED' in s):raise Halt('missing registered save controls')
     return 'native manager 2 tests, child helper, registered Save 4 tests'
 def main(tag):
-    source=I/'verified'/SOURCE
+    source=checkout_root(I)/SOURCE
     if git(source,'rev-parse','HEAD')!=REV or git(source,'status','--porcelain'):raise Halt('snapshot changed')
     for k in ('master','worker'):
         if (I/'plans'/('mounted-8baa-'+k)/'work-sha').read_text().strip()!=REV:raise Halt('unprepared')

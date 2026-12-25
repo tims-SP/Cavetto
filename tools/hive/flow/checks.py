@@ -1,4 +1,5 @@
 """Local checks share the same dependency graph and use no model calls."""
+from tree_paths import checkout_root
 import os,subprocess as sp
 from pathlib import Path
 from graph import Flow,Action,Result,Spec,I,identity,label,Halt
@@ -8,7 +9,7 @@ from agents import git,digest
 from investigate import BASE
 
 def project(name,stage,*,actions=(),base=BASE):
-    repo=I/'verified'/label(stage)
+    repo=checkout_root(I)/label(stage)
     sha=git(repo,'rev-parse','HEAD')
     if git(repo,'status','--porcelain'):raise Halt('clean worktree required')
     root=I/'logs'/label(name)

@@ -1,4 +1,5 @@
 """Run potentially slow evidence validation outside the dispatch and checkout threads."""
+from tree_paths import has_workspace
 from ledger import snapshot
 
 class Routing:
@@ -70,7 +71,7 @@ def primary_review(registry,name):
             if spec!=review.record() or stamp!=identity(spec):raise Halt('existing assessment changed')
             registry.check_edges(c,review)
             return review.name
-        if any((I/k/key).exists() for k in ('verified','logs','plans')):raise Halt('unowned assessment')
+        if has_workspace(I,key):raise Halt('unowned assessment')
         if not registry.insert(c,expected):raise Halt('assessment conflict')
     return key
 

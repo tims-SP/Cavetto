@@ -4,8 +4,9 @@ Only clone regular, tracked, byte-identical pairs. Distinct inodes keep writes
 private. Unknown files, symlinks, custom xattrs and unverified plans are skipped.
 The checkout is complete before this optional pass, and works on non-APFS too.
 """
+from tree_paths import checkout_root, workspace_space
 from pathlib import Path
-import sys,hashlib,os,stat,subprocess as sp,ctypes,tempfile,shutil
+import sys,hashlib,os,stat,subprocess as sp,ctypes,tempfile
 from graph import Halt,I,label
 from agents import git
 from workshop import exclusive
@@ -93,7 +94,7 @@ def anchor(exclude):
 
 def fresh(target,revision):
     if sys.platform!='darwin':return
-    if target.parent!=I/'verified' or target.resolve()!=target:raise Halt('not a disposable checkout')
+    if target.parent!=checkout_root(I) or target.resolve()!=target:raise Halt('not a disposable checkout')
     pair=anchor(label(target.name))
     if not pair:return
     clone=getattr(ctypes.CDLL(None,use_errno=True),'clonefile',None)
@@ -106,7 +107,7 @@ def fresh(target,revision):
         detached(target,revision)
 
 def existing(apply=False,limit=None):
-    before=shutil.disk_usage(I).free
+    before=workspace_space(I)
     if sys.platform!='darwin':return
     clone=ctypes.CDLL(None,use_errno=True).clonefile if apply else None
     root,head=anchor('')
@@ -124,7 +125,7 @@ def existing(apply=False,limit=None):
             n+=1
             total+=size
             count+=k
-            print(name,k,size,'free',shutil.disk_usage(I).free//1048576,flush=True)
+            print(name,k,size,'free',workspace_space(I)//1048576,flush=True)
             if limit and n>=limit:break
-    print('copies',n,count,total,'delta',shutil.disk_usage(I).free-before,flush=True)
+    print('copies',n,count,total,'delta',workspace_space(I)-before,flush=True)
 if __name__=='__main__':existing('--apply' in sys.argv,1 if '--one' in sys.argv else None)

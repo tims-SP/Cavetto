@@ -47,7 +47,12 @@ class RefillTests(unittest.TestCase):
         self.finish()
         self.assertEqual(self.tick('field-a'),(('parallel','field-b','assess-b'),{}))
         self.tick('field-a','field-b')
-        self.frontier.assert_called_once_with(revision=REV,apply=True,width=19,topics=('M1-CI',),groups=1)
+        self.frontier.assert_called_once_with(revision=REV,apply=True,width=19,topics=('M1-CI',),groups=1,workers=None)
+    def test_refill_preserves_requested_worker_count(self):
+        self.pipeline=Pipeline(self.parent,1,19,['M1-CI'],group(),workers=LIMIT)
+        self.finish()
+        self.tick('field-a')
+        self.assertEqual(self.frontier.call_args.kwargs['workers'],LIMIT)
     def test_full_backlog_and_low_disk_defer(self):
         self.finish()
         self.c.execute("UPDATE job SET role='assess',state='ready'")

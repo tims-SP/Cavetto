@@ -1,4 +1,5 @@
 """Read-only verification of evidence and input budgets for private delivery recipes."""
+from tree_paths import checkout_root
 import registration_recipe,reader_session_recipe
 from workshop import Workshop
 from delivery import verify_all,git,regular
@@ -9,7 +10,7 @@ from pathlib import Path
 
 def test(recipe,stage,diff):
     obj=Workshop.__new__(Workshop)
-    obj.stage=I/'verified'/stage
+    obj.stage=checkout_root(I)/stage
     obj.revision=recipe.ANCHOR
     if git(obj.stage,'status','--porcelain'):raise Halt('private experiment active')
     obj.original={k:regular(obj.stage/k,obj.stage) for k in recipe.PATHS}

@@ -1,4 +1,5 @@
 """A finite, receipt-pinned dispatch from a tested field to real UI evidence."""
+from tree_paths import checkout_root
 import os,re,subprocess as sp,json
 from collections import Counter
 from pathlib import Path
@@ -40,7 +41,7 @@ class Lane:
         parent=origin(p,registry)
         self.ref,_=evidence(parent,registry)
         self.name=p.name
-        self.repo=I/'verified'/parent.name
+        self.repo=checkout_root(I)/parent.name
         self.files=hc.seal(self.name,p.revision)
         self.stage=I/'logs'/self.name
         self.stage.mkdir(exist_ok=True)

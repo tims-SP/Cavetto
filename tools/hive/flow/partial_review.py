@@ -1,5 +1,6 @@
 """Read-only observations for independently finished topics. A partial review is
 not a prerequisite and cannot provide a replacement acceptance result."""
+from tree_paths import checkout_root
 from pathlib import Path
 import subprocess as sp,json
 from graph import Flow,Action,Spec,Halt,I,identity,label
@@ -50,7 +51,7 @@ class Sample:
         from assessment_gate import prepare
         parent,self.facts,self.ref=resolve(p,registry)
         prepare(p,parent)
-        self.repo=I/'verified'/parent.name
+        self.repo=checkout_root(I)/parent.name
         self.name=p.name
         self.goals={x['id']:x for x in catalog(self.repo,p.revision)}
         self.samples={}
