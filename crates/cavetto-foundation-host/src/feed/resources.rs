@@ -15,8 +15,17 @@ use delivery::Transfer;
 #[derive(Default)]
 pub(super) struct State {
     native_review: bool,
-    registrations: Option<Vec<RegisteredHttpResource>>,
+    registrations: Registrations,
     transfer: Transfer,
+}
+
+#[derive(Default)]
+enum Registrations {
+    #[default]
+    Absent,
+    Directory(Vec<RegisteredHttpResource>),
+    // The directory is hidden, but Core may still have handles for this mount.
+    Clearing,
 }
 
 impl State {
@@ -195,7 +204,9 @@ impl Workspace {
         runtime: &mut Runtime,
         available: bool,
     ) -> Result<(), String> {
-        if self.feed.resources.native_review == available {
+        if self.feed.resources.native_review == available
+            && !matches!(self.feed.resources.registrations, Registrations::Clearing)
+        {
             return Ok(());
         }
         self.feed.resources.native_review = available;
@@ -207,7 +218,7 @@ impl Workspace {
     }
 
     pub(crate) fn feed_has_registrations(&self) -> bool {
-        self.feed.resources.registrations.is_some()
+        !matches!(self.feed.resources.registrations, Registrations::Absent)
     }
 
     pub(super) fn directory_resource(&self, id: &str) -> bool {
@@ -221,7 +232,7 @@ impl Workspace {
     }
 
     pub(crate) fn sync_resource_registrations(&mut self, runtime: &Runtime) -> Result<(), String> {
-        if !self.uses_directory() && self.feed.resources.registrations.is_none() {
+        if !self.uses_directory() && !self.feed_has_registrations() {
             return Ok(());
         }
         let mounted = &self.apps[&READER];
@@ -234,14 +245,17 @@ impl Workspace {
         } else {
             None
         };
-        let Some(addresses) = addresses else {
-            if self.feed.resources.registrations.is_some() {
-                self.feed.resources.registrations = None;
-                self.feed.resources.transfer.reset();
-                self.replace_mounted_http_resource_registrations(runtime, target, &[])?;
-            }
-            return Ok(());
-        };
+        // Finish a failed clear before registering even the same addresses.
+        // Otherwise Core can reuse a handle from the invalidated directory.
+        if matches!(self.feed.resources.registrations, Registrations::Clearing)
+            || (addresses.is_none() && self.feed_has_registrations())
+        {
+            self.feed.resources.registrations = Registrations::Clearing;
+            self.feed.resources.transfer.reset();
+            self.replace_mounted_http_resource_registrations(runtime, target, &[])?;
+            self.feed.resources.registrations = Registrations::Absent;
+        }
+        let Some(addresses) = addresses else { return Ok(()) };
         // Some addresses valid for portable OPML cannot be submitted by
         // this transport. Preserve them in the original directory on disk.
         let candidates: Vec<_> = addresses
@@ -250,7 +264,7 @@ impl Workspace {
             .map(|url| (url.as_str(), url.as_str()))
             .collect();
         self.feed.resources.registrations =
-            Some(self.replace_mounted_http_resource_registrations(runtime, target, &candidates)?);
+            Registrations::Directory(self.replace_mounted_http_resource_registrations(runtime, target, &candidates)?);
         if !self.permits_projection(READER) || !self.transfer_current(runtime) {
             self.feed.resources.transfer.reset();
         }
@@ -260,16 +274,14 @@ impl Workspace {
     pub(crate) fn feed_resource_current(&self, source_id: &str) -> bool {
         // Other opt-in installations can use their own native registry.
         if !self.uses_directory() {
-            return self.feed.resources.registrations.is_none();
+            return !self.feed_has_registrations();
         }
+        let Registrations::Directory(items) = &self.feed.resources.registrations else {
+            return false;
+        };
         self.feed.resources.native_review
             && self.dashboard.provider_management()
-            && self
-                .feed
-                .resources
-                .registrations
-                .as_ref()
-                .is_some_and(|items| items.iter().any(|row| row.id().to_string() == source_id))
+            && items.iter().any(|row| row.id().to_string() == source_id)
             && self
                 .core
                 .data_dir(&self.apps[&READER].subject)
@@ -280,7 +292,7 @@ impl Workspace {
         if !self.uses_directory() || !self.feed.resources.native_review || !self.dashboard.provider_management() {
             return;
         }
-        let Some(items) = &self.feed.resources.registrations else {
+        let Registrations::Directory(items) = &self.feed.resources.registrations else {
             return;
         };
         let owner = &self.apps[&READER].subject;
