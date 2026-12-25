@@ -128,3 +128,46 @@ class LocalBatchTests(TestCase):
             self.assertEqual(next_run['capacity']['reserved'],1)
         with patch.object(frontier,'workspace_space',return_value=free-1):
             self.assertFalse(self.pick()['fields'])
+
+    def finish_field(self, field, failed=False):
+        result={'failed':['x'] if failed else [], 'skipped':[]}
+        pool=Flow(self.db,field,self.rev,frontier.BASE,{'aggregate':Action(lambda _:Result(result))})
+        pool.add([Spec('summary','aggregate')])
+        pool.run()
+
+    def test_review_selector_only_attaches_completed_current_pairs_and_never_creates(self):
+        first=self.pick()
+        field=first['fields'][0]
+        self.assertFalse(frontier.pending_reviews(groups=1)['reviews'])
+        self.finish_field(field)
+        before=self.registry.pending()
+        scope=self.registry.load(field).topics
+        self.assertEqual(frontier.pending_reviews(groups=1,topics=scope)['reviews'],first['reviews'])
+        outside=set(r['id'] for r in self.rows)-set(scope)
+        self.assertFalse(frontier.pending_reviews(groups=1,topics=outside)['reviews'])
+        self.assertEqual(before,self.registry.pending())
+        with patch.object(frontier,'workspace_space',return_value=100):
+            self.assertEqual(frontier.pending_reviews(groups=1)['deferred_space'],first['reviews'])
+        self.rev='c'*40
+        self.assertEqual(frontier.pending_reviews(groups=1)['reviews'],[])
+
+    def test_no_review_after_pause_failed_gate_or_manual_definition(self):
+        first=frontier.local_batches(width=1,groups=2,workers=LIMIT,topics=(),linux=True)
+        a,b=first['fields']
+        self.finish_field(a,True)
+        self.finish_field(b)
+        self.assertEqual(frontier.pending_reviews(groups=2)['reviews'],first['reviews'][1:])
+        review=first['reviews'][1]
+        flow=Flow(self.db,review,self.rev,frontier.BASE,{'assess':Action(lambda _:Result({}))})
+        flow.add([Spec('read','assess')])
+        flow.pause()
+        self.registry.put(frontier.make('manual-review',self.registry.load(b)))
+        self.assertEqual(frontier.pending_reviews(groups=2)['reviews'],[])
+        with flow.transaction() as c:self.assertEqual(flow._run(c)['state'],'paused')
+
+    def test_no_work_does_not_prompt_or_run_unrelated_deliveries(self):
+        from live import main
+        with patch('live.session.unlock') as unlock,patch('live.Station') as station,patch('builtins.print'):
+            self.assertEqual(main(['--pending-reviews','1']),2)
+            unlock.assert_not_called()
+            station.assert_not_called()

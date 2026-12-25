@@ -75,6 +75,12 @@ MIB=1024*1024
 CHECKOUT_MIB=512
 HEADROOM_MIB=960
 
+def installed(root, name):
+    tree = checkout_root(root) / name
+    return ((root/'plans'/name/'npm-deps').is_file() and
+            all((tree/sub/'node_modules').is_dir() for sub in ('.','tools/node-compat')))
+
+
 def disk_budget(c, wanted, root=I, *, reconnect=()):
     """Share headroom across fresh reservations and unfinished cold checkouts."""
     have_runs = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_run'").fetchone()
@@ -91,10 +97,7 @@ def disk_budget(c, wanted, root=I, *, reconnect=()):
             WHERE json_extract(spec,'$.mode') IN ('test','acceptance','delivery') ORDER BY rowid""")
     # A restored queue can have a completed build but neither installed tree.
     # Stable reservation order makes independent foreground selectors agree.
-    trees = checkout_root(root)
-    missing = [name for name, in pending
-               if not ((root/'plans'/name/'npm-deps').is_file() and
-                       all((trees/name/sub/'node_modules').is_dir() for sub in ('.','tools/node-compat')))]
+    missing = [name for name, in pending if not installed(root, name)]
     free = workspace_space(root)//MIB
     slots = max(0, (free-HEADROOM_MIB)//CHECKOUT_MIB)
     available = max(0, slots-len(missing))
@@ -204,3 +207,41 @@ def local_batches(*, width, groups, workers, topics, linux):
     result.update(resuming=pending, fields=pending + result['added'][::2],
                   reviews=reviews + result['added'][1::2])
     return result
+
+def pending_reviews(*, groups, topics=()):
+    """Reconnect only open frontier reviews whose own field passed. Never reserve."""
+    if type(groups) is not int or not 1 <= groups <= 4:
+        raise ValueError('groups 1..4')
+    registry = Registry()
+    revision = git(N, 'rev-parse', 'HEAD')
+    requested = set(topics)
+    if git(N, 'status', '--porcelain'):
+        raise Halt('review selection requires a clean working tree')
+    if requested and requested-{row['id'] for row in catalog(sha=revision)}:
+        raise ValueError('unknown catalog topic')
+    with snapshot(registry.db) as c:
+        slots = disk_budget(c, groups)['admitted']
+    ready, deferred = [], []
+    for name in registry.pending():
+        if len(ready) == groups:
+            break
+        if not name.startswith('assess-' + revision[:10] + '-'):
+            continue
+        review = registry.load(name)
+        if (review.mode != 'assess' or review.revision != revision or review.base != BASE
+                or (requested and not set(review.topics) <= requested)):
+            continue
+        parent = registry.load(review.after[0])
+        selected = {'batches': [dict(topics=parent.topics, linux=parent.linux)]}
+        field, expected = next(pairs(revision, BASE, selected, workers=parent.workers))
+        if field.record() != parent.record() or expected.record() != review.record():
+            continue
+        if not installed(I, field.name):
+            if not slots:
+                deferred.append(name)
+                continue
+            slots -= 1
+        ready.append(name)
+    if git(N, 'rev-parse', 'HEAD') != revision or git(N, 'status', '--porcelain'):
+        raise Halt('candidate moved before review')
+    return dict(revision=revision, reviews=ready, deferred_space=deferred)

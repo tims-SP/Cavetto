@@ -53,3 +53,34 @@ class LiveWorkersTests(unittest.TestCase):
             self.assertEqual(plan.call_args.kwargs['workers'],LIMIT)
             station.assert_not_called()
             close.assert_called_once()
+
+class PendingReviewsTests(unittest.TestCase):
+    def test_cannot_mix_with_expanding_or_unpausing_options(self):
+        with patch('live.session.unlock') as unlock, patch('sys.stderr'):
+            for flags in [['--resume'], ['--discover'], ['manual'], ['--frontier','1'], ['--width','10'],
+                          ['--refill','1'], ['--settings'], ['--feed'], ['--retire-settled']]:
+                with self.subTest(flags=flags), self.assertRaises(SystemExit):
+                    main(['--pending-reviews','1',*flags])
+        unlock.assert_not_called()
+
+    def test_only_selected_reviews_are_attached(self):
+        answer={'revision':'a'*40,'reviews':['assess-01'],'deferred_space':[]}
+        with patch('frontier.pending_reviews',return_value=answer) as pick, patch('live.session.unlock'), \
+                patch('agents.git',side_effect=['a'*40,'']),patch('live.session.close') as finish, \
+                patch('live.Station') as station,patch('builtins.print'):
+            station.return_value.cache=None
+            run=station.return_value.run
+            run.return_value=dict(batches={},errors={},waiting={},timed_out=False,finished=True)
+            self.assertEqual(main(['--pending-reviews','1','--topic','M1-CI','--seconds','60']),0)
+            pick.assert_called_once_with(groups=1,topics=['M1-CI'])
+            run.assert_called_once_with(['assess-01'],discover=False,resume=False,router=None,seconds=60,publish=None)
+            finish.assert_called_once()
+
+    def test_head_change_at_prompt_stops_without_dispatch(self):
+        from graph import Halt
+        with patch('frontier.pending_reviews',return_value={'revision':'a'*40,'reviews':['assess-01']}), \
+                patch('live.session.unlock'),patch('agents.git',return_value='b'*40), \
+                patch('live.session.close') as finish,patch('live.Station') as station,patch('builtins.print'):
+            with self.assertRaises(Halt):main(['--pending-reviews','1'])
+            station.assert_not_called()
+            finish.assert_called_once()

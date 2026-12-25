@@ -42,7 +42,7 @@ python3 -m venv .venv
 ./hive flow frontier --run-local --workers 25 --groups 1 --width 25 --seconds 900 --board
 ```
 
-- 重跑同一命令会先找同一版本、范围和并发设置相容的未完成批次。暂停的批次保持暂停。输出中的 `fields` 记录选中的本地批次，`reviews` 给出配对的复核名。没有执行批次时 `local` 为 `null`，退出码为 2。检查 `reserved`、`held`、`unregistered` 和 `capacity` 判断原因。
+- 重跑同一命令会先找同一版本、范围和并发设置相容的未完成批次。暂停的批次保持暂停。输出中的 `fields` 记录选中的本地批次，`reviews` 给出配对的复核名。经授权可用 `./hive flow live --pending-reviews 1 --board` 接续一组同版复核。没有执行本地批次时 `local` 为 `null`，退出码为 2。检查 `reserved`、`held`、`unregistered` 和 `capacity` 判断原因。
 - `--workers` 限制每组本地并发，默认最多 5。全局租约和独占资源仍然生效。状态页的历史租约峰值包含本地任务，模型调用峰值按已记录的实际调用区间单独计算。
 - `./hive doctor` 显示私有工作树根目录。调度器在仓库外准备副本，避免影响产品架构与文档检查。旧版若在 `iteration/verified/` 存有独立工作树，停机后核对 `git worktree list` 和当前提交，再逐个使用 `git worktree move` 迁移到新目录并保留原名。不要直接删除带改动的目录。
 

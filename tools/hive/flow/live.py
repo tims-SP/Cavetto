@@ -54,6 +54,8 @@ def main(argv=None):
                    help='前台接续已登记的主回归，按给定顺序逐项验证后再登记下一项交付')
     p.add_argument('--frontier',type=int,choices=range(1,5),metavar='N',
                    help='在当前干净候选上按风险自动加入至多 N 组回归和相应复核（1 到 4）')
+    p.add_argument('--pending-reviews',type=int,choices=range(1,5),metavar='N',
+                   help='只接续当前候选已通过回归的至多 N 组配对复核，不开新组')
     p.add_argument('--after-delivery',type=int,choices=range(1,5),metavar='N',
                    help='指定交付通过后，按交接版本累计追加至多 N 组回归和相应复核（1 到 4）')
     p.add_argument('--topic',action='append',default=[],help='只考虑指定目录主题，可重复')
@@ -67,12 +69,16 @@ def main(argv=None):
     p.add_argument('--refill',type=int,choices=range(1,4),metavar='N',
                    help='本轮回归过半后按待处理量和磁盘余量分次再接入最多 N 组，限 1 到 3')
     args=p.parse_args(argv)
+    if args.pending_reviews and (args.names or args.frontier or args.discover or args.resume
+            or args.feed or args.settings or args.from_verify or args.after_delivery or args.width is not None
+            or args.refill or args.workers is not None or args.retire_settled):
+        p.error('--pending-reviews accepts only --topic, --board and --seconds')
     if args.workers is not None and (args.frontier is None or not 1<=args.workers<=LIMIT):
         p.error(f'--workers requires --frontier and a value from 1 to {LIMIT}')
     if args.refill and (args.frontier,args.after_delivery) not in ((1,None),(None,1)):
         p.error('--refill requires --frontier 1 or --after-delivery 1')
     if args.seconds is not None and not 0<args.seconds<=86400:p.error('invalid --seconds')
-    if not (args.frontier or args.after_delivery) and (args.topic or args.width is not None):
+    if not (args.frontier or args.after_delivery or args.pending_reviews) and (args.topic or args.width is not None):
         p.error('use --topic and --width with --frontier or --after-delivery')
     if args.width is not None and not 1<=args.width<=100:p.error('invalid --width')
     router=None
@@ -88,9 +94,24 @@ def main(argv=None):
         router=Relay(args.from_verify,args.names,router.after if router else None)
         parent=Registry().load(args.from_verify)
         if parent.mode!='test':p.error('expected a primary suite')
+    review_selection = None
+    if args.pending_reviews:
+        from frontier import pending_reviews
+        review_selection = pending_reviews(groups=args.pending_reviews, topics=args.topic)
+        print('pending reviews', json.dumps(review_selection), flush=True)
+        if not review_selection['reviews']:
+            if args.board:publish()
+            return 2
     session.unlock()
     try:
-        names,selected=admission(args)
+        if review_selection:
+            # The terminal prompt may have stayed open across a change of checkout.
+            from agents import N, git
+            if git(N, 'rev-parse', 'HEAD') != review_selection['revision'] or git(N, 'status', '--porcelain'):
+                raise Halt('candidate moved during review admission')
+            names, selected = review_selection['reviews'], None
+        else:
+            names,selected=admission(args)
         if args.from_verify:names=[args.from_verify]
         if selected:
             print('frontier',json.dumps(selected),flush=True)
