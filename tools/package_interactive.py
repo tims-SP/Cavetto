@@ -7,9 +7,9 @@ import stat
 import tempfile
 
 if __package__:
-    from .package_core import DESKTOP, WEB_ASSETS, stage_web_assets, verified_bundle
+    from .package_core import DESKTOP, WEB_ASSETS, stage_web_assets, verified_bundle, web_bridge_platform
 else:
-    from package_core import DESKTOP, WEB_ASSETS, stage_web_assets, verified_bundle
+    from package_core import DESKTOP, WEB_ASSETS, stage_web_assets, verified_bundle, web_bridge_platform
 
 
 # Only these bundles start independently. Foundation components run together
@@ -47,7 +47,7 @@ exit /b 2
 exit /b %errorlevel%
 '''
 WEB = '''#!/usr/bin/env python3
-"""Run the Linux x86_64 Web Preview bridge on loopback."""
+"""Run the @PLATFORM@ Web Preview bridge on loopback."""
 import argparse
 import os
 from pathlib import Path
@@ -93,9 +93,6 @@ def stage(target: str, dest: Path, source: Path = Path(".")) -> None:
         if target == "web":
             names = ["cavetto-web-bridge"]
             stage_web_assets(source, root)
-            filename, text = "serve-web.py", WEB
-            hint = ("Web Preview for Linux x86_64. Run python3 serve-web.py [port] and open the printed URL.\n"
-                    "Keep the local bridge running. Static file hosting alone cannot serve this preview.\n")
         elif target in DESKTOP:
             ext = ".exe" if target == "windows" else ""
             names = ["cavetto-dev-host" + ext, "cavetto-dev" + ext]
@@ -108,6 +105,11 @@ def stage(target: str, dest: Path, source: Path = Path(".")) -> None:
             binary = source / "target/release" / name
             _required_file(binary, executable=target != "windows")
             shutil.copy2(binary, root)
+        if target == "web":
+            platform = web_bridge_platform(root / "cavetto-web-bridge")
+            filename, text = "serve-web.py", WEB.replace("@PLATFORM@", platform)
+            hint = (f"Web Preview for {platform}. Run python3 serve-web.py [port] and open the printed URL.\n"
+                    "Keep the local bridge running. Static file hosting alone cannot serve this preview.\n")
         launcher = root / filename
         launcher.write_bytes(text.encode("utf-8"))
         launcher.chmod(0o755)

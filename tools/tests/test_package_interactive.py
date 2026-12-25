@@ -114,6 +114,44 @@ class InteractivePackageTests(unittest.TestCase):
                             if path.is_file():
                                 self.assertEqual((out / path.relative_to(self.root)).read_bytes(), path.read_bytes())
 
+    def test_web_instructions_follow_the_staged_bridge(self):
+        bridge = self.root / "target/release/cavetto-web-bridge"
+        for machine, platform in ((183, "Linux aarch64"), (62, "Linux x86_64"), (0, "Linux")):
+            with self.subTest(platform=platform):
+                # Staging reads the platform hint only. It never executes this fixture.
+                bridge.write_bytes(b"\x7fELF\x02\x01" + bytes(12) + machine.to_bytes(2, "little"))
+                out = self.root / f"Web Preview {machine}"
+                stage("web", out, self.root)
+                self.assertEqual((out / bridge.name).read_bytes(), bridge.read_bytes())
+                readme = (out / "README.txt").read_text(encoding="utf-8")
+                self.assertIn(f"Web Preview for {platform}.", readme)
+                self.assertIn("python3 serve-web.py", readme)
+                launcher = (out / "serve-web.py").read_text(encoding="utf-8")
+                self.assertIn(f"Run the {platform} Web Preview bridge on loopback.", launcher)
+                self.assertIn("127.0.0.1", launcher)
+                compile(launcher, "serve-web.py", "exec")
+
+    def test_web_preview_includes_both_foundation_imports(self):
+        # Independent of WEB_ASSETS. A missing import leaves the Core package
+        # waiting for its first frame even though the ABI check succeeded.
+        web = Path("platforms/web")
+        names = ("cavetto-board-item-intake.js", "cavetto-builtin-access.js")
+        for name in names:
+            (self.root / web / name).write_text(name, encoding="utf-8")
+        out = self.root / "Web preview"
+        stage("web", out, self.root)
+        for name in names:
+            with self.subTest(module=name):
+                self.assertTrue((out / web / name).is_file(), name)
+                self.assertEqual((out / web / name).read_bytes(), name.encode())
+                missing = self.root / web / name
+                missing.unlink()
+                partial = self.root / "incomplete"
+                with self.assertRaisesRegex(ValueError, name):
+                    stage("web", partial, self.root)
+                self.assertFalse(partial.exists())
+                missing.write_text(name, encoding="utf-8")
+
     def test_missing_manifest_or_corrupt_assets_never_publish_a_partial_package(self):
         dest = self.root / "package"
         for suffix in (".manifest.json", "", ".map"):
