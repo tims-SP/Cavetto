@@ -1365,3 +1365,31 @@ fn native_reader_routes_only_registered_review_gestures() -> Result<(), String> 
     app.close(&mut runtime);
     Ok(())
 }
+
+#[test]
+fn replacement_reader_starts_without_an_open_picker_or_a_pending_title() {
+    let mut current = Feed::new(false);
+    current.pending_title = Some("Unfinished selection".into());
+    current.request = Some(Selection::Reader(Box::new(|_| Ok(None))));
+    current.opening_opml = true;
+    let next = current.for_next_generation();
+    assert!(!next.busy());
+    assert!(next.pending_title.is_none());
+    assert!(!next.opening_opml);
+    assert!(!next.session_only());
+    assert!(current.busy());
+    assert_eq!(current.pending_title.as_deref(), Some("Unfinished selection"));
+}
+
+#[test]
+fn opml_intent_diagnostics_omit_the_selection_and_export_name() {
+    let confirm = Intent::ConfirmOpml {
+        token: "selection".into(),
+        catalog: json!({"title": "Private reading list"}),
+    };
+    let export = Intent::ExportOpml {
+        name: "directory.opml".into(),
+    };
+    assert_eq!(format!("{confirm:?}"), "ConfirmOpml");
+    assert_eq!(format!("{export:?}"), "ExportOpml");
+}

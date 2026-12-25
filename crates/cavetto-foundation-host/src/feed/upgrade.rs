@@ -1,6 +1,6 @@
 //! A capability change is a separate, opt-in update to the host-bound role.
 //! It must never replace a signed VM artifact or infer permission from its ID.
-use super::{Action, Core, Feed, InstallReview, Runtime, Source, Subject, Workspace, DENIED, READER};
+use super::{Action, Core, InstallReview, Runtime, Source, Subject, Workspace, DENIED, READER};
 use crate::{bundled_manifest, provider_access::ProviderAccess, sha256_hex, storage, Mounted};
 use cavetto_core::package::{Manifest, ResourceReview};
 
@@ -186,8 +186,7 @@ impl Workspace {
         }
         let mut articles =
             storage::parse_feed(include_str!("../../../../apps/foundation/welcome.xml"))?;
-        let mut feed = Feed::new(true);
-        feed.resources = self.feed.resources.for_next_generation();
+        let mut feed = self.feed.for_next_generation();
         feed.restore(&self.core, &subject, &mut articles);
         if feed.source == self.feed.source && feed.digest == self.feed.digest {
             feed.revision = self.feed.revision;

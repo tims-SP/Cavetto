@@ -44,6 +44,13 @@ fn button(app: &Workspace, suffix: &str) -> String {
         .unwrap_or_else(|| panic!("missing {suffix}"))
 }
 
+fn pending_site_decision(desktop: &Desktop) -> Option<bool> {
+    match desktop.pending.as_ref()?.dialog.as_ref()? {
+        (Decision::Site(_, allow), _) => Some(*allow),
+        (Decision::Read, _) => None,
+    }
+}
+
 fn answer(
     desktop: &mut Desktop,
     app: &mut Workspace,
@@ -151,6 +158,7 @@ fn bundled_desktop_requires_separate_site_and_read_gestures() -> Result<(), Stri
     answer(&mut desktop, &mut app, &mut rt, false)?;
     assert!(app.core().review_http_read(&owner, URL).is_err());
     click(&mut desktop, &mut app, &mut rt, &site, true)?;
+    assert_eq!(pending_site_decision(&desktop), Some(true));
     answer(&mut desktop, &mut app, &mut rt, true)?;
     assert!(app.core().review_http_read(&owner, URL).is_ok());
     assert!(desktop.resource_reads.active.is_none());
@@ -207,7 +215,14 @@ fn bundled_desktop_requires_separate_site_and_read_gestures() -> Result<(), Stri
     if app.scene().find_by_public_id(&site).is_none() {
         click(&mut desktop, &mut app, &mut rt, "reader-source-menu", true)?;
     }
+    // The same button now asks to remove site access. Declining keeps it.
+    assert!(app.core().review_http_read(&owner, URL).is_ok());
     click(&mut desktop, &mut app, &mut rt, &site, true)?;
+    assert_eq!(pending_site_decision(&desktop), Some(false));
+    answer(&mut desktop, &mut app, &mut rt, false)?;
+    assert!(app.core().review_http_read(&owner, URL).is_ok());
+    click(&mut desktop, &mut app, &mut rt, &site, true)?;
+    assert_eq!(pending_site_decision(&desktop), Some(false));
     answer(&mut desktop, &mut app, &mut rt, true)?;
     assert!(app.core().review_http_read(&owner, URL).is_err());
     assert!(app.scene().find_by_public_id(&read).is_none());
