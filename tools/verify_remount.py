@@ -68,10 +68,67 @@ def check_handoff(row, index, actions):
             "missing client RSS")
 
 
+def verify_long_segment(segment, previous, capacity):
+    """Recompute every archived sequence and overwrite count from the saved prefix."""
+    require(type(previous) is int and previous >= 0 and type(capacity) is int and capacity > 0
+            and isinstance(segment, dict), "invalid Motion checkpoint")
+    events, stats = segment.get("events"), segment.get("stats")
+    require(isinstance(events, list) and isinstance(stats, dict), "malformed archived Motion segment")
+    total = previous + len(events)
+    dropped = max(0, total - capacity)
+    counters = (stats.get("capacity"), stats.get("total_emitted"), stats.get("dropped_events"),
+                segment.get("snapshot_dropped"))
+    require(all(type(n) is int for n in counters) and counters == (capacity, total, dropped, dropped)
+            and dropped <= previous, "unaccounted Motion trace overwrite")
+    for seq, event in enumerate(events, previous + 1):
+        require(isinstance(event, dict) and type(event.get("seq")) is int and event["seq"] == seq,
+                f"missing or replayed Motion event {seq}")
+    return total
+
+
+def verify_long_cycles(archive, rows):
+    previous = last_frame = 0
+    capacity = 4096
+    stages = ("active", "evicted", "settled", "closed")
+    for index, row in enumerate(rows):
+        name = f"cycle-{index + 1}-trace.json"
+        raw = archive.read("remount/screens/" + name)
+        segments = json.loads(raw)
+        require(isinstance(segments, list) and len(segments) == len(stages), "missing Motion checkpoint")
+        for stage, segment in zip(stages, segments, strict=True):
+            previous = verify_long_segment(segment, previous, capacity)
+            frame = segment.get("frame")
+            require(segment.get("stage") == stage and type(frame) is int and frame >= last_frame
+                    and (stage not in ("active", "settled") or frame > last_frame),
+                    "stale or reordered Motion checkpoint")
+            sessions = []
+            for event in segment["events"]:
+                require(type(event.get("frame_index")) is int and last_frame <= event["frame_index"] <= frame
+                        and isinstance(event.get("kind"), str) and event["kind"], "wrong Motion event frame")
+                if event["kind"].startswith("session_"):
+                    sessions.append((event["kind"], event.get("element_id")))
+            if stage == "active":
+                require(sessions == [("session_started", ENDPOINTS[index % 2])], "wrong transition start")
+            elif stage == "evicted":
+                require(len(sessions) == 1 and sessions[0][0] == "session_evicted"
+                        and sessions[0][1] in ENDPOINTS, "wrong transition eviction")
+            else:
+                require(not sessions, "retired transition resumed")
+            last_frame = frame
+        meta = row.get("trace")
+        require(isinstance(meta, dict)
+                and all(type(meta.get(k)) is int for k in ("capacity", "total_emitted", "dropped_events"))
+                and meta == {"file": name, "sha256": hashlib.sha256(raw).hexdigest(),
+                             "total_emitted": previous, "capacity": capacity,
+                             "dropped_events": max(0, previous - capacity)}, "invalid archived trace receipt")
+    return previous
+
+
 def verify_remount_pair(reports):
     if "linux" in reports and "web" in reports:
         a, b = (reports[target]["remount"] for target in ("linux", "web"))
-        require(a["bundle_sha256"] == b["bundle_sha256"] and a["cycles"] == b["cycles"],
+        require(a["bundle_sha256"] == b["bundle_sha256"] and a["cycles"] == b["cycles"]
+                and ("trace_events" in a) == ("trace_events" in b),
                 "Linux and Web remount reports cover different inputs")
 
 
@@ -85,7 +142,8 @@ def check_remount(archive, target):
     verify_backend(report, target)
     verify_backend(active, target)
     require(target in ("linux", "web") and active["os"] == target and active["framework"] == "uikit"
-            and report["schema"] == "cavetto-uikit-remount/v1" and report["display"] == "Xvfb"
+            and report["schema"] in ("cavetto-uikit-remount/v1", "cavetto-uikit-remount/v2")
+            and report["display"] == "Xvfb"
             and report["host"] == ("web" if target == "web" else "native")
             and report["engine"] == active["engine"] == "spidermonkey" and report["reloaded"] == "gen-2"
             and type(report["lease_epoch"]) is int and report["lease_epoch"] > 0
@@ -130,4 +188,11 @@ def check_remount(archive, target):
         require(dialog_contrast(row["dialog_bounds"], pictures["dialog"], pictures["closed"])
                 == row["dialog_delta_pixels"], "wrong modal pixel count")
     require(len(sessions) == 1 and len(operations) == 3 * len(rows), "restarted session or duplicate capture")
-    return {"cycles": len(rows), "screens": len(operations), "bundle_sha256": report["bundle_sha256"]}
+    result = {"cycles": len(rows), "screens": len(operations), "bundle_sha256": report["bundle_sha256"]}
+    if report["schema"] == "cavetto-uikit-remount/v2":
+        result["trace_events"] = verify_long_cycles(archive, rows)
+    else:
+        require(all("trace" not in r for r in rows) and not any(
+            re.fullmatch(r"remount/screens/cycle-\d+-trace\.json", name) for name in archive.namelist()),
+            "archived Motion data under a v1 schema")
+    return result
