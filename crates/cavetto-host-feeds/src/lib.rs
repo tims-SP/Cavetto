@@ -372,7 +372,7 @@ fn rich_text(root: Node<'_, '_>) -> String {
         } else if node.is_element() {
             match node.tag_name().name() {
                 "script" | "style" | "template" => continue,
-                "br" | "p" | "div" | "li" | "section" | "blockquote" | "tr" | "td"
+                "br" | "p" | "div" | "li" | "section" | "blockquote" | "tr" | "th" | "td"
                 | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
                     text.push(' ');
                     stack.push(None);
@@ -620,6 +620,21 @@ fn foundation_channel(title: String, articles: Vec<RawArticle>) -> Result<Channe
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn xhtml_table_headers_keep_word_boundaries_in_both_feed_inputs() {
+        let xml = r#"<feed xmlns="http://www.w3.org/2005/Atom">
+          <title>Tea</title><entry><id>prices</id><title>Market</title>
+          <content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><table>
+          <tr><th>茶<em>名</em></th><th>Pr<b>ice</b></th></tr>
+          <tr><td>Sen<i>cha</i></td><td>10</td></tr></table></div></content>
+          </entry></feed>"#;
+        let local = read_local_feed(xml.as_bytes()).unwrap();
+        let subscribed = parse_foundation("example", xml.as_bytes()).unwrap();
+        let expected = "茶名 Price Sencha 10";
+        assert_eq!(local.stories[0].text, expected);
+        assert_eq!(subscribed.stories[0].text, expected);
+    }
 
     #[test]
     fn titles_preserve_inline_runs_across_local_and_subscribed_feeds() {
