@@ -155,9 +155,18 @@ def verify_native_recovery(interruption, saved, click, node, receipt, until):
     assert journal.read_bytes() == accepted and proof.read_bytes() == published
 
 
-def verify_restarted_task(interruption):
-    task, journal, accepted, _, _ = interruption
+def snapshot_conflict(interruption, conflict):
+    """The explicit retry superseded the interrupted save before the process exited."""
+    _, _, _, proof, _ = interruption
+    current = proof.read_bytes()
+    assert conflict["status"] == "conflict" and json.loads(current)["result"] == conflict
+    return current
+
+
+def verify_restarted_task(interruption, before_restart):
+    task, journal, accepted, proof, _ = interruption
     result = json.loads(journal.read_bytes())["snapshot"]
     assert result["id"] == task and result["status"] == {"Failed": "UnknownOutcome"}
     assert result["revision"] > json.loads(accepted)["snapshot"]["revision"]
+    assert proof.read_bytes() == before_restart, "Save publication changed across restart"
     return {"task": task[:8], "outcome": "unknown", "publication_unchanged": True}

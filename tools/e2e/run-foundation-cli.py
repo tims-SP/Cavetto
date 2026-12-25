@@ -606,7 +606,9 @@ def verify(args, env, root, browser=None, *, driver=None):
             if browser:
                 interrupt_web_result()
             else:
-                from foundation_task import interrupt_native_publication, verify_native_recovery, verify_restarted_task
+                from foundation_task import (
+                    interrupt_native_publication, snapshot_conflict, verify_native_recovery, verify_restarted_task,
+                )
                 interruption = interrupt_native_publication(storage, saved, click, node, receipt, until)
             assert cli("app", "reload")["new_generation"] == "gen-2"
             click("nav-files")
@@ -630,13 +632,17 @@ def verify(args, env, root, browser=None, *, driver=None):
         click("nav-board")
         click("save-as")
         click("save-documents")
-        assert until(receipt)["status"] == "conflict"
+        conflict = until(receipt)
+        assert conflict["status"] == "conflict"
         assert read_file(file) == preserved
         expected = "gen-4" if install else ("gen-2" if device else "gen-3")
         assert cli("app", "reload")["new_generation"] == expected
         assert node("skin-switch")["name"] == ("Top tabs v1" if install else "Top tabs")
         click("nav-board")
         assert node("board-title")["name"] == title
+        if install and not browser:
+            before_restart = snapshot_conflict(interruption, conflict)
+
     def save_archive():
         click("save-as")
         click("save-archive")
@@ -665,7 +671,7 @@ def verify(args, env, root, browser=None, *, driver=None):
         with host():
             assert install.confirmed(1)["recovery"]
             if not browser:
-                native_recovery = verify_restarted_task(interruption)
+                native_recovery = verify_restarted_task(interruption, before_restart)
             click("nav-files")
             assert until(receipt)["status"] == "conflict"
             assert node("skin-switch")["name"] == "Top tabs v1"
