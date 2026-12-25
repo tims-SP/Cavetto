@@ -281,6 +281,39 @@ mod resource_request_tests {
     }
 }
 
+// A worker consumes the deadline when it starts. While it runs, another
+// request may set a new deadline, which completion must leave intact.
+struct ScanSchedule {
+    next: Option<Instant>,
+}
+
+impl ScanSchedule {
+    fn new(now: Instant) -> Self {
+        Self { next: Some(now) }
+    }
+
+    fn request(&mut self, now: Instant) {
+        self.next = Some(now);
+    }
+
+    fn start_if_due(&mut self, now: Instant) -> bool {
+        if self.next.is_some_and(|due| now >= due) {
+            self.next = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn finished(&mut self, now: Instant) {
+        self.next.get_or_insert(now + INDEX_INTERVAL);
+    }
+
+    fn wait(&self, now: Instant) -> Option<Duration> {
+        self.next.map(|due| due.saturating_duration_since(now))
+    }
+}
+
 pub(super) struct Desktop {
     profile: Option<PathBuf>,
     context: DesktopContext,
@@ -290,7 +323,7 @@ pub(super) struct Desktop {
     catalog: Arc<AppCatalog>,
     selection: Option<Selection>,
     scanning: Option<JoinHandle<Scan>>,
-    next_scan: Instant,
+    scan_schedule: ScanSchedule,
     children: BTreeMap<Option<String>, DesktopChild>,
     next_poll: Instant,
 }
@@ -330,7 +363,7 @@ impl Desktop {
             catalog: Arc::default(),
             selection: None,
             scanning: None,
-            next_scan: Instant::now(),
+            scan_schedule: ScanSchedule::new(Instant::now()),
             children: BTreeMap::new(),
             next_poll: Instant::now(),
         }
@@ -430,7 +463,7 @@ impl Desktop {
             DesktopRequest::ProviderAccess(request) => workspace.apply_desktop_provider_access(rt, request),
         };
         if result.is_err() {
-            self.next_scan = Instant::now();
+            self.scan_schedule.request(Instant::now());
             workspace.report_desktop_error(
                 rt,
                 "Could not complete this action. Check the current app and try again.",
@@ -566,7 +599,7 @@ impl Desktop {
                 self.children.retain(|_, child| match child.poll_exit() {
                     Ok(None) => true,
                     result => {
-                        self.next_scan = now;
+                        self.scan_schedule.request(now);
                         failed |= !matches!(result, Ok(Some(status)) if status.success());
                         false
                     }
@@ -595,7 +628,7 @@ impl Desktop {
         }
         if self.scanning.as_ref().is_some_and(JoinHandle::is_finished) {
             let worker = self.scanning.take().expect("checked scanning task");
-            self.next_scan = now + INDEX_INTERVAL;
+            self.scan_schedule.finished(now);
             let (next, installed, incomplete) = match worker.join() {
                 Ok(Ok((catalog, installed))) => {
                     let incomplete = catalog.incomplete();
@@ -610,10 +643,9 @@ impl Desktop {
             self.catalog = Arc::new(next);
         }
         if workspace.apps_visible() {
-            if self.scanning.is_none() && now >= self.next_scan {
+            if self.scanning.is_none() && self.scan_schedule.start_if_due(now) {
                 let path = self.profile.clone().expect("checked desktop profile");
                 let previous = self.catalog.clone();
-                self.next_scan = now + INDEX_INTERVAL;
                 let worker = Builder::new().name("app-catalog".into()).spawn(move || {
                     let next = AppCatalog::scan(&path, &previous)?;
                     let installed = summaries(&next);
@@ -622,20 +654,65 @@ impl Desktop {
                 match worker {
                     Ok(worker) => self.scanning = Some(worker),
                     Err(error) => {
+                        self.scan_schedule.finished(now);
                         self.catalog = Arc::default();
                         self.refresh(workspace, rt, Some((Vec::new(), true)))?;
                         return Err(error.to_string());
                     }
                 }
             }
-            let scan = self.next_scan.saturating_duration_since(now);
-            wait = Some(wait.map_or(scan, |other| other.min(scan)));
+            if let Some(scan) = self.scan_schedule.wait(now) {
+                wait = Some(wait.map_or(scan, |other| other.min(scan)));
+            }
         } else {
-            self.next_scan = now;
+            self.scan_schedule.request(now);
         }
         if self.pending.is_some() || self.scanning.is_some() || self.selection.as_ref().is_some_and(Selection::pending) {
             return Ok(Some(WORKER_POLL));
         }
         Ok(wait)
+    }
+}
+
+#[cfg(test)]
+mod scan_schedule_tests {
+    use super::*;
+
+    #[test]
+    fn requests_during_a_scan_trigger_one_follow_up() {
+        let now = Instant::now();
+        let mut schedule = ScanSchedule::new(now);
+        assert!(schedule.start_if_due(now));
+        schedule.request(now + Duration::from_millis(100));
+        schedule.request(now + Duration::from_millis(150));
+        let finished = now + Duration::from_millis(200);
+        schedule.finished(finished);
+        assert!(schedule.start_if_due(finished));
+        schedule.finished(finished);
+        assert_eq!(schedule.wait(finished), Some(INDEX_INTERVAL));
+        assert!(!schedule.start_if_due(finished));
+    }
+
+    #[test]
+    fn a_slow_scan_respects_the_full_interval_after_completion() {
+        let now = Instant::now();
+        let mut schedule = ScanSchedule::new(now);
+        assert!(schedule.start_if_due(now));
+        let finished = now + INDEX_INTERVAL * 3;
+        schedule.finished(finished);
+        assert_eq!(schedule.wait(finished), Some(INDEX_INTERVAL));
+        assert!(!schedule.start_if_due(finished + INDEX_INTERVAL / 2));
+        assert!(schedule.start_if_due(finished + INDEX_INTERVAL));
+    }
+
+    #[test]
+    fn immediate_failure_backs_off_until_a_new_request() {
+        let now = Instant::now();
+        let mut schedule = ScanSchedule::new(now);
+        assert!(schedule.start_if_due(now));
+        schedule.finished(now);
+        assert!(!schedule.start_if_due(now));
+        schedule.request(now);
+        assert!(schedule.start_if_due(now));
     }
 }
