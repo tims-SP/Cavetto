@@ -1,0 +1,167 @@
+// Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import { debugBundle } from "./foundation-bundle.js";
+
+const { file, source } = debugBundle("video");
+const a = { id: "a", name: "a.mp4", title: "A" };
+const b = { id: "b", name: "b.mp4", title: "B" };
+function open() {
+  const nodes = new Map<string, number>();
+  const scene = vm.createContext({
+    console, queueMicrotask, setTimeout, clearTimeout, performance,
+    cavettoEmit(batch: string) {
+      for (const [op, node, attr, value] of JSON.parse(batch)) {
+        if (op === "attr" && attr === "id") nodes.set(value, node);
+      }
+    },
+  });
+  vm.runInContext(source, scene, { filename: file });
+  function drain() {
+    scene.__cavettoTick();
+    return JSON.parse(scene.__cavettoReceive({ type: "drain" }));
+  }
+  function queue(current: string | null, extra: object = {}) {
+    scene.__cavettoReceive({ type: "state", value: {
+      playlist: [a, b], current, available: [a.name, b.name], position: 1.8, playing: false,
+      playback: "local", subtitle_capable: true, subtitle_files: ["a.srt", "b.vtt"], ...extra,
+    } });
+  }
+  function show(current: string | null, extra?: object) {
+    queue(current, extra);
+    assert.equal(drain(), null);
+  }
+  function click(publicId: string, expected: object | null = null, targetNodeId?: number) {
+    scene.__cavettoDispatchEvent({ eventType: "click", publicId, targetNodeId });
+    assert.deepEqual(drain(), expected, publicId);
+  }
+  function node(id: string) {
+    const target = nodes.get(id);
+    assert.ok(target, id);
+    return target;
+  }
+  return { show, queue, click, node };
+}
+
+const video = open();
+const loaded = { subtitle_loaded: true };
+const load = (path: string) => ({ action: "video_subtitle_file", path });
+video.show(a.id);
+video.click("video-subtitle", load("a.srt"));
+video.show(b.id);
+video.click("video-caption-next");
+video.click("video-subtitle", load("b.vtt"));
+video.show(b.id, loaded);
+const oldLoad = video.node("video-subtitle");
+const oldClear = video.node("video-clear-subtitle");
+video.show(a.id, loaded);
+video.click("video-subtitle", load("a.srt"));
+video.click("video-subtitle", null, oldLoad);
+video.click("video-clear-subtitle", null, oldClear);
+video.show(b.id, { ...loaded, playlist: [b, a], position: 2.3 });
+video.click("video-subtitle", load("b.vtt"));
+// Late selection events must not alter B's candidate while A is arriving.
+for (const control of ["video-caption-prev", "caption-pick-0"]) {
+  video.queue(a.id, loaded);
+  video.click(control);
+  video.show(b.id, loaded);
+  video.click("video-subtitle", load("b.vtt"));
+}
+video.queue(a.id, loaded);
+video.click("video-clear-subtitle");
+video.click("video-clear-subtitle", { action: "video_subtitle_clear" });
+// Removing then reimporting the same path reuses its ID, but not its selection.
+video.show(a.id, { playlist: [a] });
+video.show(b.id);
+video.click("video-subtitle", load("a.srt"));
+
+// A fresh VM knows there is a saved copy, but not which file supplied it.
+const restored = open();
+restored.show(b.id, { ...loaded, playback: "browser" });
+restored.click("video-subtitle");
+restored.click("caption-pick-1");
+restored.click("video-subtitle", load("b.vtt"));
+restored.show(b.id, { ...loaded, subtitle_files: ["b.vtt", "a.srt"], position: 4 });
+restored.click("video-subtitle", load("b.vtt"));
+restored.show(b.id, { ...loaded, subtitle_files: [], subtitle_invalid: true });
+restored.click("video-subtitle");
+restored.click("video-clear-subtitle", { action: "video_subtitle_clear" });
+// A lone remaining source may belong to a different movie, too.
+restored.show(b.id, { ...loaded, subtitle_files: ["other.srt"] });
+restored.click("video-subtitle");
+restored.click("caption-pick-0");
+restored.click("video-subtitle", load("other.srt"));
+restored.queue(a.id, loaded);
+restored.click("video-subtitle");
+restored.show(b.id, { ...loaded, subtitle_capable: false });
+restored.click("video-clear-subtitle");
+restored.show(b.id, loaded);
+restored.click("video-subtitle");
+restored.click("video-caption-prev");
+restored.click("video-subtitle", load("b.vtt"));
+console.log("VIDEO_SUBTITLE_SELECTION_OK");
+
+// A playback change can arrive from the host while the highlighted row
+// stays pinned. A position tick alone must keep the pending confirmation.
+const removal = open();
+removal.show(a.id);
+removal.click("video-pick-1");
+removal.click("video-remove");
+const tickConfirmation = removal.node("video-remove-confirm");
+removal.show(a.id, { position: 4 });
+removal.click("video-remove-confirm", { action: "video_remove", id: b.id }, tickConfirmation);
+removal.click("video-remove");
+const beforeSwitch = removal.node("video-remove-confirm");
+removal.show(b.id);
+removal.click("video-remove-confirm", null, beforeSwitch);
+removal.show(a.id);
+removal.click("video-remove-confirm");
+removal.click("video-remove");
+const queuedSwitch = removal.node("video-remove-confirm");
+removal.queue(b.id);
+removal.click("video-remove-confirm", null, queuedSwitch);
+console.log("VIDEO_SWITCH_REMOVAL_OK");
+
+// The denied projection has no import candidate, just like the full playlist.
+// Reusing an ID on regrant must not restore a hidden prompt or a pinned row.
+const denied = {
+  playlist: [], available: [], position: 0, surface: false, playback: "unsupported",
+  subtitle_files: [], subtitle_capable: false, status: "Video storage access is unavailable.",
+};
+const access = open();
+access.show(a.id);
+access.click("video-pick-1");
+access.click("video-remove");
+const retired = ["video-remove-confirm", "video-play", "video-forward", "video-subtitle"]
+  .map(id => ({ id, target: access.node(id) }));
+access.show(null, denied);
+for (const { id, target } of retired) access.click(id, null, target);
+const c = { id: "c", name: "c.mp4", title: "C" };
+access.show(c.id, { playlist: [c, b], available: [c.name, b.name] });
+for (const { id, target } of retired) access.click(id, null, target);
+access.click("video-remove-confirm");
+access.click("video-remove");
+access.click("video-remove-confirm", { action: "video_remove", id: c.id });
+// A saved playlist can have no current video on both sides of a denial.
+const idle = open();
+idle.show(null);
+idle.click("video-remove");
+idle.show(null, denied);
+idle.show(null);
+idle.click("video-remove-confirm");
+idle.click("video-remove");
+idle.click("video-remove-confirm", { action: "video_remove", id: a.id });
+console.log("VIDEO_STORAGE_SELECTION_OK");
+
+// A denial may already be queued when a click from the last frame arrives.
+for (const id of ["video-play", "video-pause", "video-forward", "video-playlist-next",
+  "video-select", "video-import", "video-remove-confirm"]) {
+  const late = open();
+  late.show(a.id, { playing: id === "video-pause", available: [a.name, b.name, c.name] });
+  late.click("video-pick-1");
+  if (id === "video-remove-confirm") late.click("video-remove");
+  const target = late.node(id);
+  late.queue(null, denied);
+  late.click(id, null, target);
+}
+console.log("VIDEO_QUEUED_DENIAL_OK");

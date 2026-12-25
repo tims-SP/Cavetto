@@ -7,13 +7,15 @@ mod feed;
 mod inspect_source;
 #[path = "cavetto-web-bridge/project.rs"]
 mod project;
+#[path = "cavetto-web-bridge/recording.rs"]
+mod recording;
 #[path = "cavetto-web-bridge/scroll.rs"]
 mod scroll;
 #[path = "cavetto-web-bridge/telemetry.rs"]
 mod telemetry;
 
 use clap::Parser;
-use cavetto_runtime::protocol::{HostInputOutcome, HostInputRequest, InputAnchor};
+use cavetto_runtime::protocol::{HostInputOutcome, HostInputRequest, InputAnchor, RecordingInputMode};
 use cavetto_runtime::{
     CavettoRuntime, DebugTargetDescriptor, HostDriver, OperationStage,
     OperationTracker, SessionState, StageStatus,
@@ -115,6 +117,7 @@ struct SharedWebState {
     telemetry_count: u64,
     host_input_seq: u64,
     started_at: Instant,
+    controller: Option<String>,
     last_browser_poll: Option<Instant>,
     pending_cmds: VecDeque<BridgeCmd>,
     in_flight: BTreeSet<String>,
@@ -126,7 +129,8 @@ struct SharedWebState {
     pending_pause_for_runtime: Option<(String, Vec<Value>)>,
     host_errors: VecDeque<Value>,
     host_overrides: BTreeMap<String, Value>,
-    recording_events: VecDeque<Value>,
+    recording_input: Option<(u64, Vec<cavetto_scene_mutation::contract::HostEvent>)>,
+    recording_capture: Option<recording::CaptureEpoch>,
 }
 
 impl SharedWebState {
@@ -197,6 +201,7 @@ impl Default for SharedWebState {
             telemetry_count: 0,
             host_input_seq: 0,
             started_at: Instant::now(),
+            controller: None,
             last_browser_poll: None,
             pending_cmds: VecDeque::new(),
             in_flight: BTreeSet::new(),
@@ -208,7 +213,8 @@ impl Default for SharedWebState {
             pending_pause_for_runtime: None,
             host_errors: VecDeque::new(),
             host_overrides: BTreeMap::new(),
-            recording_events: VecDeque::new(),
+            recording_input: None,
+            recording_capture: None,
         }
     }
 }
@@ -257,7 +263,7 @@ impl WebProxyHostDriver {
 
     fn queue_and_wait(&self, cmd_type: &str, mut payload: Value, timeout: Duration) -> Result<Value, String> {
         let cmd_id = format!("cmd-{}", uuid::Uuid::new_v4());
-        if matches!(cmd_type, "host_input" | "dispatch_events") {
+        if matches!(cmd_type, "host_input" | "dispatch_events" | "recording_capture") {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
                 .map_err(|_| "invalid host clock")?;
             payload["dispatchUntilMs"] = json!((now + timeout).as_millis());
@@ -304,7 +310,14 @@ impl WebProxyHostDriver {
                         g.reload = None;
                     }
                     g.pending_cmds.retain(|c| c.cmd_id != cmd_id);
-                    g.in_flight.remove(&cmd_id);
+                    let claimed = g.in_flight.remove(&cmd_id);
+                    if cmd_type == "host_input" {
+                        use cavetto_scene_mutation::ui_backend::UiInputPermit;
+                        // Poll transfers ownership under this lock. Once claimed, the
+                        // input may already have moved the viewport despite a lost reply.
+                        let reason = if claimed { UiInputPermit::UNKNOWN } else { UiInputPermit::EXPIRED };
+                        return Err(reason.into());
+                    }
                     return Err(format!("timed out waiting for browser command '{cmd_type}'"));
                 }
                 cv.wait_until(&mut g, deadline);
@@ -371,6 +384,71 @@ impl HostDriver for WebProxyHostDriver {
 
     fn active_artifact(&self) -> Option<cavetto_runtime::update::ArtifactManifest> {
         self.project.as_ref()?.active_artifact()
+    }
+
+    fn active_recording_bundle(&self) -> Option<(cavetto_runtime::update::ArtifactManifest, Vec<u8>)> {
+        self.project.as_ref()?.active_recording_bundle()
+    }
+
+    fn start_recording_input_capture(&self, recording_id: &str, artifact_digest: &str) -> Result<RecordingInputMode, String> {
+        let Some(project) = &self.project else { return Ok(RecordingInputMode::Legacy); };
+        let artifact = project.active_artifact().ok_or("no activated recording source")?;
+        if artifact.artifact_digest != artifact_digest { return Err("recording source changed before capture".into()); }
+        let origin = {
+            let mut state = self.shared.0.lock();
+            if state.project_frame().as_ref().and_then(|frame|frame["code_revision"].as_str()) != Some(artifact.code_revision.as_str()) {
+                return Err("recording source has no current frame".into());
+            }
+            let origin = state.input_origin(false)?;
+            state.recording_capture = Some(recording::CaptureEpoch {id:recording_id.into(),
+                artifact_digest:artifact_digest.into(),generation:state.generation,
+                page_boot_id:origin["pageBootId"].as_str().ok_or("missing recording page identity")?.into()});
+            origin
+        };
+        let response = self.queue_and_wait("recording_capture",
+            json!({"action":"start","recordingId":recording_id,"artifactDigest":artifact_digest,"origin":origin}),Duration::from_secs(8))?;
+        if response["recordingId"].as_str() != Some(recording_id)
+            || response["artifactDigest"].as_str() != Some(artifact_digest)
+            || project.active_artifact().is_none_or(|active|active.artifact_digest != artifact_digest) {
+            return Err("recording start fence identity mismatch".into());
+        }
+        Ok(RecordingInputMode::Managed)
+    }
+
+    fn recording_input_mode(&self) -> RecordingInputMode {
+        if self.shared.0.lock().recording_capture.is_some() {
+            RecordingInputMode::Managed
+        } else { RecordingInputMode::Legacy }
+    }
+
+    fn stop_recording_input_capture(&self, recording_id: &str) -> Result<Vec<Value>, String> {
+        let Some(project) = &self.project else { return Ok(Vec::new()); };
+        let (epoch,origin) = {
+            let state = self.shared.0.lock();
+            let epoch = state.recording_capture.as_ref().ok_or("no managed recording capture")?;
+            let origin = state.input_origin(false)?;
+            if epoch.id != recording_id || epoch.generation != state.generation
+                || origin["pageBootId"].as_str() != Some(epoch.page_boot_id.as_str()) {
+                return Err("recording stop fence identity mismatch".into());
+            }
+            (epoch.clone(),origin)
+        };
+        let response = self.queue_and_wait("recording_capture",
+            json!({"action":"stop","recordingId":recording_id,"artifactDigest":epoch.artifact_digest,"origin":origin}),Duration::from_secs(8))?;
+        if project.active_artifact().is_none_or(|active|active.artifact_digest != epoch.artifact_digest) {
+            return Err("recording source changed during capture".into());
+        }
+        recording::managed_entries(&response,recording_id,&epoch.artifact_digest)
+    }
+
+    fn clear_recording_input_capture(&self) {
+        let mut state = self.shared.0.lock();
+        state.recording_capture = None;
+        state.recording_input = None;
+    }
+
+    fn take_recording_input(&self, sequence: u64) -> Option<Value> {
+        recording::take_input(&mut self.shared.0.lock().recording_input, sequence)
     }
 
     fn take_source_map(&self) -> Option<cavetto_runtime::sourcemap::ParsedSourceMap> {
@@ -574,6 +652,7 @@ impl HostDriver for WebProxyHostDriver {
         }
         g.host_input_seq += 1;
         let seq = g.host_input_seq;
+        g.recording_input = recording::captured_events(&data).map(|events| (seq, events));
         let rev_after = g.scene.revision();
         let frame_after = g.frame_seq.max(
             data.get("frameSeq")
@@ -924,11 +1003,6 @@ impl HostDriver for WebProxyHostDriver {
         ))
     }
 
-    fn poll_recording_events(&self) -> Vec<Value> {
-        let mut g = self.shared.0.lock();
-        g.recording_events.drain(..).collect()
-    }
-
     fn storage_usage(&self) -> Result<Value, String> {
         if self.framework != "foundation" {
             return Err("UNSUPPORTED_CAPABILITY: storage.usage requires a Foundation workspace".into());
@@ -1110,6 +1184,7 @@ async fn read_request_body(stream: &mut TcpStream) -> Option<HttpRequest> {
     let max = match path.split('?').next() {
         Some("/bridge/telemetry" | "/bridge/cmd-result") => 32 * 1024 * 1024,
         Some(feed::ROUTE) => feed::LIMIT,
+        Some("/bridge/feed/opml" | "/bridge/feed/opml-export") => feed::OPML_REQUEST_LIMIT,
         Some(project::PICKER) => project::PICKER_LIMIT,
         _ => 128 * 1024,
     };
@@ -1125,6 +1200,14 @@ async fn read_request_body(stream: &mut TcpStream) -> Option<HttpRequest> {
     Some(HttpRequest { method, path, headers, body: buf.split_off(header_end) })
 }
 
+const ISOLATION_HEADERS: &str = concat!(
+    "Cross-Origin-Opener-Policy: same-origin\r\n",
+    "Cross-Origin-Embedder-Policy: require-corp\r\n",
+    "Cross-Origin-Resource-Policy: same-origin\r\n",
+    "X-Content-Type-Options: nosniff\r\n",
+    "Content-Security-Policy: frame-ancestors 'none'; object-src 'none'; base-uri 'none'\r\n",
+);
+
 async fn send_response(
     stream: &mut TcpStream,
     status: &str,
@@ -1133,11 +1216,7 @@ async fn send_response(
     coop_coep: bool,
     extra_headers: &str,
 ) {
-    let isolation_headers = if coop_coep {
-        "Cross-Origin-Opener-Policy: same-origin\r\nCross-Origin-Embedder-Policy: require-corp\r\nCross-Origin-Resource-Policy: same-origin\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: frame-ancestors 'none'; object-src 'none'; base-uri 'none'\r\n"
-    } else {
-        ""
-    };
+    let isolation_headers = if coop_coep { ISOLATION_HEADERS } else { "" };
     let head = format!(
         "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\n{isolation_headers}{extra_headers}Connection: close\r\n\r\n",
         body.len()
@@ -1266,13 +1345,13 @@ async fn handle_web_conn(
         send_response(&mut stream, "403 Forbidden", "text/plain", b"preview request denied", true, "").await;
         return;
     }
-    let HttpRequest { method, path: raw_path, body, .. } = request;
+    let HttpRequest { method, path: raw_path, body, headers } = request;
     let path_only = raw_path.split('?').next().unwrap_or("/");
     let coop_coep = true;
 
-    if method == "POST" && path_only == feed::ROUTE {
+    if method == "POST" && matches!(path_only, feed::ROUTE | "/bridge/feed/opml" | "/bridge/feed/opml-export") {
         let result = match feed {
-            Some(reader) => reader.parse(body).await,
+            Some(reader) => if path_only == feed::ROUTE {reader.parse(body).await} else {reader.opml(body,path_only.ends_with("-export")).await},
             None => Err(("403 Forbidden", "Only the Foundation Reader can select a local feed.")),
         };
         match result {
@@ -1317,7 +1396,7 @@ async fn handle_web_conn(
                 let input = if role == "shell" { feed.as_deref() } else { None };
                 return serde_json::to_vec(&json!({
                     "source":source,"manifest":manifest,"feed":input.map(|f| &f.records),"installation":session.id(),
-                    "feedSource":input.map(feed::Reader::source),
+                    "feedSource":input.map(feed::Reader::source), "opmlAvailable":input.is_some(),
                     "videoEngine":input.map(|_| access.video_engine),
                     "controlAvailable":access.control_available,
                     "hasDeck":role == "shell" && session.skin("shell-deck")?.is_some()
@@ -1345,7 +1424,7 @@ async fn handle_web_conn(
             let source = fs::read_to_string(source).map_err(|e| e.to_string())?;
             serde_json::to_vec(&json!({
                 "source":source, "manifest":manifest, "feed":input.map(|f| &f.records), "hasDeck":has_deck,
-                "feedSource":input.map(feed::Reader::source),
+                "feedSource":input.map(feed::Reader::source), "opmlAvailable":input.is_some(),
                 "videoEngine":input.map(|_| access.video_engine),
                 "controlAvailable":access.control_available,
             })).map_err(|e|e.to_string())
@@ -1419,17 +1498,58 @@ async fn handle_web_conn(
         return;
     }
 
-    if method == "GET" && path_only == "/bridge/poll" {
-        let cmd = {
-            let mut g = shared.0.lock();
-            g.last_browser_poll = Some(Instant::now());
-            let command = g.pending_cmds.pop_front();
-            if let Some(cmd) = &command {
-                g.in_flight.insert(cmd.cmd_id.clone());
+    // Keep a single authenticated response open for the lifetime of the page.
+    // A hidden tab owns it until disconnect, regardless of timer throttling.
+    if method == "GET" && path_only == "/bridge/controller" {
+        let id = uuid::Uuid::new_v4().to_string();
+        let claimed = {
+            let mut state = shared.0.lock();
+            if state.controller.is_some() {
+                false
+            } else {
+                state.controller = Some(id.clone());
+                true
             }
-            command
         };
-        let mut reply = json!({ "command": cmd });
+        if !claimed {
+            send_response(&mut stream, "409 Conflict", "text/plain", b"Preview already active", coop_coep, "").await;
+            return;
+        }
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nCache-Control: no-store\r\n\
+             {ISOLATION_HEADERS}X-Cavetto-Controller: {id}\r\nConnection: close\r\n\r\n1"
+        );
+        if stream.write_all(head.as_bytes()).await.is_ok() {
+            let _ = stream.read(&mut [0]).await;
+        }
+        let mut state = shared.0.lock();
+        state.controller = None;
+        state.last_browser_poll = None;
+        return;
+    }
+
+    // Check ownership under the same lock as each queue or scene mutation.
+    let owns = |state: &SharedWebState| state.controller.as_ref()
+        .is_some_and(|id| headers.get("x-cavetto-controller") == Some(id));
+    if method == "GET" && path_only == "/bridge/poll" {
+        let current = {
+            let mut g = shared.0.lock();
+            if owns(&g) {
+                g.last_browser_poll = Some(Instant::now());
+                let command = g.pending_cmds.pop_front();
+                if let Some(cmd) = &command {
+                    g.in_flight.insert(cmd.cmd_id.clone());
+                }
+                Some((command, g.recording_capture.as_ref().map(|epoch| epoch.id.clone())))
+            } else {
+                None
+            }
+        };
+        let Some((cmd, recording_capture_id)) = current else {
+            send_response(&mut stream, "410 Gone", "text/plain", b"Preview controller closed", coop_coep, "").await;
+            return;
+        };
+        let mut reply = json!({ "command": cmd, "recordingCaptureId":recording_capture_id });
         if let Some(stage) = access.project.as_ref().and_then(|p| p.watch.failure()) {
             reply["watchFailure"] = stage.into();
         }
@@ -1446,7 +1566,14 @@ async fn handle_web_conn(
                 return;
             }
         };
-        let accepted = shared.0.lock().apply_telemetry(&parsed, &rt_core.inspector);
+        let accepted = {
+            let mut state = shared.0.lock();
+            if owns(&state) {
+                state.apply_telemetry(&parsed, &rt_core.inspector)
+            } else {
+                Err("Preview controller closed".into())
+            }
+        };
         let (rev_now, fseq_now) = match accepted {
             Ok(Some(delivery)) => {
                 shared.1.notify_all();
@@ -1534,7 +1661,7 @@ async fn handle_web_conn(
             let fingerprint = cavetto_install::sha256(&body);
             let (lock, cv) = &*shared;
             let mut g = lock.lock();
-            if g.accept_result(&rt_core.inspector, res, fingerprint) {
+            if owns(&g) && g.accept_result(&rt_core.inspector, res, fingerprint) {
                 cv.notify_all();
                 cmd_notify.notify_waiters();
                 true
@@ -2151,6 +2278,36 @@ fn preview_requests_are_bound_to_the_page_and_fixture_commands_are_separate() {
 }
 
 #[test]
+fn expired_recording_start_result_cannot_revive_a_revoked_capture_epoch() {
+    let driver=Arc::new(WebProxyHostDriver {project:None,build_profile:"debug".into(),
+        shared:Arc::new((Mutex::new(SharedWebState::default()),Condvar::new())),
+        cmd_notify:Arc::new(Notify::new()),framework:"solid".into(),session_id:"test".into(),process_id:"test".into()});
+    driver.shared.0.lock().recording_capture=Some(recording::CaptureEpoch {id:"rec-timeout".into(),
+        artifact_digest:"a".repeat(64),generation:1,page_boot_id:"page".into()});
+    let pending=driver.clone();
+    let request=std::thread::spawn(move || {
+        let result=pending.queue_and_wait("recording_capture",json!({"action":"start","recordingId":"rec-timeout"}),Duration::from_millis(500));
+        if result.is_err() {pending.clear_recording_input_capture();}
+        result
+    });
+    let command={
+        let mut state=driver.shared.0.lock();let deadline=Instant::now()+Duration::from_secs(1);
+        while state.pending_cmds.is_empty() {
+            assert!(Instant::now()<deadline,"recording command was not queued");
+            driver.shared.1.wait_until(&mut state,deadline);
+        }
+        let command=state.pending_cmds.pop_front().unwrap();
+        state.in_flight.insert(command.cmd_id.clone());command
+    };
+    assert!(request.join().unwrap().is_err());
+    let mut state=driver.shared.0.lock();assert!(state.recording_capture.is_none());
+    let reply=BridgeCmdResult {cmd_id:command.cmd_id,ok:true,error:None,
+        data:json!({"recordingId":"rec-timeout","artifactDigest":"a".repeat(64)})};
+    assert!(!state.accept_result(&cavetto_runtime::InspectorRegistry::new(),reply,"late".into()));
+    assert!(state.recording_capture.is_none());assert!(state.cmd_results.is_empty());
+}
+
+#[test]
 fn retrying_a_result_does_not_repeat_the_reload_or_resurrect_a_consumed_reply() {
     let mut state = SharedWebState::default();
     let registry = cavetto_runtime::InspectorRegistry::new();
@@ -2169,6 +2326,59 @@ fn retrying_a_result_does_not_repeat_the_reload_or_resurrect_a_consumed_reply() 
     assert!(!state.accept_result(&registry, reply, "different".into()));
     assert!(state.cmd_results.is_empty());
     assert_eq!(state.generation, 2);
+}
+
+#[test]
+fn host_input_timeout_distinguishes_a_claimed_wheel_from_a_queued_one() {
+    use cavetto_scene_mutation::ui_backend::UiInputPermit;
+
+    let driver = WebProxyHostDriver {
+        project: None,
+        build_profile: "web-wasi-debug".into(),
+        shared: Arc::new((Mutex::new(SharedWebState::default()), Condvar::new())),
+        cmd_notify: Arc::new(Notify::new()),
+        framework: "foundation".into(),
+        session_id: "test".into(),
+        process_id: "test".into(),
+    };
+    let wheel = || json!({"action":"scroll", "scrollDelta":[0,-120]});
+    let (lock, cv) = &*driver.shared;
+    std::thread::scope(|scope| {
+        let first =
+            scope.spawn(|| driver.queue_and_wait("host_input", wheel(), Duration::from_secs(8)));
+        let mut state = lock.lock();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while state.pending_cmds.is_empty() {
+            assert!(!cv.wait_until(&mut state, deadline).timed_out());
+        }
+        // Claim only the first command, as /bridge/poll does, and withhold its result.
+        let claimed = state.pending_cmds.pop_front().unwrap();
+        state.in_flight.insert(claimed.cmd_id.clone());
+        drop(state);
+
+        let queued = driver.queue_and_wait("host_input", wheel(), Duration::ZERO);
+        assert_eq!(queued.unwrap_err(), UiInputPermit::EXPIRED);
+        assert!(lock.lock().pending_cmds.is_empty());
+        assert_eq!(first.join().unwrap().unwrap_err(), UiInputPermit::UNKNOWN);
+
+        let late = BridgeCmdResult {
+            cmd_id: claimed.cmd_id,
+            ok: true,
+            error: None,
+            data: json!({}),
+        };
+        let mut state = lock.lock();
+        assert!(!state.accept_result(
+            &cavetto_runtime::InspectorRegistry::new(),
+            late,
+            "late".into()
+        ));
+        assert!(
+            state.pending_cmds.is_empty()
+                && state.in_flight.is_empty()
+                && state.cmd_results.is_empty()
+        );
+    });
 }
 
 #[test]

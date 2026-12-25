@@ -1,13 +1,15 @@
 """Stage the standard suite's interactive Settings/UI Kit packages from a release build."""
 import argparse
+import os
 from pathlib import Path
 import shutil
+import stat
 import tempfile
 
 if __package__:
-    from .package_core import DESKTOP, WEB_ASSETS, stage_web_assets, verified_bundle
+    from .package_core import DESKTOP, WEB_ASSETS, stage_web_assets, verified_bundle, web_bridge_platform
 else:
-    from package_core import DESKTOP, WEB_ASSETS, stage_web_assets, verified_bundle
+    from package_core import DESKTOP, WEB_ASSETS, stage_web_assets, verified_bundle, web_bridge_platform
 
 
 # Only these bundles start independently. Foundation components run together
@@ -26,7 +28,7 @@ esac
 exec ./cavetto-dev-host --bundle "dist/$bundle.debug.js" --framework solid --profile release
 '''
 WINDOWS = r'''@echo off
-setlocal
+setlocal DisableDelayedExpansion
 set "bundle=settings-solid"
 if "%~1"=="" goto launch
 if /i "%~1"=="solid" goto launch
@@ -42,9 +44,10 @@ echo Usage: %~nx0 [solid^|redux^|uikit] 1>&2
 exit /b 2
 :launch
 "%~dp0cavetto-dev-host.exe" --bundle "%~dp0dist\%bundle%.debug.js" --framework solid --profile release
+exit /b %errorlevel%
 '''
 WEB = '''#!/usr/bin/env python3
-"""Run the Linux x86_64 Web Preview bridge on loopback."""
+"""Run the @PLATFORM@ Web Preview bridge on loopback."""
 import argparse
 import os
 from pathlib import Path
@@ -59,6 +62,16 @@ print(f"Open http://127.0.0.1:{args.port}/", flush=True)
 os.execl("./cavetto-web-bridge", "cavetto-web-bridge", "--web-listen", f"127.0.0.1:{args.port}",
          "--bundle", "dist/settings-solid.debug.js")
 '''
+
+
+def _required_file(path: Path, executable: bool = False) -> None:
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError(f"Expected a regular non-empty file: {path}")
+    if info.st_size == 0:
+        raise ValueError(f"Expected a non-empty regular file: {path}")
+    if executable and os.name != "nt" and not (info.st_mode & 0o111):
+        raise ValueError(f"Expected an executable file on Unix: {path}")
 
 
 def stage(target: str, dest: Path, source: Path = Path(".")) -> None:
@@ -80,9 +93,6 @@ def stage(target: str, dest: Path, source: Path = Path(".")) -> None:
         if target == "web":
             names = ["cavetto-web-bridge"]
             stage_web_assets(source, root)
-            filename, text = "serve-web.py", WEB
-            hint = ("Web Preview for Linux x86_64. Run python3 serve-web.py [port] and open the printed URL.\n"
-                    "Keep the local bridge running. Static file hosting alone cannot serve this preview.\n")
         elif target in DESKTOP:
             ext = ".exe" if target == "windows" else ""
             names = ["cavetto-dev-host" + ext, "cavetto-dev" + ext]
@@ -92,7 +102,14 @@ def stage(target: str, dest: Path, source: Path = Path(".")) -> None:
         else:
             raise ValueError(f"Unknown target {target}")
         for name in names:
-            shutil.copy2(source / "target/release" / name, root)
+            binary = source / "target/release" / name
+            _required_file(binary, executable=target != "windows")
+            shutil.copy2(binary, root)
+        if target == "web":
+            platform = web_bridge_platform(root / "cavetto-web-bridge")
+            filename, text = "serve-web.py", WEB.replace("@PLATFORM@", platform)
+            hint = (f"Web Preview for {platform}. Run python3 serve-web.py [port] and open the printed URL.\n"
+                    "Keep the local bridge running. Static file hosting alone cannot serve this preview.\n")
         launcher = root / filename
         launcher.write_bytes(text.encode("utf-8"))
         launcher.chmod(0o755)

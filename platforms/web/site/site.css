@@ -58,6 +58,13 @@ button:focus-visible { outline: 2px solid white; outline-offset: 4px; }
 }
 #package-review::backdrop, #installed-app::backdrop { background: rgb(0 0 0 / 65%); }
 #package-review h2, #installed-app h2 { margin: 0; font-size: 1.3rem; }
+#package-list article { margin-top: 1rem; border-top: 1px solid #565a55; overflow-wrap: anywhere; }
+#package-list h3 { margin: .8rem 0 .25rem; font-size: 1rem; }
+#package-list p { margin: 0 0 .7rem; color: #caccbe; }
+#package-list div { display: flex; flex-wrap: wrap; gap: .5rem; }
+#package-list button, #package-cancel { background: #484b46; color: inherit; font-size: .9rem; }
+#package-list button[data-action="delete"] { color: #ffc2b5; }
+#package-confirm[data-action="delete"] { background: #ffc2b5; }
 #package-review dt { margin-top: .6rem; color: #caccbe; }
 #package-review dd { margin: 0; font: .95rem/1.4 monospace; overflow-wrap: anywhere; }
 #package-review footer, #installed-app footer { display: flex; flex-wrap: wrap; gap: .75rem; justify-content: end; }
@@ -76,3 +83,8 @@ button:focus-visible { outline: 2px solid white; outline-offset: 4px; }
 #installed-app h2 { overflow-wrap: anywhere; }
 #installed-app p { color: #caccbe; font-size: .9rem; overflow-wrap: anywhere; }
 #installed-app iframe { height: min(54vh, 32rem); }
+
+/* Rune owns the access action in Files. The host owns its consent dialog. */
+#files-location > section { position: fixed; padding: 0 !important; }
+#files-location > section > :not(dialog) { display: none; }
+#files-location dialog::backdrop { background: rgb(0 0 0 / 65%); }

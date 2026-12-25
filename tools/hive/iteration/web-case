@@ -1,0 +1,12 @@
+#!/bin/bash
+set -e
+label=$1;name=$2;shift 2
+rc=0
+"$I/run" dx bash -s -- "$label" "$name" "$@" >"$E/$label.log" 2>&1 <<'INNER' || rc=$?
+set -euo pipefail
+label=$1;name=$2;shift 2
+timeout -k 10s 600s python3 -B -u "tools/e2e/run-web-$name.py" --out "/tmp/$label" "$@"
+INNER
+"$I/run" docker cp "cavetto-p0:/tmp/$label" "$I/$label" || true
+echo "$label $rc";tail -4 "$E/$label.log"|cut -c1-200
+exit "$rc"

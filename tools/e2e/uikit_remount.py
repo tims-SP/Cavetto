@@ -12,9 +12,11 @@ from PIL import Image, ImageChops
 
 if __package__:
     from .uikit_anchors import click_at, press_point
+    from .uikit_remount_trace import MotionArchive
     from .uikit_viewport import uikit_frame
 else:
     from uikit_anchors import click_at, press_point
+    from uikit_remount_trace import MotionArchive
     from uikit_viewport import uikit_frame
 
 
@@ -64,11 +66,16 @@ def check_graph(graph, mounted):
     return {"groups": groups, "identities": identities, "tracks": [t["track_id"] for t in tracks]}
 
 
-def check_transition(frame, endpoints, active):
+def check_transition(frame, endpoints, active, *, archive=None, stage=None):
     view = frame["snapshot"]
     proxies = frame["presentation"]["proxies"]
-    require(view["clock_mode"] == "deterministic_test" and view["trace_dropped_events"] == 0
-            and len(view["sessions"]) == 1, "Missing or duplicated controlled transition")
+    require(view["clock_mode"] == "deterministic_test" and len(view["sessions"]) == 1,
+            "Missing or duplicated controlled transition")
+    if archive is None:
+        require(type(view["trace_dropped_events"]) is int and view["trace_dropped_events"] == 0,
+                "Motion trace overwritten in a v1 remount")
+    else:
+        archive.record(stage, view, endpoints)
     session = view["sessions"][0]
     require(session["shared_id"] == "showcase-hero"
             and session["session_id"] == "showcase-hero-transition"
@@ -160,7 +167,8 @@ def check_action_frames(rows, actions, target):
         previous = retired
 
 
-def run_remount(cycles, window, browser, rpc, reject, switch, act, live_draw, capture, directory, rss_kib):
+def run_remount(cycles, window, browser, rpc, reject, switch, act, live_draw, capture, directory, rss_kib,
+                *, archive_motion_trace=False):
     def observe(name, *, after=0, width=None, present=True):
         deadline = time.monotonic() + 12
         while time.monotonic() < deadline:
@@ -214,6 +222,7 @@ def run_remount(cycles, window, browser, rpc, reject, switch, act, live_draw, ca
         row["captures"][stage] = {"file": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
         return path
 
+    archive = MotionArchive(rpc) if archive_motion_trace else None
     permissions = grants()
     rows = []
     rpc("clock", "mode", "deterministic_test")
@@ -238,17 +247,20 @@ def run_remount(cycles, window, browser, rpc, reject, switch, act, live_draw, ca
         require(prior["render_path"]["drawn_live_proxies"] == 0, "Unexpected prior proxy")
         row["hero_click"] = press("showcase-shared-toggle-btn")
         live, _ = observe("showcase-shared-toggle-btn", after=toggled)
-        row["active"] = check_transition(rpc("clock", "advance", "60"), endpoints, True)
+        row["active"] = check_transition(rpc("clock", "advance", "60"), endpoints, True,
+                                         archive=archive, stage="active")
         painted = live_draw(prior)
         require(painted["revision"] >= live, "A different revision painted the proxy")
         check_proxy_pixels(row["active"], image("hero"))
         switch("tab-overlays-btn", "showcase-overlays-panel")
         gone, _ = observe(BOX, after=live, present=False)
         row["unmounted"] = check_graph(rpc("motion", "graph")["graph"], False)
-        row["evicted"] = check_transition(rpc("motion", "snapshot"), endpoints, False)
+        row["evicted"] = check_transition(rpc("motion", "snapshot"), endpoints, False,
+                                         archive=archive, stage="evicted")
         row["box_removed"] = source(BOX, None)
         row["rejected"] = [reject("showcase-animated-toggle-btn")]
-        check_transition(rpc("clock", "advance", "1500"), endpoints, False)
+        check_transition(rpc("clock", "advance", "1500"), endpoints, False,
+                         archive=archive, stage="settled")
         retired = rpc("render", "stats")
         require(retired["render_path"]["drawn_live_proxies"] == 0 and retired["revision"] == gone
                 and retired["drawn_frames"] > painted["drawn_frames"], "Detached proxy remained visible")
@@ -273,6 +285,9 @@ def run_remount(cycles, window, browser, rpc, reject, switch, act, live_draw, ca
         row["dialog_delta_pixels"] = dialog_contrast(dialog["bounds"], open_path, image("closed"))
         row["revisions"] = [before, toggled, live, gone, opened, closed]
         require(grants() == permissions, "Unexpected permission change during remount")
+        if archive is not None:
+            check_transition(rpc("motion", "snapshot"), endpoints, False, archive=archive, stage="closed")
+            row["trace"] = archive.save(directory, i + 1)
         row["client_tree_rss_kib"] = rss_kib()
         require(row["client_tree_rss_kib"], "Client disappeared while sampling resident memory")
         rows.append(row)

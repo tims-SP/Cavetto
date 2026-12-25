@@ -10,7 +10,10 @@ use rune::{col, row, text, Color, El, ScrollSpec, TextStyle, Tx};
 use serde_json::Value;
 
 mod custom_paint;
+#[cfg(test)]
+mod message_scroll_tests;
 mod rounded_clip;
+pub(super) use rounded_clip::{if_inside_rounded_clips, rounded_clips};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Type {
@@ -280,7 +283,15 @@ fn element(
             NodeCategory::Scroll | NodeCategory::VirtualList | NodeCategory::Textarea
         )
     {
-        el = el.scroll(ScrollSpec::default());
+        el = if !projecting
+            && category == NodeCategory::Scroll
+            && node.attrs.get("data-message-scroller").and_then(Value::as_bool) == Some(true)
+        {
+            // Let Rune use the same live layout for tail following and the reading anchor.
+            el.scroll(ScrollSpec::stick_bottom()).scroll_anchor()
+        } else {
+            el.scroll(ScrollSpec::default())
+        };
         if view.scene.has_listener(id, "scroll") {
             el = el.on_scroll_offset_state(move |s: &mut RuneView, pos, tx| {
                 tx.live_only();
@@ -454,7 +465,11 @@ fn decorate(view: &RuneView, mut el: El, v: &VisualProps, recipe: &StyleRecipe) 
     el
 }
 
-fn subtree_transform(view: &RuneView, el: El, t: Transform2DSpec) -> El {
+fn subtree_transform(view: &RuneView, el: El, mut t: Transform2DSpec) -> El {
+    // Reduce only this paint sample. Converting many turns to f32 radians
+    // first can move an exact quarter turn outside Rune's CPU tolerance.
+    t.rotate_deg %= 360.;
+
     // Test skew * scale before the CPU fallback drops either component.
     // Neither rotation nor the pivot or translation affects invertibility.
     let sx = t.skew_x_deg.to_radians().tan();

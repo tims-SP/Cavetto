@@ -1,14 +1,24 @@
 //! Spec: docs/product/features/FTR-ECO-003-article-save.md (FTR-ECO-003)
-//! Only the bundled desktop Reader may change its default source. A session
+//! Only the bundled Reader may change its default source. A session
 //! override has its own position and never reads the saved feed into its VM.
 mod upgrade;
+mod opml;
+mod request;
+mod resources;
+mod session;
+pub use request::FeedRequest;
+use request::Intent;
+pub(super) use session::Feed;
+pub use resources::ResourceEvent;
+#[cfg(target_os = "linux")]
+mod persistence;
 
 use super::{
     sha256_hex, storage, workspace::Section, Action, Article, Core, HostEvent, Runtime, Subject,
-    Workspace, READER,
+    Target, Workspace, READER,
 };
 use cavetto_core::{
-    file_import::{feed_limit, LibraryAction, LibraryError, LibraryRequest, LibraryResult},
+    file_import::{LibraryError, LibraryRequest, LibraryResult},
     install::InstallReview,
 };
 use cavetto_scene_mutation::contract::EventPhase;
@@ -17,6 +27,7 @@ use std::{io::Write, path::Path};
 
 const FILE: &str = "reader-feed.xml";
 const DENIED: &str = "reader request expired or unavailable";
+const ONLINE_UNAVAILABLE: &str = "Online subscriptions are unavailable in this Host build.";
 const STORAGE: &str = "Could not save this feed. Check your profile and available space.";
 const CHANGED: &str = "The saved feed changed. Reopen Cavetto before choosing another file.";
 
@@ -27,23 +38,6 @@ enum Source {
     Welcome,
     Local,
     Unavailable,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Intent {
-    Review,
-    Confirm,
-    Cancel,
-    Open,
-}
-
-/// A one-use intent bound to one live Reader and one painted revision. Only
-/// the native input dispatcher can complete it after checking OS provenance.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct FeedRequest {
-    intent: Intent,
-    caller: Subject,
-    revision: u64,
 }
 
 enum Status {
@@ -57,51 +51,21 @@ impl From<&str> for Status {
     }
 }
 
-pub(super) struct Feed {
-    pub(super) pending_title: Option<String>,
-    source: Source,
-    revision: u32,
-    digest: Option<String>,
-    request: Option<LibraryRequest>,
-    review: Option<InstallReview>,
-    status: Option<Status>,
+// The host owns UIKit and its cancellation handle. Dropping the poll closure
+// retires that handle, including while the main queue is acquiring a presenter.
+#[cfg(any(target_os = "ios", test))]
+pub type ReaderPoll = Box<dyn FnMut(&Core) -> Result<Option<LibraryResult>, LibraryError> + Send>;
+
+#[cfg(any(target_os = "ios", test))]
+type ReaderPicker = Box<dyn Fn(&Core, &Subject, u64) -> Result<ReaderPoll, LibraryError> + Send + Sync>;
+
+enum Selection {
+    System(LibraryRequest),
+    #[cfg(any(target_os = "ios", test))]
+    Reader(ReaderPoll),
 }
 
 impl Feed {
-    pub(super) fn new(default_feed: bool) -> Self {
-        Self {
-            pending_title: None,
-            source: if default_feed {
-                Source::Welcome
-            } else {
-                Source::Session
-            },
-            revision: 0,
-            digest: None,
-            request: None,
-            review: None,
-            status: None,
-        }
-    }
-
-    pub(super) fn session_only(&self) -> bool {
-        self.source == Source::Session
-    }
-
-    pub(super) fn selecting(&self) -> bool {
-        self.request.is_some()
-    }
-
-    pub(super) fn busy(&self) -> bool {
-        self.selecting() || self.review.is_some()
-    }
-
-    pub(super) fn dismiss(&mut self) {
-        self.request = None;
-        self.review = None;
-        self.status = Some("Selection cancelled. Your reading list is unchanged.".into());
-    }
-
     pub(super) fn restore(&mut self, core: &Core, owner: &Subject, articles: &mut Vec<Article>) {
         if self.session_only() {
             return;
@@ -110,30 +74,44 @@ impl Feed {
             self.source = Source::Legacy;
             return;
         }
-        if !upgrade::matches_role(core, owner, 2) {
+        if !upgrade::local_files(core, owner) {
             self.source = Source::Unavailable;
             return;
         }
-        let bytes = core.data_dir(owner).and_then(|dir| {
-            storage::read_index(&dir.join(FILE), storage::LIMIT).map_err(|_| STORAGE.into())
-        });
-        match bytes {
-            Ok(None) => {}
-            Err(_) => {
-                self.source = Source::Unavailable;
-                self.status =
-                    Some("Cannot read your saved feed. Check Reader storage access.".into());
+        if let Ok(dir) = core.data_dir(owner) { self.opml.restore(&dir); }
+        const READ: &str = "Cannot read your saved feed. Check Reader storage access.";
+        let saved = core.data_dir(owner).map_err(|_| READ).and_then(|dir| {
+            #[cfg(target_os = "linux")]
+            {
+                persistence::FeedFile::new(&dir).load()
             }
-            Ok(Some(bytes)) => {
-                self.digest = Some(sha256_hex(&bytes));
-                match storage::parse_selected_feed(&bytes) {
-                    Ok(selected) => {
-                        *articles = selected;
-                        self.source = Source::Local;
+            #[cfg(not(target_os = "linux"))]
+            {
+                storage::read_index(&dir.join(FILE), storage::LIMIT)
+                    .map(|bytes| (bytes, None::<&'static str>))
+                    .map_err(|_| READ)
+            }
+        });
+        match saved {
+            Err(error) => {
+                self.source = Source::Unavailable;
+                self.status = Some(error.into());
+            }
+            Ok((bytes, notice)) => {
+                if let Some(bytes) = bytes {
+                    self.digest = Some(sha256_hex(&bytes));
+                    match storage::parse_selected_feed(&bytes) {
+                        Ok(selected) => {
+                            *articles = selected;
+                            self.source = Source::Local;
+                        }
+                        Err(_) => {
+                            self.status = Some("The saved feed is damaged. Opening a valid file keeps a recovery copy.".into());
+                        }
                     }
-                    Err(_) => {
-                        self.status = Some("The saved feed is damaged. Opening a valid file keeps a recovery copy.".into());
-                    }
+                }
+                if let Some(notice) = notice {
+                    self.status = Some(notice.into());
                 }
             }
         }
@@ -141,41 +119,51 @@ impl Feed {
 
     // Check the exact bytes seen at load time. Preserve an unreadable XML
     // document in the same private directory before a user replaces it.
-    fn commit(&mut self, dir: &Path, bytes: &[u8]) -> Result<(), &'static str> {
+    fn commit(&mut self, dir: &Path, bytes: &[u8]) -> Result<Option<&'static str>, &'static str> {
         // Session-local marker only. Never expose source paths, content
         // fingerprints or the filename to a provider.
-        let path = dir.join(FILE);
-        let last = storage::read_index(&path, storage::LIMIT).map_err(|_| STORAGE)?;
+        #[cfg(target_os = "linux")]
+        let source = persistence::FeedFile::new(dir);
+        #[cfg(target_os = "linux")]
+        let last = source.prepare()?;
+        #[cfg(not(target_os = "linux"))]
+        let last = storage::read_index(&dir.join(FILE), storage::LIMIT).map_err(|_| STORAGE)?;
         if last.as_deref().map(sha256_hex) != self.digest {
             return Err(CHANGED);
         }
         // A retry of the verified local copy must not replace the file or
         // reset the Reader cursor. Always check for external edits first.
         if self.source == Source::Local && last.as_deref() == Some(bytes) {
-            return Ok(());
+            return Ok(None);
         }
         let revision = self.revision.checked_add(1).ok_or(STORAGE)?;
         if self.source == Source::Welcome {
-            if let Some(previous) = last {
-                let backup = dir.join(format!("reader-recovery-{}.xml", sha256_hex(&previous)));
+            if let Some(previous) = last.as_deref() {
+                let backup = dir.join(format!("reader-recovery-{}.xml", sha256_hex(previous)));
                 let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|_| STORAGE)?;
-                tmp.write_all(&previous).map_err(|_| STORAGE)?;
+                tmp.write_all(previous).map_err(|_| STORAGE)?;
                 tmp.as_file().sync_all().map_err(|_| STORAGE)?;
                 if tmp.persist_noclobber(&backup).is_err()
                     && storage::read_index(&backup, storage::LIMIT)
                         .map_err(|_| STORAGE)?
                         .as_deref()
-                        != Some(previous.as_slice())
+                        != Some(previous)
                 {
                     return Err(STORAGE);
                 }
             }
         }
-        storage::write_private(&path, bytes).map_err(|_| STORAGE)?;
+        #[cfg(target_os = "linux")]
+        let notice = source.replace(last.as_deref(), bytes)?;
+        #[cfg(not(target_os = "linux"))]
+        let notice = {
+            storage::write_private(&dir.join(FILE), bytes).map_err(|_| STORAGE)?;
+            None
+        };
         self.source = Source::Local;
         self.revision = revision;
         self.digest = Some(sha256_hex(bytes));
-        Ok(())
+        Ok(notice)
     }
 }
 
@@ -185,7 +173,7 @@ impl Workspace {
     }
 
     fn can_select_feed(&self) -> bool {
-        self.dashboard.provider_management()
+        (self.dashboard.has_native_picker() || cfg!(target_os = "android"))
             && matches!(self.feed.source, Source::Welcome | Source::Local)
             && self
                 .core
@@ -193,15 +181,60 @@ impl Workspace {
                 .is_ok_and(|support| support.select_file)
     }
 
+    /// Install the product window's Reader-only route before the first frame.
+    /// Explicit feed overrides, developer hosts and other apps never opt in.
+    #[cfg(any(target_os = "ios", test))]
+    pub fn bind_ios_reader(
+        &mut self,
+        runtime: &mut Runtime,
+        begin: impl Fn(&Core, &Subject, u64) -> Result<ReaderPoll, LibraryError> + Send + Sync + 'static,
+    ) -> Result<(), String> {
+        if self.feed.session_only() || self.feed.ios_picker.is_some() {
+            return Err(DENIED.into());
+        }
+        let owner = &self.apps[&READER].subject;
+        if !upgrade::local_files(&self.core, owner) {
+            return Ok(());
+        }
+        #[cfg(target_os = "ios")]
+        if self.core.bind_coordinated_picker(owner).is_err() {
+            return Ok(());
+        }
+        self.feed.ios_picker = Some(Box::new(begin));
+        self.refresh_reader_appearance(runtime)?;
+        self.publish(runtime)
+    }
+
+    fn can_open_feed(&self) -> bool {
+        #[cfg(any(target_os = "ios", test))]
+        if self.feed.ios_picker.is_some() {
+            let owner = &self.apps[&READER].subject;
+            return matches!(self.feed.source, Source::Welcome | Source::Local)
+                && upgrade::local_files(&self.core, owner)
+                && self.core.library_support(owner).is_ok();
+        }
+        self.can_select_feed()
+    }
+
     fn can_upgrade_reader(&self) -> bool {
-        self.feed.source == Source::Legacy
-            && self.dashboard.provider_management()
-            && self.dashboard.has_native_picker()
+        if self.feed.source != Source::Legacy {
+            return false;
+        }
+        if self.dashboard.android_connections() {
+            // v1 doesn't declare file.picker. Check the Android host route
+            // without consulting v1's capability grant or opening a dialog.
+            #[cfg(target_os = "android")]
+            return cavetto_capability_gateway::FileDialog::system_support().select_file;
+            #[cfg(all(test, target_os = "linux"))]
+            return self.feed.android_picker_ready.unwrap_or(false);
+        }
+        self.dashboard.provider_management() && self.dashboard.has_native_picker()
     }
 
     pub(super) fn feed_state(&self) -> Value {
-        let can_open = self.can_select_feed();
-        let upgrade = if self.can_upgrade_reader() {
+        let can_open = self.can_open_feed();
+        let resources = self.can_update_resources();
+        let upgrade = if resources || self.can_upgrade_reader() {
             Some(if self.feed.review.is_some() {
                 "confirm"
             } else {
@@ -217,10 +250,12 @@ impl Workspace {
         };
         let notice = if self.feed.session_only() {
             "This launch uses the specified feed. It won’t change your saved reading list."
-        } else if upgrade.is_some() {
+        } else if upgrade.is_some() && !resources {
             "Local files require a Reader update. Review the change before enabling file selection."
         } else if can_open {
             "Choose one RSS or Atom file (.xml, .rss, .atom) up to 2 MiB. Reader keeps a private copy. Reopen a file to refresh it."
+        } else if cfg!(target_os = "ios") {
+            "File selection is unavailable. You can still read your current articles."
         } else {
             "File selection is unavailable. Check desktop permissions and your system file chooser."
         };
@@ -229,116 +264,42 @@ impl Workspace {
             Some(Status::SelectionError(error)) => (None, Some(selection_code(*error))),
             None => (None, None),
         };
-        json!({"source":source, "revision":self.feed.revision, "canOpen":can_open, "notice":notice,
-            "titleAnchor":self.title_anchor(),
-            "pending":self.feed.selecting(), "status":status, "selectionError":selection_error, "upgrade":upgrade})
-    }
-
-    fn accepts_feed_intent(&self, intent: Intent) -> bool {
-        self.reader_active()
-            && self.dashboard.provider_management()
-            && !self.saving()
-            && self.picker.is_none()
-            && self.library.request.is_none()
-            && !self.feed.selecting()
-            && !self.access.reviewing()
-            && self.apps[&READER].subject.is_live()
-            && match intent {
-                Intent::Open => self.can_select_feed(),
-                _ => {
-                    self.can_upgrade_reader()
-                        && (intent == Intent::Review) == self.feed.review.is_none()
-                }
-            }
-    }
-
-    pub(super) fn reader_request(
-        &self,
-        owner: usize,
-        event: &HostEvent,
-        action: &Action,
-    ) -> Result<Option<FeedRequest>, String> {
-        let (intent, button) = match action {
-            Action::OpenFeed {} => (Intent::Open, "reader-open-feed"),
-            Action::ReviewFeedUpdate {} => (Intent::Review, "reader-feed-upgrade"),
-            Action::ConfirmFeedUpdate {} => (Intent::Confirm, "reader-feed-confirm"),
-            Action::CancelFeedUpdate {} => (Intent::Cancel, "reader-feed-cancel"),
-            _ => return Ok(None),
-        };
-        let node = self.scene.node(event.target_node_id).ok_or(DENIED)?;
-        if owner != READER
-            || event.event_type != "click"
-            || event.phase != EventPhase::Target
-            || event.origin_node_id.is_some()
-            || !self.scene.matches_surface_control(
-                event.target_node_id,
-                button,
-                event.scene_revision,
-            )
-            || node.name != "button"
-            || node.attrs.get("disabled").and_then(Value::as_bool) == Some(true)
-            || !self.accepts_feed_intent(intent)
-        {
-            return Err(DENIED.into());
-        }
-        Ok(Some(FeedRequest {
-            caller: self.apps[&READER].subject.clone(),
-            intent,
-            revision: self.scene.revision().checked_add(1).ok_or(DENIED)?,
-        }))
-    }
-
-    /// Consume one authenticated native gesture. Reviewing an update does
-    /// not open a file or ask the OS for access to any directory.
-    ///
-    /// # Errors
-    /// Rejects stale, foreign or unavailable requests and failed transitions.
-    pub fn apply_feed_request(
-        &mut self,
-        runtime: &mut Runtime,
-        request: FeedRequest,
-    ) -> Result<(), String> {
-        if request.revision != self.scene.revision()
-            || request.caller != self.apps[&READER].subject
-            || !self.accepts_feed_intent(request.intent)
-        {
-            return Err(DENIED.into());
-        }
-        match request.intent {
-            Intent::Open => {
-                self.feed.status = Some(
-                    match self
-                        .core
-                        .begin_library_request(&request.caller, LibraryAction::ReadOnly(feed_limit))
-                    {
-                        Ok(dialog) => {
-                            self.feed.request = Some(dialog);
-                            "Select one file in the system dialog.".into()
-                        }
-                        Err(error) => Status::SelectionError(error),
-                    },
-                );
-            }
-            Intent::Review => self.review_reader(),
-            Intent::Confirm => self.upgrade_reader(runtime)?,
-            Intent::Cancel => self.feed.dismiss(),
-        }
-        self.refresh_reader_appearance(runtime)?;
-        self.publish(runtime)
+        let mut state = json!({"source":source, "revision":self.feed.revision, "canOpen":can_open, "notice":notice,
+            "titleAnchor":self.title_anchor(), "opml":self.feed.opml.state(self.can_select_feed()),
+            "pending":self.feed.selecting(), "saveBusy":self.saving(), "status":status, "selectionError":selection_error,
+            "upgrade":upgrade, "upgradeTo":upgrade.map(|_| if resources { 3 } else { 2 })});
+        self.project_resource_review(&mut state);
+        state
     }
 
     pub(super) fn poll_feed(&mut self, runtime: &mut Runtime) -> Result<bool, String> {
         let Some(request) = self.feed.request.as_mut() else {
             return Ok(false);
         };
-        let outcome = self.core.poll_library_request(request);
+        let outcome = match request {
+            Selection::System(dialog) => self.core.poll_library_request(dialog),
+            #[cfg(any(target_os = "ios", test))]
+            Selection::Reader(poll) => poll(&self.core),
+        };
         if matches!(outcome, Ok(None)) {
             return Ok(false);
         }
         self.feed.request = None;
+        if self.feed.opening_opml {
+            match outcome {
+                Ok(Some(LibraryResult::Selected(document))) if self.reader_active() && self.can_select_feed() => {
+                    if let Err(error)=self.feed.opml.preview(document.as_bytes()) {self.feed.opml.fail(error);}
+                }
+                Ok(Some(LibraryResult::Cancelled)) => self.feed.opml.cancel(),
+                _ => self.feed.opml.fail("Could not open OPML. Choose a UTF-8 .opml file up to 2 MiB and retry.".into()),
+            }
+            self.feed.status=None;
+            self.refresh_reader_appearance(runtime)?;
+            return Ok(true);
+        }
         let status = match outcome {
             Ok(Some(LibraryResult::Selected(document)))
-                if self.reader_active() && self.can_select_feed() =>
+                if self.reader_active() && self.can_open_feed() =>
             {
                 Status::Message(
                     self.replace_feed(document.as_bytes())
@@ -361,7 +322,7 @@ impl Workspace {
             return Err(DENIED.into());
         }
         let owner = &self.apps[&READER].subject;
-        if !upgrade::matches_role(&self.core, owner, 2) {
+        if !upgrade::local_files(&self.core, owner) {
             return Err(DENIED.into());
         }
         let dir = self.core.data_dir(owner).map_err(|_| STORAGE)?;
@@ -380,14 +341,17 @@ impl Workspace {
             }
             self.feed.commit(&dir, bytes)
         })();
-        if let Err(error) = selected {
-            for resource in &staged {
-                if !self.resources.contains(resource) {
-                    let _ = self.core.exchange().unpublish(owner, resource);
+        let notice = match selected {
+            Ok(notice) => notice,
+            Err(error) => {
+                for resource in &staged {
+                    if !self.resources.contains(resource) {
+                        let _ = self.core.exchange().unpublish(owner, resource);
+                    }
                 }
+                return Err(error.into());
             }
-            return Err(error.into());
-        }
+        };
         // Core exclusively owns this generation throughout the transition.
         // Old Board references remain stored, but no stale bytes or leases do.
         for old in &self.resources {
@@ -397,7 +361,9 @@ impl Workspace {
         }
         self.articles = next;
         self.resources = staged;
-        Ok(if self.articles.len() == 1 {
+        Ok(if let Some(notice) = notice {
+            notice.into()
+        } else if self.articles.len() == 1 {
             "Opened one article. A private copy is saved.".into()
         } else {
             format!(

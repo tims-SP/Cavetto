@@ -1,0 +1,2 @@
+# For the complete offline suite (image inspection fixtures).
+Pillow>=10.4

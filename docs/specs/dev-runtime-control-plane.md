@@ -22,6 +22,18 @@
 - 原生控制命令在窗口首次修改状态前检查本次请求的截止时间。`HOST_ACTION_EXPIRED` 表示超时已取消，窗口不会补执行该输入。`HOST_ACTION_RESULT_UNKNOWN` 表示窗口已接受操作，调用方尚未确认结果。两种情况都先重新观察当前代次和控件状态，禁止自动重放。真实用户的输入不使用控制命令的时限。
 - **实测身份**。`session.status` 的 `data.target`、`debug.targets.list` 的每个目标、CLI `engine` 的 `data` 分开报告 `backend` 与 `execution_mode`。Rune 使用 `rune`。原生窗口、原生无窗口和浏览器 Worker 分别报告 `native-window`、`native-headless` 和 `web-wasi-worker`。无窗口测试不能代替窗口验收。标准套件 `cavetto-standard-suite/v2` 从目标读取这两项，命令行期望值只作断言。
 
+#### 从工具清单发起查询
+
+本地 stdio 和已认证的 HTTPS 客户端通过 `tools/list` 取得[同一份工具清单](../../crates/cavetto-dev-mcp/src/lib.rs::mcp_tools_manifest)。在源码根运行 `cargo run --locked -q -p cavetto-dev-mcp --example manifest` 也能离线查看其 `result`。先读取目标工具的 `inputSchema`，再用 `tools/call` 传入 `arguments`。例如，先用 `ui.observe` 找到当前界面中的控件，将示例中的 `save-note` 换成它的实际 ID。
+
+~~~json
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ui.query","arguments":{"rootId":"save-note","maxDepth":0,"testId":"save-note","limit":1}}}
+~~~
+
+这里 `maxDepth: 0` 只查指定根节点。读取 `result.isError` 后再核对 `result.structuredContent.data.totalMatches` 和 `matches`。`testId` 与 `test_id` 是同一字段的两种拼写，选其一。若另外传入非空值的 `id`，查询按 `id` 匹配。
+
+清单描述输入形状，运行时仍会按当前目标、角色和租约裁决每次操作。显式传入的有效 `leaseEpoch` 由 MCP 适配器放入请求信封。没有业务参数的工具也允许该字段。修改运行预算时，`runtime.budgets.set` 先校验整次提交，再一起应用，省略或传 `null` 的字段保留原值。可用 `runtime.budgets.get` 在失败后核对原预算。
+
 ### 1.1 Linux 与 Web Preview 并行开发
 
 若 [Web Preview 启动页](../../platforms/web/cavetto-web-runtime.html)提示连接失败，请先确认本地预览进程仍在运行。提示 JavaScript 模块、Rune WebAssembly、SpiderMonkey WebAssembly 或 Worker 加载失败时，请检查开发包文件是否完整且版本匹配。修复后在原地址选择 **Try again**。同一地址只能有一个活动控制页，先关闭占用它的标签页再重试。页面出现背景或空画布时应用可能仍在启动，须等到应用内容绘制、预览控件启用后再操作。
@@ -78,6 +90,8 @@ ready=.cavetto/web-runtime-ready.json
 - **运行边界**。预览服务只绑定开发机回环地址。页面凭据与 CLI 控制凭据分离，Worker 不接收页面凭据。测试专用的 `--enable-preview-tests` 仅开放受限的本地验证命令。验收应分别记录浏览器版本、绘制结果、实际输入和持久化结果。Web 正式部署还需单独验收。
 
 在顶层预览页运行[订阅文件示例](../../packages/cavetto-sdk/README.md#打开本地订阅文件)时，[页面](../../platforms/web/cavetto-local-file.js::fileGesture)先显示开发工具核验的接收应用 ID 和读取范围，默认焦点在 **Cancel**。确认接收应用后选择 **Choose file…**，再用浏览器选择一份 RSS 或 Atom。[本机桥](../../crates/cavetto-dev-host/src/bin/cavetto-web-bridge/project/picker.rs)在内存中检查文件，并在交付前复核[单次授权](../../crates/cavetto-capability-gateway/src/file_dialog.rs::WebSelection)。桥不保存原文或路径。应用成功后收到文件的完整文本，请勿选择不应交给它的文件。
+
+选定文件后，工程选择器的本地读取最多等待 6.5 秒；超时返回 `TIMEOUT` 并撤销该次选择。用户可重新发起选择，无需重开页面；旧读取迟到时不会交付内容或完成旧授权。此边界不缩短浏览器文件对话框的选择时间。可用 `python3 tools/e2e/run-web-preview-picker-read-recovery.py --out <独立证据目录>` 复验真实 Chromium 中的读取失败、超时、迟到与再选；该专项使用模拟桥回执，不代表完整 Preview 验收。
 
 若提示 Worker 不支持选择器，请更新整套 Web Preview 开发包。用[独立工程测试](../../tools/e2e/run-web-picker.py)可复验授权、取消、格式拒绝和重载期间的隔离。测试通过 Chromium 文件选择接口传入本地文档，Linux 桌面另用系统文件选择器验收。
 
@@ -145,6 +159,21 @@ cavetto-dev golden diff \
 - **检查只读默认 + 分页脱敏**：对象检查、Solid 适配器、[Redux](evidence-replay-and-testing.md) 状态（`@cavetto/devtools-redux`）默认只读、按页展开（[`ExpandPage`](../../crates/cavetto-runtime/src/inspector.rs::ExpandPage)）并自动脱敏密钥/Token。
 - **状态修改优先级**：① 正常 Store Action → ② 已注册 `DebugProvider` 乐观并发写回（带修订号校验与读回值）→ ③ 授权 JS 求值；**所有干预（Fixture / Stub / Fake / Mock / Fault / 临时 JS 求值）必须记录 [`InterventionScope`](../../crates/cavetto-runtime/src/intervention.rs::InterventionScope) 与溯源**，若证据写入失败则拒绝执行，且不得把带干预的结果冒充正常用户路径。
 - **应用更新协议（[`UpdateManager`](../../crates/cavetto-runtime/src/update.rs::UpdateManager)）**：先 `app update-validate`（校验格式/UTF-8/Digest 且不执行目标代码），再 `app update-reload` 启动候选 Worker；仅启动与首帧 Scene 事务均成功才切换当前代次，失败自动保留旧代次运行。
+
+### 3.1 对象展开与变更历史
+
+先用 `inspect catalog` 找模块，并可从模块摘要取得 `root_handle_id`；`inspect read <moduleId>` 返回 `data.value`，对象或数组可从其中的 `handle_id` 取得可展开句柄。`inspect expand <handleId>` 返回 `data.page`，其中 `total_items` 是当前句柄快照的条目总数，`offset` 是从零开始的首项位置，`limit` 是限制后的请求页长。省略参数时从第 0 项取 50 项；Runtime 将显式页长限制在 1–100。超过末尾得到空页。属性名与数组下标按句柄保存的快照分页，不随下一次模块发布重新定位。
+
+```sh
+cavetto-dev inspect expand h-current --offset 0 --limit 50
+cavetto-dev inspect expand h-current --offset 50 --limit 50
+```
+
+同一句柄有 51 项时，两页分别包含第 0–49 项和第 50 项，没有重叠。CLI 的分页参数仅用于 `expand`。Test SDK 的兼容单参调用 `await sdk.inspectExpand(handleId)` 保留默认页；下一页用 `await sdk.inspectExpand(handleId, { offset: 50, limit: 50 })`。MCP `inspect.expand` 的 arguments 同样传 `handleId`、可选 `offset` 与 `limit`。这些字段接入同一 Runtime，不因工具接入而扩大读取权限。
+
+句柄绑定创建时的代次。重载或卸载后重新读取模块以取得新句柄；旧代句柄必须拒绝，不能静默改指向新对象。每页继续脱敏敏感字段。长字符串只在完整 UTF-8 字符边界截取前缀，显示 `...(truncated)`，不会把中文字节切开。
+
+`inspect history <moduleId>` 返回最近的变更记录。例如同代对象从 `{"keep": 1, "removed": 2}` 变为 `{"keep": 1}`，新记录的 `diff_keys` 包含 `removed`；删除本身也是差异。记录保存新值的既有投影，不把删除键解释为可写回请求。SDK/MCP 参数转发测试只证明接线；51 项跨页、脱敏与旧代拒绝由真实 Inspector 定向测试分别验证，不能用模拟响应代替实际页游标或宿主验收。
 
 ---
 

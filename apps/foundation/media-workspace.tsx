@@ -2,7 +2,7 @@
 import { createMemo, createSignal, Show } from "solid-js";
 import { Action, theme } from "./app.tsx";
 import { WorkList } from "./work-list.tsx";
-import { receiptText, type createImportCursor, type createRemoval } from "./media-selection.ts";
+import { publicMediaReceipt, receiptText, type createImportCursor, type createRemoval } from "./media-selection.ts";
 
 type Library = "book" | "image" | "video";
 
@@ -10,7 +10,7 @@ interface ImportProps {
   id: Library;
   candidates: ReturnType<typeof createImportCursor>;
   available: boolean;
-  onImport: () => void;
+  onImport?: (() => void) | undefined;
 }
 
 export function MediaImport(props: ImportProps) {
@@ -19,7 +19,7 @@ export function MediaImport(props: ImportProps) {
   const exports = createMemo(() => props.candidates.items().filter(path => {
     if (props.id === "image") return /^Documents\/images\/image-[0-9a-f]{16}\.png$/.test(path);
     if (props.id === "book") {
-      return /^(?:Documents|Archive)\/article-[0-9a-f]{16}\.txt$/.test(path)
+      return /^(?:Documents|Archive)\/(?:article|excerpt)-[0-9a-f]{16}\.txt$/.test(path)
         || /^Documents\/books\/excerpt-[0-9a-f]{12}\.md$/.test(path);
     }
     return false;
@@ -66,7 +66,8 @@ export function MediaImport(props: ImportProps) {
           <Action id={props.id + "-file-next"} compact quiet onClick={() => props.candidates.move(1)}>Next file</Action>
         </Show>
         <Show when={!browse() && props.candidates.item()}>
-          <Action id={props.id + "-import"} primary onClick={props.onImport}>{title()}</Action>
+          <Action id={props.id + "-import"} primary disabled={!props.onImport}
+            onClick={() => props.onImport?.()}>{title()}</Action>
         </Show>
       </row>
       <Show when={browse()}>
@@ -119,7 +120,7 @@ export function MediaFeedback(props: FeedbackProps) {
     <row align="center" minWidth={0} flexWrap={true} gap={8}>
       <label id={props.id + "-status"} color={theme().muted} fontSize={13}>{props.status || "Ready"}</label>
       <Show when={props.receipt}>
-        <label id={props.id + "-receipt"} value={JSON.stringify(props.receipt)}
+        <label id={props.id + "-receipt"} value={JSON.stringify(publicMediaReceipt(props.receipt))}
           color={theme().ink} fontSize={13}>{receiptText(props.receipt)}</label>
       </Show>
     </row>

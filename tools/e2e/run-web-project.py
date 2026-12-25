@@ -22,6 +22,9 @@ from playwright.sync_api import sync_playwright
 from project_sdk import NotesProject, project_artifact, require, sha256, until
 
 
+FOUNDATION_DEPENDENCIES = ("cavetto-board-item-intake.js", "cavetto-builtin-access.js")
+
+
 class Project(NotesProject):
     def __init__(self, args, temp, browser, *, existing=None):
         self.browser = browser
@@ -31,6 +34,7 @@ class Project(NotesProject):
             "pkg/Inter-Regular.ttf", "pkg/Inter-Medium.ttf", "pkg/Inter-SemiBold.ttf", "pkg/Inter-LICENSE.txt",
             "pkg/cavetto_video.wasm", "pkg/cavetto_video.LICENSE.txt", "pkg/cavetto_video.RELINK.txt",
             "platforms/web/cavetto-foundation.js", "platforms/web/cavetto-video.js",
+            *("platforms/web/" + name for name in FOUNDATION_DEPENDENCIES),
             "platforms/web/cavetto-video-static.js", "platforms/web/cavetto-video-worker.js",
             *(str(p.relative_to(args.dev_home)) for p in sorted((args.dev_home / "pkg/snippets").rglob("*.js"))),
             "platforms/web/cavetto-web-runtime.html", "platforms/web/cavetto-web-runtime.js",
@@ -479,7 +483,7 @@ class Project(NotesProject):
                         drag_preview=True, escape_cancelled=True, drag_committed=True, tabs=True, remounted=True)
         self.record("passed", scenario="preferences")
 
-    def media_preflight(self):
+    def web_preflight(self):
         # Test the installed CLI without writing to any file in the supplied kit.
         # Use a separate empty working directory so a broken preflight cannot
         # start a host or execute application code.
@@ -518,6 +522,13 @@ class Project(NotesProject):
             for path in absent:
                 rejects(path.name)
                 shutil.copyfile(self.home / "pkg" / path.name, path)
+            for name in FOUNDATION_DEPENDENCIES:
+                module = kit / "platforms/web" / name
+                module.unlink()
+                rejects(name)
+                module.write_bytes(b"")
+                rejects("Missing or empty Web asset")
+                shutil.copyfile(self.home / "platforms/web" / name, module)
             relink.write_text("  ")
             rejects("Empty redistribution notice")
             shutil.copyfile(self.home / "pkg" / relink.name, relink)
@@ -546,6 +557,7 @@ class Project(NotesProject):
                 runtime.write_text(source.replace(original, replacement))
                 rejects("Web Preview ABI drift")
         self.record("preflight-rejections", missing=[p.name for p in absent],
+                    missing_and_empty_modules=list(FOUNDATION_DEPENDENCIES),
                     blank_relink=True, decoder_abi=True, caption_abi=True, runtime_abi=True, js_host=True,
                     js_captions=True, js_init=True, host_url=True, unknown_import=True)
 
@@ -646,7 +658,7 @@ class Project(NotesProject):
 
     def scenario(self):
         release = project_artifact(self, "release")
-        self.media_preflight()
+        self.web_preflight()
         text = "Cavetto-42"
         native = self.ready.with_name("native-runtime-ready.json")
         native.parent.mkdir(mode=0o700, exist_ok=True)

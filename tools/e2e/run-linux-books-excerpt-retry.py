@@ -53,7 +53,10 @@ def drive(options, env, *, host, cli, storage, read_file, **_):
 
             view.click("book-export", "book-status", "Excerpt exported")
             receipt = json.loads(view.node("book-receipt")[0]["value"])
-            quote = f"{passages[0]}\n\n— walks.txt · walks.txt · passage 1\n".encode()
+            saved = json.loads(before)
+            revision = saved["shelf"][0]["context"]
+            require(saved["excerpts"][0]["revision"] == revision, "Wrong parsed source")
+            quote = f"{passages[0]}\n\n— walks.txt · walks.txt · passage 1 · SHA-256 {revision}\n".encode()
             digest = hashlib.sha256(quote).hexdigest()
             path = f"Documents/books/excerpt-{digest[:12]}.md"
             require(receipt["status"] == "saved" and receipt["sha256"] == digest
@@ -63,6 +66,9 @@ def drive(options, env, *, host, cli, storage, read_file, **_):
             view.snapshot("exported")
             view.click("book-excerpt", "book-excerpts", "Excerpts · 3")
             check_excerpt(3)
+            newest = json.loads(index.read_bytes())["excerpts"][-1]
+            require(newest["revision"] == revision and newest["passage"] == 3
+                    and newest["text"] == passages[2], "Saved excerpt does not match the current passage")
             view.snapshot("saved")
 
         with view.session():

@@ -1,5 +1,5 @@
 // Spec: docs/ui-kit/README.md (CON-UI-KIT, CTR-UIK-ARCH-0.1, CTR-UIK-ADAPT-0.1)
-import { createMemo, createSignal, flush as solidFlush, Show } from "solid-js";
+import { createMemo, createSignal, flush as solidFlush, onCleanup, Show } from "solid-js";
 import { themes } from "../../packages/ui-kit/tokens.js";
 declare global {
   var __cavettoInspectorPublish: ((name: string, state: unknown) => void) | undefined;
@@ -34,12 +34,21 @@ import {
 
 type ThemeName = "dark" | "light";
 
+const AUDIT_PAGE_SIZE = 10;
+
 const AUDIT_ROWS = Array.from({ length: 60 }, (_, i: number) => ({
   id: `row-${i + 1}`,
   seq: String(i + 1),
   event: i % 3 === 0 ? "settings.saved" : i % 3 === 1 ? "capability.eval" : "network.egress",
   status: i % 5 === 0 ? "retried" : "ok",
 }));
+
+export function auditPage<T>(rows: readonly T[], requestedPage: number): { page: number; totalPages: number; rows: T[] } {
+  const totalPages = Math.ceil(rows.length / AUDIT_PAGE_SIZE);
+  const page = Math.max(1, Math.min(requestedPage, totalPages));
+  const start = (page - 1) * AUDIT_PAGE_SIZE;
+  return { page, totalPages, rows: rows.slice(start, start + AUDIT_PAGE_SIZE) };
+}
 
 export default function App() {
   const [theme, setTheme] = createSignal<ThemeName>("dark");
@@ -53,6 +62,7 @@ export default function App() {
   const [selectedEnv, setSelectedEnv] = createSignal("staging");
   const [selectedDay, setSelectedDay] = createSignal(4);
   const [attachmentName, setAttachmentName] = createSignal("");
+  const [pickerNotice, setPickerNotice] = createSignal("");
   const [capStatus, setCapStatus] = createSignal("unprobed");
   const [page, setPage] = createSignal(1);
   const [sortAsc, setSortAsc] = createSignal(true);
@@ -74,6 +84,14 @@ export default function App() {
     });
   }
 
+  function clearSavedOnEdit(changed: boolean): { saveState?: string } {
+    if (changed && saveState() === "saved") {
+      setSaveState("idle");
+      return { saveState: "idle" };
+    }
+    return {};
+  }
+
   function handleSave(isRetry = false) {
     // Fault-injection & retry demo: first save hits simulated transient fault unless override/retry clears it.
     const injectFirstFault = globalThis.__cavettoFaultMode !== "disabled" && retryCount() === 0 && !isRetry;
@@ -91,13 +109,59 @@ export default function App() {
   }
 
   function handlePickAttachment() {
-    if (typeof globalThis.__cavettoCapabilityCall === "function") {
-      const res = globalThis.__cavettoCapabilityCall("file.picker", "pick", {});
-      setCapStatus(res?.status || "invoked");
+    // The capability probe reports status only. A validated delivery owns the filename.
+    let status: string | undefined;
+    try {
+      status = globalThis.__cavettoCapabilityCall?.("file.picker", "pick", {})?.status;
+    } catch {
+      status = "error";
     }
-    setAttachmentName("config-backup.json");
+    switch (status) {
+      case "denied": setPickerNotice("File access was denied."); break;
+      case "busy": setPickerNotice("The file picker is busy. Try again."); break;
+      case "pending": setPickerNotice("Waiting for a file selection."); break;
+      case "cancelled":
+      case "canceled": setPickerNotice("File selection cancelled."); break;
+      case "error": setPickerNotice("Could not open the file picker."); break;
+      case "unsupported":
+      case undefined:
+        status = "unsupported";
+        setPickerNotice("File selection is unavailable on this host.");
+        break;
+      default:
+        status = "unknown";
+        setPickerNotice("No file was received.");
+    }
+    setCapStatus(status);
     solidFlush();
-    syncInspector({ attachmentName: "config-backup.json" });
+    syncInspector();
+  }
+
+  function receiveAttachment(message: unknown): string {
+    if (activeTab() !== "settings" || !message || typeof message !== "object" ||
+        !("type" in message) || message.type !== "file.drop" ||
+        !("name" in message) || typeof message.name !== "string" || !message.name ||
+        message.name.length > 255 || message.name === "." || message.name === ".." ||
+        /[\/\\:\p{Cc}\p{Cf}]/u.test(message.name) ||
+        !("bytes" in message) || !Array.isArray(message.bytes) ||
+        !message.bytes.length || message.bytes.length > 64 * 1024 ||
+        message.bytes.some(byte => !Number.isInteger(byte) || byte < 0 || byte > 255)) return "false";
+
+    setPickerNotice("");
+    setAttachmentName(message.name);
+    solidFlush();
+    return "true";
+  }
+
+  if (Reflect.get(globalThis, "__cavettoReceive") === undefined &&
+      Reflect.defineProperty(globalThis, "__cavettoReceive", {
+        value:receiveAttachment, configurable:true, writable:true,
+      })) {
+    onCleanup(() => {
+      if (Reflect.get(globalThis, "__cavettoReceive") === receiveAttachment) {
+        Reflect.deleteProperty(globalThis, "__cavettoReceive");
+      }
+    });
   }
 
   function handleProbeCamera() {
@@ -114,7 +178,14 @@ export default function App() {
   globalThis.__cavettoAppDrive = (cmd: string, arg?: unknown) => {
     if (cmd === "tab") setActiveTab(String(arg));
     else if (cmd === "theme") setTheme(arg === "light" ? "light" : "dark");
-    else if (cmd === "endpoint") setEndpoint(String(arg));
+    else if (cmd === "endpoint") {
+      const value = String(arg);
+      const edited = clearSavedOnEdit(value !== endpoint());
+      setEndpoint(value);
+      solidFlush();
+      syncInspector({ ...edited, endpoint: value });
+      return;
+    }
     else if (cmd === "reset_fault") { setSaveState("idle"); setRetryCount(0); }
     solidFlush();
     syncInspector();
@@ -123,6 +194,7 @@ export default function App() {
   syncInspector();
   const t = createMemo(() => themes[theme()] ?? themes.dark);
   const sortedRows = createMemo(() => (sortAsc() ? AUDIT_ROWS : [...AUDIT_ROWS].reverse()));
+  const visibleAudit = createMemo(() => auditPage(sortedRows(), page()));
 
   return (
     <column
@@ -171,7 +243,7 @@ export default function App() {
       <Separator id="header-sep" />
 
       <Tabs
-        id="main-tabs"
+        id="main-tabs" theme={theme()}
         value={activeTab()}
         onValueChange={(v: string) => { setActiveTab(v); syncInspector({ activeTab: v }); }}
         items={[
@@ -185,47 +257,55 @@ export default function App() {
         <row gap={12}>
           <column flex={1} gap={10}>
             <Card id="settings-card" theme={theme()} title="Runtime Endpoint" description="Validated via P0 contract + D4 retry">
-              <Field id="endpoint-field" label="API Endpoint URL">
+              <Field id="endpoint-field" theme={theme()} label="API Endpoint URL">
                 <Input
                   id="endpoint-input"
+                  theme={theme()}
                   value={endpoint()}
                   placeholder="https://..."
-                  onInput={(v: string) => { setEndpoint(v); syncInspector({ endpoint: v }); }}
+                  onInput={(v: string) => { const edited = clearSavedOnEdit(v !== endpoint()); setEndpoint(v); syncInspector({ ...edited, endpoint: v }); }}
                 />
               </Field>
               <row gap={12} align="center">
                 <Checkbox
                   id="telemetry-check"
+                  theme={theme()}
                   label="Emit Structured Evidence"
                   checked={telemetry()}
-                  onCheckedChange={(v: boolean) => { setTelemetry(v); syncInspector({ telemetry: v }); }}
+                  onCheckedChange={(v: boolean) => { const edited = clearSavedOnEdit(v !== telemetry()); setTelemetry(v); syncInspector({ ...edited, telemetry: v }); }}
                 />
                 <Switch
                   id="auto-retry-switch"
+                  theme={theme()}
                   label="Auto Retry"
                   checked={autoRetry()}
-                  onCheckedChange={(v: boolean) => { setAutoRetry(v); syncInspector({ autoRetry: v }); }}
+                  onCheckedChange={(v: boolean) => { const edited = clearSavedOnEdit(v !== autoRetry()); setAutoRetry(v); syncInspector({ ...edited, autoRetry: v }); }}
                 />
               </row>
               <row gap={8} align="center">
                 <Select
                   id="env-select"
+                  theme={theme()}
                   value={selectedEnv()}
                   options={[
                     { value: "staging", label: "Staging" },
                     { value: "production", label: "Production" },
                   ]}
-                  onValueChange={(v: string) => { setSelectedEnv(v); syncInspector({ selectedEnv: v }); }}
+                  onValueChange={(v: string) => { const edited = clearSavedOnEdit(v !== selectedEnv()); setSelectedEnv(v); syncInspector({ ...edited, selectedEnv: v }); }}
                 />
                 <Attachment
                   id="attach-file-btn"
+                  theme={theme()}
                   label="Attach Config"
                   fileName={attachmentName()}
                   onPick={handlePickAttachment}
                 />
               </row>
+              <Show when={pickerNotice()}>
+                <label id="attachment-status" color={t().mutedForeground}>{pickerNotice()}</label>
+              </Show>
               <Show when={saveState() === "fault"}>
-                <Alert id="save-fault-alert" variant="destructive" title="Transient Save Failure">
+                <Alert id="save-fault-alert" theme={theme()} variant="destructive" title="Transient Save Failure">
                   <label id="fault-msg">Temporary I/O timeout — click Retry Save to recover.</label>
                 </Alert>
               </Show>
@@ -241,15 +321,14 @@ export default function App() {
               </row>
             </Card>
           </column>
-          <column width={260} gap={10}>
-            <Card id="schedule-card" theme={theme()} title="Maintenance Window">
-              <Calendar
-                id="schedule-calendar"
-                selectedDay={selectedDay()}
-                onSelectDay={(d: number) => { setSelectedDay(d); syncInspector({ selectedDay: d }); }}
-              />
-            </Card>
-          </column>
+          <Card id="schedule-card" theme={theme()} title="Maintenance Window">
+            <Calendar
+              id="schedule-calendar"
+              theme={theme()}
+              selectedDay={selectedDay()}
+              onSelectDay={(d: number) => { setSelectedDay(d); syncInspector({ selectedDay: d }); }}
+            />
+          </Card>
         </row>
       </Show>
 
@@ -257,16 +336,20 @@ export default function App() {
         <row gap={12}>
           <column flex={1} gap={8}>
             <DataTable
-              id="audit-table"
+              id="audit-table" theme={theme()}
               columns={[
                 { key: "seq", header: "#" },
                 { key: "event", header: "Event" },
                 { key: "status", header: "Outcome" },
               ]}
-              rows={sortedRows()}
+              rows={visibleAudit().rows}
               onSort={() => setSortAsc((a) => !a)}
             />
-            <Pagination id="audit-pagination" page={page()} totalPages={6} onPageChange={setPage} />
+            <Show when={visibleAudit().totalPages === 0}>
+              <label id="audit-empty">No audit records</label>
+            </Show>
+            <Pagination id="audit-pagination" theme={theme()} page={visibleAudit().page}
+              totalPages={visibleAudit().totalPages} onPageChange={setPage} />
           </column>
           <column width={260} gap={8}>
             <Card id="chart-card" theme={theme()} title="Frame & JSI Latency">
@@ -298,11 +381,11 @@ export default function App() {
       </Show>
 
       <Show when={saveState() === "saved"}>
-        <Toast id="saved-toast" open={true} title="Settings Saved" description={`Endpoint ${endpoint()} committed.`} />
+        <Toast id="saved-toast" theme={theme()} open={true} title="Settings Saved" description={`Endpoint ${endpoint()} committed.`} />
       </Show>
 
       <Dialog
-        id="confirm-dialog"
+        id="confirm-dialog" theme={theme()}
         open={dialogOpen()}
         onOpenChange={setDialogOpen}
         title="Confirm Profile Reset"
@@ -311,17 +394,19 @@ export default function App() {
         <row gap={8}>
           <Button
             id="dialog-confirm-btn"
+            theme={theme()}
             variant="destructive"
             onClick={() => {
               setSaveState("idle");
               setRetryCount(0);
+              setSelectedEnv("staging");
               setDialogOpen(false);
-              syncInspector({ saveState: "idle", retryCount: 0 });
+              syncInspector({ saveState: "idle", retryCount: 0, selectedEnv: "staging" });
             }}
           >
             Confirm Reset
           </Button>
-          <Button id="dialog-cancel-btn" variant="outline" onClick={() => setDialogOpen(false)}>
+          <Button id="dialog-cancel-btn" theme={theme()} variant="outline" onClick={() => setDialogOpen(false)}>
             Cancel
           </Button>
         </row>

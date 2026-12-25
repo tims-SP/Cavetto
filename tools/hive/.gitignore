@@ -1,0 +1,22 @@
+# No runtime records, generated files or credentials in the product tree.
+.env*
+.venv/
+*.db*
+*.sqlite*
+*.log
+*.jsonl
+*.bundle
+*.tar.gz
+*.key
+*.pem
+*.secret
+__pycache__/
+*.py[cod]
+/*board.html
+/report.html
+/runs/
+/iteration/*/
+/phase1/runs/
+/phase2/runs/
+/phase2/*board.html
+/p0/*/

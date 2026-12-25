@@ -1,0 +1,199 @@
+// Spec: docs/product/features/FTR-ECO-003-article-save.md. Compiled app/model behavior only, not a Rune/GUI or permission receipt.
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import {debugBundle} from "./foundation-bundle.js";
+import {boardByteLength, changeBoardDocument, readBoardDocument} from "../../apps/foundation/board-document.ts";
+import type {BoardDocument} from "../../apps/foundation/board-document.ts";
+import type {BoardListProjection} from "../../apps/foundation/board-list.ts";
+interface App {
+  __cavettoReceive?:(message:{type:string;value?:unknown})=>string;
+  __cavettoDispatchEvent?:(event:{publicId:string;eventType:"click" | "input";value?:string;inputEpoch?:number;targetNodeId?:number})=>void;
+  __cavettoTick?:()=>void;
+}
+const operations:unknown[][]=[];
+const ids=new Map<string,unknown>();
+const warnings:string[]=[];
+const context:App & Record<string,unknown>={console:{...console,warn:(...values:unknown[])=>warnings.push(values.join(" "))},queueMicrotask,setTimeout,clearTimeout,performance,
+  cavettoEmit:(batch:string)=>{const rows:unknown[][]=JSON.parse(batch);for(const row of rows)if(row[0]==="attr" && row[2]==="id" && typeof row[3]==="string")ids.set(row[3],row[1]);operations.push(...rows);}};
+const bundle=debugBundle("staging-board");vm.runInNewContext(bundle.source,context,{filename:bundle.file});
+const receive=context.__cavettoReceive,dispatch=context.__cavettoDispatchEvent,tick=context.__cavettoTick;
+assert.ok(receive && dispatch && tick);
+const id=(index:number)=>index.toString(16).padStart(64,"0");
+let document:BoardDocument={version:2,entries:Array.from({length:12},(_,index)=>({kind:"article",id:id(index)}))};
+const display={articles:document.entries.map((entry,index)=>({id:entry.id,title:index===10 ? "Needle far page" : index===1 ? "Long visual label ".repeat(20)+"beyond-first-label" : "Story "+index})),canSave:true,readableExcerpts:"all"};
+let transaction=0;
+const project=(intent:unknown):BoardListProjection=>{
+  const run=(mode:"references" | "view",request?:string):Record<string,unknown>=>{
+    const binding={generation:"compiled-1",transaction:++transaction,now:0};
+    const send=(value:Record<string,unknown>)=>JSON.parse(receive({type:"board_document",value:{...binding,...value}})) as Record<string,unknown>;
+    const input=JSON.stringify(document);
+    const chunk=(text:string)=>{let part="",bytes=0,offset=0;for(const character of text){const size=boardByteLength(character);if(bytes+size>16384){send({op:"chunk",offset,text:part});offset+=bytes;part="";bytes=0;}part+=character;bytes+=size;}if(part)send({op:"chunk",offset,text:part});};
+    send({op:"begin",bytes:boardByteLength(input),snapshot:id(99)});chunk(input);send({op:"finish"});
+    if(mode === "references")send({op:"references"});
+    else {assert.ok(request);send({op:"view",bytes:boardByteLength(request)});chunk(request);send({op:"finish"});}
+    let output="",offset=0;for(;;){const reply=send({op:"pull",offset});assert.equal(typeof reply.text,"string");const text=reply.text as string;output+=text;offset+=boardByteLength(text);if(reply.done)break;}
+    send({op:"complete"});return JSON.parse(output) as Record<string,unknown>;
+  };
+  const references=run("references");assert.ok(Array.isArray(references.articles));
+  const articles=references.articles.map(key=>display.articles.find(article=>article.id===key)).filter(value=>value!==undefined);
+  const request=JSON.stringify({context:{...display,articles},intent});
+  return run("view",request) as unknown as BoardListProjection;
+};
+let view=project({kind:"refresh"});
+const initialView=structuredClone(view);
+const update=()=>{operations.length=0;receive({type:"state",value:{items:view.items,view}});tick();};
+let inputEpoch=0;
+const act=(publicId:string,eventType:"click" | "input"="click",value?:string,targetNodeId?:number)=>{
+  dispatch({publicId,eventType,...(value===undefined ? {} : {value,inputEpoch:++inputEpoch}),
+    ...(targetNodeId===undefined ? {} : {targetNodeId})});
+  tick();
+  return JSON.parse(receive({type:"drain"})) as {action:string;intent?:Record<string,unknown>;boardCursor?:unknown;boardSequence?:number;id?:string} | null;
+};
+update();assert.equal(view.selected?.id,id(0));act("board-titles");const compact=Array.from(display.articles[1]?.title ?? "").slice(0,37).join("")+"…";assert.ok(operations.some(op=>(op[0]==="text"&&op[2]===compact)||(op[0]==="create"&&op[2]==="text"&&op[4]===compact)),"result rows remain compact while business search retains complete titles");assert.ok(ids.has("board-list-next"));const nextButton=ids.get("board-list-next");
+let action=act("board-list-next");assert.equal(action?.action,"board_window");view=project(action?.intent);update();assert.equal(view.offset,4);assert.equal(view.selected?.id,id(0));assert.equal(ids.get("board-list-next"),nextButton,"paging preserves the actual compiled navigation node for focus");
+action=act("board-pick-"+id(5));assert.equal(action?.action,"board_window");view=project(action?.intent);update();assert.equal(view.selected?.id,id(5));
+action=act("board-remove");assert.equal(action?.id,id(5));assert.deepEqual(action?.boardCursor,view.cursor);assert.ok(action?.boardSequence);
+const old=structuredClone(action);document={version:2,entries:document.entries.filter(entry=>entry.id!==id(5))};view=project({kind:"refresh"});update();assert.equal(view.selected?.id,id(6));
+const declined=project({kind:"use",cursor:old?.boardCursor,sequence:old?.boardSequence,id:old?.id,action:"remove"});assert.equal(declined.accepted,false,"old compiled removal request cannot retarget the replacement selection");
+action=act("board-search","input","Needle");assert.equal(action?.action,"board_window");view=project(action?.intent);update();assert.equal(view.matched,1);assert.equal(view.items[0]?.id,id(10));assert.equal(view.selected?.id,id(6),"global filtering does not open the matching entry");
+action=act("board-pick-"+id(10));view=project(action?.intent);update();assert.equal(view.selected?.id,id(10));
+assert.deepEqual(JSON.parse(receive({type:"board_list_protocol"})),{version:1});
+// A late older projection cannot change the live selected subject or mint a new action for it.
+receive({type:"state",value:{items:initialView.items,view:initialView}});tick();
+action=act("save-as");assert.equal(action?.id,id(10));assert.deepEqual(action?.boardCursor,view.cursor);
+// A query awaiting an older data generation must not stay displayed as an applied filter.
+action=act("board-search","input","queued old query");assert.equal(action?.action,"board_window");
+document={version:2,entries:document.entries.filter(entry=>entry.id!==id(11))};view=project({kind:"refresh"});update();
+assert.ok(operations.some(op=>op[0]==="attr" && op[2]==="value" && op[3]==="Needle"),"data change restores the actually applied query after expiring pending input");
+assert.equal(project(action?.intent).accepted,false,"the late old-data query cannot apply after the current filter is restored");
+// An article copy is offered only by the active provider. The Board never
+// substitutes its original save request or writes into the collection.
+const selectedId=id(10);
+const original="Needle far page\n\nOriginal article.";
+const changedText="A user revision\nwith another line.";
+const editAccess={id:selectedId,grant:"grant-1"};
+const granted={session:"edit-1",revision:null,text:original};
+const editState=(projection:unknown, storageDenied=false)=>{
+  operations.length=0;
+  receive({type:"state",value:{items:view.items,view,storageDenied,articleEdit:projection}});
+  tick();
+};
+const textShown=(value:string)=>operations.some(op=>
+  (op[0]==="text" && op[2]===value) || (op[0]==="create" && op[2]==="text" && op[4]===value));
+const emitted={
+  id:selectedId,grant:"grant-1",session:"edit-1",revision:null,text:changedText,
+};
+const collectionBeforeEdit=JSON.stringify(document);
+editState({id:id(6),grant:"wrong"});
+assert.equal(act("board-edit"),null,"an offer for another selected ID cannot open an editor");
+for (const revision of ["", "  ", 0, undefined]) {
+  editState({...editAccess,document:{...granted,revision}});
+  assert.equal(act("board-edit-text","input",changedText),null);
+  assert.equal(act("board-edit-save"),null,"malformed revisions cannot mint a save request");
+  assert.ok(!operations.some(op=>op[0]==="attr" && op[2]==="id" && op[3]==="board-edit-text"));
+}
+editState(editAccess);
+let editAction=act("board-edit");
+assert.ok(editAction?.boardSequence);
+assert.deepEqual(editAction,{action:"board_open_edit",...editAccess,boardCursor:view.cursor,boardSequence:editAction?.boardSequence});
+editState({...editAccess,document:granted});
+assert.equal(act("board-edit-save"),null,"opening the supplied source does not save a copy");
+assert.equal(act("board-edit-text","input",changedText),null);
+assert.equal(act("board-edit-close"),null,"closing discards the local draft without sending a write");
+assert.equal(act("board-edit-save"),null);
+editAction=act("board-edit");
+assert.equal(editAction?.action,"board_open_edit");
+const reopened={...granted,session:"edit-2"};
+editState({...editAccess,document:reopened});
+assert.equal(act("board-edit-text","input",changedText),null);
+editAction=act("board-edit-save");
+assert.deepEqual(editAction,{action:"board_save_edit",...emitted,session:"edit-2",request:1,
+  boardCursor:view.cursor,boardSequence:editAction?.boardSequence});
+assert.equal(act("board-edit-save"),null,"a pending click does not mint a second request");
+view={...view,cursor:{...view.cursor,view:view.cursor.view+1}};
+editState({...editAccess,document:reopened});
+assert.equal(act("board-edit-save"),null,"updating the same selection cursor keeps the pending request");
+
+editState({...editAccess,document:{...reopened,result:{request:7,status:"saved"}}});
+assert.equal(act("board-edit-save"),null,"an unrelated reply cannot settle the pending request");
+assert.ok(!textShown("Article copy saved."));
+editState({...editAccess,document:{...reopened,result:{request:1,status:"failed"}}});
+assert.ok(textShown("Could not save the article copy."));
+editAction=act("board-edit-save");
+assert.deepEqual(editAction,{action:"board_save_edit",...emitted,session:"edit-2",request:2,
+  boardCursor:view.cursor,boardSequence:editAction?.boardSequence});
+editState({...editAccess,document:{...reopened,text:"Different text",revision:"stored-other",result:{request:2,status:"saved"}}});
+assert.ok(!textShown("Article copy saved."),"a matching request with different stored text cannot report success");
+editState({...editAccess,grant:"grant-retry",document:{...reopened,session:"retry"}});
+assert.equal(act("board-edit-text","input",changedText),null);
+assert.equal(act("board-edit-save")?.action,"board_save_edit");
+editState({...editAccess,grant:"grant-retry",document:{...reopened,session:"retry",text:changedText,revision:"stored-1",result:{request:1,status:"saved"}}});
+assert.ok(textShown("Article copy saved."));
+assert.equal(act("board-edit-save"),null);
+assert.equal(act("board-edit-text","input","Revoked local draft"),null);
+assert.equal(act("board-edit-save")?.action,"board_save_edit");
+editState({...editAccess,grant:"grant-retry",document:{...reopened,session:"retry",text:changedText,revision:"stored-1",result:{request:2,status:"conflict"}}});
+assert.ok(textShown("The saved copy changed. Reopen the editor to load it."));
+assert.equal(act("board-edit-save"),null,"a conflict retires the current save until the document is reopened");
+
+editState(undefined,true);
+assert.equal(act("board-edit-save"),null);
+editState({...editAccess,grant:"grant-2"});
+assert.equal(act("board-edit-save"),null,"a restored grant does not replay the previous edit");
+editAction=act("board-edit");
+assert.equal(editAction?.action,"board_open_edit");
+assert.equal(editAction?.id,selectedId);
+editState({...editAccess,grant:"grant-2",document:{session:"edit-3",revision:"stored-1",text:changedText}});
+assert.ok(operations.some(op=>op[0]==="attr" && op[2]==="value" && op[3]===changedText),"reopen reads the provider's saved copy");
+assert.equal(JSON.stringify(document),collectionBeforeEdit);
+assert.equal(act("save-as")?.action,"save_as","original export retains its distinct action");
+// A compatibility fallback must preserve a still-live selected ID outside the last result window.
+receive({type:"state",value:{items:document.entries.map(entry=>({id:entry.id,title:"Legacy "+entry.id,canRead:true}))}});tick();
+action=act("save-as");assert.deepEqual(action,{action:"save_as",id:id(10)},"mode fallback cannot retarget the selected subject");
+// Old hosts still supply their existing full, bounded DTO and expect the same action shape.
+receive({type:"state",value:{items:[{id:id(0),title:"Legacy zero",canRead:true}]}});tick();action=act("save-as");assert.deepEqual(action,{action:"save_as",id:id(0)});
+// The document and view use real Board types. A repeated digest is a
+// synthetic fixture for separate article/excerpt identity namespaces.
+const mixedId=id(42);
+const excerptId="excerpt:"+mixedId;
+const sharedTitle="Shared title";
+document={version:2,entries:[{kind:"article",id:mixedId},
+  {kind:"excerpt",id:mixedId,snapshot:{title:sharedTitle,chapter:"Chapter",passage:1,revision:id(43),text:"Excerpt only."}}]};
+display.articles=[{id:mixedId,title:sharedTitle}];
+view=project({kind:"refresh",focus:mixedId});
+update();
+action=act("board-search","input",sharedTitle);
+assert.equal(action?.action,"board_window");
+view=project(action?.intent);
+update();
+assert.equal(view.matched,2);
+assert.ok(textShown("Article · "+sharedTitle) && textShown("Excerpt · "+sharedTitle),
+  "same-title article and excerpt rows must be distinguishable");
+const articleRemove=ids.get("board-remove");
+assert.ok(typeof articleRemove==="number");
+
+const privateEdit={id:mixedId,grant:"mixed-grant",document:{session:"mixed-edit",revision:null,text:"Original article."}};
+editState(privateEdit);
+assert.equal(act("board-edit-text","input","Private draft for mixed selection."),null);
+action=act("save-as");
+assert.deepEqual(action,{action:"save_as",id:mixedId,boardCursor:view.cursor,boardSequence:action?.boardSequence});
+
+action=act("board-pick-"+excerptId);
+assert.equal(action?.action,"board_window");
+assert.equal(action?.intent?.id,excerptId);
+view=project(action?.intent);
+assert.equal(view.selected?.kind,"excerpt");
+editState(privateEdit);
+assert.equal(act("board-edit-save"),null,"an excerpt must not submit the previous article's private draft");
+assert.equal(act("board-remove","click",undefined,articleRemove),null,"the retired article button cannot remove the excerpt");
+action=act("board-remove");
+assert.deepEqual(action,{action:"remove",id:excerptId,boardCursor:view.cursor,boardSequence:action?.boardSequence});
+assert.equal(project({kind:"use",cursor:action?.boardCursor,sequence:action?.boardSequence,id:action?.id,action:"remove"}).accepted,true);
+document=readBoardDocument(changeBoardDocument(JSON.stringify(document),{type:"remove",key:excerptId}));
+assert.deepEqual(document.entries,[{kind:"article",id:mixedId}]);
+view=project({kind:"refresh"});
+update();
+assert.equal(view.selected?.id,mixedId);
+assert.equal(view.selected?.kind,"article");
+assert.deepEqual(warnings,[],"compiled app must not hide reactive diagnostics");
+console.log("PASS compiled Board: streamed model view, real page/search/selection controls, stable next-page node, captured old-request rejection, zero digest and old-host DTO compatibility");

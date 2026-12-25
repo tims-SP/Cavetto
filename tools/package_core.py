@@ -10,14 +10,15 @@ import tempfile
 import zipfile
 
 if __package__:
+    from .package_web import MODULES as WEB_MODULES
     from .rune_web_assets import copy_rune_assets, video_assets
 else:
+    from package_web import MODULES as WEB_MODULES
     from rune_web_assets import copy_rune_assets, video_assets
 
 DESKTOP = ("windows", "linux", "macos")
-WEB_ASSETS = ("foundation.js", "local-file.js", "video.js", "video-static.js", "video-worker.js",
-              "web-runtime.html", "web-runtime.js", "spidermonkey.js",
-              "spidermonkey-worker.js", "wasi.js")
+# Web Preview loads the same Foundation modules as the static site.
+WEB_ASSETS = tuple(name + ".js" for name in WEB_MODULES) + ("web-runtime.html", "web-runtime.js")
 
 
 def verified_bundle(source: Path) -> tuple[Path, dict]:
@@ -53,14 +54,22 @@ def launcher(target, motion=False):
     if target == "windows":
         feed = '' if motion else ' --feed "%feed%"'
         return name + ".cmd", f'''@echo off
-setlocal
+setlocal DisableDelayedExpansion
+if not defined LOCALAPPDATA exit /b 1
 set "feed=%~f1"
 if not defined feed set "feed=%~dp0apps\\foundation\\welcome.xml"
 set "data=%LOCALAPPDATA%\\Cavetto-Core-Dev\\{key}"
 if not exist "%data%" mkdir "%data%"
+if errorlevel 1 exit /b 1
 cd /d "%~dp0"
+if errorlevel 1 exit /b 1
+if not exist "bin\\{host}.exe" (
+  >&2 echo Missing host executable bin\\{host}.exe
+  exit /b 9009
+)
 echo Ready file in "%data%\\ready.json"
 bin\\{host}.exe --listen 127.0.0.1:0 --ready-file "%data%\\ready.json" --data-dir "%data%" --profile release {flags.removeprefix("--profile release ")}{feed}
+exit /b %errorlevel%
 '''.replace("\n", "\r\n")
     if target == "macos":
         name += ".command"
@@ -127,6 +136,22 @@ def stage_web_assets(source: Path, root: Path) -> None:
         raise ValueError(f"Invalid Web package ABI: {check.stderr.strip()}")
 
 
+def web_bridge_platform(bridge: Path) -> str:
+    """Describe the bundled executable, independent of the packaging machine."""
+    if __package__:
+        from .verify_package import inspect_elf
+    else:
+        from verify_package import inspect_elf
+
+    with bridge.open("rb") as source:
+        header = source.read(20)
+    try:
+        return "Linux " + inspect_elf(header)
+    except ValueError:
+        # The label is advisory. Keep the existing staging requirements.
+        return "Linux"
+
+
 def stage(root, target):
     if target == "web":
         _require_video(Path("pkg"))
@@ -156,7 +181,8 @@ def stage(root, target):
         path = root / name
         path.write_bytes(text.encode())
         path.chmod(0o755)
-    hint = ("After startup open http://127.0.0.1:8788/ in a local browser. Keep the Linux x86_64 bridge running.\n"
+    hint = ("After startup open http://127.0.0.1:8788/ in a local browser. "
+            f"Keep the {web_bridge_platform(root / 'bin' / host)} bridge running.\n"
             "In Files, import a local movie and optional SRT or VTT. Open Video, add it and select Play.\n"
             "The video decoder uses FFmpeg. See pkg/cavetto_video.LICENSE.txt and pkg/cavetto_video.RELINK.txt."
             if target == "web" else "Use the motion launcher for the UI Kit and animation lab.")

@@ -2,11 +2,13 @@
 mod desktop;
 mod picker;
 mod media_tick;
+mod lifecycle;
 #[cfg(feature = "devtools")]
 mod paused;
 use desktop::Desktop;
 use super::{
     js_queue, mobile_bundles::*, BundleSource, JsCmd, JsQueue, RuntimeBundle, SharedHostState,
+    SignedLaunch,
 };
 use cavetto_spidermonkey::{Bundle, Runtime, Target};
 #[cfg(feature = "devtools")]
@@ -43,11 +45,12 @@ impl BundleSource {
                     return Err("Reload does not match the selected SDK build".into());
                 }
                 return Ok(RuntimeBundle::App(Box::new(super::AppBundle {
-                    script: Bundle::from_trusted_manifest(&app.manifest, app.source)?,
+                    script: Bundle::from_trusted_manifest(&app.manifest, app.source.clone())?,
                     declarations: app.info.capabilities.clone(),
                     installed: None,
                     metadata: super::BuildMetadata {
                         artifact: Some(serde_json::from_str(&app.manifest).map_err(|e| e.to_string())?),
+                        recording_source: Some(app.source.into_bytes()),
                         declarations: app.info.capabilities,
                         map: app.source_map,
                     },
@@ -90,20 +93,23 @@ impl BundleSource {
             }
             Self::EmbeddedFramework { framework } => {
                 if framework == "foundation" {
-                    return Sources::from_embedded(
-                        [
-                            (SHELL_MANIFEST, SHELL_JS),
-                            (READER_MANIFEST, READER_JS),
-                            (BOARD_MANIFEST, BOARD_JS),
-                            (FILES_MANIFEST, FILES_JS),
-                            (HOME_MANIFEST, HOME_JS),
-                            (IMAGES_MANIFEST, IMAGES_JS),
-                            (BOOKS_MANIFEST, BOOKS_JS),
-                            (VIDEO_MANIFEST, VIDEO_JS),
-                        ],
-                        FEED_XML,
-                    )
-                    .map(RuntimeBundle::Foundation);
+                    let packages = [
+                        (SHELL_MANIFEST, SHELL_JS),
+                        (READER_MANIFEST, READER_JS),
+                        (BOARD_MANIFEST, BOARD_JS),
+                        (FILES_MANIFEST, FILES_JS),
+                        (HOME_MANIFEST, HOME_JS),
+                        (IMAGES_MANIFEST, IMAGES_JS),
+                        (BOOKS_MANIFEST, BOOKS_JS),
+                        (VIDEO_MANIFEST, VIDEO_JS),
+                    ];
+                    #[cfg(target_os = "android")]
+                    if ANDROID_DEFAULT_FEED {
+                        return Sources::from_android_default_feed(packages)
+                            .map(RuntimeBundle::Foundation);
+                    }
+                    return Sources::from_embedded(packages, FEED_XML)
+                        .map(RuntimeBundle::Foundation);
                 }
                 let (manifest, source) = match framework.as_str() {
                     "solid" => (SOLID_MANIFEST, SOLID_JS),
@@ -226,25 +232,42 @@ impl WorkspacePoll {
     }
 }
 
+#[cfg(feature = "devtools")]
+pub(super) type DependencyConsumer = Arc<
+    dyn Fn(u64, &str, Option<&cavetto_evidence_store::ExecutionContext>) -> Result<Option<Value>, String>
+        + Send + Sync,
+>;
+#[cfg(feature = "devtools")]
+pub(super) type DependencySlot = Arc<Mutex<Option<DependencyConsumer>>>;
+
 #[derive(Default)]
 pub(super) struct HostServices {
     pub limits: Option<crate::LaunchLimits>,
+    #[cfg(feature = "bundled-desktop")]
+    pub mounts: Option<crate::desktop::save_mounts::DesktopSaveMounts>,
     #[cfg(feature = "node-compat")]
     pub node_artifacts: Vec<String>,
     #[cfg(feature = "devtools")]
     pub tools: DevTools,
+    #[cfg(feature = "devtools")]
+    pub dependency: DependencySlot,
     pub input_observer: Option<cavetto_runtime::HostInputObserver>,
     pub source: Option<BundleSource>,
+    #[cfg(all(target_os = "ios", feature = "bundled-desktop", not(feature = "control-server")))]
+    pub reader_backend: Option<Arc<dyn crate::UiBackendHost>>,
 }
 
 struct App {
     core: Runtime,
     target: Target,
+    focus_budget: Option<lifecycle::FocusBudget>,
     workspace: Option<Workspace>,
     desktop: Desktop,
     picker: picker::Picker,
     poll: WorkspacePoll,
     media_tick: Option<media_tick::PaintedVideo>,
+    #[cfg(feature = "devtools")]
+    dependency: DependencySlot,
     input_observer: Option<cavetto_runtime::HostInputObserver>,
     data_root: PathBuf,
     generation: u64,
@@ -363,7 +386,66 @@ impl App {
         Some(Duration::ZERO)
     }
 
+    #[cfg(feature = "devtools")]
+    fn drain_dependencies(&mut self) -> Result<(), String> {
+        if self.workspace.is_some() { return Ok(()); }
+        let Some(consume) = self.dependency.lock().clone() else { return Ok(()); };
+        self.core.dev_call(self.target, c"__cavettoSetDependencyBridge", json!({"enabled":true}))?;
+        let requests = self.core.dev_call(self.target, c"__cavettoTakeDependencyCalls", json!({}))?;
+        self.resolve_dependencies(&consume, &requests, || None)
+    }
+
+    #[cfg(feature = "devtools")]
+    fn resolve_dependencies<'a>(
+        &mut self,
+        consume: &DependencyConsumer,
+        raw_requests: &str,
+        parent: impl Fn() -> Option<&'a cavetto_evidence_store::ExecutionContext>,
+    ) -> Result<(), String> {
+        let requests: Vec<Value> = serde_json::from_str(raw_requests).map_err(|error| error.to_string())?;
+        if requests.len() > 16 { return Err("too many dependency requests".into()); }
+        for request in requests {
+            let id = request["id"].as_u64().ok_or("invalid dependency request")?;
+            let port = request["port"].as_str().filter(|port| *port == "settings.storage").ok_or("dependency port denied")?;
+            let result = consume(self.generation, port, parent());
+            let response = match result { Ok(value)=>json!({"id":id,"value":value}),Err(error)=>json!({"id":id,"error":error}) };
+            self.core.dev_call(self.target, c"__cavettoResolveDependencyCall", response)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "devtools")]
+    fn reject_dependencies(&mut self) {
+        if self.workspace.is_none() && self.dependency.lock().is_some() {
+            let _ = self.core.dev_call(self.target, c"__cavettoRejectDependencyCalls", json!({}));
+        }
+    }
+
+    #[cfg(feature = "devtools")]
+    fn record_owner_turn(
+        &self,
+        recording: &crate::OwnerRecording,
+        operation: Option<&cavetto_evidence_store::ExecutionContext>,
+        action: &str,
+        target: Option<&str>,
+        events: Vec<HostEvent>,
+        turn: cavetto_spidermonkey::InputDispatchReceipt,
+    ) {
+        let turn = cavetto_runtime::protocol::RecordedHostInput {
+            events,
+            consumed: turn.consumed,
+            scene_revision: turn.scene_revision,
+        };
+        if recording.lease.append_host_turn(
+            &recording.id, self.generation, &recording.artifact_digest, operation, turn, action, target,
+        ).is_err() {
+            self.record_publish_error("recording: could not persist owner input turn".into());
+        }
+    }
+
     fn publish(&mut self, start: Option<Instant>) -> Result<(), String> {
+        #[cfg(feature = "devtools")]
+        self.drain_dependencies()?;
         let timing = start.map(|t| (t, t.elapsed().as_micros() as u64));
         #[cfg(feature = "devtools")]
         let updates = self.tools.collect(&mut self.core, self.target)?;
@@ -412,6 +494,8 @@ impl App {
         if generation != self.generation + 1 {
             return Err("stale reload generation".into());
         }
+        #[cfg(feature = "devtools")]
+        self.reject_dependencies();
         let authorize = || commit.send(()).map_err(|_| "hot reload cancelled");
         match bundle {
             RuntimeBundle::App(bundle) if self.workspace.is_none() => {
@@ -478,7 +562,34 @@ impl App {
     }
 
     fn handle_inner(&mut self, command: JsCmd, #[cfg(feature = "devtools")] pump: Option<&mut paused::Pump<'_>>) {
+        if let JsCmd::EditProvider { permit, .. }
+        | JsCmd::DispatchStoreAction { permit, .. }
+        | JsCmd::InstallHostOverride { permit, .. }
+        | JsCmd::RemoveHostOverride { permit, .. }
+        | JsCmd::StorageCleanup { permit, .. }
+        | JsCmd::StorageExportHome { permit, .. }
+        | JsCmd::StorageUninstall { permit, .. } = &command
+        {
+            if !permit.try_begin() {
+                js_queue::cancel(command, super::UiInputPermit::EXPIRED);
+                return;
+            }
+        }
         match command {
+            JsCmd::WindowFocus { generation, focused, requested_at } => {
+                if let Err(error) = self.window_focus_changed(generation, focused, requested_at) {
+                    eprintln!("Cavetto window focus update rejected: {error}");
+                }
+            }
+            JsCmd::UpdateLifecycle { generation, target, update, reply } => {
+                let result = self.update_lifecycle(generation, target, update);
+                // The owner has finished; a departed observer cannot undo the update.
+                drop(reply.send(result));
+            }
+            JsCmd::ReadLifecycle { generation, reply } => {
+                let result = self.read_lifecycle(generation);
+                drop(reply.send(result));
+            }
             JsCmd::ControlAttached(attached) => {
                 if let Some(workspace) = &mut self.workspace {
                     let result = self.desktop.control(attached, workspace, &mut self.core);
@@ -509,12 +620,19 @@ impl App {
             }
             JsCmd::NativeEdit { generation, origin, mut events } => {
                 if generation != self.generation
-                    || !self.scene().is_ok_and(|scene| scene.accept_local_edit(&origin, &mut events))
+                    || !self.scene().is_ok_and(|scene| scene.accept_native_input(&origin, &mut events))
                 {
                     self.shared.0.lock().stale_dispatches += 1;
                     return;
                 }
-                self.handle(JsCmd::DispatchEvents { generation, events, reply: None, native: true });
+                self.handle(JsCmd::DispatchEvents {
+                    #[cfg(feature = "devtools")]
+                    recording: None,
+                    generation,
+                    events,
+                    reply: None,
+                    native: true,
+                });
             }
             // The next owner turn calls poll_workspace before waiting again.
             JsCmd::StorageChanged => {}
@@ -534,11 +652,87 @@ impl App {
                     self.record_publish_error(error);
                 }
             }
+            JsCmd::FrameworkInvoke(request) => {
+                if request.generation != self.generation {
+                    self.shared.0.lock().stale_dispatches += 1;
+                    request.reject("stale input generation");
+                } else {
+                    request.dispatch(|command| self.handle(command));
+                }
+            }
+            #[cfg(feature = "devtools")]
+            JsCmd::TracedInput {
+                generation,
+                events,
+                reply,
+                permit,
+                retired,
+                context,
+                receipt,
+                recording,
+            } => {
+                if self.workspace.is_none() {
+                    let consume = context.as_ref().and_then(|context| {
+                        self.dependency.lock().clone().map(|consume| (context, consume))
+                    });
+                    let out = if generation != self.generation {
+                        self.shared.0.lock().stale_dispatches += 1;
+                        Err("stale input generation".into())
+                    } else {
+                        let started = Instant::now();
+                        let result = (|| {
+                            let completed = if let Some((context, consume)) = consume {
+                                let ([before, during], completed) =
+                                    self.core.dispatch_with_dependency_receipt(self.target, &events)?;
+                                self.resolve_dependencies(&consume, &before, || None)?;
+                                self.resolve_dependencies(&consume, &during, || {
+                                    (!permit.expired()
+                                        && !retired.load(std::sync::atomic::Ordering::Acquire))
+                                        .then_some(context)
+                                })?;
+                                completed
+                            } else {
+                                self.core.dispatch_with_receipt(self.target, &events)?
+                            };
+                            self.publish(Some(started))?;
+                            if let Some(recording) = recording.filter(|_| {
+                                !permit.expired() && !retired.load(std::sync::atomic::Ordering::Acquire)
+                            }) {
+                                self.record_owner_turn(
+                                    &recording.recording,
+                                    Some(&recording.context),
+                                    &recording.action,
+                                    recording.target.as_deref(),
+                                    events,
+                                    completed,
+                                );
+                            }
+                            *receipt.lock() = Some(completed);
+                            Ok(())
+                        })();
+                        if result.is_err() {
+                            self.shared.0.lock().failed_dispatches += 1;
+                        }
+                        result
+                    };
+                    let _ = reply.send(out);
+                } else {
+                    self.handle(JsCmd::DispatchEvents {
+                        recording: None,
+                        generation,
+                        events,
+                        reply: Some(reply),
+                        native: false,
+                    });
+                }
+            }
             JsCmd::DispatchEvents {
                 generation,
                 mut events,
                 reply,
                 native,
+                #[cfg(feature = "devtools")]
+                recording,
             } => {
                 let started = Instant::now();
                 let out = if generation != self.generation {
@@ -584,7 +778,7 @@ impl App {
                             let result = self.desktop.dispatch(workspace, &mut self.core, &events, trusted);
                             changed_on_error = result.is_err() && workspace.scene().revision() != before;
                             let target = workspace.shell();
-                            self.bind_target(target).and(result)
+                            self.bind_target(target).and(result).map(|()| None)
                         }
                         None => {
                             let trusted = native && reply.is_none()
@@ -608,7 +802,7 @@ impl App {
                     // A provider may show a user-facing failure without accepting
                     // the operation. Keep both that scene and the original error.
                     let result = match result {
-                        Ok(()) => self.publish(Some(started)),
+                        Ok(turn) => self.publish(Some(started)).map(|()| turn),
                         Err(error) => {
                             if changed_on_error {
                                 if let Err(publish_error) = self.publish(Some(started)) {
@@ -618,10 +812,18 @@ impl App {
                             Err(error)
                         }
                     };
-                    if result.is_err() {
-                        self.shared.0.lock().failed_dispatches += 1;
-                    }
                     result
+                        .map(|_turn| {
+                            #[cfg(feature = "devtools")]
+                            if let (Some(recording), Some(turn), true) =
+                                (recording, _turn, native && reply.is_none())
+                            {
+                                if let Some(target) = crate::native_public_click(&events).map(str::to_owned) {
+                                    self.record_owner_turn(&recording, None, "click", Some(&target), events, turn);
+                                }
+                            }
+                        })
+                        .inspect_err(|_| self.shared.0.lock().failed_dispatches += 1)
                 };
                 if let Some(reply) = reply {
                     let _ = reply.send(out);
@@ -655,6 +857,7 @@ impl App {
                 field,
                 value,
                 reply,
+                ..
             } => {
                 let _ = reply.send(self.call(
                     c"__cavettoEditProvider",
@@ -666,6 +869,7 @@ impl App {
                 store_id,
                 action,
                 reply,
+                ..
             } => {
                 let _ = reply.send(self.call(
                     c"__cavettoDispatchStoreAction",
@@ -677,6 +881,7 @@ impl App {
                 kind,
                 mut config,
                 reply,
+                ..
             } => {
                 if let Some(map) = config.as_object_mut() {
                     map.entry("kind").or_insert(json!(kind));
@@ -684,7 +889,7 @@ impl App {
                 let _ = reply.send(self.call(c"__cavettoInstallHostOverride", config));
             }
             #[cfg(feature = "devtools")]
-            JsCmd::RemoveHostOverride { id, reply } => {
+            JsCmd::RemoveHostOverride { id, reply, .. } => {
                 let _ = reply.send(
                     self.call(c"__cavettoRemoveHostOverride", json!({"id":id}))
                         .map(|_| ()),
@@ -811,7 +1016,7 @@ impl App {
                 };
                 let _ = reply.send(res);
             }
-            JsCmd::StorageCleanup { scope, app, reply } => {
+            JsCmd::StorageCleanup { scope, app, reply, .. } => {
                 let res = match &mut self.workspace {
                     Some(ws) => {
                         let out = ws.cleanup_storage(&scope, app.as_deref());
@@ -828,6 +1033,7 @@ impl App {
                 dest_dir,
                 paths,
                 reply,
+                ..
             } => {
                 let res = match &self.workspace {
                     Some(ws) => ws.export_home(&dest_dir, paths.as_deref()),
@@ -835,7 +1041,7 @@ impl App {
                 };
                 let _ = reply.send(res);
             }
-            JsCmd::StorageUninstall { app, level, reply } => {
+            JsCmd::StorageUninstall { app, level, reply, .. } => {
                 let res = match &mut self.workspace {
                     Some(ws) => {
                         let before = ws.scene().revision();
@@ -854,23 +1060,33 @@ impl App {
     }
 }
 
+pub(super) struct Startup {
+    pub engine_version: String,
+    pub signed_launch: Option<SignedLaunch>,
+}
+
 pub(super) fn spawn(
     bundle: RuntimeBundle,
     data_root: PathBuf,
     shared: Arc<(Mutex<SharedHostState>, Condvar)>,
     wake: async_channel::Sender<()>,
     services: HostServices,
-) -> Result<(JsQueue, String, std::thread::JoinHandle<()>), String> {
+) -> Result<(JsQueue, Startup, std::thread::JoinHandle<()>), String> {
     let (mut tx, rx) = js_queue::channel();
     tx.workspace_find = matches!(&bundle, RuntimeBundle::Foundation(_));
+    let unfocused = services.limits.as_ref().and_then(crate::LaunchLimits::unfocused_turn_budget);
+    tx.window_focus = unfocused.is_some()
+        && matches!(&bundle, RuntimeBundle::App(app) if app.installed.is_some());
     #[cfg(feature = "node-compat")]
     let notify = tx.node_waker();
     let storage_wake = tx.storage_waker();
+    #[cfg(all(target_os = "ios", feature = "bundled-desktop", not(feature = "control-server")))]
+    let (owner_live, reader_wake) = (Arc::new(tx.owner_live()), Arc::new(tx.storage_waker()));
     let (ready, startup) = mpsc::sync_channel(1);
     let owner = std::thread::Builder::new()
         .name("cavetto-core".into())
         .spawn(move || {
-            let start = || -> Result<App, String> {
+            let start = || -> Result<(App, Option<SignedLaunch>), String> {
                 let system_root = data_root.parent().unwrap_or(&data_root).join("system");
                 let root = data_root.join("foundation");
                 let desktop = Desktop::new(services.source.as_ref(), data_root.parent().unwrap_or(&data_root));
@@ -892,23 +1108,69 @@ pub(super) fn spawn(
                     },
                     notify,
                 );
-                let (workspace, target) = match bundle {
+                let (workspace, target, signed_launch) = match bundle {
                     RuntimeBundle::App(bundle) => {
-                        let declarations: Vec<_> = bundle.declarations.iter().map(String::as_str).collect();
-                        let target = match bundle.installed {
-                            Some(app) => crate::launch_limits::activate(
-                                &mut core, bundle.script, app, services.limits.as_ref(),
-                            )?,
-                            None => core.activate(bundle.script, &declarations)?,
+                        let (target, signed_launch) = if let Some(app) = bundle.installed {
+                            let target = crate::launch_limits::activate(
+                                &mut core,
+                                bundle.script,
+                                app.clone(),
+                                services.limits.as_ref(),
+                            )?;
+                            let launch = SignedLaunch::bind(core.subject(target)?, &app)?;
+                            (target, Some(launch))
+                        } else {
+                            let declarations: Vec<_> =
+                                bundle.declarations.iter().map(String::as_str).collect();
+                            (core.activate(bundle.script, &declarations)?, None)
                         };
-                        (None, target)
+                        (None, target, signed_launch)
                     }
                     RuntimeBundle::Foundation(sources) => {
+                        #[cfg(feature = "bundled-desktop")]
+                        let mut app = match services.mounts {
+                            Some(mounts) => {
+                                let mut workspace = Workspace::start_with_save_mount_inputs(
+                                    &mut core, sources, spaces, mounts.verified()?,
+                                )?;
+                                #[cfg(unix)]
+                                mounts.bind_owner(&mut workspace, &mut core)?;
+                                workspace
+                            }
+                            None => Workspace::start_with_spaces(&mut core, sources, spaces)?,
+                        };
+                        #[cfg(not(feature = "bundled-desktop"))]
                         let mut app = Workspace::start_with_spaces(&mut core, sources, spaces)?;
                         app.set_storage_waker(storage_wake);
                         desktop.project(&mut app, &mut core)?;
+                        #[cfg(all(target_os = "ios", feature = "bundled-desktop", not(feature = "control-server")))]
+                        if let Some(backend) = services.reader_backend {
+                            let window = Arc::downgrade(&shared);
+                            app.bind_ios_reader(&mut core, move |core, subject, revision| {
+                                use cavetto_core::file_import::{feed_limit, LibraryError};
+                                let window = window.clone();
+                                let generation = {
+                                    let state = window.upgrade().ok_or(LibraryError::Denied)?;
+                                    let state = state.0.lock();
+                                    if state.painted_generation != state.generation
+                                        || state.painted_scene_rev != revision
+                                    {
+                                        return Err(LibraryError::Denied);
+                                    }
+                                    state.generation
+                                };
+                                let owner = owner_live.clone();
+                                let live = Arc::new(move || owner() && window.upgrade()
+                                    .is_some_and(|state| state.0.lock().generation == generation));
+                                let mut request = crate::ios_document::BoundIosDocumentRequest::begin(
+                                    core, subject, backend.as_ref(), generation, revision, live,
+                                    feed_limit, Some(picker::validate_feed), reader_wake.clone(),
+                                )?;
+                                Ok(Box::new(move |core| request.poll(core)))
+                            })?;
+                        }
                         let target = app.shell();
-                        (Some(app), target)
+                        (Some(app), target, None)
                     }
                 };
                 #[cfg(feature = "devtools")]
@@ -918,11 +1180,15 @@ pub(super) fn spawn(
                 let mut app = App {
                     core,
                     target,
+                    focus_budget: unfocused.filter(|_| signed_launch.is_some())
+                        .map(|limit| lifecycle::FocusBudget::new(target, limit)),
                     workspace,
                     desktop,
                     picker,
                     poll: WorkspacePoll::default(),
                     media_tick: None,
+                    #[cfg(feature = "devtools")]
+                    dependency: services.dependency,
                     input_observer: services.input_observer,
                     data_root,
                     generation: 1,
@@ -932,11 +1198,14 @@ pub(super) fn spawn(
                     tools: services.tools,
                 };
                 app.publish(None)?;
-                Ok(app)
+                Ok((app, signed_launch))
             };
             match start() {
-                Ok(mut app) => {
-                    let _ = ready.send(Ok(app.core.engine_version()));
+                Ok((mut app, signed_launch)) => {
+                    let _ = ready.send(Ok(Startup {
+                        engine_version: app.core.engine_version(),
+                        signed_launch,
+                    }));
                     while let Some(command) = app.next_command(&rx) {
                         if rx.is_closed() {
                             app.picker.retire();
@@ -962,7 +1231,7 @@ pub(super) fn spawn(
                         app.handle(command);
                     }
                     #[cfg(feature = "devtools")]
-                    app.tools.control.lock().take();
+                    { app.reject_dependencies(); app.tools.control.lock().take(); }
                     if let Some(workspace) = app.workspace.take() {
                         workspace.close(&mut app.core);
                     }
@@ -974,7 +1243,7 @@ pub(super) fn spawn(
         })
         .map_err(|e| e.to_string())?;
     match startup.recv() {
-        Ok(Ok(version)) => Ok((tx, version, owner)),
+        Ok(Ok(startup)) => Ok((tx, startup, owner)),
         Ok(Err(message)) => {
             let _ = owner.join();
             Err(message)
@@ -991,6 +1260,42 @@ mod poll_tests {
     use super::{js_queue, Duration, Instant, JsCmd, WorkspacePoll};
 
     #[test]
+    fn management_disconnect_distinguishes_admission_without_retry() {
+        for admitted in [false, true] {
+            let (queue, owner) = js_queue::channel();
+            let caller = queue.clone();
+            let request = std::thread::spawn(move || {
+                caller.management(Duration::from_secs(5), |permit, reply| {
+                    JsCmd::StorageCleanup {
+                        permit,
+                        scope: "synthetic".into(),
+                        app: None,
+                        reply,
+                    }
+                })
+            });
+            let JsCmd::StorageCleanup { permit, reply, .. } =
+                owner.recv_timeout(Duration::from_secs(5)).unwrap()
+            else {
+                panic!("expected cleanup");
+            };
+            if admitted {
+                assert!(permit.try_begin());
+            }
+            drop(reply);
+            let error = request.join().unwrap().unwrap_err();
+            let expected = if admitted {
+                crate::UiInputPermit::UNKNOWN
+            } else {
+                crate::UiInputPermit::EXPIRED
+            };
+            assert_eq!(error, expected);
+            assert!(!permit.try_begin());
+            assert_eq!(queue.telemetry()["pending"], 0);
+        }
+    }
+
+    #[test]
     fn ready_input_gets_one_turn_before_a_due_save_poll() {
         let (sender, rx) = js_queue::channel();
         let mut poll = WorkspacePoll::default();
@@ -1000,6 +1305,8 @@ mod poll_tests {
         for generation in 1..=2 {
             sender
                 .send(JsCmd::DispatchEvents {
+                    #[cfg(feature = "devtools")]
+                    recording: None,
                     native: false,
                     generation,
                     events: vec![],
@@ -1112,6 +1419,8 @@ mod responsiveness {
 
     fn bundle() -> RuntimeBundle {
         let source = r#"
+            globalThis.writes = 0;
+            globalThis.__cavettoDispatchStoreAction = () => JSON.stringify(++writes);
             globalThis.received = [];
             globalThis.__cavettoDispatchEvent = ([{value}]) => {
                 if (value.phase === 'cancel') throw Error('IR dispatch failed');
@@ -1213,6 +1522,70 @@ mod responsiveness {
             .unwrap();
             result
         };
+        // Stall publication after the first mutation. The second request
+        // expires in the real JS queue and must not execute on recovery.
+        let write = |wait| {
+            tx.management(wait, |permit, reply| JsCmd::DispatchStoreAction {
+                permit,
+                store_id: "synthetic".into(),
+                action: json!({}),
+                reply,
+            })
+        };
+        let guard = inspector.lock();
+        let started = write(Duration::from_millis(500));
+        let queued = write(Duration::from_millis(30));
+        drop(guard);
+        let count = eval("JSON.stringify(writes)").recv_timeout(timeout);
+        let next = write(timeout);
+        // Exercise owner-side deadline checks even with a live reply channel.
+        let (reply, replies) = mpsc::channel();
+        let expired = || crate::UiInputPermit::until(Instant::now());
+        let mut rejected = Vec::new();
+        for command in [
+            JsCmd::EditProvider {
+                permit: expired(),
+                provider_id: "synthetic".into(),
+                field: "count".into(),
+                value: json!(1),
+                reply: reply.clone(),
+            },
+            JsCmd::InstallHostOverride {
+                permit: expired(),
+                kind: "synthetic".into(),
+                config: json!({}),
+                reply: reply.clone(),
+            },
+            JsCmd::StorageCleanup {
+                permit: expired(),
+                scope: "synthetic".into(),
+                app: None,
+                reply: reply.clone(),
+            },
+            JsCmd::StorageExportHome {
+                permit: expired(),
+                dest_dir: root.display().to_string(),
+                paths: Some(vec!["synthetic".into()]),
+                reply: reply.clone(),
+            },
+            JsCmd::StorageUninstall {
+                permit: expired(),
+                app: "synthetic".into(),
+                level: "synthetic".into(),
+                reply,
+            },
+        ] {
+            tx.send(command).unwrap();
+            rejected.push(replies.recv_timeout(timeout).unwrap());
+        }
+        let (reply, result) = mpsc::channel();
+        tx.send(JsCmd::RemoveHostOverride {
+            permit: expired(),
+            id: "synthetic".into(),
+            reply,
+        })
+        .unwrap();
+        let removal = result.recv_timeout(timeout).unwrap();
         let initial = shared.0.lock().scene.clone();
         let mut event_seq = 0u64;
         let start_t = Instant::now();
@@ -1334,5 +1707,11 @@ mod responsiveness {
         if root.exists() {
             std::fs::remove_dir_all(root).unwrap();
         }
+        assert_eq!(started.unwrap_err(), crate::UiInputPermit::UNKNOWN);
+        assert_eq!(queued.unwrap_err(), crate::UiInputPermit::EXPIRED);
+        assert_eq!(count.unwrap().unwrap(), "1");
+        assert_eq!(next.unwrap(), json!(2));
+        assert_eq!(rejected, vec![Err(crate::UiInputPermit::EXPIRED.into()); 5]);
+        assert_eq!(removal.unwrap_err(), crate::UiInputPermit::EXPIRED);
     }
 }

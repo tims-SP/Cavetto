@@ -61,7 +61,7 @@ def drive(options, env, *, host, cli, storage, read_file, **_):
             x, y, w, h = view.bounds(field)
             view.window.click(x + w // 2, y + h // 2)
             view.window.type("story")
-            view.node("board-matches", "Matches · 1")
+            view.node("board-list-count", "Matches · 1")
             view.node("board-selected", title)
             view.snapshot("selected")
             view.click("nav-apps", "provider-collect-revoke")

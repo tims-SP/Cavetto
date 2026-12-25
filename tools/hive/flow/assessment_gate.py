@@ -1,0 +1,106 @@
+"""Restore reproducible prerequisites for checked field snapshots before resuming."""
+from tree_paths import checkout_root
+import json,os,re,subprocess as sp
+from pathlib import Path
+from types import SimpleNamespace
+from graph import I,identity,Halt,label
+from workshop import exclusive
+from agents import git
+from certify import checkout
+from field_suite import select
+
+def complete(folder,p):
+    """Only accept a complete report from the pinned tree and expected baseline."""
+    items=[folder/k for k in ('work-sha','plan','audit')]
+    if folder.is_symlink() or any(f.is_symlink() or not f.is_file() for f in items):return False
+    try:
+        if items[0].read_text().strip()!=p.revision:return False
+        plan=items[1].read_text()
+        if not plan.startswith('plan '+p.base+' -> worktree '):return False
+        body=json.loads(plan[plan.index('{'):])
+        if not isinstance(body,dict) or not all(isinstance(body.get(k),list)
+            for k in ('direct','consumers','components','contracts','features','tasks')):return False
+        audit=items[2].read_text()
+    except (ValueError,OSError):return False
+    if not audit.startswith('工作树 '+p.revision+' 基线 '+p.base+' '):return False
+    if re.search(r'(?m)^(?:FAIL|ERROR|isolation incomplete|not ok)(?:\s|$)',audit):return False
+    return (len(re.findall(r'(?m)^本次检查退出码 ',audit))==1 and
+            bool(re.fullmatch(r'本次检查退出码 [02](?: .*)?',audit.rstrip().splitlines()[-1])))
+
+def check_folder(folder,p):
+    if folder.is_symlink() or not folder.is_dir():raise Halt('unexpected previous preflight')
+    for k in ('work-sha','plan','audit'):
+        if (folder/k).is_symlink():raise Halt('unexpected preflight link')
+    marker=folder/'work-sha'
+    if marker.exists() and marker.read_text().strip()!=p.revision:raise Halt('foreign preflight')
+
+def prepare_one(p,repo,key,paths):
+    """Caller holds the source lock. Preserve the first attempt even if retry fails."""
+    folder=I/'plans'/label(key)
+    if complete(folder,p):return
+    if folder.exists() or folder.is_symlink():
+        check_folder(folder,p)
+        old=I/'logs'/'preflight-retries'/key
+        old.mkdir(exist_ok=True,parents=True)
+        index=1
+        while (old/str(index)).exists() or (old/str(index)).is_symlink():index+=1
+        folder.rename(old/str(index))
+    sp.run([I/'prep',key,*paths],cwd=repo,env=dict(os.environ,N=str(repo)),check=True,timeout=330)
+    if not complete(folder,p):raise Halt('unfinished preflight')
+
+def prepare_focus(source,revision,base,worker,paths):
+    """Only restore a registered read-only checkout when its preparation is incomplete."""
+    p=SimpleNamespace(revision=revision,base=base)
+    label(source)
+    if not label(worker).endswith('-worker'):raise Halt('invalid worker plan')
+    keys=(worker[:-7]+'-master',worker)
+    with exclusive('definition-'+source):
+        repo=checkout_root(I)/source
+        if repo.is_symlink() or not repo.is_dir() or git(repo,'rev-parse','HEAD')!=revision or git(repo,'status','--porcelain'):
+            raise Halt('focus requires an existing clean snapshot')
+        missing=[]
+        for key in keys:
+            folder=I/'plans'/label(key)
+            if complete(folder,p):continue
+            if folder.exists() or folder.is_symlink():check_folder(folder,p)
+            missing.append(key)
+        if missing:
+            if checkout(source,revision)!=repo:raise Halt('different source checkout')
+            for key in missing:prepare_one(p,repo,key,paths)
+        return repo
+
+def prepare(p,parent):
+    paths=sorted({row[2] for row in select(p.topics).values()})
+    with exclusive('definition-'+parent.name):
+        repo=checkout(parent.name,p.revision)
+        for kind in ('master','worker'):
+            prepare_one(p,repo,p.name+'-'+kind,[*paths,'docs/product/catalog.json'])
+
+
+def restore_field(p):
+    """Restore missing prerequisites from a checkpoint, never rerun completed cases.
+
+    The caller holds the definition lock and has verified the original receipts.
+    A complete local copy needs no npm installation, including after cache retirement.
+    """
+    from certify import check_tree
+    key = label(p.name) + '-field'
+    folder = I / 'plans' / key
+    marker = folder / 'ready'
+    paths = [path for _, _, path in select(p.topics).values()]
+    expected = identity([p.revision, paths, p.base])
+    if folder.exists() or folder.is_symlink():
+        check_folder(folder, p)
+    if marker.is_symlink() or (marker.exists() and marker.read_text() != expected):
+        raise Halt('field scope changed')
+    repo = checkout_root(I) / p.name
+    if repo.is_symlink():
+        raise Halt('unexpected field checkout link')
+    if repo.exists() and marker.is_file() and complete(folder, p):
+        check_tree(repo, p.revision)
+        return
+    repo = checkout(p.name, p.revision)
+    prepare_one(p, repo, key, ['tools/build.mjs', *paths])
+    if not marker.exists():
+        with marker.open('x') as output:
+            output.write(expected)

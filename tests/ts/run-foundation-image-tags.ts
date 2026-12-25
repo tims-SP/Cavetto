@@ -1,0 +1,85 @@
+// Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import { debugBundle } from "./foundation-bundle.js";
+
+const { file, source } = debugBundle("images");
+const targets = new Map<string, number>();
+const warnings: string[] = [];
+const scene = vm.createContext({
+  console: { ...console, warn: (...args: unknown[]) => warnings.push(args.join(" ")) },
+  queueMicrotask, setTimeout, clearTimeout,
+  cavettoEmit(batch: string) {
+    for (const [op, node, attr, value] of JSON.parse(batch)) {
+      if (op === "attr" && attr === "id") targets.set(value, node);
+    }
+  },
+});
+vm.runInContext(source, scene, { filename: file });
+
+function check(expected: unknown = null) {
+  scene.__cavettoTick();
+  assert.deepEqual(JSON.parse(scene.__cavettoReceive({ type: "drain" })), expected);
+}
+
+// Each host publication replaces the entire snapshot, including unchanged tags.
+function publish(tags: string[], selected = "a", status = "") {
+  const items = ["a", "b"].map(id => ({
+    id, name: id + ".jpg", edits: {}, tags: id === "a" ? [...tags] : [],
+  }));
+  scene.__cavettoReceive({ type: "state", value: { items, selected, status } });
+  check();
+}
+
+function click(publicId: string, expected: unknown = null, targetNodeId = targets.get(publicId)) {
+  assert.ok(targetNodeId, publicId);
+  scene.__cavettoDispatchEvent({ publicId, targetNodeId, eventType: "click" });
+  check(expected);
+}
+
+let inputEpoch = 0;
+function typeTag(value: string) {
+  scene.__cavettoDispatchEvent({ publicId: "image-tag-input", eventType: "input", value, inputEpoch: ++inputEpoch });
+  check();
+}
+
+const add = "image-tag-add";
+const save = { action: "images_tag", id: "a", tag: "lake" };
+publish([]);
+click("image-tags");
+typeTag(" lake ");
+click(add, save);
+click(add); // A second toggle before publication could remove the tag.
+publish([], "a", "Could not save tags");
+publish([]);
+click(add, save); // Explicit retry without typing again.
+const before = targets.get("image-tags");
+publish(["lake"]);
+assert.notEqual(targets.get("image-tags"), before, "confirmation closes the editor");
+publish([]);
+click("image-tags");
+click(add); // Removing the confirmed tag must not revive the old draft.
+
+typeTag("lake");
+click(add, save);
+typeTag("sky");
+publish(["lake"]);
+click(add, { ...save, tag: "sky" });
+publish(["lake"], "a", "Could not save tags");
+click("image-tag-cancel");
+click("image-tags");
+click(add);
+
+typeTag("trees");
+click(add, { ...save, tag: "trees" });
+const stale = targets.get(add);
+publish(["lake"], "b");
+click("image-tags");
+typeTag("sand");
+click(add, null, stale);
+click(add, { ...save, id: "b", tag: "sand" });
+publish(["lake"], "a");
+click("image-tags");
+click(add);
+assert.deepEqual(warnings, []);
+console.log("IMAGE_TAG_RETRY_OK");

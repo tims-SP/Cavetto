@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 mod catalog;
 pub use catalog::AppCatalog;
+mod first_install;
 mod launch;
 pub(crate) use launch::AppLease;
 mod repair;
@@ -635,12 +636,14 @@ impl InstallStore {
         // its complete, synced directory in one rename. Interrupted staging
         // must not create an unrepairable entry in the installation index.
         let destination = dir;
-        let staging = if first && revision.signed_app() {
-            Some(
-                tempfile::Builder::new()
-                    .prefix(".install-")
-                    .tempdir_in(&self.spaces.system_root)?,
-            )
+        let mut staging = if first && revision.signed_app() {
+            Some(first_install::Stage::prepare(
+                &self.spaces.system_root,
+                app,
+                publisher,
+                &revision.sha256,
+                artifact,
+            )?)
         } else {
             None
         };
@@ -683,7 +686,11 @@ impl InstallStore {
         } else if record.health == Health::Stable {
             record.previous_business = None;
         }
-        publish(&dir, &revision.path(&dir), artifact)?;
+        if let Some(stage) = &mut staging {
+            stage.write_archive(&revision.path(&dir), artifact)?;
+        } else {
+            publish(&dir, &revision.path(&dir), artifact)?;
+        }
         revision.verify(&dir).map_err(AppError::Store)?;
         if record.active.as_ref() != Some(&revision) {
             // Multiple imports before first launch must keep the last
@@ -700,7 +707,9 @@ impl InstallStore {
             };
             record.active = Some(revision.clone());
         }
-        if revision.signed_app()
+        // Verified mounted packages also have a manifest, but their signed
+        // envelope is checked at mount time instead of stored as a JS archive.
+        if (revision.signed_app() || revision.manifest.is_some())
             && record.installation.is_none()
             && matches!(record.data, DataState::Owned(_))
         {
@@ -718,7 +727,7 @@ impl InstallStore {
             .get_or_insert_with(|| Uuid::new_v4().to_string());
         record.commit(&dir, &data_root).map_err(AppError::Store)?;
         if let Some(staging) = staging {
-            fs::rename(staging.path(), destination)?;
+            staging.move_to(&destination)?;
             sync_dir(&self.root)?;
             sync_dir(&self.spaces.system_root)?;
         }
@@ -986,7 +995,13 @@ impl InstallStore {
 
     pub(crate) fn system_usage(&self) -> Result<SystemUsage, String> {
         let (total_sys_bytes, total_sys_files) = dir_stats_no_follow(&self.spaces.system_root)?;
-        let (cache_bytes, cache_files) = dir_stats_no_follow(&self.spaces.system_cache_dir())?;
+        let mut cache_bytes = 0u64;
+        let mut cache_files = 0u64;
+        for dir in self.spaces.system_cache_dirs()? {
+            let (bytes, files) = dir_stats_no_follow(&dir)?;
+            cache_bytes = cache_bytes.saturating_add(bytes);
+            cache_files = cache_files.saturating_add(files);
+        }
         let mut excluded_inline_bytes = 0u64;
         let mut excluded_inline_files = 0u64;
         if self.spaces.legacy_inline_installs {
@@ -1290,6 +1305,55 @@ mod tests {
             .unwrap()
             .credential_cleanup
             .is_none());
+    }
+
+    #[test]
+    fn retained_package_rebinds_only_on_compatible_reinstall() {
+        use cavetto_capability_gateway::{AppGateway, GrantScope};
+
+        let root = tempdir().unwrap();
+        let mut store = InstallStore::open(root.path()).unwrap();
+        let mut package = Manifest::new(APP, "trusted", 1, 1);
+        package.capabilities.push("storage.app".into());
+        store.install_package(&package, b"app", None).unwrap();
+        let original = store.active(APP).unwrap().installation;
+        let data = store.data_dir(APP).unwrap();
+        let owner = data.join("grant-owner");
+        let grants = data.join("grants.json");
+        let open = |installation: &str| {
+            AppGateway::open_declared_with_storage(
+                &data,
+                data.join("storage"),
+                installation,
+                "generation",
+                &package.capabilities,
+            )
+        };
+        let gateway = open(&original).unwrap();
+        gateway
+            .grant("generation", "storage.app", GrantScope::Persistent)
+            .unwrap();
+        drop(gateway);
+        let decisions = fs::read(&grants).unwrap();
+        let draft = data.join("storage").join("draft");
+        fs::write(&draft, b"draft").unwrap();
+        store.install_package(&package, b"app", None).unwrap();
+        assert_eq!(store.active(APP).unwrap().installation, original);
+        store.uninstall(APP, DataPolicy::Retain).unwrap();
+        let mut incompatible = package.clone();
+        incompatible.schema += 1;
+        assert!(store.install_package(&incompatible, b"app", None).is_err());
+        assert_eq!(fs::read(&grants).unwrap(), decisions);
+        assert_eq!(fs::read_to_string(&owner).unwrap(), original);
+
+        store.install_package(&package, b"app", None).unwrap();
+        let next = store.active(APP).unwrap().installation;
+        assert_ne!(next, original);
+        assert_eq!(fs::read_to_string(&owner).unwrap(), next);
+        assert!(!grants.exists());
+        assert!(open(&original).is_err());
+        drop(open(&next).unwrap());
+        assert_eq!(fs::read(draft).unwrap(), b"draft");
     }
 
     #[test]

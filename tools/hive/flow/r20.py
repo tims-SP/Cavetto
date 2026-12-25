@@ -1,0 +1,31 @@
+"""Map managed application entry points to existing local lifecycle experiments."""
+M,P,C,B,T,S,A,H,W,X,D=["crates/cavetto-dev-host/src/desktop/managed/mounted.rs","crates/cavetto-dev-host/src/desktop/managed.rs","crates/cavetto-dev-host/src/desktop/managed/continuation.rs","crates/cavetto-dev-host/src/desktop/managed/task_binding.rs","crates/cavetto-dev-host/src/desktop/managed/tests.rs","crates/cavetto-dev-host/src/desktop/save_mounts.rs","crates/cavetto-dev-host/src/bin/cavetto.rs","crates/cavetto-dev-host/src/sm_host.rs","crates/cavetto-foundation-host/src/save_mounts.rs","tools/e2e/run-linux-registered-save.py","docs/product/features/FTR-ECO-003-article-save.md"]
+TASKS={}
+def job(k,q,*parts):TASKS[k]=(5,'M1-SAVE',q,*parts)
+job('managed-api','从真实调用方总结 managed 签名、输入和输出。分别列出已覆盖的成功、前置条件不满足和仍需实测的公开行为。',(M,65,117),(S,102,144),(A,172,217))
+job('exit-api','after_exit 接收的 self、policy 与 proof 分别来自哪里？解释正常关闭时是否复用及重新打开前要验证的结果。',(M,116,151),(A,180,220),(S,117,157))
+job('supervise-api','追踪 supervise 的返回语义，归纳启动、等待、异常退出对 UI 恢复的区别。指出跨 crate 交接需要核对的公开类型。',(M,167,238),(A,179,217),(P,174,208))
+job('spawn-args','可选 feed、数据目录、policy 进入子进程后能否原样到达？指出现有用例覆盖和可行的路径含空格对照。',(M,169,192),(A,178,227),(X,88,112))
+job('standalone','未由管理器接管时的原有启动流程是否保持？按正常退出来回一次，给出状态与活动界面预期。',(M,133,166),(A,175,216),(X,105,150))
+job('held-action','已挂载的接收方和新建接收方对应什么用户可见区别？给一组保存后再返回文件页的验收断言。',(W,266,355),(M,136,163))
+job('reload-order','对照启动时挂载、发布双端记录和刷新 Workspace 的顺序。指出若注册晚于绘制可能影响哪个可见状态。',(H,1092,1152),(M,131,164),(W,131,158))
+job('binding-retired','对比进程退出与挂载关闭，哪一种事件能产生退出证明？给出符合正常生命周期的对照用例。',(P,344,383),(M,193,239),(W,375,392))
+job('rapid-exit','若工作区发布最后挂载后立刻关闭，接收循环能否处理最后一条已排队消息？说明已有试验及缺口。',(M,191,238),(M,315,371))
+job('send-retry','观测上次发布成功与未发出时的重试状态。找出同代重新观察一次的最小可执行断言。',(M,88,98),(M,239,282),(P,445,464))
+job('poll-cost','长时间打开空闲工作区时接收等待是否忙轮询？给出 Linux 本机可重复测量的指标与必要对照。',(M,192,238),(P,242,283))
+job('generation','一次逻辑操作中发送者或接收者重新启动后，现有测试是否分别验证两种代次轮替？保留界面完整性边界。',(M,241,285),(T,111,180))
+job('order','目录含多个接收者时，不同排列是否会引发可见的重新复核？根据原文解释选择顺序与结果，不自行假设策略。',(M,64,86),(S,70,103),(W,92,130))
+job('file-recheck','用已有用例确认重启后的结果依赖实际文件内容。哪些观测可证明没有再次执行保存？',(X,54,89),(X,114,153),(M,133,145))
+job('size-preserved','文件长度和修改时间保持但内容改变，哪个用户可见分支应该出现？如何确认测试输出足以区分“未确认”和“已丢失”？',(X,67,84),(X,112,149),(D,29,49))
+job('closed','用户正常关窗重开与进程意外离开后自动恢复有什么明确区别？指出试验可能把启动失败误判为正常关闭的条件。',(A,176,213),(X,90,152))
+job('owned-child','X11 测试通过什么条件选中刚启动的窗口？进程刚退出或另有窗口时，怎样保留有效证据？',(X,26,68),(X,87,118))
+job('candidate-count','应用选择两个接收方后发布给管理器的记录与实际选择能否一一对应？解释现有断言足以证明的部分。',(M,140,166),(W,539,602),(W,872,913))
+job('selected-restart','接收者重新安装后旧选择如何在界面上失效？找出已有最小用例并说明它与成功重开的不同。',(W,879,932),(W,994,1048),(M,116,147))
+job('normal-rollback','挂载过程中若第二个接收方无法激活，已创建的实例由谁清理？指出与窗口恢复实验不同的必要断言。',(W,87,187),(W,454,490))
+job('surface-target','多应用同时展示时，已选择主体如何到达目标 Surface？列出一处应对照实际事件的判断。',(W,212,254),(W,322,390),(H,1118,1144))
+job('manual-review','审批阶段和保存阶段的界面证据能否独立确认？指出已有脚本的观测盲区并给可运行的本地操作。',(X,1,63),(W,303,369))
+job('after-change','启动后桌面配置发生正常更新时，重新打开前应用应如何向操作者反馈差异？根据真实错误传播列测试点。',(M,103,132),(A,181,222),(S,121,165))
+job('result-count','现有文件夹快照对一次保存只生成一份文档和一个回执的证明是否完整？说明多文件夹时如何保持可验证性。',(X,65,91),(X,111,150))
+job('degrade','收到停用或未确认的结果时，直接退出还是继续展示界面？列出可证明没有自动重写内容的条件。',(M,133,169),(X,124,151),(D,51,72))
+def witness(k):
+    return '8baa0518 的 mounted.rs 自 7231c6eb 以来未改，须公开接口、使用方、行为联检。仅从源码判断，不自批。只讨论正常功能和隔离测试，不提出绕过、读取凭据或访问外部服务的方案。'

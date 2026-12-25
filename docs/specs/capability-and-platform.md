@@ -38,6 +38,10 @@
 - Linux 没有图形会话配置时，系统剪贴板报告 `temporarily_unavailable`。此时保留单个 Provider 内的文本，响应额外注明 `backend: "cavetto-host-clipboard"`。Android、iOS、Web 和 Web Preview 不使用此桌面适配。
 - Linux 装好 `xvfb-run`、`xauth` 和 `xclip` 后执行 `cargo test --locked -p cavetto-runtime --lib clipboard_tests -- --include-ignored`。测试使用独立 X11 会话和无桌面子进程，覆盖跨进程双向传输、实例隔离及录制脱敏。Wayland、macOS 和 Windows 需在对应桌面另验。
 
+## 私有键值的条件保存
+
+原生应用使用[私有键值存储](../../crates/cavetto-capability-gateway/src/persistence.rs::kv_app_storage) 时，可由调用方提供预期的旧值。宿主将该值作为 `storage.app` 的 `set` 参数 `expected` 传给存储实现。存储实现在同一个安装目录的写锁内读取、比较和发布。若当前值与预期不同，保留原文件并返回失败。首次写入可用 `expected: null`，与读取缺失键时的返回值一致。省略 `expected` 时仍按原有方式写入。调用仍须由当前代次的网关授权。
+
 ## 第三方应用单次选择订阅文件
 
 [应用清单](../../crates/cavetto-core/src/app/artifact.rs) 只接受由 `storage.app`、`file.picker`、`notifications` 与 `clipboard` 组成的无重复列表，可为空。清单顺序随构建和签名保存。声明 `file.picker` 允许请求系统对话框，不授予路径读取权。应用通过 [SDK](../../packages/cavetto-sdk/README.md) 的 `picker.pickText({ kind: "feed" })` 发起单次选择。
@@ -61,8 +65,8 @@
 | Linux | 桌面启用 `linux-file-portal`，系统选择器和打开文件夹分别探测 | X11 与 GTK 门户的实窗证据只适用于相应构建与会话 |
 | Windows | Windows PowerShell 通过系统 OpenFileDialog 选择单个本地文件，使用系统文件管理器打开已核验的 Home 目录 | 需 Windows 实窗、取消、系统策略与路径隔离验证 |
 | macOS | 系统 choose file 选择单个文件，open 打开已核验的 Home 目录 | 需 macOS 实窗、取消和沙箱验证 |
-| Android | 尚未接入系统文档选择器及目录打开 | 需宿主接线与设备验证 |
-| iOS | 尚未接入系统文档选择器及目录打开 | 需宿主接线与设备验证 |
+| Android | 内置 Reader v2 通过系统文档选择器单选本地订阅文件。通用第三方选源、目录打开和多选仍未开放 | 已有 JVM 回调与编译 Reader 证据，Android 安装包的选取、取消及重开待真机验证 |
+| iOS | 正式包仅为默认来源的内置 Reader 接线单文件选择。逐次经系统授权，在安全作用域内协调读取。通用文件选择与目录打开保持关闭 | 待 Apple 构建与真机验证授权、取消重选、场景退出和撤权 |
 | Web | 预览桥的原生对话框为 `unsupported`。浏览器页面按安全上下文、协议、主体与用户手势独立协商文件选择，不提供系统目录打开 | 预览验收仅覆盖已测页面和浏览器。正式部署待验 |
 
 ## Linux 桌面通知

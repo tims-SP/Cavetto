@@ -1,0 +1,130 @@
+// Spec: docs/ui-kit/ADAPTATION_CONTRACT.md, docs/specs/scene-and-host.md.
+// Compiled Solid/Scene semantic evidence, not OS keyboard or assistive-technology acceptance.
+import assert from "node:assert/strict";
+import test from "node:test";
+import vm from "node:vm";
+import { build } from "esbuild";
+
+import { buildDefines, solidPlugin } from "../app-build.mjs";
+const { outputFiles: [bundle] } = await build({
+  stdin: {
+    contents: [
+      'import { mount } from "./packages/cavetto-sdk/src/index.ts";',
+      'import { createSignal } from "solid-js";',
+      'import { createComponent } from "./renderers/solid.ts";',
+      'import { getRoot, getText, dispatchHostEvent } from "./shared/scene.js";',
+      'import * as kit from "./packages/ui-kit/solid/index.js";',
+      'Object.assign(globalThis, { scene: getRoot, text: getText, dispatch: dispatchHostEvent });',
+      'const [open, setOpen] = createSignal(globalThis.initialOpen);',
+      'globalThis.setOpen = setOpen;',
+      'const props = globalThis.controlled ? { ...globalThis.props,',
+      '  get open() { return open(); },',
+      '  onOpenChange(next) { globalThis.changes.push(next); }',
+      '} : globalThis.props;',
+      'mount(() => createComponent(kit[globalThis.control], props));',
+    ].join("\n"),
+    resolveDir: process.cwd(),
+  },
+  bundle: true, write: false, format: "iife", platform: "browser",
+  conditions: ["browser", "module"], plugins: [solidPlugin(true)],
+  define: buildDefines(true),
+});
+const script = new vm.Script(bundle.text);
+
+function render(control, props, controlled = false, initialOpen = false) {
+  const ctx = vm.createContext({
+    console, performance, queueMicrotask, setTimeout, clearTimeout,
+    control, props, controlled, initialOpen, changes: [],
+  });
+  script.runInContext(ctx);
+  ctx.__cavettoTick();
+  const button = label => {
+    const pending = [ctx.scene()];
+    while (pending.length) {
+      const node = pending.pop();
+      if (node.name === "button" && ctx.text(node) === label) return node;
+      pending.push(...node.children);
+    }
+    assert.fail("Missing trigger: " + label);
+  };
+  return {
+    button,
+    text: () => ctx.text(ctx.scene()),
+    changes: () => Array.from(ctx.changes),
+    click(label) {
+      assert.equal(ctx.dispatch({ targetNodeId: button(label).id, eventType: "click" }), true);
+      ctx.__cavettoTick();
+    },
+    setOpen(open) {
+      ctx.setOpen(open);
+      ctx.__cavettoTick();
+    },
+  };
+}
+
+function expectOpen(view, label, open) {
+  const trigger = view.button(label);
+  assert.equal(trigger.name, "button");
+  assert.equal(trigger.attrs.expanded, open, label + " expanded state");
+}
+
+test("Collapsible uncontrolled trigger follows initial, opened and closed content", () => {
+  const view = render("Collapsible", { id: "details", title: "Details", children: "BODY" });
+  const trigger = view.button("Details");
+  expectOpen(view, "Details", false);
+  assert(!view.text().includes("BODY"));
+  view.click("Details");
+  expectOpen(view, "Details", true);
+  assert(view.text().includes("BODY"));
+  assert.equal(view.button("Details"), trigger, "the same trigger projects the new state");
+  view.click("Details");
+  expectOpen(view, "Details", false);
+  assert(!view.text().includes("BODY"));
+});
+
+test("Collapsible initial open prop projects true", () => {
+  const view = render("Collapsible", { title: "Initially open", open: true, children: "BODY" });
+  expectOpen(view, "Initially open", true);
+  assert(view.text().includes("BODY"));
+});
+
+test("Collapsible controlled getter waits for parent echo and reacts to owner updates", () => {
+  const view = render("Collapsible", { title: "Controlled", children: "BODY" }, true, false);
+  expectOpen(view, "Controlled", false);
+  view.click("Controlled");
+  assert.deepEqual(view.changes(), [true]);
+  expectOpen(view, "Controlled", false);
+  assert(!view.text().includes("BODY"), "callback alone cannot change a controlled open prop");
+  view.setOpen(true);
+  expectOpen(view, "Controlled", true);
+  assert(view.text().includes("BODY"));
+  view.click("Controlled");
+  assert.deepEqual(view.changes(), [true, false]);
+  expectOpen(view, "Controlled", true);
+  assert(view.text().includes("BODY"), "parent may decline the close request");
+  view.setOpen(false);
+  expectOpen(view, "Controlled", false);
+  assert(!view.text().includes("BODY"));
+});
+
+test("Accordion default value and internal controlled children remain mutually exclusive", () => {
+  // Accordion publicly has defaultValue, not a controlled value/onValueChange API.
+  const view = render("Accordion", { id: "sections", defaultValue: "a", items: [
+    { value: "a", title: "Alpha", content: "BODY_A" },
+    { value: "b", title: "Beta", content: "BODY_B" },
+  ] });
+  expectOpen(view, "Alpha", true);
+  expectOpen(view, "Beta", false);
+  assert(view.text().includes("BODY_A") && !view.text().includes("BODY_B"));
+  view.click("Beta");
+  expectOpen(view, "Alpha", false);
+  expectOpen(view, "Beta", true);
+  assert(!view.text().includes("BODY_A") && view.text().includes("BODY_B"));
+  view.click("Beta");
+  expectOpen(view, "Alpha", false);
+  expectOpen(view, "Beta", false);
+  assert(!view.text().includes("BODY_A") && !view.text().includes("BODY_B"));
+  view.click("Alpha");
+  expectOpen(view, "Alpha", true);
+  expectOpen(view, "Beta", false);
+});

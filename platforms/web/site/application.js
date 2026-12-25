@@ -5,7 +5,10 @@ import init, {
   CavettoCaptions, cavetto_web_commit_batch, cavetto_web_snapshot,
   cavetto_web_start, cavetto_web_validate_batches, parse_local_feed,
 } from "./pkg/cavetto_rune_web_host.js";
+import * as hostBindings from "./pkg/cavetto_rune_web_host.js";
+import { createImageShareAdapter } from "./cavetto-image-sharing.js";
 import { prepareEngine, SpiderMonkeyWorker } from "./cavetto-spidermonkey.js";
+import { filesWebDAV } from "./files-webdav.js";
 import { packageReview } from "./package-review.js";
 import { fileGesture, trackFileGestures } from "./cavetto-local-file.js";
 
@@ -29,30 +32,224 @@ async function bundle(name, signal) {
     throw new Error("Invalid application package");
   }
   // WASI verifies the source digest against the manifest before execution.
-  return {manifest, source};
+  return {manifest, source, builtinIntegrity:releases[name]};
 }
 
 // Reuse the compiled Host module, never its memory or live Rune state.
 /** @type {WebAssembly.Module} */
 let hostModule;
 
-/** @param {string} text @param {AbortSignal} signal */
-async function parseFeed(text, signal) {
-  const parser = new Worker("./reader.js", {type:"module"});
-  try {
-    return await new Promise((resolve, reject) => {
-      signal.throwIfAborted();
-      signal.addEventListener("abort", () => reject(signal.reason), {once:true});
-      parser.onmessage = ({data}) => {
-        if (Array.isArray(data)) resolve(data);
-        else reject(new Error("Invalid local feed"));
+const LOCAL_DOCUMENT_LIMIT = 32 << 20;
+
+const homeReadError = (code, message) => Object.assign(new Error(message), {code});
+
+function confirmLocalFileAction(heading, name, action, signal) {
+  return new Promise((resolve, reject) => {
+    const dialog = document.createElement("dialog");
+    const title = document.createElement("h2");
+    const file = document.createElement("p");
+    const actions = document.createElement("footer");
+    const deny = document.createElement("button");
+    const allow = document.createElement("button");
+    const events = new AbortController();
+    const on = (node, type, callback) => node.addEventListener(type, callback, {signal:events.signal});
+    title.textContent = heading;
+    title.id = "home-read-title";
+    dialog.setAttribute("aria-labelledby", title.id);
+    file.textContent = name;
+    file.style.overflowWrap = "anywhere";
+    deny.textContent = "Don’t allow";
+    deny.autofocus = true;
+    allow.textContent = action;
+    actions.append(deny, allow);
+    dialog.append(title, file, actions);
+    function finish(allowed, error) {
+      events.abort();
+      if (dialog.open) dialog.close();
+      dialog.remove();
+      if (error) reject(error);
+      else resolve(allowed);
+    }
+    on(signal, "abort", () => finish(false, signal.reason));
+    if (signal.aborted) return finish(false, signal.reason);
+    on(dialog, "keydown", event => event.stopPropagation());
+    on(dialog, "cancel", event => {
+      event.preventDefault();
+      finish(false);
+    });
+    on(dialog, "close", () => finish(false));
+    on(deny, "click", () => finish(false));
+    on(allow, "click", event => {
+      if (event.isTrusted && event.button === 0 && dialog.open) finish(true);
+    });
+    document.body.append(dialog);
+    try { dialog.showModal(); }
+    catch { finish(false, homeReadError("UNSUPPORTED_CAPABILITY", "File confirmation is unavailable")); }
+  });
+}
+
+// Bind once per live app generation, in the trusted Foundation. The app's
+// mailbox never supplies these callbacks. current() resolves only metadata for
+// the active selection and original input; it must not read file content.
+// read() must revalidate this exact request and version at the storage read,
+// obey its signal and byte limit, and return a fresh Uint8Array or reject.
+export function homeFileReadGate(siteLifetime) {
+  let pending = false;
+  return function bindHomeFileRead({subject, appName, generation, lifetime, current, read}) {
+    if (typeof subject !== "string" || !subject || typeof appName !== "string" || !appName ||
+        generation == null || !(lifetime instanceof AbortSignal) ||
+        typeof current !== "function" || typeof read !== "function") {
+      throw homeReadError("UNSUPPORTED_CAPABILITY", "File confirmation is unavailable");
+    }
+    let lastRequestId = 0;
+    return async function requestHomeFileRead({candidateId, requestId, maxBytes, signal}) {
+      const stale = () => homeReadError("STALE_REQUEST", "The file selection has changed. Select it again.");
+      const denied = () => homeReadError("DENIED", "File read was not allowed");
+      if (!isSecureContext || self !== top || typeof globalThis.HTMLDialogElement?.prototype.showModal !== "function") {
+        throw homeReadError("UNSUPPORTED_CAPABILITY", "File confirmation is unavailable");
+      }
+      if (!Number.isSafeInteger(requestId) || requestId <= lastRequestId ||
+          typeof candidateId !== "string" || !candidateId || candidateId.length > 256 ||
+          !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > LOCAL_DOCUMENT_LIMIT ||
+          !(signal instanceof AbortSignal)) throw stale();
+      if (pending || document.querySelector("dialog[open]")) throw homeReadError("BUSY", "Another confirmation is open");
+      const retired = new AbortController();
+      const timeout = AbortSignal.timeout(60000);
+      const active = AbortSignal.any([siteLifetime, lifetime, signal, retired.signal, timeout]);
+      const watch = new AbortController();
+      const checkActive = () => {
+        if (active.aborted || document.visibilityState !== "visible") throw stale();
       };
-      parser.onerror = () => reject(new Error("Reader unavailable"));
-      parser.postMessage({module:hostModule, text});
+      const snapshot = () => {
+        const selection = current(candidateId, requestId);
+        if (!selection || selection.subject !== subject || selection.generation !== generation ||
+            selection.candidateId !== candidateId || selection.requestId !== requestId ||
+            typeof selection.version !== "string" || !selection.version) throw stale();
+        return selection;
+      };
+      checkActive();
+      const {name, location, version, gesture} = snapshot();
+      if (typeof name !== "string" || !name || name.length > 255 ||
+          /[\\/\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(name)) throw stale();
+      if (location !== undefined && (typeof location !== "string" || location.length > 512 ||
+          !location.endsWith("/" + name) || location.split("/").some(part => !part || part.startsWith(".")) ||
+          /[\\\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(location))) throw stale();
+      if (typeof gesture !== "function" || !gesture()) throw denied();
+      lastRequestId = requestId;
+      pending = true;
+      try {
+        document.addEventListener("visibilitychange", () => {
+          if (document.visibilityState !== "visible") retired.abort(stale());
+        }, {signal:watch.signal});
+        window.addEventListener("pagehide", () => retired.abort(stale()), {signal:watch.signal});
+        const checkSelection = () => {
+          checkActive();
+          const next = snapshot();
+          if (next.version !== version || next.name !== name || next.location !== location || next.gesture !== gesture) throw stale();
+        };
+        const allowed = await confirmLocalFileAction(`Allow ${appName} to read this file?`, location ?? name, "Allow once", active).catch(error => {
+          checkActive();
+          throw error;
+        });
+        if (!allowed) throw denied();
+        checkSelection();
+        const bytes = await read({subject, generation, candidateId, requestId, version, maxBytes, signal:active});
+        checkSelection();
+        if (!(bytes instanceof Uint8Array) || !bytes.byteLength || bytes.byteLength > maxBytes) {
+          throw homeReadError("INVALID_FILE", "Invalid file contents");
+        }
+        return bytes;
+      } finally {
+        watch.abort();
+        pending = false;
+      }
+    };
+  };
+}
+
+// A separate local delivery decision. Keep the cancellation scope live
+// through publication, not merely while the prompt is open.
+const BOARD_SHARE_PROMPTS = {
+  "file-text":"Share this text with Board?",
+  "image-item":"Share this image with Board?",
+  "history-text":"Share this history item with Board?",
+};
+
+function boardShareConfirmation(lifetime) {
+  let pending = false;
+  return async function confirmBoardShare({kind, name, gesture, signal}, publish) {
+    if (!Object.hasOwn(BOARD_SHARE_PROMPTS, kind)) throw homeReadError("INVALID_REQUEST", "Unknown Board share");
+    if (!isSecureContext || self !== top || typeof globalThis.HTMLDialogElement?.prototype.showModal !== "function") {
+      throw homeReadError("UNSUPPORTED_CAPABILITY", "Board confirmation is unavailable");
+    }
+    if (pending || document.querySelector("dialog[open]")) throw homeReadError("BUSY", "Another confirmation is open");
+    const stale = () => homeReadError("STALE_REQUEST",
+      kind === "file-text" ? "The file share selection changed" : "The Board share selection changed");
+    const retired = new AbortController();
+    const active = AbortSignal.any([lifetime, signal, retired.signal, AbortSignal.timeout(60000)]);
+    const visible = () => !active.aborted && document.visibilityState === "visible";
+    if (!visible() || typeof gesture !== "function" || !gesture()) throw stale();
+    const watch = new AbortController();
+    pending = true;
+    try {
+      document.addEventListener("visibilitychange", () => {
+        if (!visible()) retired.abort(stale());
+      }, {signal:watch.signal});
+      window.addEventListener("pagehide", () => retired.abort(stale()), {signal:watch.signal});
+      const allowed = await confirmLocalFileAction(BOARD_SHARE_PROMPTS[kind], name ?? "", "Share once", active);
+      if (!allowed) throw homeReadError("DENIED", kind === "file-text" ? "File share was not allowed" : "Board share was not allowed");
+      if (!visible()) throw stale();
+      return await publish(active);
+    } finally {
+      watch.abort();
+      pending = false;
+    }
+  };
+}
+
+const epubUnavailable = () => Object.assign(new Error("EPUB parser unavailable"), {code:"PARSER_UNAVAILABLE"});
+const invalidEpub = () => Object.assign(new Error("Invalid local EPUB document"), {code:"INVALID_FILE"});
+
+/** @param {{text?:string,mode?:string,catalog?:unknown,name?:string,bytes?:Uint8Array}} data @param {AbortSignal} signal */
+async function parseReader(data, signal) {
+  const epub = data.mode === "epub";
+  const unavailable = epub ? epubUnavailable
+    : () => Object.assign(new Error("Reader unavailable"), {code:"READER_UNAVAILABLE"});
+  const invalid = epub ? invalidEpub
+    : () => Object.assign(new Error("Invalid local feed"), {code:"INVALID_FILE"});
+  let parser, abort;
+  try {
+    if (signal.aborted) throw epub ? unavailable() : signal.reason;
+    try { parser = new Worker("./reader.js", {type:"module"}); }
+    catch { throw unavailable(); }
+    return await new Promise((resolve, reject) => {
+      abort = () => reject(epub ? unavailable() : signal.reason);
+      signal.addEventListener("abort", abort, {once:true});
+      parser.onmessage = ({data}) => {
+        if (data && typeof data === "object") resolve(data);
+        else reject(invalid());
+      };
+      parser.onerror = parser.onmessageerror = event => {
+        event.preventDefault();
+        reject(unavailable());
+      };
+      try { parser.postMessage({module:hostModule, ...data}); }
+      catch { reject(unavailable()); }
     });
   } finally {
-    parser.terminate();
+    if (abort) signal.removeEventListener("abort", abort);
+    parser?.terminate();
   }
+}
+
+/** @param {string} name @param {Uint8Array} bytes @param {AbortSignal} [signal] */
+async function parseLocalEpub(name, bytes, signal) {
+  if (typeof name !== "string" || !name.length || name.length > 255 ||
+      !(bytes instanceof Uint8Array) || !bytes.byteLength || bytes.byteLength > LOCAL_DOCUMENT_LIMIT) {
+    throw invalidEpub();
+  }
+  const timeout = AbortSignal.timeout(6500);
+  return parseReader({mode:"epub", name, bytes}, signal ? AbortSignal.any([signal, timeout]) : timeout);
 }
 
 // Private to the production host. Transfer only the review copies, never
@@ -78,20 +275,36 @@ async function cavetto_web_verify_app(bytes, key) {
 }
 
 const resources = {
+  boardArticleEdit:true,
   canSelectFeed:true,
+  filesWebDAV,
   packageReview:(store, digest, open) => packageReview(store, digest, {
     verify:cavetto_web_verify_app, open, hostModule,
   }),
   bundle,
-  parseFeed,
+  parseFeed:(text,signal) => parseReader({text},signal),
+  get parseLocalEpub() {
+    if (!(hostModule instanceof WebAssembly.Module) || typeof hostBindings.parse_local_epub !== "function") return undefined;
+    const available = WebAssembly.Module.exports(hostModule)
+      .some(entry => entry.kind === "function" && entry.name === "parse_local_epub");
+    return available ? parseLocalEpub : undefined;
+  },
+  get canSelectOpml() {
+    if (!(hostModule instanceof WebAssembly.Module)) return false;
+    const exports=new Set(WebAssembly.Module.exports(hostModule).map(entry=>entry.name));
+    return typeof hostBindings.preview_local_opml === "function" && typeof hostBindings.export_local_opml === "function"
+      && exports.has("preview_local_opml") && exports.has("export_local_opml");
+  },
+  previewOpml:(text,catalog,signal) => parseReader({mode:"preview-opml",text,catalog},signal),
+  exportOpml:(catalog,name,signal) => parseReader({mode:"export-opml",catalog,name},signal),
   /** @param {AbortSignal} signal */
   async open(signal) {
     const [shell, xml] = await Promise.all([
       bundle("shell.js", signal),
       asset("/welcome.xml", signal).then(response => response.text()),
     ]);
-    const feed = await parseFeed(xml, signal);
-    return {...shell, feed, feedSource:"welcome", hasDeck:true, videoEngine:"static"};
+    const feed = await parseReader({text:xml}, signal);
+    return {...shell, feed, feedSource:"welcome", opmlAvailable:resources.canSelectOpml, hasDeck:true, videoEngine:"static"};
   },
 };
 
@@ -117,10 +330,12 @@ export async function launch(warn, fail) {
     let ready = 0;
     let running = false;
     let stopped = false;
+    const lifetime = new AbortController();
     const timeout = setTimeout(() => stop(), 45000);
     function stop() {
       if (stopped) return;
       stopped = true;
+      lifetime.abort();
       clearTimeout(timeout);
       if (running) fail("Cavetto stopped. Reopen the workspace to recover your saved changes.");
       else reject(new Error("The workspace could not start"));
@@ -150,13 +365,39 @@ export async function launch(warn, fail) {
       }
       const gesture = fileGesture(JSON.parse(json));
       const id = ++sequence;
-      pending.set(id, input);
+      const request = {input, stale:false};
+      pending.set(id, request);
       runtime.postMessage({
         type:"dispatch_events", id, gesture, expiresAt:performance.now() + 10000,
-        resolveInput:() => JSON.parse(input.resolve()),
+        resolveInput() {
+          // Only a rejection at the local Scene boundary proves that the
+          // application never received this input. Never replay an old hit.
+          try {
+            return JSON.parse(input.resolve());
+          } catch (error) {
+            request.stale = error === "Stale input revision or binding";
+            throw error;
+          }
+        },
       });
     };
     cavetto_web_start(innerWidth, innerHeight, 1n);
+    const confirmBoardShare = boardShareConfirmation(lifetime.signal);
+    const confirmBoardItemShare = offer => new Promise((resolve, reject) => {
+      const hold = signal => new Promise(release => {
+        const finish = () => {
+          signal.removeEventListener("abort", finish);
+          release();
+        };
+        if (signal.aborted) { finish(); return; }
+        signal.addEventListener("abort", finish, {once:true});
+        resolve({kind:offer.kind, request:offer.request, signal, finish});
+      });
+      confirmBoardShare(offer, hold).then(() => resolve(undefined), error => {
+        if (error?.code === "DENIED" || offer.signal.aborted) resolve(undefined);
+        else reject(error);
+      });
+    });
     const runtime = new SpiderMonkeyWorker(
       (batches, reset) => cavetto_web_validate_batches(JSON.stringify(batches), reset),
       {
@@ -170,7 +411,9 @@ export async function launch(warn, fail) {
           }
         },
       },
-      resources,
+      {...resources, bindHomeFileRead:homeFileReadGate(lifetime.signal),
+        createImageShareAdapter, confirmBoardItemShare,
+        confirmFilesBoardShare:(offer, publish) => confirmBoardShare({...offer, kind:"file-text"}, publish)},
     );
     runtime.onerror = stop;
     runtime.onmessage = ({data}) => {
@@ -181,9 +424,14 @@ export async function launch(warn, fail) {
         ready = data.proof.revision;
         checkFrame();
       } else if (data.type === "cmd_result") {
-        pending.get(data.id)?.free();
+        const request = pending.get(data.id);
+        request?.input.free();
         pending.delete(data.id);
-        if (!data.ok && !data.providerStopped) warn("The action could not finish. Check the current view before trying again.");
+        if (!data.ok && !data.providerStopped) {
+          warn(request?.stale
+            ? "The view changed. Your last action was not applied. Check your input and try again."
+            : "The action could not finish. Check the current view before trying again.");
+        }
       }
       if (data.type === "provider_stopped" || data.providerStopped) {
         warn("An app stopped. You can keep using other apps. Reload the page to restart it.");

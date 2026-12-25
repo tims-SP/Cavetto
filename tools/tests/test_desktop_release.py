@@ -1,14 +1,20 @@
 """Archive and header fixtures only. No simulated desktop or platform signing."""
+from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
 import plistlib
+import shutil
+import stat
 import struct
 import subprocess
 import sys
 import tempfile
+from threading import Event, current_thread
 import unittest
 
 from tools import verify_package as verify
+from tools.tests.test_macos_package import macho, universal
 
 
 def pe(cpu=0x8664, flags=2):
@@ -19,18 +25,13 @@ def pe(cpu=0x8664, flags=2):
     return bytes(data)
 
 
-def macho(cpu):
-    return struct.pack("<8I", 0xFEEDFACF, cpu, 0, 2, 1, 8, 0, 0) + bytes(8)
-
-
-def universal():
-    return (struct.pack(">II", 0xCAFEBABE, 2)
-            + struct.pack(">5I", 0x01000007, 0, 48, 40, 3)
-            + struct.pack(">5I", 0x0100000C, 0, 88, 40, 3)
-            + macho(0x01000007) + macho(0x0100000C))
-
-
 class DesktopReleaseTest(unittest.TestCase):
+    windows_notices = ("README.txt", "FFmpeg.LICENSE.txt", "FFmpeg.RELINK.txt", "miniaudio.LICENSE.txt")
+
+    def write_windows_notices(self, root):
+        for name in self.windows_notices:
+            (root / name).write_text(name, encoding="utf-8")
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="Cavetto 桌面 ")
         self.addCleanup(temp.cleanup)
@@ -59,6 +60,7 @@ class DesktopReleaseTest(unittest.TestCase):
             verify.verify_desktop_dir(self.root, "windows", ["x86_64"])
         exe = self.root / "Cavetto.exe"
         exe.write_bytes(pe())
+        self.write_windows_notices(self.root)
         report = self.inspect("windows", self.root)
         self.assertEqual(report["arch"], "x86_64")
         self.assertEqual(report["signature"], "unchecked")
@@ -66,6 +68,29 @@ class DesktopReleaseTest(unittest.TestCase):
             exe.write_bytes(invalid)
             with self.assertRaises(ValueError):
                 verify.verify_desktop_dir(self.root, "windows", ["x86_64"])
+
+    def test_windows_release_inspection_requires_packaged_notices(self):
+        root = self.root / "Cavetto"
+        root.mkdir()
+        (root / "Cavetto.exe").write_bytes(pe())
+        self.write_windows_notices(root)
+        self.assertEqual(self.inspect("windows", root)["status"], "PASS")
+
+        for name in self.windows_notices:
+            with self.subTest(missing=name):
+                path = root / name
+                path.unlink()
+                try:
+                    with self.assertRaises(subprocess.CalledProcessError) as error:
+                        self.inspect("windows", root)
+                    self.assertIn(f"Missing or redirected desktop file {name}".encode(), error.exception.stderr)
+                finally:
+                    path.write_text(name, encoding="utf-8")
+
+        (root / "FFmpeg.RELINK.txt").write_bytes(b"")
+        with self.assertRaises(subprocess.CalledProcessError) as error:
+            self.inspect("windows", root)
+        self.assertIn(b"Empty Windows desktop notice FFmpeg.RELINK.txt", error.exception.stderr)
 
     def test_macos_inspects_slices_and_identity(self):
         report = self.inspect("macos", self.app, "--arches", "arm64,x86_64")
@@ -82,6 +107,12 @@ class DesktopReleaseTest(unittest.TestCase):
         info["CFBundleIdentifier"] = "app.cavetto.devhost"
         self.plist.write_bytes(plistlib.dumps(info))
         with self.assertRaisesRegex(ValueError, "Info.plist"):
+            verify.verify_desktop_dir(self.app, "macos", ["arm64"])
+
+    def test_macos_requires_a_platform_load_command(self):
+        uuid_command = struct.pack("<II16x", 0x1B, 24)  # LC_UUID
+        self.mac.write_bytes(macho(0x0100000C, uuid_command))
+        with self.assertRaisesRegex(ValueError, "Expected macOS platform in Mach-O"):
             verify.verify_desktop_dir(self.app, "macos", ["arm64"])
 
     @unittest.skipIf(sys.platform == "win32", "POSIX executable mode")
@@ -179,6 +210,172 @@ class DesktopBuildTest(unittest.TestCase):
                 report = verify.verify_desktop_dir(unpacked, system, [arch])
                 self.assertEqual(report["binary_bytes"], len(header))
                 self.assertEqual((unpacked / desktop.EXE[system]).read_bytes(), header)
+
+    def test_macos_release_rejects_truncated_gzip_before_handoff(self):
+        from contextlib import contextmanager
+        from unittest.mock import patch
+        from tools import desktop_release as desktop
+
+        version = "0.1.0"
+        manifest = self.root / "crates/cavetto-dev-host/Cargo.toml"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text(f'[package]\nversion = "{version}"\n', encoding="utf-8")
+        binary = self.root / "input"
+        binary.write_bytes(macho(0x0100000C))
+        delivered = self.root / "delivered"
+        delivered.mkdir(mode=0o750)
+        original_directory = delivered.stat()
+        archive = delivered / f"Cavetto-{version}-macos-arm64-unsigned.tar.gz"
+        sums = delivered / "SHA256SUMS"
+        tar_open = desktop.tarfile.open
+
+        @contextmanager
+        def truncate_written_tar(name=None, mode="r", **kwargs):
+            with tar_open(name, mode, **kwargs) as stream:
+                yield stream
+            if mode == "x:gz":
+                with Path(name).open("r+b") as stream:
+                    stream.seek(-8, os.SEEK_END)
+                    stream.truncate()
+
+        with (patch.object(desktop, "ROOT", self.root),
+              patch.dict(desktop.HOSTS, {"macos": sys.platform}),
+              patch.object(desktop.subprocess, "check_output", return_value="host: aarch64-apple-darwin\n"),
+              patch.object(desktop.subprocess, "run"),
+              patch.object(desktop, "release_assets", return_value={}),
+              patch.object(desktop, "build", return_value=binary),
+              patch.object(desktop, "inspect_launch") as launch):
+            desktop.package("macos", delivered, None)
+            self.assertCountEqual(delivered.iterdir(), (archive, sums))
+            self.assertEqual(sums.read_text("ascii"), f"{desktop.build_media.digest(archive)}  {archive.name}\n")
+            extracted = self.root / "extracted"
+            shutil.unpack_archive(archive, extracted, filter="data")
+            app = extracted / "Cavetto.app"
+            self.assertEqual((app / desktop.EXE["macos"]).read_bytes(), binary.read_bytes())
+            self.assertEqual(verify.verify_desktop_dir(app, "macos", ["arm64"])["version"], version)
+            launch.assert_called_once()
+            launch.reset_mock()
+
+            (delivered / "user.txt").write_bytes(b"user files beside the release")
+            previous = {path.name: path.read_bytes() for path in delivered.iterdir()}
+            with patch.object(desktop.tarfile, "open", side_effect=truncate_written_tar):
+                with self.assertRaisesRegex(ValueError, "empty desktop output directory"):
+                    desktop.package("macos", delivered, None)
+                self.assertEqual({path.name: path.read_bytes() for path in delivered.iterdir()}, previous)
+                self.assertTrue(os.path.samestat(delivered.stat(), original_directory))
+                self.assertEqual(stat.S_IMODE(delivered.stat().st_mode), stat.S_IMODE(original_directory.st_mode))
+
+                fresh = self.root / "fresh"
+                with self.assertRaisesRegex(ValueError, "Invalid macOS gzip archive"):
+                    desktop.package("macos", fresh, None)
+                self.assertFalse(fresh.exists())
+            launch.assert_not_called()
+
+    def test_failed_output_move_keeps_desktop_archive_retryable(self):
+        from tools import desktop_release as desktop
+        from unittest.mock import patch
+
+        version = "1.2.3"
+        manifest = self.root / "crates/cavetto-dev-host/Cargo.toml"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text(f'[package]\nversion = "{version}"\n', encoding="utf-8")
+        rename = Path.rename
+        for system, arch, header, extension in (
+                ("windows", "x86_64", pe(), "zip"),
+                ("macos", "arm64", macho(0x0100000C), "tar.gz")):
+            with self.subTest(system=system):
+                input_binary = self.root / "input"
+                input_binary.write_bytes(header)
+                out = self.root / system
+                out.mkdir()
+                out.chmod(0o750)
+                original_output = out.stat()
+                original_members = set(self.root.iterdir())
+                archive = out / f"Cavetto-{version}-{system}-{arch}-unsigned.{extension}"
+                sums = out / "SHA256SUMS"
+
+                def fail_output_move(source, destination):
+                    if destination == sums:
+                        raise OSError("injected desktop output move failure")
+                    return rename(source, destination)
+
+                def replace_archive_then_fail(source, destination):
+                    if destination == sums:
+                        replacement = self.root / "replacement"
+                        replacement.write_bytes(b"another writer's archive")
+                        replacement.replace(archive)
+                    return fail_output_move(source, destination)
+
+                with (patch.object(desktop, "ROOT", self.root),
+                      patch.dict(desktop.HOSTS, {system: sys.platform}),
+                      patch.object(desktop.subprocess, "check_output",
+                                   return_value=f"host: {desktop.TRIPLES[system][arch]}\n"),
+                      patch.object(desktop.subprocess, "run"),
+                      patch.object(desktop, "release_assets", return_value={}),
+                      patch.object(desktop, "build", return_value=input_binary),
+                      patch.object(desktop, "inspect_launch")):
+                    with patch.object(Path, "rename", fail_output_move):
+                        with self.assertRaisesRegex(OSError, "injected desktop output move failure"):
+                            desktop.package(system, out, None)
+                    self.assertEqual(list(out.iterdir()), [])
+                    self.assertTrue(original_members <= set(self.root.iterdir()))
+                    sidecar, = set(self.root.iterdir()) - original_members
+                    self.assertRegex(sidecar.name, r"^\.cavetto-desktop-[0-9a-f]+-[0-9a-f]+\.lock$")
+                    self.assertEqual(sidecar.stat().st_size, 0)
+                    self.assertTrue(os.path.samestat(out.stat(), original_output))
+                    with patch.object(Path, "rename", replace_archive_then_fail):
+                        with self.assertRaisesRegex(OSError, "injected desktop output move failure"):
+                            desktop.package(system, out, None)
+                    self.assertEqual(archive.read_bytes(), b"another writer's archive")
+                    self.assertFalse(sums.exists())
+                    archive.unlink()
+
+                    reached_move, allow_move = Event(), Event()
+
+                    def hold_failing_writer(source, destination):
+                        if not current_thread().name.startswith("desktop-owner"):
+                            return rename(source, destination)
+                        if destination == archive:
+                            reached_move.set()
+                            if not allow_move.wait(10):
+                                raise AssertionError("Timed out waiting for competing desktop packager")
+                        return fail_output_move(source, destination)
+
+                    alias = self.root / "crates" / ".." / system
+                    with (patch.object(Path, "rename", hold_failing_writer),
+                          ThreadPoolExecutor(1, thread_name_prefix="desktop-owner") as worker):
+                        owner = worker.submit(desktop.package, system, out, None)
+                        try:
+                            self.assertTrue(reached_move.wait(10))
+                            with self.assertRaisesRegex(OSError, "Cannot lock desktop output directory"):
+                                desktop.package(system, alias, None)
+                        finally:
+                            allow_move.set()
+                        with self.assertRaisesRegex(OSError, "injected desktop output move failure"):
+                            owner.result(timeout=10)
+                    self.assertEqual(list(out.iterdir()), [])
+
+                    archive.write_bytes(b"user-owned file")
+                    with self.assertRaisesRegex(ValueError, "empty desktop output directory"):
+                        desktop.package(system, alias, None)
+                    self.assertEqual(archive.read_bytes(), b"user-owned file")
+                    archive.unlink()
+                    desktop.package(system, alias, None)
+                    with self.assertRaisesRegex(ValueError, "empty desktop output directory"):
+                        desktop.package(system, out, None)
+                self.assertTrue(os.path.samestat(out.stat(), original_output))
+                self.assertEqual(stat.S_IMODE(out.stat().st_mode), stat.S_IMODE(original_output.st_mode))
+                self.assertCountEqual(out.iterdir(), (archive, sums))
+                self.assertEqual(sums.read_text("ascii"), f"{desktop.build_media.digest(archive)}  {archive.name}\n")
+                extracted = self.root / f"{system}-extracted"
+                shutil.unpack_archive(archive, extracted, filter="data" if system == "macos" else None)
+                root = extracted / ("Cavetto.app" if system == "macos" else "Cavetto")
+                notice = "Contents/Resources/README.txt" if system == "macos" else "README.txt"
+                self.assertEqual((root / desktop.EXE[system]).read_bytes(), header)
+                self.assertEqual((root / notice).read_text("utf-8").splitlines()[0], f"Cavetto {version}")
+                report = verify.verify_desktop_dir(root, system, [arch])
+                if system == "macos":
+                    self.assertEqual(report["version"], version)
 
     def test_command_refuses_wrong_os_or_option_before_build(self):
         from tools import desktop_release as desktop

@@ -22,21 +22,31 @@
 
 在 Linux 桌面启动 Cavetto 后，选择 **Home → Reader → Source → Open feed**，再在系统对话框中选择一个 UTF-8 编码的 RSS 或 Atom 文件。可选扩展名为 `.xml`、`.rss` 或 `.atom`。文件不超过 2 MiB，包含 1 至 64 篇有正文的文章。频道和文章标题各最多 1024 个 Unicode 标量，每篇导出文本最多 256 KiB。Reader 不会跟踪文件变化，也不会访问文中的链接。再次选择文件即可刷新。
 
+iOS 正式包的 Reader 入口待 Apple 真机验证。使用默认来源时，若 **Home → Reader → Source** 显示 **Open feed**，点按后在系统选择器中确认一个文件。取消后原阅读列表不变，等选择器关闭即可再次点按 **Open feed**。若没有此按钮，可继续阅读当前内容。指定来源的会话不会替换已保存的列表。此入口不提供 Files、OPML 或目录访问。
+
 如果只看到 **Enable local feeds**，请先查看更新说明。**Cancel** 可继续使用旧版。选择 **Update Reader** 会保留阅读位置和收藏，关闭旧版向 Board 分享文章的权限。需要再次收藏时，在 **Apps → App connections → Reader to Board** 中选择 **Review access → Allow sharing**。每次读取仍需在系统对话框中确认文件。
 
-Reader 在自己的存储空间保存所选文件的副本。原文件被移动或删除后，重启仍可阅读。取消选择或打开无效文件会保留上次的内容。更换文件后，Board 中缺少对应原文的收藏将暂时显示 **Article unavailable**。重新打开含相同文章的文件即可恢复，已导出的文件不受影响。用 `cavetto --feed /path/to/feed.xml` 启动仅在本次会话中采用指定内容，下次正常启动仍打开原来的阅读列表。
+Reader 在自己的存储空间保存所选文件的副本。原文件被移动或删除后，重启仍可阅读。在系统对话框中取消选择，或打开无效文件，都会保留上次的内容。返回 Reader 后先核对当前文章和页码；需要继续查找时，点 **Find text**，再点 **Search article text** 输入。更换文件后，Board 中缺少对应原文的收藏将暂时显示 **Article unavailable**。重新打开含相同文章的文件即可恢复，已导出的文件不受影响。
+
+重新正常启动并打开 Reader 后，若出现 **Continue reading**，点击它并核对恢复的文章和页码。用 `cavetto --feed /path/to/feed.xml` 启动会采用指定的临时源，不替换保存的普通源；下次正常启动仍打开原来的阅读列表。原生宿主为普通源和临时源分别记录阅读位置，重开相同临时源时只提供仍有效的文章和页码。Web 临时源只保留当前会话的位置，不读取或覆写普通源的进度；关闭并重新启动 Web 临时源会话后从头阅读。
 
 本机 Web Preview 以开发模式运行时，可从回环地址打开预览。在未加载签名安装包、没有指定 `--feed` 且浏览器支持文件选择时，也可通过 **Source** 选取文件。预览服务在本机解析，浏览器按当前来源和配置保存文章副本。清除站点数据可能移除副本。Web Preview 和桌面使用独立存储。
 
 ### 收集、保存和导入
 
-在 Reader 中用 **Titles** 找标题，或用 **Find text** 搜索当前订阅源的正文。**Matches** 按页计数，跨页短语计入起始页。输入或清空搜索词会保留阅读位置。用 **Next match** 或 **Previous match** 跳到匹配页，确认当前文章后点 **Add to board**。打开 Board，选 **Save as…**，再在 Files 选择 **Documents** 或 **Archive**。确认保存后可展开 **Show receipt** 查看文件名和 SHA-256。相同名称不会覆盖现有文件。更多细节见[文章保存契约](../../docs/product/features/FTR-ECO-003-article-save.md)。
+Reader 有多篇文章时，可用 **Titles** 找标题。查找正文时，点 **Find text**，再点 **Search article text** 输入搜索词。**Matches** 按页计数，跨页短语计入起始页；输入或清空搜索词会保留阅读位置。用 **Next match** 或 **Previous match** 跳到匹配页，核对当前文章标题和正文，再点 **Add to board** 收藏整篇文章。点 **Close search** 关闭正文查找。
+
+在 Board 先核对当前文章；若显示 **Titles**，可打开它选择要保存的文章。同名文章可用标题前的短标识区分；需要核对原文时，使用可用的 **Open in Reader**。确认目标后，在 Board 点 **Save as…**，在 Files 核对保存标题及同名标识，再选 **Documents** 或 **Archive**。保存成功后展开 **Show receipt**，核对相对文件名和 SHA-256。
+
+导出文件名根据内容摘要生成。同标题、不同正文的文章可以保存为不同文件；相同内容再次保存到同一文件夹时会提示文件已存在，并保留原文件。可在 Files 查看已有副本，或重新发起保存并选择另一个提供的文件夹。
+
+在 Files 尚未确认目标文件夹时，点 **Cancel** 可取消本次选择，不写入该文件。要重试，回到 Board 重新选择文章并点 **Save as…**。取消后要继续输入，先点击所需输入框，或用 Tab 定位到该控件后再操作。更多细节见[文章保存契约](../../docs/product/features/FTR-ECO-003-article-save.md)。
 
 支持系统文件选择器的环境可在 **Files** 选择 **Import a file…**，将单个受支持的图片、文本类图书或视频复制到 Cavetto Home 的 `Imports/`。上限为 32 MiB，Linux 本地字幕文件上限为 512 KiB。拒绝隐藏名、空文件和已有目标。**Open folder** 仅在宿主支持打开 Cavetto Home 时出现。
 
 复制成功后打开 **Images**、**Books** 或 **Video**。如果应用能列出这个文件且尚未收录，**Latest from Files** 会标出刚复制的候选文件。已手动选择其他文件时，点 **Use latest** 切回最新文件。核对完整相对路径后，点 **Import image**、**Import book** 或 **Add video** 确认。再次选文件或重启工作台会清除上次提示。
 
-文章保存后，选择 **Show receipt → Find in Home** 可按回执中的相对路径查找文件。已移走的文件不会出现在当前列表。打开 **Books → Saved articles & excerpts**，核对路径后选择 **Import book**，即可在书架上阅读这份副本。已导入的副本可直接按文件名在书架查找。
+文章保存后，选择 **Show receipt → Find in Home** 可按回执中的相对路径查找文件。已移走的文件不会出现在当前列表。打开 **Books → Saved articles & excerpts**，核对路径后选择 **Import book**，即可在书架上阅读这份副本。已导入的副本可直接按文件名在书架查找。独立 Web 中经 Board 保存的摘录也可在 Files 按回执中的完整相对路径定位。在 Books 的 **Saved articles & excerpts** 中选择同一路径即可重新导入 TXT 副本。副本和原书各自保留阅读位置。
 
 Books 还支持按书名或作者搜索书架。多条摘录可按正文、章节或标题搜索。若所选摘录来自书架上的另一本书，选择 **Open source book** 恢复该书的阅读进度，再用 **Go to passage** 回到摘录位置。移除原书之后，仍可选择 **Export excerpt** 保存摘录。
 

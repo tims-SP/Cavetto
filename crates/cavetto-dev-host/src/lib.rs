@@ -3,11 +3,12 @@
 //! iOS Simulator (`cavetto-dev-host-ios`), and Android (`cavetto-dev-host-android`).
 //! The shared host dispatches via the public scene backend interfaces.
 
-use cavetto_runtime::protocol::{HostInputOutcome, HostInputRequest, InputAnchor};
+use cavetto_runtime::protocol::{HostInputOutcome, HostInputRequest, InputAnchor, RecordedHostInput};
 use cavetto_runtime::{
     CavettoRuntime, DebugTargetDescriptor, HostDriver, RuntimeServices, SessionState,
 };
 use cavetto_capability_gateway::default_host_backend;
+use cavetto_core::{app::InstalledApp, Subject};
 use cavetto_scene_mutation::contract::{BoundsRect, HostEvent};
 use cavetto_scene_mutation::ui_backend::UiInputPermit;
 pub use cavetto_scene_mutation::ui_backend::{
@@ -15,6 +16,7 @@ pub use cavetto_scene_mutation::ui_backend::{
     UiDispatchResult as HostDispatchResult, UiEventSink, UiHostState as SharedHostState,
     UiInputJob as HostInputJob, UiMotionCommand as MotionHostCmd,
 };
+use cavetto_evidence_store::ExecutionContext;
 use cavetto_scene_mutation::Scene;
 use parking_lot::{Condvar, Mutex};
 use serde_json::{json, Value};
@@ -22,6 +24,10 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender};
 use std::sync::Arc;
+#[cfg(feature = "devtools")]
+use cavetto_spidermonkey::InputDispatchReceipt;
+#[cfg(feature = "devtools")]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 #[cfg(feature = "control-server")]
@@ -30,11 +36,26 @@ pub mod control;
 mod bundled;
 pub mod desktop;
 pub mod framework_events;
+mod invoke;
 mod js_queue;
 mod reload;
 pub use js_queue::JsQueue;
 
 impl UiEventSink for JsQueue {
+    fn window_focus_handler(
+        &self,
+        generation: u64,
+    ) -> Option<cavetto_scene_mutation::ui_backend::WindowFocusHandler> {
+        if !self.window_focus {
+            return None;
+        }
+        let owner = self.clone();
+        Some(Box::new(move |focused, requested_at| {
+            // Native observations remain admissible until the owner closes.
+            drop(owner.send(JsCmd::WindowFocus { generation, focused, requested_at }));
+        }))
+    }
+
     fn request_find(&self, generation: u64, origin: &Scene) -> bool {
         self.workspace_find
             && self.send(JsCmd::WindowFind { generation, origin: origin.clone() }).is_ok()
@@ -46,10 +67,25 @@ impl UiEventSink for JsQueue {
         origin: &Scene,
         events: Vec<HostEvent>,
     ) -> Result<(), String> {
-        if events.first().is_some_and(|event| event.event_type == "input" && event.text.is_some()) {
+        if events.first().is_some_and(|event| {
+            (event.event_type == "input" && event.text.is_some())
+                || (event.event_type == "drag" && event.pointer_capture)
+        }) {
             self.send(JsCmd::NativeEdit { generation, origin: origin.clone(), events })
         } else {
-            self.send(JsCmd::DispatchEvents { native: true, generation, events, reply: None })
+            self.send(JsCmd::DispatchEvents {
+                native: true,
+                generation,
+                #[cfg(feature = "devtools")]
+                recording: {
+                    let stamp = self.owner_recording.lock().clone();
+                    stamp.filter(|capture| {
+                        native_public_click(&events).is_some() && capture.lease.is_current()
+                    })
+                },
+                events,
+                reply: None,
+            })
         }
     }
 
@@ -60,12 +96,48 @@ impl UiEventSink for JsQueue {
         reply: Option<Sender<Result<(), String>>>,
     ) -> Result<(), String> {
         self.send(JsCmd::DispatchEvents {
+            #[cfg(feature = "devtools")]
+            recording: None,
             native: false,
             generation,
             events,
             reply,
         })
     }
+}
+
+#[cfg(feature = "devtools")]
+fn native_public_click(events: &[HostEvent]) -> Option<&str> {
+    use cavetto_scene_mutation::contract::EventPhase;
+
+    if events.iter().any(|event| {
+        event.event_type != "click" || event.point.is_none() || event.pointer_capture
+            || event.key.is_some() || event.text.is_some() || event.value.is_some()
+            || event.checked.is_some() || event.scroll_delta.is_some() || event.scroll_offset.is_some()
+    }) {
+        return None;
+    }
+    events.iter().find(|event| event.phase == EventPhase::Target)?
+        .public_id.as_deref().filter(|id| !id.is_empty())
+}
+
+#[cfg(feature = "devtools")]
+/// Native owner capture stamp assigned before a batch is queued.
+#[doc(hidden)]
+pub struct OwnerRecording {
+    id: String,
+    artifact_digest: String,
+    lease: cavetto_runtime::protocol::RecordingLease,
+}
+
+#[cfg(feature = "devtools")]
+/// Native owner capture stamp with the original CLI operation identity.
+#[doc(hidden)]
+pub struct ControlRecording {
+    recording: Arc<OwnerRecording>,
+    context: ExecutionContext,
+    action: String,
+    target: Option<String>,
 }
 
 #[cfg(feature = "node-compat")]
@@ -81,6 +153,8 @@ pub use launch_limits::LaunchLimits;
 struct BuildMetadata {
     declarations: Vec<String>,
     artifact: Option<cavetto_runtime::update::ArtifactManifest>,
+    // Exact verified SDK bytes of this committed generation; never a path reread.
+    recording_source: Option<Vec<u8>>,
     map: Option<cavetto_runtime::sourcemap::ParsedSourceMap>,
 }
 
@@ -180,12 +254,96 @@ fn percentile_us(sorted: &[u64], pct: f64) -> u64 {
     sorted[idx.min(sorted.len() - 1)]
 }
 
+/// Marks a trusted dispatch retired on every return path, including timeouts.
+#[cfg(feature = "devtools")]
+#[derive(Default)]
+struct InputTraceLifetime(Arc<AtomicBool>);
+
+#[cfg(feature = "devtools")]
+impl Drop for InputTraceLifetime {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+/// Per-command receipt sink for HostInputJob. Native window callbacks remain
+/// registered on the long-lived JsQueue passed to UiBackendHost::run_window.
+#[cfg(feature = "devtools")]
+struct TracedInputSink {
+    queue: JsQueue,
+    permit: UiInputPermit,
+    retired: Arc<AtomicBool>,
+    context: Option<ExecutionContext>,
+    receipt: Arc<Mutex<Option<InputDispatchReceipt>>>,
+    recording: Option<Arc<ControlRecording>>,
+}
+
+#[cfg(feature = "devtools")]
+impl UiEventSink for TracedInputSink {
+    fn dispatch_events(
+        &self,
+        generation: u64,
+        events: Vec<HostEvent>,
+        reply: Option<Sender<Result<(), String>>>,
+    ) -> Result<(), String> {
+        let reply = reply.ok_or("traced input requires a dispatch receipt")?;
+        self.queue.send(JsCmd::TracedInput {
+            generation,
+            events,
+            reply,
+            permit: self.permit.clone(),
+            retired: self.retired.clone(),
+            context: self.context.clone(),
+            receipt: Arc::clone(&self.receipt),
+            recording: self.recording.clone(),
+        })
+    }
+}
+
 pub enum JsCmd {
+    /// Native focus observation only. The owner supplies the target and limits.
+    WindowFocus {
+        generation: u64,
+        focused: bool,
+        requested_at: Instant,
+    },
+    /// Trusted host lifecycle notification. Serialized with all other owner commands.
+    UpdateLifecycle {
+        generation: u64,
+        target: cavetto_spidermonkey::Target,
+        update: cavetto_spidermonkey::LifecycleUpdate,
+        reply: Sender<Result<cavetto_spidermonkey::LifecycleSnapshot, String>>,
+    },
+    /// Read the current single-application handle and lifecycle checkpoint.
+    ReadLifecycle {
+        generation: u64,
+        reply: Sender<
+            Result<
+                (
+                    cavetto_spidermonkey::Target,
+                    cavetto_spidermonkey::LifecycleSnapshot,
+                ),
+                String,
+            >,
+        >,
+    },
+
+    #[cfg(feature = "devtools")]
+    TracedInput {
+        generation: u64,
+        events: Vec<HostEvent>,
+        reply: Sender<Result<(), String>>,
+        permit: UiInputPermit,
+        retired: Arc<AtomicBool>,
+        context: Option<ExecutionContext>,
+        receipt: Arc<Mutex<Option<InputDispatchReceipt>>>,
+        recording: Option<Arc<ControlRecording>>,
+    },
     /// Reflect a real control transport attachment in the desktop dashboard.
     ControlAttached(bool),
     /// A desktop window command, never a HostEvent or a trusted activation.
     WindowFind { generation: u64, origin: Scene },
-    /// Complete text values from the platform input method, never RPC or replay.
+    /// Captured native input with its original Scene, never RPC or replay.
     NativeEdit {
         generation: u64,
         origin: Scene,
@@ -194,7 +352,10 @@ pub enum JsCmd {
     #[cfg(feature = "node-compat")]
     NodeReady(cavetto_spidermonkey::Target),
     StorageChanged,
+    FrameworkInvoke(invoke::Request),
     DispatchEvents {
+        #[cfg(feature = "devtools")]
+        recording: Option<Arc<OwnerRecording>>,
         // RPC and replay can omit replies too, so origin is explicit.
         native: bool,
         generation: u64,
@@ -219,22 +380,26 @@ pub enum JsCmd {
         reply: Sender<Result<Value, String>>,
     },
     EditProvider {
+        permit: UiInputPermit,
         provider_id: String,
         field: String,
         value: Value,
         reply: Sender<Result<Value, String>>,
     },
     DispatchStoreAction {
+        permit: UiInputPermit,
         store_id: String,
         action: Value,
         reply: Sender<Result<Value, String>>,
     },
     InstallHostOverride {
+        permit: UiInputPermit,
         kind: String,
         config: Value,
         reply: Sender<Result<Value, String>>,
     },
     RemoveHostOverride {
+        permit: UiInputPermit,
         id: String,
         reply: Sender<Result<(), String>>,
     },
@@ -253,20 +418,47 @@ pub enum JsCmd {
         reply: Sender<Result<Value, String>>,
     },
     StorageCleanup {
+        permit: UiInputPermit,
         scope: String,
         app: Option<String>,
         reply: Sender<Result<Value, String>>,
     },
     StorageExportHome {
+        permit: UiInputPermit,
         dest_dir: String,
         paths: Option<Vec<String>>,
         reply: Sender<Result<Value, String>>,
     },
     StorageUninstall {
+        permit: UiInputPermit,
         app: String,
         level: String,
         reply: Sender<Result<Value, String>>,
     },
+}
+
+impl JsQueue {
+    // The caller and owner race for one admission. Never resubmit an
+    // unconfirmed mutation: the owner may already have committed it.
+    fn management<T>(
+        &self,
+        timeout: Duration,
+        command: impl FnOnce(UiInputPermit, Sender<Result<T, String>>) -> JsCmd,
+    ) -> Result<T, String> {
+        let deadline = Instant::now() + timeout;
+        let permit = UiInputPermit::until(deadline);
+        let (reply, result) = mpsc::channel();
+        self.send(command(permit.clone(), reply))?;
+        result
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .map_err(|_| {
+                if permit.cancel() {
+                    UiInputPermit::EXPIRED
+                } else {
+                    UiInputPermit::UNKNOWN
+                }
+            })?
+    }
 }
 
 pub struct LiveBridge {
@@ -279,6 +471,8 @@ pub struct LiveBridge {
     #[cfg(feature = "devtools")]
     sm_debug_ctrl: Arc<Mutex<Option<cavetto_spidermonkey::DebugControl>>>,
     metadata: Mutex<BuildMetadata>,
+    recording_input: Mutex<Option<(u64, Vec<cavetto_scene_mutation::contract::HostEvent>)>>,
+    recording_lease: Mutex<Option<cavetto_runtime::protocol::RecordingLease>>,
     watch: Option<project::watch::Watch>,
     pub bundle_source: BundleSource,
     pub profile: String,
@@ -289,6 +483,172 @@ pub struct LiveBridge {
 }
 
 impl LiveBridge {
+    fn dispatch_live_input(
+        &self,
+        req: &HostInputRequest,
+        context: Option<&ExecutionContext>,
+        explicit_recording: bool,
+        recording_id: Option<&str>,
+    ) -> Result<(HostInputOutcome, Option<RecordedHostInput>), String> {
+        // Wait for named hitboxes to catch up without blocking the UI. Pointer
+        // input uses the visible snapshot. Neither may cross a generation.
+        let (frame_before, rev_before, generation) = {
+            let (lock, painted) = &*self.shared;
+            let mut g = lock.lock();
+            let generation = g.generation;
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while g.painted_input_scene(generation, req.target_id.is_some()).is_err() {
+                if g.generation != generation {
+                    return Err("stale input generation".into());
+                }
+                if painted.wait_until(&mut g, deadline).timed_out() {
+                    return Err(UiInputPermit::EXPIRED.into());
+                }
+            }
+            (g.frame_seq, g.scene.revision(), generation)
+        };
+
+        let (reply_tx, reply_rx) = mpsc::channel();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let permit = UiInputPermit::until(deadline);
+        #[cfg(feature = "devtools")]
+        let lifetime = InputTraceLifetime::default();
+        #[cfg(feature = "devtools")]
+        let receipt = Arc::new(Mutex::new(None));
+        #[cfg(feature = "devtools")]
+        let owner_recording = recording_id.and_then(|id| {
+            self.js_tx.owner_recording.lock().clone().filter(|recording| recording.id == id)
+        });
+        #[cfg(feature = "devtools")]
+        let owner_records = owner_recording.is_some();
+        #[cfg(not(feature = "devtools"))]
+        let owner_records = {
+            let _ = recording_id;
+            false
+        };
+        #[cfg(feature = "devtools")]
+        let sink = context.map(|context| {
+            Arc::new(TracedInputSink {
+                queue: self.js_tx.clone(),
+                permit: permit.clone(),
+                retired: Arc::clone(&lifetime.0),
+                context: (self.framework == "redux" && self.profile == "debug")
+                    .then(|| context.clone()),
+                receipt: Arc::clone(&receipt),
+                recording: owner_recording.clone().map(|recording| Arc::new(ControlRecording {
+                    recording,
+                    context: context.clone(),
+                    action: req.action.clone(),
+                    target: req.target_id.clone(),
+                })),
+            }) as Arc<dyn UiEventSink>
+        });
+        #[cfg(not(feature = "devtools"))]
+        let sink = {
+            let _ = context;
+            None
+        };
+        self.host_input_tx
+            .try_send(HostInputJob {
+                permit: permit.clone(),
+                req: req.clone(),
+                generation,
+                sink,
+                reply: reply_tx,
+            })
+            .map_err(|_| "host window unavailable for host.input".to_string())?;
+
+        let dispatch = reply_rx
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .map_err(|_| {
+                if permit.cancel() {
+                    UiInputPermit::EXPIRED
+                } else {
+                    UiInputPermit::UNKNOWN
+                }
+            })??;
+
+        let mut framework_flushed = false;
+        for js_rx in dispatch.js_replies {
+            js_rx
+                .recv_timeout(Duration::from_secs(3))
+                .map_err(|_| UiInputPermit::UNKNOWN)?
+                .map_err(|error| format!("host.input listener failed: {error}"))?;
+            framework_flushed = true;
+        }
+
+        #[cfg(feature = "devtools")]
+        let receipt = receipt.lock().take();
+        #[cfg(not(feature = "devtools"))]
+        let receipt: Option<cavetto_spidermonkey::InputDispatchReceipt> = None;
+        let (target_rev, target_gen, scene_committed) = {
+            let g = self.shared.0.lock();
+            let rev = receipt.map_or_else(|| g.scene.revision(), |result| result.scene_revision);
+            (rev, g.generation, rev > rev_before)
+        };
+
+        let (lock, cv) = &*self.shared;
+        let mut g = lock.lock();
+        if scene_committed {
+            let deadline = Instant::now() + Duration::from_millis(800);
+            while (g.frame_seq == frame_before
+                || g.painted_generation < target_gen
+                || (g.painted_generation == target_gen && g.painted_scene_rev < target_rev))
+                && Instant::now() < deadline
+            {
+                if cv.wait_until(&mut g, deadline).timed_out() {
+                    break;
+                }
+            }
+        }
+        if g.generation != generation {
+            return Err("input generation retired during dispatch".into());
+        }
+        g.host_input_seq += 1;
+        let seq = g.host_input_seq;
+        let recorded = if owner_records {
+            // The serial owner already handled this turn in dispatch order.
+            None
+        } else if explicit_recording {
+            // Pass the batch and its turn receipt together to this requester.
+            // A subsequent dispatcher cannot replace either in the legacy slot.
+            receipt.map(|turn| RecordedHostInput {
+                consumed: turn.consumed,
+                scene_revision: turn.scene_revision,
+                events: dispatch.delivered_events,
+            })
+        } else {
+            *self.recording_input.lock() = Some((seq, dispatch.delivered_events));
+            None
+        };
+        let rev_after = receipt.map_or_else(|| g.scene.revision(), |result| result.scene_revision);
+        let frame_after = g.frame_seq;
+        // None is an explicit loss of focus. Never restore an older frame's focus here.
+        let focus_after = dispatch.focus_node_id;
+        let monotonic_ns = g
+            .started_at
+            .map(|s| s.elapsed().as_nanos() as u64)
+            .unwrap_or_else(|| seq.saturating_mul(1_000_000));
+
+        Ok((HostInputOutcome {
+            route: "host_input".to_string(),
+            requested_target: req.target_id.clone(),
+            resolved_point: dispatch.resolved_point,
+            routed_node_id: dispatch.routed_node_id,
+            routed_public_id: dispatch.routed_public_id,
+            event_dispatched: true,
+            listener_invoked: receipt.map_or(dispatch.listener_invoked, |result| result.consumed),
+            focus_node_id: focus_after,
+            framework_flushed,
+            scene_committed,
+            scene_revision: rev_after,
+            frame_id: g.painted_scene.as_ref().map(|_| format!("frame-{frame_after}")),
+            frame_changed: g.has_frame(frame_before, generation, rev_after),
+            monotonic_ns,
+            sequence: seq,
+        }, recorded))
+    }
+
     fn reload_build(&self, supplied: Option<(&str, &str)>) -> Result<u64, String> {
         if matches!(self.bundle_source, BundleSource::SignedApp(_)) {
             return Err("An installed release can only change through a verified update".into());
@@ -340,6 +700,52 @@ impl HostDriver for LiveBridge {
 
     fn active_artifact(&self) -> Option<cavetto_runtime::update::ArtifactManifest> {
         self.metadata.lock().artifact.clone()
+    }
+
+    fn active_recording_bundle(&self) -> Option<(cavetto_runtime::update::ArtifactManifest, Vec<u8>)> {
+        let metadata=self.metadata.lock();
+        Some((metadata.artifact.clone()?,metadata.recording_source.clone()?))
+    }
+
+    fn start_recording_input_capture_with_lease(
+        &self,
+        recording_id: &str,
+        artifact_digest: &str,
+        lease: &cavetto_runtime::protocol::RecordingLease,
+    ) -> Result<cavetto_runtime::protocol::RecordingInputMode, String> {
+        if self.metadata.lock().artifact.as_ref().is_none_or(|artifact| artifact.artifact_digest != artifact_digest) {
+            return Err("recording source changed before capture".into());
+        }
+        #[cfg(feature = "devtools")]
+        if self.ui_identity.supports_window_loop
+            && matches!(self.ui_identity.platform_os.as_str(), "linux" | "macos" | "windows")
+            && !self.js_tx.workspace_find
+        {
+            *self.js_tx.owner_recording.lock() = Some(Arc::new(OwnerRecording {
+                id: recording_id.to_owned(),
+                artifact_digest: artifact_digest.to_owned(),
+                lease: lease.clone(),
+            }));
+        }
+        #[cfg(not(feature = "devtools"))]
+        let _ = recording_id;
+        *self.recording_lease.lock() = Some(lease.clone());
+        Ok(cavetto_runtime::protocol::RecordingInputMode::Legacy)
+    }
+
+    fn clear_recording_input_capture(&self) {
+        #[cfg(feature = "devtools")]
+        { *self.js_tx.owner_recording.lock() = None; }
+        *self.recording_lease.lock() = None;
+        *self.recording_input.lock() = None;
+    }
+
+    fn take_recording_input(&self, sequence: u64) -> Option<serde_json::Value> {
+        let (actual, events) = self.recording_input.lock().take()?;
+        let lease = self.recording_lease.lock().clone();
+        (actual == sequence && !events.is_empty()
+            && lease.as_ref().is_none_or(|lease| lease.is_current()))
+        .then(|| serde_json::json!({"events": events}))
     }
 
     fn take_source_map(&self) -> Option<cavetto_runtime::sourcemap::ParsedSourceMap> {
@@ -435,106 +841,32 @@ impl HostDriver for LiveBridge {
     }
 
     fn dispatch_host_input(&self, req: &HostInputRequest) -> Result<HostInputOutcome, String> {
-        // Wait for named hitboxes to catch up without blocking the UI. Pointer
-        // input uses the visible snapshot. Neither may cross a generation.
-        let (frame_before, rev_before, generation) = {
-            let (lock, painted) = &*self.shared;
-            let mut g = lock.lock();
-            let generation = g.generation;
-            let deadline = Instant::now() + Duration::from_secs(2);
-            while g.painted_input_scene(generation, req.target_id.is_some()).is_err() {
-                if g.generation != generation {
-                    return Err("stale input generation".into());
-                }
-                if painted.wait_until(&mut g, deadline).timed_out() {
-                    return Err(UiInputPermit::EXPIRED.into());
-                }
-            }
-            (g.frame_seq, g.scene.revision(), generation)
-        };
+        self.dispatch_traced_host_input(req, None)
+    }
 
-        let (reply_tx, reply_rx) = mpsc::channel();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let permit = UiInputPermit::until(deadline);
-        self.host_input_tx
-            .try_send(HostInputJob {
-                permit: permit.clone(),
-                req: req.clone(),
-                generation,
-                reply: reply_tx,
-            })
-            .map_err(|_| "host window unavailable for host.input".to_string())?;
+    fn dispatch_traced_host_input(
+        &self,
+        req: &HostInputRequest,
+        context: Option<&ExecutionContext>,
+    ) -> Result<HostInputOutcome, String> {
+        self.dispatch_live_input(req, context, false, None).map(|(outcome, _)| outcome)
+    }
 
-        let dispatch = reply_rx
-            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .map_err(|_| {
-                if permit.cancel() {
-                    UiInputPermit::EXPIRED
-                } else {
-                    UiInputPermit::UNKNOWN
-                }
-            })??;
+    fn dispatch_host_input_for_recording(
+        &self,
+        req: &HostInputRequest,
+        context: &ExecutionContext,
+    ) -> Result<(HostInputOutcome, Option<RecordedHostInput>), String> {
+        self.dispatch_live_input(req, Some(context), true, None)
+    }
 
-        let mut framework_flushed = false;
-        for js_rx in dispatch.js_replies {
-            js_rx
-                .recv_timeout(Duration::from_secs(3))
-                .map_err(|_| UiInputPermit::UNKNOWN)?
-                .map_err(|error| format!("host.input listener failed: {error}"))?;
-            framework_flushed = true;
-        }
-
-        let (target_rev, target_gen, scene_committed) = {
-            let g = self.shared.0.lock();
-            let rev = g.scene.revision();
-            (rev, g.generation, rev > rev_before)
-        };
-
-        let (lock, cv) = &*self.shared;
-        let mut g = lock.lock();
-        if scene_committed {
-            let deadline = Instant::now() + Duration::from_millis(800);
-            while (g.frame_seq == frame_before
-                || g.painted_generation < target_gen
-                || (g.painted_generation == target_gen && g.painted_scene_rev < target_rev))
-                && Instant::now() < deadline
-            {
-                if cv.wait_until(&mut g, deadline).timed_out() {
-                    break;
-                }
-            }
-        }
-        if g.generation != generation {
-            return Err("input generation retired during dispatch".into());
-        }
-        g.host_input_seq += 1;
-        let seq = g.host_input_seq;
-        let rev_after = g.scene.revision();
-        let frame_after = g.frame_seq;
-        // None is an explicit loss of focus. Never restore an older frame's focus here.
-        let focus_after = dispatch.focus_node_id;
-        let monotonic_ns = g
-            .started_at
-            .map(|s| s.elapsed().as_nanos() as u64)
-            .unwrap_or_else(|| seq.saturating_mul(1_000_000));
-
-        Ok(HostInputOutcome {
-            route: "host_input".to_string(),
-            requested_target: req.target_id.clone(),
-            resolved_point: dispatch.resolved_point,
-            routed_node_id: dispatch.routed_node_id,
-            routed_public_id: dispatch.routed_public_id,
-            event_dispatched: true,
-            listener_invoked: dispatch.listener_invoked,
-            focus_node_id: focus_after,
-            framework_flushed,
-            scene_committed,
-            scene_revision: rev_after,
-            frame_id: g.painted_scene.as_ref().map(|_| format!("frame-{frame_after}")),
-            frame_changed: g.has_frame(frame_before, generation, rev_after),
-            monotonic_ns,
-            sequence: seq,
-        })
+    fn dispatch_host_input_for_recording_id(
+        &self,
+        req: &HostInputRequest,
+        context: &ExecutionContext,
+        recording_id: &str,
+    ) -> Result<(HostInputOutcome, Option<RecordedHostInput>), String> {
+        self.dispatch_live_input(req, Some(context), true, Some(recording_id))
     }
 
     fn invoke_framework_action(
@@ -567,19 +899,7 @@ impl HostDriver for LiveBridge {
             },
         )?;
 
-        let (reply_tx, reply_rx) = mpsc::channel();
-        self.js_tx
-            .send(JsCmd::DispatchEvents {
-                native: false,
-                generation,
-                events: chain,
-                reply: Some(reply_tx),
-            })?;
-        reply_rx
-            .recv_timeout(Duration::from_secs(3))
-            .map_err(|_| {
-                "framework.invoke JS dispatch timeout (runtime may be paused in debugger)".to_string()
-            })??;
+        invoke::submit(&self.js_tx, generation, chain, Duration::from_secs(3))?;
 
         let target_rev = {
             let g = self.shared.0.lock();
@@ -1033,56 +1353,51 @@ impl HostDriver for LiveBridge {
 
     #[cfg(feature = "devtools")]
     fn dispatch_state_edit(&self, provider_id: &str, field: &str, value: &Value) -> Result<Value, String> {
-        let (tx, rx) = mpsc::channel();
-        self.js_tx
-            .send(JsCmd::EditProvider {
+        let val = self.js_tx.management(Duration::from_secs(5), |permit, reply| {
+            JsCmd::EditProvider {
+                permit,
                 provider_id: provider_id.to_string(),
                 field: field.to_string(),
                 value: value.clone(),
-                reply: tx,
-            })?;
-        let val = rx
-            .recv_timeout(Duration::from_secs(5))
-            .map_err(|_| "dispatch_state_edit timed out".to_string())??;
+                reply,
+            }
+        })?;
         Ok(val.get("readback").cloned().unwrap_or(val))
     }
 
     #[cfg(feature = "devtools")]
     fn dispatch_store_action(&self, store_id: &str, action: &Value) -> Result<Value, String> {
-        let (tx, rx) = mpsc::channel();
-        self.js_tx
-            .send(JsCmd::DispatchStoreAction {
+        self.js_tx.management(Duration::from_secs(5), |permit, reply| {
+            JsCmd::DispatchStoreAction {
+                permit,
                 store_id: store_id.to_string(),
                 action: action.clone(),
-                reply: tx,
-            })?;
-        rx.recv_timeout(Duration::from_secs(5))
-            .map_err(|_| "dispatch_store_action timed out".to_string())?
+                reply,
+            }
+        })
     }
 
     #[cfg(feature = "devtools")]
     fn install_host_override(&self, kind: &str, config: &Value) -> Result<Value, String> {
-        let (tx, rx) = mpsc::channel();
-        self.js_tx
-            .send(JsCmd::InstallHostOverride {
+        self.js_tx.management(Duration::from_secs(5), |permit, reply| {
+            JsCmd::InstallHostOverride {
+                permit,
                 kind: kind.to_string(),
                 config: config.clone(),
-                reply: tx,
-            })?;
-        rx.recv_timeout(Duration::from_secs(5))
-            .map_err(|_| "install_host_override timed out".to_string())?
+                reply,
+            }
+        })
     }
 
     #[cfg(feature = "devtools")]
     fn remove_host_override(&self, id: &str) -> Result<(), String> {
-        let (tx, rx) = mpsc::channel();
-        self.js_tx
-            .send(JsCmd::RemoveHostOverride {
+        self.js_tx.management(Duration::from_secs(5), |permit, reply| {
+            JsCmd::RemoveHostOverride {
+                permit,
                 id: id.to_string(),
-                reply: tx,
-            })?;
-        rx.recv_timeout(Duration::from_secs(5))
-            .map_err(|_| "remove_host_override timed out".to_string())?
+                reply,
+            }
+        })
     }
 
     fn live_capabilities(&self) -> cavetto_runtime::LiveHostCapabilities {
@@ -1179,16 +1494,14 @@ impl HostDriver for LiveBridge {
     }
 
     fn storage_cleanup(&self, scope: &str, app: Option<&str>) -> Result<Value, String> {
-        let (tx, rx) = mpsc::channel();
-        self.js_tx
-            .send(JsCmd::StorageCleanup {
+        self.js_tx.management(Duration::from_secs(10), |permit, reply| {
+            JsCmd::StorageCleanup {
+                permit,
                 scope: scope.to_string(),
                 app: app.map(str::to_string),
-                reply: tx,
-            })
-            .map_err(|_| "JS host unavailable".to_string())?;
-        rx.recv_timeout(Duration::from_secs(10))
-            .map_err(|_| "storage.cleanup timed out".to_string())?
+                reply,
+            }
+        })
     }
 
     fn storage_export_home(
@@ -1196,32 +1509,66 @@ impl HostDriver for LiveBridge {
         dest_dir: &str,
         paths: Option<&[String]>,
     ) -> Result<Value, String> {
-        let (tx, rx) = mpsc::channel();
-        self.js_tx
-            .send(JsCmd::StorageExportHome {
+        self.js_tx.management(Duration::from_secs(10), |permit, reply| {
+            JsCmd::StorageExportHome {
+                permit,
                 dest_dir: dest_dir.to_string(),
                 paths: paths.map(|p| p.to_vec()),
-                reply: tx,
-            })
-            .map_err(|_| "JS host unavailable".to_string())?;
-        rx.recv_timeout(Duration::from_secs(10))
-            .map_err(|_| "storage.export timed out".to_string())?
+                reply,
+            }
+        })
     }
 
     fn storage_uninstall(&self, app: &str, level: &str) -> Result<Value, String> {
-        let (tx, rx) = mpsc::channel();
-        self.js_tx
-            .send(JsCmd::StorageUninstall {
+        self.js_tx.management(Duration::from_secs(10), |permit, reply| {
+            JsCmd::StorageUninstall {
+                permit,
                 app: app.to_string(),
                 level: level.to_string(),
-                reply: tx,
-            })
-            .map_err(|_| "JS host unavailable".to_string())?;
-        rx.recv_timeout(Duration::from_secs(10))
-            .map_err(|_| "storage.uninstall timed out".to_string())?
+                reply,
+            }
+        })
     }
 }
 
+
+/// The executing VM's subject and the verified package identity for a signed launch.
+///
+/// Task authorization and recovery still require a separate Core decision.
+pub struct SignedLaunch {
+    subject: Subject,
+    publisher: String,
+    archive_digest: String,
+}
+
+impl SignedLaunch {
+    fn bind(subject: &Subject, app: &InstalledApp) -> Result<Self, String> {
+        if !app.owns_launch_subject(subject)
+            || subject.app() != app.info.id
+            || subject.installation() != app.installation
+            || subject.version() != app.info.version
+        {
+            return Err("signed launch subject does not match the verified installation".into());
+        }
+        Ok(Self {
+            subject: subject.clone(),
+            publisher: app.info.publisher.clone(),
+            archive_digest: app.info.digest.clone(),
+        })
+    }
+
+    pub fn subject(&self) -> &Subject {
+        &self.subject
+    }
+
+    pub fn publisher(&self) -> &str {
+        &self.publisher
+    }
+
+    pub fn archive_digest(&self) -> &str {
+        &self.archive_digest
+    }
+}
 
 /// Own the runtime and JS worker for the lifetime of the application window.
 /// An attached control server can come and go independently.
@@ -1233,6 +1580,16 @@ pub struct HostLifetime {
     pub watch: Option<project::watch::Watch>,
     queue: JsQueue,
     owner: Option<std::thread::JoinHandle<()>>,
+    signed_launch: Option<SignedLaunch>,
+}
+
+impl HostLifetime {
+    /// Process-local identity from the signed VM startup, while its subject is live.
+    pub fn signed_launch(&self) -> Option<&SignedLaunch> {
+        self.signed_launch
+            .as_ref()
+            .filter(|launch| launch.subject.is_live())
+    }
 }
 
 impl Drop for HostLifetime {
@@ -1286,7 +1643,7 @@ pub fn start_host_with_node_selection(
     selection: Option<&str>,
 ) -> Result<HostRuntimeInit, String> {
     start_configured(
-        bundle_source, framework, profile, data_dir, ui_backend, selection, None,
+        bundle_source, framework, profile, data_dir, ui_backend, selection, LaunchOptions::default(),
     )
 }
 
@@ -1307,8 +1664,38 @@ pub fn start_signed_host(
         data_dir,
         ui_backend,
         None,
-        limits,
+        LaunchOptions { limits, ..LaunchOptions::default() },
     )
+}
+
+/// Start the packaged workspace with explicitly pinned, installed Save roles.
+/// No developer bundle, installation or capability grant is accepted here.
+///
+/// # Errors
+/// Returns an error for invalid inputs or an unavailable installation.
+#[cfg(feature = "bundled-desktop")]
+pub fn start_mounted_host(
+    feed: Option<PathBuf>,
+    mounts: desktop::save_mounts::DesktopSaveMounts,
+    data_dir: &std::path::Path,
+    ui_backend: Arc<dyn UiBackendHost>,
+) -> Result<HostRuntimeInit, String> {
+    start_configured(
+        BundleSource::Bundled { feed },
+        "foundation".into(),
+        "release".into(),
+        data_dir,
+        ui_backend,
+        None,
+        LaunchOptions { limits: None, mounts: Some(mounts) },
+    )
+}
+
+#[derive(Default)]
+struct LaunchOptions {
+    limits: Option<LaunchLimits>,
+    #[cfg(feature = "bundled-desktop")]
+    mounts: Option<desktop::save_mounts::DesktopSaveMounts>,
 }
 
 fn start_configured(
@@ -1318,7 +1705,7 @@ fn start_configured(
     data_dir: &std::path::Path,
     ui_backend: Arc<dyn UiBackendHost>,
     selection: Option<&str>,
-    limits: Option<LaunchLimits>,
+    options: LaunchOptions,
 ) -> Result<HostRuntimeInit, String> {
     #[cfg(not(feature = "node-compat"))]
     if selection.is_some() {
@@ -1367,19 +1754,30 @@ fn start_configured(
     };
 
     let ui_backend_identity = ui_backend.identity();
-    let (js_tx, engine_version, owner) = sm_host::spawn(
+    #[cfg(feature = "devtools")]
+    let dependency: sm_host::DependencySlot = Default::default();
+    let (js_tx, startup, owner) = sm_host::spawn(
         bundle,
         data_dir.join("apps"),
         shared.clone(),
         wake_tx,
         sm_host::HostServices {
-            limits,
+            limits: options.limits,
+            #[cfg(feature = "bundled-desktop")]
+            mounts: options.mounts,
             #[cfg(feature = "node-compat")]
             node_artifacts,
             #[cfg(feature = "devtools")]
             tools: tools.clone(),
+            #[cfg(feature = "devtools")]
+            dependency: dependency.clone(),
             input_observer: Some(services.host_input_observer(&session, &ui_backend_identity.backend_id)),
             source: Some(bundle_source.clone()),
+            #[cfg(all(target_os = "ios", feature = "bundled-desktop", not(feature = "control-server")))]
+            reader_backend: (profile == "release"
+                && matches!(&bundle_source, BundleSource::Bundled { feed: None })
+                && ui_backend.has_ios_presenter())
+                .then(|| ui_backend.clone()),
         },
     )?;
 
@@ -1397,15 +1795,28 @@ fn start_configured(
         #[cfg(feature = "devtools")]
         sm_debug_ctrl: tools.control,
         metadata: Mutex::new(metadata),
+        recording_input: Mutex::new(None),
+        recording_lease: Mutex::new(None),
         bundle_source: bundle_source.clone(),
         profile: profile.clone(),
         framework: framework.clone(),
         session_id,
         process_id,
-        engine_version,
+        engine_version: startup.engine_version,
     });
 
     let runtime = CavettoRuntime::bind(session, services, driver);
+    #[cfg(feature = "devtools")]
+    if framework == "redux" && profile == "debug" {
+        let weak = Arc::downgrade(&runtime);
+        let subject = runtime.session_snapshot().app_id;
+        *dependency.lock() = Some(Arc::new(move |generation, port, parent| {
+            weak.upgrade().ok_or_else(|| "DEPENDENCY_CONTEXT_CLOSED".to_string())?
+                .consume_input_dependency(&subject, generation, port, parent)
+        }));
+        js_tx.send(JsCmd::DebugSync)?;
+    }
+
     {
         let sess = runtime.session_snapshot();
         runtime.inspector.register_module(
@@ -1433,6 +1844,7 @@ fn start_configured(
             watch,
             queue: js_tx.clone(),
             owner: Some(owner),
+            signed_launch: startup.signed_launch,
         },
         shared,
         js_tx,
@@ -1558,3 +1970,6 @@ mod frame_tests {
         assert!(!state.has_action_timing(2));
     }
 }
+
+#[cfg(target_os = "ios")]
+pub mod ios_document;

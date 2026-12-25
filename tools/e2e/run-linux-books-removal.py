@@ -6,6 +6,7 @@ Spec: FTR-ECO-002, M1-SELECTION. Use a fresh Home with four ordinary text files.
 import hashlib
 import json
 
+from book_fixture import plain_text_revision
 from foundation_x11 import FoundationWindow, run_linux_check
 from project_sdk import require
 
@@ -58,7 +59,9 @@ def drive(options, env, *, host, cli, storage, read_file, **_):
             view.click("book-remove-confirm", "book-count", "Books · 1")
             view.node("book-selection", "a.txt")
             view.node("book-bookmark", "Remove bookmark")
-            view.node("book-excerpt-missing", "Source unavailable")
+            # Opening a different book must not silently switch its export target.
+            absent("book-export")
+            view.click("excerpt-pick-0", "book-excerpt-missing", "Source unavailable")
             view.node("book-excerpt-text", "Passage b")
             intact()
             view.snapshot("removed")
@@ -67,11 +70,13 @@ def drive(options, env, *, host, cli, storage, read_file, **_):
             view.click("nav-books", "book-passage", "Passage a")
             view.node("book-selection", "a.txt")
             view.node("book-bookmark", "Remove bookmark")
-            view.node("book-excerpt-missing", "Source unavailable")
+            # Opening a different book must not silently switch its export target.
+            absent("book-export")
+            view.click("excerpt-pick-0", "book-excerpt-missing", "Source unavailable")
             view.node("book-excerpt-text", "Passage b")
             view.click("book-export", "book-status", "Excerpt exported")
             receipt = json.loads(view.node("book-receipt")[0]["value"])
-            quote = "Passage b\n\n— b.txt · b.txt · passage 2\n".encode()
+            quote = f"Passage b\n\n— b.txt · b.txt · passage 2 · SHA-256 {plain_text_revision('b.txt', sources['b.txt'])}\n".encode()
             digest = hashlib.sha256(quote).hexdigest()
             path = f"Documents/books/excerpt-{digest[:12]}.md"
             require(receipt["status"] == "saved" and receipt["sha256"] == digest

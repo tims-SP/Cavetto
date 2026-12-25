@@ -12,6 +12,15 @@ use std::collections::BTreeMap;
 
 pub(super) const DENIED: &str = "Storage access is unavailable for this app.";
 
+// One opaque document per installed provider. Only the application interprets
+// it. The mounted caller cannot name another sandbox or choose a storage key.
+const VIEW_KEY: &str = "cavetto.view.preferences.v1";
+const VIEW_LIMIT: usize = 512;
+
+fn valid_snapshot(value: &Value) -> bool {
+    value.is_null() || value.as_str().is_some_and(|s| s.len() <= VIEW_LIMIT)
+}
+
 enum Projection {
     Visible(AppStorageLease),
     Denied(u64),
@@ -28,13 +37,48 @@ fn owns_private_data(role: usize) -> bool {
 }
 
 impl Workspace {
+    pub(super) fn view_preferences(&self, role: usize) -> Option<Value> {
+        let lease = self.provider_storage(role, ()).ok()?;
+        let subject = &self.apps.get(&role)?.subject;
+        let result = self.core.gateway(subject).ok()?.invoke(
+            subject.generation(), "storage.app", "get", &json!({"key":VIEW_KEY}),
+        ).ok()?;
+        let value = result.get("value")?;
+        (lease.permits(subject) && result["key"] == VIEW_KEY && valid_snapshot(value))
+            .then(|| json!({"version":1, "value":value}))
+    }
+
+    pub(super) fn store_view_preferences(
+        &self,
+        role: usize,
+        expected: Value,
+        value: String,
+        lease: &AppStorageLease,
+    ) -> Result<(), String> {
+        if !self.current_storage(role, lease) {
+            return Err(DENIED.into());
+        }
+        if !valid_snapshot(&expected) || value.len() > VIEW_LIMIT {
+            return Err("Invalid view preferences".into());
+        }
+        let subject = &self.apps[&role].subject;
+        let receipt = self.core.gateway(subject)?.invoke(
+            subject.generation(), "storage.app", "set",
+            &json!({"key":VIEW_KEY,"expected":expected,"value":value}),
+        )?;
+        if receipt["key"] != VIEW_KEY || receipt["ok"] != true || !lease.permits(subject) {
+            return Err("Could not confirm view preferences".into());
+        }
+        Ok(())
+    }
+
     pub(super) fn provider_storage<T: Send + 'static>(
         &self,
         role: usize,
         resource: T,
     ) -> Result<AppStorageLease, String> {
         let owner = self.apps.get(&role).ok_or(DENIED)?;
-        if !owns_private_data(role) || owner.subject.app() != APPS[role] {
+        if (!owns_private_data(role) && role != READER) || owner.subject.app() != APPS[role] {
             return Err(DENIED.into());
         }
         self.core
@@ -51,7 +95,8 @@ impl Workspace {
     fn picker_expired(&self) -> bool {
         self.picker
             .as_ref()
-            .is_some_and(|picker| !self.current_storage(BOARD, &picker.storage))
+            .is_some_and(|picker| !self.current_storage(BOARD, &picker.storage) ||
+                picker.source_storage.as_ref().is_some_and(|(owner, lease)| !lease.permits(owner)))
     }
 
     /// Wake the owner when a storage decision changes, even without input.
@@ -104,17 +149,24 @@ impl Workspace {
     ) -> Result<(), String> {
         if self.picker_expired() {
             self.cancel();
-            self.status = "Save cancelled. Board storage access expired.".into();
+            self.status = "Save cancelled. Storage access expired.".into();
         }
         let reader = visible.contains(&READER);
         let sharing = reader && self.provider_allowed(Link::Collect);
+        let books_to_board = visible.contains(&BOOKS) && self.provider_allowed(Link::BooksCollect);
+        let board_from_books = visible.contains(&BOARD) && self.provider_allowed(Link::BooksCollect);
         self.projections
             .visible
-            .retain(|&role, _| visible.contains(&role) || (role == BOARD && sharing));
+            .retain(|&role, _| visible.contains(&role) || (role == BOARD && (sharing || books_to_board)) || (role == BOOKS && board_from_books));
         if reader {
             // Do not inspect Board's storage on behalf of a disconnected Reader.
             let denied = sharing && !self.permits_projection(BOARD);
-            if self.projections.board_denied != denied {
+            let renew = self.feed_has_registrations() && match self.projections.visible.get(&READER) {
+                Some(Projection::Visible(lease)) => !self.current_storage(READER, lease),
+                Some(Projection::Denied(revision)) => self.grant_revision(READER) != Some(*revision),
+                None => true,
+            };
+            if self.projections.board_denied != denied || renew {
                 self.projections.board_denied = denied;
                 self.refresh_reader_appearance(runtime)?;
             }
@@ -128,10 +180,23 @@ impl Workspace {
             self.media
                 .resume_images(&self.core, &self.apps[&role].subject, &lease)?;
         }
+        if role == BOOKS {
+            // A new projection lease may follow a revoke/regrant between polls.
+            self.media.defer_books();
+            self.media
+                .resume_books(&self.core, &self.apps[&role].subject, &lease)?;
+        }
+        if role == VIDEO {
+            if !self.media.videos_authorized(&self.apps[&role].subject) {
+                self.release_video_access();
+            }
+            self.media
+                .resume_videos(&self.core, &self.apps[&role].subject, &lease)?;
+        }
         Ok(lease)
     }
 
-    fn permits_projection(&mut self, role: usize) -> bool {
+    pub(super) fn permits_projection(&mut self, role: usize) -> bool {
         if matches!(self.projections.visible.get(&role),
             Some(Projection::Visible(lease)) if self.current_storage(role, lease))
         {
@@ -151,6 +216,15 @@ impl Workspace {
         if role == IMAGES {
             self.media.defer_images();
         }
+        if role == BOOKS {
+            self.media.defer_books();
+        }
+        if role == VIDEO && !self.apps.get(&VIDEO)
+            .is_some_and(|app| self.media.videos_authorized(&app.subject))
+        {
+            self.media.defer_videos();
+            self.release_video_access();
+        }
         if let Some(revision) = revision {
             self.projections
                 .visible
@@ -164,6 +238,9 @@ impl Workspace {
         owner: usize,
         action: &Action,
     ) -> Result<Option<AppStorageLease>, String> {
+        if owner == VIDEO && !self.permits_projection(VIDEO) {
+            return Err(DENIED.into());
+        }
         let role = match (owner, action) {
             // The launcher remains useful even without the private canvas.
             (HOME, Action::OpenWorkspaceApp { .. }) => return Ok(None),
@@ -181,6 +258,7 @@ impl Workspace {
                 return Err(DENIED.into());
             }
             (IMAGES, _) if self.media.images_deferred => return Err(DENIED.into()),
+            (BOOKS, _) if !self.permits_projection(BOOKS) => return Err(DENIED.into()),
             // Opening a decoder takes a separate cancellable stream lease.
             (VIDEO, Action::VideoPlay) => return Ok(None),
             _ if owns_private_data(owner) => owner,

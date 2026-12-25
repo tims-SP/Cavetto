@@ -1,0 +1,196 @@
+"""Cavetto local foreground controller. Use hive flow --help."""
+import argparse,sys,subprocess as sp,os,json,sqlite3,time,contextlib
+from collections import Counter
+from graph import I,Halt,label,encode
+from ledger import report,transition,catalog,DB,snapshot
+from station import Plan,Registry,Station,declare,inspect_task,audit_proofs
+from agents import git,N
+from investigate import BASE
+
+def display(value):
+    print(json.dumps(value,ensure_ascii=False,indent=2,allow_nan=False))
+
+def parser():
+    p=argparse.ArgumentParser(prog='hive flow',description='Cavetto 本地调度与验收，前台按需运行')
+    sub=p.add_subparsers(dest='action')
+    def command(word,h):return sub.add_parser(word,help=h,description=h)
+    s=command('status','按版本展示调度状态与验收结果')
+    s.add_argument('--run');s.add_argument('--json',action='store_true')
+    s=command('plan','按风险、可解除阻塞数以及关键路径查看待办')
+    s.add_argument('--ready',action='store_true')
+    s.add_argument('--json',action='store_true')
+    command('show','查看单个任务的依据、依赖和尝试记录').add_argument('task')
+    command('verify','重新计算回执文件摘要，不代表产品验收通过').add_argument('name',nargs='?')
+    command('board','原子更新离线看板')
+    s=command('decisions','只列当前异常、旧版复核和待补平台，不显示模型原文')
+    s.add_argument('--history',action='store_true')
+    s.add_argument('--json',action='store_true')
+    s=command('frontier','按风险和可解除阻塞数选取同版未登记回归，并联动证据复核')
+    action=s.add_mutually_exclusive_group()
+    action.add_argument('--apply',action='store_true',help='将回归和独立研判一起登记，默认只展示')
+    action.add_argument('--run-local',action='store_true',help='先接续同版未完成组，再按风险开新组。只执行本地回归，复核留在队列')
+    s.add_argument('--workers',type=int,help='本地回归组的执行上限，保留全局共享容量')
+    s.add_argument('--seconds',type=int,help='前台执行时长，到时停止领取新任务')
+    s.add_argument('--board',action='store_true',help='执行期间更新离线看板')
+    s.add_argument('--topic',action='append',default=[],help='限定可派发的功能，可重复')
+    s.add_argument('--width',type=int,default=25,help='每组目标用例数，功能保持完整')
+    s.add_argument('--groups',type=int,default=1,help='一次登记 1 到 4 组')
+    s.add_argument('--no-linux',action='store_true',help='不启用 Linux 补验')
+    command('test','执行调度器离线回归')
+    command('live','在交互终端临时开启 OpenCode Go 会话，执行已登记工作或按风险选取回归')
+    for key,h in (('pause','停止新领取，保留进行中的租约'),('supersede','废弃该批次后续领取及迟到结果')):
+        command(key,h).add_argument('name')
+    for key,h in (('queue','登记固定版本及已注册的验收范围'),('run','登记并执行该批次，与已登记就绪工作共享预算'),
+                  ('resume','重新连接已登记的批次并继续运行'),('drain','处理本地已登记且未暂停的任务，空闲即退出')):
+        s=command(key,h)
+        if key in ('run','queue'):
+            s.add_argument('name')
+            s.add_argument('--workers',type=int,help='指定本地回归批次的并发上限，默认 5，仍受全局容量和资源互斥约束')
+            s.add_argument('--revision',help='默认使用当前候选的完整提交号')
+            s.add_argument('--linux',action='store_true',help='将允许的跳过项派往版本一致的 Linux 容器')
+            s.add_argument('--topic',action='append',default=[],metavar='M1-SAVE')
+            variant=s.add_mutually_exclusive_group()
+            variant.add_argument('--focus',action='store_true',help='只使用本机注册的独立研判任务集')
+            variant.add_argument('--delivery',action='store_true',help='登记固定范围与版本的本地交接流程，使用 live 执行')
+            variant.add_argument('--contrast',action='store_true',help='运行临时应用副本上的边界对照，不修改产品')
+            variant.add_argument('--assess',metavar='FIELD',help='按指定回归的真实结果分别核对目录验收与正反控制')
+            variant.add_argument('--host',metavar='FIELD',help='在同版已核验发行包运行 Linux 桌面和正式 Web 场景')
+            variant.add_argument('--manager',metavar='FIELD',help='在同版 Linux 发行程序验证目录调度、安装画面、窄窗与修复')
+            variant.add_argument('--routes',metavar='FIELD',help='按回归源版本拆分可启动的产品目录工作，支持 --topic 缩小范围')
+            s.add_argument('--with-focus',action='append',default=[])
+            s.add_argument('--after',action='append',default=[],help='要求先通过指定同版批次，可重复')
+        if key=='resume':
+            s.add_argument('names',nargs='+')
+            s.add_argument('--retry',action='store_true',help='仅在预算内复试传输错误')
+        if key!='queue':
+            s.add_argument('--seconds',type=int,help='到时停止领取并等待在途任务完成')
+            s.add_argument('--board',action='store_true',help='运行时更新离线看板')
+    return p
+
+def publish():
+    from dashboard import export
+    return export(report())
+
+def status(a):
+    v=report(run=getattr(a,'run',None))
+    if getattr(a,'json',False):display(v);return
+    stats=v['timing']
+    print('候选',v['revision'],' 基线',v['base'])
+    print('全局有效租约 %s/%s  待回收 %s  历史租约峰值 %s  已记录调用重叠峰值 %s'%(
+        v['active'],v['limit'],v['expired'],v['lease_peak'],stats['peak']))
+    provider=v['provider']
+    print(provider['name'],provider['model'],'模型租约',provider['leases'],'其他租约',v['active']-provider['leases'],
+          '带模型标记的调用峰值',provider['timing']['peak'],'P95 秒',provider['timing']['p95'])
+    if v['provider']['failures']:
+        label_text={'rolling':'5 小时额度','weekly':'周额度','monthly':'月额度'}.get(provider.get('meter'),provider.get('cause','429'))
+        next_check=time.strftime('%Y-%m-%d %H:%M:%S %Z',time.localtime(provider['until']))
+        print('模型通道',label_text,'恢复探测中' if provider['probing'] else '共享退避中，最早探测时间 '+next_check)
+    print('任务目录',len(v['catalog']),dict(Counter(x['ready'] for x in v['catalog'])))
+    for row in v['groups']:
+        text=' '.join(f'{k}={n}' for k,n in row['counts'].items())
+        print(f"{row['name']:22} {row['revision'][:10]}  {row['stage']:11} {text} 租约峰值={row['lease_peak']}")
+        if row.get('outcome'):print('  ',encode(row['outcome']))
+        if row.get('supplement'):print('  已由同版补验',row['supplement'])
+        if row['review_changes']:print('  分片建议复查',row['review_changes'])
+
+def main(args=None):
+    args=sys.argv[1:] if args is None else args
+    if args and args[0]=='live':
+        import live
+        return live.main(args[1:])
+    a=parser().parse_args(args)
+    if not a.action or a.action=='status':status(a);return 0
+    if a.action=='plan':
+        items=[t for t in catalog() if not a.ready or t['ready']=='ready']
+        if a.json:display(items)
+        else:
+            for t in items:
+                print(t['id'],t['ready'],'风险',t['risk'],'可解除',len(t['unlocks']),'路径',t['critical'],t['title'])
+        return 0
+    if a.action=='show':display(inspect_task(a.task));return 0
+    if a.action=='decisions':
+        from decisions import inbox
+        rows=[t for t in inbox(report(include_catalog=False)) if a.history or t['stage']!='history']
+        if a.json:display(rows)
+        else:
+            for t in rows:
+                print(t['label'],t['batch'],t['revision'][:10],t['title'],','.join(t['keys']),
+                      '→',t['follow'] or ','.join(t['blocked']) or '—')
+        return 0
+    if a.action=='frontier':
+        from frontier import frontier, local_batches
+        if not a.run_local:
+            if a.workers is not None or a.seconds is not None or a.board:
+                raise Halt('--workers, --seconds and --board require --run-local')
+            display(frontier(apply=a.apply,topics=a.topic,width=a.width,groups=a.groups,linux=not a.no_linux))
+            return 0
+        if a.seconds is not None and not 0<a.seconds<=86400:raise Halt('invalid duration')
+        selection=local_batches(topics=a.topic,width=a.width,groups=a.groups,workers=a.workers,linux=not a.no_linux)
+        fields=selection['fields']
+        result=None
+        if fields:
+            with contextlib.redirect_stdout(sys.stderr):
+                result=Station().run(fields,seconds=a.seconds,publish=publish if a.board else None)
+        elif a.board:publish()
+        display(dict(selection=selection,local=result))
+        # Reservations may denote paused, failed or differently scoped work.
+        # A no-op is distinguishable from both an executed failure and a pass.
+        return int(not result['finished']) if fields else 2
+    if a.action=='verify':
+        proof=audit_proofs(a.name);display(proof);return int(not proof['passed'])
+    if a.action=='board':print(publish());return 0
+    if a.action in ('pause','supersede'):
+        print(label(a.name),transition(DB,a.name,a.action));return 0
+    if a.action=='test':
+        for path in [I,I.parent/'flow']:
+            rc=sp.run([sys.executable,'-B','-m','unittest','discover'],cwd=path).returncode
+            if rc:return rc
+        return 0
+    if getattr(a,'seconds',None) is not None and not 0<a.seconds<=86400:raise Halt('invalid duration')
+    names=[]
+    if a.action in ('queue','run'):
+        if a.workers is not None and any((a.contrast,a.focus,a.delivery,a.assess,a.host,a.manager,a.routes)):
+            raise Halt('--workers is only available for local regression batches')
+        from focus import REGISTRY
+        ids=[a.name,*a.with_focus] if a.focus else a.with_focus
+        if not set(ids)<=REGISTRY.keys() or (a.focus and (a.revision or a.linux or a.topic)):raise Halt('unknown or modified fixed portfolio')
+        plans=[Plan(k,REGISTRY[k][1],'focus',after=a.after if k==a.name else ()) for k in ids]
+        if a.manager:
+            if a.revision or a.linux or a.after or a.topic:raise Halt('manager requires sealed artifacts and a tested field')
+            from manager_lane import plan
+            plans.insert(0,plan(a.name,Registry().load(a.manager)))
+        elif a.host:
+            if a.revision or a.linux or a.after or a.topic:raise Halt('host profiles use sealed builds and a tested source')
+            from host_lane import plan
+            plans.insert(0,plan(a.name,Registry().load(a.host)))
+        elif a.routes:
+            if a.revision or a.linux or a.after:raise Halt('routes use a pinned field snapshot')
+            from catalog_routes import plan
+            plans.insert(0,plan(a.name,Registry().load(a.routes),a.topic))
+        elif a.assess:
+            if a.topic or a.revision or a.linux or a.after:raise Halt('assessment inherits the source suite')
+            from field_intake import make
+            plans.insert(0,make(a.name,Registry().load(a.assess)))
+        elif a.delivery:
+            if a.topic or a.revision or a.linux:raise Halt('delivery scope is fixed')
+            from recipes import plan
+            plans.insert(0,plan(a.name,a.after))
+        elif not a.focus:plans.insert(0,Plan(a.name,a.revision or git(N,'rev-parse','HEAD'),'acceptance' if a.contrast else 'test',a.topic,a.linux,after=a.after,workers=a.workers))
+        if len(set(p.name for p in plans))!=len(plans):raise Halt('repeated plan')
+        for p in plans:
+            declare(p)
+            names.append(p.name)
+        if a.action=='queue':display(dict(queued=names,waiting=Registry().blocked()));return 0
+    elif a.action=='resume':names=a.names
+    with contextlib.redirect_stdout(sys.stderr):
+        result=Station().run(names,discover=a.action!='resume',retry=getattr(a,'retry',False),
+            resume=a.action=='resume',seconds=a.seconds,publish=publish if a.board else None)
+    display(result)
+    return int(not result['finished'])
+
+if __name__=='__main__':
+    try:sys.exit(main())
+    except (Halt,ValueError,sqlite3.Error,OSError,sp.SubprocessError) as exc:
+        print('未执行或尚未完成',str(exc)[:160] if isinstance(exc,ValueError) else type(exc).__name__,file=sys.stderr)
+        sys.exit(2)
+    except KeyboardInterrupt:sys.exit(130)

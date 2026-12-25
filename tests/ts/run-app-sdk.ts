@@ -10,6 +10,7 @@ import fs from "node:fs";
 import { SourceMap } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import vm from "node:vm";
 
 const root = process.cwd();
@@ -48,6 +49,7 @@ function checkBundle(bundle: string): void {
   assert.equal(manifest.name, "我的笔记");
   assert.equal(manifest.version, 1);
   assert.deepEqual(manifest.capabilities, ["storage.app"]);
+  assert(!("resourceReview" in manifest));
   assert.equal(manifest.framework, "solid");
   assert.equal(manifest.artifact_format, "source_js");
   assert.equal(manifest.build_profile, isDebug ? "debug" : "release");
@@ -262,7 +264,190 @@ async function checkScene(bundle: string): Promise<void> {
 function checkCapabilityModules(conditions: string[]): void {
   const test = spawnSync(process.execPath, [...conditions, "--input-type=module", "-e", `
     import assert from "node:assert/strict";
-    import { clipboard, notifications, picker } from "@cavetto/sdk";
+    import { clipboard, notifications, onAdmissionAvailable, picker, readAdmissionResult, storage } from "@cavetto/sdk";
+    // Only the real SDK export is used to test capability availability.
+    // Supplied replies below exercise the app's consumer, without a trusted host.
+    const saved = Object.freeze({
+      taskId: "00000000-0000-4000-8000-000000000001",
+      committedCursor: Object.freeze(Array(32).fill(17)),
+      count: 0,
+    });
+    const key = "task-consumption";
+    const before = { taskId: saved.taskId, committedCursor: saved.committedCursor };
+    const after = { taskId: saved.taskId, committedCursor: Object.freeze(Array(32).fill(43)) };
+    const terminal = {
+      snapshot: { id: saved.taskId, status: { Succeeded: {
+        name: "fixture.txt", bytes: 7,
+        sha256: "ed7002b439e9ac845f22357d822bac1444730fbdb6016d3ec9432297b9ec9f73",
+      } } },
+      cursor: after.committedCursor,
+    };
+    let state = saved;
+    let stored = saved;
+    let storageAllowed = false;
+    const hostCalls = [];
+    globalThis.__cavettoCapabilityCall = (capability, action, payload) => {
+      const data = JSON.parse(payload);
+      hostCalls.push([capability, action, data]);
+      if (capability !== "storage.app" || action !== "set" || data.key !== key || !storageAllowed) {
+        return { status: "denied" };
+      }
+      stored = data.value;
+      return { key, ok: true };
+    };
+    async function reconcile(read = readAdmissionResult) {
+      let result;
+      try {
+        result = await read({ taskId: state.taskId, committedCursor: state.committedCursor });
+      } catch {
+        return "unknown";
+      }
+      if (!result.ok) return result.code;
+      if (result.value === null) return;
+      const { snapshot, cursor } = result.value;
+      assert.equal(snapshot.id, state.taskId, "Receipt must belong to the original task");
+      if (snapshot.status?.Failed === "UnknownOutcome") return "unknown";
+      if (!snapshot.status?.Succeeded) return;
+      const next = { ...state, committedCursor: cursor, count: state.count + 1 };
+      if (storage.set(key, next).ok) state = next;
+    }
+    const readAs = (reply) => async (checkpoint) => {
+      assert.deepEqual(checkpoint, before);
+      return reply;
+    };
+
+    assert.equal(await reconcile(), "UNSUPPORTED_CAPABILITY");
+    let requested;
+    assert.equal(await reconcile(async (checkpoint) => {
+      requested = checkpoint;
+      throw Error("Connection lost");
+    }), "unknown");
+    assert.deepEqual(requested, before);
+    const unknown = { ...terminal, snapshot: { id: saved.taskId, status: { Failed: "UnknownOutcome" } } };
+    assert.equal(await reconcile(readAs({ ok: true, value: unknown })), "unknown");
+    const otherTask = { ...terminal, snapshot: { ...terminal.snapshot, id: "00000000-0000-4000-8000-000000000002" } };
+    await assert.rejects(reconcile(readAs({ ok: true, value: otherTask })), /Receipt must belong to the original task/);
+    assert.deepEqual(hostCalls, []);
+    assert.equal(state, saved);
+    assert.equal(stored, saved);
+
+    const readTerminal = readAs({ ok: true, value: terminal });
+    await reconcile(readTerminal);
+    assert.equal(state, saved);
+    assert.equal(stored, saved);
+    storageAllowed = true;
+    await reconcile(readTerminal);
+    const committed = { ...after, count: 1 };
+    const write = ["storage.app", "set", { key, value: committed }];
+    assert.deepEqual(stored, committed);
+    assert.deepEqual(state, committed);
+    state = structuredClone(stored);
+    assert.equal(await reconcile(async (checkpoint) => {
+      assert.deepEqual(checkpoint, after);
+      return { ok: true, value: null };
+    }), undefined);
+    assert.deepEqual(state, committed);
+    assert.deepEqual(hostCalls, [write, write], "Only the denied attempt and committed private write are allowed");
+    // The dedicated reader is the only route to Core task results. Exercise
+    // the packed SDK against the same wire format as the native delivery turn.
+    const complete = {
+      ...terminal,
+      snapshot: { ...terminal.snapshot, revision: 132, completed: 7, total: 7 },
+    };
+    const reply = (value) => JSON.stringify({ ...before, value });
+    const calls = [];
+    let response = reply(complete);
+    assert.equal(onAdmissionAvailable(() => {}).code, "UNSUPPORTED_CAPABILITY");
+    globalThis.__cavettoReadAdmissionResult = (payload) => {
+      calls.push(JSON.parse(payload));
+      return response;
+    };
+    for (const invalid of [
+      null, {}, { ...before, taskId: "invalid" }, { ...before, provider: "other" },
+      { ...before, committedCursor: Array(32) },
+      { ...before, committedCursor: Array(31).fill(1) },
+      { ...before, committedCursor: Array(32).fill(-1) },
+      { ...before, committedCursor: Array(32).fill(256) },
+      { ...before, committedCursor: Array(32).fill(1.5) },
+      { get taskId() { throw Error("unreadable"); }, committedCursor: before.committedCursor },
+    ]) assert.equal((await readAdmissionResult(invalid)).code, "INVALID_ARGUMENT");
+    assert.deepEqual(calls, []);
+    assert.deepEqual(await readAdmissionResult(before), { ok: true, value: complete });
+    assert.deepEqual(calls, [before]);
+    const notice = { type: "task.result", taskId: before.taskId };
+    const consumed = [];
+    const listen = () => onAdmissionAvailable(taskId => {
+      assert.equal(taskId, before.taskId);
+      consumed.push(readAdmissionResult(before));
+    });
+    assert.equal(onAdmissionAvailable(null).code, "INVALID_ARGUMENT");
+    globalThis.__cavettoAdmissionAvailable = () => false;
+    assert.equal(listen().code, "UNSUPPORTED_CAPABILITY");
+    delete globalThis.__cavettoAdmissionAvailable;
+    const originalListener = listen();
+    assert.equal(originalListener.ok, true);
+    assert.equal(listen().code, "BUSY");
+    const notify = globalThis.__cavettoAdmissionAvailable;
+    for (const bad of [null, "task.result", { ...notice, taskId: "wrong" }, { ...notice, type: "other" },
+      { ...notice, provider: "x" }, { type: "task.result", get taskId() { throw Error(); } }]) {
+      assert.equal(notify(bad), false);
+    }
+    assert.deepEqual(consumed, []);
+    assert.equal(notify(notice), true);
+    assert.deepEqual(calls, [before, before]);
+    assert.deepEqual(await consumed[0], { ok: true, value: complete });
+    originalListener.dispose();
+    assert.equal(notify(notice), false);
+    const replacement = listen();
+    assert.equal(replacement.ok, true);
+    originalListener.dispose();
+    assert.equal(notify(notice), true);
+    assert.equal(consumed.length, 2);
+    replacement.dispose();
+    const throwing = onAdmissionAvailable(() => { throw Error("application unavailable"); });
+    assert.equal(notify(notice), false);
+    throwing.dispose();
+    response = reply(null);
+    assert.deepEqual(await readAdmissionResult(before), { ok: true, value: null });
+    for (const status of ["Cancelled", { Failed: "Conflict" }, { Failed: "Io" }, { Failed: "UnknownOutcome" }]) {
+      const failed = { ...complete, snapshot: { ...complete.snapshot, status } };
+      response = reply(failed);
+      assert.deepEqual(await readAdmissionResult(before), { ok: true, value: failed });
+    }
+    for (const invalid of [
+      "bad JSON", null, "{}", JSON.stringify({ ...after, value: complete }),
+      JSON.stringify({ ...before, taskId: otherTask.snapshot.id, value: null }),
+      reply({ ...complete, cursor: before.committedCursor }),
+      reply({ ...complete, cursor: [] }),
+      reply({ ...complete, snapshot: { ...complete.snapshot, id: otherTask.snapshot.id } }),
+      reply({ ...complete, snapshot: { ...complete.snapshot, completed: 6 } }),
+      reply({ ...complete, snapshot: { ...complete.snapshot, status: "Running" } }),
+      reply({ ...complete, snapshot: { ...complete.snapshot, status: { Failed: "typo" } } }),
+      reply({ ...complete, snapshot: { ...complete.snapshot, status: {
+        Succeeded: { ...complete.snapshot.status.Succeeded, name: "../outside.txt" },
+      } } }),
+      reply({ ...complete, snapshot: { ...complete.snapshot, status: {
+        Succeeded: { ...complete.snapshot.status.Succeeded, bytes: 1 },
+      } } }),
+      reply({ ...complete, snapshot: { ...complete.snapshot, status: {
+        Succeeded: { ...complete.snapshot.status.Succeeded, sha256: "no" },
+      } } }),
+      reply({ ...complete, authorization: "not data" }),
+    ]) {
+      response = invalid;
+      assert.equal((await readAdmissionResult(before)).code, "READ_ERROR");
+    }
+    for (const code of ["DENIED", "UNSUPPORTED_CAPABILITY", "RESYNC_REQUIRED"]) {
+      response = JSON.stringify({ code });
+      assert.deepEqual(await readAdmissionResult(before), { ok: false, code });
+    }
+    globalThis.__cavettoReadAdmissionResult = () => { throw Error("private host error"); };
+    assert.deepEqual(await readAdmissionResult(before), { ok: false, code: "READ_ERROR" });
+    delete globalThis.__cavettoReadAdmissionResult;
+    assert.equal((await readAdmissionResult(before)).code, "UNSUPPORTED_CAPABILITY");
+    assert.deepEqual(hostCalls, [write, write]);
+    assert.deepEqual(state, committed);
+    delete globalThis.__cavettoCapabilityCall;
     assert.equal(clipboard.readText().code, "UNSUPPORTED_CAPABILITY");
     assert.equal(clipboard.writeText("x").code, "UNSUPPORTED_CAPABILITY");
     let writes = 0;
@@ -326,6 +511,8 @@ function checkCapabilityModules(conditions: string[]): void {
     assert.equal(opened, 1);
     const receive = (requestId, result) => globalThis.__cavettoReceive({ type: "file.picker", requestId, result });
     assert.equal(receive(2, { ok: true, text: "wrong" }), false);
+    assert.equal(notify(notice), false);
+    assert.equal(globalThis.__cavettoReceive(notice), false);
     assert.equal(receive(1, { ok: true, text: "chosen", path: "private" }), true);
     assert.deepEqual(await first, { ok: true, text: "chosen" });
     assert.equal(receive(1, { ok: true, text: "late" }), false);
@@ -342,6 +529,93 @@ function checkCapabilityModules(conditions: string[]): void {
   assert.equal(test.status, 0, test.stderr);
 }
 
+function checkInitRecovery(sdk: string, init: string[]): void {
+  const dist = path.join(project, "node_modules/@cavetto/sdk/dist");
+  const cli = path.join(dist, "cli.mjs");
+  const template = path.join(dist, "notes.tsx");
+  const original = fs.readFileSync(template);
+  const inject = path.join(scratch, "interrupt.mjs");
+  // Limit fault injection to a child running the installed CLI in this scratch directory.
+  fs.writeFileSync(inject, `
+    import fs from "node:fs/promises";
+    import path from "node:path";
+    const { open, writeFile } = fs;
+    const fault = process.env.CAVETTO_INIT_CASE;
+    async function interrupt(file) {
+      if (path.basename(file) !== "tsconfig.json") return;
+      const base = path.dirname(file);
+      if (fault === "edited") {
+        await writeFile(path.join(base, "src/main.tsx"), "my changes");
+        await writeFile(path.join(base, "draft.txt"), "my draft");
+      }
+      throw new Error("simulated init interruption");
+    }
+    fs.writeFile = async (file, ...args) => {
+      await interrupt(file);
+      return writeFile(file, ...args);
+    };
+    fs.open = async (file, ...args) => {
+      if (fault !== "partial") await interrupt(file);
+      const handle = await open(file, ...args);
+      if (fault === "partial" && path.basename(file) === "tsconfig.json") {
+        const write = handle.write.bind(handle);
+        handle.write = (bytes, offset, length, position) => {
+          if (offset) throw new Error("simulated init interruption");
+          return write(bytes, offset, Math.min(length, 3), position);
+        };
+      }
+      return handle;
+    };
+  `);
+  const run = (name: string, expected?: RegExp, fault = "") => {
+    const args = [...(fault ? ["--import", pathToFileURL(inject).href] : []), cli,
+      ...init.map(value => value === "notes" ? name : value)];
+    const child = spawnSync(process.execPath, args, {
+      cwd: scratch, encoding: "utf8", timeout: 30_000,
+      env: { ...process.env, CAVETTO_INIT_CASE: fault },
+    });
+    if (child.error) throw child.error;
+    assert.equal(child.status, expected ? 1 : 0, child.stderr);
+    if (expected) {
+      assert.match(child.stderr, expected);
+      assert.doesNotMatch(child.stdout, /Created /);
+    }
+  };
+  const checkRetry = (name: string) => {
+    const dir = path.join(scratch, name);
+    assert(!fs.existsSync(dir), "Incomplete project blocks retry: " + name);
+    run(name);
+    assert.deepEqual(fs.readFileSync(path.join(dir, "src/main.tsx")), original);
+    const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+    assert.equal(path.resolve(dir, pkg.dependencies["@cavetto/sdk"].slice(5)), sdk);
+    for (const file of ["tsconfig.json", "cavetto.json", ".gitignore"]) {
+      assert(fs.statSync(path.join(dir, file)).size > 0);
+    }
+  };
+  for (const fault of ["partial", "late"]) {
+    run(fault, /simulated init interruption/, fault);
+    checkRetry(fault);
+  }
+  run("edited", /simulated init interruption/, "edited");
+  const edited = path.join(scratch, "edited");
+  assert.deepEqual(fs.readdirSync(edited).sort(), ["draft.txt", "src"]);
+  assert.equal(fs.readFileSync(path.join(edited, "src/main.tsx"), "utf8"), "my changes");
+  assert.equal(fs.readFileSync(path.join(edited, "draft.txt"), "utf8"), "my draft");
+  fs.mkdirSync(path.join(scratch, "empty"));
+  run("empty", /EEXIST/);
+  assert.deepEqual(fs.readdirSync(path.join(scratch, "empty")), []);
+  try {
+    fs.unlinkSync(template);
+    run("template", /ENOENT/);
+    assert(!fs.existsSync(path.join(scratch, "template")));
+    fs.writeFileSync(template, "");
+    run("template", /empty.*template/i);
+  } finally {
+    fs.writeFileSync(template, original);
+  }
+  checkRetry("template");
+}
+
 try {
   const location = path.relative(root, scratch);
   assert(path.isAbsolute(location) || location.startsWith(".." + path.sep), "Use a temporary directory outside the repository");
@@ -355,6 +629,7 @@ try {
   checkCapabilityModules([]);
   checkCapabilityModules(["--conditions=development"]);
   assert(!fs.lstatSync(path.join(project, "node_modules/@cavetto/sdk")).isSymbolicLink());
+  checkInitRecovery(sdk, init);
   const source = fs.readFileSync(main, "utf8");
   const readme = fs.readFileSync(path.join(project, "node_modules/@cavetto/sdk/README.md"), "utf8");
   const example = readme.match(/~~~tsx\n([\s\S]+?)\n~~~/)?.[1];
@@ -403,12 +678,21 @@ try {
     { permissions: ["storage.app", "storage.app"] }, { permissions: ["file.picker", "file.picker"] },
     { permissions: ["notifications", "notifications"] }, { permissions: ["clipboard", "clipboard"] },
     { permissions: ["file.read"] }, { permissions: ["file.picker", "storage.app", "file.picker"] },
-    { installation: {} },
+    { installation: {} }, { permissions: ["network.http"] },
+    { resourceReview: null }, { resourceReview: [1] }, { resourceReview: { version: 2 } },
+    { resourceReview: { version: 1, url: "https://example.invalid/a" } },
   ]) {
     fs.writeFileSync(config, JSON.stringify({ ...valid, ...invalid }));
     npm(project, ["run", "build"], /cavetto-app: (Expected|cavetto.json)/);
     assert(!fs.existsSync(release));
   }
+  const permissions = ["storage.app", "file.picker", "notifications", "clipboard"];
+  fs.writeFileSync(config, JSON.stringify({ ...valid, permissions, resourceReview: { version: 1 } }));
+  npm(project, buildDebug);
+  const review = JSON.parse(fs.readFileSync(debug + ".manifest.json", "utf8"));
+  assert.deepEqual(review.capabilities, permissions);
+  assert.deepEqual(review.resourceReview, { version: 1 });
+
   const multilingualName = "دفتر · 👩🏽‍💻";
   fs.writeFileSync(config, JSON.stringify({ ...valid, name: multilingualName, permissions: [] }));
   fs.writeFileSync(main, example);
@@ -655,6 +939,30 @@ try {
   fs.writeFileSync(config, JSON.stringify({ ...valid, permissions: ["clipboard"] }));
   npm(project, buildDebug);
   assert.deepEqual(JSON.parse(fs.readFileSync(debug + ".manifest.json", "utf8")).capabilities, ["clipboard"]);
+  const noteWrites: string[] = [];
+  let allowNoteCopy = true;
+  const clipboardNote = await run(debug, (capability, action, text) => {
+    assert.deepEqual([capability, action], ["clipboard", "write"]);
+    noteWrites.push(text);
+    return allowNoteCopy ? { ok: true, bytes: Buffer.byteLength(text) } : { status: "denied" };
+  }, "note");
+  assert.deepEqual(noteWrites, []);
+  assert.equal(clipboardNote.instanceCount("clipboard-receipt"), 0);
+  assert.equal(clipboardNote.instanceCount("note-copy"), 1);
+  await clipboardNote.click("note-copy");
+  assert.deepEqual(noteWrites, ["Draft note"]);
+  assert(clipboardNote.hasText("Copied") && clipboardNote.hasText("Succeeded"));
+  const receiptToggle = "clipboard-receipt-span-copy-toggle";
+  await clipboardNote.click(receiptToggle);
+  assert.equal(clipboardNote.attribute(receiptToggle, "expanded"), true);
+  assert(clipboardNote.hasText("10 UTF-8 bytes written"));
+
+  allowNoteCopy = false;
+  await clipboardNote.click("note-copy");
+  assert(clipboardNote.hasText("Copy failed") && clipboardNote.hasText("Failed"));
+  await clipboardNote.click(receiptToggle);
+  assert(clipboardNote.hasText("DENIED"));
+  assert.deepEqual(noteWrites, ["Draft note", "Draft note"]);
 
   const reminder = readme.match(/## 发送 Linux 桌面通知[\s\S]+?~~~tsx\n([\s\S]+?)\n~~~/)?.[1];
   assert(reminder, "Published SDK must include the desktop reminder example");
@@ -712,6 +1020,12 @@ try {
   npm(project, ["run", "build"]);
   checkBundle(release);
   await checkScene(release);
+  // Compile the real consumer using the packed SDK, with no workspace imports.
+  fs.copyFileSync(path.join(root, "tools/e2e/admission-consumer.ts"), main);
+  npm(project, ["run", "build"]);
+  checkBundle(release);
+  const destination = process.env.CAVETTO_TEST_ADMISSION_SDK;
+  if (destination) fs.copyFileSync(release, destination, fs.constants.COPYFILE_EXCL);
   console.log("APP_SDK_ARCHIVE_PASS: init, install, debug maps, release, type errors, metadata, VM Scene + storage stub, draft, preferences, calendar, excerpt, context menu and picker guides");
 } finally {
   fs.rmSync(scratch, { recursive: true, force: true });

@@ -80,9 +80,15 @@ fn provider_script(
                 ["insert", 1, node, null]);
         });
         cavettoEmit(JSON.stringify(batch));
+        const documentChannel = role === "staging-board" ? "board_document"
+            : role === "books" ? "book_excerpt_document" : null;
+        const documents = documentChannel ? new cavettoBoardDocumentFixture.BoardDocumentTransport() : null;
         let request = null;
         globalThis.__cavettoDispatchEvent = ([event]) => { request = event.value; };
         globalThis.__cavettoReceive = message => {
+            if (role === "books" && message.type === "book_export_excerpt")
+                return JSON.stringify(cavettoBoardDocumentFixture.formatBookExport(message.value));
+            if (documents && message.type === documentChannel) return JSON.stringify(documents.receive(message.value));
             if (message.type === "state") {
                 if (message.value.workspace?.findRequest && role !== "shell")
                     throw Error("Find command leaked to " + role);
@@ -98,7 +104,8 @@ fn provider_script(
             return JSON.stringify(value);
         };
     "#;
-    let script = format!("{setup}\n{script}").replace("ROLE", name)
+    let fixture = if name == APPS[BOARD] || name == APPS[BOOKS] { board_document_fixture() } else { "" };
+    let script = format!("{fixture}\n{setup}\n{script}").replace("ROLE", name)
         .replace("BUTTONS", &json!(buttons).to_string());
     let manifest = json!({
         "node_compat": !setup.is_empty(),
@@ -108,6 +115,19 @@ fn provider_script(
         "installation": installation,
     });
     Bundle::from_trusted_manifest(&manifest.to_string(), script).unwrap()
+}
+
+fn board_document_fixture() -> &'static str {
+    let output = include_str!("../../../tests/fixtures/board-document.runtime.js");
+    let manifest: Value = serde_json::from_str(include_str!("../../../tests/fixtures/board-document.runtime.js.json")).unwrap();
+    assert_eq!(sha256_hex(output.as_bytes()), manifest["digest"], "Board model fixture bytes changed");
+    for (path, source) in [
+        ("tests/fixtures/board-model-entry.ts", include_bytes!("../../../tests/fixtures/board-model-entry.ts").as_slice()),
+        ("apps/foundation/board-document.ts", include_bytes!("../../../apps/foundation/board-document.ts").as_slice()),
+        ("apps/foundation/board-document-transport.ts", include_bytes!("../../../apps/foundation/board-document-transport.ts").as_slice()),
+        ("apps/foundation/source-excerpt.ts", include_bytes!("../../../apps/foundation/source-excerpt.ts").as_slice()),
+    ] { assert_eq!(sha256_hex(source), manifest["modules"][path], "stale Board fixture; run node tools/build-board-model-fixture.mjs"); }
+    output
 }
 
 fn send(
@@ -224,7 +244,7 @@ fn only_the_mounted_provider_can_exercise_its_own_authority() -> Result<(), Stri
         FILES,
         json!({"action":"remove","id":article}),
     );
-    assert_eq!(app.picker.as_ref().map(|p| p.article), Some(0));
+    assert_eq!(app.picker.as_ref().map(|p| p.title.as_str()), Some(app.articles[0].title.as_str()));
     assert_eq!(app.board.as_slice(), std::slice::from_ref(&article));
     assert!(!root.join("board.json").exists());
     assert!(app
@@ -895,6 +915,25 @@ fn new_apps_actions_persist_export_cleanup_and_retain() -> Result<(), String> {
     assert_eq!(app.media.images.payload(&root)["selected"], second_image.as_str());
     send(&mut app, &mut core, IMAGES, json!({"action":"images_edit","id":second_image,"edit":"bogus"}))
         .expect_err("invalid image edit rejected");
+    assert_eq!(app.media.images.status, "Cannot update this image. Check the selection and free space.");
+    // Reject a valid tag at the private index, then retry on the same image.
+    let index = app.core.data_dir(&app.apps[&IMAGES].subject)?.join("images.json");
+    let saved = index.with_extension("saved");
+    fs::rename(&index, &saved).unwrap();
+    fs::create_dir(&index).unwrap();
+    let toggle = json!({"action":"images_tag","id":second_image,"tag":"travel"});
+    let error = send(&mut app, &mut core, IMAGES, toggle.clone()).unwrap_err();
+    assert!(error.contains("invalid or oversized file"));
+    let notice = "Could not save tags. Your draft is kept. Retry when storage is available.";
+    assert_eq!(app.media.images.status, notice);
+    assert_eq!(app.status, notice);
+    fs::remove_dir(&index).unwrap();
+    fs::rename(&saved, &index).unwrap();
+    send(&mut app, &mut core, IMAGES, toggle)?;
+    assert_eq!(app.media.images.status, "Image tags updated");
+    let images = app.media.images.payload(&root);
+    let item = images["items"].as_array().unwrap().iter().find(|item| item["id"] == second_image).unwrap();
+    assert_eq!(item["tags"], json!(["travel"]));
     send(&mut app, &mut core, IMAGES, json!({"action":"images_tag","id":second_image,"tag":"x".repeat(33)}))
         .expect_err("overlong image tag rejected");
     send(&mut app, &mut core, IMAGES, json!({"action":"images_remove","id":second_image}))?;
@@ -1402,7 +1441,7 @@ fn board_corruption_does_not_block_reader_or_authorize_replacement() -> Result<(
         BOARD,
         json!({"action":"remove","id":id}),
     )?;
-    assert_eq!(fs::read(&index).unwrap(), b"[]");
+    assert_eq!(serde_json::from_slice::<Value>(&fs::read(&index).unwrap()).unwrap(), json!({"version":2,"entries":[]}));
     workspace.close(&mut runtime);
     Ok(())
 }
@@ -1505,6 +1544,46 @@ fn only_reader_can_checkpoint_a_current_article_and_valid_page() -> Result<(), S
     assert!(Position::load(&private, &articles, false).is_none());
     assert_eq!(fs::read(&index).unwrap(), b"{");
     workspace.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
+fn private_view_preferences_follow_the_current_storage_lease() -> Result<(), String> {
+    let temp = tempfile::tempdir().unwrap();
+    let spaces = Workspace::native_spaces(temp.path().join("home"), temp.path().join("system"))?;
+    let mut runtime = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let mut app = Workspace::start_with_spaces(&mut runtime, dashboard_sources(), spaces.clone())?;
+    app.apply(&mut runtime, SHELL, Action::Books)?;
+    let read = |app: &mut Workspace| -> Result<Value, String> {
+        let payload = app.provider_payload(BOOKS)?.ok_or("no surface")?;
+        Ok(payload.get("viewPreferences").cloned().unwrap_or(Value::Null))
+    };
+    let change = |expected: Value, value: &str| {
+        serde_json::from_value::<Action>(json!({
+            "action":"store_view_preferences", "expected":expected, "value":value
+        })).unwrap()
+    };
+    assert_eq!(read(&mut app)?, json!({"version":1,"value":null}));
+    app.apply(&mut runtime, BOOKS, change(Value::Null, "first"))?;
+    assert!(app.apply(&mut runtime, BOOKS, change(Value::Null, "stale")).is_err());
+    assert!(app.apply(&mut runtime, BOOKS, change(json!("first"), &"界".repeat(200))).is_err());
+    assert!(app.apply(&mut runtime, FILES, change(json!("first"), "foreign")).is_err());
+    assert_eq!(read(&mut app)?, json!({"version":1,"value":"first"}));
+    app.close(&mut runtime);
+
+    let mut app = Workspace::start_with_spaces(&mut runtime, dashboard_sources(), spaces)?;
+    app.apply(&mut runtime, SHELL, Action::Books)?;
+    assert_eq!(read(&mut app)?, json!({"version":1,"value":"first"}));
+    let owner = app.apps[&BOOKS].subject.clone();
+    app.core.gateway(&owner)?.revoke(owner.generation(), "storage.app")?;
+    assert!(read(&mut app)?.is_null());
+    assert!(app.apply(&mut runtime, BOOKS, change(json!("first"), "denied")).is_err());
+    app.core.gateway(&owner)?.grant(owner.generation(), "storage.app",
+        serde_json::from_value(json!({"kind":"session"})).unwrap())?;
+    assert_eq!(read(&mut app)?, json!({"version":1,"value":"first"}));
+    app.apply(&mut runtime, BOOKS, change(json!("first"), "second"))?;
+    assert_eq!(read(&mut app)?, json!({"version":1,"value":"second"}));
+    app.close(&mut runtime);
     Ok(())
 }
 
@@ -1626,6 +1705,8 @@ fn workspace_requests_require_the_exact_live_shell_button_and_verified_catalog(
         catalog_incomplete: true,
         control_available: false,
         provider_access_available: false,
+        android_connections_available: false,
+        ios_connections_available: false,
         file_picker_available: false,
         installed: selected,
     };

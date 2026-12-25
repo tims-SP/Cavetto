@@ -1,8 +1,9 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md, docs/product/features/FTR-ECO-003-article-save.md
 import { start, Heading, Action, searchKey, theme } from "./app.tsx";
-import { createMemo, createSignal, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, flush, For, Show } from "solid-js";
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { FilterSummary } from "./work-list.tsx";
+import { FileReceiptDetails } from "./file-receipt-details.tsx";
 
 interface SaveReceipt {
   status?: string;
@@ -13,13 +14,14 @@ interface SaveReceipt {
 }
 
 interface FileTask {
-  id: string;
+  id: string | number;
   phase: string;
   totalBytes: number;
   preparedBytes?: number;
 }
 
 interface StorageSpace {
+  cache_bytes?: number;
   total_bytes?: number;
   file_count?: number;
 }
@@ -34,8 +36,15 @@ interface StorageInfo {
 interface FileState {
   backend?: string;
   picker?: string;
+  webdavAccess?: "allow" | "revoke";
+  remoteOffer?: { id: string; label: string };
+  remoteCheck?: { id: string; label: string };
   files: string[];
   listError?: string;
+  filePreviewEpoch?: string;
+  filePreview?: { file: string; text: string };
+  filePreviewStatus?: string;
+  fileSharing?: { generation: number; blocked: boolean; selection?: string; status?: string };
   task?: FileTask;
   receipt?: SaveReceipt;
   storage?: StorageInfo;
@@ -44,6 +53,36 @@ interface FileState {
   canOpenHome?: boolean;
   importPending?: boolean;
   importStatus?: string;
+}
+
+// The provider supplies a display name, never a URL or an account credential.
+// Keep the opaque handle out of labels, node IDs and diagnostic values.
+function remoteDestination(offer: FileState["remoteOffer"]) {
+  if (!offer || typeof offer.id !== "string" || !offer.id.trim() || typeof offer.label !== "string") return;
+  const label = offer.label.trim();
+  if (!label || label.includes(offer.id)) return;
+  if (/[:@?#%=\\\p{C}]|\/\/|\b(?:bearer|password|token)\b/iu.test(label)) return;
+  return { id: offer.id, label };
+}
+
+// Scene values are observable even when the UI only shows a generic error.
+function publicReceipt(result: SaveReceipt | undefined, remote: boolean): SaveReceipt | undefined {
+  if (!result) return;
+  const { status, file, reason, bytes, sha256 } = result;
+  if (status === "failed") {
+    return reason && failureHelp(reason) ? { status, reason } : { status };
+  }
+  if (status === "cancelled") return { status };
+  if (status !== "saved" && status !== "recovered" && status !== "conflict") return { status: "unknown" };
+  const receipt: SaveReceipt = { status };
+  if (!remote && typeof file === "string" && /^(Documents|Archive)\/(?:article|excerpt)-[a-f0-9]{16}\.txt$/.test(file)) {
+    receipt.file = file;
+  }
+  if (status !== "conflict") {
+    if (typeof bytes === "number" && Number.isSafeInteger(bytes) && bytes >= 0) receipt.bytes = bytes;
+    if (typeof sha256 === "string" && /^[a-f0-9]{64}$/.test(sha256)) receipt.sha256 = sha256;
+  }
+  return receipt;
 }
 
 function quantity(value: number, unit: "app" | "file" | "byte") {
@@ -62,23 +101,46 @@ function detail(result?: SaveReceipt) {
   }
 }
 
-// The reason can come from the host or a saved record. Never display raw
-// diagnostics. A new attempt starts on Board, with no retained write grant.
+// Scene values are observable too. Only publish receipt fields for this
+// outcome and the two fixed failure categories used by save diagnostics.
+function receiptValue(result?: SaveReceipt) {
+  if (!result) return;
+  const { status, file, bytes, sha256, reason } = result;
+  switch (status) {
+    case "saved":
+    case "recovered": return JSON.stringify({ status, file, bytes, sha256 });
+    case "conflict": return JSON.stringify({ status, file });
+    case "failed":
+      return JSON.stringify(reason === "Destination unavailable" || reason === "I/O failure"
+        ? { status, reason } : { status });
+    case "cancelled": return JSON.stringify({ status });
+    default: return JSON.stringify({ status: "unknown" });
+  }
+}
+
+// A new attempt starts on Board, with no retained write grant.
 function recovery(result?: SaveReceipt) {
-  if (result?.status === "cancelled") return "To try again, select the article on Board and choose Save as…";
+  if (result?.status === "cancelled") return "To try again, select the item on Board and choose Save as…";
   if (result?.status !== "failed") return;
-  switch (result.reason) {
+  return failureHelp(result.reason) ?? "Check your files first. To try again, select the article on Board and choose Save as…";
+}
+
+function failureHelp(reason?: string) {
+  switch (reason) {
     case "Destination unavailable":
       return "The folder is unavailable. On Board, choose Save as… and pick a different folder.";
+    case "Save access expired or revoked":
+      return "This save request expired or was revoked. On Board, select the article and choose Save as… again.";
     case "Save access expired or denied":
     case "Board storage access expired":
+    case "Source storage access expired":
       return "Check access in Apps before starting a new save from Board.";
     case "I/O failure":
     case "Library unavailable":
     case "Files storage unavailable":
       return "Check storage space and file access. On Board, choose Save as… to try again.";
     default:
-      return "Check your files first. To try again, select the article on Board and choose Save as…";
+      return "Check your files first. To try again, select the item on Board and choose Save as…";
   }
 }
 
@@ -120,6 +182,18 @@ function storageSummary(storage?: StorageInfo) {
   ].join("\n");
 }
 
+// Some hosts report only space totals, which include private data and metadata.
+function cacheSummary(storage?: StorageInfo) {
+  const valid = (value?: number): value is number =>
+    value !== undefined && Number.isSafeInteger(value) && value >= 0;
+  const bytes = (value?: number) => valid(value) ? size(value) : "Size unknown";
+  const apps = storage?.app_sandboxes?.reduce<number | undefined>((total, { cache_bytes }) =>
+    total !== undefined && valid(cache_bytes) ? total + cache_bytes : undefined, 0);
+  const system = storage?.system?.cache_bytes;
+  if (!valid(apps) && !valid(system)) return "Cache sizes unavailable.\nReopen Files to refresh totals.";
+  return `App caches · ${bytes(apps)}\nSystem cache · ${bytes(system)}`;
+}
+
 function size(bytes: number) {
   if (bytes >= 1048576) return (bytes / 1048576).toFixed(1) + " MiB";
   if (bytes >= 1024) return (bytes / 1024).toFixed(1) + " KiB";
@@ -135,8 +209,30 @@ start<FileState>({ files: [] }, (state, request) => {
     return typeof value === "string" ? value : value.exact;
   };
   const [receiptDetails, setReceiptDetails] = createSignal<string>();
-  const receipt = () => state().receipt;
+  // A one-use grant may disappear before its result arrives. A matching
+  // local basename does not make a remote receipt a Cavetto Home reference.
+  const [remoteResult, setRemoteResult] = createSignal(false);
+  const publicResult = createMemo(() => {
+    const frame = state();
+    const receipt = publicReceipt(frame.receipt, remoteResult() || !!frame.remoteCheck);
+    const value = receiptValue(receipt);
+    return { receipt, value, key: JSON.stringify([frame.task?.id, value]) };
+  });
+  const receipt = () => publicResult().receipt;
   const saving = () => state().task && state().task?.phase !== "finished";
+  // A held press follows progress on one task, never a replacement save.
+  const cancellableId = () => {
+    const task = state().task;
+    return task?.phase === "waiting" || task?.phase === "preparing" ? task.id : undefined;
+  };
+  const check = createMemo(() => {
+    const frame = state();
+    // Only the original status is authoritative. Unknown display fallbacks
+    // and upload offers cannot grant permission to read a remote object.
+    if (frame.picker || frame.importPending || saving() || frame.receipt?.status !== "unknown") return;
+    const grant = remoteDestination(frame.remoteCheck);
+    if (grant) return { frame, id: grant.id };
+  });
   // The title can repeat across Save As requests. Without a picker ID, keep
   // presses scoped to the host snapshot that presented these destinations.
   const picker = createMemo(() => {
@@ -160,9 +256,22 @@ start<FileState>({ files: [] }, (state, request) => {
     const q = searchKey(value.trim());
     return state().files.filter((file) => file.startsWith(scopePrefix()) && (!q || searchKey(file).includes(q)));
   });
+  const previewRows = createMemo(() => {
+    const frame = state();
+    const epoch = frame.filePreviewEpoch;
+    if (!epoch || frame.listError) return [];
+    const visible = new Set(matches());
+    return frame.files.flatMap((file, index) => visible.has(file) &&
+      /^(Documents|Archive)\/(article|excerpt)-[a-f0-9]{16}\.txt$/.test(file)
+      ? [{file, id: `${epoch}:${index}`}] : []);
+  });
   const listing = () => state().listError || matches().join("\n") || (active() ? "" : "No saved files yet.");
-  // A digest may be shared by multiple saves to different destinations.
-  const receiptKey = () => JSON.stringify([state().task?.id, receipt()?.status, receipt()?.file, receipt()?.sha256]);
+  // A different task can publish identical receipt fields. Track both the
+  // task and the exact public value already emitted on the status node.
+  const receiptKey = createMemo(() => publicResult().key);
+  createEffect(receiptKey, (key, previous) => {
+    if (key !== previous) setReceiptDetails(undefined);
+  });
   const receiptPath = createMemo(() => {
     const result = receipt();
     if (!result?.file || !["saved", "recovered", "conflict"].includes(result.status ?? "")) return;
@@ -187,49 +296,134 @@ start<FileState>({ files: [] }, (state, request) => {
           <label id="file-storage" color={theme().muted} fontSize={13}>{"Browser library · " + state().backend}</label>
         </Show>
       </row>
-      <Show when={picker()} keyed>
-        {current => (
-          <column gap={10} background={theme().group} padding={12} radius={10} minWidth={0}>
-            <Heading id="picker-title" level={3}>{"Save “" + current.title + "” in Cavetto Home"}</Heading>
-            {/* The host offers only a title. Import and sync support confer no remote save grant. */}
-            <label id="save-destination-scope" role="status" width="full" color={theme().muted} fontSize={13}>
-              WebDAV is unavailable for this save.
-            </label>
-            <row flexWrap={true} gap={6}>
-              <Action id="save-documents" primary onClick={() => { if (state() === current.frame) request("documents"); }}>Documents</Action>
-              <Action id="save-archive" onClick={() => { if (state() === current.frame) request("archive"); }}>Archive</Action>
-              <Action id="save-cancel" quiet onClick={() => { if (state() === current.frame) request("cancel"); }}>Cancel</Action>
-            </row>
-          </column>
+      <Show when={state().webdavAccess} keyed>
+        {access => (
+          <Action id="file-webdav-access" onClick={() => {
+            flush();
+            if (state().webdavAccess === access) request("webdav_access", { id: access });
+          }}>
+            {access === "allow" ? "Choose WebDAV folder" : "Revoke WebDAV access"}
+          </Action>
         )}
+      </Show>
+      <Show when={picker()} keyed>
+        {current => {
+          const offer = remoteDestination(current.frame.remoteOffer);
+          const [step, setStep] = createSignal<"choose" | "review" | "pending">("choose");
+          let settled = false;
+          function currentRequest() {
+            // Solid batches writes. A replacement state or Back can arrive
+            // before the tick that removes a queued press's original target.
+            flush();
+            return !settled && state() === current.frame && step() !== "pending";
+          }
+          function finish(action: "documents" | "archive" | "cancel" | "save_remote") {
+            if (!currentRequest()) return;
+            if (action === "save_remote" && (!offer || step() !== "review")) return;
+            if ((action === "documents" || action === "archive") && step() !== "choose") return;
+            // Close the current frame synchronously, including local saves.
+            // A queued old confirmation cannot become a choice in a new request.
+            settled = true;
+            setStep("pending");
+            if (action === "save_remote") {
+              setRemoteResult(true);
+              request("save_remote", { id: offer!.id });
+            } else {
+              if (action !== "cancel") setRemoteResult(false);
+              request(action);
+            }
+          }
+          function prompt() {
+            if (step() === "pending") return "Waiting for Files…";
+            if (!offer) return "WebDAV is unavailable for this save.";
+            if (step() === "review") return "Upload a copy to WebDAV · " + offer.label + "?";
+            return "Choose Cavetto Home or WebDAV.";
+          }
+          return (
+            <column id="save-picker" focusScope={true} focusable={true} tabIndex={-1}
+              onDismiss={() => finish("cancel")}
+              gap={10} background={theme().group} padding={12} radius={10} minWidth={0}>
+              <Heading id="picker-title" level={3}>{"Save “" + current.title + "”" + (offer ? "" : " in Cavetto Home")}</Heading>
+              <label id="save-destination-scope" role="status" width="full" color={theme().muted} fontSize={13}>
+                {prompt()}
+              </label>
+              <Show when={step() === "choose" && offer} keyed>
+                {target => (
+                  <Action id="save-remote" fullWidth onClick={() => { if (currentRequest()) setStep("review"); }}>
+                    {"WebDAV · " + target.label}
+                  </Action>
+                )}
+              </Show>
+              <Show when={step() === "review"}>
+                <Action id="save-remote-back" fullWidth onClick={() => { if (currentRequest()) setStep("choose"); }}>
+                  Back to destinations
+                </Action>
+              </Show>
+              <row flexWrap={true} gap={6}>
+                <Show when={step() === "choose"}>
+                  <Action id="save-documents" primary onClick={() => finish("documents")}>Documents</Action>
+                  <Action id="save-archive" onClick={() => finish("archive")}>Archive</Action>
+                </Show>
+                <Show when={step() === "review"}>
+                  <Action id="save-remote-confirm" primary onClick={() => finish("save_remote")}>Confirm upload</Action>
+                </Show>
+                <Show when={step() !== "pending"}>
+                  <Action id="save-cancel" quiet onClick={() => finish("cancel")}>Cancel</Action>
+                </Show>
+              </row>
+            </column>
+          );
+        }}
       </Show>
       <Show when={state().task}>
         <row gap={10} align="center" flexWrap={true}>
-          <label id="file-task" color={theme().muted} value={JSON.stringify(state().task)}>{taskText(state())}</label>
-          <Show when={state().task?.phase === "waiting" || state().task?.phase === "preparing"}>
-            <Action id="save-stop" onClick={() => request("stop", { id: state().task?.id })}>Cancel save</Action>
+          <label id="file-task" color={theme().muted}
+            value={JSON.stringify(state().task, ["id", "revision", "phase", "preparedBytes", "totalBytes"])}>
+            {taskText(state())}
+          </label>
+          <Show when={cancellableId()} keyed>
+            {id => (
+              <Action id="save-stop" onClick={() => {
+                if (cancellableId() === id) request("stop", { id });
+              }}>Cancel save</Action>
+            )}
           </Show>
         </row>
       </Show>
       <Show when={receipt()}>
         <column gap={8} minWidth={0}>
           <row align="center" flexWrap={true} gap={10}>
-            <label id="file-receipt" role="status" value={JSON.stringify(receipt())}
+            <label id="file-receipt" role="status" value={publicResult().value}
               width={receipt()?.status === "saved" ? undefined : "full"} minWidth={0}
               color={receipt()?.status === "saved" ? theme().good : theme().ink}>{detail(receipt())}</label>
-            <Show when={hasDetails()}>
-              <Action id="file-receipt-toggle" compact quiet
-                onClick={() => setReceiptDetails(expanded() ? undefined : receiptKey())}>
+            <Show when={hasDetails() && receiptKey()} keyed>{key => (
+              <Action id="file-receipt-toggle" compact quiet onClick={() => {
+                flush();
+                if (hasDetails() && receiptKey() === key) setReceiptDetails(expanded() ? undefined : key);
+              }}>
                 {expanded() ? "Hide receipt" : "Show receipt"}
               </Action>
-            </Show>
+            )}</Show>
           </row>
+          <Show when={check()} keyed>
+            {current => {
+              const [pending, setPending] = createSignal(false);
+              function verify() {
+                flush();
+                if (state() !== current.frame || pending()) return;
+                setPending(true);
+                setRemoteResult(true);
+                request("check_remote", { id: current.id });
+              }
+              return <Action id="file-check-remote" disabled={pending()} onClick={verify}>Check remote copy</Action>;
+            }}
+          </Show>
           <Show when={!saving() && !state().picker && recovery(receipt())}>
             <label id="file-recovery" width="full" fontSize={13} color={theme().muted}>{recovery(receipt())}</label>
           </Show>
-          <Show when={expanded()}>
+          <Show when={expanded() && receiptKey()} keyed>{key => (
             <column gap={8} radius={9} padding={10} background={theme().group}>
-              <label id="file-receipt-path" color={theme().ink}>{receipt()?.file}</label>
+              <FileReceiptDetails receiptKey={key} receiptValue={publicResult().value} />
               <Show when={receiptPath() && !state().listError}>
                 <Show when={listed()} fallback={
                   <label role="status" color={theme().warn} fontSize={13}>This path is no longer listed in Home.</label>
@@ -237,21 +431,17 @@ start<FileState>({ files: [] }, (state, request) => {
                   <row gap={8} flexWrap={true}>
                     <Action id="file-receipt-locate" compact onClick={locate}>Find in Home</Action>
                   </row>
-                  <label color={theme().muted} fontSize={13}>
-                    {receipt()?.status === "conflict"
-                      ? "The existing file was not verified. Check its contents before using it."
-                      : "Open Books and choose Saved articles & excerpts to import this copy, or find it on your shelf."}
-                  </label>
+                  <Show when={receipt()?.status === "conflict" || receiptPath()?.includes("/article-") || receiptPath()?.includes("/excerpt-")}>
+                    <label color={theme().muted} fontSize={13}>
+                      {receipt()?.status === "conflict"
+                        ? "The existing file was not verified. Check its contents before using it."
+                        : "Open Books and choose Saved articles & excerpts to import this copy, or find it on your shelf."}
+                    </label>
+                  </Show>
                 </Show>
               </Show>
-              <Show when={verifiedDigest()}>
-                <label color={theme().muted} fontSize={13}>SHA-256</label>
-                <label id="file-digest" fontSize={13} color={theme().ink}>
-                  {verifiedDigest()?.match(/.{1,16}/g)?.join(" ")}
-                </label>
-              </Show>
             </column>
-          </Show>
+          )}</Show>
         </column>
       </Show>
       <row minWidth={0} gap={14} flexWrap={true} align="start">
@@ -293,9 +483,55 @@ start<FileState>({ files: [] }, (state, request) => {
               <FilterSummary id="file" count={matches().length} onClear={clear} />
             </Show>
           </Show>
-          <label id="file-list" width="full" color={state().listError ? theme().bad : theme().ink}>{listing()}</label>
+          <label id="file-list" selectable={!state().listError && matches().length > 0}
+            width="full" color={state().listError ? theme().bad : theme().ink}>{listing()}</label>
+          <Show when={previewRows().length > 0 && previewRows().length <= 32}>
+            <For each={previewRows()}>{row => (
+              <Action id={`file-preview-${row.id}`} quiet onClick={() => {
+                flush();
+                if (previewRows().some(item => item.id === row.id)) request("preview_home_export", {id: row.id});
+              }}>
+                {`Preview ${row.file}`}
+              </Action>
+            )}</For>
+          </Show>
+          <Show when={previewRows().length > 32}>
+            <label color={theme().muted}>Narrow the search to preview a file.</label>
+          </Show>
+          <Show when={state().filePreviewStatus}>
+            <label id="file-preview-status" role="status">{state().filePreviewStatus}</label>
+          </Show>
+          <Show when={state().fileSharing} keyed>{sharing => (
+            <column gap={6} minWidth={0}>
+              <Show when={sharing.status}>
+                <label id="files-board-sharing-status" role="status">{sharing.status}</label>
+              </Show>
+              <Action id="files-board-sharing-policy" compact quiet onClick={() => {
+                flush();
+                if (state().fileSharing?.generation === sharing.generation) {
+                  request("set_files_board_sharing", {generation:sharing.generation});
+                }
+              }}>{sharing.blocked ? "Enable Board sharing prompts" : "Block Files sharing with Board"}</Action>
+            </column>
+          )}</Show>
+          <Show when={state().filePreview} keyed>{preview => (
+            <column id="file-preview" gap={8} minWidth={0}>
+              <Heading level={3}>Read-only preview</Heading>
+              <label id="file-preview-path" selectable>{preview.file}</label>
+              <label id="file-preview-text" selectable width="full">{preview.text}</label>
+              <row gap={8} flexWrap={true}>
+                <Show when={state().fileSharing?.selection} keyed>{id => (
+                  <Action id={`files-share-board-${id}`} onClick={() => {
+                    flush();
+                    if (state().fileSharing?.selection === id) request("share_home_export", {id});
+                  }}>Share to Board…</Action>
+                )}</Show>
+                <Action id="file-preview-close" quiet onClick={() => request("close_home_preview")}>Close preview</Action>
+              </row>
+            </column>
+          )}</Show>
         </column>
-        <Show when={state().storage}>
+        <Show when={state().storage && !state().storageError}>
           <column id="storage-spaces-panel" width={232} minWidth={0} flexGrow={1} flexShrink={1}
             padding={12} radius={12} gap={10} background={theme().group}>
             <Heading level={3}>Storage</Heading>
@@ -305,8 +541,27 @@ start<FileState>({ files: [] }, (state, request) => {
             <label id="storage-sync-status" color={theme().muted} fontSize={13}>
               {state().storage?.host_directory_sync_supported ? "Host sync: On" : "Host sync: Unsupported"}
             </label>
-            <Action id="storage-cleanup-caches" disabled={!!saving()} quiet
-              onClick={() => request("cleanup_caches")}>Clean caches</Action>
+            <Show when={state()} keyed>
+              {frame => {
+                // A failed cleanup can remove some files without returning fresh totals.
+                const [requested, setRequested] = createSignal(false);
+                function clean() {
+                  flush();
+                  if (state() !== frame || saving() || requested()) return;
+                  setRequested(true);
+                  request("cleanup_caches");
+                }
+                return (
+                  <>
+                    <label id="storage-cache-summary" role="status" color={theme().ink} fontSize={13}>
+                      {requested() ? "Cleanup unconfirmed.\nReopen Files to refresh." : cacheSummary(frame.storage)}
+                    </label>
+                    <Action id="storage-cleanup-caches" disabled={!!saving() || requested()} quiet
+                      onClick={clean}>Clear all caches</Action>
+                  </>
+                );
+              }}
+            </Show>
           </column>
         </Show>
         <Show when={state().storageError}>

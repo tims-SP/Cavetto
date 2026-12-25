@@ -20,10 +20,17 @@ type CvReadCallback =
 
 unsafe extern "C" {
     fn cv_open_io(length: i64, callback: CvReadCallback, opaque: *mut c_void) -> *mut CvHandle;
+    fn cv_open_video_probe_io(
+        length: i64,
+        callback: CvReadCallback,
+        opaque: *mut c_void,
+    ) -> *mut CvHandle;
     fn cv_close(handle: *mut CvHandle);
     fn cv_seek(handle: *mut CvHandle, us: i64) -> i32;
     fn cv_next(handle: *mut CvHandle) -> i32;
     fn cv_pts_us(handle: *mut CvHandle) -> i64;
+    fn cv_video_end_us(handle: *mut CvHandle) -> i64;
+    fn cv_video_track_end_us(handle: *mut CvHandle) -> i64;
     fn cv_duration_us(handle: *mut CvHandle) -> i64;
     fn cv_has_audio(handle: *mut CvHandle) -> i32;
     fn cv_width(handle: *mut CvHandle) -> u32;
@@ -41,6 +48,7 @@ struct IoState {
 pub(crate) enum Packet {
     Video {
         pts: i64,
+        end: i64,
         width: u32,
         height: u32,
         rgba: Arc<[u8]>,
@@ -55,7 +63,42 @@ pub(crate) enum Packet {
 
 pub(crate) struct Decoder {
     handle: *mut CvHandle,
-    _io: Box<IoState>,
+    io: Arc<IoState>,
+}
+
+/// A second cursor on the same authorized input. It stops at the next
+/// picture beyond the display or the drained end of the video track.
+pub(crate) struct VideoProbe {
+    decoder: Decoder,
+    furthest_end: Option<i64>,
+    drained: bool,
+}
+
+impl VideoProbe {
+    pub(crate) fn at_end(&mut self, displayed_end: i64) -> Result<bool, String> {
+        // Return to the player loop between batches so pause, seek and
+        // cancellation can still be handled during a long run of audio packets.
+        for _ in 0..16 {
+            if self.furthest_end.is_some_and(|end| end > displayed_end) {
+                return Ok(false);
+            }
+            if self.drained {
+                return Ok(self.furthest_end.is_some());
+            }
+            // SAFETY: the probe owns a live handle on this worker. Its video
+            // output carries timing instead of a borrowed pixel buffer.
+            match unsafe { cv_next(self.decoder.handle) } {
+                0 => self.drained = true,
+                1 => {
+                    let end = unsafe { cv_video_end_us(self.decoder.handle) };
+                    self.furthest_end = Some(self.furthest_end.map_or(end, |latest| latest.max(end)));
+                }
+                3 => {}
+                _ => return Err("Video track end could not be verified".into()),
+            }
+        }
+        Ok(false)
+    }
 }
 
 unsafe extern "C" fn read_callback(
@@ -72,7 +115,7 @@ unsafe extern "C" fn read_callback(
     }
 
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        // SAFETY: `opaque` was created by `Decoder::open` from a `Box<IoState>` and outlives the
+        // SAFETY: `opaque` comes from the shared `Arc<IoState>` and outlives the
         // handle. The callback is invoked synchronously on the same thread, and `IoState` is not
         // mutated concurrently, so a shared reference is valid for the duration of the call.
         let state = unsafe { &*(opaque as *const IoState) };
@@ -143,24 +186,36 @@ impl Decoder {
             ));
         }
 
-        let io = Box::new(IoState {
-            file,
-            cancelled,
-            len,
-        });
+        Self::open_io(Arc::new(IoState { file, cancelled, len }), false)
+    }
 
-        let opaque = (&*io as *const IoState as *mut IoState).cast::<c_void>();
-
-        // SAFETY: `opaque` points to the heap-allocated `IoState` boxed above, which stays in
-        // place until after the handle is closed in `Drop`. The callback is a valid `extern "C"`
-        // function conforming to the declared signature, and it is synchronous on this thread.
-        let handle = unsafe { cv_open_io(len as i64, read_callback, opaque) };
-
+    fn open_io(io: Arc<IoState>, picture_only: bool) -> Result<Self, String> {
+        let opaque = Arc::as_ptr(&io).cast_mut().cast::<c_void>();
+        // SAFETY: IoState stays alive until after the handle closes. Both
+        // cursors invoke the callback synchronously on this worker.
+        let handle = unsafe {
+            if picture_only {
+                cv_open_video_probe_io(io.len as i64, read_callback, opaque)
+            } else {
+                cv_open_io(io.len as i64, read_callback, opaque)
+            }
+        };
         if handle.is_null() {
-            return Err("failed to open decoder".to_string());
+            return Err("failed to open decoder".into());
         }
+        Ok(Self { handle, io })
+    }
 
-        Ok(Self { handle, _io: io })
+    pub(crate) fn probe_video(&self, position: i64) -> Result<VideoProbe, String> {
+        let mut decoder = Self::open_io(self.io.clone(), true)?;
+        if position > 0 && decoder.seek(position).is_err() {
+            decoder = Self::open_io(self.io.clone(), true)?;
+        }
+        Ok(VideoProbe {
+            decoder,
+            furthest_end: None,
+            drained: false,
+        })
     }
 
     pub(crate) fn next(&mut self) -> Result<Packet, String> {
@@ -175,6 +230,8 @@ impl Decoder {
                 // SAFETY: `self.handle` is valid as above. The getters read scalar metadata from
                 // the C handle on the same thread, before any operation invalidates borrows.
                 let pts = unsafe { cv_pts_us(self.handle) };
+                // SAFETY: scalar metadata for this video output, before another decoder call.
+                let end = unsafe { cv_video_end_us(self.handle) };
                 // SAFETY: `self.handle` is valid; scalar getter.
                 let width = unsafe { cv_width(self.handle) };
                 // SAFETY: `self.handle` is valid; scalar getter.
@@ -220,6 +277,7 @@ impl Decoder {
 
                 Ok(Packet::Video {
                     pts,
+                    end,
                     width,
                     height,
                     rgba,
@@ -289,6 +347,12 @@ impl Decoder {
         }
     }
 
+    pub(crate) fn video_track_end(&self) -> Option<i64> {
+        // SAFETY: the private scalar getter uses this live, thread-bound handle.
+        let end = unsafe { cv_video_track_end_us(self.handle) };
+        (end > 0).then_some(end)
+    }
+
     pub(crate) fn has_audio(&self) -> bool {
         // SAFETY: `self.handle` is valid as long as `self` is alive; scalar getter.
         unsafe { cv_has_audio(self.handle) != 0 }
@@ -299,7 +363,7 @@ impl Drop for Decoder {
     fn drop(&mut self) {
         if !self.handle.is_null() {
             // SAFETY: `self.handle` was obtained from `cv_open_io` and has not been closed yet.
-            // It is closed exactly once here, and `self._io` is dropped afterwards, so the
+            // It is closed exactly once here, and `self.io` is dropped afterwards, so the
             // callback's opaque pointer stays valid until the handle is gone.
             unsafe { cv_close(self.handle) };
             self.handle = std::ptr::null_mut();

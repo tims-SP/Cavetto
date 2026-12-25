@@ -8,7 +8,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
-import { acquire, alive, control, launchProject, projectLock, readInfo, verifyPreviewBinding } from "./project-dev.mjs";
+import { acquire, alive, control, launchProject, projectLock, readInfo, retainReady, verifyPreviewBinding } from "./project-dev.mjs";
 
 const execute = promisify(execFile);
 const debugBuild = ["tools/build.mjs", "--all", "--profile=debug"];
@@ -173,12 +173,6 @@ export async function preparePreview(plan) {
   }
 }
 
-/** @param {string} ready @param {string} session @param {number | undefined} pid */
-export function removeOwnedReady(ready, session, pid) {
-  const current = readInfo(ready);
-  if (session && current?.pid === pid && current?.session_id === session) fs.unlinkSync(ready);
-}
-
 // One edited module can be matched against the last build. Renames, missing
 // filenames and batches spanning files may change resolution across bundles.
 /** @param {string | null} previous @param {string} event @param {string} directory @param {string | null} file */
@@ -201,6 +195,8 @@ async function launchBundled(plan) {
   /** @type {NodeJS.Timeout | undefined} */
   let timer;
   let session = "";
+  /** @type {(() => void) | undefined} */
+  let retireReady;
   /** @type {string | null} */
   let pending = null;
   let retryAll = false;
@@ -264,6 +260,7 @@ async function launchBundled(plan) {
           if (info.engine !== engine || !record || record.session_id !== info.session_id || record.pid !== proc.pid) {
             throw Error("Unexpected Web Preview connection");
           }
+          retireReady ??= retainReady(plan.ready, record.session_id, proc.pid);
           session = record.session_id;
           clearTimeout(deadline);
           console.log(line);
@@ -295,7 +292,7 @@ async function launchBundled(plan) {
     for (const watcher of watchers) watcher.close();
     stop();
     try {
-      removeOwnedReady(plan.ready, session, child?.pid);
+      retireReady?.();
     } finally {
       unlock();
     }

@@ -198,12 +198,13 @@ def capture_and_verify_png(
 
 def os_key(key: str, pid: int, env: dict) -> None:
     """Use an isolated X server or the foreground Host on a desktop test runner."""
-    if key not in {"Tab", "Escape"}:
+    codes = {"Tab": 48, "Escape": 53, "Up": 126, "Down": 125, "Return": 36}
+    if key not in codes:
         raise ValueError(key)
     if type(pid) is not int or pid <= 0:
         raise ValueError("Expected a live Dev Host PID")
     if sys.platform == "darwin":
-        code = 48 if key == "Tab" else 53
+        code = codes[key]
         # A launched Rune window can have keyboard focus within its app
         # while Finder is still the frontmost application. Keep activation,
         # verification and the keystroke in the same System Events script.
@@ -219,7 +220,7 @@ def os_key(key: str, pid: int, env: dict) -> None:
             key code {code}
         end tell''']
     elif sys.platform == "win32":
-        name = "{TAB}" if key == "Tab" else "{ESC}"
+        name = {"Tab": "{TAB}", "Escape": "{ESC}", "Up": "{UP}", "Down": "{DOWN}", "Return": "{ENTER}"}[key]
         script = """
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
@@ -484,11 +485,13 @@ def run_suite(args: argparse.Namespace) -> dict:
                     switch_panel, act, lambda previous: await_live_draw(cli_bin, ready_file, previous),
                     lambda path: capture_and_verify_png(cli_bin, ready_file, path), screenshots_dir,
                     lambda: process_tree_rss_kib((chrome_proc or bridge_proc).pid),
+                    archive_motion_trace=args.archive_motion_trace,
                 )
                 check_action_frames(details["cycles"], routed, "linux" if native else "web")
                 if digest != hashlib.sha256(bundle_path.read_bytes()).hexdigest():
                     raise AssertionError("UI Kit bundle changed during the acceptance run")
-                return {"schema": "cavetto-uikit-remount/v1", "bundle_sha256": digest,
+                version = "v2" if args.archive_motion_trace else "v1"
+                return {"schema": f"cavetto-uikit-remount/{version}", "bundle_sha256": digest,
                         "host": "native" if native else "web",
                         "display": "Xvfb", "engine": target.get("engine"), "backend": target["backend"],
                         "executionMode": target["execution_mode"], "worker_proof": proof,
@@ -542,6 +545,38 @@ def run_suite(args: argparse.Namespace) -> dict:
                 images.clear()
 
             body.inspect(DATA_CONTROLS)
+
+            # The Command is mounted only while its Sheet is open.
+            act("showcase-command-trigger", in_body=True)
+            pid = (chrome_proc or bridge_proc).pid
+            for control in ("showcase-command", "showcase-command-input", "showcase-command-list"):
+                body.coverage[control] = wait_bounds(cli_bin, ready_file, control)["bounds"]
+
+            def command_selection(active):
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    listing = wait_bounds(cli_bin, ready_file, "showcase-command-list")
+                    options = [(child["name"], child["states"].get("selected"))
+                               for child in listing.get("children", ()) if child["role"] == "option"]
+                    if ([name for name, _ in options] == ["Show Alpha", "Show Beta"]
+                            and all(selected is (name == active) for name, selected in options)):
+                        return listing["observedRevision"]
+                    time.sleep(.05)
+                raise AssertionError(f"Expected Command selection {active}, observed {options}")
+
+            command_selection("Show Alpha")
+            for key, active in (("Up", "Show Beta"), ("Down", "Show Alpha"), ("Down", "Show Beta")):
+                os_key(key, pid, env)
+                selected_revision = command_selection(active)
+            os_key("Return", pid, env)
+            wait_absent(cli_bin, ready_file, "showcase-command-panel", after=selected_revision)
+            assert query_node(cli_bin, ready_file, "showcase-tabs-b")["states"]["selected"] is True
+            # Reopen from the restored trigger with no pointer or Tab intervention.
+            os_key("Return", pid, env)
+            reopened = command_selection("Show Alpha")
+            os_key("Escape", pid, env)
+            wait_absent(cli_bin, ready_file, "showcase-command-panel", after=reopened)
+            assert query_node(cli_bin, ready_file, "showcase-tabs-b")["states"]["selected"] is True
 
             def selection(day):
                 cell = query_node(cli_bin, ready_file, f"showcase-calendar-day-{day}")
@@ -900,7 +935,11 @@ def main() -> int:
     ap.add_argument("--out")
     ap.add_argument("--remount-cycles", type=int, metavar="N",
                     help="Run N isolated motion and dialog remounts on X11 instead of the full suite")
+    ap.add_argument("--archive-motion-trace", action="store_true",
+                    help="Record a continuous v2 Motion history across bounded trace windows")
     args = ap.parse_args()
+    if args.archive_motion_trace and args.remount_cycles is None:
+        ap.error("--archive-motion-trace requires --remount-cycles")
     if args.remount_cycles is not None and (not sys.platform.startswith("linux") or args.remount_cycles < 2):
         ap.error("--remount-cycles requires Linux and at least two cycles")
 

@@ -1,0 +1,134 @@
+// Spec: docs/product/features/FTR-ECO-003-article-save.md. Synthetic model/transport coverage, not GUI evidence.
+import assert from "node:assert/strict";
+import {BoardList,BOARD_PAGE_SIZE} from "../../apps/foundation/board-list.ts";
+import {boardByteLength,readBoardDocument,writeBoardDocument} from "../../apps/foundation/board-document.ts";
+import type {BoardDocument} from "../../apps/foundation/board-document.ts";
+const id=(index:number)=>index.toString(16).padStart(64,"0");
+const document:BoardDocument={version:2,entries:Array.from({length:4096},(_,index)=>({kind:"article",id:id(index)}))};
+const context={articles:Array.from({length:64},(_,index)=>({id:id(index),title:"😀".repeat(1024)})),canSave:true,readableExcerpts:"all" as const};
+const raw=writeBoardDocument(document);
+assert.ok(boardByteLength(raw)<=512*1024);
+const oldMetadata=document.entries.map(entry=>({id:entry.id,title:context.articles.find(article=>article.id===entry.id)?.title ?? "Article unavailable",canRead:true}));
+assert.ok(boardByteLength(JSON.stringify({items:oldMetadata}))>120*1024,"fixture must exceed the previous all-at-once metadata gate");
+const model=new BoardList();
+const project=(doc:BoardDocument,intent:unknown,display=context)=>model.project(doc,{context:{...display,articles:display.articles.filter(article=>doc.entries.some(entry=>entry.kind === "article" && entry.id===article.id))},intent},"vm-1");
+let view=project(readBoardDocument(raw),{kind:"refresh"});
+assert.equal(view.total,4096);assert.equal(view.items.length,BOARD_PAGE_SIZE);assert.equal(view.selected?.id,id(0));
+assert.ok(boardByteLength(JSON.stringify(view))<64*1024);const original=structuredClone(document);
+assert.equal(new Set(view.items.map(row => row.title.slice(0, 37))).size, BOARD_PAGE_SIZE,
+  "even a 63-digit shared prefix must not collapse compact result labels");
+const initial=view.cursor;
+view=project(document,{kind:"page",cursor:view.cursor,sequence:1,delta:1});assert.equal(view.offset,4);assert.equal(view.selected?.id,id(0),"paging does not open another entry");
+view=project(document,{kind:"select",cursor:initial,sequence:2,id:id(1)});assert.equal(view.stale,true);assert.equal(view.selected?.id,id(0),"old row cannot act after page change");
+view=project(document,{kind:"select",cursor:view.cursor,sequence:3,id:id(5)});assert.equal(view.selected?.id,id(5));
+const removed={version:2 as const,entries:document.entries.filter(entry=>entry.id!==id(5))};
+const old=view.cursor;view=project(removed,{kind:"refresh"});assert.equal(view.selected?.id,id(6),"removal selects the nearest surviving next ID");
+view=project(removed,{kind:"use",cursor:old,sequence:4,id:id(5),action:"remove"});assert.equal(view.accepted,false);assert.equal(view.selected?.id,id(6));
+const token=view.cursor;
+view=project(removed,{kind:"query",cursor:token,sequence:5,query:"unavailable"});assert.ok(view.matched>4000);assert.equal(view.selected?.id,id(6));
+view=project(removed,{kind:"query",cursor:token,sequence:6,query:"😀"});assert.equal(view.matched,63,"latest query edit in one data generation supersedes earlier typing");
+// A disconnected collection has no searchable titles. Forget the query
+// while keeping the selection, including when it lies beyond page one.
+const pending = view.cursor;
+view = project(removed, {kind:"refresh"}, {...context, articles:[]});
+assert.equal(view.hasReadable, false);
+assert.equal(view.query, "");
+assert.equal(view.selected?.id, id(6));
+assert.equal(view.selected?.canRead, false);
+assert.equal(view.selected?.title, "Article unavailable");
+assert.equal(view.matched, 0);
+assert.equal(view.pages, 0);
+assert.equal(view.offset, 0);
+assert.deepEqual(view.items, []);
+assert.equal(view.total, removed.entries.length, "unreadable references stay in the collection");
+const unavailablePage = project(removed, {kind:"page", cursor:view.cursor, sequence:7, delta:1}, {...context, articles:[]});
+assert.equal(unavailablePage.accepted, false);
+assert.deepEqual(unavailablePage.items, []);
+view = project(removed, {kind:"query", cursor:pending, sequence:7, query:"😀"}, {...context, articles:[]});
+assert.ok(view.stale);
+view = project(removed, {kind:"refresh"});
+assert.equal(view.query, "");
+assert.equal(view.selected?.id, id(6));
+assert.ok(view.items.some(row => row.id === id(6)), "reconnected titles include the active selection");
+assert.throws(()=>project(removed,{kind:"refresh"},{...context,articles:[{id:id(0),title:"\ud800"}]}));
+assert.throws(()=>model.project(document,{context,intent:{kind:"refresh"}},"vm-2"));
+assert.deepEqual(document,original,"view operations never mutate durable documents");
+
+const mixed:BoardDocument={version:2,entries:[{kind:"article",id:id(0)},{kind:"excerpt",id:id(0),snapshot:{title:"甲".repeat(700)+"hidden-tail-needle",chapter:"😀".repeat(300),text:"complete source",revision:id(9),passage:1}}]};
+const list=new BoardList();
+const display={articles:[{id:id(0),title:"Reader zero"}],canSave:true,readableExcerpts:"all" as const};
+let page=list.project(mixed,{context:display,intent:{kind:"refresh"}},"mix");
+page=list.project(mixed,{context:display,intent:{kind:"query",cursor:page.cursor,sequence:1,query:"hidden-tail-needle"}},"mix");
+assert.equal(page.matched,1,"search uses complete application titles, not shortened metadata");
+assert.equal(page.items[0]?.id,"excerpt:"+id(0));assert.equal(page.items[0]?.metadataTruncated,true);
+assert.ok(boardByteLength(page.items[0]?.title ?? "")<=512);
+page=list.project(mixed,{context:display,intent:{kind:"select",cursor:page.cursor,sequence:2,id:"excerpt:"+id(0)}},"mix");
+assert.equal(page.selected?.kind,"excerpt","same digest namespaces remain independent");
+const before=page.cursor;
+page=list.project(mixed,{context:{...display,canSave:false,readableExcerpts:[]},intent:{kind:"use",cursor:before,sequence:3,id:"excerpt:"+id(0),action:"save"}},"mix");
+assert.equal(page.accepted,false);assert.equal(page.selected?.canRead,false);assert.equal(page.matched,0,"withdrawn source titles do not leak through match counts");
+console.log("PASS Board application list: legal >120KiB metadata, bounded global filtering/pages, stable zero digest, mixed IDs, removal fallback, stale view/data/VM requests and unchanged storage");
+const {BoardDocumentTransport}=await import("../../apps/foundation/board-document-transport.ts");
+const transport=new BoardDocumentTransport(new BoardList());
+const binding={generation:"wire-1",transaction:1,now:0};
+const send=(value:Record<string,unknown>)=>transport.receive({...binding,...value}) as Record<string,unknown>;
+let chunks=0;
+function stream(text:string) {
+  let content="";
+  let size=0;
+  let offset=0;
+  for (const character of text) {
+    const bytes=boardByteLength(character);
+    if (size+bytes>16384) {assert.equal(send({op:"chunk",text:content,offset}).next,offset+size);offset+=size;content="";size=0;chunks++;}
+    content+=character;size+=bytes;
+  }
+  if (content) {assert.equal(send({op:"chunk",text:content,offset}).next,offset+size);chunks++;}
+}
+send({op:"begin",bytes:boardByteLength(raw),snapshot:id(9)});stream(raw);assert.equal(send({op:"finish"}).ready,true);
+const request=JSON.stringify({context,intent:{kind:"refresh"}});
+send({op:"view",bytes:boardByteLength(request)});stream(request);const descriptor=send({op:"finish"});
+assert.ok(typeof descriptor.bytes === "number" && descriptor.bytes<64*1024);
+let output="";
+let offset=0;
+for (;;) {
+  const part=send({op:"pull",offset});assert.equal(typeof part.text,"string");
+  const text=part.text as string;assert.ok(boardByteLength(text)<=16384);output+=text;offset+=boardByteLength(text);assert.equal(part.next,offset);
+  if (part.done) break;
+}
+assert.equal(offset,descriptor.bytes);assert.equal(send({op:"complete"}).complete,true);
+const projected=JSON.parse(output) as {total:number;items:unknown[]};assert.equal(projected.total,4096);assert.equal(projected.items.length,4);assert.ok(chunks>20);
+console.log("PASS existing 16KiB transport streams legal full document plus Reader context into an app-owned bounded view; storage schema and budgets unchanged");
+
+assert.deepEqual(list.references(mixed),{articles:[id(0)]},"the application requests only real article references, not source digest aliases");
+assert.throws(()=>new BoardList().project({version:2,entries:[]},{context:display,intent:{kind:"refresh"}},"private"),"uncollected Reader titles cannot silently enter the view contract");
+
+// The namesakes never share a page. Selection may also stay off the results page.
+{
+  const namesakes = new BoardList();
+  const first = "a".repeat(64);
+  const last = "a".repeat(16) + "b".repeat(48);
+  const articles = [first, id(1), id(2), id(3), last].map((key, index) => ({
+    id: key, title: index % BOARD_PAGE_SIZE === 0 ? "Project log" : "Story " + index,
+  }));
+  const doc: BoardDocument = {version: 2, entries: articles.map(({id}) => ({kind: "article", id}))};
+  const show = (intent: unknown, visible = articles) => namesakes.project(doc, {
+    context: {articles: visible, canSave: true, readableExcerpts: []}, intent,
+  }, "namesakes");
+  let result = show({kind: "refresh"});
+  assert.equal(result.selected?.title, first.slice(0, 17) + " · Project log");
+  assert.equal(result.items[1]?.title, "Story 1");
+  result = show({kind: "page", cursor: result.cursor, sequence: 1, delta: 1});
+  assert.equal(result.items[0]?.title, last.slice(0, 17) + " · Project log");
+  assert.equal(result.selected?.id, first);
+  result = show({kind: "select", cursor: result.cursor, sequence: 2, id: last});
+  result = show({kind: "use", cursor: result.cursor, sequence: 3, id: last, action: "save"});
+  assert.equal(result.accepted, true);
+  assert.equal(result.selected?.id, last);
+  result = show({kind: "query", cursor: result.cursor, sequence: 4, query: first.slice(0, 16)});
+  assert.equal(result.matched, 0, "display prefixes must not enter title search");
+  result = show({kind: "use", cursor: result.cursor, sequence: 5, id: last, action: "save"}, []);
+  assert.equal(result.accepted, false);
+  assert.equal(result.selected?.title, "Article unavailable");
+  assert.equal(result.selected?.canSave, false);
+  assert.equal(show({kind: "refresh"}, articles.slice(1)).selected?.title, "Project log");
+}

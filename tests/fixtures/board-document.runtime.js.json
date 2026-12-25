@@ -1,0 +1,9 @@
+{
+  "digest": "406eb124ab6c4b55cf16e6a5d89eb08d78a53cb2fd01a6ced27f7fb3bb8f65ce",
+  "modules": {
+    "apps/foundation/board-document-transport.ts": "8c43248195807771829b07199d07edce0cf55c3003d50343b3dba8619570517b",
+    "apps/foundation/board-document.ts": "98afc240e7239edcc078000ad29cdb4de69316f0f2390c4ecd8ef7d77096ce0a",
+    "apps/foundation/source-excerpt.ts": "11a31640206f8f4220b4bc0259d55bb387bb1225b38da42d338cb1bcebc02836",
+    "tests/fixtures/board-model-entry.ts": "97aa92d711a52fef457f562da40a708e028409dd5b66a846ceb7147bbc5a56a7"
+  }
+}

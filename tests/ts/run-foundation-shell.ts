@@ -10,7 +10,9 @@ import vm from "node:vm";
 
 interface ProviderContext {
   __cavettoReceive?: (message: { type: "drain" | "state"; value?: unknown }) => string;
-  __cavettoDispatchEvent?: (event: { publicId: string; eventType: "click" | "input"; value?: string; inputEpoch?: number }) => void;
+  __cavettoDispatchEvent?: (event: {
+    publicId: string; targetNodeId?: number | undefined; eventType: "click" | "input"; value?: string; inputEpoch?: number;
+  }) => void;
   __cavettoTick?: () => void;
 }
 
@@ -38,9 +40,9 @@ function provider(bundle: "shell" | "shell-deck" | "feed-reader" | "staging-boar
     receive({ type: "state", value });
     tick();
   };
-  const act = (publicId: string, expected: Record<string, unknown> | null) => {
+  const act = (publicId: string, expected: Record<string, unknown> | null, targetNodeId?: number) => {
     operations.length = 0;
-    dispatch({ publicId, eventType: "click" });
+    dispatch({ publicId, eventType: "click", targetNodeId });
     tick();
     assert.deepEqual(JSON.parse(receive({ type: "drain" })), expected, publicId);
     assert.equal(JSON.parse(receive({ type: "drain" })), null);
@@ -127,12 +129,22 @@ function verifyReader() {
   const { update, act, operations, warnings, created } = provider("feed-reader");
   update({ articles: [a], trackProgress: true, progress: { id: "gone", page: 3 } });
   assert.ok(!created("article-resume") && !created("article-next") && !created("article-prev"));
+  const oldBody = operations.find(op => op[0] === "attr" && op[2] === "id" && op[3] === "article-body")?.[1];
+  assert.equal(typeof oldBody, "number");
   update({ articles: [a, b], trackProgress: true, progress: { id: "b", page: 2 } });
   assert.ok(!created("article-resume"));
   update({ articles: [a, b], trackProgress: true, progress: { id: "b", page: 1 } });
   assert.ok(created("article-resume"));
   act("article-resume", { action: "read_progress", id: "b", page: 1 });
-  assert.ok(operations.some(op => op[0] === "text" && op[2] === "beta-2"));
+  const newBody = operations.find(op => op[0] === "attr" && op[2] === "id" && op[3] === "article-body")?.[1];
+  assert.equal(typeof newBody, "number");
+  assert.notEqual(newBody, oldBody, "Resume must create a new body selection identity");
+  assert.ok(operations.some(op => op[0] === "remove" && op[2] === oldBody), "retire the old selection node");
+  assert.ok(operations.some(op => op[0] === "attr" && op[1] === newBody && op[2] === "selectable" && op[3] === true));
+  const text = operations.find(op => op[0] === "create" && op[2] === "text" && op[4] === "beta-2")?.[1];
+  assert.equal(typeof text, "number");
+  assert.ok(operations.some(op => op[0] === "insert" && op[1] === newBody && op[2] === text),
+    "the new active body must contain the exact resumed page");
   act("article-page-prev", { action: "read_progress", id: "b", page: 0 });
   act("article-page", { action: "read_progress", id: "b", page: 1 });
   act("article-next", { action: "read_progress", id: "a", page: 0 });
@@ -244,6 +256,37 @@ function verifyReader() {
   local.act("reader-feed-confirm", { action: "confirm_feed_update" });
   assert.deepEqual(local.warnings, []);
 }
+
+function sameTitleActions() {
+  const { update, operations, act, contains, warnings } = provider("staging-board");
+  const first = { title: "Project log", id: "a".repeat(64), canRead: true };
+  const second = { ...first, id: "a".repeat(16) + "b".repeat(48) };
+  update({ items: [first, second] });
+  const controls = ["board-remove", "save-as", "board-read"].map(id => {
+    const handle = operations.find(op => op[0] === "attr" && op[2] === "id" && op[3] === id)?.[1];
+    assert.equal(typeof handle, "number");
+    return { id, handle: Number(handle) };
+  });
+  const trigger = controls.find(control => control.id === "save-as")?.handle;
+  const wrapper = operations.find(op => op[0] === "insert" && op[2] === trigger)?.[1];
+  assert.ok(wrapper && operations.some(op => op[0] === "attr" && op[1] === wrapper &&
+    op[2] === "restoreFocus" && op[3] === true));
+  act("save-as", { action: "save_as", id: first.id });
+  act("board-next", null);
+  for (const { id, handle } of controls) act(id, null, handle);
+  act("board-remove", { action: "remove", id: second.id });
+  act("board-prev", null);
+  assert.ok(contains(first.id.slice(0, 17) + " · Project log"));
+  act("save-as", null, trigger);
+  act("save-as", { action: "save_as", id: first.id });
+  act("board-next", null);
+  assert.ok(contains(second.id.slice(0, 17) + " · Project log"));
+  update({ items: [second] });
+  assert.ok(contains("Project log"));
+  assert.deepEqual(warnings, []);
+}
+
+sameTitleActions();
 
 function verifyBoard() {
   const { update, act, warnings, created } = provider("staging-board");
@@ -359,6 +402,25 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   enter("home", { tasks: [] });
   assert.ok(contains("No saves yet."));
   act("home-save-reader", { action: "reader" });
+  // An independently authorized save can provide a result without exposing
+  // a single row through general history. Do not invent a selectable task.
+  for (const [latestSave, label] of [
+    [{ status: "saved", bytes: 193 }, "Saved · 193 bytes"],
+    [{ status: "unknown" }, "Check Files"],
+  ] as const) {
+    // Even an overbroad projection must not display a private receipt on Home.
+    enter("home", { tasks: [], saveHistoryLimited: true, latestSave });
+    assert.ok(contains("Check Activity for the latest result.") && !contains("No saves yet."));
+    assert.ok(!contains(label));
+    assert.ok(!created("home-save-0") && !contains("Add an article from Reader to your board, then choose Save as."));
+    act("home-save-files", { action: "files" });
+    enter("activity", { tasks: [], latestSave });
+    assert.ok(contains(label) && contains("No other entries to show."));
+    assert.ok(!contains("No save tasks in this profile.") && !created("activity-review-board"));
+    act("activity-open-files", { action: "files" });
+  }
+  enter("home", { tasks: null, saveHistoryLimited: true });
+  assert.ok(contains("Task history is unavailable.") && !contains("No saves yet."));
   enter("home", { blockedConnection: "save" });
   assert.ok(created("shell-connections") && contains("Review saving access"));
   act("shell-connections", { action: "workspace", section: "apps" });
@@ -442,7 +504,8 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   act("apps-launch-1", null);
   act("apps-launch-0", { action: "launch_installed", id: a.id });
   navigate("apps");
-  act("apps-launch-1", { action: "launch_installed", id: b.id });
+  act("apps-launch-1", null);
+  act("apps-launch-0", { action: "launch_installed", id: a.id });
   navigate("home");
   act("workspace-find", null);
   input("find-input", "File.Picker", 1);
@@ -450,12 +513,25 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   enter("apps");
   assert.ok(created("apps-no-match"));
   const picker = { ...b, version: 2, capabilities: ["file.picker"] };
+  const nativePicker = "This app can ask you to select one RSS or Atom file (up to 2 MiB) in the system dialog. "
+    + "You choose each time. The app receives the text without the file name or path.";
+  const webPicker = "Feed requests for installed apps are unavailable on the web.";
+  const web = provider(bundle);
+  const webApp = { ...picker, capabilities: ["storage.app", "file.picker"] };
+  for (const access of [undefined, { capability: "storage.app", state: "denied" },
+    { capability: "file.picker", state: "unsupported" }]) {
+    web.update({ selected: "home", workspace: { ...workspace, section: "apps", platform: "web",
+      installed: [a, { ...webApp, access }] } });
+    web.act("apps-info-1", null);
+    assert.ok(web.created("apps-picker-access-1") && web.contains("storage.app, file.picker"));
+    assert.ok(web.contains(webPicker) && !web.contains(nativePicker), "Web cannot offer a system feed chooser");
+    web.act("apps-info-1", null);
+  }
   enter("apps", { installed: [a, picker] });
   assert.ok(created("apps-launch-1") && !created("apps-launch-0"), "capability search preserves catalog positions");
   act("apps-info-1", null);
   assert.ok(created("apps-picker-access-1") && !created("apps-storage-access-1"));
-  assert.ok(contains("This app can ask you to select one RSS or Atom file (up to 2 MiB) in the system dialog. "
-    + "You choose each time. The app receives the text without the file name or path."));
+  assert.ok(contains(nativePicker) && !contains(webPicker));
   act("apps-launch-0", null);
   act("apps-launch-1", { action: "launch_installed", id: b.id });
   enter("apps", { installed: [a, { ...picker, version: 3, capabilities: [] }] });
@@ -815,7 +891,8 @@ function verifyHome() {
 }
 
 function verifyFiles() {
-  const { update, act, warnings, created, contains, input } = provider("file-manager");
+  const { update, act, warnings, created, contains, input, operations } = provider("file-manager");
+  const stopNode = () => operations.find(op => op[0] === "attr" && op[2] === "id" && op[3] === "save-stop")?.[1];
   const base = { files: ["Imports/one.txt", "Documents/two.txt"], canImportFiles: true, canOpenHome: true };
   update(base);
   act("files-import", { action: "import_files" });
@@ -851,14 +928,22 @@ function verifyFiles() {
   act("files-import", null);
   act("save-documents", { action: "documents" });
   update({ ...base, task: { id: "test", phase: "waiting", totalBytes: 42 }, storage: {} });
+  const held = stopNode();
+  assert.ok(typeof held === "number");
   act("storage-cleanup-caches", null);
   act("save-stop", { action: "stop", id: "test" });
-  const task = { id: "retry", totalBytes: 42, preparedBytes: 17, phase: "preparing" };
+  // The failed task's terminal frame may be coalesced before a retry reaches Files.
+  const task = { id: "retry", totalBytes: 42, preparedBytes: 17, phase: "preparing", revision: 2 };
+  update({ ...base, task: { ...task, phase: "waiting", revision: 1, preparedBytes: 0 } });
+  const retry = stopNode();
+  act("save-stop", null, held);
+  assert.ok(typeof retry === "number" && retry !== held);
   update({ ...base, task });
   assert.ok(contains("Preparing file  ·  17 / 42 bytes prepared"));
-  act("save-stop", { action: "stop", id: "retry" });
+  act("save-stop", { action: "stop", id: "retry" }, retry);
   update({ ...base, task: { ...task, phase: "verifying", preparedBytes: 42 } });
   assert.ok(contains("Checking saved file  ·  42 / 42 bytes prepared") && !contains("Export complete"));
+  act("save-stop", null, retry);
   act("save-stop", null);
   update({ ...base, task: { ...task, phase: "finished" }, receipt: { status: "cancelled" } });
   assert.ok(contains("No file was created."));
@@ -868,8 +953,23 @@ function verifyFiles() {
   assert.ok(contains("The folder is unavailable. On Board, choose Save as… and pick a different folder."));
   update({ ...base, receipt: { status: "failed", reason: "I/O failure" } });
   assert.ok(contains("Check storage space and file access. On Board, choose Save as… to try again."));
-  update({ ...base, receipt: { status: "failed", reason: "raw host diagnostic" } });
-  assert.ok(!contains("raw host diagnostic"));
+  const diagnostic = "raw host diagnostic";
+  update({ ...base, task: { ...task, phase: "finished", diagnostic },
+    receipt: { status: "failed", reason: diagnostic, debug: diagnostic } });
+  assert.ok(!JSON.stringify(operations).includes(diagnostic), "Scene attributes must also omit diagnostics");
+  assert.ok(contains("Check your files first. To try again, select the item on Board and choose Save as…"));
+  update({ ...base, backend: "OPFS", receipt: { status: "failed", reason: "Save access expired or revoked" } });
+  assert.ok(contains("This save request expired or was revoked. On Board, select the article and choose Save as… again."));
+  act("save-documents", null);
+  act("save-stop", null);
+  update({ ...base, backend: "OPFS", picker: "Article" });
+  act("save-archive", { action: "archive" });
+  update({ ...base, backend: "OPFS", task: { ...task, id: 1 } });
+  const webStop = stopNode();
+  assert.ok(typeof webStop === "number");
+  update({ ...base, backend: "OPFS", task: { ...task, id: 1, revision: 3, preparedBytes: 28 } });
+  act("save-stop", null, retry);
+  act("save-stop", { action: "stop", id: 1 }, webStop);
   update({ ...base, receipt: { status: "unknown" } });
   assert.ok(contains("Save unconfirmed. Check the destination before retrying."));
   assert.ok(!created("file-recovery") && !contains("Export complete"));
@@ -934,4 +1034,48 @@ verifyReader();
 verifyBoard();
 verify("shell");
 verify("shell-deck");
+// OPML is a separate directory; preview and cancellation cannot replace the live RSS source.
+{
+  const reader = provider("feed-reader");
+  const entry = {url:"https://example.com/feed",title:"News",folder:"Birds"};
+  const value = {
+    articles:[{id:"first",title:"First article",pages:["First passage"]},
+      {id:"article",title:"Current article",pages:["Earlier passage","Current passage"]}],
+    trackProgress:true,
+    feed:{source:"local",revision:7,canOpen:true,pending:false,
+      opml:{available:true,catalog:{version:1,entries:[] as typeof entry[]},preview:null}},
+  };
+  reader.update(value);
+  reader.act("article-next",{action:"read_progress",id:"article",page:0});
+  reader.act("article-page",{action:"read_progress",id:"article",page:1});
+  reader.act("reader-source-menu",null);
+  assert.ok(reader.created("reader-open-opml"));
+  reader.act("reader-open-opml",{action:"open_opml"});
+  reader.update({...value,feed:{...value.feed,opml:{...value.feed.opml,preview:{token:"selected",entries:[entry],skipped:2}}}});
+  reader.act("collect",{action:"collect",id:"article"});
+  reader.act("article-page-prev",{action:"read_progress",id:"article",page:0});
+  reader.act("article-page",{action:"read_progress",id:"article",page:1});
+  reader.act("reader-cancel-opml",{action:"cancel_opml"});
+  reader.act("reader-confirm-opml",{action:"confirm_opml",token:"selected",catalog:{version:1,entries:[entry]}});
+  assert.deepEqual(value.feed.opml.catalog.entries,[]);
+  reader.update({...value,feed:{...value.feed,opml:{...value.feed.opml,catalog:{version:1,entries:[entry]},preview:null}}});
+  reader.act("article-page-prev",{action:"read_progress",id:"article",page:0});
+  reader.act("collect",{action:"collect",id:"article"});
+  reader.input("reader-opml-name","Birds.opml",1);
+  reader.act("reader-export-opml",{action:"export_opml",name:"Birds.opml"});
+  reader.update({...value,feed:{...value.feed,opml:{...value.feed.opml,available:false}}});
+  reader.act("reader-open-opml",null);
+  assert.deepEqual(reader.warnings,[]);
+}
 console.log("FOUNDATION_SHELL_NAVIGATION_OK");
+
+// Keep ordinary/session checkpoint isolation in the existing compiled Reader gate.
+await import("./run-reader-progress.js");
+// L37: keep the Reader source-entry busy contract on the compiled gate.
+await import("./run-reader-busy.js");
+
+// Keep a same-title search result active when Source selection fails or is cancelled.
+await import("./run-reader-read-save-source.js");
+
+// L51: exercise duplicate and failed OPML imports through the compiled Reader.
+await import("./run-reader-opml-history.js");

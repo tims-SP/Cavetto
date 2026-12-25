@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, createUniqueId, For, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, For, Show, untrack } from "solid-js";
 import { resolveButtonRecipe, resolveTheme } from "../tokens.js";
 import { Button } from "./base.jsx";
 import { Dialog } from "./overlays.jsx";
@@ -6,6 +6,7 @@ import { Dialog } from "./overlays.jsx";
 /** Civil dates are numeric, Gregorian and local to the user. Months start at one. */
 interface Month { year: number; month: number; }
 interface CivilDate extends Month { day: number; }
+interface CivilDateRange { start: CivilDate; end: CivilDate; }
 interface DateProps {
   id?: string | undefined;
   theme?: string | undefined;
@@ -22,6 +23,12 @@ interface DateProps {
   date?: CivilDate | null | undefined;
   defaultDate?: CivilDate | undefined;
   onDateChange?: ((date: CivilDate) => void) | undefined;
+  /** Range mode selects two inclusive civil dates. Single date is the default. */
+  mode?: "single" | "range" | undefined;
+  /** Null is an explicit empty range. Omit range for local selection. */
+  range?: CivilDateRange | null | undefined;
+  defaultRange?: CivilDateRange | undefined;
+  onRangeChange?: ((range: CivilDateRange) => void) | undefined;
   children?: unknown;
 }
 
@@ -77,6 +84,40 @@ function sameMonth(a: Month, b: Month) {
   return a.year === b.year && a.month === b.month;
 }
 
+function compareDates(left: CivilDate, right: CivilDate) {
+  return left.year - right.year || left.month - right.month || left.day - right.day;
+}
+
+function checkedRange(input: CivilDateRange): CivilDateRange {
+  const start = checkedDate(input.start);
+  const end = checkedDate(input.end);
+  if (compareDates(start, end) > 0) throw new RangeError("Calendar range starts after it ends");
+  return { start, end };
+}
+
+function sameRange(left: CivilDateRange | null, right: CivilDateRange | null) {
+  if (!left || !right) return left === right;
+  return compareDates(left.start, right.start) === 0 && compareDates(left.end, right.end) === 0;
+}
+
+function hasDisabledDate({ start, end }: CivilDateRange, blocked: (date: CivilDate) => boolean) {
+  // Walk civil days without involving local time zones or overflowing year 9999.
+  let month: Month = start;
+  let firstDay = start.day;
+  for (;;) {
+    const finalMonth = sameMonth(month, end);
+    const lastDay = finalMonth ? end.day : daysIn(month);
+    for (let day = firstDay; day <= lastDay; day++) {
+      if (blocked({ year: month.year, month: month.month, day })) return true;
+    }
+    if (finalMonth) return false;
+    const next = offset(month, 1);
+    if (!next) return true;
+    month = next;
+    firstDay = 1;
+  }
+}
+
 function monthRows(page: Month, start: number) {
   // Avoid local-midnight DST transitions and the year-1900 offset for years 1–99.
   const first = new Date(0);
@@ -93,8 +134,25 @@ function monthRows(page: Month, start: number) {
 function calendarState(props: DateProps, dayValue: () => number | null | undefined,
   onDay: () => ((day: number) => void) | undefined) {
   const now = new Date();
-  const initial = untrack(() => props.date === undefined ? props.defaultDate : props.date);
+  const rangeMode = () => props.mode === "range";
+  const localRangeStart = untrack(() => rangeMode() && props.range === undefined && props.defaultRange
+    ? checkedRange(props.defaultRange) : null);
+  const [localRange, setLocalRange] = createSignal(localRangeStart);
+  const [anchor, setAnchor] = createSignal<CivilDate | null>(null);
+  const [rangeBlocked, setRangeBlocked] = createSignal(false);
+  const selectedRange = createMemo(() => {
+    if (!rangeMode()) return null;
+    if (props.range === undefined) return localRange();
+    return props.range ? checkedRange(props.range) : null;
+  }, { equals: sameRange });
+  const initial = untrack(() => rangeMode() ? selectedRange()?.start
+    : props.date === undefined ? props.defaultDate : props.date);
   const first = initial ? checkedDate(initial) : null;
+  function clearDraft() {
+    setAnchor(null);
+    setRangeBlocked(false);
+  }
+  createEffect(() => [rangeMode(), selectedRange()] as const, clearDraft);
   const origin = first
     ? { year: first.year, month: first.month }
     : { year: now.getFullYear(), month: now.getMonth() + 1 };
@@ -107,6 +165,7 @@ function calendarState(props: DateProps, dayValue: () => number | null | undefin
   const page = createMemo(() => controlledPage() ? checkedMonth(props.year, props.month) : cursor(),
     { equals: sameMonth });
   const selected = createMemo(() => {
+    if (rangeMode()) return anchor() ?? selectedRange()?.start ?? null;
     if (props.date !== undefined) return props.date ? checkedDate(props.date) : null;
     const day = dayValue();
     if (day === undefined) return local();
@@ -114,8 +173,12 @@ function calendarState(props: DateProps, dayValue: () => number | null | undefin
     const month = controlledPage() ? page() : legacyPage();
     return day && Number.isInteger(day) && day > 0 && day <= daysIn(month) ? { ...month, day } : null;
   });
-  const disabled = () => !!props.disabled || (props.date !== undefined
-    ? !props.onDateChange : dayValue() !== undefined && !onDay() && !props.onDateChange);
+  const disabled = () => {
+    if (props.disabled) return true;
+    if (rangeMode()) return props.range !== undefined && !props.onRangeChange;
+    if (props.date !== undefined) return !props.onDateChange;
+    return dayValue() !== undefined && !onDay() && !props.onDateChange;
+  };
   const blocked = (date: CivilDate) => disabled() || !!props.isDateDisabled?.({ ...date });
   const canPage = (delta: number) => !props.disabled && (!controlledPage() || !!props.onMonthChange)
     && !!offset(page(), delta);
@@ -125,8 +188,27 @@ function calendarState(props: DateProps, dayValue: () => number | null | undefin
     if (!controlledPage()) setCursor(next);
     props.onMonthChange?.(next.year, next.month);
   }
+  function chooseRange(date: CivilDate) {
+    const start = anchor();
+    if (!start) {
+      setAnchor({ ...date });
+      return false;
+    }
+    const range = compareDates(start, date) <= 0
+      ? { start, end: date } : { start: date, end: start };
+    const isDisabled = props.isDateDisabled;
+    if (isDisabled && hasDisabledDate(range, isDisabled)) {
+      setRangeBlocked(true);
+      return false;
+    }
+    clearDraft();
+    if (props.range === undefined) setLocalRange(range);
+    props.onRangeChange?.({ start: { ...range.start }, end: { ...range.end } });
+    return true;
+  }
   function choose(date: CivilDate) {
     if (!sameMonth(date, page()) || blocked(date)) return false;
+    if (rangeMode()) return chooseRange(date);
     if (props.date === undefined) {
       if (dayValue() === undefined) setLocal({ ...date });
       else if (!controlledPage()) setLegacyPage({ year: date.year, month: date.month });
@@ -135,11 +217,21 @@ function calendarState(props: DateProps, dayValue: () => number | null | undefin
     onDay()?.(date.day);
     return true;
   }
+  function isSelected(date: CivilDate) {
+    const active = selected();
+    const range = rangeMode() && !anchor() ? selectedRange() : null;
+    if (range) return compareDates(range.start, date) <= 0 && compareDates(date, range.end) <= 0;
+    return active !== null && compareDates(active, date) === 0;
+  }
   function restore() {
+    clearDraft();
     const date = selected();
     if (date && !controlledPage()) setCursor({ year: date.year, month: date.month });
+    else if (rangeMode() && !controlledPage()) setCursor(origin);
   }
-  return { page, selected, disabled, blocked, canPage, move, choose, restore };
+  return { page, selected, selectedRange, isSelected, disabled, blocked, canPage, move, choose, restore,
+    clearDraft, rangeBlocked };
+
 }
 
 interface GridProps {
@@ -151,17 +243,19 @@ interface GridProps {
 
 function DayButton(props: GridProps & { date: CivilDate }) {
   const state = props.state;
-  const selected = createMemo(() => {
-    const current = state.selected();
-    return !!current && sameMonth(current, props.date) && current.day === props.date.day;
-  });
+  const selected = createMemo(() => state.isSelected(props.date));
+  const focusOnOpen = () => {
+    const active = state.selected();
+    return !!props.onPick && active !== null && compareDates(active, props.date) === 0
+      && !state.blocked(props.date);
+  };
   const recipe = createMemo(() => resolveButtonRecipe({
     theme: props.options.theme, size: "sm", variant: selected() ? "default" : "ghost",
   }));
   return (
     <button id={props.id + "-day-" + props.date.day} name={iso(props.date)} role="gridcell"
       width={34} height={32} fontSize={14} radius={recipe().radius}
-      selected={selected()} autoFocus={!!props.onPick && selected()} disabled={state.blocked(props.date)}
+      selected={selected()} autoFocus={focusOnOpen()} disabled={state.blocked(props.date)}
       theme={props.options.theme} background={recipe().background} color={recipe().color}
       stateRecipes={recipe().stateRecipes}
       onClick={() => { if (state.choose(props.date)) props.onPick?.(); }}>
@@ -215,6 +309,11 @@ function MonthGrid(props: GridProps) {
           </row>
         }</For>
       </column>
+      <Show when={state.rangeBlocked()}>
+        <label id={props.id + "-range-unavailable"} role="status">
+          {zh() ? "所选日期范围包含不可用日期。" : "This range includes unavailable dates."}
+        </label>
+      </Show>
     </column>
   );
 }
@@ -232,23 +331,35 @@ export function DatePicker(props: DatePickerProps) {
   const id = () => props.id ?? "datepicker-" + fallback;
   const [open, setOpen] = createSignal(false);
   const state = calendarState(props, () => props.value, () => props.onChange);
-  const title = () => props.name || (props.locale === "zh-CN" ? "选择日期" : "Pick a date");
+  const title = () => {
+    const zh = props.locale === "zh-CN";
+    return props.name || (props.mode === "range"
+      ? (zh ? "选择日期范围" : "Pick a date range") : (zh ? "选择日期" : "Pick a date"));
+  };
   const display = () => {
+    if (props.mode === "range") {
+      const range = state.selectedRange();
+      return range ? `${iso(range.start)} – ${iso(range.end)}` : title();
+    }
     const current = state.selected();
     return current ? iso(current) : title();
   };
-  createEffect(state.disabled, value => { if (value) setOpen(false); });
+  function close() {
+    state.clearDraft();
+    setOpen(false);
+  }
+  createEffect(state.disabled, value => { if (value) close(); });
   return (
     <Dialog id={id() + "-dialog"} title={title()} theme={props.theme}
-      open={open() && !state.disabled()} onOpenChange={setOpen}
+      open={open() && !state.disabled()} onOpenChange={value => value ? setOpen(true) : close()}
       trigger={
-        <Button id={id()} name={state.selected() ? title() + " " + display() : title()} label={display()}
+        <Button id={id()} name={display() === title() ? title() : title() + " " + display()} label={display()}
           theme={props.theme} variant="outline" disabled={state.disabled()} expanded={open()}
           onClick={() => { state.restore(); setOpen(true); }} />
       }>
-      <MonthGrid id={id() + "-calendar"} options={props} state={state} onPick={() => setOpen(false)} />
+      <MonthGrid id={id() + "-calendar"} options={props} state={state} onPick={close} />
       <Button id={id() + "-cancel"} variant="secondary" theme={props.theme}
-        label={props.locale === "zh-CN" ? "取消" : "Cancel"} onClick={() => setOpen(false)} />
+        label={props.locale === "zh-CN" ? "取消" : "Cancel"} onClick={close} />
     </Dialog>
   );
 }

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { previewChange, previewPlan, removeOwnedReady } from "../dev-preview.mjs";
-import { projectLock } from "../project-dev.mjs";
+import "./test_preview_preparation.mjs";
+import { previewChange, previewPlan } from "../dev-preview.mjs";
+import { projectLock, retainReady } from "../project-dev.mjs";
 import { verifyVideoReactor } from "../../platforms/web/cavetto-wasi.js";
 import { chooseLocalFile, projectPicker, readLocalFeed, validateFeedText } from "../../platforms/web/cavetto-local-file.js";
 
@@ -138,13 +139,31 @@ test("cleanup is scoped to a verified session and process and preserves native r
   const record = { schema: "cavetto-runtime-ready/v1", pid: process.pid, session_id: "web" };
   writeFileSync(native, "native session");
   writeFileSync(web, JSON.stringify(record));
-  removeOwnedReady(web, "", process.pid);
-  removeOwnedReady(web, "obsolete", process.pid);
-  removeOwnedReady(web, "web", process.pid + 1);
+  assert.throws(() => retainReady(web, "", process.pid));
+  assert.throws(() => retainReady(web, "obsolete", process.pid));
+  assert.throws(() => retainReady(web, "web", process.pid + 1));
   assert.deepEqual(JSON.parse(readFileSync(web, "utf8")), record);
-  removeOwnedReady(web, "web", process.pid);
+  retainReady(web, "web", process.pid)();
   assert.equal(existsSync(web), false);
   assert.equal(readFileSync(native, "utf8"), "native session");
+});
+
+test("preview cleanup preserves a byte-identical replacement and an edited original", t => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "Cavetto Web "));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, "web-runtime-ready.json");
+  const bytes = JSON.stringify({ schema: "cavetto-runtime-ready/v1", pid: process.pid, session_id: "web" });
+  writeFileSync(file, bytes);
+  const retire = retainReady(file, "web", process.pid);
+  const next = path.join(root, "next");
+  writeFileSync(next, bytes);
+  renameSync(next, file);
+  retire();
+  assert.equal(readFileSync(file, "utf8"), bytes);
+  const current = retainReady(file, "web", process.pid);
+  writeFileSync(file, bytes + " ");
+  current();
+  assert.equal(readFileSync(file, "utf8"), bytes + " ");
 });
 
 test("a second repository launcher cannot replace an in-progress Web build", async t => {

@@ -55,6 +55,8 @@ impl RemoteEndpointConfig {
     }
 }
 
+mod schema;
+
 pub fn mcp_tools_manifest() -> Value {
     let tools = [
         ("session.status", "Inspect current Session, App Generation, target capabilities, and Evidence Store health"),
@@ -75,7 +77,7 @@ pub fn mcp_tools_manifest() -> Value {
         ("evidence.artifact.read", "Read base64-encoded bytes of a recorded Evidence Artifact by relativeKey"),
         ("inspect.catalog", "List registered application and framework inspection modules"),
         ("inspect.read", "Read bounded DebugValue summary of a registered module"),
-        ("inspect.expand", "Lazily expand generation-scoped object handle with pagination & redaction"),
+        ("inspect.expand", "Expand current-generation handleId; optional zero-based offset (default 0) and limit (default 50, Runtime clamps to 1..100), preserving redaction"),
         ("inspect.history", "Read bounded change tracking history"),
         ("debug.targets.list", "List reachable debug targets and engine capabilities"),
         ("debug.pause", "Request asynchronous pause at safe VM boundary"),
@@ -108,6 +110,7 @@ pub fn mcp_tools_manifest() -> Value {
         ("motion.snapshot", "Capture MotionSnapshot and PresentationSnapshot"),
         ("motion.graph", "Inspect declarative MotionGraph identities, groups, and state machines"),
         ("motion.trace", "Read bounded MotionTraceEvent ring buffer"),
+        ("motion.watch", "Observe selected motion changes after a generation-bound cursor with trace loss accounting"),
         ("motion.evaluate", "Evaluate MotionSpec assertions (9 assertion families)"),
         ("motion.report", "Evaluate MotionSpec and persist Evidence artifact"),
         ("motion.compare", "Compare baseline vs current MotionSnapshot"),
@@ -206,10 +209,15 @@ pub fn mcp_tools_manifest() -> Value {
     let defs: Vec<Value> = tools
         .into_iter()
         .map(|(name, desc)| {
+            let mut input = inspection_schema(name);
+            input["properties"]["leaseEpoch"] = json!({
+                "type":"integer","minimum":0,
+                "description":"Active lease epoch sent in the Runtime request envelope."
+            });
             json!({
                 "name": name,
                 "description": desc,
-                "inputSchema": inspection_schema(name)
+                "inputSchema": input
             })
         })
         .collect();
@@ -217,8 +225,27 @@ pub fn mcp_tools_manifest() -> Value {
 }
 
 fn inspection_schema(name: &str) -> Value {
-    let mut schema = json!({"type":"object","additionalProperties":true});
+    if let Some(schema) = schema::inputs(name) {
+        return schema;
+    }
+    let mut schema = json!({"type":"object","properties":{},"additionalProperties":true});
     match name {
+        "motion.compare" => {
+            schema["required"] = json!(["baseline"]);
+            schema["properties"] = json!({
+                "baseline":{"type":"object","description":"Raw snapshot, host snapshot result, or successful motion.snapshot RPC response"},
+                "trackId":{"type":"string","minLength":1,"description":"Compare only this track on both sides; omit for all tracks"},
+                "leaseEpoch":{"type":"integer","description":"Active controller lease epoch"},
+            });
+        }
+        "inspect.expand" => {
+            schema["required"] = json!(["handleId"]);
+            schema["properties"] = json!({
+                "handleId":{"type":"string","description":"Current-generation handle from inspect.read or a nested DebugValue"},
+                "offset":{"type":"integer","minimum":0,"default":0,"description":"Zero-based first property or array item"},
+                "limit":{"type":"integer","minimum":0,"default":50,"description":"Runtime clamps the requested page size to 1..100"}
+            });
+        }
         "capability.grant" | "capability.revoke" => {
             schema["additionalProperties"] = json!(false);
             schema["required"] = json!(["capabilityId"]);
@@ -262,10 +289,20 @@ fn inspection_schema(name: &str) -> Value {
                 "x":{"type":"number","description":"Window logical X"},
                 "y":{"type":"number","description":"Window logical Y"},
                 "expectedTargetId":{"type":"string","description":"Optional expected public control ID"},
+                "expectedId":{"type":"string","description":"Alias of expectedTargetId"},
             });
             schema["required"] = json!(["x","y"]);
         }
-        _ => {}
+        "session.status" | "session.capabilities" | "app.status" | "ui.capture_frame"
+        | "inspect.catalog" | "debug.targets.list" | "debug.pause" | "debug.detach"
+        | "debug.snapshot" | "dev.hook.list" | "motion.graph" | "capability.list"
+        | "state.list" | "fixture.list" | "app.update.status" | "app.update.eval_bench"
+        | "runtime.budgets.get" | "job.list" | "record.stop" | "perf.snapshot"
+        | "perf.record.stop" | "flight.status" | "flight.dump" | "platform.matrix" => {
+            schema["additionalProperties"] = json!(false);
+            schema["description"] = json!("No operation arguments. The optional lease epoch belongs to the request envelope.");
+        }
+        _ => unreachable!("missing input contract for a statically listed MCP tool: {name}"),
     }
     schema
 }
@@ -302,11 +339,17 @@ pub fn handle_mcp_jsonrpc(
         }),
         "tools/call" => {
             let tool_name = params.get("name").and_then(Value::as_str).unwrap_or("");
-            let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let mut args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let lease_epoch = args.get("leaseEpoch").and_then(Value::as_u64);
+            // Forward the envelope field exactly once. Leave malformed values
+            // visible to the existing strict argument checks.
+            if let (Some(_), Some(fields)) = (lease_epoch, args.as_object_mut()) {
+                fields.remove("leaseEpoch");
+            }
             let rt_req = RuntimeRequest {
                 request_id: format!("mcp-{}", Uuid::new_v4()),
                 principal_id: principal.principal_id.clone(),
-                lease_epoch: args.get("leaseEpoch").and_then(Value::as_u64),
+                lease_epoch,
                 method: tool_name.to_string(),
                 params: args,
             };
@@ -594,6 +637,99 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn listed_ui_query_fields_match_the_shared_runtime() {
+        let (_dir, runtime) = make_rt();
+        let reader = TokenPrincipal {
+            principal_id: "schema-test".into(),
+            max_role: LeaseRole::Observer,
+        };
+        let call = |method: &str, params: Value| handle_mcp_jsonrpc(
+            runtime.as_ref(), &reader,
+            &json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}),
+        )["result"].clone();
+        let list = call("tools/list", json!({}));
+        let query = list["tools"].as_array().unwrap().iter()
+            .find(|tool| tool["name"] == "ui.query").unwrap();
+        let fields = &query["inputSchema"]["properties"];
+        for name in ["id", "role", "name", "text", "test_id", "testId", "rootId", "root_id", "detail"] {
+            assert_eq!(fields[name]["type"], json!(["string", "null"]), "{name}");
+        }
+        for name in ["maxDepth", "max_depth", "offset", "limit"] {
+            assert_eq!(fields[name]["type"], json!(["integer", "null"]), "{name}");
+            assert_eq!(fields[name]["minimum"], 0);
+        }
+        assert_eq!(fields["allowAmbiguous"]["type"], "boolean");
+        assert_eq!(fields["allow_ambiguous"]["type"], "boolean");
+        let query = |arguments: Value| call("tools/call", json!({"name":"ui.query","arguments":arguments}));
+        for args in [
+            json!({"id":"b1","maxDepth":1,"allowAmbiguous":false,"offset":0,"limit":1}),
+            json!({"rootId":"b1","id":"b1","max_depth":0,"allow_ambiguous":false,"detail":"summary"}),
+            json!({"test_id":"b1"}), json!({"testId":"b1"}),
+        ] {
+            let reply = query(args);
+            assert_eq!(reply["isError"], false, "{reply}");
+            let data = &reply["structuredContent"]["data"];
+            assert_eq!(data["totalMatches"], 1, "{reply}");
+            assert_eq!(data["matches"][0]["id"], "b1", "{reply}");
+        }
+        for args in [
+            json!({"id":"b1","maxDepth":0}),
+            json!({"test_id":"missing"}), json!({"testId":"missing","role":"button"}),
+        ] {
+            let reply = query(args);
+            assert_eq!(reply["isError"], false, "{reply}");
+            assert_eq!(reply["structuredContent"]["data"]["totalMatches"], 0, "{reply}");
+        }
+        for invalid in [
+            json!({"limit":-1}), json!({"maxDepth":"deep"}),
+            json!({"testId":"b1","test_id":"b1"}),
+            json!({"allowAmbiguous":true,"allow_ambiguous":false}),
+        ] {
+            let reply = query(invalid);
+            assert_eq!(reply["isError"], true, "{reply}");
+            assert_eq!(reply["structuredContent"]["error"]["code"], "INVALID_ARGUMENT", "{reply}");
+        }
+    }
+
+    #[test]
+    fn observe_tools_manifest_describes_optional_snapshot_mode() {
+        let manifest = mcp_tools_manifest();
+        let observe = manifest["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "ui.observe")
+            .unwrap();
+        let schema = &observe["inputSchema"];
+        let mode = &schema["properties"]["snapshotMode"];
+        assert_eq!(mode["type"], json!(["string", "null"]));
+        assert_eq!(mode["examples"], json!(["logical"]));
+        assert!(mode.get("enum").is_none());
+        assert!(schema.get("required").is_none());
+        assert_eq!(schema["additionalProperties"], true);
+    }
+
+    #[test]
+    fn motion_compare_schema_exposes_baseline_selection_and_lease() {
+        let schema = inspection_schema("motion.compare");
+        assert_eq!(schema["required"], json!(["baseline"]));
+        assert_eq!(schema["properties"]["trackId"]["minLength"], 1);
+        assert_eq!(schema["properties"]["leaseEpoch"]["type"], "integer");
+        assert!(schema["properties"].get("current").is_none());
+    }
+
+    #[test]
+    fn inspect_expand_schema_describes_compatible_pagination() {
+        let schema = inspection_schema("inspect.expand");
+        assert_eq!(schema["required"], json!(["handleId"]));
+        assert_eq!(schema["properties"]["offset"]["minimum"], json!(0));
+        assert_eq!(schema["properties"]["offset"]["default"], json!(0));
+        assert_eq!(schema["properties"]["limit"]["default"], json!(50));
+        assert_eq!(schema["additionalProperties"], json!(true));
+    }
+
     use cavetto_runtime::{DebugTargetDescriptor, CavettoRuntime, HostDriver, SessionState};
     use cavetto_capability_gateway::{DynamicPermissionEngine, LinuxHostBackend, NetworkGateway};
     use cavetto_evidence_store::SqliteEvidenceStore;
@@ -704,6 +840,120 @@ mod tests {
         with_host(DummyHost::default())
     }
 
+    fn controller_call(rt: &CavettoRuntime, name: &str, arguments: Value) -> Value {
+        let principal = TokenPrincipal {
+            principal_id: "contract-test".into(),
+            max_role: LeaseRole::Controller,
+        };
+        handle_mcp_jsonrpc(rt, &principal, &json!({
+            "jsonrpc":"2.0","id":1,"method":"tools/call",
+            "params":{"name":name,"arguments":arguments}
+        }))["result"]["structuredContent"].clone()
+    }
+
+    #[test]
+    fn recorded_coverage_can_be_explained_using_both_public_spellings() {
+        let (_dir, rt) = make_rt();
+        let lease = controller_call(&rt, "session.lease.acquire", json!({}));
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+        let record = |state: &str| controller_call(&rt, "coverage.record", json!({
+            "feature_id":"reading", "behavior_id":"locate", "state":state, "leaseEpoch":epoch
+        }));
+        assert_eq!(record("invented")["error"]["code"], "INVALID_ARGUMENT");
+        assert_eq!(record("executed")["ok"], true);
+        for (key, value) in [("feature_id", "reading"), ("behavior_id", "locate"),
+            ("featureId", "reading"), ("behaviorId", "locate"), ("target", "locate")] {
+            let reply = controller_call(&rt, "coverage.explain", json!({(key):value}));
+            assert_eq!(reply["data"]["query"], value, "{reply}");
+            assert_eq!(reply["data"]["match_count"], 1, "{reply}");
+        }
+        let preferred = controller_call(&rt, "coverage.explain",
+            json!({"target":"locate", "feature_id":"other"}));
+        assert_eq!(preferred["data"]["query"], "locate");
+    }
+
+    #[test]
+    fn lifecycle_defaults_and_utf8_limits_match_the_runtime() {
+        let (_dir, rt) = make_rt();
+        let lease = controller_call(&rt, "session.lease.acquire", json!({}));
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+        let mode = controller_call(&rt, "lifecycle.phase.set", json!({"leaseEpoch":epoch}));
+        assert_eq!(mode["ok"], true, "{mode}");
+        let phase = inspection_schema("lifecycle.phase.set");
+        assert_eq!(phase["properties"]["phase"]["default"], "active");
+
+        // A stale revision stops the valid name before any frame is accessed.
+        // The next single byte must instead be rejected at input validation.
+        let name = "界".repeat(170) + "é";
+        assert_eq!(name.len(), 512);
+        let check = |name: &str| controller_call(&rt, "debug.set_variable", json!({
+            "name":name, "value":1, "pauseId":"unused", "frameIndex":0,
+            "leaseEpoch":epoch, "expectedCodeRevision":"deliberately-stale"
+        }));
+        let accepted = check(&name);
+        assert_eq!(accepted["error"]["code"], "REVISION_MISMATCH", "{accepted}");
+        let rejected = check(&(name + "x"));
+        assert_eq!(rejected["error"]["code"], "INVALID_ARGUMENT", "{rejected}");
+    }
+
+    #[test]
+    fn strict_storage_methods_receive_only_operation_arguments() {
+        let (_dir, rt) = make_rt();
+        let lease = controller_call(&rt, "session.lease.acquire", json!({}));
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+        for (method, mut args) in [
+            ("storage.cleanup", json!({"scope":"apps","app":"books"})),
+            ("storage.export", json!({"destDir":"out","paths":["first.txt"]})),
+            ("storage.uninstall", json!({"app":"books","level":"retain"})),
+        ] {
+            // This Host implements none of the storage actions. Reaching its
+            // explicit refusal distinguishes valid arguments from a parse error.
+            let call = |args: &Value| controller_call(&rt, method, args.clone());
+            assert_eq!(call(&args)["error"]["code"], "UNSUPPORTED_CAPABILITY");
+            args["leaseEpoch"] = json!(epoch);
+            let result = call(&args);
+            assert_eq!(result["error"]["code"], "UNSUPPORTED_CAPABILITY", "{result}");
+            args["leaseEpoch"] = json!(epoch + 1);
+            assert_eq!(call(&args)["error"]["code"], "PERMISSION_DENIED");
+            args["leaseEpoch"] = json!("invalid");
+            assert_eq!(call(&args)["error"]["code"], "INVALID_ARGUMENT");
+            args["leaseEpoch"] = json!(epoch);
+            args["extra"] = json!(true);
+            assert_eq!(call(&args)["error"]["code"], "INVALID_ARGUMENT");
+        }
+    }
+
+    #[test]
+    fn invalid_budget_patch_never_partially_changes_active_limits() {
+        let (_dir, rt) = make_rt();
+        let lease = controller_call(&rt, "session.lease.acquire", json!({}));
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+        let read = || controller_call(&rt, "runtime.budgets.get", json!({}))["data"].clone();
+        let set = |mut args: Value| {
+            args["leaseEpoch"] = json!(epoch);
+            controller_call(&rt, "runtime.budgets.set", args)
+        };
+        let before = read();
+        for patch in [
+            json!({"maxDurationMs":1000,"maxSteps":0}),
+            json!({"max_steps":42,"maxOutputBytes":63}),
+            json!({"max_steps":42,"maxMemoryMb":"ten"}),
+            json!({"max_steps":42,"maxConcurrency":-1}),
+            json!({"maxSteps":42,"max_steps":43}),
+        ] {
+            let result = set(patch);
+            assert_eq!(result["error"]["code"], "INVALID_ARGUMENT", "{result}");
+            assert_eq!(read(), before);
+        }
+        // The CLI serializes unspecified settings as null.
+        let result = set(json!({"maxDurationMs":1000,"max_steps":42,"maxConcurrency":null}));
+        assert_eq!(result["ok"], true, "{result}");
+        let mut expected = before;
+        expected["max_duration_ms"] = json!(1000);
+        expected["max_steps"] = json!(42);
+        assert_eq!(read(), expected);
+    }
+
     fn with_host(host: DummyHost) -> (TempDir, Arc<CavettoRuntime>) {
         let dir = TempDir::new().unwrap();
         let store = Arc::new(SqliteEvidenceStore::open(dir.path().join("ev.sqlite"), dir.path().join("arts")).unwrap());
@@ -732,6 +982,7 @@ mod tests {
         let lines: Vec<Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         assert_eq!(lines[0]["result"]["protocolVersion"], "2025-11-25");
         assert!(lines[1]["result"]["tools"].as_array().unwrap().len() >= 25);
+        assert_eq!(lines[1]["result"], mcp_tools_manifest());
         assert_eq!(lines[2]["result"]["structuredContent"]["ok"], true);
     }
 
@@ -844,6 +1095,21 @@ mod tests {
                 .unwrap();
             assert_eq!(r403.status().as_u16(), 403, "{origin}");
         }
+
+        let listed = client
+            .post(&url)
+            .header("Authorization", "Bearer obs-tok")
+            .header("Origin", format!("https://127.0.0.1:{}", srv.addr.port()))
+            .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        assert_eq!(listed["result"], mcp_tools_manifest());
 
         // Observer can inspect, but CANNOT perform mutating host.input
         let r_obs = client

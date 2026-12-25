@@ -4,12 +4,14 @@ use anyhow::{bail, ensure, Context, Result};
 use cavetto_capability_gateway::{FileDialog, InstallationFile};
 use cavetto_core::{
     app::{self, AccessChange, AppAccessReview, AppError, AppInfo},
-    execution::SourceGeneration,
     install::{AppRepair, InstallReview, InstallStatus},
     storage::{CleanupScope, UninstallLevel},
     Core,
 };
 use std::path::Path;
+
+#[cfg(test)]
+mod lifecycle;
 
 /// Only these signed SDK requests have trusted settings controls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,6 +62,14 @@ fn installed_info(core: &Core, status: &InstallStatus) -> Option<AppInfo> {
     }
 }
 
+// Opening the profile may contend with another transaction even after a VM
+// exits. Only the subsequent per-app operation can report a live app lease.
+fn open_lifecycle_profile(root: &Path) -> Result<Core> {
+    Core::open_apps(root).context(
+        "Cannot open the app profile. Wait for other changes to finish or check storage access, then retry.",
+    )
+}
+
 impl Entry {
     fn inspect(core: &Core, status: InstallStatus) -> Self {
         let info = installed_info(core, &status);
@@ -67,7 +77,7 @@ impl Entry {
     }
 
     pub fn list(root: &Path) -> Result<(Vec<Self>, usize)> {
-        let core = Core::open_apps(root)?;
+        let core = open_lifecycle_profile(root)?;
         let inventory = core.installation_inventory()?;
         let entries = inventory
             .entries
@@ -129,7 +139,7 @@ impl Entry {
             !matches!(change, Change::Access(..)),
             "Review the current permission first."
         );
-        let core = Core::open_apps(root)?;
+        let core = open_lifecycle_profile(root)?;
         Ok(Pending {
             change,
             reviewed: PendingReview::Installation(self.selection(&core)?),
@@ -137,7 +147,10 @@ impl Entry {
     }
 
     pub fn apply(&self, root: &Path, pending: Pending) -> Result<&'static str> {
-        let mut core = Core::open_apps(root)?;
+        let mut core = match &pending.reviewed {
+            PendingReview::Installation(_) => open_lifecycle_profile(root)?,
+            PendingReview::Access(_) => Core::open_apps(root)?,
+        };
         let change = pending.change;
         match pending.reviewed {
             PendingReview::Access(reviewed) => {
@@ -254,11 +267,31 @@ enum PendingReview {
     Access(Box<AppAccessReview>),
 }
 
+pub(super) struct RequestChanges {
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
+}
+
+impl RequestChanges {
+    pub fn between(previous: &[String], next: &[String]) -> Self {
+        let difference = |from: &[String], other: &[String]| {
+            from.iter()
+                .filter(|id| !other.contains(id))
+                .cloned()
+                .collect()
+        };
+        Self {
+            added: difference(next, previous),
+            removed: difference(previous, next),
+        }
+    }
+}
+
 pub(super) enum Review {
     Select {
         app: AppInfo,
         previous: Option<InstallReview>,
-        previous_requests: Option<Vec<String>>,
+        changes: Option<RequestChanges>,
     },
     Repair(AppRepair),
 }
@@ -434,7 +467,7 @@ impl Draft {
                 return Ok(());
             }
         };
-        let mut previous_requests = None;
+        let mut changes = None;
         if let Some(selection) = &previous {
             let status = selection.status();
             check_release(status, &app.publisher, app.version)?;
@@ -447,13 +480,16 @@ impl Draft {
                     );
                     bail!("This package is already installed.");
                 }
-                previous_requests = Some(installed.capabilities);
+                changes = Some(RequestChanges::between(
+                    &installed.capabilities,
+                    &app.capabilities,
+                ));
             }
         }
         self.review = Some(Review::Select {
             app,
             previous,
-            previous_requests,
+            changes,
         });
         Ok(())
     }
@@ -465,29 +501,17 @@ impl Draft {
             .context("Verify the package before installing.")?;
         let (file, key) = self.inputs()?;
         let mut core = Core::open_apps(root)?;
-        let (app, previous, previous_requests) = match review {
+        let (app, previous) = match review {
             Review::Repair(repair) => {
                 core.repair_app(repair, file, key)?;
                 return Ok("App repaired. Version, settings and private data were kept.");
             }
-            Review::Select {
-                app,
-                previous,
-                previous_requests,
-            } => (app, previous, previous_requests),
+            Review::Select { app, previous, .. } => (app, previous),
         };
         ensure!(
             core.review_installation(&app.id)? == previous,
             "The installation changed. Verify the package again."
         );
-        if let Some(entry) = &previous {
-            reset_reintroduced_grants(
-                &mut core,
-                entry.status(),
-                previous_requests.as_deref(),
-                &app.capabilities,
-            )?;
-        }
         let installed = core.import_app(file, key)?;
         ensure!(
             installed == app,
@@ -499,53 +523,4 @@ impl Draft {
             "Installed. Open the app to confirm its first launch."
         })
     }
-}
-
-// A rollback or a dropped declaration keeps the installation identity. Never
-// revive a saved grant for a request the manager now presents as new.
-fn reset_reintroduced_grants(
-    core: &mut Core,
-    status: &InstallStatus,
-    previous: Option<&[String]>,
-    requests: &[String],
-) -> Result<()> {
-    // Reinstalls get a fresh owner in Core. Without a previous release or
-    // a higher version pin, this installation has never changed versions.
-    if !status.installed || (status.previous.is_none() && status.version == Some(status.highest)) {
-        return Ok(());
-    }
-    // Private storage follows the installation. Picker consent covers only
-    // one document. Neither is a durable opt-in for an external service.
-    let mut added = requests
-        .iter()
-        .filter(|id| {
-            !matches!(id.as_str(), "storage.app" | "file.picker")
-                && !previous.is_some_and(|old| old.contains(id))
-        })
-        .peekable();
-    if added.peek().is_none() {
-        return Ok(());
-    }
-    ensure!(
-        previous.is_some(),
-        "Could not verify the previous requests."
-    );
-    // Use the verified owner's authority without consuming a launch trial or
-    // evaluating JS. Release its VM lease before importing the new package.
-    ensure!(
-        status.enabled && !status.needs_confirmation,
-        "Enable the current app and finish its first launch before adding new permissions."
-    );
-    let current = core.begin_trusted_app(&status.id)?;
-    let (owner, _) = SourceGeneration::prepare_installed(&current)?;
-    let gateway = owner.gateway();
-    for id in added {
-        // A service outage can hide an earlier grant from a support probe.
-        if gateway.permissions().decision_time(id).is_some() {
-            gateway
-                .revoke(owner.subject().generation(), id)
-                .map_err(anyhow::Error::msg)?;
-        }
-    }
-    Ok(())
 }

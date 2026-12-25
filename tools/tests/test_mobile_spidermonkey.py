@@ -37,11 +37,49 @@ class MobileSourceTest(unittest.TestCase):
             result = build_all(Path("build"))
             compiler.assert_not_called()
         self.assertEqual(len(result), 21)
-        self.assertEqual(Path(result["CAVETTO_DEV_FEED_XML"]), self.feed)
+        self.assertEqual(Path(result["CAVETTO_DEV_FEED_XML"]), self.feed.resolve())
         for package in ("SOLID", "UIKIT", "SHELL", "READER", "FILES", "BOARD", "HOME", "IMAGES", "BOOKS", "VIDEO"):
             for suffix in ("JS", "MANIFEST"):
                 path = Path(result[f"CAVETTO_DEV_{package}_{suffix}"])
                 self.assertTrue(path.is_absolute() and path.is_file())
+
+    def test_android_default_welcome_survives_two_bundle_builds(self):
+        with patch.dict(os.environ, clear=True):
+            first = build_all(Path("build"))
+            with patch.dict(os.environ, first):
+                second = build_all(Path("build"))
+        self.assertNotIn("CAVETTO_DEV_FEED_XML", first)
+        self.assertEqual(second, first)
+        self.assertEqual(Path(first["CAVETTO_DEV_WELCOME_XML"]).name, "welcome.xml")
+
+    def test_explicit_welcome_file_stays_a_session_feed(self):
+        with patch.dict(os.environ, clear=True):
+            default = build_all(Path("build"))
+            welcome = default["CAVETTO_DEV_WELCOME_XML"]
+            with patch.dict(os.environ, CAVETTO_DEV_FEED_XML=welcome):
+                explicit = build_all(Path("build"))
+        self.assertEqual(explicit["CAVETTO_DEV_FEED_XML"], welcome)
+        self.assertNotIn("CAVETTO_DEV_WELCOME_XML", explicit)
+
+    def test_missing_explicit_feed_cannot_become_a_default_on_rebuild(self):
+        missing = str(self.feed.with_name("missing.xml"))
+        with patch.dict(os.environ, CAVETTO_DEV_FEED_XML=missing, clear=True):
+            explicit = build_all(Path("build"))
+        with patch.dict(os.environ, explicit, clear=True):
+            rebuilt = build_all(Path("build"))
+        expected = str(Path(missing).resolve())
+        self.assertEqual(explicit["CAVETTO_DEV_FEED_XML"], expected)
+        self.assertEqual(rebuilt["CAVETTO_DEV_FEED_XML"], expected)
+        self.assertNotIn("CAVETTO_DEV_WELCOME_XML", rebuilt)
+
+    def test_explicit_feed_through_symlinked_directory_stays_explicit(self):
+        alias = Path("feed-root")
+        alias.symlink_to(self.feed.parent, target_is_directory=True)
+        via_link = alias / self.feed.name
+        with patch.dict(os.environ, CAVETTO_DEV_FEED_XML=str(via_link), clear=True):
+            result = build_all(Path("build"))
+        self.assertEqual(Path(result["CAVETTO_DEV_FEED_XML"]), self.feed.resolve())
+        self.assertNotIn("CAVETTO_DEV_WELCOME_XML", result)
 
     def test_invalid_engine_cannot_select_a_compiler(self):
         with self.assertRaisesRegex(ValueError, "Unknown mobile engine"):

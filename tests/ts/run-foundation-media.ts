@@ -10,7 +10,7 @@ import { themes } from "../../packages/ui-kit/tokens.js";
 
 interface AppContext {
   __cavettoReceive?: (message: { type: string; value?: unknown; theme?: string }) => string;
-  __cavettoDispatchEvent?: (event: { publicId: string; eventType: string; value?: string; inputEpoch?: number }) => void;
+  __cavettoDispatchEvent?: (event: { publicId: string; targetNodeId?: number | undefined; eventType: string; value?: string; inputEpoch?: number }) => void;
   __cavettoTick?: () => void;
 }
 
@@ -36,20 +36,31 @@ function open(app: "images" | "books" | "video" | "feed-reader" | "staging-board
       await tick();
       assert.equal(JSON.parse(receive({ type: "drain" })), null);
     },
-    async search(publicId: string, value: string, inputEpoch: number) {
+    async message(type: string, value: unknown) {
+      const reply = JSON.parse(receive({type, value}));
+      await tick();
+      return reply as unknown;
+    },
+    async search(publicId: string, value: string, inputEpoch: number, expected: unknown = null) {
       batches.length = 0;
       dispatch({ publicId, eventType: "input", value, inputEpoch });
       await tick();
-      assert.equal(JSON.parse(receive({ type: "drain" })), null);
+      assert.deepEqual(JSON.parse(receive({ type: "drain" })), expected);
     },
     async load(value: unknown) {
       batches.length = 0;
       receive({ type: "state", value });
       await tick();
     },
-    async click(publicId: string, expected: unknown = null) {
+    handle(publicId: string) {
+      const op = batches.flatMap(batch => JSON.parse(batch) as unknown[][])
+        .find(entry => entry[0] === "attr" && entry[2] === "id" && entry[3] === publicId);
+      assert.equal(typeof op?.[1], "number", publicId);
+      return Number(op?.[1]);
+    },
+    async click(publicId: string, expected: unknown = null, targetNodeId?: number) {
       batches.length = 0;
-      dispatch({ publicId, eventType: "click" });
+      dispatch({ publicId, eventType: "click", targetNodeId });
       await tick();
       assert.deepEqual(JSON.parse(receive({ type: "drain" })), expected, publicId);
     },
@@ -216,6 +227,60 @@ async function verifyReading() {
   board.clean();
 }
 
+async function verifyCandidateRemoval(kind: "image" | "video") {
+  const app = open(kind === "image" ? "images" : "video");
+  const ext = kind === "image" ? ".png" : ".mp4";
+  const a = { id: "a", name: "a" + ext };
+  const b = "b" + ext;
+  const c = "c" + ext;
+  const state = kind === "image"
+    ? { items: [{ ...a, edits: { brightness: 0 }, tags: [] }], selected: a.id }
+    : { playlist: [a], current: a.id, position: 0, playing: false };
+  const load = (available: string[], recentImport?: string) => app.load({ ...state, available, recentImport });
+  const remove = kind + "-remove";
+  const confirm = remove + "-confirm";
+  const ask = async () => {
+    await app.click(remove);
+    app.rendered(confirm);
+  };
+
+  await load([a.name, b, c], b);
+  await ask();
+  await app.click(kind + "-file-next");
+  app.rendered(c);
+  await app.click(kind + "-file-prev");
+  app.rendered(b);
+  await app.click(confirm);
+
+  await ask();
+  await app.click(kind + "-browse");
+  await app.click(kind + "-source-pick-1");
+  app.rendered(c);
+  await app.click(confirm);
+
+  await ask();
+  await app.click(kind + "-latest");
+  app.rendered(b);
+  await app.click(confirm);
+
+  await ask();
+  await load([a.name, c]);
+  app.rendered(c);
+  await app.click(confirm);
+  await ask();
+  await load([a.name]);
+  await load([a.name, c]);
+  await app.click(confirm);
+
+  // Reordering and refreshing the same suggested path keeps a fresh prompt.
+  await ask();
+  await load([a.name, c]);
+  await load([b, c, a.name], c);
+  await app.click(confirm, { action: kind === "image" ? "images_remove" : "video_remove", id: a.id });
+  await app.click(confirm);
+  app.clean();
+}
+
 async function verifyImages() {
   const images = open("images");
   const available = ["a.jpg", "b.png", "c.png"];
@@ -257,9 +322,9 @@ async function verifyImages() {
   await images.load({ items: [a], selected: a.id, available });
   await images.click("image-hidden-library");
   await images.click("image-export", { action: "images_export", id: a.id });
-  const receipt = { status: "saved", file: "Documents/images/export.png", bytes: 127 };
+  const receipt = { status: "saved", file: "Documents/images/image-0123456789abcdef.png", bytes: 127 };
   await images.load({ items: [a], selected: a.id, available, receipt });
-  images.rendered("Saved to Documents/images/export.png · 127 B");
+  images.rendered("Saved to Documents/images/image-0123456789abcdef.png · 127 B");
   const picked = { ...b, favorite: true };
   await images.load({ items: [a, picked], selected: a.id, available });
   await images.search("image-search", "PNG", 1);
@@ -278,8 +343,8 @@ async function verifyBooks() {
   const books = open("books");
   const available = ["a.txt", "b.txt", "c.txt"];
   const a = { id: "a", name: "a.txt", title: "Book A" };
-  const b = { id: "b".repeat(16), name: "b.txt", title: "Book B", passages: 10 };
-  const c = { id: "c".repeat(16), name: "c.txt", title: "Book C", passages: 2 };
+  const b = { id: "b".repeat(16), context:"b".repeat(64), name: "b.txt", title: "Book B", passages: 10 };
+  const c = { id: "c".repeat(16), context:"c".repeat(64), revision:"c".repeat(64), name: "c.txt", title: "Book C", passages: 2 };
   const current = { ...b, revision: "b".repeat(64), position: 0, passages: 2, chapter: "Start", text: "Chapter one" };
   await books.click("book-select");
   await books.load({ shelf: [a], available });
@@ -331,6 +396,9 @@ async function verifyBooks() {
   await books.click("book-export", { action: "books_export", index: 0 });
   await books.click("book-excerpt-next");
   await books.load({ shelf: [c, b], current, available, excerpts });
+  // A missing match flag cannot turn the old text at this ordinal into today's passage.
+  await books.click("book-excerpt", { action: "books_excerpt", revision: current.revision, position: 0, index: 2 });
+  await books.load({ shelf: [c, b], current: { ...current, text: "First note" }, available, excerpts });
   await books.click("book-excerpt");
   books.rendered("First note");
   await books.click("book-export", { action: "books_export", index: 0 });
@@ -345,13 +413,13 @@ async function verifyBooks() {
   books.rendered("Remove bookmark");
   await books.click("book-bookmark", { ...add, bookmarks: marked.bookmarks });
   await books.load({ shelf: [c, b], current: marked, available, excerpts });
-  await books.click("book-bookmark-prev", { action: "books_page", delta: -2 });
-  await books.click("book-bookmark-next", { action: "books_page", delta: 3 });
-  await books.click("book-excerpt-return", { action: "books_page", delta: -3 });
+  await books.click("book-bookmark-prev", { action: "books_locate", id:b.id, revision:current.revision, position:1 });
+  await books.click("book-bookmark-next", { action: "books_locate", id:b.id, revision:current.revision, position:6 });
+  await books.click("book-excerpt-return", { action: "books_locate", id:b.id, revision:current.revision, position:0 });
   await books.click("book-excerpt-next");
   await books.click("book-excerpt-return");
   await books.load({ shelf: [b], current: { ...marked, position: 2, bookmarks: [0] }, excerpts });
-  await books.click("book-bookmark-prev", { action: "books_page", delta: -2 });
+  await books.click("book-bookmark-prev", { action: "books_locate", id:b.id, revision:current.revision, position:0 });
   await books.click("book-bookmark-next");
   await books.click("book-excerpt-return");
   await books.load({ shelf: [b, c], current: marked, available, excerpts });
@@ -363,11 +431,15 @@ async function verifyBooks() {
 
   // Saving a new passage must not redirect the next export if the write fails.
   const retry = open("books");
-  const pending = { shelf: [b, c], current: marked, excerpts };
+  const pending = { shelf: [b, c], current: { ...marked, text: "Third note" }, excerpts };
   const append = { action: "books_excerpt", revision: current.revision, position: 3, index: 2 };
   await retry.load(pending);
   await retry.click("book-excerpt-prev");
   await retry.click("book-excerpt", append);
+  await retry.load({ shelf: [], current: null, excerpts: [], status: "Book storage access is unavailable." });
+  await retry.click("book-export");
+  await retry.load(pending);
+  await retry.click("book-export", { action: "books_export", index: 0 });
   await retry.load({ ...pending, status: "Cannot update this book." });
   await retry.click("book-export", { action: "books_export", index: 0 });
   await retry.click("book-excerpt", append);
@@ -378,7 +450,7 @@ async function verifyBooks() {
   await retry.click("book-export", { action: "books_export", index: 7 });
   // Full libraries still let readers select a prior excerpt. A different
   // revision with the same short identifier must not match.
-  const library = { shelf: [{ ...b, passages: 500 }], current: { ...marked, passages: 500 } };
+  const library = { shelf: [{ ...b, passages: 500 }], current: { ...marked, text: "Excerpt 3", passages: 500 } };
   const full = Array.from({ length: 500 }, (_, index) => ({
     ...excerpts[0], index, passage: index + 1, text: "Excerpt " + index,
   }));
@@ -470,6 +542,23 @@ async function verifyVideo() {
   video.rendered("In playlist · b.mp4");
   await video.click("video-pause", { action: "video_pause" });
   await video.click("video-select", { action: "video_select", id: b.id });
+  // Selecting the highlighted candidate changes playback ownership even when
+  // the candidate itself stays pinned. Its previous removal gesture expires.
+  await video.click("video-remove");
+  const obsoleteSelectConfirmation = video.handle("video-remove-confirm");
+  await video.click("video-select", { action: "video_select", id: b.id });
+  await video.click("video-remove-confirm", null, obsoleteSelectConfirmation);
+  await video.load({ ...state, playlist: [a, b], current: b.id });
+  await video.click("video-remove");
+  await video.click("video-remove-cancel");
+  await video.click("video-remove-confirm");
+  await video.click("video-remove");
+  const sameCurrentConfirmation = video.handle("video-remove-confirm");
+  // Current-item Select is absent: this no-op does not retire a valid prompt.
+  await video.click("video-select");
+  await video.click("video-remove-confirm", { action: "video_remove", id: b.id }, sameCurrentConfirmation);
+  await video.click("video-remove");
+  await video.click("video-remove-confirm", { action: "video_remove", id: b.id });
   video.clean();
 }
 
@@ -523,6 +612,23 @@ async function verifyHomeSearch() {
 }
 
 async function verifyExportRetrieval() {
+  const reader = open("books");
+  const copies = ["Documents/excerpt-0123456789abcdef.txt", "Archive/excerpt-0123456789abcdef.txt"];
+  const otherPaths = [
+    "Imports/excerpt-0123456789abcdef.txt", copies[0] + ".backup",
+    "Documents/excerpt-0123456789abcde.txt", "Documents/excerpt-0123456789abcdef0.txt",
+    "Documents/excerpt-0123456789ABCDEF.txt", "Documents/excerpt-0123456789abcdeg.txt",
+    "Documents/books/excerpt-0123456789abcdef.txt",
+  ];
+  for (const path of copies) {
+    await reader.load({ shelf: [], available: [...otherPaths, path] });
+    await reader.click("book-exports");
+    reader.rendered("Choose a saved copy to import.");
+    await reader.click("book-source-pick-0");
+    await reader.click("book-import", { action: "books_import", path });
+  }
+  reader.clean();
+
   for (const [name, prefix, collection, first, second, other] of [
     ["books", "book", "shelf", "Documents/article-0123456789abcdef.txt",
       "Archive/article-0123456789abcdef.txt", "Documents/books/excerpt-0123456789ab.md"],
@@ -591,6 +697,38 @@ async function verifyShelfLookup() {
   await books.click("book-select", { action: "books_select", id: first.id });
 
   books.clean();
+
+  // Both rows have the same title. Opening the second book retires the
+  // old confirmation, even if a new dialog targets that same book.
+  const removal = open("books");
+  const shelf = [first, second];
+  await removal.load({ shelf, current: read(first), available });
+  await removal.click("book-next");
+  await removal.click("book-remove");
+  const beforeOpen = removal.handle("book-remove-confirm");
+  await removal.click("book-select", { action: "books_select", id: second.id });
+  await removal.load({ shelf, current: read(second), available });
+  await removal.click("book-remove");
+  removal.rendered("Remove b.txt and its bookmarks?");
+  const confirmed = removal.handle("book-remove-confirm");
+  await removal.click("book-remove-confirm", null, beforeOpen);
+  await removal.click("book-remove-confirm", { action: "books_remove", id: second.id }, confirmed);
+  await removal.load({ shelf: [first], current: read(first), available });
+  removal.rendered("On shelf · a.txt");
+  await removal.click("book-remove-confirm", null, confirmed);
+
+  // A damaged index publishes an empty shelf. No stale target survives
+  // that state, including when the same book is restored.
+  await removal.click("book-remove");
+  const beforeRecovery = removal.handle("book-remove-confirm");
+  await removal.load({ shelf: [], current: null, available: [],
+    status: "Could not open the saved library. Restore the index and reload." });
+  await removal.click("book-select");
+  await removal.click("book-remove");
+  await removal.click("book-remove-confirm", null, beforeRecovery);
+  await removal.load({ shelf: [first], current: read(first), available });
+  await removal.click("book-remove-confirm");
+  removal.clean();
 }
 
 async function verifyNotesLookup() {
@@ -609,21 +747,53 @@ async function verifyNotesLookup() {
   books.clean();
 }
 
+async function verifyReadingContext() {
+  const reader = open("books");
+  const first = { id: "a".repeat(16), title: "Entry", name: "story.txt", passages: 3, revision: "a".repeat(64) };
+  const other = { ...first, name: "flight.txt", id: "b".repeat(16), revision: "b".repeat(64) };
+  const note = { index: 0, title: first.title, chapter: "Entry", passage: 1, text: "# North", revision: first.revision };
+  const excerpts = [note, { ...note, index: 1, revision: other.revision, text: "South" }];
+  const shelf = [first, other];
+  await reader.load({ shelf, current: { ...first, position: 0, text: note.text }, excerpts });
+  const save = reader.handle("book-excerpt");
+  const next = reader.handle("book-page-next");
+  const exported = reader.handle("book-export");
+  await reader.load({ shelf, current: { ...other, position: 1, text: "East" }, excerpts });
+  await reader.click("book-excerpt", null, save);
+  await reader.click("book-page-next", null, next);
+  await reader.click("book-excerpt", { action: "books_excerpt", revision: other.revision, position: 1, index: 2 });
+  await reader.click("book-excerpt-prev");
+  await reader.click("book-export", null, exported);
+  await reader.click("book-export", { action: "books_export", index: 0 });
+
+  // Reimporting the same bytes as Markdown changes the passage projection.
+  const altered = { ...first, name: "story.md" };
+  const replaced = { shelf: [altered], excerpts: [{ ...note, matchesCurrent: false }] };
+  await reader.load({ ...replaced, current: { ...altered, position: 1, text: "East" } });
+  await reader.click("book-excerpt-return");
+  await reader.load({ ...replaced, current: { ...altered, position: 0, text: "North" } });
+  await reader.click("book-excerpt", { action: "books_excerpt", revision: first.revision, position: 0, index: 1 });
+  await reader.load({ shelf: [], excerpts: [note] });
+  await reader.click("book-export", { action: "books_export", index: 0 });
+  reader.clean();
+}
+
 async function verifyExcerptSource() {
   const books = open("books");
-  const original = { id: "a".repeat(16), title: "Journeys", name: "first.txt", passages: 8 };
-  const other = { ...original, id: "b".repeat(16), name: "second.txt" };
-  const note = { index: 0, title: original.title, passage: 2, text: "North", revision: "a".repeat(64) };
-  const current = { ...other, position: 1, text: "South" };
+  const original = { id: "a".repeat(16), context:"c".repeat(64), revision:"a".repeat(64), title: "Journeys", name: "first.txt", passages: 8 };
+  const other = { ...original, id: "b".repeat(16), context:"d".repeat(64), revision:"b".repeat(64), name: "second.txt" };
+  const note = { index: 0, title: original.title, passage: 2, text: "North", revision: original.context };
+  const current = { ...other, revision:other.context, position: 1, text: "South" };
   await books.load({ shelf: [original, other], current, excerpts: [note] });
   books.rendered("Open source book");
+  const originalOpen = books.handle("book-excerpt-open");
   await books.click("book-remove");
   await books.click("book-excerpt-open", { action: "books_select", id: original.id });
   await books.click("book-remove-confirm");
   await books.click("book-excerpt-return");
-  await books.load({ shelf: [other, original], current: { ...original, position: 6 }, excerpts: [note] });
+  await books.load({ shelf: [other, original], current: { ...original, revision:original.context, position: 6 }, excerpts: [note] });
   await books.click("book-excerpt-open");
-  await books.click("book-excerpt-return", { action: "books_page", delta: -5 });
+  await books.click("book-excerpt-return", { action: "books_locate", id:original.id, revision:original.context, position:1 });
   await books.load({ shelf: [other], current, excerpts: [note] });
   books.rendered("Source unavailable. You can still export this excerpt.");
   await books.click("book-excerpt-open");
@@ -635,6 +805,16 @@ async function verifyExcerptSource() {
   await books.click("book-excerpt-open");
   await books.load({ shelf: [other, original], current, excerpts: [note] });
   await books.click("book-excerpt-open", { action: "books_select", id: original.id });
+  // Raw source identity never redeems a context-free legacy excerpt.
+  await books.load({shelf:[original, other], current,
+    excerpts:[{...note, revision:original.revision, matchesCurrent:true}]});
+  await books.click("book-excerpt-open", null, originalOpen);
+  await books.click("book-excerpt-open");
+  await books.click("book-excerpt-return");
+  await books.load({shelf:[{...original, context:undefined}], current,
+    excerpts:[{...note, revision:original.revision}]});
+  await books.click("book-excerpt-open");
+  await books.click("book-excerpt-return");
   books.clean();
 }
 
@@ -782,6 +962,7 @@ await verifyCollectedReading();
 await verifyExportRetrieval();
 await verifyShelfLookup();
 await verifyNotesLookup();
+await verifyReadingContext();
 await verifyExcerptSource();
 await verifyTagEditing();
 await verifyTagsLookup();
@@ -789,7 +970,180 @@ await verifyCaptionsLookup();
 await verifyHomeSearch();
 await verifyReading();
 await verifyPassages();
+await verifyCandidateRemoval("image");
+await verifyCandidateRemoval("video");
 await verifyImages();
 await verifyBooks();
 await verifyVideo();
 console.log("Foundation media control contracts passed");
+
+{
+  const books = open("books");
+  const id = "d".repeat(16), revision = "d".repeat(64);
+  const current = {id, revision, title:"Unexcerpted book", author:"", chapter:"Chapter", position:0, passages:18, text:"not the match", bookmarks:[]};
+  const value = {shelf:[{id, name:"long.txt", title:current.title, author:"", passages:18}], current, excerpts:[], available:[]};
+  await books.load(value);
+  await books.search("book-text-search", "hidden phrase", 101, {action:"books_cancel_search"});
+  await books.click("book-find-text", {action:"books_search", id, revision, token:1, query:"hidden phrase"});
+  const response = (offset: number, passages: string[]) => ({id, revision, token:1, query:"hidden phrase", offset,
+    within:0, total:18, next:offset + passages.length, nextWithin:0,
+    passages:passages.map((text, index) => ({position:offset + index, offset:0, text, end:true}))});
+  assert.equal(await books.message("book_passages", response(0, Array<string>(16).fill("not the match"))), true);
+  // A refresh of the same publication must keep the in-flight read.
+  await books.load({...value, current:{...current}, status:"Refreshing"});
+  assert.equal(await books.message("book_passages", response(16, ["not this", "hidden phrase only in the final passage"])), true);
+  await books.click("book-match-next", {action:"books_locate", id, revision, position:17});
+  await books.load({...value, current:{...current, position:17, text:"hidden phrase only in the final passage"}});
+  await books.click("book-match-prev", {action:"books_locate", id, revision, position:17});
+  await books.search("book-text-search", "cancelled", 102, {action:"books_cancel_search"});
+  assert.equal(await books.message("book_passages", {id, revision, token:1, query:"hidden phrase", offset:16, total:18, passages:["old", "old"]}), false);
+  books.clean();
+
+  // The host stops reading on a publication change. Returning to the same
+  // book must not revive the cancelled cursor, even if its last chunk arrives.
+  const other = {...current, id:"a".repeat(16), revision:"a".repeat(64), title:"Other book"};
+  const shelf = [...value.shelf, {id:other.id, name:"other.txt", title:other.title, author:"", passages:18}];
+  for (const next of [other, {...current, revision:"b".repeat(64)}, null]) {
+    const reader = open("books");
+    await reader.load({...value, shelf});
+    await reader.search("book-text-search", "hidden phrase", 101, {action:"books_cancel_search"});
+    await reader.click("book-find-text", {action:"books_search", id, revision, token:1, query:"hidden phrase"});
+    const part = response(0, Array<string>(16).fill("not the match"));
+    const last = response(16, ["not this", "hidden phrase at the end"]);
+    assert.equal(await reader.message("book_passages", part), true);
+    reader.rendered("Searching whole book · 16 / 18");
+    await reader.load({...value, shelf, current:next});
+    assert.equal(await reader.message("book_passages", {id, revision, token:1, query:"hidden phrase",
+      error:"book read unavailable"}), false);
+    await reader.load({...value, shelf});
+    await reader.click("book-search-cancel");
+    assert.equal(await reader.message("book_passages", last), false);
+    await reader.click("book-match-next");
+    await reader.click("book-find-text", {action:"books_search", id, revision, token:2, query:"hidden phrase"});
+    assert.equal(await reader.message("book_passages", {...part, token:2}), true);
+    assert.equal(await reader.message("book_passages", last), false);
+    assert.equal(await reader.message("book_passages", {...last, token:2}), true);
+    await reader.click("book-match-next", {action:"books_locate", id, revision, position:17});
+    reader.clean();
+  }
+}
+
+{
+  const books = open("books");
+  const id = "c".repeat(16), revision = "d".repeat(64);
+  const current = {id, revision, title:"Crossing", author:"", chapter:"Two", position:5,
+    passages:11, text:"Harbor", bookmarks:[], annotation:null};
+  const load = (chapterWindow: unknown, version = revision) => books.load({
+    shelf:[{id, name:"crossing.md", title:current.title}], available:[], excerpts:[],
+    current:{ ...current, revision:version, chapterWindow },
+  });
+  const window = {previous:0, start:4, next:9};
+  const locate = (position: number) => ({action:"books_locate", id, revision, position});
+  await load(window);
+  const stale = books.handle("book-chapter-next");
+  await books.click("book-chapter-prev", locate(0));
+  await books.click("book-chapter-start", locate(4));
+  await books.click("book-chapter-next", locate(9));
+  await load(window, "a".repeat(64));
+  await books.click("book-chapter-next", null, stale);
+  const loadStarts = (chapterStarts: unknown) => books.load({
+    shelf:[{id, name:"crossing.md", title:current.title}], available:[], excerpts:[],
+    current:{...current, chapterStarts},
+  });
+  await loadStarts([0,4,9]);
+  await books.click("book-chapter-prev", locate(0));
+  await books.click("book-chapter-start", locate(4));
+  await books.click("book-chapter-next", locate(9));
+  for (const bad of [[], [0], [1,4], [0,4,4], [0,9,4], [0,4,11], [0,4.5,9], [0,"4",9], [0,null,9]]) {
+    await loadStarts(bad);
+    await books.click("book-chapter-prev");
+    await books.click("book-chapter-start");
+    await books.click("book-chapter-next");
+    await books.click("book-page-next", locate(6));
+  }
+  for (const invalid of [undefined, null, {...window, next:11}, {...window, next:5},
+    {...window, previous:4}, {...window, previous:-1}, {...window, start:6}, {...window, start:4.1}]) {
+    await load(invalid);
+    await books.click("book-chapter-prev");
+    await books.click("book-chapter-next");
+    await books.click("book-chapter-start");
+    await books.click("book-page-next", locate(6));
+  }
+  books.clean();
+}
+
+{
+  const books = open("books");
+  const id = "1".repeat(16), revision = "a".repeat(64);
+  const current = {id, revision, title:"River", author:"", chapter:"One", position:0,
+    passages:2, text:"Upstream", bookmarks:[], annotation:null};
+  const load = (value: unknown) => books.load({shelf:[{id, name:"river.txt", title:"River"}],
+    current, available:[], excerpts:[], viewPreferences:{version:1, value}});
+  const larger = JSON.stringify({version:1, size:20, tone:"system"});
+  const paper = JSON.stringify({version:1, size:20, tone:"paper"});
+  await load(null);
+  await books.click("book-larger", {action:"store_view_preferences", expected:null, value:larger});
+  // No confirmation means the old settings still own the next edit.
+  await books.click("book-larger", {action:"store_view_preferences", expected:null, value:larger});
+  await load(larger);
+  books.rendered("20 px");
+  await books.click("book-theme", {action:"store_view_preferences", expected:larger, value:paper});
+  await load(paper);
+  books.rendered("Page · Paper");
+  await books.click("book-smaller", {action:"store_view_preferences", expected:paper,
+    value:JSON.stringify({version:1, size:18, tone:"paper"})});
+  for (const bad of ["{", 18, '{"version":2,"size":18,"tone":"paper"}',
+    '{"version":1,"size":19,"tone":"paper"}', '{"version":1,"size":18,"tone":"custom"}',
+    '{"version":1,"size":18,"tone":"paper","extra":true}']) {
+    await load(bad);
+    await books.click("book-larger");
+  }
+  books.clean();
+}
+
+{
+  const books = open("books");
+  const id = "e".repeat(16), revision = "e".repeat(64);
+  const current = {id, revision, title:"Annotated book", author:"", chapter:"Chapter", position:1, passages:2, text:"The selected body", bookmarks:[], annotation:null};
+  const value = {shelf:[{id, name:"annotated.txt", title:current.title, author:"", passages:2}], current, excerpts:[], available:[]};
+  await books.load(value);
+  const highlighted = {highlight:true, note:""};
+  await books.click("book-highlight", {action:"books_annotation", id, revision, position:1, expected:null, value:highlighted});
+  await books.load({...value, current:{...current, annotation:highlighted}});
+  await books.click("book-edit-note");
+  await books.search("book-note-draft", "讨论🙂", 201);
+  const annotation = {highlight:true, note:"讨论🙂"};
+  await books.click("book-save-note", {action:"books_annotation", id, revision, position:1, expected:highlighted, value:annotation});
+  await books.load({...value, current:{...current, annotation}});
+  await books.click("book-save-note");
+  await books.load({...value, current:{...current, id:"f".repeat(16), revision:"f".repeat(64), annotation:null}});
+  await books.click("book-save-note");
+  books.clean();
+}
+
+// Same source bytes can render differently as TXT and Markdown. An old
+// context-free excerpt must not navigate the replacement interpretation.
+{
+  const books = open("books");
+  const raw = "8".repeat(64), rendered = "9".repeat(64), id = raw.slice(0, 16);
+  await books.load({
+    shelf:[{id, context:rendered, title:"Markdown heading", author:"", name:"same.md", passages:2}],
+    current:{id, revision:rendered, title:"Markdown heading", author:"", chapter:"Heading", position:1, passages:2, text:"Rendered Markdown body"},
+    excerpts:[{index:0, revision:raw, title:"same.txt", chapter:"Section 1", passage:1, text:"# Heading from original TXT"}],
+    available:[],
+  });
+  await books.click("book-excerpt-return");
+  books.clean();
+}
+
+{
+  const books = open("books");
+  const id = "7".repeat(16), revision = "6".repeat(64);
+  await books.load({shelf:[{id, context:revision, title:"Old notes", name:"old.txt", passages:1}],
+    current:{id, revision, position:0, passages:1, text:"Current interpretation", annotationLegacy:true,
+      annotation:{legacyContextUnavailable:true}}, excerpts:[], available:[]});
+  books.rendered("Earlier notes are retained. Their book format could not be verified, so they have not been applied.");
+  await books.click("book-highlight");
+  await books.click("book-edit-note");
+  books.clean();
+}

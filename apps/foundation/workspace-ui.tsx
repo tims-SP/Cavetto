@@ -43,11 +43,12 @@ export interface Task {
 }
 
 export interface Connection {
-  capability: "collect" | "save";
+  capability: "collect" | "save" | "books_collect" | "board_edit";
   version: number;
   caller: string;
   provider: string;
   allowed: boolean;
+  available?: boolean;
   confirming: boolean;
 }
 
@@ -62,9 +63,17 @@ interface Projection {
   controlAvailable: boolean;
   installed: readonly Installed[];
   blockedConnection?: Connection["capability"] | null;
-  access?: { available: boolean; unreadable: boolean; links: readonly Connection[] };
+  access?: {
+    available: boolean;
+    unreadable: boolean;
+    builtin?: boolean;
+    retryAvailable?: boolean;
+    retryRevoke?: Connection["capability"] | null;
+    links: readonly Connection[];
+  };
   apps: readonly Mounted[];
   tasks: readonly Task[] | null;
+  saveHistoryLimited?: boolean;
   activityWatch?: { selected: string | null; updated: boolean; error: boolean } | null;
   latestSave?: { status: string; bytes?: number } | null;
   revision: number;

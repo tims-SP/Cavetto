@@ -83,6 +83,13 @@ impl SceneData {
             {
                 return Err(format!("motion target missing {nid}"));
             }
+            if matches!(
+                command,
+                MotionOp::EvictElement { .. } | MotionOp::ControlTrack { .. }
+            ) && !self.nodes.contains_key(&nid)
+            {
+                return Ok(());
+            }
         }
         match command {
             MotionOp::UpdateEnvironment { reduce_motion } => self.motion_policy = *reduce_motion,

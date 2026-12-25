@@ -1,0 +1,128 @@
+// The Board provider owns the source lookup, the authorization lease and the
+// durable copy. This projection is confined to the selected article.
+import { Show, createEffect, createSignal } from "solid-js";
+import { Textarea } from "../../packages/ui-kit/solid/index.js";
+import { Action, theme } from "./app.tsx";
+import { boardByteLength } from "./board-document.ts";
+
+export const BOARD_EDIT_BYTES = 16 * 1024;
+
+interface Document {
+  session: string;
+  revision: string | null;
+  text: string;
+  result?: { request: number; status: "saved" | "failed" | "conflict" };
+}
+
+function usableDocument(document: Document | undefined): document is Document {
+  return typeof document?.session === "string" && document.session.trim() !== "" &&
+    typeof document.text === "string" && (document.revision === null ||
+      (typeof document.revision === "string" && document.revision.trim() !== ""));
+}
+
+export interface BoardArticleEdit {
+  id: string;
+  grant: string;
+  document?: Document;
+}
+
+type Send = (action: string, data: Record<string, unknown>) => void;
+
+export function BoardArticleEditor(props: {
+  projection: () => BoardArticleEdit | undefined;
+  send: Send;
+}) {
+  const [closed, setClosed] = createSignal<string>();
+  const [opened] = createSignal<Document | undefined>(previous => {
+    const document = props.projection()?.document;
+    if (!usableDocument(document) || document.session === closed()) return;
+    return previous?.session === document.session ? previous : document;
+  });
+  function open() {
+    const projection = props.projection();
+    if (!projection || opened()) return;
+    props.send("board_open_edit", { id: projection.id, grant: projection.grant });
+  }
+  return (
+    <Show when={opened()} keyed fallback={
+      <Action id="board-edit" onClick={open}>Edit article copy</Action>
+    }>
+      {initial => <ArticleDraft initial={initial} projection={props.projection}
+        send={props.send} close={() => setClosed(initial.session)} />}
+    </Show>
+  );
+}
+
+function ArticleDraft(props: {
+  initial: Document;
+  projection: () => BoardArticleEdit | undefined;
+  send: Send;
+  close: () => void;
+}) {
+  const [text, setText] = createSignal(props.initial.text);
+  const [base, setBase] = createSignal({ revision: props.initial.revision, text: props.initial.text });
+  const [pending, setPending] = createSignal<{ request: number; text: string }>();
+  const [conflicted, setConflicted] = createSignal(false);
+  const [notice, setNotice] = createSignal("");
+  let nextRequest = 0;
+
+  const current = () => {
+    const projection = props.projection();
+    const document = projection?.document;
+    return usableDocument(document) && document.session === props.initial.session ? document : undefined;
+  };
+  const invalid = () => boardByteLength(text()) > BOARD_EDIT_BYTES || /[\uD800-\uDFFF]/u.test(text());
+  const changed = () => {
+    const document = current();
+    return !document || document.revision !== base().revision || document.text !== base().text;
+  };
+  const canSave = () => !pending() && !conflicted() && !invalid() && !changed() && text() !== base().text;
+
+  createEffect(() => ({ document: current(), attempt: pending(), revision: base().revision }), ({ document, attempt, revision }) => {
+    const result = document?.result;
+    if (!document || !attempt || result?.request !== attempt.request) return;
+    setPending(undefined);
+    if (result.status === "saved" && document.revision !== null && document.revision !== revision &&
+        document.text === attempt.text) {
+      setBase({ revision: document.revision, text: document.text });
+      setNotice("Article copy saved.");
+    } else if (result.status === "conflict") {
+      setConflicted(true);
+      setNotice("The saved copy changed. Reopen the editor to load it.");
+    } else {
+      setNotice("Could not save the article copy.");
+    }
+  });
+
+  function save() {
+    const projection = props.projection();
+    const document = current();
+    if (!projection || !document || !canSave()) return;
+    const attempt = { request: ++nextRequest, text: text() };
+    setPending(attempt);
+    setNotice("");
+    props.send("board_save_edit", {
+      id: projection.id, grant: projection.grant, session: document.session,
+      revision: base().revision, ...attempt,
+    });
+  }
+
+  return (
+    <column id="board-article-editor" width="full" gap={8}>
+      <Textarea id="board-edit-text" name="Article copy" height={160} theme={theme().name}
+        value={text()} readOnly={!!pending() || conflicted() || changed()} invalid={invalid()}
+        onInput={value => { if (!pending() && !conflicted() && !changed()) { setText(value); setNotice(""); } }} />
+      <row gap={8} flexWrap={true}>
+        <Action id="board-edit-save" primary disabled={!canSave()} onClick={save}>Save article copy</Action>
+        <Action id="board-edit-close" quiet disabled={!!pending()} onClick={props.close}>Close editor</Action>
+      </row>
+      <Show when={pending() || invalid() || changed() || notice()}>
+        <label id="board-edit-status" color={theme().muted}>
+          {pending() ? "Saving article copy…" :
+            invalid() ? "Use valid text up to 16 KiB." :
+            changed() ? "The saved copy changed. Reopen the editor to load it." : notice()}
+        </label>
+      </Show>
+    </column>
+  );
+}

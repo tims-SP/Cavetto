@@ -13,6 +13,8 @@ import { generatedImports, verifyWebABI } from "./web-abi.mjs";
 const execute = promisify(execFile);
 const WEB_FILES = [
   "platforms/web/cavetto-foundation.js",
+  "platforms/web/cavetto-board-item-intake.js",
+  "platforms/web/cavetto-builtin-access.js",
   "platforms/web/cavetto-local-file.js",
   "platforms/web/cavetto-video.js",
   "platforms/web/cavetto-video-static.js",
@@ -209,6 +211,83 @@ export function readInfo(file) {
   return value;
 }
 
+// Bind cleanup once at the first verified ready message. PID and session
+// identify the listener, but a successor can publish exactly the same bytes.
+/** @param {string} ready @param {string} session @param {number | undefined} pid */
+export function retainReady(ready, session, pid) {
+  const parent = path.dirname(ready);
+  const directory = fs.lstatSync(parent, { bigint: true });
+  const original = fs.lstatSync(ready, { bigint: true });
+  if (!original.isFile() || original.nlink !== 1n || original.size > 65536n) {
+    throw new Error("Invalid ready file " + ready);
+  }
+  const fd = fs.openSync(ready, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0) | (fs.constants.O_NOFOLLOW ?? 0));
+  function sameParent() {
+    const dir = fs.lstatSync(parent, { bigint: true, throwIfNoEntry: false });
+    return dir?.isDirectory() && dir.dev === directory.dev && dir.ino === directory.ino;
+  }
+  /** @param {string} file */
+  function owns(file) {
+    const entry = fs.lstatSync(file, { bigint: true, throwIfNoEntry: false });
+    return sameParent() && entry?.isFile() && entry.nlink === 1n && entry.dev === original.dev && entry.ino === original.ino;
+  }
+  function snapshot() {
+    const bytes = Buffer.alloc(Number(original.size) + 1);
+    return bytes.subarray(0, fs.readSync(fd, bytes, 0, bytes.length, 0));
+  }
+  let closed = false;
+  function close() {
+    if (closed) return;
+    closed = true;
+    fs.closeSync(fd);
+  }
+  try {
+    const held = fs.fstatSync(fd, { bigint: true });
+    if (held.dev !== original.dev || held.ino !== original.ino || !owns(ready)) {
+      throw new Error("Ready file changed");
+    }
+    const bytes = snapshot();
+    const record = parseObject(bytes.toString("utf8"), "ready descriptor " + ready);
+    if (!session || !pid || record.schema !== "cavetto-runtime-ready/v1" ||
+        record.pid !== pid || record.session_id !== session || BigInt(bytes.length) !== original.size) {
+      throw new Error("Unexpected ready descriptor");
+    }
+    return () => {
+      if (closed) return;
+      try {
+        if (!owns(ready) || !snapshot().equals(bytes)) return;
+        // A concurrent rename may still win. Check what actually moved,
+        // and never overwrite a new publication when restoring a replacement.
+        const dir = fs.mkdtempSync(path.join(parent, ".cavetto-retire-"));
+        const staged = path.join(dir, "record");
+        try {
+          if (!owns(ready)) return;
+          try {
+            fs.renameSync(ready, staged);
+          } catch (error) {
+            if (error instanceof Error && "code" in error && error.code === "ENOENT") return;
+            throw error;
+          }
+          if (!owns(staged) || !snapshot().equals(bytes)) {
+            if (!sameParent() || !fs.lstatSync(staged).isFile()) throw new Error("Ready file changed");
+            fs.linkSync(staged, ready);
+          }
+          close();
+          fs.unlinkSync(staged);
+        } finally {
+          // Never recursively remove an entry that could not be restored.
+          if (!fs.lstatSync(staged, { throwIfNoEntry: false })) fs.rmdirSync(dir);
+        }
+      } finally {
+        close();
+      }
+    };
+  } catch (error) {
+    close();
+    throw error;
+  }
+}
+
 /** @param {string} project @param {AbortSignal} signal */
 async function buildProject(project, signal) {
   // Invoke npm without shell interpolation, including on Windows.
@@ -309,6 +388,8 @@ export async function launchProject(options) {
   let readyTimer;
   /** @type {string | undefined} */
   let session;
+  /** @type {(() => void) | undefined} */
+  let retireReady;
   let pending = false;
   let running = false;
   const stop = () => {
@@ -417,6 +498,7 @@ export async function launchProject(options) {
           const record = readInfo(ready);
           if (!record || record.pid !== proc.pid || record.session_id !== info.session_id
             || (web && info.engine !== "spidermonkey-worker")) throw new Error("Unexpected development target");
+          retireReady ??= retainReady(ready, record.session_id, proc.pid);
           session = record.session_id;
           feedback = watchProject && info.watch_feedback === true;
           clearTimeout(readyTimer);
@@ -446,10 +528,7 @@ export async function launchProject(options) {
     process.off("SIGTERM", stop);
     stop();
     try {
-      if (session) {
-        const descriptor = readInfo(ready);
-        if (descriptor?.pid === child?.pid && descriptor?.session_id === session) fs.unlinkSync(ready);
-      }
+      retireReady?.();
     } finally {
       unlock();
     }

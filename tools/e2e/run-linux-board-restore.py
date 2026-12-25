@@ -5,6 +5,7 @@ Spec: FTR-ECO-003. Restore only an earlier Board index produced by the real app
 inside run_linux_check's disposable profile. Use no file picker or external feed.
 """
 import hashlib
+from importlib import import_module
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -12,6 +13,8 @@ from xml.etree import ElementTree
 
 from foundation_x11 import FoundationWindow, run_linux_check
 from project_sdk import require, sha256
+
+read_reference_ids = import_module("run-linux-board-references").read_reference_ids
 
 
 def drive(options, env, *, host, cli, storage, no_files, **_):
@@ -50,7 +53,7 @@ def drive(options, env, *, host, cli, storage, no_files, **_):
                 view.click("article-next", "article-body", second)
                 view.click("collect", "board-position", "1 / 2")
                 backup = index.read_bytes()
-                require(json.loads(backup) == [article_id(second), article_id(first)], "Wrong references")
+                read_reference_ids(backup, [article_id(second), article_id(first)], "before restore")
                 view.report["backup"] = sha256(index)
                 view.click("nav-reader", "article-body", second)
                 view.click("article-next", "article-title", "Recent entry")

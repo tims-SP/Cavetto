@@ -31,13 +31,47 @@ JOURNAL = "org.example.journal"
 FIRST = "maple syrup"
 SECOND = "mango cake"
 SEPARATE = "ginger tea"
-DOWNGRADE = "cavetto-dev error: application selection failed: version downgrade or changed release identity"
+DOWNGRADE = "cavetto-dev error: version downgrade or changed release identity"
+# Old receipts predate the typed InstallError propagated through AppError::Trust.
+ARCHIVED_DOWNGRADE = "cavetto-dev error: application selection failed: version downgrade or changed release identity"
 TRIAL_FAILURE = "Trial aborted after denied staged write"
 
 
-def check_downgrade(event, publisher):
+def check_trial_diagnostic(text, app_id, attempted, restored, marker):
+    # Match the host's own failure first. A later publisher exception may
+    # contain arbitrary text, including a second, misleading recovery message.
+    header = f"Cavetto: {app_id} version {attempted} failed to start or closed unexpectedly."
+    action = f"Version {restored} is selected. Open it again from Apps.: "
+    cause = {
+        TRIAL_FAILURE: "Could not open the installed application: Error: " + TRIAL_FAILURE,
+        "No usable frame": "No usable frame. The application update could not be confirmed",
+    }[marker]
+    # Rune may report CPU fallback before the desktop reports a failed frame.
+    lines = text.splitlines()
+    require(lines[-2:] == [header, action + cause] and all(line.startswith("rune: ") for line in lines[:-2]),
+            "unexpected trial failure or recovery")
+
+
+def check_notes_selection(state, release, *, pending):
+    version = 2 if pending else 1
+    require(type(state["version"]) is int and state["version"] == version
+            and type(state["highest"]) is int and state["highest"] == 2
+            and state["installed"] is True and state["enabled"] is True
+            and state["needs_confirmation"] is pending and state["sandbox_retained"] is False
+            and state["revoked_through"] is None, "unexpected Notes trial state")
+    previous = state["previous"]
+    require((type(previous) is int and previous == 1) if pending else previous is None,
+            "unexpected Notes rollback target")
+    require(state["id"] == APP and state["capabilities"] == ["storage.app"]
+            and all(state[key] == release[key] for key in
+                    ("id", "version", "publisher", "digest", "name", "capabilities")),
+            "trial selection differs from the signed Notes release")
+
+
+def check_downgrade(event, publisher, *, archived=False):
     """Match the CLI diagnostic to a lower release and an unchanged retained profile."""
-    require(type(event["exit"]) is int and event["exit"] == 1 and event["reason"] == DOWNGRADE
+    reasons = (DOWNGRADE, ARCHIVED_DOWNGRADE) if archived else (DOWNGRADE,)
+    require(type(event["exit"]) is int and event["exit"] == 1 and event["reason"] in reasons
             and type(event["version"]) is int and event["version"] == 1, "unexpected rejection")
     require(event["before"] == event["after"], "downgrade changed the retained profile")
     for state in (event["before"], event["after"]):
@@ -223,7 +257,7 @@ throw new Error("Trial aborted after denied staged write");
     def command(self, app_id):
         return [self.desktop, "--app", app_id, "--data-dir", self.user]
 
-    def expect_error(self, marker, *, app_id=APP, blank=False, expected_version=None):
+    def expect_error(self, marker, *, app_id=APP, blank=False, trial=None):
         # Use a terminal exactly as an interactive user would. This keeps the
         # expected diagnostic on stderr instead of opening a modal dialog.
         master, terminal = pty.openpty()
@@ -249,12 +283,9 @@ throw new Error("Trial aborted after denied staged write");
             os.set_blocking(master, False)
             text = os.read(master, 65536).decode(errors="replace")
             require(marker in text, f"missing expected diagnostic {marker!r}")
-            if expected_version is not None:
-                lines = text.splitlines()
-                require(any(head.startswith(f"Cavetto: {app_id} version ")
-                            and action.startswith(f"Version {expected_version} is selected.")
-                            for head, action in zip(lines, lines[1:])),
-                        "desktop did not report the recovered selection")
+            if marker == TRIAL_FAILURE or blank:
+                require(trial is not None, "missing trial versions")
+                check_trial_diagnostic(text, app_id, *trial, marker)
             if blank:
                 elapsed = time.monotonic() - start
                 require(elapsed >= 30, "blank launch skipped its trial deadline")
@@ -395,10 +426,9 @@ throw new Error("Trial aborted after denied staged write");
                                 lease_busy=True, exit=code, elapsed_s=round(stopped - started, 3),
                                 close_s=round(stopped - pressed, 3))
             require(stopped - started < 30 and code == 1, "expected trial failure before the deadline")
-            require("No usable frame" in text and f"Cavetto: {JOURNAL} version 5 " in text
-                    and "Version 4 is selected." in text, "missing recovery after early close")
+            check_trial_diagnostic(text, JOURNAL, 5, 4, "No usable frame")
         else:
-            self.expect_error("No usable frame", app_id=JOURNAL, blank=True, expected_version=4)
+            self.expect_error("No usable frame", app_id=JOURNAL, blank=True, trial=(5, 4))
         state = self.manage("status", app_id=JOURNAL)
         require(state["highest"] == 5 and state["version"] == 4
                 and not state["needs_confirmation"], "failed to restore confirmed journal")
@@ -408,7 +438,7 @@ throw new Error("Trial aborted after denied staged write");
             require(reopened["highest"] == 5 and reopened["version"] == 4
                     and not reopened["needs_confirmation"], "reopening lost the version pin")
 
-    def exercise(self):
+    def exercise_trial(self):
         self.initialize()
         with self.serving():
             self.publish(1)
@@ -421,8 +451,21 @@ throw new Error("Trial aborted after denied staged write");
         with self.serving():
             self.publish(2, fail=True)
             self.install(2)
-        self.expect_error(TRIAL_FAILURE, expected_version=1)
+        check_notes_selection(self.manage("status"), self.receipts[2], pending=True)
+        # Opening the store can itself trigger recovery. Require the desktop's
+        # verified fallback diagnostic before any later CLI query or relaunch.
+        self.expect_error(TRIAL_FAILURE, trial=(2, 1))
+        recovered = self.manage("status")
+        check_notes_selection(recovered, self.receipts[1], pending=False)
         self.window("recovered", 1, FIRST)
+        reopened = self.manage("status")
+        check_notes_selection(reopened, self.receipts[1], pending=False)
+        require(reopened == recovered, "reopening changed the recovered selection")
+        self.project.record("trial-recovered", app_id=APP, attempted=2, version=1, highest=2,
+                            attempted_sha256=self.receipts[2]["digest"], signed_sha256=recovered["digest"])
+
+    def exercise(self):
+        self.exercise_trial()
         with self.serving():
             self.publish(3)
             self.install(3)

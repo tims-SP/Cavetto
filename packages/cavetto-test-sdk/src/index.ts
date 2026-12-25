@@ -1,3 +1,21 @@
+/** Read-only cursor; sequence is decimal text to preserve the full u64 watermark. */
+export interface MotionWatchCursor {
+  generationId: string;
+  sequence: string;
+  trackId: string | null;
+  stateDigest: string;
+}
+/** Selection shared by motion comparison and the baseline snapshot. */
+export interface MotionCompareOptions {
+  trackId?: string;
+}
+
+export interface MotionWatchOptions {
+  trackId?: string;
+  after?: MotionWatchCursor;
+  limit?: number;
+}
+
 // Spec: docs/specs/evidence-replay-and-testing.md, docs/specs/dev-runtime-control-plane.md (CON-TEST-CONTROL, CON-TEST-HOOKS-AND-ROUTES, CTR-TEST-RUN-0.1, CTR-DEBUG-FIRST-TEST-0.1)
 /**
  * Unified TypeScript Test SDK client over the single Rust Development Runtime RPC protocol.
@@ -575,13 +593,16 @@ export class CavettoTestSdkClient {
    */
   inspectCatalog() { return this.call("inspect.catalog", {}); }
   /**
-   * Expands an inspection handle.
+   * Expands a generation-scoped inspection handle with bounded, redacted pagination.
    *
-   * @param handleId - Inspection handle id.
+   * @param handleId - Handle from inspect.read or a prior expanded value; invalid after its generation retires.
+   * @param page - Zero-based offset and page size. Runtime defaults to 0/50 and clamps limit to 1..100.
    * @returns The host RPC result envelope.
    * @throws Throws when the HTTP request fails or returns a non-2xx status.
    */
-  inspectExpand(handleId: string) { return this.call("inspect.expand", { handleId }); }
+  inspectExpand(handleId: string, page: { offset?: number; limit?: number } = {}) {
+    return this.call("inspect.expand", { handleId, ...page });
+  }
   /**
    * Grants a capability with the supplied scope.
    *
@@ -654,6 +675,13 @@ export class CavettoTestSdkClient {
   motionSnapshot(filter: Record<string, unknown> = {}) {
     return this.call("motion.snapshot", filter);
   }
+  /** Compare a raw snapshot or successful snapshot response; omit trackId for all tracks. */
+  motionCompare(baseline: RuntimeResponse | Record<string, unknown>, options: MotionCompareOptions = {}) {
+    return this.call("motion.compare", {
+      baseline,
+      ...(options.trackId === undefined ? {} : { trackId: options.trackId }),
+    });
+  }
   /**
    * Queries the motion dependency graph.
    *
@@ -662,6 +690,10 @@ export class CavettoTestSdkClient {
    */
   motionGraph() {
     return this.call("motion.graph", {});
+  }
+  /** Read one cursor page; subsequent polls return only new trace events or changed track state. */
+  motionWatch(options: MotionWatchOptions = {}) {
+    return this.call("motion.watch", { ...options });
   }
   /**
    * Queries recent motion trace records.

@@ -1,0 +1,31 @@
+"""Probe the two distinct attachment entry points against the actual picker and file-drop contracts."""
+U,A,T,K,B,H,P,C,D,W,R,F,V,S=["packages/ui-kit/solid/data_content.tsx","apps/settings-solid/App.tsx","tools/tests/test_settings_solid.mjs","packages/ui-kit/tokens.ts","packages/ui-kit/solid/base.tsx","apps/uikit-showcase/App.tsx","crates/cavetto-spidermonkey/src/picker.rs","crates/cavetto-spidermonkey/src/spidermonkey.rs","packages/cavetto-sdk/src/picker.ts","platforms/web/cavetto-file-drop.js","platforms/web/cavetto-web-runtime.js","tools/tests/test_web_file_drop_wiring.mjs","tools/tests/test_web_file_drop.mjs","docs/product/features/FTR-UIK-006-data-content-components.md"]
+TASKS={}
+def plan(k,g,*parts):TASKS[k]=(5,'M3-PICKER',g,*parts)
+plan('action','对照 Settings 请求、SDK pickText 和实际引擎的参数判定。给出配置文件按钮的诚实可见结果，以及不能承诺的功能。',(A,106,120),(D,52,88),(P,43,75))
+plan('callable','依据实际 Native 调用，比较 payload 被解码的三种方式。现有设置调用会不会获得配置文件名？只分析公开接口与正常响应。',(C,1343,1385),(P,36,61),(A,108,126))
+plan('async','在 SDK 只提供 feed 结果的约束下，判断能否使用 pickText 返回配置文件名。明确是否应新增授权或在示例中显示通道不支持。',(D,1,16),(D,49,86),(A,110,143))
+plan('receiver','对照已有 __cavettoReceive 和 SDK 注册策略，判断直接移植 pickText 是否改变正常拖放。指出互相覆盖的具体前提和避免方式。',(A,120,144),(D,35,87))
+plan('probe','当前设置和能力页调用同一方法。给出两页如何共享探测结果但不共享伪造文件，保持点击只触发一次。',(A,106,151),(A,264,285),(A,342,357))
+plan('preserve','已收到有效拖放后用户再点配置附件，能力不支持时应保留什么？设计可直接在已编译 Settings 内触发的失败对照。',(A,107,144),(A,270,283),(T,10,28))
+plan('message','给出取消、拒绝、未知、无 capability 函数的 UI 预期；禁止把内部对象原样显示、伪装成成功或擅自更换能力。',(A,104,152),(A,340,358),(P,41,65))
+plan('delivery','区分 SDK 返回的文字、文件拖放返回名和字节，以及安装权限公开的最小信息。需要公开展示的事实分别是什么？',(D,1,29),(A,116,142),(R,29,68))
+plan('typed','比较 drop 的 name、bytes、scope 与组件 Props 的职责。用类型范围判断在哪里实现选择状态与主题提示最合适。',(U,58,67),(U,386,402),(A,113,143),(S,10,28))
+plan('navigation','追踪从 Settings 切到其他 tab 前后再收到交付的状态。列出当前门槛、可丢弃时机和测试所需公开 id。',(A,117,146),(A,224,243),(A,341,357),(R,44,65))
+plan('mount','如何用公开清理动作区分两个设置实例？定义卸载不得移除别的实例接收器的功能断言。',(A,118,145),(R,28,76),(F,134,177))
+plan('unicode','比较宿主交付与应用展示对普通中文、空名、路径分隔符和过长文件名的处理，为单个有效样本和单个拒绝样本选择可观察结果。',(W,96,132),(A,119,134),(F,98,124))
+plan('bounds','根据当前限制列出 0、64KiB 与超限一字节的应用层预期。如何在不产生真实用户文件的情况下验证保留原有名称？',(A,119,144),(W,96,110),(R,28,59))
+plan('filename','判断合法交付的文件名应显示在哪个节点，哪些原始字节不应进入 UI 和日志。提出不依赖私有状态字段的测试。',(U,381,403),(A,120,144),(A,259,282),(F,111,124))
+plan('stale-turn','拖放确认与运行时读取之间可能发生页面变化。对照现有 wiring 测试，指出成功分支与失效分支能证明哪些范围。',(R,29,76),(F,105,165),(F,179,205))
+plan('app-test','现有 wiring 对分派动作使用何种模拟？评估它是否实际触达 Settings 的接收器，给出一条可落地的跨组件合流用例。',(F,1,35),(F,70,124),(T,10,24),(A,119,145))
+plan('disposal','验证隐藏页面、离开拖放区、取消或切换目标时资源是否按约定清理。哪些条件需要浏览器验证？',(W,28,92),(R,40,77),(F,124,175))
+plan('gesture','拖放后尚未点击确认按钮时什么不应发生？如何从合规用户动作而非直接合成回调提取真实验证？',(W,63,136),(F,80,120))
+plan('drop-endpoint','给出绑定真实 drop 接收方所需的 zone、scope、dispatch 及生命周期输入，哪些值当前代码片段还无法提供？不要自行创建虚构标识。',(R,21,78),(W,4,32),(F,65,84))
+plan('busy','根据连续操作的场景，区分 host 忙、请求尚在处理和按钮错误提示。如何避免第二次点击覆盖真实附件？',(A,109,143),(P,50,80),(D,51,84))
+plan('error-fallback','能力入口抛出或返回未定义时，哪些既有操作应当仍能继续？指定一个仅限示例应用层的正反测试。',(A,99,153),(A,269,295),(T,99,132))
+plan('release','把实际宿主支持与 settings 入口做对照。若不改变 file.picker 的契约，哪些增量可以在当前分支闭环？如何命名验证边界？',(P,47,67),(C,1350,1387),(A,109,134),(S,14,30))
+plan('painted','对比原生小按钮和带 theme 的 UI Kit Button。若原图中文本颜色会继承，如何独立判断描边、悬停及焦点反馈是否来自同一配方？',(B,38,78),(K,134,157),(U,382,405),(A,272,281))
+plan('stable','如何在设置页使用语义主题按钮同时兼容旧展示程序未传主题时的布局和事件？指出可复用组件和不能改变的默认入口。',(U,386,402),(H,359,382),(B,37,80),(A,265,280))
+plan('integration','给出一组单一可运行验收，先正常拖放，再显式失败，再切换亮暗和标签并回到设置。所需事件、场景节点和最终结果是什么？',(A,109,146),(A,223,240),(A,270,287),(T,13,34))
+def witness(key):
+    return '项目 6f38e252。真实旧截图显示普通附件文字会跟随卡片颜色。只登记明确的行为缺口，不把文本颜色缺失当作前提。本机查询发现 bindRuntimeFileDrop 只有定义与测试调用。'

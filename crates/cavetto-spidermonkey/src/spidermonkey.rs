@@ -385,9 +385,16 @@ unsafe extern "C" fn track_rejection(
 }
 
 pub(crate) enum Input {
+    #[cfg(not(target_os = "wasi"))]
+    Admission {
+        argument: String,
+        delivery: Box<crate::native::Delivery>,
+    },
     #[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
     PickerEvents(String),
     Events(String),
+    #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+    DependencyEvents(String),
     #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
     CollectGarbage,
     #[cfg(feature = "devtools")]
@@ -570,6 +577,20 @@ pub(super) fn run(
             let install_callback = !state.isolated();
             #[cfg(all(target_os = "wasi", not(feature = "devtools")))]
             let install_callback = state.storage.is_some();
+            #[cfg(not(target_os = "wasi"))]
+            if state.host.as_ref().is_some_and(|host| host.confirmed_install)
+                && api::JS_DefineFunction(
+                    cx,
+                    global,
+                    c"__cavettoReadAdmissionResult".as_ptr(),
+                    Some(read_admission),
+                    1,
+                    0,
+                )
+                .is_null()
+            {
+                return Err(exception(cx));
+            }
             if install_callback
                 && api::JS_DefineFunction(
                     cx,
@@ -1043,7 +1064,26 @@ pub(super) fn run(
                     &payload,
                     result.handle_mut(),
                 )?;
-                Ok(String::new())
+                #[cfg(not(target_os = "wasi"))]
+                let consumed = result.get().is_boolean() && result.get().to_boolean();
+                #[cfg(not(target_os = "wasi"))]
+                let reply = consumed.to_string();
+                #[cfg(target_os = "wasi")]
+                let reply = String::new();
+                Ok(reply)
+            }
+            #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+            Input::DependencyEvents(payload) => {
+                // No Promise jobs or other input are run between these calls.
+                // Late requests stay in the ordinary, unscoped publish path.
+                call(cx, global, c"__cavettoTakeDependencyCalls", "null", result.handle_mut())?;
+                let before = value_string(cx, result.handle())?;
+                call(cx, global, c"__cavettoDispatchEvent", &payload, result.handle_mut())?;
+                let consumed = result.get().is_boolean() && result.get().to_boolean();
+                call(cx, global, c"__cavettoTakeDependencyCalls", "null", result.handle_mut())?;
+                let synchronous = value_string(cx, result.handle())?;
+                serde_json::to_string(&([before, synchronous], consumed))
+                    .map_err(|error| error.to_string())
             }
             #[cfg(feature = "devtools")]
             Input::Evaluate { source, url } => {
@@ -1063,6 +1103,28 @@ pub(super) fn run(
                 result.handle_mut(),
             )
             .and_then(|_| value_string(cx, result.handle())),
+            #[cfg(not(target_os = "wasi"))]
+            Input::Admission { argument, delivery } => {
+                let host = state.host.as_ref().ok_or("missing task recipient")?;
+                let name = c"__cavettoAdmissionAvailable";
+                let mut present = false;
+                // SAFETY: The realm owns the rooted global and context. The
+                // name and boolean output remain live throughout this query.
+                if !unsafe { api::JS_HasOwnProperty(cx, global, name.as_ptr(), &mut present) } {
+                    Err(exception(cx))
+                } else if !present {
+                    Ok("false".into())
+                } else {
+                    host.delivery.set(Some(delivery));
+                    let reply = call(cx, global, name, &argument, result.handle_mut());
+                    // Close before Promise jobs or any later message. Do not
+                    // run application conversion code to get an acknowledgement.
+                    host.delivery.set(None);
+                    reply.map(|_| {
+                        (result.get().is_boolean() && result.get().to_boolean()).to_string()
+                    })
+                }
+            }
             Input::Call { name, argument } => {
                 call(cx, global, name, &argument, result.handle_mut()).and_then(|_| {
                     // Resume a suspended Node timer batch only after the previous
@@ -1248,6 +1310,36 @@ unsafe extern "C" fn emit(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> b
     unsafe { callback(cx, argc, vp, handler) }
 }
 
+#[cfg(not(target_os = "wasi"))]
+// SAFETY: A signed VM registers this native entry with the JSAPI callback ABI.
+// The shared trampoline checks the live context and contains panics.
+unsafe extern "C" fn read_admission(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+    let handler = |state: &State, cx: &mut JSContext, args: &CallArgs| -> Result<(), String> {
+        let host = state.host.as_ref().ok_or("missing application host")?;
+        #[cfg(feature = "devtools")]
+        let paused = state
+            .debug
+            .as_ref()
+            .is_some_and(|debug| debug.is_paused_flag());
+        #[cfg(not(feature = "devtools"))]
+        let paused = false;
+        let payload = if argc == 1 && state.active.get() && !paused {
+            string_arg(cx, args, 0).ok()
+        } else {
+            None
+        };
+        let reply = host.read_delivery(payload.as_deref());
+        // SAFETY: the native call owns this live return slot.
+        let out = unsafe { mozjs::rust::MutableHandle::from_raw(args.rval()) };
+        if !new_js_string(cx, &reply, out) {
+            return Err("cannot encode task result".into());
+        }
+        Ok(())
+    };
+    // SAFETY: JSAPI supplies the context and argument vector for this invocation.
+    unsafe { callback(cx, argc, vp, handler) }
+}
+
 // SAFETY: Registered as `__cavettoCapabilityCall`; SpiderMonkey supplies a live
 // context/argument vector and `callback` catches panics and reports host errors
 // without crossing the C ABI.
@@ -1304,7 +1396,10 @@ unsafe extern "C" fn capability(cx: *mut RawJSContext, argc: u32, vp: *mut Value
                 #[cfg(not(feature = "devtools"))]
                 _state.storage.as_ref(),
             );
-            result.unwrap_or_else(|error| serde_json::json!({"status":"denied", "error":error}))
+            #[cfg(not(target_os = "wasi"))]
+            { super::native::capability_response(&id, result) }
+            #[cfg(target_os = "wasi")]
+            { result.unwrap_or_else(|error| serde_json::json!({"status":"denied", "error":error})) }
         };
         // SAFETY: `args.rval()` is a live output slot for this native call.
         let out = unsafe { mozjs::rust::MutableHandle::from_raw(args.rval()) };
@@ -2002,7 +2097,7 @@ unsafe extern "C" fn structured_clone(cx: *mut RawJSContext, argc: u32, vp: *mut
         )
     }
 }
-#[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+#[cfg(not(target_os = "wasi"))]
 fn new_js_string(cx: &mut JSContext, text: &str, mut out: mozjs::rust::MutableHandleValue) -> bool {
     let units: Vec<u16> = text.encode_utf16().collect();
     // SAFETY: `cx` is live and `units` remains allocated for the call; the
