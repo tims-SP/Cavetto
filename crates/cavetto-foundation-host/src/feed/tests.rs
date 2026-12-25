@@ -835,6 +835,21 @@ fn resource_ids_come_only_from_the_current_confirmed_directory() -> Result<(), S
     app.set_resource_review_available(&mut rt, false)?;
     assert!(app.mounted_http_resource(&rt, reader, &latest).is_err());
     assert!(app.mounted_http_resource(&rt, reader, &restored).is_err());
+    // Repeatedly projecting an unavailable control must keep it closed.
+    app.set_resource_review_available(&mut rt, false)?;
+    assert!(app.feed_state()["resourceReview"].is_null());
+    // If the first activation fails, retry the same value on the live runtime.
+    assert!(app.set_resource_review_available(&mut other, true).is_err());
+    assert!(app.feed_state()["resourceReview"].is_null());
+    app.set_resource_review_available(&mut rt, true)?;
+    let reopened = app.feed_state()["resourceReview"]["sources"][0]["sourceId"]
+        .as_str().ok_or("Reader did not restore subscriptions on retry")?.to_owned();
+    assert_ne!(latest, reopened);
+    assert_eq!(app.mounted_http_resource(&rt, reader, &reopened)?.exact_url(), url);
+    app.set_resource_review_available(&mut rt, true)?;
+    assert_eq!(app.feed_state()["resourceReview"]["sources"][0]["sourceId"], reopened);
+    app.set_resource_review_available(&mut rt, false)?;
+    assert!(app.mounted_http_resource(&rt, reader, &reopened).is_err());
     app.close(&mut rt);
     let mut session = default_sources();
     session.default_feed = false;
