@@ -353,41 +353,94 @@ enum Markup<'a> {
     Ignore,
 }
 
-// Walk either parser's existing tree without recursion. Inline markup does not
-// insert whitespace, while entering and leaving a block separates adjacent runs.
-fn project_text<'a, N: Copy, C: DoubleEndedIterator<Item = N>>(
+// Use the parser's tree directly. One cursor per open element keeps a
+// wide list from putting every sibling on the stack at once. Block edges
+// and whitespace are emitted only when another visible character follows.
+fn project_text<'a, N: Copy, C: Iterator<Item = N>>(
     root: N,
     describe: impl Fn(N) -> Markup<'a>,
     children: impl Fn(N) -> C,
 ) -> String {
     let mut text = String::new();
-    let mut stack = vec![Some(root)];
-    while let Some(entry) = stack.pop() {
-        let Some(node) = entry else {
-            text.push(' ');
-            continue;
-        };
-        match describe(node) {
-            Markup::Text(value) => text.push_str(value),
-            Markup::Ignore | Markup::Element("script" | "style" | "template") => {}
-            Markup::Element(name) => {
-                if matches!(
-                    name,
-                    "address" | "article" | "aside" | "blockquote" | "br" | "caption" | "dd"
-                        | "details" | "dialog" | "div" | "dl" | "dt" | "fieldset" | "figcaption"
-                        | "figure" | "footer" | "form" | "h1" | "h2" | "hgroup" | "legend"
-                        | "search" | "summary"
-                        | "h3" | "h4" | "h5" | "h6" | "header" | "hr" | "li" | "main" | "nav"
-                        | "ol" | "p" | "pre" | "section" | "table" | "td" | "th" | "tr" | "ul"
-                ) {
-                    text.push(' ');
-                    stack.push(None);
+    let mut space = false;
+    let mut stack = Vec::new();
+    let mut current = Some(root);
+    loop {
+        if let Some(node) = current {
+            match describe(node) {
+                Markup::Text(value) => {
+                    for ch in value.chars() {
+                        if ch.is_whitespace() {
+                            space = true;
+                        } else {
+                            if space && !text.is_empty() {
+                                text.push(' ');
+                            }
+                            text.push(ch);
+                            space = false;
+                        }
+                    }
                 }
-                stack.extend(children(node).rev().map(Some));
+                Markup::Ignore | Markup::Element("script" | "style" | "template") => {}
+                Markup::Element(name) => {
+                    let block = matches!(
+                        name,
+                        "address"
+                            | "article"
+                            | "aside"
+                            | "blockquote"
+                            | "br"
+                            | "caption"
+                            | "dd"
+                            | "details"
+                            | "dialog"
+                            | "div"
+                            | "dl"
+                            | "dt"
+                            | "fieldset"
+                            | "figcaption"
+                            | "figure"
+                            | "footer"
+                            | "form"
+                            | "h1"
+                            | "h2"
+                            | "hgroup"
+                            | "legend"
+                            | "search"
+                            | "summary"
+                            | "h3"
+                            | "h4"
+                            | "h5"
+                            | "h6"
+                            | "header"
+                            | "hr"
+                            | "li"
+                            | "main"
+                            | "nav"
+                            | "ol"
+                            | "p"
+                            | "pre"
+                            | "section"
+                            | "table"
+                            | "td"
+                            | "th"
+                            | "tr"
+                            | "ul"
+                    );
+                    space |= block;
+                    stack.push((children(node), block));
+                }
             }
         }
+        let Some((siblings, block)) = stack.last_mut() else {
+            return text;
+        };
+        current = siblings.next();
+        if current.is_none() {
+            space |= *block;
+            stack.pop();
+        }
     }
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn plain(input: &str) -> String {
@@ -650,6 +703,42 @@ fn foundation_channel(title: String, articles: Vec<RawArticle>) -> Result<Channe
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn markup_streams_unicode_spaces_and_inline_runs_in_reading_order() {
+        for (body, expected) in [
+            (" 甲<b>乙</b>　<i>丙\u{a0}</i>丁 ", "甲乙 丙 丁"),
+            ("A<p><b>B</b>C</p>D<br/>E", "A BC D E"),
+            ("A<i> </i><b>\t</b>C<em>D</em>", "A CD"),
+            ("a<template>missing</template>b<!--hidden-->c", "abc"),
+            ("<div>a<p>b</p>c</div>d", "a b c d"),
+        ] {
+            let atom = format!(
+                r#"<feed><entry><content type="xhtml"><div>{body}</div></content></entry></feed>"#
+            );
+            let rss = format!("<rss><channel><item><description><![CDATA[{body}]]></description></item></channel></rss>");
+            for input in [atom.as_bytes(), rss.as_bytes()] {
+                let local = read_local_feed(input).unwrap();
+                let subscribed = parse_foundation("snapshot", input).unwrap();
+                assert_eq!(local.stories, subscribed.stories);
+                assert_eq!(local.stories[0].text, expected);
+                assert_eq!(local.stories[0].id, digest(expected.as_bytes()));
+            }
+        }
+    }
+
+    #[test]
+    fn xhtml_uses_summary_after_blank_content_and_keeps_a_wide_list_in_order() {
+        let items = (0..2048).map(|index| index.to_string()).collect::<Vec<_>>();
+        let html = format!("<ul><li>{}</li></ul>", items.join("</li><li>"));
+        let input = format!(
+            r#"<feed><entry><id>today</id><content type="xhtml"><div> <p> </p></div></content>
+            <summary type="xhtml"><div>{html}</div></summary></entry></feed>"#
+        );
+        let feed = read_local_feed(input.as_bytes()).unwrap();
+        assert_eq!(feed.stories[0].id, "today");
+        assert_eq!(feed.stories[0].text, items.join(" "));
+    }
 
     #[test]
     fn markup_preserves_disclosure_and_form_boundaries() {
