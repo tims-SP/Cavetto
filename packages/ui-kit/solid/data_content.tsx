@@ -59,7 +59,12 @@ interface TraceSpan {
 }
 interface TraceProps extends BaseProps { spans?: readonly TraceSpan[] | undefined; }
 interface MessageProps extends BaseProps { author?: unknown; text?: unknown; }
-interface AttachmentProps extends BaseProps { label?: unknown; fileName?: unknown; onPick?: (() => unknown) | undefined; }
+interface AttachmentProps extends BaseProps {
+  label?: unknown;
+  fileName?: unknown;
+  theme?: "dark" | "light" | undefined;
+  onPick?: (() => unknown) | undefined;
+}
 
 /** UI Kit primitive for the `ScrollArea` component. */
 export function ScrollArea(props: ScrollAreaProps) {
@@ -390,11 +395,18 @@ export function MessageScroller(props: ScrollAreaProps) {
 export function Attachment(props: AttachmentProps) {
   return (
     <row id={props.id} gap={6} align="center">
-      <button size="sm" variant="outline" onClick={() => props.onPick?.()}>
-        {props.label || "Attach File"}
-      </button>
+      <Show when={props.theme} fallback={
+        <button size="sm" variant="outline" onClick={() => props.onPick?.()}>
+          {props.label || "Attach File"}
+        </button>
+      }>
+        <Button id={props.id ? props.id + "-pick" : undefined} theme={props.theme}
+          size="sm" variant="outline" onClick={() => props.onPick?.()}>
+          {props.label || "Attach File"}
+        </Button>
+      </Show>
       <Show when={props.fileName}>
-        <label fontSize={12}>{props.fileName}</label>
+        <label id={props.id ? props.id + "-name" : undefined} fontSize={12}>{props.fileName}</label>
       </Show>
     </row>
   );

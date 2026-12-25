@@ -13,10 +13,83 @@ try {
  await fs.writeFile(entry,`import '${repo}/apps/settings-solid/main.tsx';import {auditPage} from '${repo}/apps/settings-solid/App.tsx';import {getRoot,findById,getText} from '${repo}/shared/scene.js';globalThis.__L79={auditPage,gridHeader:()=>findById(getRoot(),"audit-table").children.find(n=>n.name==="row").attrs,node:id=>{const node=findById(getRoot(),id);return node?{attrs:node.attrs,text:getText(node)}:null;}};`);
  const result=await build({entryPoints:[entry],write:false,bundle:true,platform:"neutral",format:"iife",conditions:["development","browser","module","default"],define:{"process.env.NODE_ENV":'"development"'},plugins:[solidPlugin(false,repo+"/renderers/solid.js")]});
  const code=result.outputFiles[0].text,checks=[];
- for(const field of ['endpoint','environment','telemetry','autoRetry','reset','auditPagination']){
+ for(const field of ['endpoint','environment','telemetry','autoRetry','reset','auditPagination','attachment']){
   let state={};const ctx={console,setTimeout,clearTimeout,queueMicrotask,Promise,performance,TextEncoder,Uint8Array,ArrayBuffer,process:{env:{NODE_ENV:'development'}},cavettoEmit:()=>{},__cavettoInspectorPublish:(_module,value)=>{state=value;}};ctx.globalThis=ctx;ctx.self=ctx;vm.createContext(ctx);vm.runInContext(code,ctx);
   const settle=async()=>{await new Promise(r=>setTimeout(r,10));await ctx.__cavettoTick?.();};await settle();const event=async(id,type='click',extra={})=>{assert.ok(ctx.__L79.node(id),id+' exists');ctx.__cavettoDispatchEvent({publicId:id,eventType:type,...extra});await settle();};
   try{
+   if (field === 'attachment') {
+     const node = ctx.__L79.node;
+     const pick = 'attach-file-btn-pick';
+     const status = () => node('attachment-status')?.text;
+     const file = () => node('attach-file-btn-name')?.text;
+     const drop = name => ctx.__cavettoReceive({ type: 'file.drop', name, bytes: [123, 125] });
+     let calls = 0;
+     let response = 'denied';
+     ctx.__cavettoCapabilityCall = (capability, action) => {
+       calls++;
+       assert.equal(capability, 'file.picker');
+       assert.equal(action, 'pick');
+       return { status: response };
+     };
+     await event('main-tabs-capabilities');
+     assert.equal(drop('inactive.json'), 'false');
+     await event('pick-file-cap-btn');
+     assert.equal(calls, 1);
+     assert.match(node('cap-status-label').text, /denied/);
+     await event('main-tabs-settings');
+     assert.doesNotMatch(node('attach-file-btn').text, /config-backup\.json/);
+     assert.equal(file(), undefined);
+     assert.match(status(), /denied/);
+     assert.equal(drop('配置.json'), 'true');
+     await settle();
+     assert.equal(status(), undefined);
+     assert.equal(file(), '配置.json');
+
+     const palette = () => {
+       const attrs = node(pick).attrs;
+       const template = node('theme-toggle-btn').attrs;
+       for (const key of ['color', 'borderColor', 'borderWidth', 'stateRecipes']) {
+         assert.ok(attrs[key], key);
+         assert.deepEqual(attrs[key], template[key], key);
+       }
+       return attrs.color;
+     };
+     const dark = palette();
+     await event('theme-toggle-btn');
+     assert.notEqual(palette(), dark);
+     for (const [value, message] of [
+       ['denied', /denied/], ['unsupported', /unavailable/], ['busy', /busy/],
+       ['pending', /Waiting/], ['cancelled', /cancelled/], ['selected', /No file/],
+     ]) {
+       response = value;
+       const before = calls;
+       await event(pick);
+       assert.equal(calls, before + 1);
+       assert.match(status(), message);
+       assert.equal(file(), '配置.json');
+       assert.equal(drop(''), 'false');
+       assert.match(status(), message);
+     }
+     ctx.__cavettoCapabilityCall = () => { throw Error('unexpected host error'); };
+     await event(pick);
+     assert.equal(status(), 'Could not open the file picker.');
+     delete ctx.__cavettoCapabilityCall;
+     await event(pick);
+     assert.match(status(), /unavailable/);
+     await event('main-tabs-capabilities');
+     await event('pick-file-cap-btn');
+     await event('main-tabs-settings');
+     await event('theme-toggle-btn');
+     assert.equal(palette(), dark);
+     assert.equal(file(), '配置.json');
+     assert.equal(drop('next.json'), 'true');
+     await settle();
+     assert.equal(file(), 'next.json');
+     assert.equal(status(), undefined);
+     assert.equal(state.saveState, 'idle');
+     checks.push({field, passed: true, calls});
+     continue;
+   }
    if (field === 'endpoint') {
      const calendar = () => ctx.__L79.node('schedule-calendar').attrs;
      const month = ctx.__L79.node('schedule-calendar-month').text;

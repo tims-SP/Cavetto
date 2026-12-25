@@ -62,6 +62,7 @@ export default function App() {
   const [selectedEnv, setSelectedEnv] = createSignal("staging");
   const [selectedDay, setSelectedDay] = createSignal(4);
   const [attachmentName, setAttachmentName] = createSignal("");
+  const [pickerNotice, setPickerNotice] = createSignal("");
   const [capStatus, setCapStatus] = createSignal("unprobed");
   const [page, setPage] = createSignal(1);
   const [sortAsc, setSortAsc] = createSignal(true);
@@ -108,13 +109,32 @@ export default function App() {
   }
 
   function handlePickAttachment() {
-    if (typeof globalThis.__cavettoCapabilityCall === "function") {
-      const res = globalThis.__cavettoCapabilityCall("file.picker", "pick", {});
-      setCapStatus(res?.status || "invoked");
+    // The capability probe reports status only. A validated delivery owns the filename.
+    let status: string | undefined;
+    try {
+      status = globalThis.__cavettoCapabilityCall?.("file.picker", "pick", {})?.status;
+    } catch {
+      status = "error";
     }
-    setAttachmentName("config-backup.json");
+    switch (status) {
+      case "denied": setPickerNotice("File access was denied."); break;
+      case "busy": setPickerNotice("The file picker is busy. Try again."); break;
+      case "pending": setPickerNotice("Waiting for a file selection."); break;
+      case "cancelled":
+      case "canceled": setPickerNotice("File selection cancelled."); break;
+      case "error": setPickerNotice("Could not open the file picker."); break;
+      case "unsupported":
+      case undefined:
+        status = "unsupported";
+        setPickerNotice("File selection is unavailable on this host.");
+        break;
+      default:
+        status = "unknown";
+        setPickerNotice("No file was received.");
+    }
+    setCapStatus(status);
     solidFlush();
-    syncInspector({ attachmentName: "config-backup.json" });
+    syncInspector();
   }
 
   function receiveAttachment(message: unknown): string {
@@ -127,6 +147,7 @@ export default function App() {
         !message.bytes.length || message.bytes.length > 64 * 1024 ||
         message.bytes.some(byte => !Number.isInteger(byte) || byte < 0 || byte > 255)) return "false";
 
+    setPickerNotice("");
     setAttachmentName(message.name);
     solidFlush();
     return "true";
@@ -274,11 +295,15 @@ export default function App() {
                 />
                 <Attachment
                   id="attach-file-btn"
+                  theme={theme()}
                   label="Attach Config"
                   fileName={attachmentName()}
                   onPick={handlePickAttachment}
                 />
               </row>
+              <Show when={pickerNotice()}>
+                <label id="attachment-status" color={t().mutedForeground}>{pickerNotice()}</label>
+              </Show>
               <Show when={saveState() === "fault"}>
                 <Alert id="save-fault-alert" theme={theme()} variant="destructive" title="Transient Save Failure">
                   <label id="fault-msg">Temporary I/O timeout — click Retry Save to recover.</label>
