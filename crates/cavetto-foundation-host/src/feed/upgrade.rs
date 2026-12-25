@@ -1,6 +1,6 @@
 //! A capability change is a separate, opt-in update to the host-bound role.
 //! It must never replace a signed VM artifact or infer permission from its ID.
-use super::{Core, Feed, InstallReview, Runtime, Source, Subject, Workspace, DENIED, READER};
+use super::{Action, Core, Feed, InstallReview, Runtime, Source, Subject, Workspace, DENIED, READER};
 use crate::{bundled_manifest, provider_access::ProviderAccess, sha256_hex, storage, Mounted};
 use cavetto_core::package::{Manifest, ResourceReview};
 
@@ -34,7 +34,70 @@ pub(super) fn local_files(core: &Core, owner: &Subject) -> bool {
     matches!(owner.version(), 2 | 3) && matches_role(core, owner, owner.version())
 }
 
+/// The confirmation must name the exact transition reviewed by the user.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Gesture {
+    ReviewFiles,
+    ConfirmFiles,
+    ReviewResources,
+    ConfirmResources,
+    Cancel,
+}
+
+impl Gesture {
+    pub(super) fn binding(action: &Action) -> Option<(Self, &'static str)> {
+        Some(match action {
+            Action::ReviewFeedUpdate {} => (Self::ReviewFiles, "reader-feed-upgrade"),
+            Action::ConfirmFeedUpdate {} => (Self::ConfirmFiles, "reader-feed-confirm"),
+            Action::ReviewSubscriptionUpdate {} => (Self::ReviewResources, "reader-subscriptions-upgrade"),
+            Action::ConfirmSubscriptionUpdate {} => (Self::ConfirmResources, "reader-subscriptions-confirm"),
+            Action::CancelFeedUpdate {} => (Self::Cancel, "reader-feed-cancel"),
+            _ => return None,
+        })
+    }
+}
+
 impl Workspace {
+    pub(super) fn can_update_resources(&self) -> bool {
+        self.feed.resources.available() && self.dashboard.provider_management()
+            && matches!(self.feed.source, Source::Welcome | Source::Local)
+            && self.apps[&READER].subject.version() == 2
+            && self.reader_installation().is_some()
+    }
+
+    pub(super) fn accepts_upgrade(&self, gesture: Gesture) -> bool {
+        let review = self.feed.review.as_ref();
+        match gesture {
+            Gesture::ReviewFiles => review.is_none() && self.can_upgrade_reader(),
+            Gesture::ReviewResources => review.is_none() && self.can_update_resources(),
+            Gesture::ConfirmFiles => {
+                review.is_some_and(|r| r.status().version == Some(1))
+                    && (self.can_upgrade_reader() || self.dashboard.android_connections())
+            }
+            Gesture::ConfirmResources => {
+                review.is_some_and(|r| r.status().version == Some(2)) && self.can_update_resources()
+            }
+            Gesture::Cancel => review.is_some(),
+        }
+    }
+
+    pub(super) fn apply_upgrade(&mut self, runtime: &mut Runtime, gesture: Gesture) -> Result<(), String> {
+        match gesture {
+            Gesture::ReviewFiles | Gesture::ReviewResources => self.review_reader(),
+            Gesture::ConfirmFiles if !self.can_upgrade_reader() => {
+                self.feed.review = None;
+                self.feed.status =
+                    Some("File selection is unavailable. Review the update again later.".into());
+                self.refresh_reader_appearance(runtime)?;
+                self.publish(runtime)?;
+                return Err(DENIED.into());
+            }
+            Gesture::ConfirmFiles | Gesture::ConfirmResources => self.upgrade_reader(runtime)?,
+            Gesture::Cancel => self.feed.dismiss(),
+        }
+        Ok(())
+    }
+
     pub(super) fn reader_installation(&self) -> Option<InstallReview> {
         let owner = &self.apps[&READER].subject;
         let record = self.core.review_installation(ROLE).ok()??;
@@ -49,7 +112,7 @@ impl Workspace {
         .then_some(record)
     }
 
-    pub(super) fn review_reader(&mut self) {
+    fn review_reader(&mut self) {
         self.feed.review = self.reader_installation();
         self.feed.status = self
             .feed
@@ -58,7 +121,7 @@ impl Workspace {
             .then(|| "Reader changed. Reopen Cavetto to check its current version.".into());
     }
 
-    pub(super) fn upgrade_reader(&mut self, runtime: &mut Runtime) -> Result<(), String> {
+    fn upgrade_reader(&mut self, runtime: &mut Runtime) -> Result<(), String> {
         let expected = self.feed.review.take().ok_or(DENIED)?;
         if self.reader_installation().as_ref() != Some(&expected) {
             self.feed.status = Some("Reader changed. Reopen Cavetto before updating.".into());
@@ -124,7 +187,7 @@ impl Workspace {
         let mut articles =
             storage::parse_feed(include_str!("../../../../apps/foundation/welcome.xml"))?;
         let mut feed = Feed::new(true);
-        feed.native_review = self.feed.native_review;
+        feed.resources = self.feed.resources.for_next_generation();
         feed.restore(&self.core, &subject, &mut articles);
         if feed.source == self.feed.source && feed.digest == self.feed.digest {
             feed.revision = self.feed.revision;

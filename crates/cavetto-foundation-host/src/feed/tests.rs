@@ -378,7 +378,7 @@ fn ios_reader_cancel_error_retry_and_retirement() -> Result<(), String> {
     })?;
     assert_eq!(app.feed_state()["canOpen"], true);
     assert_eq!(app.feed_state()["opml"]["available"], false);
-    assert!(!app.accepts_feed_intent(Intent::OpenOpml));
+    assert!(!app.accepts_feed_intent(&Intent::OpenOpml));
     for attempt in 0..3 {
         let click = request(&mut app, &mut rt, "reader-open-feed", "open_feed")?;
         app.apply_feed_request(&mut rt, click.clone())?;
@@ -404,7 +404,7 @@ fn ios_reader_cancel_error_retry_and_retirement() -> Result<(), String> {
     }
     assert_eq!(begins.load(Ordering::SeqCst), 3);
     app.core.gateway(&owner)?.set_os_denied(owner.generation(), "file.picker", true)?;
-    assert!(!app.accepts_feed_intent(Intent::Open));
+    assert!(!app.accepts_feed_intent(&Intent::Open));
     assert_eq!(app.feed_state()["canOpen"], false);
     app.close(&mut rt);
     Ok(())
@@ -520,6 +520,12 @@ fn only_exact_legacy_reader_uses_two_distinct_confirmed_gestures_to_upgrade() ->
         "reader-feed-confirm",
         "confirm_feed_update",
     )?;
+    // Keep the caller and painted revision valid, but try the other transition.
+    let mut wrong = stale.clone();
+    let (gesture, _) = upgrade::Gesture::binding(&Action::ConfirmSubscriptionUpdate {}).unwrap();
+    wrong.intent = Intent::Install(gesture);
+    assert!(app.apply_feed_request(&mut rt, wrong).is_err());
+    assert_eq!(app.feed.review.as_ref().unwrap().status().version, Some(1));
     let cancel = request(
         &mut app,
         &mut rt,
@@ -860,6 +866,12 @@ fn optional_subscription_upgrade_keeps_local_data_but_never_grants_a_read() -> R
     let open = review(&mut app, &mut rt)?;
     app.apply_feed_request(&mut rt, open)?;
     let stale = confirm(&mut app, &mut rt)?;
+    // Keep the caller and painted revision valid, but try the other transition.
+    let mut wrong = stale.clone();
+    let (gesture, _) = upgrade::Gesture::binding(&Action::ConfirmFeedUpdate {}).unwrap();
+    wrong.intent = Intent::Install(gesture);
+    assert!(app.apply_feed_request(&mut rt, wrong).is_err());
+    assert_eq!(app.feed.review.as_ref().unwrap().status().version, Some(2));
     app.feed.opml.preview(br#"<opml><body><outline text="News" xmlUrl="https://example.org/new"/></body></opml>"#)?;
     let preview = app.feed_state()["opml"]["preview"].clone();
     assert!(preview.is_object());
@@ -960,7 +972,7 @@ fn save_busy_projection_preserves_source_and_permission() -> Result<(), String> 
     assert_eq!(busy["saveBusy"], true);
     assert_eq!(busy["pending"], false);
     assert_eq!(busy["canOpen"], before["canOpen"]);
-    assert!(!app.accepts_feed_intent(Intent::Open));
+    assert!(!app.accepts_feed_intent(&Intent::Open));
     app.active_task = None;
     assert_eq!(app.feed_state(), before);
     app.feed.dismiss();
@@ -995,7 +1007,7 @@ fn native_feed_selection_does_not_require_provider_management_ui() -> Result<(),
     })?;
     assert!(app.core.library_support(&app.apps[&READER].subject).map_err(|error| format!("{error:?}"))?.select_file);
     assert_eq!(app.feed_state()["canOpen"], true);
-    assert!(app.accepts_feed_intent(Intent::Open));
+    assert!(app.accepts_feed_intent(&Intent::Open));
     assert!(!app.can_upgrade_reader());
     app.set_desktop_context(&mut rt, DesktopContext {
         platform: "android".into(),
@@ -1004,7 +1016,7 @@ fn native_feed_selection_does_not_require_provider_management_ui() -> Result<(),
         ..Default::default()
     })?;
     assert_eq!(app.feed_state()["canOpen"], false);
-    assert!(!app.accepts_feed_intent(Intent::Open));
+    assert!(!app.accepts_feed_intent(&Intent::Open));
     Ok(())
 }
 

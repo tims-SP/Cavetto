@@ -35,21 +35,15 @@ enum Source {
     Unavailable,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 enum Intent {
-    Review,
-    Confirm,
-    ReviewUpdate,
-    ConfirmUpdate,
-    Cancel,
+    Install(upgrade::Gesture),
+    Resource(resources::Request),
     Open,
     OpenOpml,
     ConfirmOpml,
     CancelOpml,
     ExportOpml,
-    ReviewHttp(Target),
-    Site(Target, bool),
-    StopRead(Target),
 }
 
 /// A one-use intent bound to one live Reader and one painted revision. Only
@@ -60,30 +54,6 @@ pub struct FeedRequest {
     caller: Subject,
     revision: u64,
     payload: Value,
-}
-
-impl FeedRequest {
-    /// Requested change to display in the native site's own confirmation UI.
-    pub fn site_change(&self) -> Option<bool> {
-        if let Intent::Site(_, allow) = self.intent { Some(allow) } else { None }
-    }
-
-    /// The currently displayed read to cancel. Cannot approve a read.
-    pub fn cancel_read(&self) -> Option<&str> {
-        if matches!(self.intent, Intent::StopRead(_)) {
-            return self.payload["request"].as_str();
-        }
-        None
-    }
-
-    pub(super) fn http_review(&self) -> Option<(Target, &Subject, u64, &str)> {
-        let (target, id) = match self.intent {
-            Intent::ReviewHttp(target) | Intent::Site(target, _) => (target, self.payload.as_str()?),
-            Intent::StopRead(target) => (target, self.payload["source"].as_str()?),
-            _ => return None,
-        };
-        Some((target, &self.caller, self.revision, id))
-    }
 }
 
 impl std::fmt::Debug for FeedRequest {
@@ -129,9 +99,7 @@ pub(super) struct Feed {
     #[cfg(all(test, target_os = "linux"))]
     android_picker_ready: Option<bool>,
     review: Option<InstallReview>,
-    native_review: bool,
-    registrations: Option<Vec<cavetto_core::execution::RegisteredHttpResource>>,
-    transfer: resources::Transfer,
+    resources: resources::State,
     status: Option<Status>,
     opml: opml::Opml,
     opening_opml: bool,
@@ -158,9 +126,7 @@ impl Feed {
             #[cfg(all(test, target_os = "linux"))]
             android_picker_ready: None,
             review: None,
-            native_review: false,
-            registrations: None,
-            transfer: resources::Transfer::default(),
+            resources: resources::State::default(),
             status: None,
             opml: opml::Opml::default(),
             opening_opml: false,
@@ -176,12 +142,11 @@ impl Feed {
     }
 
     pub(super) fn busy(&self) -> bool {
-        self.selecting() || self.review.is_some() || self.transfer.busy()
+        self.selecting() || self.review.is_some() || self.resources.busy()
     }
 
     pub(super) fn dismiss(&mut self) {
-        if self.transfer.busy() {
-            self.transfer.reset();
+        if self.resources.dismiss_active() {
             return;
         }
         self.request = None;
@@ -340,35 +305,6 @@ impl Workspace {
         self.can_select_feed()
     }
 
-    /// Advertise an independent, native one-read confirmation control.
-    /// This grants no access. When the control goes away, retire any
-    /// outstanding review of the optional installation immediately.
-    ///
-    /// # Errors
-    /// Propagates failures publishing the change to the mounted generation.
-    pub fn set_resource_review_available(
-        &mut self,
-        runtime: &mut Runtime,
-        available: bool,
-    ) -> Result<(), String> {
-        if self.feed.native_review == available {
-            return Ok(());
-        }
-        self.feed.native_review = available;
-        if !available && self.feed.review.as_ref().is_some_and(|r| r.status().version == Some(2)) {
-            self.feed.review = None;
-        }
-        self.refresh_reader_appearance(runtime)?;
-        self.publish(runtime)
-    }
-
-    fn can_update_resources(&self) -> bool {
-        self.feed.native_review && self.dashboard.provider_management()
-            && matches!(self.feed.source, Source::Welcome | Source::Local)
-            && self.apps[&READER].subject.version() == 2
-            && self.reader_installation().is_some()
-    }
-
     fn can_upgrade_reader(&self) -> bool {
         if self.feed.source != Source::Legacy {
             return false;
@@ -425,7 +361,7 @@ impl Workspace {
         state
     }
 
-    fn accepts_feed_intent(&self, intent: Intent) -> bool {
+    fn accepts_feed_intent(&self, intent: &Intent) -> bool {
         self.reader_active()
             && !self.saving()
             && self.picker.is_none()
@@ -433,22 +369,13 @@ impl Workspace {
             && !self.feed.selecting()
             && !self.access.reviewing()
             && self.apps[&READER].subject.is_live()
-            && (!self.feed.transfer.busy() || matches!(intent, Intent::StopRead(_)))
+            && (!self.feed.resources.busy() || matches!(intent, Intent::Resource(r) if r.cancels_read()))
             && match intent {
                 Intent::Open => self.feed.review.is_none() && self.can_open_feed(),
-                Intent::ReviewHttp(_) | Intent::Site(..) | Intent::StopRead(_) =>
-                    !self.feed.session_only() && self.feed.review.is_none(),
+                Intent::Resource(_) => !self.feed.session_only() && self.feed.review.is_none(),
                 Intent::OpenOpml | Intent::ConfirmOpml | Intent::CancelOpml | Intent::ExportOpml =>
                     self.feed.review.is_none() && self.can_select_feed(),
-                Intent::Review => self.feed.review.is_none() && self.can_upgrade_reader(),
-                Intent::ReviewUpdate => self.feed.review.is_none() && self.can_update_resources(),
-                Intent::ConfirmUpdate => self.feed.review.as_ref().is_some_and(|r| r.status().version == Some(2))
-                    && self.can_update_resources(),
-                Intent::Cancel => self.feed.review.is_some(),
-                Intent::Confirm => {
-                    self.feed.review.as_ref().is_some_and(|r| r.status().version == Some(1))
-                        && (self.can_upgrade_reader() || self.dashboard.android_connections())
-                }
+                Intent::Install(gesture) => self.accepts_upgrade(*gesture),
             }
     }
 
@@ -458,73 +385,12 @@ impl Workspace {
         event: &HostEvent,
         action: &Action,
     ) -> Result<Option<FeedRequest>, String> {
-        let online = match action {
-            Action::ReviewSubscription { source_id }
-            | Action::ReviewSubscriptionSite { source_id, .. }
-            | Action::RefreshSubscription { source_id }
-            | Action::RevokeSubscription { source_id } => Some((source_id, None)),
-            Action::ConfirmSubscription { source_id, review_id } => {
-                Some((source_id, Some(review_id)))
-            }
-            Action::CancelSubscriptionRefresh { source_id, request_id } => {
-                Some((source_id, Some(request_id)))
-            }
-            _ => None,
-        };
         let resource_button;
-        let (intent, button) = if let Some((source_id, operation_id)) = online {
-            if owner != READER
-                || !self.reader_active()
-                || self.feed.session_only()
-                || !self.apps[&READER].subject.is_live()
-                || source_id.is_empty()
-                || operation_id.is_some_and(String::is_empty)
-                || event.event_type != "click"
-                || event.phase != EventPhase::Target
-                || event.origin_node_id.is_some()
-            {
-                return Err(DENIED.into());
-            }
-            // The VM can ask for a prompt. Follow-up IDs and their actions
-            // belong to the trusted receiver, even if JS knows a review ID.
-            if !matches!(action, Action::ReviewSubscription { .. }
-                | Action::ReviewSubscriptionSite { .. } | Action::CancelSubscriptionRefresh { .. }) {
-                return Err(ONLINE_UNAVAILABLE.into());
-            }
-            let reader = &self.apps[&READER];
-            let registered = self
-                .core
-                .registered_http_resource(
-                    &reader.subject,
-                    source_id.parse().map_err(|_| ONLINE_UNAVAILABLE)?,
-                )
-                .map_err(|_| ONLINE_UNAVAILABLE)?;
-            if registered.id().to_string() != *source_id {
-                return Err(DENIED.into());
-            }
-            let (intent, suffix) = match action {
-                Action::ReviewSubscriptionSite { allow, .. }
-                    if self.directory_resource(source_id) => {
-                    let site = self.core.gateway(&reader.subject)?
-                        .review_http_site(reader.subject.generation(), registered.exact_url())
-                        .map_err(|_| ONLINE_UNAVAILABLE)?;
-                    if site.allowed() == *allow { return Err(DENIED.into()); }
-                    (Intent::Site(reader.target, *allow), "site")
-                }
-                Action::CancelSubscriptionRefresh { request_id, .. }
-                    if self.feed.transfer.reading(source_id, request_id) =>
-                        (Intent::StopRead(reader.target), "cancel"),
-                Action::ReviewSubscription { .. } => {
-                    // A read always needs an existing site grant and a separate
-                    // native confirmation. Preflight never submits a request.
-                    drop(self.core.review_http_read(&reader.subject, registered.exact_url())
-                        .map_err(|_| ONLINE_UNAVAILABLE)?);
-                    (Intent::ReviewHttp(reader.target), "review")
-                }
-                _ => return Err(ONLINE_UNAVAILABLE.into()),
-            };
-            resource_button = format!("reader-online-{source_id}-{suffix}");
-            (intent, resource_button.as_str())
+        let (intent, button) = if let Some((request, id)) = self.resource_request(owner, event, action)? {
+            resource_button = id;
+            (Intent::Resource(request), resource_button.as_str())
+        } else if let Some((gesture, button)) = upgrade::Gesture::binding(action) {
+            (Intent::Install(gesture), button)
         } else {
             match action {
                 Action::OpenFeed {} => (Intent::Open, "reader-open-feed"),
@@ -532,11 +398,6 @@ impl Workspace {
                 Action::ConfirmOpml { .. } => (Intent::ConfirmOpml, "reader-confirm-opml"),
                 Action::CancelOpml {} => (Intent::CancelOpml, "reader-cancel-opml"),
                 Action::ExportOpml { .. } => (Intent::ExportOpml, "reader-export-opml"),
-                Action::ReviewFeedUpdate {} => (Intent::Review, "reader-feed-upgrade"),
-                Action::ConfirmFeedUpdate {} => (Intent::Confirm, "reader-feed-confirm"),
-                Action::ReviewSubscriptionUpdate {} => (Intent::ReviewUpdate, "reader-subscriptions-upgrade"),
-                Action::ConfirmSubscriptionUpdate {} => (Intent::ConfirmUpdate, "reader-subscriptions-confirm"),
-                Action::CancelFeedUpdate {} => (Intent::Cancel, "reader-feed-cancel"),
                 _ => return Ok(None),
             }
         };
@@ -552,7 +413,7 @@ impl Workspace {
             )
             || node.name != "button"
             || node.attrs.get("disabled").and_then(Value::as_bool) == Some(true)
-            || !self.accepts_feed_intent(intent)
+            || !self.accepts_feed_intent(&intent)
         {
             return Err(DENIED.into());
         }
@@ -561,8 +422,6 @@ impl Workspace {
             payload:match action {
                 Action::ConfirmOpml {token,catalog} => json!({"token":token,"catalog":catalog}),
                 Action::ExportOpml {name} => json!({"name":name}),
-                Action::ReviewSubscription { source_id } | Action::ReviewSubscriptionSite { source_id, .. } => json!(source_id),
-                Action::CancelSubscriptionRefresh { source_id, request_id } => json!({"source":source_id,"request":request_id}),
                 _ => Value::Null,
             },
             intent,
@@ -572,7 +431,7 @@ impl Workspace {
 
     fn begin_feed_selection(&self, request: &FeedRequest) -> Result<Selection, LibraryError> {
         #[cfg(any(target_os = "ios", test))]
-        if let (Intent::Open, Some(begin)) = (request.intent, &self.feed.ios_picker) {
+        if let (Intent::Open, Some(begin)) = (&request.intent, &self.feed.ios_picker) {
             // Dispatch advanced the Workspace once. Rune still owns the clicked frame.
             let painted = request.revision.checked_sub(1).ok_or(LibraryError::Denied)?;
             return begin(&self.core, &request.caller, painted).map(Selection::Reader);
@@ -597,7 +456,7 @@ impl Workspace {
     ) -> Result<(), String> {
         if request.revision != self.scene.revision()
             || request.caller != self.apps[&READER].subject
-            || !self.accepts_feed_intent(request.intent)
+            || !self.accepts_feed_intent(&request.intent)
         {
             return Err(DENIED.into());
         }
@@ -629,21 +488,8 @@ impl Workspace {
                 let dir=self.core.data_dir(&request.caller)?;
                 if let Err(error)=self.feed.opml.export(&dir,&self.core,request.payload["name"].as_str().ok_or(DENIED)?) {self.feed.opml.fail(error);}
             }
-            Intent::Review | Intent::ReviewUpdate => self.review_reader(),
-            Intent::ConfirmUpdate => self.upgrade_reader(runtime)?,
-            Intent::Confirm => {
-                if !self.can_upgrade_reader() {
-                    self.feed.review = None;
-                    self.feed.status =
-                        Some("File selection is unavailable. Review the update again later.".into());
-                    self.refresh_reader_appearance(runtime)?;
-                    self.publish(runtime)?;
-                    return Err(DENIED.into());
-                }
-                self.upgrade_reader(runtime)?;
-            }
-            Intent::Cancel => self.feed.dismiss(),
-            Intent::ReviewHttp(_) | Intent::Site(..) | Intent::StopRead(_) => return Err(DENIED.into()),
+            Intent::Install(gesture) => self.apply_upgrade(runtime, gesture)?,
+            Intent::Resource(_) => return Err(DENIED.into()),
         }
         self.refresh_reader_appearance(runtime)?;
         self.publish(runtime)

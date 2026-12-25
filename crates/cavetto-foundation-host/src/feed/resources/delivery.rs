@@ -31,20 +31,20 @@ struct Active {
 }
 
 #[derive(Default)]
-pub(in crate::feed) struct Transfer {
+pub(super) struct Transfer {
     active: Option<Active>,
     declined: Option<String>,
     last: Option<(String, String, &'static str)>,
 }
 
 impl Transfer {
-    pub(in crate::feed) fn reset(&mut self) {
+    pub(super) fn reset(&mut self) {
         *self = Self::default();
     }
-    pub(in crate::feed) fn busy(&self) -> bool {
+    pub(super) fn busy(&self) -> bool {
         self.active.is_some()
     }
-    pub(in crate::feed) fn reading(&self, id: &str, request: &str) -> bool {
+    pub(super) fn reading(&self, id: &str, request: &str) -> bool {
         self.active
             .as_ref()
             .is_some_and(|a| a.id == id && a.token == request && a.expected.is_some())
@@ -104,7 +104,7 @@ impl Workspace {
     }
 
     pub(super) fn transfer_current(&self, rt: &Runtime) -> bool {
-        let Some(active) = &self.feed.transfer.active else {
+        let Some(active) = &self.feed.resources.transfer.active else {
             return true;
         };
         let mounted = &self.apps[&READER];
@@ -130,6 +130,7 @@ impl Workspace {
             && self.transfer_current(rt)
             && self
                 .feed
+                .resources
                 .transfer
                 .active
                 .as_ref()
@@ -151,12 +152,13 @@ impl Workspace {
         if self.apps[&READER].target == target
             && self
                 .feed
+                .resources
                 .transfer
                 .active
                 .as_ref()
                 .is_some_and(|a| a.id == id && a.token == token)
         {
-            self.feed.transfer.reset();
+            self.feed.resources.transfer.reset();
             self.refresh_reader_appearance(rt)?;
             self.publish(rt)?;
         }
@@ -186,7 +188,7 @@ impl Workspace {
         let gateway = self.core.gateway(&owner)?;
         let revision = gateway.permissions().grant_revision();
         let matches = |token: &str, reading: bool| {
-            self.feed.transfer.active.as_ref().is_some_and(|a| {
+            self.feed.resources.transfer.active.as_ref().is_some_and(|a| {
                 a.id == id
                     && a.registration.exact_url() == registered.exact_url()
                     && a.owner == owner
@@ -196,8 +198,8 @@ impl Workspace {
             })
         };
         match event {
-            Open(token) if !token.is_empty() && !self.feed.transfer.busy() => {
-                self.feed.transfer = Transfer {
+            Open(token) if !token.is_empty() && !self.feed.resources.transfer.busy() => {
+                self.feed.resources.transfer = Transfer {
                     active: Some(Active {
                         id: id.into(),
                         registration: registered,
@@ -213,13 +215,13 @@ impl Workspace {
             }
             // Applying a site decision can itself advance the grant revision.
             Close(token, approved) if matches(token, false) => {
-                self.feed.transfer.active = None;
-                self.feed.transfer.declined = (!approved).then(|| id.to_owned());
+                self.feed.resources.transfer.active = None;
+                self.feed.resources.transfer.declined = (!approved).then(|| id.to_owned());
             }
             Reading(token, request)
                 if matches(token, false) && !request.is_empty() && self.transfer_current(rt) =>
             {
-                let pending = self.feed.transfer.active.as_ref().ok_or(UNAVAILABLE)?;
+                let pending = self.feed.resources.transfer.active.as_ref().ok_or(UNAVAILABLE)?;
                 let url = pending.registration.exact_url();
                 if !gateway
                     .review_http_site(owner.generation(), url)
@@ -228,19 +230,19 @@ impl Workspace {
                     return Err(UNAVAILABLE.into());
                 }
                 let (digest, _) = self.resource_snapshot(url, &pending.lease)?;
-                let pending = self.feed.transfer.active.as_mut().ok_or(UNAVAILABLE)?;
+                let pending = self.feed.resources.transfer.active.as_mut().ok_or(UNAVAILABLE)?;
                 pending.token = request.into();
                 pending.expected = Some(digest);
             }
             Cancel(request) if matches(request, true) => {
-                self.feed.transfer.active = None;
-                self.feed.transfer.last = Some((id.into(), request.into(), "cancelled"));
+                self.feed.resources.transfer.active = None;
+                self.feed.resources.transfer.last = Some((id.into(), request.into(), "cancelled"));
             }
             Finish(request, response) if matches(request, true) && self.transfer_current(rt) => {
                 let success =
                     response.is_some_and(|r| self.persist_delivery(rt, target, r).is_ok());
-                self.feed.transfer.active = None;
-                self.feed.transfer.last = Some((
+                self.feed.resources.transfer.active = None;
+                self.feed.resources.transfer.last = Some((
                     id.into(),
                     request.into(),
                     if success { "succeeded" } else { "failed" },
@@ -258,7 +260,7 @@ impl Workspace {
         target: Target,
         response: &HttpResponseData,
     ) -> Result<(), String> {
-        let active = self.feed.transfer.active.as_ref().ok_or(UNAVAILABLE)?;
+        let active = self.feed.resources.transfer.active.as_ref().ok_or(UNAVAILABLE)?;
         let url = active.registration.exact_url();
         let expected = active.expected.as_ref().ok_or(UNAVAILABLE)?;
         if response.status != 200
