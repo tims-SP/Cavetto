@@ -113,6 +113,27 @@ class CoreTargetChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "home"):
             capture_operation(proof, "gen-2", set(), "home")
 
+    def test_web_boots_requires_integer_counts_and_finite_times(self):
+        def flow_with(**overrides):
+            boots = [
+                {"instances": 8, "engine": "JavaScript-C153", "nodes": 79, "toHostFrameMs": 0.5}
+                for _ in range(2)
+            ]
+            boots[-1].update(overrides)
+            return {"browser": "chromium", "boots": boots}
+
+        check_web_boots(flow_with(toHostFrameMs=0.25), "development-chromium")
+        for label, field, value in (
+            ("float instances", "instances", 8.0),
+            ("bool nodes", "nodes", True),
+            ("bool time", "toHostFrameMs", True),
+            ("infinite time", "toHostFrameMs", float("inf")),
+            ("NaN time", "toHostFrameMs", float("nan")),
+        ):
+            with self.subTest(label):
+                with self.assertRaises(ValueError):
+                    check_web_boots(flow_with(**{field: value}), "development-chromium")
+
     def test_every_boot_must_match_the_explicit_application_set(self):
         for name, count in (("development-chromium", 2), ("references-chromium", 3), ("signed-chromium", 5)):
             boot = {"instances": 8, "engine": "JavaScript-C153", "nodes": 79, "toHostFrameMs": 300}

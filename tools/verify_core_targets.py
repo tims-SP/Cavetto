@@ -171,8 +171,12 @@ def check_web_boots(flow, name):
     boots = flow["boots"]
     starts = 2 if name.startswith("development-") else 3 if name.startswith("references-") else 5
     require(name.endswith("-" + flow["browser"]) and len(boots) == starts
-            and all(b["instances"] == expected and b["engine"].startswith("JavaScript-C")
-                    and b["nodes"] > 0 and b["toHostFrameMs"] > 0 for b in boots),
+            and all(type(b["instances"]) is int and b["instances"] == expected
+                    and isinstance(b["engine"], str) and b["engine"].startswith("JavaScript-C")
+                    and type(b["nodes"]) is int and b["nodes"] > 0
+                    and type(b["toHostFrameMs"]) in (int, float)
+                    and 0 < b["toHostFrameMs"] < float("inf")
+                    for b in boots),
             f"{name}: expected {expected} live Web instances on every boot")
 
 
