@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise Reader → Board → Files with release applications and real OPFS.
+"""Exercise Reader → Board → Files with release applications and OPFS or IndexedDB.
 
 Run node tools/build.mjs --foundation --profile=release first. This fixture feeds
 normalized Reading Desk articles into the Web coordinator. Iframes supply the
@@ -25,13 +25,15 @@ APPS = ("shell", "shell-deck", "feed-reader", "staging-board", "file-manager",
 ORIGIN = "http://127.0.0.1:18879/"
 
 SCENARIO = r"""
-async ({pins, records, reboot, shellLayout}) => {
+async ({pins, records, reboot, shellLayout, backend}) => {
   const {foundation, openLibrary} = await import("/cavetto-foundation.js");
   const check = (ok, why) => { if (!ok) throw Error(why); };
   const library = await openLibrary();
-  check(library.backend === "OPFS", "OPFS is required for the independent write");
+  check(library.backend === backend, "unexpected browser storage: " + library.backend);
   const surfaces = [];
   const steps = [];
+  const lifecycle = {opened:0, aborted:0, lateEmits:0, lateWakes:0};
+  let closed = false;
   let omitDeckRoute = false;
   let omittedDeckRoute = false;
 
@@ -40,7 +42,10 @@ async ({pins, records, reboot, shellLayout}) => {
     const frame = document.createElement("iframe");
     document.body.append(frame);
     const vm = frame.contentWindow;
-    const surface = {nodes:new Map(), state:null};
+    const lifetime = new AbortController();
+    const surface = {nodes:new Map(), state:null, signal:lifetime.signal};
+    lifecycle.opened++;
+    lifetime.signal.addEventListener("abort", () => lifecycle.aborted++, {once:true});
     const mounted = surfaces[owner] ??= [];
     mounted.push(surface);
     const {nodes} = surface;
@@ -48,6 +53,7 @@ async ({pins, records, reboot, shellLayout}) => {
     let batches = [];
     let revision = 0;
     vm.cavettoEmit = raw => {
+      if (lifetime.signal.aborted) { lifecycle.lateEmits++; return; }
       const batch = JSON.parse(raw).filter(([op, , attr, value]) => {
         if (!omitRoute || op !== "attr" || attr !== "id" || value !== "nav-apps") return true;
         omittedDeckRoute = true;
@@ -74,13 +80,17 @@ async ({pins, records, reboot, shellLayout}) => {
     }
     return {
       initial:result(),
-      close() {
+      signal:lifetime.signal,
+      close(reason) {
+        if (lifetime.signal.aborted) return;
+        lifetime.abort(reason);
         const index = mounted.indexOf(surface);
         if (index !== -1) mounted.splice(index, 1);
         frame.remove();
       },
       fitsMailbox:() => true,
       dispatch(input) {
+        check(!lifetime.signal.aborted, "dispatch to retired application");
         if (input.message) {
           if (input.message.type === "state") surface.state = input.message.value;
           return result(vm.__cavettoReceive(input.message));
@@ -101,8 +111,9 @@ async ({pins, records, reboot, shellLayout}) => {
     return {...await response.json(), builtinIntegrity:pins[name]};
   }
 
+  const wake = () => { if (closed) lifecycle.lateWakes++; };
   const host = await foundation({...await bundle("shell.js"), feed:records, feedSource:"welcome"},
-    open, () => {}, () => {}, {bundle});
+    open, wake, () => {}, {bundle});
   let turn = host.initial;
   const state = owner => surfaces[owner][0].state;
 
@@ -163,6 +174,39 @@ async ({pins, records, reboot, shellLayout}) => {
   const read = async path => new TextDecoder().decode(await library.readHome(path));
   const journal = () => library.read("last-save.json", null);
   const shell = () => library.read("shell.json", null);
+  async function editOriginal() {
+    // Change only the synthetic output, independently of the Cavetto writer.
+    if (backend === "OPFS") {
+      let directory = await navigator.storage.getDirectory();
+      for (const part of ["cavetto-foundation", "home", "Documents"]) {
+        directory = await directory.getDirectoryHandle(part);
+      }
+      const file = await directory.getFileHandle(filename);
+      const writer = await file.createWritable();
+      await writer.write(edited);
+      await writer.close();
+      return;
+    }
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open("cavetto-foundation");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction("files", "readwrite");
+        const request = tx.objectStore("files").openCursor(original);
+        request.onsuccess = () => {
+          if (!request.result) return tx.abort();
+          request.result.update(new TextEncoder().encode(edited).buffer);
+        };
+        tx.oncomplete = resolve;
+        tx.onabort = () => reject(tx.error ?? Error("missing original export"));
+      });
+    } finally {
+      db.close();
+    }
+  }
   function selected() {
     check(text(2, "board-title") === article.reader.title, "wrong article on Board");
   }
@@ -197,7 +241,7 @@ async ({pins, records, reboot, shellLayout}) => {
         "reset changed a separate workspace preference");
       await openBoard();
       selected();
-      return {reboot, steps, skin:state(0).skin, resetPersisted:true};
+      return {reboot, steps, lifecycle, skin:state(0).skin, resetPersisted:true};
     }
 
     await click(4, "nav-reader");
@@ -216,13 +260,15 @@ async ({pins, records, reboot, shellLayout}) => {
     omitDeckRoute = true;
     await expectRefused(clickEvent(0, "skin-deck"), "Incompatible workspace skin");
     omitDeckRoute = false;
-    check(omittedDeckRoute && surfaces[0].length === 1 && surfaces[0][0] === originalShell,
+    check(omittedDeckRoute && surfaces[0].length === 1 && surfaces[0][0] === originalShell &&
+      !originalShell.signal.aborted,
       "the rejected candidate replaced the original Shell");
     check(state(0).skin === "rows" && JSON.stringify(await preference()) === originalPreference,
       "missing route changed the active layout or its preference");
     selected();
     await click(0, "skin-deck");
-    check(state(0).skin === "deck" && surfaces[0][0] !== originalShell, "Shell was not replaced");
+    check(state(0).skin === "deck" && surfaces[0][0] !== originalShell &&
+      originalShell.signal.aborted && !surfaces[0][0].signal.aborted, "Shell was not replaced");
     await expectRefused(oldBoardClick, "Stale or mixed surface input");
     selected();
     check((await preference()).skin === "deck", "old input changed the saved layout");
@@ -235,11 +281,12 @@ async ({pins, records, reboot, shellLayout}) => {
     check((await library.read("workspace.json", null))?.theme === "light",
       "reset changed a separate workspace preference");
     check(text(0, "shell-status") === "Shell layout reset", "missing reset confirmation");
-    return {reboot, steps, skin:state(0).skin, staleInputRejected:true,
+    return {reboot, steps, lifecycle, skin:state(0).skin, staleInputRejected:true,
       missingRouteKeptPreference:true, resetClearedPreference:true};
   }
 
   try {
+    check(turn.storage === backend, "host used the wrong browser storage");
     if (shellLayout) return await verifyShellLayout();
     let result;
     let conflict, cancelled;
@@ -261,15 +308,8 @@ async ({pins, records, reboot, shellLayout}) => {
       await click(2, "save-as");
       result = await verifySaved(await save("save-documents"), original);
 
-      // Modify only the synthetic output, through the actual OPFS API.
-      let directory = await navigator.storage.getDirectory();
-      for (const part of ["cavetto-foundation", "home", "Documents"]) {
-        directory = await directory.getDirectoryHandle(part);
-      }
-      const file = await directory.getFileHandle(filename);
-      const writer = await file.createWritable();
-      await writer.write(edited);
-      await writer.close();
+      await editOriginal();
+      check(await read(original) === edited, "external edit was not committed");
       await openBoard();
       await click(2, "save-as");
       conflict = await save("save-documents");
@@ -308,10 +348,17 @@ async ({pins, records, reboot, shellLayout}) => {
         text(0, "skin-switch") === "Sidebar", "columns were not restored");
       check(await read(original) === edited, "retry changed the first output");
     }
-    return {reboot, steps, receipt:result, conflict, cancelled, shell:state(0).skin};
+    return {reboot, steps, lifecycle, receipt:result, conflict, cancelled, shell:state(0).skin};
   } finally {
+    // Closing can synchronously notify the host. A later wake is stale.
     host.close();
+    closed = true;
     library.close?.();
+    await new Promise(requestAnimationFrame);
+    check(lifecycle.opened === lifecycle.aborted && surfaces.every(list => !list.length),
+      "application left mounted after host close");
+    check(!lifecycle.lateEmits, "retired application emitted a late callback");
+    check(!lifecycle.lateWakes, "host was woken after close");
   }
 }
 """
@@ -333,7 +380,7 @@ def articles(source):
     return records
 
 
-def exercise(dist, executable, profile, shell_layout=False):
+def exercise(dist, executable, profile, shell_layout=False, backend="OPFS"):
     bundles = {}
     pins = {}
     for app in APPS:
@@ -368,8 +415,9 @@ def exercise(dist, executable, profile, shell_layout=False):
     records = articles(rss)
     report = {
         "commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
-        "scope": ("release Shell layout, Web coordinator and OPFS using iframe transport" if shell_layout
-                  else "release TS applications, Web coordinator and OPFS using iframe transport"),
+        "scope": (f"release Shell layout, Web coordinator and {backend} using iframe transport" if shell_layout
+                  else f"release TS applications, Web coordinator and {backend} using iframe transport"),
+        "backend": backend,
         "feed_sha256": hashlib.sha256(rss).hexdigest(),
         "coordinator_sha256": hashlib.sha256((ROOT / "platforms/web/cavetto-foundation.js").read_bytes()).hexdigest(),
         "bundles": pins,
@@ -384,11 +432,13 @@ def exercise(dist, executable, profile, shell_layout=False):
             try:
                 report["browser"] = context.browser.version
                 context.route("**/*", serve)
+                if backend == "IndexedDB":
+                    context.add_init_script("Object.defineProperty(navigator.storage,'getDirectory',{value:undefined})")
                 page = context.pages[0]
                 page.on("pageerror", lambda error: errors.append(str(error)))
                 page.goto(ORIGIN)
                 result = page.evaluate(SCENARIO, {"pins": pins, "records": records, "reboot": reboot,
-                                                 "shellLayout": shell_layout})
+                                                 "shellLayout": shell_layout, "backend": backend})
                 assert not errors, errors
                 report["launches"].append(result)
             finally:
@@ -403,10 +453,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dist", type=Path, default=ROOT / "dist")
     parser.add_argument("--executable")
+    parser.add_argument("--storage", choices=("OPFS", "IndexedDB"), default="OPFS")
     parser.add_argument("--shell-layout", action="store_true", help="Check Shell replacement, rejection and reset")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="cavetto-reading-desk-modules-") as profile:
-        print(json.dumps(exercise(args.dist, args.executable, profile, args.shell_layout), indent=2))
+        print(json.dumps(exercise(args.dist, args.executable, profile, args.shell_layout, args.storage), indent=2))
 
 
 if __name__ == "__main__":
