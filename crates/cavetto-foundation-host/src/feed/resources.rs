@@ -15,6 +15,8 @@ use delivery::Transfer;
 #[derive(Default)]
 pub(super) struct State {
     native_review: bool,
+    // An unchanged control still needs publication if the last attempt failed.
+    review_update_pending: bool,
     registrations: Registrations,
     transfer: Transfer,
 }
@@ -205,16 +207,20 @@ impl Workspace {
         available: bool,
     ) -> Result<(), String> {
         if self.feed.resources.native_review == available
+            && !self.feed.resources.review_update_pending
             && !matches!(self.feed.resources.registrations, Registrations::Clearing)
         {
             return Ok(());
         }
         self.feed.resources.native_review = available;
+        self.feed.resources.review_update_pending = true;
         if !available && self.feed.review.as_ref().is_some_and(|r| r.status().version == Some(2)) {
             self.feed.review = None;
         }
         self.refresh_reader_appearance(runtime)?;
-        self.publish(runtime)
+        self.publish(runtime)?;
+        self.feed.resources.review_update_pending = false;
+        Ok(())
     }
 
     pub(crate) fn feed_has_registrations(&self) -> bool {
