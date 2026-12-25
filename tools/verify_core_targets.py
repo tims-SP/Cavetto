@@ -133,7 +133,18 @@ def check_inputs(flow, target, name):
                       "nav-board save-as save-documents").split())
         if signed:
             frames.update({"06-updated", "07-rolled-back", "08-recovered"})
-            steps.extend(["nav-files", "nav-files"])
+            if desktop:
+                failure = flow.get("native_recovery")
+                require(isinstance(failure, dict) and isinstance(failure.get("task"), str)
+                        and re.fullmatch(r"[0-9a-f]{8}", failure["task"])
+                        and failure.get("outcome") == "unknown"
+                        and failure.get("publication_unchanged") is True,
+                        f"{name}: missing interrupted publication evidence")
+                steps.extend(["nav-board", "save-as", "save-documents", "nav-activity",
+                              "activity-follow-" + failure["task"], "activity-open-files",
+                              "nav-files", "nav-activity", "activity-open-files", "nav-files"])
+            else:
+                steps.extend(["nav-files", "nav-files"])
         elif desktop or target == "web":
             frames.add("05-changed")
             steps.append("nav-files")

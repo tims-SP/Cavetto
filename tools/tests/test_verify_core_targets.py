@@ -224,14 +224,18 @@ class CoreTargetChecks(unittest.TestCase):
                  "skin-deck nav-reader article-next article-prev skin-deck nav-board "
                  "skin-switch nav-reader nav-board save-as save-cancel save-as save-documents skin-switch "
                  "nav-reader nav-board save-as skin-switch save-stop nav-board save-as save-documents "
-                 "nav-files nav-files nav-board save-as save-documents nav-board nav-files ").split()
+                 "nav-board save-as save-documents nav-activity activity-follow-1234abcd activity-open-files "
+                 "nav-files nav-activity activity-open-files nav-files nav-board save-as save-documents "
+                 "nav-board nav-files ").split()
         frames = ("00-home 00-apps 00-activity 00-control 00-settings-light motion-turn motion-reverse "
                   "01-reader 02-board 02-deck 03-sidebar 04-picker task-waiting task-cancelled 05-saved "
                   "06-updated 07-rolled-back 08-recovered 09-access-denied").split()
         denied = ["Not allowed", "Not allowed"]
         access = dict(updated=denied, rolled_back=denied, reinstalled=denied,
                       rpc_denied="HOST_ACTION_FAILED", native_presses=[], restored=None)
-        flow = {"captures": dict.fromkeys(frames), "cache_cleanup": "cli", "provider_access": access}
+        recovery = dict(task="1234abcd", outcome="unknown", publication_unchanged=True)
+        flow = {"captures": dict.fromkeys(frames), "cache_cleanup": "cli",
+                "provider_access": access, "native_recovery": recovery}
         for platform, sequence in (("windows", "nav-board save-as save-archive nav-board nav-apps "
                                                "nav-apps nav-apps nav-board nav-files"),
                                    ("macos", "nav-board save-as save-archive nav-board nav-apps "
@@ -240,7 +244,13 @@ class CoreTargetChecks(unittest.TestCase):
             name = "signed-" + platform
             steps = start + sequence.split() + ["nav-board", "board-remove"]
             flow["actions"] = [[key, i] for i, key in enumerate(steps, 1)]
+            for change in (dict(task="1234"), dict(outcome="succeeded"), dict(publication_unchanged=1),
+                           dict(publication_unchanged=False), dict(task="zzzzzzzz")):
+                with self.subTest(change=change), self.assertRaisesRegex(ValueError, "interrupted"):
+                    check_inputs(dict(flow, native_recovery=dict(recovery, **change)), platform, name)
             if platform != "linux":
+                with self.assertRaisesRegex(ValueError, "unexpected input"):
+                    check_inputs(dict(flow, native_recovery=dict(recovery, task="11111111")), platform, name)
                 check_inputs(flow, platform, name)
                 with self.assertRaisesRegex(ValueError, "grant claim"):
                     check_inputs(dict(flow, provider_access=dict(access, restored=denied)), platform, name)
