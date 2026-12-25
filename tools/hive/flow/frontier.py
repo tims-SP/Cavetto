@@ -75,22 +75,36 @@ MIB=1024*1024
 CHECKOUT_MIB=512
 HEADROOM_MIB=960
 
-def disk_budget(c,wanted,root=I):
-    """Account for unmaterialized declarations from every candidate under the writer lock."""
-    have_runs=c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_run'").fetchone()
+def disk_budget(c, wanted, root=I, *, reconnect=()):
+    """Share headroom across fresh reservations and unfinished cold checkouts."""
+    have_runs = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_run'").fetchone()
     if have_runs:
-        pending=c.execute("""SELECT p.name FROM flow_plan p LEFT JOIN flow_run u USING(name)
-            WHERE json_extract(p.spec,'$.mode') IN ('test','acceptance','delivery') AND u.name IS NULL""")
+        pending = c.execute("""SELECT p.name FROM flow_plan p LEFT JOIN flow_run u USING(name)
+            WHERE json_extract(p.spec,'$.mode') IN ('test','acceptance','delivery')
+            AND (u.name IS NULL OR (u.state='open' AND (
+                NOT EXISTS (SELECT 1 FROM flow_node n WHERE n.run=p.name) OR
+                EXISTS (SELECT 1 FROM flow_node n JOIN job j USING(id)
+                        WHERE n.run=p.name AND j.state IN ('ready','waiting','running')))))
+            ORDER BY p.rowid""")
     else:
-        pending=c.execute("""SELECT name FROM flow_plan WHERE json_extract(spec,'$.mode') IN ('test','acceptance','delivery')""")
-    # checkout() only writes this marker when both pinned installs have completed.
-    reserved=sum(not ((root/'plans'/name/'npm-deps').is_file() and
-                 all((checkout_root(root)/name/sub/'node_modules').is_dir() for sub in ('.','tools/node-compat')))
-                 for name, in pending)
-    free=workspace_space(root)//MIB
-    slots=max(0,(free-HEADROOM_MIB)//CHECKOUT_MIB-reserved)
-    return dict(free_mib=free,headroom_mib=HEADROOM_MIB,checkout_mib=CHECKOUT_MIB,
-                reserved=reserved,requested=wanted,admitted=min(wanted,slots))
+        pending = c.execute("""SELECT name FROM flow_plan
+            WHERE json_extract(spec,'$.mode') IN ('test','acceptance','delivery') ORDER BY rowid""")
+    # A restored queue can have a completed build but neither installed tree.
+    # Stable reservation order makes independent foreground selectors agree.
+    trees = checkout_root(root)
+    missing = [name for name, in pending
+               if not ((root/'plans'/name/'npm-deps').is_file() and
+                       all((trees/name/sub/'node_modules').is_dir() for sub in ('.','tools/node-compat')))]
+    free = workspace_space(root)//MIB
+    slots = max(0, (free-HEADROOM_MIB)//CHECKOUT_MIB)
+    available = max(0, slots-len(missing))
+    result = dict(free_mib=free, headroom_mib=HEADROOM_MIB, checkout_mib=CHECKOUT_MIB,
+                  reserved=len(missing), requested=wanted, admitted=min(wanted, available))
+    if reconnect:
+        deferred = set(missing[slots:])
+        result['deferred_space'] = [name for name in reconnect if name in deferred]
+    return result
+
 
 def reserve(registry,revision,base,plans,*,capacity=None):
     """Commit test and review together. Recheck overlap under BEGIN IMMEDIATE."""
@@ -147,7 +161,11 @@ def local_batches(*, width, groups, workers, topics, linux):
     pending = []
     reviews = []
     requested = set(topics)
-    for key in registry.pending(local_only=True):
+    candidates = registry.pending(local_only=True)
+    with snapshot(registry.db) as c:
+        budget = disk_budget(c, 0, reconnect=candidates)
+    deferred = []
+    for key in candidates:
         if len(pending) == groups:
             break
         if not key.startswith('field-' + revision[:10] + '-'):
@@ -167,6 +185,9 @@ def local_batches(*, width, groups, workers, topics, linux):
             if not row or tuple(row) != (review.record(), identity(review.record())):
                 raise Halt('missing or changed paired assessment')
             Registry.check_edges(c, review)
+        if key in budget.get('deferred_space', ()):
+            deferred.append(key)
+            continue
         pending.append(key)
         reviews.append(review.name)
     room = groups - len(pending)
@@ -177,6 +198,9 @@ def local_batches(*, width, groups, workers, topics, linux):
         result['batches'] = []
     if git(N, 'rev-parse', 'HEAD') != revision or git(N, 'status', '--porcelain'):
         raise Halt('candidate moved before dispatch')
+    if deferred:
+        result['deferred_space'] = deferred
+        result.setdefault('capacity', {k:v for k,v in budget.items() if k!='deferred_space'})
     result.update(resuming=pending, fields=pending + result['added'][::2],
                   reviews=reviews + result['added'][1::2])
     return result

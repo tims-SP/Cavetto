@@ -261,6 +261,9 @@ def build(p,*,cache=None):
                 if not audit_proofs(p.name)['passed']:raise Halt('changed field evidence')
                 restore_field(p)
             group=Field(p.name,p.revision,topics=p.topics,linux=p.linux,prepare=not replay,workers=p.workers)
+            if not replay and group.pool.states().get('build')=='done':
+                from field_recovery import recover_bundle
+                recover_bundle(group)
             if replay and (set(group.pool.states().values())!={'done'} or not audit_proofs(p.name)['passed']):
                 raise Halt('incomplete replay')
             if observe:cache.register(p)

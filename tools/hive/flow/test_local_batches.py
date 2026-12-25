@@ -103,3 +103,28 @@ class LocalBatchTests(TestCase):
             self.assertEqual(output.call_args.args[0]['selection']['reserved'],{'M1-CI':[field]})
             self.assertIsNone(output.call_args.args[0]['local'])
             station.assert_not_called()
+
+    def test_space_lost_after_reservation_defers_only_uninstalled_groups(self):
+        first=self.pick()
+        field=first['fields'][0]
+        with patch.object(frontier,'workspace_space',return_value=100):
+            deferred=self.pick()
+            self.assertEqual(deferred['fields'],[])
+            self.assertEqual(deferred['deferred_space'],[field])
+            self.assertFalse(deferred['added'])
+            self.assertEqual(self.registry.pending(),[field])
+        self.assertEqual(self.pick()['resuming'],[field])
+
+    def test_cold_run_has_priority_over_new_work_and_preserves_its_only_slot(self):
+        first=self.pick()
+        field=first['fields'][0]
+        pool=Flow(self.db,field,self.rev,frontier.BASE,{'start':Action(lambda _:Result({}))})
+        pool.add([Spec('start','start')])
+        free=frontier.MIB*(frontier.HEADROOM_MIB+frontier.CHECKOUT_MIB)
+        with patch.object(frontier,'workspace_space',return_value=free):
+            next_run=frontier.local_batches(width=1,groups=2,workers=LIMIT,topics=(),linux=True)
+            self.assertEqual(next_run['resuming'],[field])
+            self.assertFalse(next_run['added'])
+            self.assertEqual(next_run['capacity']['reserved'],1)
+        with patch.object(frontier,'workspace_space',return_value=free-1):
+            self.assertFalse(self.pick()['fields'])
