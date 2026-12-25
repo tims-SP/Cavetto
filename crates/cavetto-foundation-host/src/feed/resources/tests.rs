@@ -158,17 +158,27 @@ fn release_resource_delivery_keeps_verified_pages_and_reopens_without_a_network_
         text(&app, "reader-online-article-body").as_deref(),
         Some("Saved page")
     );
-    let mut partial = fixture("missing");
+    let cache = app.resource_path(url, &app.provider_storage(READER, ())?)?;
+    let saved = std::fs::read(&cache).unwrap();
+    let atom = fixture(
+        r#"<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>a1</id><title type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml">初<b>夏</b>!</div></title><content>Literal �</content></entry></feed>"#,
+    );
+    // The same Atom document succeeds below. Vary one transport field at a time.
+    let mut partial = atom.clone();
     partial.truncated = true;
+    let mut mismatch = atom.clone();
+    mismatch.bytes_read -= 1;
     let mut failed = response.clone();
     failed.status = 404;
     for (token, bad) in [
         ("partial", partial),
+        ("mismatch", mismatch),
         ("error", failed),
         ("invalid", fixture("broken")),
     ] {
         begin(&mut app, &mut rt, token)?;
         app.resource_event(&mut rt, target, &id, Finish(token, Some(&bad)))?;
+        assert_eq!(std::fs::read(&cache).unwrap(), saved, "{token}");
         assert_eq!(
             text(&app, &format!("{prefix}-refresh-state")).as_deref(),
             Some("Refresh failed")
@@ -178,11 +188,6 @@ fn release_resource_delivery_keeps_verified_pages_and_reopens_without_a_network_
             Some("Saved page")
         );
     }
-    let cache = app.resource_path(url, &app.provider_storage(READER, ())?)?;
-    let saved = std::fs::read(&cache).unwrap();
-    let atom = fixture(
-        r#"<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>a1</id><title type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml">初<b>夏</b>!</div></title><content>Literal �</content></entry></feed>"#,
-    );
     begin(&mut app, &mut rt, "blocked")?;
     crate::storage::block_next_replace(&cache);
     app.resource_event(&mut rt, target, &id, Finish("blocked", Some(&response)))?;
