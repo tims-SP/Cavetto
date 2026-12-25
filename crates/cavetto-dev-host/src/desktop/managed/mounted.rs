@@ -2,7 +2,7 @@
 //! both launch identities in memory. A replacement VM never accepts prior
 //! generation IDs from command-line input, script messages or profile data.
 use super::{
-    manager_channel, send_pair, LaunchIdentity, ManagedApp, ManagedAppExit, RetiredLaunch,
+    manager_channel, registration::Registration, LaunchIdentity, ManagedApp, ManagedAppExit, RetiredLaunch,
 };
 use crate::desktop::save_mounts::{DesktopSaveMounts, MountOwner};
 use cavetto_core::{
@@ -12,7 +12,7 @@ use cavetto_core::{
 use cavetto_foundation::{save_mounts::SignedRelease, Workspace};
 use cavetto_spidermonkey::Runtime;
 use sha2::{Digest, Sha256};
-use std::{io, os::unix::net::UnixDatagram, path::Path, process::Command};
+use std::{io, path::Path, process::Command};
 
 struct ReleasePin {
     app: String,
@@ -85,18 +85,6 @@ impl Pins {
     }
 }
 
-fn publish_registration(
-    socket: &UnixDatagram,
-    last: &mut Option<[LaunchIdentity; 2]>,
-    pair: [LaunchIdentity; 2],
-) {
-    // Either application can be replaced while its peer stays live.
-    // Remember only a pair delivered to this launch's private channel.
-    if last.as_ref() != Some(&pair) && send_pair(socket, &pair).is_ok() {
-        *last = Some(pair);
-    }
-}
-
 impl DesktopSaveMounts {
     /// Attach the manager's private output channel to this exact policy.
     ///
@@ -145,8 +133,10 @@ impl DesktopSaveMounts {
             }
             MountOwner::Managed(ref socket) => {
                 let pins = Pins::read(&self)?;
-                let socket = socket.try_clone().map_err(|e| e.to_string())?;
-                let mut last = None;
+                let mut sender = socket
+                    .try_clone()
+                    .and_then(Registration::new)
+                    .map_err(|error| error.to_string())?;
                 workspace.observe_save_registration(move |caller, provider| {
                     let Some(board) = pins.board.bind(caller) else {
                         return;
@@ -155,7 +145,7 @@ impl DesktopSaveMounts {
                     else {
                         return;
                     };
-                    publish_registration(&socket, &mut last, [board, files]);
+                    sender.publish([board, files]);
                 });
             }
         }
@@ -238,45 +228,9 @@ fn wait_for_mounts(mut child: ManagedApp, pins: &Pins) -> io::Result<ManagedAppE
     Ok(ManagedAppExit { status, retired })
 }
 
-#[test]
-fn registration_tracks_both_generations_and_retries_an_unsent_pair() -> io::Result<()> {
-    let identity = |id: &str, generation: &str| LaunchIdentity {
-        app: id.to_owned(),
-        installation: format!("{id}-install"),
-        version: 1,
-        publisher: "1".repeat(64),
-        digest: "2".repeat(64),
-        generation: generation.to_owned(),
-    };
-    let pair = |a: &str, b: &str| {
-        [
-            identity("org.example.board", a),
-            identity("org.example.files", b),
-        ]
-    };
-    let (rx, tx) = UnixDatagram::pair()?;
-    rx.set_nonblocking(true)?;
-    let mut last = None;
-    publish_registration(&UnixDatagram::unbound()?, &mut last, pair("a1", "b1"));
-    assert!(last.is_none());
-    let mut bytes = [0_u8; super::MAX_RECEIPT_BYTES];
-    for (caller, receiver) in [("a1", "b1"), ("a2", "b1"), ("a2", "b2")] {
-        publish_registration(&tx, &mut last, pair(caller, receiver));
-        let len = rx.recv(&mut bytes)?;
-        let [a, b]: [LaunchIdentity; 2] = serde_json::from_slice(&bytes[..len])?;
-        assert_eq!(a.generation, caller);
-        assert_eq!(b.generation, receiver);
-        publish_registration(&tx, &mut last, pair(caller, receiver));
-        assert_eq!(
-            rx.recv(&mut bytes).unwrap_err().kind(),
-            io::ErrorKind::WouldBlock
-        );
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod burst {
+    use super::super::send_pair;
     use super::*;
     use std::time::{Duration, Instant};
 

@@ -23,6 +23,8 @@ mod continuation;
 pub use continuation::SignedTaskPair;
 #[cfg(all(unix, feature = "bundled-desktop"))]
 mod mounted;
+#[cfg(all(unix, feature = "bundled-desktop"))]
+mod registration;
 #[cfg(unix)]
 mod task_binding;
 
