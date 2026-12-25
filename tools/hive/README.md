@@ -1,5 +1,7 @@
 # Cavetto 蜂群
 
+**换机或新会话先读[永久交接入口](docs/handoff/README.md)**。无需旧队列或模型凭据即可读取产品待办、分支关系和历史验收范围。
+
 在当前 Cavetto 工作区内按依赖组织开发、测试与独立复核。队列使用 SQLite 持久化。下面的离线演示不需要 API 密钥、模型服务、Docker 或已有数据库。
 
 [一页清单](docs/checklist/README.md) · [经验与派工模板](docs/README.md) · [调度操作与历史记录](flow/README.md) · [产品工程约定](../../AGENTS.md)

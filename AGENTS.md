@@ -6,6 +6,8 @@ Cavetto 是面向 Windows、Linux、macOS、Android、iOS 和 Web 的轻量应�
 
 新会话、恢复上下文或切换任务时，从仓库根接续工作。
 
+**跨环境接续**。接手项目或恢复蜂群时，先读[永久交接入口](tools/hive/docs/handoff/README.md)，核对目标分支与最新 PR。在 `tools/hive` 运行 `./hive flow plan --json`，按当前提交的产品目录重建待办。先报告未完成、可启动、依赖、待决策和验收缺口。空队列不代表交付完成。不要自动沿用历史授权、截止时间或通过结论。
+
 1. **确认现场**。查 `git status --short --branch`、`git diff --stat` 和 `git diff --cached --stat`，保留已有工作。对照最新目标分支、相关 PR / Issue 的正文、讨论与差异，分清已确认方向、现行契约、实际实现、验证证据和研究候选。未核实处明说，历史待办不自动纳入本次任务。
 2. **定位功能**。读 [README](README.md)、[文档索引](docs/README.md) 和[架构总览](docs/ARCHITECTURE_MAP.zh-CN.md) §1、§2、§4.6。按索引的文章保存示例，用 `tools/docs_catalog.py` 的 `--trace` 查操作、路径或符号，`--context` 查功能验收与状态。无结果或只有历史时查别名、调用点与最近提交。
 3. **联检使用方**。对功能、共享契约和组件分别查 `--impact`。目录只列登记的直接关系，结合总览 §4.6、规范的「必须联检的邻居」和实际读写方，查清谁共享状态、权限、事件或数据格式。消费者的公开行为也变时继续向外查。
