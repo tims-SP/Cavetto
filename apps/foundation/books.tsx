@@ -69,7 +69,16 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
   const tone = () => pageTones[appearance().tone];
   const colors = () => pageColors(appearance().tone, theme());
   const [query, setQuery] = createSignal("");
-  const [search, setSearch] = createSignal<BookSearchState>();
+  // The host retires its read cursor on a publication change. Keep the query,
+  // but never revive the old scan when the same book is reopened.
+  const publication = createMemo(() => {
+    const current = state().current;
+    return current && JSON.stringify([current.id, current.revision]);
+  });
+  const [search, setSearch] = createSignal<BookSearchState | undefined>(() => {
+    publication();
+    return undefined;
+  });
   const [searchError, setSearchError] = createSignal("");
   const [noteEditor, setNoteEditor] = createSignal<{id:string; revision:string; position:number; expected:unknown; draft:string}>();
   const [noteError, setNoteError] = createSignal("");

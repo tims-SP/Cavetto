@@ -957,6 +957,8 @@ console.log("Foundation media control contracts passed");
     within:0, total:18, next:offset + passages.length, nextWithin:0,
     passages:passages.map((text, index) => ({position:offset + index, offset:0, text, end:true}))});
   assert.equal(await books.message("book_passages", response(0, Array<string>(16).fill("not the match"))), true);
+  // A refresh of the same publication must keep the in-flight read.
+  await books.load({...value, current:{...current}, status:"Refreshing"});
   assert.equal(await books.message("book_passages", response(16, ["not this", "hidden phrase only in the final passage"])), true);
   await books.click("book-match-next", {action:"books_locate", id, revision, position:17});
   await books.load({...value, current:{...current, position:17, text:"hidden phrase only in the final passage"}});
@@ -964,6 +966,34 @@ console.log("Foundation media control contracts passed");
   await books.search("book-text-search", "cancelled", 102, {action:"books_cancel_search"});
   assert.equal(await books.message("book_passages", {id, revision, token:1, query:"hidden phrase", offset:16, total:18, passages:["old", "old"]}), false);
   books.clean();
+
+  // The host stops reading on a publication change. Returning to the same
+  // book must not revive the cancelled cursor, even if its last chunk arrives.
+  const other = {...current, id:"a".repeat(16), revision:"a".repeat(64), title:"Other book"};
+  const shelf = [...value.shelf, {id:other.id, name:"other.txt", title:other.title, author:"", passages:18}];
+  for (const next of [other, {...current, revision:"b".repeat(64)}, null]) {
+    const reader = open("books");
+    await reader.load({...value, shelf});
+    await reader.search("book-text-search", "hidden phrase", 101, {action:"books_cancel_search"});
+    await reader.click("book-find-text", {action:"books_search", id, revision, token:1, query:"hidden phrase"});
+    const part = response(0, Array<string>(16).fill("not the match"));
+    const last = response(16, ["not this", "hidden phrase at the end"]);
+    assert.equal(await reader.message("book_passages", part), true);
+    reader.rendered("Searching whole book · 16 / 18");
+    await reader.load({...value, shelf, current:next});
+    assert.equal(await reader.message("book_passages", {id, revision, token:1, query:"hidden phrase",
+      error:"book read unavailable"}), false);
+    await reader.load({...value, shelf});
+    await reader.click("book-search-cancel");
+    assert.equal(await reader.message("book_passages", last), false);
+    await reader.click("book-match-next");
+    await reader.click("book-find-text", {action:"books_search", id, revision, token:2, query:"hidden phrase"});
+    assert.equal(await reader.message("book_passages", {...part, token:2}), true);
+    assert.equal(await reader.message("book_passages", last), false);
+    assert.equal(await reader.message("book_passages", {...last, token:2}), true);
+    await reader.click("book-match-next", {action:"books_locate", id, revision, position:17});
+    reader.clean();
+  }
 }
 
 {

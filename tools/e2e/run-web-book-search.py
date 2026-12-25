@@ -76,7 +76,8 @@ def main():
     adapter = ROOT / "platforms/web/cavetto-foundation.js"
     files = {"library.js":adapter.read_bytes(), "book-search.js":model.read_bytes(),
         "book-context.json":(ROOT / "tests/fixtures/book-context.json").read_bytes()}
-    for name in ("cavetto-video.js", "cavetto-video-static.js"):
+    for name in ("cavetto-video.js", "cavetto-video-static.js",
+                 "cavetto-builtin-access.js", "cavetto-board-item-intake.js"):
         files[name] = adapter.with_name(name).read_bytes()
     report = {"adapter_sha256":hashlib.sha256(files["library.js"]).hexdigest(),
         "model_sha256":hashlib.sha256(files["book-search.js"]).hexdigest(), "cases":[]}
@@ -94,7 +95,11 @@ def main():
             if fallback:
                 page.add_init_script("Object.defineProperty(navigator,'locks',{value:undefined});")
             page.goto("http://127.0.0.1:18876/")
-            report["cases"].append(page.evaluate(SCENARIO))
+            case = page.evaluate(SCENARIO)
+            expected = "IndexedDB" if fallback else "OPFS"
+            if case["backend"] != expected:
+                raise AssertionError(f"Expected {expected}, exercised {case['backend']}")
+            report["cases"].append(case)
             context.close()
         browser.close()
     (args.out / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
