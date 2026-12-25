@@ -7,10 +7,14 @@ stand in for the VM transport. This checks published state, not Rune hit testing
 
 import argparse
 from pathlib import Path
+import sys
 
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+from package_web import MODULES, WEB, read_asset
+
 SCENARIO = r"""
 async ({bundles, backend}) => {
   const {foundation, openLibrary} = await import("/cavetto-foundation.js");
@@ -155,8 +159,8 @@ def main():
                             "manifest": (args.dist / (app + ".js.manifest.json")).read_text(encoding="utf-8")}
                for app in apps}
     origin = "http://127.0.0.1:18876/"
-    modules = {origin + name: (ROOT / "platforms/web" / name).read_bytes()
-               for name in ("cavetto-foundation.js", "cavetto-video.js", "cavetto-video-static.js")}
+    modules = {origin + path.name: read_asset(path)
+               for path in (WEB / f"cavetto-{name}.js" for name in MODULES)}
 
     def serve(route):
         if route.request.url == origin:

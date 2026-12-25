@@ -8,11 +8,12 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import sys
 
 from playwright.sync_api import sync_playwright
 
-ROOT = Path(__file__).resolve().parents[2]
-ADAPTER = ROOT / "platforms/web/cavetto-foundation.js"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from package_web import MODULES, WEB, read_asset
 
 SCENARIO = r"""
 async () => {
@@ -144,116 +145,142 @@ async () => {
     const payload = bytes("retry preserves the original content");
     const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", payload)),
       byte => byte.toString(16).padStart(2, "0")).join("");
+    const originalMove = proto.move;
+    const directoryProto = FileSystemDirectoryHandle.prototype;
+    const originalRemove = directoryProto.removeEntry;
+    const disableMove = () => Object.defineProperty(proto, "move", {configurable:true, value:undefined});
+    const restoreMove = () => {
+      if (moveDescriptor) Object.defineProperty(proto, "move", moveDescriptor);
+      else delete proto.move;
+    };
+    const saveArticle = name => navigator.locks.request(restored.lock, () =>
+      restored.save("Documents", {file:"Documents/" + name, name, sha256:hash, bytes:new Uint8Array(payload)}, () => {}));
     try {
-      for (const fallback of [false, true]) {
-        if (fallback) Object.defineProperty(proto, "move", {configurable:true, value:undefined});
-        for (const publication of fallback ? [false, true] : [false]) {
-          for (const phase of ["create", "write", "close"]) {
-            for (const article of [false, true]) {
-              const leaf = `retry-${saveRecoveryCases++}.txt`;
-              const path = "Documents/" + leaf;
-              let injected = false;
+      const canMove = typeof originalMove === "function";
+      for (const fallback of canMove ? [false, true] : [true]) {
+        if (fallback) disableMove();
+        // Without move the public file is committed at close. With move it
+        // stays in a hidden directory until the move itself succeeds.
+        const phases = ["create", "write", "close", ...(fallback ? [] : ["move"]), "after-commit"];
+        for (const phase of phases) {
+          for (const article of [false, true]) {
+            const leaf = `retry-${saveRecoveryCases++}.txt`;
+            const path = "Documents/" + leaf;
+            const committed = phase === "after-commit";
+            let injected = false;
+            const fail = () => {
+              injected = true;
+              throw Error("injected " + phase + " failure");
+            };
+            if (phase === "move" || (committed && !fallback)) {
+              proto.move = async function(...args) {
+                if (this.name !== leaf) return originalMove.apply(this, args);
+                if (committed) await originalMove.apply(this, args);
+                fail();
+              };
+            } else {
               proto.createWritable = async function(...args) {
-                const target = publication ? this.name === leaf :
-                  (this.name.startsWith(".cavetto-") || this.name === leaf);
-                if (target && !injected && phase === "create") {
-                  injected = true;
-                  throw Error("injected create failure");
-                }
+                if (this.name !== leaf) return originalCreate.apply(this, args);
+                if (phase === "create") fail();
                 const stream = await originalCreate.apply(this, args);
-                if (target && !injected && phase !== "create") {
-                  const method = stream[phase].bind(stream);
-                  stream[phase] = async (...params) => {
-                    if (!injected) {
-                      injected = true;
-                      throw Error("injected " + phase + " failure");
-                    }
-                    return method(...params);
-                  };
-                }
+                const method = committed ? "close" : phase;
+                const original = stream[method].bind(stream);
+                stream[method] = async (...params) => {
+                  if (committed) await original(...params);
+                  fail();
+                };
                 return stream;
               };
-              const saveArticle = () => navigator.locks.request(restored.lock, () =>
-                restored.save("Documents", {file:path, name:leaf, sha256:hash, bytes:new Uint8Array(payload)}, () => {}));
-              if (article) require((await saveArticle()).status === "failed", "failed Article publication was reported successful");
-              else await rejects(() => restored.writeHome(path, payload), "Home first write failure");
-              require(injected, "save failure injection did not run");
-              proto.createWritable = originalCreate;
-              if (article) require((await saveArticle()).status === "saved", "Article retry was blocked by failed first write");
-              else await restored.writeHome(path, payload);
-              require(decoder.decode(await restored.readHome(path)) === decoder.decode(payload), "retry bytes differ");
-              await rejects(() => restored.writeHome(path, bytes("replacement")), "existing file protection");
             }
+            if (article) {
+              const result = await saveArticle(leaf);
+              require(result.status === (committed ? "unknown" : "failed"), "incorrect Article result for " + phase);
+            } else await rejects(() => restored.writeHome(path, payload), "Home first write failure");
+            require(injected, "save failure injection did not run: " + phase);
+            proto.createWritable = originalCreate;
+            if (!fallback) restoreMove();
+            if (!committed) {
+              await rejects(() => documents.getFileHandle(leaf), "failed write left a public file");
+              if (article) require((await saveArticle(leaf)).status === "saved", "Article retry was blocked");
+              else await restored.writeHome(path, payload);
+            } else if (article) {
+              require((await saveArticle(leaf)).status === "conflict", "retry replaced an unacknowledged Article");
+            }
+            await rejects(() => restored.writeHome(path, bytes("replacement")), "existing file protection");
+            require(decoder.decode(await restored.readHome(path)) === decoder.decode(payload), "published bytes differ");
           }
         }
+        const empty = "Documents/preexisting-empty-" + fallback + ".txt";
+        await restored.writeHome(empty, new ArrayBuffer(0));
+        await rejects(() => restored.writeHome(empty, payload), "preexisting empty file");
+        require((await restored.readHome(empty)).byteLength === 0, "existing empty file was replaced");
+        restoreMove();
       }
-      const directoryProto = FileSystemDirectoryHandle.prototype;
-      const originalRemove = directoryProto.removeEntry;
-      try {
-        // A completed fallback publication remains successful even when only
-        // its hidden staging file cannot be removed.
+
+      // The direct writer must try to remove its empty placeholder even when
+      // abort fails. Neither cleanup failure may hide the original write error.
+      disableMove();
+      const leaf = "cleanup-failed-publication.txt";
+      const publication = Error("injected publication failure");
+      let rollbackDenied = false;
+      proto.createWritable = async function(...args) {
+        const stream = await originalCreate.apply(this, args);
+        if (this.name === leaf) {
+          const abort = stream.abort.bind(stream);
+          stream.write = async () => { throw publication; };
+          stream.abort = async () => { await abort(); throw Error("injected abort failure"); };
+        }
+        return stream;
+      };
+      directoryProto.removeEntry = async function(entry, ...args) {
+        if (entry === leaf && this.name === "Documents") {
+          rollbackDenied = true;
+          throw Error("injected rollback failure");
+        }
+        return originalRemove.call(this, entry, ...args);
+      };
+      let failure;
+      try { await restored.writeHome("Documents/" + leaf, payload); }
+      catch (error) { failure = error; }
+      require(rollbackDenied && failure?.cause === publication && failure.cleanupIncomplete === true &&
+        failure.cleanupFailures.some(error => error.step === "abort" && error.message === "injected abort failure"),
+        "cleanup masked the original write failure or skipped public rollback");
+      directoryProto.removeEntry = originalRemove;
+      proto.createWritable = originalCreate;
+      require((await restored.readHome("Documents/" + leaf)).byteLength === 0, "failed rollback exposed partial bytes");
+      await documents.removeEntry(leaf);
+
+      // A successful move stays committed even if the empty staging directory
+      // cannot be removed. The no-move fallback has no staging directory.
+      restoreMove();
+      if (canMove) {
         for (const article of [false, true]) {
           const leaf = `cleanup-success-${article}.txt`;
           const path = "Documents/" + leaf;
-          let denied = false;
+          let denied;
           directoryProto.removeEntry = async function(entry, ...args) {
             if (entry.startsWith(".cavetto-") && this.name === "Documents") {
-              denied = true;
+              denied = entry;
               throw Error("injected temporary cleanup failure");
             }
             return originalRemove.call(this, entry, ...args);
           };
           if (article) {
-            const result = await navigator.locks.request(restored.lock, () =>
-              restored.save("Documents", {file:path, name:leaf, sha256:hash, bytes:new Uint8Array(payload)}, () => {}));
-            require(result.status === "saved", "temporary cleanup hid committed Article result");
+            require((await saveArticle(leaf)).status === "saved", "temporary cleanup hid committed Article result");
           } else await restored.writeHome(path, payload);
           require(denied, "temporary cleanup failure was not injected");
           require(decoder.decode(await restored.readHome(path)) === decoder.decode(payload), "cleanup affected public bytes");
           directoryProto.removeEntry = originalRemove;
-          for await (const [name] of documents.entries()) {
-            if (name.startsWith(".cavetto-")) await documents.removeEntry(name);
-          }
+          await documents.removeEntry(denied);
         }
-        // Failure of public rollback must not mask the write error or prevent
-        // the independent staging cleanup attempt.
-        const leaf = "cleanup-failed-publication.txt";
-        proto.createWritable = async function(...args) {
-          if (this.name === leaf) throw Error("injected publication failure");
-          return originalCreate.apply(this, args);
-        };
-        directoryProto.removeEntry = async function(entry, ...args) {
-          if (entry === leaf) throw Error("injected rollback failure");
-          return originalRemove.call(this, entry, ...args);
-        };
-        let failure;
-        try { await restored.writeHome("Documents/" + leaf, payload); }
-        catch (error) { failure = error; }
-        require(failure instanceof AggregateError &&
-          failure.cause.message === "injected publication failure" &&
-          failure.errors.some(error => error.message === "injected rollback failure"),
-          "cleanup masked the original write failure");
-        for await (const [name] of documents.entries()) {
-          require(!name.startsWith(".cavetto-"), "rollback failure skipped staging cleanup");
-        }
-        directoryProto.removeEntry = originalRemove;
-        proto.createWritable = originalCreate;
-        await documents.removeEntry(leaf);
-      } finally {
-        directoryProto.removeEntry = originalRemove;
-        proto.createWritable = originalCreate;
       }
-      const empty = "Documents/preexisting-empty.txt";
-      await restored.writeHome(empty, new ArrayBuffer(0));
-      await rejects(() => restored.writeHome(empty, payload), "preexisting empty file");
-      require((await restored.readHome(empty)).byteLength === 0, "existing empty file was replaced");
       for await (const [name] of documents.entries()) {
         require(!name.startsWith(".cavetto-"), "failed write left a hidden temporary file");
       }
     } finally {
+      directoryProto.removeEntry = originalRemove;
       proto.createWritable = originalCreate;
-      if (moveDescriptor) Object.defineProperty(proto, "move", moveDescriptor);
-      else delete proto.move;
+      restoreMove();
     }
   }
   const first = "a".repeat(64);
@@ -310,19 +337,24 @@ def main():
     parser.add_argument("--executable", help="optional path to an installed browser")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
-    source = ADAPTER.read_bytes()
-    media = {name: ADAPTER.with_name(name).read_bytes()
-             for name in ("cavetto-video.js", "cavetto-video-static.js", "cavetto-builtin-access.js")}
+    origin = "http://127.0.0.1:18876/"
+    modules = {path.name: read_asset(path)
+               for path in (WEB / f"cavetto-{name}.js" for name in MODULES)}
+    source = modules.pop("cavetto-foundation.js")
     report = {"adapter_sha256": hashlib.sha256(source).hexdigest(),
-              "video_sha256": {n:hashlib.sha256(data).hexdigest() for n,data in media.items()}, "cases": []}
+              "video_sha256": {}, "cases": []}
 
     def serve(route):
-        if route.request.url.endswith("/library.js"):
-            route.fulfill(content_type="text/javascript", body=source)
-        elif (key := route.request.url.rsplit("/", 1)[-1]) in media:
-            route.fulfill(content_type="text/javascript", body=media[key])
-        else:
+        if route.request.url == origin:
             route.fulfill(content_type="text/html", body="<!doctype html><title>Web storage</title>")
+        elif route.request.url == origin + "library.js":
+            route.fulfill(content_type="text/javascript", body=source)
+        elif (key := route.request.url.removeprefix(origin)) in modules:
+            # Keep the existing report key for the modules actually requested.
+            report["video_sha256"][key] = hashlib.sha256(modules[key]).hexdigest()
+            route.fulfill(content_type="text/javascript", body=modules[key])
+        else:
+            route.abort()
 
     with sync_playwright() as playwright:
         browser = getattr(playwright, args.browser).launch(executable_path=args.executable)
@@ -333,7 +365,7 @@ def main():
             page = context.new_page()
             if fallback:
                 page.add_init_script("Object.defineProperty(navigator,'locks',{value:undefined});")
-            page.goto("http://127.0.0.1:18876/")
+            page.goto(origin)
             result = page.evaluate(SCENARIO)
             expected = "IndexedDB" if fallback else "OPFS"
             if result["backend"] != expected:
