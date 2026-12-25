@@ -17,6 +17,20 @@ try {
   let state={};const ctx={console,setTimeout,clearTimeout,queueMicrotask,Promise,performance,TextEncoder,Uint8Array,ArrayBuffer,process:{env:{NODE_ENV:'development'}},cavettoEmit:()=>{},__cavettoInspectorPublish:(_module,value)=>{state=value;}};ctx.globalThis=ctx;ctx.self=ctx;vm.createContext(ctx);vm.runInContext(code,ctx);
   const settle=async()=>{await new Promise(r=>setTimeout(r,10));await ctx.__cavettoTick?.();};await settle();const event=async(id,type='click',extra={})=>{assert.ok(ctx.__L79.node(id),id+' exists');ctx.__cavettoDispatchEvent({publicId:id,eventType:type,...extra});await settle();};
   try{
+   if (field === 'endpoint') {
+     const calendar = () => ctx.__L79.node('schedule-calendar').attrs;
+     const month = ctx.__L79.node('schedule-calendar-month').text;
+     const dark = calendar().background;
+     await event('theme-toggle-btn');
+     assert.notEqual(calendar().background, dark, 'calendar follows the light palette');
+     assert.equal(calendar().background, ctx.__L79.node('schedule-card').attrs.background);
+     await event('schedule-calendar-next');
+     assert.notEqual(ctx.__L79.node('schedule-calendar-month').text, month);
+     await event('theme-toggle-btn');
+     assert.equal(calendar().background, dark);
+     await event('schedule-calendar-prev');
+     assert.equal(ctx.__L79.node('schedule-calendar-month').text, month);
+   }
    if (field === 'auditPagination') {
     // The built-in 60-record sample has no partial or empty page.
     const project = (rows, page) => JSON.parse(JSON.stringify(ctx.__L79.auditPage(rows, page)));

@@ -236,9 +236,10 @@ export default function App() {
         <row gap={12}>
           <column flex={1} gap={10}>
             <Card id="settings-card" theme={theme()} title="Runtime Endpoint" description="Validated via P0 contract + D4 retry">
-              <Field id="endpoint-field" label="API Endpoint URL">
+              <Field id="endpoint-field" theme={theme()} label="API Endpoint URL">
                 <Input
                   id="endpoint-input"
+                  theme={theme()}
                   value={endpoint()}
                   placeholder="https://..."
                   onInput={(v: string) => { const edited = clearSavedOnEdit(v !== endpoint()); setEndpoint(v); syncInspector({ ...edited, endpoint: v }); }}
@@ -247,12 +248,14 @@ export default function App() {
               <row gap={12} align="center">
                 <Checkbox
                   id="telemetry-check"
+                  theme={theme()}
                   label="Emit Structured Evidence"
                   checked={telemetry()}
                   onCheckedChange={(v: boolean) => { const edited = clearSavedOnEdit(v !== telemetry()); setTelemetry(v); syncInspector({ ...edited, telemetry: v }); }}
                 />
                 <Switch
                   id="auto-retry-switch"
+                  theme={theme()}
                   label="Auto Retry"
                   checked={autoRetry()}
                   onCheckedChange={(v: boolean) => { const edited = clearSavedOnEdit(v !== autoRetry()); setAutoRetry(v); syncInspector({ ...edited, autoRetry: v }); }}
@@ -261,6 +264,7 @@ export default function App() {
               <row gap={8} align="center">
                 <Select
                   id="env-select"
+                  theme={theme()}
                   value={selectedEnv()}
                   options={[
                     { value: "staging", label: "Staging" },
@@ -276,7 +280,7 @@ export default function App() {
                 />
               </row>
               <Show when={saveState() === "fault"}>
-                <Alert id="save-fault-alert" variant="destructive" title="Transient Save Failure">
+                <Alert id="save-fault-alert" theme={theme()} variant="destructive" title="Transient Save Failure">
                   <label id="fault-msg">Temporary I/O timeout — click Retry Save to recover.</label>
                 </Alert>
               </Show>
@@ -292,15 +296,14 @@ export default function App() {
               </row>
             </Card>
           </column>
-          <column width={260} gap={10}>
-            <Card id="schedule-card" theme={theme()} title="Maintenance Window">
-              <Calendar
-                id="schedule-calendar"
-                selectedDay={selectedDay()}
-                onSelectDay={(d: number) => { setSelectedDay(d); syncInspector({ selectedDay: d }); }}
-              />
-            </Card>
-          </column>
+          <Card id="schedule-card" theme={theme()} title="Maintenance Window">
+            <Calendar
+              id="schedule-calendar"
+              theme={theme()}
+              selectedDay={selectedDay()}
+              onSelectDay={(d: number) => { setSelectedDay(d); syncInspector({ selectedDay: d }); }}
+            />
+          </Card>
         </row>
       </Show>
 
@@ -353,7 +356,7 @@ export default function App() {
       </Show>
 
       <Show when={saveState() === "saved"}>
-        <Toast id="saved-toast" open={true} title="Settings Saved" description={`Endpoint ${endpoint()} committed.`} />
+        <Toast id="saved-toast" theme={theme()} open={true} title="Settings Saved" description={`Endpoint ${endpoint()} committed.`} />
       </Show>
 
       <Dialog
@@ -366,6 +369,7 @@ export default function App() {
         <row gap={8}>
           <Button
             id="dialog-confirm-btn"
+            theme={theme()}
             variant="destructive"
             onClick={() => {
               setSaveState("idle");
@@ -377,7 +381,7 @@ export default function App() {
           >
             Confirm Reset
           </Button>
-          <Button id="dialog-cancel-btn" variant="outline" onClick={() => setDialogOpen(false)}>
+          <Button id="dialog-cancel-btn" theme={theme()} variant="outline" onClick={() => setDialogOpen(false)}>
             Cancel
           </Button>
         </row>

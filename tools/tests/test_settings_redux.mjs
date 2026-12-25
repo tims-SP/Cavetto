@@ -17,6 +17,21 @@ try {
   const requests=[];const ctx={console,setTimeout,clearTimeout,queueMicrotask,Promise,performance,TextEncoder,Uint8Array,ArrayBuffer,process:{env:{NODE_ENV:'development'}},cavettoEmit:()=>{},__cavettoNetworkRequest:async request=>{requests.push({...JSON.parse(JSON.stringify(request.body)),url:request.url});return {data:{saved:true}};}};ctx.globalThis=ctx;ctx.self=ctx;vm.createContext(ctx);vm.runInContext(code,ctx);
   const settle=async()=>{await new Promise(r=>setTimeout(r,10));await ctx.__cavettoTick?.();};await settle();const state=()=>JSON.parse(ctx.__cavettoReadProviders('settings.redux.runtime')).values;const event=async(id,type='click',extra={})=>{assert.ok(ctx.__L70.node(id),id+' exists');ctx.__cavettoDispatchEvent({publicId:id,eventType:type,...extra});await settle();};
   try{
+   if (field === 'telemetry') {
+     const root = () => ctx.__L70.node('settings-redux-root').attrs;
+     const dark = root().color;
+     assert.ok(dark && dark !== root().background, 'provide a foreground for the Redux heading');
+     for (const mode of ['light', 'dark']) {
+       await event('theme-toggle-btn');
+       assert.equal(root().theme, mode);
+       assert.equal(root().color === dark, mode === 'dark');
+       assert.notEqual(root().color, root().background);
+       for (const id of ['reset-btn', 'race-mode-btn']) {
+         assert.equal(ctx.__L70.node(id).attrs.color, root().color, id + ' follows the active foreground');
+       }
+     }
+     assert.equal(requests.length, 0);
+   }
    if(field==='telemetry'){await event('telemetry-switch');assert.equal(state().telemetryEnabled,false);assert.equal(ctx.__L70.node('telemetry-switch').attrs.checked,false);}
    await event('save-btn');assert.equal(state().saveState,'fault');assert.ok(ctx.__L70.node('retry-save-btn'));assert.equal(requests.length,0);
    await event('retry-save-btn');assert.equal(state().saveState,'saved');assert.ok(ctx.__L70.node('saved-toast'));if(field==='telemetry')assert.equal(requests[0].telemetryEnabled,false);
