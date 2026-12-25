@@ -1,0 +1,9 @@
+#!/bin/bash
+set -euo pipefail
+label="$1"; ref="${2-HEAD}"
+dir="$I/verified/$label"
+git worktree add --quiet --detach "$dir" "$ref"
+cd "$dir"
+git rev-parse HEAD >"$E/freeze-$label.source"
+npm ci --no-fund --no-audit >"$E/freeze-$label.log" 2>&1
+npm ci --no-fund --no-audit --prefix tools/node-compat >>"$E/freeze-$label.log" 2>&1

@@ -1,0 +1,10 @@
+#!/bin/bash
+set -eu
+site=$1 run=$2 case_name=$3;shift 3
+"$I/run" dx mkdir -p "/tmp/$run-tests"
+"$I/run" docker cp "$I/browser/run-web-$case_name.py" "cavetto-p0:/tmp/$run-tests/"
+rc=0
+"$I/run" dx bash -ec 'export PYTHONPATH=/tmp/stage-fresh3/tools/e2e; timeout -k 10s 260s python3 -u -B "/tmp/$2-tests/run-web-$3.py" --site "/tmp/$1" --out "/tmp/$2" --executable /usr/bin/chromium "${@:4}"' -- "$site" "$run" "$case_name" "$@" >"$E/$run.log" 2>&1 ||rc=$?
+tail -3 "$E/$run.log"|cut -c1-168
+"$I/run" docker cp "cavetto-p0:/tmp/$run" "$I/$run" || true
+exit "$rc"

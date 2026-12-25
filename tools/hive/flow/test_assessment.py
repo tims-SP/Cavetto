@@ -1,0 +1,129 @@
+"""Isolated acceptance cases for receipt intake, platform barriers and loading."""
+import unittest,tempfile,json,hashlib
+from pathlib import Path
+from dataclasses import replace
+from unittest.mock import patch
+from station import Plan,Registry
+from graph import Halt,Flow,Action,Spec,Result,identity
+from field_intake import make,source,sample
+from partial_review import subset,assess
+from assessment_gate import complete
+from recipes import followups
+from field_suite import select
+from ledger import snapshot
+
+class AssessmentTest(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root=Path(tmp.name)
+        self.reg=Registry(self.root/'db')
+        self.p=Plan('origin','e'*40,topics=('M8-WINDOWS','M1-RUNE'),base='d'*40)
+        self.reg.put(self.p)
+
+    def proof(self,k,data):
+        t=self.root/'logs'/self.p.name/k
+        t.parent.mkdir(exist_ok=True,parents=True)
+        raw=json.dumps(data).encode()
+        t.write_bytes(raw)
+        return {'path':str(t.relative_to(self.root)),'sha256':hashlib.sha256(raw).hexdigest()}
+
+    def fixture(self,*,drop=(),mismatch=False):
+        cases={}
+        outcomes={}
+        for key,(topic,kind,path) in select(self.p.topics).items():
+            if key in drop:continue
+            skipped=topic=='M8-WINDOWS'
+            verdict='skipped' if skipped else 'passed'
+            outcomes[key]=verdict
+            cases[key]=[dict(path='renamed' if mismatch else path,task=topic,case=key,platform='local',tests=1,
+                         exit=0,skips=int(skipped),verdict=verdict,evidence=self.proof(key,verdict))]
+        ref=self.proof('summary',dict(cases=cases,outcomes=outcomes,revision=self.p.revision,base=self.p.base))
+        payload=dict(evidence=ref,failed=[],skipped=['windows_launcher'],counts=dict(skipped=1,passed=len(cases)-1))
+        return payload
+
+    def test_pinned_scope_cannot_be_expanded_or_swapped(self):
+        p=make('proof',self.p)
+        self.assertEqual(source(p,self.reg).record(),self.p.record())
+        for other in (replace(p,revision='b'*40),replace(p,topics=['M1-PAINT']),replace(p,contract='2'*64)):
+            self.assertRaises(Halt,source,other,self.reg)
+        for other in (replace(p,observation='x'),replace(p,linux=True),replace(p,after=())):
+            self.assertRaises(ValueError,other.record)
+        self.assertRaises(Halt,make,'obs',replace(self.p,topics=()))
+
+    def test_sample_retains_real_line_numbers_and_bounds(self):
+        lines=['blank']*800
+        for n in range(12,795,10):lines[n]='def test_flag_'+str(n)+'():'
+        for n in range(13,796,10):lines[n]='    assert x > 7'
+        out=sample(lines)
+        self.assertTrue(1<len(out)<=52)
+        self.assertTrue(any(i>700 for i in out))
+        self.assertTrue(all(s==lines[i-1] for i,s in out.items()))
+        self.assertLessEqual(len(sample(['z'*250])[1]),138)
+
+    def test_gap_can_feed_read_only_work_but_never_acceptance(self):
+        outcome=self.fixture()
+        f=Flow(self.reg.db,self.p.name,self.p.revision,self.p.base,{'aggregate':Action(lambda _:Result(outcome))})
+        f.add([Spec('summary','aggregate')])
+        f.run()
+        wait=make('full',self.p)
+        self.reg.put(wait)
+        p,parent,facts,ref=assess('observed','origin',self.reg,root=self.root)
+        self.assertEqual(p.topics,['M1-RUNE'])
+        self.assertEqual(set(facts),set(select(p.topics)))
+        self.assertEqual(ref,outcome['evidence'])
+        self.reg.put(p)
+        self.assertEqual(self.reg.blocked(),{'full':{'origin':'incomplete'}})
+        self.assertEqual(self.reg.pending(),['observed'])
+        self.assertRaises(Halt,self.reg.put,replace(self.p,name='down',after=('observed',)))
+        f.pause()
+        self.assertRaises(Halt,assess,'observed','origin',self.reg,root=self.root)
+        self.assertEqual(self.reg.blocked(),{'full':{'origin':'paused'}})
+
+    def test_missing_changed_or_failed_test_gives_no_positive_scope(self):
+        for kw in ({'drop':['rune_dependencies']},{'mismatch':True}):
+            self.assertRaises(ValueError,subset,self.p,self.fixture(**kw),root=self.root)
+        normal=self.fixture()
+        self.assertRaises(Halt,subset,self.p,dict(normal,failed=['surface_effects']),root=self.root)
+        (self.root/'logs/origin/surface_effects').write_text('not the verified log')
+        self.assertRaises(ValueError,subset,self.p,normal,root=self.root)
+
+    def test_audit_must_end_with_a_successful_or_review_only_code(self):
+        folder=self.root/'plan'
+        folder.mkdir()
+        (folder/'work-sha').write_text(self.p.revision)
+        plan='plan '+self.p.base+' -> worktree  0.2s\n'+json.dumps(dict.fromkeys(
+            ('direct','consumers','components','contracts','features','tasks'),[]))
+        (folder/'plan').write_text(plan)
+        header='工作树 '+self.p.revision+' 基线 '+self.p.base+' 0.1 s\n'
+        for line,accepted in [('incomplete',False),('本次检查退出码 3',False),('本次检查退出码 2',True),
+                              ('本次检查退出码 0',True),('isolation incomplete not ok 1\n本次检查退出码 2',False)]:
+            (folder/'audit').write_text(header+line)
+            self.assertEqual(complete(folder,self.p),accepted)
+        for line in ['本次检查退出码 0\ninterrupted','本次检查退出码 0\n本次检查退出码 2','本次检查退出码 20']:
+            (folder/'audit').write_text(header+line)
+            self.assertFalse(complete(folder,self.p))
+        (folder/'audit').write_text(header+'本次检查退出码 2 待人工复核')
+        self.assertTrue(complete(folder,self.p))
+        (folder/'plan').write_text(plan[:-1])
+        self.assertFalse(complete(folder,self.p))
+
+    def test_restart_recovers_existing_child_and_detects_conflict(self):
+        p=replace(self.p,name='local',topics=(),mode='delivery',contract='b'*64)
+        self.reg.put(p)
+        f=Flow(self.reg.db,p.name,p.revision,p.base,{'handoff':Action(lambda _:Result(dict(local='c'*40,merge=False)))})
+        f.add([Spec('publish','handoff')])
+        f.run()
+        child=Plan('local-verify','c'*40,topics=['M1-RUNE'],after=('local',),base=p.base)
+        self.reg.put(child)
+        with patch('station.DB',self.reg.db),patch('recipes.registered',return_value={'local':object()}),\
+             patch('recipes.resolve'),patch('recipes.successor',return_value=child) as successor:
+            seen=set()
+            self.assertEqual(followups(self.reg,['local'],checked=seen),['local-verify'])
+            self.assertEqual(followups(self.reg,['local'],checked=seen),[])
+            self.assertEqual(successor.call_count,1)
+            successor.return_value=replace(child,topics=['M1-SAVE'])
+            self.assertRaises(Halt,followups,self.reg,['local'])
+            errors={}
+            self.assertEqual(followups(self.reg,['local'],errors=errors),[])
+            self.assertEqual(errors,{'local-verify':'Halt'})

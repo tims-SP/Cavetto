@@ -1,0 +1,4 @@
+#!/bin/bash
+set -eu
+for n in native_case native_observe;do "$I/run" docker cp "$I/$n.py" "cavetto-p0:/tmp/$n.py";done
+"$I/run" dx bash -ec 'export RUNE_CPU_FIRST=only VK_DRIVER_FILES=/dev/null; python3 /tmp/native_observe.py --cli target/release/cavetto-dev --task --motion --signed --host target/release/cavetto-dev-host --out target/reports/"$1"/signed-native' -- "$1" >"$E/$1.log" 2>&1

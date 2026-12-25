@@ -1,0 +1,61 @@
+diff --git a/tools/e2e/android_build.py b/tools/e2e/android_build.py
+index 4cff08e0..be2c19c9 100644
+--- a/tools/e2e/android_build.py
++++ b/tools/e2e/android_build.py
+@@ -6,6 +6,7 @@ from pathlib import Path
+ import re
+ import shutil
+ import subprocess
++import sys
+
+ TARGETS = {"arm64-v8a": "aarch64-linux-android", "x86_64": "x86_64-linux-android"}
+ MATRIX = Path(__file__).resolve().parents[1] / "matrix_spec.json"
+@@ -61,7 +62,9 @@ def check_local_build(project: Path, abis: list[str], env: dict[str, str]) -> Bu
+             break
+     if revision != NDK_VERSION:
+         raise RuntimeError(f"expected Android NDK {NDK_VERSION}, found {revision or 'unknown revision'}")
+-    toolchain = ndk / "toolchains/llvm/prebuilt/linux-x86_64"
++    # The macOS NDK uses the same host tag on Intel and Apple Silicon.
++    host = "darwin-x86_64" if sys.platform == "darwin" else "linux-x86_64"
++    toolchain = ndk / "toolchains/llvm/prebuilt" / host
+     libcxx = {}
+     for abi in abis:
+         triple = TARGETS[abi]
+diff --git a/tools/tests/test_android_build_preflight.py b/tools/tests/test_android_build_preflight.py
+index 384a4806..499454e1 100644
+--- a/tools/tests/test_android_build_preflight.py
++++ b/tools/tests/test_android_build_preflight.py
+@@ -19,6 +19,8 @@ with patch.object(sys, "path", [str(E2E), *sys.path]):
+
+ class AndroidBuildPreflightTests(unittest.TestCase):
+     def setUp(self):
++        # Exercise the Linux fixture on any development host.
++        self.enterContext(patch.object(sys, "platform", "linux"))
+         temp = tempfile.TemporaryDirectory()
+         self.addCleanup(temp.cleanup)
+         self.root = Path(temp.name)
+@@ -81,6 +83,24 @@ class AndroidBuildPreflightTests(unittest.TestCase):
+         del self.tools["cargo-ndk"]
+         self.assert_prerequisite_error("missing executable cargo-ndk")
+
++    def test_macos_uses_darwin_prebuilt_for_both_android_targets(self):
++        prebuilt = self.ndk / "toolchains/llvm/prebuilt"
++        darwin = prebuilt / "darwin-x86_64"
++        (prebuilt / "linux-x86_64").rename(darwin)
++        with (
++            patch.object(sys, "platform", "darwin"),
++            patch.object(build.shutil, "which", side_effect=lambda name, **_: self.tools.get(name)),
++            patch.object(build.subprocess, "check_output", return_value=str(self.std)),
++            patch.object(build.subprocess, "run"),
++        ):
++            tools = build.check_local_build(self.project, list(build.TARGETS), self.environment)
++        for abi, triple in build.TARGETS.items():
++            self.assertEqual(tools.libcxx[abi], darwin / "sysroot/usr/lib" / triple / "libc++_shared.so")
++
++    def test_macos_does_not_fall_back_to_linux_compilers(self):
++        with patch.object(sys, "platform", "darwin"):
++            self.assert_prerequisite_error("missing executable API 31 NDK Clang for arm64-v8a")
++
+     def test_wrong_ndk_version_fails_before_writes(self):
+         self.write(self.metadata, "Pkg.Revision = 27.2.12479018")
+         self.assert_prerequisite_error(f"expected Android NDK {build.NDK_VERSION}, found 27.2.12479018")

@@ -1,0 +1,10 @@
+#!/bin/bash
+set -eu
+label=$1;shift
+"$I/run" dx bash -s -- "$@" > "$E/$label.log" 2>&1 <<'INNER'
+set -euo pipefail
+binary=$(cargo test --locked --lib -p cavetto-foundation-host -p cavetto-capability-gateway --features cavetto-capability-gateway/linux-file-portal --no-run --message-format=json-render-diagnostics | python3 -c 'import sys,json;print([d["executable"] for d in map(json.loads,sys.stdin) if d.get("executable") and d["target"]["name"]=="cavetto_foundation_host"][0])')
+export CAVETTO_TEST_VIDEO=/tmp/cavetto-8s.mp4 CAVETTO_TEST_142_DIST=/next/dist CAVETTO_TEST_EDITOR_BOARD_DIST=/next/dist CAVETTO_TEST_SAVE_MOUNTS_DIST=/next/dist CAVETTO_LEGACY_BOOKS_MANIFEST=/tmp/legacy-books/books.debug.js.manifest.json
+cd crates/cavetto-foundation-host
+setpriv --reuid=nobody --regid=nogroup --clear-groups bash -ec 'export HOME=$(mktemp -d) XDG_RUNTIME_DIR=$(mktemp -d) RUNE_CPU_FIRST=only VK_DRIVER_FILES=/dev/null; trap '\''rm -rf "$HOME" "$XDG_RUNTIME_DIR"'\'' EXIT; dbus-run-session -- xvfb-run -a "$@"' -- "$binary" "$@"
+INNER

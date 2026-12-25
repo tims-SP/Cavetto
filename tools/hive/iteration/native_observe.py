@@ -1,0 +1,16 @@
+import sys
+from pathlib import Path
+sys.path.insert(0,'tools/e2e')
+p=Path('tools/e2e/run-foundation-cli.py')
+s='from foundation_task import hold_writer\n'+Path('/tmp/native_case.py').read_text()+'\n'+p.read_text()
+s=s.replace('            interrupt_result()', '''            task_id=interrupt_native_publication(storage, saved,click,node,receipt,until)
+            print("published",len(task_id),flush=True)''')
+s=s.replace('            assert until(receipt) == dict(saved, status="recovered")','''            actual=until(receipt)
+            print("before activity",actual.get('status'),flush=True)
+            click("nav-activity")
+            print("activity",node("activity-result")["name"], flush=True)
+            print("watch",node("activity-watch-update")["name"].replace(task_id[:8],"<task>"),flush=True)
+            click("activity-open-files")
+            print("after",until(receipt)["status"],flush=True)
+            assert until(receipt) == dict(saved,status="recovered")''')
+exec(compile(s,str(p),'exec'))

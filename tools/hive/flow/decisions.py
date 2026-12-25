@@ -1,0 +1,81 @@
+"""Reduce the operator inbox to public facts, independent of free-form agent messages."""
+import re
+from collections import defaultdict
+
+LINKS={
+ 'receipt-q1':'receipt-q2',
+ 'linuxmanager-7231':'linuxmanager-7231-portal','linuxmanager-7231-portal':'manager-review-7231',
+ 'blur-q1-verify':'blur-q1-linux',
+ 'intent-q1':'intent-q2','intent-q2':'intent-q3',
+ 'audit-7231':'audit-7231-r1',
+ 'coverage-r2':'field-r4','board-q1':'board-q3','board-q2':'board-q3','store-q1':'store-q2',
+ 'contrast-r6':'contrast-r6b','audit-r3':'audit-r4','books-q1':'books-q2','books-q2':'books-q3',
+ 'html-q1':'html-q2','preview-q1':'preview-q2','preview-q2':'preview-q3','exports-q1':'exports-q2',
+}
+LABEL={'decision':'需裁决','platform':'待补验','review':'待复核','failed':'未通过','blocked':'阻塞',
+       'pending':'等前置','retry':'自动恢复','paused':'已暂停','history':'有后续'}
+ORDER=list(LABEL)
+TOKEN=re.compile(r'[-.A-Za-z0-9_]{1,80}')
+def safe(value):
+    return isinstance(value,str) and TOKEN.fullmatch(value) and not value.startswith('oc_sk_')
+
+def inbox(data):
+    result=[]
+    groups={g['name']:g for g in data['groups']}
+    head=data['revision']
+    waiting=defaultdict(list)
+    for child,needs in data.get('barriers',{}).items():
+        for name,state in needs.items():
+            if safe(name) and safe(child):waiting[name].append(child)
+    def record(kind,title,text,*,source=None,keys=(),follow=None):
+        name=source['name'] if source else ''
+        if name and not safe(name):return
+        downstream=sorted(set(waiting.get(name,[])))
+        revision=(source.get('outcome',{}).get('commit') or source['revision']) if source else ''
+        keys=[k for k in keys if safe(k)]
+        row=dict(id=(name or 'station')+'.'+kind,stage=kind,title=title,summary=text,
+            label=LABEL[kind],batch=name,revision=revision,keys=sorted(set(keys)),
+            blocked=downstream,current=revision==head,follow=follow)
+        result.append(row)
+    provider=data.get('provider',{})
+    if provider.get('failures'):
+        record('retry','模型通道正在退避','仅允许一次恢复探测，本机检查可以继续。')
+    if data.get('expired'):
+        record('retry','有过期执行租约','下一次领取前检查并收回过期租约。')
+    for name,g in groups.items():
+        state=g['stage'];out=g.get('outcome',{})
+        follow=g.get('supplement') or LINKS.get(name)
+        if follow not in groups or not safe(follow):follow=None
+        if follow:
+            record('history','已有后续批次','原始结论保留。请到后续批次查看独立结果。',source=g,follow=follow)
+            continue
+        if state=='review':
+            ids=[n['id'].split(':',1)[-1] for n in g['nodes'] if n.get('role')=='audit-part' and n.get('decision')=='repair']
+            record('review',f'{len(ids)} 个分片建议复查','在对应提交查证建议。分片意见不能代替复核人裁决。',source=g,keys=ids)
+        elif state=='incomplete':
+            cases=out.get('skipped',[])
+            host='Windows cmd.exe' if 'windows_launcher' in cases else '对应宿主'
+            record('platform','需要 '+host,'在相同提交的真实宿主补跑缺失项。已完成的部分仅供研判。',source=g,keys=cases)
+        elif state=='failed':
+            record('failed','测试或实验未得到预期结果','核对首败和对照实验，再决定是否需要修复。',source=g,keys=out.get('failed',[]))
+        elif state=='blocked':
+            root=[n['id'].split(':')[-1] for n in g['nodes'] if n.get('state')=='blocked' and not n.get('wait')]
+            record('blocked','执行受阻','先检查没有未完成前置的失败节点。',source=g,keys=root)
+        elif state=='paused':
+            record('paused','批次已暂停','保留执行进度，等待明确恢复。',source=g)
+        elif state=='done' and out.get('commit')==head and out.get('pending'):
+            record('review','当前交接仍有 '+str(int(out['pending']))+' 项架构待审','需要同版完整检查和独立复核。交接仅发生在本地。',source=g)
+        elif state=='done':
+            topics=[n['topic'] for n in g['nodes'] if n.get('role')=='assign' and n.get('decision')=='decision' and safe(n.get('topic'))]
+            if topics:
+                record('decision','建议复核产品决策','只读研判涉及产品取舍。先核对适用版本与产品待办，再决定是否介入。',source=g,keys=topics)
+        if name in waiting and not any(r['batch']==name for r in result):
+            record('pending','下游等待前置验收','前置工作完成后会按原范围自动解除阻塞。',source=g)
+    for source,children in waiting.items():
+        if source not in groups:
+            result.append(dict(id=source+'.pending',stage='pending',title='已登记，等待上游启动',
+                summary='尚无执行记录。',label=LABEL['pending'],batch='',revision='',keys=[source],
+                blocked=sorted(set(children)),current=False,follow=None))
+    result.sort(key=lambda x:(x['stage']=='history',not x['current'] and bool(x['revision']),
+                              ORDER.index(x['stage']),-len(x['blocked']),x['id']))
+    return result

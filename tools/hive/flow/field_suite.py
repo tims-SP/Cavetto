@@ -1,0 +1,219 @@
+"""Select registered acceptance suites and adapt to their real platform prerequisites."""
+import os,re,subprocess as sp,sys,json,tempfile
+from collections import Counter,defaultdict
+from pathlib import Path
+from graph import I, Action, Result, Spec, Flow, Fleet, Halt, label, identity
+from agents import git,digest,save
+from certify import checkout
+from ledger import catalog
+from delivery import proof,verify,exclusive
+from investigate import BASE
+import coverage as coverage_cases
+import application_cases as app
+import matrix
+
+LINUX=frozenset('linux_audio x11_supervisor linux_desktop_wayland linux_desktop_packages mobile_spidermonkey linux_desktop linux_desktop_isolated linux_manager'.split())
+# Centralized registered paths. A model may suggest an investigation, never a shell argument.
+def cases():
+    out={}
+    for item,path in coverage_cases.FILES.items():
+        if item=='ts.live-intervention-and-replay-e2e':continue # requires a complete controlled window
+        role='script' if item.startswith('ts.') else 'unittest'
+        out[item]=(coverage_cases.OWNER[item],role,path)
+    for item in app.APP_TESTS:
+        topic='M4-MEDIA' if item.startswith(('book','video','web-book')) else 'M4-SOURCE' if item.startswith('reader') else 'M1-SAVE'
+        if item=='clipboard':topic='M1-INPUT'
+        out['ts.'+item]=(topic,'script',app.app_source(item))
+    for item,topic in matrix.CASES.items():
+        out['node.'+item]=(topic,'node',matrix.source(item))
+    return out
+
+CASES=cases()
+def python_result(text,exit):
+    count=re.findall(r'(?m)^Ran (\d+) tests? in [\d.]+s$',text)
+    ok=re.findall(r'(?m)^OK(?: \(skipped=(\d+)\))?$',text)
+    if len(count)!=1 or len(ok)!=1 or int(count[0])<1 or exit!=0:
+        return dict(verdict='failed',tests=int(count[-1]) if count else 0,skips=0)
+    skips=int(ok[0] or 0)
+    return dict(verdict='skipped' if skips else 'passed',tests=int(count[0]),skips=skips)
+
+def node_result(text,exit):
+    values={k:int(v) for k,v in re.findall(r"(?m)^# (tests|pass|fail|skipped|cancelled|todo) (\d+)$",text)}
+    ok=exit==0 and values.get('tests',0)>0 and values.get('pass')==values['tests'] and not any(values.get(k) for k in ('fail','skipped','cancelled','todo'))
+    return dict(verdict='passed' if ok else 'failed',tests=values.get('tests',0),skips=values.get('skipped',0))
+
+def select(topic=()):
+    items={k:v for k,v in CASES.items() if not topic or v[0] in topic}
+    if topic and set(topic)-{v[0] for v in items.values()}:raise ValueError('no registered acceptance recipe for requested topic')
+    return items
+
+def commands(item):
+    _,role,path=CASES[item]
+    if role=='node':return matrix.node_command(item.removeprefix('node.'))
+    if role=='unittest':return [sys.executable,'-B','-m','unittest',path,'-v']
+    if item=='ts.app-sdk':return ['npm','run','test:app-sdk']
+    return ['node','tools/run-ts.mjs',path]
+
+def linux_script():
+    return '''set -euo pipefail
+snapshot=$(mktemp -d)
+tmp=$(mktemp -d)
+trap 'rm -rf "$snapshot" "$tmp"' EXIT
+tar --no-same-owner -xf - -C "$snapshot"
+cd "$snapshot"
+chmod 755 "$snapshot"
+echo "tested-source=$1"
+test "$(sha256sum "$2" | cut -d' ' -f1)" = "$3"
+if [[ $# = 4 ]];then
+    CARGO_NET_OFFLINE=true python3 -B -m unittest -v "$4"
+    exit
+fi
+chown nobody:nogroup "$tmp"
+setpriv --reuid=nobody --regid=nogroup --clear-groups env HOME="$tmp" PATH=/opt/test/bin:/usr/bin:/bin PYTHONDONTWRITEBYTECODE=1 timeout -k 5s 220s python3 -B -m unittest "$2" -v'''
+
+def pinned_linux(repo,revision,path,log,fixture=None):
+    # The shared /next tree can belong to an entirely different delivery.
+    # Keep the source immutable and private for the whole test, including any remap check.
+    cmd=[I/'run','dx','bash','-ec',linux_script(),'--',revision,path,digest((repo/path).read_bytes())]
+    if fixture:cmd.append(fixture)
+    with tempfile.TemporaryFile() as archive:
+        sp.run(['git','archive','--format=tar',revision],cwd=repo,stdout=archive,timeout=110,check=True)
+        archive.seek(0)
+        with log.open('xb') as out:
+            try:return sp.run(cmd,cwd=repo,stdin=archive,stdout=out,stderr=sp.STDOUT,timeout=245).returncode
+            except sp.TimeoutExpired:return 124
+
+class Field:
+    def __init__(self,name,revision,*,topics=(),linux=False,prepare=True):
+        self.name=label(name)
+        self.rev=revision
+        self.linux=linux
+        self.topics=tuple(sorted(set(topics)))
+        self.files=select(self.topics)
+        repo=checkout(name,revision) if prepare else I/'verified'/name
+        self.repo=repo
+        self.folder=I/'logs'/name
+        self.folder.mkdir(exist_ok=True)
+        if git(repo,'status','--porcelain') or git(repo,'rev-parse','HEAD')!=revision:raise Halt('checkout changed')
+        paths=[p for _,_,p in self.files.values()]
+        plan=I/'plans'/(name+'-field')
+        if prepare and not (plan/'ready').exists():
+            sp.run([I/'prep',name+'-field','tools/build.mjs',*paths],cwd=repo,env=dict(os.environ,N=str(repo)),check=True,timeout=360)
+            (plan/'ready').write_text(identity([revision,paths,BASE]))
+        if (plan/'ready').read_text()!=identity([revision,paths,BASE]):raise Halt('scope changed')
+        self.priorities={row['id']:row['risk'] for row in catalog(repo,revision)}
+        version=identity([revision,self.files,linux,Path(__file__).read_text(),Path(matrix.__file__).read_text()])
+        actions={
+            'bundle':Action(self.bundle,resources=lambda s:('dist:'+name,),version=version,timeout=510),
+            'measure':Action(self.measure,children=('linux','outcome','device'),version=version,timeout=360),
+            'linux':Action(self.on_linux,resources=lambda s:('docker:next',),children=('outcome','device'),version=version,timeout=340),
+            'device':Action(self.device,version=version),
+            'outcome':Action(self.outcome,version=version),
+            'aggregate':Action(self.total,version=version)}
+        self.pool=Flow(I/'dispatch.db',name,revision,BASE,actions,max_nodes=4*len(CASES)+2,parallel=5,max_depth=3)
+        specs=[]
+        needed=any(kind in ('script','node') for _,kind,_ in self.files.values())
+        if needed:specs.append(Spec('build','bundle',attempts=1))
+        for key,(topic,kind,p) in self.files.items():
+            args={'case':key,'path':p,'task':topic}
+            deps=('build',) if kind in ('node','script') else ()
+            specs.append(Spec(key,'measure',args,deps,risk=self.priorities.get(topic,3),attempts=1))
+        specs.append(Spec('summary','aggregate',{},tuple(self.files),risk=1,attempts=1))
+        self.pool.add(specs)
+    def bundle(self,ctx):
+        records=[]
+        for profile in ('release','debug'):
+            path=self.folder/(ctx.token+'-'+profile+'.log')
+            with path.open('xb') as log:
+                args=['node','tools/build.mjs','--all']
+                if profile=='debug':args.append('--profile=debug')
+                rc=sp.run(args,cwd=self.repo,stdout=log,stderr=sp.STDOUT,timeout=215).returncode
+            if rc:raise Halt('missing app build '+path.name)
+            records.append(proof(path))
+        if git(self.repo,'status','--porcelain') or not all((self.repo/'dist'/p).is_file() for p in ('settings-solid.debug.js','solid.js','staging-board.debug.js')):
+            raise Halt('unexpected bundle inputs')
+        return Result(dict(evidence=records,source=ctx.revision))
+    def run_check(self,ctx,linux=False):
+        item=ctx.spec.params['case']
+        topic,kind,p=self.files[item]
+        logpath=self.folder/(ctx.token+'-'+item+'.log')
+        if not ctx.alive() or git(self.repo,'rev-parse','HEAD')!=self.rev:raise Halt('stale test')
+        cmd=commands(item)
+        env=dict(os.environ)
+        if kind=='script' and item!='ts.app-sdk':env.update(npm_lifecycle_event='test:ts')
+        if linux:
+            if item not in LINUX or not self.linux:raise Halt('unregistered platform')
+            rc=pinned_linux(self.repo,ctx.revision,p,logpath)
+        else:
+            with logpath.open('xb') as out:
+                try:rc=sp.run(cmd,env=env,cwd=self.repo,timeout=245,stdout=out,stderr=sp.STDOUT).returncode
+                except sp.TimeoutExpired:rc=124
+        body=logpath.read_text(errors='replace')
+        if kind=='unittest':res=python_result(body,rc)
+        elif kind=='node':res=node_result(body,rc)
+        else:res=dict(verdict='passed' if not rc else 'failed',tests=1,skips=0)
+        extra=[]
+        # Re-run exactly the one Cargo fixture under the installed offline toolchain.
+        if linux and item=='linux_desktop_packages' and res['skips']==1 and 'test_release_remaps_absolute_source_after_cargo_resolves_flags' in body and "skipped 'Cargo" in body:
+            single=self.folder/(ctx.token+'-remap.log')
+            fixture='tools.tests.test_linux_desktop_packages.LinuxDesktopPackageTests.test_release_remaps_absolute_source_after_cargo_resolves_flags'
+            code=pinned_linux(self.repo,ctx.revision,p,single,fixture)
+            if python_result(single.read_text(),code)=={'tests':1,'skips':0,'verdict':'passed'}:
+                res.update(skips=0,verdict='passed')
+            extra.append(proof(single))
+        facts=dict(**res,evidence=proof(logpath),extra=extra,task=topic,case=item,path=p,
+                   platform='linux' if linux else 'local',exit=rc)
+        if res['verdict']=='passed':return Result(facts)
+        role='outcome' if res['verdict']=='failed' else 'linux' if not linux and self.linux and item in LINUX else 'device'
+        return Result(facts,[Spec(role,role,ctx.spec.params,risk=ctx.spec.risk,attempts=1)])
+    def measure(self,ctx):return self.run_check(ctx)
+    def on_linux(self,ctx):
+        verify(ctx.parent['evidence'])
+        return self.run_check(ctx,True)
+    def outcome(self,ctx):
+        verify(ctx.parent['evidence'])
+        # Preserve a negative observation as data. It is never green evidence.
+        return Result(dict(case=ctx.parent['case'],verdict='failed',cause='test or environment',needs='reproduce',evidence=ctx.parent['evidence']))
+    def device(self,ctx):
+        verify(ctx.parent['evidence'])
+        need='Windows cmd.exe' if ctx.parent['case']=='windows_launcher' else 'matching test environment'
+        return Result(dict(case=ctx.parent['case'],verdict='skipped',needs=need,evidence=ctx.parent['evidence']))
+    def total(self,ctx):
+        if git(self.repo,'status','--porcelain') or git(self.repo,'rev-parse','HEAD')!=ctx.revision:
+            raise Halt('source changed during checks')
+        with self.pool.transaction() as c:
+            raw=c.execute("""SELECT j.id,j.role,j.result,j.state FROM job j JOIN flow_node n USING(id)
+                       WHERE n.run=? AND j.role IN ('measure','linux') ORDER BY n.rowid""",(self.name,)).fetchall()
+        records=defaultdict(list)
+        for r in raw:
+            if r['state']!='done':raise Halt('incomplete case')
+            result=json.loads(r['result'])
+            for item in [result['evidence'],*result.get('extra',[])]:verify(item)
+            records[result['case']].append(result)
+        if set(records)!=set(self.files):raise Halt('missing case')
+        outcomes={}
+        for k,rows in records.items():
+            if len(rows)>1 and not (len(rows)==2 and rows[0]['verdict']=='skipped' and rows[1]['platform']=='linux'):
+                raise Halt('unexpected evidence transition')
+            outcomes[k]=rows[-1]['verdict']
+        report=dict(revision=self.rev,base=BASE,cases=records,outcomes=outcomes)
+        path=self.folder/(ctx.token+'-summary.json')
+        save(path,report)
+        return Result(dict(counts=dict(Counter(outcomes.values())),evidence=proof(path),
+                           failed=[k for k,v in outcomes.items() if v=='failed'],
+                           skipped=[k for k,v in outcomes.items() if v=='skipped'],
+                           verifications=sum(max(0,v[-1]['tests']-v[-1]['skips']) for v in records.values() if v[-1]['verdict']!='failed'),
+                           recovered=sum(len(v)>1 and v[-1]['verdict']=='passed' for v in records.values())))
+    def summary(self):
+        with self.pool.transaction() as c:
+            row=c.execute('SELECT state,result FROM job WHERE id=?',(self.pool.prefix+'summary',)).fetchone()
+            if row[0]!='done':return dict(state=row[0],passed=False)
+            data=json.loads(row[1])
+            verify(data['evidence'])
+            return dict(passed=not(data['skipped'] or data['failed']),**data)
+
+if __name__=='__main__':
+    field=Field('field-r4','c38a9e18aec306f98d5d33cdb2fc54f96f0bf396',linux=True)
+    field.pool.run()
+    print(field.summary())
+    sys.exit(int(not field.summary()['passed']))

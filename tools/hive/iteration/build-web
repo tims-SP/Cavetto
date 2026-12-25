@@ -1,0 +1,13 @@
+#!/bin/bash
+set -euo pipefail
+cd "$N"
+export WASI_SDK_PATH="$P/local/wasi-sdk-35.0-arm64-macos" CARGO_BUILD_JOBS=3
+export CARGO_TARGET_DIR="$P/local/web-target"
+cargo build --locked -p cavetto-rune-web-host --target wasm32-unknown-unknown --release
+"$P/local/bin/wasm-bindgen" --target web --out-dir pkg "$P/local/web-target/wasm32-unknown-unknown/release/cavetto_rune_web_host.wasm"
+node tools/verify-web-abi.mjs --stage-fonts
+export CARGO_TARGET_DIR="$P/local/engine-target" CARGO_PROFILE_DEV_DEBUG=0
+/bin/bash tools/build-core-web.sh
+python3 tools/build_media.py wasm --out pkg/cavetto_video.wasm
+node tools/verify-web-abi.mjs --wasm=pkg/cavetto_rune_web_host_bg.wasm --video=pkg/cavetto_video.wasm --binding=pkg/cavetto_rune_web_host.js
+"$I/run" docker cp pkg cavetto-p0:/next/

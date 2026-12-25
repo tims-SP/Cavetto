@@ -1,0 +1,132 @@
+"""Run the named foreground station with a temporary interactive model session."""
+import argparse,sys,json,os,contextlib
+from pathlib import Path
+from graph import I,Halt,Flow
+from station import Station,Registry
+from ledger import snapshot
+from cli import publish
+import opencode_session as session
+
+def admission(args):
+    """Reserve a finite, revision-pinned batch. Each review waits on its own field."""
+    names=list(dict.fromkeys(args.names))
+    if args.frontier is None:
+        if (args.topic or args.width is not None) and not getattr(args,'after_delivery',None):
+            raise ValueError('use --topic and --width with --frontier or --after-delivery')
+        return names,None
+    from frontier import frontier
+    planned=frontier(apply=True,topics=tuple(args.topic),width=args.width if args.width is not None else 25,
+                     groups=args.frontier)
+    names.extend(planned['added'])
+    return list(dict.fromkeys(names)),dict(revision=planned['revision'],added=planned['added'],
+        cases=sum(b['cases'] for b in planned['batches']),remaining=len(planned['remaining']),
+        held=len(planned['held']),unregistered=len(planned['unregistered']),reserved=len(planned['reserved']),
+        **({'capacity':planned['capacity']} if 'capacity' in planned else {}))
+
+def connect_delivery(station,flow,resume):
+    with snapshot(flow.db) as c:
+        state=flow._run(c)['state']
+    if state=='paused' and resume:flow.resume()
+    elif state!='open':raise Halt('inactive delivery')
+    station.fleet.attach(flow)
+    station.checks[flow.run_id]=None
+
+def connect_feed(station,resume):
+    from delivery import Delivery
+    import feed
+    job=Delivery(feed,'feed-q1',feed.REV,stage='feed-q1',local=True)
+    connect_delivery(station,job.flow,resume)
+
+def connect_settings(station,resume):
+    from delivery import Delivery
+    import settings
+    job=Delivery(settings,'settings-q1',settings.REV,local=True)
+    connect_delivery(station,job.flow,resume)
+
+def main(argv=None):
+    p=argparse.ArgumentParser()
+    p.add_argument('names',nargs='*')
+    p.add_argument('--feed',action='store_true')
+    p.add_argument('--settings',action='store_true')
+    p.add_argument('--resume',action='store_true')
+    p.add_argument('--discover',action='store_true')
+    p.add_argument('--from-verify',metavar='FIELD',
+                   help='前台接续已登记的主回归，按给定顺序逐项验证后再登记下一项交付')
+    p.add_argument('--frontier',type=int,choices=range(1,5),metavar='N',
+                   help='在当前干净候选上按风险自动加入至多 N 组回归和相应复核（1 到 4）')
+    p.add_argument('--after-delivery',type=int,choices=range(1,5),metavar='N',
+                   help='指定交付通过后，按交接版本累计追加至多 N 组回归和相应复核（1 到 4）')
+    p.add_argument('--topic',action='append',default=[],help='只考虑指定目录主题，可重复')
+    p.add_argument('--width',type=int,metavar='N',help='每组目标用例数，默认 25，同一主题保持完整')
+    p.add_argument('--seconds',type=int)
+    p.add_argument('--board',action='store_true')
+    p.add_argument('--retire-settled',action='store_true',
+                   help='仅回收本次前台新建、内容未变并已完成交接或回归与复核的私有 npm 依赖')
+    p.add_argument('--refill',type=int,choices=range(1,4),metavar='N',
+                   help='本轮回归过半后按待处理量和磁盘余量分次再接入最多 N 组，限 1 到 3')
+    args=p.parse_args(argv)
+    if args.refill and (args.frontier,args.after_delivery) not in ((1,None),(None,1)):
+        p.error('--refill requires --frontier 1 or --after-delivery 1')
+    if args.seconds is not None and not 0<args.seconds<=86400:p.error('invalid --seconds')
+    if not (args.frontier or args.after_delivery) and (args.topic or args.width is not None):
+        p.error('use --topic and --width with --frontier or --after-delivery')
+    if args.width is not None and not 1<=args.width<=100:p.error('invalid --width')
+    router=None
+    if args.from_verify and (args.feed or args.settings or args.discover or args.frontier or not args.names):
+        p.error('--from-verify requires only an ordered delivery list')
+    if args.after_delivery:
+        from routing import Routing,AfterDelivery
+        from recipes import registered
+        if not args.names or set(args.names)-set(registered()):p.error('--after-delivery requires registered delivery names')
+        router=Routing(AfterDelivery(args.names,args.after_delivery,width=args.width or 25,topics=args.topic,primary=True))
+    if args.from_verify:
+        from relay import Relay
+        router=Relay(args.from_verify,args.names,router.after if router else None)
+        parent=Registry().load(args.from_verify)
+        if parent.mode!='test':p.error('expected a primary suite')
+    session.unlock()
+    try:
+        names,selected=admission(args)
+        if args.from_verify:names=[args.from_verify]
+        if selected:
+            print('frontier',json.dumps(selected),flush=True)
+            if not (names or args.discover or args.settings or args.feed):
+                if args.board:publish()
+                return 0
+        station=Station()
+        if args.feed:connect_feed(station,args.resume)
+        if args.settings:connect_settings(station,args.resume)
+        print(session.PROVIDER,session.MODEL,'attached',flush=True)
+        pipeline=None
+        if args.refill:
+            from refill import Pipeline
+            from routing import Routing
+            pipeline=Pipeline(router or Routing(),args.refill,args.width or 25,args.topic,selected)
+        active=pipeline or router
+        if args.retire_settled:
+            from dependency_cache import Foreground
+            from routing import Routing
+            active=station.cache=Foreground(active or Routing())
+        result=station.run(names,discover=args.discover,resume=args.resume,router=active,
+                           seconds=args.seconds,publish=publish if args.board else None)
+        if station.cache:print('dependency caches',json.dumps(station.cache.results))
+        if pipeline:print('refill',pipeline.status,json.dumps(pipeline.reports))
+        if router and router.after:print('after-delivery',json.dumps(router.after.reports))
+        if args.from_verify:
+            print('linked',json.dumps(router.admitted),'pending',json.dumps(router.steps))
+            if router.steps:result['finished']=False
+        print(json.dumps({name:(item['stage'],item['counts']) for name,item in result['batches'].items()}))
+        if result['errors']:print('attachment errors',result['errors'])
+        if result.get('prepared'):print('prepared',json.dumps(result['prepared']))
+        if result['waiting']:print('waiting',json.dumps(result['waiting']))
+        if args.discover and names:print('requested_finished',result['requested_finished'])
+        if result['timed_out']:print('time budget reached')
+        return int(not result['finished'])
+    finally:session.close()
+
+if __name__=='__main__':
+    try:sys.exit(main())
+    except KeyboardInterrupt:sys.exit(130)
+    except Exception as exc:
+        print('station stopped',type(exc).__name__,getattr(exc,'sqlite_errorname',''),flush=True)
+        raise SystemExit(2)

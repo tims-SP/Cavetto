@@ -1,0 +1,242 @@
+"""Read-only project and lease view, with explicit distinction between checks and product state."""
+from collections import Counter,defaultdict
+from contextlib import contextmanager
+import json,os,sqlite3,time,sys,re,math
+from pathlib import Path
+from graph import I,label,encode,Spec,rank,topo
+from ready import open_queue
+from capacity import WINDOW,LIMIT
+from agents import N,digest,git
+from investigate import BASE
+
+DB=I/'dispatch.db'
+sys.path.insert(0,str(I.parent/'phase2'))
+from intake import intake
+
+@contextmanager
+def snapshot(db=DB,*,detached=False):
+    c=open_queue(Path(db).resolve().as_uri()+'?mode=ro',uri=True)
+    try:
+        if detached:
+            # Rendering and walking receipts can take seconds under native
+            # build load. Keep them out of the queue's journal read lock.
+            source=c
+            c=sqlite3.connect(':memory:')
+            try:source.backup(c)
+            finally:source.close()
+        c.row_factory=sqlite3.Row
+        c.execute('BEGIN')
+        yield c
+    finally:c.close()
+
+def allowed_path(rel):
+    if not isinstance(rel,str) or not re.fullmatch('[a-zA-Z0-9_.-]+(/[a-zA-Z0-9_.-]+)+',rel):return None
+    p=I/rel
+    if not p.resolve().is_relative_to(I.resolve()) or p.is_symlink():return None
+    return p
+
+def links(obj):
+    if isinstance(obj,dict):
+        if set(obj)=={'path','sha256'}:yield obj
+        if 'receipt' in obj and 'sha256' in obj and isinstance(obj['receipt'],str):
+            yield dict(path=obj['receipt'],sha256=obj['sha256'])
+        for v in obj.values():yield from links(v)
+    if isinstance(obj,list):
+        for v in obj:yield from links(v)
+
+def check_links(records):
+    seen={}
+    for row in records:
+        for obj in links(row):
+            p=allowed_path(obj['path'])
+            if not p:seen['(invalid path)']='invalid'
+            elif not p.is_file():seen[obj['path']]='missing'
+            elif digest(p.read_bytes())!=obj['sha256']:seen[obj['path']]='changed'
+            else:seen.setdefault(obj['path'],'verified')
+    return seen
+
+def timing(usage,start=0,*,model=None):
+    ev=[]; intervals=[];slots=set()
+    outcomes=Counter()
+    if Path(usage).exists():
+        with Path(usage).open() as f:
+            for line in f:
+                try:
+                    v=json.loads(line)
+                    if model and v.get('model')!=model:continue
+                    begin,end=float(v['begin']),float(v['end'])
+                    if begin<start or not begin<end or not math.isfinite(end):continue
+                    if end-begin<.20:continue
+                    ev.extend([(begin,1),(end,-1)])
+                    intervals.append(end-begin)
+                    outcomes[v.get('outcome','unclassified')]+=1
+                    slots.add(v['slot'])
+                except (ValueError,KeyError,TypeError):continue
+    peak=active=0
+    for t,d in sorted(ev):
+        active+=d;peak=max(peak,active)
+    intervals.sort()
+    def pct(q):return round(intervals[max(0,math.ceil(len(intervals)*q)-1)],1) if intervals else 0
+    return dict(peak=peak,calls=len(intervals),p50=pct(.5),p95=pct(.95),slots=len(slots),outcomes=dict(outcomes))
+
+def risk(task):
+    severity=5 if task['status']=='验收失败' or task['id'] in {
+        'M1-SAVE','M1-RECOVERY','M1-INSTALL','M5-REPAIR','M5-CATALOG'} else max(1,4-task['effective'])
+    return severity
+
+def catalog(repo=N,sha=None):
+    sha=sha or git(repo,'rev-parse','HEAD')
+    if not re.fullmatch('[0-9a-f]{40}',sha):raise ValueError('use a pinned revision')
+    raw=json.loads(git(repo,'show',sha+':docs/product/catalog.json'))
+    index={r['id']:r for r in raw['delivery']['tasks']}
+    info=intake(raw,{'asof':None,'items':[]})
+    tasks=info['pending']
+    ids={r['id'] for r in tasks}
+    deps={k:[dep for dep in v['dependencies'] if dep in ids] for k,v in index.items() if k in ids}
+    order=topo(deps)
+    path=dict.fromkeys(order,0)
+    for key in reversed(order):
+        for dep in deps[key]:
+            path[dep]=max(path[dep],path[key]+1)
+    for item in tasks:
+        key=item['id']
+        meta=index[key]
+        waits=item['blocked_by']
+        kind='dependencies' if waits else 'environment' if item['status']=='已阻塞' else 'ready'
+        unlocked=[k for k,d in deps.items() if d==[key]]
+        priority=risk(item)
+        item.update(ready=kind,risk=priority,unlocks=unlocked,critical=path[key],requires=deps[key],
+                    acceptance=meta['acceptance'],scope=meta['feature'],platforms=meta['platforms'],
+                    contract=meta['requirement'],decisions=meta.get('decisions',[]))
+    tasks.sort(key=lambda v:(v['ready']!='ready',-v['risk'],-len(v['unlocks']),-v['critical'],-v['downstream'],v['id']))
+    return tasks
+
+def evidence(c,key):
+    item=c.execute("""SELECT n.*,r.revision,r.base,j.result,j.state,j.attempt,j.role,b.attempts
+                        FROM flow_node n JOIN job j USING(id) JOIN flow_run r ON n.run=r.name
+                        JOIN budget b ON j.id=b.id WHERE n.id=?""",(key,)).fetchone()
+    if not item:raise ValueError('unknown task')
+    data=dict(item)
+    for k in ('definition','result','resources'):data[k]=json.loads(data[k]) if data[k] else None
+    data['events']=[dict(r) for r in c.execute("SELECT at,state,attempt,note FROM event WHERE id=? ORDER BY rowid",(key,))]
+    return data
+
+def nodes(c,run):
+    r=c.execute("SELECT * FROM flow_run WHERE name=?",(run,)).fetchone()
+    if not r:raise ValueError('unknown run')
+    rows=[dict(x) for x in c.execute("""SELECT n.id,n.parent,n.definition,n.resources,n.risk,n.due,n.created,
+                     n.rowid AS ordinal,j.role,j.state,j.result,j.attempt,j.until_time,b.attempts
+              FROM flow_node n JOIN job j USING(id) JOIN budget b USING(id) WHERE n.run=? ORDER BY n.rowid""",(run,))]
+    by_id={x['id']:x for x in rows}
+    edges={}
+    for x in rows:
+        desc=json.loads(x.pop('definition'))
+        params=desc.pop('params')
+        base=x['parent']+'/' if x['parent'] else run+':'
+        edges[x['id']]=[base+k for k in desc['after']]
+        if x['parent']:edges[x['parent']].append(x['id'])
+        x['resources']=json.loads(x['resources'])
+        x['topic']=params.get('task',params.get('case',params.get('key',params.get('track',params.get('group','')))))
+        x['scope']=params.get('scope',params.get('path',''))
+        answer=json.loads(x.pop('result') or '{}')
+        if not isinstance(answer,dict):answer={}
+        x['verdict']=answer.get('verdict')
+        x['platform']=answer.get('platform')
+        x['requires']=answer.get('needs')
+        x['tests']=answer.get('tests')
+        if 'skips' in answer:x['skips']=answer['skips']
+        if x['platform']=='linux' and answer.get('extra') and answer.get('case')=='linux_desktop_packages':
+            x['supplemental_passes']=int(answer.get('skips')==0 and answer.get('verdict')=='passed')
+        if x['role']=='aggregate' and 'counts' in answer:
+            x['outcome']={k:answer[k] for k in ('counts','skipped','failed','verifications','recovered','controls','candidates') if k in answer}
+        if x['role']=='handoff':
+            x['outcome']=dict(commit=answer.get('local'),pending=answer.get('pending'),merged=False)
+        opinion=answer.get('opinion',answer.get('review',{}))
+        x['decision']=opinion.get('decision',opinion.get('verdict',answer.get('verdict',''))) if isinstance(opinion,dict) else ''
+        x['goal']=answer.get('goal',answer.get('task',x['topic']))
+        x['notes']=str(answer.get('stop',answer.get('reason','')))[:210]
+        x['proofs']=list(dict.fromkeys(d['path'] for d in links(answer) if allowed_path(d['path'])))
+        if x['state']=='blocked':
+            event=c.execute("SELECT note FROM event WHERE id=? AND state='blocked' ORDER BY rowid DESC LIMIT 1",(x['id'],)).fetchone()
+            if event and (not x['notes'] or 'blocked prerequisite' in event[0]):
+                x['notes']=event[0][:210]
+        if x['state']=='running':
+            t=c.execute("SELECT max(at) FROM event WHERE id=? AND state='running'",(x['id'],)).fetchone()
+            x['started']=t[0]
+        x['commit']=answer.get('local')
+        x['pending']=answer.get('pending')
+    order=topo(edges)
+    from graph import unlock_count
+    priority=rank(by_id,edges,order,time.time(),unlock_count(c,run))
+    for x in rows:
+        key=x['id']
+        x['after']=edges[key]
+        x['wait']=[p for p in edges[key] if by_id[p]['state']!='done']
+        value=priority(key)
+        x['unlocks']=-value[1];x['path']=-value[2]
+    data=dict(r)
+    counts=dict(Counter(x['state'] for x in rows))
+    outcome=next((x['outcome'] for x in rows if 'outcome' in x and x['state']=='done'),{})
+    repair=sum(1 for x in rows if x['role']=='audit-part' and x['decision']=='repair')
+    if r['state']!='open':stage=r['state']
+    elif any(counts.get(s,0) for s in ('ready','running','waiting')):stage='active'
+    elif counts.get('blocked'):stage='blocked'
+    elif outcome.get('failed'):stage='failed'
+    elif repair:stage='review'
+    elif outcome.get('skipped'):stage='incomplete'
+    else:stage='done'
+    if stage=='incomplete':
+        from rechecks import replacement
+        item=c.execute("SELECT result FROM job JOIN flow_node USING(id) WHERE run=? AND role='aggregate'",(run,)).fetchone()
+        if item:data['supplement']=replacement(c,run,json.loads(item[0] or '{}'))
+    extra=sum(x.get('supplemental_passes',0) for x in rows if x['state']=='done')
+    if outcome and extra:outcome['supplemental_passes']=extra
+    data.update(counts=counts,nodes=rows,stage=stage,outcome=outcome,review_changes=repair)
+    return data
+
+def report(db=DB,run=None,*,include_catalog=True):
+    import opencode_session
+    with snapshot(db,detached=True) as c:
+        names=[run] if run else [x[0] for x in c.execute("SELECT name FROM flow_run r WHERE EXISTS (SELECT 1 FROM flow_node n WHERE n.run=r.name) ORDER BY created DESC")]
+        groups=[nodes(c,n) for n in names]
+        from graph import requirements
+        barriers={}
+        if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_edge'").fetchone():
+            for name, in c.execute('SELECT DISTINCT child FROM flow_edge ORDER BY child'):
+                waits=requirements(c,name)
+                if waits and (not run or name==run or run in waits):barriers[name]=waits
+        tasks=[n for r in groups for n in r['nodes']]
+        total=dict(Counter(x['state'] for x in tasks))
+        busy=[dict(r) for r in c.execute("SELECT resource,id FROM writer ORDER BY resource")]
+        now=time.time()
+        global_count=c.execute("SELECT count(*) FROM job WHERE state='running' AND until_time>?",(now,)).fetchone()[0]
+        remote=c.execute("SELECT count(*) FROM job JOIN flow_remote USING(id) WHERE state='running' AND until_time>?",(now,)).fetchone()[0]
+        expired=c.execute("SELECT count(*) FROM job WHERE state='running' AND until_time<=?",(now,)).fetchone()[0]
+        first=c.execute("SELECT min(at) FROM event WHERE id LIKE 'flowintake-%'").fetchone()[0]
+    window=WINDOW.status()
+    window['probing']=bool(window.pop('probe',None))
+    window.update(name=opencode_session.PROVIDER,model=opencode_session.MODEL,leases=remote,
+                  timing=timing(I/'usage.jsonl',first or 0,model=opencode_session.MODEL))
+    # The service does not expose a per-request concurrency counter. Completed
+    # command intervals and SQLite leases are deliberately separate metrics.
+    result=dict(now=now,base=BASE,revision=git(N,'rev-parse','HEAD'),limit=LIMIT,active=global_count,expired=expired,
+                provider=window,resources=busy,counts=total,groups=groups,barriers=barriers,
+                timing=timing(I/'usage.jsonl',first or 0))
+    if include_catalog:result['catalog']=catalog(sha=result['revision'])
+    return result
+
+def transition(db,name,verb):
+    from ready import Pool
+    allowed={'pause':(('open',),'paused'),'resume':(('paused',),'open'),'supersede':(('paused','open'),'stale')}
+    before,after=allowed[verb]
+    p=Pool(db,[])
+    with p.transaction() as c:
+        version=c.execute('SELECT state FROM flow_run WHERE name=?',(label(name),)).fetchone()
+        if not version or version[0] not in before:raise ValueError('transition not allowed')
+        c.execute("UPDATE flow_run SET state=? WHERE name=?",(after,name))
+        if after=='stale':
+            for job in c.execute("""SELECT j.id,j.attempt FROM job j JOIN flow_node n USING(id)
+                       WHERE n.run=? AND j.state IN ('ready','waiting')""",(name,)).fetchall():
+                c.execute("UPDATE job SET state='stale' WHERE id=?",(job[0],))
+                p.mark(c,job[0],job[1],'stale','revision superseded')
+    return after

@@ -1,0 +1,26 @@
+#!/bin/sh
+set -eu
+umask 077
+cd "$(dirname "$0")"
+export PATH="$PWD/.venv/bin:$PATH"
+if ! python3 -c 'import sys; sys.exit(sys.version_info < (3,11))' 2>/dev/null; then
+    echo 'Use Python 3.11+ (tested on 3.12). See tools/hive/README.md.' >&2
+    exit 2
+fi
+export TMPDIR="$(python3 -c 'import os,tempfile;print(os.path.realpath(tempfile.gettempdir()))')"
+case "${1:-help}" in
+    demo|doctor|init) exec python3 -B flow/bootstrap.py "$1" ;;
+    test)
+        umask 022  # fixture checkouts must exercise regular 0644 Git files
+        (cd p0 && python3 -B -m unittest test_trace)
+        python3 -B -m unittest test_pool
+        (cd phase1 && python3 -B -m unittest test_phase1)
+        (cd phase2 && python3 -B -m unittest test_flow)
+        ./hive flow test
+        (cd phase2 && python3 -B -c 'from control import TARGETS,contract; print(sum(contract(k)["cases"] for k in TARGETS), "policy cases passed")')
+        exec ./hive demo ;;
+    flow) shift; exec ./iteration/run python3 -B "$PWD/flow/cli.py" "$@" ;;
+    checkpoint) exec ./iteration/run python3 -B "$PWD/flow/checkpoint.py" ;;
+    -h|--help|help) echo 'Offline: ./hive demo | doctor | test   Product: ./hive init && ./hive flow status | ./hive flow --help | ./hive checkpoint' ;;
+    *) echo 'Unknown command. See ./hive help' >&2; exit 2 ;;
+esac

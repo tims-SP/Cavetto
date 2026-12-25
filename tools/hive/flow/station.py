@@ -1,0 +1,428 @@
+"""Persist named work, select ready lanes and supervise them in the foreground.
+
+No shell fields, imports, credentials or provider payloads are accepted as work.
+An operator may select registered suites or a pinned local portfolio. A workflow
+can add children from its declared actions, subject to the shared writer leases.
+"""
+import json,re,time,os,subprocess as sp
+from collections import Counter
+from dataclasses import dataclass,asdict
+from concurrent.futures import ThreadPoolExecutor,wait,FIRST_COMPLETED
+from pathlib import Path
+from graph import Fleet,Halt,encode,identity,label,I,requirements,install_dependencies
+from ready import Pool
+from agents import git,N
+from investigate import BASE
+from ledger import DB,snapshot,nodes,check_links
+from rescue import promote
+from workshop import exclusive
+from routing import Routing,completion
+
+@dataclass(frozen=True)
+class Plan:
+    name:str
+    revision:str
+    mode:str='test'
+    topics:tuple=()
+    linux:bool=False
+    base:str=BASE
+    after:tuple=()
+    contract:str=''
+    observation:str=''
+
+    def record(self):
+        if len(label(self.name))>54:raise ValueError('name too long')
+        if self.mode not in ('test','focus','acceptance','delivery','assess','sample','routes','host','manager'):raise ValueError('unregistered work')
+        if self.mode not in ('sample','routes') and self.observation!='':raise ValueError('unexpected observation')
+        if self.mode=='delivery':
+            if self.topics or self.linux or not re.fullmatch('[0-9a-f]{64}',self.contract) or len(self.name)>47:
+                raise ValueError('invalid fixed recipe')
+        elif self.mode in ('host','manager'):
+            if self.linux or self.topics or len(self.after)!=1 or not re.fullmatch('[0-9a-f]{64}',self.contract):
+                raise ValueError('host work requires a sealed build and one parent')
+        elif self.mode=='assess':
+            if not self.topics or self.linux or len(self.after)!=1 or not re.fullmatch('[0-9a-f]{64}',self.contract):
+                raise ValueError('assessment requires a scoped parent')
+        elif self.mode in ('sample','routes'):
+            if not self.topics or self.linux or self.after or label(self.observation)==self.name or not re.fullmatch('[0-9a-f]{64}',self.contract):
+                raise ValueError('invalid read-only observation')
+        elif self.contract!='':raise ValueError('unexpected contract')
+        if not all(re.fullmatch('[0-9a-f]{40}',s) for s in (self.base,self.revision)):raise ValueError('use full revision')
+        if type(self.linux)!=bool or not isinstance(self.topics,(list,tuple)) or not all(isinstance(k,str) and re.fullmatch('[A-Z0-9-]{1,60}',k) for k in self.topics):raise ValueError('invalid field scope')
+        if self.mode=='focus' and (self.linux or self.topics):raise ValueError('focus has fixed scope')
+        if not isinstance(self.after,(list,tuple)) or len(self.after)>32 or any(label(n)==self.name for n in self.after):
+            raise ValueError('invalid batch dependency')
+        value=dict(asdict(self),topics=sorted(set(self.topics)),after=sorted(set(self.after)))
+        if not value['after']:value.pop('after')
+        if not value['contract']:value.pop('contract')
+        if not value['observation']:value.pop('observation')
+        return encode(value)
+
+def scoped(plan):
+    plan.record()
+    if plan.base!=BASE or (I/'current-sha').read_text().strip()!=BASE:raise Halt('baseline changed')
+    if plan.mode=='delivery':
+        import recipes
+        recipes.resolve(plan)
+    elif plan.mode=='assess':
+        from field_intake import source
+        source(plan,Registry())
+    elif plan.mode=='host':
+        from host_lane import origin
+        origin(plan,Registry())
+    elif plan.mode=='manager':
+        from manager_lane import origin
+        origin(plan,Registry())
+    elif plan.mode=='sample':
+        from partial_review import resolve
+        resolve(plan,Registry())
+    elif plan.mode=='routes':
+        from catalog_routes import origin
+        origin(plan,Registry())
+    elif plan.mode=='focus':
+        import focus
+        if plan.name not in focus.REGISTRY or plan.revision!=focus.REGISTRY[plan.name][1]:raise Halt('unknown pinned portfolio')
+    elif plan.mode=='acceptance':
+        from scenarios import subset
+        if plan.linux:raise Halt('no Linux contrast recipe')
+        subset(plan.topics)
+    else:
+        from field_suite import select
+        select(plan.topics)
+    if git(N,'merge-base',plan.base,plan.revision)!=plan.base or git(N,'merge-base',plan.revision,'HEAD')!=plan.revision:
+        raise Halt('use a revision in the local candidate history')
+
+class Registry:
+    def __init__(self,db=DB):
+        self.db=Path(db)
+        self.pool=Pool(self.db,[])
+        with self.pool.transaction() as c:
+            c.execute("""CREATE TABLE IF NOT EXISTS flow_plan(
+                name TEXT PRIMARY KEY, spec TEXT NOT NULL, stamp TEXT NOT NULL, created REAL NOT NULL)""")
+            install_dependencies(c)
+
+    def put(self,p,*,adopt=False):
+        with self.pool.transaction() as c:
+            return self.insert(c,p,adopt=adopt)
+
+    def insert(self,c,p,*,adopt=False):
+        """Use an existing writer transaction for all members of an admission."""
+        if not c.in_transaction:raise Halt('registry requires one transaction')
+        data=p.record()
+        prior=c.execute("SELECT spec,stamp FROM flow_plan WHERE name=?",(p.name,)).fetchone()
+        if prior:
+            if tuple(prior)!=(data,identity(data)):raise Halt('name belongs to different inputs')
+            self.check_edges(c,p)
+            return False
+        has_runs=c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_run'").fetchone()
+        if has_runs:
+            old=c.execute("SELECT revision,base,state FROM flow_run WHERE name=?",(p.name,)).fetchone()
+            if old and (not adopt or p.after or tuple(old)!=(p.revision,p.base,'open')):raise Halt('batch name already used')
+        # Only earlier immutable declarations or existing runs qualify.
+        # A dependency must attest the exact revision consumed here.
+        for source in sorted(set(p.after)):
+            parent=c.execute('SELECT spec,stamp FROM flow_plan WHERE name=?',(source,)).fetchone()
+            if parent:
+                spec=Plan(**json.loads(parent[0]))
+                if spec.mode in ('sample','routes'):raise Halt('advisory work cannot authorize downstream work')
+                if spec.name!=source or spec.record()!=parent[0] or identity(parent[0])!=parent[1]:
+                    raise Halt('prerequisite definition changed')
+                rev,base=spec.revision,spec.base
+            elif has_runs:
+                row=c.execute('SELECT revision,base FROM flow_run WHERE name=?',(source,)).fetchone()
+                if not row:raise Halt('unknown prerequisite')
+                rev,base=row
+            else:raise Halt('unknown prerequisite')
+            if base!=p.base or (rev!=p.revision and not self.delivered(c,source,p.revision,has_runs)):
+                raise Halt('prerequisite revision mismatch')
+            c.execute('INSERT INTO flow_edge VALUES(?,?)',(p.name,source))
+        c.execute("INSERT INTO flow_plan VALUES(?,?,?,?)",(p.name,data,identity(data),time.time()))
+        return True
+
+    @staticmethod
+    def delivered(c,source,revision,has_runs):
+        if not has_runs:return False
+        row=c.execute("""SELECT result FROM job j JOIN flow_node n USING(id)
+            WHERE n.run=? AND j.role='handoff' AND j.state='done'""",(source,)).fetchone()
+        return bool(row and json.loads(row[0] or '{}').get('local')==revision)
+
+    @staticmethod
+    def check_edges(c,p):
+        actual={r[0] for r in c.execute('SELECT source FROM flow_edge WHERE child=?',(p.name,))}
+        if actual!=set(p.after):raise Halt('dependency list changed')
+
+    def blocked(self):
+        with snapshot(self.db) as c:
+            return {r[0]:gates for r in c.execute('SELECT DISTINCT child FROM flow_edge')
+                    if (gates:=requirements(c,r[0]))}
+
+    def prerequisites(self,names,blocked,*,local_only=False):
+        parents=set()
+        examine=list(names)
+        while examine:
+            for source,state in blocked.get(examine.pop(),{}).items():
+                if state=='pending' and source not in parents:
+                    parents.add(source)
+                    examine.append(source)
+        if not parents:return []
+        return [n for n in self.pending(local_only=local_only) if n in parents]
+
+    def load(self,name):
+        with snapshot(self.db) as c:
+            row=c.execute("SELECT spec,stamp FROM flow_plan WHERE name=?",(label(name),)).fetchone()
+            if not row:raise Halt('unknown plan '+name)
+            plan=Plan(**json.loads(row[0]))
+            if name!=plan.name or plan.record()!=row[0] or row[1]!=identity(row[0]):raise Halt('registry changed')
+            self.check_edges(c,plan)
+            if requirements(c,name):raise Halt('waiting for upstream acceptance')
+        return plan
+
+    def pending(self,*,local_only=False):
+        with snapshot(self.db) as c:
+            if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_run'").fetchone():
+                rows=c.execute('SELECT name,spec FROM flow_plan ORDER BY created')
+            else:
+                rows=c.execute("""SELECT p.name,p.spec FROM flow_plan p LEFT JOIN flow_run f USING(name)
+                     WHERE f.name IS NULL OR (f.state='open' AND (
+                      NOT EXISTS(SELECT 1 FROM flow_node n WHERE n.run=p.name) OR
+                      EXISTS(SELECT 1 FROM flow_node n JOIN job j USING(id)
+                          WHERE n.run=p.name AND j.state IN ('ready','waiting','running'))))
+                     ORDER BY p.created""")
+            return [r[0] for r in rows if (not local_only or json.loads(r[1])['mode'] in ('test','acceptance','manager'))
+                    and not requirements(c,r[0])]
+
+def declare(plan):
+    scoped(plan)
+    with exclusive('definition-'+plan.name):
+        reg=Registry()
+        if plan.mode in ('test','acceptance','assess'):
+            with snapshot() as c:
+                known=c.execute('SELECT 1 FROM flow_plan WHERE name=?',(plan.name,)).fetchone()
+            if not known and any((I/f/plan.name).exists() for f in ['verified','plans','logs']):
+                raise Halt('choose a fresh batch name')
+        return reg.put(plan,adopt=plan.mode=='focus')
+
+def replayable(p,db=DB):
+    """Replay only a complete field without reinstalling its disposable dependencies."""
+    if p.mode!='test':return False
+    with snapshot(db) as c:
+        if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_run'").fetchone():
+            return False
+        rows=c.execute("""SELECT r.state,r.revision,r.base,j.role,j.state,j.result IS NOT NULL
+              FROM flow_run r JOIN flow_node n ON r.name=n.run JOIN job j USING(id)
+              WHERE n.run=?""",(p.name,)).fetchall()
+    return (sum(r[3]=='aggregate' for r in rows)==1 and
+        all(tuple(r[:3])==('open',p.revision,p.base) and r[4]=='done' and r[5] for r in rows))
+
+def build(p,*,cache=None):
+    scoped(p)
+    with exclusive('definition-'+p.name):
+        observe=cache and cache.fresh(p)
+        if p.mode=='manager':
+            from manager_lane import Manager
+            return Manager(p,Registry()).flow,None
+        if p.mode in ('focus','delivery','assess','sample','routes','host'):
+            import opencode_session
+            if opencode_session.locked():raise Halt('use hive flow live to attach model work')
+            if p.mode=='host':
+                from host_lane import Lane
+                return Lane(p,Registry()).flow,None
+            if p.mode=='sample':
+                from partial_review import Sample
+                return Sample(p,Registry()).flow,None
+            if p.mode=='routes':
+                from catalog_routes import Routes
+                return Routes(p,Registry()).flow,None
+            if p.mode=='assess':
+                from field_intake import Assessment,source
+                from assessment_gate import prepare
+                prepare(p,source(p,Registry()))
+                return Assessment(p,Registry()).flow,None
+            if p.mode=='delivery':
+                import recipes
+                pool=recipes.build(p)
+                if observe:cache.register(p)
+                return pool,None
+            from focus import launch
+            return launch(p.name),None
+        if p.mode=='acceptance':
+            from scenarios import Scenarios
+            group=Scenarios(p.name,p.revision,topics=p.topics,linux=p.linux)
+        else:
+            from field_suite import Field
+            replay=replayable(p)
+            group=Field(p.name,p.revision,topics=p.topics,linux=p.linux,prepare=not replay)
+            if replay and (set(group.pool.states().values())!={'done'} or not audit_proofs(p.name)['passed']):
+                raise Halt('incomplete replay')
+            if observe:cache.register(p)
+        return group.pool,group.summary
+
+def audit_proofs(name=None,db=DB):
+    with snapshot(db) as c:
+        if name:nodes(c,label(name))
+        sql="SELECT j.result FROM flow_node n JOIN job j USING(id) WHERE j.result IS NOT NULL"
+        entries=[json.loads(row[0]) for row in c.execute(sql+(" AND n.run=?" if name else ""), (name,) if name else ())]
+    evidence=check_links(entries)
+    broken={k:v for k,v in evidence.items() if v!='verified'}
+    return dict(verified=len(evidence)-len(broken),invalid=broken,records=len(entries),passed=bool(evidence) and not broken)
+
+def inspect_task(name,db=DB):
+    run,sep,key=name.partition(':')
+    if not key or not sep:raise Halt('use a run:task name')
+    with snapshot(db) as c:
+        data=nodes(c,label(run))
+        item=next((n for n in data['nodes'] if n['id']==name),None)
+        if not item:raise Halt('unknown task')
+        # Event notes can include agent replies, so leave them in private storage.
+        events=[dict(r) for r in c.execute('SELECT at,state,attempt FROM event WHERE id=? ORDER BY rowid',(name,))]
+        return dict(run=run,base=data['base'],revision=data['revision'],item=item,events=events)
+
+class Station:
+    def __init__(self,registry=None,loader=build):
+        self.registry=registry or Registry()
+        self.loader=loader
+        self.checks={}
+        self.fleet=Fleet([])
+        self.errors={}
+        self.cache=None
+
+    def prepare(self,name):
+        plan=self.registry.load(name)
+        pool,summary=(build(plan,cache=self.cache) if self.cache and self.loader is build else self.loader(plan))
+        if pool.db!=self.registry.db or (pool.run_id,pool.revision,pool.base)!=(plan.name,plan.revision,plan.base):
+            raise Halt('handler does not match registered contract')
+        return pool,summary
+
+    def accept(self,name,prepared,*,resume=False,retry=False):
+        pool,summary=prepared
+        with snapshot(self.registry.db) as c:
+            state=c.execute('SELECT state FROM flow_run WHERE name=?',(name,)).fetchone()[0]
+            if requirements(c,name):raise Halt('upstream changed during checkout')
+        if resume and state=='paused':pool.resume()
+        elif state!='open':raise Halt('run is '+state)
+        if retry:promote(pool,round_limit=1)
+        self.fleet.attach(pool)
+        self.checks[name]=summary
+
+    def attach(self,name,*,resume=False,retry=False):
+        if name not in self.checks:self.accept(name,self.prepare(name),resume=resume,retry=retry)
+
+    def run(self,names=(),*,discover=False,retry=False,resume=False,seconds=None,publish=None,router=None):
+        if seconds is not None and (not isinstance(seconds,int) or not 0<seconds<=86400):raise ValueError('invalid duration')
+        requested=list(dict.fromkeys(names))
+        explicit_names=frozenset(requested)
+        if router is None and self.loader is build:router=Routing()
+        if not discover and not self.checks and not requested:raise Halt('no work specified')
+        end=None if seconds is None else time.time()+seconds
+        import opencode_session
+        local_only=self.loader is build and opencode_session.locked()
+        # Neither checkout nor reporting occupies the dispatch loop or an agent lease.
+        loading={}
+        warming={}
+        warmed={}
+        last=view=route=cursor=None
+        def refresh(fleet):
+            nonlocal last,view,route,cursor
+            for name,future in list(loading.items()):
+                if not future.done():continue
+                del loading[name]
+                explicit=name in explicit_names
+                try:
+                    self.accept(name,future.result(),resume=explicit and resume,retry=explicit and retry)
+                except Exception as exc:
+                    if explicit and not discover and len(requested)==1:raise
+                    self.errors[name]=type(exc).__name__
+            if route and route.done():
+                try:
+                    children,errors=route.result()
+                    self.errors.update(errors)
+                    for child in children:
+                        if child not in requested:requested.append(child)
+                except Exception as exc:
+                    self.errors['*routing']=type(exc).__name__
+                route=None
+            blocked=self.registry.blocked()
+            for key,job in list(warming.items()):
+                if not job.done():continue
+                del warming[key]
+                try:warmed[key]=job.result()
+                except Exception as exc:warmed[key]={'deferred':type(exc).__name__}
+            if self.loader is build and not local_only and len(warming)<2 and len(loading)<2:
+                import prepare_ahead
+                ahead=prepare_ahead.select(self.registry,requested,self.checks,blocked,
+                           set(warmed)|set(warming)|set(loading)|set(self.errors)|set(self.checks),discover=discover)
+                for key,parent in ahead[:2-len(warming)]:
+                    job=preparation.submit(prepare_ahead.prepare,self.registry,key,parent)
+                    warming[key]=job
+                    job.add_done_callback(lambda _:fleet.signal.set())
+            if router and not route:
+                stamp=router.stamp(self.registry,requested,blocked)
+                if stamp is not None and stamp!=cursor:
+                    cursor=stamp
+                    route=decisions.submit(router.run,self.registry,tuple(requested),blocked,
+                                           discover=discover,local_only=local_only)
+                    route.add_done_callback(lambda _:fleet.signal.set())
+            other=(self.registry.pending(local_only=local_only) if discover else
+                   self.registry.prerequisites(requested,blocked,local_only=local_only))
+            candidates=(*[k for k in requested if k not in blocked],*other)
+            for name in candidates:
+                if name in self.checks or name in self.errors or name in loading or name in warming:continue
+                if len(loading)>=2:break
+                future=preparation.submit(self.prepare,name)
+                loading[name]=future
+                future.add_done_callback(lambda _:fleet.signal.set())
+            if view and view.done():
+                if view.exception():self.errors['*view']=type(view.exception()).__name__
+                else:self.errors.pop('*view',None)
+                view=None
+            if publish and not view:
+                with snapshot(self.registry.db) as c:
+                    stamp=(c.execute('SELECT max(rowid) FROM event').fetchone()[0],tuple(sorted(self.checks)))
+                if stamp!=last:
+                    view=reporting.submit(publish)
+                    last=stamp
+        timed_out=False
+        with ThreadPoolExecutor(max_workers=2) as preparation, ThreadPoolExecutor(max_workers=1) as reporting, ThreadPoolExecutor(max_workers=1) as decisions:
+            while True:
+                result=self.fleet.run(until=end,refresh=refresh,interval=.55)
+                if end is not None and time.time()>=end:
+                    timed_out=bool(loading or warming or route) or self.fleet.pending()
+                    for job in warming.values():job.cancel()
+                    if route:route.cancel()
+                    for f in loading.values():f.cancel()
+                    break
+                before=set(self.checks)
+                refresh(self.fleet)
+                if before!=set(self.checks):continue
+                if loading or warming or route:
+                    wait((*loading.values(),*warming.values(),*([route] if route else [])),timeout=.4,return_when=FIRST_COMPLETED)
+                    continue
+                reopened=False
+                for p in self.fleet._snapshot():
+                    if 'blocked' not in result[p.run_id].values():continue
+                    with snapshot(p.db) as c:
+                        if p._run(c)['state']!='open':continue
+                    if promote(p,round_limit=1):reopened=True
+                if not reopened:break
+        if publish:
+            try:
+                publish()
+                self.errors.pop('*view',None)
+            except (OSError,ValueError,sp.SubprocessError) as exc:self.errors['*view']=type(exc).__name__
+        output={}
+        ok=True
+        for name,states in result.items():
+            item={'counts':dict(Counter(states.values()))}
+            with snapshot(self.registry.db) as c:
+                status=nodes(c,name)
+            item['stage']=status['stage']
+            if self.checks[name] and status['stage'] in ('done','failed','incomplete'):
+                item['summary']=self.checks[name]()
+                ok=ok and bool(item['summary']['passed'])
+            ok=ok and status['stage']=='done' and bool(states)
+            output[name]=item
+        barriers={n:reasons for n,reasons in self.registry.blocked().items() if discover or n in requested}
+        if any(n not in output for n in requested):ok=False
+        return dict(finished=bool(ok and not self.errors and not barriers and not timed_out),
+                    **completion(output,self.errors,barriers,requested,timed_out),
+                    batches=output,errors=self.errors,waiting=barriers,timed_out=timed_out,prepared=warmed)
