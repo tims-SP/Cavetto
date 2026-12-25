@@ -198,10 +198,17 @@ for (const bundle of ["shell", "shell-deck"]) {
   click("provider-save-confirm", request("confirm"));
   receiveOffers([a, { ...b, allowed: true }]);
   drain(null);
-  assert.ok(ids.has("provider-save-revoke"));
-  click("provider-save-revoke", request("revoke"));
+  const originalRevoke = ids.get("provider-save-revoke");
+  assert.ok(originalRevoke);
+  click("provider-save-revoke", request("revoke"), originalRevoke);
 
   receiveOffers([a, { ...b }]);
+  // A queued second press reaches the previous frame before the next tick.
+  // The listener must see the revoked grant and leave the Host queue empty.
+  assert.equal(scene.__cavettoDispatchEvent({
+    publicId: "provider-save-revoke", targetNodeId: originalRevoke, eventType: "click",
+  }), true, bundle + " must exercise the still-mounted Revoke listener");
+  drain(null);
   click("provider-save-confirm", null, originalConfirm);
   click("provider-save-allow", null, originalReview);
   assert.ok(!ids.has("provider-save-allow"), bundle + " must require a new selection after same-token revocation");
@@ -216,6 +223,7 @@ for (const bundle of ["shell", "shell-deck"]) {
   receiveOffers([a, { ...b, allowed: true }]);
   drain(null);
   assert.ok(ids.has("provider-save-revoke"));
+  click("provider-save-revoke", null, originalRevoke);
 
   receiveOffers([a, replacement]);
   click("provider-save-confirm", null, regrantConfirm);
