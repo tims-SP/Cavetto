@@ -63,6 +63,10 @@ if not exist "%data%" mkdir "%data%"
 if errorlevel 1 exit /b 1
 cd /d "%~dp0"
 if errorlevel 1 exit /b 1
+if not exist "bin\\{host}.exe" (
+  >&2 echo Missing host executable bin\\{host}.exe
+  exit /b 9009
+)
 echo Ready file in "%data%\\ready.json"
 bin\\{host}.exe --listen 127.0.0.1:0 --ready-file "%data%\\ready.json" --data-dir "%data%" --profile release {flags.removeprefix("--profile release ")}{feed}
 exit /b %errorlevel%
