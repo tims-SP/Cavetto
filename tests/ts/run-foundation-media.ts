@@ -697,6 +697,38 @@ async function verifyShelfLookup() {
   await books.click("book-select", { action: "books_select", id: first.id });
 
   books.clean();
+
+  // Both rows have the same title. Opening the second book retires the
+  // old confirmation, even if a new dialog targets that same book.
+  const removal = open("books");
+  const shelf = [first, second];
+  await removal.load({ shelf, current: read(first), available });
+  await removal.click("book-next");
+  await removal.click("book-remove");
+  const beforeOpen = removal.handle("book-remove-confirm");
+  await removal.click("book-select", { action: "books_select", id: second.id });
+  await removal.load({ shelf, current: read(second), available });
+  await removal.click("book-remove");
+  removal.rendered("Remove b.txt and its bookmarks?");
+  const confirmed = removal.handle("book-remove-confirm");
+  await removal.click("book-remove-confirm", null, beforeOpen);
+  await removal.click("book-remove-confirm", { action: "books_remove", id: second.id }, confirmed);
+  await removal.load({ shelf: [first], current: read(first), available });
+  removal.rendered("On shelf · a.txt");
+  await removal.click("book-remove-confirm", null, confirmed);
+
+  // A damaged index publishes an empty shelf. No stale target survives
+  // that state, including when the same book is restored.
+  await removal.click("book-remove");
+  const beforeRecovery = removal.handle("book-remove-confirm");
+  await removal.load({ shelf: [], current: null, available: [],
+    status: "Could not open the saved library. Restore the index and reload." });
+  await removal.click("book-select");
+  await removal.click("book-remove");
+  await removal.click("book-remove-confirm", null, beforeRecovery);
+  await removal.load({ shelf: [first], current: read(first), available });
+  await removal.click("book-remove-confirm");
+  removal.clean();
 }
 
 async function verifyNotesLookup() {
