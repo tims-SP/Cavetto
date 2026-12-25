@@ -1027,6 +1027,52 @@ mod live_save_approval_tests {
     }
 
     #[test]
+    fn bundled_desktop_confirmation_uses_one_ordinary_save_without_mounts() -> Result<(), String> {
+        let temp = tempfile::tempdir().unwrap();
+        let mut runtime = Runtime::new(temp.path().into(), Duration::from_secs(30))?;
+        let mut app = Workspace::start(&mut runtime, dashboard_sources(), temp.path().join("home"))?;
+        app.set_desktop_context(&mut runtime, DesktopContext {
+            platform: "linux".into(),
+            provider_access_available: true,
+            ..DesktopContext::default()
+        })?;
+        assert!(app.signed_save.is_none());
+        let board = app.apps[&BOARD].subject.clone();
+        let files = app.apps[&FILES].subject.clone();
+        app.open_section(Section::Apps)?;
+        app.publish(&mut runtime)?;
+        for action in ["revoke", "allow", "confirm"] {
+            let request = press(&mut app, &mut runtime, action)?;
+            assert_eq!(request.confirms_save(), action == "confirm");
+            app.apply_desktop_provider_access(&mut runtime, request)?;
+            assert_eq!(app.provider_allowed(Link::Save), action == "confirm");
+        }
+        assert_eq!(app.access.requires_save_registration(), Some(false));
+        assert!(app.register_pending_save(&runtime, &board, &files)?.is_none());
+        assert!(app.core.tasks().history(&files)?.is_empty());
+        app.open_section(Section::Home)?;
+        let id = app.articles[0].id.clone();
+        app.apply(&mut runtime, READER, Action::Collect { id: id.clone() })?;
+        app.apply(&mut runtime, BOARD, Action::SaveAs { id })?;
+        assert!(app.picker.is_some());
+        app.apply(&mut runtime, FILES, Action::Documents)?;
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while app.saving() {
+            assert!(std::time::Instant::now() < deadline);
+            app.poll(&mut runtime)?;
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let Some(crate::Receipt::Saved { file, .. }) = &app.receipt else {
+            return Err("expected a bundled save receipt".into());
+        };
+        assert!(app.root.join(file).is_file());
+        assert_eq!(app.core.tasks().history(&files)?.len(), 1);
+        assert!(app.picker.is_none());
+        app.close(&mut runtime);
+        Ok(())
+    }
+
+    #[test]
     fn verified_or_incomplete_save_without_mounts_never_uses_ordinary_history() -> Result<(), String> {
         let temp = tempfile::tempdir().unwrap();
         let mut runtime = Runtime::new(temp.path().into(), Duration::from_secs(30))?;
