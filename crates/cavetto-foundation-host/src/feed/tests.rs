@@ -790,6 +790,14 @@ fn resource_ids_come_only_from_the_current_confirmed_directory() -> Result<(), S
     app.feed.opml.cancel();
     let before = fs::read(&directory).unwrap();
     fs::write(&directory, b"invalid").unwrap();
+    // An unrelated Runtime cannot resolve this mount. Retry on the original
+    // one must retire the old handle even while the directory stays invalid.
+    let other_home = tempfile::tempdir().unwrap();
+    let mut other = Runtime::new(other_home.path().into(), Duration::from_secs(30))?;
+    assert!(app.sync_resource_registrations(&other).is_err());
+    assert!(app.feed_state()["resourceReview"].is_null());
+    assert!(!app.feed_resource_current(id));
+    assert_eq!(app.mounted_http_resource(&rt, reader, id)?.exact_url(), url);
     app.refresh_reader_appearance(&mut rt)?;
     assert!(app.mounted_http_resource(&rt, reader, id).is_err());
     assert!(app.feed_state()["resourceReview"].is_null());
@@ -808,7 +816,24 @@ fn resource_ids_come_only_from_the_current_confirmed_directory() -> Result<(), S
     app.refresh_reader_appearance(&mut rt)?;
     let restored = app.feed_state()["resourceReview"]["sources"][0]["sourceId"].as_str().unwrap().to_owned();
     assert_ne!(new_id, restored);
+    // If the same directory comes back before the retry, do not reuse its
+    // previous handles. Repeating a failed clear must keep the retry pending.
+    app.feed.source = Source::Unavailable;
+    for _ in 0..2 {
+        assert!(app.sync_resource_registrations(&other).is_err());
+        assert!(!app.feed_resource_current(&restored));
+    }
+    app.feed.source = Source::Welcome;
+    app.refresh_reader_appearance(&mut rt)?;
+    assert!(app.mounted_http_resource(&rt, reader, &restored).is_err());
+    let latest = app.feed_state()["resourceReview"]["sources"][0]["sourceId"].as_str().unwrap().to_owned();
+    assert_ne!(latest, restored);
+    assert_eq!(app.mounted_http_resource(&rt, reader, &latest)?.exact_url(), url);
+    assert!(app.set_resource_review_available(&mut other, false).is_err());
+    assert!(app.feed_state()["resourceReview"].is_null());
+    assert!(!app.feed_resource_current(&latest));
     app.set_resource_review_available(&mut rt, false)?;
+    assert!(app.mounted_http_resource(&rt, reader, &latest).is_err());
     assert!(app.mounted_http_resource(&rt, reader, &restored).is_err());
     app.close(&mut rt);
     let mut session = default_sources();
