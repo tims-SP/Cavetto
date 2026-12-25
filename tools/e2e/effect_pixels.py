@@ -56,6 +56,14 @@ def check_effect_pixels(path: Path | BinaryIO, bounds: dict) -> dict:
     for name in ("content-blur-auto", "backdrop-stage"):
         near, far = contrast(name, 3), contrast(name, 28)
         assert 0 < near < sharp * 0.8 and far >= sharp * 0.7, (name, near, far, sharp)
+        # Both panels repeat the same grayscale split. Contrast alone
+        # averages away a channel swap and can hide a dimmed outer field.
+        for side in (-1, 1):
+            seam = sample(name, side * 3)
+            assert max(seam) - min(seam) <= 5, (name, "seam chroma", side, seam)
+            field = sample(name, side * 28)
+            reference = sample("crisp-sibling", side * 28)
+            assert max(abs(a - b) for a, b in zip(field, reference)) <= 12, (name, "field", side, field, reference)
         edges[name] = {"near": near, "far": far}
 
     # The overlap of a correctly isolated group shows the same blue as the

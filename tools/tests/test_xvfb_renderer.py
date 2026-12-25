@@ -8,6 +8,8 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
+from PIL import Image
+
 from tools.verify_core_targets import check_cpu_effects, digest, verify_cpu_capture
 
 
@@ -27,6 +29,32 @@ class CompositorPath(unittest.TestCase):
                 self.assertEqual(digest(image.read_bytes()), snapshot["artifacts"][frame])
                 measured = x11.check_effect_pixels(image, snapshot["boxes"])
                 self.assertEqual(json.loads(json.dumps(measured)), snapshot[receipt])
+
+    def test_blur_requires_neutral_seams_and_preserved_fields(self):
+        source = Path(__file__).resolve().parents[2] / "docs/evidence/rune-linux-2026-12-19/effects"
+        boxes = json.loads((source / "cpu.json").read_text())["boxes"]
+        with Image.open(source / "cpu-before.png") as image:
+            original = image.convert("RGB")
+        for name in ("content-blur-auto", "backdrop-stage"):
+            box = boxes[name]
+            y = round(box["y"] + box["height"] / 2)
+            for side in (-1, 1):
+                # Keep mean seam intensity or sufficient far contrast.
+                for offset, error in ((3, "seam chroma"), (28, "field")):
+                    with self.subTest(layer=name, side=side, damage=error):
+                        frame = original.copy()
+                        x = round(box["x"] + box["width"] / 2 + side * offset)
+                        r, g, b = frame.getpixel((x, y))
+                        if offset == 3:
+                            color = (r + 32, g - 32, b)
+                        else:
+                            color = tuple(c - side * 40 for c in (r, g, b))
+                        frame.paste(color, (x - 1, y - 2, x + 2, y + 3))
+                        data = io.BytesIO()
+                        frame.save(data, format="PNG")
+                        data.seek(0)
+                        with self.assertRaisesRegex(AssertionError, error):
+                            x11.check_effect_pixels(data, boxes)
 
     def test_offline_gate_replays_pixels_and_rejects_stale_or_relabelled_captures(self):
         source = Path(__file__).resolve().parents[2] / "docs/evidence/rune-linux-2026-12-19/effects"
