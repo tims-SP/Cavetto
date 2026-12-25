@@ -222,7 +222,7 @@ export default function App() {
       <Separator id="header-sep" />
 
       <Tabs
-        id="main-tabs"
+        id="main-tabs" theme={theme()}
         value={activeTab()}
         onValueChange={(v: string) => { setActiveTab(v); syncInspector({ activeTab: v }); }}
         items={[
@@ -311,7 +311,7 @@ export default function App() {
         <row gap={12}>
           <column flex={1} gap={8}>
             <DataTable
-              id="audit-table"
+              id="audit-table" theme={theme()}
               columns={[
                 { key: "seq", header: "#" },
                 { key: "event", header: "Event" },
@@ -323,7 +323,7 @@ export default function App() {
             <Show when={visibleAudit().totalPages === 0}>
               <label id="audit-empty">No audit records</label>
             </Show>
-            <Pagination id="audit-pagination" page={visibleAudit().page}
+            <Pagination id="audit-pagination" theme={theme()} page={visibleAudit().page}
               totalPages={visibleAudit().totalPages} onPageChange={setPage} />
           </column>
           <column width={260} gap={8}>
@@ -360,7 +360,7 @@ export default function App() {
       </Show>
 
       <Dialog
-        id="confirm-dialog"
+        id="confirm-dialog" theme={theme()}
         open={dialogOpen()}
         onOpenChange={setDialogOpen}
         title="Confirm Profile Reset"

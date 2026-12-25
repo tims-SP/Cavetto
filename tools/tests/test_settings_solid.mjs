@@ -10,7 +10,7 @@ const green=true;
 const tmp=await fs.mkdtemp(path.join(process.env.TMPDIR || "/tmp","settings-solid-test-"));
 try {
  const entry=tmp+"/entry.js";
- await fs.writeFile(entry,`import '${repo}/apps/settings-solid/main.tsx';import {auditPage} from '${repo}/apps/settings-solid/App.tsx';import {getRoot,findById,getText} from '${repo}/shared/scene.js';globalThis.__L79={auditPage,node:id=>{const node=findById(getRoot(),id);return node?{attrs:node.attrs,text:getText(node)}:null;}};`);
+ await fs.writeFile(entry,`import '${repo}/apps/settings-solid/main.tsx';import {auditPage} from '${repo}/apps/settings-solid/App.tsx';import {getRoot,findById,getText} from '${repo}/shared/scene.js';globalThis.__L79={auditPage,gridHeader:()=>findById(getRoot(),"audit-table").children.find(n=>n.name==="row").attrs,node:id=>{const node=findById(getRoot(),id);return node?{attrs:node.attrs,text:getText(node)}:null;}};`);
  const result=await build({entryPoints:[entry],write:false,bundle:true,platform:"neutral",format:"iife",conditions:["development","browser","module","default"],define:{"process.env.NODE_ENV":'"development"'},plugins:[solidPlugin(false,repo+"/renderers/solid.js")]});
  const code=result.outputFiles[0].text,checks=[];
  for(const field of ['endpoint','environment','telemetry','autoRetry','reset','auditPagination']){
@@ -56,6 +56,24 @@ try {
     assert.equal(row(1), null, 'Next must retire page one rows');
     expectRows(11);
 
+    const paletteAt = () => ({
+      tabs: ctx.__L79.node('main-tabs-settings').attrs.background,
+      grid: ctx.__L79.gridHeader().background,
+      nav: ctx.__L79.node('audit-pagination-next').attrs.background,
+      status: ctx.__L79.node('audit-pagination-status').attrs.color,
+    });
+    const darkPage = paletteAt();
+    await event('theme-toggle-btn');
+    assert.equal(pageStatus(), 'Page 2 / 6');
+    expectRows(11);
+    const lightPage = paletteAt();
+    for (const key of Object.keys(darkPage)) {
+      assert.notEqual(lightPage[key], darkPage[key], key + ' changes with the page theme');
+    }
+    await event('theme-toggle-btn');
+    assert.deepEqual(paletteAt(), darkPage);
+    expectRows(11);
+
     await event('main-tabs-settings');
     await event('main-tabs-data');
     assert.equal(pageStatus(), 'Page 2 / 6');
@@ -86,6 +104,17 @@ try {
    await event('env-select-trigger');await event('env-select-option-production');assert.equal(state.selectedEnv,'production');assert.match(ctx.__L79.node('env-select-trigger').text,/Production/);
    await event('save-settings-btn');assert.equal(state.saveState,'fault');assert.equal(state.retryCount,1);await event('retry-save-btn');assert.equal(state.saveState,'saved');assert.equal(state.retryCount,2);assert.ok(ctx.__L79.node('saved-toast'));
    if(field==='reset'){
+    await event('open-dialog-btn');
+    const darkPanel = ctx.__L79.node('confirm-dialog').attrs.background;
+    await event('dialog-cancel-btn');
+    await event('theme-toggle-btn');
+    await event('open-dialog-btn');
+    assert.notEqual(ctx.__L79.node('confirm-dialog').attrs.background, darkPanel, 'dialog follows the page theme');
+    await event('dialog-cancel-btn');
+    assert.equal(state.selectedEnv, 'production');
+    assert.equal(state.saveState, 'saved');
+    assert.equal(state.retryCount, 2);
+    await event('theme-toggle-btn');
     await event('open-dialog-btn');await event('dialog-cancel-btn');assert.equal(state.selectedEnv,'production');assert.equal(state.saveState,'saved');assert.equal(state.retryCount,2);
     await event('open-dialog-btn');await event('dialog-confirm-btn');assert.equal(state.selectedEnv,'staging','confirmed reset must return to staging');assert.match(ctx.__L79.node('env-select-trigger').text,/Staging/);assert.equal(state.saveState,'idle');assert.equal(state.retryCount,0);assert.equal(ctx.__L79.node('saved-toast'),null);
     await event('save-settings-btn');assert.equal(state.saveState,'fault');assert.equal(state.retryCount,1);await event('retry-save-btn');assert.equal(state.saveState,'saved');assert.equal(state.selectedEnv,'staging');
