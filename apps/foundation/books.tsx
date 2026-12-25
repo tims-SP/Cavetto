@@ -196,21 +196,39 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
   // selection to the parsed book and keep the provider's original index.
   // Open source first restores the book checkpoint. Carry only the locator
   // across that response, and only pin a quotation the host checked there.
-  let openingSource: { id: string; revision: string; index: number; passage: number; key: string | undefined } | undefined;
+  type Opening = { id: string; revision: string; index: number; passage: number; key: string | undefined; count: number };
+  let openingSource: Opening | undefined;
   const selectionScope = createMemo<{ scope: string; pin: number | undefined } | undefined>(previous => {
     const current = state().current;
     const opening = openingSource;
-    openingSource = undefined;
+    const match = opening && opening.count === excerptCount() && sourceBook(opening)?.id === opening.id
+      ? excerpts().find(note => note.index === opening.index && note.key === opening.key &&
+          note.passage === opening.passage && note.revision === opening.revision)
+      : undefined;
+    // Retire the request when its own publication arrives or its evidence
+    // disappears. Other publications can still have a reply in flight.
+    if (!match || !current || current.id === opening?.id) openingSource = undefined;
     if (!excerptCount()) return previous;
     const scope = JSON.stringify([current?.id, current?.revision, excerptCount()]);
+    // The host can refresh the old book before it sends the requested book.
     if (previous?.scope === scope) return previous;
-    const match = opening && current?.id === opening.id && current.revision === opening.revision
-      ? excerpts().find(note => note.index === opening.index && note.key === opening.key &&
-          note.passage === opening.passage && note.revision === opening.revision && note.matchesCurrent === true)
-      : undefined;
-    return { scope, pin: match?.index };
+    const confirmed = opening && current?.id === opening.id && current.revision === opening.revision &&
+      match?.matchesCurrent === true;
+    return { scope, pin: confirmed ? match.index : undefined };
   });
   const [pinnedIndex, pinIndex] = createSignal<number | undefined>(() => selectionScope()?.pin);
+  function selectNote(index: number | undefined) {
+    // A later choice on the requested book supersedes the original locator.
+    // Do not rely on the last excerpt being the one the reader selected.
+    const pending = openingSource;
+    if (pending) {
+      const note = excerpts().find(item => item.index === index);
+      openingSource = note?.revision === pending.revision && sourceBook(note)?.id === pending.id
+        ? { ...pending, index: note.index, passage: note.passage, key: note.key }
+        : undefined;
+    }
+    pinIndex(index);
+  }
   const preferredNote = createMemo(() => {
     const current = state().current;
     const items = excerpts();
@@ -235,7 +253,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     const note = selectedNote();
     const items = excerpts();
     if (!note || !items.length) return;
-    pinIndex(items[(items.indexOf(note) + step + items.length) % items.length]?.index);
+    selectNote(items[(items.indexOf(note) + step + items.length) % items.length]?.index);
   }
   // A delayed pointer event must stay tied to the reading position or quotation that created it.
   const chapters = createMemo(() => chapterTargets(state().current));
@@ -269,13 +287,18 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     request("books_bookmark", { id, position, bookmarks: next });
   }
   // Raw-byte IDs remain stable, but only a matching parsed context may locate an excerpt.
-  const excerptSource = createMemo(() => {
-    const note = selectedNote();
-    if (!note?.revision || !/^[0-9a-f]{64}$/.test(note.revision) || !Number.isSafeInteger(note.passage)) return;
+  function sourceBook(note: { revision?: string; passage: number }) {
+    if (!note.revision || !/^[0-9a-f]{64}$/.test(note.revision) || !Number.isSafeInteger(note.passage)) return;
     const matches = state().shelf.filter(entry => entry.context === note.revision);
     const source = matches[0];
     if (matches.length !== 1 || !source || source.missingCopy ||
         !Number.isSafeInteger(source.passages) || note.passage < 1 || note.passage > source.passages) return;
+    return source;
+  }
+  const excerptSource = createMemo(() => {
+    const note = selectedNote();
+    const source = note && sourceBook(note);
+    if (!source) return;
     // matchesCurrent describes the open book, not other shelf entries.
     const current = state().current;
     if (source.id === current?.id && (current.revision !== note.revision || note.matchesCurrent === false)) return;
@@ -283,9 +306,10 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
   });
   // Opening a highlighted book changes the reading context without moving
   // the shelf cursor. Retire its removal prompt even if opening fails.
-  function openBook(source: BookSummary | undefined) {
+  function openBook(source: BookSummary | undefined, opening?: Opening) {
     if (!source || source.id === state().current?.id) return;
     choose(source);
+    openingSource = opening;
     // Open the saved checkpoint first. Only the returned Host state can
     // tell us the correct delta for a subsequent Go to passage action.
     request("books_select", { id: source.id });
@@ -294,8 +318,8 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     const note = selectedNote();
     const source = excerptSource();
     if (!note?.revision || !source || source.id === state().current?.id) return;
-    openingSource = { id: source.id, revision: note.revision, index: note.index, passage: note.passage, key: note.key };
-    openBook(source);
+    openBook(source, { id: source.id, revision: note.revision, index: note.index,
+      passage: note.passage, key: note.key, count: excerptCount() });
   }
   function excerptPosition() {
     const current = state().current;
@@ -357,7 +381,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     removal().cancel();
     const existing = savedExcerpt();
     if (existing) {
-      pinIndex(existing.index);
+      selectNote(existing.index);
       return;
     }
     // Append only against the confirmed library snapshot. A replay with
@@ -369,6 +393,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     if (note) request("books_export", { index: note.index });
   }
   function choose(entry: BookSummary) {
+    openingSource = undefined;
     removal().cancel();
     shelf.pin(entry);
     recovery()?.pick(entry.id);
@@ -586,7 +611,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
             <WorkList id="excerpt" items={excerpts()} selected={selectedNote()}
               title={(note) => note.title + " · " + note.passage}
               keywords={(note) => [note.chapter, note.text]}
-              placeholder="Search excerpts" onPick={note => pinIndex(note.index)} />
+              placeholder="Search excerpts" onPick={note => selectNote(note.index)} />
           </Show>
           <Show when={noteKey()} keyed>
             {_note => (

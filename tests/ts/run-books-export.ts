@@ -82,6 +82,81 @@ for (const mismatch of [false, null]) {
   const appended = { ...later, index: 41, text: "A new quotation" };
   reader.message("state", loaded(a, [earlier, later, appended]));
   checkExport(reader, appended);
+
+  // Intermediate state for the old book must not consume Open source.
+  // A newer selection or a withdrawn source must cancel the old locator.
+  for (const step of ["refresh", "picker", "move", "shelf", "retract", "withdraw", "append"] as const) {
+    const pending = openBooks();
+    pending.message("state", loaded(b, [earlier, later]));
+    pending.click("excerpt-pick-0");
+    assert.deepEqual(pending.click("book-excerpt-open"), { action: "books_select", id: a.shelf.id });
+    switch (step) {
+      case "refresh": pending.message("state", { ...loaded(b, [earlier, later]), status: "Refreshing" }); break;
+      case "picker": pending.click("excerpt-pick-1"); break;
+      case "move": pending.click("book-excerpt-next"); break;
+      case "shelf": assert.deepEqual(pending.click("book-select"), { action: "books_select", id: a.shelf.id }); break;
+      case "retract": pending.message("state", { ...loaded(b, [earlier, later]), shelf: [b.shelf] }); break;
+      case "withdraw": pending.message("state", loaded(b, [])); break;
+      case "append": break;
+    }
+    pending.message("state", loaded(a, step === "append" ? [earlier, later, appended] : [earlier, later]));
+    const expected = step === "refresh" ? earlier : step === "append" ? appended : later;
+    assert.deepEqual(pending.click("book-excerpt-return"),
+      { action: "books_locate", id: a.shelf.id, revision: a.current.revision, position: expected.passage - 1 });
+    checkExport(pending, expected);
+  }
+
+  // The last quotation is also the default. Pick a different one last so
+  // that a reset cannot pass as a successful handoff.
+  for (const back of ["excerpt-pick-0", "book-excerpt-prev"]) {
+    const changedMind = openBooks();
+    changedMind.message("state", loaded(b, [earlier, later]));
+    changedMind.click("excerpt-pick-0");
+    assert.deepEqual(changedMind.click("book-excerpt-open"), { action: "books_select", id: a.shelf.id });
+    changedMind.click("excerpt-pick-1");
+    changedMind.click(back);
+    changedMind.message("state", loaded(a, [earlier, later]));
+    checkExport(changedMind, earlier);
+    assert.deepEqual(changedMind.click("book-excerpt-return"),
+      { action: "books_locate", id: a.shelf.id, revision: a.current.revision, position: 1 });
+  }
+
+  // An updated edition of the book being left is not the requested source.
+  const refreshed = openBooks();
+  refreshed.message("state", loaded(b, [earlier, later]));
+  refreshed.click("excerpt-pick-0");
+  assert.deepEqual(refreshed.click("book-excerpt-open"), { action: "books_select", id: a.shelf.id });
+  const revised = loaded(b, [earlier, later]);
+  revised.current.revision = "f".repeat(64);
+  refreshed.message("state", revised);
+  refreshed.message("state", loaded(a, [earlier, later]));
+  checkExport(refreshed, earlier);
+
+  // Two successive Open source requests can cross in flight. The first
+  // response must neither restore its old pin nor consume the newer request.
+  const c = publication("third.txt", "c", "f", "Third publication");
+  const selected = { ...c.excerpt, index: 26, passage: 2 };
+  const recent = { ...c.excerpt, index: 39, passage: 3 };
+  const shelf = [original, b.shelf, { ...c.shelf, passages: 3 }];
+  const library = (book: typeof a) => ({
+    ...snapshot(book, [earlier, later, selected, recent]), shelf,
+    current: { ...book.current, passages: book === b ? 1 : 3 },
+  });
+  const queued = openBooks();
+  queued.message("state", library(b));
+  queued.click("excerpt-pick-0");
+  assert.deepEqual(queued.click("book-excerpt-open"), { action: "books_select", id: a.shelf.id });
+  queued.click("excerpt-pick-2");
+  assert.deepEqual(queued.click("book-excerpt-open"), { action: "books_select", id: c.shelf.id });
+  queued.message("state", library(a));
+  checkExport(queued, later);
+  queued.message("state", library(c));
+  checkExport(queued, selected);
+  assert.deepEqual(queued.click("book-excerpt-return"),
+    { action: "books_locate", id: c.shelf.id, revision: c.current.revision, position: 1 });
+  queued.message("state", library(a));
+  checkExport(queued, later);
+
   reader.message("state", loaded(b, [earlier, later]));
   assert.equal(reader.click("book-export"), null);
   reader.click("excerpt-pick-0");
