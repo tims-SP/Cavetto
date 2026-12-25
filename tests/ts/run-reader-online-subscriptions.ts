@@ -328,6 +328,12 @@ function checkAllSaved() {
   click(list + "pick-5");
   assert.equal(text(body), "south2");
   click("reader-online-next-page");
+  assert.equal(text(body), "south2 end");
+  // Both sources publish post-2 with the same title. Only south advanced.
+  click(list + "pick-4");
+  assert.equal(text(body), "north2");
+  click(list + "pick-5");
+  assert.equal(text(body), "south2 end");
   click(list + "earlier");
   click(list + "pick-1");
   assert.equal(text(body), "south0");
