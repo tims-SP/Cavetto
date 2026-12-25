@@ -131,7 +131,7 @@ test("ready descriptors require a process and session, malformed contents stay p
   assert.throws(() => readInfo(file), error => error.message === "Invalid ready descriptor " + file);
 });
 
-test("Web preflight requires the isolated chooser and media adapters before building or starting", async t => {
+test("Web preflight requires Foundation dependencies, the chooser and media adapters before startup", async t => {
   const { root } = assets(t);
   const web = path.join(root, "platforms", "web");
   mkdirSync(web, { recursive: true });
@@ -142,7 +142,7 @@ test("Web preflight requires the isolated chooser and media adapters before buil
     writeFileSync(path.join(web, "cavetto-" + name + ".js"), "export {}");
   }
   writeFileSync(path.join(web, "cavetto-web-runtime.html"), "<!doctype html>");
-  for (const name of ["local-file", "video", "video-static", "video-worker"]) {
+  for (const name of ["board-item-intake", "builtin-access", "local-file", "video", "video-static", "video-worker"]) {
     const file = "cavetto-" + name + ".js";
     await assert.rejects(launchProject({ project: root, binDir: root, web: true, webRoot: root }),
       error => error.code === "ENOENT" && path.basename(error.path) === file);

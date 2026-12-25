@@ -13,6 +13,8 @@ import { generatedImports, verifyWebABI } from "./web-abi.mjs";
 const execute = promisify(execFile);
 const WEB_FILES = [
   "platforms/web/cavetto-foundation.js",
+  "platforms/web/cavetto-board-item-intake.js",
+  "platforms/web/cavetto-builtin-access.js",
   "platforms/web/cavetto-local-file.js",
   "platforms/web/cavetto-video.js",
   "platforms/web/cavetto-video-static.js",
