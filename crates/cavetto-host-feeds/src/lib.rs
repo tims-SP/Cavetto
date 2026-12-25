@@ -347,19 +347,19 @@ fn xml(value: &str) -> String {
         .replace('>', "&gt;")
 }
 
-fn plain(input: &str) -> String {
-    let html = scraper::Html::parse_fragment(input);
-    html.root_element()
-        .text()
-        .flat_map(str::split_whitespace)
-        .collect::<Vec<_>>()
-        .join(" ")
+enum Markup<'a> {
+    Text(&'a str),
+    Element(&'a str),
+    Ignore,
 }
 
-// Inline formatting does not separate words. Use block boundaries instead,
-// including when an XHTML section has no surrounding whitespace. The XML
-// node budget bounds this explicit stack even for deeply nested input.
-fn rich_text(root: Node<'_, '_>) -> String {
+// Walk either parser's existing tree without recursion. Inline markup does not
+// insert whitespace, while entering and leaving a block separates adjacent runs.
+fn project_text<'a, N: Copy, C: DoubleEndedIterator<Item = N>>(
+    root: N,
+    describe: impl Fn(N) -> Markup<'a>,
+    children: impl Fn(N) -> C,
+) -> String {
     let mut text = String::new();
     let mut stack = vec![Some(root)];
     while let Some(entry) = stack.pop() {
@@ -367,22 +367,52 @@ fn rich_text(root: Node<'_, '_>) -> String {
             text.push(' ');
             continue;
         };
-        if node.is_text() {
-            text.push_str(node.text().unwrap_or_default());
-        } else if node.is_element() {
-            match node.tag_name().name() {
-                "script" | "style" | "template" => continue,
-                "br" | "p" | "div" | "li" | "section" | "blockquote" | "tr" | "th" | "td"
-                | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+        match describe(node) {
+            Markup::Text(value) => text.push_str(value),
+            Markup::Ignore | Markup::Element("script" | "style" | "template") => {}
+            Markup::Element(name) => {
+                if matches!(
+                    name,
+                    "address" | "article" | "aside" | "blockquote" | "br" | "caption" | "dd"
+                        | "details" | "dialog" | "div" | "dl" | "dt" | "fieldset" | "figcaption"
+                        | "figure" | "footer" | "form" | "h1" | "h2" | "hgroup" | "legend"
+                        | "search" | "summary"
+                        | "h3" | "h4" | "h5" | "h6" | "header" | "hr" | "li" | "main" | "nav"
+                        | "ol" | "p" | "pre" | "section" | "table" | "td" | "th" | "tr" | "ul"
+                ) {
                     text.push(' ');
                     stack.push(None);
                 }
-                _ => {}
+                stack.extend(children(node).rev().map(Some));
             }
-            stack.extend(node.children().rev().map(Some));
         }
     }
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn plain(input: &str) -> String {
+    let html = scraper::Html::parse_fragment(input);
+    project_text(
+        *html.root_element(),
+        |node| match node.value() {
+            scraper::Node::Text(value) => Markup::Text(value),
+            scraper::Node::Element(element) => Markup::Element(element.name()),
+            _ => Markup::Ignore,
+        },
+        |node| node.children(),
+    )
+}
+
+fn rich_text(root: Node<'_, '_>) -> String {
+    project_text(
+        root,
+        |node| match node.node_type() {
+            roxmltree::NodeType::Text => Markup::Text(node.text().unwrap_or_default()),
+            roxmltree::NodeType::Element => Markup::Element(node.tag_name().name()),
+            _ => Markup::Ignore,
+        },
+        |node| node.children(),
+    )
 }
 
 fn xml_title(node: Node<'_, '_>, atom: bool) -> String {
@@ -620,6 +650,96 @@ fn foundation_channel(title: String, articles: Vec<RawArticle>) -> Result<Channe
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn markup_preserves_disclosure_and_form_boundaries() {
+        let body = "<details><summary>Que<i>stion</i></summary>Answer</details>\
+                    <form><fieldset><legend>Name</legend>Ada</fieldset></form>\
+                    <dialog>Next</dialog><hgroup>Tea</hgroup><search>Find</search>";
+        let atom = format!("<feed><entry><content type='html'><![CDATA[{body}]]></content></entry></feed>");
+        let rss = format!("<rss><channel><item><description><![CDATA[{body}]]></description></item></channel></rss>");
+        let xhtml = format!(
+            "<feed><entry><content type='xhtml'><div xmlns='http://www.w3.org/1999/xhtml'>{body}</div></content></entry></feed>"
+        );
+        for input in [atom, rss, xhtml] {
+            let bytes = input.as_bytes();
+            for feed in [read_local_feed(bytes), parse_foundation("local", bytes)] {
+                assert_eq!(
+                    feed.unwrap().stories[0].text,
+                    "Question Answer Name Ada Next Tea Find"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn markup_keeps_words_and_skips_inert_content() {
+        let atom = br#"<feed xmlns="http://www.w3.org/2005/Atom">
+          <title type="html">Ca&lt;b&gt;fe&lt;/b&gt; &amp;amp; Tea</title>
+          <entry><id>fixed</id><title type="html">Te&lt;i&gt;a&lt;/i&gt;!</title>
+            <content type="html">&lt;p&gt;Te&lt;b&gt;a&lt;/b&gt;!&lt;/p&gt;&lt;p&gt;A&lt;script&gt;x&lt;/script&gt;B&lt;/p&gt;</content>
+          </entry></feed>"#;
+        let rss = br#"<rss><channel><title>Feed</title><item>
+          <guid>fixed</guid><description><![CDATA[<p>Te<em>a</em>!</p><p>A<style>bad</style><template>X</template>B</p>]]></description>
+          </item></channel></rss>"#;
+        for body in [atom.as_slice(), rss.as_slice()] {
+            for feed in [read_local_feed(body), parse_foundation("snapshot", body)] {
+                let feed = feed.unwrap();
+                assert_eq!(feed.stories[0].id, "fixed");
+                assert_eq!(feed.stories[0].text, "Tea! AB");
+                if body == atom {
+                    assert_eq!(feed.title, "Cafe & Tea");
+                    assert_eq!(feed.stories[0].title, "Tea!");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn markup_separates_semantic_blocks_in_both_feed_inputs() {
+        let xml = r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>News</title>
+          <entry><id>1</id><content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml">
+            <header>茶<b>园</b></header><article>Next<aside>Side</aside>End</article><footer>By</footer><address>West</address>
+            <dl><dt>Time</dt><dd>10am</dd></dl><figure><figcaption>Green</figcaption>Hill</figure><pre>One<hr/>Two</pre>
+          </div></content></entry></feed>"#;
+        for feed in [read_local_feed(xml.as_bytes()), parse_foundation("news", xml.as_bytes())] {
+            assert_eq!(
+                feed.unwrap().stories[0].text,
+                "茶园 Next Side End By West Time 10am Green Hill One Two"
+            );
+        }
+    }
+
+    #[test]
+    fn markup_respects_literal_text_and_identity() {
+        let data = r#"{"version":"https://jsonfeed.org/version/1.1","title":"Tea","items":[
+            {"id":"tea","content_html":"<b>茶</b>叶 &amp; Te<i>a</i>!<br>Next"},
+            {"url":"https://example.org/a","content_text":"<b>literal</b>","content_html":"ignored"}]}"#;
+        let feed = parse_foundation("news", data.as_bytes()).unwrap();
+        assert_eq!(feed.stories[0].id, "tea");
+        assert_eq!(feed.stories[0].text, "茶叶 & Tea! Next");
+        assert_eq!(feed.stories[1].id, "https://example.org/a");
+        assert_eq!(feed.stories[1].text, "<b>literal</b>");
+        assert!(read_local_feed(data.as_bytes()).is_err());
+        let xml = br#"<feed><entry><id>one</id>
+            <content type="html">&lt;script&gt;bad&lt;/script&gt;</content>
+            <summary type="text">&lt;b&gt;literal&lt;/b&gt;</summary></entry></feed>"#;
+        assert_eq!(read_local_feed(xml).unwrap().stories[0].text, "<b>literal</b>");
+    }
+
+    #[test]
+    fn markup_titles_count_visible_characters() {
+        for count in [1023, 1024] {
+            let title = format!("{}&lt;em&gt;园&lt;/em&gt;", "茶".repeat(count));
+            let xml = format!("<feed><entry><title type='html'>{title}</title><content>x</content></entry></feed>");
+            let result = read_local_feed(xml.as_bytes());
+            if count == 1023 {
+                assert_eq!(result.unwrap().stories[0].title.chars().count(), 1024);
+            } else {
+                assert!(result.is_err());
+            }
+        }
+    }
 
     #[test]
     fn xhtml_table_headers_keep_word_boundaries_in_both_feed_inputs() {
