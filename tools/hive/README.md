@@ -64,6 +64,16 @@ python3 -m venv .venv
 
 `--seconds` 限制领取新工作的时长，在途工作仍会等待返回。`--width` 是用例分组目标。历史方案绑定原始本地提交，不能将远端等内容版本的旧回执直接用于新版本。新提交请从 `frontier` 建立新批次，并按项目要求复核基线。
 
+### 按目标分支接续回归
+
+跨环境接续时，按[交接说明](docs/handoff/README.md)核对并更新远端跟踪分支。在启动回归和配对复核的终端中固定目标分支的完整提交号，例如下列命令适用于已核实的接续分支。
+
+```sh
+export CAVETTO_HIVE_ARCH_BASE="$(git rev-parse --verify refs/remotes/origin/iterate/20261224-resume)"
+```
+
+该设置只改变回归和复核的架构差异范围。提交必须是本地已获取的 origin 分支顶端，且严格早于候选并属于其历史。队列仍按 `iteration/current-sha` 绑定历史。未设置时沿用原基线。恢复时需核对回执中的 `architecture_base`，目标推进后应重新组装候选并重新检查。
+
 ### 使用 Codex CLI 子代理
 
 在运行 Hive 的同一 Linux 或 macOS 用户环境完成登录。Windows 主机需在 WSL 内安装并登录 Linux 版 Codex CLI，Hive 依赖 POSIX 文件锁和进程组。请在交互终端打开 CLI 返回的官方链接，验证码和凭据不写入仓库。

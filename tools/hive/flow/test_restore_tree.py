@@ -1,4 +1,5 @@
 """Recovery restores the exact missing checkout, not the tests or a foreign checkout."""
+import os
 import subprocess as sp
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -9,6 +10,7 @@ from station import Plan
 from field_suite import select
 import certify
 import assessment_gate as gate
+import field_suite
 
 
 class Ownership(TestCase):
@@ -26,6 +28,28 @@ class Ownership(TestCase):
 
     def git(self, *args):
         return sp.check_output(['git', *args], cwd=self.src, text=True).strip()
+
+    def test_architecture_comparison_is_pinned_to_a_fetched_ancestor(self):
+        self.git('update-ref', 'refs/remotes/origin/target', self.rev)
+        self.git('-c', 'user.name=Test', '-c', 'user.email=test@localhost',
+                 'commit', '--allow-empty', '-qm', 'candidate')
+        candidate = self.git('rev-parse', 'HEAD')
+        with patch.object(field_suite, 'N', self.src), patch.dict(os.environ):
+            key = 'CAVETTO_HIVE_ARCH_BASE'
+            os.environ.pop(key, None)
+            self.assertEqual(field_suite.architecture_base(candidate, 'a'*40), 'a'*40)
+            for bad in ('', 'HEAD', candidate, self.rev[:8], 'b'*40):
+                os.environ[key] = bad
+                with self.subTest(bad=bad), self.assertRaises(Halt):
+                    field_suite.architecture_base(candidate, 'a'*40)
+            os.environ[key] = self.rev
+            self.assertEqual(field_suite.architecture_base(candidate, 'a'*40), self.rev)
+            self.git('update-ref', 'refs/remotes/origin/target', candidate)
+            with self.assertRaises(Halt):
+                field_suite.architecture_base(candidate, 'a'*40)
+            os.environ[key] = candidate
+            with self.assertRaises(Halt):
+                field_suite.architecture_base(self.rev, 'a'*40)
 
     def test_only_clean_detached_tree_of_this_repository_can_reconnect(self):
         tree = self.root / 'case'
@@ -53,6 +77,8 @@ class Ownership(TestCase):
 
 class RestoredField(TestCase):
     def setUp(self):
+        self.enterContext(patch.dict(os.environ))
+        os.environ.pop('CAVETTO_HIVE_ARCH_BASE', None)
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.state = Path(tmp.name).resolve()
@@ -86,6 +112,12 @@ class RestoredField(TestCase):
     def test_changed_scope_refuses_before_checkout(self):
         (self.folder/'ready').write_text('other')
         with self.assertRaises(Halt):
+            gate.restore_field(self.plan)
+        self.fetch.assert_not_called()
+
+    def test_different_architecture_target_cannot_reuse_ready_marker(self):
+        (self.folder/'ready').write_text(self.expected)
+        with patch.object(gate, 'architecture_base', return_value='a'*40), self.assertRaises(Halt):
             gate.restore_field(self.plan)
         self.fetch.assert_not_called()
 

@@ -4,7 +4,7 @@ import os,re,subprocess as sp,sys,json,tempfile
 from collections import Counter,defaultdict
 from pathlib import Path
 from graph import LIMIT, I, Action, Result, Spec, Flow, Fleet, Halt, label, identity
-from agents import git,digest,save
+from agents import N,git,digest,save
 from certify import checkout
 from ledger import catalog
 from delivery import proof,verify,exclusive
@@ -30,6 +30,19 @@ def cases():
     return out
 
 CASES=cases()
+
+def architecture_base(revision, queue_base):
+    """The handoff target controls architecture diffs, never queue ancestry."""
+    target = os.environ.get('CAVETTO_HIVE_ARCH_BASE')
+    if target is None:
+        return queue_base
+    if not re.fullmatch('[0-9a-f]{40}', target) or target == revision:
+        raise Halt('expected the full target commit before candidate changes')
+    refs = git(N, 'for-each-ref', '--format=%(objectname)', 'refs/remotes/origin')
+    if target not in refs.splitlines() or git(N, 'merge-base', revision, target) != target:
+        raise Halt('architecture target must be a fetched ancestor on origin')
+    return target
+
 def python_result(text,exit):
     count=re.findall(r'(?m)^Ran (\d+) tests? in [\d.]+s$',text)
     ok=re.findall(r'(?m)^OK(?: \(skipped=(\d+)\))?$',text)
@@ -99,13 +112,17 @@ class Field:
         self.folder.mkdir(exist_ok=True)
         if git(repo,'status','--porcelain') or git(repo,'rev-parse','HEAD')!=revision:raise Halt('checkout changed')
         paths=[p for _,_,p in self.files.values()]
+        self.arch_base=architecture_base(revision,BASE)
         plan=I/'plans'/(name+'-field')
         if prepare and not (plan/'ready').exists():
-            sp.run([I/'prep',name+'-field','tools/build.mjs',*paths],cwd=repo,env=dict(os.environ,N=str(repo)),check=True,timeout=360)
-            (plan/'ready').write_text(identity([revision,paths,BASE]))
-        if (plan/'ready').read_text()!=identity([revision,paths,BASE]):raise Halt('scope changed')
+            from assessment_gate import prepare_one
+            from types import SimpleNamespace
+            prepare_one(SimpleNamespace(revision=revision,base=self.arch_base),repo,
+                        name+'-field',['tools/build.mjs',*paths])
+            (plan/'ready').write_text(identity([revision,paths,self.arch_base]))
+        if (plan/'ready').read_text()!=identity([revision,paths,self.arch_base]):raise Halt('scope changed')
         self.priorities={row['id']:row['risk'] for row in catalog(repo,revision)}
-        version=identity([revision,self.files,linux,Path(__file__).read_text(),Path(matrix.__file__).read_text()])
+        version=identity([revision,self.arch_base,self.files,linux,Path(__file__).read_text(),Path(matrix.__file__).read_text()])
         actions={
             'bundle':Action(self.bundle,resources=lambda s:('dist:'+name,),version=version,timeout=510),
             'measure':Action(self.measure,children=('linux','outcome','device'),version=version,timeout=360),
@@ -199,7 +216,7 @@ class Field:
             if len(rows)>1 and not (len(rows)==2 and rows[0]['verdict']=='skipped' and rows[1]['platform']=='linux'):
                 raise Halt('unexpected evidence transition')
             outcomes[k]=rows[-1]['verdict']
-        report=dict(revision=self.rev,base=BASE,cases=records,outcomes=outcomes)
+        report=dict(revision=self.rev,base=BASE,architecture_base=self.arch_base,cases=records,outcomes=outcomes)
         path=self.folder/(ctx.token+'-summary.json')
         save(path,report)
         return Result(dict(counts=dict(Counter(outcomes.values())),evidence=proof(path),

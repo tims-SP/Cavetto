@@ -3,11 +3,12 @@ from tree_paths import checkout_root
 import json,os,re,subprocess as sp
 from pathlib import Path
 from types import SimpleNamespace
+from dataclasses import replace
 from graph import I,identity,Halt,label
 from workshop import exclusive
 from agents import git
 from certify import checkout
-from field_suite import select
+from field_suite import architecture_base,select
 
 def complete(folder,p):
     """Only accept a complete report from the pinned tree and expected baseline."""
@@ -45,7 +46,7 @@ def prepare_one(p,repo,key,paths):
         index=1
         while (old/str(index)).exists() or (old/str(index)).is_symlink():index+=1
         folder.rename(old/str(index))
-    sp.run([I/'prep',key,*paths],cwd=repo,env=dict(os.environ,N=str(repo)),check=True,timeout=330)
+    sp.run([I/'prep',key,*paths],cwd=repo,env=dict(os.environ,N=str(repo),BASE=p.base),check=True,timeout=330)
     if not complete(folder,p):raise Halt('unfinished preflight')
 
 def prepare_focus(source,revision,base,worker,paths):
@@ -70,6 +71,7 @@ def prepare_focus(source,revision,base,worker,paths):
         return repo
 
 def prepare(p,parent):
+    p=replace(p,base=architecture_base(p.revision,p.base))
     paths=sorted({row[2] for row in select(p.topics).values()})
     with exclusive('definition-'+parent.name):
         repo=checkout(parent.name,p.revision)
@@ -84,6 +86,7 @@ def restore_field(p):
     A complete local copy needs no npm installation, including after cache retirement.
     """
     from certify import check_tree
+    p=replace(p,base=architecture_base(p.revision,p.base))
     key = label(p.name) + '-field'
     folder = I / 'plans' / key
     marker = folder / 'ready'

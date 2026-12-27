@@ -7,7 +7,7 @@ from graph import Flow,Action,Spec,Halt,I,identity,label
 from ledger import catalog,snapshot
 from station import Plan
 from field_suite import select
-from field_intake import Assessment,policy,sample
+from field_intake import Assessment,check_architecture,policy,sample
 from rechecks import details
 
 def subset(parent,summary,*,root=I):
@@ -49,7 +49,9 @@ class Sample:
     examine=Assessment.examine
     def __init__(self,p,registry):
         from assessment_gate import prepare
+        from delivery import verify
         parent,self.facts,self.ref=resolve(p,registry)
+        check_architecture(parent,json.loads(verify(self.ref).read_text()))
         prepare(p,parent)
         self.repo=checkout_root(I)/parent.name
         self.name=p.name

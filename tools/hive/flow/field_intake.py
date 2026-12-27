@@ -6,7 +6,7 @@ from tree_paths import checkout_root
 from graph import Flow,Spec,Action,Result,Halt,label,identity,I
 from agents import git,digest
 from investigate import CONTRACT,send,validate
-from field_suite import select
+from field_suite import architecture_base,select
 from ledger import snapshot,catalog
 from delivery import verify
 from pathlib import Path
@@ -26,6 +26,10 @@ def source(p,reg):
     if make(p.name,parent).record()!=p.record():raise Halt('scope changed')
     return parent
 
+def check_architecture(parent, report):
+    if report.get('architecture_base',parent.base)!=architecture_base(parent.revision,parent.base):
+        raise Halt('architecture baseline changed since field checks')
+
 def evidence(parent,reg):
     with snapshot(reg.db) as c:
         rows=c.execute("""SELECT f.revision,f.base,j.result FROM flow_run f JOIN flow_node n ON n.run=f.name
@@ -36,6 +40,7 @@ def evidence(parent,reg):
     path=verify(ref)
     if path.parent!=I/'logs'/parent.name:raise Halt('foreign field certificate')
     report=json.loads(path.read_text())
+    check_architecture(parent,report)
     files=select(parent.topics)
     if (report['revision'],report['base'])!=(parent.revision,parent.base) or set(report['cases'])!=set(files) or set(report['outcomes'])!=set(files):raise Halt('wrong scope')
     facts={}
@@ -74,7 +79,7 @@ def preflight(name,repo,revision,base,paths):
         folder=I/'plans'/key
         if not folder.exists():
             sp.run([I/'prep',key,*sorted(paths),'docs/product/catalog.json'],cwd=repo,
-                env=dict(os.environ,N=str(repo)),check=True,timeout=330)
+                env=dict(os.environ,N=str(repo),BASE=base),check=True,timeout=330)
         if (folder/'work-sha').read_text().strip()!=revision or any(base not in (folder/k).read_text() for k in ('audit','plan')):
             raise Halt('incomplete preflight')
 
@@ -84,7 +89,7 @@ class Assessment:
         self.ref,self.facts=evidence(parent,reg)
         self.name=p.name
         self.repo=checkout_root(I)/parent.name
-        preflight(p.name,self.repo,p.revision,p.base,{x['path'] for x in self.facts.values()})
+        preflight(p.name,self.repo,p.revision,architecture_base(p.revision,p.base),{x['path'] for x in self.facts.values()})
         self.goals={r['id']:r for r in catalog(self.repo,p.revision)}
         self.samples={}
         for k,r in self.facts.items():

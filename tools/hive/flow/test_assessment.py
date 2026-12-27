@@ -5,7 +5,7 @@ from dataclasses import replace
 from unittest.mock import patch
 from station import Plan,Registry
 from graph import Halt,Flow,Action,Spec,Result,identity
-from field_intake import make,source,sample
+from field_intake import check_architecture,make,source,sample
 from partial_review import subset,assess
 from assessment_gate import complete
 from recipes import followups
@@ -50,6 +50,14 @@ class AssessmentTest(unittest.TestCase):
         for other in (replace(p,observation='x'),replace(p,linux=True),replace(p,after=())):
             self.assertRaises(ValueError,other.record)
         self.assertRaises(Halt,make,'obs',replace(self.p,topics=()))
+
+    def test_review_requires_the_field_architecture_target(self):
+        with patch('field_intake.architecture_base',return_value=self.p.base):
+            check_architecture(self.p,{})
+        with patch('field_intake.architecture_base',return_value='c'*40):
+            check_architecture(self.p,{'architecture_base':'c'*40})
+            self.assertRaises(Halt,check_architecture,self.p,{})
+            self.assertRaises(Halt,check_architecture,self.p,{'architecture_base':'b'*40})
 
     def test_sample_retains_real_line_numbers_and_bounds(self):
         lines=['blank']*800
