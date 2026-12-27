@@ -191,6 +191,8 @@ def target_sample(page, args, report, step):
     selected = target.locator("option:checked")
     selected.wait_for(state="attached")
     path = args.out / f"target-{step}.png"
+    box = target.bounding_box()
+    require(box is not None, f"{step} Target is not visible")
     target.screenshot(path=path, scale="device")
     scale = page.evaluate("devicePixelRatio")
     with Image.open(path) as image:
@@ -200,9 +202,14 @@ def target_sample(page, args, report, step):
     bounds = (0, 0, width - 20 * scale, height)
     contrast = field_contrast(path, bounds)
     sample = {"bundle": target.input_value(), "label": selected.text_content(),
-              "contrast": contrast, "scale": scale, "pixels": [width, height]}
+              "contrast": contrast, "scale": scale, "pixels": [width, height],
+              "css_size": [box["width"], box["height"]]}
     report.setdefault("targets", {})[step] = sample
-    require(scale == (args.hud_targets or 1), "Unexpected device scale")
+    require(scale == (args.hud_targets or 1), f"{step} expected {args.hud_targets or 1}x, got {scale}x")
+    # Locator screenshots may round both fractional CSS edges outwards.
+    require(all(abs(size - css * scale) < 2 * scale
+                for size, css in zip(sample["pixels"], sample["css_size"], strict=True)),
+            f"{step} Target capture does not match device scale")
     require(contrast >= 4.5, f"{step} Target text contrast {contrast:.2f}:1 below 4.5:1")
     return sample
 
@@ -329,6 +336,15 @@ def measure(page, ready, args, report):
     report["result"] = result
 
 
+def launch_browser(pw, args):
+    options = {"executable_path": args.executable}
+    if args.browser == "firefox" and args.hud_targets:
+        # Entering the isolated preview can switch Firefox content processes.
+        # The new process also needs the requested ratio in its temporary profile.
+        options["firefox_user_prefs"] = {"layout.css.devPixelsPerPx": f"{args.hud_targets}.0"}
+    return getattr(pw, args.browser).launch(**options)
+
+
 def check(args):
     args.out.mkdir(exist_ok=False, parents=True)
     files = [args.web_bridge, args.cli, args.bundle, Path(str(args.bundle) + ".manifest.json"),
@@ -357,7 +373,7 @@ def check(args):
         require(parsed.scheme == "http" and parsed.hostname == "127.0.0.1" and parsed.port
                 and url == f"http://127.0.0.1:{parsed.port}/", "Unexpected preview URL")
         pw = stack.enter_context(sync_playwright())
-        browser = getattr(pw, args.browser).launch(executable_path=args.executable)
+        browser = launch_browser(pw, args)
         stack.callback(browser.close)
         report["engine"] = args.browser
         report["browser"] = browser.version

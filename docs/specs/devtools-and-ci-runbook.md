@@ -155,6 +155,8 @@ export SDK_TARBALL="$PWD/cavetto-sdk-0.1.0.tgz"
 
 在另一目录按套件内的 [README.md](../../packages/cavetto-sdk/README.md) 初始化笔记项目。只使用可信构建，校验和用于检测文件损坏。安装依赖需要 npm 镜像或缓存。调试工具仅用于本地开发，不能随桌面 Release 部署。编译器与应用代码共用同一个 npm 包，原生宿主和浏览器桥接程序各自负责窗口和 Worker。打包检查架构、动态库、WASM 接口、JS 导出与资源闭包，运行验收另用 `tools/e2e/run-native-project.py` 和 `tools/e2e/run-web-project.py`，各指定独立的 `--out` 和相同的 `--dev-home "$CAVETTO_DEV_HOME" --sdk "$SDK_TARBALL"`。
 
+在有调试包的源码目录下，用 [Web 绘制验收](../../tools/e2e/run-web-rendering.py) 的 `--hud-targets 1` 和 `--hud-targets 2` 分别检查两种像素密度。指定 `--web-bridge target/debug/cavetto-web-bridge --cli target/debug/cavetto-dev`，每次为 `--browser chromium`、`firefox` 或 `webkit` 指定新的 `--out` 目录。该模式依次检查 UI Kit、键盘切换到 Settings、原页热重载和返回 UI Kit。每步核对实际像素密度、Target 控件的 CSS 尺寸和原图像素，文字区域对比度至少 4.5∶1。Firefox 进入跨源隔离页面时可能切换内容进程，测试会在临时浏览器配置中同步指定像素密度。
+
 ### Linux 与 Web Preview 的拼音输入
 
 在 Linux 上使用同一开发包。按[原生窗口验收](../../packages/cavetto-sdk/README.md#linux-外部应用验收)准备 X11、Fcitx5 拼音与 XIM。浏览器另需 Python Playwright、可用 GTK 3 的 Chromium 和 Fcitx5 的 GTK 3 输入法模块。以下命令从仓库根目录运行，输出目录需为新目录。
