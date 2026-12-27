@@ -456,6 +456,9 @@ enum Cmd {
         target: Option<String>,
         #[arg(long)]
         file: Option<PathBuf>,
+        /// Start a journal without capturing a single-application SDK source bundle.
+        #[arg(long, conflicts_with = "file")]
+        no_source: bool,
     },
     Replay {
         sub: String, // open | seek | step | inspect | diff | fork | close
@@ -1770,8 +1773,9 @@ fn run(cli: &Cli) -> Result<Value, String> {
             "inspect" => rpc(cli, "test.inspect", json!({ "runId": arg1 })),
             other => Err(format!("unknown test subcommand '{other}'")),
         },
-        Cmd::Record { sub, target, file } => match sub.as_str() {
-            "start" => rpc(cli, "record.start", json!({ "appId": target, "captureSource": true })),
+        Cmd::Record { sub, target, file, no_source } => match sub.as_str() {
+            "start" => rpc(cli, "record.start", json!({ "appId": target, "captureSource": !*no_source })),
+            _ if *no_source => Err("--no-source is only valid with record start".into()),
             "stop" => rpc(cli, "record.stop", json!({})),
             "list" => rpc(cli, "record.list", json!({})),
             "inspect" => rpc(cli, "record.inspect", json!({ "recordingId": target })),
@@ -1933,6 +1937,16 @@ fn run(cli: &Cli) -> Result<Value, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn recording_source_capture_is_opt_out_only() {
+        let args = ["cavetto-dev", "record", "start", "example"];
+        let default = Cli::try_parse_from(args).unwrap();
+        assert!(matches!(default.cmd, Cmd::Record { no_source: false, .. }));
+        let journal = Cli::try_parse_from(args.into_iter().chain(["--no-source"])).unwrap();
+        assert!(matches!(journal.cmd, Cmd::Record { no_source: true, .. }));
+        assert!(Cli::try_parse_from(args.into_iter().chain(["--file", "x", "--no-source"])).is_err());
+    }
+
     #[test]
     fn motion_compare_and_snapshot_parse_the_same_selected_track() {
         for sub in ["snapshot", "compare"] {

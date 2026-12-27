@@ -61,6 +61,8 @@
 
 ## 2. 确定性录制与时间旅行回放（[`ReplayTargetSession`](../../crates/cavetto-runtime/src/recording.rs::ReplayTargetSession)）
 
+[Foundation](../../apps/foundation/app.tsx) 多应用工作台与内置 [UI Kit](../../apps/uikit-showcase/App.tsx) 预览用 `cavetto-dev record start <应用 ID> --no-source` 记录 CLI 输入日志。该命令显式设置 `captureSource=false`，保留宿主实际送达的事件与点击路由，不捕获 SDK 源码或物理输入。独立重开宿主核对业务结果仍需匹配构建与输入。默认录制失败时不会自动切换模式。
+
 - **录制即日志，回放即独立目标**：录制记录输入事件序列、干预来源、边界非确定性响应（随机/时钟/网络 Fixture）与校验检查点；回放必须在**全新隔离的 Replay Target** 中执行，禁止复用带脏状态的原实例。
 - **分支与游标**：时间旅行游标按检查点定位并支持从指定步骤发起分支（Branch Replay），任何改变代次的重建必须显式标出新分支，不可把旧代次局部变量句柄混入新状态。
 

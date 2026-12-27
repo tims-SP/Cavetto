@@ -29,7 +29,7 @@ def record(cli, ready, out, manual):
 
     revision = web.suite.wait_bounds(cli, ready, "uikit-showcase-root")["observedRevision"]
     call("acquire", "--ttl-secs", "80")
-    recording = call("record", "start", "uikit")["data"]["recording"]["recording_id"]
+    recording = call("record", "start", "uikit", "--no-source")["data"]["recording"]["recording_id"]
     revisions, captures = [], []
     for seq, (target, visible) in enumerate(STEPS, 1):
         receipt = call("act", target)

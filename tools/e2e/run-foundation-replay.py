@@ -160,7 +160,7 @@ def run_session(args, output, identity, expected=None):
             if expected is not None:
                 compare(0, "boot", expected["initial"], first)
             capture("00-reader")
-            rec_id = cli("record", "start", "foundation")["recording"]["recording_id"]
+            rec_id = cli("record", "start", "foundation", "--no-source")["recording"]["recording_id"]
             for seq, name in enumerate(actions, 1):
                 result = click(name)
                 saving = name in ("save-documents", "save-archive")

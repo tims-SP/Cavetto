@@ -1403,6 +1403,16 @@ impl CavettoRuntime {
                         // The read-only exporter retains only an allowlisted action summary.
                         object.insert("action".into(), json!(input_req.action));
                         object.insert("targetId".into(), json!(input_req.target_id));
+                        // A journal without SDK source still needs the actual dispatch
+                        // result to distinguish a delivered click from a reassigned one.
+                        if !explicit && input_req.action == "click" {
+                            object.insert("route".into(), json!(outcome.route));
+                            object.insert("routed_public_id".into(), json!(outcome.routed_public_id));
+                            object.insert("listener_invoked".into(), json!(outcome.listener_invoked));
+                            if input_req.value.is_none() {
+                                object.insert("value".into(), Value::Null);
+                            }
+                        }
                     }
                     let rctx = s_snapshot.execution_context(Some(op_id.to_string()));
                     let _ = self.recording.append_entry_to(
@@ -7702,6 +7712,12 @@ mod tests {
         });
         assert_eq!(inspected["ok"], true);
         assert!(inspected["data"]["entries"].as_array().unwrap().len() >= 4);
+        let click = &inspected["data"]["entries"][0]["payload"];
+        assert_eq!(click["route"], "host_input");
+        assert_eq!(click["routed_public_id"], "save-btn");
+        assert_eq!(click["listener_invoked"], true);
+        assert_eq!(click.get("value"), Some(&Value::Null));
+        assert!(!click["events"].as_array().unwrap().is_empty());
         assert!(!inspected["data"]["segments"].as_array().unwrap().is_empty());
 
         // Open Fresh-VM Replay, seek to seq 4, diff divergence, rewind back to seq 1, fork branch
