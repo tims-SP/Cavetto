@@ -110,6 +110,20 @@ impl Fixture {
     }
 }
 
+// Wait until the worker has produced a reply without letting poll consume it.
+fn wait_for_unread_reply(browser: &Browser) -> Result<()> {
+    let work = browser.work.as_ref().context("No request to await.")?;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !work.finished() {
+        ensure!(
+            Instant::now() < deadline,
+            "Registry request did not finish."
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+    Ok(())
+}
+
 impl Drop for Fixture {
     fn drop(&mut self) {
         fs::remove_dir_all(&self.root).unwrap();
@@ -252,6 +266,54 @@ fn cancelling_refresh_keeps_the_visible_page_until_a_new_catalog_arrives() -> Re
 }
 
 #[test]
+fn cancelling_an_unread_listing_preserves_the_page_until_a_shorter_retry() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let root = &fixture.root;
+    cavetto_install::foundation::generate_key(&root.join("secret"), &root.join("publisher.pub"))
+        .map_err(anyhow::Error::msg)?;
+    let mut offers = Vec::new();
+    for version in 1..=4 {
+        offers.push(signed(root, version)?.0);
+    }
+    let mut browser = Browser::default();
+    fixture.select(&mut browser)?;
+    let catalog = serde_json::to_vec(&json!({"applications":offers}))?;
+    fixture.list(&mut browser, &catalog)?;
+    browser.act(Action::Next)?;
+    let (last, item) = browser.page().next().unwrap();
+    assert_eq!(item.version, 1);
+
+    // Finish a valid response before cancellation, independently of socket timing.
+    browser.act(Action::Connect)?;
+    respond(
+        fixture.request("/v1/apps")?,
+        "application/json",
+        br#"{"applications":[]}"#,
+    )?;
+    wait_for_unread_reply(&browser)?;
+    browser.act(Action::Cancel)?;
+    assert!(matches!(
+        browser.poll(&root.join("profile"))?,
+        Update::Pending
+    ));
+    assert_eq!(browser.count(), 4);
+    assert_eq!(browser.page().next().unwrap().1.version, 1);
+
+    let short = serde_json::to_vec(&json!({"applications":[offers[1]]}))?;
+    fixture.list(&mut browser, &short)?;
+    assert_eq!(browser.count(), 1);
+    assert!(browser.act(Action::Previous).is_err());
+    assert!(browser.act(Action::Next).is_err());
+    assert!(browser.act(Action::Choose(last)).is_err());
+    assert!(browser.choice().is_none());
+    browser.act(Action::Choose(0))?;
+    assert_eq!(browser.choice().unwrap().version, 2);
+    assert!(!browser.has_key());
+    assert!(!root.join("profile").exists());
+    Ok(())
+}
+
+#[test]
 fn switching_sources_discards_a_completed_download_before_review() -> Result<()> {
     let first = Fixture::new()?;
     let second = Fixture::new()?;
@@ -284,11 +346,7 @@ fn switching_sources_discards_a_completed_download_before_review() -> Result<()>
         &bytes,
     )?;
     // The worker has a verified reply, but the UI has not consumed it yet.
-    let deadline = Instant::now() + Duration::from_secs(15);
-    while browser.work.as_ref().is_some_and(|work| !work.finished()) {
-        ensure!(Instant::now() < deadline, "Download did not finish.");
-        thread::sleep(Duration::from_millis(5));
-    }
+    wait_for_unread_reply(&browser)?;
     assert!(second.select(&mut browser).is_err());
     browser.act(Action::Cancel)?;
     browser.act(Action::Back)?;
