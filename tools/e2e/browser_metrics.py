@@ -63,27 +63,38 @@ def process_rss_kib(pid: int) -> int | None:
         return None
 
 
-def _proc_parent_map() -> dict[int, int]:
-    parents: dict[int, int] = {}
-    for entry in PROC_ROOT.iterdir():
-        if not entry.name.isdigit():
-            continue
-        try:
-            for line in (entry / "status").read_text().splitlines():
-                if line.startswith("PPid:"):
-                    parents[int(entry.name)] = int(line.split()[1])
-                    break
-        except (OSError, ValueError, IndexError):
-            continue
-    return parents
+def _proc_identity(pid: int) -> tuple[int, int] | None:
+    """Live parent PID and start ticks. The stat command name can contain ')'."""
+    try:
+        stat = (PROC_ROOT / str(pid) / "stat").read_bytes()
+        _, sep, tail = stat.rpartition(b")")
+        fields = tail.split()  # state is field 3, parent is 4, start time is 22.
+        if not sep or fields[0] in (b"Z", b"X", b"x"):
+            return None
+        return int(fields[1]), int(fields[19])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _proc_snapshot() -> dict[int, tuple[int, int]]:
+    sample = {}
+    try:
+        for entry in PROC_ROOT.iterdir():
+            if entry.name.isdigit():
+                pid = int(entry.name)
+                identity = _proc_identity(pid)
+                if identity is not None:
+                    sample[pid] = identity
+    except OSError:
+        return {}
+    return sample
 
 
 def process_tree_pids(root_pid: int) -> list[int]:
     """root_pid followed by all of its descendants."""
     if sys.platform == "darwin":
         return _tree(root_pid, {pid: row[0] for pid, row in _darwin_sample().items()})
-    parents = _proc_parent_map()
-    return _tree(root_pid, parents)
+    return _tree(root_pid, {pid: row[0] for pid, row in _proc_snapshot().items()})
 
 
 def _tree(root_pid: int, parents: dict[int, int]) -> list[int]:
@@ -104,22 +115,27 @@ def _tree(root_pid: int, parents: dict[int, int]) -> list[int]:
 
 
 def process_tree_rss_kib(root_pid: int) -> int | None:
-    """Sum of RSS over root_pid and its descendants. None when nothing is alive."""
+    """Sum a live process tree. Discard incomplete samples and changed identities."""
     if sys.platform == "darwin":
         sample = _darwin_sample()
         if root_pid not in sample:
             return None
         pids = _tree(root_pid, {pid: row[0] for pid, row in sample.items()})
         return sum(sample[pid][1] for pid in pids)
+    sample = _proc_snapshot()
+    if root_pid not in sample:
+        return None
+    pids = _tree(root_pid, {pid: row[0] for pid, row in sample.items()})
     total = 0
-    alive = 0
-    for pid in process_tree_pids(root_pid):
+    for pid in pids:
         rss = process_rss_kib(pid)
         if rss is None:
-            continue
+            return None
         total += rss
-        alive += 1
-    return total if alive else None
+    # Recheck the root last, including when an orphan still reports RSS.
+    if any(_proc_identity(pid) != sample[pid] for pid in reversed(pids)):
+        return None
+    return total
 
 
 def median_tree_rss_kib(root_pid: int, samples: int = 3, interval_s: float = 0.2) -> int | None:

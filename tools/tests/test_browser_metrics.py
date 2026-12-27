@@ -48,6 +48,48 @@ class TestBrowserMetrics(unittest.TestCase):
         self.assertIsNone(browser_metrics.process_rss_kib(2**31 - 1))
         self.assertIsNone(browser_metrics.process_tree_rss_kib(2**31 - 1))
 
+    def test_median_excludes_incomplete_samples_and_preserves_missing(self):
+        for values, expected in [([None, None, None], None), ([110, None, 130], 120)]:
+            with self.subTest(values=values), patch.object(browser_metrics, "process_tree_rss_kib",
+                                                           side_effect=values):
+                self.assertEqual(browser_metrics.median_tree_rss_kib(10, 3, 0), expected)
+
+    def test_linux_tree_does_not_credit_a_child_after_the_root_exits_or_is_replaced(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(sys, "platform", "linux"), \
+                patch.object(browser_metrics, "PROC_ROOT", Path(directory)):
+            def process(pid, parent, start, state="S"):
+                folder = Path(directory) / str(pid)
+                folder.mkdir(exist_ok=True)
+                (folder / "status").write_text(f"PPid:\t{parent}\n")
+                # The command can contain spaces and delimiters. Start time is stat field 22.
+                (folder / "stat").write_text(f"{pid} (renderer ) page) {state} {parent} " +
+                                              "0 " * 17 + f"{start} 0 0\n")
+            process(11, 10, 95)
+            process(12, 11, 96)
+            process(13, 9, 97)
+            for event in ("steady", "missing", "exit", "reused", "zombie", "detached", "unreadable"):
+                process(10, 9, 90)
+                process(11, 10, 95)
+
+                def sample(pid):
+                    if pid == 10 and event == "missing":
+                        return None
+                    if pid == 11:
+                        if event == "exit":
+                            (Path(directory) / "10" / "stat").unlink()
+                        elif event == "reused":
+                            process(10, 9, 99)
+                        elif event == "zombie":
+                            process(10, 9, 90, "Z")
+                        elif event == "detached":
+                            process(11, 9, 95)
+                        elif event == "unreadable":
+                            return None
+                    return {10: 80, 11: 15, 12: 4, 13: 900}[pid]
+
+                with self.subTest(event=event), patch.object(browser_metrics, "process_rss_kib", side_effect=sample):
+                    self.assertEqual(browser_metrics.process_tree_rss_kib(10), 99 if event == "steady" else None)
+
     def test_darwin_tree_uses_one_numeric_sample_without_unrelated_processes(self):
         rows = "  10  9  80\n 11 10 15\n 12 11 4\n 13 9 16\n invalid row\n"
         with patch.object(sys, "platform", "darwin"), patch(
