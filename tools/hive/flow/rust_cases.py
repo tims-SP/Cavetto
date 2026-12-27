@@ -27,6 +27,8 @@ SUITES = {
     )),
     'rust.source-lookup': ('M2-MAPS', 'crates/cavetto-runtime/src/sourcemap.rs', (
         'sourcemap::tests::nested_source_lookup_keeps_direct_order_and_filters_other_surfaces',
+        'sourcemap::tests::supplied_ownership_only_resolves_mounted_instances_after_a_remount',
+        'sourcemap::tests::detached_parent_cannot_link_a_live_node_to_an_unrelated_ancestor',
         'sourcemap::tests::source_query_matches_complete_path_segments_not_partial_suffixes',
         'sourcemap::tests::source_path_matching_keeps_literal_slashes_urls_case_and_parent_segments',
         'sourcemap::tests::basename_query_keeps_all_full_source_candidates',
