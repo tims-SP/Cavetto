@@ -1,9 +1,8 @@
-"""Real Chromium, offline file and a second compact viewport."""
+"""Real Chromium, offline file or isolated HTML fixture, and a compact viewport."""
 from playwright.sync_api import sync_playwright
-from pathlib import Path
 from graph import I
-import os,sys
-def smoke(path=I.parent/'flow-board.html',folder=I/'logs'):
+import json,os
+def smoke(path=I.parent/'flow-board.html',folder=I/'logs',*,html=None):
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=os.environ.get('CAVETTO_CHROME','/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'))
         for width,height in [(1360,910),(390,844)]:
@@ -12,8 +11,19 @@ def smoke(path=I.parent/'flow-board.html',folder=I/'logs'):
             page.on('pageerror',lambda e:errors.append(str(e)[:80]))
             page.on('request',lambda r:network.append(r.url.split(':')[0]) if not r.url.startswith('file:') else None)
             page.set_default_timeout(5000)
-            page.goto(path.resolve().as_uri())
+            if html is None:page.goto(path.resolve().as_uri())
+            else:page.set_content(html)
             assert page.locator('.entry').count()>0,errors
+            snapshot=json.loads(page.locator('#payload').text_content())
+            assert page.locator('#slots .on').count()==snapshot['active']
+            roles=snapshot.get('active_by_role')
+            if roles:
+                assert page.locator('#roles span').all_text_contents()==[
+                    '开发 '+str(roles['development']),'验证 '+str(roles['verification']),
+                    '复核 '+str(roles['review']),'其他 '+str(roles['other'])]
+            else:assert page.locator('#roles').inner_text()=='角色分项未记录'
+            pending=sum(n['state'] not in ('done','stale') for g in snapshot['groups'] for n in g['nodes'])
+            assert int(page.locator('#live').inner_text())==pending
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
             page.screenshot(path=folder/f'flow-board-{width}.png')
             page.locator('#inbox').click()

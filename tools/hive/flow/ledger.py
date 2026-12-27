@@ -55,29 +55,70 @@ def check_links(records):
             else:seen.setdefault(obj['path'],'verified')
     return seen
 
+def valid_time(value):
+    return type(value) is int or (type(value) is float and math.isfinite(value))
+
+def recorded_calls(usage,start,stop):
+    if not Path(usage).exists():return
+    with Path(usage).open('rb') as f:
+        for line in f:
+            try:
+                item=json.loads(line)
+                begin,end,slot=item['begin'],item['end'],item['slot']
+                outcome=item.get('outcome','unclassified')
+                if not valid_time(begin) or not valid_time(end) or not start<=begin<end<=stop:continue
+                if type(slot) is not int or slot<0 or not isinstance(outcome,str):continue
+                if end>=begin+.20:yield begin,end,slot,outcome,item.get('model')
+            except (ValueError,KeyError,TypeError,OverflowError):continue
+
 def timing(usage,start=0,*,model=None):
+    return call_stats(recorded_calls(usage,start,math.inf),model)
+
+def call_stats(calls,model=None):
     ev=[]; intervals=[];slots=set()
     outcomes=Counter()
-    if Path(usage).exists():
-        with Path(usage).open() as f:
-            for line in f:
-                try:
-                    v=json.loads(line)
-                    if model and v.get('model')!=model:continue
-                    begin,end=float(v['begin']),float(v['end'])
-                    if begin<start or not begin<end or not math.isfinite(end):continue
-                    if end-begin<.20:continue
-                    ev.extend([(begin,1),(end,-1)])
-                    intervals.append(end-begin)
-                    outcomes[v.get('outcome','unclassified')]+=1
-                    slots.add(v['slot'])
-                except (ValueError,KeyError,TypeError):continue
+    for begin,end,slot,outcome,tag in calls:
+        if model is not None and tag!=model:continue
+        ev.extend([(begin,1),(end,-1)])
+        intervals.append(end-begin)
+        outcomes[outcome]+=1
+        slots.add(slot)
     peak=active=0
     for t,d in sorted(ev):
         active+=d;peak=max(peak,active)
     intervals.sort()
     def pct(q):return round(intervals[max(0,math.ceil(len(intervals)*q)-1)],1) if intervals else 0
     return dict(peak=peak,calls=len(intervals),p50=pct(.5),p95=pct(.95),slots=len(slots),outcomes=dict(outcomes))
+
+# Classify the registered job, never a model label, task name or suggested action.
+LEASE_ROLES={
+    'development':{'develop','implement','candidate','assemble','write'},
+    'verification':{'measure','linux','test','test-run','host','trial','exercise','control','contrast',
+                    'observe','compare','fail','audit','node','app','unit','regression','mac','desktop',
+                    'browser','window','native','compiled','controls','types','contract','boundaries',
+                    'source','installed','catalog','package','launch','public','intents','clock','opfs',
+                    'indexeddb','captured','format'},
+    'review':{'assess','refute','review','challenge','audit-part','counter','evaluate','journey','verify','map'},
+}
+
+def lease_state(until,now):
+    if not valid_time(until):return 'unconfirmed'
+    return 'running' if until>now else 'expired'
+
+def lease_activity(c,now):
+    """One global sample, including held leases outside the selected Flow runs."""
+    counts=dict.fromkeys((*LEASE_ROLES,'other'),0)
+    remote=expired=0
+    for role,until,model in c.execute("""
+            SELECT j.role,j.until_time,r.id IS NOT NULL FROM job j
+            LEFT JOIN flow_remote r USING(id) WHERE j.state='running'"""):
+        state=lease_state(until,now)
+        if state=='expired':expired+=1
+        if state!='running':continue
+        category=next((k for k,roles in LEASE_ROLES.items() if role in roles),'other')
+        counts[category]+=1
+        remote+=model
+    return counts,remote,expired
 
 def lease_history(c):
     """Replay committed transitions once, including non-flow jobs in the shared peak."""
@@ -184,6 +225,7 @@ def nodes(c,run):
             if event and (not x['notes'] or 'blocked prerequisite' in event[0]):
                 x['notes']=event[0][:210]
         if x['state']=='running':
+            if not valid_time(x['until_time']):x['until_time']=None
             t=c.execute("SELECT max(at) FROM event WHERE id=? AND state='running'",(x['id'],)).fetchone()
             x['started']=t[0]
         x['commit']=answer.get('local')
@@ -241,6 +283,8 @@ def declared_revisions(c, barriers):
 def report(db=DB,run=None,*,include_catalog=True):
     from model_session import provider
     with snapshot(db,detached=True) as c:
+        now=time.time()
+        active_by_role,remote,expired=lease_activity(c,now)
         names=[run] if run else [x[0] for x in c.execute("SELECT name FROM flow_run r WHERE EXISTS (SELECT 1 FROM flow_node n WHERE n.run=r.name) ORDER BY created DESC")]
         groups=[nodes(c,n) for n in names]
         lease_peak,peaks=lease_history(c)
@@ -255,20 +299,19 @@ def report(db=DB,run=None,*,include_catalog=True):
         tasks=[n for r in groups for n in r['nodes']]
         total=dict(Counter(x['state'] for x in tasks))
         busy=[dict(r) for r in c.execute("SELECT resource,id FROM writer ORDER BY resource")]
-        now=time.time()
-        global_count=c.execute("SELECT count(*) FROM job WHERE state='running' AND until_time>?",(now,)).fetchone()[0]
-        remote=c.execute("SELECT count(*) FROM job JOIN flow_remote USING(id) WHERE state='running' AND until_time>?",(now,)).fetchone()[0]
-        expired=c.execute("SELECT count(*) FROM job WHERE state='running' AND until_time<=?",(now,)).fetchone()[0]
         first=c.execute("SELECT min(at) FROM event WHERE id LIKE 'flowintake-%'").fetchone()[0]
+    # Both peaks use the same completed intervals, even as the usage log grows.
+    calls=list(recorded_calls(I/'usage.jsonl',first or 0,now))
     window=WINDOW.status()
     window['probing']=bool(window.pop('probe',None))
     window.update(name=provider.PROVIDER,model=provider.MODEL,leases=remote,
-                  timing=timing(I/'usage.jsonl',first or 0,model=provider.MODEL))
+                  timing=call_stats(calls,provider.MODEL))
     # The service does not expose a per-request concurrency counter. Completed
     # command intervals and SQLite leases are deliberately separate metrics.
-    result=dict(now=now,base=BASE,revision=git(N,'rev-parse','HEAD'),limit=LIMIT,active=global_count,expired=expired,
+    result=dict(now=now,base=BASE,revision=git(N,'rev-parse','HEAD'),limit=LIMIT,active=sum(active_by_role.values()),
+                active_by_role=active_by_role,expired=expired,
                 lease_peak=lease_peak,provider=window,resources=busy,counts=total,groups=groups,barriers=barriers,
-                declarations=declarations,timing=timing(I/'usage.jsonl',first or 0))
+                declarations=declarations,timing=call_stats(calls))
     if include_catalog:result['catalog']=catalog(sha=result['revision'])
     return result
 

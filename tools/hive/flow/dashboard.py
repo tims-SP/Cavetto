@@ -3,7 +3,7 @@ from pathlib import Path
 from collections import Counter
 import json,os,tempfile,sys
 from graph import I,encode
-from ledger import report,allowed_path
+from ledger import LEASE_ROLES,lease_state,report,allowed_path
 from workshop import exclusive
 
 from decisions import LINKS,inbox
@@ -24,14 +24,22 @@ TITLES={
  'ui-da38':'界面与交互','workspace-da38':'工作区、安装与恢复','launch-da38':'启动、打包与 Worker',
 }
 def public(data):
-    selected={k:data[k] for k in ('now','base','revision','limit','active','expired','counts','timing','catalog')}
+    selected={k:data[k] for k in ('now','base','revision','limit','active','expired','catalog')}
+    counts=data.get('active_by_role')
+    if isinstance(counts,dict) and type(data['active']) is int:
+        values={k:counts.get(k) for k in (*LEASE_ROLES,'other')}
+        if all(type(n) is int and n>=0 for n in values.values()) and sum(values.values())==data['active']:
+            selected['active_by_role']=values
     selected['lease_peak']=data.get('lease_peak')
     selected['inbox']=inbox(data)
-    selected['provider']={k:v for k,v in data['provider'].items() if k in ('name','model','leases','timing','cause','until','probing','failures')}
+    selected['provider']={k:v for k,v in data['provider'].items() if k in ('name','model','leases','cause','until','probing','failures')}
+    for source,target in ((data,selected),(data['provider'],selected['provider'])):
+        target['timing']={k:v for k,v in (source.get('timing') or {}).items() if k in ('calls','peak','slots','p50','p95')}
     selected['groups']=[]
     by_name={g['name']:g for g in data['groups']}
+    total=Counter()
     for g in data['groups']:
-        row={k:g[k] for k in ('name','revision','base','counts','stage','review_changes','outcome','created')}
+        row={k:g[k] for k in ('name','revision','base','stage','review_changes','outcome','created')}
         row['lease_peak']=g.get('lease_peak')
         row['title']=TITLES.get(g['name'],g['name'])
         next_run=g.get('supplement') or LINKS.get(g['name'])
@@ -40,10 +48,15 @@ def public(data):
         for item in g['nodes']:
             brief={k:item.get(k) for k in ('id','role','state','risk','parent','attempt','attempts','unlocks','path','wait','after','requires','topic','goal','scope','platform','decision','tests','verdict','pending','commit','resources')}
             brief['proofs']=[v for v in item['proofs'] if allowed_path(v)]
+            if item['state']=='running':
+                brief['state']=lease_state(item.get('until_time'),data['now'])
             if item['state']=='blocked':
                 brief['reason']='前置任务未验收' if item['wait'] else '查看本地首败记录'
             row['nodes'].append(brief)
+        row['counts']=dict(Counter(n['state'] for n in row['nodes']))
+        total.update(row['counts'])
         selected['groups'].append(row)
+    selected['counts']=dict(total)
     return selected
 
 def page(data):

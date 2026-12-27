@@ -5,9 +5,10 @@ from unittest.mock import patch
 
 import ledger
 from capacity import ProviderPaused,ProviderWindow
-from dashboard import public
+from dashboard import page,public
 from graph import Action,Flow,Result,Spec
 from model_session import provider
+from ready import Job,Pool
 
 
 class LeaseHistoryTest(unittest.TestCase):
@@ -27,6 +28,98 @@ class LeaseHistoryTest(unittest.TestCase):
     def report(self,run=None):
         with patch.multiple(ledger,I=self.root,WINDOW=self.window),patch.object(ledger,'git',return_value='a'*40):
             return ledger.report(self.db,run,include_catalog=False)
+
+    def test_role_counts_include_shared_leases_but_never_expired_or_queued_work(self):
+        with patch('ready.time.time',return_value=1000):
+            roles=('develop','candidate','measure','linux','assess','refute','challenge','assign','aggregate')
+            actions={r:Action(lambda ctx:Result({}),remote=r in ('develop','assess','refute','challenge','assign'))
+                     for r in roles}
+            flow=Flow(self.db,'mixed','a'*40,'b'*40,actions,window=self.window,lease=10)
+            flow.add([Spec(r,r,timeout=5 if r=='develop' else 15) for r in roles])
+            claims=flow.claim_many(len(roles))
+            self.assertEqual(len(claims),len(roles))
+            flow.pause()
+            self.flow('queued')
+            pool=Pool(self.db,[Job('private-task','unknown-role',None)])
+            self.assertIsNotNone(pool.claim())
+            old=self.report()
+        with patch('ready.time.time',return_value=1005):
+            before=self.db.read_bytes()
+            current=self.report()
+            scoped=self.report('queued')
+            self.assertEqual(before,self.db.read_bytes())
+        expected=dict(development=1,verification=2,review=3,other=3)
+        for report in (current,scoped):
+            self.assertEqual(report['active_by_role'],expected)
+            self.assertEqual((report['active'],report['provider']['leases'],report['expired']),
+                             (sum(expected.values()),4,1))
+            self.assertEqual(report['lease_peak'],10)
+        self.assertEqual(scoped['counts'],{'ready':1})
+        self.assertEqual(old['active_by_role']['development'],2)
+        self.assertEqual(current['counts']['running'],9)
+        view=public(dict(current,catalog=[]))
+        self.assertEqual(view['active_by_role'],expected)
+        self.assertEqual(view['counts'],dict(running=8,expired=1,ready=1))
+        batch=next(g for g in view['groups'] if g['name']=='mixed')
+        self.assertEqual(batch['counts'],dict(running=8,expired=1))
+        self.assertEqual([n['role'] for n in batch['nodes'] if n['state']=='expired'],['develop'])
+        self.assertEqual(public(dict(old,catalog=[]))['counts']['running'],9)
+        self.assertEqual(current['counts']['running'],9)
+        for private in ('private-task','unknown-role','until_time',claims[0][-1]):
+            self.assertNotIn(private,json.dumps(view))
+
+    def test_concurrent_drafting_and_review_are_distinct_from_verification(self):
+        roles=('develop','review','measure')
+        actions={role:Action(lambda ctx:Result({}),remote=role!='measure') for role in roles}
+        flow=Flow(self.db,'drafts','a'*40,'b'*40,actions,window=self.window)
+        flow.add([Spec('part'+str(i),role) for i,role in enumerate(roles)])
+        claims=flow.claim_many(3)
+        data=self.report()
+        self.assertEqual(data['active_by_role'],dict(development=1,verification=1,review=1,other=0))
+        self.assertEqual((data['active'],data['provider']['leases']),(3,2))
+        for claim in claims:self.assertTrue(flow.finish(claim,Result({'raw':'PRIVATE_REPLY'})))
+        settled=dict(self.report(),catalog=[dict(id='unresolved',ready='ready')])
+        self.assertEqual(settled['counts'],{'done':3})
+        self.assertEqual(settled['active_by_role'],dict(development=0,verification=0,review=0,other=0))
+        self.assertEqual(len(public(settled)['catalog']),1)
+        self.assertNotIn('PRIVATE_REPLY',page(settled))
+
+    def test_invalid_deadlines_and_legacy_snapshots_do_not_guess_active_roles(self):
+        flow=self.flow('mixed',4)
+        self.assertEqual(len(flow.claim_many(4)),4)
+        with flow.transaction() as c:
+            c.executemany('UPDATE job SET until_time=? WHERE id=?',
+                          [(None,'mixed:task0'),('invalid','mixed:task1'),(float('inf'),'mixed:task2')])
+        data=dict(self.report(),catalog=[])
+        self.assertEqual(data['active'],1)
+        json.dumps(data,allow_nan=False)
+        self.assertEqual(data['active_by_role'],dict(development=0,verification=0,review=0,other=1))
+        self.assertEqual(public(data)['counts'],dict(running=1,unconfirmed=3))
+        data['active_by_role']['private']='PRIVATE_REPLY'
+        self.assertNotIn('PRIVATE_REPLY',page(data))
+        for invalid in (None,{},dict(data['active_by_role'],review=1),dict(data['active_by_role'],other=True)):
+            self.assertIsNone(public(dict(data,active_by_role=invalid)).get('active_by_role'))
+        del data['active_by_role']
+        for node in data['groups'][0]['nodes']:del node['until_time']
+        legacy=public(data)
+        self.assertIsNone(legacy.get('active_by_role'))
+        self.assertEqual(legacy['counts'],dict(unconfirmed=4))
+
+    def test_recorded_call_peak_excludes_incomplete_and_out_of_window_records(self):
+        flow=self.flow('queued')
+        with flow.transaction() as c:
+            c.execute("INSERT INTO event VALUES(10,'flowintake-first',0,'ready','')")
+        valid=dict(model=provider.MODEL,slot=0,begin=10,end=11,task='private-path',outcome='PRIVATE_LOG')
+        rows=[valid,dict(valid,slot=1,begin=11,end=11.2),dict(valid,slot=2,model='other'),
+              dict(valid,begin=9),dict(valid,end=13),dict(valid,end=10.01),dict(valid,slot=[]),
+              dict(valid,outcome=[]),dict(valid,end=float('inf')),{'begin':10,'end':11},None]
+        (self.root/'usage.jsonl').write_bytes('\n'.join(map(json.dumps,rows)).encode()+b'\n{\xff')
+        with patch('ready.time.time',return_value=12):data=self.report()
+        self.assertEqual((data['timing']['calls'],data['timing']['peak']),(3,2))
+        self.assertEqual((data['provider']['timing']['calls'],data['provider']['timing']['peak']),(2,1))
+        board=page(dict(data,catalog=[]))
+        self.assertNotIn('PRIVATE_LOG',board)
+        self.assertNotIn('private-path',board)
 
     def test_pause_keeps_existing_leases_and_scoped_report_keeps_global_peak(self):
         a,b,c=self.flow('first'),self.flow('second',2),self.flow('later')

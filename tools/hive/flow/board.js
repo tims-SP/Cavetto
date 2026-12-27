@@ -1,12 +1,21 @@
 "use strict";
-const $=s=>document.getElementById(s), data=JSON.parse($("payload").textContent), groups=data.groups;
+/** @param {string} id */
+function $(id) {
+  const element = document.getElementById(id);
+  if (!element) throw new Error(`Missing dashboard element ${id}`);
+  return element;
+}
+const data = JSON.parse($("payload").textContent);
+const groups = data.groups;
 const byName=new Map(groups.map(g=>[g.name,g]));
 const captures=groups.filter(g=>g.outcome.commit);
-const live=groups.filter(g=>g.stage==="active");
+const pending = Object.entries(data.counts).reduce((total, [state, count]) =>
+  state === "done" || state === "stale" ? total : total + count, 0);
 const work=data.catalog.filter(t=>t.ready==="ready");
-const ready=groups.flatMap(g=>g.nodes).filter(t=>t.state==="ready"&&!t.wait.length);
+const ready = groups.flatMap(g => g.stage === "active" ? g.nodes : []).filter(t => t.state === "ready" && !t.wait.length);
 const set=(k,v)=>{$(k).textContent=v};
-const names={done:"执行完成",active:"进行中",ready:"就绪",blocked:"阻塞",paused:"已暂停",stale:"已废弃",waiting:"等子任务",running:"运行中",review:"待复查",incomplete:"待补验",failed:"未通过",passed:"通过",skipped:"跳过",detected:"已识别",survived:"未识别",inconclusive:"需核对",dependencies:"等依赖",environment:"等环境",repair:"建议修复",pass:"局部通过"};
+/** @type {Readonly<Record<string, string>>} */
+const names={done:"执行完成",active:"待推进",ready:"就绪",blocked:"阻塞",paused:"已暂停",stale:"已废弃",waiting:"等子任务",running:"运行中",expired:"已过期",unconfirmed:"租约未知",review:"待复查",incomplete:"待补验",failed:"未通过",passed:"通过",skipped:"跳过",detected:"已识别",survived:"未识别",inconclusive:"需核对",dependencies:"等依赖",environment:"等环境",repair:"建议修复",pass:"局部通过"};
 function make(tag,cls,label){
   const e=document.createElement(tag);
   if(cls)e.className=cls;
@@ -14,6 +23,14 @@ function make(tag,cls,label){
   return e;
 }
 function badge(state,caption){return make("span","pill "+String(state).replace(/[^a-z-]/g,""),caption||names[state]||state)}
+/** @param {{stage: string, counts: Readonly<Record<string, number>>}} group */
+function batchBadge(group) {
+  return badge(group.stage, group.stage === "active" && group.counts.running ? "进行中" : null);
+}
+/** @param {string} id @param {readonly string[]} values */
+function breakdown(id, values) {
+  $(id).replaceChildren(...values.map(value => make("span", "", value)));
+}
 function button(cls,label,action){const e=make("button",cls,label);e.type="button";e.addEventListener("click",action);return e}
 function row(...nodes){const e=make("div","row");e.append(...nodes);return e}
 function progress(g){
@@ -30,10 +47,17 @@ function init(){
   set("active",data.active+" / "+data.limit);
   set("peak",data.lease_peak??"—");
   for(let i=0;i<data.limit;i++)$("slots").append(make("span",i<data.active?"on":""));
-  const models=data.provider.leases;
-  set("mix","模型租约 "+models+" · 其他 "+(data.active-models));
-  set("live",live.length);
-  set("held","无前置阻塞的就绪节点 "+ready.length+" · 待回收 "+data.expired);
+  const roles = data.active_by_role;
+  if (roles) {
+    breakdown("roles", [`开发 ${roles.development}`, `验证 ${roles.verification}`, `复核 ${roles.review}`, `其他 ${roles.other}`]);
+  } else {
+    set("roles", "角色分项未记录");
+  }
+  const models = data.provider.leases;
+  const known = Number.isSafeInteger(models) && models >= 0 && models <= data.active;
+  breakdown("mix", [`模型租约 ${known ? models : "—"}`, `其余 ${known ? data.active - models : "—"}`, `过期 ${data.expired}`]);
+  set("live", pending);
+  breakdown("held", [`已执行 ${data.counts.done ?? 0}`, `无前置就绪 ${ready.length}`, `阻塞 ${data.counts.blocked ?? 0}`]);
   set("tasks",data.catalog.length);set("blocked","可推进 "+work.length+" · 等待 "+(data.catalog.length-work.length));
   set("commits",captures.length);set("base","基线 "+data.base+"　候选 "+data.revision);
   const limit=data.provider, gate=!!limit.failures;
@@ -44,9 +68,9 @@ function init(){
   const route=limit.name+" · "+limit.model+"　";
   const cause=({rolling:"已达到 5 小时额度",weekly:"已达到周额度",monthly:"已达到月额度"})[limit.meter] ||
     (limit.cause==="429"?"触发限流":limit.cause==="network"?"传输异常":"需要检查访问条件");
-  set("routeStatus",route+(gate?"模型通道"+cause+"，"+waiting+"。本地任务可继续。":"模型通道可接单。")+clause);
+  set("routeStatus",route+(gate?"模型通道"+cause+"，"+waiting+"。本地任务可继续。":"未记录模型退避。")+clause);
   set("modelHistory",data.timing.calls?
-    "历史调用并发峰值 · 全部模型 "+data.timing.peak+" · 本模型 "+(limit.timing?.calls?limit.timing.peak:"暂无记录"):
+    "本机记录 "+data.timing.calls+" 次调用 · 重叠峰值　全部模型 "+data.timing.peak+" · 本模型 "+(limit.timing?.calls?limit.timing.peak:"暂无记录"):
     "本机暂无模型调用记录");
 }
 const modes=["runs","plan","changes","inbox"];
@@ -58,7 +82,7 @@ function switchTo(m,id=""){
   $("query").value="";
   const choices=m==="inbox"?[["open","未解决"],["head","当前版本"],["platform","缺少环境"],["decision","产品决策"],["review","待复核"],["history","有后续批次"],["all","全部记录"]]:
     m==="plan"?[["all","全部状态"],["ready","可推进"],["dependencies","等待依赖"],["environment","等待环境"]]:
-    m==="runs"?[["all","全部批次"],["active","进行中"],["priority","待处理"],["done","已执行"],["past","有后续批次"]]:[["all","全部本地提交"]];
+    m==="runs"?[["all","全部批次"],["active","进行中或待推进"],["priority","待处理"],["done","已执行"],["past","有后续批次"]]:[["all","全部本地提交"]];
   $("filter").replaceChildren(...choices.map(([k,t])=>{const opt=make("option","",t);opt.value=k;return opt}));
   for(const k of modes)$(k).setAttribute("aria-pressed",String(m===k));
   render();$("list").scrollTop=0;
@@ -98,7 +122,8 @@ function render(){
         make("small","",[(g.revision||"").slice(0,10),g.current?"当前版本":g.revision?"历史版本":"",g.blocked.length?"影响 "+g.blocked.length+" 个批次":""].filter(Boolean).join(" · ")));
       target.append(btn);continue;
     }
-    btn.append(row(make("code","",key),badge(mode==="plan"?g.ready:g.stage,mode==="plan"&&g.ready==="ready"?"可推进":null)),make("strong","",g.title));
+    const status = mode === "plan" ? badge(g.ready, g.ready === "ready" ? "可推进" : null) : batchBadge(g);
+    btn.append(row(make("code","",key),status),make("strong","",g.title));
     if(mode==="plan"){
       btn.append(make("small","","风险 "+g.risk+" · 可解除 "+g.unlocks.length+" · 下游 "+g.downstream));
     }else{
@@ -154,7 +179,7 @@ function describeBatch(g){
   return results.join("。");
 }
 function tasks(g,box){
-  box.append(row(make("h2","",g.title),badge(g.stage)),make("div","meta",g.name+" · "+g.revision));
+  box.append(row(make("h2","",g.title),batchBadge(g)),make("div","meta",g.name+" · "+g.revision));
   const note=make("div","summary",describeBatch(g));
   if(g.follow)note.append("　",button("link","查看 "+g.follow,()=>switchTo("runs",g.follow)));
   box.append(note);
@@ -167,7 +192,8 @@ function tasks(g,box){
   const list=make("div","listing"),head=make("div","task heading");
   for(const t of ["任务与范围","执行","尝试","验收或意见"])head.append(make("span","",t));
   list.append(head);
-  const weight={running:0,blocked:1,ready:2,waiting:3,done:4,stale:5};
+  /** @type {Readonly<Record<string, number>>} */
+  const weight={running:0,blocked:1,expired:1,unconfirmed:1,ready:2,waiting:3,done:4,stale:5};
   const needle=$("query").value.toLowerCase().trim();
   const match=n=>[n.id,n.goal,n.role,n.topic,n.scope].join(" ").toLowerCase().includes(needle);
   let filtered=g.nodes.filter(n=>state==="all"||n.state===state);
