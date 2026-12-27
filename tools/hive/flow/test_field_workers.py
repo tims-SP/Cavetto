@@ -18,6 +18,35 @@ from station import Registry, Plan, build
 
 
 class FieldWorkers(TestCase):
+    def test_registered_session_and_reference_checks_use_their_own_module(self):
+        for topic, key in (('M2-SESSIONS', 'dev_credentials'), ('M1-SAVE', 'foundation_references')):
+            path = 'tools/tests/test_' + key + '.py'
+            self.assertEqual(field_suite.select([topic])[key], (topic, 'unittest', path))
+            self.assertEqual(commands(key), [sys.executable, '-B', '-m', 'unittest', path, '-v'])
+
+    def test_unittest_requires_a_complete_matching_verbose_run(self):
+        path = 'tools/tests/test_sample.py'
+        one = 'test_one (tools.tests.test_sample.Run.test_one) ... ok\n'
+        two = 'test_two (tools.tests.test_sample.Run.test_two) ... ok\n'
+        summary = '-' * 70 + '\nRan 2 tests in 0.123s\n\nOK\n'
+        valid = one + two + summary
+        def result(body, code=0):
+            return field_suite.python_result(body, code, path)['verdict']
+        self.assertEqual(result(valid), 'passed')
+        self.assertEqual(result(valid.replace('\n', '\r\n')), 'passed')
+        self.assertEqual(result(valid.replace('... ok', '... local diagnostic\nok') + 'flush output\n'), 'passed')
+        skipped = valid.replace('... ok', "... skipped 'needs device'", 1).replace('OK', 'OK (skipped=1)')
+        self.assertEqual(result(skipped), 'skipped')
+        self.assertEqual(result(valid, 1), 'failed')
+        for bad in (summary, one + summary, one + one + summary, valid + valid, valid + 'FAILED (errors=1)\n',
+                    valid.replace('OK', 'OK (skipped=3)'), valid.replace('0.123', '...'), valid.replace('test_sample', 'test_wrong'),
+                    valid.replace('... ok', '... FAIL', 1), valid.replace('... ok', '... ', 1),
+                    valid.replace('... ok', '... ERROR\nok', 1), valid.replace('test_one (', 'test_other ('),
+                    valid.replace('test_two', 'test_one'), valid.replace('Ran 2', 'Ran ' + '9' * 5000),
+                    skipped.replace('OK (skipped=1)', 'OK'), summary + one + two):
+            with self.subTest(log=bad):
+                self.assertEqual(result(bad), 'failed')
+
     def test_catalog_checks_share_one_slot_without_serializing_unrelated_suites(self):
         def locks(key):
             return field_suite.measure_resources(Spec('one', 'measure', {'case':key}))

@@ -17,7 +17,8 @@ import rust_cases
 LINUX=frozenset('linux_audio x11_supervisor linux_desktop_wayland linux_desktop_packages mobile_spidermonkey linux_desktop linux_desktop_isolated linux_manager'.split())
 # Centralized registered paths. A model may suggest an investigation, never a shell argument.
 def cases():
-    out={'manager_title':('M1-CJK','unittest','tools/tests/test_manager_title.py')}
+    modules = {'manager_title': 'M1-CJK', 'dev_credentials': 'M2-SESSIONS', 'foundation_references': 'M1-SAVE'}
+    out = {key: (topic, 'unittest', f'tools/tests/test_{key}.py') for key, topic in modules.items()}
     for item,(topic,path,_) in rust_cases.SUITES.items():
         out[item]=(topic,'rust',path)
     for item,path in coverage_cases.FILES.items():
@@ -46,13 +47,44 @@ def architecture_base(revision, queue_base):
         raise Halt('architecture target must be a fetched ancestor on origin')
     return target
 
-def python_result(text,exit):
-    count=re.findall(r'(?m)^Ran (\d+) tests? in [\d.]+s$',text)
-    ok=re.findall(r'(?m)^OK(?: \(skipped=(\d+)\))?$',text)
-    if len(count)!=1 or len(ok)!=1 or int(count[0])<1 or exit!=0:
-        return dict(verdict='failed',tests=int(count[-1]) if count else 0,skips=0)
-    skips=int(ok[0] or 0)
-    return dict(verdict='skipped' if skips else 'passed',tests=int(count[0]),skips=skips)
+def python_result(text, exit_code, path):
+    """Only credit a complete verbose unittest run of the named module."""
+    lines = text.splitlines()
+    runs = [i for i, s in enumerate(lines) if s.startswith('Ran ')]
+    outcomes = [i for i, s in enumerate(lines) if re.match(r'^(OK|FAILED)(?: |$)', s)]
+    row = re.compile(r'^(\w+) \(([\w.]+)\) \.\.\. ')
+    rows = [(i, m) for i, line in enumerate(lines) if (m := row.match(line))]
+    failure = dict(verdict='failed', tests=len(rows), skips=0)
+    if exit_code or len(runs) != 1 or len(outcomes) != 1 or not rows:
+        return failure
+    pos = runs[0]
+    if (pos < 2 or rows[-1][0] >= pos - 1 or outcomes[0] != pos + 2
+            or lines[pos - 1] != '-' * 70 or lines[pos + 1]):
+        return failure
+    count = re.fullmatch(r'Ran (\d+) tests? in \d+(?:\.\d+)?s', lines[pos])
+    ok = re.fullmatch(r'OK(?: \(skipped=(\d+)\))?', lines[pos + 2])
+    if not count or count[1] != str(len(rows)) or not ok:
+        return failure
+    module = path.removesuffix('.py').replace('/', '.') + '.'
+    names = set()
+    skips = 0
+    for index, (start, match) in enumerate(rows):
+        name = match[2]
+        if not name.startswith(module) or not name.endswith('.' + match[1]) or name in names:
+            return failure
+        names.add(name)
+        # A test can write diagnostics between unittest's prefix and status.
+        stop = rows[index + 1][0] if index + 1 < len(rows) else pos - 1
+        status = lines[start][match.end():]
+        if status.startswith('skipped '):
+            skips += 1
+        elif status in ('FAIL', 'ERROR', 'unexpected success', 'expected failure'):
+            return failure
+        elif status != 'ok' and (stop <= start + 1 or lines[stop - 1] != 'ok'):
+            return failure
+    if (ok[1] or '0') != str(skips):
+        return failure
+    return dict(verdict='skipped' if skips else 'passed', tests=len(rows), skips=skips)
 
 def node_result(text,exit):
     ok,values=matrix.tap_result(text,exit)
@@ -208,7 +240,7 @@ class Field:
             with logpath.open('xb') as out:
                 rc=matrix.run_logged(cmd,env=env,cwd=self.repo,out=out,timeout=case_timeout(item))
         body=logpath.read_text(errors='replace')
-        if kind=='unittest':res=python_result(body,rc)
+        if kind=='unittest':res=python_result(body,rc,p)
         elif kind=='rust':res=rust_cases.result(item,body,rc)
         elif kind=='node':res=node_result(body,rc)
         else:res=script_result(item,body,rc)
@@ -217,7 +249,7 @@ class Field:
         if linux and item=='linux_desktop_packages' and res['skips']==1 and remap_skipped(body):
             single=self.folder/(ctx.token+'-remap.log')
             code=pinned_linux(self.repo,ctx.revision,p,single,REMAP_FIXTURE)
-            if python_result(single.read_text(),code)=={'tests':1,'skips':0,'verdict':'passed'}:
+            if python_result(single.read_text(),code,p)=={'tests':1,'skips':0,'verdict':'passed'}:
                 res.update(skips=0,verdict='passed')
             extra.append(proof(single))
         facts=dict(**res,evidence=proof(logpath),extra=extra,task=topic,case=item,path=p,
