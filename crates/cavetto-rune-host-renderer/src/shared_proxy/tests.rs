@@ -166,6 +166,15 @@ fn actual_live_content_reflows_and_updates_but_never_captures_the_pointer() {
     );
 }
 
+fn surface_origin(rt: &Runtime<RuneView>) -> [f32; 2] {
+    let surface = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.key.as_deref() == Some(renderer::SURFACE_KEY))
+        .unwrap();
+    [surface.rect[0], surface.rect[1]]
+}
+
 #[test]
 fn inset_surface_projects_in_local_space_but_keeps_window_hits_and_snapshots() {
     fn inset(view: &RuneView, cx: &mut rune::Cx<RuneView>) -> El {
@@ -178,7 +187,7 @@ fn inset_surface_projects_in_local_space_but_keeps_window_hits_and_snapshots() {
     }
     let (mut rt, clicks) = build_in(inset, (337., 140.));
     let image = draw(&mut rt, 80., &[transition("thumb", "detail")]);
-    assert_eq!(rt.state.surface_origin.get(), [17., 40.]);
+    assert_eq!(surface_origin(&rt), [17., 40.]);
     let proxy = rt.state.motion().lock().sessions["move"]
         .proxy
         .as_ref()
@@ -302,6 +311,54 @@ fn removing_the_source_evicts_the_visible_layer_without_a_late_repaint() {
 }
 
 #[test]
+fn moving_the_surface_mid_transition_keeps_the_same_window_sample_and_live_pixels() {
+    thread_local! {
+        static INSET: std::cell::Cell<[f32; 2]> = const { std::cell::Cell::new([12., 28.]) };
+    }
+    fn inset(view: &RuneView, cx: &mut rune::Cx<RuneView>) -> El {
+        let [x, y] = INSET.get();
+        col()
+            .w_full()
+            .h_full()
+            .pl(x)
+            .pt(y)
+            .child(crate::view(view, cx).size(320., 100.))
+    }
+    let (mut rt, _) = build_in(inset, (352., 132.));
+    draw(&mut rt, 80., &[transition("thumb", "detail")]);
+    let sample = rt.state.motion().lock().sessions["move"]
+        .proxy
+        .as_ref()
+        .unwrap()
+        .bounds;
+    for origin in [[2., 6.], [24., 16.], [12., 28.]] {
+        INSET.set(origin);
+        let image = draw(&mut rt, 0., &[]);
+        assert_eq!(surface_origin(&rt), origin);
+        let session = rt.state.motion().lock().sessions["move"].clone();
+        assert_eq!(rt.state.drawn_live_proxies(), 1);
+        assert_eq!(session.proxy.unwrap().bounds, sample);
+        let target = session.target_snapshot.unwrap().rect;
+        assert_eq!([target.x, target.y], [origin[0] + 228., origin[1] + 20.]);
+        let layer = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref().is_some_and(|k| k.starts_with(PREFIX)))
+            .unwrap();
+        assert!(
+            (layer.rect[0] - sample.x).abs() < 1. && (layer.rect[1] - sample.y).abs() < 1.,
+            "origin {origin:?}, painted {:?}, motion {sample:?}",
+            layer.rect
+        );
+        let x = (sample.x - origin[0]).round() as usize + 6;
+        let y = (sample.y - origin[1]).round() as usize + 6;
+        assert_eq!(pixel(&image, x, y), [0, 255, 0]);
+    }
+    draw(&mut rt, 2000., &[]);
+    assert_eq!(rt.state.drawn_live_proxies(), 0);
+}
+
+#[test]
 fn a_new_transition_uses_the_current_parent_inset_after_layout_moves() {
     thread_local! {
         static TOP: std::cell::Cell<f32> = const { std::cell::Cell::new(40.) };
@@ -317,7 +374,7 @@ fn a_new_transition_uses_the_current_parent_inset_after_layout_moves() {
     for top in [40., 16., 40.] {
         TOP.set(top);
         draw(&mut rt, 0., &[]);
-        assert_eq!(rt.state.surface_origin.get(), [0., top]);
+        assert_eq!(surface_origin(&rt), [0., top]);
         assert_eq!(rt.state.shared.0.lock().painted_bounds[&3].y, top + 20.);
         let image = draw(&mut rt, 80., &[transition("thumb", "detail")]);
         let proxy = rt.state.motion().lock().sessions["move"]

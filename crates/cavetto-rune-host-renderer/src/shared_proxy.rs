@@ -12,7 +12,7 @@ use cavetto_scene_mutation::{
     },
     Scene, SceneNode,
 };
-use rune::{col, El};
+use rune::{col, Align, El, Side};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const PREFIX: &str = "cavetto-live-";
@@ -26,14 +26,23 @@ pub(super) struct Layer {
 
 impl Layer {
     pub(super) fn paint(&self, view: &RuneView, font: renderer::Type) -> Option<El> {
-        // Rune positions absolute children relative to the surface. The
-        // public Motion snapshot (and all input) stays window-relative.
-        let [x, y] = view.surface_origin.get();
+        // Motion already solved this box in window points. A surface can
+        // move during this layout, before its next origin is observable.
+        // Keep the exact sample even when it crosses a viewport edge.
         let content = renderer::project(view, self.source, font)?;
         Some(
             col()
                 .key(format!("{PREFIX}{}-{}", view.generation, self.source))
-                .absolute(self.rect.x - x, self.rect.y - y)
+                .anchored_rect(
+                    [self.rect.x, self.rect.y, 0., 0.],
+                    Side::Bottom,
+                    Align::Start,
+                    0.,
+                )
+                .anchored_flip(false)
+                .anchored_flip_align(false)
+                .anchored_shift(false)
+                .anchored_margin(0.)
                 .size(self.rect.width, self.rect.height)
                 .layer_opacity(self.opacity)
                 .clip_rounded(0.)

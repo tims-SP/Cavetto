@@ -420,7 +420,86 @@ fn apply_motion_overrides(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cavetto_motion::{TraceEventKind, TrackState};
     use serde_json::json;
+
+    #[test]
+    fn directly_detached_spring_stops_painting_and_cannot_cancel_the_next_owner() {
+        let mut scene = Scene::default();
+        let mut domain = MotionDomain::default();
+        domain.clock.set_mode(ClockMode::DeterministicTest);
+        let mut stream = Stream::default();
+        let epoch = Instant::now();
+        scene
+            .apply_batch(&[
+                json!(["create", 1, "fragment", "", ""]),
+                json!(["create", 2, "element", "panel", ""]),
+                json!(["create", 3, "element", "panel", ""]),
+                json!(["insert", 1, 2, null]),
+                json!(["insert", 1, 3, null]),
+            ])
+            .unwrap();
+        let width = |stream: &Stream, scene: &Scene, id| {
+            let mut layout = LayoutProps::default();
+            stream.apply_to_node(
+                scene,
+                scene.node(id).unwrap(),
+                &mut VisualProps::default(),
+                &mut layout,
+            );
+            layout.width
+        };
+        let mut previous = None;
+        for id in 4..36 {
+            scene
+                .apply_batch(&[
+                    json!(["create", id, "element", "panel", ""]),
+                    json!(["attr", id, "id", "hero"]),
+                    json!(["insert", 2, id, null]),
+                ])
+                .unwrap();
+            stream.sample(&mut domain, &scene, epoch, true);
+            assert_eq!(width(&stream, &scene, id), None);
+            scene
+                .apply_batch(&[json!(["motion", id, {"op":"submit_track","track":{
+                    "track_id":"grow","identity":{"scene_id":"main","element_id":"hero"},
+                    "channel":"width","driver":{"kind":"spring","preset":{"preset":"smooth"}},
+                    "from":{"kind":"scalar","value":100.0},"to":{"kind":"scalar","value":240.0}
+                }}])])
+                .unwrap();
+            stream.sample(&mut domain, &scene, epoch, true);
+            assert_eq!(width(&stream, &scene, id), Some(LengthValue::Px(100.)));
+            domain.advance_ms(30.);
+            stream.sample(&mut domain, &scene, epoch, false);
+            let active = width(&stream, &scene, id);
+            assert!(matches!(active, Some(LengthValue::Px(w)) if w > 100. && w < 240.));
+            // Moving a live child inside one commit must not retire its track.
+            scene
+                .apply_batch(&[json!(["remove", 2, id]), json!(["insert", 3, id, null])])
+                .unwrap();
+            stream.sample(&mut domain, &scene, epoch, true);
+            if let Some(stale) = &previous {
+                stream.sample(&mut domain, stale, epoch, true);
+            }
+            assert_eq!(width(&stream, &scene, id), active);
+            assert_eq!(domain.tracks["grow"].state, TrackState::Running);
+            assert_eq!(domain.tracks.len(), 1);
+            let before = domain.trace_stats().total_emitted;
+            scene.apply_batch(&[json!(["remove", 3, id])]).unwrap();
+            stream.sample(&mut domain, &scene, epoch, true);
+            stream.sample(&mut domain, &scene, epoch, true);
+            assert!(stream.overrides.is_empty() && domain.resolved_channels.is_empty());
+            assert!(domain.identities.is_empty() && !domain.needs_frame());
+            assert_eq!(domain.tracks["grow"].state, TrackState::Cancelled);
+            let trace = domain.trace_events(Some(2));
+            let cancellations: Vec<_> = trace.iter().filter(|e| e.seq > before).collect();
+            assert_eq!(cancellations.len(), 1);
+            assert_eq!(cancellations[0].kind, TraceEventKind::TrackCancelled);
+            assert_eq!(cancellations[0].track_id.as_deref(), Some("grow"));
+            previous = Some(scene.clone());
+        }
+        assert_eq!(stream.motion_gap_count, 0);
+    }
 
     #[test]
     fn incremental_and_replayed_groups_agree_across_reparenting_and_retirement() {
