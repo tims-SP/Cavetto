@@ -6,11 +6,24 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from cli import main
+from field_suite import commands, node_result
 from graph import LIMIT, Halt
 from station import Registry, Plan, build
 
 
 class FieldWorkers(TestCase):
+    def test_node_receipts_require_tap_with_and_without_vm_modules(self):
+        for case in ("web_file_drop", "web_startup"):
+            with self.subTest(case=case):
+                args = commands("node." + case)
+                self.assertIn("--test-reporter=tap", args[:-1])
+                self.assertEqual("--experimental-vm-modules" in args, case == "web_startup")
+                self.assertEqual(args[-1], "tools/tests/test_" + case + ".mjs")
+        tap = "# tests 2\n# pass 2\n# fail 0\n# skipped 0\n# cancelled 0\n# todo 0\n"
+        self.assertEqual(node_result(tap, 0), dict(verdict="passed", tests=2, skips=0))
+        self.assertEqual(node_result(tap, 1)["verdict"], "failed")
+        self.assertEqual(node_result("ℹ tests 2\nℹ pass 2\n", 0)["verdict"], "failed")
+
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

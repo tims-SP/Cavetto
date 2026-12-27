@@ -25,7 +25,9 @@ def source(name):
 
 def node_command(name):
     flags=['--experimental-vm-modules'] if name=='web_startup' else []
-    return ["node",*flags,"--test",source(name)]
+    # Node 24 defaults to the spec reporter even when redirected. Both the
+    # field suite and standalone matrix read TAP counters from this command.
+    return ["node",*flags,"--test","--test-reporter=tap",source(name)]
 
 def run_node(repo,name,log):
     if name=='uikit_parity' and not (repo/'dist/settings-solid.debug.js').is_file():
