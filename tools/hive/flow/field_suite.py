@@ -16,7 +16,7 @@ import matrix
 LINUX=frozenset('linux_audio x11_supervisor linux_desktop_wayland linux_desktop_packages mobile_spidermonkey linux_desktop linux_desktop_isolated linux_manager'.split())
 # Centralized registered paths. A model may suggest an investigation, never a shell argument.
 def cases():
-    out={}
+    out={'manager_title':('M1-CJK','unittest','tools/tests/test_manager_title.py')}
     for item,path in coverage_cases.FILES.items():
         if item=='ts.live-intervention-and-replay-e2e':continue # requires a complete controlled window
         role='script' if item.startswith('ts.') else 'unittest'
@@ -55,10 +55,12 @@ def node_result(text,exit):
     ok,values=matrix.tap_result(text,exit)
     return dict(verdict='passed' if ok else 'failed',tests=values.get('tests',0),skips=values.get('skipped',0))
 
+# Both suites run many independent builds or whole-repository validations.
+# Reserve roughly twice the observed time on a busy four-core runner.
+LONG_CASES={'ts.app-sdk':960, 'docs_catalog':1320}
+
 def case_timeout(item):
-    # The SDK test packs and installs a standalone project, then runs multiple
-    # complete debug/release builds. Keep the short watchdog for other cases.
-    return 960 if item=='ts.app-sdk' else 245
+    return LONG_CASES.get(item,245)
 
 def script_result(item,text,exit_code):
     passed=exit_code==0

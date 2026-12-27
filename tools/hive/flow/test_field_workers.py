@@ -20,6 +20,7 @@ from station import Registry, Plan, build
 class FieldWorkers(TestCase):
     def test_sdk_build_has_its_own_budget_and_requires_a_single_completion(self):
         self.assertEqual(field_suite.case_timeout('ts.app-sdk'), 960)
+        self.assertEqual(field_suite.case_timeout('docs_catalog'), 1320)
         self.assertEqual(field_suite.case_timeout('ts.command-keys'), 245)
         self.assertEqual(field_suite.case_timeout('node.sdk_build'), 245)
         marker = "APP_SDK_ARCHIVE_PASS: init, install\n"
@@ -28,6 +29,11 @@ class FieldWorkers(TestCase):
                 self.assertEqual(field_suite.script_result("ts.app-sdk", text, code)["verdict"], "failed")
         self.assertEqual(field_suite.script_result("ts.app-sdk", marker, 0)["verdict"], "passed")
         self.assertEqual(field_suite.script_result("ts.command-keys", "", 0)["verdict"], "passed")
+
+    def test_signed_title_observations_are_scoped_to_the_cjk_topic(self):
+        self.assertEqual(field_suite.select(['M1-CJK']), {
+            'manager_title': ('M1-CJK','unittest','tools/tests/test_manager_title.py')})
+        self.assertIn('tools/tests/test_manager_title.py', commands('manager_title'))
 
     @skipUnless(os.name == 'posix', 'requires POSIX process groups')
     def test_timeout_closes_descendant_writers_before_sealing_a_receipt(self):
