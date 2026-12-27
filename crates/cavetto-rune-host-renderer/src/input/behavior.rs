@@ -980,6 +980,55 @@ fn slider_press_drag_cancel_and_disabled_do_not_leak_previews_to_the_app() {
 }
 
 #[test]
+fn slider_pointer_uses_the_painted_track_after_translation_scale_and_rotation() {
+    for (angle, dx, dy) in [(0, 34., 0.), (90, 0., 34.)] {
+        let (mut rt, sink) = slider(0., 0.1, false);
+        rt.set_renderer_kind(rune::RendererKind::Cpu);
+        let (old_x, old_y) = rt.find(&node_key(1, 4)).unwrap();
+        let (x, y) = (240., 148.);
+        rt.update(|view, _| {
+            view.shared
+                .0
+                .lock()
+                .scene
+                .apply_batch(&[json!(["attr", 4, "transform2d", {
+                    "translateX": x - old_x, "translateY": y - old_y,
+                    "scale": 0.5, "rotateDeg": angle
+                }])])
+                .unwrap();
+            assert!(view.refresh(false));
+        });
+        rt.frame(1. / 60.);
+        rt.pointer_down(old_x, old_y);
+        rt.pointer_up(old_x, old_y);
+        rt.frame(1. / 60.);
+        assert!(rt.state.inputs.slider_preview.is_empty());
+        assert!(sink.0.lock().is_empty());
+
+        // The original 140 px track now spans 70 px along its painted axis.
+        rt.pointer_down(x - dx, y - dy);
+        rt.frame(1. / 60.);
+        assert_eq!(
+            rt.state.inputs.slider_preview.get(&4),
+            Some(&-0.3),
+            "{angle}°"
+        );
+        rt.pointer_move(x + dx, y + dy);
+        rt.frame(1. / 60.);
+        assert_eq!(
+            rt.state.inputs.slider_preview.get(&4),
+            Some(&0.45),
+            "{angle}°"
+        );
+        assert!(sink.0.lock().is_empty());
+        rt.pointer_up(x + dx, y + dy);
+        rt.frame(1. / 60.);
+        changed_number(&sink, 0.45);
+        assert!(rt.state.inputs.slider_preview.is_empty());
+    }
+}
+
+#[test]
 fn calendar_grid_is_one_tab_stop_and_arrows_do_not_commit() {
     let (mut rt, sink) = runtime();
     rt.update(|view, _| {

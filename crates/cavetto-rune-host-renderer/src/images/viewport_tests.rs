@@ -91,6 +91,44 @@ fn virtual_rows_are_decoded_before_snapshot_readback() {
 }
 
 #[test]
+fn one_visible_row_replaces_pixels_and_recovers_from_an_invalid_source() {
+    let mut rt = runtime(gallery(1, 2));
+    settle(&mut rt);
+    let first = rt.capture_subtree_pixels("cavetto-surface").unwrap();
+    assert_eq!(pixel(&first.rgba()), &[234, 18, 0, 255]);
+
+    // The producer, generation, row id and dimensions remain unchanged.
+    for (src, expected) in [
+        (row_source(91, 2), Some(91)),
+        ("data:image/png;base64,AA==".to_string(), None),
+        (row_source(203, 2), Some(203)),
+        (row_source(0, 2), Some(0)),
+    ] {
+        rt.update(|state, tx| {
+            state
+                .shared
+                .0
+                .lock()
+                .scene
+                .apply_batch(&[json!(["attr", 3, "src", src])])
+                .unwrap();
+            assert!(state.refresh(false));
+            tx.instant();
+        });
+        settle(&mut rt);
+        let frame = rt.capture_subtree_pixels("cavetto-surface").unwrap();
+        let entries = rt.state.images.entries.borrow();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[&3].raster.is_some(), expected.is_some());
+        if let Some(blue) = expected {
+            assert_eq!(pixel(&frame.rgba()), &[234, 18, blue, 255]);
+        } else {
+            assert_ne!(pixel(&frame.rgba()), &[234, 18, 91, 255]);
+        }
+    }
+}
+
+#[test]
 fn scrolling_past_the_cache_limit_and_back_still_paints_each_row() {
     let mut rt = runtime(gallery(160, 2));
     settle(&mut rt);
