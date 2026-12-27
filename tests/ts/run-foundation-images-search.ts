@@ -109,4 +109,24 @@ library.click("image-collections");
 library.click("image-collection-list-pick-1", { action: "images_select", id: "b" });
 library.click("image-collection-clear", { action: "images_select", id: "b" });
 library.click("image-export", { action: "images_export", id: "b" });
+
+// Identical names, different metadata. A late snapshot still names the other
+// image and reorders both rows before the user confirms the filtered choice.
+// A third visible item keeps the search controls mounted after removal.
+const neighbor = { ...common, id: "c", name: "forest.png", meta: "876 bytes" };
+for (const [target, remaining, index] of [[a, b, 0], [b, a, 1]] as const) {
+  const filtered = open();
+  filtered.load([a, b, neighbor, hidden], remaining.id);
+  filtered.search(target.meta, 1);
+  filtered.click(`image-pick-${index}`, { action: "images_select", id: target.id });
+  filtered.click("image-remove");
+  const confirmation = filtered.node("image-remove-confirm");
+  filtered.load([b, a, neighbor, hidden], remaining.id);
+  filtered.click("image-remove-confirm", { action: "images_remove", id: target.id });
+  filtered.load([neighbor, remaining, hidden], remaining.id);
+  filtered.expectMatches(0);
+  filtered.click("image-remove-confirm", null, confirmation);
+  filtered.click("image-clear");
+  filtered.click("image-export", { action: "images_export", id: remaining.id });
+}
 console.log("Images metadata, duplicate names, tag refresh, reopen and selection passed");
