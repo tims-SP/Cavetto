@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -14,6 +15,9 @@ from playwright.sync_api import sync_playwright
 
 from dev_credentials import control_env
 from project_sdk import require, sha256, until
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from package_core import stage_web_assets, verified_bundle
 
 suite = importlib.import_module("run-uikit-cli-suite")
 running = importlib.import_module("run-foundation-cli").running
@@ -67,7 +71,13 @@ def measure(page, ready, cli, previous, report, deadline):
         event = {k: outcome[k] for k in ("frameId", "sceneRevision", "frameChanged")}
         event.update(target=name, cliMs=round((time.monotonic() - start) * 1000, 2))
         report["actions"].append(event)
-        suite.confirm_action_frame(cli, ready, event, result["receipt"]["stages"])
+        # Neither CLI latency nor follow-up polling measures the browser's
+        # paint time. The 1200 ms frame deadline belongs to Web Preview.
+        confirm_start = time.monotonic()
+        try:
+            suite.confirm_action_frame(cli, ready, event, result["receipt"]["stages"])
+        finally:
+            event["frameConfirmMs"] = round((time.monotonic() - confirm_start) * 1000, 2)
         frame = suite.uikit_frame(event, "web-frame-", legacy=False, previous=frame)
         if name == "showcase-slider-inc":
             require(float(suite.query_node(cli, ready, "showcase-slider")["value"]) == 70, "Slider did not move")
@@ -76,22 +86,55 @@ def measure(page, ready, cli, previous, report, deadline):
     return data["pageBootId"]
 
 
+def startup_inputs(kit, bundle=None):
+    """Resolve the demo separately from the kit without falling back on a mismatched build."""
+    if bundle is None:
+        bundle = kit / "dist/uikit-showcase.debug.js"
+        if not bundle.is_file():
+            raise ValueError("Missing kit demo. Supply --bundle with a built UI Kit debug bundle.")
+    else:
+        bundle = bundle.absolute()
+    manifest, info = verified_bundle(bundle)
+    if (not bundle.name.endswith(".debug.js") or info.get("framework") != "uikit-showcase"
+            or info.get("build_profile") != "debug"):
+        raise ValueError("Expected a UI Kit showcase debug bundle")
+    inputs = [bundle, manifest]
+    if info.get("sourcemap_file"):
+        inputs.append(bundle.with_name(info["sourcemap_file"]))
+    return inputs
+
+
+def preview_root(kit, bundle, scratch):
+    demo = startup_inputs(kit, bundle)
+    if bundle is None:
+        return kit, demo
+    # The bridge only serves applications under its own dist. Keep the kit
+    # immutable and copy the same validated runtime assets as the packager.
+    web = scratch / "preview"
+    stage_web_assets(kit, web)
+    dist = web / "dist"
+    dist.mkdir()
+    for source in demo:
+        shutil.copyfile(source, dist / source.name)
+    return web, startup_inputs(web, dist / demo[0].name)
+
+
 def check(args):
-    args.out.mkdir(parents=True)
     kit = args.kit.resolve()
     cli = kit / "bin/cavetto-dev"
     bridge = kit / "bin/cavetto-web-bridge"
-    bundle = kit / "dist/uikit-showcase.debug.js"
-    inputs = [cli, bridge, bundle, Path(str(bundle) + ".manifest.json"), kit / "platforms/web/cavetto-web-runtime.js",
-              kit / "pkg/cavetto_rune_web_host_bg.wasm", kit / "pkg/cavetto_spidermonkey.wasm"]
-    report = {"inputs": {p.name: sha256(p) for p in inputs}}
     with ExitStack() as stack:
         root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        web, demo = preview_root(kit, args.bundle, root)
+        inputs = [cli, bridge, *demo, web / "platforms/web/cavetto-web-runtime.js",
+                  web / "pkg/cavetto_rune_web_host_bg.wasm", web / "pkg/cavetto_spidermonkey.wasm"]
+        report = {"inputs": {p.name: sha256(p) for p in inputs}}
+        args.out.mkdir(parents=True)
         ready = root / "ready.json"
         log = root / "log"
         env = dict(control_env(), XDG_RUNTIME_DIR=str(root), XDG_STATE_HOME=str(root / "state"))
         proc = stack.enter_context(running(
-            [bridge, "--framework", "uikit", "--bundle", bundle, "--web-root", kit, "--data-dir", root / "data",
+            [bridge, "--framework", "uikit", "--bundle", demo[0], "--web-root", web, "--data-dir", root / "data",
              "--listen", "127.0.0.1:0", "--ready-file", ready], cwd=kit, env=env,
             stdout=stack.enter_context(log.open("w")), stderr=subprocess.STDOUT))
         url = suite.await_descriptor(proc, log, "CAVETTO_WEB_BRIDGE_READY:", ready)["web_url"]
@@ -119,6 +162,8 @@ def check(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--kit", type=Path, required=True)
+    parser.add_argument("--bundle", type=Path,
+                        help="External UI Kit debug bundle with adjacent manifest and declared source map")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--executable", default=shutil.which("chromium"))
     check(parser.parse_args())

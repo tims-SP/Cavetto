@@ -1,6 +1,8 @@
-"""The preview scale gate needs both browser configuration and device pixels."""
+"""Web Preview input provenance and device-scale acceptance."""
+import hashlib
 import importlib
 import importlib.util
+import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -16,6 +18,91 @@ if HAS_PLAYWRIGHT:
     e2e = Path(__file__).resolve().parents[1] / "e2e"
     with patch.object(sys, "path", [str(e2e), *sys.path]):
         runner = importlib.import_module("run-web-rendering")
+        startup = importlib.import_module("run-preview-startup")
+
+
+@unittest.skipUnless(HAS_PLAYWRIGHT, "Web acceptance requires Playwright")
+class StartupInputsTests(unittest.TestCase):
+    def setUp(self):
+        home = TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        root = Path(home.name)
+        self.kit = root / "development kit"
+        self.default = self.kit / "dist/uikit-showcase.debug.js"
+        self.external = root / "本地示例/ui.debug.js"
+        self.output = root / "results"
+        for name in ("bin/cavetto-dev", "bin/cavetto-web-bridge", "platforms/web/cavetto-web-runtime.js",
+                     "pkg/cavetto_rune_web_host_bg.wasm", "pkg/cavetto_spidermonkey.wasm"):
+            path = self.kit / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"kit")
+
+    @staticmethod
+    def build(path, content=b"showcase"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        manifest = path.with_name(path.name + ".manifest.json")
+        manifest.write_text(json.dumps({"framework": "uikit-showcase", "build_profile": "debug",
+                                        "artifact_digest": hashlib.sha256(content).hexdigest()}))
+        return manifest
+
+    def test_default_and_explicit_sources_are_distinct(self):
+        self.build(self.external)
+        inputs = startup.startup_inputs(self.kit, self.external)
+        self.assertIn(self.external, inputs)
+        self.assertFalse(self.default.parent.exists(), "must not stage a demo into the kit")
+        self.build(self.default, b"previous version")
+        self.assertIn(self.default, startup.startup_inputs(self.kit))
+        self.assertNotIn(self.default, startup.startup_inputs(self.kit, self.external))
+
+    def test_external_preview_serves_only_the_verified_demo_from_its_dist(self):
+        self.build(self.default, b"previous version")
+        manifest = self.build(self.external)
+        source_map = self.external.with_name(self.external.name + ".map")
+        source_map.write_bytes(b"linked")
+        data = json.loads(manifest.read_text())
+        data.update(sourcemap_file=source_map.name, sourcemap_digest=hashlib.sha256(b"linked").hexdigest())
+        manifest.write_text(json.dumps(data))
+        scratch = self.kit.parent / "scratch"
+        with patch.object(startup, "stage_web_assets", side_effect=lambda kit, web: web.mkdir(parents=True)) as stage:
+            web, inputs = startup.preview_root(self.kit, self.external, scratch)
+            stage.assert_called_once_with(self.kit, web)
+            self.assertTrue(web.is_relative_to(scratch))
+            self.assertEqual(set((web / "dist").iterdir()), set(inputs))
+            for source, copy in zip((self.external, manifest, source_map), inputs, strict=True):
+                self.assertEqual(copy, web / "dist" / source.name)
+                self.assertEqual(copy.read_bytes(), source.read_bytes())
+            self.assertEqual(self.default.read_bytes(), b"previous version")
+            self.assertEqual(startup.preview_root(self.kit, None, scratch)[0], self.kit)
+            self.assertEqual(stage.call_count, 1)
+
+    def test_wrong_target_or_release_profile_cannot_claim_debug_startup(self):
+        for field, value in (("framework", "settings-solid"), ("build_profile", "release")):
+            manifest = self.build(self.external)
+            data = json.loads(manifest.read_text())
+            data[field] = value
+            manifest.write_text(json.dumps(data))
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "UI Kit"):
+                startup.startup_inputs(self.kit, self.external)
+
+    def test_invalid_explicit_artifacts_never_fall_back_or_consume_the_output_directory(self):
+        self.build(self.default)
+        args = SimpleNamespace(kit=self.kit, bundle=self.external, out=self.output)
+        for cause in ("missing", "manifest", "empty", "stale", "map"):
+            with self.subTest(cause=cause):
+                if cause != "missing":
+                    manifest = self.build(self.external)
+                    if cause == "manifest":
+                        manifest.unlink()
+                    elif cause == "map":
+                        data = json.loads(manifest.read_text())
+                        data["sourcemap_file"] = self.external.name + ".map"
+                        manifest.write_text(json.dumps(data))
+                    else:
+                        self.external.write_bytes(b"" if cause == "empty" else b"new")
+                with self.assertRaises(ValueError):
+                    startup.check(args)
+                self.assertFalse(self.output.exists())
 
 
 @unittest.skipUnless(HAS_PLAYWRIGHT, "Web acceptance requires Playwright")
