@@ -119,6 +119,8 @@ python3 tools/e2e/run-uikit-cli-suite.py --cli-bin target/debug/cavetto-dev \
 
 归档还核对所有截图属于同一运行时会话且采集操作各自独立，重算弹窗区域的改变像素。同时提交 Linux 与 Web 归档时还会比较应用包 SHA-256 和完成轮数。独立展示包可能只返回 Scene 节点 ID 和缺失组件映射的原因，SDK 项目源码定位仍需单独验收。每轮记录的进程树 RSS 包括子进程，浏览器和原生的内存读数不可直接比较，三轮采样不能证明长期使用无泄漏。
 
+长时间重挂载测试从首次输入到最后重载只使用一次控制租约。按每轮 30 秒另加 120 秒准备和收尾，超过默认 600 秒时显式请求时长，上限为 CLI 支持的 3600 秒。如果租约过期，保留首次失败，使用新目录重新运行。权限错误不能作为旧节点已被移除的证据。
+
 ### Linux 合成效果和真实输入
 
 准备 Node、Rust、Python 3、Pillow、Xvfb、xauth、xfwm4、xprop、xdotool、ImageMagick、D-Bus 和 gdbus。GPU 组合还需 Vulkan 驱动，可使用 Mesa Lavapipe。先构建同一份源码，再让两个独立的 X11 桌面分别运行它。保留两份结果。

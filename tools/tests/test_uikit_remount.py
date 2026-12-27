@@ -23,6 +23,22 @@ CURRENT = EVIDENCE / "rune-linux-2026-12-20/remount"
 
 
 class RemountTest(unittest.TestCase):
+    def test_long_gate_requests_one_bounded_lease_and_short_runs_keep_the_default(self):
+        for cycles in (None, 2, 3):
+            self.assertEqual(probe.controller_args(cycles), ("acquire", "--role", "controller"))
+        for cycles, seconds in ((55, 1770), (110, 3420), (120, 3600), (500, 3600)):
+            with self.subTest(cycles=cycles):
+                self.assertEqual(probe.controller_args(cycles),
+                                 ("acquire", "--role", "controller", "--ttl-secs", str(seconds)))
+
+    def test_expiry_surfaces_a_diagnostic_and_never_counts_as_stale_node_evidence(self):
+        reply = CompletedProcess([], 2, json.dumps({
+            "ok": False, "error": {"code": "PERMISSION_DENIED", "message": "controller lease expired"},
+        }), "secret")
+        with self.assertRaisesRegex(AssertionError, "controller lease expired") as failure:
+            probe.check_missing("close", reply)
+        self.assertNotIn("secret", str(failure.exception))
+
     def test_optimized_python_cannot_publish_cli_acceptance(self):
         script = Path(__file__).resolve().parents[1] / 'e2e/run-uikit-cli-suite.py'
         with TemporaryDirectory() as work:

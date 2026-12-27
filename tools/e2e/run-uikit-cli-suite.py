@@ -23,7 +23,7 @@ from PIL import Image, ImageStat
 if __package__:
     from .dev_credentials import control_env, control_failure
     from .uikit_anchors import run_anchors
-    from .uikit_remount import check_action_frames, check_missing, run_remount
+    from .uikit_remount import check_action_frames, check_missing, controller_args, run_remount
     from .uikit_viewport import (
         BASE_CONTROLS, DATA_CONTROLS, DEVICE_CONTROLS, PICKERS, Body, calendar_day, chart_pixels,
         picker_targets, separator_pixels, uikit_frame, vector_pixels, verify_picker, verify_selections, visible_bounds,
@@ -31,7 +31,7 @@ if __package__:
 else:
     from dev_credentials import control_env, control_failure
     from uikit_anchors import run_anchors
-    from uikit_remount import check_action_frames, check_missing, run_remount
+    from uikit_remount import check_action_frames, check_missing, controller_args, run_remount
     from uikit_viewport import (
         BASE_CONTROLS, DATA_CONTROLS, DEVICE_CONTROLS, PICKERS, Body, calendar_day, chart_pixels,
         picker_targets, separator_pixels, uikit_frame, vector_pixels, verify_picker, verify_selections, visible_bounds,
@@ -404,7 +404,7 @@ def run_suite(args: argparse.Namespace) -> dict:
             app_st = run_cli(cli_bin, ready_file, "app", "status")
             assert app_st["ok"] and app_st["data"]["app"]["framework"] == "uikit", f"unexpected app status: {app_st}"
 
-            acq_res = run_cli(cli_bin, ready_file, "acquire", "--role", "controller")
+            acq_res = run_cli(cli_bin, ready_file, *controller_args(args.remount_cycles))
             assert acq_res["ok"] and acq_res["data"]["lease_epoch"] >= 1, f"acquire failed: {acq_res}"
 
             target = run_cli(cli_bin, ready_file, "debug", "targets")["data"]["targets"][0]

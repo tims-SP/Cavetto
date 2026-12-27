@@ -31,11 +31,22 @@ def require(ok, message):
         raise AssertionError(message)
 
 
+def controller_args(cycles):
+    """Keep one controller epoch from the first action through the final reload."""
+    args = ("acquire", "--role", "controller")
+    # A slow host can take tens of seconds per cycle. Leave time for setup
+    # and reload, keep short tests on the default, and respect the CLI cap.
+    budget = min(3600, 120 + 30 * (cycles or 0))
+    return args + ("--ttl-secs", str(budget)) if budget > 600 else args
+
+
 def check_missing(name, completed):
     """Require an explicit missing target, never an unrelated CLI failure."""
     try:
         reply = json.loads(completed.stdout)
         error = reply["error"]
+        if (error["code"] == "PERMISSION_DENIED" and error.get("message") == "controller lease expired"):
+            raise AssertionError(f"Cannot check detached target {name}: controller lease expired")
         require(completed.returncode == 2 and reply["ok"] is False
                 and error["code"] == "HOST_ACTION_FAILED"
                 and error["message"] == f"NODE_NOT_FOUND: id='{name}'",
