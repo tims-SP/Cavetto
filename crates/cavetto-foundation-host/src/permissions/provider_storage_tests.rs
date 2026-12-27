@@ -237,15 +237,26 @@ fn revoking_private_indices_hides_content_and_preserves_home_navigation() -> Res
 
 #[test]
 fn books_regrant_reloads_the_changed_index_and_rejects_the_old_book() -> Result<(), String> {
-    books_changed_index_after_regrant(true)
+    books_changed_index_after_regrant(RegrantOrder::PollEachChange)
 }
 
 #[test]
 fn books_regrant_between_polls_rejects_the_old_book_before_an_action() -> Result<(), String> {
-    books_changed_index_after_regrant(false)
+    books_changed_index_after_regrant(RegrantOrder::ActionAfterBoth)
 }
 
-fn books_changed_index_after_regrant(poll_denied: bool) -> Result<(), String> {
+#[test]
+fn books_idle_poll_reloads_after_revoke_and_regrant_in_one_turn() -> Result<(), String> {
+    books_changed_index_after_regrant(RegrantOrder::PollAfterBoth)
+}
+
+enum RegrantOrder {
+    PollEachChange,
+    PollAfterBoth,
+    ActionAfterBoth,
+}
+
+fn books_changed_index_after_regrant(order: RegrantOrder) -> Result<(), String> {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("library");
     let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
@@ -258,7 +269,7 @@ fn books_changed_index_after_regrant(poll_denied: bool) -> Result<(), String> {
     let owner = app.apps[&BOOKS].subject.clone();
     let business = app.core.data_dir(&owner)?;
     revoke(&app, BOOKS)?;
-    if poll_denied {
+    if matches!(order, RegrantOrder::PollEachChange) {
         assert!(app.poll(&mut runtime)?);
         assert_eq!(app.provider_payload(BOOKS)?.unwrap()["shelf"], json!([]));
     }
@@ -270,11 +281,23 @@ fn books_changed_index_after_regrant(poll_denied: bool) -> Result<(), String> {
     let expected = replacement.payload(&home, &business);
     app.core.gateway(&owner)?.grant(owner.generation(), "storage.app",
         serde_json::from_value(json!({"kind":"session"})).unwrap())?;
-    if poll_denied {
-        assert!(app.poll(&mut runtime)?);
-    } else {
-        assert!(send(&mut app, &mut runtime, BOOKS,
-            json!({"action":"books_remove","id":old})).is_err());
+    match order {
+        RegrantOrder::PollEachChange | RegrantOrder::PollAfterBoth => {
+            assert!(app.needs_poll());
+            assert!(app.poll(&mut runtime)?);
+            assert_eq!(app.active, BOOKS);
+            assert!(!app.needs_poll());
+            assert!(!app.poll(&mut runtime)?);
+        }
+        RegrantOrder::ActionAfterBoth => {
+            assert!(send(
+                &mut app,
+                &mut runtime,
+                BOOKS,
+                json!({"action":"books_remove","id":old})
+            )
+            .is_err());
+        }
     }
     let actual = app.provider_payload(BOOKS)?.unwrap();
     assert_eq!(actual["current"], expected["current"], "regrant must use the effective Books index");
@@ -313,11 +336,20 @@ fn books_regrant_keeps_a_bad_index_hidden_until_a_valid_retry() -> Result<(), St
     assert_eq!(hidden["current"], Value::Null);
     assert_eq!(hidden["shelf"], json!([]));
     assert!(!hidden.to_string().contains("Private passage"));
+    assert!(!app.needs_poll(), "a malformed index must not spin");
+    assert!(!app.poll(&mut runtime)?);
     assert!(send(&mut app, &mut runtime, BOOKS,
         json!({"action":"books_page","delta":1})).is_err());
     assert_eq!(fs::read(&index).unwrap(), b"not valid JSON");
+    let denied = app.scene.clone();
     fs::write(&index, &valid).unwrap();
+    assert!(!app.needs_poll());
+    assert!(!app.poll(&mut runtime)?);
+    // Asking for a fresh payload would itself retry the now valid index.
+    assert!(app.media.books_deferred);
+    assert!(app.scene.same_snapshot(&denied));
     send(&mut app, &mut runtime, SHELL, json!({"action":"books"}))?;
+    assert!(!app.media.books_deferred);
     let restored = app.provider_payload(BOOKS)?.unwrap();
     assert_eq!(restored["current"], before["current"]);
     assert_eq!(restored["excerpts"], before["excerpts"]);

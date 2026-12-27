@@ -390,6 +390,29 @@ mod tests {
     }
 
     #[test]
+    fn a_retired_storage_waker_cannot_signal_a_replacement_queue() {
+        let (old, old_receiver) = channel();
+        let retired = old.storage_waker();
+        drop(old);
+        let (next, receiver) = channel();
+        retired();
+        assert!(matches!(
+            old_receiver.recv_timeout(Duration::ZERO),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        assert!(matches!(
+            receiver.recv_timeout(Duration::ZERO),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+        next.storage_waker()();
+        assert!(matches!(
+            receiver.recv_timeout(Duration::from_secs(1)),
+            Ok(JsCmd::StorageChanged)
+        ));
+        assert_eq!(next.telemetry()["pending"], 0);
+    }
+
+    #[test]
     fn find_is_opt_in_never_an_activation_and_declines_a_closed_queue() {
         let (mut queue, receiver) = channel();
         let scene = cavetto_scene_mutation::Scene::default();
