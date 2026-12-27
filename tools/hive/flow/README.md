@@ -43,6 +43,10 @@ export CAVETTO_HIVE_PROVIDER=codex
 
 可用 `./hive flow live --auto 2 --refill 2 --width 25 --workers 25 --seconds 5400 --board` 分批接续。首次至多两组，之后每次至多补一组，合计最多四组。最近接入的任一组回归、复核或只读分派过半或接近收尾，且模型队列有余量时，才会尝试补位。每次仍限同一干净提交、原主题和并发设置。复用已分派的工作不重复扣额，接回另一个未完成的组占一个名额。已接入但尚在还原工作树的复核继续预留磁盘。需要只读拆分时显式加 `--triage`。
 
+### 绘制回归的证据范围
+
+`M1-CPU-BLUR` 的 `effect_pixels` 用已归档的 X11 截图检查动态模糊的通过条件与反例。`M2-BOOT` 的 `web_rendering` 检查浏览器像素密度设置和控件尺寸。两个入口各自核对完整的 Python 用例回执，缺少 Playwright 产生的跳过仍按未完成处理。真实窗口、Web Preview 和启动耗时需另按[验收手册](../../../docs/specs/devtools-and-ci-runbook.md)验证。
+
 ### 拆分缺少回归入口的工作
 
 给 `--auto` 加 `--triage`，可在复核、接续和新增回归之后，用一组余量拆分已就绪但没有登记脚本的主题。先预览，再以相同范围运行。

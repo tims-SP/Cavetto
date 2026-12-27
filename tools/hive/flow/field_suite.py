@@ -17,7 +17,10 @@ import rust_cases
 LINUX=frozenset('linux_audio x11_supervisor linux_desktop_wayland linux_desktop_packages mobile_spidermonkey linux_desktop linux_desktop_isolated linux_manager'.split())
 # Centralized registered paths. A model may suggest an investigation, never a shell argument.
 def cases():
-    modules = {'manager_title': 'M1-CJK', 'dev_credentials': 'M2-SESSIONS', 'foundation_references': 'M1-SAVE'}
+    modules = {
+        'manager_title': 'M1-CJK', 'dev_credentials': 'M2-SESSIONS', 'foundation_references': 'M1-SAVE',
+        'effect_pixels': 'M1-CPU-BLUR', 'web_rendering': 'M2-BOOT',
+    }
     out = {key: (topic, 'unittest', f'tools/tests/test_{key}.py') for key, topic in modules.items()}
     for item,(topic,path,_) in rust_cases.SUITES.items():
         out[item]=(topic,'rust',path)

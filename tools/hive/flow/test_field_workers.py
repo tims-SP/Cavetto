@@ -18,6 +18,14 @@ from station import Registry, Plan, build
 
 
 class FieldWorkers(TestCase):
+    def test_registered_cpu_pixels_and_preview_scale_have_separate_owners(self):
+        for topic, key in (('M1-CPU-BLUR', 'effect_pixels'), ('M2-BOOT', 'web_rendering')):
+            with self.subTest(topic=topic):
+                path = 'tools/tests/test_' + key + '.py'
+                self.assertEqual(field_suite.select([topic])[key], (topic, 'unittest', path))
+                self.assertEqual(commands(key), [sys.executable, '-B', '-m', 'unittest', path, '-v'])
+                self.assertEqual([name for name, entry in field_suite.CASES.items() if entry[2] == path], [key])
+
     def test_registered_session_and_reference_checks_use_their_own_module(self):
         for topic, key in (('M2-SESSIONS', 'dev_credentials'), ('M1-SAVE', 'foundation_references')):
             path = 'tools/tests/test_' + key + '.py'
