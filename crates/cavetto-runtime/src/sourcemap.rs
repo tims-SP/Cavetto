@@ -439,25 +439,17 @@ impl RegistryInner {
             }
     }
 
-    // A wrapper can create no nodes of its own. An entry whose nodes all
-    // belong to another mounted app must not bridge two otherwise local trees.
-    fn visible(&self, i: usize, scene: &Scene) -> bool {
+    // A wrapper can create no nodes of its own. Detached nodes share their
+    // old surface namespace but must not connect two mounted components.
+    fn visible(&self, i: usize, mounted: &BTreeSet<u64>) -> bool {
         let ids = &self.components[i].node_ids;
-        ids.is_empty()
-            || scene
-                .root_id()
-                .is_some_and(|root| ids.iter().any(|&id| scene.same_surface(root, id)))
+        ids.is_empty() || ids.iter().any(|id| mounted.contains(id))
     }
 
-    fn mounted_entry(
-        &self,
-        i: usize,
-        scene: &Scene,
-        mounted: &BTreeSet<u64>,
-    ) -> ComponentOwnershipEntry {
+    fn mounted_entry(&self, i: usize, mounted: &BTreeSet<u64>) -> ComponentOwnershipEntry {
         let mut entry = self.components[i].clone();
         entry.node_ids.retain(|id| mounted.contains(id));
-        if self.index.parents[i].is_some_and(|parent| !self.visible(parent, scene)) {
+        if self.index.parents[i].is_some_and(|parent| !self.visible(parent, mounted)) {
             entry.parent_instance_id = None;
         }
         entry
@@ -646,10 +638,10 @@ impl SourceLookupRegistry {
                 .walk(
                     direct.into_iter().flatten().copied(),
                     Direction::Ancestors,
-                    |i| g.visible(i, scene),
+                    |i| g.visible(i, &mounted),
                 )
                 .into_iter()
-                .map(|i| g.mounted_entry(i, scene, &mounted))
+                .map(|i| g.mounted_entry(i, &mounted))
                 .collect();
             let node = scene.node(*nid);
             let node_pub =
@@ -700,7 +692,7 @@ impl SourceLookupRegistry {
                 let line_ok = line_filter
                     .map(|lf| c.source_line == Some(lf))
                     .unwrap_or(true);
-                !stale && file_ok && line_ok && g.visible(*i, scene)
+                !stale && file_ok && line_ok && g.visible(*i, &mounted)
             })
             .map(|(i, _)| i)
             .collect();
@@ -710,7 +702,7 @@ impl SourceLookupRegistry {
         for i in g
             .index
             .walk(matching.iter().copied(), Direction::Descendants, |i| {
-                g.visible(i, scene)
+                g.visible(i, &mounted)
             })
         {
             for &nid in &g.components[i].node_ids {
@@ -733,7 +725,7 @@ impl SourceLookupRegistry {
             "activeCodeRevision": active_code_revision,
             "sourceQuery": source_file_query,
             "line": line_filter,
-            "instances": matching.iter().map(|&i| g.mounted_entry(i, scene, &mounted)).collect::<Vec<_>>(),
+            "instances": matching.iter().map(|&i| g.mounted_entry(i, &mounted)).collect::<Vec<_>>(),
             "sceneNodes": produced_nodes,
         })
     }
@@ -834,6 +826,86 @@ mod tests {
             reg.lookup_by_node("v1", &scene, &bounds, Some(2), None)["status"],
             "unavailable"
         );
+    }
+
+    #[test]
+    fn supplied_ownership_only_resolves_mounted_instances_after_a_remount() {
+        let mut scene = Scene::default();
+        scene
+            .apply_batch(&[json!(["create", 1, "fragment", "", ""])])
+            .unwrap();
+        let registry = SourceLookupRegistry::new();
+        let bounds = BTreeMap::new();
+        // A supplied table remains in force across scene updates. Each instance
+        // has the same source line and public id but a distinct scene node.
+        registry.sync_ownership(
+            "v1",
+            vec![
+                component("Wrapper", None, &[], 5),
+                component("First", Some("Wrapper"), &[2], 24),
+                component("Second", Some("Wrapper"), &[3], 24),
+                component("Third", Some("Wrapper"), &[4], 24),
+            ],
+        );
+        for (id, name) in [(2, "First"), (3, "Second"), (4, "Third")] {
+            scene
+                .apply_batch(&[
+                    json!(["create", id, "element", "button", ""]),
+                    json!(["attr", id, "id", "close"]),
+                    json!(["insert", 1, id, null]),
+                ])
+                .unwrap();
+            let reverse = registry.lookup_by_source("v1", &scene, &bounds, "main.tsx", Some(24));
+            assert_eq!(reverse["status"], "resolved");
+            assert_eq!(reverse["instances"].as_array().unwrap().len(), 1);
+            assert_eq!(reverse["instances"][0]["instance_id"], name);
+            assert_eq!(reverse["sceneNodes"].as_array().unwrap().len(), 1);
+            assert_eq!(reverse["sceneNodes"][0]["nodeId"], id);
+            let direct = registry.lookup_by_node("v1", &scene, &bounds, None, Some("close"));
+            let owners = direct["matches"][0]["components"].as_array().unwrap();
+            assert_eq!(owners.len(), 2);
+            assert_eq!(owners[0]["component_name"], name);
+            assert_eq!(owners[1]["component_name"], "Wrapper");
+
+            scene.apply_batch(&[json!(["remove", 1, id])]).unwrap();
+            let hidden = registry.lookup_by_source("v1", &scene, &bounds, "main.tsx", Some(24));
+            assert_eq!(hidden["status"], "unavailable");
+            assert_eq!(hidden["instances"], json!([]));
+            assert_eq!(hidden["sceneNodes"], json!([]));
+            let old = registry.lookup_by_node("v1", &scene, &bounds, Some(id), None);
+            assert_eq!(old["reason"], "NODE_NOT_FOUND");
+        }
+    }
+
+    #[test]
+    fn detached_parent_cannot_link_a_live_node_to_an_unrelated_ancestor() {
+        let mut scene = Scene::default();
+        scene
+            .apply_batch(&[
+                json!(["create", 1, "fragment", "", ""]),
+                json!(["create", 2, "element", "button", ""]),
+                json!(["insert", 1, 2, null]),
+                json!(["create", 3, "element", "column", ""]),
+            ])
+            .unwrap();
+        let registry = SourceLookupRegistry::new();
+        registry.sync_ownership(
+            "v1",
+            vec![
+                component("Ancestor", None, &[1], 6),
+                component("Detached", Some("Ancestor"), &[3], 12),
+                component("Visible", Some("Detached"), &[2], 18),
+            ],
+        );
+        let bounds = BTreeMap::new();
+        let direct = registry.lookup_by_node("v1", &scene, &bounds, Some(2), None);
+        let owners = direct["matches"][0]["components"].as_array().unwrap();
+        assert_eq!(owners.len(), 1);
+        assert_eq!(owners[0]["component_name"], "Visible");
+        assert_eq!(owners[0]["parent_instance_id"], Value::Null);
+        let reverse = registry.lookup_by_source("v1", &scene, &bounds, "main.tsx", Some(6));
+        assert_eq!(reverse["sceneNodes"].as_array().unwrap().len(), 1);
+        assert_eq!(reverse["sceneNodes"][0]["nodeId"], 1);
     }
 
     #[test]
