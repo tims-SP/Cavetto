@@ -12,7 +12,7 @@ from pathlib import Path
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from capacity import LIMIT
+from capacity import LIMIT, ProviderCallError
 from policy import pick
 
 SEATS = {"triage": 8, "read": 12, "write": 12, "test": 8, "review": 6, "integrate": 2}
@@ -131,8 +131,7 @@ def execute(folder, jobs, version, *, limit=LIMIT, retry=False):
                             msg = str(exc)[:300]
                             if (
                                 "rate limited" in msg
-                                or "dsh-agent failed" in msg
-                                or isinstance(exc, (TimeoutError, subprocess.TimeoutExpired))
+                                or isinstance(exc, (ProviderCallError, TimeoutError, subprocess.TimeoutExpired))
                                 or "timed out" in msg
                             ):
                                 paused = True

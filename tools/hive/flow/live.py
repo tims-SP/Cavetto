@@ -5,7 +5,7 @@ from graph import I,LIMIT,Halt,Flow
 from station import Station,Registry
 from ledger import snapshot
 from cli import publish
-import opencode_session as session
+from model_session import provider as session
 
 def admission(args):
     """Reserve a finite, revision-pinned batch. Each review waits on its own field."""
@@ -104,6 +104,10 @@ def main(argv=None):
             return 2
     session.unlock()
     try:
+        from model_session import name as provider_name
+        if provider_name == 'codex':
+            from engine import probe_provider
+            probe_provider()
         if review_selection:
             # The terminal prompt may have stayed open across a change of checkout.
             from agents import N, git

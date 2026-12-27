@@ -55,14 +55,30 @@ python3 -m venv .venv
 > 先读 tools/hive/README.md 和经验手册。检查产品版本、当前改动、队列、已有回执和未解决的裁决。按风险、关键路径和能解除的实际阻塞排序。每个任务写明交付结果、允许改动的范围、公共契约、前置条件和可运行验收。保留首次失败，争议用反例裁决。只在目标、公共契约、资源预算或重大冲突需要判断时升级。汇报已验收的用户能力、版本和仍缺的证据。
 
 1. 在产品工作树中核对 `git status --short --branch`、`./hive flow decisions` 和预览结果。先看能解除阻塞的任务。共享上限见 `capacity.json`，默认 25，同一预算内包含本地验收。调整前先让在途工作结束。
-2. 仅在已经准备好环境并授权外部模型处理本批材料后运行下一段命令。它会把选定的源码片段和测试材料交给 OpenCode Go 的 DeepSeek 模型，可能消耗额度。交互式终端提示时输入本次临时凭据，避免写进命令、配置、对话、日志和版本库。
-3. 当前接入依赖本机的 `~/.local/bin/dsh-agent`、`~/.local/bin/dsh` 和 `~/.local/share/dsh-runtime`。Linux 专项要求名为 `cavetto-p0` 的预备容器，内有 `/next`、与当前锁文件匹配的依赖、Rust 离线工具链和桌面测试环境。容器与供应商授权均需另备。前台退出后不会自动重启。
+2. 仅在授权所选模型处理本批源码片段和测试材料后执行。模型调用可能消耗额度。默认使用 OpenCode Go 的 DeepSeek 模型，在交互式终端提示时输入临时凭据。
+3. 默认通道依赖本机的 `~/.local/bin/dsh-agent`、`~/.local/bin/dsh` 和 `~/.local/share/dsh-runtime`。Linux 专项要求名为 `cavetto-p0` 的预备容器，内有 `/next`、与当前锁文件匹配的依赖、Rust 离线工具链和桌面测试环境。容器与供应商授权均需另备。前台退出后不会自动重启。
 
 ```sh
 ./hive flow live --frontier 1 --width 25 --workers 25 --seconds 900 --board
 ```
 
 `--seconds` 限制领取新工作的时长，在途工作仍会等待返回。`--width` 是用例分组目标。历史方案绑定原始本地提交，不能将远端等内容版本的旧回执直接用于新版本。新提交请从 `frontier` 建立新批次，并按项目要求复核基线。
+
+### 使用 Codex CLI 子代理
+
+在运行 Hive 的同一 Linux 或 macOS 用户环境完成登录。Windows 主机需在 WSL 内安装并登录 Linux 版 Codex CLI，Hive 依赖 POSIX 文件锁和进程组。请在交互终端打开 CLI 返回的官方链接，验证码和凭据不写入仓库。
+
+```sh
+export CAVETTO_HIVE_PROVIDER=codex
+codex login --device-auth
+./hive doctor
+./hive flow probe
+./hive flow status
+```
+
+默认使用 CLI 选定的模型，回执标记为 `codex-cli-default`。要固定模型，在运行前设置 `CAVETTO_CODEX_MODEL`。用同一环境运行上面的 `flow live`。连接检查只发送固定的 JSON 请求，实际派工前会再检查一次。失败时保留待办并遵守共享退避，不自动改用其他通道。
+
+子代理在临时空目录通过 `codex exec` 读取标准输入，使用只读沙箱和临时会话，关闭命令执行、插件和在线搜索。仅最终答复进入原有 JSON 校验。子代理不运行验收或写入产品工作树。结束后用 `unset CAVETTO_HIVE_PROVIDER CAVETTO_CODEX_MODEL` 恢复默认通道。
 
 ## 暂停、存档与恢复
 

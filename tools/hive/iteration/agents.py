@@ -11,7 +11,7 @@ import time
 sys.path.insert(0, str(I.parent))
 from capacity import LIMIT as CONCURRENCY, worker_slot, ProviderPaused, WINDOW
 def ask(wd, prompt, log, role):
-    import opencode_session as provider
+    from model_session import provider
     with worker_slot() as slot:
         start=time.time()
         outcome='error'

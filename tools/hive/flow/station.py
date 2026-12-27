@@ -227,8 +227,8 @@ def build(p,*,cache=None):
             from manager_lane import Manager
             return Manager(p,Registry()).flow,None
         if p.mode in ('focus','delivery','assess','sample','routes','host'):
-            import opencode_session
-            if opencode_session.locked():raise Halt('use hive flow live to attach model work')
+            from model_session import provider
+            if provider.locked():raise Halt('use hive flow live to attach model work')
             if p.mode=='host':
                 from host_lane import Lane
                 return Lane(p,Registry()).flow,None
@@ -326,8 +326,8 @@ class Station:
         if router is None and self.loader is build:router=Routing()
         if not discover and not self.checks and not requested:raise Halt('no work specified')
         end=None if seconds is None else time.time()+seconds
-        import opencode_session
-        local_only=self.loader is build and opencode_session.locked()
+        from model_session import provider
+        local_only=self.loader is build and provider.locked()
         # Neither checkout nor reporting occupies the dispatch loop or an agent lease.
         loading={}
         warming={}

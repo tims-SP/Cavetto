@@ -218,7 +218,7 @@ def nodes(c,run):
     return data
 
 def report(db=DB,run=None,*,include_catalog=True):
-    import opencode_session
+    from model_session import provider
     with snapshot(db,detached=True) as c:
         names=[run] if run else [x[0] for x in c.execute("SELECT name FROM flow_run r WHERE EXISTS (SELECT 1 FROM flow_node n WHERE n.run=r.name) ORDER BY created DESC")]
         groups=[nodes(c,n) for n in names]
@@ -240,8 +240,8 @@ def report(db=DB,run=None,*,include_catalog=True):
         first=c.execute("SELECT min(at) FROM event WHERE id LIKE 'flowintake-%'").fetchone()[0]
     window=WINDOW.status()
     window['probing']=bool(window.pop('probe',None))
-    window.update(name=opencode_session.PROVIDER,model=opencode_session.MODEL,leases=remote,
-                  timing=timing(I/'usage.jsonl',first or 0,model=opencode_session.MODEL))
+    window.update(name=provider.PROVIDER,model=provider.MODEL,leases=remote,
+                  timing=timing(I/'usage.jsonl',first or 0,model=provider.MODEL))
     # The service does not expose a per-request concurrency counter. Completed
     # command intervals and SQLite leases are deliberately separate metrics.
     result=dict(now=now,base=BASE,revision=git(N,'rev-parse','HEAD'),limit=LIMIT,active=global_count,expired=expired,

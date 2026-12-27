@@ -22,6 +22,10 @@ def worker_slot():
         time.sleep(.08)
 
 
+class ProviderCallError(RuntimeError):
+    """A worker process failed after admission."""
+
+
 class ProviderPaused(RuntimeError):
     """Admission pauses do not cost an attempt. An actual timed-out job does."""
     def __init__(self, until, cause="429", *, shared=False, job_timeout=False):
@@ -31,7 +35,7 @@ class ProviderPaused(RuntimeError):
         self.job_timeout = job_timeout
         hint = time.strftime('%Y-%m-%d %H:%M:%S %Z',time.localtime(until))
         category = "HTTP 429 rate limited" if cause=="429" else "transport unavailable"
-        super().__init__('OpenCode Go '+category+', retry window '+hint)
+        super().__init__('Provider '+category+', retry window '+hint)
 
 def temporary_outage(message):
     """Never retain diagnostics. Do not mislabel setup, quota, or request errors as outages."""
@@ -79,14 +83,17 @@ class ProviderWindow:
         with self._locked() as state:
             return state.copy()
 
-    def enter(self, now):
+    def enter(self, now, *, login_probe=False):
         with self._locked() as state:
-            if now < state['until']:
+            # A person can verify a replacement login immediately. Only the fixed
+            # connectivity check qualifies, never a job or a quota retry.
+            recheck = login_probe and state.get('cause') == 'authentication' and not state['probe']
+            if now < state['until'] and not recheck:
                 raise ProviderPaused(state['until'],state.get('cause','429'),shared=True)
             if state['failures']:
-                # Longer than the longest dsh-agent process timeout. A killed
+                # Longer than the longest model process timeout. A killed
                 # controller cannot strand all future runs.
-                state.update(probe=uuid.uuid4().hex,until=now+480)
+                state.update(probe=uuid.uuid4().hex,until=max(state['until'],now+480))
             return (state['epoch'],state['probe'])
 
     def claim_meter(self,ticket,now):

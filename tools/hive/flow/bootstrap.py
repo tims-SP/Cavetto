@@ -71,8 +71,13 @@ def doctor():
     print('Queue:', 'ready' if (I/'dispatch.db').is_file() else 'run ./hive init')
     for tool in ('git','node','npm','cargo','docker'):
         print(tool, 'found' if shutil.which(tool) else 'missing')
-    for path in ('.local/bin/dsh-agent','.local/bin/dsh','.local/share/dsh-runtime'):
-        print(path, 'found' if (Path.home()/path).exists() else 'missing')
+    from model_session import name, provider
+    print('Provider:', provider.PROVIDER, provider.MODEL)
+    if name == 'codex':
+        print('codex', 'found' if shutil.which('codex') else 'missing')
+    else:
+        for path in ('.local/bin/dsh-agent','.local/bin/dsh','.local/share/dsh-runtime'):
+            print(path, 'found' if (Path.home()/path).exists() else 'missing')
     check=subprocess.run(['git','merge-base','--is-ancestor',BASE,head],cwd=ROOT, capture_output=True)
     print('Base', BASE, 'available' if not check.returncode else 'missing or unrelated, check full history')
     print('No network, model, container or credential checks performed.')

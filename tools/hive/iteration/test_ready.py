@@ -74,13 +74,16 @@ class Pickup(unittest.TestCase):
 
     def test_bounded_concurrency_retries_and_capacity(self):
         lock=threading.Lock(); running=0; peak=0; calls=[]
+        # Hold the first wave until all slots are occupied, even on a busy runner.
+        full=threading.Event()
         def work(n):
             nonlocal running,peak
             with lock:
                 running+=1; peak=max(peak,running)
                 calls.append(n)
+                if running==3: full.set()
             try:
-                time.sleep(.03)
+                self.assertTrue(full.wait(timeout=5))
                 if n==1: raise ValueError('red')
                 return 'ok'
             finally:

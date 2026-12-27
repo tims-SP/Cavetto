@@ -37,7 +37,8 @@ def parser():
     s.add_argument('--groups',type=int,default=1,help='一次登记 1 到 4 组')
     s.add_argument('--no-linux',action='store_true',help='不启用 Linux 补验')
     command('test','执行调度器离线回归')
-    command('live','在交互终端临时开启 OpenCode Go 会话，执行已登记工作或按风险选取回归')
+    command('probe','发送一次无项目材料的模型连接检查，不领取任务')
+    command('live','使用选定的模型会话执行已登记工作或按风险选取回归')
     for key,h in (('pause','停止新领取，保留进行中的租约'),('supersede','废弃该批次后续领取及迟到结果')):
         command(key,h).add_argument('name')
     for key,h in (('queue','登记固定版本及已注册的验收范围'),('run','登记并执行该批次，与已登记就绪工作共享预算'),
@@ -99,6 +100,23 @@ def main(args=None):
         import live
         return live.main(args[1:])
     a=parser().parse_args(args)
+    if a.action == 'probe':
+        from model_session import provider
+        from capacity import ProviderPaused
+        from engine import probe_provider
+        try:
+            provider.unlock()
+            probe_provider(login_probe=True)
+        except ProviderPaused as exc:
+            print(provider.PROVIDER, 'paused', exc.cause, file=sys.stderr)
+            return 2
+        except (RuntimeError, OSError, sp.TimeoutExpired):
+            print(provider.PROVIDER, 'unavailable, check installation and login', file=sys.stderr)
+            return 2
+        finally:
+            provider.close()
+        print(provider.PROVIDER, provider.MODEL, 'ready')
+        return 0
     if not a.action or a.action=='status':status(a);return 0
     if a.action=='plan':
         items=[t for t in catalog() if not a.ready or t['ready']=='ready']

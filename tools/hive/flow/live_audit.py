@@ -1,6 +1,6 @@
 """Foreground reviews of a single immutable Cavetto worktree using the active route."""
 from graph import label,I
-import opencode_session as session
+from model_session import provider as session
 import sys,contextlib
 from certify import certify
 

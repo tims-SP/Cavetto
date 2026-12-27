@@ -7,7 +7,7 @@ import ledger
 from capacity import ProviderPaused,ProviderWindow
 from dashboard import public
 from graph import Action,Flow,Result,Spec
-from opencode_session import MODEL
+from model_session import provider
 
 
 class LeaseHistoryTest(unittest.TestCase):
@@ -82,7 +82,7 @@ class LeaseHistoryTest(unittest.TestCase):
 
     def test_public_snapshot_separates_model_intervals_and_accepts_old_reports(self):
         self.flow('queued')
-        rows=[dict(model=m,begin=1,end=2,slot=i) for i,m in enumerate([MODEL,'elsewhere'])]
+        rows=[dict(model=m,begin=1,end=2,slot=i) for i,m in enumerate([provider.MODEL,'elsewhere'])]
         (self.root/'usage.jsonl').write_text('\n'.join(map(json.dumps,rows)))
         data=dict(self.report(),catalog=[])
         view=public(data)

@@ -1,4 +1,4 @@
-"""Local broker for dsh-agent. Model messages are data, never shell commands."""
+"""Local broker for read-only model sessions. Model messages are data, never shell commands."""
 
 import ast
 import hashlib
@@ -16,7 +16,7 @@ from pathlib import Path
 from tasks import AGENT, ANDROID, AT, HERE, MOBILE, REPO, RUST, SDK, WEB
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import capacity
-import opencode_session
+from model_session import provider
 
 
 class Invalid(ValueError):
@@ -42,7 +42,7 @@ def save(path, obj):
 
 def run(wd, argv, timeout=240, stdin=None, env=None, pass_fds=()):
     if list(argv)==[str(AGENT)] and not pass_fds:
-        return opencode_session.call(run,wd,AGENT,timeout,stdin or "")
+        return provider.call(run,wd,AGENT,timeout,stdin or "")
     proc = sp.Popen(
         argv,
         cwd=wd,
@@ -352,15 +352,24 @@ def ask(wd, prompt, log, role):
         return provider_call(wd, prompt, log, role)
 
 
+PROBE = '仅确认连接。不要调用工具、读取文件或执行命令。只返回 {"ready":true}。'
+
+
+def probe_provider(*, login_probe=False):
+    """Check a foreground session under the same limits, without claiming a job."""
+    with capacity.worker_slot(), tempfile.TemporaryDirectory() as folder:
+        ticket = capacity.WINDOW.enter(time.time(), login_probe=login_probe)
+        root = Path(folder)
+        _exchange(root, PROBE, root / "check.json", "probe", ticket, 45)
+
+
 def provider_call(wd, prompt, log, role):
-    # The isolated dsh-agent profile exists only for the duration of this request.
     ticket = capacity.WINDOW.enter(time.time())
     if ticket[1]:
         # A probing lease is shared by every foreground process. Never use a
         # large, slow change review as its connectivity test.
-        check = '仅确认连接。不要调用工具、读取文件或执行命令。只返回 {"ready":true}。'
         probe_log = log.with_suffix(f".{time.time_ns()}.probe.json")
-        _exchange(wd, check, probe_log, "probe", ticket, 45)
+        _exchange(wd, PROBE, probe_log, "probe", ticket, 45)
         ticket = capacity.WINDOW.enter(time.time())
         if ticket[1]:
             until = capacity.WINDOW.limited(ticket, time.time(), cause='network')
@@ -390,23 +399,23 @@ def _exchange(wd, prompt, log, role, ticket, timeout):
         rc, out, err = 124, "", ""
     meta = {
         "role": role,
-        "provider": opencode_session.PROVIDER,
-        "model": opencode_session.MODEL,
+        "provider": provider.PROVIDER,
+        "model": provider.MODEL,
         "prompt_sha256": digest(prompt.encode()),
         "seconds": round(time.monotonic() - start, 2),
         "exit": rc,
     }
-    reason=opencode_session.failure(rc,err) if rc else None
+    reason=provider.failure(rc,err) if rc else None
     if rc and reason in ('session','authentication','forbidden','entitlement','credit','privacy','redaction','model'):
         save(log.with_suffix(f".{time.time_ns()}.setup.json"),dict(meta,status=reason))
         if reason=='session':
             raise capacity.ProviderPaused(time.time()+60,reason)
         if reason=='credit':
-            until=opencode_session.suspend(capacity.WINDOW,ticket,reason,capacity.suggested_delay(err))
+            until=provider.suspend(capacity.WINDOW,ticket,reason,capacity.suggested_delay(err))
         else:until=capacity.WINDOW.limited(ticket,time.time(),900,cause=reason)
         raise capacity.ProviderPaused(until,reason,shared=True)
-    if rc and re.search(r"\b429\b|rate.limit|限流", err, re.IGNORECASE):
-        until = opencode_session.suspend(capacity.WINDOW,ticket,'429',capacity.suggested_delay(err))
+    if rc and (reason == "429" or re.search(r"\b429\b|rate.limit|限流", err, re.IGNORECASE)):
+        until = provider.suspend(capacity.WINDOW,ticket,'429',capacity.suggested_delay(err))
         save(log.with_suffix(f".{time.time_ns()}.rate.json"),
              dict(meta, status=429, retry_at=until))
         raise capacity.ProviderPaused(until,shared=True)
@@ -420,7 +429,7 @@ def _exchange(wd, prompt, log, role, ticket, timeout):
             raise capacity.ProviderPaused(until,'network',shared=True,
                                           job_timeout=timed_out and role!='probe')
         if timed_out:
-            raise sp.TimeoutExpired("dsh-agent",timeout)
+            raise sp.TimeoutExpired(provider.PROVIDER, timeout)
     if role=="probe":
         try:
             ready=not rc and json.loads(out.strip().removeprefix("```json").removesuffix("```").strip(), object_pairs_hook=unique_object)=={"ready": True}
@@ -435,7 +444,7 @@ def _exchange(wd, prompt, log, role, ticket, timeout):
     if reason:meta['error']=reason
     save(log.with_suffix(".meta.json"), meta)
     if rc:
-        raise RuntimeError("dsh-agent failed with exit " + str(rc))
+        raise capacity.ProviderCallError(f"{provider.PROVIDER} failed with exit {rc}")
     capacity.WINDOW.success(ticket)
     text = out.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
     try:

@@ -8,7 +8,7 @@ import sqlite3, json, re
 from certify import ReviewBatch, checkout, BASE
 from iteration import verify
 import ruling_ids as ids
-import opencode_session as provider
+from model_session import provider
 
 def read(p):
     return json.loads(p.read_text(),object_pairs_hook=unique_object)

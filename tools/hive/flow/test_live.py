@@ -4,6 +4,19 @@ from types import SimpleNamespace
 from live import admission,main
 
 class AdmissionTests(unittest.TestCase):
+    def test_codex_preflight_failure_does_not_reserve_or_dispatch(self):
+        from capacity import ProviderPaused
+        with patch('model_session.name', 'codex'), patch('live.session.unlock'), \
+                patch('engine.probe_provider', side_effect=ProviderPaused(1, "authentication")), \
+                patch('live.session.close') as close, patch('live.admission') as admit, \
+                patch('live.Station') as station:
+            with self.assertRaises(ProviderPaused):
+                main(['--frontier', '1'])
+            admit.assert_not_called()
+            station.assert_not_called()
+            close.assert_called_once()
+
+
     def args(self,**changes):
         a=dict(names=['old','old'],frontier=None,width=None,topic=[])
         a.update(changes)
@@ -22,7 +35,7 @@ class AdmissionTests(unittest.TestCase):
             self.assertEqual(names,['old','field-a','assess-a'])
             self.assertEqual([brief[k] for k in ['cases','remaining','reserved','held']],[30,1,1,1])
     def test_empty_frontier_no_discovery(self):
-        with patch('live.session.unlock'),patch('live.session.close') as close,patch('live.Station') as station, \
+        with patch('engine.probe_provider'), patch('live.session.unlock'),patch('live.session.close') as close,patch('live.Station') as station, \
                 patch('live.admission',return_value=([],{'added':[]})),patch('builtins.print'):
             self.assertEqual(main(['--frontier','2']),0)
             station.assert_not_called()
@@ -47,7 +60,7 @@ class LiveWorkersTests(unittest.TestCase):
         from graph import LIMIT
         answer=dict(revision='a'*40,added=[],batches=[],capacity={'admitted':0},
                     held={},remaining=['M1-CI'],unregistered=[],reserved={})
-        with patch('live.session.unlock'),patch('live.session.close') as close,patch('live.Station') as station, \
+        with patch('engine.probe_provider'), patch('live.session.unlock'),patch('live.session.close') as close,patch('live.Station') as station, \
                 patch('frontier.frontier',return_value=answer) as plan,patch('builtins.print'):
             self.assertNotEqual(main(['--frontier','1','--workers',str(LIMIT)]),0)
             self.assertEqual(plan.call_args.kwargs['workers'],LIMIT)
@@ -65,7 +78,7 @@ class PendingReviewsTests(unittest.TestCase):
 
     def test_only_selected_reviews_are_attached(self):
         answer={'revision':'a'*40,'reviews':['assess-01'],'deferred_space':[]}
-        with patch('frontier.pending_reviews',return_value=answer) as pick, patch('live.session.unlock'), \
+        with patch('frontier.pending_reviews',return_value=answer) as pick, patch('engine.probe_provider'), patch('live.session.unlock'), \
                 patch('agents.git',side_effect=['a'*40,'']),patch('live.session.close') as finish, \
                 patch('live.Station') as station,patch('builtins.print'):
             station.return_value.cache=None
@@ -79,7 +92,7 @@ class PendingReviewsTests(unittest.TestCase):
     def test_head_change_at_prompt_stops_without_dispatch(self):
         from graph import Halt
         with patch('frontier.pending_reviews',return_value={'revision':'a'*40,'reviews':['assess-01']}), \
-                patch('live.session.unlock'),patch('agents.git',return_value='b'*40), \
+                patch('engine.probe_provider'),patch('live.session.unlock'),patch('agents.git',return_value='b'*40), \
                 patch('live.session.close') as finish,patch('live.Station') as station,patch('builtins.print'):
             with self.assertRaises(Halt):main(['--pending-reviews','1'])
             station.assert_not_called()

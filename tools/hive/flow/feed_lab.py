@@ -5,7 +5,7 @@ from delivery import proof,verify
 from agents import git,save,Invalid,digest
 from pathlib import Path
 import sys,os,json,re,subprocess as sp,html
-import opencode_session as session
+from model_session import provider as session
 
 REV='f7012e7475ff1a1cad8b43ccbea28ec6762edd96'
 PATH='crates/cavetto-host-feeds/src/lib.rs'
