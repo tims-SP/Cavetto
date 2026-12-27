@@ -177,6 +177,8 @@ export function UIKitShowcaseApp() {
   const [tweenState, setTweenState] = createSignal("idle");
   const [rotatedClicks, setRotatedClicks] = createSignal(0);
   const [stageMissClicks, setStageMissClicks] = createSignal(0);
+  const [blurEnabled, setBlurEnabled] = createSignal(true);
+  const [colorsSwapped, setColorsSwapped] = createSignal(false);
 
   // A live proxy needs two mounted participants. Keep both layout
   // endpoints available until completion, including on a rapid reversal.
@@ -654,10 +656,12 @@ export function UIKitShowcaseApp() {
                     </panel>
                   </column>
                   <column gap={4}>
-                    <label fontSize={12}>Content blur</label>
-                    <panel id="compositor-content-blur-auto" position="relative" width={112} height={48} contentBlur={6}>
-                      <panel position="absolute" left={0} top={0} width={56} height={48} background="#101010" />
-                      <panel position="absolute" left={56} top={0} width={56} height={48} background="#F0F0F0" />
+                    <label id="compositor-blur-state" fontSize={12}>
+                      {`${blurEnabled() ? "Blur 6" : "Sharp"} · ${colorsSwapped() ? "Light first" : "Dark first"}`}
+                    </label>
+                    <panel id="compositor-content-blur-auto" position="relative" width={112} height={48} contentBlur={blurEnabled() ? 6 : 0}>
+                      <panel position="absolute" left={0} top={0} width={56} height={48} background={colorsSwapped() ? "#F0F0F0" : "#101010"} />
+                      <panel position="absolute" left={56} top={0} width={56} height={48} background={colorsSwapped() ? "#101010" : "#F0F0F0"} />
                     </panel>
                   </column>
                 </row>
@@ -678,6 +682,14 @@ export function UIKitShowcaseApp() {
                       <panel position="absolute" left={40} top={0} width={72} height={48} background="#0000FF" />
                     </panel>
                   </column>
+                </row>
+                <row gap={10}>
+                  <Button id="compositor-toggle-blur" size="sm" onClick={() => setBlurEnabled((on) => !on)}>
+                    {blurEnabled() ? "Disable blur" : "Enable blur"}
+                  </Button>
+                  <Button id="compositor-swap-colors" variant="outline" size="sm" onClick={() => setColorsSwapped((on) => !on)}>
+                    Swap colors
+                  </Button>
                 </row>
               </Card>
               <Card

@@ -1,5 +1,6 @@
 """Check blur, transform and opacity against a real captured frame at 1x."""
 
+import hashlib
 from pathlib import Path
 from typing import BinaryIO
 
@@ -87,3 +88,56 @@ def check_effect_pixels(path: Path | BinaryIO, bounds: dict) -> dict:
     return {"reference_edge": sharp, "filtered_edges": edges,
             "rotation": {"background": background, "original": decoy, "transformed": transformed},
             "group_opacity": {"red": red, "overlap": overlap, "blue": blue}}
+
+
+def check_blur_step(control: EffectSamples, previous: dict, stats: dict, image: Path | BinaryIO,
+                    enabled: bool, swapped: bool) -> dict:
+    """Check a fresh CPU frame against the original, independently of its label."""
+    path = stats["render_path"]
+    assert stats["backend"] == "rune" and path["renderer"] == "cpu", path
+    for key in ("generation", "revision", "drawn_frames"):
+        value = stats[key]
+        assert type(value) is int and value > 0
+        assert (value == previous[key] if key == "generation" else value > previous[key]), (key, value)
+    for source, key, expected in (
+        (stats, "drawn_content_blur_nodes", int(enabled)),
+        (stats, "drawn_backdrop_blur_nodes", 1),
+        (stats, "drawn_group_opacity_nodes", 3),
+        (path, "cpu_content_blurs", int(enabled)),
+        (path, "omitted_content_blurs", 0),
+    ):
+        assert type(source[key]) is int and source[key] == expected, (key, source[key], expected)
+
+    current = EffectSamples(image, control.bounds)
+    assert current.frame.size == control.frame.size, current.frame.size
+    panel = "content-blur-auto"
+    for name in (panel, "crisp-sibling", "backdrop-stage", "opacity-group"):
+        target = "crisp-sibling" if name == panel and not enabled else name
+        for dx in ((-36, 0, 36) if name == "opacity-group" else (-28, -3, 3, 28)):
+            # An even-width panel mirrors pixel i onto width - 1 - i.
+            source_x = -dx - 1 if name == panel and swapped else dx
+            expected = control.sample(target, source_x)
+            actual = current.sample(name, dx)
+            assert max(abs(a - b) for a, b in zip(actual, expected)) <= 5, (name, dx, actual, expected)
+    return {"near": current.contrast(panel, 3), "far": current.contrast(panel, 28)}
+
+
+def measure_blur_cycle(baseline: Path, bounds: dict, stats: dict, capture) -> list[dict]:
+    """Apply each input once, including a source change while the filter is live."""
+    validate_effect_stats(stats, "cpu")
+    control = EffectSamples(baseline, bounds)
+    enabled, swapped = True, False
+    steps = []
+    for action in ("toggle-blur", "toggle-blur", "swap-colors") * 2:
+        if action == "toggle-blur":
+            enabled = not enabled
+        else:
+            swapped = not swapped
+        label = ("Blur 6" if enabled else "Sharp") + " · " + ("Light first" if swapped else "Dark first")
+        target = "compositor-" + action
+        image, new_stats = capture(target, label, len(steps) + 1)
+        samples = check_blur_step(control, stats, new_stats, image, enabled, swapped)
+        steps.append({"target": target, "label": label, "samples": samples, "stats": new_stats,
+                      "file": image.name, "sha256": hashlib.sha256(image.read_bytes()).hexdigest()})
+        stats = new_stats
+    return steps

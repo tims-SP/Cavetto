@@ -25,7 +25,7 @@ from pathlib import Path
 from PIL import Image, ImageStat
 
 from dev_credentials import control_env, control_failure, session_token
-from effect_pixels import check_effect_pixels, validate_effect_stats
+from effect_pixels import check_effect_pixels, measure_blur_cycle, validate_effect_stats
 from project_sdk import until
 from project_x11 import X11, desktop
 
@@ -426,6 +426,21 @@ def run_on_display(work_dir, env, app_bin, cli_bin, bundle, framework, mode,
                     "screenshot": check_png_non_blank(screenshot),
                     "samples": check_effect_pixels(screenshot, boxes),
                 }
+                if uikit_renderer == "cpu":
+                    def capture_blur(target, label, step):
+                        query = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", target)
+                        box = query["data"]["matches"][0]["bounds"]
+                        window.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+                        run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "compositor-blur-state",
+                                "--text", label, "--ready")
+                        state = wait_rendered_settled(cli_bin, endpoint, token, epoch)
+                        painted = run_cli(cli_bin, endpoint, token, epoch, "render", "stats")["data"]
+                        assert painted["revision"] == state["renderedSceneRevision"]
+                        shot = out_dir / f"linux-{arch}-uikit-blur-{step}.png"
+                        window.screenshot(shot)
+                        return shot, painted
+
+                    smoke_info["blur_cycle"] = measure_blur_cycle(screenshot, boxes, stats, capture_blur)
                 # Validate both directions through the public control command
                 # against painted child geometry, not the stationary viewport.
                 ys = [sb["y"]]

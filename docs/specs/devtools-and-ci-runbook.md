@@ -138,6 +138,8 @@ python3 tools/e2e/run-xvfb-e2e.py --framework uikit --uikit-renderer gpu \
 
 CPU 组合限定 Rune 软件绘制，并隔离 Vulkan 驱动。GPU 组合要求 Vulkan，使用 Lavapipe 时仍需单独验收物理显卡。两组都检查实际绘制后端、旋转命中与原位置未命中、内容及背景模糊、分组透明度和双向滚动。[标准套件](../../tests/ts/run-runtime-suite.ts) 在重载后另行验证每次点击的事件序号、提交版本及独立画面。确认帧缺失、动作结果未知或超时都要保留原始失败记录，在新会话重测。禁止重发可能已经执行的点击。
 
+Linux 的 `--uikit-renderer cpu` 和 Web 绘制验收的默认 CPU 路径还会在同一窗口关闭、重开内容模糊，再交换左右底色，连续做两遍。每步要求代次不变、修订和绘制帧前进，核对滤镜计数及 1 倍像素。关闭时与清晰参照比较，开启时与首次模糊比较，底色交换后镜像取样。清晰参照、背板和透明组须保持原样。`blur_cycle` 记录每步截图名、摘要、绘制统计和接缝对比度。旧报告不含这项证据。
+
 ### Linux 开发套件和 Web Preview
 
 [开发工具打包器](../../tools/package_core.py)将已构建的三份 Linux 工具、Web Preview 和当前检出的 SDK 组成一个本地开发包。先按[浏览器开发指南](../../README.md#browser-development)准备依赖并运行一次 `npm run dev:core:web`，正常退出，保留同次构建的 `pkg`、媒体缓存和 Cargo 目标目录。再在同一检出目录执行以下命令。输出目录需为空。

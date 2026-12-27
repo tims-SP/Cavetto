@@ -19,7 +19,7 @@ from PIL import Image
 from playwright.sync_api import sync_playwright
 
 from dev_credentials import control_env
-from effect_pixels import EffectSamples, check_effect_pixels
+from effect_pixels import EffectSamples, check_effect_pixels, measure_blur_cycle
 from project_sdk import require, sha256, until
 
 suite = importlib.import_module("run-uikit-cli-suite")
@@ -319,6 +319,20 @@ def measure(page, ready, args, report):
     page.keyboard.press("Escape")
     panel.wait_for(state="hidden")
     require(pill.get_attribute("aria-expanded") == "false", "HUD button did not report the closed panel")
+    if result == "effects_verified" and path["renderer"] == "cpu" and not args.verify_legacy_wheel_rejection:
+        def capture_blur(target, label, step):
+            click(target)
+            suite.run_cli(str(args.cli), ready, "wait", "--id", "compositor-blur-state",
+                          "--text", label, "--ready")
+            state = suite.wait_bounds(str(args.cli), ready, "compositor-blur-state")
+            painted = frame(page)
+            require(painted and painted["stats"]["revision"] == state["observedRevision"],
+                    "Blur state does not match the displayed revision")
+            shot = args.out / f"blur-{step}.png"
+            page.screenshot(path=shot)
+            return shot, painted["stats"]
+
+        report["blur_cycle"] = measure_blur_cycle(image, boxes, stats, capture_blur)
     click("tab-base-btn")
     bounds("showcase-btn-primary")
     pill.click()
