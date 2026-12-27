@@ -38,6 +38,28 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(len(self.calls),4)
         with self.assertRaises(ValueError):q.add([Spec('work','local')])
         with self.assertRaises(ValueError):Flow(self.db,"pilot",'e'*40,'b'*40,self.actions)
+    def test_task_limit_can_only_shorten_an_action_and_survives_reconnect(self):
+        self.actions['local'] = Action(self.record, timeout=1435)
+        p = self.flow()
+        for bad in (True, 0, -1, 1436, float('nan'), '360'):
+            with self.subTest(limit=bad), self.assertRaises(ValueError):
+                p.add([Spec('short','local',timeout=bad)])
+        p.add([Spec('short','local',timeout=360),Spec('long','local')])
+        q = self.flow()
+        with self.assertRaises(ValueError):
+            q.add([Spec('short','local',timeout=361)])
+        with patch('graph.time.time',return_value=1000):
+            claimed = q.claim_many(2)
+            self.assertEqual(len(claimed),2)
+            with q.transaction() as c:
+                ends = dict(c.execute('SELECT id,deadline FROM flow_deadline'))
+                self.assertEqual(ends,{'pilot:short':1360,'pilot:long':2435})
+                raw = c.execute("SELECT definition FROM flow_node WHERE id='pilot:long'").fetchone()[0]
+                self.assertNotIn('timeout',raw)
+            for claim in claimed:
+                q._execute(claim)
+        self.assertEqual(set(q.states().values()), {'done'})
+
     def test_children_do_not_bypass_contract_or_budget(self):
         for label,children in [
             ('escape',[Spec('../y','local')]),('role',[Spec('b','unlisted')]),

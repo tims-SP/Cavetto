@@ -59,7 +59,7 @@ class Sample:
         self.samples={}
         for k,data in self.facts.items():
             raw=sp.check_output(['git','show',p.revision+':'+data['path']],cwd=self.repo)
-            self.samples[k]=sample(raw.decode().splitlines())
+            self.samples[k]=sample(raw.decode().splitlines(),case=k)
             if data['task'] not in self.goals or not self.samples[k]:raise Halt('missing topic')
         actions={'assess':Action(self.examine,True,children=('refute',),version=p.contract),
                  'refute':Action(self.examine,True,version=p.contract)}

@@ -12,6 +12,7 @@ from graph import LIMIT,Halt,identity,I
 from station import Plan,Registry,scoped
 from field_intake import make
 from field_suite import CASES
+import rust_cases
 from platform_choice import linux_needed
 from ledger import catalog,snapshot
 from agents import git,N
@@ -50,9 +51,14 @@ def choose(rows,owners,*,width=25,groups=1,topics=(),linux=True,cases=CASES):
     # The width is a target number of cases. Never split a topic or weaken its gate.
     while pending and len(batches)<groups:
         take=[];count=0
-        while pending and count<width:
-            topic=pending.pop(0)
+        # Keep Cargo's cold build, cache budget and failures independent of
+        # Node/Python checks. Preserve priority order within each group.
+        rust = pending[0] in rust_cases.TOPICS
+        for topic in pending:
+            if count>=width:break
+            if (topic in rust_cases.TOPICS)!=rust:continue
             take.append(topic);count+=sizes[topic]
+        pending=[topic for topic in pending if topic not in take]
         use_linux=linux and linux_needed(take,cases)
         batches.append(dict(topics=take,cases=count,linux=bool(use_linux)))
     return dict(batches=batches,remaining=pending,reserved=covered,unregistered=unregistered,held=held)
@@ -81,11 +87,11 @@ def installed(root, name):
             all((tree/sub/'node_modules').is_dir() for sub in ('.','tools/node-compat')))
 
 
-def disk_budget(c, wanted, root=I, *, reconnect=(), restoring=()):
+def disk_budget(c, wanted, root=I, *, reconnect=(), restoring=(), batches=()):
     """Share headroom across fresh reservations and unfinished cold checkouts."""
     have_runs = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_run'").fetchone()
     if have_runs:
-        pending = c.execute("""SELECT p.name FROM flow_plan p LEFT JOIN flow_run u USING(name)
+        pending = c.execute("""SELECT p.name,p.spec FROM flow_plan p LEFT JOIN flow_run u USING(name)
             WHERE json_extract(p.spec,'$.mode') IN ('test','acceptance','delivery')
             AND (u.name IS NULL OR (u.state='open' AND (
                 NOT EXISTS (SELECT 1 FROM flow_node n WHERE n.run=p.name) OR
@@ -93,22 +99,38 @@ def disk_budget(c, wanted, root=I, *, reconnect=(), restoring=()):
                         WHERE n.run=p.name AND j.state IN ('ready','waiting','running')))))
             ORDER BY p.rowid""")
     else:
-        pending = c.execute("""SELECT name FROM flow_plan
+        pending = c.execute("""SELECT name,spec FROM flow_plan
             WHERE json_extract(spec,'$.mode') IN ('test','acceptance','delivery') ORDER BY rowid""")
     # A restored queue can have a completed build but neither installed tree.
     # Stable reservation order makes independent foreground selectors agree.
-    missing = [name for name, in pending if not installed(root, name)]
+    missing = {}
+    for name, spec in pending:
+        plan = json.loads(spec)
+        mib = 0 if installed(root,name) else CHECKOUT_MIB
+        if plan['mode']=='test' and (not plan['topics'] or rust_cases.TOPICS.intersection(plan['topics'])):
+            mib += rust_cases.TARGET_MIB
+        if mib:missing[name] = mib
     # A completed field leaves the pending query, but an assessment may
     # still have to restore its cold checkout from a checkpoint.
-    missing.extend(name for name in dict.fromkeys(restoring)
-                   if name not in missing and not installed(root, name))
+    for name in restoring:
+        if name not in missing and not installed(root,name):missing[name] = CHECKOUT_MIB
     free = workspace_space(root)//MIB
-    slots = max(0, (free-HEADROOM_MIB)//CHECKOUT_MIB)
-    available = max(0, slots-len(missing))
+    available = free-HEADROOM_MIB
+    deferred = set()
+    for name, mib in missing.items():
+        available -= mib
+        if available<0:deferred.add(name)
+    selected = []
+    for i in range(wanted):
+        need = CHECKOUT_MIB
+        if batches and rust_cases.TOPICS.intersection(batches[i]):need += rust_cases.TARGET_MIB
+        if need <= available:
+            available -= need
+            selected.append(i)
     result = dict(free_mib=free, headroom_mib=HEADROOM_MIB, checkout_mib=CHECKOUT_MIB,
-                  reserved=len(missing), requested=wanted, admitted=min(wanted, available))
+                  reserved=len(missing), reserved_mib=sum(missing.values()), requested=wanted,
+                  admitted=len(selected), selected=selected)
     if reconnect:
-        deferred = set(missing[slots:])
         result['deferred_space'] = [name for name in reconnect if name in deferred]
     return result
 
@@ -118,8 +140,8 @@ def reserve(registry,revision,base,plans,*,capacity=None,restoring=()):
     with registry.pool.transaction() as c:
         taken=set(occupied(c,revision,base))
         if capacity is not None:
-            capacity.update(disk_budget(c,len(plans),restoring=restoring))
-            plans=plans[:capacity['admitted']]
+            capacity.update(disk_budget(c,len(plans),restoring=restoring,batches=[p.topics for p,_ in plans]))
+            plans=[plans[i] for i in capacity['selected']]
         added=[]
         for test,review in plans:
             if ((test.revision,test.base)!=(revision,base) or test.after or not test.topics
@@ -133,9 +155,9 @@ def reserve(registry,revision,base,plans,*,capacity=None,restoring=()):
 
 def trim(summary, capacity):
     summary['capacity']=capacity
-    deferred=summary['batches'][capacity['admitted']:]
-    summary['remaining'][:0]=[t for b in deferred for t in b['topics']]
-    del summary['batches'][capacity['admitted']:]
+    batches=summary['batches']
+    summary['remaining'][:0]=[t for i,b in enumerate(batches) if i not in capacity['selected'] for t in b['topics']]
+    summary['batches']=[batches[i] for i in capacity['selected']]
 
 def frontier(*,apply=False,width=25,groups=1,linux=True,topics=(),revision=None,workers=None,restoring=()):
     registry=Registry()
@@ -171,7 +193,9 @@ def local_batches(*, width, groups, workers, topics, linux, apply=True, review_s
     if review_selection and review_selection['revision'] != revision:
         raise Halt('candidate moved before local selection')
     due = review_selection['reviews'] if review_selection else []
-    restoring = [registry.load(name).after[0] for name in due]
+    advisory = review_selection.get('advisory', {}) if review_selection else {}
+    restoring = [advisory[name]['field'] if name in advisory else registry.load(name).after[0]
+                 for name in due]
     pending = []
     reviews = []
     requested = set(topics)
@@ -212,7 +236,8 @@ def local_batches(*, width, groups, workers, topics, linux, apply=True, review_s
         result['batches'] = []
     elif not apply:
         with snapshot(registry.db) as c:
-            trim(result, disk_budget(c, len(result['batches']), restoring=restoring))
+            groups_to_check = [b['topics'] for b in result['batches']]
+            trim(result, disk_budget(c, len(groups_to_check), restoring=restoring, batches=groups_to_check))
     if git(N, 'rev-parse', 'HEAD') != revision or git(N, 'status', '--porcelain'):
         raise Halt('candidate moved before dispatch')
     if deferred:
@@ -223,18 +248,57 @@ def local_batches(*, width, groups, workers, topics, linux, apply=True, review_s
     if review_selection:
         pairs_in_order = zip(result['fields'], result['reviews'], strict=True)
         result.update(pending_reviews=due, names=due + [n for pair in pairs_in_order for n in pair])
+        if advisory:result['advisory'] = advisory
     return result
 
 def autonomous(*, groups, width=25, workers=None, topics=(), linux=True, apply=False, revision=None):
     """One finite allowance covers ready assessments, interrupted pairs and new suites."""
-    ready = pending_reviews(groups=groups, topics=topics)
+    ready = pending_reviews(groups=groups, topics=topics, include_samples=True)
     if revision is not None and ready['revision'] != revision:
         raise Halt('candidate moved during autonomous admission')
     return local_batches(width=width, groups=groups, workers=workers, topics=topics, linux=linux,
                          apply=apply, review_selection=ready)
 
-def pending_reviews(*, groups, topics=()):
-    """Reconnect only open frontier reviews whose own field passed. Never reserve."""
+def interrupted_samples(registry, revision, requested, pending):
+    """Route a platform gap through the original blocked assessment, never credit it."""
+    from partial_review import assess
+    for name, gates in registry.blocked().items():
+        if not name.startswith('assess-' + revision[:10] + '-') or list(gates.values()) != ['incomplete']:
+            continue
+        source = next(iter(gates))
+        if source != 'field-' + name.removeprefix('assess-'):
+            continue
+        parent = registry.load(source)
+        if (parent.mode != 'test' or parent.revision != revision or parent.base != BASE
+                or not parent.topics or (requested and not set(parent.topics) <= requested)):
+            continue
+        selected = {'batches': [dict(topics=parent.topics, linux=parent.linux)]}
+        field, review = next(pairs(revision, BASE, selected, workers=parent.workers))
+        if field.record() != parent.record() or review.name != name:
+            continue
+        child = name + '-local'
+        with snapshot(registry.db) as c:
+            row = c.execute('SELECT spec,stamp FROM flow_plan WHERE name=?', (name,)).fetchone()
+            if not row or tuple(row) != (review.record(), identity(review.record())):
+                raise Halt('changed assessment at platform gap')
+            Registry.check_edges(c, review)
+            if c.execute('SELECT 1 FROM flow_run WHERE name=?', (name,)).fetchone():
+                continue
+            known = c.execute('SELECT 1 FROM flow_plan WHERE name=?', (child,)).fetchone()
+            if known and child not in pending:
+                continue
+        # Same evidence gate as Routing.split. No positive scope on failed
+        # cases, changed receipts, or a skip in every topic.
+        try:
+            sample, _, _, _ = assess(child, source, registry, root=I)
+        except (KeyError, ValueError):
+            continue
+        if known and registry.load(child).record() != sample.record():
+            raise Halt('changed advisory at platform gap')
+        yield name, dict(field=source, name=child, topics=sample.topics)
+
+def pending_reviews(*, groups, topics=(), include_samples=False):
+    """Select complete pairs first. Only --auto may also request read-only samples."""
     if type(groups) is not int or not 1 <= groups <= 4:
         raise ValueError('groups 1..4')
     registry = Registry()
@@ -247,7 +311,8 @@ def pending_reviews(*, groups, topics=()):
     with snapshot(registry.db) as c:
         slots = disk_budget(c, groups)['admitted']
     ready, deferred = [], []
-    for name in registry.pending():
+    pending = registry.pending()
+    for name in pending:
         if len(ready) == groups:
             break
         if not name.startswith('assess-' + revision[:10] + '-'):
@@ -267,6 +332,20 @@ def pending_reviews(*, groups, topics=()):
                 continue
             slots -= 1
         ready.append(name)
+    advisory = {}
+    if include_samples and len(ready) < groups:
+        for name, sample in interrupted_samples(registry, revision, requested, set(pending)):
+            if not installed(I, sample['field']):
+                if not slots:
+                    deferred.append(name)
+                    continue
+                slots -= 1
+            advisory[name] = sample
+            ready.append(name)
+            if len(ready) == groups:
+                break
     if git(N, 'rev-parse', 'HEAD') != revision or git(N, 'status', '--porcelain'):
         raise Halt('candidate moved before review')
-    return dict(revision=revision, reviews=ready, deferred_space=deferred)
+    result = dict(revision=revision, reviews=ready, deferred_space=deferred)
+    if advisory:result['advisory'] = advisory
+    return result

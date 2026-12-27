@@ -12,11 +12,14 @@ from investigate import BASE
 import coverage as coverage_cases
 import application_cases as app
 import matrix
+import rust_cases
 
 LINUX=frozenset('linux_audio x11_supervisor linux_desktop_wayland linux_desktop_packages mobile_spidermonkey linux_desktop linux_desktop_isolated linux_manager'.split())
 # Centralized registered paths. A model may suggest an investigation, never a shell argument.
 def cases():
     out={'manager_title':('M1-CJK','unittest','tools/tests/test_manager_title.py')}
+    for item,(topic,path,_) in rust_cases.SUITES.items():
+        out[item]=(topic,'rust',path)
     for item,path in coverage_cases.FILES.items():
         if item=='ts.live-intervention-and-replay-e2e':continue # requires a complete controlled window
         role='script' if item.startswith('ts.') else 'unittest'
@@ -60,7 +63,23 @@ def node_result(text,exit):
 LONG_CASES={'ts.app-sdk':960, 'docs_catalog':1320}
 
 def case_timeout(item):
+    # The first offline build can exceed 45 minutes alongside UI builds.
+    if item in rust_cases.SUITES:return 5400
     return LONG_CASES.get(item,245)
+
+def measure_resources(spec):
+    item = spec.params['case']
+    if item in rust_cases.SUITES:return ('cargo:field',)
+    # Stage A contains its own full docs_catalog --check with a 120 s limit.
+    if item in ('node_stage_a', 'docs_catalog'):return ('catalog:check',)
+    return ()
+
+REMAP_TEST = 'test_release_remaps_absolute_source_after_cargo_resolves_flags'
+REMAP_FIXTURE = 'tools.tests.test_linux_desktop_packages.LinuxDesktopPackageTests.' + REMAP_TEST
+
+def remap_skipped(body):
+    expected = f"{REMAP_TEST} ({REMAP_FIXTURE}) ... skipped 'Cargo path mapping probe'"
+    return [line for line in body.splitlines() if ' ... skipped ' in line] == [expected]
 
 def script_result(item,text,exit_code):
     passed=exit_code==0
@@ -75,6 +94,7 @@ def select(topic=()):
 
 def commands(item):
     _,role,path=CASES[item]
+    if role=='rust':return rust_cases.command(item)
     if role=='node':return matrix.node_command(item.removeprefix('node.'))
     if role=='unittest':return [sys.executable,'-B','-m','unittest',path,'-v']
     if item=='ts.app-sdk':return ['npm','run','test:app-sdk']
@@ -134,10 +154,11 @@ class Field:
             (plan/'ready').write_text(identity([revision,paths,self.arch_base]))
         if (plan/'ready').read_text()!=identity([revision,paths,self.arch_base]):raise Halt('scope changed')
         self.priorities={row['id']:row['risk'] for row in catalog(repo,revision)}
-        version=identity([revision,self.arch_base,self.files,linux,Path(__file__).read_text(),Path(matrix.__file__).read_text()])
+        version=identity([revision,self.arch_base,self.files,linux,Path(__file__).read_text(),
+                          Path(matrix.__file__).read_text(),Path(rust_cases.__file__).read_text()])
         actions={
             'bundle':Action(self.bundle,resources=lambda s:('dist:'+name,),version=version,timeout=510),
-            'measure':Action(self.measure,children=('linux','outcome','device'),version=version,
+            'measure':Action(self.measure,children=('linux','outcome','device'),version=version,resources=measure_resources,
                              timeout=max(map(case_timeout,self.files))+115),
             'linux':Action(self.on_linux,resources=lambda s:('docker:next',),children=('outcome','device'),version=version,timeout=340),
             'device':Action(self.device,version=version),
@@ -150,7 +171,8 @@ class Field:
         for key,(topic,kind,p) in self.files.items():
             args={'case':key,'path':p,'task':topic}
             deps=('build',) if kind in ('node','script') else ()
-            specs.append(Spec(key,'measure',args,deps,risk=self.priorities.get(topic,3),attempts=1))
+            specs.append(Spec(key,'measure',args,deps,risk=self.priorities.get(topic,3),attempts=1,
+                              timeout=case_timeout(key)+115))
         specs.append(Spec('summary','aggregate',{},tuple(self.files),risk=1,attempts=1))
         self.pool.add(specs)
     def bundle(self,ctx):
@@ -173,6 +195,11 @@ class Field:
         if not ctx.alive() or git(self.repo,'rev-parse','HEAD')!=self.rev:raise Halt('stale test')
         cmd=commands(item)
         env=dict(os.environ)
+        if kind=='rust':
+            target=self.repo/'target'
+            if target.is_symlink():raise Halt('unexpected Cargo target link')
+            env.update(CARGO_TARGET_DIR=str(target),CARGO_INCREMENTAL='0',
+                       CARGO_PROFILE_DEV_DEBUG='0',CARGO_PROFILE_TEST_DEBUG='0')
         if kind=='script' and item!='ts.app-sdk':env.update(npm_lifecycle_event='test:ts')
         if linux:
             if item not in LINUX or not self.linux:raise Halt('unregistered platform')
@@ -182,14 +209,14 @@ class Field:
                 rc=matrix.run_logged(cmd,env=env,cwd=self.repo,out=out,timeout=case_timeout(item))
         body=logpath.read_text(errors='replace')
         if kind=='unittest':res=python_result(body,rc)
+        elif kind=='rust':res=rust_cases.result(item,body,rc)
         elif kind=='node':res=node_result(body,rc)
         else:res=script_result(item,body,rc)
         extra=[]
         # Re-run exactly the one Cargo fixture under the installed offline toolchain.
-        if linux and item=='linux_desktop_packages' and res['skips']==1 and 'test_release_remaps_absolute_source_after_cargo_resolves_flags' in body and "skipped 'Cargo" in body:
+        if linux and item=='linux_desktop_packages' and res['skips']==1 and remap_skipped(body):
             single=self.folder/(ctx.token+'-remap.log')
-            fixture='tools.tests.test_linux_desktop_packages.LinuxDesktopPackageTests.test_release_remaps_absolute_source_after_cargo_resolves_flags'
-            code=pinned_linux(self.repo,ctx.revision,p,single,fixture)
+            code=pinned_linux(self.repo,ctx.revision,p,single,REMAP_FIXTURE)
             if python_result(single.read_text(),code)=={'tests':1,'skips':0,'verdict':'passed'}:
                 res.update(skips=0,verdict='passed')
             extra.append(proof(single))

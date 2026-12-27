@@ -70,6 +70,21 @@ class Ahead(unittest.TestCase):
         with patch('assessment_gate.prepare') as preflight,patch('prepare_ahead.exclusive'):
             self.assertRaises(Halt,ahead.prepare,self.reg,'assess','field')
             preflight.assert_not_called()
+
+    def test_terminal_gaps_stop_warmup_while_a_platform_retry_is_still_eligible(self):
+        barriers = self.reg.blocked()
+        self.f.add([Spec('detail','aggregate')])
+        with patch('assessment_gate.prepare') as preflight,patch('prepare_ahead.exclusive'):
+            for role in ('linux','device','outcome'):
+                with self.subTest(role=role):
+                    with self.reg.pool.transaction() as c:
+                        c.execute("UPDATE job SET role=?,state='done' WHERE id='field:detail'", (role,))
+                    if role=='linux':
+                        self.assertEqual(self.pick(blocked=barriers),[('assess','field')])
+                    else:
+                        self.assertEqual(self.pick(blocked=barriers),[])
+                        self.assertEqual(ahead.prepare(self.reg,'assess','field'),'deferred')
+            preflight.assert_not_called()
     def test_occupied_child_and_multiple_parents_are_excluded(self):
         self.assertFalse(self.pick(blocked={'assess':{'field':'pending','other':'pending'}}))
         Flow(self.reg.db,'assess',self.parent.revision,self.parent.base,self.actions)

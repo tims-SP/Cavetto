@@ -30,6 +30,7 @@ class Spec:
     after: tuple[str, ...] = ()
     risk: int = 1
     attempts: int = 2
+    timeout: float | None = None
 
 
 @dataclass(frozen=True)
@@ -40,6 +41,14 @@ class Action:
     children: tuple[str, ...] = ()
     version: str = "1"
     timeout: float | None = None
+
+    def limit(self, spec):
+        maximum = self.timeout if self.timeout is not None else (1800 if self.remote else 3600)
+        if spec.timeout is None:
+            return maximum
+        if type(spec.timeout) not in (int, float) or not 0 < spec.timeout <= maximum:
+            raise ValueError("task timeout must fit within its action deadline")
+        return spec.timeout
 
 
 @dataclass(frozen=True)
@@ -264,7 +273,10 @@ class Flow(Pool):
                 raise ValueError("invalid task, depth, role or budget")
             for name in spec.after:
                 label(name)
+            self.actions[spec.role].limit(spec)
             body=asdict(spec)
+            # Keep existing definitions and their immutable fingerprints readable.
+            if spec.timeout is None:body.pop('timeout')
             raw=encode(body)
             if len(raw.encode())>24000:
                 raise ValueError("task payload exceeds limit")
@@ -377,7 +389,7 @@ class Flow(Pool):
         token=claim[-1]
         # Individual processes also have their own kill timeout. This is a
         # second fence against hung workers continuing to renew forever.
-        end=now+(handle.timeout if handle.timeout is not None else (1800 if handle.remote else 3600))
+        end=now+handle.limit(row['spec'])
         c.execute("INSERT INTO flow_deadline VALUES(?,?,?)",(token,key,end))
         if handle.remote:c.execute("INSERT INTO flow_remote VALUES(?)",(key,))
         c.execute("UPDATE job SET until_time=min(until_time,?) WHERE id=?",(end,key))

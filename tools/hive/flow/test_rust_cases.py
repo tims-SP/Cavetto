@@ -1,0 +1,117 @@
+"""Cold Rust regressions share a compiler slot and report only exact test sets."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+
+import field_suite
+import frontier
+from graph import Spec
+from ledger import snapshot
+from station import Plan, Registry
+import rust_cases
+
+
+class RustChecks(TestCase):
+    def test_only_registered_names_are_run_offline_in_the_correct_target(self):
+        repo = Path(__file__).resolve().parents[3]
+        for key, (topic, path, tests) in rust_cases.SUITES.items():
+            with self.subTest(case=key):
+                self.assertEqual(field_suite.select([topic])[key], (topic, 'rust', path))
+                command = field_suite.commands(key)
+                self.assertEqual(command[:4], ['cargo', 'test', '--locked', '--offline'])
+                self.assertEqual(command[command.index('--package')+1], Path(path).parts[1])
+                if '/src/' in path:
+                    self.assertIn('--lib', command)
+                else:
+                    self.assertEqual(command[command.index('--test')+1], Path(path).stem)
+                self.assertEqual(command[command.index('--exact')+1:], list(tests))
+                self.assertEqual(len(tests), len(set(tests)))
+                source = (repo / path).read_text()
+                for name in tests:
+                    self.assertIn('fn ' + name.split('::')[-1] + '(', source)
+        with self.assertRaises(KeyError):
+            field_suite.commands('rust.unknown')
+
+    def test_no_empty_filtered_duplicate_ignored_or_truncated_green_receipts(self):
+        key = 'rust.catalog'
+        a, b = rust_cases.SUITES[key][2]
+        start = 'running 2 tests\n'
+        body = f'test {a} ... ok\ntest {b} ... ok\n'
+        end = 'test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.11s\n'
+        good = start + body + '\n' + end
+        self.assertEqual(rust_cases.result(key, good, 0), dict(verdict='passed', tests=2, skips=0))
+        for value in (start+end, body+end, start+body, good+good, good.replace(a,b),
+                      start+end+body, body+start+end, good+'truncated second run',
+                      start+body+'unexpected output\n'+end,
+                      good.replace(a,'unrelated'), good.replace('2 passed','0 passed'),
+                      good.replace('2 tests','1 test'), good.replace('0 ignored','1 ignored'),
+                      good.replace('... ok','... ignored'), good.replace('0 failed','1 failed')):
+            with self.subTest(log=value):
+                self.assertEqual(rust_cases.result(key, value, 0)['verdict'], 'failed')
+        self.assertEqual(rust_cases.result(key, good, 124)['verdict'], 'failed')
+
+    def test_unscoped_suite_also_requires_space_for_cargo(self):
+        with TemporaryDirectory() as tmp:
+            reg = Registry(Path(tmp) / 'queue')
+            reg.put(Plan('all-cases','e'*40,base='a'*40))
+            with snapshot(reg.db) as conn, patch('frontier.installed', return_value=True):
+                capacity = frontier.disk_budget(conn, 0)
+                self.assertEqual(capacity['reserved_mib'], rust_cases.TARGET_MIB)
+
+    def test_review_excerpts_are_limited_to_executed_functions_and_source_lines(self):
+        from field_intake import sample
+        repo = Path(__file__).resolve().parents[3]
+        for key, (_, path, tests) in rust_cases.SUITES.items():
+            with self.subTest(key=key):
+                lines = (repo / path).read_text().splitlines()
+                shown = sample(lines, case=key)
+                self.assertLessEqual(len(shown), 52)
+                self.assertTrue(all(text == lines[n-1][:138] for n,text in shown.items()))
+                for test in tests:
+                    header = 'fn ' + test.split('::')[-1] + '('
+                    self.assertTrue(any(header in s for s in shown.values()))
+        key = 'rust.storage-args'
+        name = rust_cases.SUITES[key][2][0].split('::')[-1]
+        block = ['    #[test]', f'    fn {name}() {{', '        assert!(ready);', '    }']
+        other = ['    #[test]', '    fn unrelated() {', '        assert!(ignored);', '    }']
+        lines = other + block + other
+        shown = sample(lines, case=key)
+        self.assertIn(7, shown)
+        self.assertTrue(set(shown) <= {5,6,7,8})
+        for malformed in (other, lines + block, block[:-1] + other):
+            with self.assertRaises(ValueError):
+                sample(malformed, case=key)
+
+    def test_rust_compiler_is_shared_without_blocking_the_node_build(self):
+        def resources(item):
+            return field_suite.measure_resources(Spec(item,'measure',{'case':item}))
+        lock = resources('rust.catalog')
+        self.assertTrue(lock)
+        self.assertEqual(lock, resources('rust.storage-args'))
+        self.assertFalse(resources('node.web_startup'))
+        self.assertGreater(field_suite.case_timeout('rust.catalog'), field_suite.case_timeout('node.web_startup'))
+
+    def test_rust_group_is_independent_and_reserves_build_space_atomically(self):
+        rows = [dict(id=key, ready='ready', risk=risk, unlocks=[], critical=0, downstream=0)
+                for key,risk in [('M5-CATALOG',5), ('M1-CI',4), ('M1-SCOPE',3)]]
+        selection = frontier.choose(rows, {}, groups=2)
+        plans = list(frontier.pairs('e'*40,'a'*40,selection))
+        self.assertEqual([b['topics'] for b in selection['batches']], [['M5-CATALOG','M1-SCOPE'],['M1-CI']])
+        with TemporaryDirectory() as tmp:
+            reg = Registry(Path(tmp) / 'queue')
+            capacity = {}
+            free = frontier.MIB * (frontier.HEADROOM_MIB + frontier.CHECKOUT_MIB)
+            with patch('frontier.workspace_space',return_value=free):
+                result = frontier.reserve(reg,'e'*40,'a'*40,plans,capacity=capacity)
+            frontier.trim(selection, capacity)
+            self.assertEqual(result, [p.name for p in plans[1]])
+            self.assertEqual(selection['remaining'], ['M5-CATALOG','M1-SCOPE'])
+            self.assertEqual(selection['batches'][0]['topics'], ['M1-CI'])
+            with patch('frontier.workspace_space',return_value=free*8):
+                frontier.reserve(reg,'e'*40,'a'*40,plans[:1],capacity={})
+            with snapshot(reg.db) as conn, patch('frontier.installed',return_value=True), \
+                    patch('frontier.workspace_space',return_value=free):
+                budget = frontier.disk_budget(conn,1,reconnect=reg.pending())
+            self.assertEqual(budget['admitted'], 0)
+            self.assertEqual(budget['deferred_space'], [plans[0][0].name])

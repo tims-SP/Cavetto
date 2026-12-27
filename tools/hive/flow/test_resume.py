@@ -36,7 +36,10 @@ class Prepare(Fixture):
         self.assertEqual(cwd,self.repo)
         self.assertEqual(env['N'],str(self.repo))
         self.assertEqual(cmd[2:],self.inputs)
+        self.assertEqual(env['BASE'], self.base)
+        self.assertEqual(kw['timeout'],gate.PREFLIGHT_SECONDS)
         self.report(cmd[1])
+        return 0
     def report(self,key,code=2,rev=None):
         folder=self.root/'plans'/key
         folder.mkdir(exist_ok=True)
@@ -48,14 +51,14 @@ class Prepare(Fixture):
     def test_once_per_incomplete_report_and_keep_first_attempt(self):
         self.report(self.master,0)
         folder=self.report(self.worker,3)
-        with patch.object(gate,'git',side_effect=[self.sha,'']*2),patch.object(gate,'checkout',return_value=self.repo) as restore,patch.object(gate.sp,'run',side_effect=self.prepare) as run:
+        with patch.object(gate,'git',side_effect=[self.sha,'']*2),patch.object(gate,'checkout',return_value=self.repo) as restore,patch.object(gate.matrix,'run_logged',side_effect=self.prepare) as run:
             for _ in range(2):self.assertEqual(gate.prepare_focus(*self.args),self.repo)
         restore.assert_called_once_with('source',self.sha)
         self.assertEqual(run.call_count,1)
         self.assertTrue(gate.complete(folder,self.plan))
         self.assertTrue((self.root/'logs/preflight-retries/exp-worker/1/audit').read_text().endswith('3'))
     def test_new_pair_uses_pinned_source(self):
-        with patch.object(gate,'git',side_effect=[self.sha,'']),patch.object(gate,'checkout',return_value=self.repo),patch.object(gate.sp,'run',side_effect=self.prepare) as run:
+        with patch.object(gate,'git',side_effect=[self.sha,'']),patch.object(gate,'checkout',return_value=self.repo),patch.object(gate.matrix,'run_logged',side_effect=self.prepare) as run:
             self.assertEqual(gate.prepare_focus(*self.args),self.repo)
             self.assertEqual([x.args[0][1] for x in run.call_args_list],[self.master,self.worker])
     def test_unchanged_on_dirty_source_or_foreign_plan(self):
@@ -66,7 +69,10 @@ class Prepare(Fixture):
         self.assertEqual((folder/'work-sha').read_text(),'c'*40)
     def test_worker_abort_cannot_be_claimed(self):
         self.report(self.master)
-        with patch.object(gate,'git',side_effect=[self.sha,'']),patch.object(gate,'checkout',return_value=self.repo),patch.object(gate.sp,'run',side_effect=lambda *a,**kw:self.report(self.worker,3)):
+        def abort(*args,**kwargs):
+            self.report(self.worker,3)
+            return 0
+        with patch.object(gate,'git',side_effect=[self.sha,'']),patch.object(gate,'checkout',return_value=self.repo),patch.object(gate.matrix,'run_logged',side_effect=abort):
             self.assertRaises(Halt,gate.prepare_focus,*self.args)
     def test_cannot_follow_a_link_to_another_plan(self):
         other=self.report(self.master)

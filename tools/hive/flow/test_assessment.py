@@ -1,11 +1,12 @@
 """Isolated acceptance cases for receipt intake, platform barriers and loading."""
-import unittest,tempfile,json,hashlib
+import unittest,tempfile,json,hashlib,subprocess
+import frontier
 from pathlib import Path
 from dataclasses import replace
 from unittest.mock import patch
 from station import Plan,Registry
 from graph import Halt,Flow,Action,Spec,Result,identity
-from field_intake import check_architecture,make,source,sample
+from field_intake import check_architecture,make,source,sample,preflight
 from partial_review import subset,assess
 from assessment_gate import complete
 from recipes import followups
@@ -96,6 +97,66 @@ class AssessmentTest(unittest.TestCase):
         (self.root/'logs/origin/surface_effects').write_text('not the verified log')
         self.assertRaises(ValueError,subset,self.p,normal,root=self.root)
 
+    def prepare_interrupted_sample(self):
+        items = {'batches':[dict(topics=list(self.p.topics),linux=True)]}
+        self.p, review = next(frontier.pairs(self.p.revision,self.p.base,items))
+        self.reg.put(self.p)
+        self.reg.put(review)
+        result = self.fixture()
+        flow = Flow(self.reg.db,self.p.name,self.p.revision,self.p.base,
+                    {'aggregate':Action(lambda _:Result(result))})
+        flow.add([Spec('summary','aggregate')])
+        flow.run()
+        self.enterContext(patch.object(frontier,'BASE',self.p.base))
+        self.enterContext(patch.object(frontier,'I',self.root))
+        self.enterContext(patch.object(frontier,'Registry',wraps=Registry,return_value=self.reg))
+        self.enterContext(patch.object(frontier,'workspace_space',return_value=5*1024**3))
+        self.enterContext(patch.object(frontier,'git',side_effect=lambda _r,cmd,*_a:
+                                       self.p.revision if cmd=='rev-parse' else ''))
+        rows=[dict(id=name,ready='ready',risk=5,unlocks=[],critical=1,downstream=0)
+              for name in self.p.topics]
+        self.enterContext(patch.object(frontier,'catalog',return_value=rows))
+        return review
+
+    def test_auto_reconnects_to_a_missing_or_unstarted_sample_without_credit(self):
+        review = self.prepare_interrupted_sample()
+        child = review.name+'-local'
+        before = self.reg.pending()
+        self.assertFalse(frontier.pending_reviews(groups=1)['reviews'])
+        self.assertFalse(frontier.autonomous(groups=1,topics=['M1-RUNE'])['names'])
+        with patch.object(frontier,'workspace_space',return_value=0):
+            limited = frontier.autonomous(groups=1)
+            self.assertFalse(limited['names'])
+            self.assertIn(review.name,limited['deferred_space'])
+        for apply in (False, True):
+            selection = frontier.autonomous(groups=1,apply=apply)
+            self.assertEqual(selection['names'],[review.name])
+            self.assertEqual(selection['advisory'][review.name],dict(
+                field=self.p.name,name=child,topics=['M1-RUNE']))
+            self.assertEqual(self.reg.pending(),before)
+            self.assertEqual(self.reg.blocked()[review.name],{self.p.name:'incomplete'})
+        plan,_,_,_ = assess(child,self.p.name,self.reg,root=self.root)
+        self.reg.put(plan)
+        self.assertEqual(frontier.autonomous(groups=1)['names'],[review.name])
+        sample_flow = Flow(self.reg.db,child,self.p.revision,self.p.base,{'read':Action(lambda _:Result({}))})
+        sample_flow.add([Spec('read','read')])
+        sample_flow.pause()
+        self.assertFalse(frontier.autonomous(groups=1)['names'])
+        sample_flow.resume()
+        sample_flow.run()
+        self.assertFalse(frontier.autonomous(groups=1)['names'])
+        self.assertEqual(self.reg.blocked()[review.name],{self.p.name:'incomplete'})
+
+    def test_auto_never_recovers_a_changed_sample_or_invalid_observation(self):
+        review = self.prepare_interrupted_sample()
+        child = review.name+'-local'
+        plan,_,_,_ = assess(child,self.p.name,self.reg,root=self.root)
+        self.reg.put(replace(plan,contract='f'*64))
+        with self.assertRaises(Halt):
+            frontier.autonomous(groups=1)
+        (self.root/'logs'/self.p.name/'summary').write_text('changed')
+        self.assertFalse(frontier.autonomous(groups=1)['names'])
+
     def test_audit_must_end_with_a_successful_or_review_only_code(self):
         folder=self.root/'plan'
         folder.mkdir()
@@ -111,9 +172,39 @@ class AssessmentTest(unittest.TestCase):
         for line in ['本次检查退出码 0\ninterrupted','本次检查退出码 0\n本次检查退出码 2','本次检查退出码 20']:
             (folder/'audit').write_text(header+line)
             self.assertFalse(complete(folder,self.p))
+
         (folder/'audit').write_text(header+'本次检查退出码 2 待人工复核')
         self.assertTrue(complete(folder,self.p))
         (folder/'plan').write_text(plan[:-1])
+        self.assertFalse(complete(folder,self.p))
+
+    def test_interrupted_review_retries_in_a_clean_folder_and_keeps_the_first_attempt(self):
+        key = 'check-master'
+        folder = self.root/'plans'/key
+        folder.mkdir(parents=True)
+        def git(_repo, operation, *_args):
+            return self.p.revision if operation == 'rev-parse' else ''
+        def stop(args, **kwargs):
+            self.assertEqual(args[:2], [self.root/'prep',key])
+            self.assertEqual(kwargs['env']['BASE'],self.p.base)
+            self.assertGreater(kwargs['timeout'], 600)
+            self.assertFalse(folder.exists())
+            folder.mkdir()
+            (folder/'work-sha').write_text(self.p.revision)
+            (folder/'audit').write_text('interrupted')
+            return 124
+        (folder/'work-sha').write_text(self.p.revision)
+        (folder/'plan').write_text('plan '+self.p.base)
+        (folder/'audit').write_text('partial '+self.p.base)
+        with patch('field_intake.git',side_effect=git), patch('assessment_gate.I',self.root), \
+             patch('field_intake.I',self.root), patch('matrix.run_logged',side_effect=stop) as run:
+            for _ in range(2):
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    preflight('check',self.root,self.p.revision,self.p.base,{'sample.py'})
+            self.assertEqual(run.call_count,2)
+        old=self.root/'logs'/'preflight-retries'/key
+        self.assertEqual((old/'1'/'audit').read_text(),'partial '+self.p.base)
+        self.assertEqual((old/'2'/'audit').read_text(),'interrupted')
         self.assertFalse(complete(folder,self.p))
 
     def test_restart_recovers_existing_child_and_detects_conflict(self):

@@ -9,6 +9,11 @@ from workshop import exclusive
 from agents import git
 from certify import checkout
 from field_suite import architecture_base,select
+import matrix
+
+# A full plan + audit can take ten minutes alongside cold builds. The
+# process group must stop writing before a retry archives the same directory.
+PREFLIGHT_SECONDS = 1200
 
 def complete(folder,p):
     """Only accept a complete report from the pinned tree and expected baseline."""
@@ -46,7 +51,13 @@ def prepare_one(p,repo,key,paths):
         index=1
         while (old/str(index)).exists() or (old/str(index)).is_symlink():index+=1
         folder.rename(old/str(index))
-    sp.run([I/'prep',key,*paths],cwd=repo,env=dict(os.environ,N=str(repo),BASE=p.base),check=True,timeout=330)
+    cmd = [I/'prep',key,*paths]
+    rc = matrix.run_logged(cmd, cwd=repo, out=None, timeout=PREFLIGHT_SECONDS,
+                           env=dict(os.environ,N=str(repo),BASE=p.base))
+    if rc == 124:
+        raise sp.TimeoutExpired(cmd,PREFLIGHT_SECONDS)
+    if rc:
+        raise sp.CalledProcessError(rc,cmd)
     if not complete(folder,p):raise Halt('unfinished preflight')
 
 def prepare_focus(source,revision,base,worker,paths):

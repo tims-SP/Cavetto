@@ -13,11 +13,31 @@ from cli import main
 import matrix
 import field_suite
 from field_suite import commands, node_result
-from graph import LIMIT, Halt
+from graph import LIMIT, Halt, Spec
 from station import Registry, Plan, build
 
 
 class FieldWorkers(TestCase):
+    def test_catalog_checks_share_one_slot_without_serializing_unrelated_suites(self):
+        def locks(key):
+            return field_suite.measure_resources(Spec('one', 'measure', {'case':key}))
+        self.assertTrue(locks('node_stage_a'))
+        self.assertEqual(locks('docs_catalog'), locks('node_stage_a'))
+        self.assertFalse(locks('node.web_startup'))
+
+    def test_linux_remap_retry_only_covers_that_exact_cargo_skip(self):
+        target = 'test_release_remaps_absolute_source_after_cargo_resolves_flags'
+        path = 'tools.tests.test_linux_desktop_packages.LinuxDesktopPackageTests.'
+        skip = "skipped 'Cargo path mapping probe'"
+        case = f'{target} ({path}{target}) ... '
+        other = f'test_other ({path}test_other) ... '
+        good = f'{case}{skip}\n{other}ok\n'
+        self.assertTrue(field_suite.remap_skipped(good))
+        for bad in (f'{case}ok\n{other}{skip}\n', good+good, good.replace(path,'unrelated.'),
+                    good.replace(skip, "skipped 'unrelated'"), '# '+good):
+            with self.subTest(log=bad):
+                self.assertFalse(field_suite.remap_skipped(bad))
+
     def test_sdk_build_has_its_own_budget_and_requires_a_single_completion(self):
         self.assertEqual(field_suite.case_timeout('ts.app-sdk'), 960)
         self.assertEqual(field_suite.case_timeout('docs_catalog'), 1320)

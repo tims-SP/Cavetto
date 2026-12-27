@@ -7,14 +7,17 @@ from graph import Flow,Spec,Action,Result,Halt,label,identity,I
 from agents import git,digest
 from investigate import CONTRACT,send,validate
 from field_suite import architecture_base,select
+import rust_cases
 from ledger import snapshot,catalog
 from delivery import verify
 from pathlib import Path
-import os,re,json,subprocess as sp
+import re,json,subprocess as sp
+from types import SimpleNamespace
 
 def policy():
     import investigate
-    return identity([Path(__file__).read_text(),Path(investigate.__file__).read_text(),CONTRACT])
+    return identity([Path(__file__).read_text(),Path(investigate.__file__).read_text(),
+                     Path(rust_cases.__file__).read_text(),CONTRACT])
 
 def make(name,parent):
     from station import Plan
@@ -56,7 +59,19 @@ def evidence(parent,reg):
         facts[k]=dict(path=rel,task=owner,tests=row['tests'],platform=row['platform'],recovered=len(items)==2)
     return ref,facts
 
-def sample(lines,limit=52):
+def sample(lines,limit=52,*,case=None):
+    if case in rust_cases.SUITES:
+        # Integration binaries often contain unrelated tests. Preserve original
+        # source coordinates and give each executed function its own small share.
+        ranges = list(rust_cases.review_ranges(case, lines))
+        if not ranges or len(ranges) * 2 > limit:
+            raise Halt('insufficient review budget for selected Rust tests')
+        excerpt = {}
+        for start, end in ranges:
+            excerpt[start + 1] = lines[start][:138]
+            body = sample(lines[start + 1:end], limit // len(ranges) - 1)
+            excerpt.update({start + 1 + n: line for n, line in body.items()})
+        return dict(sorted(excerpt.items()))
     # Prefer test names and their assertions, with actual line numbers.
     marks=[i for i,s in enumerate(lines,1) if re.search(r'\bdef test_|\b(?:test|it|describe)\(',s)]
     checks=[i for i,s in enumerate(lines,1) if 'assert' in s or 'expect(' in s]
@@ -73,15 +88,11 @@ def sample(lines,limit=52):
     return {n:lines[n-1][:138] for n in sorted(selected)}
 
 def preflight(name,repo,revision,base,paths):
+    from assessment_gate import prepare_one
     if git(repo,'rev-parse','HEAD')!=revision or git(repo,'status','--porcelain'):raise Halt('need clean source snapshot')
+    target = SimpleNamespace(revision=revision, base=base)
     for kind in ('master','worker'):
-        key=name+'-'+kind
-        folder=I/'plans'/key
-        if not folder.exists():
-            sp.run([I/'prep',key,*sorted(paths),'docs/product/catalog.json'],cwd=repo,
-                env=dict(os.environ,N=str(repo),BASE=base),check=True,timeout=330)
-        if (folder/'work-sha').read_text().strip()!=revision or any(base not in (folder/k).read_text() for k in ('audit','plan')):
-            raise Halt('incomplete preflight')
+        prepare_one(target, repo, name+'-'+kind, [*sorted(paths),'docs/product/catalog.json'])
 
 class Assessment:
     def __init__(self,p,reg):
@@ -95,7 +106,7 @@ class Assessment:
         for k,r in self.facts.items():
             path=r['path']
             raw=sp.check_output(['git','show',p.revision+':'+path],cwd=self.repo)
-            self.samples[k]=sample(raw.decode().splitlines())
+            self.samples[k]=sample(raw.decode().splitlines(),case=k)
             if not self.samples[k] or r['task'] not in self.goals:raise Halt('missing test or task')
         version=identity([policy(),self.ref,self.facts,self.samples,{k:self.goals[k] for k in p.topics}])
         actions={'assess':Action(self.examine,True,children=('refute',),version=version),
