@@ -938,6 +938,8 @@ def main() -> int:
     ap.add_argument("--archive-motion-trace", action="store_true",
                     help="Record a continuous v2 Motion history across bounded trace windows")
     args = ap.parse_args()
+    if not __debug__:
+        ap.error("UI Kit acceptance requires Python assertions. Run without -O or PYTHONOPTIMIZE.")
     if args.archive_motion_trace and args.remount_cycles is None:
         ap.error("--archive-motion-trace requires --remount-cycles")
     if args.remount_cycles is not None and (not sys.platform.startswith("linux") or args.remount_cycles < 2):

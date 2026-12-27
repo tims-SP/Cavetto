@@ -70,6 +70,8 @@ python3 tools/collect_perf_baseline.py results/rune-perf --expected-platforms li
 
 在 Linux 安装下节的 X11 测试依赖和 Chromium，按[目标工作流](../../.github/workflows/cavetto-core-target.yml)生成桌面 Host、CLI、Web Bridge、Rune Web 和 SpiderMonkey WASI 资源。两个进程都加载同一个 `dist/uikit-showcase.debug.js`。分别写入不同目录，保留失败时的截图。
 
+完整套件与重挂载验收都依赖 Python 断言。请关闭 `-O`、`-OO` 和 `PYTHONOPTIMIZE`。断言被禁用时，脚本会在启动宿主前退出，不生成通过报告。
+
 ```sh
 python3 tools/e2e/run-uikit-cli-suite.py --native-host target/debug/cavetto-dev-host \
   --native-height 700 --expect-engine spidermonkey \
@@ -220,7 +222,7 @@ python3 tools/e2e/run-linux-manager.py --compact \
 
 同一项目的双端开发、受控发布、下载后另一个用户通过图形界面安装和两次宿主重启，见[独立应用完整验收](../product/features/FTR-ECO-005-independent-apps.md#acceptance)。
 
-该项目沿用 SDK 名称“Cavetto 笔记”时，[标题检查](../../tools/e2e/manager_title.py)在点击验证前连接专用 X11 客户区。在 1 倍缩放的 820×680 窗口，以绿色签名确认标题首次可见为起点，固定采样四秒。保留首张、末张和首次缺字的局部图，记录采样次数、间隔和重绘时间。任一采样中两字缺失或呈现为窄的十六进制占位框，就会在信任安装前中断。该检查只针对这个固定名称和版式。采样间隔内的瞬时画面、其他字号和真实显卡仍需单独验收。
+该项目沿用 SDK 名称“Cavetto 笔记”时，[标题检查](../../tools/e2e/manager_title.py)在点击验证前连接专用 X11 客户区。在 1 倍缩放的 820×680 窗口，以绿色签名确认标题首次可见为起点，固定采样四秒。保留首张、末张和首次缺字的局部图，记录采样次数、间隔和重绘时间。任一采样中两字缺失、出现窄的十六进制占位框，或字形中央缺少笔画或留白，都会在信任安装前中断。回执保留实际测量的字宽。[回归用例](../../tools/tests/test_manager_title.py)覆盖仅一个字短暂显示全宽空框后恢复的情况。该检查只针对这个固定名称和版式，无法识别等宽错字。采样间隔内的瞬时画面、其他字号和真实显卡仍需单独验收。
 
 ### Windows 与 macOS 正式桌面入口
 

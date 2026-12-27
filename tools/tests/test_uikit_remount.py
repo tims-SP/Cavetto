@@ -4,7 +4,9 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import subprocess
 from subprocess import CompletedProcess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 import zipfile
@@ -21,6 +23,22 @@ CURRENT = EVIDENCE / "rune-linux-2026-12-20/remount"
 
 
 class RemountTest(unittest.TestCase):
+    def test_optimized_python_cannot_publish_cli_acceptance(self):
+        script = Path(__file__).resolve().parents[1] / 'e2e/run-uikit-cli-suite.py'
+        with TemporaryDirectory() as work:
+            for args in ([], ['--remount-cycles', '3']):
+                with self.subTest(args=args):
+                    result = subprocess.run(
+                        [sys.executable, '-B', '-O', str(script), '--out', 'report.json',
+                         '--cli-bin', 'absent-cli', *args],
+                        cwd=work, text=True, capture_output=True, timeout=30,
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('requires Python assertions', result.stderr)
+                    self.assertNotIn('Traceback', result.stderr)
+                    self.assertNotIn('_PASS:', result.stdout)
+                    self.assertFalse((Path(work) / 'report.json').exists())
+
     def test_detached_target_rejects_only_a_confirmed_missing_node(self):
         def receipt(code, text, ok=False, result=2):
             return CompletedProcess([], result, json.dumps({

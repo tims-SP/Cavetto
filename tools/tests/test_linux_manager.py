@@ -92,6 +92,8 @@ class ManagerScreenTest(unittest.TestCase):
         x = 89
         for width in widths:
             draw.rectangle((x, 38, x + width - 1, 56), outline="white")
+            if width >= 13:
+                draw.line((x + 2, 46, x + width - 3, 46), fill="white", width=2)
             x += 20 if width >= 13 else 13
         return image
 
