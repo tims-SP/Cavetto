@@ -1,29 +1,43 @@
 """Prepare a bounded next suite while the current independent work is still running."""
 from graph import LIMIT,Halt,label
 from ledger import snapshot
-from frontier import frontier,disk_budget
+from frontier import frontier,autonomous,disk_budget
 from agents import git,N
 
-def demand(c,revision,field):
+def demand(c,revision,field,*peers,automatic=False):
     # Local suites have a long build phase. Start setup once at least half of the
     # measured cases settle, or when their remaining backlog is very small.
     # Never use this heuristic to open a dependency gate.
-    row=c.execute("""SELECT r.state,r.revision,COUNT(*),
+    names=(field,*peers)
+    roles=('measure','assess','refute','assign','challenge') if automatic else ('measure',)
+    rows=list(c.execute(f"""SELECT r.state,r.revision,COUNT(*),
         SUM(j.state IN ('done','blocked')) FROM flow_run r JOIN flow_node n ON n.run=r.name
-        JOIN job j USING(id) WHERE r.name=? AND j.role='measure' GROUP BY r.name""",(field,)).fetchone()
-    if not row:return 'preparing'
-    status,rev,count,finished=row
-    if status!='open' or rev!=revision:return 'hold'
-    if not finished or (finished*2<count and count-finished>max(1,LIMIT//3)):return 'testing'
+        JOIN job j USING(id) WHERE r.name IN ({','.join('?' for _ in names)})
+        AND j.role IN ({','.join('?' for _ in roles)}) GROUP BY r.name""",(*names,*roles)))
+    if not rows:return 'preparing'
+    active=[(count,finished) for status,rev,count,finished in rows if status=='open' and rev==revision]
+    if not active:return 'hold'
+    if not any(done and (done*2>=count or count-done<=max(1,LIMIT//3)) for count,done in active):
+        return 'testing'
     backlog=c.execute("""SELECT count(*) FROM flow_node n JOIN job j USING(id)
         JOIN flow_run r ON n.run=r.name WHERE r.state='open' AND r.revision=?
-        AND j.role IN ('assess','refute','design','challenge','develop','review')
+        AND j.role IN ('assess','refute','design','assign','challenge','develop','review')
         AND j.state IN ('ready','running')""",(revision,)).fetchone()[0]
     if backlog>LIMIT+max(1,LIMIT//2):return 'enough'
-    return 'admit' if disk_budget(c,1)['admitted'] else 'storage'
+    # Automatic selection accounts for each cold checkout at reservation.
+    # An installed assessment or observer may need no extra checkout at all.
+    return 'admit' if automatic or disk_budget(c,1)['admitted'] else 'storage'
+
+def progress_sources(selection):
+    """Track runnable owners, including a local sample behind a blocked review."""
+    advisory=selection.get('advisory',{})
+    sources=list(selection['fields'])
+    sources.extend(advisory.get(name,{}).get('name',name) for name in selection['pending_reviews'])
+    if selection.get('triage'):sources.append(selection['triage']['name'])
+    return tuple(sources)
 
 class Pipeline:
-    def __init__(self,router,count,width,topics,selection=None,*,workers=None):
+    def __init__(self,router,count,width,topics,selection=None,*,workers=None,automatic=False,triage=False):
         if type(count)!=int or not 1<=count<=3:raise ValueError('one to three additional groups')
         if workers is not None and (type(workers)!=int or not 1<=workers<=LIMIT):
             raise ValueError('invalid worker count')
@@ -32,28 +46,37 @@ class Pipeline:
         self.remaining=count
         self.width=width
         self.topics=tuple(topics)
-        self.revision=self.field=None
+        self.automatic=automatic
+        self.triage=triage
+        self.revision=None
+        self.targets=()
         self.reports=[]
         self.status='awaiting'
         self.consumed=0
         if selection:self.seed(selection)
 
     def seed(self,selection):
+        if self.automatic:
+            self.targets=progress_sources(selection)
+            if not self.targets:raise Halt('missing automatic selection')
+            self.revision=selection['revision']
+            self.status='preparing'
+            return
         if not selection.get('added'):return
         field,review=selection['added']
         if not label(field).startswith('field-') or label(review)!='assess-'+field[6:]:
             raise Halt('expected one field and its assessment')
         self.revision=selection['revision']
-        self.field=field
+        self.targets=(field,)
         self.status='preparing'
         if not selection['remaining']:self.remaining=0;self.status='covered'
 
     def stamp(self,registry,names,blocked):
         stamp=self.router.stamp(registry,names,blocked)
-        if not self.remaining or not self.field:return stamp
+        if stamp is None or not self.remaining or not self.targets:return stamp
         with snapshot(registry.db) as c:
             space=bool(disk_budget(c,1)['admitted'])
-        return (stamp,self.field,space)
+        return (stamp,self.targets,space)
 
     def run(self,registry,names,blocked,*,discover,local_only):
         children,errors=self.router.run(registry,names,blocked,discover=discover,local_only=local_only)
@@ -63,26 +86,40 @@ class Pipeline:
                 pending=self.router.after.reports[self.consumed:]
                 for report in pending:self.seed(report)
                 self.consumed+=len(pending)
-            if (not self.remaining or not self.field or self.field not in names or self.field in blocked):
-                return children,errors
-            with snapshot(registry.db) as c:self.status=demand(c,self.revision,self.field)
+            eligible=[n for n in self.targets if n in names and n not in blocked]
+            if not self.remaining or not eligible:return children,errors
+            with snapshot(registry.db) as c:
+                self.status=demand(c,self.revision,*eligible,automatic=self.automatic)
             if self.status!='admit':return children,errors
             if git(N,'rev-parse','HEAD')!=self.revision or git(N,'status','--porcelain'):
                 self.status='moved'
                 self.remaining=0
                 return children,errors
-            result=frontier(revision=self.revision,apply=True,width=self.width,topics=self.topics,groups=1,workers=self.workers)
-            self.reports.append(dict(revision=self.revision,after=self.field,added=result['added'],
+            options=dict(revision=self.revision,apply=True,width=self.width,topics=self.topics,groups=1,workers=self.workers)
+            if self.automatic:
+                attached=frozenset((*names,*children))
+                result=autonomous(**options,attached=attached,triage=self.triage)
+                selected=result['names']
+                if (result['revision']!=self.revision or attached.intersection(selected)
+                        or len(progress_sources(result))!=int(bool(selected))):
+                    raise Halt('unexpected automatic refill')
+            else:
+                result=frontier(**options)
+                selected=result['added']
+            self.reports.append(dict(revision=self.revision,after=eligible[0] if len(eligible)==1 else eligible,
+                added=result['added'],names=selected,
                 cases=sum(t['cases'] for t in result['batches']),remaining=len(result['remaining']),
                 capacity=result.get('capacity')))
-            if not result['added']:
-                self.status='storage' if result['remaining'] else 'covered'
+            if not selected:
+                if result['remaining'] or result.get('deferred_space'):self.status='storage'
+                elif result.get('triage_deferred'):self.status='awaiting'
+                else:self.status='covered'
                 if self.status=='covered':self.remaining=0
                 return children,errors
             self.remaining-=1
             self.seed(result)
             if not self.remaining and self.status!='covered':self.status='limit'
-            return (*children,*result['added']),errors
+            return (*children,*selected),errors
         except Exception as exc:
             self.remaining=0
             self.status='stopped'

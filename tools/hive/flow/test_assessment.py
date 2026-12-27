@@ -135,6 +135,10 @@ class AssessmentTest(unittest.TestCase):
                 field=self.p.name,name=child,topics=['M1-RUNE']))
             self.assertEqual(self.reg.pending(),before)
             self.assertEqual(self.reg.blocked()[review.name],{self.p.name:'incomplete'})
+            for active in (review.name,child):
+                other = frontier.autonomous(groups=1,apply=apply,attached=[active])
+                self.assertFalse(other['names'])
+                self.assertEqual(self.reg.pending(),before)
         plan,_,_,_ = assess(child,self.p.name,self.reg,root=self.root)
         self.reg.put(plan)
         self.assertEqual(frontier.autonomous(groups=1)['names'],[review.name])

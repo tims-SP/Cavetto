@@ -71,12 +71,12 @@ def main(argv=None):
     p.add_argument('--retire-settled',action='store_true',
                    help='仅回收本次前台新建、内容未变并已完成交接或回归与复核的私有 npm 依赖')
     p.add_argument('--refill',type=int,choices=range(1,4),metavar='N',
-                   help='本轮回归过半后按待处理量和磁盘余量分次再接入最多 N 组，限 1 到 3')
+                   help='按本轮进度、待处理量和磁盘余量分次再接入最多 N 组，限 1 到 3。支持 --auto')
     args=p.parse_args(argv)
     if args.triage and not args.auto:
         p.error('--triage requires --auto')
     if args.auto and (args.names or args.frontier or args.pending_reviews or args.discover or args.resume
-            or args.feed or args.settings or args.from_verify or args.after_delivery or args.refill):
+            or args.feed or args.settings or args.from_verify or args.after_delivery):
         p.error('--auto requires a separate finite selection')
     if args.pending_reviews and (args.names or args.frontier or args.discover or args.resume
             or args.feed or args.settings or args.from_verify or args.after_delivery or args.width is not None
@@ -84,8 +84,8 @@ def main(argv=None):
         p.error('--pending-reviews accepts only --topic, --board and --seconds')
     if args.workers is not None and (not (args.frontier or args.auto) or not 1<=args.workers<=LIMIT):
         p.error(f'--workers requires --frontier or --auto and a value from 1 to {LIMIT}')
-    if args.refill and (args.frontier,args.after_delivery) not in ((1,None),(None,1)):
-        p.error('--refill requires --frontier 1 or --after-delivery 1')
+    if args.refill and not args.auto and (args.frontier,args.after_delivery) not in ((1,None),(None,1)):
+        p.error('--refill requires --auto, --frontier 1 or --after-delivery 1')
     if args.seconds is not None and not 0<args.seconds<=86400:p.error('invalid --seconds')
     if not (args.frontier or args.auto or args.after_delivery or args.pending_reviews) and (args.topic or args.width is not None):
         p.error('use --topic and --width with --frontier, --auto or --after-delivery')
@@ -157,7 +157,9 @@ def main(argv=None):
         if args.refill:
             from refill import Pipeline
             from routing import Routing
-            pipeline=Pipeline(router or Routing(),args.refill,args.width or 25,args.topic,selected,workers=args.workers)
+            pipeline=Pipeline(router or Routing(),args.refill,args.width or 25,args.topic,
+                              plan if args.auto else selected,workers=args.workers,
+                              automatic=bool(args.auto),triage=args.triage)
         active=pipeline or router
         if args.retire_settled:
             from dependency_cache import Foreground

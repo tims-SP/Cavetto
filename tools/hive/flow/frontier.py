@@ -184,7 +184,7 @@ def frontier(*,apply=False,width=25,groups=1,linux=True,topics=(),revision=None,
     return summary
 
 
-def local_batches(*, width, groups, workers, topics, linux, apply=True, review_selection=None):
+def local_batches(*, width, groups, workers, topics, linux, apply=True, review_selection=None, attached=()):
     """Reconnect matching open pairs first. Leave assessments to independent review."""
     if workers is not None and (type(workers) is not int or not 1 <= workers <= LIMIT):
         raise ValueError(f'expected 1..{LIMIT} local workers')
@@ -200,17 +200,19 @@ def local_batches(*, width, groups, workers, topics, linux, apply=True, review_s
     advisory = review_selection.get('advisory', {}) if review_selection else {}
     restoring = [advisory[name]['field'] if name in advisory else registry.load(name).after[0]
                  for name in due]
+    if review_selection:
+        restoring.extend(review_selection.get('restoring', ()))
     pending = []
     reviews = []
     requested = set(topics)
     candidates = registry.pending(local_only=True)
     with snapshot(registry.db) as c:
-        budget = disk_budget(c, 0, reconnect=candidates)
+        budget = disk_budget(c, 0, reconnect=candidates, restoring=restoring)
     deferred = list(review_selection['deferred_space']) if review_selection else []
     for key in candidates:
         if len(pending) + len(due) == groups:
             break
-        if not key.startswith('field-' + revision[:10] + '-'):
+        if key in attached or not key.startswith('field-' + revision[:10] + '-'):
             continue
         plan = registry.load(key)
         if (plan.mode != 'test' or plan.revision != revision or plan.base != BASE
@@ -256,22 +258,23 @@ def local_batches(*, width, groups, workers, topics, linux, apply=True, review_s
     return result
 
 def autonomous(*, groups, width=25, workers=None, topics=(), linux=True, apply=False, revision=None,
-               triage=False):
+               triage=False, attached=()):
     """One finite allowance covers ready assessments, interrupted pairs and new suites."""
-    ready = pending_reviews(groups=groups, topics=topics, include_samples=True)
+    attached = frozenset(attached)
+    ready = pending_reviews(groups=groups, topics=topics, include_samples=True, attached=attached)
     if revision is not None and ready['revision'] != revision:
         raise Halt('candidate moved during autonomous admission')
     result = local_batches(width=width, groups=groups, workers=workers, topics=topics, linux=linux,
-                           apply=apply, review_selection=ready)
+                           apply=apply, review_selection=ready, attached=attached)
     if triage and result['unregistered'] and len(result['pending_reviews']) + len(result['fields']) < groups:
-        add_triage(result, Registry(), workers=workers, apply=apply)
+        add_triage(result, Registry(), workers=workers, apply=apply, attached=attached)
     return result
 
 def triage_name(parent, topics):
     token = identity([parent.record(), sorted(topics)])
     return 'triage-' + parent.revision[:10] + '-' + token[:12]
 
-def add_triage(result, registry, *, workers, apply):
+def add_triage(result, registry, *, workers, apply, attached=()):
     """One observer can share an admitted checkout, never open another cold field."""
     from catalog_routes import plan
     from route_context import eligible
@@ -285,6 +288,15 @@ def add_triage(result, registry, *, workers, apply):
     parents = {field.name: field for field, _ in pairs(revision, BASE, result, workers=workers)}
     for name in result['resuming']:
         parents[name] = registry.load(name)
+    pending = set(registry.pending())
+    # A refill belongs to the same foreground. It can share the checkout
+    # of an already admitted open pair, but must not start a second restore.
+    for name in sorted(pending.intersection(attached)):
+        if not name.startswith('field-' + revision[:10] + '-') or not installed(I, name):
+            continue
+        field = registry.load(name)
+        if (field.mode, field.revision, field.base) == ('test', revision, BASE):
+            parents[name] = field
     for name in eligible(registry, SimpleNamespace(revision=revision, base=BASE)):
         if not installed(I, name):
             continue
@@ -295,11 +307,14 @@ def add_triage(result, registry, *, workers, apply):
     if known:
         result['routed'] = {p.name: sorted(wanted.intersection(p.topics)) for p in known
                             if wanted.intersection(p.topics)}
+    pending.difference_update(attached)
+    fresh = sorted(wanted.difference(*(p.topics for p in known)))
+    if not fresh and not any(p.name in pending and set(p.topics) <= wanted for p in known):
+        return
     if not parents:
         result['triage_deferred'] = 'need an admitted or installed successful field'
         return
 
-    pending = set(registry.pending())
     for prior in known:
         parent = parents.get(prior.observation)
         if (not parent or prior.name not in pending or not set(prior.topics) <= wanted
@@ -313,7 +328,6 @@ def add_triage(result, registry, *, workers, apply):
     else:
         # Manual declarations, pauses, failed and completed observations all
         # reserve their topics. None of them are proof of product acceptance.
-        fresh = sorted(wanted.difference(*(p.topics for p in known)))
         if not fresh:
             return
         parent = next(iter(parents.values()))
@@ -340,10 +354,12 @@ def add_triage(result, registry, *, workers, apply):
                             field=proposal.observation, resuming=resumed)
     result['names'].append(proposal.name)
 
-def interrupted_samples(registry, revision, requested, pending):
+def interrupted_samples(registry, revision, requested, pending, attached=()):
     """Route a platform gap through the original blocked assessment, never credit it."""
     from partial_review import assess
     for name, gates in registry.blocked().items():
+        if name in attached or name + '-local' in attached:
+            continue
         if not name.startswith('assess-' + revision[:10] + '-') or list(gates.values()) != ['incomplete']:
             continue
         source = next(iter(gates))
@@ -378,7 +394,7 @@ def interrupted_samples(registry, revision, requested, pending):
             raise Halt('changed advisory at platform gap')
         yield name, dict(field=source, name=child, topics=sample.topics)
 
-def pending_reviews(*, groups, topics=(), include_samples=False):
+def pending_reviews(*, groups, topics=(), include_samples=False, attached=()):
     """Select complete pairs first. Only --auto may also request read-only samples."""
     if type(groups) is not int or not 1 <= groups <= 4:
         raise ValueError('groups 1..4')
@@ -389,14 +405,23 @@ def pending_reviews(*, groups, topics=(), include_samples=False):
         raise Halt('review selection requires a clean working tree')
     if requested and requested-{row['id'] for row in catalog(sha=revision)}:
         raise ValueError('unknown catalog topic')
-    with snapshot(registry.db) as c:
-        slots = disk_budget(c, groups)['admitted']
-    ready, deferred = [], []
     pending = registry.pending()
+    # A review already requested by this foreground may still be restoring
+    # its completed parent. Keep the space without spending another group.
+    restoring = []
+    for name in sorted(set(pending).intersection(attached)):
+        plan = registry.load(name)
+        if plan.mode == 'assess':
+            restoring.append(plan.after[0])
+        elif plan.mode == 'sample':
+            restoring.append(plan.observation)
+    with snapshot(registry.db) as c:
+        slots = disk_budget(c, groups, restoring=restoring)['admitted']
+    ready, deferred = [], []
     for name in pending:
         if len(ready) == groups:
             break
-        if not name.startswith('assess-' + revision[:10] + '-'):
+        if name in attached or not name.startswith('assess-' + revision[:10] + '-'):
             continue
         review = registry.load(name)
         if (review.mode != 'assess' or review.revision != revision or review.base != BASE
@@ -415,7 +440,7 @@ def pending_reviews(*, groups, topics=(), include_samples=False):
         ready.append(name)
     advisory = {}
     if include_samples and len(ready) < groups:
-        for name, sample in interrupted_samples(registry, revision, requested, set(pending)):
+        for name, sample in interrupted_samples(registry, revision, requested, set(pending), attached):
             if not installed(I, sample['field']):
                 if not slots:
                     deferred.append(name)
@@ -428,5 +453,6 @@ def pending_reviews(*, groups, topics=(), include_samples=False):
     if git(N, 'rev-parse', 'HEAD') != revision or git(N, 'status', '--porcelain'):
         raise Halt('candidate moved before review')
     result = dict(revision=revision, reviews=ready, deferred_space=deferred)
+    if restoring:result['restoring'] = restoring
     if advisory:result['advisory'] = advisory
     return result

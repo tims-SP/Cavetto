@@ -72,7 +72,7 @@ class AutonomousTests(unittest.TestCase):
     def test_does_not_mix_explicit_work_or_unbounded_selection(self):
         with patch('live.session.unlock') as unlock, patch('sys.stderr'):
             for flags in [['--resume'],['--discover'],['manual'],['--frontier','1'],['--pending-reviews','1'],
-                          ['--after-delivery','1'],['--refill','2'],['--feed'],['--settings'],['--workers',str(LIMIT+1)]]:
+                          ['--after-delivery','1'],['--refill','4'],['--refill','0'],['--feed'],['--settings'],['--workers',str(LIMIT+1)]]:
                 with self.subTest(flags=flags), self.assertRaises(SystemExit):
                     main(['--auto','1',*flags])
         unlock.assert_not_called()
@@ -85,6 +85,24 @@ class AutonomousTests(unittest.TestCase):
             self.assertFalse(pick.call_args.kwargs.get('apply'))
         unlock.assert_not_called()
         station.assert_not_called()
+
+    def test_bounded_refill_carries_the_final_auto_selection_and_limits(self):
+        plan = dict(names=['field-a','assess-a'], fields=['field-a'], added=[], pending_reviews=[],
+                    revision='e'*40, remaining=['later'])
+        with patch('live.session.unlock'), patch('live.session.close'), patch('builtins.print'), \
+                patch('engine.probe_provider'), patch('live.Station') as station, \
+                patch('frontier.autonomous', side_effect=[dict(plan,names=['prior']), plan]):
+            station.return_value.cache = None
+            station.return_value.run.return_value = dict(finished=True,batches={},errors={},waiting={},timed_out=False)
+            self.assertEqual(main(['--auto','2','--refill','3','--triage','--width','19',
+                                   '--workers','4','--topic','M1-RUNE']), 0)
+            call = station.return_value.run.call_args
+            self.assertEqual(call.args[0], plan['names'])
+            pipeline = call.kwargs['router']
+            self.assertEqual((pipeline.remaining, pipeline.width, pipeline.workers), (3,19,4))
+            self.assertEqual((pipeline.topics, pipeline.triage), (('M1-RUNE',), True))
+            self.assertEqual((pipeline.targets, pipeline.revision), (('field-a',), plan['revision']))
+            self.assertFalse(call.kwargs['discover'] or call.kwargs['resume'])
 
     def test_triage_only_with_auto_and_both_selection_passes_are_explicit(self):
         with patch('live.session.unlock') as unlock, patch('sys.stderr'), self.assertRaises(SystemExit):

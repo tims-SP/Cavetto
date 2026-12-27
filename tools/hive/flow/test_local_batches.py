@@ -171,6 +171,65 @@ class LocalBatchTests(TestCase):
             with patch.object(frontier, 'installed', return_value=True):
                 self.assertEqual(len(self.auto()['names']), 3)
 
+    def test_refill_skips_attached_due_review_and_interrupted_pair(self):
+        first = self.pick()
+        self.finish_field(first['fields'][0])
+        second = self.pick()
+        attached = first['reviews'] + second['added']
+        before = self.registry.pending()
+        preview = self.auto(1, attached=attached)
+        self.assertEqual(self.registry.pending(), before)
+        self.assertFalse(preview['pending_reviews'] or preview['resuming'])
+        self.assertEqual(len(preview['batches']), 1)
+        self.assertTrue(set(preview['names']).isdisjoint(attached))
+        third = self.auto(1, attached=attached, apply=True)
+        self.assertEqual(third['added'], preview['names'])
+        self.assertFalse(self.auto(1, attached=attached + third['names'], apply=True)['names'])
+
+    def test_live_refill_runs_three_pairs_once_from_a_review_only_start(self):
+        from refill import Pipeline
+        from routing import Routing
+        from station import Station
+
+        existing = self.pick()
+        self.finish_field(existing['fields'][0])
+        first = self.auto(1, apply=True)
+        self.assertEqual(first['names'], existing['reviews'])
+        router = Pipeline(Routing(), 2, 1, [], first, workers=LIMIT, automatic=True)
+        built = []
+
+        def build(plan):
+            built.append(plan.name)
+            actions = {'measure': Action(lambda _: Result({})), 'assess': Action(lambda _: Result({})),
+                       'aggregate': Action(lambda _: Result(dict(failed=[], skipped=[])))}
+            flow = Flow(self.db, plan.name, self.rev, plan.base, actions)
+            jobs = [Spec('read', 'assess')] if plan.mode == 'assess' else [
+                Spec('test', 'measure'), Spec('summary', 'aggregate', after=('test',))]
+            flow.add(jobs)
+            return flow, None
+
+        with patch('refill.git', side_effect=self.git):
+            result = Station(self.registry, build).run(first['names'], router=router, seconds=20)
+        self.assertTrue(result['finished'], result)
+        self.assertEqual(router.remaining, 0)
+        declared = first['names'] + [n for report in router.reports for n in report['names']]
+        self.assertEqual(len(declared), 5)
+        self.assertCountEqual(built, declared)
+        self.assertEqual(len(set(built)), len(built))
+        self.assertFalse(self.registry.pending())
+        self.assertFalse(self.registry.blocked())
+
+    def test_refill_preserves_space_for_attached_review_checkout(self):
+        first = self.pick()
+        self.finish_field(first['fields'][0])
+        free = frontier.MIB * (frontier.HEADROOM_MIB + frontier.CHECKOUT_MIB)
+        with patch.object(frontier, 'workspace_space', return_value=free):
+            for apply in (False, True):
+                selected = self.auto(1, attached=first['reviews'], apply=apply)
+                self.assertFalse(selected['names'])
+                self.assertTrue(selected['remaining'])
+                self.assertEqual(selected['capacity']['reserved'], 1)
+
     def test_auto_rechecks_revision_and_does_not_expand_topic_or_resume_a_pause(self):
         first = self.pick()
         field = first['fields'][0]
@@ -238,6 +297,34 @@ class LocalBatchTests(TestCase):
         self.assertNotIn('triage', end)
         self.assertFalse(end['added'])
         self.assertEqual(end['unregistered'], ['M0-ONE', 'M0-TWO'])
+
+    def test_refill_never_spends_another_group_on_the_attached_route(self):
+        self.add_unregistered()
+        known = self.auto(2, triage=True, apply=True)
+        field = known['fields'][0]
+        self.finish_field(field)
+        with patch.object(frontier, 'installed', return_value=True):
+            other = self.auto(1, triage=True, apply=True, attached=known['names'])
+        self.assertFalse(other['names'])
+        self.assertIn(known['triage']['name'], other['routed'])
+
+    def test_refill_can_observe_an_attached_field_before_its_review_finishes(self):
+        self.add_unregistered()
+        known = self.auto(1, triage=True, apply=True)
+        field = known['fields'][0]
+        self.assertNotIn('triage', known)
+        with patch.object(frontier, 'installed', return_value=False):
+            cold = self.auto(1, triage=True, attached=known['names'])
+            self.assertFalse(cold['names'])
+            self.assertIn('triage_deferred', cold)
+        with patch.object(frontier, 'installed', return_value=True):
+            preview = self.auto(1, triage=True, attached=known['names'])
+            self.assertEqual(preview['triage']['field'], field)
+            self.assertEqual(preview['names'], [preview['triage']['name']])
+            run = self.auto(1, triage=True, attached=known['names'], apply=True)
+            self.assertEqual(run['added'], preview['names'])
+            self.assertFalse(self.auto(1, triage=True, attached=known['names']+run['names'])['names'])
+        self.assertEqual(self.registry.blocked()[known['reviews'][0]], {field:'pending'})
 
     def test_triage_never_invents_a_checkout_or_recovers_manual_work(self):
         import catalog_routes

@@ -97,3 +97,90 @@ class RefillTests(unittest.TestCase):
         for n in (True,0,4):
             with self.assertRaises(ValueError):Pipeline(self.parent,n,25,[])
         with self.assertRaises(Halt):Pipeline(self.parent,1,25,[],dict(group(),added=['field-a','assess-z']))
+
+    def auto(self, *, groups=1, **overrides):
+        plan=dict(group(), fields=['field-a'], pending_reviews=[], names=['field-a','assess-a'])
+        plan.update(overrides)
+        self.pipeline=Pipeline(self.parent,groups,19,['M1-CI'],plan,workers=LIMIT,automatic=True,triage=True)
+        return self.enterContext(patch('refill.autonomous'))
+
+    def test_auto_budget_counts_resumed_pairs_and_reviews_even_without_new_plans(self):
+        choose=self.auto(groups=2,added=[])
+        choose.side_effect=[
+            dict(group('b'),added=[],fields=['field-b'],pending_reviews=[],names=['field-b','assess-b']),
+            dict(group('c'),added=[],fields=[],pending_reviews=['assess-c'],names=['assess-c'],batches=[])]
+        self.finish(14)
+        self.tick('field-a','assess-a')
+        choose.assert_not_called()
+        self.finish()
+        names=('field-a','assess-a')
+        self.assertEqual(self.tick(*names),(('parallel','field-b','assess-b'),{}))
+        choose.assert_called_once_with(revision=REV,apply=True,width=19,topics=('M1-CI',),groups=1,
+            workers=LIMIT,attached=frozenset((*names,'parallel')),triage=True)
+        self.assertEqual(self.pipeline.remaining,1)
+        names+=('field-b','assess-b')
+        self.tick(*names)
+        self.assertEqual(choose.call_count,1)
+        self.c.execute("UPDATE flow_run SET name='field-b'")
+        self.c.execute("UPDATE flow_node SET run='field-b'")
+        self.assertEqual(self.tick(*names),(('parallel','assess-c'),{}))
+        self.tick(*names,'assess-c')
+        self.assertEqual(choose.call_count,2)
+        self.assertEqual(self.pipeline.remaining,0)
+        self.assertEqual(self.pipeline.reports[-1]['names'],['assess-c'])
+        self.frontier.assert_not_called()
+
+    def test_auto_review_only_and_observer_only_have_a_progress_trigger(self):
+        for role,name,options in (
+            ('assess','assess-due',dict(pending_reviews=['assess-due'])),
+            ('assess','assess-split-local',dict(pending_reviews=['assess-split'],
+                                               advisory={'assess-split':dict(name='assess-split-local')})),
+            ('assign','triage-source',dict(triage={'name':'triage-source'}))):
+            with self.subTest(role=role,name=name):
+                choose=self.auto(fields=[],remaining=[],added=[],names=[name],**options)
+                choose.return_value=dict(group('b'),added=[],fields=[],pending_reviews=[],
+                                         names=['triage-other'],batches=[],triage=dict(name='triage-other'))
+                self.c.execute("UPDATE flow_run SET name=?",(name,))
+                self.c.execute("UPDATE flow_node SET run=?",(name,))
+                self.c.execute("UPDATE job SET role=?,state='ready'",(role,))
+                self.tick(name)
+                choose.assert_not_called()
+                self.finish()
+                self.assertEqual(self.tick(name),(('parallel','triage-other'),{}))
+
+    def test_auto_first_productive_group_can_trigger_otherwise_independent_refill(self):
+        choose=self.auto(fields=['field-inflight','field-a'])
+        choose.return_value=dict(group('b'),fields=['field-b'],pending_reviews=[],names=['field-b','assess-b'])
+        self.finish()
+        self.tick('field-inflight','field-a',local=True)
+        self.tick('field-inflight','field-a',blocked={'field-a':{'previous':'incomplete'}})
+        self.c.execute("UPDATE flow_run SET state='paused'")
+        self.tick('field-inflight','field-a')
+        choose.assert_not_called()
+        self.c.execute("UPDATE flow_run SET state='open'")
+        self.tick('field-inflight','field-a')
+        self.assertEqual(choose.call_count,1)
+
+    def test_auto_deferred_selection_does_not_spend_allowance_or_reopen_covered_work(self):
+        choose=self.auto()
+        choose.return_value=dict(group(),added=[],fields=[],pending_reviews=[],names=[],batches=[])
+        self.finish()
+        self.tick('field-a')
+        self.assertEqual((self.pipeline.remaining,self.pipeline.status),(1,'storage'))
+        choose.return_value.update(remaining=[])
+        self.tick('field-a')
+        self.assertEqual((self.pipeline.remaining,self.pipeline.status),(0,'covered'))
+        self.tick('field-a')
+        self.assertEqual(choose.call_count,2)
+
+    def test_auto_stops_on_changed_head_or_duplicate_without_losing_router_children(self):
+        choose=self.auto()
+        choose.return_value=dict(group(),fields=['field-a'],pending_reviews=[],names=['field-a','assess-a'])
+        self.finish()
+        self.assertEqual(self.tick('field-a'),(('parallel',),{'*refill':'Halt'}))
+        self.assertEqual(self.pipeline.remaining,0)
+        self.auto()
+        self.head.side_effect=lambda repo,arg,*a:REV if arg=='rev-parse' else ' M changed'
+        self.assertEqual(self.tick('field-a'),(('parallel',),{}))
+        self.assertEqual(self.pipeline.status,'moved')
+        self.assertEqual(self.pipeline.remaining,0)
