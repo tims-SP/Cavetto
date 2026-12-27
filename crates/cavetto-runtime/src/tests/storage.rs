@@ -111,6 +111,15 @@ fn storage_selection_is_validated_before_any_host_call() {
         );
     }
     reject("storage.export", json!({"destDir":" ", "paths":[]}));
+    for params in [
+        json!({"paths":["first"]}),
+        json!({"dest_dir":null}),
+        json!({"destDir":false}),
+        json!({"destDir":"out","dest_dir":"other"}),
+        json!({"dest_dir":"out","destDir":"out"}),
+    ] {
+        reject("storage.export", params);
+    }
     reject(
         "storage.export",
         json!({"dest_dir":"out", "paths":["first",false]}),
