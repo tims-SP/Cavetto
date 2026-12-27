@@ -46,3 +46,19 @@ class SignedTitleTest(TestCase):
                 self.assertIs(last, self.frame)
                 self.assertIs(failure, bad)
                 self.assertEqual(report['invalid_at_ms'], when)
+
+    def test_outlined_placeholders_with_diagonals_are_not_readable_characters(self):
+        for crossed in (False, True):
+            for width in (15, 16, 19):
+                with self.subTest(crossed=crossed, width=width):
+                    frame = self.frame.copy()
+                    draw = ImageDraw.Draw(frame)
+                    draw.rectangle((87, 33, 133, 61), fill='#121214')
+                    for x in (89, 109):
+                        end = x + width - 1
+                        draw.rectangle((x, 38, end, 37+width), outline='white')
+                        draw.line((x, 38, end, 37+width), fill='white')
+                        if crossed:
+                            draw.line((end, 38, x, 37+width), fill='white')
+                    self.assertEqual(title.glyphs(frame), [width, width])
+                    self.assertFalse(title.readable(frame))

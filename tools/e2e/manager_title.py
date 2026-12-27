@@ -92,6 +92,12 @@ def has_strokes(glyph):
     width, height = glyph.size
     if not 13 <= width <= 23:
         return False
+    # Missing-glyph boxes can contain a diagonal, an X or a font code.
+    # Neither 笔 nor 记 has a frame around all four edges of the glyph.
+    edges = ((0, 0, width, 1), (0, height-1, width, height),
+             (0, 0, 1, height), (width-1, 0, width, height))
+    if all(glyph.crop(edge).getextrema() == (255, 255) for edge in edges):
+        return False
     dx, dy = width // 4, height // 4
     center = glyph.crop((dx, dy, width - dx, height - dy))
     counts = center.histogram()
