@@ -56,6 +56,8 @@ def main(argv=None):
                    help='在当前干净候选上按风险自动加入至多 N 组回归和相应复核（1 到 4）')
     p.add_argument('--auto',type=int,choices=range(1,5),metavar='N',
                    help='优先接续同版待复核和未完成组，再按风险补足至多 N 组（1 到 4）')
+    p.add_argument('--triage', action='store_true',
+                   help='仅与 --auto 配合。用一组余量只读拆分尚无回归入口的就绪主题')
     p.add_argument('--pending-reviews',type=int,choices=range(1,5),metavar='N',
                    help='只接续当前候选已通过回归的至多 N 组配对复核，不开新组')
     p.add_argument('--after-delivery',type=int,choices=range(1,5),metavar='N',
@@ -71,6 +73,8 @@ def main(argv=None):
     p.add_argument('--refill',type=int,choices=range(1,4),metavar='N',
                    help='本轮回归过半后按待处理量和磁盘余量分次再接入最多 N 组，限 1 到 3')
     args=p.parse_args(argv)
+    if args.triage and not args.auto:
+        p.error('--triage requires --auto')
     if args.auto and (args.names or args.frontier or args.pending_reviews or args.discover or args.resume
             or args.feed or args.settings or args.from_verify or args.after_delivery or args.refill):
         p.error('--auto requires a separate finite selection')
@@ -102,7 +106,8 @@ def main(argv=None):
     review_selection = None
     if args.auto:
         from frontier import autonomous
-        options = dict(groups=args.auto, topics=tuple(args.topic), width=args.width or 25, workers=args.workers)
+        options = dict(groups=args.auto, topics=tuple(args.topic), width=args.width or 25, workers=args.workers,
+                       triage=args.triage)
         preview = autonomous(**options)
         if not preview['names']:
             print('no eligible work', json.dumps(preview), flush=True)

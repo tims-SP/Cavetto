@@ -23,12 +23,15 @@ def parser():
     command('verify','重新计算回执文件摘要，不代表产品验收通过').add_argument('name',nargs='?')
     command('board','原子更新离线看板')
     s=command('decisions','只列当前异常、旧版复核和待补平台，不显示模型原文')
-    s.add_argument('--history',action='store_true')
+    view=s.add_mutually_exclusive_group()
+    view.add_argument('--history',action='store_true')
+    view.add_argument('--major',action='store_true',help='仅列当前版本的产品决策与人工复核，不改变完整待办')
     s.add_argument('--json',action='store_true')
     s=command('frontier','按风险和可解除阻塞数选取同版未登记回归，并联动证据复核')
     action=s.add_mutually_exclusive_group()
     action.add_argument('--apply',action='store_true',help='将回归和独立研判一起登记，默认只展示')
     action.add_argument('--auto',action='store_true',help='只预览同版待复核、可接续和可新建的批次，不登记或启动')
+    s.add_argument('--triage', action='store_true', help='仅与 --auto 配合。空余一组可拆分尚无回归入口的就绪主题')
     action.add_argument('--run-local',action='store_true',help='先接续同版未完成组，再按风险开新组。只执行本地回归，复核留在队列')
     s.add_argument('--workers',type=int,help='本地回归组的执行上限，保留全局共享容量')
     s.add_argument('--seconds',type=int,help='前台执行时长，到时停止领取新任务')
@@ -128,8 +131,12 @@ def main(args=None):
         return 0
     if a.action=='show':display(inspect_task(a.task));return 0
     if a.action=='decisions':
-        from decisions import inbox
-        rows=[t for t in inbox(report(include_catalog=False)) if a.history or t['stage']!='history']
+        from decisions import inbox,preflight_reviews
+        data=report(include_catalog=False)
+        rows=[t for t in inbox(data) if a.history or t['stage']!='history']
+        if a.major:
+            rows=[t for t in rows if t['current'] and t['stage'] in ('decision','review')]
+        rows.extend(preflight_reviews(data,I))
         if a.json:display(rows)
         else:
             for t in rows:
@@ -138,11 +145,13 @@ def main(args=None):
         return 0
     if a.action=='frontier':
         from frontier import frontier, local_batches
+        if a.triage and not a.auto:
+            raise Halt('--triage requires --auto')
         if a.auto:
             from frontier import autonomous
             if a.board or a.seconds is not None or a.no_linux:
                 raise Halt('--auto previews the same scope as live --auto')
-            display(autonomous(topics=a.topic,width=a.width,groups=a.groups,workers=a.workers))
+            display(autonomous(topics=a.topic,width=a.width,groups=a.groups,workers=a.workers,triage=a.triage))
             return 0
         if not a.run_local:
             if a.workers is not None or a.seconds is not None or a.board:

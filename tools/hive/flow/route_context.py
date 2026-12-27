@@ -6,6 +6,8 @@ from field_intake import evidence
 
 def eligible(registry,p):
     with snapshot(registry.db) as c:
+        if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_run'").fetchone():
+            return []
         return [x[0] for x in c.execute("""SELECT f.name FROM flow_run f JOIN flow_plan p USING(name)
              JOIN flow_node n ON n.run=f.name JOIN job j USING(id)
              WHERE f.revision=? AND f.base=? AND f.state='open' AND json_extract(p.spec,'$.mode')='test'

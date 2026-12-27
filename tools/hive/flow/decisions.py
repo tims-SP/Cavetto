@@ -89,3 +89,38 @@ def inbox(data):
     result.sort(key=lambda x:(x['stage']=='history',not x['current'] and bool(x['revision']),
                               ORDER.index(x['stage']),-len(x['blocked']),x['id']))
     return result
+
+
+def preflight_reviews(data, root):
+    """Collapse repeated field preflights for the current HEAD into advisory counts."""
+    from collections import Counter
+    from types import SimpleNamespace
+    from assessment_gate import complete
+    from field_suite import architecture_base
+    revision = data['revision']
+    names = sorted(g['name'] for g in data['groups']
+                   if g['revision'] == revision and g.get('base') == data.get('base')
+                   and re.fullmatch(r'field-' + re.escape(revision[:10]) + '-[0-9a-f]{12}', g['name']))
+    if not names or not data.get('base'):
+        return []
+    target = SimpleNamespace(revision=revision, base=architecture_base(revision, data['base']))
+    seen = set()
+    sources = []
+    for name in names:
+        folder = root / 'plans' / (name + '-field')
+        if not complete(folder, target):
+            continue
+        # Never relay the paths, log text or model output as command-line data.
+        entries = {line for line in (folder / 'audit').read_text().splitlines()
+                   if re.match(r'^review REVIEW-[A-Z0-9-]{1,48} ', line)}
+        if entries:
+            sources.append(name)
+            seen.update(entries)
+    if not seen:
+        return []
+    counts = Counter(line.split()[1] for line in seen)
+    return [dict(id='preflight.review', stage='review', label=LABEL['review'], batch=sources[0],
+                 revision=revision, base=target.base, current=True, blocked=[], follow=None,
+                 keys=[f'{key}={counts[key]}' for key in sorted(counts)],
+                 title=f'同版预检有 {len(seen)} 项架构待审',
+                 summary='按原始预检逐项核实。预检和模型意见都不能代替独立裁决。')]

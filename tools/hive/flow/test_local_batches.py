@@ -192,6 +192,125 @@ class LocalBatchTests(TestCase):
         self.assertEqual(self.registry.pending(), [])
         station.assert_not_called()
 
+    def add_unregistered(self):
+        self.rows[:] = [self.rows[0], dict(self.rows[0], id='M0-ONE'),
+                        dict(self.rows[0], id='M0-TWO'),
+                        dict(self.rows[0], id='M0-WAIT', ready='dependencies')]
+        self.enterContext(patch('catalog_routes.catalog', return_value=self.rows))
+        self.enterContext(patch('catalog_routes.architecture_base', return_value='a'*40))
+
+    def test_triage_uses_one_spare_group_and_no_acceptance_edge(self):
+        self.add_unregistered()
+        self.assertNotIn('triage', self.auto())
+        self.assertNotIn('triage', self.auto(1, triage=True))
+        preview = self.auto(2, triage=True)
+        self.assertEqual(self.registry.pending(), [])
+        name = preview['triage']['name']
+        self.assertEqual(preview['names'], preview['fields'] + preview['reviews'] + [name])
+        self.assertEqual(preview['added'], [])
+        run = self.auto(2, triage=True, apply=True)
+        self.assertEqual(run['names'], preview['names'])
+        self.assertEqual(run['added'], preview['names'])
+        proposal = self.registry.load(name)
+        self.assertEqual(proposal.mode, 'routes')
+        self.assertEqual(proposal.observation, run['fields'][0])
+        self.assertEqual(proposal.topics, ['M0-ONE', 'M0-TWO'])
+        self.assertEqual(proposal.topics, run['unregistered'])
+        with self.assertRaises(Halt):
+            self.registry.put(Plan('consumer', self.rev, after=[name]))
+        again = self.auto(2, triage=True, apply=True)
+        self.assertEqual(again['names'], preview['names'])
+        self.assertFalse(again['added'])
+
+    def test_no_triage_on_a_paused_completed_or_partially_requested_route(self):
+        self.add_unregistered()
+        run = self.auto(2, triage=True, apply=True)
+        name = run['triage']['name']
+        pool = Flow(self.db, name, self.rev, frontier.BASE, {'assign': Action(lambda _: Result({}))})
+        pool.add([Spec('read', 'assign')])
+        self.assertNotIn('triage', self.auto(2, triage=True, topics=['M1-SAVE', 'M0-ONE']))
+        pool.pause()
+        self.assertNotIn('triage', self.auto(2, triage=True, apply=True))
+        pool.resume()
+        self.assertEqual(self.auto(2, triage=True)['triage']['name'], name)
+        pool.run()
+        end = self.auto(2, triage=True, apply=True)
+        self.assertNotIn('triage', end)
+        self.assertFalse(end['added'])
+        self.assertEqual(end['unregistered'], ['M0-ONE', 'M0-TWO'])
+
+    def test_triage_never_invents_a_checkout_or_recovers_manual_work(self):
+        import catalog_routes
+        self.add_unregistered()
+        only = self.auto(2, triage=True, apply=True, topics=['M0-ONE'])
+        self.assertEqual(only['names'], [])
+        self.assertEqual(only['unregistered'], ['M0-ONE'])
+        self.assertEqual(self.registry.pending(), [])
+        first = self.pick()
+        field = self.registry.load(first['fields'][0])
+        self.registry.put(catalog_routes.plan('manual', field, ['M0-ONE']))
+        run = self.auto(2, triage=True, apply=True)
+        self.assertNotIn('manual', run['names'])
+        self.assertEqual(run['triage']['topics'], ['M0-TWO'])
+        self.assertEqual(self.registry.load(run['triage']['name']).topics, ['M0-TWO'])
+        with patch.object(frontier, 'workspace_space', return_value=0):
+            self.assertEqual(self.auto(2, triage=True, apply=True)['names'], [])
+
+    def test_simultaneous_manual_registration_cannot_create_overlapping_triage(self):
+        import catalog_routes
+        self.add_unregistered()
+        field = self.registry.load(self.pick()['fields'][0])
+        other = catalog_routes.plan('other', field, ['M0-ONE'])
+        with patch.object(frontier, 'scoped', side_effect=lambda _: self.registry.put(other)):
+            with self.assertRaisesRegex(Halt, 'already reserved'):
+                self.auto(2, triage=True, apply=True)
+        with self.registry.pool.transaction() as db:
+            self.assertEqual(list(frontier.declarations(db, self.rev, frontier.BASE, 'routes')), [other])
+        next_run = self.auto(2, triage=True, apply=True)
+        self.assertEqual(next_run['triage']['topics'], ['M0-TWO'])
+
+    def test_triage_rejects_a_changed_architecture_target_without_rekeying_queue(self):
+        self.add_unregistered()
+        run = self.auto(2, triage=True, apply=True)
+        item = self.registry.load(run['triage']['name'])
+        self.assertEqual(item.base, frontier.BASE)
+        with patch('catalog_routes.architecture_base', return_value='c'*40):
+            with self.assertRaisesRegex(Halt, 'triage inputs changed'):
+                self.auto(2, triage=True, apply=True)
+        self.assertEqual(self.registry.load(item.name).record(), item.record())
+
+    def test_a_full_budget_of_due_assessments_leaves_no_room_for_an_observer(self):
+        self.add_unregistered()
+        first = self.pick()
+        self.finish_field(first['fields'][0])
+        with patch.object(frontier, 'installed', return_value=True):
+            selected = self.auto(1, triage=True, apply=True)
+        self.assertEqual(selected['names'], first['reviews'])
+        self.assertNotIn('triage', selected)
+        self.assertFalse(selected['added'])
+
+    def test_triage_can_reuse_an_installed_verified_checkout_without_reopening_it(self):
+        self.add_unregistered()
+        first = self.pick()
+        self.finish_field(first['fields'][0])
+        with patch.object(frontier, 'installed', return_value=True):
+            run = self.auto(1, triage=True, topics=['M0-ONE'], apply=True)
+            self.assertFalse(run['fields'] or run['reviews'])
+            self.assertEqual(run['names'], [run['triage']['name']])
+            self.assertEqual(self.registry.load(run['names'][0]).observation, first['fields'][0])
+            self.assertEqual(self.auto(1, triage=True, topics=['M0-ONE'])['names'], run['names'])
+        with patch.object(frontier, 'installed', return_value=False):
+            self.assertFalse(self.auto(1, triage=True, topics=['M0-ONE'])['names'])
+
+    def test_triage_cli_requires_explicit_auto_and_preview_is_read_only(self):
+        self.add_unregistered()
+        with self.assertRaises(Halt):
+            cli.main(['frontier', '--triage'])
+        with patch('cli.display') as output:
+            self.assertEqual(cli.main(['frontier', '--auto', '--triage', '--groups', '2']), 0)
+            self.assertEqual(output.call_args.args[0]['triage']['topics'], ['M0-ONE', 'M0-TWO'])
+        self.assertFalse(self.registry.pending())
+
     def test_review_selector_only_attaches_completed_current_pairs_and_never_creates(self):
         first=self.pick()
         field=first['fields'][0]

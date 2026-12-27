@@ -3,7 +3,8 @@ A catalog entry is a planning input, not proof. No suggested code is executed.
 """
 from graph import I,Flow,Action,Spec,Result,Halt,identity
 from ledger import catalog,snapshot
-from field_suite import CASES
+from field_suite import CASES,architecture_base
+from dataclasses import replace
 from investigate import send,validate,CONTRACT
 from station import Plan
 from agents import git
@@ -21,8 +22,9 @@ def plan(name,parent,topics=()):
     if parent.mode!='test':raise Halt('select a pinned local field checkout')
     if not topics:topics=[t['id'] for t in queue]
     if not set(topics)<={t['id'] for t in queue}:raise Halt('not ready in catalog')
+    target = architecture_base(parent.revision, parent.base)
     return Plan(name,parent.revision,'routes',topics=sorted(set(topics)),base=parent.base,
-        observation=parent.name,contract=version())
+        observation=parent.name,contract=identity([version(), target]))
 
 def origin(p,reg):
     parent=reg.load(p.observation)
@@ -57,8 +59,9 @@ class Routes:
             for row in self.tasks.values():
                 path=features[row['scope']].get('spec_path','')
                 if path and re.fullmatch(r'docs/[\w./-]+\.md',path) and '..' not in path and (repo/path).is_file():paths.add(path)
-            preflight(p.name,repo,p.revision,p.base,paths)
-            if not all(complete(I/'plans'/(p.name+'-'+k),p) for k in ('master','worker')):raise Halt('planning prerequisites failed')
+            target = replace(p, base=architecture_base(p.revision, p.base))
+            preflight(p.name,repo,p.revision,target.base,paths)
+            if not all(complete(I/'plans'/(p.name+'-'+k),target) for k in ('master','worker')):raise Halt('planning prerequisites failed')
         self.scopes={k:extract(body,k) for k in self.tasks}
         self.name=p.name
         self.refs={k:{r:features[t['scope']].get(r,[])[:8] for r in ('verified_by','contracts','implemented_by')} for k,t in self.tasks.items()}

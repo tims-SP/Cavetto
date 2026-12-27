@@ -86,6 +86,21 @@ class AutonomousTests(unittest.TestCase):
         unlock.assert_not_called()
         station.assert_not_called()
 
+    def test_triage_only_with_auto_and_both_selection_passes_are_explicit(self):
+        with patch('live.session.unlock') as unlock, patch('sys.stderr'), self.assertRaises(SystemExit):
+            main(['--frontier', '1', '--triage'])
+        unlock.assert_not_called()
+        preview = {'names': ['triage-example'], 'revision': 'a' * 40}
+        with patch('live.session.unlock'), patch('live.session.close'), patch('builtins.print'), \
+                patch('model_session.name', 'codex'), patch('engine.probe_provider'), \
+                patch('live.Station') as station, patch('frontier.autonomous', return_value=preview) as select:
+            station.return_value.cache = None
+            station.return_value.run.return_value = dict(finished=True,batches={},errors={},waiting={},timed_out=False)
+            self.assertEqual(main(['--auto', '2', '--triage']), 0)
+            self.assertEqual([call.kwargs['triage'] for call in select.call_args_list], [True, True])
+            self.assertEqual(select.call_args.kwargs['revision'], preview['revision'])
+            self.assertEqual(station.return_value.run.call_args.args[0], preview['names'])
+
     def test_probe_precedes_reservation_and_reselection_stays_on_same_revision(self):
         from capacity import ProviderPaused
         rev = 'd'*40
