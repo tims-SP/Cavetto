@@ -54,6 +54,8 @@ def main(argv=None):
                    help='前台接续已登记的主回归，按给定顺序逐项验证后再登记下一项交付')
     p.add_argument('--frontier',type=int,choices=range(1,5),metavar='N',
                    help='在当前干净候选上按风险自动加入至多 N 组回归和相应复核（1 到 4）')
+    p.add_argument('--auto',type=int,choices=range(1,5),metavar='N',
+                   help='优先接续同版待复核和未完成组，再按风险补足至多 N 组（1 到 4）')
     p.add_argument('--pending-reviews',type=int,choices=range(1,5),metavar='N',
                    help='只接续当前候选已通过回归的至多 N 组配对复核，不开新组')
     p.add_argument('--after-delivery',type=int,choices=range(1,5),metavar='N',
@@ -61,7 +63,7 @@ def main(argv=None):
     p.add_argument('--topic',action='append',default=[],help='只考虑指定目录主题，可重复')
     p.add_argument('--width',type=int,metavar='N',help='每组目标用例数，默认 25，同一主题保持完整')
     p.add_argument('--workers',type=int,metavar='N',
-                   help=f'--frontier 新增及补位的每组本地回归并发上限，范围 1 到 {LIMIT}')
+                   help=f'--frontier 或 --auto 每组本地回归并发上限，范围 1 到 {LIMIT}')
     p.add_argument('--seconds',type=int)
     p.add_argument('--board',action='store_true')
     p.add_argument('--retire-settled',action='store_true',
@@ -69,17 +71,20 @@ def main(argv=None):
     p.add_argument('--refill',type=int,choices=range(1,4),metavar='N',
                    help='本轮回归过半后按待处理量和磁盘余量分次再接入最多 N 组，限 1 到 3')
     args=p.parse_args(argv)
+    if args.auto and (args.names or args.frontier or args.pending_reviews or args.discover or args.resume
+            or args.feed or args.settings or args.from_verify or args.after_delivery or args.refill):
+        p.error('--auto requires a separate finite selection')
     if args.pending_reviews and (args.names or args.frontier or args.discover or args.resume
             or args.feed or args.settings or args.from_verify or args.after_delivery or args.width is not None
             or args.refill or args.workers is not None or args.retire_settled):
         p.error('--pending-reviews accepts only --topic, --board and --seconds')
-    if args.workers is not None and (args.frontier is None or not 1<=args.workers<=LIMIT):
-        p.error(f'--workers requires --frontier and a value from 1 to {LIMIT}')
+    if args.workers is not None and (not (args.frontier or args.auto) or not 1<=args.workers<=LIMIT):
+        p.error(f'--workers requires --frontier or --auto and a value from 1 to {LIMIT}')
     if args.refill and (args.frontier,args.after_delivery) not in ((1,None),(None,1)):
         p.error('--refill requires --frontier 1 or --after-delivery 1')
     if args.seconds is not None and not 0<args.seconds<=86400:p.error('invalid --seconds')
-    if not (args.frontier or args.after_delivery or args.pending_reviews) and (args.topic or args.width is not None):
-        p.error('use --topic and --width with --frontier or --after-delivery')
+    if not (args.frontier or args.auto or args.after_delivery or args.pending_reviews) and (args.topic or args.width is not None):
+        p.error('use --topic and --width with --frontier, --auto or --after-delivery')
     if args.width is not None and not 1<=args.width<=100:p.error('invalid --width')
     router=None
     if args.from_verify and (args.feed or args.settings or args.discover or args.frontier or not args.names):
@@ -95,6 +100,14 @@ def main(argv=None):
         parent=Registry().load(args.from_verify)
         if parent.mode!='test':p.error('expected a primary suite')
     review_selection = None
+    if args.auto:
+        from frontier import autonomous
+        options = dict(groups=args.auto, topics=tuple(args.topic), width=args.width or 25, workers=args.workers)
+        preview = autonomous(**options)
+        if not preview['names']:
+            print('no eligible work', json.dumps(preview), flush=True)
+            if args.board:publish()
+            return 2
     if args.pending_reviews:
         from frontier import pending_reviews
         review_selection = pending_reviews(groups=args.pending_reviews, topics=args.topic)
@@ -108,7 +121,16 @@ def main(argv=None):
         if provider_name == 'codex':
             from engine import probe_provider
             probe_provider()
-        if review_selection:
+        if args.auto:
+            # The model prompt may span a branch change, pause or completed
+            # dependency. Re-select on the same revision before reserving.
+            plan = autonomous(**options, apply=True, revision=preview['revision'])
+            print('auto', json.dumps(plan), flush=True)
+            names, selected = plan['names'], None
+            if not names:
+                if args.board:publish()
+                return 2
+        elif review_selection:
             # The terminal prompt may have stayed open across a change of checkout.
             from agents import N, git
             if git(N, 'rev-parse', 'HEAD') != review_selection['revision'] or git(N, 'status', '--porcelain'):

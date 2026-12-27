@@ -88,6 +88,8 @@ codex login --device-auth
 
 默认使用 CLI 选定的模型，回执标记为 `codex-cli-default`。要固定模型，在运行前设置 `CAVETTO_CODEX_MODEL`。用同一环境运行上面的 `flow live`。连接检查只发送固定的 JSON 请求，实际派工前会再检查一次。失败时保留待办并遵守共享退避，不自动改用其他通道。
 
+恢复多组工作时，可先运行 `./hive flow frontier --auto --groups 4 --workers 25` 预览，再用 `./hive flow live --auto 4 --workers 25 --board` [接续当前候选](flow/README.md#自主接续当前候选)。已就绪的配对复核、未完成回归和新增批次共用本轮组数和全局并发额度。
+
 子代理在临时空目录通过 `codex exec` 读取标准输入，使用只读沙箱和临时会话，关闭命令执行、插件和在线搜索。仅最终答复进入原有 JSON 校验。子代理不运行验收或写入产品工作树。结束后用 `unset CAVETTO_HIVE_PROVIDER CAVETTO_CODEX_MODEL` 恢复默认通道。
 
 ## 暂停、存档与恢复

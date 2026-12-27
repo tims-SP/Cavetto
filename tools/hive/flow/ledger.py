@@ -217,6 +217,27 @@ def nodes(c,run):
     data.update(counts=counts,nodes=rows,stage=stage,outcome=outcome,review_changes=repair)
     return data
 
+def declared_revisions(c, barriers):
+    """Bind an unstarted dependency to its verified plan, never to a name prefix."""
+    if not barriers or not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_plan'").fetchone():
+        return {}
+    from graph import identity
+    from station import Plan, Registry
+    relevant = set(barriers).union(*barriers.values())
+    verified = {}
+    for name, spec, stamp in c.execute('SELECT name,spec,stamp FROM flow_plan'):
+        if name not in relevant or identity(spec) != stamp:
+            continue
+        try:
+            plan = Plan(**json.loads(spec))
+            if plan.name != name or plan.record() != spec:
+                continue
+            Registry.check_edges(c, plan)
+        except (ValueError, TypeError, KeyError):
+            continue
+        verified[name] = plan.revision
+    return verified
+
 def report(db=DB,run=None,*,include_catalog=True):
     from model_session import provider
     with snapshot(db,detached=True) as c:
@@ -230,6 +251,7 @@ def report(db=DB,run=None,*,include_catalog=True):
             for name, in c.execute('SELECT DISTINCT child FROM flow_edge ORDER BY child'):
                 waits=requirements(c,name)
                 if waits and (not run or name==run or run in waits):barriers[name]=waits
+        declarations=declared_revisions(c,barriers)
         tasks=[n for r in groups for n in r['nodes']]
         total=dict(Counter(x['state'] for x in tasks))
         busy=[dict(r) for r in c.execute("SELECT resource,id FROM writer ORDER BY resource")]
@@ -246,7 +268,7 @@ def report(db=DB,run=None,*,include_catalog=True):
     # command intervals and SQLite leases are deliberately separate metrics.
     result=dict(now=now,base=BASE,revision=git(N,'rev-parse','HEAD'),limit=LIMIT,active=global_count,expired=expired,
                 lease_peak=lease_peak,provider=window,resources=busy,counts=total,groups=groups,barriers=barriers,
-                timing=timing(I/'usage.jsonl',first or 0))
+                declarations=declarations,timing=timing(I/'usage.jsonl',first or 0))
     if include_catalog:result['catalog']=catalog(sha=result['revision'])
     return result
 

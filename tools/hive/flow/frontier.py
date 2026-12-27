@@ -81,7 +81,7 @@ def installed(root, name):
             all((tree/sub/'node_modules').is_dir() for sub in ('.','tools/node-compat')))
 
 
-def disk_budget(c, wanted, root=I, *, reconnect=()):
+def disk_budget(c, wanted, root=I, *, reconnect=(), restoring=()):
     """Share headroom across fresh reservations and unfinished cold checkouts."""
     have_runs = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_run'").fetchone()
     if have_runs:
@@ -98,6 +98,10 @@ def disk_budget(c, wanted, root=I, *, reconnect=()):
     # A restored queue can have a completed build but neither installed tree.
     # Stable reservation order makes independent foreground selectors agree.
     missing = [name for name, in pending if not installed(root, name)]
+    # A completed field leaves the pending query, but an assessment may
+    # still have to restore its cold checkout from a checkpoint.
+    missing.extend(name for name in dict.fromkeys(restoring)
+                   if name not in missing and not installed(root, name))
     free = workspace_space(root)//MIB
     slots = max(0, (free-HEADROOM_MIB)//CHECKOUT_MIB)
     available = max(0, slots-len(missing))
@@ -109,12 +113,12 @@ def disk_budget(c, wanted, root=I, *, reconnect=()):
     return result
 
 
-def reserve(registry,revision,base,plans,*,capacity=None):
+def reserve(registry,revision,base,plans,*,capacity=None,restoring=()):
     """Commit test and review together. Recheck overlap under BEGIN IMMEDIATE."""
     with registry.pool.transaction() as c:
         taken=set(occupied(c,revision,base))
         if capacity is not None:
-            capacity.update(disk_budget(c,len(plans)))
+            capacity.update(disk_budget(c,len(plans),restoring=restoring))
             plans=plans[:capacity['admitted']]
         added=[]
         for test,review in plans:
@@ -127,7 +131,13 @@ def reserve(registry,revision,base,plans,*,capacity=None):
                 added.append(p.name)
         return added
 
-def frontier(*,apply=False,width=25,groups=1,linux=True,topics=(),revision=None,workers=None):
+def trim(summary, capacity):
+    summary['capacity']=capacity
+    deferred=summary['batches'][capacity['admitted']:]
+    summary['remaining'][:0]=[t for b in deferred for t in b['topics']]
+    del summary['batches'][capacity['admitted']:]
+
+def frontier(*,apply=False,width=25,groups=1,linux=True,topics=(),revision=None,workers=None,restoring=()):
     registry=Registry()
     rev=revision or git(N,'rev-parse','HEAD')
     rows=catalog(sha=rev)
@@ -142,34 +152,35 @@ def frontier(*,apply=False,width=25,groups=1,linux=True,topics=(),revision=None,
             if has_workspace(I,name):raise Halt('unowned directory')
         for p,_ in plans:scoped(p)
         if git(N,'rev-parse','HEAD')!=rev or git(N,'status','--porcelain'):raise Halt('candidate moved')
-        summary['capacity']={}
-        summary['added']=reserve(registry,rev,BASE,plans,capacity=summary['capacity'])
-        split=summary['capacity']['admitted']
-        rest=summary['batches'][split:]
-        summary['remaining'][:0]=[t for b in rest for t in b['topics']]
-        summary['batches']=summary['batches'][:split]
+        capacity={}
+        summary['added']=reserve(registry,rev,BASE,plans,capacity=capacity,restoring=restoring)
+        trim(summary,capacity)
     return summary
 
 
-def local_batches(*, width, groups, workers, topics, linux):
+def local_batches(*, width, groups, workers, topics, linux, apply=True, review_selection=None):
     """Reconnect matching open pairs first. Leave assessments to independent review."""
     if workers is not None and (type(workers) is not int or not 1 <= workers <= LIMIT):
         raise ValueError(f'expected 1..{LIMIT} local workers')
-    if not 1 <= groups <= 4 or not 1 <= width <= 100:
+    if type(groups)!=int or type(width)!=int or not 1 <= groups <= 4 or not 1 <= width <= 100:
         raise ValueError('width 1..100, groups 1..4')
     registry = Registry()
     revision = git(N, 'rev-parse', 'HEAD')
     if git(N, 'status', '--porcelain'):
         raise Halt('local selection requires a clean working tree')
+    if review_selection and review_selection['revision'] != revision:
+        raise Halt('candidate moved before local selection')
+    due = review_selection['reviews'] if review_selection else []
+    restoring = [registry.load(name).after[0] for name in due]
     pending = []
     reviews = []
     requested = set(topics)
     candidates = registry.pending(local_only=True)
     with snapshot(registry.db) as c:
         budget = disk_budget(c, 0, reconnect=candidates)
-    deferred = []
+    deferred = list(review_selection['deferred_space']) if review_selection else []
     for key in candidates:
-        if len(pending) == groups:
+        if len(pending) + len(due) == groups:
             break
         if not key.startswith('field-' + revision[:10] + '-'):
             continue
@@ -193,20 +204,34 @@ def local_batches(*, width, groups, workers, topics, linux):
             continue
         pending.append(key)
         reviews.append(review.name)
-    room = groups - len(pending)
-    result = frontier(apply=bool(room), width=width, groups=room or 1, workers=workers,
-                      topics=topics, linux=linux, revision=revision)
+    room = groups - len(pending) - len(due)
+    result = frontier(apply=apply and bool(room), width=width, groups=room or 1, workers=workers,
+                      topics=topics, linux=linux, revision=revision, restoring=restoring)
     if not room:
         result['remaining'][:0] = [t for b in result['batches'] for t in b['topics']]
         result['batches'] = []
+    elif not apply:
+        with snapshot(registry.db) as c:
+            trim(result, disk_budget(c, len(result['batches']), restoring=restoring))
     if git(N, 'rev-parse', 'HEAD') != revision or git(N, 'status', '--porcelain'):
         raise Halt('candidate moved before dispatch')
     if deferred:
         result['deferred_space'] = deferred
         result.setdefault('capacity', {k:v for k,v in budget.items() if k!='deferred_space'})
-    result.update(resuming=pending, fields=pending + result['added'][::2],
-                  reviews=reviews + result['added'][1::2])
+    result.update(resuming=pending, fields=pending + [b['field'] for b in result['batches']],
+                  reviews=reviews + [b['assessment'] for b in result['batches']])
+    if review_selection:
+        pairs_in_order = zip(result['fields'], result['reviews'], strict=True)
+        result.update(pending_reviews=due, names=due + [n for pair in pairs_in_order for n in pair])
     return result
+
+def autonomous(*, groups, width=25, workers=None, topics=(), linux=True, apply=False, revision=None):
+    """One finite allowance covers ready assessments, interrupted pairs and new suites."""
+    ready = pending_reviews(groups=groups, topics=topics)
+    if revision is not None and ready['revision'] != revision:
+        raise Halt('candidate moved during autonomous admission')
+    return local_batches(width=width, groups=groups, workers=workers, topics=topics, linux=linux,
+                         apply=apply, review_selection=ready)
 
 def pending_reviews(*, groups, topics=()):
     """Reconnect only open frontier reviews whose own field passed. Never reserve."""

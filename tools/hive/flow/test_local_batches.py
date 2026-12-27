@@ -135,6 +135,63 @@ class LocalBatchTests(TestCase):
         pool.add([Spec('summary','aggregate')])
         pool.run()
 
+    def auto(self, groups=3, **options):
+        return frontier.autonomous(width=1, groups=groups, workers=LIMIT, **options)
+
+    def test_auto_prefers_due_reviews_then_interrupted_fields_then_new_pairs(self):
+        first = self.pick()
+        self.finish_field(first['fields'][0])
+        second = self.pick()
+        before = self.registry.pending()
+        preview = self.auto()
+        self.assertEqual(self.registry.pending(), before)
+        self.assertEqual(preview['added'], [])
+        self.assertEqual(preview['pending_reviews'], first['reviews'])
+        self.assertEqual(preview['resuming'], second['fields'])
+        self.assertEqual(len(preview['batches']), 1)
+        self.assertEqual(self.auto(1, apply=True)['names'], first['reviews'])
+        self.assertEqual(self.registry.pending(), before)
+        chosen = self.auto(apply=True)
+        self.assertEqual(len(chosen['added']), 2)
+        self.assertEqual(chosen['names'], first['reviews'] + second['added'] + chosen['added'])
+        self.assertEqual(chosen['names'], preview['names'])
+        self.assertEqual(self.auto(apply=True)['added'], [])
+
+    def test_auto_cold_review_and_new_field_share_one_space_budget(self):
+        first = self.pick()
+        self.finish_field(first['fields'][0])
+        free = frontier.MIB * (frontier.HEADROOM_MIB + frontier.CHECKOUT_MIB)
+        with patch.object(frontier, 'workspace_space', return_value=free):
+            for apply in (False, True):
+                selected = self.auto(apply=apply)
+                self.assertEqual(selected['names'], first['reviews'])
+                self.assertEqual(len(selected['remaining']), 2)
+                self.assertEqual(selected['capacity']['reserved'], 1)
+            self.assertEqual(self.registry.pending(), first['reviews'])
+            with patch.object(frontier, 'installed', return_value=True):
+                self.assertEqual(len(self.auto()['names']), 3)
+
+    def test_auto_rechecks_revision_and_does_not_expand_topic_or_resume_a_pause(self):
+        first = self.pick()
+        field = first['fields'][0]
+        only = self.registry.load(field).topics
+        flow = Flow(self.db, field, self.rev, frontier.BASE, {'start':Action(lambda _:Result({}))})
+        flow.add([Spec('start','start')])
+        flow.pause()
+        self.assertEqual(self.auto(apply=True, topics=only)['names'], [])
+        self.assertNotIn(field, self.auto()['names'])
+        with self.assertRaises(Halt):
+            self.auto(apply=True, revision='c'*40)
+        self.assertFalse(self.registry.pending())
+
+    def test_auto_preview_cli_does_not_mutate_or_launch(self):
+        with patch('cli.display') as output, patch('cli.Station') as station:
+            self.assertEqual(cli.main(['frontier','--auto','--groups','2','--width','1',
+                                      '--workers',str(LIMIT)]), 0)
+            self.assertEqual(len(output.call_args.args[0]['names']), 4)
+        self.assertEqual(self.registry.pending(), [])
+        station.assert_not_called()
+
     def test_review_selector_only_attaches_completed_current_pairs_and_never_creates(self):
         first=self.pick()
         field=first['fields'][0]

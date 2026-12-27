@@ -27,14 +27,14 @@ def inbox(data):
     for child,needs in data.get('barriers',{}).items():
         for name,state in needs.items():
             if safe(name) and safe(child):waiting[name].append(child)
-    def record(kind,title,text,*,source=None,keys=(),follow=None):
+    def record(kind,title,text,*,source=None,keys=(),follow=None,label=None):
         name=source['name'] if source else ''
         if name and not safe(name):return
         downstream=sorted(set(waiting.get(name,[])))
         revision=(source.get('outcome',{}).get('commit') or source['revision']) if source else ''
         keys=[k for k in keys if safe(k)]
         row=dict(id=(name or 'station')+'.'+kind,stage=kind,title=title,summary=text,
-            label=LABEL[kind],batch=name,revision=revision,keys=sorted(set(keys)),
+            label=label or LABEL[kind],batch=name,revision=revision,keys=sorted(set(keys)),
             blocked=downstream,current=revision==head,follow=follow)
         result.append(row)
     provider=data.get('provider',{})
@@ -71,8 +71,18 @@ def inbox(data):
                 record('decision','建议复核产品决策','只读研判涉及产品取舍。先核对适用版本与产品待办，再决定是否介入。',source=g,keys=topics)
         if name in waiting and not any(r['batch']==name for r in result):
             record('pending','下游等待前置验收','前置工作完成后会按原范围自动解除阻塞。',source=g)
+    declared=data.get('declarations',{})
     for source,children in waiting.items():
         if source not in groups:
+            revision=declared.get(source)
+            if revision and all(declared.get(child)==revision for child in children):
+                prior=revision!=head
+                record('history' if prior else 'pending',
+                       '旧版未启动的声明' if prior else '已登记，等待上游启动',
+                       '保留原始声明，当前版本单独派工。' if prior else '尚无执行记录。',
+                       source=dict(name=source,revision=revision),keys=[source],
+                       label='旧版声明' if prior else None)
+                continue
             result.append(dict(id=source+'.pending',stage='pending',title='已登记，等待上游启动',
                 summary='尚无执行记录。',label=LABEL['pending'],batch='',revision='',keys=[source],
                 blocked=sorted(set(children)),current=False,follow=None))

@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
 from live import admission,main
+from graph import LIMIT
 
 class AdmissionTests(unittest.TestCase):
     def test_codex_preflight_failure_does_not_reserve_or_dispatch(self):
@@ -66,6 +67,49 @@ class LiveWorkersTests(unittest.TestCase):
             self.assertEqual(plan.call_args.kwargs['workers'],LIMIT)
             station.assert_not_called()
             close.assert_called_once()
+
+class AutonomousTests(unittest.TestCase):
+    def test_does_not_mix_explicit_work_or_unbounded_selection(self):
+        with patch('live.session.unlock') as unlock, patch('sys.stderr'):
+            for flags in [['--resume'],['--discover'],['manual'],['--frontier','1'],['--pending-reviews','1'],
+                          ['--after-delivery','1'],['--refill','2'],['--feed'],['--settings'],['--workers',str(LIMIT+1)]]:
+                with self.subTest(flags=flags), self.assertRaises(SystemExit):
+                    main(['--auto','1',*flags])
+        unlock.assert_not_called()
+
+    def test_no_provider_or_reservation_when_nothing_can_run(self):
+        with patch('live.session.unlock') as unlock, patch('live.Station') as station, \
+                patch('frontier.autonomous', return_value={'names':[]}) as pick, patch('builtins.print'):
+            self.assertEqual(main(['--auto','4','--workers',str(LIMIT)]), 2)
+            self.assertEqual(pick.call_count, 1)
+            self.assertFalse(pick.call_args.kwargs.get('apply'))
+        unlock.assert_not_called()
+        station.assert_not_called()
+
+    def test_probe_precedes_reservation_and_reselection_stays_on_same_revision(self):
+        from capacity import ProviderPaused
+        rev = 'd'*40
+        candidates = {'revision':rev, 'names':['review','field','paired']}
+        with patch('model_session.name', 'codex'), patch('engine.probe_provider') as probe, \
+                patch('live.session.unlock'), patch('live.session.close') as close, \
+                patch('frontier.autonomous', return_value=candidates) as pick, \
+                patch('live.Station') as station, patch('builtins.print'):
+            probe.side_effect = ProviderPaused(1, 'authentication')
+            with self.assertRaises(ProviderPaused):
+                main(['--auto','2'])
+            self.assertEqual(pick.call_count, 1)
+            self.assertFalse(pick.call_args.kwargs.get('apply'))
+            close.assert_called_once()
+            station.assert_not_called()
+            probe.side_effect = None
+            station.return_value.cache = None
+            station.return_value.run.return_value = dict(finished=True,batches={},errors={},waiting={},timed_out=False)
+            self.assertEqual(main(['--auto','2','--workers',str(LIMIT),'--topic','M1-CI']), 0)
+            self.assertEqual(pick.call_args.kwargs['revision'], rev)
+            self.assertTrue(pick.call_args.kwargs['apply'])
+            self.assertEqual(pick.call_args.kwargs['workers'], LIMIT)
+            self.assertEqual(tuple(pick.call_args.kwargs['topics']), ('M1-CI',))
+            self.assertEqual(station.return_value.run.call_args.args[0], candidates['names'])
 
 class PendingReviewsTests(unittest.TestCase):
     def test_cannot_mix_with_expanding_or_unpausing_options(self):

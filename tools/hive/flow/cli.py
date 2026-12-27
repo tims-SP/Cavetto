@@ -28,6 +28,7 @@ def parser():
     s=command('frontier','按风险和可解除阻塞数选取同版未登记回归，并联动证据复核')
     action=s.add_mutually_exclusive_group()
     action.add_argument('--apply',action='store_true',help='将回归和独立研判一起登记，默认只展示')
+    action.add_argument('--auto',action='store_true',help='只预览同版待复核、可接续和可新建的批次，不登记或启动')
     action.add_argument('--run-local',action='store_true',help='先接续同版未完成组，再按风险开新组。只执行本地回归，复核留在队列')
     s.add_argument('--workers',type=int,help='本地回归组的执行上限，保留全局共享容量')
     s.add_argument('--seconds',type=int,help='前台执行时长，到时停止领取新任务')
@@ -137,6 +138,12 @@ def main(args=None):
         return 0
     if a.action=='frontier':
         from frontier import frontier, local_batches
+        if a.auto:
+            from frontier import autonomous
+            if a.board or a.seconds is not None or a.no_linux:
+                raise Halt('--auto previews the same scope as live --auto')
+            display(autonomous(topics=a.topic,width=a.width,groups=a.groups,workers=a.workers))
+            return 0
         if not a.run_local:
             if a.workers is not None or a.seconds is not None or a.board:
                 raise Halt('--workers, --seconds and --board require --run-local')
