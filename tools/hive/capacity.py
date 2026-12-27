@@ -118,14 +118,21 @@ class ProviderWindow:
             state.update(cause='429',meter=meter,reset_at=valid[meter],until=max(state['until'],valid[meter]+1))
             return state['until']
 
+    @staticmethod
+    def _backoff(state, now, suggested, cause):
+        # Caller holds the window lock from the observation through the update.
+        count = state['failures']
+        state.pop('meter', None)
+        state.pop('reset_at', None)
+        delay = max(suggested or 0, min(900, 60 * (2**min(4, count))))
+        state.update(epoch=state['epoch']+1, failures=count+1, probe=None,
+                     until=now+delay, cause=cause)
+        return state['until']
+
     def limited(self, ticket, now, suggested=None, *, cause='429'):
         with self._locked() as state:
             if ticket == (state['epoch'],state['probe']):
-                count = state['failures']
-                state.pop('meter',None)
-                state.pop('reset_at',None)
-                delay = max(suggested or 0,min(900,60 * (2**min(4,count))))
-                state.update(epoch=state['epoch']+1,failures=count+1,probe=None,until=now+delay,cause=cause)
+                return self._backoff(state, now, suggested, cause)
             elif suggested and ticket[0]+1==state['epoch'] and state['failures'] and not state['probe']:
                 state['until'] = max(state['until'], now+suggested)
             return state['until']
@@ -144,7 +151,7 @@ class ProviderWindow:
                                   (recent is not None and 0<=now-recent<=15)):
                 state['timeout_at']=now
                 return None
-        return self.limited(ticket,now,cause='network')
+            return self._backoff(state, now, None, 'network')
 
     def success(self, ticket, now=None):
         now=time.time() if now is None else now

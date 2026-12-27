@@ -43,12 +43,16 @@ class Routing:
             for name,why in blocked.items():
                 if (name in self.observed or 'incomplete' not in why.values() or
                     not (discover or name in names)):continue
+                # A transient read error may be the last event in this run.
+                # Retry this idempotent observation once on the routing thread.
+                for attempt in range(2):
+                    try:
+                        children.extend(split(registry,names,{name:why},discover=discover))
+                    except Exception as exc:
+                        if not attempt and isinstance(exc,OSError):continue
+                        errors[name+'-local']=type(exc).__name__
+                    break
                 self.observed.add(name)
-                try:
-                    children.extend(split(registry,names,{name:why},discover=discover))
-                except Exception as exc:
-                    # One malformed advisory must not drop unrelated transitions.
-                    errors[name+'-local']=type(exc).__name__
         return tuple(dict.fromkeys(children)),errors
 
 def primary_review(registry,name):

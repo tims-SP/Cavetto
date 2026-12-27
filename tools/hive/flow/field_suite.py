@@ -52,9 +52,19 @@ def python_result(text,exit):
     return dict(verdict='skipped' if skips else 'passed',tests=int(count[0]),skips=skips)
 
 def node_result(text,exit):
-    values={k:int(v) for k,v in re.findall(r"(?m)^# (tests|pass|fail|skipped|cancelled|todo) (\d+)$",text)}
-    ok=exit==0 and values.get('tests',0)>0 and values.get('pass')==values['tests'] and not any(values.get(k) for k in ('fail','skipped','cancelled','todo'))
+    ok,values=matrix.tap_result(text,exit)
     return dict(verdict='passed' if ok else 'failed',tests=values.get('tests',0),skips=values.get('skipped',0))
+
+def case_timeout(item):
+    # The SDK test packs and installs a standalone project, then runs multiple
+    # complete debug/release builds. Keep the short watchdog for other cases.
+    return 960 if item=='ts.app-sdk' else 245
+
+def script_result(item,text,exit_code):
+    passed=exit_code==0
+    if item=='ts.app-sdk':
+        passed=passed and len(re.findall(r'(?m)^APP_SDK_ARCHIVE_PASS: .+$',text))==1
+    return dict(verdict='passed' if passed else 'failed',tests=1,skips=0)
 
 def select(topic=()):
     items={k:v for k,v in CASES.items() if not topic or v[0] in topic}
@@ -125,7 +135,8 @@ class Field:
         version=identity([revision,self.arch_base,self.files,linux,Path(__file__).read_text(),Path(matrix.__file__).read_text()])
         actions={
             'bundle':Action(self.bundle,resources=lambda s:('dist:'+name,),version=version,timeout=510),
-            'measure':Action(self.measure,children=('linux','outcome','device'),version=version,timeout=360),
+            'measure':Action(self.measure,children=('linux','outcome','device'),version=version,
+                             timeout=max(map(case_timeout,self.files))+115),
             'linux':Action(self.on_linux,resources=lambda s:('docker:next',),children=('outcome','device'),version=version,timeout=340),
             'device':Action(self.device,version=version),
             'outcome':Action(self.outcome,version=version),
@@ -147,7 +158,7 @@ class Field:
             with path.open('xb') as log:
                 args=['node','tools/build.mjs','--all']
                 if profile=='debug':args.append('--profile=debug')
-                rc=sp.run(args,cwd=self.repo,stdout=log,stderr=sp.STDOUT,timeout=215).returncode
+                rc=matrix.run_logged(args,cwd=self.repo,out=log,timeout=215)
             if rc:raise Halt('missing app build '+path.name)
             records.append(proof(path))
         if git(self.repo,'status','--porcelain') or not all((self.repo/'dist'/p).is_file() for p in ('settings-solid.debug.js','solid.js','staging-board.debug.js')):
@@ -166,12 +177,11 @@ class Field:
             rc=pinned_linux(self.repo,ctx.revision,p,logpath)
         else:
             with logpath.open('xb') as out:
-                try:rc=sp.run(cmd,env=env,cwd=self.repo,timeout=245,stdout=out,stderr=sp.STDOUT).returncode
-                except sp.TimeoutExpired:rc=124
+                rc=matrix.run_logged(cmd,env=env,cwd=self.repo,out=out,timeout=case_timeout(item))
         body=logpath.read_text(errors='replace')
         if kind=='unittest':res=python_result(body,rc)
         elif kind=='node':res=node_result(body,rc)
-        else:res=dict(verdict='passed' if not rc else 'failed',tests=1,skips=0)
+        else:res=script_result(item,body,rc)
         extra=[]
         # Re-run exactly the one Cargo fixture under the installed offline toolchain.
         if linux and item=='linux_desktop_packages' and res['skips']==1 and 'test_release_remaps_absolute_source_after_cargo_resolves_flags' in body and "skipped 'Cargo" in body:

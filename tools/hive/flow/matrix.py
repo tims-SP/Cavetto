@@ -3,7 +3,7 @@ from source_map import I
 from agents import git, digest, save, task, Invalid, ProviderPaused
 from ready import Job, Pool
 from pathlib import Path
-import re,sys,time,subprocess as sp,threading
+import os,re,signal,sys,time,subprocess as sp,threading
 
 NODE = {
  "M1-BEHAVIOR":"uikit_interaction uik_expanded uik_input_otp uikit_parity uikit_calendar",
@@ -29,20 +29,43 @@ def node_command(name):
     # field suite and standalone matrix read TAP counters from this command.
     return ["node",*flags,"--test","--test-reporter=tap",source(name)]
 
+def tap_result(text, exit_code):
+    """One invocation must supply exactly one complete set of Node TAP totals."""
+    counters = re.findall(r"(?m)^# (tests|pass|fail|skipped|cancelled|todo) (\d+)\r?$", text)
+    totals = {key: int(value) for key, value in counters}
+    complete = len(counters) == len(totals) == 6
+    ok = (exit_code == 0 and complete and totals['tests'] > 0
+          and totals['pass'] == totals['tests']
+          and not any(totals[k] for k in ('fail','skipped','cancelled','todo')))
+    return ok, totals
+
+
+def run_logged(args, *, cwd, out, timeout, env=None):
+    """Stop the entire test group before hashing the log or releasing its slot."""
+    with sp.Popen(args, cwd=cwd, env=env, stdin=sp.DEVNULL, stdout=out,
+                  stderr=sp.STDOUT, start_new_session=True) as process:
+        try:
+            return process.wait(timeout=timeout)
+        except sp.TimeoutExpired:
+            # Killing npm alone leaves scripts with a writable receipt. Keep
+            # the leader unreaped until the signal is sent to its own group.
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait()
+            return 124
+
+
 def run_node(repo,name,log):
     if name=='uikit_parity' and not (repo/'dist/settings-solid.debug.js').is_file():
         raise ValueError("build the pinned debug bundle before parity")
     with SLOTS:
         start=time.time()
-        try:
-            with log.open("xb") as out:
-                ret=sp.run(node_command(name),cwd=repo,stdout=out,stderr=sp.STDOUT,timeout=110)
-            exit_code=ret.returncode
-        except sp.TimeoutExpired:
-            exit_code=124
+        with log.open("xb") as out:
+            exit_code=run_logged(node_command(name),cwd=repo,out=out,timeout=110)
         text=log.read_text(errors='replace')
-        totals={k:int(n) for k,n in re.findall(r"(?m)^# (tests|pass|fail|skipped|cancelled|todo) (\d+)$",text)}
-        valid=exit_code==0 and totals.get('tests',0)>0 and totals.get('pass')==totals['tests'] and not any(totals.get(k) for k in ('fail','skipped','cancelled','todo'))
+        valid,totals=tap_result(text,exit_code)
         return dict(ok=valid,exit=exit_code,totals=totals,sha256=digest(log.read_bytes()),duration=round(time.time()-start,2))
 
 def assertions(repo,name):

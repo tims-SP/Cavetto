@@ -382,15 +382,6 @@ class Station:
                 del warming[key]
                 try:warmed[key]=job.result()
                 except Exception as exc:warmed[key]={'deferred':type(exc).__name__}
-            if self.loader is build and not local_only and len(warming)<2 and len(loading)<2:
-                import prepare_ahead
-                ahead=prepare_ahead.select(self.registry,requested,self.checks,blocked,
-                           set(warmed)|set(warming)|set(loading)|set(self.errors)|set(self.checks),discover=discover)
-                for key,parent in ahead[:2-len(warming)]:
-                    if stop_admission():return
-                    job=preparation.submit(start,prepare_ahead.prepare,self.registry,key,parent)
-                    warming[key]=job
-                    job.add_done_callback(lambda _:fleet.signal.set())
             if router and not route:
                 stamp=router.stamp(self.registry,requested,blocked)
                 if stamp is not None and stamp!=cursor:
@@ -403,11 +394,22 @@ class Station:
             candidates=(*[k for k in requested if k not in blocked],*other)
             for name in candidates:
                 if name in self.checks or name in self.errors or name in loading or name in warming:continue
-                if len(loading)>=2:break
+                if len(loading)+len(warming)>=2:break
                 if stop_admission():return
                 future=preparation.submit(start,self.prepare,name)
                 loading[name]=future
                 future.add_done_callback(lambda _:fleet.signal.set())
+            # Reserve one thread for new runnable checkouts even if a speculative
+            # assessment spends minutes preparing its immutable source tree.
+            if self.loader is build and not local_only and not warming and len(loading)<2:
+                import prepare_ahead
+                ahead=prepare_ahead.select(self.registry,requested,self.checks,blocked,
+                           set(warmed)|set(loading)|set(self.errors)|set(self.checks),discover=discover)
+                for key,parent in ahead[:1]:
+                    if stop_admission():return
+                    job=preparation.submit(start,prepare_ahead.prepare,self.registry,key,parent)
+                    warming[key]=job
+                    job.add_done_callback(lambda _:fleet.signal.set())
             if view and view.done():
                 if view.exception():self.errors['*view']=type(view.exception()).__name__
                 else:self.errors.pop('*view',None)

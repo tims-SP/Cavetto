@@ -81,7 +81,7 @@ def split(registry,names,barriers,*,discover=False):
         child=p.name+'-local'
         if len(child)>54:child='partial-'+identity(spec)[:28]
         try:plan,_,_,_=assess(child,p.after[0],registry)
-        except (OSError,KeyError,ValueError):continue
+        except (KeyError,ValueError):continue
         declare(plan)
         out.append(child)
     return out

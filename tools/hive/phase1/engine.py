@@ -432,7 +432,9 @@ def _exchange(wd, prompt, log, role, ticket, timeout):
             raise sp.TimeoutExpired(provider.PROVIDER, timeout)
     if role=="probe":
         try:
-            ready=not rc and json.loads(out.strip().removeprefix("```json").removesuffix("```").strip(), object_pairs_hook=unique_object)=={"ready": True}
+            reply = json.loads(out.strip().removeprefix("```json").removesuffix("```").strip(),
+                               object_pairs_hook=unique_object)
+            ready = not rc and isinstance(reply, dict) and len(reply) == 1 and reply.get("ready") is True
         except (TypeError,ValueError):
             ready=False
         save(log.with_suffix(".meta.json"),dict(meta,status="ready" if ready else "invalid"))

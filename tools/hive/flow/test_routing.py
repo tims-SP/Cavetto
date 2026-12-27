@@ -51,6 +51,47 @@ class TestRouting(unittest.TestCase):
             self.assertEqual(children,('child','two-local'))
             self.assertEqual(errors,{'one-local':'Halt'})
             self.assertEqual(route.run(self.reg,(),reasons,**kwargs),(('child',),{}))
+
+    def test_transient_observation_io_retries_only_the_affected_pair(self):
+        calls=[]
+        def split(_reg,names,waiting,**kw):
+            name=next(iter(waiting))
+            calls.append(name)
+            if name=='broken' or (name=='early' and calls.count(name)==1):
+                raise OSError('private detail')
+            return (name+'-local',)
+        reasons={name:{'field':'incomplete'} for name in ('early','stable','broken')}
+        route=Routing()
+        with patch('recipes.followups',return_value=[]),patch('partial_review.split',side_effect=split):
+            result=route.run(self.reg,(),reasons,discover=True,local_only=False)
+            self.assertEqual(result,(('early-local','stable-local'),{'broken-local':'OSError'}))
+            self.assertEqual(route.run(self.reg,(),reasons,discover=True,local_only=False),((),{}))
+        self.assertCountEqual(calls,['early','early','stable','broken','broken'])
+
+    def test_ready_checkouts_precede_speculative_warmup(self):
+        # Both preparation threads must be usable by the two runnable fields.
+        # Hold warmups until the first real checkout has run, with a bounded wait.
+        loaded=threading.Event()
+        order=[]
+        def load(p):
+            order.append(p.name)
+            loaded.set()
+            return self.build(p)
+        def ahead(_reg,names,attached,blocked,attempted,**kwargs):
+            return [(n,'parent') for n in ('warm-one','warm-two') if n not in attempted]
+        def warm(registry,name,parent):
+            order.append(name)
+            loaded.wait(1)
+            return 'deferred'
+        for name in ('job-a','job-b'):
+            self.reg.put(self.plan(name))
+        with patch('station.build',load),patch('model_session.provider.locked',return_value=False),\
+             patch('prepare_ahead.select',side_effect=ahead),patch('prepare_ahead.prepare',side_effect=warm):
+            result=Station(self.reg,load).run(['job-a','job-b'])
+        self.assertTrue(result['finished'],result)
+        self.assertCountEqual(order[:2],['job-a','job-b'])
+        self.assertCountEqual(order[2:],['warm-one','warm-two'])
+
     def test_global_hold_does_not_fail_named_branch(self):
         self.reg.put(self.plan('old'))
         self.reg.put(self.plan('held','old'))

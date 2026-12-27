@@ -15,6 +15,29 @@ class RecoveryTest(unittest.TestCase):
         p.start(); self.addCleanup(p.stop)
     def pool(self,actions,label='rescue',**kw):
         return Flow(self.root/'db',label,'c'*40,'d'*40,actions,window=self.window,**kw)
+
+    def test_probe_requires_the_boolean_true_not_numeric_equivalents(self):
+        for i, value in enumerate(('1', '1.0', 'true, "ready": true', 'true, "extra": 1', '"true"')):
+            with self.subTest(value=value):
+                window = capacity.ProviderWindow(self.root / f'probe-{i}')
+                now = time.time()
+                window.limited(window.enter(now), now, cause='authentication')
+                with patch.object(capacity, 'WINDOW', window), patch.object(
+                    engine, 'run', return_value=(0, '{"ready":' + value + '}', '')
+                ), self.assertRaises(capacity.ProviderPaused):
+                    engine.probe_provider(login_probe=True)
+                self.assertGreater(window.status()['failures'], 0)
+                self.assertIsNone(window.status()['probe'])
+
+    def test_timeout_cluster_is_committed_in_one_window_transaction(self):
+        ticket = self.window.enter(100)
+        self.assertIsNone(self.window.timeout(ticket, 101))
+        with patch.object(self.window, '_locked', wraps=self.window._locked) as lock:
+            self.assertEqual(self.window.timeout(ticket, 102), 162)
+            self.assertEqual(lock.call_count, 1)
+        self.window.success(ticket, 103)
+        with self.assertRaises(capacity.ProviderPaused):
+            self.window.enter(104)
     def test_outage_opens_one_gate_no_diagnostics_persist(self):
         with patch.object(engine,'run',return_value=(1,'','API connection failed while sending request PRIVATE')) as call:
             for i in range(10):

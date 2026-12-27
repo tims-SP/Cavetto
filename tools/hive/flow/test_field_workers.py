@@ -1,17 +1,66 @@
 """Local field width is pinned to the declaration, including across restarts."""
 import json
+import os
+import select
+import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest import TestCase
+from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
 from cli import main
+import matrix
+import field_suite
 from field_suite import commands, node_result
 from graph import LIMIT, Halt
 from station import Registry, Plan, build
 
 
 class FieldWorkers(TestCase):
+    def test_sdk_build_has_its_own_budget_and_requires_a_single_completion(self):
+        self.assertEqual(field_suite.case_timeout('ts.app-sdk'), 960)
+        self.assertEqual(field_suite.case_timeout('ts.command-keys'), 245)
+        self.assertEqual(field_suite.case_timeout('node.sdk_build'), 245)
+        marker = "APP_SDK_ARCHIVE_PASS: init, install\n"
+        for text, code in [("", 0), (marker, 1), (marker, 124), (marker*2, 0), ("# "+marker, 0)]:
+            with self.subTest(code=code, text=text):
+                self.assertEqual(field_suite.script_result("ts.app-sdk", text, code)["verdict"], "failed")
+        self.assertEqual(field_suite.script_result("ts.app-sdk", marker, 0)["verdict"], "passed")
+        self.assertEqual(field_suite.script_result("ts.command-keys", "", 0)["verdict"], "passed")
+
+    @skipUnless(os.name == 'posix', 'requires POSIX process groups')
+    def test_timeout_closes_descendant_writers_before_sealing_a_receipt(self):
+        # A wrapper (npm) exits on termination, its script may still hold the log.
+        # Wait for the actual grandchild to write, independent of machine load.
+        script = ("import os, time\n"
+                  "if os.fork() == 0: print('ready', flush=True)\n"
+                  "time.sleep(12)")
+        read, write = os.pipe()
+        wait = subprocess.Popen.wait
+
+        def timeout_once(process, timeout=None):
+            if timeout == 42:
+                self.assertTrue(select.select([read], [], [], 6)[0])
+                self.assertEqual(os.read(read, 64), b'ready\n')
+                raise subprocess.TimeoutExpired(process.args, timeout)
+            return wait(process, timeout)
+
+        with os.fdopen(read, 'rb') as source:
+            with os.fdopen(write, 'wb') as sink, patch.object(subprocess.Popen, 'wait', timeout_once):
+                self.assertEqual(matrix.run_logged([sys.executable, '-c', script], cwd=Path.cwd(),
+                                                   out=sink, timeout=42), 124)
+            self.assertTrue(select.select([read], [], [], 3)[0], 'a descendant still owns the log')
+            self.assertEqual(source.read(1), b'')
+
+    def test_process_group_preserves_nonzero_exit_and_combined_log(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'result'
+            with path.open('xb') as out:
+                rc = matrix.run_logged([sys.executable, '-c', 'import sys; sys.stderr.write("test"); sys.exit(3)'],
+                                       cwd=tmp, out=out, timeout=15)
+            self.assertEqual((rc, path.read_bytes()), (3, b'test'))
+
     def test_node_receipts_require_tap_with_and_without_vm_modules(self):
         for case in ("web_file_drop", "web_startup"):
             with self.subTest(case=case):
@@ -23,6 +72,16 @@ class FieldWorkers(TestCase):
         self.assertEqual(node_result(tap, 0), dict(verdict="passed", tests=2, skips=0))
         self.assertEqual(node_result(tap, 1)["verdict"], "failed")
         self.assertEqual(node_result("ℹ tests 2\nℹ pass 2\n", 0)["verdict"], "failed")
+
+    def test_node_receipt_rejects_truncated_or_ambiguous_counters(self):
+        rows = ["# tests 3", "# pass 3", "# fail 0", "# cancelled 0", "# skipped 0", "# todo 0"]
+        for i in range(len(rows)):
+            with self.subTest(missing=rows[i]):
+                self.assertEqual(node_result("\n".join(rows[:i]+rows[i+1:]), 0)["verdict"], "failed")
+        for extra in ("# fail 1", "# pass 3", "# tests 42"):
+            with self.subTest(extra=extra):
+                self.assertEqual(node_result("\n".join([extra, *rows]), 0)["verdict"], "failed")
+        self.assertEqual(node_result("\r\n".join(rows), 0)["verdict"], "passed")
 
     def setUp(self):
         tmp = TemporaryDirectory()
