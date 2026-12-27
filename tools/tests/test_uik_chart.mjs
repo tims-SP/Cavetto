@@ -110,3 +110,43 @@ test("Chart point activation updates the readable selection and preserves canvas
   assert.equal(events[0].target, canvas);
   assert.equal(second.attrs.selected, true);
 });
+
+test("Chart updates geometry and selection by slot and rejects retired point clicks", () => {
+  const clicks = [];
+  const view = mount({ width: 120, height: 140, values: [100, 200], onClick: () => clicks.push("old") });
+  const canvas = view.node("chart-test");
+  const point = "chart-test-point-2";
+  const original = view.node(point);
+  const bars = () => Array.from(commands(view), bar => [bar.x, bar.h]);
+  assert.equal(view.click("chart-test"), true);
+  assert.equal(view.click(point), true);
+  view.update({
+    values: [0, 400, 200],
+    onClick: event => clicks.push([event.target.id, event.point]),
+  });
+  assert.deepEqual(bars(), [[50, 122], [88, 61]]);
+  assert.equal(view.node(point), original);
+  assert.equal(original.attrs.checked, true);
+  assert.equal(original.attrs.name, "Point 2: 400");
+  assert.equal(view.node("chart-test-selection").children[0].data, "Point 2: 400");
+  assert.equal(view.dispatch("chart-test", "click", { targetNodeId: canvas.id, point: [0, 139.75] }), true);
+  assert.deepEqual(clicks, ["old", [canvas.id, [0, 139.75]]]);
+  assert.equal(original.attrs.checked, true);
+
+  view.update({ values: [100, NaN, 200], onClick: undefined });
+  assert.deepEqual(bars(), [[12, 61], [88, 122]]);
+  assert.equal(view.node(point), undefined);
+  assert.equal(view.node("chart-test-selection"), undefined);
+  assert.equal(view.click("chart-test"), false);
+  view.update({ values: [0, 30] });
+  assert.deepEqual(bars(), [[50, 30]]);
+  const current = view.node(point);
+  assert.notEqual(current.id, original.id);
+  assert.equal(view.dispatch(point, "click", { targetNodeId: original.id }), false);
+  assert.equal(current.attrs.checked, false);
+  assert.equal(view.node("chart-test-selection"), undefined);
+  assert.equal(view.click(point), true);
+  assert.equal(current.attrs.checked, true);
+  assert.equal(view.node("chart-test-selection").attrs.name, "Point 2: 30");
+  assert.equal(clicks.length, 2);
+});

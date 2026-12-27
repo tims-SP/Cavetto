@@ -23,7 +23,7 @@ function mount() {
   context.__cavettoTick();
   function click(publicId) {
     ops.length = 0;
-    context.__cavettoDispatchEvent({ publicId, eventType: "click" });
+    assert.equal(context.__cavettoDispatchEvent({ publicId, eventType: "click" }), true, publicId);
     context.__cavettoTick();
   }
   function node(name) {
@@ -32,11 +32,12 @@ function mount() {
   function motion(kind) {
     return ops.filter(([op,, command]) => op === "motion" && command.op === kind);
   }
-  function remount(detached) {
+  function remount(...changes) {
     click("toggle");
     assert.ok(ops.some(([op,, child]) => op === "remove" && child === cache));
-    if (detached) {
-      click(detached);
+    for (const change of changes) {
+      if (change === undefined) continue;
+      click(change);
       assert.ok(!ops.some(([op]) => op === "motion"));
     }
     click("toggle");
@@ -80,6 +81,28 @@ test("a cached SharedElement respects opt-out and remains an explicit endpoint",
   assert.deepEqual(pairs(), [["thumb", "detail"]]);
   remount("auto");
   assert.deepEqual(pairs(), []);
+});
+
+test("hidden edits publish only the last shared endpoint declaration on each remount", () => {
+  const { node, motion, remount } = mount();
+  const detail = node("detail");
+  assert.ok(detail);
+  for (const [changes, automatic] of [
+    [["auto", "rename", "fade"], false],
+    [[], false],
+    [["auto", "fade", "auto"], false],
+    [["rename", "auto"], true],
+    [[], true],
+  ]) {
+    remount(...changes);
+    assert.equal(node("detail"), detail);
+    assert.deepEqual(motion("register_identity").map(([, id, { identity }]) =>
+      [id, identity.element_id, identity.shared_id]), [[detail, "detail", "photo"]]);
+    assert.deepEqual(motion("shared_transition").map(([, id, cmd]) =>
+      [id, cmd.shared_id, cmd.source_element_id, cmd.target_element_id]),
+      automatic ? [[detail, "photo", "thumb", "detail"]] : []);
+    assert.deepEqual(motion("submit_track"), []);
+  }
 });
 
 test("disposing a Solid owner still evicts its shared endpoint", () => {

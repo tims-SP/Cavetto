@@ -33,7 +33,7 @@ function fixture() {
   const dispatch = event => {const invoked=ctx.__cavettoDispatchEvent(event);ctx.__cavettoTick();return invoked;};
   const click = id => {assert.ok(get(id));assert.equal(dispatch({publicId:id,eventType:'click'}),true);return drain();};
   const numericId = id => mutations.findLast(op => op[0] === 'attr' && op[2] === 'id' && op[3] === id)?.[1];
-  return {ctx,get,text,drain,update,dispatch,click,numericId,warnings};
+  return {ctx,get,nodes,text,drain,update,dispatch,click,numericId,warnings};
 }
 
 test('same-key cloned replacement updates text and callback row without taking controlled selection', () => {
@@ -86,4 +86,36 @@ test('custom cell accessor observes same-key replacement and retires without orp
   f.update({rows:[{id:'next',name:'Recreated',revision:3}],custom:true});
   assert.equal(f.text(f.get('custom-cell')),'Recreated / 3');
   assert.deepEqual(f.warnings,[]);
+});
+
+test("reordering escaped row keys preserves live targets and rejects mismatched clicks", () => {
+  const f = fixture();
+  const zero = { id: 0, name: "Zero", revision: 1 };
+  const zeroNode = f.numericId("edges-row-0");
+  const retired = [f.numericId("edges-row-next")];
+  assert.ok(Number.isSafeInteger(zeroNode) && Number.isSafeInteger(retired[0]));
+  for (const [id, suffix, revision] of [
+    ["a/b", "a%2Fb", 2], ["a%2Fb", "a%252Fb", 3], ["a/b", "a%2Fb", 4],
+  ]) {
+    const row = { id, name: `Revision ${revision}`, revision };
+    const publicId = `edges-row-${suffix}`;
+    const first = revision % 2 === 0;
+    f.update({ rows: first ? [row, zero] : [zero, row], selected: 0 });
+    const order = f.nodes().map(node => node.attrs?.id).filter(key => key?.startsWith("edges-row-"));
+    assert.deepEqual(order, first ? [publicId, "edges-row-0"] : ["edges-row-0", publicId]);
+    assert.equal(f.numericId("edges-row-0"), zeroNode);
+    assert.equal(f.text(f.get(publicId)), row.name);
+    const current = f.numericId(publicId);
+    assert.ok(Number.isSafeInteger(current));
+    for (const targetNodeId of [...retired, zeroNode]) {
+      assert.equal(f.dispatch({ targetNodeId, publicId, eventType: "click" }), false);
+      assert.equal(f.drain(), null, `wrong target selected ${publicId}`);
+    }
+    assert.equal(f.dispatch({ targetNodeId: current, publicId, eventType: "click" }), true);
+    assert.deepEqual(f.drain(), { action: "select", id, row });
+    assert.equal(f.get("edges-row-0").attrs.selected, true);
+    assert.equal(f.get(publicId).attrs.selected, false);
+    retired.push(current);
+  }
+  assert.deepEqual(f.warnings, []);
 });

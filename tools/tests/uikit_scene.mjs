@@ -8,11 +8,16 @@ const { outputFiles: [bundle] } = await build({
   stdin: {
     contents: [
       'import { mount } from "./packages/cavetto-sdk/src/index.ts";',
-      'import { createComponent, createElement, setProp } from "./renderers/solid.ts";',
+      'import { createSignal } from "solid-js";',
+      'import { createComponent, createElement, mergeProps, setProp } from "./renderers/solid.ts";',
       'import { getRoot } from "./shared/scene.js";',
       'import * as kit from "./packages/ui-kit/solid/index.js";',
       'Object.assign(globalThis, { scene: getRoot, createElement, setProp });',
-      'mount(() => createComponent(kit[globalThis.control], globalThis.props));',
+      'mount(() => {',
+      '  const [props, setProps] = createSignal(globalThis.props);',
+      '  globalThis.updateProps = patch => setProps(current => ({ ...current, ...patch }));',
+      '  return createComponent(kit[globalThis.control], mergeProps(props));',
+      '});',
     ].join("\n"),
     resolveDir: process.cwd(),
   },
@@ -44,5 +49,9 @@ export function render(control, props, Clock = Date) {
     return accepted;
   }
   const click = id => dispatch(id, "click");
-  return { node, click, dispatch, createElement: ctx.createElement, setProp: ctx.setProp };
+  function update(patch) {
+    ctx.updateProps(patch);
+    ctx.__cavettoTick();
+  }
+  return { node, click, dispatch, update, createElement: ctx.createElement, setProp: ctx.setProp };
 }

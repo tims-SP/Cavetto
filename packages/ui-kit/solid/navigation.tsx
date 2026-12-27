@@ -148,7 +148,8 @@ export function Carousel(props: CarouselProps) {
     }
   }
   return (
-    <row id={state.id()} name={props.name ?? (state.zh() ? "轮播" : "Carousel")} align="center" gap={8}>
+    <row id={state.id()} name={props.name ?? (state.zh() ? "轮播" : "Carousel")}
+      disabled={props.disabled} align="center" gap={8}>
       <Step state={state} options={props} step={-1} names={["Previous slide", "上一项"]} />
       <panel id={state.id() + "-content"} flex={1} minWidth={0} name={position()} clip={true}
         data-drag-axis={dragTarget().previous || dragTarget().next ? "horizontal" : undefined} onDrag={drag}>

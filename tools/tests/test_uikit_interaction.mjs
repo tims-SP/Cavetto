@@ -116,6 +116,27 @@ for (const kind of ["Pagination", "Carousel"]) {
     assert.equal(page ? display.children[0].data : display.children[0].children[0].children[0].data,
       page ? "Invalid page" : "Invalid slide");
   }
+  {
+    const calls = [];
+    const view = render(kind, {
+      id, ...controls, [controlKey]: first + 1, [callback]: value => calls.push(["old", value]),
+    });
+    const next = view.node("notes-next");
+    assert.equal(view.click("notes-next"), true);
+    check(view, first + 1);
+    view.update({ disabled: true, [callback]: value => calls.push(["current", value]) });
+    for (const action of ["notes-prev", "notes-next"]) {
+      assert.equal(view.node(action).attrs.disabled, true);
+      assert.equal(view.click(action), false);
+    }
+    assert.deepEqual(calls, [["old", first + 2]]);
+    view.update({ disabled: false, [controlKey]: first });
+    check(view, first);
+    assert.equal(view.node("notes-next"), next);
+    assert.equal(view.click("notes-next"), true);
+    assert.deepEqual(calls, [["old", first + 2], ["current", first + 1]]);
+    check(view, first);
+  }
   for (const settings of [
     page ? { totalPages: 0 } : { items: [] },
     { ...controls, disabled: true },
@@ -175,6 +196,49 @@ function capturedDrag(view, id, phase, x = 0, extra = {}) {
   capturedDrag(view, id, "end", 80);
   assert.equal(content.attrs.name, "Slide 1 / 2");
   assert.deepEqual(events, [1, 0]);
+}
+
+{
+  const actions = [];
+  const view = render("Carousel", { id: "gallery", onIndexChange: index => actions.push(index) });
+  function slide(label) {
+    const button = view.createElement("button");
+    view.setProp(button, "id", "slide-action");
+    view.setProp(button, "onClick", () => actions.push(label));
+    return button;
+  }
+  const old = slide("old");
+  const content = "gallery-content";
+  view.update({ items: [old, "second"] });
+  assert.equal(view.click("slide-action"), true);
+  capturedDrag(view, content, "start");
+  capturedDrag(view, content, "move", -80);
+  assert.equal(view.node(content).children[0].attrs.transform2d.translateX, -80);
+  view.update({ disabled: true });
+  assert.equal(view.node(content).children[0].attrs.transform2d, undefined);
+  assert.equal(view.node("slide-action"), old);
+  assert.equal(view.click("slide-action"), false, "disabled carousel must block actions inside the current slide");
+  assert.equal(capturedDrag(view, content, "move", -100), false);
+  assert.deepEqual(actions, ["old"]);
+  const current = slide("current");
+  view.update({ items: [current, "second"] });
+  assert.equal(view.node("slide-action"), current);
+  assert.equal(view.click("slide-action"), false);
+  view.update({ disabled: false });
+  assert.equal(capturedDrag(view, content, "end", -80), true);
+  assert.equal(view.node("slide-action"), current, "a stale release cannot advance the new collection");
+  assert.equal(view.dispatch("slide-action", "click", { targetNodeId: old.id }), false);
+  assert.equal(view.click("slide-action"), true);
+  assert.deepEqual(actions, ["old", "current"]);
+
+  capturedDrag(view, content, "start", 0, { gesture: "fresh" });
+  capturedDrag(view, content, "end", -80, { gesture: "fresh" });
+  assert.equal(view.node("slide-action"), undefined);
+  assert.deepEqual(actions, ["old", "current", 1]);
+  view.update({ items: [current] });
+  assert.equal(view.click("gallery-next"), false);
+  assert.equal(view.click("slide-action"), true, "a single slide can still contain actions");
+  assert.deepEqual(actions, ["old", "current", 1, "current"]);
 }
 
 for (const disabled of [false, true]) {
