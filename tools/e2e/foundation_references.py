@@ -1,6 +1,7 @@
 """Exercise last-known content, navigation cancellation and damaged Shell settings."""
 import hashlib
 import json
+import math
 
 
 def invalid_selection(page, library, storage, backend):
@@ -45,25 +46,42 @@ def invalid_selection(page, library, storage, backend):
     }""", [library, backend])
 
 
-def check_unavailable_article(node, dispatch_click):
+def check_unavailable_article(node, dispatch_click, *, by_point=False):
     assert node("board-title")["name"] == "Article unavailable"
     assert node("read-unavailable")["name"] == (
         "Reopen the original feed in Reader to read or save this article again."
     )
     button = node("save-as")
     assert button["states"]["enabled"] is False, button
-    result = dispatch_click("save-as", button)
-    assert result["requestedTarget"] == "save-as" and result["route"] == "host_input", result
+    if by_point:
+        # Native Rune excludes disabled controls from interactive ID hits.
+        # Click the painted center and require the Host to echo that exact location.
+        bounds = button["bounds"]
+        assert bounds["coordinateSpace"] == "window-logical", bounds
+        center = [bounds["x"] + bounds["width"] / 2, bounds["y"] + bounds["height"] / 2]
+        result = dispatch_click("save-as", button, point=center)
+        assert result["requestedTarget"] is None and result["routedNodeId"] is None, result
+        point = result["resolvedPoint"]
+        assert isinstance(point, list) and len(point) == 2, result
+        assert all(type(v) in (int, float) and math.isclose(v, c, abs_tol=0.001, rel_tol=0)
+                   for v, c in zip(point, center)), result
+    else:
+        result = dispatch_click("save-as", button)
+        assert result["requestedTarget"] == "save-as", result
+    assert result["route"] == "host_input", result
     assert result["eventDispatched"] is True and result["routedPublicId"] is None, result
     assert result["listenerInvoked"] is False and result["sceneCommitted"] is False, result
-    return {key: result[key] for key in (
+    keys = (
         "requestedTarget", "route", "sceneRevision", "eventDispatched", "routedPublicId",
         "listenerInvoked", "sceneCommitted",
-    )}
+    )
+    if by_point:
+        keys += ("resolvedPoint", "routedNodeId")
+    return {key: result[key] for key in keys}
 
 
 def verify_references(host, feed, storage, click, node, query, capture, read_file,
-                      receipt, until, no_files, damage_skin, dispatch_click):
+                      receipt, until, no_files, damage_skin, dispatch_click, *, native):
     # Same title and link. Only the second paragraph changes.
     title = "Project log"
     link = "https://example.org/issue"
@@ -119,7 +137,7 @@ def verify_references(host, feed, storage, click, node, query, capture, read_fil
         check_reader(1)
         assert node("skin-switch")["name"] == "Sidebar"
         click("nav-board")
-        rejected_click = check_unavailable_article(node, dispatch_click)
+        rejected_click = check_unavailable_article(node, dispatch_click, by_point=native)
         assert not query("picker-title") and not query("save-documents")
         assert read_file(files[0]) == texts[0]
         capture("ref-stale")

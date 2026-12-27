@@ -47,6 +47,23 @@ def until(check, timeout=10):
     raise TimeoutError(f"Condition not satisfied: {check}")
 
 
+def reveal_cleanup(cli, query, before_y):
+    """Expose a fully clipped Files action without treating an absent control as clipped."""
+    button = until(lambda: query("storage-cleanup-caches"))
+    if button.get("bounds"):
+        return None
+    # The center belongs to the mounted app. The left padding belongs to
+    # Shell's scroll viewport, which must handle the input and paint a frame.
+    result = cli("act", "app-surface", "--anchor", "left", "--action", "scroll",
+                 "--value", "[0,-180]")["outcome"]
+    assert result["requestedTarget"] == result["routedPublicId"] == "app-surface", result
+    assert result["route"] == "host_input" and result["eventDispatched"] is True, result
+    assert result["frameChanged"] is True, result
+    bounds = until(lambda: (query("storage-sync-status") or {}).get("bounds"))
+    assert bounds["y"] < before_y, (before_y, bounds)
+    return {"before_y": before_y, "after_y": bounds["y"]}
+
+
 def verify(args, env, root, browser=None, *, driver=None):
     env = control_env(base=env)
     web_listen = "127.0.0.1:0"
@@ -154,11 +171,12 @@ def verify(args, env, root, browser=None, *, driver=None):
                 return hit["bounds"]["width"]
         indicators[name] = until(settled)
 
-    def dispatch_click(name, control):
+    def dispatch_click(name, control, *, point=None):
         bounds = control["bounds"]
         assert bounds["y"] >= 0 and bounds["y"] + bounds["height"] <= args.height, (name, bounds)
         started = time.monotonic()
-        result = cli("act", name, "--action", "click")["outcome"]
+        locator = [name] if point is None else ["--point", f"{point[0]},{point[1]}"]
+        result = cli("act", *locator, "--action", "click")["outcome"]
         input_times.append(round(1000 * (time.monotonic() - started), 2))
         trace.append([name, result["sceneRevision"]])
         return result
@@ -450,7 +468,7 @@ def verify(args, env, root, browser=None, *, driver=None):
 
         references = verify_references(checked_host, args.feed, storage, click, node, query,
                                        capture, read_file, receipt, until, no_files, damage_skin,
-                                       dispatch_click)
+                                       dispatch_click, native=not browser)
         assert len(targets) == 3 and all(t == targets[0] for t in targets)
         assert targets[0]["framework"] == "foundation"
         report = {"engine":"spidermonkey", "engine_checks":engine_checks, "platform":platform, "actions":trace,
@@ -746,11 +764,13 @@ def verify(args, env, root, browser=None, *, driver=None):
             storage_summary_node = until(lambda: query("storage-spaces-summary"))
             storage_payload = json.loads(storage_summary_node["value"])
             assert storage_payload["host_directory_sync_supported"] is False, storage_payload
-            assert "Unsupported" in node("storage-sync-status")["name"]
+            sync_status = node("storage-sync-status")
+            assert "Unsupported" in sync_status["name"]
             if not browser:
                 rpc_usage = cli("storage", "usage")
                 assert rpc_usage["host_directory_sync_supported"] is False, rpc_usage
                 assert rpc_usage["cavetto_home"]["file_count"] >= 2, rpc_usage
+                cache_scroll = reveal_cleanup(cli, query, sync_status["bounds"]["y"])
                 cleanup_btn = node("storage-cleanup-caches")
                 if cleanup_btn["bounds"]["y"] + cleanup_btn["bounds"]["height"] <= args.height:
                     click("storage-cleanup-caches")
@@ -761,6 +781,8 @@ def verify(args, env, root, browser=None, *, driver=None):
                     cleaned = cli("storage", "cleanup", "--scope", "all_caches")
                     assert cleaned["cavetto_home_untouched"] is True, cleaned
                     cache_cleanup = "cli"
+                assert read_file(file) == preserved
+                assert read_file(storage / archive["file"]) == contents
                 sync_proc = subprocess.run(
                     [args.cli, "--ready-file", ready, "storage", "sync-status"],
                     text=True, capture_output=True, timeout=15, env=env,
@@ -788,6 +810,8 @@ def verify(args, env, root, browser=None, *, driver=None):
         report["node_selection"] = selected[0].split(",")
     if not device and not browser:
         report["cache_cleanup"] = cache_cleanup
+        if cache_scroll:
+            report["cache_scroll"] = cache_scroll
     if access:
         report["provider_access"] = access
         report["native_recovery"] = native_recovery
