@@ -40,5 +40,9 @@ log = "0.4"
 ring = "0.17"
 image = { version = "0.25", default-features = false, features = ["png"] }
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# Match the desktop picker even when the test command omits cavetto-dev-host.
+cavetto-capability-gateway = { path = "../cavetto-capability-gateway", features = ["linux-file-portal"] }
+
 [lints]
 workspace = true

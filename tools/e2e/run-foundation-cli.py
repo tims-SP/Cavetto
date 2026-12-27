@@ -154,15 +154,19 @@ def verify(args, env, root, browser=None, *, driver=None):
                 return hit["bounds"]["width"]
         indicators[name] = until(settled)
 
-    def click(name):
-        bounds = node(name)["bounds"]
+    def dispatch_click(name, control):
+        bounds = control["bounds"]
         assert bounds["y"] >= 0 and bounds["y"] + bounds["height"] <= args.height, (name, bounds)
         started = time.monotonic()
         result = cli("act", name, "--action", "click")["outcome"]
         input_times.append(round(1000 * (time.monotonic() - started), 2))
+        trace.append([name, result["sceneRevision"]])
+        return result
+
+    def click(name):
+        result = dispatch_click(name, node(name))
         assert result["routedPublicId"] == name and result["route"] == "host_input", result
         assert result["listenerInvoked"] and result["sceneCommitted"], result
-        trace.append([name, result["sceneRevision"]])
         if session:
             session.routed(result, input_times[-1])
         return result
@@ -445,7 +449,8 @@ def verify(args, env, root, browser=None, *, driver=None):
             invalid_selection(page, library, storage, boots[-1]["storage"] if browser else None)
 
         references = verify_references(checked_host, args.feed, storage, click, node, query,
-                                       capture, read_file, receipt, until, no_files, damage_skin)
+                                       capture, read_file, receipt, until, no_files, damage_skin,
+                                       dispatch_click)
         assert len(targets) == 3 and all(t == targets[0] for t in targets)
         assert targets[0]["framework"] == "foundation"
         report = {"engine":"spidermonkey", "engine_checks":engine_checks, "platform":platform, "actions":trace,

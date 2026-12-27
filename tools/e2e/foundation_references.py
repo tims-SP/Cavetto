@@ -45,8 +45,25 @@ def invalid_selection(page, library, storage, backend):
     }""", [library, backend])
 
 
+def check_unavailable_article(node, dispatch_click):
+    assert node("board-title")["name"] == "Article unavailable"
+    assert node("read-unavailable")["name"] == (
+        "Reopen the original feed in Reader to read or save this article again."
+    )
+    button = node("save-as")
+    assert button["states"]["enabled"] is False, button
+    result = dispatch_click("save-as", button)
+    assert result["requestedTarget"] == "save-as" and result["route"] == "host_input", result
+    assert result["eventDispatched"] is True and result["routedPublicId"] is None, result
+    assert result["listenerInvoked"] is False and result["sceneCommitted"] is False, result
+    return {key: result[key] for key in (
+        "requestedTarget", "route", "sceneRevision", "eventDispatched", "routedPublicId",
+        "listenerInvoked", "sceneCommitted",
+    )}
+
+
 def verify_references(host, feed, storage, click, node, query, capture, read_file,
-                      receipt, until, no_files, damage_skin):
+                      receipt, until, no_files, damage_skin, dispatch_click):
     # Same title and link. Only the second paragraph changes.
     title = "Project log"
     link = "https://example.org/issue"
@@ -102,9 +119,7 @@ def verify_references(host, feed, storage, click, node, query, capture, read_fil
         check_reader(1)
         assert node("skin-switch")["name"] == "Sidebar"
         click("nav-board")
-        assert node("board-title")["name"] == "Article unavailable"
-        click("save-as")
-        assert node("shell-status")["name"] == "Source changed or missing. Reopen the article in Reader."
+        rejected_click = check_unavailable_article(node, dispatch_click)
         assert not query("picker-title") and not query("save-documents")
         assert read_file(files[0]) == texts[0]
         capture("ref-stale")
@@ -134,4 +149,4 @@ def verify_references(host, feed, storage, click, node, query, capture, read_fil
         capture("ref-retained")
     return {"receipts":saved, "same_title_and_link":True, "deduplicated":True,
             "abandoned_picker":"cancelled", "invalid_skin":"default",
-            "stale_reference":"denied", "remaining_exports":2}
+            "stale_reference":"denied", "rejected_click":rejected_click, "remaining_exports":2}

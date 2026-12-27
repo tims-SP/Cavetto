@@ -1,7 +1,10 @@
-// Spec: docs/product/features/FTR-ECO-003-article-save.md. Host action and projection only.
+// Spec: docs/product/features/FTR-ECO-003-article-save.md. Web Host and Shell mutations.
 import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
+import {mkdtempSync, readFileSync, rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
 import vm from "node:vm";
+import {buildApplication} from "../app-build.mjs";
 import {BoardList} from "../../apps/foundation/board-list.ts";
 import {changeBoardDocument} from "../../apps/foundation/board-document.ts";
 import {BuiltinAccess} from "../../platforms/web/cavetto-builtin-access.js";
@@ -54,6 +57,56 @@ vm.runInNewContext('"use strict";\n' +
   functions("async function changeBoard(", "async function boardPageContext(") +
   functions("async function providerPayload(", "async function saveHome(") +
   functions("function cancel(", "async function applyImages("), scope);
+
+// A delayed request cannot save changed content under the original reference.
+const originalEntry = scope.entries.get(first);
+scope.entries.delete(first);
+await scope.apply(2, {action: "save_as", id: first});
+assert.equal(scope.status, "Source changed or missing. Reopen the article in Reader.");
+assert.equal(scope.picker, null);
+assert.equal(scope.task, null);
+assert.equal(scope.receipt, null);
+await checkShellRejection(scope.status);
+scope.entries.set(first, originalEntry);
+
+// Pass the rejected request through Web publish and the compiled Shell. Only
+// the other surfaces and their platform services are absent from this test.
+async function checkShellRejection(status) {
+  const folder = mkdtempSync(join(tmpdir(), "board-shell-"));
+  try {
+    const output = join(folder, "shell.js");
+    await buildApplication({entry:"apps/foundation/shell.tsx", output,
+      artifactId:"shell:release", framework:"shell", profile:"release"});
+    const ops = [];
+    const shell = {console, setTimeout, clearTimeout, queueMicrotask,
+      cavettoEmit: batch => ops.push(...JSON.parse(batch))};
+    vm.runInNewContext(readFileSync(output, "utf8"), shell);
+    const host = {
+      status, active:2, skin:"columns", section:"home", VALID_SKINS:new Set(["columns"]),
+      NAMES:roles, vms:[{initial:{}, nodes:0}, {}, {nodes:0}], manifests:[{}],
+      observe() {}, stopped:() => false, companionFor:() => null,
+      boardEditing:null, player:{stop() {}}, filesFrame:null, imagesVisible:() => false,
+      imageSharing:null, providerPayload:() => null, liveFilesBoard:() => false,
+      boardItemProjection:payload => payload, failedProviders:() => [], recent:[],
+      shellFor:() => "shell", workspace:false, changes:[], revision:0,
+      videoCatalog:null, lastOfferFrame:null, library:{},
+      async state(index, value) {
+        assert.equal(index, 0);
+        shell.__cavettoReceive({type:"state", value});
+        await shell.__cavettoTick();
+      },
+    };
+    vm.runInNewContext(functions("async function publish(layout", "function cancel("), host);
+    await host.publish();
+    const label = ops.find(([op,, key, value]) =>
+      op === "attr" && key === "id" && value === "shell-status")[1];
+    const text = ops.find(([op, parent]) => op === "insert" && parent === label)[2];
+    assert.deepEqual(ops.findLast(([op, id]) => op === "text" && id === text),
+      ["text", text, "Source changed or missing. Reopen the article in Reader."]);
+  } finally {
+    rmSync(folder, {recursive:true, force:true});
+  }
+}
 
 async function save(id) {
   scope.boardView = model.project(document, {

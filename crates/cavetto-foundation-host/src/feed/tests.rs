@@ -78,6 +78,12 @@ fn replacing_a_feed_requires_a_verified_copy_and_retires_only_obsolete_reference
         "Article unavailable"
     );
     assert_ne!(app.articles[0].id, old_id);
+    // A request issued before the source changed can still arrive after the
+    // Board disables the button. The host must reject it independently.
+    app.apply(&mut rt, BOARD, crate::Action::SaveAs { id: old_id.clone() })?;
+    assert_eq!(app.status, "Source changed or missing. Reopen the article in Reader.");
+    assert!(app.picker.is_none());
+    assert!(!app.saving());
     app.replace_feed(ONE)?;
     assert_eq!(
         app.provider_payload(BOARD)?.unwrap()["items"][0]["title"],
@@ -322,6 +328,20 @@ fn release_atom_retry_keeps_the_selected_page_and_collection() -> Result<(), Str
     press(&mut restored, &mut rt, "nav-board")?;
     press(&mut restored, &mut rt, "board-read")?;
     assert_eq!(body(&restored), "End");
+    // A late SaveAs for the previous revision must reach the real Shell as
+    // a rejection even though the current Board cannot issue it anymore.
+    restored.replace_feed(TWO)?;
+    restored.refresh_connections(&mut rt)?;
+    restored.publish(&mut rt)?;
+    restored.open_app(BOARD)?;
+    restored.apply(&mut rt, BOARD, crate::Action::SaveAs { id })?;
+    restored.publish(&mut rt)?;
+    let scene = restored.scene();
+    assert_eq!(
+        scene.text_content(scene.find_by_public_id("shell-status").unwrap()),
+        "Source changed or missing. Reopen the article in Reader."
+    );
+    assert!(scene.find_by_public_id("picker-title").is_none());
     restored.close(&mut rt);
     Ok(())
 }
@@ -1034,6 +1054,36 @@ fn save_busy_projection_preserves_source_and_permission() -> Result<(), String> 
 #[test]
 #[cfg(target_os = "linux")]
 fn native_feed_selection_does_not_require_provider_management_ui() -> Result<(), String> {
+    // Linux discovers picker routes from process-wide settings. Use a fresh process
+    // for each configuration so parallel tests keep their own desktop environment.
+    const ROUTE: &str = "CAVETTO_TEST_READER_PICKER_ROUTE";
+    let Ok(route) = std::env::var(ROUTE) else {
+        let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+        const TEST: &str = "feed::tests::native_feed_selection_does_not_require_provider_management_ui";
+        for route in ["desktop", "headless"] {
+            let mut child = std::process::Command::new(&exe);
+            child
+                .args(["--exact", TEST, "--nocapture"])
+                .env(ROUTE, route)
+                .env_remove("DISPLAY")
+                .env_remove("WAYLAND_DISPLAY")
+                .env_remove("DBUS_SESSION_BUS_ADDRESS");
+            if route == "desktop" {
+                // Only query route availability. No dialog is opened.
+                child
+                    .env("DISPLAY", ":99")
+                    .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null");
+            }
+            let output = child.output().map_err(|error| error.to_string())?;
+            assert!(
+                output.status.success()
+                    && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+                "{route}: {output:?}"
+            );
+        }
+        return Ok(());
+    };
+    assert!(matches!(route.as_str(), "desktop" | "headless"));
     let dir = tempfile::tempdir().unwrap();
     let spaces = StorageSpaces::unified(dir.path());
     let mut rt = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
@@ -1045,7 +1095,17 @@ fn native_feed_selection_does_not_require_provider_management_ui() -> Result<(),
         file_picker_available: true,
         ..Default::default()
     })?;
-    assert!(app.core.library_support(&app.apps[&READER].subject).map_err(|error| format!("{error:?}"))?.select_file);
+    let support = app
+        .core
+        .library_support(&app.apps[&READER].subject)
+        .map_err(|error| format!("{error:?}"))?;
+    if route == "headless" {
+        assert!(!support.select_file);
+        assert_eq!(app.feed_state()["canOpen"], false);
+        assert!(!app.accepts_feed_intent(&Intent::Open));
+        return Ok(());
+    }
+    assert!(support.select_file);
     assert_eq!(app.feed_state()["canOpen"], true);
     assert!(app.accepts_feed_intent(&Intent::Open));
     assert!(!app.can_upgrade_reader());
