@@ -102,10 +102,15 @@ fn source_tree(
     scene: &Scene,
     item: &SceneNode,
     depth: usize,
-    covered: &mut BTreeSet<u64>,
+    covered: &BTreeSet<u64>,
+    pending: &mut BTreeSet<u64>,
 ) -> Result<(), &'static str> {
     // At most one extra rendering of any Scene node in a single frame.
-    if depth > 128 || item.id > u64::from(u32::MAX) || !covered.insert(item.id) {
+    if depth > 128
+        || item.id > u64::from(u32::MAX)
+        || covered.contains(&item.id)
+        || !pending.insert(item.id)
+    {
         return Err("nested, repeated or mounted proxy content");
     }
     let category = NodeCategory::from_node(&item.kind, &item.name);
@@ -132,6 +137,7 @@ fn source_tree(
             scene.node(*child).ok_or("missing proxy child")?,
             depth + 1,
             covered,
+            pending,
         )?;
     }
     Ok(())
@@ -161,12 +167,16 @@ fn project(
     {
         return Err("live transition needs two visible, distinct layout endpoints");
     }
+    // A rejected subtree must not reserve nodes for the rest of this frame.
+    let mut pending = BTreeSet::new();
     source_tree(
         scene,
         scene.node(source).ok_or("missing source")?,
         0,
         covered,
+        &mut pending,
     )?;
+    covered.extend(pending);
     Ok(Layer {
         source,
         rect,

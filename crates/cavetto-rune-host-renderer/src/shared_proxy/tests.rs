@@ -394,3 +394,121 @@ fn a_new_transition_uses_the_current_parent_inset_after_layout_moves() {
         assert_eq!(rt.state.drawn_live_proxies(), 0);
     }
 }
+
+#[test]
+fn rejected_parent_does_not_reserve_an_independent_child_projection() {
+    let (mut rt, _) = build();
+    draw(
+        &mut rt,
+        0.,
+        &[
+            json!(["attr", 5, "id", "mark"]),
+            json!(["attr", 5, "sharedId", "icon"]),
+            json!(["create", 6, "element", "panel", ""]),
+            json!(["attr", 6, "id", "enlarged"]),
+            json!(["attr", 6, "sharedId", "icon"]),
+            json!(["attr", 6, "width", 24]),
+            json!(["attr", 6, "height", 24]),
+            json!(["insert", 4, 6, null]),
+            // The parent is ineligible, but the green mark has no editor.
+            json!(["create", 7, "element", "input", ""]),
+            json!(["insert", 3, 7, null]),
+        ],
+    );
+    let mut child = transition("mark", "enlarged");
+    child[2]["shared_id"] = json!("icon");
+    child[2]["session_id"] = json!("zoom");
+    let image = draw(
+        &mut rt,
+        80.,
+        &[transition("thumb", "detail"), child.clone()],
+    );
+    let motion = rt.state.motion();
+    let domain = motion.lock();
+    assert_eq!(domain.sessions["move"].status, SessionStatus::Evicted);
+    assert_eq!(rt.state.drawn_live_proxies(), 1, "{:?}", domain.diagnostics);
+    assert_eq!(domain.diagnostics.len(), 1);
+    let rect = domain.sessions["zoom"].proxy.as_ref().unwrap().bounds;
+    let x = rect.x.round() as usize + 6;
+    assert!((49..228).contains(&x));
+    assert_eq!(pixel(&image, x, 26), [0, 255, 0]);
+    drop(domain);
+
+    // Once the parent is eligible, the child cannot be copied a second time.
+    draw(
+        &mut rt,
+        0.,
+        &[
+            json!(["remove", 3, 7]),
+            transition("thumb", "detail"),
+            child,
+        ],
+    );
+    let domain = motion.lock();
+    assert_eq!(rt.state.drawn_live_proxies(), 1);
+    assert_eq!(domain.sessions["zoom"].status, SessionStatus::Evicted);
+    assert!(domain.sessions["move"].proxy.is_some());
+}
+
+#[test]
+fn moving_parent_keeps_a_partly_visible_proxy_at_its_window_sample() {
+    thread_local! {
+        static TOP: std::cell::Cell<f32> = const { std::cell::Cell::new(16.) };
+    }
+    fn inset(view: &RuneView, cx: &mut rune::Cx<RuneView>) -> El {
+        col()
+            .w_full()
+            .h_full()
+            .pt(TOP.get())
+            .child(crate::view(view, cx).size(320., 100.))
+    }
+    let (mut rt, clicks) = build_in(inset, (320., 116.));
+    draw(
+        &mut rt,
+        0.,
+        &[json!(["attr", 3, "top", 76]), json!(["attr", 4, "top", 76])],
+    );
+    draw(&mut rt, 80., &[transition("thumb", "detail")]);
+    let sample = rt.state.motion().lock().sessions["move"]
+        .proxy
+        .as_ref()
+        .unwrap()
+        .bounds;
+    assert_eq!((sample.y, sample.height), (92., 48.));
+    let x = sample.x.round() as usize + 6;
+    assert!((49..228).contains(&x));
+    for top in [8., 16.] {
+        TOP.set(top);
+        let image = draw(&mut rt, 0., &[]);
+        assert_eq!(surface_origin(&rt), [0., top]);
+        assert_eq!(rt.state.drawn_live_proxies(), 1);
+        let layer = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref().is_some_and(|key| key.starts_with(PREFIX)))
+            .unwrap();
+        for (actual, expected) in
+            layer
+                .rect
+                .into_iter()
+                .zip([sample.x, sample.y, sample.width, sample.height])
+        {
+            assert!((actual - expected).abs() < 1., "{actual} != {expected}");
+        }
+        assert_eq!(
+            rt.state.shared.0.lock().painted_bounds[&3].height,
+            116. - top - 76.
+        );
+        assert_eq!(pixel(&image, x, 86 - top as usize), [255; 3]);
+        assert_eq!(pixel(&image, x, 106 - top as usize), [255, 0, 0]);
+        rt.pointer_down(x as f32, 106.);
+        rt.pointer_up(x as f32, 106.);
+        rt.frame(0.);
+        assert_eq!(
+            std::mem::take(&mut *clicks.0.lock()),
+            [(2, EventPhase::Target)]
+        );
+    }
+    draw(&mut rt, 2000., &[]);
+    assert_eq!(rt.state.drawn_live_proxies(), 0);
+}

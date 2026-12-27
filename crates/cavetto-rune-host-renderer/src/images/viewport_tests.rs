@@ -381,3 +381,64 @@ fn rapidly_reversed_pressure_skips_the_abandoned_reservation() {
         .0
         .is_ready());
 }
+
+#[test]
+fn unmount_before_retry_releases_the_reservation_to_the_returning_row() {
+    const ROWS: usize = MAX_IMAGES + 32;
+    const PAGE: usize = 4;
+    let scene = gallery(ROWS, 2);
+    let mut moving = runtime(scene.clone());
+    let mut pinned = runtime(scene);
+    settle(&mut pinned);
+    settle(&mut moving);
+    // Stop at the first eviction, before the retry can claim the slots.
+    for _ in (PAGE..ROWS).step_by(PAGE) {
+        moving.wheel(12., 12., -(PAGE as f32) * 24.);
+        moving.frame(0.);
+        frame_drawn(&moving);
+        if moving.state.images.retry.get() {
+            break;
+        }
+        settle(&mut moving);
+    }
+    let images = &moving.state.images;
+    assert!(images.retry.get());
+    assert!(!images.entries.borrow().contains_key(&3));
+    let mut changes: Vec<_> = images
+        .priority
+        .borrow()
+        .iter()
+        .map(|id| json!(["remove", 2, id]))
+        .collect();
+    assert!(!changes.is_empty());
+    changes.push(json!(["attr", 2, "itemCount", ROWS - changes.len()]));
+    changes.push(json!(["attr", 3, "src", row_source(203, 2)]));
+    moving.update(|state, tx| {
+        state.shared.0.lock().scene.apply_batch(&changes).unwrap();
+        assert!(state.refresh(false));
+        tx.instant();
+    });
+    moving.wheel(12., 12., ROWS as f32 * 24.);
+    moving.frame(0.);
+    // Check the first returning layout before a later redraw can hide a miss.
+    let images = &moving.state.images;
+    assert!(images
+        .entries
+        .borrow()
+        .get(&3)
+        .is_some_and(|e| e.raster.is_some()));
+    assert!(!images.retry.get());
+    for (rt, blue) in [(&mut moving, 203), (&mut pinned, 0)] {
+        settle(rt);
+        assert_eq!(
+            rt.state.virtual_list_stats()[0]["visible"]["start"],
+            json!(0)
+        );
+        let frame = rt.capture_subtree_pixels("cavetto-surface").unwrap();
+        assert_eq!(pixel(&frame.rgba()), &[234, 18, blue, 255]);
+        let entries = rt.state.images.entries.borrow();
+        assert!(entries.len() <= MAX_IMAGES);
+        assert!(entries.values().map(|e| e.bytes).sum::<usize>() <= MAX_BYTES * 2);
+        assert!(entries.values().map(|e| e.pixels).sum::<u64>() <= MAX_PIXELS * 2);
+    }
+}

@@ -163,6 +163,8 @@ impl Painter {
             || !sigma.is_finite()
             || sigma <= 0.
             || sigma > MAX_SIGMA
+            // An unrepresentable kernel must not spend a later layer's budget.
+            || narrow_weight(sigma * sigma) == 0
             || w == 0
             || h == 0
         {
@@ -207,6 +209,10 @@ impl Painter {
     }
 }
 
+fn narrow_weight(variance: f32) -> u32 {
+    (variance * 0.5 * 65_536.).round() as u32
+}
+
 // Three separable box filters approximate a Gaussian. Each axis of a
 // discrete box with radius r has variance r*(r+1)/3. Distribute the target
 // variance over the two nearest radii. All channels remain premultiplied.
@@ -218,7 +224,7 @@ fn filter(pixels: &mut [Pixel], scratch: &mut [Pixel], w: usize, h: usize, sigma
     if low == 0. && larger == 0 {
         // A whole-pixel box would over-blur a subpixel transition. Use a
         // three-tap kernel with the requested variance on each axis.
-        let weight = (variance * 0.5 * 65536.).round() as u32;
+        let weight = narrow_weight(variance);
         if weight == 0 {
             return false;
         }
@@ -392,5 +398,83 @@ mod tests {
             (painter.pixels.capacity(), painter.scratch.capacity()),
             (0, 0)
         );
+    }
+
+    #[test]
+    fn isolated_slots_share_the_budget_and_preserve_unfiltered_pixels() {
+        use rune::{col, render::cpu_boot, Color, Env, Runtime};
+
+        let mut rt = Runtime::new(
+            (
+                Filters {
+                    attached: true,
+                    ..Default::default()
+                },
+                1.0_f32,
+            ),
+            |(filters, sigma), _| {
+                filters.reset();
+                let mut root = col().w_full().h_full().fill(Color::srgb(0x00ff00));
+                for (x, blur) in [(6., *sigma), (38., 1.), (70., 1.)] {
+                    let card = col()
+                        .absolute(x, 6.)
+                        .size(20., 20.)
+                        .fill(Color::srgb(0xff0000))
+                        .child(col().size(10., 20.).fill(Color::srgb(0x0000ff)));
+                    root = root.child(filters.blur(card, blur, true, None, None));
+                }
+                root
+            },
+            (96., 32.),
+            Env::new(false, 1.),
+        );
+        rt.set_renderer_kind(rune::RendererKind::Cpu);
+        let mut painter = Painter::default();
+        let mut paint = |sigma: f32, mut available: usize| {
+            rt.update(|state, tx| {
+                state.1 = sigma;
+                tx.instant();
+            });
+            rt.frame(0.);
+            let buffers = rt.paint_buffers_mut();
+            let scene = cpu_boot::Scene::new(
+                buffers.instances,
+                buffers.atlas,
+                buffers.images,
+                (96, 32),
+                [0.; 4],
+            );
+            let mut pixels = vec![[0; 4]; 96 * 32];
+            let mut target = cpu_boot::Target::new(pixels.as_flattened_mut(), 96, 32);
+            let mut draws = Vec::new();
+            cpu_boot::paint_with(&scene, &mut target, 1, &mut |site| {
+                assert_eq!(site.mark, CONTENT_BLUR);
+                draws.push(painter.blur(site, &mut available));
+            })
+            .unwrap();
+            (pixels, draws, available)
+        };
+        // Rune includes bleed and a one-pixel guard on each side of the card.
+        const SLOT: usize = 28 * 28;
+        let (pixels, draws, left) = paint(1., 2 * SLOT);
+        assert_eq!(draws, [true, true, false]);
+        assert_eq!(left, 0);
+        assert_eq!(pixels[16 * 96 + 32], [0, 255, 0, 255]);
+        assert_eq!(pixels[16 * 96 + 79], [255, 0, 0, 255]);
+        assert_eq!(pixels[16 * 96 + 80], [0, 0, 255, 255]);
+        assert_eq!(pixels[16 * 96 + 15], pixels[16 * 96 + 47]);
+        assert!(pixels[16 * 96 + 15][2] > 0);
+        let (recovered, draws, left) = paint(0.0001, 2 * SLOT);
+        assert_eq!(draws, [false, true, true]);
+        assert_eq!(left, 0);
+        assert_eq!(recovered[16 * 96 + 15], [255, 0, 0, 255]);
+        assert_eq!(recovered[16 * 96 + 79], pixels[16 * 96 + 15]);
+        let (_, draws, left) = paint(1., SLOT - 1);
+        assert_eq!(draws, [false; 3]);
+        assert_eq!(left, SLOT - 1);
+        assert_eq!(paint(MAX_SIGMA, PIXEL_BUDGET).1, [true; 3]);
+        assert_eq!(paint(MAX_SIGMA + 1., PIXEL_BUDGET).1, [true; 2]);
+        let (repeated, _, _) = paint(1., 2 * SLOT);
+        assert!(pixels == repeated);
     }
 }

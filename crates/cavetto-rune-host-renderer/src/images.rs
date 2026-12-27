@@ -59,6 +59,12 @@ fn source(node: &SceneNode) -> &str {
         .unwrap_or_default()
 }
 
+fn is_image(scene: &Scene, id: u64) -> bool {
+    scene
+        .node(id)
+        .is_some_and(|node| NodeCategory::from_node(&node.kind, &node.name) == NodeCategory::Image)
+}
+
 struct Entry {
     node: Arc<SceneNode>,
     bytes: usize,
@@ -93,7 +99,12 @@ impl Images {
     pub fn sync(&mut self, scene: &Scene, reset: bool) {
         if reset {
             self.constrained.set(false);
-            self.priority.get_mut().clear();
+        }
+        // A row can unmount between layout and the requested repaint.
+        // Do not block returning rows on a reservation nobody can claim.
+        let priority = self.priority.get_mut();
+        priority.retain(|&id| !reset && is_image(scene, id));
+        if priority.is_empty() {
             self.retry.set(false);
         }
         self.entries.get_mut().retain(|id, entry| {
@@ -173,11 +184,7 @@ impl Images {
         for id in visible {
             if entries.contains_key(&id) {
                 keep.insert(id);
-            } else if missing.len() < MAX_IMAGES
-                && scene.node(id).is_some_and(|node| {
-                    NodeCategory::from_node(&node.kind, &node.name) == NodeCategory::Image
-                })
-            {
+            } else if missing.len() < MAX_IMAGES && is_image(scene, id) {
                 missing.insert(id);
             }
         }

@@ -96,3 +96,75 @@ pub(crate) fn if_inside_rounded_clips(
         }
     });
 }
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
+fn a_translated_press_must_clear_both_clips_at_the_painted_position() {
+    use cavetto_scene_mutation::ui_backend::UiHostState;
+    use parking_lot::{Condvar, Mutex};
+    use rune::{Env, RendererKind, Runtime};
+    use serde_json::json;
+    use std::sync::Arc;
+
+    let mut host = UiHostState {
+        generation: 1,
+        ..Default::default()
+    };
+    host.scene
+        .apply_batch(&[
+            json!(["create", 1, "fragment", "", ""]),
+            json!(["create", 2, "element", "panel", ""]),
+            json!(["attr", 2, "width", 96]),
+            json!(["attr", 2, "height", 96]),
+            json!(["attr", 2, "clip", true]),
+            json!(["attr", 2, "radius", 48]),
+            json!(["attr", 2, "transform2d", {"translateX":24,"translateY":10}]),
+            json!(["insert", 1, 2, null]),
+            json!(["create", 3, "element", "panel", ""]),
+            json!(["attr", 3, "width", 64]),
+            json!(["attr", 3, "height", 64]),
+            json!(["attr", 3, "overflow", "hidden"]),
+            json!(["attr", 3, "cornerRadii", [32, 0, 32, 0]]),
+            json!(["insert", 2, 3, null]),
+            json!(["create", 4, "element", "button", ""]),
+            json!(["attr", 4, "width", 64]),
+            json!(["attr", 4, "height", 64]),
+            json!(["attr", 4, "background", "#ff0000"]),
+            json!(["event", 4, "click", true]),
+            json!(["insert", 3, 4, null]),
+        ])
+        .unwrap();
+    let shared = Arc::new((Mutex::new(host), Condvar::new()));
+    let state = RuneView::new(shared, Arc::new(crate::capture::ReadOnly));
+    let mut rt = Runtime::new(state, crate::view, (128., 112.), Env::new(false, 1.));
+    rt.set_renderer_kind(RendererKind::Cpu);
+    rt.frame(0.);
+    let frame = rt.capture_subtree_pixels(super::SURFACE_KEY).unwrap();
+    let rgba = frame.rgba();
+    for (x, y, inside) in [
+        (16, 8, false),  // Only the outer arc excludes this point.
+        (60, 60, false), // Only the inner arc excludes this point.
+        (60, 6, true),   // The inner top-right corner is square.
+        (32, 32, true),
+    ] {
+        let (x, y) = (x + 24, y + 10);
+        let i = 4 * (y * 128 + x);
+        let color = if inside { [255, 0, 0] } else { [255; 3] };
+        assert_eq!(&rgba[i..i + 3], color, "pixel ({x},{y})");
+        rt.state.injected.replace(Some(Vec::new()));
+        rt.pointer_down(x as f32, y as f32);
+        rt.pointer_up(x as f32, y as f32);
+        rt.frame(0.);
+        let events = rt.state.injected.take().unwrap();
+        let clicks = events
+            .iter()
+            .filter(|e| e.event_type == "click")
+            .map(|e| e.target_node_id)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            clicks,
+            if inside { vec![4] } else { vec![] },
+            "press ({x},{y})"
+        );
+    }
+}
