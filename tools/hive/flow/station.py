@@ -261,9 +261,15 @@ def build(p,*,cache=None):
                 if not audit_proofs(p.name)['passed']:raise Halt('changed field evidence')
                 restore_field(p)
             group=Field(p.name,p.revision,topics=p.topics,linux=p.linux,prepare=not replay,workers=p.workers)
-            if not replay and group.pool.states().get('build')=='done':
-                from field_recovery import recover_bundle
-                recover_bundle(group)
+            if not replay:
+                # Reclaim expired leases before choosing which generated files
+                # have consumers. The definition lock still protects this tree.
+                states=group.pool.states()
+                if {'running','blocked'}.intersection(states.values()):
+                    promote(group.pool,field=group)
+                if states.get('build')=='done':
+                    from field_recovery import recover_bundle
+                    recover_bundle(group)
             if replay and (set(group.pool.states().values())!={'done'} or not audit_proofs(p.name)['passed']):
                 raise Halt('incomplete replay')
             if observe:cache.register(p)
@@ -399,9 +405,9 @@ class Station:
                 future=preparation.submit(start,self.prepare,name)
                 loading[name]=future
                 future.add_done_callback(lambda _:fleet.signal.set())
-            # Reserve one thread for new runnable checkouts even if a speculative
-            # assessment spends minutes preparing its immutable source tree.
-            if self.loader is build and not local_only and not warming and len(loading)<2:
+            # A submitted checkout may still be validating its plan. Let the
+            # runnable set attach before warming, then keep one thread free.
+            if self.loader is build and not local_only and not warming and not loading:
                 import prepare_ahead
                 ahead=prepare_ahead.select(self.registry,requested,self.checks,blocked,
                            set(warmed)|set(loading)|set(self.errors)|set(self.checks),discover=discover)

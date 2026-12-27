@@ -1,5 +1,6 @@
 """A cold queue has receipts but no generated checkout outputs."""
 from pathlib import Path
+import time
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase
@@ -69,6 +70,126 @@ class FieldRecovery(TestCase):
         with self.pool.transaction() as c:
             return [tuple(r) for r in c.execute(
                 'SELECT id,state,attempt,result,due FROM job JOIN flow_node USING(id) ORDER BY id')]
+
+    def attach(self):
+        with patch('station.scoped'), patch('station.exclusive'), patch('station.replayable', return_value=False), \
+                patch('field_suite.Field', return_value=self.field):
+            build(self.plan)
+
+    def interrupted(self, *, bundle=False):
+        pool = Flow(self.pool.db, 'cold', self.plan.revision, self.plan.base,
+                    self.pool.actions, window=self.pool.window)
+        steps = [Spec('build', 'bundle', attempts=1)] if bundle else []
+        pool.add([*steps, Spec('next', 'measure', {'case':'next'}, after=('build',) if bundle else (),
+                              attempts=1), Spec('summary', 'aggregate', after=('next',), attempts=1)])
+        self.field.pool = pool
+        self.plan = Plan('cold', self.plan.revision, topics=('M3-SDK',))
+        self.field.files = {'next':('SDK','node' if bundle else 'rust','test')}
+        self.pool = pool
+        return pool.claim()
+
+    def lose_worker(self, claim, age=7200):
+        key = claim[0].key
+        with self.pool.transaction() as c:
+            c.execute('UPDATE job SET until_time=? WHERE id=?', (time.time() - 1, key))
+            c.execute('UPDATE event SET at=at-? WHERE id=? AND state=?', (age, key, 'running'))
+
+    def test_expired_field_only_retries_once_and_rejects_late_publication(self):
+        old = self.interrupted()
+        self.lose_worker(old)
+        self.attach()
+        self.attach()
+        self.assertFalse(self.pool.finish(old, Result({'late':True})))
+        retry = self.pool.claim()
+        self.assertIsNotNone(retry)
+        self.assertEqual((retry[0].key, retry[1]), ('cold:next', 2))
+        self.lose_worker(retry)
+        self.attach()
+        self.assertIsNone(self.pool.claim())
+        self.assertEqual(self.pool.states()['next'], 'blocked')
+        with self.pool.transaction() as c:
+            notes = [r[0] for r in c.execute("SELECT note FROM event WHERE id='cold:next' ORDER BY rowid")]
+        self.assertEqual(notes.count('lease expired'), 2)
+        self.assertEqual(notes.count('field interruption recovery'), 1)
+
+    def test_expired_build_reopens_only_its_blocked_prerequisites(self):
+        old = self.interrupted(bundle=True)
+        self.lose_worker(old)
+        # A different dispatcher already reclaimed the lease and advanced the graph.
+        self.assertIsNone(self.pool.claim())
+        self.assertEqual(set(self.pool.states().values()), {'blocked'})
+        self.attach()
+        retry = self.pool.claim()
+        self.assertIsNotNone(retry)
+        self.assertEqual((retry[0].key, retry[1]), ('cold:build', 2))
+        self.assertIsNone(self.pool.claim())
+        self.pool._execute(retry)
+        self.pool.run()
+        self.assertEqual(set(self.pool.states().values()), {'done'})
+
+    def test_expired_consumer_is_recovered_before_checking_for_missing_outputs(self):
+        before = [r for r in self.history() if r[1] == 'done']
+        old = self.pool.claim()
+        self.lose_worker(old)
+        self.attach()
+        self.assertEqual(self.run_build.call_count, 2)
+        self.assertEqual([r for r in self.history() if r[1] == 'done'], before)
+        self.assertEqual(self.pool.claim()[0].key, 'field:next')
+
+    def test_live_owner_pause_and_real_failure_are_never_retried(self):
+        old = self.interrupted()
+        before = self.history()
+        self.attach()
+        self.assertEqual(self.history(), before)
+        self.pool.pause()
+        self.lose_worker(old)
+        self.attach()
+        self.assertEqual(self.history(), before)
+        self.pool.resume()
+        self.attach()
+        retry = self.pool.claim()
+        self.assertIsNotNone(retry)
+        self.pool.finish(retry, {'stop':'real failure'})
+        self.attach()
+        self.assertEqual(self.pool.states()['next'], 'blocked')
+
+    def test_first_failed_attempt_cannot_be_mistaken_for_a_lost_lease(self):
+        old = self.interrupted(bundle=True)
+        self.pool.finish(old, {'stop':'lease expired'})
+        before = self.history()
+        self.attach()
+        self.assertEqual(self.history(), before)
+
+    def test_expired_but_still_within_runtime_budget_waits_out_prior_worker(self):
+        old = self.interrupted()
+        self.lose_worker(old, age=180)
+        self.attach()
+        self.assertEqual(self.pool.states()['next'], 'ready')
+        self.assertIsNone(self.pool.claim())
+        self.assertFalse(self.pool.finish(old, Result({'late':True})))
+
+    def test_field_recovery_does_not_override_a_mismatched_or_unregistered_case(self):
+        claim = self.interrupted()
+        self.lose_worker(claim)
+        self.field.rev = 'f' * 40
+        with self.assertRaises(Halt):
+            self.attach()
+        self.assertEqual(self.pool.states()['next'], 'running')
+        self.field.rev = self.plan.revision
+        self.field.files.clear()
+        self.attach()
+        self.assertEqual(self.pool.states()['next'], 'blocked')
+
+    def test_expired_measure_does_not_reset_a_real_sibling_failure(self):
+        lost = self.interrupted()
+        self.pool.add([Spec('bad', 'measure', {'case':'bad'}, attempts=1),
+                       Spec('join', 'aggregate', after=('bad','next'))])
+        failed = self.pool.claim()
+        self.pool.finish(failed, {'stop':'test failed'})
+        self.lose_worker(lost)
+        self.attach()
+        self.pool.run()
+        self.assertEqual(self.pool.states(), {'next':'done', 'bad':'blocked', 'join':'blocked', 'summary':'done'})
 
     def test_station_recovers_cold_checkout_once_and_preserves_finished_work(self):
         before = self.history()
