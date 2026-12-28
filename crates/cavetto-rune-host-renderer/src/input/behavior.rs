@@ -1002,6 +1002,14 @@ fn slider_steps_to_the_adjacent_fractional_tick_even_at_large_indices() {
     }
     for (min, value, step, command, expected) in [
         (-2. * base, 0.25, 0.5, Key::Left, 0.),
+        (-2. * base, 0., 0.3, Key::Left, -0.2),
+        (-2. * base, 0., 0.3, Key::Right, 0.1),
+        (-2. * base, 0.1, 0.3, Key::Left, -0.2),
+        (-2. * base, 0.1, 0.3, Key::Right, 0.4),
+        (-2. * base, 0., 0.3, Key::PageUp, 2.8),
+        (-2. * base, 0., 0.3, Key::PageDown, -2.9),
+        (-base - 0.2, 0., 0.3, Key::Left, -0.3),
+        (-2. * base, 0., base + 0.2, Key::Right, 0.4),
         (-4. * base, 1., 0.5, Key::Right, 1.5),
         (-4. * base, 1., 0.5, Key::Left, 0.5),
         (-450_359_962_737_049.6, -3., 0.7, Key::Left, -3.7),
@@ -1013,6 +1021,10 @@ fn slider_steps_to_the_adjacent_fractional_tick_even_at_large_indices() {
         key(&mut rt, command);
         changed_number(&sink, expected);
     }
+    let (mut rt, sink) = slider_in_range(-0.1, 2. * base, 0., base, false);
+    key(&mut rt, Key::Tab);
+    key(&mut rt, Key::Right);
+    changed_number(&sink, base - 0.1);
     for value in [0.3, 0.1 + 0.2] {
         for (command, expected) in [(Key::Left, 0.2), (Key::Right, 0.4)] {
             let (mut rt, sink) = slider_in_range(0., 1., value, 0.1, false);
@@ -1020,6 +1032,21 @@ fn slider_steps_to_the_adjacent_fractional_tick_even_at_large_indices() {
             key(&mut rt, command);
             changed_number(&sink, expected);
         }
+    }
+}
+
+#[test]
+fn slider_assistive_values_keep_the_decimal_origin_across_a_wide_range() {
+    use rune::a11y::{Action, ActionData};
+    for (input, expected) in [(0., 0.1), (-0.06, -0.2), (0.24, 0.1), (0.26, 0.4)] {
+        let (mut rt, sink) = slider_in_range(-2_251_799_813_685_248., 100., 1., 0.3, false);
+        assert!(rt.accessibility_action(
+            &node_key(1, 4),
+            Action::SetValue,
+            Some(ActionData::NumericValue(input)),
+        ));
+        rt.frame(1. / 60.);
+        changed_number(&sink, expected);
     }
 }
 
