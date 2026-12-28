@@ -19,7 +19,7 @@ def jsx_line(source, name):
     return lines[0]
 
 
-def check_pair(public_id, line, revision, direct, reverse, visible):
+def check_pair(public_id, line, revision, direct, reverse, visible, *, detached_id=None):
     """Project CLI replies to the provenance needed to audit this one element."""
     require(reverse["status"] == "resolved" and not reverse.get("stale")
             and reverse["activeCodeRevision"] == revision and reverse["line"] == line,
@@ -29,12 +29,18 @@ def check_pair(public_id, line, revision, direct, reverse, visible):
     if not visible:
         require(direct["status"] == "unavailable" and direct["reason"] == "NODE_NOT_FOUND"
                 and not direct["matches"] and not linked, "Detached node still linked")
+        if detached_id is not None:
+            require(not any(row.get("nodeId") == detached_id for row in reverse["sceneNodes"]),
+                    "Detached node still linked under another public ID")
         return {**result, "reason": direct["reason"]}
     require(direct["status"] == "resolved" and not direct.get("stale")
             and direct["activeCodeRevision"] == revision == direct["sourcemapRevision"]
             and len(direct["matches"]) == 1, "Missing or stale node mapping")
     node = direct["matches"][0]
     require(node["publicId"] == public_id and linked == [node["nodeId"]], "Forward/reverse mismatch")
+    # Siblings can share a JSX line, but the same scene node has only one public ID.
+    require([row.get("publicId") for row in reverse["sceneNodes"] if row.get("nodeId") == node["nodeId"]]
+            == [public_id], "Conflicting reverse mapping for the same node")
     chain = node["components"]
     require(chain and any((owner.get("source_file") or "").endswith("src/main.tsx")
                           and owner.get("source_line") == line for owner in chain),
@@ -101,14 +107,15 @@ def exercise(project, click, key, capture):
     for name in ("picker", "section"):
         project.check_map(name, reverse=True)
 
-    def lookup(public_id, owner, visible=True):
+    def lookup(public_id, owner, *, detached_id=None):
+        visible = detached_id is None
         line = jsx_line(jsx, owner)
         if visible:
             inspected = call("ui.inspect_node", publicId=public_id)
             require(inspected["ok"], "observer could not inspect " + public_id)
         direct = project.control("source", "--id", public_id)
         reverse = project.control("source", "--file", "src/main.tsx", "--line", str(line))
-        data = check_pair(public_id, line, revision, direct, reverse, visible)
+        data = check_pair(public_id, line, revision, direct, reverse, visible, detached_id=detached_id)
         if visible:
             require(inspected["data"]["source"] == direct, "first MCP inspection differs from CLI")
             source = direct["matches"][0]["projectSource"]
@@ -135,10 +142,10 @@ def exercise(project, click, key, capture):
             capture(project.output / f"{project.target}-opened.png")
         key("Escape")
         project.expect_state("picker-trigger", "expanded", False)
-        lookup("picker-option-page", "picker", False)
+        lookup("picker-option-page", "picker", detached_id=current)
         click("section-notes")
         project.expect_state("section-notes", "selected", True)
-        lookup("preview", "section", False)
+        lookup("preview", "section", detached_id=cached["source"]["node_id"])
         # The slider stays mounted while its cached preview is detached.
         click(control)
 
@@ -148,7 +155,7 @@ def exercise(project, click, key, capture):
 
         hidden_zoom = until(changed_zoom, f"{control} while preview is hidden")
         project.expect_state("section-notes", "selected", True)
-        lookup("preview", "section", False)
+        lookup("preview", "section", detached_id=cached["source"]["node_id"])
         capture(project.output / f"{project.target}-hidden-{cycle}.png")
         click("section-preview")
         project.expect_state("section-preview", "selected", True)
@@ -173,11 +180,11 @@ def exercise(project, click, key, capture):
     project.control("act", trigger)
     project.expect_state(trigger, "expanded", True)
     option = "picker-option-page"
-    lookup(option, "picker")
+    option_id = lookup(option, "picker")["node_id"]
     project.control("act", option)
     project.expect_state("layout-page", "checked", True)
     project.expect_state(trigger, "expanded", False)
-    lookup(option, "picker", False)
+    lookup(option, "picker", detached_id=option_id)
     project.record("agent-selected", observer_denied=True, checked="layout-page")
     project.record("ownership-passed", source_sha256=sha256(project.source), bundle_sha256=sha256(project.bundle))
 

@@ -160,8 +160,11 @@ class Gallery:
             if direction > 0 and sample["shown"][-1] == ROWS - 1:
                 require(len(seen) == ROWS, "missed images on the way down")
                 actual.rename(self.output / "bottom.png")
+                # The bottom viewport is also the first frame of the return trip.
+                seen = set(sample["shown"])
                 direction = -1
             elif direction < 0 and sample["shown"][0] == 0:
+                require(len(seen) == ROWS, "missed images on the way up")
                 actual.rename(self.output / "back.png")
                 break
             last, previous_frame = sample["start"], sample["seq"]

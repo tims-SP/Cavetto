@@ -27,6 +27,22 @@ class PreviewOwnershipTest(unittest.TestCase):
             with self.subTest(forward=forward, back=back), self.assertRaises(AssertionError):
                 sources.check_pair("preview", 26, "rev-a", forward, back, True)
 
+    def test_same_line_siblings_are_legal_but_cannot_claim_the_preview_node(self):
+        preview = {"publicId": "preview", "nodeId": 7}
+        owner = {"component_name": "Tabs", "source_file": "src/main.tsx", "source_line": 26}
+        direct = {"status": "resolved", "activeCodeRevision": "rev-a", "sourcemapRevision": "rev-a",
+                  "matches": [dict(preview, components=[owner])]}
+        reverse = {"status": "resolved", "activeCodeRevision": "rev-a", "line": 26}
+        for sibling in ({"publicId": "section"}, {"publicId": ""}, {"publicId": None}, {}):
+            with self.subTest(sibling=sibling):
+                other = dict(sibling, nodeId=8)
+                valid = dict(reverse, sceneNodes=[other, preview])
+                result = sources.check_pair("preview", 26, "rev-a", direct, valid, True)
+                self.assertEqual(result["reverse_ids"], [7])
+                conflict = dict(reverse, sceneNodes=[other, preview, dict(sibling, nodeId=7)])
+                with self.assertRaises(AssertionError):
+                    sources.check_pair("preview", 26, "rev-a", direct, conflict, True)
+
     def test_hidden_preview_must_disappear_in_both_directions(self):
         direct = {"status": "unavailable", "reason": "NODE_NOT_FOUND", "matches": []}
         reverse = {"status": "resolved", "activeCodeRevision": "rev-a", "line": 26,
@@ -38,6 +54,16 @@ class PreviewOwnershipTest(unittest.TestCase):
                               (dict(direct, reason="STALE_SCENE"), reverse)):
             with self.subTest(forward=forward, back=back), self.assertRaisesRegex(AssertionError, "Detached"):
                 sources.check_pair("preview", 26, "rev-a", forward, back, False)
+
+    def test_hidden_node_cannot_remain_linked_under_a_different_name(self):
+        direct = {"status": "unavailable", "reason": "NODE_NOT_FOUND", "matches": []}
+        sibling = {"publicId": "section", "nodeId": 2}
+        reverse = {"status": "resolved", "activeCodeRevision": "rev-a", "line": 26, "sceneNodes": [sibling]}
+        sources.check_pair("preview", 26, "rev-a", direct, reverse, False, detached_id=7)
+        for name in ("section", "", None):
+            leaked = dict(reverse, sceneNodes=[sibling, {"nodeId": 7, "publicId": name}])
+            with self.subTest(name=name), self.assertRaisesRegex(AssertionError, "Detached"):
+                sources.check_pair("preview", 26, "rev-a", direct, leaked, False, detached_id=7)
 
     def test_hidden_edits_survive_two_restorations_with_the_same_source(self):
         source = {"node_id": 7, "projectSource": {"path": "src/main.tsx", "line": 26}}
