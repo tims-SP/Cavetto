@@ -425,5 +425,57 @@ assert.equal(view.selected?.id, id(9), "the former next-to-last entry moved to t
 assert.equal(view.offset, 0);
 assert.equal(view.items[0]?.id, id(9));
 assert.equal(act("save-as")?.id, id(9), "only an explicit click may send the new target");
+
+// The provider owns fragment offsets. For ASCII both native byte offsets
+// and browser string offsets advance by one per character.
+const partSize = 16 * 1024;
+const passage = "A".repeat(partSize) + "B".repeat(partSize) + "end";
+const firstExcerpt = "excerpt:" + id(20);
+const secondExcerpt = "excerpt:" + id(21);
+document = {version: 2, entries: [20, 21].map(index => ({
+  kind: "excerpt", id: id(index), snapshot: {title: "Book", chapter: "Part", passage: index, revision: id(22), text: passage},
+}))};
+publish({kind: "refresh", focus: firstExcerpt});
+const queuePart = (offset?: number) => {
+  const excerpt = offset === undefined ? undefined : {id: view.selected?.id, offset,
+    next: Math.min(offset + partSize, passage.length), total: passage.length, text: passage.slice(offset, offset + partSize)};
+  receive({type: "state", value: {items: view.items, view, excerpt}});
+};
+function requestPart(button: string, offset: number) {
+  const sent = act("board-excerpt-" + button);
+  assert.ok(sent?.boardSequence);
+  assert.deepEqual(sent, {action: "board_read_excerpt", id: secondExcerpt, offset,
+    boardCursor: view.cursor, boardSequence: sent.boardSequence});
+  view = project({kind: "use", cursor: sent.boardCursor, sequence: sent.boardSequence, id: sent.id, action: "read"});
+  assert.equal(view.accepted, true);
+}
+const oldRead = ids.get("board-excerpt-read");
+assert.ok(typeof oldRead === "number");
+view = project({kind: "refresh", focus: secondExcerpt});
+queuePart();
+assert.equal(act("board-excerpt-read", "click", undefined, oldRead), null, "a queued selection retires the original excerpt");
+requestPart("read", 0);
+queuePart(0);
+tick();
+const oldNext = ids.get("board-excerpt-next");
+assert.ok(typeof oldNext === "number");
+requestPart("next", partSize);
+queuePart(partSize);
+assert.equal(act("board-excerpt-next", "click", undefined, oldNext), null, "a queued fragment must not skip a part");
+requestPart("next", 2 * partSize);
+queuePart(2 * partSize);
+tick();
+requestPart("prev", partSize);
+queuePart(partSize);
+tick();
+const oldPrev = ids.get("board-excerpt-prev");
+assert.ok(typeof oldPrev === "number");
+view = project({kind: "refresh", focus: firstExcerpt});
+queuePart(partSize);
+assert.equal(act("board-excerpt-prev", "click", undefined, oldPrev), null, "old navigation cannot read a new selection");
+const heldNext = ids.get("board-excerpt-next");
+assert.ok(typeof heldNext === "number");
+receive({type: "state", value: {items: [], storageDenied: true}});
+assert.equal(act("board-excerpt-next", "click", undefined, heldNext), null, "a queued denial blocks excerpt navigation");
 assert.deepEqual(warnings,[],"compiled app must not hide reactive diagnostics");
 console.log("PASS compiled Board: streamed model view, real page/search/selection controls, stable next-page node, captured old-request rejection, zero digest and old-host DTO compatibility");

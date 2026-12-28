@@ -200,6 +200,35 @@ start<BoardState>({ items: [] }, (incoming, request) => {
     }
     boundRequest(action, {id: entry.id}, binding.cursor);
   }
+  function readExcerpt(key: string, part: "first" | "prev" | "next") {
+    // A new fragment can arrive without changing the selected reference.
+    const shown = state().excerpt;
+    const binding = currentBinding(key);
+    const entry = item();
+    if (!binding || entry?.id !== binding.id || entry.kind !== "excerpt" || !entry.canRead) return;
+    const current = state().excerpt;
+    let offset = 0;
+    let offsets: number[] = [];
+    if (part === "first") {
+      if (current?.id === binding.id) return;
+    } else {
+      if (current?.id !== binding.id || shown?.id !== binding.id ||
+          shown.offset !== current.offset || shown.next !== current.next) return;
+      const history = excerptHistory();
+      const prior = history?.id === binding.id ? history.offsets : [];
+      if (part === "prev") {
+        if (current.offset === 0) return;
+        offset = prior.at(-1) ?? 0;
+        offsets = prior.slice(0, -1);
+      } else {
+        if (current.next >= current.total) return;
+        offset = current.next;
+        offsets = [...prior, current.offset];
+      }
+    }
+    setExcerptHistory({id: binding.id, offsets});
+    boundRequest("board_read_excerpt", {id: binding.id, offset}, binding.cursor);
+  }
   // A disconnected Reader can leave the same references on Board with no
   // readable titles. Unmount the search field, but keep the selected ID.
   const hasTitles = createMemo(() => state().view?.hasReadable ?? state().items.some(entry => entry.canRead !== false));
@@ -364,7 +393,7 @@ start<BoardState>({ items: [] }, (incoming, request) => {
                 </Show>
               </column>
             </Show>
-            <Show when={selectedBinding()} keyed>{({id: selectedId, cursor, key}) => (
+            <Show when={selectedBinding()} keyed>{({key}) => (
             <column width={368} flexGrow={3} flexShrink={1} minWidth={236} gap={12} padding={2}>
               <label id="board-title" selectable={item()?.canRead === true}
                 width="full" color={theme().ink} fontWeight="bold" fontSize={24}>
@@ -397,7 +426,7 @@ start<BoardState>({ items: [] }, (incoming, request) => {
               <Show when={item()?.kind === "excerpt" && item()?.canRead === true}>
                 <label id="board-excerpt-source" color={theme().muted}>{item()?.chapter + " · passage " + item()?.passage + (item()?.metadataTruncated ? " · source label shortened" : "")}</label>
                 <Show when={state().excerpt?.id === item()?.id} fallback={
-                  <Action id="board-excerpt-read" onClick={() => {const entry = item(); if (entry) {setExcerptHistory({id:entry.id,offsets:[]}); boundRequest("board_read_excerpt", {id:selectedId,offset:0},cursor);}}}>Read excerpt</Action>
+                  <Action id="board-excerpt-read" onClick={() => readExcerpt(key, "first")}>Read excerpt</Action>
                 }>
                   <label id="board-excerpt-text" width="full" color={theme().ink}>{state().excerpt?.text}</label>
                   <Show when={(state().excerpt?.offset ?? 0) > 0 || (state().excerpt?.next ?? 0) < (state().excerpt?.total ?? 0)}>
@@ -405,14 +434,10 @@ start<BoardState>({ items: [] }, (incoming, request) => {
                   </Show>
                   <row gap={8} flexWrap={true}>
                     <Show when={(excerptHistory()?.id === item()?.id ? excerptHistory()?.offsets.length : 0) || (state().excerpt?.offset ?? 0) > 0}>
-                      <Action id="board-excerpt-prev" onClick={() => {const view = state().excerpt; if (!view || view.id !== item()?.id) return;
-                        const prior = excerptHistory()?.id === view.id ? excerptHistory()?.offsets ?? [] : [];
-                        const offset = prior[prior.length - 1] ?? 0; setExcerptHistory({id:view.id,offsets:prior.slice(0,-1)}); boundRequest("board_read_excerpt", {id:selectedId,offset},cursor);}}>Previous part</Action>
+                      <Action id="board-excerpt-prev" onClick={() => readExcerpt(key, "prev")}>Previous part</Action>
                     </Show>
                     <Show when={(state().excerpt?.next ?? 0) < (state().excerpt?.total ?? 0)}>
-                      <Action id="board-excerpt-next" onClick={() => {const view = state().excerpt; if (!view || view.id !== item()?.id) return;
-                        const prior = excerptHistory()?.id === view.id ? excerptHistory()?.offsets ?? [] : [];
-                        setExcerptHistory({id:view.id,offsets:[...prior,view.offset]}); boundRequest("board_read_excerpt", {id:selectedId,offset:view.next},cursor);}}>Next part</Action>
+                      <Action id="board-excerpt-next" onClick={() => readExcerpt(key, "next")}>Next part</Action>
                     </Show>
                   </row>
                 </Show>
