@@ -55,7 +55,7 @@ def check_scroll_receipt(data, previous, stats):
     return _confirmed_frame(data, "frame-", stats["revision"], previous["drawn_frames"], stats["drawn_frames"])
 
 
-def check_web_position(before, after, *, edge=False):
+def check_web_position(before, after, *, edge=False, marker="buttonY"):
     """An inert edge can keep its last paint. It cannot replace the viewport."""
     if not __debug__:
         raise RuntimeError("Python optimizations disable the frame assertions")
@@ -65,31 +65,32 @@ def check_web_position(before, after, *, edge=False):
         if key != "frame":
             assert after[key] == before[key], f"Wheel changed {key}"
     for view in (before, after):
-        for key in ("buttonY", "y"):
+        for key in (marker, "y"):
             assert type(view[key]) in (float, int) and math.isfinite(view[key]), key
     if edge:
         assert after["frame"] >= before["frame"] and after["y"] == before["y"] == 0
-        assert after["buttonY"] == before["buttonY"], "A rejected wheel moved content at the top edge"
+        assert after[marker] == before[marker], "A rejected wheel moved content at the top edge"
         return
     assert after["frame"] > before["frame"], "Wheel did not draw a newer frame"
     # Compare content and offset from the same two draws to one physical pixel.
-    displacement = after["buttonY"] - before["buttonY"]
+    displacement = after[marker] - before[marker]
     delta = after["y"] - before["y"]
     scale = before["bounds"]["scaleFactor"]
     assert type(scale) in (int, float) and math.isfinite(scale) and scale > 0
     assert displacement * delta < 0 and abs(displacement + delta) * scale <= 1, "Wheel offset and content disagree"
 
 
-def check_web_scroll_receipt(data, before, after, offset, requested):
-    """The directed and coordinate gestures both use the outer left gutter."""
-    check_web_position(before, after)
+def check_web_scroll_receipt(data, before, after, offset, requested, *, viewport="showcase-scroll-body",
+                             marker="buttonY"):
+    """Directed and coordinate gestures must reach the same viewport's left gutter."""
+    check_web_position(before, after, marker=marker)
     outcome = data["outcome"]
     assert outcome["route"] == "host_input" and outcome["listenerInvoked"] is False
-    assert outcome["requestedTarget"] == requested and outcome["routedPublicId"] == "showcase-scroll-body"
+    assert outcome["requestedTarget"] == requested and outcome["routedPublicId"] == viewport
     assert type(outcome["routedNodeId"]) is int and outcome["routedNodeId"] == before["node"]
     bounds = before["bounds"]
     point = [bounds["x"] + 1, bounds["y"] + bounds["height"] / 2]
-    assert outcome["resolvedPoint"] == point, "Wheel missed the outer gutter"
+    assert outcome["resolvedPoint"] == point, "Wheel missed the viewport gutter"
     assert type(offset) is int and offset >= 0, "Missing page frame offset"
     return _confirmed_frame(data, "web-frame-", before["revision"],
                             offset + before["frame"], offset + after["frame"])

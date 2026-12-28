@@ -194,6 +194,8 @@ export SDK_TARBALL="$PWD/cavetto-sdk-0.1.0.tgz"
 
 在有调试包的源码目录下，用 [Web 绘制验收](../../tools/e2e/run-web-rendering.py) 的 `--hud-targets 1` 和 `--hud-targets 2` 分别检查两种像素密度。指定 `--web-bridge target/debug/cavetto-web-bridge --cli target/debug/cavetto-dev`，每次为 `--browser chromium`、`firefox` 或 `webkit` 指定新的 `--out` 目录。该模式依次检查 UI Kit、键盘切换到 Settings、原页热重载和返回 UI Kit。每步核对实际像素密度、Target 控件的 CSS 尺寸和原图像素，文字区域对比度至少 4.5∶1。Firefox 进入跨源隔离页面时可能切换内容进程，测试会在临时浏览器配置中同步指定像素密度。
 
+检查嵌套滚动时，用同一绘制工具把 `--hud-targets` 换成 `--verify-nested-scroll`，保留同版 UI Kit 调试包，并为 `--out` 指定新目录。首开和两次重载各自等到新页面可交互，再点 Data 进入 Collections & Navigation。浏览器滚轮、定向返回、顶部拒绝和坐标滚动每步限 5 秒。核对报告中各页的桥接帧偏移、内层第三行位置、首末行可见性和外层位置。回执须命中内层并完成布局与绘制。拒绝上滚时允许保持原帧。该模式仅验证 Web Preview 的滚动，仍需单独运行绘制效果与原生窗口验收。
+
 独立开发套件不附带 UI Kit 展示应用。用同版调试包做[启动对照](../../tools/e2e/run-preview-startup.py)时，在源码目录运行以下命令。保留相邻的 manifest 和其中声明的源码映射。
 
 ```sh

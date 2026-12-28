@@ -13,6 +13,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 from urllib.parse import parse_qs, urlsplit
 
 from PIL import Image
@@ -50,11 +51,11 @@ def frame(page):
     }""")
 
 
-def rejected_wheel(cli, ready, params, expected):
+def rejected_wheel(cli, ready, params, expected, *, timeout=30):
     # A successful batch call can contain an unsuccessful action.
     command = ready.parent / "wheel-limit.json"
     command.write_text(json.dumps({"steps": [{"method": "host.input", "params": params}]}))
-    data = suite.run_cli(cli, ready, "batch", "--file", str(command), "--stop-on-error")["data"]
+    data = suite.run_cli(cli, ready, "batch", "--file", str(command), "--stop-on-error", timeout=timeout)["data"]
     require(len(data["receipts"]) == 1 and data["allOk"] is False, "Expected a single failed action")
     denied = data["receipts"][0]
     code = "HOST_ACTION_FAILED" if expected == "NODE_NOT_ACTIONABLE" else expected
@@ -111,32 +112,51 @@ def measure_wheel(page, ready, cli, report):
         return view
 
     suite.run_cli(cli, ready, "acquire")
+    wheel_sequence(page, ready, cli, report, body, offset, position)
+
+
+def wheel_sequence(page, ready, cli, report, body, offset, position, *, marker="buttonY", limit=None):
+    """Run identical pointer, directed, rejected and coordinate gestures on either viewport."""
+    def elapsed(name, start):
+        if limit is not None:
+            duration = time.monotonic() - start
+            report.setdefault("wheelMs", {})[name] = round(duration * 1000, 3)
+            require(duration <= limit, f"Wheel {name} exceeded {limit} seconds")
+
     initial = until(position, "drawn showcase viewport", timeout=20)
     require(initial["y"] == 0, "Initial showcase scroll was not at the top")
     b = initial["bounds"]
     x, y = b["x"] + 1, b["y"] + b["height"] / 2
     page.mouse.move(x, y)
+    start = time.monotonic()
     page.mouse.wheel(0, 195)
     moved = until(lambda: (p if (p := position()) and p["y"] > 0 else None),
-                  "browser wheel displacement", timeout=10)
-    check_web_position(initial, moved)
+                  "browser wheel displacement", timeout=limit or 10)
+    elapsed("browser", start)
+    check_web_position(initial, moved, marker=marker)
     readings = report["wheel"] = {"initial": initial, "browser": moved}
     # A real pointer over the HUD must not redirect the following CLI gesture.
     page.mouse.move(2, 2)
 
     def act(name, before, delta, *target):
-        data = suite.run_cli(cli, ready, "act", *target, "--action", "scroll", "--value=" + delta)["data"]
+        start = time.monotonic()
+        data = suite.run_cli(cli, ready, "act", *target, "--action", "scroll", "--value=" + delta,
+                             timeout=limit or 30)["data"]
         after = position()
-        frame_id = check_web_scroll_receipt(data, before, after, offset, body if name == "up" else None)
+        elapsed(name, start)
+        frame_id = check_web_scroll_receipt(data, before, after, offset, body if name == "up" else None,
+                                            viewport=body, marker=marker)
         readings[name] = {**after, "routed": data["outcome"]["routedPublicId"], "frameId": frame_id}
         return after
 
     restored = act("up", moved, "1000", body, "--anchor", "left")
     require(restored["y"] == 0, "Directed CLI scroll missed the top edge")
     params = {"action": "scroll", "point": [x, y], "scrollDelta": [0, 195]}
-    rejected_wheel(cli, ready, params, "NODE_NOT_ACTIONABLE")
+    start = time.monotonic()
+    rejected_wheel(cli, ready, params, "NODE_NOT_ACTIONABLE", timeout=limit or 30)
     edge = position()
-    check_web_position(restored, edge, edge=True)
+    elapsed("edge", start)
+    check_web_position(restored, edge, edge=True, marker=marker)
     readings["edgeView"] = edge
     readings["edge"] = "NODE_NOT_ACTIONABLE"
     down = act("down", edge, "[0,-195]", "--point", f"{x},{y}")
@@ -401,6 +421,8 @@ def check(args):
              Path("pkg/cavetto_rune_web_host.js"), *sorted(Path("pkg").glob("Inter-*.ttf")),
              *sorted(Path("pkg/snippets").rglob("*.js"))]
     mode = "legacy_wheel_rejection" if args.verify_legacy_wheel_rejection else "default"
+    if args.verify_nested_scroll:
+        mode = "nested_scroll"
     if args.hud_targets:
         mode = "hud_targets"
         files.extend([Path("dist/settings-solid.debug.js"), Path("dist/settings-solid.debug.js.manifest.json")])
@@ -431,6 +453,9 @@ def check(args):
         try:
             if args.hud_targets:
                 measure_targets(page, ready, args, report)
+            elif args.verify_nested_scroll:
+                from web_nested_scroll import measure_nested
+                measure_nested(page, ready, str(args.cli), report, frame, wheel_sequence)
             else:
                 measure(page, ready, args, report)
         finally:
@@ -449,6 +474,8 @@ if __name__ == "__main__":
     parser.add_argument("--executable")
     parser.add_argument("--out", type=Path, required=True, help="A fresh output directory")
     modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--verify-nested-scroll", action="store_true",
+                       help="Check inner and outer positions across a fresh page and two reloads.")
     modes.add_argument("--hud-targets", type=int, choices=(1, 2),
                        help="Check keyboard switching and hot reload at this DPR "
                             "with UI Kit and Settings Solid debug bundles")
@@ -464,4 +491,6 @@ if __name__ == "__main__":
     expected = "legacy_wheel_rejection_verified" if args.verify_legacy_wheel_rejection else "effects_verified"
     if args.hud_targets:
         expected = "hud_targets_verified"
+    elif args.verify_nested_scroll:
+        expected = "nested_scroll_verified"
     raise SystemExit(0 if outcome == expected else 1)
