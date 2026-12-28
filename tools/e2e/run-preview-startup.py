@@ -122,7 +122,14 @@ def measure(page, ready, cli, previous, report, deadline):
         suite.wait_bounds(cli, ready, name)
         action = ["type", "--value", "Cavetto-CLI-79"] if name == "showcase-input" else ["click"]
         start = time.monotonic()
-        result = suite.run_cli(cli, ready, "act", name, "--action", *action)["data"]
+        try:
+            result = suite.run_cli(cli, ready, "act", name, "--action", *action)["data"]
+        except RuntimeError as error:
+            # Preserve the failed round trip separately from confirmed inputs.
+            if hasattr(error, "action_details"):
+                report["failedAction"] = {"command": "act", "cliMs": round((time.monotonic() - start) * 1000, 2),
+                                          **error.action_details}
+            raise
         outcome = result["outcome"]
         require(outcome["route"] == "host_input" and outcome["eventDispatched"]
                 and outcome["listenerInvoked"] and outcome["routedPublicId"] == name, name)
@@ -246,6 +253,7 @@ def check(args):
         except Exception as error:
             report["failure"] = {"phase": phase, "stage": current.pop("stage", "verify inputs"),
                                  "type": type(error).__name__}
+            report["failure"].update(current.pop("failedAction", {}))
             raise
         finally:
             (args.out / "report.json").write_text(json.dumps(report, indent=2) + "\n")

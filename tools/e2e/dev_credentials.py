@@ -31,6 +31,7 @@ def control_failure(command: str, result: subprocess.CompletedProcess) -> Runtim
     except (ValueError, TypeError, RecursionError):
         envelope = None
     details = [f"exit {result.returncode}"]
+    action_details = {}
     if isinstance(envelope, dict):
         status = envelope.get("httpStatus")
         if type(status) is int and 100 <= status <= 599:
@@ -39,6 +40,10 @@ def control_failure(command: str, result: subprocess.CompletedProcess) -> Runtim
         code = error.get("code") if isinstance(error, dict) else None
         if isinstance(code, str) and re.fullmatch(r"[A-Z][A-Z0-9_]{1,63}", code):
             details.append(code)
+        # A report may retain only known action outcomes, even if a different
+        # code is syntactically valid for the CLI diagnostic.
+        if code in ("HOST_ACTION_FAILED", "HOST_ACTION_EXPIRED", "HOST_ACTION_RESULT_UNKNOWN"):
+            action_details["code"] = code
         # Classify known host errors without exposing the raw RPC message.
         message = error.get("message") if isinstance(error, dict) else None
         if code == "HOST_ACTION_FAILED" and isinstance(message, str):
@@ -53,6 +58,7 @@ def control_failure(command: str, result: subprocess.CompletedProcess) -> Runtim
             ):
                 if phrase in message:
                     details.append(category)
+                    action_details["category"] = category
                     if category == "Rune paint timeout":
                         # Only publish fixed waitForPaintedFrame states. Neither
                         # timing values nor unrecognised text belong in the log.
@@ -61,8 +67,9 @@ def control_failure(command: str, result: subprocess.CompletedProcess) -> Runtim
                             r"\((no new frame|older revision|frame late by [0-9]+ms|older snapshot|"
                             r"missing current bounds|viewport offset unchanged), budget ", message)
                         if match:
-                            reason = match[1]
-                            details.append("late frame" if reason.startswith("frame late") else reason)
+                            reason = "late frame" if match[1].startswith("frame late") else match[1]
+                            details.append(reason)
+                            action_details["paintReason"] = reason
                     break
         if command == "app" and code == "HOST_ERROR" and isinstance(message, str):
             # Never forward a build path, engine diagnostic or generation
@@ -85,7 +92,10 @@ def control_failure(command: str, result: subprocess.CompletedProcess) -> Runtim
         details.append("RPC transport failure")
     elif stderr.startswith("cavetto-dev error: no private credential "):
         details.append("missing session credential")
-    return RuntimeError(f"cavetto-dev {command} failed ({', '.join(details)})")
+    failure = RuntimeError(f"cavetto-dev {command} failed ({', '.join(details)})")
+    if command == "act":
+        failure.action_details = action_details
+    return failure
 
 
 def android_token(adb, package: str, framework: str, tls: bool, *, timeout=45) -> str:
