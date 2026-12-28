@@ -1,0 +1,263 @@
+{
+  "commit": "90ab762247c4db20a98223c317644c412cf88ec1",
+  "archives": {
+    "linux": {
+      "bytes": 57452006,
+      "sha256": "82a1ce18244e98489af7a81d9dc02d9d82bd9e62dc2da46308e304e7e7e2ecc5",
+      "members": {
+        "README.txt": "ad18ee22c54c51ce0c1ecd9d3aea68c0bcf876e0e94fc52d6064112c893a9401",
+        "cavetto-dev": "9101f316206891e0f78a320c23f28c8093de0bf66549784d14d910548744e72a",
+        "cavetto-dev-host": "5e4f925ae21e7a7042792e052ab4b8cb3a2825d97198c204653f2d8baa992c51",
+        "dist/settings-redux.debug.js": "cd10872d5ae20dbc731e5f196ffb7ed4e3813b4a53cea53f47bb7166d0a7fc72",
+        "dist/settings-redux.debug.js.manifest.json": "606bcdd6e8d1483a2bd5d86a2c301a57a779cd1c16574e1162bac6763af26cac",
+        "dist/settings-redux.debug.js.map": "59f717414066af779d3d2c15c0313239b880b51a70113150fc4876c93b238370",
+        "dist/settings-solid.debug.js": "a36dbed4424f2eb84d061d65170945cae4fee1ebf353f128f0b2daa9a6bf937d",
+        "dist/settings-solid.debug.js.manifest.json": "821c3737b05e22af02ba8c47fea83b65f9f68635e5910028b2dca14cca9a0608",
+        "dist/settings-solid.debug.js.map": "e307de4f606ccf0d128eaaf448ab946104f89b7907adcbaf03eb5593e051b12f",
+        "dist/uikit-showcase.debug.js": "0f51becdc0b287afd4ffc84ff2878f1180e39c9dc33782a76747d2ebb8320046",
+        "dist/uikit-showcase.debug.js.manifest.json": "d6219eb905b3e9444c97385a5e3e4716614f31c4e278c1f5e30a365f3ee73289",
+        "dist/uikit-showcase.debug.js.map": "e81bc4801125b41f7909d3951d5d97e405c94b09656ff3ac7f0f1be75d26f42c",
+        "run-interactive.sh": "ad7123fd8c06d6adbd5ad856ad1f53af00aaa28fc04a21036b4553a2b14f0c75"
+      },
+      "executable": [
+        "cavetto-dev",
+        "cavetto-dev-host",
+        "run-interactive.sh"
+      ]
+    },
+    "web": {
+      "bytes": 52694155,
+      "sha256": "1621649994a204e7dfae8267affb75a4f8684bd7d0e0a78ca4df4f56e8386268",
+      "members": {
+        "README.txt": "97136a799a3daf2d5057d0a9ad9d13739d1e2cfb4eba1ecf9354d99a85e0665a",
+        "cavetto-web-bridge": "f00c48597779a041b9b9c8b7f3fe8276aaa75f2d2bfea75728b01b435c53dab2",
+        "dist/settings-redux.debug.js": "cd10872d5ae20dbc731e5f196ffb7ed4e3813b4a53cea53f47bb7166d0a7fc72",
+        "dist/settings-redux.debug.js.manifest.json": "606bcdd6e8d1483a2bd5d86a2c301a57a779cd1c16574e1162bac6763af26cac",
+        "dist/settings-redux.debug.js.map": "59f717414066af779d3d2c15c0313239b880b51a70113150fc4876c93b238370",
+        "dist/settings-solid.debug.js": "a36dbed4424f2eb84d061d65170945cae4fee1ebf353f128f0b2daa9a6bf937d",
+        "dist/settings-solid.debug.js.manifest.json": "821c3737b05e22af02ba8c47fea83b65f9f68635e5910028b2dca14cca9a0608",
+        "dist/settings-solid.debug.js.map": "e307de4f606ccf0d128eaaf448ab946104f89b7907adcbaf03eb5593e051b12f",
+        "dist/uikit-showcase.debug.js": "0f51becdc0b287afd4ffc84ff2878f1180e39c9dc33782a76747d2ebb8320046",
+        "dist/uikit-showcase.debug.js.manifest.json": "d6219eb905b3e9444c97385a5e3e4716614f31c4e278c1f5e30a365f3ee73289",
+        "dist/uikit-showcase.debug.js.map": "e81bc4801125b41f7909d3951d5d97e405c94b09656ff3ac7f0f1be75d26f42c",
+        "pkg/Inter-LICENSE.txt": "262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a",
+        "pkg/Inter-Medium.ttf": "8c9adf259af2fc4de93fe23f94ff0c131c5a9df2b02cd679f53a789373d8de06",
+        "pkg/Inter-Regular.ttf": "f9c9b86861308df65b1b245a3680dbfcb26fd5f8d6453e57c8c6f270aa31ceda",
+        "pkg/Inter-SemiBold.ttf": "74721935ac7ddcb741df061737cd319cc9354cec7ed244a3c8fcf4574cd0ec9f",
+        "pkg/cavetto_rune_web_host.js": "d85254e70950ea01ed95d76f267a98b44de8223591f3bdbcd48e8c89ffdc5678",
+        "pkg/cavetto_rune_web_host_bg.wasm": "a13fb125e394fcc2594eb5c53d7c1fb67fdeddd0d4c75e1f455f010318c7f7d1",
+        "pkg/cavetto_spidermonkey.wasm": "12247f92d79b98f1c6fee5920614e9db7889f8eb76817ee2cddf85c3487d7655",
+        "pkg/cavetto_video.LICENSE.txt": "246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30",
+        "pkg/cavetto_video.RELINK.txt": "3d3ea94bd94b7c7efecec0d7d59e1a200049c27880dbf640bac8227ed6d2ad6b",
+        "pkg/cavetto_video.wasm": "0c13f96f2d0184f51122edd7c64e325a72380e2c380ab631bac5904d44c6d17c",
+        "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/bridge.js": "80d2cfde1703143a06abfde2c766dcf37baf9997e2792ee8c4adeffb8230eb95",
+        "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas.js": "c10391b933d8edf4530d032f1396087ec720658d849dc7b35dcb4606fa0f3ec3",
+        "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas_gl.js": "703771062bae43de01928df0dab83a10c8e41ff062e9bfcfb36d3be3c0d4e738",
+        "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/health.js": "dd30341f2c3e253b0c33a09076ea38d8f4f30d391f63bd0715b65a0783cca5e1",
+        "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/islands/js_bridge.js": "556c9bbe06a76e70ea0051cf981574b7f3a4b41276a6fc1e59b086c3a1f99341",
+        "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/pipelines.js": "e6b6d1e95a21e518702c55f4032074dbfed5261dbb630f0531e3213b3d3aa5db",
+        "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/platform.js": "53acf113436cd265c1bdd7a9fbd7fbb805117323d1c24666eea6b6ffbf0c37eb",
+        "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/service_worker.js": "cc996eb5f3fd4f7bc5d99c868745e60452e6098a8b86758c0393c1e00258f53f",
+        "pkg/snippets/rune-gpu-4303e599f0048915/src/webgpu/hot.js": "8fe393b5ac46635d8f80b0d4cbbd139264a2bf47cbb00c83a6446d2d9c260dd9",
+        "pkg/snippets/rune-image-290a1f3643548f35/src/from_url.js": "7f764d4c10c3fa0e6e3eda7c4768228c6f0e891f66bb28f011043cb3d0ef93da",
+        "pkg/snippets/rune-text-3b942e9dab7e9790/src/segmenter/web.js": "3f68fdaf656f1a3f4e79cab36ba38bc3d9d78dfddf2a7fb32d2bfb03030873b4",
+        "pkg/snippets/rune-text-fonts-c55f22749241df22/src/fonts/platform_text.js": "c396511bff9301055a3ec4917d5b90c8d1ac9b4748575f5403dbb1a2b225c4b3",
+        "pkg/snippets/rune-text-raster-d0ea3afe13fe1fbc/src/raster/browser_platform.js": "09ab5fef2338b9446b014934129ec6f5aae40efc9f3d669766b97f15e0a9a6f9",
+        "pkg/snippets/rune-window-24441365a5c360a3/inline0.js": "228d96a15a35e3a2a0a4e46ff0db2caf782d507b6649f0026bd1874d4372a4e2",
+        "platforms/web/cavetto-board-item-intake.js": "700a41a75b1f1adcf9bdbaf361239dc98cee320d3d3abe7c59638809e8f32608",
+        "platforms/web/cavetto-builtin-access.js": "6730234e7170412a575d17bb3c439df532660253f14bd3f81202a07490466cc0",
+        "platforms/web/cavetto-foundation.js": "3f1de7eb70c91d8d9732f30281d7e2dc70ec6ccafbcb9247b0b8d0c02be18965",
+        "platforms/web/cavetto-local-file.js": "fb6ba70f6577e72c404efe257ac48275bb5966eea7b74bdcce9cb4c4f5bd5a56",
+        "platforms/web/cavetto-spidermonkey-worker.js": "cc1294d259032e0029397d4f5f44dc6f3aa12af1b850a7d948c12554cd25f061",
+        "platforms/web/cavetto-spidermonkey.js": "45620c05d3854bde0cd797e2bef9cf401e97f6e5afcec66ba666586c720e13bc",
+        "platforms/web/cavetto-video-static.js": "a89d6be2297cd51858026da6581c6c427b1d3ffb1331dff1c511cacae99073a0",
+        "platforms/web/cavetto-video-worker.js": "49e7d4adc515db36ce41f75d64ac1303d6798af92ec9d81cf95d276d8f2cfbe5",
+        "platforms/web/cavetto-video.js": "9fbc929a4d63e111213e62b35ea82c3fc0378f737e8f4f80464146e390bc0a02",
+        "platforms/web/cavetto-wasi.js": "da367999121393abfddac4969654d1f70352198c5ba0656cc901a34963544bd8",
+        "platforms/web/cavetto-web-runtime.html": "56c2a272fd6e3f3ab6d12a6e45122690f0f0873c4a2ce81649361a8c312c836c",
+        "platforms/web/cavetto-web-runtime.js": "122c8df7bcb73e9ab4bf1315182b23dc0110dfb4e549ffe7ad6f3a7442436456",
+        "serve-web.py": "db0330f1679efadaa1beb49e7dc64d277629bc88c2145572df2e7d3fb294717c"
+      },
+      "executable": [
+        "cavetto-web-bridge",
+        "pkg/cavetto_video.wasm",
+        "serve-web.py"
+      ]
+    }
+  },
+  "release_inputs": {
+    "cavetto-dev": "4a016ebf2213c5f594ffa208c4c2cb67634490b4854afb611e6c61c316d84865",
+    "cavetto-dev-host": "6e664232683ac2f837abc41ffe903537bb6849021fb9a43125725b0a27895d02",
+    "cavetto-web-bridge": "f00c48597779a041b9b9c8b7f3fe8276aaa75f2d2bfea75728b01b435c53dab2"
+  },
+  "strip": "GNU strip 2.44",
+  "runs": {
+    "linux": {
+      "utc": "2026-12-28T09:45:55+00:00",
+      "exit": 0,
+      "probe": "4f19e38cc74ba8c870fc01fd67810f3918d4ca3c3737bf3a326ae2b4a4378641",
+      "summary": {
+        "solid": {
+          "size": [
+            960,
+            680
+          ],
+          "stdev": 25.75,
+          "sha256": "f8f449595cf5c5daf9e91fb9f508ed105dc6dd4a115a64f9c044e972bd2d64b9",
+          "point": [
+            52,
+            62
+          ],
+          "changed": 647568,
+          "after": {
+            "size": [
+              960,
+              680
+            ],
+            "stdev": 28.84,
+            "sha256": "a8d18ee4e6685724834924de9e93609beb653d02d2a34cde3281acb6281c6e62"
+          },
+          "exit": 0
+        },
+        "redux": {
+          "size": [
+            960,
+            680
+          ],
+          "stdev": 27.43,
+          "sha256": "2f7c7f0dbe3794e3109de9422e019ce693b7bd5023b79f69713cb230fbdcf71b",
+          "exit": 0
+        },
+        "uikit": {
+          "size": [
+            960,
+            680
+          ],
+          "stdev": 24.26,
+          "sha256": "7f824cf9f1566d2f74ecfef631555a1d18a9f86afa608f4db2f3bd9b2b8b374f",
+          "exit": 0
+        }
+      }
+    },
+    "first": {
+      "utc": "2026-12-28T09:46:09+00:00",
+      "exit": 1,
+      "probe": "4f19e38cc74ba8c870fc01fd67810f3918d4ca3c3737bf3a326ae2b4a4378641",
+      "point": [
+        52,
+        62
+      ],
+      "timeout": "web click"
+    },
+    "diagnostic": {
+      "utc": "2026-12-28T09:47:08+00:00",
+      "exit": 1,
+      "probe": "0df357208693ac259b0b59de1cb3e7907667f92a3be2c71580fb28aa77ee4d96",
+      "point": [
+        52,
+        62
+      ],
+      "timeout": "web click",
+      "canvas_events": [
+        "mousemove",
+        "pointerdown",
+        "pointerup",
+        "click"
+      ],
+      "trusted": true,
+      "samples": [
+        [
+          0,
+          1,
+          3
+        ],
+        [
+          1,
+          1,
+          4
+        ],
+        [
+          3,
+          1,
+          4
+        ],
+        [
+          10,
+          1,
+          4
+        ],
+        [
+          19,
+          1,
+          4
+        ]
+      ]
+    },
+    "corrected": {
+      "utc": "2026-12-28T09:47:36+00:00",
+      "exit": 0,
+      "probe": "c29923838539d39cfe955c427a14d58ee2166f19fc506e01964cea5b26541e3d",
+      "summary": {
+        "size": [
+          1280,
+          900
+        ],
+        "stdev": 21.02,
+        "sha256": "b2855983c6891b90b07b2e06c35e56c941ea5aad1c7107556a37cc613426d590",
+        "point": [
+          52,
+          102
+        ],
+        "changed": 1094654,
+        "after": {
+          "size": [
+            1280,
+            900
+          ],
+          "stdev": 50.09,
+          "sha256": "8a5dd4885b66d82fe612568581921473d41c49830ce3adab49ee77db7e165db2"
+        },
+        "beforeRevision": 1,
+        "afterRevision": 2,
+        "worker": {
+          "engine": "JavaScript-C153.9.0",
+          "instances": 1,
+          "nodes": 175,
+          "revision": 1
+        },
+        "browser": "156.0.8078.79",
+        "reloaded": true,
+        "secondWorker": {
+          "engine": "JavaScript-C153.9.0",
+          "instances": 1,
+          "nodes": 175,
+          "revision": 1
+        }
+      },
+      "canvas_events": [
+        "mousemove",
+        "pointerdown",
+        "pointerup",
+        "click"
+      ],
+      "trusted": true,
+      "samples": [
+        [
+          0,
+          1,
+          3
+        ]
+      ]
+    }
+  },
+  "png_sha256": {
+    "linux-solid-before": "f8f449595cf5c5daf9e91fb9f508ed105dc6dd4a115a64f9c044e972bd2d64b9",
+    "linux-solid-after": "a8d18ee4e6685724834924de9e93609beb653d02d2a34cde3281acb6281c6e62",
+    "linux-redux": "2f7c7f0dbe3794e3109de9422e019ce693b7bd5023b79f69713cb230fbdcf71b",
+    "linux-uikit": "7f824cf9f1566d2f74ecfef631555a1d18a9f86afa608f4db2f3bd9b2b8b374f",
+    "web-before": "b2855983c6891b90b07b2e06c35e56c941ea5aad1c7107556a37cc613426d590",
+    "web-miss": "ab54b2f86b371d0c0323231c4f0a848e748f82f63b89af602faa2fd14dcdd6dd",
+    "web-pending": "7fc89dee59e4e765996e1bd7fd28a71370679f9994cfeb43a30546da42533b2e",
+    "web-after": "8a5dd4885b66d82fe612568581921473d41c49830ce3adab49ee77db7e165db2"
+  }
+}

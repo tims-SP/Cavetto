@@ -1,0 +1,343 @@
+{
+  "runtime": "90ab762247c4db20a98223c317644c412cf88ec1",
+  "driver_base": "3b606515465617580eeb2da1ebecd586576d80b5",
+  "source_commit": "d1fd3cd23ca9b3d28b8fd0b30e3b357af8530639",
+  "changes": {
+    "packages/cavetto-sdk/README.md": "dd4fce7f09f8040b34b29f6d625a9c558581f9703fc0fd4434b4c38b3fb3755c",
+    "tests/ts/run-app-sdk.ts": "5eb14e4e877dc8af7f35be53088c14ca677863637e5289c6ba5e25131c1d1fbf",
+    "tools/e2e/run-project-calendar.py": "3ca4ce3b5a47e2e012a8cd4f5ca57be803c01f82c5acba3dd8ee91011f0ce9f0",
+    "tools/tests/test_project_calendar.py": "fc26cdf86093abae5755a2665c396a45465bd0dc7782e74787c9e631b9bd24be"
+  },
+  "runtime_assets": {
+    "bin/cavetto-dev-host": "6e664232683ac2f837abc41ffe903537bb6849021fb9a43125725b0a27895d02",
+    "bin/cavetto-dev": "4a016ebf2213c5f594ffa208c4c2cb67634490b4854afb611e6c61c316d84865",
+    "bin/cavetto-web-bridge": "f00c48597779a041b9b9c8b7f3fe8276aaa75f2d2bfea75728b01b435c53dab2",
+    "pkg/cavetto_spidermonkey.wasm": "12247f92d79b98f1c6fee5920614e9db7889f8eb76817ee2cddf85c3487d7655",
+    "pkg/cavetto_rune_web_host_bg.wasm": "a13fb125e394fcc2594eb5c53d7c1fb67fdeddd0d4c75e1f455f010318c7f7d1"
+  },
+  "sdk": {
+    "current": "824d51e44a716e7d9bb9bd2434b10bec962a41d3fe400bc8014b54efa3f3958f",
+    "reference": "c6c458dabe2e51cf5182372adcb4817532ad9678037c67e51ae07cb8e4659d0a",
+    "common_files": "2edccdc12bc943504fef4da84ec4c63be167784d57fcf52446dc947fa096fbe2"
+  },
+  "build": {
+    "control": "daily-pages",
+    "source_sha256": "ef4b7a929f9068076bed61f8027130c87eeb401b0b4416e6af5af7e4861d93fe",
+    "config_sha256": "ed404ed22e632c0b65a367780d80a3e3f55cc10a619d8899affebdd1c2dcc838",
+    "release_sha256": "858958affb4bf16ba19dd9af6a15603fce486440121c2766de93a43b175be63a"
+  },
+  "result": {
+    "event": "same-project-passed",
+    "engine": "JavaScript-C153.9.0",
+    "source_sha256": "ef4b7a929f9068076bed61f8027130c87eeb401b0b4416e6af5af7e4861d93fe",
+    "release_sha256": "858958affb4bf16ba19dd9af6a15603fce486440121c2766de93a43b175be63a",
+    "bundle_sha256": "e72858d2bd99d1d724f183b94ede704cccf7d2422724f297fe0c14e7fa661019"
+  },
+  "input": {
+    "display": "Xvfb",
+    "input": "X11 XTEST",
+    "browser": "156.0.8078.79"
+  },
+  "hosts": {
+    "native": {
+      "start": {
+        "backend": "rune",
+        "generation": 1,
+        "scale": 1,
+        "execution_mode": "native-window",
+        "engine": "JavaScript-C153.9.0",
+        "bundle_sha256": "e72858d2bd99d1d724f183b94ede704cccf7d2422724f297fe0c14e7fa661019"
+      },
+      "events": [
+        {
+          "event": "source",
+          "id": "daily-pages",
+          "revision": "rev-e72858d2bd99",
+          "line": 37,
+          "reverse": true
+        },
+        {
+          "event": "source",
+          "id": "choose-date",
+          "revision": "rev-e72858d2bd99",
+          "line": 28,
+          "reverse": true
+        },
+        {
+          "event": "source",
+          "id": "reading-month",
+          "revision": "rev-e72858d2bd99",
+          "line": 30,
+          "reverse": true
+        },
+        {
+          "event": "chart",
+          "total": 104,
+          "heights": [
+            21,
+            42,
+            62,
+            83,
+            104
+          ],
+          "capture": "native-104.png"
+        },
+        {
+          "event": "chart",
+          "total": 116,
+          "heights": [
+            23,
+            46,
+            70,
+            93,
+            116
+          ],
+          "capture": "native-116.png"
+        },
+        {
+          "event": "leap-day",
+          "skipped_disabled": true,
+          "keyboard": true
+        },
+        {
+          "event": "chart-point",
+          "index": 1,
+          "value": 23,
+          "clicked": true
+        },
+        {
+          "event": "chart-point",
+          "index": 3,
+          "value": 70,
+          "clicked": true
+        },
+        {
+          "event": "chart-canvas",
+          "opened": [
+            214,
+            552
+          ],
+          "closed": [
+            366,
+            480
+          ],
+          "capture": "native-rhythm.png",
+          "curve_samples": 5,
+          "text_columns": 59
+        },
+        {
+          "event": "chart",
+          "total": 116,
+          "heights": [
+            23,
+            46,
+            70,
+            93,
+            116
+          ],
+          "capture": "native-cancel.png"
+        },
+        {
+          "event": "chart-point",
+          "index": 3,
+          "value": 70,
+          "clicked": false
+        },
+        {
+          "event": "chart",
+          "total": 4,
+          "heights": [
+            1,
+            2,
+            2,
+            3,
+            4
+          ],
+          "capture": "native-4.png"
+        },
+        {
+          "event": "chart-point",
+          "index": 3,
+          "value": 2,
+          "clicked": false
+        },
+        {
+          "event": "chart",
+          "total": 4,
+          "heights": [
+            1,
+            2,
+            2,
+            3,
+            4
+          ],
+          "capture": "native-december.png"
+        },
+        {
+          "event": "chart-point",
+          "index": 3,
+          "value": 2,
+          "clicked": false
+        },
+        {
+          "event": "dates-passed",
+          "cancellation": true,
+          "focus_restored": true,
+          "year_boundary": true
+        }
+      ]
+    },
+    "web": {
+      "start": {
+        "backend": "rune",
+        "generation": 1,
+        "proof": {
+          "engine": "JavaScript-C153.9.0",
+          "instances": 1,
+          "nodes": 142,
+          "revision": 1
+        },
+        "renderer": "cpu",
+        "frame": 3
+      },
+      "events": [
+        {
+          "event": "source",
+          "id": "daily-pages",
+          "revision": "rev-e72858d2bd99",
+          "line": 37,
+          "reverse": true
+        },
+        {
+          "event": "source",
+          "id": "choose-date",
+          "revision": "rev-e72858d2bd99",
+          "line": 28,
+          "reverse": true
+        },
+        {
+          "event": "source",
+          "id": "reading-month",
+          "revision": "rev-e72858d2bd99",
+          "line": 30,
+          "reverse": true
+        },
+        {
+          "event": "chart",
+          "total": 104,
+          "heights": [
+            21,
+            42,
+            62,
+            83,
+            104
+          ],
+          "capture": "web-104.png"
+        },
+        {
+          "event": "chart",
+          "total": 116,
+          "heights": [
+            23,
+            46,
+            70,
+            93,
+            116
+          ],
+          "capture": "web-116.png"
+        },
+        {
+          "event": "leap-day",
+          "skipped_disabled": true,
+          "keyboard": true
+        },
+        {
+          "event": "chart-point",
+          "index": 1,
+          "value": 23,
+          "clicked": true
+        },
+        {
+          "event": "chart-point",
+          "index": 3,
+          "value": 70,
+          "clicked": true
+        },
+        {
+          "event": "chart-canvas",
+          "opened": [
+            294,
+            592
+          ],
+          "closed": [
+            446,
+            520
+          ],
+          "capture": "web-rhythm.png",
+          "curve_samples": 5,
+          "text_columns": 60
+        },
+        {
+          "event": "chart",
+          "total": 116,
+          "heights": [
+            23,
+            46,
+            70,
+            93,
+            116
+          ],
+          "capture": "web-cancel.png"
+        },
+        {
+          "event": "chart-point",
+          "index": 3,
+          "value": 70,
+          "clicked": false
+        },
+        {
+          "event": "chart",
+          "total": 4,
+          "heights": [
+            1,
+            2,
+            2,
+            3,
+            4
+          ],
+          "capture": "web-4.png"
+        },
+        {
+          "event": "chart-point",
+          "index": 3,
+          "value": 2,
+          "clicked": false
+        },
+        {
+          "event": "chart",
+          "total": 4,
+          "heights": [
+            1,
+            2,
+            2,
+            3,
+            4
+          ],
+          "capture": "web-december.png"
+        },
+        {
+          "event": "chart-point",
+          "index": 3,
+          "value": 2,
+          "clicked": false
+        },
+        {
+          "event": "dates-passed",
+          "cancellation": true,
+          "focus_restored": true,
+          "year_boundary": true
+        }
+      ]
+    }
+  }
+}
