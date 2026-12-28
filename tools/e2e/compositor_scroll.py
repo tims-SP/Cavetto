@@ -84,6 +84,11 @@ def check_web_scroll_receipt(data, before, after, offset, requested, *, viewport
                              marker="buttonY"):
     """Directed and coordinate gestures must reach the same viewport's left gutter."""
     check_web_position(before, after, marker=marker)
+    return check_viewport_receipt(data, before, after, requested, viewport, "web-frame-", offset)
+
+
+def check_viewport_receipt(data, before, after, requested, viewport, prefix, offset=0):
+    """Match a wheel to its live viewport and confirmed paint on either host."""
     outcome = data["outcome"]
     assert outcome["route"] == "host_input" and outcome["listenerInvoked"] is False
     assert outcome["requestedTarget"] == requested and outcome["routedPublicId"] == viewport
@@ -92,7 +97,7 @@ def check_web_scroll_receipt(data, before, after, offset, requested, *, viewport
     point = [bounds["x"] + 1, bounds["y"] + bounds["height"] / 2]
     assert outcome["resolvedPoint"] == point, "Wheel missed the viewport gutter"
     assert type(offset) is int and offset >= 0, "Missing page frame offset"
-    return _confirmed_frame(data, "web-frame-", before["revision"],
+    return _confirmed_frame(data, prefix, before["revision"],
                             offset + before["frame"], offset + after["frame"])
 
 
