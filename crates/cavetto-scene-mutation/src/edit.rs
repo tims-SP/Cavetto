@@ -166,7 +166,11 @@ impl Scene {
                     .get("inputEpoch")
                     .and_then(Value::as_u64)
                     .unwrap_or(0)
-            || ["disabled", "readOnly", "readonly"].iter().any(|k| {
+            // Listeners stop at the surface boundary, but a disabled or
+            // hidden slot in the outer shell also blocks the mounted field.
+            || !origin.input_path(id, id)
+            || !self.input_path(id, id)
+            || ["readOnly", "readonly"].iter().any(|k| {
                 field
                     .attrs
                     .get(*k)
@@ -291,6 +295,39 @@ mod tests {
         next.apply_batch(&[json!(["attr", 3, "inputEpoch", 3])])
             .unwrap();
         assert!(!next.accept_local_edit(&origin, &mut edit(&origin, 3)));
+    }
+
+    fn assert_blocked_edit(origin: &Scene, current: &Scene, id: u64) {
+        assert!(current.same_input_binding(origin, id));
+        assert_ne!(origin.input_path(id, id), current.input_path(id, id));
+        let mut chain = edit(origin, id);
+        assert_eq!(chain.len(), 2);
+        let original = chain.clone();
+        assert!(!current.accept_native_input(origin, &mut chain));
+        assert_eq!(chain, original);
+    }
+
+    #[test]
+    fn queued_edits_require_an_active_path_in_both_snapshots() {
+        let origin = form();
+        for (key, value) in [
+            ("disabled", json!(true)),
+            ("hidden", json!("true")),
+            ("display", json!("none")),
+            ("open", json!(false)),
+        ] {
+            let mut blocked = origin.clone();
+            blocked
+                .apply_batch(&[json!(["attr", 2, key, value])])
+                .unwrap();
+            assert_blocked_edit(&origin, &blocked, 3);
+
+            let mut restored = blocked.clone();
+            restored
+                .apply_batch(&[json!(["attr", 2, key, null])])
+                .unwrap();
+            assert_blocked_edit(&blocked, &restored, 3);
+        }
     }
 
     #[test]
@@ -446,5 +483,11 @@ mod tests {
         assert!(!replaced.same_input_binding(&first, id));
         assert!(same.accept_local_edit(&first, &mut edit(&first, id)));
         assert!(!replaced.accept_local_edit(&first, &mut edit(&first, id)));
+
+        shell
+            .apply_batch(&[json!(["attr", 2, "disabled", true])])
+            .unwrap();
+        let blocked = shell.mount_surfaces(&[("slot", &provider, 1)], 11).unwrap();
+        assert_blocked_edit(&first, &blocked, id);
     }
 }
