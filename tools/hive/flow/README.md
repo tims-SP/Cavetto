@@ -170,6 +170,10 @@ export CAVETTO_HIVE_PROVIDER=codex
 
 `M2-SESSIONS` 通过 `cavetto-control` 的发现测试核对开发会话的登记与清理。`M5-OWNERSHIP` 通过 `cavetto-dev` 二进制目标检查发布文件、父目录和回收期间的归属，再用 `registry` 集成测试核对目录服务退出时保留被替换的就绪文件与访问文件。旧批次的宿主发现测试只证明其实际执行范围。两组均有 Unix 专用用例，Linux 结果不覆盖 Windows 句柄行为。
 
+`M5-DISCOVER` 与 `M5-SERVER` 各选取 `registry` 中两个独立用例，使用临时目录和本机回环。前者检查列表展示名、下载、安装、服务重启和更新中断后的恢复。后者核对现有发布服务在版本冲突和目录同步失败后的重试与恢复。同步失败用例仅在 Unix 编译，须用无法绕过目录权限的普通用户运行。仅 `rust.registry-server` 开启 `--nocapture`，将标准错误与标准输出合入私有日志。出现权限绕过提示或缺少任一用例时，整组不能通过。
+
+这些回归只覆盖既有 CLI 和受控服务。图形界面中的选版、取消和重试仍须按 [FTR-ECO-005](../../../docs/product/features/FTR-ECO-005-independent-apps.md) 验证。统一服务端的差异评估与迁移决策仍待裁定。
+
 `M1-SCOPE` 的存储校验分三层。CLI 用例在解析目标前检查参数，`cavetto-control` 用例核对路径选择的首错顺序，Runtime 用例验证无效请求不会调用宿主。实际导出和清理还要在 Linux 与 Web Preview 分别复测。
 
 以下命令适用于已安装依赖的 Linux 工作区，可预览存储和源码映射回归。

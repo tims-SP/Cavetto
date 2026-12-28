@@ -53,6 +53,14 @@ SUITES = {
         'shutdown_preserves_byte_identical_replacements_of_both_publications',
         'shutdown_preserves_recreated_publication_and_retires_only_its_peer',
     )),
+    'rust.registry-discovery': ('M5-DISCOVER', 'crates/cavetto-dev-cli/tests/registry.rs', (
+        'trusted_publish_discover_download_install_and_recover_across_service_restart',
+        'discovery_never_displays_explicit_direction_overrides_or_blank_application_names',
+    )),
+    'rust.registry-server': ('M5-SERVER', 'crates/cavetto-dev-cli/tests/registry.rs', (
+        'publish_retry_after_directory_sync_failure_recovers_one_signed_object',
+        'publish_conflict_preserves_the_signed_release_across_restart',
+    )),
     'rust.ownership': ('M2-SESSIONS', 'crates/cavetto-control/src/discovery/tests.rs', (
         'discovery::tests::first_publication_creates_missing_parents_before_opening_records',
         'discovery::tests::only_an_exact_private_registration_can_authorize_a_local_client',
@@ -67,6 +75,9 @@ SUITES = {
 }
 TOPICS = frozenset(topic for topic, _, _ in SUITES.values())
 TARGET_MIB = 1536
+# This Unix test can return normally without exercising the failure and retry.
+# Keep libtest output in the private log so such a run never earns credit.
+EARLY_RETURNS = {'rust.registry-server': 'directory permissions bypassed; run as an unprivileged user'}
 
 
 def command(key):
@@ -78,9 +89,10 @@ def command(key):
         target = ['--bin', 'cavetto-dev']
     else:
         target = ['--lib']
+    flags = ['--nocapture'] if key in EARLY_RETURNS else []
     return ['cargo', 'test', '--locked', '--offline', '--jobs', '2', '--color', 'never',
             '--package', source.parts[1], *target, '--', '--format', 'pretty',
-            '--test-threads=1', '--exact', *tests]
+            '--test-threads=1', *flags, '--exact', *tests]
 
 
 def review_ranges(key, lines):
@@ -113,7 +125,9 @@ def result(key, text, exit_code):
     rows = [line for line in lines if line.startswith('test ') and not line.startswith('test result:')]
     total = (rf'test result: ok\. {count} passed; 0 failed; 0 ignored; 0 measured; '
              r'\d+ filtered out; finished in \d+(?:\.\d+)?s')
-    passed = (exit_code == 0 and count > 0 and headers == [f"running {count} test{'s' if count != 1 else ''}"]
+    warning = EARLY_RETURNS.get(key)
+    passed = (exit_code == 0 and count > 0 and not (warning and warning in text)
+              and headers == [f"running {count} test{'s' if count != 1 else ''}"]
               and len(reports) == 1 and re.fullmatch(total, reports[0])
               and lines[-(count + 2):] == [*headers, *rows, *reports]
               and sorted(rows) == sorted(f'test {name} ... ok' for name in expected))

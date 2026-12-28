@@ -1,6 +1,8 @@
 """Cold Rust regressions share a compiler slot and report only exact test sets."""
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -13,6 +15,75 @@ import rust_cases
 
 
 class RustChecks(TestCase):
+    def test_loopback_suites_share_one_binary_but_no_tests_or_proposals(self):
+        from field_intake import sample
+        from proposals import bindings
+        path = 'crates/cavetto-dev-cli/tests/registry.rs'
+        lines = (Path(__file__).resolve().parents[3] / path).read_text().splitlines()
+        expected = {
+            'rust.registry-discovery': ('M5-DISCOVER', [
+                'trusted_publish_discover_download_install_and_recover_across_service_restart',
+                'discovery_never_displays_explicit_direction_overrides_or_blank_application_names']),
+            'rust.registry-server': ('M5-SERVER', [
+                'publish_retry_after_directory_sync_failure_recovers_one_signed_object',
+                'publish_conflict_preserves_the_signed_release_across_restart']),
+        }
+        topics = [topic for topic, _ in expected.values()]
+        cases = field_suite.select(topics)
+        self.assertEqual(set(cases), set(expected))
+        self.assertFalse(bindings(topics))
+        self.assertEqual(frontier.checkout_mib(topics), frontier.CHECKOUT_MIB + rust_cases.TARGET_MIB)
+        rows = [dict(id=topic, ready='ready', risk=3, unlocks=[], critical=0, downstream=1) for topic in topics]
+        selection = frontier.choose(rows, {}, groups=1)
+        (field, review), = frontier.pairs('e'*40, 'a'*40, selection)
+        self.assertEqual(selection['batches'][0]['cases'], 2)
+        self.assertEqual(tuple(review.after), (field.name,))
+        self.assertCountEqual(review.topics, topics)
+        for key, (topic, tests) in expected.items():
+            self.assertEqual(cases[key], (topic, 'rust', path))
+            cmd = field_suite.commands(key)
+            self.assertEqual(cmd[cmd.index('--package')+1:cmd.index('--')], ['cavetto-dev-cli', '--test', 'registry'])
+            self.assertEqual(cmd[cmd.index('--exact')+1:], tests)
+            self.assertEqual('--nocapture' in cmd, topic == 'M5-SERVER')
+            self.assertEqual(field_suite.measure_resources(Spec(key, 'measure', {'case': key})), ('cargo:field',))
+            ranges = set(n for start, end in rust_cases.review_ranges(key, lines) for n in range(start+1, end+1))
+            self.assertTrue(set(sample(lines, case=key)) <= ranges)
+        names = [name for _, source, tests in rust_cases.SUITES.values() if source == path for name in tests]
+        self.assertEqual(len(names), len(set(names)))
+        self.assertNotIn('--nocapture', field_suite.commands('rust.registry-ownership'))
+
+    def test_registry_sync_bypass_on_stderr_cannot_pass_or_enter_a_result(self):
+        key = 'rust.registry-server'
+        topic, path, tests = rust_cases.SUITES[key]
+        warning = 'directory permissions bypassed; run as an unprivileged user'
+        source = (Path(__file__).resolve().parents[3] / path).read_text()
+        self.assertIn('#[cfg(unix)]\n#[test]\nfn ' + tests[0] + '(', source)
+        self.assertIn(warning, source)
+        body = ''.join(f'test {name} ... ok\n' for name in sorted(tests))
+        log = ('running 2 tests\n' + body +
+               'test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.18s\n')
+        self.assertEqual(rust_cases.result(key, log, 0), dict(verdict='passed', tests=2, skips=0))
+        partial = ('running 1 test\ntest ' + tests[1] + ' ... ok\n'
+                   'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.12s\n')
+        self.assertEqual(rust_cases.result(key, partial, 0)['verdict'], 'failed')
+        # A permission bypass returns normally. Even a warning preceding the
+        # otherwise exact libtest footer has to be read from the private log.
+        diagnostic = 'private-test-diagnostic\n' + warning
+        script = f'import sys\nprint({diagnostic!r}, file=sys.stderr, flush=True)\nprint({log!r})'
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            field = SimpleNamespace(files=field_suite.select([topic]), folder=root, repo=root, rev='a'*40)
+            ctx = SimpleNamespace(token='sample', spec=Spec(key, 'measure', {'case': key}), alive=lambda: True)
+            with patch('field_suite.git', return_value=field.rev), patch('delivery.I', root), patch('workshop.I', root), \
+                    patch('field_suite.commands', return_value=[sys.executable, '-B', '-c', script]):
+                result = field_suite.Field.run_check(field, ctx)
+            self.assertEqual(result.data['exit'], 0)
+            self.assertIn(diagnostic, (root / result.data['evidence']['path']).read_text())
+            self.assertEqual(result.data['verdict'], 'failed')
+            self.assertEqual([node.role for node in result.children], ['outcome'])
+            self.assertNotIn('private-test-diagnostic', repr(result))
+            self.assertNotIn(warning, repr(result))
+
     def test_catalog_publications_and_development_sessions_have_distinct_owners(self):
         registry = field_suite.select(['M5-OWNERSHIP'])
         sessions = field_suite.select(['M2-SESSIONS'])
