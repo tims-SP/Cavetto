@@ -447,11 +447,24 @@ fn decorate(view: &RuneView, mut el: El, v: &VisualProps, recipe: &StyleRecipe) 
             el = el.fill(srgb(tint));
         }
     }
-    el = match v.blend_mode {
-        Some(BlendModeProp::Multiply) => el.blend_mode(rune::BlendMode::Multiply),
-        Some(BlendModeProp::Screen) => el.blend_mode(rune::BlendMode::Screen),
-        _ => el,
+    let blend = match v.blend_mode {
+        Some(BlendModeProp::Multiply) => Some(rune::BlendMode::Multiply),
+        Some(BlendModeProp::Screen) => Some(rune::BlendMode::Screen),
+        Some(BlendModeProp::Normal) | None => None,
     };
+    if let Some(mode) = blend {
+        el = el.blend_mode(mode);
+        // Rune already samples untransformed, uncached layers at floor(p).
+        // Requesting that filter explicitly selects its smaller composite
+        // shader on software Vulkan. Transforms can require interpolation.
+        #[cfg(target_os = "linux")]
+        if v.transform_2d.is_none()
+            && view.painter.get().is_gpu()
+            && view.tier.get() == Some(rune::RenderTier::SoftwareGpu)
+        {
+            el = el.layer_filter(rune::LayerFilter::Nearest);
+        }
+    }
     if let Some(c) = recipe.state_styles.get("hover").and_then(|s| s.background) {
         el = el.hover_fill(srgb(c));
     }

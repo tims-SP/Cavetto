@@ -95,6 +95,60 @@ mod paths {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_untransformed_software_gpu_blends_use_point_sampling() {
+        use rune::{BlendMode, LayerFilter, RenderTier};
+
+        let mut ops = vec![json!(["create", 1, "fragment", "", ""])];
+        for (id, mode) in [(2, "multiply"), (3, "screen"), (4, "multiply")] {
+            ops.extend([
+                json!(["create", id, "element", "panel", ""]),
+                json!(["attr", id, "width", 48]),
+                json!(["attr", id, "height", 24]),
+                json!(["attr", id, "background", "#808080"]),
+                json!(["attr", id, "blendMode", mode]),
+                json!(["insert", 1, id, null]),
+            ]);
+        }
+        ops.push(json!(["attr", 4, "transform2d", {"rotateDeg": 15}]));
+        let mut host = UiHostState {
+            generation: 1,
+            ..Default::default()
+        };
+        host.scene.apply_batch(&ops).unwrap();
+        let shared = Arc::new((Mutex::new(host), Condvar::new()));
+        let view = RuneView::new(shared, Arc::new(crate::capture::ReadOnly));
+        let mut rt = Runtime::new(view, crate::view, (120., 144.), Env::new(false, 1.));
+        let gpu = RendererKind::Gpu;
+        let linear = LayerFilter::Linear;
+        for (kind, tier, expected) in [
+            (gpu, None, linear),
+            (gpu, Some(RenderTier::SoftwareGpu), LayerFilter::Nearest),
+            (gpu, Some(RenderTier::HardwareGpu), linear),
+            (RendererKind::Cpu, Some(RenderTier::SoftwareCpu), linear),
+        ] {
+            rt.set_renderer_kind(kind);
+            rt.set_render_tier(tier);
+            rt.frame(0.);
+            let layers: Vec<_> = rt
+                .instances()
+                .iter()
+                .filter(|i| !i.layer_blend_mode().is_normal())
+                .map(|i| (i.layer_blend_mode(), i.layer_filter(), i.layer_mips()))
+                .collect();
+            assert_eq!(
+                layers,
+                [
+                    (BlendMode::Multiply, expected, false),
+                    (BlendMode::Screen, expected, false),
+                    (BlendMode::Multiply, linear, false),
+                ],
+                "{kind:?} {tier:?}"
+            );
+        }
+    }
+
     #[test]
     fn cpu_hit_area_matches_drawn_button_and_handover_restores_requested_style() {
         let mut scene = Scene::default();
