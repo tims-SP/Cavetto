@@ -72,7 +72,8 @@ const sha256 = "a".repeat(64);
 const document = { status: "saved", file: "Documents/article-aaaaaaaaaaaaaaaa.txt", bytes: 24, sha256 };
 const archive = { ...document, status: "recovered", file: "Archive/article-aaaaaaaaaaaaaaaa.txt" };
 function entry(id, receipt) {
-  return { key: JSON.stringify([id, receipt.status, receipt.file, receipt.sha256]), value: JSON.stringify(receipt) };
+  const value = JSON.stringify(receipt);
+  return { key: JSON.stringify([id, value]), value };
 }
 
 test("code and receipt fields follow the same record, including saves with the same digest", () => {
@@ -101,6 +102,24 @@ test("code and receipt fields follow the same record, including saves with the s
   view.load(replacement);
   expectReceipt(replacement, archive);
   assert.notEqual(view.node("file-receipt-path"), secondPath, "a different record retires even identical fields");
+});
+
+test("withdrawing a receipt clears its text before reopening the same record", () => {
+  const pending = entry("save-a", undefined);
+  const saved = entry("save-a", document);
+  const view = render(pending);
+  assert.equal(view.node("file-receipt-details"), undefined);
+  view.load(saved);
+  const path = view.node("file-receipt-path");
+  assert.equal(readText(path), document.file);
+  view.load(pending);
+  assert.equal(view.node("file-receipt-details"), undefined);
+  assert.equal(view.text(), "");
+  view.load(saved);
+  assert.notEqual(view.node("file-receipt-path"), path);
+  assert.equal(readText(view.node("file-receipt-path")), document.file);
+  assert.equal(readText(view.node("file-receipt-code-content")), saved.value);
+  assert.deepEqual(view.hostCalls, []);
 });
 
 test("the read-only detail never writes to the clipboard or shows copy success", () => {

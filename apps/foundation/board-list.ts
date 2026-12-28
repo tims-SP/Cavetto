@@ -110,11 +110,18 @@ export class BoardList {
     const ids=document.entries.map(publicId);
     const signature=JSON.stringify([document,display]);
     if (signature !== this.signature) {
-      const oldPosition=Math.max(0,this.ids.indexOf(this.selected ?? ""));
       this.signature=signature;
       this.advance("data");
       this.advance("view");
-      if (!ids.includes(this.selected ?? "")) this.selected=ids[Math.min(oldPosition,Math.max(0,ids.length-1))];
+      if (this.selected === undefined || ids.length === 0) {
+        this.selected = ids[0];
+      } else if (!ids.includes(this.selected)) {
+        // Several edits can reach one refresh. An earlier removal shifts the successor's index.
+        const oldPosition = this.ids.indexOf(this.selected);
+        const remaining = new Set(ids);
+        this.selected = this.ids.find((id, index) => index > oldPosition && remaining.has(id))
+          ?? ids[Math.min(oldPosition, ids.length - 1)];
+      }
       if (!ids.includes(this.previous ?? "")) this.previous=undefined;
       this.ids=ids;
     }

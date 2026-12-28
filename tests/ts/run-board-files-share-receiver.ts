@@ -133,6 +133,21 @@ test("the receiver is idempotent and rejects a reused snapshot ID with different
   assert.deepEqual([...stored.values()], [priorSnapshot, snapshot]);
 });
 
+test("equal text from separate confirmations stays distinct when an earlier delivery repeats", () => {
+  const { stored, store } = receiver();
+  const first: FilesTextSnapshot = { kind: "file-text", snapshotId: approval.snapshotId, text: fileA.text };
+  const second = { ...first, snapshotId: "host-snapshot-b" };
+  const expected = new Map([priorSnapshot, first, second].map(snapshot => [snapshot.snapshotId, { ...snapshot }]));
+  // The sender can reuse its message object after delivery. Board owns the confirmed values.
+  const delivery = { ...first };
+  assert.deepEqual(receiveFilesTextSnapshot(delivery, store), { status: "received", snapshotId: first.snapshotId });
+  delivery.snapshotId = second.snapshotId;
+  assert.deepEqual(receiveFilesTextSnapshot(delivery, store), { status: "received", snapshotId: second.snapshotId });
+  delivery.text = fileB.text;
+  assert.deepEqual(receiveFilesTextSnapshot(first, store), { status: "received", snapshotId: first.snapshotId });
+  assert.deepEqual(stored, expected);
+});
+
 test("the receiver rejects extra fields, preview tickets, and incomplete snapshots", () => {
   const { stored, store } = receiver();
   const snapshot = { kind: "file-text", snapshotId: approval.snapshotId, text: fileA.text };

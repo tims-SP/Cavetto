@@ -37,6 +37,30 @@ assert.equal(moved.entries[1]?.id, full[0]);
 const huge = {...excerpt, snapshot:{...snapshot, text:"🙂".repeat(BOARD_BYTES / 4)}};
 assert.throws(() => changeBoardDocument(encoded, {type:"collect", entry:huge}));
 assert.equal(boardByteLength("a中🙂"), 8);
+
+// Use a new excerpt key to reach the storage check, including the JSON envelope and escaping.
+{
+  const bytes = (value: string) => new TextEncoder().encode(value).byteLength;
+  const candidate = (text: string) => ({...excerpt, id: second, snapshot: {...snapshot, text}});
+  const prepend = (entry: typeof excerpt) => ({version: 2 as const, entries: [entry, ...migrated.entries]});
+  const limit = 512 * 1024;
+  const prefix = "\"\n";
+  const room = limit - bytes(JSON.stringify(prepend(candidate(prefix))));
+  const unit = "中🙂";
+  const body = prefix + unit.repeat(Math.floor(room / bytes(unit))) + "x".repeat(room % bytes(unit));
+  const over = candidate(body + "x");
+  const oversized = JSON.stringify(prepend(over));
+  assert.equal(bytes(oversized), limit + 1);
+  assert.throws(() => readBoardDocument(oversized), /storage limit/);
+  assert.throws(() => writeBoardDocument(prepend(over)), /storage limit/);
+  assert.throws(() => changeBoardDocument(encoded, {type: "collect", entry: over}), /storage limit/);
+  const exact = candidate(body);
+  const expected = prepend(exact);
+  const accepted = changeBoardDocument(encoded, {type: "collect", entry: exact});
+  assert.equal(bytes(accepted), limit);
+  assert.equal(accepted, JSON.stringify(expected));
+  assert.deepEqual(readBoardDocument(accepted), expected);
+}
 console.log("PASS Board v2: exact legacy order, typed source isolation, immutable snapshots, corruption and unchanged bounds");
 
 const {BoardDocumentTransport} = await import("../../apps/foundation/board-document-transport.ts");
