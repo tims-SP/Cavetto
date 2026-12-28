@@ -12,6 +12,7 @@ use rune_headless::{Slider, SliderChangePhase};
 use serde_json::Value;
 
 const KNOB: f32 = 16.;
+const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.;
 
 pub(super) fn track(node: &SceneNode) -> bool {
     category(node) == NodeCategory::Row
@@ -43,7 +44,7 @@ fn clean(props: SliderProps, raw: f64) -> f64 {
     }
     let scale = 10_f64.powi(digits as i32);
     let scaled = raw * scale;
-    if scaled.abs() > 9_007_199_254_740_991. {
+    if scaled.abs() > MAX_SAFE_INTEGER {
         return raw;
     }
     (scaled.round() / scale).clamp(props.min, props.max)
@@ -58,16 +59,33 @@ fn snap(p: SliderProps, value: f64, dragging: bool) -> f64 {
     if value >= p.max {
         return p.max;
     }
-    let mut ticks = ((value - p.min) / p.step).round();
-    if !dragging && p.value == p.max && value == p.max - p.step {
-        let last = ((p.max - p.min) / p.step).floor();
-        let aligned = clean(p, p.min + last * p.step);
-        if aligned < p.max {
-            return aligned;
+    let from_max = !dragging && p.value == p.max && value == p.max - p.step;
+    let nearest = if [p.min, p.max, p.step, value]
+        .into_iter()
+        .all(|n| n.abs() <= MAX_SAFE_INTEGER && n.fract() == 0.)
+    {
+        // A difference of safe integers can lose a tick in f64. Even twice
+        // the largest such step fits in i64, including a short final step.
+        let step = p.step as i64;
+        let remainder = (value as i64 - p.min as i64) % step;
+        let lower = value as i64 - remainder;
+        if remainder * 2 >= step || (from_max && remainder != 0) {
+            (lower + step).min(p.max as i64) as f64
+        } else {
+            lower as f64
         }
-        ticks = last - 1.;
-    }
-    let nearest = clean(p, (p.min + ticks * p.step).clamp(p.min, p.max));
+    } else {
+        let mut ticks = ((value - p.min) / p.step).round();
+        if from_max {
+            let last = ((p.max - p.min) / p.step).floor();
+            let aligned = clean(p, p.min + last * p.step);
+            if aligned < p.max {
+                return aligned;
+            }
+            ticks = last - 1.;
+        }
+        clean(p, (p.min + ticks * p.step).clamp(p.min, p.max))
+    };
     if (p.max - value) < (nearest - value).abs() {
         p.max
     } else {

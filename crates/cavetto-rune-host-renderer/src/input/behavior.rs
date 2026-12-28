@@ -878,6 +878,16 @@ fn textarea_viewport_keeps_its_bounds_and_routes_focus_wheel_and_readonly_select
 }
 
 fn slider(value: f64, step: f64, disabled: bool) -> (Runtime<RuneView>, Arc<Events>) {
+    slider_in_range(-0.3, 0.45, value, step, disabled)
+}
+
+fn slider_in_range(
+    min: f64,
+    max: f64,
+    value: f64,
+    step: f64,
+    disabled: bool,
+) -> (Runtime<RuneView>, Arc<Events>) {
     let (mut rt, sink) = runtime();
     rt.update(|view, _| {
         view.shared
@@ -889,8 +899,8 @@ fn slider(value: f64, step: f64, disabled: bool) -> (Runtime<RuneView>, Arc<Even
                 json!(["attr", 4, "id", "gain"]),
                 json!(["attr", 4, "name", "Gain"]),
                 json!(["attr", 4, "role", "slider"]),
-                json!(["attr", 4, "min", -0.3]),
-                json!(["attr", 4, "max", 0.45]),
+                json!(["attr", 4, "min", min]),
+                json!(["attr", 4, "max", max]),
                 json!(["attr", 4, "value", value]),
                 json!(["attr", 4, "step", step]),
                 json!(["attr", 4, "width", 140]),
@@ -937,6 +947,24 @@ fn slider_uses_decimal_steps_and_includes_the_short_final_interval() {
     key(&mut rt, Key::Tab);
     key(&mut rt, Key::Left);
     assert!(sink.0.lock().is_empty());
+}
+
+#[test]
+fn slider_preserves_wide_integer_ticks_and_the_short_final_interval() {
+    for (value, step, command, expected) in [
+        (1., 1., Key::Right, 2.),
+        (3., 1., Key::Left, 2.),
+        (5., 3., Key::Up, 8.),
+        (8., 3., Key::Right, 10.),
+        (10., 3., Key::Down, 8.),
+        (10., 4., Key::Left, 9.),
+    ] {
+        let (mut rt, sink) = slider_in_range(-9_007_199_254_740_991., 10., value, step, false);
+        key(&mut rt, Key::Tab);
+        assert_eq!(rt.state.inputs.focused, Some(4));
+        key(&mut rt, command);
+        changed_number(&sink, expected);
+    }
 }
 
 #[test]
