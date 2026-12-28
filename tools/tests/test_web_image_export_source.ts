@@ -26,7 +26,11 @@ const original = new Uint8Array([1, 2, 3, 4]);
 const id = sha(original).slice(0, 16);
 const path = "/private/source.png";
 const file = `Documents/images/image-${id}.png`;
-for (const mode of ["missing", "changed", "target", "readback", "conflict", "saved"]) {
+const modes = ["missing", "changed", "target", "readback", "conflict", "saved"];
+const selected = process.env.L72_CASE;
+assert.ok(!selected || modes.includes(selected), "Unknown L72_CASE");
+for (const mode of modes) {
+  if (selected && mode !== selected) continue;
   let writes = 0;
   let commits = 0;
   const reads: string[] = [];

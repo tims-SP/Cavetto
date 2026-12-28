@@ -244,6 +244,9 @@ class Field:
         if not ctx.alive() or git(self.repo,'rev-parse','HEAD')!=self.rev:raise Halt('stale test')
         cmd=commands(item)
         env=dict(os.environ)
+        if item=='ts.web-image-export-source':
+            # The local reproducer may select one scenario. Field evidence must cover the full script.
+            env.pop('L72_CASE',None)
         if kind=='rust':
             target=self.repo/'target'
             if target.is_symlink():raise Halt('unexpected Cargo target link')
