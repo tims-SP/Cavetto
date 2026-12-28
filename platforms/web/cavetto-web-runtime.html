@@ -478,10 +478,32 @@
 <script type="module">
 // Static imports fail before any of the runtime's own error handling can run.
 // Keep this entry independent of the host bindings and the controller lock.
+const panel = document.getElementById("cavetto-startup");
+const retry = panel.querySelector("a");
+let retired = false;
+const hidden = new Promise(resolve => {
+  function retire() {
+    retired = true;
+    resolve();
+  }
+  // Navigation can precede the runtime's own controller and lock listeners.
+  window.addEventListener("pagehide", retire, {once:true});
+  retry.addEventListener("click", event => {
+    // Keep normal link navigation, including opening a separate tab.
+    if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    if (retired) event.preventDefault();
+    else retire();
+  });
+});
+window.addEventListener("pageshow", event => {
+  if (event.persisted) location.reload();
+});
+
 async function start() {
   let timeoutId;
   const runtime = await Promise.race([
     import("/platforms/web/cavetto-web-runtime.js"),
+    hidden,
     new Promise((_, reject) => {
       timeoutId = setTimeout(() => {
         reject(Error("Module import timed out"));
@@ -492,20 +514,19 @@ async function start() {
   }).finally(() => {
     clearTimeout(timeoutId);
   });
-  await runtime.startPreview(showFailure);
+  if (!retired) await runtime.startPreview(showFailure);
 }
 
 let failureShown = false;
 function showFailure(error) {
-  if (failureShown) return;
+  if (retired || failureShown) return;
   failureShown = true;
   console.error("cavetto-web-runtime fatal error:", error);
-  const panel = document.getElementById("cavetto-startup");
   panel.hidden = false;
   document.getElementById("cavetto-preview-hud").inert = true;
   document.getElementById("cavetto-startup-title").textContent = "Preview could not start";
   document.getElementById("cavetto-startup-status").textContent = error?.message || String(error);
-  panel.querySelector("a").textContent = "Try again";
+  retry.textContent = "Try again";
 }
 
 start().catch(showFailure);

@@ -2736,9 +2736,6 @@ export async function startPreview(onFailure) {
   for (const type of ["compositionend", "blur"]) {
     document.addEventListener(type, event => composingFields.delete(event.target), true);
   }
-  window.addEventListener("pageshow", event => {
-    if (event.persisted) location.reload();
-  });
   previewActive = true;
   try {
     await ownPreview(onFailure);

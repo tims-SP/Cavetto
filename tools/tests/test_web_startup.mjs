@@ -133,3 +133,120 @@ test("a superseded installation cannot overwrite a newer update notice",async()=
   old.change("redundant");
   assert.match(state.elements.get("#notice span").textContent,/Update ready/);
 });
+
+// Preview has a separate entry point that must work before any bindings load.
+const preview = await readFile(new URL("../../platforms/web/cavetto-web-runtime.html", import.meta.url), "utf8");
+const loader = preview.match(/<script type="module">([\s\S]*?)<\/script>/)[1];
+async function openPreview({load, launch} = {}) {
+  const events = [], errors = [], timers = new Map(), elements = new Map();
+  const window = new EventTarget();
+  function element(id) {
+    if (!elements.has(id)) elements.set(id, new Element());
+    return elements.get(id);
+  }
+  const panel = element("cavetto-startup"), retry = new Element();
+  panel.querySelector = selector => { assert.equal(selector, "a"); return retry; };
+  const context = vm.createContext({
+    window, document: { getElementById: element }, console: { error(...args) { errors.push(args); } },
+    location: { reload() { events.push("reload"); } },
+    setTimeout(fn, ms) { timers.set(fn, ms); return fn; }, clearTimeout(fn) { timers.delete(fn); },
+  });
+  const runtime = new vm.SyntheticModule(["startPreview"], function() {
+    this.setExport("startPreview", fail => { events.push("start"); return launch?.(fail); });
+  }, {context});
+  await runtime.link(() => {});
+  await runtime.evaluate();
+  const entry = new vm.SourceTextModule(loader, {context, importModuleDynamically: async specifier => {
+    assert.equal(specifier, "/platforms/web/cavetto-web-runtime.js");
+    await load;
+    return runtime;
+  }});
+  await entry.link(() => { throw Error("unexpected static dependency"); });
+  await entry.evaluate();
+  await settle();
+  return {
+    window, events, timers, errors, retry, status: element("cavetto-startup-status"),
+    click() {
+      // An uncancelled click follows the entry's native reload link.
+      if (retry.dispatchEvent(new Event("click", {cancelable: true}))) events.push("reload");
+    },
+  };
+}
+
+for (const result of ["ready", "failed"]) {
+  test(`Preview retires a late ${result} module before acquiring the controller`, async () => {
+    const load = Promise.withResolvers();
+    const page = await openPreview({load: load.promise});
+    assert.deepEqual([...page.timers.values()], [30000]);
+    page.window.dispatchEvent(new Event("pagehide"));
+    if (result === "ready") load.resolve();
+    else load.reject(Error("missing module"));
+    await settle();
+    assert.deepEqual(page.events, []);
+    assert.equal(page.errors.length, 0);
+    assert.equal(page.status.textContent, "");
+    assert.equal(page.timers.size, 0);
+  });
+}
+
+test("a stalled Preview import retires on navigation and restores once from the page cache", async () => {
+  const page = await openPreview({load: new Promise(() => {})});
+  page.window.dispatchEvent(new Event("pagehide"));
+  await settle();
+  assert.equal(page.timers.size, 0);
+  page.window.dispatchEvent(Object.assign(new Event("pageshow"), {persisted: true}));
+  assert.deepEqual(page.events, ["reload"]);
+});
+
+test("Preview keeps modified links native and a normal retry retires the pending import", async () => {
+  const load = Promise.withResolvers();
+  const page = await openPreview({load: load.promise});
+  const otherTab = Object.assign(new Event("click", {cancelable: true}), {ctrlKey: true});
+  assert.ok(page.retry.dispatchEvent(otherTab));
+  await settle();
+  assert.equal(page.timers.size, 1);
+  page.click();
+  page.click();
+  load.resolve();
+  await settle();
+  assert.equal(page.timers.size, 0);
+  assert.deepEqual(page.events, ["reload"]);
+});
+
+for (const phase of ["missing", "timeout", "launch"]) {
+  test(`Preview ${phase} failure offers one retry and a fresh page can start`, async () => {
+    const pending = Promise.withResolvers();
+    const page = await openPreview(phase === "launch"
+      ? {launch: fail => pending.promise.catch(error => { fail(error); throw error; })}
+      : {load: pending.promise});
+    if (phase === "timeout") {
+      assert.deepEqual([...page.timers.values()], [30000]);
+      for (const expire of page.timers.keys()) expire();
+      await settle();
+      pending.resolve();
+    } else pending.reject(Error("could not open runtime"));
+    await settle();
+    assert.equal(page.timers.size, 0);
+    assert.equal(page.errors.length, 1);
+    assert.match(page.status.textContent, phase === "launch" ? /open runtime/ : /JavaScript modules/);
+    assert.equal(page.retry.textContent, "Try again");
+    page.click();
+    page.click();
+    assert.deepEqual(page.events, phase === "launch" ? ["start", "reload"] : ["reload"]);
+    const fresh = await openPreview();
+    assert.deepEqual(fresh.events, ["start"]);
+    assert.equal(fresh.errors.length, 0);
+  });
+}
+
+test("a late Preview launch failure cannot mark the departed page for retry", async () => {
+  const pending = Promise.withResolvers();
+  const page = await openPreview({launch: fail => pending.promise.catch(error => { fail(error); throw error; })});
+  assert.deepEqual(page.events, ["start"]);
+  page.window.dispatchEvent(new Event("pagehide"));
+  pending.reject(Error("late failure"));
+  await settle();
+  assert.equal(page.errors.length, 0);
+  assert.equal(page.status.textContent, "");
+  assert.deepEqual(page.events, ["start"]);
+});
