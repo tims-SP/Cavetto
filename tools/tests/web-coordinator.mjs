@@ -1,0 +1,55 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {setImmediate} from "node:timers/promises";
+import {open} from "./web-application.mjs";
+
+export function coordinatorTests() {
+  test("a reload stops waiting for compilation without cancelling the shared engine", async () => {
+    const page = await open("engine");
+    const cached = page.engine();
+    const coordinator = new page.Coordinator(() => {});
+    const results = [];
+    coordinator.onmessage = ({data}) => results.push(data);
+    coordinator.postMessage({type:"hot_reload", id:1, candidate:{}, prepareUntilMs:Date.now() + 10000});
+    coordinator.postMessage({type:"read_providers", id:2});
+    await setImmediate();
+    assert.equal(results.length, 0);
+    page.expirePreparation();
+    await setImmediate();
+    assert.deepEqual(results.map(({id, ok}) => [id, ok]), [[1, false], [2, false]]);
+    assert.match(results[0].error, /expired|deadline/);
+    assert.match(results[1].error, /Unsupported/);
+    assert.equal(coordinator.mailboxUsage.peakBytes, 0);
+    page.resume();
+    await setImmediate();
+    assert.equal(page.engine(), cached);
+    assert.equal(await cached, "/pkg/cavetto_spidermonkey.wasm");
+    assert.equal(page.count("engine"), 1);
+    assert.equal(results.length, 2);
+    page.fire("pagehide");
+  });
+
+  for (const phase of ["poll", "action", "recovery"]) {
+    test(`retiring a coordinator drains an in-flight ${phase} without publishing its result`, async () => {
+      const page = await open(phase);
+      const coordinator = new page.Coordinator(() => {}, null, {open:async () => ({feed:true})});
+      const output = [];
+      coordinator.onmessage = ({data}) => output.push(data.type);
+      coordinator.onerror = () => output.push("error");
+      coordinator.postMessage({type:"init"});
+      await setImmediate();
+      assert.deepEqual(output, ["emit", "ready"]);
+      if (phase === "poll") page.wake();
+      else coordinator.postMessage({type:"dispatch_events", events:[{scene_revision:4}], id:3});
+      await setImmediate();
+      assert.equal(page.count(phase), 1);
+      const draining = coordinator.closeWorkspace();
+      assert.equal(draining, coordinator.closeWorkspace());
+      page.resume();
+      await draining;
+      assert.deepEqual(output, ["emit", "ready"]);
+      assert.equal(page.count("close"), 1);
+      page.fire("pagehide");
+    });
+  }
+}
