@@ -65,8 +65,8 @@ function browserDecoder(canvas, sink) {
   const ctx = canvas.getContext("2d");
   const video = document.createElement("video");
   const lifetime = new AbortController();
-  let url, callback, presented = 0;
-  let awaitingSeek = false, restoring = false, frameSeen = false;
+  let url, callback, firstPaint, presented = 0;
+  let awaitingSeek = false, restoring = false, frameSeen = false, loaded = false;
   video.disableRemotePlayback = true;
   video.disablePictureInPicture = true;
   video.playsInline = true;
@@ -81,10 +81,7 @@ function browserDecoder(canvas, sink) {
       // A queued notification can outlive cancellation and its media time.
       if (callback !== handle) return;
       callback = null;
-      // The compositor can present the target while seeking is still true.
-      // Remember only an exact match then. The old frame can arrive here too.
-      const target = awaitingSeek && metadata.mediaTime === video.currentTime;
-      if (metadata.presentedFrames && !video.paused && (!video.seeking || target)) {
+      if (metadata.presentedFrames && !video.paused && Number.isFinite(metadata.mediaTime)) {
         frameSeen = true;
         paint(presented ? metadata.mediaTime : video.currentTime);
       }
@@ -94,7 +91,8 @@ function browserDecoder(canvas, sink) {
   }
   function unobserve() {
     if (callback != null) video.cancelVideoFrameCallback(callback);
-    callback = null;
+    if (firstPaint != null) cancelAnimationFrame(firstPaint);
+    firstPaint = callback = null;
   }
   function seekTo(target) {
     unobserve();
@@ -106,6 +104,16 @@ function browserDecoder(canvas, sink) {
       frameSeen = false;
       observe();
     }
+  }
+  function restorePicture() {
+    // A frame can cover the target without starting there. If its notification
+    // preceded seeked, sample the current image in the next rendering turn
+    // after both events. Never reuse the notification's old timestamp.
+    if (presented || restoring || awaitingSeek || !loaded || !frameSeen || firstPaint != null) return;
+    firstPaint = requestAnimationFrame(() => {
+      firstPaint = null;
+      if (!presented && !video.paused && !video.ended) paint(video.currentTime);
+    });
   }
   function paint(time) {
     // A zero frame can arrive before loadedmetadata tells us whether
@@ -132,6 +140,10 @@ function browserDecoder(canvas, sink) {
     if (event.isTrusted) fn();
   }, {signal:lifetime.signal});
   listen("playing", observe);
+  listen("loadeddata", () => {
+    loaded = true;
+    restorePicture();
+  });
   listen("timeupdate", () => {
     // A held picture may span many cues and checkpoints without another frame callback.
     if (!awaitingSeek && !video.seeking && !video.paused && !video.ended) {
@@ -143,7 +155,8 @@ function browserDecoder(canvas, sink) {
     // paused. Sample the readable frame and clock together after the seek.
     if (video.seeking) return;
     awaitingSeek = false;
-    if (!video.ended) paint(video.currentTime);
+    if (!presented) restorePicture();
+    else if (!video.ended) paint(video.currentTime);
     if (!video.paused && !video.ended) observe();
   });
   listen("pause", () => {

@@ -82,6 +82,7 @@ function setup(t, engine, audio) {
     player, paints, reports, commands,
     get video() { return video; },
     get worker() { return worker; },
+    get animation() { return raf; },
     get caption() { return caption.textContent; },
     async play(id = "a", offset = 0) {
       player.start({id, path:id + ".webm"}, offset, "track", () => true);
@@ -209,11 +210,65 @@ for (const delivery of ["while seeking", "before seeked", "after seeked"]) {
     assert.equal(player.state.opening, true);
     assert.equal(player.take(), null);
     if (delivery === "after seeked") video.deliver(10);
-    else video.fire("seeked");
+    else {
+      video.fire("seeked");
+      assert.deepEqual(h.paints, []);
+      video.fire("loadeddata");
+      h.tick(.01);
+    }
     assert.equal(player.state.playing, true);
     assert.equal(player.take().position, 10);
     assert.deepEqual(h.paints, [10]);
     assert.equal(h.reports.at(-1).presented, 1);
+  });
+}
+
+for (const first of ["loadeddata", "seeked"]) {
+  test("a held frame can start before the fractional restore time, first event " + first, async t => {
+    const h = setup(t, "browser");
+    await h.play("a", 10.25);
+    const {video, player} = h;
+    video.fire("loadedmetadata");
+    video.seeking = true;
+    video.readyState = 1;
+    video.deliver(0);
+    video.deliver(10);
+    video.seeking = false;
+    video.readyState = 4;
+    video.fire(first);
+    assert.equal(h.animation, undefined);
+    video.fire(first === "loadeddata" ? "seeked" : "loadeddata");
+    assert.equal(player.state.opening, true);
+    assert.deepEqual(h.paints, []);
+    assert.ok(h.animation);
+    h.tick(.01);
+    assert.deepEqual(h.paints, [10.25]);
+    assert.equal(player.take().position, 10.25);
+  });
+}
+
+for (const switchMovie of [false, true]) {
+  test("a queued first paint cannot duplicate a frame or reach another movie, switch " + switchMovie, async t => {
+    const h = setup(t, "browser");
+    await h.play("a", 10.25);
+    const {video, player} = h;
+    video.fire("loadedmetadata");
+    video.seeking = true;
+    video.deliver(10);
+    video.seeking = false;
+    video.fire("seeked");
+    video.fire("loadeddata");
+    const late = h.animation;
+    assert.ok(late);
+    if (switchMovie) {
+      player.stop();
+      assert.equal(h.animation, undefined);
+      await h.play("b");
+      h.video.deliver(0);
+    } else video.deliver(10);
+    late();
+    assert.deepEqual(h.paints, [switchMovie ? 0 : 10.25]);
+    assert.equal(player.take().id, switchMovie ? "b" : "a");
   });
 }
 
