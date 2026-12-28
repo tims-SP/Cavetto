@@ -89,6 +89,12 @@ python3 tools/e2e/run-uikit-cli-suite.py --bridge-bin target/debug/cavetto-web-b
 
 [离线校验](../../tools/verify_core_targets.py)逐项核对动作、修订、帧号和截图会话，并检查共享转场输入是否落在前后两次绘制记录之间。读取 `anchored-press.json` 后，重算开关前后四幅 PNG 的摘要与文字位置，拒绝未关闭、贴边、锚点重叠或复用旧修订的证据。含有独立物理按压记录的 Linux 和 Web 证据各有 18 幅截图。其他桌面核对 14 幅截图和相同的 CLI 序列。历史 v2、v3 记录可用 `check_uikit(..., legacy=True)` 单独复核，当前联合验收只接收 v4。
 
+### Linux 便携包中断恢复
+
+用两个不同版本的 Release 便携包分别演练首次安装和升级。观察到目标文件已写入部分字节后终止安装进程，重试后通过 GIO 启动，记录实际运行的 ELF 摘要。把公共入口指回旧版本后，确认 `--status` 和 `--repair` 都拒绝该错配，且入口内容保持原样。恢复托管入口后，再核对回退读回、卸载、重装和用户文件保留。
+
+见[两轮安装记录与包摘要](../evidence/rune-linux-2026-12-28/portable-upgrade/release.json)和[第二轮操作与截图](../evidence/rune-linux-2026-12-28/portable-upgrade/summary.json)。这些记录覆盖用户目录下的进程中断，整机掉电后的文件系统持久性仍需单独验证。
+
 ### Linux Desktop 与 Web Preview 联合验收
 
 在同一轮 Core 工作流中，Linux、安装版 Linux Desktop 和 Web 三个作业均成功后，`rune-pair` 从该轮取得 Linux 和 Web 两份 Core 归档。下载原始 ZIP 并按 Actions 归档摘要核对后，可在本地复查。

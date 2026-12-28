@@ -18578,15 +18578,16 @@
         "platforms": "Linux",
         "priority": "P0",
         "dependencies": [],
-        "status": "部分完成",
+        "status": "已验证",
         "requirement": "识别自身暂存，保护非托管数据，校验真实入口和当前版本。",
         "acceptance": "首次安装及升级中杀进程，重试、回退、卸载和重装成功。新旧入口错配可诊断，不能删除用户目录。",
         "evidence": [
           "旧版在复制中 SIGKILL 后遗留 .stage-*，卸载再装被拒；丢失菜单后 --status 错报可用。初版修复通过两个调试实包的中断、回退和独立用户重装。",
-          "bb1c94f、1b95b88 · docs/evidence/rune-linux-2026-12-19/portable-upgrade/summary.json。复制 2949120/167775472 字节时中断升级。实测三个 GIO 启动、九帧、八个验收点，含入口修复、陌生路径保护和回退读回。"
+          "bb1c94f、1b95b88 · docs/evidence/rune-linux-2026-12-19/portable-upgrade/summary.json。复制 2949120/167775472 字节时中断升级。实测三个 GIO 启动、九帧、八个验收点，含入口修复、陌生路径保护和回退读回。",
+          "a6000003 → 38534cf7 · docs/evidence/rune-linux-2026-12-28/portable-upgrade/release.json。两轮真实 Release 包演练，每轮在首次安装和升级复制期间分别 SIGKILL，重试后经 GIO 启动。旧版入口错配时状态和修复检查均拒绝操作，原入口未变。两轮各八个验收点通过，含回退读回、卸载保留用户文件、重装及陌生路径保护。"
         ],
-        "limits": "已验证两份剥离符号的调试版本，正式 Release 另验。",
-        "next": "联同正式安装包及新权限分支复测。",
+        "limits": "两次试验均在 Linux 用户目录内使用便携 Release 包、Xvfb 和 XTEST，复制时终止安装进程。未模拟整机断电或文件系统写缓存丢失。",
+        "next": "发行前用当次正式包复查桌面入口、卸载数据保留和旧版回退。",
         "decisions": [
           "release",
           "storage",
