@@ -115,6 +115,7 @@ class ThroughputTest(unittest.TestCase):
         self.clock.return_value = 102
         x = local.claim()
         self.assertEqual(self.read()['leases']['active_by_kind'], dict(model=2, non_model=1))
+        self.assertIsNone(self.read()['leases']['model_time'])
         self.clock.return_value = 103
         model.finish(first, Result({}))
         self.clock.return_value = 104
@@ -133,9 +134,62 @@ class ThroughputTest(unittest.TestCase):
                                                          non_model=dict(peak=2, mean_active=1.25)))
         self.assertEqual(self.read(PRIVATE)['leases']['observed_by_kind']['model'], dict(peak=2, mean_active=1.6))
         self.assertEqual(self.read('local')['leases']['observed_by_kind']['model'], dict(peak=0, mean_active=0))
+        self.assertEqual(leases['model_time'], dict(first_delay_seconds=0, active_seconds=5, parallel_seconds=3,
+                                                   mixed_seconds=3, at_limit_seconds=0))
+        self.assertEqual(self.read('local')['leases']['model_time'],
+                         dict(first_delay_seconds=None, active_seconds=0, parallel_seconds=0,
+                              mixed_seconds=0, at_limit_seconds=0))
+        self.assertEqual(self.read(PRIVATE)['leases']['model_time']['mixed_seconds'], 0)
         text = self.run_cli('--revision', REV)
         self.assertIn('模型租约峰值 2', text)
         self.assertIn('非模型租约峰值 2', text)
+        self.assertIn('模型并发 3.00 秒', text)
+
+    def test_model_wall_time_counts_overlaps_once_and_includes_local_lead_in(self):
+        local = self.group('local', 'measure')
+        models = self.group('models', 'review', 'develop')
+        case = local.claim()
+        self.clock.return_value = 103
+        first, second = models.claim_many(2)
+        self.clock.return_value = 104
+        local.finish(case, Result({}))
+        self.clock.return_value = 106
+        models.finish(first, Result({}))
+        self.clock.return_value = 108
+        models.finish(second, Result({}))
+        before = self.db.read_bytes()
+        with patch.object(throughput, 'LIMIT', 2):
+            time = self.read()['leases']['model_time']
+            self.assertEqual(time, dict(first_delay_seconds=3, active_seconds=5, parallel_seconds=3,
+                                        mixed_seconds=1, at_limit_seconds=3))
+            self.assertEqual(self.read('models')['leases']['model_time']['first_delay_seconds'], 0)
+        self.assertEqual(self.db.read_bytes(), before)
+
+    def test_instant_model_lease_records_start_but_no_busy_time(self):
+        other = self.group('local', 'measure')
+        work = self.group('work', 'review')
+        local = other.claim()
+        self.clock.return_value = 102
+        item = work.claim()
+        work.finish(item, Result({}))
+        self.clock.return_value = 105
+        other.finish(local, Result({}))
+        self.assertEqual(self.read()['leases']['model_time'],
+                         dict(first_delay_seconds=2, active_seconds=0, parallel_seconds=0,
+                              mixed_seconds=0, at_limit_seconds=0))
+        self.assertIsNone(self.read('work')['leases']['model_time'])
+
+    def test_two_back_to_back_model_leases_do_not_overlap(self):
+        work = self.group('work', 'review', 'develop')
+        first = work.claim()
+        self.clock.return_value = 103
+        work.finish(first, Result({}))
+        second = work.claim()
+        self.clock.return_value = 107
+        work.finish(second, Result({}))
+        self.assertEqual(self.read()['leases']['model_time'],
+                         dict(first_delay_seconds=0, active_seconds=7, parallel_seconds=0,
+                              mixed_seconds=0, at_limit_seconds=0))
 
     def test_legacy_or_misaligned_marker_never_infers_history_from_roles(self):
         old = self.group('old', 'review')
@@ -147,6 +201,7 @@ class ThroughputTest(unittest.TestCase):
         before = self.db.read_bytes()
         legacy = self.read()['leases']
         self.assertIsNone(legacy['observed_by_kind'])
+        self.assertIsNone(legacy['model_time'])
         self.assertEqual(legacy['observed']['mean_active'], 1)
         self.assertEqual(self.db.read_bytes(), before)
         new = self.group('new', 'develop')
@@ -255,6 +310,8 @@ class ThroughputTest(unittest.TestCase):
         self.assertEqual(report['leases']['observed'],
                          dict(seconds=10, gap_seconds=3, mean_active=0.7, nodes_per_minute=6))
         self.assertEqual(report['leases']['observed_by_kind']['model'], dict(peak=1, mean_active=0.7))
+        self.assertEqual(report['leases']['model_time'], dict(first_delay_seconds=0, active_seconds=7,
+                                                              parallel_seconds=0, mixed_seconds=0, at_limit_seconds=0))
 
     def test_unordered_missing_or_incomplete_events_have_no_window(self):
         self.field()
@@ -269,6 +326,7 @@ class ThroughputTest(unittest.TestCase):
                 data = self.read()
                 self.assertIsNone(data['leases']['observed'])
                 self.assertIsNone(data['leases']['observed_by_kind'])
+                self.assertIsNone(data['leases']['model_time'])
                 self.assertIsNone(data['regression']['scenarios_per_minute'])
         with group.transaction() as c:
             c.execute("DELETE FROM event WHERE id='last:n0' AND state='running'")

@@ -45,6 +45,8 @@ class LeaseWindow:
         self.count = 0
         self.gaps = self.area = 0
         self.model_area = self.other_area = self.model_peak = self.other_peak = 0
+        self.first_model = None
+        self.model_seconds = self.parallel = self.mixed = self.at_limit = 0
         self.classified = True
         self.ordered = True
         self.attempts = {}
@@ -66,6 +68,17 @@ class LeaseWindow:
                 self.other_area += elapsed * (held - models)
                 self.model_peak = max(self.model_peak, models)
                 self.other_peak = max(self.other_peak, held - models)
+                # Count each interval once, even if many leases overlap.
+                if models:
+                    if self.first_model is None:
+                        self.first_model = self.last
+                    self.model_seconds += elapsed
+                    if models > 1:
+                        self.parallel += elapsed
+                    if held > models:
+                        self.mixed += elapsed
+                    if models >= LIMIT:
+                        self.at_limit += elapsed
             if not held:
                 self.gaps += elapsed
         if state == 'running' and type(attempt) is int and attempt > 0:
@@ -93,6 +106,14 @@ class LeaseWindow:
         seconds = self.last - self.first
         return dict(model=dict(peak=self.model_peak, mean_active=round(self.model_area / seconds, 2)),
                     non_model=dict(peak=self.other_peak, mean_active=round(self.other_area / seconds, 2)))
+
+    def model_time(self):
+        if not self.classified:
+            return None
+        delay = None if self.first_model is None else round(self.first_model - self.first, 2)
+        return dict(first_delay_seconds=delay, active_seconds=round(self.model_seconds, 2),
+                    parallel_seconds=round(self.parallel, 2), mixed_seconds=round(self.mixed, 2),
+                    at_limit_seconds=round(self.at_limit, 2))
 
 
 def field(rows):
@@ -153,7 +174,7 @@ def report(db, revision=None, *, runs=()):
                   groups=0, invalid_groups=0, scenarios_per_minute=None)
     leases = dict(active=0, active_by_role=dict.fromkeys((*LEASE_ROLES, 'other'), 0),
                   active_by_kind=dict(model=0, non_model=0), expired=0, peak=0, shared_limit=LIMIT,
-                  observed=None, observed_by_kind=None)
+                  observed=None, observed_by_kind=None, model_time=None)
     events = dict(count=0, seconds=None)
     data = dict(revision=revision, queue='missing', groups=0, nodes=0, counts=states,
                 attempts=0, retries=0, events=events, leases=leases, regression=checks,
@@ -221,6 +242,7 @@ def report(db, revision=None, *, runs=()):
         leases['observed'] = window.result(data['nodes'])
         if leases['observed']:
             leases['observed_by_kind'] = window.by_kind()
+            leases['model_time'] = window.model_time()
     data['opinions'].update(total=sum(opinions.values()), independent=sum(opinions[k] for k in INDEPENDENT))
     for run, rows in groups.items():
         if run in unfinished or not {'measure', 'aggregate'} <= {role for role, _ in rows}:
@@ -270,6 +292,13 @@ def render(data):
         if split:
             lines.append(f"模型租约峰值 {split['model']['peak']}，平均占槽 {split['model']['mean_active']:.2f}"
                          f" · 非模型租约峰值 {split['non_model']['peak']}，平均占槽 {split['non_model']['mean_active']:.2f}")
+            timing = leases.get('model_time')
+            if timing and timing['first_delay_seconds'] is not None:
+                lines.append(f"首个模型租约在首次领取后 {timing['first_delay_seconds']:.2f} 秒开始"
+                             f" · 有模型租约 {timing['active_seconds']:.2f} 秒"
+                             f" · 模型并发 {timing['parallel_seconds']:.2f} 秒"
+                             f" · 与非模型重叠 {timing['mixed_seconds']:.2f} 秒"
+                             f" · 模型达到当前上限 {timing['at_limit_seconds']:.2f} 秒")
         else:
             lines.append("领取分类记录不完整，无法拆分历史租约。")
         lines.append("以上仅反映队列记录，无法推算主机空闲时间、CPU 利用率或人时。")
