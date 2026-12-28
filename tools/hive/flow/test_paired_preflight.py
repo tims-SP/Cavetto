@@ -150,6 +150,119 @@ class PairedPreflight(unittest.TestCase):
         self.assertCountEqual(self.built,['large','small','first','second'])
         return order[0],out
 
+    def observer_gap(self, *, busy='large', stale=None, primary_risk=1):
+        """Hold one observer through the first dispatch after the other attaches."""
+        from graph import Flow, Spec, claim_group
+        s = self.selection()
+        ready = 'small' if busy=='large' else 'large'
+        attached, release, settle, expired = (threading.Event() for _ in range(4))
+        offered, finalized = [], threading.Event()
+        def measure(ctx):
+            if not settle.wait(6):raise Halt('no preparation')
+            return Result({})
+        def load(p):
+            if p.mode=='test':
+                pool = Flow(self.db,p.name,p.revision,p.base,{'measure':Action(measure)},window=self.window)
+                big = p.name=='secondary'
+                count, risk = (4,1) if big else (2,primary_risk)
+                pool.add([Spec(str(i),'measure',risk=risk) for i in range(count)])
+                if big:
+                    for _ in range(3):pool.finish(pool.claim(),Result({}))
+                    if stale=='completed':
+                        finish=pool.finish
+                        def mark(*args,**kw):
+                            result=finish(*args,**kw)
+                            finalized.set()
+                            return result
+                        pool.finish=mark
+                return pool,None
+            if p.name==busy and not release.wait(6):raise Halt('observer stayed blocked')
+            if p.name==ready:
+                if not attached.wait(6):raise Halt('missing fields')
+                if stale=='failure':raise Halt('failed observer')
+            return self.build(p)
+        class Controller(Station):
+            def accept(self,name,prepared,**options):
+                super().accept(name,prepared,**options)
+                if name!=ready:return
+                if stale=='completed':
+                    settle.set()
+                    if not finalized.wait(6):raise Halt('field did not finish')
+                if stale=='superseded':transition(self.registry.db,name,'supersede')
+                if stale=='revision':
+                    with self.registry.pool.transaction() as c:
+                        c.execute("UPDATE flow_run SET revision=? WHERE name=?",('f'*40,name))
+                if stale=='expiry':
+                    expired.set()
+                    settle.set()
+                    release.set()
+        def dispatch(*args,**kw):
+            if {'primary','secondary'}<=station.checks.keys():attached.set()
+            if ready in station.checks or ready in station.errors:release.set()
+            return claim_group(*args,**kw)
+        submit = ThreadPoolExecutor.submit
+        def record(pool,operation,*args,**kw):
+            if args and args[0] is prepare_ahead.prepare:
+                offered.append((args[2],args[3],not release.is_set()))
+            return submit(pool,operation,*args,**kw)
+        with patch('station.build',load), patch('model_session.provider.locked',return_value=False), \
+                patch('proposals.bindings',return_value=range(LIMIT-1)), patch('prepare_ahead.exclusive'), \
+                patch('assessment_gate.prepare',side_effect=lambda *_:settle.set()), \
+                patch('graph.claim_group',side_effect=dispatch), patch.object(ThreadPoolExecutor,'submit',record), \
+                patch('station.time') as clock:
+            clock.time.side_effect = lambda:time.time()+(120 if expired.is_set() else 0)
+            station = Controller(self.reg,load)
+            out = station.run(s['names'],paired_preflight=s,seconds=30)
+        self.assertEqual(out['paired_reservations'],[])
+        return offered,out
+
+    def test_spare_thread_warms_only_the_selected_free_source(self):
+        offers,out = self.observer_gap()
+        self.assertTrue(out['finished'],out)
+        self.assertEqual(offers[0],('second','secondary',True))
+        self.assertEqual(out['warmup_choice'],dict(reordered=True,submitted=2,candidates=[
+            dict(batch=1,total=2,pending=2,risk=1),dict(batch=2,total=4,pending=1,risk=1)]))
+        self.assertCountEqual(self.built,['large','small','first','second'])
+
+    def test_spare_thread_respects_unreleased_higher_risk_source(self):
+        offers,out = self.observer_gap(primary_risk=5)
+        self.assertTrue(out['finished'],out)
+        self.assertEqual(offers[0],('first','primary',False))
+        self.assertFalse(out['warmup_choice']['reordered'])
+
+    def test_spare_thread_can_keep_name_order_while_triage_prepares(self):
+        offers,out = self.observer_gap(busy='small',primary_risk=5)
+        self.assertTrue(out['finished'],out)
+        self.assertEqual(offers[0],('first','primary',True))
+        self.assertFalse(out['warmup_choice']['reordered'])
+
+    def test_spare_thread_requires_the_original_observer_revision(self):
+        offers,out = self.observer_gap(stale='revision')
+        self.assertFalse(any(early for _,_,early in offers))
+        self.assertTrue(offers)
+
+    def test_spare_thread_requires_a_live_observer(self):
+        offers,out = self.observer_gap(stale='superseded')
+        self.assertFalse(any(early for _,_,early in offers))
+        self.assertEqual(out['batches']['small']['stage'],'stale')
+
+    def test_spare_thread_cannot_follow_failed_observer(self):
+        offers,out = self.observer_gap(stale='failure')
+        self.assertFalse(any(early for _,_,early in offers))
+        self.assertEqual(out['errors'],{'small':'Halt'})
+
+    def test_spare_thread_respects_expiry_before_submission(self):
+        offers,out = self.observer_gap(stale='expiry')
+        self.assertTrue(out['timed_out'])
+        self.assertFalse(offers)
+
+    def test_spare_thread_yields_to_a_review_ready_at_observer_attachment(self):
+        offers,out = self.observer_gap(stale='completed')
+        self.assertTrue(out['finished'],out)
+        self.assertFalse(any(early or key=='second' for key,_,early in offers))
+        self.assertIsNone(out['warmup_choice'])
+        self.assertEqual(self.built.count('second'),1)
+
     def test_small_proposal_wave_prefers_the_larger_nearly_ready_review(self):
         first,out = self.first_warmup()
         self.assertEqual(first,('second','secondary'))

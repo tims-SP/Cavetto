@@ -363,7 +363,7 @@ class Station:
         local_only=self.loader is build and provider.locked()
         defer=independent=observers=paired_busy=fresh=None
         reservations=[]
-        warmup_choice=None
+        observer_trees=warmup_choice=None
         if self.loader is build and not (local_only or discover or retry or resume or self.checks):
             defer=prepare_ahead.shared_triage(initial,requested)
             independent=prepare_ahead.independent_pair(self.registry,initial,requested)
@@ -372,6 +372,9 @@ class Station:
                 if hints:
                     observers,fresh=hints
                     batch_index={b['field']:i for i,b in enumerate(paired_preflight['batches'],1)}
+                    if not observers:
+                        observer_trees={row['name']:row['field'] for row in
+                                        (paired_preflight['proposals'],paired_preflight['triage'])}
                 if observers:
                     pending={b['assessment']:{b['field']:'pending'} for b in paired_preflight['batches']}
         # Neither checkout nor reporting occupies the dispatch loop or an agent lease.
@@ -411,7 +414,7 @@ class Station:
             unattached=set(requested).difference(self.checks,self.errors,blocked)
             return bool(unattached or available(blocked))
         def refresh(fleet):
-            nonlocal last,view,route,cursor,observers,paired_busy,warmup_choice
+            nonlocal last,view,route,cursor,observers,paired_busy,observer_trees,warmup_choice
             for name,future in list(loading.items()):
                 if not future.done():continue
                 if expired():return
@@ -483,13 +486,27 @@ class Station:
                 observer,fields,pair=independent
                 if loading.keys()=={observer} and self.checks.keys()==fields and pair[0] not in warmed:
                     overlap=pair
-            if self.loader is build and not local_only and not warming and (not loading or overlap):
+            # Below the double-reservation threshold both observers prepare
+            # normally. Try the first free thread once, only on a different tree.
+            busy_source=None
+            if (observer_trees and len(loading)==1 and not warming and not self.errors and
+                    len(requested)==len(explicit_names) and not (set(other)-explicit_names) and
+                    (self.checks.keys()|loading.keys())==(observer_trees.keys()|set(observer_trees.values()))):
+                observer,=loading
+                busy_source=observer_trees.get(observer)
+                observer_trees=None
+            if self.loader is build and not local_only and not warming and (not loading or overlap or busy_source):
                 comparison={} if fresh else None
                 ahead=prepare_ahead.select(self.registry,requested,self.checks,blocked,
                            set(warmed)|set(loading)|set(self.errors)|set(self.checks),discover=discover,
                            fresh=fresh if not self.errors and len(requested)==len(explicit_names) else None,
                            comparison=comparison)
                 if overlap:ahead=[pair for pair in ahead if pair==overlap]
+                # Never advance the runner-up just because its tree is free.
+                if busy_source and (not comparison or ahead[0][1]==busy_source or
+                        prepare_ahead.paired_hints(self.registry,paired_preflight,requested,
+                                                   attached=self.checks)!=(None,fresh) or loading[observer].done()):
+                    ahead=[]
                 if held and not ahead:
                     if stop_admission():return
                     checkout(held)

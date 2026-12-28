@@ -58,8 +58,9 @@ def paired_hints(registry, initial, requested, *, attached=()):
             # Only the runs already attached here may have started, and must remain open.
             runs={}
             if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_run'").fetchone():
-                runs=dict(c.execute('SELECT name,state FROM flow_run WHERE name IN (?,?,?,?,?,?)',requested))
-            if runs!=dict.fromkeys(attached,'open'):return
+                runs={name:(state,revision,base) for name,state,revision,base in c.execute(
+                    'SELECT name,state,revision,base FROM flow_run WHERE name IN (?,?,?,?,?,?)',requested)}
+            if runs!=dict.fromkeys(attached,('open',initial['revision'],initial['base'])):return
         a,first,b,second,large,small=plans
         if any(p.revision!=initial['revision'] or p.base!=initial['base'] for p in plans):return
         for batch,field,review in zip(initial['batches'],(a,b),(first,second)):
