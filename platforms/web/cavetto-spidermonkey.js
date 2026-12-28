@@ -121,9 +121,14 @@ async function projectRequest(path, ticket, body, signal) {
 }
 
 async function openVM(boot, deadline, mailboxes, provider = false, wake) {
-  const module = await prepareEngine();
-  const remaining = deadline - performance.now();
-  if (remaining <= 0) throw Error("SpiderMonkey initialization deadline exceeded");
+  function remaining() {
+    const ms = Math.ceil(deadline - performance.now());
+    if (ms <= 0) throw Error("SpiderMonkey initialization deadline exceeded");
+    return ms;
+  }
+  // Other callers can still use the shared compile after this turn expires.
+  const module = await prepareEngine(AbortSignal.timeout(remaining()));
+  const startup = remaining();
   // The verified, fixed Foundation providers have different state bounds.
   // An independently loaded project may not select a larger mailbox by name.
   const name = provider ? JSON.parse(boot.manifest).artifact_id.split(":")[0] : "";
@@ -226,7 +231,7 @@ async function openVM(boot, deadline, mailboxes, provider = false, wake) {
   try {
     size = new Int32Array(mailbox, 0, 1);
     worker = new Worker(script, {type: "module"});
-    initial = await turn(() => worker.postMessage({module, boot:application, mailbox}), remaining);
+    initial = await turn(() => worker.postMessage({module, boot:application, mailbox}), startup);
     if (maySelect && initial.pickerProtocol !== 1) {
       throw Error("Update the Web Preview kit. This application requires a file picker Worker.");
     }
@@ -349,10 +354,10 @@ export class SpiderMonkeyWorker {
       if (this.#vm !== owner) return;
       const turn = await owner.poll().catch(async error => {
         if (!await this.#recover(owner, error)) throw error;
-        this.onmessage({data:{type:"provider_stopped"}});
+        this.#send({type:"provider_stopped"});
       });
       if (turn) this.#emit(turn);
-    }).catch(error => this.onerror(error));
+    }).catch(error => { if (!this.#closing) this.onerror(error); });
   }
 
   async #recover(owner, error) {
@@ -363,22 +368,27 @@ export class SpiderMonkeyWorker {
     return true;
   }
 
+  // Closing drains pending work for the writer lock. Completed turns
+  // must no longer notify the page or advance its input revision.
+  #send(data) {
+    if (!this.#closing) this.onmessage({data});
+  }
+
   #emit(turn) {
-    for (const batchJson of turn.batches) this.onmessage({data:{type:"emit", batchJson}});
+    if (this.#closing) return;
+    for (const batchJson of turn.batches) this.#send({type:"emit", batchJson});
     if (Array.isArray(turn.inspector)) {
       for (const [moduleId, value] of turn.inspector) {
-        this.onmessage({
-          data: { type: "inspector", payloadJson: JSON.stringify({ moduleId, value }) },
-        });
+        this.#send({type:"inspector", payloadJson:JSON.stringify({moduleId, value})});
       }
     }
-    this.#revision = turn.revision;
+    if (!this.#closing) this.#revision = turn.revision;
   }
 
   postMessage(command) {
     if (this.#closing) return;
     if (this.#queued >= 32) {
-      this.onmessage({data: {type:"cmd_result", id:command.id, ok:false, error:"Worker queue full"}});
+      this.#send({type:"cmd_result", id:command.id, ok:false, error:"Worker queue full"});
       return;
     }
     // Include time spent queued. Never swap in a prepared VM after the
@@ -388,8 +398,9 @@ export class SpiderMonkeyWorker {
     const expires = performance.now() + budget;
     this.#queued++;
     this.#queue = this.#queue.then(() => this.#handle(command, expires)).catch(error => {
+      if (this.#closing) return;
       if (command.type === "init") this.onerror(error);
-      else this.onmessage({data: {type:"cmd_result", id:command.id, ok:false, error:error.message ?? String(error)}});
+      else this.#send({type:"cmd_result", id:command.id, ok:false, error:error.message ?? String(error)});
     }).finally(() => { this.#queued--; });
   }
 
@@ -402,7 +413,6 @@ export class SpiderMonkeyWorker {
     if (Number.isFinite(command.expiresAt) && performance.now() >= command.expiresAt) {
       throw Error("Worker command expired in the queue");
     }
-    const send = data => this.onmessage({data});
     let turn;
     let payloadData;
     if (type === "init" || type === "hot_reload") {
@@ -412,6 +422,7 @@ export class SpiderMonkeyWorker {
       const next = await prepare(sourceUrl, expires, () => this.#wake(next), this.#validate,
         command.candidate, this.#media, this.#resources, this.#mailboxes);
       try {
+        if (this.#closing) throw Error("Workspace retired");
         this.#validate(next.initial.batches, true);
         if (type === "hot_reload" && performance.now() > expires) {
           throw Error("Application reload preparation timed out");
@@ -429,7 +440,7 @@ export class SpiderMonkeyWorker {
       }
       if (this.#vm) {
         this.#vm.close();
-        send({type:"reset_scene"});
+        this.#send({type:"reset_scene"});
       }
       this.#vm = next;
       turn = next.initial;
@@ -442,7 +453,7 @@ export class SpiderMonkeyWorker {
         turn = await this.#vm.dispatch(events, command.gesture);
       } catch (error) {
         if (!await this.#recover(this.#vm, error)) throw error;
-        return send({type:"cmd_result", id, ok:false, error:error.message, providerStopped:true});
+        return this.#send({type:"cmd_result", id, ok:false, error:error.message, providerStopped:true});
       }
     } else if (
       type === "read_providers" ||
@@ -477,7 +488,7 @@ export class SpiderMonkeyWorker {
     } else if (type === "storage_usage") {
       if (this.#vm?.storageUsage) {
         payloadData = await this.#vm.storageUsage();
-        send({ type: "cmd_result", id, ok: true, data: payloadData });
+        this.#send({ type: "cmd_result", id, ok: true, data: payloadData });
         return;
       }
       throw Error("UNSUPPORTED_CAPABILITY: storage.usage requires an active Foundation workspace");
@@ -494,7 +505,7 @@ export class SpiderMonkeyWorker {
     }
     this.#emit(turn);
     const proof = {engine: turn.engine, instances:turn.instances ?? 1, storage:turn.storage, nodes: turn.nodes, revision: turn.revision};
-    if (type === "init") send({type:"ready", proof, debuggerSupported:false});
-    else send({type:"cmd_result", id, ok:true, data: payloadData !== undefined ? payloadData : {proof}});
+    if (type === "init") this.#send({type:"ready", proof, debuggerSupported:false});
+    else this.#send({type:"cmd_result", id, ok:true, data: payloadData !== undefined ? payloadData : {proof}});
   }
 }

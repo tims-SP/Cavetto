@@ -64,6 +64,8 @@ export async function instantiateWasi(module, input, write, imports = {}) {
     for (let i = 0; i < count; i++, iov += 8) {
       const block = new Uint8Array(memory(), view().getUint32(iov, true), view().getUint32(iov+4, true));
       if (read) {
+        // Reading from the Worker mailbox can block and publish a turn.
+        if (!block.length) continue;
         if (offset === bytes.length && total === 0) {
           bytes = input();
           offset = 0;

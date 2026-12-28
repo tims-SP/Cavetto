@@ -30,6 +30,7 @@ export async function open(block) {
   get("#startup").hidden = false;
   const delay = Promise.withResolvers();
   const download = new AbortController();
+  const preparation = new AbortController();
   const closing = Promise.withResolvers();
   let readFeed;
   const step = name => {
@@ -39,7 +40,8 @@ export async function open(block) {
   const context = vm.createContext({
     window, self:window, top:window, HTMLElement:Element, document:{querySelector:get},
     isSecureContext:true, crossOriginIsolated:true, innerWidth:800, innerHeight:600,
-    AbortSignal:{any:AbortSignal.any, timeout:ms => ms === 60000 ? download.signal : AbortSignal.timeout(ms)},
+    AbortSignal:{any:AbortSignal.any, timeout:ms => ms === 60000 ? download.signal :
+      block === "engine" ? preparation.signal : AbortSignal.timeout(ms)},
     AbortController, performance, queueMicrotask, URL, location:{reload:() => step("reload")},
     setTimeout(fn) { timers.add(fn); return fn; }, clearTimeout(fn) { timers.delete(fn); },
     navigator:{platform:"Linux", storage:{getDirectory() {}}, locks:{
@@ -96,8 +98,13 @@ export async function open(block) {
         step("close");
         if (block === "close" || block === "pending-close") return closing.promise;
       },
-      async poll() { step("poll"); return turn; },
-      async dispatch() { await step("action"); return turn; },
+      async poll() { await step("poll"); return turn; },
+      async dispatch() {
+        if (block === "recovery") throw Error("provider stopped");
+        await step("action");
+        return turn;
+      },
+      async recoverStopped() { await step("recovery"); return turn; },
     };
   }});
   const load = name => {
@@ -120,6 +127,8 @@ export async function open(block) {
   return {get, calls, timers, window, resume:delay.resolve,
     wake:() => wake(), readFeed:() => readFeed(),
     engine:load("./cavetto-spidermonkey.js").namespace.prepareEngine,
+    Coordinator:load("./cavetto-spidermonkey.js").namespace.SpiderMonkeyWorker,
+    expirePreparation:() => preparation.abort(Error("preparation expired")),
     timeout:() => download.abort(), finish:closing.resolve, failClose:closing.reject,
     count:name => calls.filter(value => value === name).length,
     fire:name => window.dispatchEvent(new Event(name)),

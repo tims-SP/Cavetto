@@ -7,8 +7,32 @@ import test from "node:test";
 import "./test_preview_preparation.mjs";
 import { previewChange, previewPlan } from "../dev-preview.mjs";
 import { projectLock, retainReady } from "../project-dev.mjs";
-import { verifyVideoReactor } from "../../platforms/web/cavetto-wasi.js";
+import { instantiateWasi, verifyVideoReactor } from "../../platforms/web/cavetto-wasi.js";
 import { chooseLocalFile, projectPicker, readLocalFeed, validateFeedText } from "../../platforms/web/cavetto-local-file.js";
+
+test("empty WASI iovecs do not wait for stdin or consume a turn", async t => {
+  const memory = new WebAssembly.Memory({initial:1});
+  const view = new DataView(memory.buffer);
+  let read, requests = 0;
+  t.mock.method(WebAssembly, "instantiate", async (_, imports) => {
+    read = imports.wasi_snapshot_preview1.fd_read;
+    return {exports:{memory}};
+  });
+  await instantiateWasi(null, () => { requests++; return Uint8Array.of(51, 52); });
+  view.setUint32(32, 99, true);
+  assert.equal(read(0, 0, 2, 32), 0);
+  assert.equal(view.getUint32(32, true), 0);
+  assert.equal(requests, 0);
+  view.setUint32(8, 64, true);
+  view.setUint32(12, 1, true);
+  assert.equal(read(0, 0, 2, 32), 0);
+  assert.equal(view.getUint32(32, true), 1);
+  assert.equal(view.getUint8(64), 51);
+  assert.equal(read(0, 0, 1, 32), 0);
+  assert.equal(read(0, 8, 1, 32), 0);
+  assert.equal(view.getUint8(64), 52);
+  assert.equal(requests, 1);
+});
 
 test("A valid but unrelated WebAssembly module is not a video reactor", () => {
   const empty = new WebAssembly.Module(Uint8Array.of(0,97,115,109,1,0,0,0));
