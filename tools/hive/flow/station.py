@@ -322,9 +322,14 @@ def publish_and_reschedule(publish):
     # Coalesce intervening events. The reporter should yield to the work it
     # observes, including on a large history or during a native build.
     start = monotonic()
-    publish()
+    error = None
+    try:
+        publish()
+    except Exception as exc:
+        # A failed export still consumed the reporter's budget.
+        error = type(exc).__name__
     end = monotonic()
-    return end + min(10, 4 * (end - start))
+    return end + min(10, 4 * (end - start)), error
 
 
 class Station:
@@ -574,10 +579,9 @@ class Station:
                                            reordered=batch_index[parent]!=choices[0]['batch'])
                     job.add_done_callback(lambda _:fleet.signal.set())
             if view and view.done():
-                if view.exception():self.errors['*view']=type(view.exception()).__name__
-                else:
-                    next_view=view.result()
-                    self.errors.pop('*view',None)
+                next_view,error=view.result()
+                if error:self.errors['*view']=error
+                else:self.errors.pop('*view',None)
                 view=None
             if publish and not view and monotonic()>=next_view:
                 with snapshot(self.registry.db) as c:

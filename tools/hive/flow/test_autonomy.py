@@ -69,16 +69,19 @@ class AutonomyTests(unittest.TestCase):
             with snapshot(self.db) as c:
                 states.append(c.execute("SELECT state FROM job").fetchone()[0])
         with patch('station.monotonic',return_value=1),patch(
-                'station.publish_and_reschedule',side_effect=lambda fn: (fn(),11)[1]):
+                'station.publish_and_reschedule',side_effect=lambda fn: (11,fn())):
             result=station.run(publish=publish)
         self.assertTrue(result['finished'])
         self.assertEqual(len(states),2)
         self.assertEqual(states[-1],'done')
 
     def test_export_delay_scales_with_cost_and_is_bounded(self):
+        def unavailable():
+            raise OSError('private path')
         for cost,delay in ((0,0),(.25,1),(12,10)):
-            with patch('station.monotonic',side_effect=[80,80+cost]):
-                self.assertEqual(publish_and_reschedule(lambda: None),80+cost+delay)
+            for publish,error in ((lambda: None,None),(unavailable,'OSError')):
+                with patch('station.monotonic',side_effect=[80,80+cost]):
+                    self.assertEqual(publish_and_reschedule(publish),(80+cost+delay,error))
 
     def test_durable_fan_in_and_no_duplicate_preparation(self):
         a,b,c,d=[self.plan('a'),self.plan('b','a'),self.plan('c','a'),self.plan('d','c','b','c')]
