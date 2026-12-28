@@ -214,6 +214,38 @@ const emitted={
   id:selectedId,grant:"grant-1",session:"edit-1",revision:null,text:changedText,
 };
 const collectionBeforeEdit=JSON.stringify(document);
+
+// Two actions can target the same mounted editor before the next render.
+// The first action owns the draft until the editor closes or the write settles.
+{
+  const pair = (first: "close" | "save") => {
+    const event = (name: string): BoardEvent => {
+      const publicId = "board-edit-" + name;
+      const targetNodeId = ids.get(publicId);
+      assert.ok(typeof targetNodeId === "number");
+      return {publicId, targetNodeId, eventType: "click"};
+    };
+    assert.equal(dispatch([event(first), event(first === "close" ? "save" : "close")]), true);
+    tick();
+    return JSON.parse(receive({type: "drain"})) as ReturnType<typeof act>;
+  };
+  editState({...editAccess, document: {...granted, session: "closing"}});
+  assert.equal(act("board-edit-text", "input", changedText), null);
+  assert.equal(pair("close"), null, "a queued save cannot send a discarded draft");
+  assert.equal(act("board-edit")?.action, "board_open_edit");
+
+  const saving = {...granted, session: "saving"};
+  editState({...editAccess, document: saving});
+  assert.equal(act("board-edit-text", "input", changedText), null);
+  const sent = pair("save");
+  assert.deepEqual(sent, {action: "board_save_edit", ...emitted, session: saving.session, request: 1,
+    boardCursor: view.cursor, boardSequence: sent?.boardSequence});
+  editState({...editAccess, document: {...saving, result: {request: 1, status: "failed"}}});
+  assert.ok(textShown("Could not save the article copy."), "a queued close cannot hide a pending write");
+  const retry = act("board-edit-save");
+  assert.deepEqual(retry, {action: "board_save_edit", ...emitted, session: saving.session, request: 2,
+    boardCursor: view.cursor, boardSequence: retry?.boardSequence});
+}
 editState({id:id(6),grant:"wrong"});
 assert.equal(act("board-edit"),null,"an offer for another selected ID cannot open an editor");
 for (const revision of ["", "  ", 0, undefined]) {

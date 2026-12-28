@@ -48,7 +48,8 @@ export function BoardArticleEditor(props: {
     <Show when={opened()} keyed fallback={
       <Action id="board-edit" onClick={open}>Edit article copy</Action>
     }>
-      {initial => <ArticleDraft initial={initial} projection={props.projection}
+      {initial => <ArticleDraft initial={initial}
+        projection={() => opened() === initial ? props.projection() : undefined}
         send={props.send} close={() => setClosed(initial.session)} />}
     </Show>
   );
@@ -95,6 +96,12 @@ function ArticleDraft(props: {
     }
   });
 
+  function close() {
+    // A save may have started in this batch before Close became disabled.
+    flush();
+    if (current() && !pending()) props.close();
+  }
+
   function save() {
     // Apply queued selection and access changes before reading the draft.
     flush();
@@ -117,7 +124,7 @@ function ArticleDraft(props: {
         onInput={value => { if (!pending() && !conflicted() && !changed()) { setText(value); setNotice(""); } }} />
       <row gap={8} flexWrap={true}>
         <Action id="board-edit-save" primary disabled={!canSave()} onClick={save}>Save article copy</Action>
-        <Action id="board-edit-close" quiet disabled={!!pending()} onClick={props.close}>Close editor</Action>
+        <Action id="board-edit-close" quiet disabled={!!pending()} onClick={close}>Close editor</Action>
       </row>
       <Show when={pending() || invalid() || changed() || notice()}>
         <label id="board-edit-status" color={theme().muted}>
