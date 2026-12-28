@@ -216,6 +216,11 @@ for (const revision of ["", "  ", 0, undefined]) {
   assert.ok(!operations.some(op=>op[0]==="attr" && op[2]==="id" && op[3]==="board-edit-text"));
 }
 editState(editAccess);
+const heldOpen = ids.get("board-edit");
+assert.ok(typeof heldOpen === "number");
+receive({type:"state",value:{items:view.items,view,articleEdit:editAccess,storageDenied:true}});
+assert.equal(act("board-edit", "click", undefined, heldOpen), null, "a queued denial retires the open button");
+editState(editAccess);
 let editAction=act("board-edit");
 assert.ok(editAction?.boardSequence);
 assert.deepEqual(editAction,{action:"board_open_edit",...editAccess,boardCursor:view.cursor,boardSequence:editAction?.boardSequence});
@@ -274,6 +279,21 @@ assert.equal(editAction?.action,"board_open_edit");
 assert.equal(editAction?.id,selectedId);
 editState({...editAccess,grant:"grant-2",document:{session:"edit-3",revision:"stored-1",text:changedText}});
 assert.ok(operations.some(op=>op[0]==="attr" && op[2]==="value" && op[3]===changedText),"reopen reads the provider's saved copy");
+const replacement = {...editAccess, grant:"grant-3", document:{...granted, session:"edit-5"}};
+for (const next of [{...replacement, document:{...granted, session:"edit-4"}}, replacement]) {
+  assert.equal(act("board-edit-text", "input", "Unsaved private edit"), null);
+  const heldEditSave = ids.get("board-edit-save");
+  assert.ok(typeof heldEditSave === "number");
+  receive({type:"state",value:{items:view.items,view,articleEdit:next}});
+  assert.equal(act("board-edit-save", "click", undefined, heldEditSave), null,
+    "a queued change of grant or session must not send the old private draft");
+  assert.equal(act("board-edit-save"), null, "the replacement starts clean");
+}
+assert.equal(act("board-edit-text", "input", "Current edit"), null);
+receive({type:"state",value:structuredClone({items:view.items,view,articleEdit:replacement})});
+editAction=act("board-edit-save");
+assert.deepEqual(editAction,{action:"board_save_edit",...emitted,grant:"grant-3",session:"edit-5",text:"Current edit",
+  request:1,boardCursor:view.cursor,boardSequence:editAction?.boardSequence});
 assert.equal(JSON.stringify(document),collectionBeforeEdit);
 assert.equal(act("save-as")?.action,"save_as","original export retains its distinct action");
 // A compatibility fallback must preserve a still-live selected ID outside the last result window.

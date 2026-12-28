@@ -1,6 +1,6 @@
 // The Board provider owns the source lookup, the authorization lease and the
 // durable copy. This projection is confined to the selected article.
-import { Show, createEffect, createSignal } from "solid-js";
+import { Show, createEffect, createSignal, flush } from "solid-js";
 import { Textarea } from "../../packages/ui-kit/solid/index.js";
 import { Action, theme } from "./app.tsx";
 import { boardByteLength } from "./board-document.ts";
@@ -39,6 +39,7 @@ export function BoardArticleEditor(props: {
     return previous?.session === document.session ? previous : document;
   });
   function open() {
+    flush();
     const projection = props.projection();
     if (!projection || opened()) return;
     props.send("board_open_edit", { id: projection.id, grant: projection.grant });
@@ -95,6 +96,8 @@ function ArticleDraft(props: {
   });
 
   function save() {
+    // Apply queued selection and access changes before reading the draft.
+    flush();
     const projection = props.projection();
     const document = current();
     if (!projection || !document || !canSave()) return;
