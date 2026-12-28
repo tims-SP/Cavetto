@@ -20,6 +20,9 @@ def parser():
     s.add_argument('--ready',action='store_true')
     s.add_argument('--json',action='store_true')
     command('show','查看单个任务的依据、依赖和尝试记录').add_argument('task')
+    s=command('proposals','只读核对提案、独立复核和同版现场回归，默认隐藏模型原文')
+    s.add_argument('name',help='提案批次名')
+    s.add_argument('--case',help='显式查看当前干净提交的单项本机草稿，内容未经执行')
     command('verify','重新计算回执文件摘要，不代表产品验收通过').add_argument('name',nargs='?')
     command('board','原子更新离线看板')
     s=command('decisions','只列当前异常、旧版复核和待补平台，不显示模型原文')
@@ -131,6 +134,10 @@ def main(args=None):
                 print(t['id'],t['ready'],'风险',t['risk'],'可解除',len(t['unlocks']),'路径',t['critical'],t['title'])
         return 0
     if a.action=='show':display(inspect_task(a.task));return 0
+    if a.action=='proposals':
+        from proposal_inbox import inspect_batch
+        display(inspect_batch(a.name,a.case))
+        return 0
     if a.action=='decisions':
         from decisions import inbox,preflight_reviews
         data=report(include_catalog=False)

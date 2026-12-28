@@ -177,13 +177,19 @@ class Registry:
         if not parents:return []
         return [n for n in self.pending(local_only=local_only) if n in parents]
 
+    @staticmethod
+    def registered(c,name):
+        """Read the sealed definition in the caller's snapshot, without creating a pool."""
+        row=c.execute("SELECT spec,stamp FROM flow_plan WHERE name=?",(label(name),)).fetchone()
+        if not row:raise Halt('unknown plan '+name)
+        plan=Plan(**json.loads(row[0]))
+        if name!=plan.name or plan.record()!=row[0] or row[1]!=identity(row[0]):raise Halt('registry changed')
+        Registry.check_edges(c,plan)
+        return plan
+
     def load(self,name):
         with snapshot(self.db) as c:
-            row=c.execute("SELECT spec,stamp FROM flow_plan WHERE name=?",(label(name),)).fetchone()
-            if not row:raise Halt('unknown plan '+name)
-            plan=Plan(**json.loads(row[0]))
-            if name!=plan.name or plan.record()!=row[0] or row[1]!=identity(row[0]):raise Halt('registry changed')
-            self.check_edges(c,plan)
+            plan=self.registered(c,name)
             if requirements(c,name):raise Halt('waiting for upstream acceptance')
         return plan
 

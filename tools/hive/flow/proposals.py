@@ -102,6 +102,10 @@ def prompt(goal, source, parent):
     return brief + '\n原始材料\n' + facts
 
 
+def description(row, goal):
+    return f"{row['id']} {row['title']}。验收 {row['acceptance']}。局部目标 {goal}。"
+
+
 class Proposals:
     def __init__(self, p, registry):
         from certify import checkout
@@ -119,7 +123,7 @@ class Proposals:
                     continue
                 row = rows[topic]
                 context = read_source(self.repo, (path, test))
-                brief = f"{topic} {row['title']}。验收 {row['acceptance']}。局部目标 {goal}。"
+                brief = description(row, goal)
                 self.jobs[key] = topic, brief, context
                 specs.append(Spec(key, 'develop', {'case': key}, risk=row['risk']))
             paths = {path for _, _, sources in self.jobs.values() for path in sources}

@@ -1,0 +1,183 @@
+"""Local, read-only proposal triage. No draft is an executable or a product gate."""
+from collections import Counter, defaultdict
+import json
+import re
+
+from graph import I, Halt, label
+from agents import N, digest, git
+from investigate import CONTRACT
+from ledger import DB, catalog, check_links, snapshot
+from proposals import CASES, SCOPES, description, plan, prompt, read_source, validate
+from rechecks import details
+from station import Registry
+
+
+def require(ok):
+    if not ok:
+        raise Halt('inconsistent proposal, review or field evidence')
+
+
+def baseline(c, revision, base, root):
+    """The borrowed checkout need not be the field which actually ran this case."""
+    sql = """SELECT f.name, j.result FROM flow_run f JOIN flow_plan p USING(name)
+        JOIN flow_node n ON n.run=f.name JOIN job j USING(id)
+        WHERE f.revision=? AND f.base=? AND f.state='open' AND json_extract(p.spec,'$.mode')='test'
+          AND j.role='aggregate' AND j.state='done' ORDER BY f.name"""
+    facts = defaultdict(list)
+    failed = defaultdict(list)
+    for name, raw in c.execute(sql, (revision, base)):
+        field = Registry.registered(c, name)
+        require((field.revision, field.base) == (revision, base))
+        result = json.loads(raw)
+        # Failed fields cannot supply a positive baseline.
+        if result['failed']:
+            links = check_links([result])
+            require(links and set(links.values()) == {'verified'})
+            for key in result['failed']:
+                failed[label(key)].append(name)
+            continue
+        mapping, cases = details(root, name, json.loads(field.record()), result)
+        for key, (path, task) in mapping.items():
+            item = cases[key][-1]
+            require(task in field.topics or not field.topics)
+            facts[(key, task, path)].append(dict(field=name, verdict=item['verdict'],
+                                                tests=item['tests'], skips=item['skips']))
+    return facts, failed
+
+
+def checked_answer(row, batch, key, seen, root):
+    role = row['role']
+    if not row['result']:
+        require(row['state'] in ('ready', 'running', 'blocked', 'stale'))
+        return None
+    # A completed developer waits for its child and retains the original receipt.
+    require(row['state'] == 'done' or
+            (role == 'develop' and row['state'] in ('waiting', 'blocked', 'stale')))
+    result = json.loads(row['result'])
+    require(result['case'] == key and result['task'] in batch.topics)
+    out = root / result['receipt']
+    require(out.parent == root / 'logs' / 'flow-artifacts' / batch.name
+            and re.fullmatch('[a-f0-9]{32}[.]json', out.name) and out not in seen)
+    seen.add(out)
+    meta = out.with_suffix('.meta.json')
+    require(result['meta']['path'] == str(meta.relative_to(root)))
+    records = []
+    for path, sha in ((out, result['sha256']), (meta, result['meta']['sha256'])):
+        require(path.resolve() == path and path.is_file() and path.stat().st_size <= 65536)
+        data = path.read_bytes()
+        require(digest(data) == sha)
+        records.append(json.loads(data))
+    answer, stamp = records
+    require(stamp['role'] == role and stamp['exit'] == 0 and stamp['prompt_sha256'] == result['prompt'])
+    require(answer == result['proposal'] and result['opinion'] == {'decision': answer['decision']})
+    allowed = ('implement', 'test', 'covered', 'blocked') if role == 'develop' else (
+        'exercise', 'revise', 'reject', 'blocked')
+    require(answer['decision'] in allowed)
+    return result
+
+
+def verify_context(batch, key, entry, scope, develop, review):
+    """Reconstruct the original input before showing any private text."""
+    path, goal = scope
+    topic, _, test = CASES[key]
+    source = read_source(N, (path, test))
+    for role, result, parent in [('develop', develop, None), ('review', review, develop)]:
+        if result is None:
+            continue
+        require(result['task'] == topic)
+        validate(result['proposal'], source, role)
+        body = prompt(description(entry, goal), source, parent)
+        expected = f"{CONTRACT}\n基线 {batch.base} 候选 {batch.revision}\n{body}"
+        require(digest(expected.encode()) == result['prompt'])
+    return test
+
+
+def nodes(c, batch, root):
+    sql = """SELECT n.id, n.parent, n.definition, j.role, j.state, j.result
+             FROM flow_node n JOIN job j USING(id) WHERE n.run=? ORDER BY n.id"""
+    roles, seen, blocked = defaultdict(dict), set(), set()
+    for row in c.execute(sql, (batch.name,)):
+        spec = json.loads(row['definition'])
+        key, role = label(spec['params']['case']), row['role']
+        parent = batch.name + ':' + key
+        require(role == spec['role'] and role in ('develop', 'review') and role not in roles[key])
+        require((row['id'], row['parent']) == ((parent, None) if role == 'develop'
+                else (parent + '/independent', parent)))
+        roles[key][role] = checked_answer(row, batch, key, seen, root)
+        if row['state'] in ('blocked', 'stale'):
+            blocked.add(key)
+    return roles, blocked
+
+
+def next_step(develop, review, evidence):
+    if not develop:
+        return 'await-developer'
+    if develop in ('covered', 'blocked'):
+        return develop
+    if not review:
+        return 'await-review'
+    if review != 'exercise':
+        return review
+    if len(evidence) != 1 or evidence[0]['verdict'] != 'passed':
+        return 'verify-baseline'
+    return 'exercise'
+
+
+def _inspect(c, name, case, root):
+    batch = Registry.registered(c, name)
+    require(batch.mode == 'proposals')
+    field = Registry.registered(c, batch.observation)
+    require((field.mode, field.revision, field.base) == ('test', batch.revision, batch.base))
+    run = c.execute("SELECT revision,base,state FROM flow_run WHERE name=?", (name,)).fetchone()
+    require(run and tuple(run[:2]) == (batch.revision, batch.base))
+    current = git(N, 'rev-parse', 'HEAD') == batch.revision and not git(N, 'status', '--porcelain')
+    active = current and run['state'] == 'open'
+    if case and not active:
+        raise Halt('private text requires an active batch at the clean current revision')
+    pairs, blocked = nodes(c, batch, root)
+    if case and label(case) not in pairs:
+        raise Halt('unknown proposal case')
+    if active:
+        require(plan(name, field, batch.topics).record() == batch.record())
+        topics = {row['id']: row for row in catalog(N, batch.revision)}
+        scopes = {key: (path, goal) for key, path, goal in SCOPES if CASES[key][0] in batch.topics}
+        require(pairs.keys() == scopes.keys())
+    observations, failed = baseline(c, batch.revision, batch.base, root)
+    items = []
+    for key, pair in sorted(pairs.items()):
+        dev = pair['develop']
+        rev = pair.get('review')
+        first = dev['proposal']['decision'] if dev else None
+        second = rev['proposal']['decision'] if rev else None
+        require(('review' in pair) == (first in ('implement', 'test')))
+        require(not rev or dev['task'] == rev['task'])
+        if active:
+            task = CASES[key][0]
+            path = verify_context(batch, key, topics[task], scopes[key], dev, rev)
+            observed = observations.get((key, task, path), [])
+        else:
+            task = dev['task'] if dev else None
+            observed = [fact for (k, t, _), group in observations.items()
+                        if (k, t) == (key, task) for fact in group]
+        if case and case != key:
+            continue
+        step = 'blocked' if key in blocked else next_step(first, second, [] if key in failed else observed)
+        item = dict(case=key, task=task, develop=first, review=second, baseline=observed,
+                    failed_fields=failed.get(key, []), next=step if active else 'inactive')
+        if case:
+            item['untrusted_drafts'] = {role: row['proposal'] for role, row in pair.items() if row}
+        items.append(item)
+    if active:
+        require(git(N, 'rev-parse', 'HEAD') == batch.revision and not git(N, 'status', '--porcelain'))
+    return dict(name=name, revision=batch.revision, observation=field.name, state=run['state'],
+                current=current, next_counts=dict(Counter(r['next'] for r in items)), items=items)
+
+
+def inspect_batch(name, case=None, *, db=DB, root=I):
+    try:
+        with snapshot(db, detached=True) as c:
+            return _inspect(c, name, case, root)
+    except Halt:
+        raise
+    except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
+        raise Halt('invalid proposal records') from exc
