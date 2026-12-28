@@ -10,7 +10,7 @@ import math
 import re
 from pathlib import Path
 
-from project_sdk import require, run_guide, sha256, until
+from project_sdk import require, reverse_source_ids, run_guide, sha256, source_callers, until
 
 
 def jsx_line(source, name):
@@ -21,10 +21,7 @@ def jsx_line(source, name):
 
 def check_pair(public_id, line, revision, direct, reverse, visible, *, detached_id=None):
     """Project CLI replies to the provenance needed to audit this one element."""
-    require(reverse["status"] == "resolved" and not reverse.get("stale")
-            and reverse["activeCodeRevision"] == revision and reverse["line"] == line,
-            "Unexpected reverse lookup revision or line")
-    linked = [node["nodeId"] for node in reverse["sceneNodes"] if node.get("publicId") == public_id]
+    linked = reverse_source_ids(public_id, line, revision, reverse)
     result = {"id": public_id, "revision": revision, "line": line, "reverse_ids": linked}
     if not visible:
         require(direct["status"] == "unavailable" and direct["reason"] == "NODE_NOT_FOUND"
@@ -33,26 +30,13 @@ def check_pair(public_id, line, revision, direct, reverse, visible, *, detached_
             require(not any(row.get("nodeId") == detached_id for row in reverse["sceneNodes"]),
                     "Detached node still linked under another public ID")
         return {**result, "reason": direct["reason"]}
-    require(direct["status"] == "resolved" and not direct.get("stale")
-            and direct["activeCodeRevision"] == revision == direct["sourcemapRevision"]
-            and len(direct["matches"]) == 1, "Missing or stale node mapping")
+    callers = source_callers(public_id, line, revision, direct)
+    require(len(callers) == 1 and linked == list(callers), "Forward/reverse mismatch")
     node = direct["matches"][0]
-    require(node["publicId"] == public_id and linked == [node["nodeId"]], "Forward/reverse mismatch")
-    # Siblings can share a JSX line, but the same scene node has only one public ID.
-    require([row.get("publicId") for row in reverse["sceneNodes"] if row.get("nodeId") == node["nodeId"]]
-            == [public_id], "Conflicting reverse mapping for the same node")
     chain = node["components"]
-    # The guide has one source module. Its map can be relative to dist/.
-    # A library can have the same basename and line number as the caller.
-    source = node.get("projectSource")
-    index = source.get("ownerIndex") if isinstance(source, dict) else None
-    nearest = next(((i, owner["source_line"]) for i, owner in enumerate(chain)
-                    if owner.get("source_file") in ("src/main.tsx", "../src/main.tsx")
-                    and type(owner.get("source_line")) is int and owner["source_line"] > 0), None)
-    require(type(index) is int and nearest == (index, line)
-            and source.get("path") == "src/main.tsx"
-            and type(source.get("line")) is int and source["line"] == line,
-            f"Invalid project owner for {public_id}")
+    # This guide has a single project file and a known nearest call site.
+    source = node["projectSource"]
+    require(source["path"] == "src/main.tsx" and source["line"] == line, f"Invalid project owner for {public_id}")
     require(all(child["parent_instance_id"] == parent["instance_id"]
                 for child, parent in zip(chain, chain[1:])), "Disconnected component chain")
     return {**result, "node_id": node["nodeId"], "projectSource": source, "components": [

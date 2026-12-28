@@ -67,6 +67,18 @@ class PreviewOwnershipTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "owner"):
             sources.check_pair("preview", 26, "rev-a", direct, reverse, True)
 
+    def test_guide_cannot_skip_a_nearer_project_file_with_a_different_name(self):
+        node = {"publicId": "preview", "nodeId": 7}
+        chain = [dict(component_name="Title", source_file="src/widgets/Button.ts", source_line=4,
+                      parent_instance_id="parent"),
+                 dict(component_name="Tabs", instance_id="parent", source_file="../src/main.tsx", source_line=26)]
+        source = dict(ownerIndex=1, path="src/main.tsx", line=26)
+        direct = dict(status="resolved", activeCodeRevision="rev-a", sourcemapRevision="rev-a",
+                      matches=[dict(node, components=chain, projectSource=source)])
+        reverse = dict(status="resolved", activeCodeRevision="rev-a", line=26, sceneNodes=[node])
+        with self.assertRaisesRegex(AssertionError, "owner"):
+            sources.check_pair("preview", 26, "rev-a", direct, reverse, True)
+
     def test_same_line_siblings_are_legal_but_cannot_claim_the_preview_node(self):
         preview = {"publicId": "preview", "nodeId": 7}
         owner = {"component_name": "Tabs", "source_file": "src/main.tsx", "source_line": 26}

@@ -77,6 +77,65 @@ def sha256(path):
         return digest.hexdigest()
 
 
+def _project_site(component):
+    """Mirror sourcemap/project.rs for display metadata. Never open a mapped path."""
+    raw, line = component.get("source_file"), component.get("source_line")
+    if (not isinstance(raw, str) or type(line) is not int or not 0 < line < 2**32
+            or re.search(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff\\:]", raw) or len(raw.encode("utf-8")) > 256):
+        return None
+    path = raw.removeprefix("../")
+    parts = path.split("/")
+    if (parts[0] == "src" and not any(p in ("", ".", "..", "node_modules") for p in parts)
+            and re.fullmatch(r".+\.[jt]sx?", parts[-1])):
+        return path, line
+    return None
+
+
+def _scene_id(value):
+    return type(value) is int and 0 <= value < 2**64
+
+
+def source_callers(public_id, line, revision, direct):
+    """Check each mount's nearest project site and its SDK entry-point declaration."""
+    require(direct["status"] == "resolved" and not direct.get("stale")
+            and direct["activeCodeRevision"] == revision == direct["sourcemapRevision"]
+            and direct["matches"], "Missing or stale node mapping")
+    declaration = ("src/main.tsx", line)
+    callers = {}
+    for node in direct["matches"]:
+        node_id = node.get("nodeId")
+        require(node.get("publicId") == public_id and _scene_id(node_id) and node_id not in callers,
+                "Wrong or duplicate forward mapping")
+        chain = node["components"]
+        sites = [_project_site(entry) for entry in chain]
+        source = node.get("projectSource")
+        index = source.get("ownerIndex") if isinstance(source, dict) else None
+        nearest = next((i for i, site in enumerate(sites) if site), None)
+        require(type(index) is int and index == nearest and type(source.get("line")) is int
+                and (source.get("path"), source["line"]) == sites[index], f"Invalid project owner for {public_id}")
+        # A component in another project file can be closer than its caller.
+        require(declaration in sites, f"{public_id} did not resolve to src/main.tsx line {line}")
+        callers[node_id] = chain[sites.index(declaration)]
+    return callers
+
+
+def reverse_source_ids(public_id, line, revision, reverse):
+    require(reverse["status"] == "resolved" and not reverse.get("stale")
+            and reverse["activeCodeRevision"] == revision
+            and reverse.get("sourceQuery", "src/main.tsx") == "src/main.tsx"
+            and type(reverse.get("line")) is int and reverse["line"] == line,
+            "Unexpected reverse lookup revision, file or line")
+    rows = reverse["sceneNodes"]
+    linked = [node.get("nodeId") for node in rows if node.get("publicId") == public_id]
+    require(all(_scene_id(node_id) for node_id in linked), "Invalid reverse node ID")
+    # Other descendants can share a JSX line, including nodes with no public ID.
+    ids = set(linked)
+    require(len(ids) == len(linked) and all(row.get("publicId") == public_id for row in rows
+                                           if row.get("nodeId") in ids),
+            "Conflicting reverse mapping for the same node")
+    return linked
+
+
 class NotesProject:
     """Install the public tarball in an empty directory and use only shipped interfaces."""
 
@@ -205,9 +264,6 @@ class NotesProject:
     def check_map(self, public_id="save-note", *, reverse=False, declaration=None, hidden=()):
         result = self.control("source", "--id", public_id)
         revision = json.loads(Path(str(self.bundle) + ".manifest.json").read_text())["code_revision"]
-        require(result["status"] == "resolved" and not result.get("stale")
-                and result["activeCodeRevision"] == revision and result["sourcemapRevision"] == revision,
-                "source lookup has stale generation")
         lines = self.source.read_text().splitlines()
         # Lists can render multiple IDs from the same JSX expression. Require
         # a unique declaration and resolve back to the same mounted node.
@@ -215,22 +271,16 @@ class NotesProject:
         expected = [i for i, line in enumerate(lines, 1) if needle in line]
         require(needle and len(expected) == 1 and lines[expected[0] - 1].count(needle) == 1,
                 f"expected one JSX declaration for {public_id}")
-        components = result["matches"][0]["components"]
-        locations = [component for component in components
-                     if (component.get("source_file") or "").endswith("src/main.tsx")
-                     and component.get("source_line") == expected[0]]
-        require(locations, f"{public_id} did not resolve to src/main.tsx line {expected[0]}: {components}")
+        line = expected[0]
+        callers = source_callers(public_id, line, revision, result)
         if reverse:
-            lookup = self.control("source", "--file", "src/main.tsx", "--line", str(expected[0]))
-            require(lookup["status"] == "resolved" and not lookup.get("stale")
-                    and lookup["activeCodeRevision"] == revision, "reverse lookup has stale generation")
-            require(any(node["publicId"] == public_id and node["nodeId"] == result["matches"][0]["nodeId"]
-                        for node in lookup["sceneNodes"]),
-                    f"src/main.tsx line {expected[0]} did not resolve back to {public_id}")
-            require(not any(node["publicId"] in hidden for node in lookup["sceneNodes"]),
-                    f"src/main.tsx line {expected[0]} still includes hidden nodes")
-        self.record("source", id=public_id, revision=revision, file=locations[0]["source_file"],
-                    line=locations[0]["source_line"], reverse=reverse)
+            lookup = self.control("source", "--file", "src/main.tsx", "--line", str(line))
+            linked = reverse_source_ids(public_id, line, revision, lookup)
+            require(set(linked) == callers.keys(), f"src/main.tsx line {line} did not resolve back to {public_id}")
+            require(not any(node.get("publicId") in hidden for node in lookup["sceneNodes"]),
+                    f"src/main.tsx line {line} still includes hidden nodes")
+        caller = next(iter(callers.values()))
+        self.record("source", id=public_id, revision=revision, file=caller["source_file"], line=line, reverse=reverse)
         return revision
 
 
