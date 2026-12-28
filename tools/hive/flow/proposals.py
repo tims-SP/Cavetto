@@ -4,6 +4,8 @@ decisions are commands, patches, product evidence or dependency gates.
 """
 from pathlib import Path, PurePosixPath
 import json
+import re
+import subprocess
 
 from graph import I, Flow, Action, Halt, Result, Spec, identity
 from agents import Invalid, N
@@ -14,6 +16,8 @@ from ledger import catalog
 from proposal_scopes import SCOPES
 from station import Plan
 
+SOURCE_BYTES = 30000
+
 
 def ready(rows, requested):
     supported = {CASES[key][0] for key, _, _ in SCOPES}
@@ -22,14 +26,17 @@ def ready(rows, requested):
     return {r['id'] for r in rows if r['ready'] == 'ready' and r['id'] in supported}
 
 
+def bindings(topics):
+    return [(key, CASES[key], path, goal) for key, path, goal in SCOPES if CASES[key][0] in topics]
+
+
 def plan(name, parent, topics):
     import investigate
     topics = sorted(set(topics))
     if parent.mode != 'test' or not topics or set(topics) != ready(catalog(N, parent.revision), topics):
         raise Halt('expected a field and ready registered proposal topics')
-    bindings = [(key, CASES[key], path, goal) for key, path, goal in SCOPES if CASES[key][0] in topics]
     contract = identity([Path(__file__).read_text(), Path(investigate.__file__).read_text(), CONTRACT,
-                         bindings, architecture_base(parent.revision, parent.base)])
+                         bindings(topics), architecture_base(parent.revision, parent.base)])
     return Plan(name, parent.revision, 'proposals', topics=topics, base=parent.base,
                 observation=parent.name, contract=contract)
 
@@ -41,19 +48,69 @@ def origin(p, registry):
     return parent
 
 
+def source_paths(paths):
+    seen = set()
+    for relative in paths:
+        path = PurePosixPath(relative)
+        if (not path.parts or path.is_absolute() or '..' in path.parts or str(path) != relative
+                or relative in seen or '\0' in relative):
+            raise Halt('expected a distinct regular source file')
+        seen.add(relative)
+        yield relative
+
+
+def blob_sizes(revision, paths):
+    """Read all input sizes from one pinned tree, without checking it out."""
+    if not re.fullmatch('[0-9a-f]{40}', revision):
+        raise Halt('expected a full proposal revision')
+    try:
+        records = subprocess.check_output(['git', '--literal-pathspecs', 'ls-tree', '-lz',
+            revision + '^{commit}', '--', *sorted(paths)], cwd=N, stderr=subprocess.DEVNULL)
+    except subprocess.CalledProcessError as exc:
+        raise Halt('cannot read proposal tree') from exc
+    sizes = {}
+    for entry in records.split(b'\0'):
+        if not entry:
+            continue
+        header, name = entry.split(b'\t', 1)
+        mode, kind, _, size = header.split()
+        if mode not in (b'100644', b'100755') or kind != b'blob' or not size.isdigit():
+            raise Halt('expected a regular proposal blob')
+        sizes[name.decode()] = int(size)
+    if sizes.keys() != paths:
+        raise Halt('missing proposal source')
+    return sizes
+
+
+def oversize(revision, topics):
+    """Report every oversized pair. A topic must fit as a whole before registration."""
+    cases = bindings(topics)
+    if not cases:
+        return []
+    paths = {name for _, (_, _, test), path, _ in cases for name in source_paths((path, test))}
+    sizes = blob_sizes(revision, paths)
+    issues = []
+    for key, (topic, _, test), path, _ in cases:
+        used = sizes[path] + sizes[test]
+        if used > SOURCE_BYTES:
+            issues.append(dict(topic=topic, case=key, bytes=used, limit=SOURCE_BYTES))
+    return issues
+
+
 def read_source(repo, paths):
     """Keep complete UTF-8 files, including original line boundaries."""
     root = repo.resolve()
     source = {}
-    for relative in paths:
-        path = PurePosixPath(relative)
-        item = root / path
-        if (path.is_absolute() or '..' in path.parts or str(path) != relative or item.resolve() != item
-                or not item.is_file() or relative in source):
+    used = 0
+    for relative in source_paths(paths):
+        item = root / relative
+        if item.resolve() != item or not item.is_file():
             raise Halt('expected a distinct regular source file')
-        source[relative] = item.read_text(encoding='utf-8')
-    if sum(len(text.encode()) for text in source.values()) > 30000:
-        raise Halt('complete files exceed the proposal context')
+        data = item.read_bytes()
+        used += len(data)
+        if used > SOURCE_BYTES:
+            raise Halt('complete files exceed the proposal context')
+        source[relative] = data.decode('utf-8')
     return source
 
 
@@ -117,10 +174,7 @@ class Proposals:
         with exclusive('definition-' + parent.name):
             self.repo = checkout(parent.name, p.revision)
             rows = {r['id']: r for r in catalog(self.repo, p.revision) if r['id'] in p.topics}
-            for key, path, goal in SCOPES:
-                topic, _, test = CASES[key]
-                if topic not in p.topics:
-                    continue
+            for key, (topic, _, test), path, goal in bindings(p.topics):
                 row = rows[topic]
                 context = read_source(self.repo, (path, test))
                 brief = description(row, goal)

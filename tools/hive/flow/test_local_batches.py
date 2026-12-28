@@ -26,6 +26,9 @@ class LocalBatchTests(TestCase):
         self.enterContext(patch.object(frontier, 'scoped'))
         self.enterContext(patch.object(frontier, 'has_workspace', return_value=False))
         self.enterContext(patch.object(frontier, 'workspace_space', return_value=5*1024**3))
+        self.sizes = {}
+        self.blobs = self.enterContext(patch('proposals.blob_sizes',
+            side_effect=lambda revision, paths: {path: self.sizes.get(path, 1) for path in paths}))
 
     def git(self, repo, what, *args):
         return self.rev if what == 'rev-parse' else ''
@@ -474,6 +477,70 @@ class LocalBatchTests(TestCase):
                         dict(self.rows[0], id='M0-WAIT', ready='dependencies')]
         self.enterContext(patch('catalog_routes.catalog', return_value=self.rows))
         self.enterContext(patch('catalog_routes.architecture_base', return_value='a'*40))
+
+    def oversized_board_case(self):
+        self.enterContext(patch('proposals.catalog', return_value=self.rows))
+        self.enterContext(patch('proposals.architecture_base', return_value='a'*40))
+        self.sizes['apps/foundation/board-document.ts'] = 30000
+        return dict(topic='M1-SAVE', case='ts.board-document', bytes=30001, limit=30000)
+
+    def test_one_oversized_case_excludes_its_whole_topic_without_rebinding_a_resume(self):
+        self.rows[:] = [dict(self.rows[0], id=t) for t in ('M1-SAVE', 'M1-SHELL')]
+        issue = self.oversized_board_case()
+        preview = self.auto(3, propose=True)
+        self.assertFalse(self.registry.pending())
+        self.assertEqual(preview['proposals']['topics'], ['M1-SHELL'])
+        self.assertEqual(preview['proposals_oversize'], [issue])
+        run = self.auto(3, propose=True, apply=True)
+        self.assertEqual(run['names'], preview['names'])
+        self.assertEqual(run['proposals_oversize'], [issue])
+        name = run['proposals']['name']
+        self.assertEqual(self.registry.load(name).topics, ['M1-SHELL'])
+        self.blobs.reset_mock()
+        again = self.auto(3, propose=True, apply=True)
+        self.assertEqual(again['proposals'], dict(run['proposals'], resuming=True))
+        self.assertEqual(again['proposed'], {name: ['M1-SHELL']})
+        self.assertFalse(again['added'])
+        self.blobs.assert_not_called()
+
+    def test_invalid_blob_blocks_registration_instead_of_omitting_a_topic(self):
+        self.rows[:] = [dict(self.rows[0], id=t) for t in ('M1-SAVE', 'M1-SHELL')]
+        self.auto(2, apply=True)
+        before = self.registry.pending()
+        self.blobs.side_effect = Halt('missing proposal source')
+        with self.assertRaisesRegex(Halt, 'missing proposal source'):
+            self.auto(3, propose=True, apply=True)
+        self.assertEqual(self.registry.pending(), before)
+
+    def test_oversize_alone_leaves_the_slot_for_triage_including_refill(self):
+        from capacity import ProviderWindow
+        from refill import Pipeline
+        from routing import Routing
+        self.add_unregistered()
+        issue = self.oversized_board_case()
+        opts = dict(propose=True, triage=True)
+        preview = self.auto(2, **opts)
+        self.assertNotIn('proposals', preview)
+        self.assertEqual(preview['proposals_oversize'], [issue])
+        self.assertIn('triage', preview)
+        initial = self.auto(1, apply=True, **opts)
+        field, = initial['fields']
+        flow = Flow(self.db, field, self.rev, frontier.BASE,
+                    {'measure': Action(lambda _: Result({}))}, window=ProviderWindow(self.db.parent))
+        flow.add([Spec('one', 'measure'), Spec('two', 'measure')])
+        flow.finish(flow.claim(), Result({}))
+        with patch.object(frontier, 'installed', return_value=True), patch('refill.git', side_effect=self.git):
+            empty = self.auto(1, propose=True, apply=True, attached=initial['names'])
+            self.assertEqual(empty['proposals_oversize'], [issue])
+            self.assertFalse(empty['names'] or empty['added'])
+            router = Pipeline(Routing(), 1, 1, [], initial, workers=LIMIT, automatic=True, **opts)
+            children, errors = router.run(self.registry, initial['names'], self.registry.blocked(),
+                                          discover=False, local_only=False)
+        self.assertFalse(errors)
+        self.assertEqual(children, (preview['triage']['name'],))
+        self.assertEqual(router.reports[-1]['added'], list(children))
+        self.assertEqual(router.reports[-1]['proposals_oversize'], [issue])
+        self.assertEqual((router.status, router.remaining), ('limit', 0))
 
     def test_auto_does_not_reserve_proposals_for_a_deferred_rust_field(self):
         self.rows[:] = [dict(self.rows[0], id=t) for t in ('M1-SAVE', 'M2-SESSIONS')]

@@ -166,6 +166,8 @@ class Pipeline:
                 added=result['added'],names=selected,
                 cases=sum(t['cases'] for t in result['batches']),remaining=len(result['remaining']),
                 capacity=result.get('capacity')))
+            if result.get('proposals_oversize'):
+                self.reports[-1]['proposals_oversize']=result['proposals_oversize']
             if not selected:
                 if result['remaining'] or result.get('deferred_space'):
                     self.status='storage'

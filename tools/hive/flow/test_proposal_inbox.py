@@ -105,6 +105,8 @@ class ProposalInbox(TestCase):
         self.enterContext(patch.object(frontier, 'I', self.root))
         self.enterContext(patch.object(frontier, 'git', side_effect=inbox.git))
         self.enterContext(patch.object(frontier, 'installed', return_value=False))
+        sizes = {path: len(text.encode()) for path, text in self.source.items()}
+        blobs = self.enterContext(patch.object(proposals, 'blob_sizes', return_value=sizes))
         def preview():
             with snapshot(self.db) as c:
                 owners = frontier.occupied(c, self.revision, self.parent.base)
@@ -115,8 +117,10 @@ class ProposalInbox(TestCase):
         self.field('prior', revision='c'*40)
         self.field('other', path='tools/tests/other.py')
         self.assertFalse(preview()['names'])
+        blobs.assert_not_called()
         self.field()
         borrowed = preview()
+        blobs.assert_called_once_with(self.revision, set(self.source))
         self.assertEqual(borrowed['proposals']['topics'], [self.topic])
         self.assertEqual(borrowed['proposals']['field'], borrowed['batches'][0]['field'])
         # Every proposed case in the topic needs a match, not just the first.

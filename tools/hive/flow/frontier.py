@@ -303,7 +303,7 @@ def add_observer(result, registry, kind, wanted, *, workers, apply, attached=())
         from catalog_routes import plan
         mode, reserved = 'routes', 'routed'
     elif kind == 'proposals':
-        from proposals import plan
+        from proposals import oversize, plan
         mode, reserved = 'proposals', 'proposed'
     else:
         raise Halt('unknown observer')
@@ -375,6 +375,11 @@ def add_observer(result, registry, kind, wanted, *, workers, apply, attached=())
             prior = {t: result['reserved'][t] for t in fresh if t not in admitted and t in result['reserved']}
             covered = admitted | reusable_topics(registry.db, revision, BASE, I, prior)
             fresh = [topic for topic in fresh if topic in covered]
+            issues = oversize(revision, fresh)
+            if issues:
+                result['proposals_oversize'] = issues
+                excluded = {issue['topic'] for issue in issues}
+                fresh = [topic for topic in fresh if topic not in excluded]
         if not fresh:
             if waiting:
                 result[kind + '_deferred'] = 'waiting for the original field checkout'

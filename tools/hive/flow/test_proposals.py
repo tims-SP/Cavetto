@@ -1,6 +1,7 @@
 """Only registered, frozen source can produce non-executable developer drafts."""
 from dataclasses import replace
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase
@@ -51,6 +52,47 @@ class ProposalTests(TestCase):
             proposals.origin(p, self.registry)
         with self.assertRaises(ValueError):
             replace(p, after=[self.parent.name]).record()
+
+    def freeze_sources(self, *paths):
+        def git(*args):
+            return subprocess.check_output(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'core.autocrlf=false',
+                '-c', 'commit.gpgsign=false', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                *args], cwd=self.root).decode().strip()
+        if not (self.root/'.git').exists():
+            git('init', '-q')
+        git('add', '--', *paths)
+        return git('commit-tree', git('write-tree'), '-m', 'source fixture')
+
+    def test_budget_uses_exact_utf8_blob_bytes_at_the_requested_commit(self):
+        self.enterContext(patch.object(proposals, 'N', self.root))
+        self.enterContext(patch.object(proposals, 'SCOPES', [('demo', 'src/demo.py', 'test')]))
+        self.enterContext(patch.object(proposals, 'CASES', {'demo': ('M1-SAVE', 'python', 'check.py')}))
+        paths = ('src/demo.py', 'check.py')
+        self.source.write_bytes(('字'*9999).encode())
+        (self.root/'check.py').write_bytes(b'a\r\n')
+        exact = self.freeze_sources(*paths)
+        self.assertEqual(proposals.read_source(self.root, paths)['check.py'], 'a\r\n')
+        (self.root/'check.py').write_bytes(b'ab\r\n')
+        over = self.freeze_sources(*paths)
+        with self.assertRaises(Halt):
+            proposals.read_source(self.root, paths)
+        self.source.write_bytes(b'changed after both commits')
+        self.assertEqual(proposals.oversize(exact, ['M1-SAVE']), [])
+        self.assertEqual(proposals.oversize(over, ['M1-SAVE']),
+                         [dict(topic='M1-SAVE', case='demo', bytes=30001, limit=30000)])
+
+    def test_blob_budget_rejects_missing_linked_or_ambiguous_sources(self):
+        self.enterContext(patch.object(proposals, 'N', self.root))
+        self.enterContext(patch.object(proposals, 'CASES', {'demo': ('M1-SAVE', 'python', 'src/demo.py')}))
+        (self.root/'link').symlink_to('src/demo.py')
+        revision = self.freeze_sources('src/demo.py', 'link')
+        for path in ('missing', 'link', 'src', '../escape', 'src/demo.py'):
+            with self.subTest(path=path), patch.object(proposals, 'SCOPES', [('demo', path, 'test')]):
+                with self.assertRaises(Halt):
+                    proposals.oversize(revision, ['M1-SAVE'])
+        with patch.object(proposals, 'SCOPES', [('demo', 'other', 'test')]):
+            with self.assertRaisesRegex(Halt, 'full proposal revision'):
+                proposals.oversize('HEAD', ['M1-SAVE'])
 
     def test_malformed_response_never_gains_a_child_or_untracked_data(self):
         source = {'src/demo.py': self.source.read_text()}
@@ -108,9 +150,11 @@ class ProposalTests(TestCase):
             cases.add(key)
             self.assertIn(key, CASES)
             self.assertTrue(goal)
-            content = proposals.read_source(N, (path, CASES[key][2]))
+            paths = (path, CASES[key][2])
+            content = proposals.read_source(N, paths)
             self.assertEqual(len(content), 2)
-            self.assertEqual(content[path], (N/path).read_text())
+            for name in paths:
+                self.assertEqual(content[name].encode('utf-8'), (N/name).read_bytes())
         self.assertGreater(len(cases), 1)
 
     def test_context_rejects_links_escape_and_oversize_instead_of_truncating(self):
