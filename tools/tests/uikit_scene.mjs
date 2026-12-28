@@ -42,16 +42,20 @@ export function render(control, props, Clock = Date) {
       queue.push(...current.children);
     }
   }
-  function dispatch(id, eventType, detail = {}) {
-    assert(node(id), id);
-    const accepted = ctx.__cavettoDispatchEvent({ ...detail, publicId: id, eventType });
+  function dispatchEvents(payload) {
+    const accepted = ctx.__cavettoDispatchEvent(payload);
     ctx.__cavettoTick();
     return accepted;
+  }
+  function dispatch(id, eventType, detail = {}) {
+    assert(node(id), id);
+    return dispatchEvents({ ...detail, publicId: id, eventType });
   }
   const click = id => dispatch(id, "click");
   function update(patch) {
     ctx.updateProps(patch);
     ctx.__cavettoTick();
   }
-  return { node, click, dispatch, update, createElement: ctx.createElement, setProp: ctx.setProp };
+  return { node, click, dispatch, update, dispatchEvents, queueUpdate: ctx.updateProps,
+    createElement: ctx.createElement, setProp: ctx.setProp };
 }

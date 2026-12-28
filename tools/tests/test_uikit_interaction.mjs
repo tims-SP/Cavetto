@@ -64,6 +64,42 @@ console.log("UI_KIT_TEXT_AND_LINK_OK");
   assert.equal(buttons()[0], second);
   assert.equal(buttons()[1], first);
 }
+// A host double-click delivers both targets before the next application tick.
+for (const [change, expected] of [
+  ["disabled", ["initial"]], ["removed", ["initial"]],
+  ["rebound", ["initial", "new"]], ["same", ["initial", "initial"]],
+]) {
+  const calls = [];
+  const initial = {
+    id: "measure", label: "Measure",
+    onSelect() {
+      calls.push("initial");
+      const next = { ...initial, disabled: change === "disabled" };
+      if (change === "rebound") next.onSelect = () => calls.push("new");
+      view.queueUpdate({ items: change === "removed" ? [] : [next] });
+    },
+  };
+  const view = render("Toolbar", { id: "tools", items: [initial] });
+  const target = view.node("measure");
+  const event = { eventType: "click", publicId: "measure", targetNodeId: target.id, phase: "target" };
+  assert.equal(view.dispatchEvents([{ ...event, sequence: 1 }, { ...event, sequence: 2 }]), true);
+  assert.deepEqual(calls, expected, change);
+  if (change === "removed") assert.equal(view.node("measure"), undefined);
+  else {
+    assert.equal(view.node("measure"), target);
+    assert.equal(target.attrs.disabled, change === "disabled");
+  }
+  view.update({ items: [{ ...initial, onSelect: () => calls.push("fresh") }] });
+  if (change === "removed") {
+    assert.notEqual(view.node("measure").id, target.id);
+    assert.equal(view.dispatchEvents([event]), false);
+  }
+  assert.equal(view.click("measure"), true);
+  assert.deepEqual(calls, [...expected, "fresh"]);
+  view.queueUpdate({ items: [{ ...initial, disabled: true }] });
+  view.click("measure");
+  assert.deepEqual(calls, [...expected, "fresh"], "pending disable also blocks a single click");
+}
 console.log("UI_KIT_TOOLBAR_IDENTITY_OK");
 
 for (const options of [{}, { disabled: true }, { loading: true }, { onContextMenu: undefined }]) {

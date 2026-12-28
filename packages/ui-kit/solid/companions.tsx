@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { flush, For, onCleanup, Show } from "solid-js";
 import { scales, resolveTheme } from "../tokens.js";
 
 interface ThemeProp { theme?: string | undefined; }
@@ -77,19 +77,27 @@ export function Toolbar(props: ToolbarProps) {
       align="center"
     >
       <For each={props.items || []} keyed={item => item.id ?? item}>
-        {item => (
-          <button
-            id={item().id}
-            selected={!!item().active}
-            disabled={!!item().disabled}
-            onClick={() => {
-              const current = item();
-              if (!current.disabled) current.onSelect?.(current);
-            }}
-          >
-            {item().label}
-          </button>
-        )}
+        {item => {
+          let mounted = true;
+          onCleanup(() => { mounted = false; });
+          function select() {
+            // A previous click in the same host batch may have changed this tool.
+            flush();
+            if (!mounted) return;
+            const current = item();
+            if (!current.disabled) current.onSelect?.(current);
+          }
+          return (
+            <button
+              id={item().id}
+              selected={!!item().active}
+              disabled={!!item().disabled}
+              onClick={select}
+            >
+              {item().label}
+            </button>
+          );
+        }}
       </For>
       {props.children}
     </row>
