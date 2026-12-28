@@ -1,0 +1,71 @@
+{
+  "start": "2026-12-28T17:27:50+00:00",
+  "end": "2026-12-28T17:29:39+00:00",
+  "host_source": "90ab762247c4db20a98223c317644c412cf88ec1",
+  "driver_base": "83880ca80a48f5ab4abe78d03559184d23badcb0",
+  "driver_as_committed": "d0b174db9e3720ec244b7a956ca4095c93256164",
+  "driver_sha256": {
+    "run-project-storage.py": "f9c760d340f40a7c44e98af2e8f30084848e44f11900b9fc06f1f79c28fa77f6",
+    "project_sdk.py": "b27544fbdb96e4b3cd1656cf66c2fa0c19552108ab1b4489c597ed29ed2c1561"
+  },
+  "targets": [
+    "Linux X11 Xvfb",
+    "Chromium Web Preview"
+  ],
+  "checks": "Distinct SDK project values, rejected update keeps old generation, successful update, deny then restore storage declaration, restart and read back both projects.",
+  "limits": "Does not exercise user revocation or a signed, installed application. Excludes standalone static Web and the other four hosts.",
+  "intentional_rejections": [
+    {
+      "event": "storage-rejected",
+      "target": "native",
+      "code": "HOST_ERROR",
+      "candidate": "rev-eb9bf71aa74e",
+      "revision": "rev-ca2f053a907f",
+      "generation": 1
+    },
+    {
+      "event": "storage-rejected",
+      "target": "web",
+      "code": "HOST_ERROR",
+      "candidate": "rev-4c392e9d78bd",
+      "revision": "rev-ca2f053a907f",
+      "generation": 1
+    }
+  ],
+  "summary_sha256": "3d77c35144f6d6aa288eaef326dcd16620b18fd45b3fdbbb075ecdf38a9ab9b7",
+  "scope": "SDK project declaration only",
+  "tools": {
+    "cavetto-sdk-0.1.0.tgz": "c6c458dabe2e51cf5182372adcb4817532ad9678037c67e51ae07cb8e4659d0a",
+    "bin/cavetto-dev": "4a016ebf2213c5f594ffa208c4c2cb67634490b4854afb611e6c61c316d84865",
+    "bin/cavetto-dev-host": "6e664232683ac2f837abc41ffe903537bb6849021fb9a43125725b0a27895d02",
+    "bin/cavetto-web-bridge": "f00c48597779a041b9b9c8b7f3fe8276aaa75f2d2bfea75728b01b435c53dab2"
+  },
+  "engine": "JavaScript-C153.9.0",
+  "renderer": "cpu",
+  "events": {
+    "created": 1,
+    "started": 10,
+    "source": 29,
+    "project-capabilities": 18,
+    "storage-build": 16,
+    "storage-note": 24,
+    "closed": 10,
+    "storage-rejected": 2,
+    "reloaded": 6,
+    "storage-passed": 1
+  },
+  "screenshot_count": 24,
+  "screenshot_list_sha256": "fa01dc95402458b8aa4b8d5c8378a9fdce69c2b296c7d4b9d6e0afcbe15af47e",
+  "source_sha256": "2e4e9cc3971613cc6cf8061973511ace6a5661cf639483f4438aee95043c8dc2",
+  "bundle_sha256": [
+    "ca2f053a907f42ae52e0c836bcb6522284ae9bb2a1892e242620a8a7f2867712",
+    "bb21f6cb206c67f64cbc59ef5c97d6ad15e744985960c368a2b435414b1b1e2a",
+    "40e67a17baae57a23372f482b915300061e1d067181092a23a513cd682aa0699",
+    "33f0dee8fb2a4227dcc191f2d144e66ed046f347756703b685e077a5ba634133"
+  ],
+  "trials": {
+    "native": "rev-eb9bf71aa74e",
+    "web": "rev-4c392e9d78bd"
+  },
+  "checked_pixel_groups": 13
+}

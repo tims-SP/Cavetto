@@ -1,0 +1,282 @@
+{
+  "date": "2026-12-28 UTC",
+  "scope": "Linux Xvfb / XTEST and Chromium Web Preview. Release app bundles on existing hosts, CPU. No clean CI, installed build, physical touch, IME, screen reader or UAT claim.",
+  "app_and_driver": "a1a8a52000fc498afe27d1c687a578cc4ca14f53",
+  "driver_sha256": {
+    "run-linux-workspace.py": "69cdcba05ff2680573b635a2b3ba2095448524b7bb72ae95dccc6d54ed3f1d29",
+    "run-web-foundation.py": "1dc97196c8281c8d98f42eeb1b9d708c381ee03356f95ed79464dd0041b3cac5"
+  },
+  "host_source": "90ab762247c4db20a98223c317644c412cf88ec1",
+  "tools_sha256": {
+    "cavetto-dev": "4a016ebf2213c5f594ffa208c4c2cb67634490b4854afb611e6c61c316d84865",
+    "cavetto-dev-host": "6e664232683ac2f837abc41ffe903537bb6849021fb9a43125725b0a27895d02",
+    "cavetto-web-bridge": "f00c48597779a041b9b9c8b7f3fe8276aaa75f2d2bfea75728b01b435c53dab2"
+  },
+  "bundles_sha256": {
+    "shell.js": "dc31375f3751fc9bb155c32b86d4990a5e3c2dbd7a03db7a23c4c2125e496969",
+    "shell-deck.js": "ac481c19f04231d1b34e8e1644539bf15ca2a51352e86e1ac05df0a4d60f39ca",
+    "feed-reader.js": "7879c3e39e44b1e47c5b4b13b3e075d4533929a2fe114d75f8a3541c0971bba7",
+    "staging-board.js": "5e9fa31f152226de2832766ca1daad00224ca664a80af015387100f0d478da49",
+    "file-manager.js": "5c622004af669ece61f8b89cb7eb89e75e21494d13b0f975865ca3ea3d22d9fd",
+    "home.js": "6234635893ec2f8b410cc9722ac19471efe5fb355657ceea94cd59ec4a32188d",
+    "images.js": "94c93b0ad2a6379e8910d73136104c8f1437524db81c01b4c476f3cbed1ca2e8",
+    "books.js": "deed371b98dc47e9045aabc6684326de0346242869b0fe978124282e3def56f9",
+    "video.js": "243a0b061618c161f43aaa45e354fc93308d0795139de37967896e3684f4a566"
+  },
+  "runs": {
+    "linux-window": {
+      "start": "2026-12-28T17:45:18+00:00",
+      "end": "2026-12-28T17:45:38+00:00",
+      "report_sha256": "61e3d7cf1bd216910627e981c0e39e8c854f7aad2684cc8a1234185feb3b6be2",
+      "png_count": 20,
+      "clicks": 21,
+      "display": "Xvfb",
+      "input": "X11 XTEST",
+      "width": 960,
+      "height": 680,
+      "engineVersion": "JavaScript-C153.9.0",
+      "exits": [
+        0,
+        0
+      ],
+      "appearance": {
+        "home": 17,
+        "recent": 255,
+        "restarted": 255
+      },
+      "shortcut": {
+        "keys": [
+          "Tab",
+          "Ctrl+k",
+          "sett",
+          "Ctrl+k",
+          "ings",
+          "Escape"
+        ],
+        "before": 3,
+        "opened": 4,
+        "first": 8,
+        "filtered": 12,
+        "dismissed": 13,
+        "restored": "nav-home",
+        "visits": [
+          {
+            "keys": [
+              "Ctrl+k",
+              "settings",
+              "Tab",
+              "Return"
+            ],
+            "target": "workspace-settings",
+            "opened": 14,
+            "filtered": 22,
+            "committed": 23
+          },
+          {
+            "keys": [
+              "Ctrl+k",
+              "home",
+              "Tab",
+              "Return"
+            ],
+            "target": "home-brand",
+            "opened": 24,
+            "filtered": 28,
+            "committed": 29
+          }
+        ]
+      },
+      "selected_png_sha256": {
+        "home": "cf53a9f16c5c778d1b0d2e6c66c0f5fa28447ef8dc9f0b845fb315508a3507a4",
+        "activity": "e73c7ddd49803c889fe80c457014007000e99b99be47202e51b80bbd38dec83f",
+        "shortcut": "28a6543c19f99433936b70657247bcdaaa21ffd0d15a81dd965f4a92e595460d"
+      }
+    },
+    "linux-narrow": {
+      "start": "2026-12-28T17:45:42+00:00",
+      "end": "2026-12-28T17:46:19+00:00",
+      "report_sha256": "dff81392f7ae672defa15d53740b628bded5712f6dae45840d867cb4c96aa440",
+      "png_count": 20,
+      "clicks": 21,
+      "display": "Xvfb",
+      "input": "X11 XTEST",
+      "width": 320,
+      "height": 568,
+      "engineVersion": "JavaScript-C153.9.0",
+      "exits": [
+        0,
+        0
+      ],
+      "appearance": {
+        "home": 17,
+        "recent": 255,
+        "restarted": 255
+      },
+      "shortcut": {
+        "keys": [
+          "Tab",
+          "Ctrl+k",
+          "sett",
+          "Ctrl+k",
+          "ings",
+          "Escape"
+        ],
+        "before": 3,
+        "opened": 4,
+        "first": 8,
+        "filtered": 12,
+        "dismissed": 13,
+        "restored": "nav-home",
+        "visits": [
+          {
+            "keys": [
+              "Ctrl+k",
+              "settings",
+              "Tab",
+              "Return"
+            ],
+            "target": "workspace-settings",
+            "opened": 14,
+            "filtered": 22,
+            "committed": 23
+          },
+          {
+            "keys": [
+              "Ctrl+k",
+              "home",
+              "Tab",
+              "Return"
+            ],
+            "target": "home-brand",
+            "opened": 24,
+            "filtered": 28,
+            "committed": 29
+          }
+        ]
+      },
+      "selected_png_sha256": {
+        "home": "120afe636365d4f7419b2086b54bad6c8ab767d75d2c52df1a8bcebcf14d5978",
+        "activity": "d5955a89b62fb1033048d4a0ba3da60654d6e0cfe4241b706c468ab5a5cc6f23",
+        "shortcut": "00cccf3027f7f8e4dca67b8f19b55cd24336dc91afbd1fc87861e3f2ec488d34"
+      }
+    },
+    "web-opfs": {
+      "start": "2026-12-28T17:45:18+00:00",
+      "end": "2026-12-28T17:46:45+00:00",
+      "report_sha256": "63613a85e19bb5fe30a607727c84058cfe6258cfb1c685f29c3074b209f955e6",
+      "png_count": 26,
+      "clicks": 77,
+      "storage": "OPFS",
+      "boots": 3,
+      "instances_per_boot": 8,
+      "canvas_readbacks": 3,
+      "engine": "JavaScript-C153.9.0",
+      "browser": "156.0.8078.79",
+      "find": {
+        "viewport": [
+          320,
+          568
+        ],
+        "empty": true,
+        "escape": true,
+        "close": true,
+        "keyboard": [
+          "Tab",
+          "Enter"
+        ],
+        "opened": "settings",
+        "revisions": {
+          "empty": 5,
+          "dismissed": 6,
+          "filtered": 13,
+          "focused": 13,
+          "opened": 14
+        }
+      },
+      "recent": [
+        "reader",
+        "books",
+        "files"
+      ],
+      "readerCheckpoint": {
+        "source": "local",
+        "article": 2,
+        "page": 0
+      },
+      "recovery": {
+        "preservedMalformed": true,
+        "restored": [
+          "board",
+          "books"
+        ]
+      },
+      "selected_png_sha256": {
+        "frame-1-canvas": "a3c01e07563c25181685238a5b66a0e772aeea11dd59cc7227c3732fe6b1b395",
+        "find-empty": "63ea171634b6e6e27a8ab6abf6f11f7b7212bd4060a7ef509c2f20fc0ed50aa6",
+        "find-filtered": "c89982db9aee99c6754fab16feef4764d09962ecae4104526891b5849f8de228",
+        "find-opened": "cdc1ee699b2c713b2c303e0e6eac98d18af7ab7314cc31d9da569737dfbfc0cc",
+        "restored": "0c232b71285267b61ab3ad22b59b896d06d0c1a97929ddc8d7eda02180d2d8b8",
+        "repaired": "f6b5dfd9232a1a5fca90b737c995882a69f29333e3f95b109b69961ce95f6184"
+      }
+    },
+    "web-idb": {
+      "start": "2026-12-28T17:45:43+00:00",
+      "end": "2026-12-28T17:47:09+00:00",
+      "report_sha256": "ec809f2d1fe24a337656ab5b9a8e7728e8f2210262c7d9e05b6e993c9294144f",
+      "png_count": 27,
+      "clicks": 80,
+      "storage": "IndexedDB",
+      "boots": 3,
+      "instances_per_boot": 8,
+      "canvas_readbacks": 3,
+      "engine": "JavaScript-C153.9.0",
+      "browser": "156.0.8078.79",
+      "find": {
+        "viewport": [
+          320,
+          568
+        ],
+        "empty": true,
+        "escape": true,
+        "close": true,
+        "keyboard": [
+          "Tab",
+          "Enter"
+        ],
+        "opened": "settings",
+        "revisions": {
+          "empty": 5,
+          "dismissed": 6,
+          "filtered": 13,
+          "focused": 13,
+          "opened": 14
+        }
+      },
+      "recent": [
+        "reader",
+        "books",
+        "files"
+      ],
+      "readerCheckpoint": {
+        "source": "local",
+        "article": 2,
+        "page": 0
+      },
+      "recovery": {
+        "preservedMalformed": true,
+        "restored": [
+          "board",
+          "books"
+        ]
+      },
+      "selected_png_sha256": {
+        "frame-1-canvas": "a3c01e07563c25181685238a5b66a0e772aeea11dd59cc7227c3732fe6b1b395",
+        "find-empty": "63ea171634b6e6e27a8ab6abf6f11f7b7212bd4060a7ef509c2f20fc0ed50aa6",
+        "find-filtered": "c55f4598792ceb99a5cea9280d719e01f6aef39193fba38a0b95db709bac2129",
+        "find-opened": "cdc1ee699b2c713b2c303e0e6eac98d18af7ab7314cc31d9da569737dfbfc0cc",
+        "restored": "66bd5cf2cf81818b33511478803b41a66be36f4f8ee70eb639b60eb5059e13e3",
+        "repaired": "de82403a983c294d8ad01d08bfcd42faf82705e00b4147ebed5ca87d7c41d886"
+      }
+    }
+  }
+}

@@ -45,10 +45,10 @@ video.playback@1 统一授权字节读取、解复用、解码、微秒时间戳
 | --- | --- | --- | --- | --- |
 | Windows | 使用 Rune 原生窗口 | Win32 消息循环和 Rune 图形设备，按显示器更新物理像素比例 | 待验证 | 窗口、混合 DPI、设备丢失、远程桌面和实际绘制、混合 DPI 的宽高比和动画原点 |
 | macOS | 使用 Rune 原生窗口 | AppKit 主线程、Metal 和屏幕比例变化 | 待验证 | Retina、外接屏、窗口合成和恢复、Retina 下视频槽和动效定位 |
-| Linux | 使用 Rune 桌面宿主 | X11、Wayland 和现有 CPU 或 GPU 绘制路径 | Linux 验证 · Xvfb 和嵌套 Sway 实窗输入、软件合成与恢复，X11 内容模糊切换和超限降级 [记录 1](../../docs/evidence/rune-linux-2026-12-19/effects/cpu.json) [记录 2](../../docs/evidence/rune-linux-2026-12-19/wayland-inherited/summary.json) [记录 3](../../docs/evidence/rune-linux-2026-12-19/installation-0344/isolation.json) [记录 4](../../docs/evidence/rune-linux-2026-12-28/cpu-blur/summary.json) | 物理多显示器、驱动切换、退化与长稳、多 DPI 动态变宽媒体槽与动效定位 |
+| Linux | 使用 Rune 桌面宿主 | X11、Wayland 和现有 CPU 或 GPU 绘制路径 | Linux 验证 · Xvfb 和嵌套 Sway 实窗输入、软件合成与恢复，X11 内容模糊切换和超限降级。X11 工作台键盘切页及转场中滚动 [记录 1](../../docs/evidence/rune-linux-2026-12-19/effects/cpu.json) [记录 2](../../docs/evidence/rune-linux-2026-12-19/wayland-inherited/summary.json) [记录 3](../../docs/evidence/rune-linux-2026-12-19/installation-0344/isolation.json) [记录 4](../../docs/evidence/rune-linux-2026-12-28/cpu-blur/summary.json) [记录 5](../../docs/evidence/rune-linux-2026-12-28/dual-release/rune.json) [记录 6](../../docs/evidence/rune-linux-2026-12-28/remount/active-scroll/observations.json) [记录 7](../../docs/evidence/rune-linux-2026-12-28/workspace-recovery/interactions.json) | 物理多显示器、驱动切换、退化与长稳、多 DPI 动态变宽媒体槽与动效定位 |
 | Android | 复用 Scene 和原生视图生命周期 | Activity、原生窗口、前后台 Surface 重建 | 待验证 | 真机窗口重建、横竖屏、低内存和帧时间、旋转后媒体尺寸与动画落点 |
 | iOS | 复用同一场景提交和回执 | UIKit 场景、Metal 图层、主线程刷新 | 待验证 | 安全区、多窗口、挂起和恢复、安全区变化后的比例和动画定位 |
-| Web | WASM 公开绘制接口接浏览器页面 | Canvas、设备像素比、Worker 提交和浏览器帧回调 | Web Preview 验证 · Chromium 绘制、特效与滚动，Chromium、Firefox 和 WebKit 的 CPU 内容模糊切换、降级提示与恢复 [记录 1](../../docs/evidence/rune-web-2026-12-19/effects-final.json) [记录 2](../../docs/evidence/rune-web-2026-12-19/effects-scroll.json) [记录 3](../../docs/evidence/rune-web-2026-12-19/video-responsive/report.json) [记录 4](../../docs/evidence/rune-linux-2026-12-28/cpu-blur/summary.json) | 正式静态产品、丢失上下文、Safari 和 Firefox、重载和滚动时动效原点 |
+| Web | WASM 公开绘制接口接浏览器页面 | Canvas、设备像素比、Worker 提交和浏览器帧回调 | Web Preview 验证 · Chromium 绘制、特效与滚动，Chromium、Firefox 和 WebKit 的 CPU 内容模糊切换、降级提示与恢复。Chromium 预览工作台窄屏键盘切页及转场中滚动 [记录 1](../../docs/evidence/rune-web-2026-12-19/effects-final.json) [记录 2](../../docs/evidence/rune-web-2026-12-19/effects-scroll.json) [记录 3](../../docs/evidence/rune-web-2026-12-19/video-responsive/report.json) [记录 4](../../docs/evidence/rune-linux-2026-12-28/cpu-blur/summary.json) [记录 5](../../docs/evidence/rune-linux-2026-12-28/dual-release/rune.json) [记录 6](../../docs/evidence/rune-linux-2026-12-28/remount/active-scroll/observations.json) [记录 7](../../docs/evidence/rune-linux-2026-12-28/workspace-recovery/interactions.json) | 正式静态产品、丢失上下文、Safari 和 Firefox、重载和滚动时动效原点 |
 
 ### 文本、焦点、输入与无障碍
 
@@ -120,10 +120,10 @@ Core 分配应用身份和代次，SpiderMonkey 在受限执行环境中运行�
 | --- | --- | --- | --- | --- |
 | Windows | 沿用桌面工作台 | 原生窗口、工作区切换和系统文件入口 | 待验证 | 分享授权、窗口切换、重启 |
 | macOS | 沿用桌面工作台 | 应用菜单、窗口与沙箱文档入口 | 待验证 | 多窗口、撤销和跨应用读回 |
-| Linux | 在安装入口运行同一工作台 | 桌面菜单、普通用户目录和本地 Provider | Linux 验证 · 工作台分享和导出、分屏入口 [记录 1](../../docs/evidence/rune-linux-2026-12-19/workspace/reading/report.json) [记录 2](../../docs/evidence/rune-linux-2026-12-19/workspace/deck.json) | 升级、异常退出、并发与键盘无障碍 |
+| Linux | 在安装入口运行同一工作台 | 桌面菜单、普通用户目录和本地 Provider | Linux 验证 · 工作台分享和导出、分屏入口。原生键盘查找、回到收藏及主题重启 [记录 1](../../docs/evidence/rune-linux-2026-12-19/workspace/reading/report.json) [记录 2](../../docs/evidence/rune-linux-2026-12-19/workspace/deck.json) [记录 3](../../docs/evidence/rune-linux-2026-12-28/workspace-recovery/interactions.json) [记录 4](../../docs/evidence/rune-linux-2026-12-28/reader-roundtrip/observations.json) | 升级、异常退出、并发与键盘无障碍 |
 | Android | 在单窗口和大屏复用 Shell | Activity 恢复、系统返回与分享面板 | 待验证 | 进程回收、分屏与任务恢复 |
 | iOS | 以场景承载工作台 | 场景标识、文档选择和系统分享 | 待验证 | 多场景恢复、权限与后台中断 |
-| Web | 沿用同一 Solid 应用包 | 静态资源、Worker 和浏览器私有存储 | Web Preview 验证 · 浏览器工作台和两种本地存储下的订阅选择 [记录 1](../../docs/evidence/rune-web-2026-12-19/workspace-opfs.json) [记录 2](../../docs/evidence/rune-web-2026-12-19/reader-indexeddb.json) | 独立部署、离线、跨标签页和撤权 |
+| Web | 沿用同一 Solid 应用包 | 静态资源、Worker 和浏览器私有存储 | Web Preview 验证 · 浏览器工作台和两种本地存储下的订阅选择。预览查找、分屏重启和异常设置修复 [记录 1](../../docs/evidence/rune-web-2026-12-19/workspace-opfs.json) [记录 2](../../docs/evidence/rune-web-2026-12-19/reader-indexeddb.json) [记录 3](../../docs/evidence/rune-linux-2026-12-28/workspace-recovery/interactions.json) [记录 4](../../docs/evidence/rune-linux-2026-12-28/reader-roundtrip/observations.json) | 独立部署、离线、跨标签页和撤权 |
 
 ### 三空间、私有数据和原子恢复
 
@@ -135,10 +135,10 @@ Core 分配应用身份和代次，SpiderMonkey 在受限执行环境中运行�
 | --- | --- | --- | --- | --- |
 | Windows | 在每用户应用目录实现空间边界 | Known Folders、文件标识、原子替换和受控共享模式 | 待验证 | 重解析点、占用文件、断电与升级回退 |
 | macOS | 工作区落在用户容器 | Application Support、文档授权与原子写入 | 待验证 | 受保护文档、iCloud、断电与卸载 |
-| Linux | 沿用原生空间与文件租约 | XDG 数据目录、只读文件、原子替换和目录同步 | Linux 验证 · 更新、回退、保留重装和主动清理 [记录 1](../../docs/evidence/rune-linux-2026-12-19/release-manager/standard/summary.json) | 空间不足、跨文件系统、持久写入和并发升级 |
+| Linux | 沿用原生空间与文件租约 | XDG 数据目录、只读文件、原子替换和目录同步 | Linux 验证 · 更新、回退、保留重装和主动清理。SDK 项目双主体、更新失败、声明变更及重启 [记录 1](../../docs/evidence/rune-linux-2026-12-19/release-manager/standard/summary.json) [记录 2](../../docs/evidence/rune-linux-2026-12-28/project-storage/summary.json) | 空间不足、跨文件系统、持久写入和并发升级 |
 | Android | 应用私有目录为默认边界 | Context 目录、Storage Access Framework 持久引用和撤权 | 待验证 | 清缓存、备份恢复与进程被杀 |
 | iOS | 使用应用容器隔离 | Application Support、Documents 与文件协调 | 待验证 | 设备锁定、低存储、备份和权限变化 |
-| Web | 使用站点私有存储 | OPFS 或 IndexedDB 事务、配额与导出 | Web Preview 验证 · OPFS 和 IndexedDB 独立重启恢复 [记录 1](../../docs/evidence/rune-web-2026-12-19/foundation-opfs.json) [记录 2](../../docs/evidence/rune-web-2026-12-19/foundation-indexeddb.json) | 正式 Web 离线、多标签页写入、驱逐与恢复 |
+| Web | 使用站点私有存储 | OPFS 或 IndexedDB 事务、配额与导出 | Web Preview 验证 · OPFS 和 IndexedDB 独立重启恢复。SDK 项目双主体、更新失败、声明变更及重启 [记录 1](../../docs/evidence/rune-web-2026-12-19/foundation-opfs.json) [记录 2](../../docs/evidence/rune-web-2026-12-19/foundation-indexeddb.json) [记录 3](../../docs/evidence/rune-linux-2026-12-28/project-storage/summary.json) | 正式 Web 离线、多标签页写入、驱逐与恢复 |
 
 ### 本地文件选择、导入与导出
 
@@ -225,10 +225,10 @@ file.picker 要求声明、有效授权和本次真实用户动作。只给当�
 | --- | --- | --- | --- | --- |
 | Windows | 提供桌面开发套件 | Windows 命令行、Unicode 路径、文件监视和调试会话 | 待验证 | 无源码环境从零创建、更新、构建与调试 |
 | macOS | 提供桌面开发套件 | 原生工具、文件监视和签名约束 | 待验证 | 大小写不敏感卷、arm64 安装与调试 |
-| Linux | 从独立 npm 包和 CLI 开发 | 本地套件、独立工程、原生窗口和同源预览 | Linux 验证 · 新建应用、改动、调试和签名交付到两份独立用户目录 [记录 1](../../docs/evidence/rune-linux-2026-12-19/ecosystem-verified/summary.json) | 干净开发机、脱机更新与发布工具分发 |
+| Linux | 从独立 npm 包和 CLI 开发 | 本地套件、独立工程、原生窗口和同源预览 | Linux 验证 · 新建应用、改动、调试和签名交付到两份独立用户目录。两个独立开发项目存储的更新与恢复 [记录 1](../../docs/evidence/rune-linux-2026-12-19/ecosystem-verified/summary.json) [记录 2](../../docs/evidence/rune-linux-2026-12-28/project-storage/summary.json) | 干净开发机、脱机更新与发布工具分发 |
 | Android | 开发机编译后通过开发包调试 | 设备连接、资源推送与映射回传 | 待验证 | 真机重载、断线重接及签名构建 |
 | iOS | 开发机编译后经目标工程装载 | 模拟器或开发签名真机和源码映射 | 待验证 | 签名真机、断点和热更新限制 |
-| Web | 用同源工程进入预览和正式 Web | 开发服务器、页面 Worker 和可部署的静态构建 | Web Preview 验证 · 与 Linux 核对同一源码、清单和调试包 [记录 1](../../docs/evidence/rune-linux-2026-12-19/picker/picker.json) | 无开发服务的产品、离线开发和跨浏览器调试 |
+| Web | 用同源工程进入预览和正式 Web | 开发服务器、页面 Worker 和可部署的静态构建 | Web Preview 验证 · 与 Linux 核对同一源码、清单和调试包。两个独立开发项目存储的更新与恢复 [记录 1](../../docs/evidence/rune-linux-2026-12-19/picker/picker.json) [记录 2](../../docs/evidence/rune-linux-2026-12-28/project-storage/summary.json) | 无开发服务的产品、离线开发和跨浏览器调试 |
 
 ### 可选 Node 兼容能力
 

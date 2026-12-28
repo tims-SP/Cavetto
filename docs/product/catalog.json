@@ -17126,12 +17126,15 @@
             "verification": {
               "scope": "Linux",
               "level": "runtime",
-              "result": "Xvfb 和嵌套 Sway 实窗输入、软件合成与恢复，X11 内容模糊切换和超限降级",
+              "result": "Xvfb 和嵌套 Sway 实窗输入、软件合成与恢复，X11 内容模糊切换和超限降级。X11 工作台键盘切页及转场中滚动",
               "evidence": [
                 "docs/evidence/rune-linux-2026-12-19/effects/cpu.json",
                 "docs/evidence/rune-linux-2026-12-19/wayland-inherited/summary.json",
                 "docs/evidence/rune-linux-2026-12-19/installation-0344/isolation.json",
-                "docs/evidence/rune-linux-2026-12-28/cpu-blur/summary.json"
+                "docs/evidence/rune-linux-2026-12-28/cpu-blur/summary.json",
+                "docs/evidence/rune-linux-2026-12-28/dual-release/rune.json",
+                "docs/evidence/rune-linux-2026-12-28/remount/active-scroll/observations.json",
+                "docs/evidence/rune-linux-2026-12-28/workspace-recovery/interactions.json"
               ]
             }
           },
@@ -17152,12 +17155,15 @@
             "verification": {
               "scope": "Web Preview",
               "level": "runtime",
-              "result": "Chromium 绘制、特效与滚动，Chromium、Firefox 和 WebKit 的 CPU 内容模糊切换、降级提示与恢复",
+              "result": "Chromium 绘制、特效与滚动，Chromium、Firefox 和 WebKit 的 CPU 内容模糊切换、降级提示与恢复。Chromium 预览工作台窄屏键盘切页及转场中滚动",
               "evidence": [
                 "docs/evidence/rune-web-2026-12-19/effects-final.json",
                 "docs/evidence/rune-web-2026-12-19/effects-scroll.json",
                 "docs/evidence/rune-web-2026-12-19/video-responsive/report.json",
-                "docs/evidence/rune-linux-2026-12-28/cpu-blur/summary.json"
+                "docs/evidence/rune-linux-2026-12-28/cpu-blur/summary.json",
+                "docs/evidence/rune-linux-2026-12-28/dual-release/rune.json",
+                "docs/evidence/rune-linux-2026-12-28/remount/active-scroll/observations.json",
+                "docs/evidence/rune-linux-2026-12-28/workspace-recovery/interactions.json"
               ]
             }
           }
@@ -17395,10 +17401,12 @@
             "verification": {
               "scope": "Linux",
               "level": "runtime",
-              "result": "工作台分享和导出、分屏入口",
+              "result": "工作台分享和导出、分屏入口。原生键盘查找、回到收藏及主题重启",
               "evidence": [
                 "docs/evidence/rune-linux-2026-12-19/workspace/reading/report.json",
-                "docs/evidence/rune-linux-2026-12-19/workspace/deck.json"
+                "docs/evidence/rune-linux-2026-12-19/workspace/deck.json",
+                "docs/evidence/rune-linux-2026-12-28/workspace-recovery/interactions.json",
+                "docs/evidence/rune-linux-2026-12-28/reader-roundtrip/observations.json"
               ]
             }
           },
@@ -17419,10 +17427,12 @@
             "verification": {
               "scope": "Web Preview",
               "level": "runtime",
-              "result": "浏览器工作台和两种本地存储下的订阅选择",
+              "result": "浏览器工作台和两种本地存储下的订阅选择。预览查找、分屏重启和异常设置修复",
               "evidence": [
                 "docs/evidence/rune-web-2026-12-19/workspace-opfs.json",
-                "docs/evidence/rune-web-2026-12-19/reader-indexeddb.json"
+                "docs/evidence/rune-web-2026-12-19/reader-indexeddb.json",
+                "docs/evidence/rune-linux-2026-12-28/workspace-recovery/interactions.json",
+                "docs/evidence/rune-linux-2026-12-28/reader-roundtrip/observations.json"
               ]
             }
           }
@@ -17449,9 +17459,10 @@
             "verification": {
               "scope": "Linux",
               "level": "runtime",
-              "result": "更新、回退、保留重装和主动清理",
+              "result": "更新、回退、保留重装和主动清理。SDK 项目双主体、更新失败、声明变更及重启",
               "evidence": [
-                "docs/evidence/rune-linux-2026-12-19/release-manager/standard/summary.json"
+                "docs/evidence/rune-linux-2026-12-19/release-manager/standard/summary.json",
+                "docs/evidence/rune-linux-2026-12-28/project-storage/summary.json"
               ]
             }
           },
@@ -17472,10 +17483,11 @@
             "verification": {
               "scope": "Web Preview",
               "level": "runtime",
-              "result": "OPFS 和 IndexedDB 独立重启恢复",
+              "result": "OPFS 和 IndexedDB 独立重启恢复。SDK 项目双主体、更新失败、声明变更及重启",
               "evidence": [
                 "docs/evidence/rune-web-2026-12-19/foundation-opfs.json",
-                "docs/evidence/rune-web-2026-12-19/foundation-indexeddb.json"
+                "docs/evidence/rune-web-2026-12-19/foundation-indexeddb.json",
+                "docs/evidence/rune-linux-2026-12-28/project-storage/summary.json"
               ]
             }
           }
@@ -17731,9 +17743,10 @@
             "verification": {
               "scope": "Linux",
               "level": "runtime",
-              "result": "新建应用、改动、调试和签名交付到两份独立用户目录",
+              "result": "新建应用、改动、调试和签名交付到两份独立用户目录。两个独立开发项目存储的更新与恢复",
               "evidence": [
-                "docs/evidence/rune-linux-2026-12-19/ecosystem-verified/summary.json"
+                "docs/evidence/rune-linux-2026-12-19/ecosystem-verified/summary.json",
+                "docs/evidence/rune-linux-2026-12-28/project-storage/summary.json"
               ]
             }
           },
@@ -17754,9 +17767,10 @@
             "verification": {
               "scope": "Web Preview",
               "level": "runtime",
-              "result": "与 Linux 核对同一源码、清单和调试包",
+              "result": "与 Linux 核对同一源码、清单和调试包。两个独立开发项目存储的更新与恢复",
               "evidence": [
-                "docs/evidence/rune-linux-2026-12-19/picker/picker.json"
+                "docs/evidence/rune-linux-2026-12-19/picker/picker.json",
+                "docs/evidence/rune-linux-2026-12-28/project-storage/summary.json"
               ]
             }
           }
@@ -17950,9 +17964,10 @@
           "d382c7c5 · docs/evidence/rune-linux-2026-12-20/uikit-v4/summary.json。Linux X11、Chromium Web Preview 同一 UI Kit 调试包。完整套件各 62 次输入、71 个控件、18 幅画面，含两种下拉选择。输入日志和报告摘要一致。两端分别有 6、0 次操作在输入返回时尚未绘制，均已核实 Rune 下一帧与目标修订一致。复用既有宿主二进制，非正式包。Cavetto-Rune-P0-round7.zip SHA-256 727742872e53cd6224ed109e7c4de7afd4be51d02fe67f8d32ba8120aaead1fd。",
           "8a5c5514 · docs/evidence/rune-linux-2026-12-20/preview-retry/summary.json。同一 SDK 在两个临时项目分别运行 Linux X11 和 Chromium Web Preview 笔记，发布包摘要均为 ded780e3 开头。使用已有调试宿主。Cavetto-Rune-P0-round8.zip SHA-256 840f30a7b5aa6f7ac9bc66554ba6376eac932bd826a18cd5118212e82673fff9。",
           "cd8f512d · docs/evidence/rune-linux-2026-12-20/webkit-presentation/summary.json。同一调试应用 4b4755b2 在 Linux X11 和 Chromium Web Preview 运行，分别实测 62 次输入、71 个控件并重载，离线检查通过。原生复用同一宿主二进制，预览页变更不进入原生执行路径。Cavetto-Rune-P0-round9.zip SHA-256 c01dbf8c94414a071ab694ea0549f0616e3ad4a2290de23bb9595e08078121d2。",
-          "90ab7622 · docs/evidence/rune-linux-2026-12-28/dual-release/README.md。同一提交、同一设置应用，X11 窗口与 Chromium 的首次绘制和主题切换均已复核。另有同版嵌套滚动及双端 SDK 示例实测。"
+          "90ab7622 · docs/evidence/rune-linux-2026-12-28/dual-release/README.md。同一提交、同一设置应用，X11 窗口与 Chromium 的首次绘制和主题切换均已复核。另有同版嵌套滚动及双端 SDK 示例实测。",
+          "90ab7622 · docs/evidence/rune-linux-2026-12-28/dual-release/rune.json 记录 UI Kit 共用调试包双端实测。docs/evidence/rune-linux-2026-12-28/dual-release/worker-rebuild.json 记录空目录复建，路径不同时字节摘要不同。沿用原目标路径重新构建的 WASI Worker 与预览包一致。"
         ],
-        "limits": "Linux 虚拟显示，未验证物理设备或其他五端正式宿主。",
+        "limits": "Linux 虚拟显示与 Web Preview。复建不证明原始调用条件或任意路径可复现。未覆盖物理设备和其余平台正式宿主。",
         "next": "在同一提交继续验证指示器归零、弹窗和签名安装。按 #172 补物理 GPU、多 DPI、长期输入和其他平台。",
         "decisions": [
           "release",
@@ -18064,10 +18079,11 @@
           "docs/evidence/rune-linux-2026-12-28/remount/README.md · Linux 与 Web Preview 各完成 60 轮。两端八个采样点的节点、边界和监听数稳定。另有四组 Linux 对照，显式主回收后引擎计费堆回落，宿主 RSS 首末十轮中位数仍相差 8,514 KiB。",
           "6530d4f0 · docs/evidence/rune-linux-2026-12-28/remount/track/README.md。Linux 原生和 Chromium Preview 同一示例卸载活动轨道、重挂并复用 ID，两条轨道均从 24 移至 93，邻轨保持 75。卸载后旧节点查无结果，重挂后均指向新的声明位置。",
           "7955ae9a · docs/evidence/rune-linux-2026-12-28/remount/paired/README.md。静止父组与先滚动 56 像素再转场两组，各在 Linux 和 Web Preview 实测 60 轮。两组共 1440 份阶段快照，源码归属数量稳定。滚动组 120 张代理图在旧位置均未命中。",
-          "d92789f9 · docs/evidence/rune-linux-2026-12-28/remount/hidden/README.md。双端各 13 次查询。预览隐藏后调节字号，切回后正文高度 20、22、20。14 份同源行快照各含 8 个节点，隐藏时无原正文节点，重新挂载后归属恢复。"
+          "d92789f9 · docs/evidence/rune-linux-2026-12-28/remount/hidden/README.md。双端各 13 次查询。预览隐藏后调节字号，切回后正文高度 20、22、20。14 份同源行快照各含 8 个节点，隐藏时无原正文节点，重新挂载后归属恢复。",
+          "docs/evidence/rune-linux-2026-12-28/remount/active-scroll/observations.json。Linux 开发窗口与 Chromium Web Preview 各两组。转场代理活动时连续三次滚动父容器，核对几何与像素，切换后回收。"
         ],
-        "limits": "Linux 和 Web Preview 实测。未在转场中持续滚动。宿主与浏览器驻留内存中位数上升，仍待归因。独立 SDK 示例与 UI Kit 转场分别测量。保留原 CI 和首次失败记录。",
-        "next": "分离引擎堆和宿主内存，复测转场中父容器连续滚动及同一原子快照。补其余四端。",
+        "limits": "确定性时钟下实测滚动，未覆盖物理惯性、跨调用原子快照和长期内存归因。其余四端待验。",
+        "next": "归因引擎堆和宿主驻留增量，核对原子快照、长时归属和物理输入。补其余四端。",
         "decisions": [
           "render",
           "motion",
@@ -18161,7 +18177,8 @@
           "0fed881d · docs/evidence/rune-linux-2026-12-28/storage-control/access.json。Linux 6 项宿主测试通过，含显式启用的两项发布配置场景。storage.app 重授能唤醒空闲队列，Reader 和 Board 恢复原页及独立选择。已退役的唤醒器不能通知新队列。",
           "b561921a · 同一报告记录 3 项发布配置 Solid 应用回归。Apps 等待宿主确认，Reader 与 Board 原位恢复，Home 恢复后旧重置确认失效。",
           "c11ae840 · docs/evidence/rune-linux-2026-12-28/workspace-recovery/README.md。实际 Web 点击切换五个工作台入口，恢复第二篇文章与原书签。损坏旧收藏和无效摘录不再终止应用，放回有效索引后可重试。Linux XTEST 两组 56 次点击覆盖断开、恢复与选中位置。",
-          "d214cb14、735081c9 · docs/evidence/rune-linux-2026-12-28/workspace-recovery/retry.md。旧驱动四实例中两次 OPFS 失败。核对词和焦点后再发键，两轮各四实例全部通过，合计 628 次点击、24 次启动、212 张截图。"
+          "d214cb14、735081c9 · docs/evidence/rune-linux-2026-12-28/workspace-recovery/retry.md。旧驱动四实例中两次 OPFS 失败。核对词和焦点后再发键，两轮各四实例全部通过，合计 628 次点击、24 次启动、212 张截图。",
+          "a1a8a520 应用配 90ab7622 宿主 · docs/evidence/rune-linux-2026-12-28/workspace-recovery/interactions.json。Linux X11 两种宽度切换五页，重启保持浅色。Chromium Web Preview 的 OPFS 和 IndexedDB 都能导入、访问最近项目、重开分屏并修复异常设置。另见 docs/evidence/rune-linux-2026-12-28/reader-roundtrip/observations.json 的 Reader 与 Board 返回路径。"
         ],
         "limits": "PR 原型与单元测试均不能代替集成。",
         "next": "在同一发行包上补测 Reader 升级后授权、独立业务页和多应用切换。复核其余四端。",
@@ -18212,9 +18229,10 @@
         "acceptance": "真实键盘打开、过滤、执行、取消、焦点恢复；无重复提交和后台误触。",
         "evidence": [
           "e6243e1 · docs/evidence/rune-linux-2026-12-19/workspace/shortcut/。320×568 真实 Ctrl+K 查找、过滤、重复按键、Esc、焦点返回及进入设置。授权确认期间快捷键不触发操作。c1015c2 修正测试中缺少真实按键后的绘制回合。",
-          "d214cb14、735081c9 · 320 × 568 下的 OPFS 和 IndexedDB 各四次。键盘搜索、空结果、Escape、关闭、Tab 和 Enter 进入设置均通过。并发首败和修订序号见 docs/evidence/rune-linux-2026-12-28/workspace-recovery/retry.md。"
+          "d214cb14、735081c9 · 320 × 568 下的 OPFS 和 IndexedDB 各四次。键盘搜索、空结果、Escape、关闭、Tab 和 Enter 进入设置均通过。并发首败和修订序号见 docs/evidence/rune-linux-2026-12-28/workspace-recovery/retry.md。",
+          "a1a8a520 · docs/evidence/rune-linux-2026-12-28/workspace-recovery/interactions.json。Linux 原生键盘在 960 × 680 和 320 × 568 查找、追加输入、取消回到首页导航，再用 Tab 和回车访问设置及首页。Web Preview 窄屏两种存储均覆盖空结果、取消、关闭和键盘进入设置。"
         ],
-        "limits": "命令注入不能代替窗口键盘输入。",
+        "limits": "使用 XTEST 和浏览器输入。列表更新时移除高亮项只做了组装应用回归，未在真实窗口内热切换目标。",
         "next": "复测升级和输入法候选窗口、其他桌面平台。",
         "decisions": [
           "input",
@@ -19305,10 +19323,11 @@
         "requirement": "安装身份和已验证声明绑定，授权、拒绝、撤销和重载经网关",
         "acceptance": "二个独立主体、更新、撤权、重启、失败恢复实测",
         "evidence": [
-          "Linux SDK 独立应用通过公开接口保存后，重启读取匹配 App 沙箱的内容。92ca65b 共用 WASI 存储校验。"
+          "Linux SDK 独立应用通过公开接口保存后，重启读取匹配 App 沙箱的内容。92ca65b 共用 WASI 存储校验。",
+          "d0b174db 驱动 · docs/evidence/rune-linux-2026-12-28/project-storage/summary.json。Linux 开发窗口和 Chromium Web Preview 分别保存两个项目的独立值，更新失败保留旧值，成功更新、移除及恢复存储声明、重启后均核对原值。"
         ],
-        "limits": "Web Worker 能力单独声明",
-        "next": "对照安装身份，测双主体、更新、失败、撤权和恢复",
+        "limits": "SDK 项目的声明变更与用户撤销已安装应用的授权是不同路径。预览与静态 Web 分开验证。",
+        "next": "用实际安装身份复测双主体更新和故障恢复，补用户撤权与再授权。",
         "decisions": [
           "storage",
           "capabilities",
@@ -19409,10 +19428,11 @@
           "旧版普通启动只能读欢迎文章，Add news 只增加同一 Reader 的入口。",
           "23f585e、a44b19f、0f6caa3 · docs/evidence/rune-web-2026-12-19/reader-opfs.json。Linux 0140 在错误的锚点约束下拒绝真实按钮，0152 临时修复已实测 GTK 及旧进度恢复，最终同面控件判断待联验。",
           "旧版订阅升级、拒绝和授权边界实窗记录。docs/evidence/rune-linux-2026-12-19/workspace/feeds/upgrade-0224/report.json",
-          "f3175fd 独立重编复现同源排序令收藏从 5 漂到 6。改用源种类、会话修订和文章内容校验。两组重编 TS 交互测试通过，待复验真实换源。"
+          "f3175fd 独立重编复现同源排序令收藏从 5 漂到 6。改用源种类、会话修订和文章内容校验。两组重编 TS 交互测试通过，待复验真实换源。",
+          "docs/evidence/rune-linux-2026-12-28/reader-source/source.json。Linux 桌面文件门户与 Web Preview 选择器分别核对本地订阅。Linux 收藏后外部源重排或移除，Board 仍保留原文。"
         ],
         "limits": "门户和浏览器选择器需分别实测，不能授予任意路径访问。",
-        "next": "用最终场景唯一性判断重验新用户保存和旧用户升级，覆盖缺少授权与资源错误。",
+        "next": "在升级资料上核对收藏唯一性与返回定位，复验缺授权和资源异常。",
         "decisions": [
           "input",
           "workspace",
@@ -19430,12 +19450,14 @@
         "platforms": "Linux, Windows, macOS, Android, iOS, Web",
         "priority": "P2",
         "dependencies": [],
-        "status": "待开发",
+        "status": "部分完成",
         "requirement": "复用 UI Kit，聚焦主题、空态、禁用、错误、动效、语义和触摸",
         "acceptance": "真实 Host 多尺寸、键盘指针、辅助功能及视觉回归",
-        "evidence": [],
-        "limits": "设备差异需实测",
-        "next": "按主业务流程逐项验证",
+        "evidence": [
+          "a1a8a520 · docs/evidence/rune-linux-2026-12-28/workspace-recovery/interactions.json。工作台复用 UI Kit。Linux X11 与 Chromium Web Preview 验证窄屏、主题、查找和键盘切页。目标失效时禁用操作，查找保留失效提示，按下期间不改投替代目标。后几项由应用逻辑和组装用例核对。"
+        ],
+        "limits": "覆盖工作台部分路径。尚缺物理触摸、系统读屏、持续动效与跨设备视觉回归。",
+        "next": "在真实宿主核对目标变动时的焦点、错误提示和辅助功能，再扩展至其余主要流程和平台。",
         "decisions": [
           "render",
           "input",
@@ -19459,10 +19481,11 @@
           "17e7717、a27437f · Core 引入单应用 VM 租约。旧 Debug 发行入口 c7ee29db16d2 通过 X11 窗口确认首帧与拒绝试用期写入，升级恢复已保存内容。",
           "e1d741a · 21 项 Core 安装回归通过，文件身份跨确认绑定，同版本重装或第二次卸载后旧记录不再匹配。",
           "b258bdd · 受控发布者、独立公钥、拒绝并发变更和失败版本，v3 更新保留数据。",
-          "1891d9b2 · docs/evidence/rune-linux-2026-12-20/ecosystem-signed/verified.json。临时签名的三个下载包均通过 package verify，另一个公钥均被拒绝。回退并保留数据卸载后安装第 1 版，退出码 1 且明确拒绝版本倒退或发布标识变化。前后均无选中版本，保留同一发布者、最高版本 3 和数据，无撤销记录。归档公钥只能核对本次样本。"
+          "1891d9b2 · docs/evidence/rune-linux-2026-12-20/ecosystem-signed/verified.json。临时签名的三个下载包均通过 package verify，另一个公钥均被拒绝。回退并保留数据卸载后安装第 1 版，退出码 1 且明确拒绝版本倒退或发布标识变化。前后均无选中版本，保留同一发布者、最高版本 3 和数据，无撤销记录。归档公钥只能核对本次样本。",
+          "docs/evidence/rune-linux-2026-12-28/registry/signed-installs.json 与 docs/evidence/rune-linux-2026-12-28/registry/record-recovery.json。Linux 本机目录实测签名分发、重装、试用与安装记录写入中断恢复。"
         ],
-        "limits": "需用新 VM 租约和正式安装入口验证。",
-        "next": "验证损坏修复、空白试运行与正式安装入口。",
+        "limits": "本机测试身份和本机目录，不覆盖正式线上发布、硬件掉电或其他系统。",
+        "next": "在正式发行流程复核签名、试用隔离、权限变化和修复，补齐目标系统。",
         "decisions": [
           "capabilities",
           "install"
