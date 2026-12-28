@@ -1,6 +1,7 @@
 // Spec: docs/product/features/FTR-ECO-003-article-save.md
 import { createMemo, Show } from "solid-js";
 import { CodeBlock } from "../../packages/ui-kit/solid/index.js";
+import { theme } from "./app.tsx";
 
 interface FileReceiptDetailsProps {
   /** Files' receiptKey(), which includes the available task and path identity. */
@@ -39,18 +40,18 @@ export function FileReceiptDetails(props: FileReceiptDetailsProps) {
     <Show when={receipt()} keyed>
       {current => (
         <column id="file-receipt-details" gap={6}>
-          <label id="file-receipt-detail-status">Status · {current.status}</label>
+          <label id="file-receipt-detail-status" color={theme().ink}>Status · {current.status}</label>
           <Show when={current.file}>
-            {file => <label id="file-receipt-path">{file()}</label>}
+            {file => <label id="file-receipt-path" color={theme().ink}>{file()}</label>}
           </Show>
           <Show when={current.bytes !== undefined}>
-            <label id="file-receipt-detail-bytes">Bytes · {current.bytes}</label>
+            <label id="file-receipt-detail-bytes" color={theme().ink}>Bytes · {current.bytes}</label>
           </Show>
           <Show when={current.sha256}>
             {digest => (
               <column gap={4}>
-                <label>SHA-256</label>
-                <label id="file-digest" fontSize={13}>{digest().match(/.{1,16}/g)?.join(" ")}</label>
+                <label color={theme().ink}>SHA-256</label>
+                <label id="file-digest" color={theme().ink} fontSize={13}>{digest().match(/.{1,16}/g)?.join(" ")}</label>
               </column>
             )}
           </Show>

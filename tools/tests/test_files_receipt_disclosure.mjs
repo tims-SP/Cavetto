@@ -32,6 +32,7 @@ function mount() {
     hostCalls,
     find,
     load(value) { ctx.__cavettoReceive({ type: "state", value }); ctx.__cavettoTick(); },
+    appearance(theme) { ctx.__cavettoReceive({ type: "appearance", theme }); ctx.__cavettoTick(); },
     click(id) {
       const handled = ctx.__cavettoDispatchEvent({ publicId: id, eventType: "click" });
       ctx.__cavettoTick();
@@ -96,5 +97,37 @@ test("Files shows only filtered receipt fields and drops details for an unconfir
   view.load(frame(3, {status:"unknown"}));
   assert.equal(view.find(toggle), undefined);
   assert.equal(view.find(details), undefined);
+  assert.deepEqual(view.hostCalls, []);
+});
+
+test("open receipt fields follow the Files foreground across theme changes", () => {
+  const view = mount();
+  const receipts = [saved, { ...saved, status: "recovered" }, { status: "conflict", file: path }];
+  for (const [id, receipt] of receipts.entries()) {
+    view.load(frame(id + 1, receipt));
+    show(view);
+    const open = view.find(details);
+    const dark = view.find("file-list").attrs.color;
+    assert.ok(dark);
+    for (const theme of ["dark", "light", "dark"]) {
+      view.appearance(theme);
+      const ink = view.find("file-list").attrs.color;
+      assert.ok(ink);
+      assert.equal(ink === dark, theme === "dark");
+      assert.equal(view.find(details), open);
+      assert.equal(view.find("file-receipt-detail-status").attrs.color, ink);
+      assert.equal(view.find("file-receipt-path").attrs.color, ink);
+      if (receipt.status === "conflict") {
+        assert.equal(view.find("file-receipt-detail-bytes"), undefined);
+        assert.equal(view.find("file-digest"), undefined);
+      } else {
+        const digest = view.find("file-digest");
+        const caption = digest.parent.children.find(node => text(node) === "SHA-256");
+        assert.equal(caption.attrs.color, ink);
+        assert.equal(digest.attrs.color, ink);
+        assert.equal(view.find("file-receipt-detail-bytes").attrs.color, ink);
+      }
+    }
+  }
   assert.deepEqual(view.hostCalls, []);
 });
