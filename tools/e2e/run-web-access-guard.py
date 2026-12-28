@@ -63,8 +63,7 @@ storage.SCENARIO=r'''async () => {
  const exported=new TextEncoder().encode('complete source excerpt\nSource revision: '+ 'a'.repeat(64)+'\n');
  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',exported)),x=>x.toString(16).padStart(2,'0')).join('');
  const record={bytes:exported,sha256:hash,file:'Documents/excerpt-guard.txt',name:'excerpt-guard.txt'};
- let current=true;
- const saveAuthority={...authority,scopeGuard:()=>current};
+ const saveAuthority={...authority,scopeGuard:()=>true};
  const save=()=>navigator.locks ? navigator.locks.request(library.lock,()=>library.saveAuthorized('Documents',record,()=>{},saveAuthority))
   : library.saveAuthorized('Documents',record,()=>{},saveAuthority);
  await library.store(key,{allowed:false});
@@ -73,26 +72,78 @@ storage.SCENARIO=r'''async () => {
  const result=await save();require(result.status==='saved' && result.sha256===hash,'authorized save was not verified');
  const conflict=await save();require(conflict.status==='conflict','existing exported bytes replaced');
  if(library.backend==='OPFS'){
-  const original=FileSystemFileHandle.prototype.createWritable;
-  record.file='Documents/excerpt-expired.txt';record.name='excerpt-expired.txt';
-  FileSystemFileHandle.prototype.createWritable=async function(...args){
-   const writer=await original.apply(this,args);
-   if(!this.name.startsWith('.cavetto-'))return writer;
-   return new Proxy(writer,{get(target,property){const value=Reflect.get(target,property);if(property==='close')return async()=>{await value.call(target);current=false;};return typeof value==='function'?value.bind(target):value;}});
-  };
-  try{const result=await save();require(result.status==='failed','expired source save was not rejected');require(!(await library.list()).includes(record.file),'expired source save published bytes');}
-  finally{FileSystemFileHandle.prototype.createWritable=original;}
-  const move=Object.getOwnPropertyDescriptor(FileSystemFileHandle.prototype,'move');
-  Object.defineProperty(FileSystemFileHandle.prototype,'move',{configurable:true,value:undefined});
-  current=true;record.file='Documents/excerpt-fallback-expired.txt';record.name='excerpt-fallback-expired.txt';
-  FileSystemFileHandle.prototype.createWritable=async function(...args){
-   const writer=await original.apply(this,args);
-   if(this.name!==record.name)return writer;
-   return new Proxy(writer,{get(target,property){const value=Reflect.get(target,property);if(property==='write')return async(...items)=>{await value.apply(target,items);current=false;};return typeof value==='function'?value.bind(target):value;}});
-  };
-  try{const result=await save();require(result.status==='failed','expired fallback save was not rejected');require(!(await library.list()).includes(record.file),'expired fallback left public bytes');}
-  finally{FileSystemFileHandle.prototype.createWritable=original;if(move)Object.defineProperty(FileSystemFileHandle.prototype,'move',move);else delete FileSystemFileHandle.prototype.move;}
-  details.push('source scope expires after staging before public publication');
+  const proto = FileSystemFileHandle.prototype;
+  const original = proto.createWritable;
+  const root = await (await navigator.storage.getDirectory()).getDirectoryHandle("cavetto-foundation-guard-test");
+  const docs = await (await root.getDirectoryHandle("home")).getDirectoryHandle("Documents");
+  const originalName = record.name;
+  async function entries() {
+    const names = [];
+    for await (const name of docs.keys()) names.push(name);
+    return names.sort();
+  }
+  async function verifyBytes(name) {
+    const file = await (await docs.getFileHandle(name)).getFile();
+    const actual = new Uint8Array(await file.arrayBuffer());
+    require(actual.length === exported.length && actual.every((byte, i) => byte === exported[i]),
+      "exported bytes changed");
+  }
+  async function expireAfter(phase, name) {
+    const before = await entries();
+    require(!before.includes(name) && !before.some(n => n.startsWith(".cavetto-")), "unexpected prior export");
+    record.name = name;
+    record.file = "Documents/" + name;
+    let expired = 0, denials = 0;
+    const guard = saveAuthority.scopeGuard;
+    saveAuthority.scopeGuard = () => {
+      if (expired) denials++;
+      return expired === 0;
+    };
+    // The staging directory is hidden. Its file has the final name.
+    proto.createWritable = async function(...args) {
+      const writer = await original.apply(this, args);
+      if (this.name === name) {
+        const complete = writer[phase].bind(writer);
+        writer[phase] = async (...items) => {
+          await complete(...items);
+          expired++;
+        };
+      }
+      return writer;
+    };
+    try {
+      const failed = await save();
+      require(expired === 1 && denials === 1, phase + " did not trigger a scope denial");
+      require(failed.status === "failed", "expired source save was not rejected");
+      require(!(await library.list()).includes(record.file), "expired source save published bytes");
+      require(JSON.stringify(await entries()) === JSON.stringify(before), "failed save left an entry");
+      await verifyBytes(originalName);
+    } finally {
+      proto.createWritable = original;
+      saveAuthority.scopeGuard = guard;
+    }
+    const retry = await save();
+    require(retry.status === "saved" && retry.sha256 === hash, "same-name retry failed");
+    require(JSON.stringify(await entries()) === JSON.stringify([...before, name].sort()), "unexpected entry after retry");
+    await verifyBytes(name);
+    await verifyBytes(originalName);
+    details.push(phase + " revoked once, scope denied once, no residue, original and same-name retry verified");
+  }
+  const move = Object.getOwnPropertyDescriptor(proto, "move");
+  const canMove = typeof proto.move === "function";
+  if (canMove) {
+    await expireAfter("close", "excerpt-expired.txt");
+    details.push("source scope expires after staging before public publication");
+  } else {
+    details.push("OPFS move unavailable, fallback only");
+  }
+  if (canMove) Object.defineProperty(proto, "move", {configurable:true, value:undefined});
+  try {
+    await expireAfter("write", "excerpt-fallback-expired.txt");
+  } finally {
+    if (move) Object.defineProperty(proto, "move", move);
+    else if (canMove) delete proto.move;
+  }
  }
  details.push('authorized Files save verifies complete bytes and preserves conflict');
  library.close?.();return {backend:library.backend,checks:'legacy CAS, Board validation, false/Promise zero-write, exact true',details};
