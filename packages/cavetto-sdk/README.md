@@ -293,9 +293,9 @@ mount(Preferences);
 把下面的示例复制到 src/main.tsx。示例从闰年的二月开始，演示每月 27 日不可选的业务规则。每列表示计划在五个等长时段末累计读到的页数。切换月份只改变视图。选中日期才更新页数。
 
 ~~~tsx
-import { createSignal } from "solid-js";
+import { createSignal, Show } from "solid-js";
 import { mount } from "@cavetto/sdk";
-import { Calendar, Chart, DatePicker, Label } from "@cavetto/sdk/ui";
+import { Button, Calendar, Chart, DatePicker, Label } from "@cavetto/sdk/ui";
 import { themes } from "@cavetto/sdk/tokens";
 
 type Day = { year: number; month: number; day: number };
@@ -303,6 +303,8 @@ type Day = { year: number; month: number; day: number };
 function ReadingPlan() {
   const [date, setDate] = createSignal<Day>({ year: 2024, month: 2, day: 26 });
   const [page, setPage] = createSignal({ year: 2024, month: 2 });
+  const [showRhythm, setShowRhythm] = createSignal(false);
+  const toggleRhythm = () => setShowRhythm(visible => !visible);
 
   function choose(next: Day) {
     setDate(next);
@@ -314,23 +316,49 @@ function ReadingPlan() {
   return (
     <column width="full" height="full" overflow="scroll" padding={16} align="center"
       background={themes.light.background} color={themes.light.foreground}>
-      <column width={268} gap={10}>
-        <label fontSize={20} fontWeight="bold">月度阅读计划</label>
-        <Label>从每月一日起，每天阅读四页</Label>
-        <DatePicker id="choose-date" theme="light" locale="zh-CN"
-          date={date()} onDateChange={choose} isDateDisabled={closed} />
-        <Calendar id="reading-month" theme="light" locale="zh-CN"
-          year={page().year} month={page().month}
-          onMonthChange={(year, month) => setPage({ year, month })}
-          date={date()} onDateChange={choose} isDateDisabled={closed} />
-        <Label id="goal">{"本月累计目标 " + target() + " 页"}</Label>
-        <row justify="center">
-          <column width={202}>
-            <Chart id="daily-pages" name="五个阶段的累计页数"
-              values={[1, 2, 3, 4, 5].map(i => Math.round(target() * i / 5))} />
-          </column>
-        </row>
-      </column>
+      <row width="full" gap={20} align="start" justify="center" flexWrap={true} flexShrink={0}>
+        <column width={268} gap={10}>
+          <label fontSize={20} fontWeight="bold">月度阅读计划</label>
+          <Label>从每月一日起，每天阅读四页</Label>
+          <DatePicker id="choose-date" theme="light" locale="zh-CN"
+            date={date()} onDateChange={choose} isDateDisabled={closed} />
+          <Calendar id="reading-month" theme="light" locale="zh-CN"
+            year={page().year} month={page().month}
+            onMonthChange={(year, month) => setPage({ year, month })}
+            date={date()} onDateChange={choose} isDateDisabled={closed} />
+          <Label id="goal">{"本月累计目标 " + target() + " 页"}</Label>
+          <row justify="center">
+            <column width={202}>
+              <Chart id="daily-pages" name="五个阶段的累计页数" onClick={toggleRhythm}
+                values={[1, 2, 3, 4, 5].map(i => Math.round(target() * i / 5))} />
+            </column>
+          </row>
+        </column>
+        <column width={360} gap={10}>
+          <Button id="toggle-rhythm" theme="light" expanded={showRhythm()}
+            label={showRhythm() ? "收起阅读节奏" : "查看阅读节奏"} onClick={toggleRhythm} />
+          <Show when={showRhythm()}>
+            <Label>先专心读一段，稍作休息，再继续阅读。</Label>
+            <custom_paint id="reading-rhythm" name="阅读节奏示意图" width={360} height={90}
+              paintCommands={[
+                { kind: "rect", x: 6, y: 6, w: 348, h: 78, radius: 6,
+                  color: { r: 0.106, g: 0.110, b: 0.102, a: 1 } },
+                { kind: "line", x1: 18, y1: 68, x2: 340, y2: 68, width: 2,
+                  color: { r: 0.267, g: 0.278, b: 0.255, a: 1 } },
+                { kind: "path", fill: false, stroke_width: 2.5,
+                  color: { r: 0.510, g: 0.616, b: 0.537, a: 1 },
+                  ops: [
+                    { op: "move_to", x: 18, y: 60 },
+                    { op: "curve_to", x: 140, y: 14, cx: 80, cy: 14 },
+                    { op: "curve_to", x: 260, y: 52, cx: 200, cy: 52 },
+                    { op: "line_to", x: 336, y: 22 },
+                  ] },
+                { kind: "text", text: "本月目标 " + target() + " 页", x: 66, y: 44, size: 12,
+                  color: { r: 0.957, g: 0.945, b: 0.918, a: 1 } },
+              ]} />
+          </Show>
+        </column>
+      </row>
     </column>
   );
 }
@@ -340,7 +368,8 @@ mount(ReadingPlan);
 
 1. 用 Tab 进入日历。左右键逐日移动并跳过禁用日期，上下键沿同一星期列移动。Home 和 End 定位本行，配合 Ctrl 或 Command 定位整月。月初和月末使用上个月、下个月按钮翻页。
 2. 选中 2 月 29 日，累计目标应从 104 页变为 116 页。打开上方的日期选择按钮，浏览别的月份后按 Esc 或取消。原日期和图表应保持不变。再选中 3 月 1 日，两个控件应同时更新。
-3. 日期用本地公历的 year、month、day 表示。年份范围 1 到 9999，月份从 1 到 12。没有给定初值时显示当前本地月份，不预选日期。日历不把日期转换为午夜时间戳。locale 可选 en 或 zh-CN，默认分别从周日或周一开始。weekStartsOn 接受 0 到 6，0 代表周日。
+3. 点击柱状图或「查看阅读节奏」展开示意图。曲线表示专注、短休和继续阅读的节奏。再点一次可收起。使用柱状图下方的数字按钮查看各阶段的累计页数。
+4. 日期用本地公历的 year、month、day 表示。年份范围 1 到 9999，月份从 1 到 12。没有给定初值时显示当前本地月份，不预选日期。日历不把日期转换为午夜时间戳。locale 可选 en 或 zh-CN，默认分别从周日或周一开始。weekStartsOn 接受 0 到 6，0 代表周日。
 
 Calendar 和 DatePicker 支持相同的 date 和 onDateChange。提供 date 时应用负责更新它，null 表示未选择。省略 date 可使用组件内部状态，用 defaultDate 设置初值。配对传入 year、month 与 onMonthChange 可控制翻页。只读的月份不显示为可翻页。isDateDisabled 接收完整日期，disabled 停用整个控件。旧的 Calendar.selectedDay、onSelectDay 与 DatePicker.value、onChange 仍适用于只处理日号的表单。需要跨月或区分年份时使用完整日期。
 

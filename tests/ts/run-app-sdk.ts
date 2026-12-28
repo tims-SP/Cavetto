@@ -867,6 +867,12 @@ try {
   await dates.click("reading-month-day-29");
   assert.equal(dates.attribute("choose-date", "label"), "2024-02-29");
   assert.equal(bar(), 116);
+  assert.equal(dates.instanceCount("reading-rhythm"), 0);
+  await dates.click("daily-pages");
+  assert.equal(dates.attribute("toggle-rhythm", "expanded"), true);
+  assert(dates.owner("reading-rhythm"));
+  const rhythm = () => dates.attribute("reading-rhythm", "paintCommands") as { kind: string; text?: string }[];
+  assert.equal(rhythm().find(command => command.kind === "text")?.text, "本月目标 116 页");
   assert.equal(dates.instanceCount("reading-month-day-29"), 1, "Selection remounted the focused date");
   await dates.click("reading-month-next");
   assert.equal(dates.attribute("reading-month-day-31", "name"), "2024-03-31");
@@ -888,6 +894,10 @@ try {
   assert.equal(dates.attribute("choose-date", "label"), "2024-03-01");
   assert.equal(dates.attribute("reading-month-day-1", "selected"), true);
   assert.equal(bar(), 4);
+  assert.equal(rhythm().find(command => command.kind === "text")?.text, "本月目标 4 页");
+  await dates.click("toggle-rhythm");
+  assert.equal(dates.attribute("toggle-rhythm", "expanded"), false);
+  assert.equal(dates.owner("reading-rhythm"), undefined);
 
   fs.writeFileSync(main, excerpts);
   npm(project, buildDebug);
