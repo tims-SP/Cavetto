@@ -179,6 +179,22 @@ def validate_android_smoke(cell: dict) -> None:
         raise ValueError(f"{key}: missing in-bounds Android input")
 
 
+def validate_web_smoke(cell: dict) -> None:
+    """Check the browser report separately from the native bridge's storage backend."""
+    smoke = cell.get("os_smoke")
+    if (not isinstance(smoke, dict) or cell.get("wasm_rune_web") is not True
+            or cell.get("spidermonkey_worker") is not True or smoke.get("engine") != "spidermonkey-worker"
+            or smoke.get("browser") != cell["browser"] or smoke.get("coop_coep") is not True
+            or smoke.get("browser_db5_backend") != "web_opfs_worker"
+            or smoke.get("first_frame_ms") != cell["first_frame_ms"]):
+        raise ValueError(f"{cell_key(cell)}: missing or inconsistent Web Worker evidence")
+    # The three-framework workflow runs the gateway and page reload only on Solid.
+    if cell["framework"] == "solid":
+        for key in ("db5_reload_persisted", "fetch_gateway_verified"):
+            if cell.get(key) is not True or smoke.get(key) is not True:
+                raise ValueError(f"{cell_key(cell)}: missing Web {key} proof")
+
+
 def validate_targets(cells: list[dict], expected_platforms: list[str], *, ci_gate: bool) -> None:
     matrix = json.loads(Path(__file__).with_name("matrix_spec.json").read_text(encoding="utf-8"))
     if matrix.get("schema") != "cavetto-runtime-matrix-spec/v2":
@@ -202,6 +218,8 @@ def validate_targets(cells: list[dict], expected_platforms: list[str], *, ci_gat
                 raise ValueError(f"{cell_key(cell)}: CI requires first_frame_ms")
             if platform == "web" and (cell.get("browser") != "chromium" or cell.get("coop_coep") is not True):
                 raise ValueError(f"{cell_key(cell)}: missing isolated Chromium proof")
+            if platform == "web" and cell["mode"] == "full":
+                validate_web_smoke(cell)
             if platform == "android" and cell["mode"] == "full":
                 validate_android_smoke(cell)
             if cell["mode"] == "full" and cell["framework"] == "solid":

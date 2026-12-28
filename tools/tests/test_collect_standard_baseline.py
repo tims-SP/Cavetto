@@ -41,6 +41,21 @@ def make_cell(platform="linux", arch="x86_64", framework="solid", mode="full", p
     }
 
 
+def web_ci_cell(framework):
+    # The bridge reports its own WAL. Browser persistence is measured in os_smoke.
+    full_probe = framework == "solid"
+    smoke = dict(browser="chromium", coop_coep=True, engine="spidermonkey-worker",
+                 browser_db5_backend="web_opfs_worker", first_frame_ms=1,
+                 fetch_gateway_verified=full_probe, db5_reload_persisted=full_probe)
+    cell = dict(make_cell("web", "wasm32", framework), browser="chromium", coop_coep=True,
+                first_frame_ms=1, commit_sha="a" * 40, ci_run_id="200", os_smoke=smoke,
+                wasm_rune_web=True, spidermonkey_worker=True, fetch_gateway_verified=full_probe,
+                db5_reload_persisted=full_probe)
+    if full_probe:
+        cell["scenario_replay"] = dict(replays=5, total_ms=10, events_recorded=5)
+    return cell
+
+
 class TestCollectStandardBaseline(unittest.TestCase):
     def collect(self, *docs, expected=(), strict=False):
         with tempfile.TemporaryDirectory() as td:
@@ -159,14 +174,44 @@ class TestCollectStandardBaseline(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "first_frame_ms"):
             self.collect(parity, solid, uikit, dict(bench, first_frame_ms=None), strict=True, expected=["linux"])
 
-        web = dict(measured, browser="chromium", coop_coep=True)
-        cells = [dict(make_cell("web", "wasm32", fw), **web) for fw in ("solid", "uikit", "redux")]
-        cells[0]["scenario_replay"] = dict(replay, replays=5)
+        cells = [web_ci_cell(fw) for fw in ("solid", "uikit", "redux")]
         self.collect(*cells, strict=True, expected=["web"])
         with self.assertRaisesRegex(ValueError, "required full"):
             self.collect(*cells[:2], strict=True, expected=["web"])
         with self.assertRaisesRegex(ValueError, "required full"):
             self.collect(*cells[:2], dict(cells[2], browser="firefox"), strict=True, expected=["web"])
+
+    def test_web_ci_requires_actual_worker_in_each_measured_cell(self):
+        cells = [web_ci_cell(fw) for fw in ("solid", "uikit", "redux")]
+        for current in cells:
+            rest = [cell for cell in cells if cell is not current]
+            for field in ("spidermonkey_worker", "wasm_rune_web"):
+                for value in (None, False, 1, "true"):
+                    bad = dict(current)
+                    if value is None:
+                        del bad[field]
+                    else:
+                        bad[field] = value
+                    with self.subTest(fw=current["framework"], field=field, value=value):
+                        with self.assertRaisesRegex(ValueError, "Web Worker"):
+                            self.collect(*rest, bad, strict=True, expected=["web"])
+        historical = make_cell("web", "wasm32")
+        self.assertEqual([historical], self.collect(historical)["cells"])
+
+    def test_web_ci_checks_browser_measurements_and_solid_reload(self):
+        cell = web_ci_cell("solid")
+        smoke = cell["os_smoke"]
+        for change in (None, {}, dict(smoke, engine="spidermonkey"), dict(smoke, browser="webkit"),
+                       dict(smoke, coop_coep=1), dict(smoke, browser_db5_backend="native_sqlite_wal"),
+                       dict(smoke, first_frame_ms=2)):
+            with self.subTest(smoke=change), self.assertRaisesRegex(ValueError, "Web Worker"):
+                self.collect(dict(cell, os_smoke=change), strict=True)
+        for field in ("db5_reload_persisted", "fetch_gateway_verified"):
+            for value in (None, False, 1):
+                for bad in (dict(cell, **{field: value}),
+                            dict(cell, os_smoke=dict(smoke, **{field: value}))):
+                    with self.subTest(field=field, value=value), self.assertRaisesRegex(ValueError, field):
+                        self.collect(bad, strict=True)
 
     def test_android_ci_separates_release_launch_from_debug_control(self):
         sample = {"width": 1920, "height": 1200, "max_stddev": 11.5, "sha256": "c" * 64}
