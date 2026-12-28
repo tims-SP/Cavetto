@@ -6,6 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
@@ -199,6 +200,53 @@ class FieldWorkers(TestCase):
                     good.replace(skip, "skipped 'unrelated'"), '# '+good):
             with self.subTest(log=bad):
                 self.assertFalse(field_suite.remap_skipped(bad))
+
+    def test_linux_remap_recheck_binds_verdict_and_evidence(self):
+        key = 'linux_desktop_packages'
+        path = field_suite.CASES[key][2]
+        test = f'{field_suite.REMAP_TEST} ({field_suite.REMAP_FIXTURE}) ... '
+        other = 'test_other (tools.tests.test_linux_desktop_packages.LinuxDesktopPackageTests.test_other) ... ok\n'
+        skip = test + "skipped 'Cargo path mapping probe'\n"
+        footer = '-' * 70 + '\nRan 1 test in 0.01s\n\n'
+        suite = other + skip + footer.replace('1 test ', '2 tests ') + 'OK (skipped=1)\n'
+        ok = test + 'ok\n' + footer + 'OK\n'
+        skipped = skip + footer + 'OK (skipped=1)\n'
+        failed = test + 'FAIL\n' + footer + 'FAILED (failures=1)\n'
+        cases = [(ok, 0, 'passed'), (skipped, 0, 'skipped'), (failed, 1, 'failed'),
+                 (ok, 124, 'failed'), (None, 0, 'failed'), ('', 0, 'failed'),
+                 (test + 'ok\n', 0, 'failed'), (other + footer + 'OK\n', 0, 'failed'),
+                 (ok.replace('LinuxDesktopPackageTests', 'OtherTests'), 0, 'failed'),
+                 (other + ok.replace('1 test ', '2 tests '), 0, 'failed')]
+        for report, code, expected in cases:
+            with self.subTest(report=report, code=code), TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                field = SimpleNamespace(repo=root, folder=root, rev=self.sha, linux=True,
+                                        files={key: field_suite.CASES[key]})
+                ctx = SimpleNamespace(token='probe', revision=self.sha, alive=lambda: True,
+                                      spec=Spec(key, 'linux', {'case': key}))
+
+                def pinned(repo, revision, source, log, fixture=None):
+                    self.assertEqual((repo, revision, source), (root, self.sha, path))
+                    if fixture is None:
+                        log.write_text(suite)
+                        return 0
+                    self.assertEqual(fixture, field_suite.REMAP_FIXTURE)
+                    if report is not None:
+                        log.write_text(report)
+                    return code
+
+                with patch('field_suite.git', return_value=self.sha), patch('delivery.I', root), \
+                        patch('workshop.I', root), patch('field_suite.pinned_linux', side_effect=pinned) as run:
+                    result = field_suite.Field.run_check(field, ctx, linux=True)
+                    self.assertEqual(run.call_count, 2)
+                    self.assertEqual(result.data['evidence'], field_suite.proof(root / f'probe-{key}.log'))
+                    extra = [] if report is None else [field_suite.proof(root / 'probe-remap.log')]
+                    self.assertEqual(result.data['extra'], extra)
+                self.assertEqual(result.data['verdict'], expected)
+                self.assertEqual((result.data['tests'], result.data['skips'], result.data['exit']),
+                                 (2, int(expected == 'skipped'), code))
+                roles = {'passed': [], 'skipped': ['device'], 'failed': ['outcome']}
+                self.assertEqual([child.role for child in result.children], roles[expected])
 
     def test_sdk_build_has_its_own_budget_and_requires_a_single_completion(self):
         self.assertEqual(field_suite.case_timeout('ts.app-sdk'), 960)

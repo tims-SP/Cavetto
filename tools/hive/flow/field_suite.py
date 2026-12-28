@@ -63,8 +63,8 @@ def architecture_base(revision, queue_base):
         raise Halt('architecture target must be a fetched ancestor on origin')
     return target
 
-def python_result(text, exit_code, path):
-    """Only credit a complete verbose unittest run of the named module."""
+def python_result(text, exit_code, path, *, fixture=None):
+    """Only credit a complete verbose unittest run of the named module or exact fixture."""
     lines = text.splitlines()
     runs = [i for i, s in enumerate(lines) if s.startswith('Ran ')]
     outcomes = [i for i, s in enumerate(lines) if re.match(r'^(OK|FAILED)(?: |$)', s)]
@@ -98,7 +98,7 @@ def python_result(text, exit_code, path):
             return failure
         elif status != 'ok' and (stop <= start + 1 or lines[stop - 1] != 'ok'):
             return failure
-    if (ok[1] or '0') != str(skips):
+    if (ok[1] or '0') != str(skips) or (fixture is not None and names != {fixture}):
         return failure
     return dict(verdict='skipped' if skips else 'passed', tests=len(rows), skips=skips)
 
@@ -262,12 +262,17 @@ class Field:
         else:res=script_result(item,body,rc)
         extra=[]
         # Re-run exactly the one Cargo fixture under the installed offline toolchain.
-        if linux and item=='linux_desktop_packages' and res['skips']==1 and remap_skipped(body):
-            single=self.folder/(ctx.token+'-remap.log')
-            code=pinned_linux(self.repo,ctx.revision,p,single,REMAP_FIXTURE)
-            if python_result(single.read_text(),code,p)=={'tests':1,'skips':0,'verdict':'passed'}:
-                res.update(skips=0,verdict='passed')
-            extra.append(proof(single))
+        if (linux and item == 'linux_desktop_packages' and res['verdict'] == 'skipped'
+                and res['skips'] == 1 and remap_skipped(body)):
+            single = self.folder / (ctx.token + '-remap.log')
+            rc = pinned_linux(self.repo, ctx.revision, p, single, REMAP_FIXTURE)
+            report = ''
+            if single.exists():
+                extra.append(proof(single))
+                report = single.read_text(errors='replace')
+            retry = python_result(report, rc, p, fixture=REMAP_FIXTURE)
+            # The retry replaces the skipped fixture, not the whole suite.
+            res.update(verdict=retry['verdict'], skips=retry['skips'])
         facts=dict(**res,evidence=proof(logpath),extra=extra,task=topic,case=item,path=p,
                    platform='linux' if linux else 'local',exit=rc)
         if res['verdict']=='passed':return Result(facts)
