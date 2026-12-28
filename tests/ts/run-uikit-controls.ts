@@ -1,0 +1,116 @@
+// Spec: docs/design-system/INTERACTION_MODEL.md, docs/ui-kit/COMPONENT_CATALOG.md.
+// Solid/Scene regressions. Host focus movement and accessibility need separate input checks.
+// Run with node --experimental-strip-types --test tests/ts/run-uikit-controls.ts.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { render } from "../../tools/tests/uikit_scene.mjs";
+
+test("Tabs preserves a live target and reads the latest disabled state", () => {
+  const changes: string[] = [];
+  const first = { value: "a", label: "First" };
+  const second = { value: "b", label: "Second" };
+  const tabs = render("Tabs", {
+    id: "pages", value: "a", items: [first, second],
+    onValueChange: (value: string) => changes.push(value),
+  });
+  const targetNodeId = tabs.node("pages-b").id;
+  tabs.update({ items: [{ ...second, label: "New" }, { ...first }] });
+  assert.equal(tabs.node("pages-b").id, targetNodeId);
+  assert.equal(tabs.node("pages-b").children[0].data, "New");
+  tabs.click("pages-a");
+  tabs.dispatch("pages-b", "click", { targetNodeId });
+  assert.equal(tabs.node("pages-a").attrs.selected, true);
+  tabs.update({ items: [first, { ...second, disabled: true }] });
+  assert.equal(tabs.node("pages-b").id, targetNodeId);
+  assert.equal(tabs.click("pages-b"), false);
+  tabs.update({ items: [second, first], value: "b" });
+  tabs.click("pages-b");
+  assert.deepEqual(changes, ["b"]);
+  tabs.update({ items: [first] });
+  tabs.update({ items: [first, second], value: "a" });
+  assert.equal(tabs.dispatch("pages-b", "click", { targetNodeId }), false);
+  tabs.click("pages-b");
+  assert.deepEqual(changes, ["b", "b"]);
+});
+
+test("BottomTabBar ignores the active tab and keeps identity across badge changes", () => {
+  const changes: string[] = [];
+  const home = { id: "home", label: "Home" };
+  const feed = { id: "feed", label: "Feed" };
+  const bar = render("BottomTabBar", {
+    id: "bar", activeId: home.id, items: [home, feed], onChange: (id: string) => changes.push(id),
+  });
+  const targetNodeId = bar.node("bar-feed").id;
+  bar.click("bar-home");
+  assert.deepEqual(changes, []);
+  bar.update({ items: [{ ...feed, badge: 0 }, { ...home }] });
+  assert.equal(bar.node("bar-feed").id, targetNodeId);
+  assert.equal(bar.node("bar-feed").children[0].data, "Feed (0)");
+  bar.dispatch("bar-feed", "click", { targetNodeId });
+  bar.update({ activeId: feed.id });
+  bar.click("bar-feed");
+  assert.deepEqual(changes, ["feed"]);
+});
+
+for (const control of ["RadioGroup", "NativeSelect", "ToggleGroup"]) {
+  test(control + " reuses the radio for its value across option updates", () => {
+    const options = control === "ToggleGroup" ? "items" : "options";
+    const changes: string[] = [];
+    const first = { value: "a", label: "First" };
+    const second = { value: "b", label: "Second" };
+    const view = render(control, {
+      id: "layout", [options]: [first, second], onValueChange: (value: string) => changes.push(value),
+    });
+    const targetNodeId = view.node("layout-b").id;
+    view.update({ [options]: [{ ...second, label: "New" }, { ...first, disabled: true }] });
+    assert.equal(view.node("layout-b").id, targetNodeId);
+    assert.equal(view.node("layout-b").attrs.name, "New");
+    assert.equal(view.click("layout-a"), false);
+    view.dispatch("layout-b", "click", { targetNodeId });
+    assert.equal(view.node("layout-b").attrs.checked, true);
+    view.click("layout-b");
+    view.update({ [options]: [first, second], disabled: true });
+    assert.equal(view.click("layout-a"), false);
+    view.update({ disabled: false });
+    view.click("layout-a");
+    assert.deepEqual(changes, ["b", "a"]);
+  });
+}
+
+test("InputOTP applies the current code point limit without owning the displayed value", () => {
+  const changes: string[] = [];
+  const otp = render("InputOTP", { id: "otp", value: "A", onChange: (v: string) => changes.push(v) });
+  otp.dispatch("otp", "input", { value: "12345😀7" });
+  for (const maxLength of [2, 0, -1]) {
+    otp.update({ maxLength });
+    otp.dispatch("otp", "input", { value: "A😀B" });
+  }
+  otp.dispatch("otp", "input", { value: "" });
+  assert.deepEqual(changes, ["12345😀", "A😀", "", "", ""]);
+  assert.equal(otp.node("otp").attrs.value, "A");
+  otp.update({ value: "B" });
+  assert.equal(otp.node("otp").attrs.value, "B");
+});
+
+for (const control of ["DropdownMenu", "ContextMenu"]) {
+  test(control + " exposes options only inside a listbox", () => {
+    const events: (string | boolean)[] = [];
+    const menu = render(control, {
+      id: "menu", open: true, onOpenChange: (open: boolean) => events.push(open),
+      items: [
+        { id: "a", label: "A", onSelect: () => events.push("a") },
+        { id: "b", label: "B", disabled: true, onSelect: () => events.push("b") },
+      ],
+    });
+    assert.equal(menu.node("a").attrs.role, "menuitem");
+    menu.update({ role: "listbox" });
+    assert.equal(menu.node("menu").attrs.role, "listbox");
+    assert.equal(menu.node("a").attrs.role, "option");
+    assert.equal(menu.node("b").attrs.role, "option");
+    menu.click("b");
+    menu.click("a");
+    assert.deepEqual(events, ["a", false]);
+    menu.update({ role: "menu" });
+    assert.equal(menu.node("a").attrs.role, "menuitem");
+  });
+}

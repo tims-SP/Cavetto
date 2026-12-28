@@ -349,18 +349,22 @@ export function BottomTabBar(props: BottomTabBarProps) {
       borderWidth={1}
       radius={scales.radius.md}
     >
-      <For each={props.items || []}>
-        {(it: TabItem) => (
+      <For each={props.items || []} keyed={item => item.id}>
+        {item => (
           <button
-            id={props.id ? `${props.id}-${it.id}` : undefined}
+            id={props.id ? `${props.id}-${item().id}` : undefined}
             role="tab"
-            selected={props.activeId === it.id}
+            selected={props.activeId === item().id}
             flex={1}
-            background={props.activeId === it.id ? t().primary : t().secondary}
-            color={props.activeId === it.id ? t().primaryForeground : t().secondaryForeground}
-            onClick={() => props.onChange?.(it.id)}
+            background={props.activeId === item().id ? t().primary : t().secondary}
+            color={props.activeId === item().id ? t().primaryForeground : t().secondaryForeground}
+            onClick={() => {
+              const { id } = item();
+              if (props.activeId !== id) props.onChange?.(id);
+            }}
           >
-            {it.badge !== null && it.badge !== undefined ? `${it.label} (${it.badge})` : it.label}
+            {item().badge !== null && item().badge !== undefined
+              ? `${item().label} (${item().badge})` : item().label}
           </button>
         )}
       </For>

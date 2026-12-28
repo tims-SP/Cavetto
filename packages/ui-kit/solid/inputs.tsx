@@ -188,20 +188,21 @@ function Choices(props: RadioGroupProps) {
   const [local, setLocal] = createSignal<string>();
   const value = () => props.value ?? local();
   return (
-    <For each={props.options ?? []}>
-      {(option: RadioOption) => {
-        const selected = () => value() === option.value;
+    <For each={props.options ?? []} keyed={option => option.value}>
+      {option => {
+        const selected = () => value() === option().value;
         return (
-          <Button id={props.id ? `${props.id}-${option.value}` : undefined}
-            theme={props.theme} role="radio" name={option.label} size="sm"
-            checked={selected()} selected={selected()} disabled={props.disabled || option.disabled}
+          <Button id={props.id ? `${props.id}-${option().value}` : undefined}
+            theme={props.theme} role="radio" name={option().label} size="sm"
+            checked={selected()} selected={selected()} disabled={props.disabled || option().disabled}
             variant={selected() ? "default" : "secondary"}
             onClick={() => {
               if (selected()) return;
-              if (props.value === undefined) setLocal(option.value);
-              props.onValueChange?.(option.value);
+              const next = option().value;
+              if (props.value === undefined) setLocal(next);
+              props.onValueChange?.(next);
             }}>
-            {(selected() ? "● " : "○ ") + option.label}
+            {(selected() ? "● " : "○ ") + option().label}
           </Button>
         );
       }}
@@ -334,7 +335,10 @@ export function InputOTP(props: InputOTPProps) {
       id={props.id}
       value={props.value}
       placeholder={props.placeholder || "000000"}
-      onInput={(v: string) => props.onChange?.(Array.from(String(v)).slice(0, props.maxLength || 6).join(""))}
+      onInput={(v: string) => {
+        const limit = Math.max(0, props.maxLength ?? 6);
+        props.onChange?.(Array.from(String(v)).slice(0, limit).join(""));
+      }}
     />
   );
 }

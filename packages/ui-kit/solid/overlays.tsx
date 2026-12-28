@@ -196,7 +196,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
             {item => (
               <Button
                 id={item().id}
-                role="menuitem"
+                role={props.role === "listbox" ? "option" : "menuitem"}
                 label={item().label}
                 disabled={!!item().disabled}
                 variant="ghost"

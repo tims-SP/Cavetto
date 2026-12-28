@@ -152,18 +152,19 @@ export function Tabs(props: TabsProps) {
   return (
     <column id={props.id} gap={6}>
       <row role="tablist" name={props.name} gap={4} flexWrap={true}>
-        <For each={items()}>
-          {(it: TabItem) => (
-            <Button role="tab" theme={props.theme} size="sm" disabled={it.disabled}
-              id={props.id ? `${props.id}-${it.value}` : undefined}
-              selected={active() === it.value} variant={active() === it.value ? "default" : "secondary"}
+        <For each={items()} keyed={item => item.value}>
+          {item => (
+            <Button role="tab" theme={props.theme} size="sm" disabled={item().disabled}
+              id={props.id ? `${props.id}-${item().value}` : undefined}
+              selected={active() === item().value} variant={active() === item().value ? "default" : "secondary"}
               onClick={() => {
-                if (active() === it.value) return;
-                if (props.value === undefined) setLocal(it.value);
-                props.onValueChange?.(it.value);
+                const { value } = item();
+                if (active() === value) return;
+                if (props.value === undefined) setLocal(value);
+                props.onValueChange?.(value);
               }}
             >
-              {it.label}
+              {item().label}
             </Button>
           )}
         </For>
