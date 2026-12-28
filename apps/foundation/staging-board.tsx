@@ -48,6 +48,8 @@ let windowSequence=0;
 start<BoardState>({ items: [] }, (incoming, request) => {
   const [state]=createSignal<BoardState>(previous=>{
     const next=incoming();
+    // A storage denial takes precedence over any cached list and its cursor.
+    if (next.storageDenied) return { items: [], unavailable: true, storageDenied: true, saveBlocked: true };
     const before=previous?.view;
     const after=next.view;
     if(before && after && before.cursor.generation===after.cursor.generation &&
@@ -77,8 +79,12 @@ start<BoardState>({ items: [] }, (incoming, request) => {
     request("board_window",{intent:{...intent,cursor,sequence:next}});
   };
   createEffect(()=>state().view,view=>{
-    if(view && (view.sequence>=pendingQuery || (pendingQueryData!==undefined && pendingQueryData!==view.cursor.generation+"/"+view.cursor.data))) {
-      pendingQuery=0;pendingQueryData=undefined;setQuery(view.query);
+    // Withdrawing the view can drop an in-flight query without changing the document.
+    if (!view || view.sequence >= pendingQuery ||
+      (pendingQueryData !== undefined && pendingQueryData !== view.cursor.generation + "/" + view.cursor.data)) {
+      pendingQuery = 0;
+      pendingQueryData = undefined;
+      setQuery(view?.query ?? "");
     }
   });
   const boundRequest=(action:string,data:Record<string,unknown>,cursor?:BoardCursor)=>{

@@ -102,6 +102,16 @@ assert.equal(board.node("board-title")[1].attrs.get("selectable"), true);
 await board.click("save-as", {action: "save_as", id: second});
 await board.load({items: entries});
 assert.equal(board.node("board-title")[0], currentTitle, "an unchanged echo preserves normal selection");
+// A denied page must retire the selectable title, even with cached rows.
+await board.load({items: entries, storageDenied: true});
+const notice = board.node("board-unavailable")[0];
+assert.equal(board.has(currentTitle), false);
+assert.ok(!board.text(board.node("board")[0]).includes(title), "no cached title remains on the denied page");
+await board.load({items: entries});
+const restoredTitle = board.node("board-title")[0];
+assert.equal(board.has(notice), false);
+assert.notEqual(restoredTitle, currentTitle);
+assert.equal(board.text(restoredTitle), second.slice(0, 16) + " · " + title);
 await board.load({items: [entries[0], {...entries[1], canRead: false}]});
 assert.equal(board.node("board-title")[1].attrs.get("selectable"), false);
 console.log("Board title ownership, namesake reference switch and read availability passed (compiled App)");

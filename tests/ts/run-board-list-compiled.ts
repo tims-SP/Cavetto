@@ -66,6 +66,47 @@ action=act("board-search","input","queued old query");assert.equal(action?.actio
 document={version:2,entries:document.entries.filter(entry=>entry.id!==id(11))};view=project({kind:"refresh"});update();
 assert.ok(operations.some(op=>op[0]==="attr" && op[2]==="value" && op[3]==="Needle"),"data change restores the actually applied query after expiring pending input");
 assert.equal(project(action?.intent).accepted,false,"the late old-data query cannot apply after the current filter is restored");
+
+// A storage denial may discard an in-flight search without changing the document.
+// The mounted page must resume the provider's applied filter on the first regrant.
+const oldSearch = ids.get("board-search");
+const oldRemove = ids.get("board-remove");
+assert.ok(typeof oldSearch === "number" && typeof oldRemove === "number");
+const searchValues = () => operations
+  .filter(op => op[0] === "attr" && op[1] === ids.get("board-search") && op[2] === "value")
+  .map(op => op[3]);
+const pending = "Unapplied search during revocation";
+assert.equal(act("board-search", "input", pending)?.intent?.query, pending);
+view = project({kind: "refresh"});
+update();
+assert.ok(searchValues().every(value => value === pending), "an ordinary refresh must not overwrite pending input");
+
+const beforeDenial = view;
+operations.length = 0;
+receive({type: "state", value: {items: [], unavailable: true, saveBlocked: true, storageDenied: true}});
+tick();
+assert.ok(operations.some(op => op[0] === "attr" && op[2] === "id" && op[3] === "board-unavailable"));
+assert.ok(!operations.some(op => op.includes(pending) || op.includes("Needle far page")), "denial cannot republish search or title text");
+operations.length = 0;
+tick();
+assert.equal(JSON.parse(receive({type: "drain"})), null, "an idle denied Board cannot poll or replay requests");
+assert.deepEqual(operations, [], "an idle denied Board should not redraw");
+
+view = project({kind: "refresh"});
+assert.deepEqual(view.cursor, beforeDenial.cursor);
+assert.equal(view.sequence, beforeDenial.sequence);
+update();
+assert.ok(!searchValues().includes(pending), "regrant cannot republish the discarded input");
+assert.equal(searchValues().at(-1), "Needle", "restore the applied filter without another update");
+assert.equal(act("board-search", "input", "Old search", oldSearch), null);
+assert.equal(act("board-remove", "click", undefined, oldRemove), null);
+assert.equal(act("board-read")?.id, id(10), "the live page keeps its previously selected article");
+action = act("board-search", "input", "Need");
+assert.equal(action?.action, "board_window");
+view = project(action?.intent);
+update();
+assert.equal(view.query, "Need", "the restored control accepts new input");
+
 // An article copy is offered only by the active provider. The Board never
 // substitutes its original save request or writes into the collection.
 const selectedId=id(10);
@@ -136,8 +177,14 @@ editState({...editAccess,grant:"grant-retry",document:{...reopened,session:"retr
 assert.ok(textShown("The saved copy changed. Reopen the editor to load it."));
 assert.equal(act("board-edit-save"),null,"a conflict retires the current save until the document is reopened");
 
+// Even if a prior view accompanies a storage denial, it cannot keep its actions live.
 editState(undefined,true);
 assert.equal(act("board-edit-save"),null);
+assert.equal(act("board-search", "input", "Ignored while denied"), null);
+assert.equal(act("board-read"), null, "a denied Board cannot open an article from the cached view");
+assert.equal(act("board-remove"), null);
+assert.equal(act("save-as"), null);
+assert.ok(operations.some(op => op[0] === "attr" && op[2] === "id" && op[3] === "board-unavailable"));
 editState({...editAccess,grant:"grant-2"});
 assert.equal(act("board-edit-save"),null,"a restored grant does not replay the previous edit");
 editAction=act("board-edit");
