@@ -15,7 +15,7 @@ from typing import Callable
 
 from source_map import I
 from ready import Job, Pool, ProviderPaused
-from capacity import LIMIT, WINDOW
+from capacity import LIMIT, ADAPTIVE_MAX, WINDOW, model_allowance
 
 
 class Halt(ValueError):
@@ -162,10 +162,18 @@ def rank(rows, edges, order, now, releases=0):
     return priority
 
 
+_DEFAULT_PARALLEL = object()
+
+
 class Flow(Pool):
     """Names and dependencies are scoped to siblings. A split is a join barrier for its consumers."""
     def __init__(self, db, run, revision, base, actions, *, lease=120, max_nodes=700,
-                 max_depth=4, parallel=LIMIT, window=WINDOW):
+                 max_depth=4, parallel=_DEFAULT_PARALLEL, window=WINDOW):
+        # Only default, entirely model-backed queues can borrow extra capacity.
+        # Keep explicit per-run limits, local suites and stored manifests intact.
+        self.elastic = parallel is _DEFAULT_PARALLEL and all(a.remote for a in actions.values())
+        if parallel is _DEFAULT_PARALLEL:
+            parallel = LIMIT
         if not (1<=parallel<=LIMIT and 1<=max_nodes<=10000 and 0<=max_depth<=12):
             raise ValueError("unsafe limits")
         if not all(re.fullmatch("[0-9a-f]{40}",v) for v in (revision,base)):
@@ -185,6 +193,9 @@ class Flow(Pool):
         manifest = identity([revision,base,max_nodes,max_depth,parallel,
                              {k:[a.remote,a.children,a.version]+([] if a.timeout is None else [a.timeout])
                               for k,a in actions.items()}])
+        fixed_manifest = manifest
+        if self.elastic:
+            manifest = identity([fixed_manifest, 'elastic-model-v1'])
         with self.transaction() as c:
             install_dependencies(c)
             c.execute("""CREATE TABLE IF NOT EXISTS flow_run
@@ -199,6 +210,8 @@ class Flow(Pool):
             c.execute("""CREATE TABLE IF NOT EXISTS flow_offer(
                          id TEXT PRIMARY KEY, priority TEXT, remote INTEGER, expires REAL)""")
             c.execute("CREATE TABLE IF NOT EXISTS flow_remote(id TEXT PRIMARY KEY)")
+            c.execute("""CREATE TABLE IF NOT EXISTS flow_capacity(
+                         owner TEXT PRIMARY KEY, target INTEGER NOT NULL, expires REAL NOT NULL)""")
             c.execute("""CREATE TABLE IF NOT EXISTS flow_lease_kind(
                          event_row INTEGER, at REAL, remote INTEGER NOT NULL CHECK(remote IN (0,1)),
                          PRIMARY KEY(event_row,at)) WITHOUT ROWID""")
@@ -215,7 +228,11 @@ class Flow(Pool):
                        BEGIN DELETE FROM flow_deadline WHERE token=OLD.token; END""")
             c.execute("INSERT OR IGNORE INTO flow_run VALUES(?,?,?,?,?,?)",
                       (run,revision,base,manifest,'open',time.time()))
-            if self._run(c)["manifest"]!=manifest:
+            prior = self._run(c)["manifest"]
+            if prior == fixed_manifest:
+                # Existing queues and explicit limits never acquire a new budget on resume.
+                self.elastic = False
+            elif prior != manifest:
                 raise ValueError("revision, baseline, budget or handler version changed; use a new run")
 
     def _run(self,c):
@@ -354,7 +371,7 @@ class Flow(Pool):
     def claim_many(self,amount):
         return [task for _,task in claim_group([self],amount)]
 
-    def _bind(self,c,key,rows,edges,*,until=None):
+    def _bind(self,c,key,rows,edges,*,until=None,allowance=LIMIT):
         row=rows[key]
         handle=self.actions[row['role']]
         def details(k):
@@ -372,7 +389,8 @@ class Flow(Pool):
                 # or the queue writer. Do not charge an unstarted attempt.
                 if until is not None and time.time()>=until:
                     return {"unstarted":True}
-                value=handle.work(ctx)
+                with model_allowance(allowance):
+                    value=handle.work(ctx)
                 if not isinstance(value,Result) or not isinstance(value.data,dict):
                     raise Halt("invalid result")
                 if len(encode(value.data).encode())>48000:
@@ -479,13 +497,13 @@ class Flow(Pool):
         return Fleet([self]).run(stay=stay,until=until)[self.run_id]
 
 
-def remote_limit(window,now):
+def remote_limit(window,now,limit=LIMIT):
     if window['until']>now:return 0
     if window.get('failures'):return 1
     # Following a rate-limit probe, avoid instantly repeating the same burst.
     recovered=window.get('recovered_at')
-    if not recovered or now<recovered:return LIMIT
-    return min(LIMIT,5+5*int((now-recovered)//8))
+    if not recovered or now<recovered:return limit
+    return min(limit,5+5*int((now-recovered)//8))
 
 
 def progress_head(ready,rows,edges,now,releases):
@@ -516,11 +534,14 @@ def progress_head(ready,rows,edges,now,releases):
     age=max(0,int((now-rows[k]['created'])/180))
     return k,(min(pr[0],-5-age),pr[1]-releases,pr[2]-1,pr[3])
 
-def claim_group(pools,amount,*,until=None):
+def claim_group(pools,amount,*,until=None,admission=None):
     """One snapshot for all projects, then reserve disjoint workers in urgency order."""
-    if amount<=0 or not pools:return []
+    if not pools or (amount<=0 and admission is None):return []
     if any(p.db!=pools[0].db for p in pools) or len({p.run_id for p in pools})!=len(pools):
         raise ValueError('fleet members must use a shared queue and unique run names')
+    if admission is not None:
+        admission.poll()
+        if amount<=0 and not admission.pending:return []
     windows={}
     for p in pools:
         if id(p.window) not in windows:windows[id(p.window)]=p.window.status()
@@ -529,8 +550,18 @@ def claim_group(pools,amount,*,until=None):
         # Both provider status and BEGIN IMMEDIATE can block.
         if until is not None and now>=until:return []
         pools[0].expire(c,now)
-        room=LIMIT-c.execute("SELECT count(*) FROM job WHERE state='running'").fetchone()[0]
+        active=c.execute("SELECT count(*) FROM job WHERE state='running'").fetchone()[0]
         remote_active=c.execute("SELECT count(*) FROM flow_remote").fetchone()[0]
+        limit=LIMIT
+        if admission is not None:
+            waiting=admission.pending and active>=LIMIT-1 and any(
+                p.elastic and c.execute("""SELECT 1 FROM flow_node n JOIN job j USING(id)
+                       JOIN flow_run r ON r.name=n.run WHERE n.run=? AND r.state='open'
+                       AND j.state='ready' AND n.due<=? LIMIT 1""",(p.run_id,now)).fetchone()
+                for p in pools)
+            limit=admission.decide(c,now,active,remote_active,windows.values(),waiting)
+        if amount<=0:return []
+        room=limit-active
         # Work admitted before a service incident may still be draining.
         # Reserve one real pending request per recovery epoch, without
         # waiting for older, longer reviews to exit. Keep the global cap.
@@ -542,12 +573,13 @@ def claim_group(pools,amount,*,until=None):
                 trial[p]=(str(p.window.directory.resolve()),w['epoch'])
         def ceiling(p):
             if p in trial:
-                return min(LIMIT,initial_active+int(trial[p] not in held))
-            return remote_limit(windows[id(p.window)],now)
+                return min(limit,initial_active+int(trial[p] not in held))
+            return remote_limit(windows[id(p.window)],now,limit)
         initial_active=remote_active
         c.execute('DELETE FROM flow_offer WHERE expires<=?',(now,))
         busy={r[0] for r in c.execute("SELECT resource FROM writer")}
         choices=[]
+        priority_local=set()
         quota={}
         for p in pools:
             c.execute('DELETE FROM flow_offer WHERE id IN (SELECT id FROM flow_node WHERE run=?)',(p.run_id,))
@@ -555,7 +587,7 @@ def claim_group(pools,amount,*,until=None):
             if state!='open' or requirements(c,p.run_id):continue
             rows,edges,order=p._graph(c)
             p._advance(c,rows,edges,order)
-            quota[p]=p.parallel-sum(r['state']=='running' for r in rows.values())
+            quota[p]=(limit if p.elastic else p.parallel)-sum(r['state']=='running' for r in rows.values())
             if quota[p]<=0:continue
             gate=max(p.cooldown,windows[id(p.window)]['until'])
             priority=None
@@ -570,9 +602,10 @@ def claim_group(pools,amount,*,until=None):
                     releases=unlock_count(c,p.run_id)
                     priority=rank(rows,edges,order,now,releases)
                 choices.append((priority(k),k,p,resources,rows,edges,p.actions[r['role']].remote))
-            if priority is not None and room<=1 and remote_active>=LIMIT-1:
+            if priority is not None and room<=1 and remote_active>=limit-1:
                 head=progress_head([(r[0],r[1],r[6]) for r in choices[start:]],rows,edges,now,releases)
                 if head:
+                    priority_local.add(head[0])
                     for i in range(start,len(choices)):
                         if choices[i][1]==head[0]:
                             choices[i]=(head[1],*choices[i][1:])
@@ -593,7 +626,7 @@ def claim_group(pools,amount,*,until=None):
             seen.update(resources)
             offers.append((key,encode(pr),int(remote),expires))
             counts[p]-=1
-            if len(offers)>=min(amount,LIMIT):break
+            if len(offers)>=min(amount,limit):break
         external=list(c.execute("""SELECT o.id,o.priority,o.remote,n.resources FROM flow_offer o
              JOIN flow_node n USING(id) JOIN job j USING(id) JOIN flow_run r ON r.name=n.run
              WHERE r.state='open' AND j.state='ready' AND n.due<=?""",(now,)))
@@ -604,11 +637,17 @@ def claim_group(pools,amount,*,until=None):
         selected=[]
         for _,key,p,resources,rows,edges,remote in sorted(choices,key=lambda v:(v[0],v[1])):
             if not busy.isdisjoint(resources) or (p and quota[p]<=0):continue
+            # Shared offers arbitrate the base seats. Extra seats are borrowed
+            # only for this foreground's eligible model calls. A fixed controller
+            # cannot claim them, even if it keeps publishing higher priority work.
+            # Preserve one base slot for a stalled prerequisite even if
+            # previously admitted model calls already fill the base seats.
+            if room<=limit-LIMIT and key not in priority_local and (p is None or not p.elastic):continue
             if remote:
                 if remote_active>=ceiling(p or pools[0]):continue
                 remote_active+=1
             if p is not None:
-                task=p._bind(c,key,rows,edges,until=until)
+                task=p._bind(c,key,rows,edges,until=until,allowance=limit if remote else LIMIT)
                 if task is None:break
                 selected.append((p,task))
                 if remote and p in trial:
@@ -627,6 +666,7 @@ class Fleet:
     def __init__(self,pools,*,parallel=LIMIT):
         if not 1<=parallel<=LIMIT:raise ValueError('invalid concurrency')
         self.parallel=parallel
+        self.admission=None
         self.pools=[]
         self.signal=threading.Event()
         self.mutex=threading.Lock()
@@ -658,10 +698,20 @@ class Fleet:
               AND f.state='open' AND j.state IN ('ready','waiting','running') LIMIT 1""",names).fetchone() is not None
 
     def run(self,*,stay=False,until=None,refresh=None,interval=1):
+        if self.admission is not None and self.parallel != LIMIT:
+            raise ValueError('adaptive capacity requires the default fleet width')
+        try:
+            return self._serve(stay,until,refresh,interval)
+        finally:
+            pools=self._snapshot()
+            if self.admission is not None and pools:self.admission.close(pools[0])
+
+    def _serve(self,stay,until,refresh,interval):
         pending=set()
         publish=0
         idle=.025
-        with ThreadPoolExecutor(max_workers=self.parallel) as workers:
+        width=self.parallel if self.admission is None else ADAPTIVE_MAX
+        with ThreadPoolExecutor(max_workers=width) as workers:
             while True:
                 self.signal.clear()
                 now=time.time()
@@ -672,7 +722,8 @@ class Fleet:
                     publish=now+max(.1,interval)
                     ended=until is not None and now>=until
                 if not ended:
-                    batch=claim_group(self._snapshot(),self.parallel-len(pending),until=until)
+                    batch=claim_group(self._snapshot(),width-len(pending),until=until,
+                                      **({'admission':self.admission} if self.admission is not None else {}))
                     for p,task in batch:
                         pending.add(workers.submit(p._execute,task))
                 if pending:

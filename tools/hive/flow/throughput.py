@@ -5,6 +5,7 @@ import re
 import time
 
 from agents import N, git
+from capacity import ADAPTIVE_MAX
 from graph import Halt, label
 from ledger import LIMIT, LEASE_ROLES, lease_activity, lease_history, lease_state, snapshot, valid_time
 
@@ -46,7 +47,7 @@ class LeaseWindow:
         self.gaps = self.area = 0
         self.model_area = self.other_area = self.model_peak = self.other_peak = 0
         self.first_model = None
-        self.model_seconds = self.parallel = self.mixed = self.at_limit = 0
+        self.model_seconds = self.parallel = self.mixed = self.at_limit = self.above = 0
         self.classified = True
         self.ordered = True
         self.attempts = {}
@@ -79,6 +80,8 @@ class LeaseWindow:
                         self.mixed += elapsed
                     if models >= LIMIT:
                         self.at_limit += elapsed
+                    if models > LIMIT:
+                        self.above += elapsed
             if not held:
                 self.gaps += elapsed
         if state == 'running' and type(attempt) is int and attempt > 0:
@@ -173,7 +176,7 @@ def report(db, revision=None, *, runs=()):
     checks = dict(counts=dict(passed=0, skipped=0, failed=0), scenarios=0, checks=0,
                   groups=0, invalid_groups=0, scenarios_per_minute=None)
     leases = dict(active=0, active_by_role=dict.fromkeys((*LEASE_ROLES, 'other'), 0),
-                  active_by_kind=dict(model=0, non_model=0), expired=0, peak=0, shared_limit=LIMIT,
+                  active_by_kind=dict(model=0, non_model=0), expired=0, peak=0, shared_limit=LIMIT, adaptive_max=ADAPTIVE_MAX, above_base_seconds=None,
                   observed=None, observed_by_kind=None, model_time=None)
     events = dict(count=0, seconds=None)
     data = dict(revision=revision, queue='missing', groups=0, nodes=0, counts=states,
@@ -243,6 +246,8 @@ def report(db, revision=None, *, runs=()):
         if leases['observed']:
             leases['observed_by_kind'] = window.by_kind()
             leases['model_time'] = window.model_time()
+            if leases['model_time'] is not None:
+                leases['above_base_seconds'] = round(window.above, 2)
     data['opinions'].update(total=sum(opinions.values()), independent=sum(opinions[k] for k in INDEPENDENT))
     for run, rows in groups.items():
         if run in unfinished or not {'measure', 'aggregate'} <= {role for role, _ in rows}:
@@ -298,7 +303,9 @@ def render(data):
                              f" · 有模型租约 {timing['active_seconds']:.2f} 秒"
                              f" · 模型并发 {timing['parallel_seconds']:.2f} 秒"
                              f" · 与非模型重叠 {timing['mixed_seconds']:.2f} 秒"
-                             f" · 模型达到当前上限 {timing['at_limit_seconds']:.2f} 秒")
+                             f" · 模型达到或超过基础并发 {timing['at_limit_seconds']:.2f} 秒")
+                if leases.get('above_base_seconds') is not None:
+                    lines[-1]+=f" · 超出基础并发 {leases['above_base_seconds']:.2f} 秒"
         else:
             lines.append("领取分类记录不完整，无法拆分历史租约。")
         lines.append("以上仅反映队列记录，无法推算主机空闲时间、CPU 利用率或人时。")
@@ -308,7 +315,8 @@ def render(data):
     lines.extend([
         f"{data['groups']} 组 · {data['nodes']} 个节点 · {states}",
         f"尝试 {data['attempts']} 次，含重试 {data['retries']} 次 · {window['count']} 个事件，跨度 {span}",
-        f"{scope}租约峰值 {leases['peak']}，当前 {leases['active']}，全局共享上限 {leases['shared_limit']}",
+        f"{scope}租约峰值 {leases['peak']}，当前 {leases['active']}，基础并发 {leases['shared_limit']}"
+        + (f"，自动扩容上限 {leases['adaptive_max']}" if 'adaptive_max' in leases else ''),
         f"开发 {roles['development']} 验证 {roles['verification']} 复核 {roles['review']} 其他 {roles['other']}",
         f"回归 {field['scenarios']} 场景 · 通过 {counts['passed']} 跳过 {counts['skipped']} 失败 {counts['failed']}"
         f" · 核对 {field['checks']} 项 · 汇总不符 {field['invalid_groups']} 组",

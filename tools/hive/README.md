@@ -54,7 +54,7 @@ python3 -m venv .venv
 
 > 先读 tools/hive/README.md 和经验手册。检查产品版本、当前改动、队列、已有回执和未解决的裁决。按风险、关键路径和能解除的实际阻塞排序。每个任务写明交付结果、允许改动的范围、公共契约、前置条件和可运行验收。保留首次失败，争议用反例裁决。只在目标、公共契约、资源预算或重大冲突需要判断时升级。汇报已验收的用户能力、版本和仍缺的证据。
 
-1. 在产品工作树中核对 `git status --short --branch`、`./hive flow decisions` 和预览结果。先看能解除阻塞的任务。共享上限见 `capacity.json`，默认 25，同一预算内包含本地验收。调整前先让在途工作结束。
+1. 在产品工作树中核对 `git status --short --branch`、`./hive flow decisions` 和预览结果。先看能解除阻塞的任务。共享基础并发见 `capacity.json`，默认 25，包含本地验收。经授权可用 [`live --auto N --auto-capacity`](flow/README.md#自主接续当前候选) 让模型并发按 CPU 与内存余量临时增加。手动改预算前先让在途工作结束。
 2. 仅在授权所选模型处理本批源码片段和测试材料后执行。模型调用可能消耗额度。默认使用 OpenCode Go 的 DeepSeek 模型，在交互式终端提示时输入临时凭据。
 3. 默认通道依赖本机的 `~/.local/bin/dsh-agent`、`~/.local/bin/dsh` 和 `~/.local/share/dsh-runtime`。Linux 专项要求名为 `cavetto-p0` 的预备容器，内有 `/next`、与当前锁文件匹配的依赖、Rust 离线工具链和桌面测试环境。容器与供应商授权均需另备。前台退出后不会自动重启。
 

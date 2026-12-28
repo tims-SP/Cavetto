@@ -45,8 +45,10 @@ function init(){
   set("revision","候选 "+data.revision.substring(0,12)+"　·　基线 "+data.base.substring(0,12));
   set("generated",new Date(data.now*1000).toLocaleString("zh-CN",{hour12:false}));
   set("active",data.active+" / "+data.limit);
+  $("active").title=data.active>data.limit?"当前租约超过调度目标，等待在途任务结束":
+    (data.base_limit?"基础 "+data.base_limit+"，自动扩容最高 "+data.adaptive_max:"当前任务与调度目标");
   set("peak",data.lease_peak??"—");
-  for(let i=0;i<data.limit;i++)$("slots").append(make("span",i<data.active?"on":""));
+  for(let i=0;i<Math.max(data.active,data.limit);i++)$("slots").append(make("span",i<data.active?"on":""));
   const roles = data.active_by_role;
   if (roles) {
     breakdown("roles", [`开发 ${roles.development}`, `验证 ${roles.verification}`, `复核 ${roles.review}`, `其他 ${roles.other}`]);

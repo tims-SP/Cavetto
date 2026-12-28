@@ -81,6 +81,8 @@ def main(argv=None):
     frontier_options(p)
     p.add_argument('--seconds',type=int)
     p.add_argument('--board',action='store_true')
+    p.add_argument('--auto-capacity', action='store_true',
+                   help='随 --auto 按 CPU 和内存余量临时扩展共享模型并发，保留本地工作组宽度及供应商退避')
     p.add_argument('--throughput', action='store_true',
                    help='随 --auto 在结束时汇总本轮接入的批次，含回补和配对复核')
     p.add_argument('--retire-settled',action='store_true',
@@ -91,6 +93,8 @@ def main(argv=None):
     if args.paired_preflight and not (args.auto==4 and args.auto_workers and args.width=='auto'
                                     and args.propose and args.triage):
         p.error('--paired-preflight requires --auto 4 --auto-workers --auto-width --propose --triage')
+    if args.auto_capacity and not args.auto:
+        p.error('--auto-capacity requires --auto')
     if args.throughput and not args.auto:
         p.error('--throughput requires --auto')
     if args.local_ready and not args.auto:
@@ -181,6 +185,9 @@ def main(argv=None):
                 if args.board:publish()
                 return 2 if selected.get('remaining') else 0
         station=Station()
+        if args.auto_capacity:
+            from adaptive import Admission
+            station.fleet.admission=Admission()
         if args.feed:connect_feed(station,args.resume)
         if args.settings:connect_settings(station,args.resume)
         print(session.PROVIDER,session.MODEL,'attached',flush=True)
@@ -201,6 +208,8 @@ def main(argv=None):
                            seconds=args.seconds,publish=publish if args.board else None,
                            **({'initial':plan} if args.auto and args.workers==LIMIT else {}),
                            **({'paired_preflight':plan} if args.paired_preflight else {}))
+        if args.auto_capacity:
+            print('adaptive capacity',json.dumps(station.fleet.admission.summary()))
         if station.cache:print('dependency caches',json.dumps(station.cache.results))
         if pipeline:print('refill',pipeline.status,json.dumps(pipeline.reports))
         if router and router.after:print('after-delivery',json.dumps(router.after.reports))

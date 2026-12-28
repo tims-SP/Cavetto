@@ -163,6 +163,17 @@ class ThroughputTest(unittest.TestCase):
             self.assertEqual(time, dict(first_delay_seconds=3, active_seconds=5, parallel_seconds=3,
                                         mixed_seconds=1, at_limit_seconds=3))
             self.assertEqual(self.read('models')['leases']['model_time']['first_delay_seconds'], 0)
+            self.assertEqual(self.read()['leases']['above_base_seconds'], 0)
+        with patch.object(throughput,'LIMIT',1):
+            report=self.read()
+            self.assertEqual(report['leases']['above_base_seconds'],3)
+            self.assertEqual(report['leases']['model_time']['at_limit_seconds'],5)
+            self.assertIn('超出基础并发 3.00 秒',throughput.render(report))
+            del report['leases']['above_base_seconds']
+            del report['leases']['adaptive_max']
+            legacy=throughput.render(report)
+            self.assertNotIn('超出基础并发',legacy)
+            self.assertNotIn('自动扩容上限',legacy)
         self.assertEqual(self.db.read_bytes(), before)
 
     def test_instant_model_lease_records_start_but_no_busy_time(self):

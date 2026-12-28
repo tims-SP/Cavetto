@@ -5,7 +5,8 @@ import json,os,sqlite3,time,sys,re,math
 from pathlib import Path
 from graph import I,label,encode,Spec,rank,topo
 from ready import open_queue
-from capacity import WINDOW,LIMIT
+from capacity import WINDOW,LIMIT,ADAPTIVE_MAX
+from adaptive import current as admission_limit
 from agents import N,digest,git
 from investigate import BASE
 
@@ -323,6 +324,7 @@ def report(db=DB,run=None,*,include_catalog=True):
     with snapshot(db,detached=True) as c:
         now=time.time()
         active_by_role,remote,expired=lease_activity(c,now)
+        target=admission_limit(c,now)
         names=[run] if run else [x[0] for x in c.execute("SELECT name FROM flow_run r WHERE EXISTS (SELECT 1 FROM flow_node n WHERE n.run=r.name) ORDER BY created DESC")]
         groups=[nodes(c,n) for n in names]
         lease_peak,peaks=lease_history(c)
@@ -347,7 +349,7 @@ def report(db=DB,run=None,*,include_catalog=True):
                   timing=call_stats(calls,provider.MODEL))
     # The service does not expose a per-request concurrency counter. Completed
     # command intervals and SQLite leases are deliberately separate metrics.
-    result=dict(now=now,base=BASE,revision=git(N,'rev-parse','HEAD'),limit=LIMIT,active=sum(active_by_role.values()),
+    result=dict(now=now,base=BASE,revision=git(N,'rev-parse','HEAD'),limit=target,base_limit=LIMIT,adaptive_max=ADAPTIVE_MAX,active=sum(active_by_role.values()),
                 active_by_role=active_by_role,expired=expired,
                 lease_peak=lease_peak,provider=window,resources=busy,counts=total,groups=groups,barriers=barriers,
                 declarations=declarations,unstarted_proposals=proposals,timing=call_stats(calls))

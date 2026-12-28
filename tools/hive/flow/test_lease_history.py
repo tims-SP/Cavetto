@@ -68,6 +68,18 @@ class LeaseHistoryTest(unittest.TestCase):
         for private in ('private-task','unknown-role','until_time',claims[0][-1]):
             self.assertNotIn(private,json.dumps(view))
 
+    def test_only_valid_capacity_bounds_reach_the_public_dashboard(self):
+        self.flow('limits')
+        data=dict(self.report(),catalog=[])
+        view=public(data)
+        self.assertEqual(view['base_limit'],data['base_limit'])
+        self.assertEqual(view['adaptive_max'],data['adaptive_max'])
+        for bad in (True, 'private', 0, data['base_limit']-1, 49):
+            self.assertNotIn('adaptive_max',public(dict(data,adaptive_max=bad)))
+        del data['adaptive_max']
+        del data['base_limit']
+        self.assertNotIn('base_limit',public(data))
+
     def test_concurrent_drafting_and_review_are_distinct_from_verification(self):
         roles=('develop','review','measure')
         actions={role:Action(lambda ctx:Result({}),remote=role!='measure') for role in roles}

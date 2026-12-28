@@ -1,24 +1,74 @@
 """One local model-call budget across product work, queue readers and reviews."""
 import contextlib, json, fcntl, time, re, os, tempfile, uuid
 from pathlib import Path
+from contextvars import ContextVar
 ROOT = Path(__file__).resolve().parent
-LIMIT = json.loads((ROOT / "capacity.json").read_text())["concurrency"]
-if type(LIMIT) is not int or not 1 <= LIMIT <= 48:
+settings = json.loads((ROOT / "capacity.json").read_text())
+LIMIT = settings["concurrency"]
+ADAPTIVE_MAX = settings.get("adaptive_max", LIMIT)
+if (type(LIMIT) is not int or type(ADAPTIVE_MAX) is not int
+        or not 1 <= LIMIT <= ADAPTIVE_MAX <= 48):
     raise ValueError("Invalid worker budget")
+
+# An expanded allowance belongs to one admitted call, never an entire process.
+_allowance = ContextVar("hive_model_allowance", default=LIMIT)
+
+
+@contextlib.contextmanager
+def model_allowance(limit):
+    if type(limit) is not int or not LIMIT <= limit <= ADAPTIVE_MAX:
+        raise ValueError("Invalid model allowance")
+    token = _allowance.set(limit)
+    try:
+        yield
+    finally:
+        _allowance.reset(token)
+
+
+def _claim_slot(directory, limit):
+    """Count still-held high slots on the way down, including other processes."""
+    with (directory / 'admission.lock').open('a') as gate:
+        fcntl.flock(gate, fcntl.LOCK_EX)
+        held = 0
+        free = None
+        for n in range(ADAPTIVE_MAX):
+            path = directory / f'{n}.slot'
+            if not path.exists():
+                if free is None and n < limit:
+                    free = n
+                continue
+            with path.open('a') as probe:
+                try:
+                    fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    held += 1
+                    if held >= limit:
+                        return None
+                else:
+                    if free is None and n < limit:
+                        free = n
+        if free is None:
+            return None
+        lock = (directory / f'{free}.slot').open('a')
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            lock.close()
+            return None
+        return free, lock
+
 
 @contextlib.contextmanager
 def worker_slot():
     directory = ROOT / 'iteration' / 'locks'
     directory.mkdir(parents=True, exist_ok=True)
     while True:
-        for n in range(LIMIT):
-            with (directory / f'{n}.slot').open('a') as lock:
-                try:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    continue
+        claim = _claim_slot(directory, _allowance.get())
+        if claim is not None:
+            n, lock = claim
+            with lock:
                 yield n
-                return
+            return
         time.sleep(.08)
 
 

@@ -19,6 +19,7 @@ from ledger import catalog,lease_state,snapshot
 from agents import git,N
 from investigate import BASE
 from workshop import exclusive
+from load_sample import cgroup_scopes
 
 def declarations(c,revision,base,mode):
     """Read immutable declarations, even those without a run or with a paused run."""
@@ -53,16 +54,8 @@ def effective_workers():
     limit=min(LIMIT,max(1,count))
     if sys.platform!='linux':return limit
     try:
-        scopes=[Path('/sys/fs/cgroup')]
-        try:groups=Path('/proc/self/cgroup').read_text().splitlines()
-        except FileNotFoundError:groups=[]
-        for line in groups:
-            if line.startswith('0::'):
-                group=Path(line[3:])
-                if not group.is_absolute() or '..' in group.parts:return 1
-                for part in group.parts[1:]:scopes.append(scopes[-1]/part)
-                break
-        for scope in scopes:
+        # Keep the original root fallback for static worker sizing only.
+        for scope in cgroup_scopes() or [Path('/sys/fs/cgroup')]:
             try:quota,period=(scope/'cpu.max').read_text().split()
             except FileNotFoundError:continue
             period=int(period)

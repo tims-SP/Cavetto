@@ -70,6 +70,30 @@ class LiveWorkersTests(unittest.TestCase):
             close.assert_called_once()
 
 class AutonomousTests(unittest.TestCase):
+    def test_adaptive_slots_require_auto_before_provider_or_queue_access(self):
+        with patch('live.session.unlock') as unlock, patch('sys.stderr'), patch('live.Station') as station:
+            for args in ([], ['--discover'], ['--frontier','1'], ['--pending-reviews','1']):
+                with self.assertRaises(SystemExit):
+                    main([*args,'--auto-capacity'])
+            unlock.assert_not_called()
+            station.assert_not_called()
+
+    def test_capacity_is_distinct_from_local_workers_and_explicitly_enabled(self):
+        plan=dict(names=['field-a','assess-a'],fields=['field-a'],added=[],pending_reviews=[],
+                  revision='e'*40,remaining=[])
+        with patch('live.session.unlock'), patch('live.session.close'), patch('engine.probe_provider'), \
+                patch('live.Station') as station, patch('frontier.autonomous',return_value=plan), \
+                patch('adaptive.Admission') as init, patch('builtins.print') as output:
+            station.return_value.cache=None
+            station.return_value.run.return_value=dict(finished=True,batches={},errors={},waiting={},timed_out=False)
+            init.return_value.summary.return_value={'target': LIMIT}
+            self.assertEqual(main(['--auto','2','--auto-workers']),0)
+            init.assert_not_called()
+            self.assertEqual(main(['--auto','2','--auto-capacity']),0)
+            init.assert_called_once_with()
+            self.assertIs(station.return_value.fleet.admission,init.return_value)
+            output.assert_any_call('adaptive capacity','{"target": '+str(LIMIT)+'}')
+
     def test_auto_workers_is_exclusive_and_requires_auto_before_unlock(self):
         import cli
         from graph import Halt
