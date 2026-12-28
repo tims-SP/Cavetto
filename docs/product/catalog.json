@@ -18504,10 +18504,11 @@
         "evidence": [
           "f7988db · 签名应用升级、回退、保留数据重装均未恢复已撤授权。RPC 代点被拒，XTEST 逐项确认后保存。",
           "fabf6ef · 5 个 Linux 窗口核对真实手势、RPC 拒绝、二次确认、升级与撤权。",
-          "ce2afa1 · 终止所拥有的 Wayland 合成器后出现明确诊断，重启读回文件内容与摘要。"
+          "ce2afa1 · 终止所拥有的 Wayland 合成器后出现明确诊断，重启读回文件内容与摘要。",
+          "38534cf7 · docs/evidence/rune-linux-2026-12-28/portable-upgrade/release.json 的 wayland 记录。安装后的应用在合成器断开时给出窗口异常诊断并退出，重启后独立读回 193 字节，摘要与断开前相同。"
         ],
-        "limits": "移动设备缺失。",
-        "next": "用安装后入口重放窗口丢失与重启，再执行移动端测试。",
+        "limits": "Linux 使用隔离合成器，未核验物理显示及移动端升级。",
+        "next": "在 Android 和 iOS 分别验收升级隔离、撤权与重启恢复。",
         "decisions": [
           "render",
           "motion"
@@ -19007,10 +19008,12 @@
         "acceptance": "取消、冲突、拒绝权限、外部删除和内容变更均不伪报成功",
         "evidence": [
           "Linux 开发包 05-saved、08-recovered，独立读回文件，确认取消、冲突保留、recovered、unknown、conflict 和 UI 清理。",
-          "f44b3292 · docs/evidence/rune-linux-2026-12-20/installed-desktop/installed.json。X11 便携卸载、dpkg 移除、管理器卸载后文章字节数和摘要一致。独立 Wayland 用户资料在断线和重新启动后也能打开保存的文章。"
+          "f44b3292 · docs/evidence/rune-linux-2026-12-20/installed-desktop/installed.json。X11 便携卸载、dpkg 移除、管理器卸载后文章字节数和摘要一致。独立 Wayland 用户资料在断线和重新启动后也能打开保存的文章。",
+          "38534cf7 · docs/evidence/rune-linux-2026-12-28/save/README.md。Linux 便携包安装后取消排队保存，重启无残留文件，重新保存并独立读回。等长改写、移出、同名冲突及恢复后，Files 显示当前核验状态，Activity 保留原任务结果。",
+          "37e72e4a · docs/evidence/rune-web-2026-12-28/receipt-theme/comparison.json。Chromium 组合站点实测深色明细文字对比度从 1.10∶1 提升到 15.57∶1，深浅主题的回执字段位置和读回内容一致。"
         ],
-        "limits": "远程存储另验",
-        "next": "复核取消后恢复以及正式安装路径",
+        "limits": "Linux 正式包实测早于配色修复。Web 对照只验证回执呈现。其他系统与远程存储仍需独立验收。",
+        "next": "重建桌面发行包复验回执，补测权限拒绝及撤权后的取消和重启。",
         "decisions": [
           "workspace",
           "storage",

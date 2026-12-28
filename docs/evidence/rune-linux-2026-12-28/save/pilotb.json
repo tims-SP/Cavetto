@@ -1,0 +1,402 @@
+{
+  "status": "passed",
+  "release": "38534cf7f33e95603ac70acca93c749ed4f908f6",
+  "driver_base": "755197d6a0c42ac55efc9e23ae13782ab0fceb49",
+  "scope": "linux-x86_64 portable installer / Xvfb / CPU / cancellation pilot only",
+  "launches": [
+    {
+      "step": "cancel",
+      "entry": "gio launch",
+      "wm_class": "WM_CLASS(STRING) = \"io.github.tims_sp.Cavetto\", \"io.github.tims_sp.Cavetto\"",
+      "elf_bound": true,
+      "exit_status": 0,
+      "exit": "Alt+F4"
+    },
+    {
+      "step": "retry",
+      "entry": "installed command",
+      "wm_class": "WM_CLASS(STRING) = \"io.github.tims_sp.Cavetto\", \"io.github.tims_sp.Cavetto\"",
+      "elf_bound": true,
+      "exit_status": 0,
+      "exit": "Alt+F4"
+    }
+  ],
+  "events": [
+    {
+      "stage": "pinned-package-and-extraction"
+    },
+    {
+      "stage": "portable-install",
+      "elf_sha256": "76c2a0ae8a27d1d4f09bc482155fdb07ce6940638d7f549ccf9ed003cea5b56f",
+      "fresh_profile": true
+    },
+    {
+      "stage": "cancel-start"
+    },
+    {
+      "stage": "01-home",
+      "image": "01-home.png",
+      "sha256": "51d9422abe7fe93f8dd33c331536c47e05bf1850caa7d5e9fcb3f5e8d1e43f90",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "tile Reader",
+      "point": [
+        118,
+        160
+      ]
+    },
+    {
+      "stage": "02-reader",
+      "image": "02-reader.png",
+      "sha256": "affc2f0d8dc5526ea888721d0244d318a4ce823b527e0d50ccaf585d733591e1",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "Add to board",
+      "point": [
+        892,
+        266
+      ]
+    },
+    {
+      "stage": "03-board",
+      "image": "03-board.png",
+      "sha256": "bef8057e17d5d7292bda9c2e7404efa9048017831299f224952fbcd62beef447",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "Save as",
+      "point": [
+        466,
+        224
+      ]
+    },
+    {
+      "stage": "04-picker",
+      "image": "04-picker.png",
+      "sha256": "7eedff45c85e1f8f5f0e9b1b4171d8867cf938a95d55e14882ad5727ec571cd5",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "Cancel",
+      "point": [
+        239,
+        249
+      ]
+    },
+    {
+      "stage": "05-picker-cancelled",
+      "image": "05-picker-cancelled.png",
+      "sha256": "092159755ba2070f12dfd4aebb79d5643f2b0b199b1e61d5b54a520d2ecf13f7",
+      "requires": [
+        "Staging board",
+        "Save cancelled"
+      ],
+      "reject_success_ocr": true,
+      "click": "tab Files",
+      "point": [
+        164,
+        76
+      ]
+    },
+    {
+      "stage": "empty-after-picker-cancel",
+      "library": {},
+      "tasks": [],
+      "journal": null,
+      "journal_present": false
+    },
+    {
+      "stage": "06-files",
+      "image": "06-files.png",
+      "sha256": "7a060a76a84031de418cfcd0d39fd1ac75c99176dc97c6f1e092b6aa73160e1a",
+      "requires": [
+        "No saved files yet"
+      ],
+      "reject_success_ocr": true,
+      "click": "tab Board",
+      "point": [
+        106,
+        76
+      ]
+    },
+    {
+      "stage": "07-board",
+      "image": "07-board.png",
+      "sha256": "cd3c98abd908fd0a4e980a842e57956a717d08d44efc3000634d9f297ce82e6d",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "Save as",
+      "point": [
+        466,
+        224
+      ]
+    },
+    {
+      "stage": "08-picker",
+      "image": "08-picker.png",
+      "sha256": "3def16fd5a27c49f3d5421a6eac85a002b3634bf69a5a37460a22382d4183df5",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "Documents",
+      "point": [
+        80,
+        249
+      ]
+    },
+    {
+      "stage": "09-waiting",
+      "image": "09-waiting.png",
+      "sha256": "6eff987f409a2efd136c4150dcd0f9150d52dc46acea31fe50ba7aeaba4bc5d1",
+      "requires": [
+        "Waiting for the library",
+        "193 bytes prepared"
+      ],
+      "reject_success_ocr": true,
+      "observed": true
+    },
+    {
+      "stage": "no-publication-while-waiting",
+      "library": {},
+      "tasks": [
+        "Accepted"
+      ],
+      "journal": null,
+      "journal_present": false
+    },
+    {
+      "stage": "10-cancel-waiter",
+      "image": "10-cancel-waiter.png",
+      "sha256": "6eff987f409a2efd136c4150dcd0f9150d52dc46acea31fe50ba7aeaba4bc5d1",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "Cancel save",
+      "point": [
+        392,
+        182
+      ]
+    },
+    {
+      "stage": "11-cancelled",
+      "image": "11-cancelled.png",
+      "sha256": "a55c57964ddeb37ba59c6e9e58123af9ef8d715b71ab6d1c5c6c8aa96296d206",
+      "requires": [
+        "No file was created",
+        "Save cancelled",
+        "No saved files yet"
+      ],
+      "reject_success_ocr": true,
+      "observed": true
+    },
+    {
+      "stage": "nothing-published-after-cancel",
+      "library": {},
+      "tasks": [
+        "Cancelled"
+      ],
+      "journal": null,
+      "journal_present": false
+    },
+    {
+      "stage": "stop-before-lock-released",
+      "added_tasks": 1,
+      "older_tasks_unchanged": true,
+      "same_task_as_waiting": true,
+      "outcome": "cancelled",
+      "prepared": 0,
+      "total": 193
+    },
+    {
+      "stage": "nothing-after-lock-release",
+      "library": {},
+      "tasks": [
+        "Cancelled"
+      ],
+      "journal": null,
+      "journal_present": false
+    },
+    {
+      "stage": "cancel-exit"
+    },
+    {
+      "stage": "nothing-after-close",
+      "library": {},
+      "tasks": [
+        "Cancelled"
+      ],
+      "journal": null,
+      "journal_present": false
+    },
+    {
+      "stage": "retry-start"
+    },
+    {
+      "stage": "12-restart",
+      "image": "12-restart.png",
+      "sha256": "8610bcbf9837e4c50e17aa1250443149129430265b519939b2f9f121d07224f7",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "tile Files",
+      "point": [
+        519,
+        160
+      ]
+    },
+    {
+      "stage": "13-no-saved-files",
+      "image": "13-no-saved-files.png",
+      "sha256": "11434a27baf91055d5387d7c29394dd9a66b11dc4e6e24e6db0d49c7871a9e54",
+      "requires": [
+        "No saved files yet"
+      ],
+      "reject_success_ocr": true,
+      "click": "tab Board",
+      "point": [
+        106,
+        76
+      ]
+    },
+    {
+      "stage": "cancel-retained",
+      "library": {},
+      "tasks": [
+        "Cancelled"
+      ],
+      "journal": null,
+      "journal_present": false
+    },
+    {
+      "stage": "14-restored-board",
+      "image": "14-restored-board.png",
+      "sha256": "b7880cd3c39e90d6204e3acec3007ad1cf925c66af4fbe372a2fc98cbbd92b39",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "Save as",
+      "point": [
+        466,
+        224
+      ]
+    },
+    {
+      "stage": "15-fresh-request",
+      "image": "15-fresh-request.png",
+      "sha256": "e93895711cf16b0f5c49674af03c1cc17af942d4ac0b05fa147347c9506c088d",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "Documents",
+      "point": [
+        80,
+        249
+      ]
+    },
+    {
+      "stage": "16-new-waiter",
+      "image": "16-new-waiter.png",
+      "sha256": "c04a07c6655850df7e3fa8859a305ca69a18927e57bd0db7ec45079a5725e490",
+      "requires": [
+        "Waiting for the library",
+        "193 bytes prepared"
+      ],
+      "reject_success_ocr": true,
+      "observed": true
+    },
+    {
+      "stage": "retry-before-unlock",
+      "library": {},
+      "tasks": [
+        "Accepted",
+        "Cancelled"
+      ],
+      "journal": null,
+      "journal_present": false
+    },
+    {
+      "stage": "17-saved",
+      "image": "17-saved.png",
+      "sha256": "5929273ae67b4bab556930668d39ead906cc87d00da46182c7ebf7555ac87f41",
+      "requires": [
+        "Export complete",
+        "Verified",
+        "193 bytes"
+      ],
+      "reject_success_ocr": false,
+      "observed": true
+    },
+    {
+      "stage": "published",
+      "library": {
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        }
+      },
+      "tasks": [
+        "Cancelled",
+        "Succeeded"
+      ],
+      "journal": "saved",
+      "journal_present": true
+    },
+    {
+      "stage": "distinct-retry-and-readback",
+      "added_tasks": 1,
+      "older_tasks_unchanged": true,
+      "same_task_as_waiting": true,
+      "outcome": "Documents",
+      "prepared": 193,
+      "total": 193
+    },
+    {
+      "stage": "retry-exit"
+    },
+    {
+      "stage": "saved-after-exit",
+      "library": {
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        }
+      },
+      "tasks": [
+        "Cancelled",
+        "Succeeded"
+      ],
+      "journal": "saved",
+      "journal_present": true
+    },
+    {
+      "stage": "portable-uninstalled",
+      "removed_launch_paths": true
+    },
+    {
+      "stage": "uninstall-preserved-data",
+      "library": {
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        }
+      },
+      "tasks": [
+        "Cancelled",
+        "Succeeded"
+      ],
+      "journal": "saved",
+      "journal_present": true
+    },
+    {
+      "stage": "completed"
+    }
+  ],
+  "archive": "Cavetto-0.1.0-linux-x86_64.tar.gz",
+  "archive_sha256": "47010b3f0005e9e2e6c34bb09446844827ddded0d5094e26afe71cb7d6d58f4b",
+  "pair_checksums": {
+    "Cavetto-0.1.0-linux-x86_64.tar.gz": "47010b3f0005e9e2e6c34bb09446844827ddded0d5094e26afe71cb7d6d58f4b",
+    "cavetto_0.1.0+local1798425386.47010b3f00_amd64.deb": "e23f5e6bbd773b83200cfd1cd6120a1c37f6c6a9aec63ac01888dfc8e03a3842"
+  },
+  "payload_sha256": {
+    "README.txt": "add675b33e21d0b37f3709992c633dbd7633e8cd0ad2e23cd34f2bb5d2e432e5",
+    "SHA256SUMS": "f112ce9e364878fbaa47abb564c9ccbbae98a3355829cd3564a201dadc3a182b",
+    "cavetto": "76c2a0ae8a27d1d4f09bc482155fdb07ce6940638d7f549ccf9ed003cea5b56f",
+    "cavetto.desktop.in": "bac5451704607c369623280f14233a7129ce110d77d350f2321a1335139e725b",
+    "cavetto.svg": "4fd8583a4116640965f44e95bb5e90721566a862907d8bd4beca8d3d69efe373",
+    "install": "c3776576d9b31dd36c41c169245c3e75d677ab527418a3a3edd6cd497d0f0be2"
+  },
+  "cleaned_private_session": true
+}

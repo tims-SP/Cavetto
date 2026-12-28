@@ -1,0 +1,82 @@
+{
+  "release_build_base": "755197d6a0c42ac55efc9e23ae13782ab0fceb49",
+  "static_host_assets": "18bcfb19db54b8ac6be2b45613b8c99c57b1405f",
+  "wasm_build": "38534cf7f33e95603ac70acca93c749ed4f908f6",
+  "browser": "156.0.8078.79",
+  "changed_served_files": [
+    "apps/file-manager.js.json",
+    "apps/releases.js",
+    "offline.js"
+  ],
+  "checks": [
+    {
+      "image": "dark-saved.png",
+      "fields": [
+        "status",
+        "path",
+        "size",
+        "digest"
+      ],
+      "before": 1.1032,
+      "after": 15.5689,
+      "unchanged_geometry": true,
+      "same_receipt": true,
+      "readback_sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b",
+      "sha_title_sample_xyxy": [
+        32,
+        308,
+        117,
+        332
+      ],
+      "before_sha_title_foreground_pixels": 46,
+      "after_sha_title_foreground_pixels": 25
+    },
+    {
+      "image": "dark-conflict.png",
+      "fields": [
+        "status",
+        "path"
+      ],
+      "before": 1.1032,
+      "after": 15.5689,
+      "unchanged_geometry": true,
+      "same_receipt": true,
+      "readback_sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+    },
+    {
+      "image": "light-saved.png",
+      "fields": [
+        "status",
+        "path",
+        "size",
+        "digest"
+      ],
+      "before": 16.3104,
+      "after": 16.1184,
+      "unchanged_geometry": true,
+      "same_receipt": true,
+      "readback_sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b",
+      "sha_title_sample_xyxy": [
+        32,
+        308,
+        117,
+        332
+      ],
+      "before_sha_title_foreground_pixels": 25,
+      "after_sha_title_foreground_pixels": 25
+    },
+    {
+      "image": "light-conflict.png",
+      "fields": [
+        "status",
+        "path"
+      ],
+      "before": 16.3104,
+      "after": 16.1184,
+      "unchanged_geometry": true,
+      "same_receipt": true,
+      "readback_sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+    }
+  ],
+  "patch_sha256": "110523721db76a030b08a504cc7dc405f00e867fcae51f81bacbdb54aa059053"
+}

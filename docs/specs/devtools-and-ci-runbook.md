@@ -95,6 +95,12 @@ python3 tools/e2e/run-uikit-cli-suite.py --bridge-bin target/debug/cavetto-web-b
 
 见[两轮安装记录与包摘要](../evidence/rune-linux-2026-12-28/portable-upgrade/release.json)和[第二轮操作与截图](../evidence/rune-linux-2026-12-28/portable-upgrade/summary.json)。这些记录覆盖用户目录下的进程中断，整机掉电后的文件系统持久性仍需单独验证。
 
+### 正式安装后的文件保存与恢复
+
+复查[便携包的保存记录](../evidence/rune-linux-2026-12-28/save/README.md)时，区分任务历史和文件当前状态。先取消等待写入的任务，释放锁后重启并核对输出目录。再用同一来源保存，在应用退出后将副本等长改写、恢复、移出，每次重启都要独立核对文件内容和 Files 状态。同名文件即使内容相同也应报告冲突，不能根据已传输的字节数推断保存成功。
+
+窗口异常退出另看[安装包记录中的 Wayland 启动序列](../evidence/rune-linux-2026-12-28/portable-upgrade/release.json)。核对断开诊断、退出状态与再次打开后的文章摘要。[回执配色对照](../evidence/rune-web-2026-12-28/receipt-theme/README.md)来自 Chromium 的本地组合站点，桌面包须在重建后另验。
+
 ### Linux Desktop 与 Web Preview 联合验收
 
 在同一轮 Core 工作流中，Linux、安装版 Linux Desktop 和 Web 三个作业均成功后，`rune-pair` 从该轮取得 Linux 和 Web 两份 Core 归档。下载原始 ZIP 并按 Actions 归档摘要核对后，可在本地复查。
