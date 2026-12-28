@@ -3,6 +3,7 @@
 from importlib import import_module
 import json
 from pathlib import Path
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -108,17 +109,87 @@ class StorageChecks(unittest.TestCase):
     def test_only_a_host_rejection_retaining_the_same_generation_and_build_counts(self):
         initial = {"revision": "v1", "config_sha256": "a"}
         candidate = {"revision": "trial", "config_sha256": "a"}
-        for code, generation, revision in [("PERMISSION_DENIED", 1, "v1"), ("HOST_ERROR", 2, "v1"),
-                                           ("HOST_ERROR", 1, "trial")]:
+        error = {"code": "HOST_ERROR", "message": "Error: Reject storage trial", "retryable": False}
+        for receipt, generation, revision in [
+            ({**error, "code": "PERMISSION_DENIED"}, 1, "v1"),
+            (error, 2, "v1"),
+            (error, 1, "trial"),
+            ({"code": "HOST_ERROR", "retryable": False}, 1, "v1"),
+            ({"code": "HOST_ERROR", "message": error["message"]}, 1, "v1"),
+            ({**error, "message": "Error: Worker startup failed"}, 1, "v1"),
+            ({**error, "message": "Reject storage trial"}, 1, "v1"),
+            ({**error, "message": [error["message"]]}, 1, "v1"),
+            ({**error, "retryable": True}, 1, "v1"),
+            ({**error, "retryable": 0}, 1, "v1"),
+        ]:
             self.app.source.write_text("mount(Notes);")
-            self.app.control.return_value = {"code": code}
+            self.app.control.return_value = receipt
             self.app.check_capabilities.return_value = {"code_revision": revision}
-            with (self.subTest(code=code, generation=generation, revision=revision),
+            with (self.subTest(receipt=receipt, generation=generation, revision=revision),
                   patch.object(suite, "project_artifact", return_value=candidate),
-                  patch.object(suite.sessions, "identity", side_effect=[("page", 1), ("page", generation)]),
-                  self.assertRaises(AssertionError)):
-                suite.reject_candidate(self.app, initial, "note")
+                  patch.object(suite.sessions, "identity", side_effect=[("page", "worker", 1),
+                                                                       ("page", "worker", generation)]),
+                  patch.object(suite, "note") as note):
+                with self.assertRaises(AssertionError):
+                    suite.reject_candidate(self.app, initial, "note")
+                note.assert_not_called()
         self.app.record.assert_not_called()
+
+    def test_trial_requires_the_seed_value_on_both_sides_of_a_denied_write(self):
+        expected = 'web alpha "quoted"\n雪'
+        # Capture the actual entry point that the runner hands to the SDK.
+        builds = []
+        self.app.run.side_effect = lambda _: builds.append(self.app.source.read_text())
+        self.app.control.return_value = {"code": "HOST_ERROR", "message": 'Error: Error: "Error: Reject storage trial"',
+                                         "retryable": False}
+        with (patch.object(suite, "project_artifact", return_value={"revision": "trial", "config_sha256": "a"}),
+              patch.object(suite.sessions, "identity", return_value=("page", object(), 1, (1, 2, 3))),
+              patch.object(suite, "note") as note):
+            suite.reject_candidate(self.app, {"revision": "v1", "config_sha256": "a"}, expected)
+        self.app.control.assert_called_with("app", "reload", rejected=True)
+        self.app.check_worker.assert_called_once_with(replaced=False)
+        self.app.check_capabilities.assert_called_once_with(suite.STORAGE)
+        note.assert_called_once_with(self.app, "after-rejection", "Restored", expected)
+        self.app.record.assert_called_once_with("storage-rejected", code="HOST_ERROR", candidate="trial",
+                                                revision="v1", generation=1)
+        self.assertEqual(self.app.source.read_text(), "mount(Notes);")
+        trial, = builds
+        script = """
+const assert = require("node:assert/strict");
+function candidate(storage, mount, Notes) {
+""" + trial + """
+}
+const expected = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+const seed = {ok: true, value: expected}, other = {ok: true, value: "web beta"};
+const denied = {ok: false, code: "DENIED"};
+for (const [first, write, last, reject] of [
+  [seed, denied, seed, true],
+  [other, denied, other, false],
+  [seed, denied, other, false],
+  [other, denied, seed, false],
+  [denied, denied, seed, false],
+  [seed, denied, denied, false],
+  [seed, {ok: true}, seed, false],
+  [seed, {ok: false, code: "STORAGE_ERROR"}, seed, false],
+  [seed, {code: "DENIED"}, seed, false],
+  [seed, {ok: 0, code: "DENIED"}, seed, false],
+  [{...seed, ok: 1}, denied, seed, false],
+  [seed, denied, {...seed, ok: 1}, false],
+]) {
+  const reads = [first, last], calls = [];
+  const storage = {
+    get(key) { calls.push(["get", key]); return reads.shift(); },
+    set(key, value) { calls.push(["set", key, value]); return write; }
+  };
+  let mounts = 0;
+  const run = () => candidate(storage, () => mounts++, {});
+  if (reject) assert.throws(run, {message: "Reject storage trial"});
+  else run();
+  assert.equal(mounts, reject ? 0 : 1);
+  assert.deepEqual(calls, [["get", "note"], ["set", "note", "uncommitted"], ["get", "note"]]);
+}
+"""
+        subprocess.run(["node", "-e", script], input=json.dumps(expected), text=True, check=True, timeout=10)
 
     def test_reloads_must_advance_exactly_one_generation(self):
         (self.app.root / "cavetto.json").write_text("{}")

@@ -104,13 +104,15 @@ def reject_candidate(project, initial, expected):
     # must leave both the live app and the next successful read unchanged.
     original = project.source.read_text()
     require(original.count("mount(Notes);") == 1, "unknown Notes template")
-    # If the write succeeds or fails for the wrong reason this trial would
-    # mount, and the driver's required rejection below would fail.
-    trial = """const before = storage.get("note");
+    # Two identical reads could both belong to B. Reject deliberately only
+    # for A's seed value on both sides of a denied write.
+    trial = f"""const expected = {json.dumps(expected)};
+const before = storage.get("note");
 const attempt = storage.set("note", "uncommitted");
 const after = storage.get("note");
-if (before.ok && typeof before.value === "string" && after.ok && after.value === before.value
-    && !attempt.ok && attempt.code === "DENIED") throw new Error("Reject storage trial");
+if (before.ok === true && typeof before.value === "string" && before.value === expected
+    && after.ok === true && after.value === expected
+    && attempt.ok === false && attempt.code === "DENIED") throw new Error("Reject storage trial");
 mount(Notes);"""
     previous = sessions.identity(project)
     project.source.write_text(original.replace("mount(Notes);", trial))
@@ -122,8 +124,12 @@ mount(Notes);"""
     error = project.control("app", "reload", rejected=True)
     if project.target == "web":
         project.check_worker(replaced=False)
-    require(error["code"] == "HOST_ERROR" and sessions.identity(project) == previous,
-            "failed candidate replaced the live host")
+    # An unrelated startup failure can also leave the original host intact.
+    message = error.get("message") if isinstance(error, dict) else None
+    require(isinstance(message, str) and "Error: Reject storage trial" in message
+            and error.get("code") == "HOST_ERROR" and error.get("retryable") is False,
+            "missing deliberate storage trial rejection")
+    require(sessions.identity(project) == previous, "failed candidate replaced the live host")
     require(project.check_capabilities(STORAGE)["code_revision"] == initial["revision"],
             "failed candidate changed the active build")
     note(project, "after-rejection", "Restored", expected)
