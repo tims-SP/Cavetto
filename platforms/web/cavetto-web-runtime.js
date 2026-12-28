@@ -322,6 +322,15 @@ let latestFrameSeq = 0;
 let latestPaintedRev = 0;
 let latestFrameAt = 0;
 const frameWaiters = new Set();
+// The startup runner opts in before navigation. Keep the bounded User Timing
+// samples on this page, outside the command response and bridge telemetry.
+const MAX_INPUT_SAMPLES = 8;
+const MAX_EXTRA_ACKS = 8;
+const inputLimit = globalThis.performance?.getEntriesByName?.("cavetto.preview.measure", "mark")[0]?.detail;
+const inputSamples = Number.isSafeInteger(inputLimit) && inputLimit > 0 ? Math.min(inputLimit, MAX_INPUT_SAMPLES) : 0;
+let inputNumber = 0;
+let measuredInput = null;
+if (inputSamples > 0) performance.mark("cavetto.preview.input", { detail: 1 });
 let lastSentFrameSeq = -1;
 let telemetryTimer = null;
 let activeFlushPromise = null;
@@ -485,6 +494,10 @@ function prepareTelemetry() {
 
   return {
     frame:frameSeqToSend,
+    // Keep ownership with the exact packet, outside the bytes sent to the bridge.
+    measurement: measuredInput && !resetScene && measuredInput.generation === snap.generation &&
+      measuredInput.pageBootId === latestBrowserReports.pageBootId && latestPaintedRev === snap.sceneRevision
+      ? { input: measuredInput, revision: snap.sceneRevision } : null,
     body:JSON.stringify({
       telemetrySeq:++telemetrySequence,
       resetScene,
@@ -510,6 +523,10 @@ async function deliverTelemetry() {
   // Retain the exact bytes until acknowledgement. A dropped HTTP response
   // can otherwise either lose a mutation or apply it twice on retry.
   retryDelivery ??= prepareTelemetry();
+  // A queued flush can start before the command resumes from pushTelemetryNow.
+  // A retry starting after that command has closed cannot prove its receipt.
+  const measurement = retryDelivery.measurement;
+  const input = measurement?.input === measuredInput ? measuredInput : null;
   await controllerRequest("/bridge/telemetry", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -519,6 +536,17 @@ async function deliverTelemetry() {
   lastSentFrameSeq = retryDelivery.frame;
   retryDelivery = null;
   retryDelay = 0;
+  const reply = input?.reply;
+  if (reply && reply.forInput === inputNumber && reply.revision === measurement.revision &&
+      input.pageBootId === latestBrowserReports.pageBootId && reply.count < MAX_EXTRA_ACKS &&
+      reply.last < lastSentFrameSeq && lastSentFrameSeq <= reply.frame) {
+    reply.last = lastSentFrameSeq;
+    reply.count++;
+    performance.mark("cavetto.preview.input", { detail: {
+      forInput: reply.forInput, pageBootId: input.pageBootId, generation: input.generation,
+      revision: reply.revision, frame: lastSentFrameSeq,
+    } });
+  }
 }
 
 async function doPushTelemetryOnce(shouldRefresh) {
@@ -1453,6 +1481,13 @@ function previewHostOnFrame(frameSeq, rev, visible) {
     renderInspectorBody();
   }
   latestFrameAt = performance.now();
+  // The first draw can precede the dispatch acknowledgement. An animation
+  // drawing the same revision again must not overwrite that observation.
+  const commit = measuredInput?.commit;
+  if (visible && commit?.revision === latestPaintedRev && commit.frame === undefined) {
+    commit.frame = latestFrameSeq;
+    commit.draw = latestFrameAt;
+  }
   // A media plane needs the same revision and clip as the painted canvas.
   // Run after Rune releases the drawing borrow, before the browser composes.
   if (runtimeWorker) queueMicrotask(() => runtimeWorker.mediaFrame());
@@ -1581,7 +1616,18 @@ function bootWorker(bundleUrl, candidate, deadline, signal) {
           : typeof msg.batchJson === "string" ? msg.batchJson : JSON.stringify(msg.batchJson);
         // Mirror only a successful Rune commit. A rejected candidate must
         // not advance the CLI's revision or produce a successful receipt.
-        cavetto_web_commit_batch(rawStr);
+        const start = measuredInput && performance.now();
+        const receipt = cavetto_web_commit_batch(rawStr);
+        if (measuredInput) {
+          const end = performance.now();
+          try {
+            const result = JSON.parse(receipt);
+            measuredInput.commit = result?.ok === true ? { start, end, revision: result.sceneRevision } : null;
+          } catch {
+            // A binding without a usable receipt cannot supply commit timing.
+            measuredInput.commit = null;
+          }
+        }
         bridgeBatchQueue.push(JSON.parse(rawStr));
         requestAnimationFrame(() => flushTelemetrySoon());
         return;
@@ -1963,12 +2009,16 @@ async function insertEditorText(payload, capture) {
 async function handleBridgeCommand(cmd) {
   const { cmd_id, cmd_type, payload } = cmd;
   let committed = false;
+  let timing;
   try {
     let data = {};
     if (["hot_reload","apply_hmr_module","eval_source","reload_page"].includes(cmd_type)) {
       failRecordingCapture(recordingCapture, "recording_code_changed");
     }
     if (cmd_type === "host_input") {
+      const received = inputNumber < inputSamples ? performance.now() : null;
+      // Count one past the limit to retire any outstanding ACK for the last sample.
+      if (inputSamples > 0 && inputNumber <= inputSamples) inputNumber++;
       const preInputFrame = latestFrameSeq;
       const before = checkedInputScene(payload, true);
       const preInputRev = before.sceneRevision;
@@ -2042,6 +2092,14 @@ async function handleBridgeCommand(cmd) {
         promises: [],
         events: [],
       };
+      if (received !== null) {
+        timing = {
+          pageBootId: latestBrowserReports.pageBootId, generation: before.generation,
+          beforeFrame: preInputFrame, beforeRevision: preInputRev, received, dispatch: performance.now(),
+        };
+      }
+      // Overlapping commands invalidate the previous measurement.
+      measuredInput = timing;
       activeWebInputCapture = cap;
       try {
         if (action === "click" || action === "toggle" || action === "change") {
@@ -2131,6 +2189,7 @@ async function handleBridgeCommand(cmd) {
           }
         }
       }
+      if (timing) timing.dispatched = performance.now();
       let snap = {};
       try {
         snap = frameSnapshot();
@@ -2157,6 +2216,19 @@ async function handleBridgeCommand(cmd) {
         frameSeq: wheel ? snap.frameSeq : latestFrameSeq,
         scrollReceipt: cap.scrollReceipt,
       };
+      if (timing && timing === measuredInput && timing.generation === snap.generation &&
+          timing.pageBootId === latestBrowserReports.pageBootId) {
+        performance.mark("cavetto.preview.input", { detail: {
+          ...timing, observedFrame: snap.frameSeq, revision: snap.sceneRevision, frame: data.frameSeq,
+          // A newer animation frame may have drawn while this packet was in flight.
+          acknowledgedFrame: lastSentFrameSeq,
+        } });
+        if (lastSentFrameSeq < data.frameSeq) {
+          timing.reply = {
+            forInput: inputNumber, revision: snap.sceneRevision, frame: data.frameSeq, last: lastSentFrameSeq, count: 0,
+          };
+        }
+      }
     } else if (cmd_type === "recording_capture") {
       data = await recordingFence(payload);
     } else if (cmd_type === "dispatch_events") {
@@ -2401,6 +2473,8 @@ async function handleBridgeCommand(cmd) {
   } catch (err) {
     if (cmd_type === "hot_reload") showHostErrorBanner(String(err), "reload");
     await sendBridgeCmdResult(cmd_id, false, {committed}, String(err));
+  } finally {
+    if (timing && timing === measuredInput) measuredInput = null;
   }
 }
 

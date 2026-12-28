@@ -453,3 +453,230 @@ test("a late acknowledgement after controller release cannot publish a queued fr
   assert.equal(p.snapshots(), 1);
   assert.deepEqual(p.sent, [p.sent[0], p.sent[0]]);
 });
+
+// Use the real command, Worker commit handler, Rune callback and frame waiter.
+// The Worker can acknowledge dispatch after the first matching draw.
+const inputRuntime = new vm.Script([
+  section("let bridgeBatchQueue =", "let inspectorOpen ="),
+  section("function hasPendingTelemetry(", "function flushTelemetrySoon("),
+  section("function prepareTelemetry(", "// Private recording is armed"),
+  section("function previewHostOnFrame(", "function callWorker("),
+  section("function bootWorker(", "async function runGatewayAndCapabilityChecks("),
+  section("function waitForPaintedFrame(", "function dispatchControlEvents("),
+  section("async function handleBridgeCommand(", "function startMemoryReporting("),
+  'latestBrowserReports.pageBootId = "fixture";',
+].join("\n"), { filename: "cavetto-web-runtime.js" });
+
+function clickInput(page, revision) {
+  return page.handleBridgeCommand({ cmd_id: `cmd-${revision}`, cmd_type: "host_input", payload: {
+    action: "click", resolvedPoint: [2, 2], dispatchUntilMs: Date.now() + 10000,
+    origin: { pageBootId: "fixture", generation: 1, sceneRevision: revision },
+  } });
+}
+
+async function measureInput({ enabled = true, limit = 1, onReply, onDelivery, onFirst } = {}) {
+  const marks = [], replies = [], waits = [];
+  let now = 0;
+  const packets = [];
+  const noop = () => {};
+  const scene = { generation: 1, sceneRevision: 1, frameSeq: 11, boundsByNode: { root: {} } };
+  const canvas = {
+    getBoundingClientRect: () => ({ left: 0, top: 0 }),
+    dispatchEvent(event) {
+      if (event.type === "click") page.activeWebInputCapture.events.push({ phase: "target", event_type: "click" });
+    },
+  };
+  const page = {
+    window: { crossOriginIsolated: true }, navigator: {}, bundleUrl: "demo", runeHost: {}, sourceUrl: x => x,
+    controllerId: "fixture", bridgeEngine: "worker",
+    // Keep firstFrameAtIso identical when comparing enabled and disabled packets.
+    Date: class extends Date { constructor() { super(0); } },
+    AbortSignal,
+    inspectorOpen: false, startupPanel: {}, startupFailed: false, activeRenderer: () => "cpu",
+    queueMicrotask, requestAnimationFrame: noop, flushTelemetrySoon: noop, updatePreviewHud: noop,
+    setTimeout(run, delay) { waits.push(delay); return run; }, clearTimeout: noop,
+    performance: {
+      now: () => now,
+      getEntriesByName: name => enabled && name === "cavetto.preview.measure" ? [{ detail: limit }] : [],
+      mark(name, { detail }) { marks.push([name, structuredClone(detail)]); },
+    },
+    SpiderMonkeyWorker: class {
+      postMessage() { this.onmessage({ data: { type: "ready" } }); }
+      mediaFrame() {}
+    },
+    inputCanvas: () => canvas, MouseEvent: Event, PointerEvent: Event,
+    frameSnapshot: () => ({ ...scene }),
+    cavetto_web_commit_batch() {
+      now = 62;
+      return JSON.stringify({ ok: true, sceneRevision: ++scene.sceneRevision });
+    },
+    dispatchControlEvents() {
+      now = 55;
+      page.runtimeWorker.onmessage({ data: { type: "emit", batchJson: '{"private":"article"}' } });
+      now = 70;
+      page.previewHostOnFrame(++scene.frameSeq, scene.sceneRevision, true);
+      now = 79;
+    },
+    async controllerRequest(path, { body }) {
+      assert.equal(path, "/bridge/telemetry");
+      packets.push(body);
+      if (packets.length > 1) return onDelivery?.(packets, page, scene);
+      assert.equal(JSON.parse(body).frameSeq, 12);
+      // Frame 13 draws while the acknowledgement for 12 is in flight.
+      now = 85;
+      page.previewHostOnFrame(++scene.frameSeq, 2, true);
+      if (onFirst) queueMicrotask(() => onFirst(page));
+    },
+    sendBridgeCmdResult(id, ok, data, error) {
+      replies.push({ ok, frame: data.frameSeq, error });
+      if (ok) return onReply?.(page, scene);
+    },
+  };
+  inputRuntime.runInNewContext(page);
+  await page.bootWorker("demo", null, null, new AbortController().signal);
+  page.previewHostOnFrame(11, 1, true);
+  now = 50;
+  await clickInput(page, 1);
+  return { page, marks, replies, waits, packets };
+}
+
+for (const enabled of [false, true]) {
+  test(`Preview input measurements keep the first draw and do not change the command (enabled=${enabled})`, async () => {
+    const { marks, replies, waits } = await measureInput({ enabled });
+    assert.deepEqual(replies, [{ ok: true, frame: 13, error: undefined }]);
+    assert.deepEqual(waits, [1200]);
+    assert.deepEqual(marks, enabled ? [
+      ["cavetto.preview.input", 1],
+      ["cavetto.preview.input", {
+        pageBootId: "fixture", generation: 1, beforeFrame: 11, beforeRevision: 1,
+        received: 50, dispatch: 50, dispatched: 79, observedFrame: 12, acknowledgedFrame: 12, revision: 2, frame: 13,
+        commit: { start: 55, end: 62, revision: 2, draw: 70, frame: 12 },
+      }],
+    ] : []);
+  });
+}
+
+const inFlightMark = ["cavetto.preview.input", {
+  forInput: 1, pageBootId: "fixture", generation: 1, revision: 2, frame: 13,
+}];
+
+async function inputWithDelayedAck() {
+  const ack = Promise.withResolvers();
+  let sending;
+  const sample = await measureInput({
+    onFirst(page) { sending = page.pushTelemetryNow(() => true); },
+    onDelivery: packets => packets.length === 2 ? ack.promise : undefined,
+  });
+  return { ...sample, ack, sending };
+}
+
+test("a flush joining the first send can finish after the command response", async () => {
+  const { packets, marks, replies, ack, sending } = await inputWithDelayedAck();
+  assert.deepEqual(replies, [{ ok: true, frame: 13, error: undefined }]);
+  assert.deepEqual(packets.map(body => JSON.parse(body).frameSeq), [12, 13]);
+  assert.equal(marks.length, 2);
+  ack.resolve();
+  await sending;
+  assert.deepEqual(marks.slice(2), [inFlightMark]);
+  assert.equal(marks[1][1].commit.frame, 12);
+  assert.equal(marks[1][1].acknowledgedFrame, 12);
+});
+
+test("an ACK arriving after the next input starts cannot extend the previous sample", async () => {
+  const { page, packets, marks, replies, ack, sending } = await inputWithDelayedAck();
+  const second = clickInput(page, 2);
+  ack.resolve();
+  await Promise.all([second, sending]);
+  assert.deepEqual(replies.map(r => [r.ok, r.frame]), [[true, 13], [true, 14]]);
+  assert.deepEqual(packets.map(body => JSON.parse(body).frameSeq), [12, 13, 14]);
+  assert.equal(marks.length, 2);
+});
+
+test("only positive safe integer limits opt into input measurement", async () => {
+  for (const limit of [null, true, false, 0, -1, 1.5, "5", NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    const { marks, replies } = await measureInput({ limit });
+    assert.deepEqual(marks, []);
+    assert.deepEqual(replies, [{ ok: true, frame: 13, error: undefined }]);
+  }
+});
+
+test("the ninth command invalidates a delayed ACK even with an oversized sample request", async () => {
+  const ack = Promise.withResolvers();
+  let sending;
+  const { page, marks, packets, replies, waits } = await measureInput({
+    limit: Number.MAX_SAFE_INTEGER,
+    onDelivery(packets, page, scene) {
+      if (packets.length === 8) {
+        page.previewHostOnFrame(++scene.frameSeq, scene.sceneRevision, true);
+        queueMicrotask(() => { sending = page.pushTelemetryNow(() => true); });
+      }
+      if (packets.length === 9) return ack.promise;
+    },
+  });
+  for (let i = 2; i <= 8; i++) await clickInput(page, i);
+  assert.equal(packets.length, 9);
+  assert.equal(marks.length, 9);
+  assert.equal(marks.at(-1)[1].acknowledgedFrame, 20);
+  assert.equal(marks.at(-1)[1].frame, 21);
+  const ninth = clickInput(page, 9);
+  ack.resolve();
+  await Promise.all([ninth, sending]);
+  assert.deepEqual(marks.slice(1).map(([, sample]) => sample.revision), [2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.deepEqual(waits, Array(9).fill(1200));
+  assert.deepEqual(packets.slice(-3).map(body => JSON.parse(body).frameSeq), [20, 21, 22]);
+  assert.deepEqual(replies.at(-1), { ok: true, frame: 22, error: undefined });
+});
+
+function dropSecondAck(packets) {
+  if (packets.length === 2) throw Error("lost ACK");
+}
+
+test("only a successful in-window retry can prove another frame, once, without changing the packet", async () => {
+  const probe = {
+    async onReply(page) {
+      await assert.rejects(page.pushTelemetryNow(), /lost ACK/);
+      await page.pushTelemetryNow(() => false);
+      await page.pushTelemetryNow();
+    },
+    onDelivery: dropSecondAck,
+  };
+  const { marks, packets, replies } = await measureInput(probe);
+  assert.deepEqual(replies, [{ ok: true, frame: 13, error: undefined }]);
+  assert.deepEqual(packets.map(body => JSON.parse(body).telemetrySeq), [1, 2, 2, 3]);
+  assert.equal(packets[1], packets[2]);
+  assert.deepEqual(marks.slice(2), [inFlightMark]);
+  const disabled = await measureInput({ ...probe, enabled: false });
+  assert.deepEqual(disabled.packets, packets);
+  assert.deepEqual(disabled.marks, []);
+});
+
+test("a lost ACK or a send starting after the command closes is not evidence", async () => {
+  const { marks, page, packets } = await measureInput({
+    async onReply(page) { await assert.rejects(page.pushTelemetryNow(), /lost ACK/); },
+    onDelivery: dropSecondAck,
+  });
+  assert.equal(marks.length, 2);
+  await page.pushTelemetryNow();
+  assert.deepEqual(packets.map(body => JSON.parse(body).telemetrySeq), [1, 2, 2, 3]);
+  assert.equal(marks.length, 2);
+});
+
+test("a different origin, unseen revision or draw after the returned frame cannot qualify", async () => {
+  for (const change of [
+    (page, scene) => { scene.generation++; },
+    (page, scene) => { scene.sceneRevision++; },
+    (page, scene) => { page.previewHostOnFrame(++scene.frameSeq, 2, true); },
+    (page, scene) => { page.previewHostOnFrame(scene.frameSeq, 1, true); },
+    page => { vm.runInContext('latestBrowserReports.pageBootId = "other"', page); },
+  ]) {
+    const { marks, packets, replies } = await measureInput({
+      onReply(page, scene) {
+        change(page, scene);
+        return page.pushTelemetryNow();
+      },
+    });
+    assert.deepEqual(replies, [{ ok: true, frame: 13, error: undefined }]);
+    assert.equal(packets.length, 2);
+    assert.equal(marks.length, 2);
+  }
+});

@@ -16,6 +16,7 @@ import time
 from playwright.sync_api import sync_playwright
 
 from dev_credentials import control_env
+from preview_input_timing import input_timings
 from project_sdk import require, sha256, until
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -41,7 +42,11 @@ def measure(page, ready, cli, previous, report, deadline):
           try {
             const response = await fetch('/bridge/state', {cache:'no-store', signal});
             if (!response.ok) return {fetchFailure:"http", status:response.status};
-            return await response.json();
+            const state = await response.json();
+            if (state?.browserReports) {
+              state.inputMarks = performance.getEntriesByName("cavetto.preview.input", "mark").map(m => m.detail);
+            }
+            return state;
           } catch {
             return {fetchFailure:signal.aborted ? "timeout" : "unavailable"};
           }
@@ -74,10 +79,11 @@ def measure(page, ready, cli, previous, report, deadline):
             return
         report["stage"] = "first interactive frame"
         if state["nodeCount"] and state["frameSeq"] and state["sceneRevision"] and data.get("firstInteractiveMs") is not None:
-            return data
+            return state
 
     report["stage"] = "startup deadline"
-    data = until(started, "first interactive Rune content", timeout=deadline - time.monotonic())
+    initial = until(started, "first interactive Rune content", timeout=deadline - time.monotonic())
+    data = initial["browserReports"]
     times = data.get("firstFrameMs"), data.get("firstInteractiveMs")
     require(all(type(ms) in (int, float) and math.isfinite(ms) for ms in times)
             and 0 < times[0] <= times[1], "Invalid startup clock or interactive frame before paint")
@@ -157,9 +163,14 @@ def measure(page, ready, cli, previous, report, deadline):
     panel = suite.wait_bounds(cli, ready, "showcase-collections-panel")
     require(panel["observedRevision"] == event["sceneRevision"], "Wrong collection revision")
     report["stage"] = "final state"
-    final = snapshot(time.monotonic() + STATE_TIMEOUT).get("browserReports") or {}
+    last = snapshot(time.monotonic() + STATE_TIMEOUT)
+    final = last.get("browserReports") or {}
     require(final.get("pageBootId") == data["pageBootId"] and final.get("workerBooted") is True,
             "Page changed during startup inputs")
+    timings = input_timings(initial, last, report["actions"])
+    if timings:
+        for event, timing in zip(report["actions"], timings, strict=True):
+            event["browserTiming"] = timing
     report.pop("stage")
     return data["pageBootId"]
 
@@ -208,7 +219,7 @@ def provenance(web, demo, cli, bridge):
     inputs.update({p.relative_to(web).as_posix(): sha256(p) for p in sorted((pkg / "snippets").rglob("*.js"))})
     runner = Path(__file__).resolve()
     scripts = (runner, runner.with_name("run-uikit-cli-suite.py"), runner.with_name("uikit_viewport.py"),
-               runner.with_name("project_sdk.py"))
+               runner.with_name("project_sdk.py"), runner.with_name("preview_input_timing.py"))
     return {"inputs": inputs, "scripts": {p.name: sha256(p) for p in scripts}}
 
 
@@ -235,6 +246,7 @@ def check(args):
         stack.callback(browser.close)
         report["browser"] = browser.version
         page = browser.new_page(viewport={"width": 1280, "height": 1600})
+        page.add_init_script(f"performance.mark('cavetto.preview.measure', {{detail:{len(INPUTS)}}})")
         previous = None
         try:
             for phase in ("cold", "warm"):

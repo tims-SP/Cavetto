@@ -203,6 +203,21 @@ python3 tools/e2e/run-preview-startup.py --kit "$CAVETTO_DEV_HOME" \
 
 脚本核对摘要后，在临时预览根目录的 `dist` 下装入示例，原套件保持不变。已有示例的套件可省略 `--bundle`。冷启动与同页重载各执行五次相同输入，确认集合面板修订和新帧。浏览器继续执行原 1,200 毫秒绘制等待上限。`cliMs` 记录命令往返，`frameConfirmMs` 包含后续回执检查与必要的轮询。两者都不等于屏幕呈现耗时。
 
+启动脚本在验收页启用 User Timing，每页请求五次采样。页面只接受正安全整数，最多采样八次。对照第五次输入 `tab-collections-btn` 时，先核对页面、代次、修订和帧回执，再读该次输入的 `browserTiming`。
+
+| 字段 | 同一页面时钟上的测量范围 |
+|---|---|
+| `dispatchAndWaitMs` | 从开始分发浏览器事件到收到应用分发回执，包含等待 Worker 的时间 |
+| `commitCallMs` | 对应修订的单次 Rune 场景提交调用 |
+| `commitToDrawMs` | 从该次提交返回到 Rune 首次绘出这一修订的可见内容 |
+| `inputToDrawMs` | 从页面接收输入命令到同一帧的绘制回调，页面内帧号见 `firstDrawnFrame` |
+
+页面重载后从头计帧，开发桥延续总帧号。脚本在同一页首尾两份状态中分别用桥接总帧号减去页面帧号，核对两次得到的 `pageFrameOffset` 一致。`acknowledgedPageFrame` 是页面准备命令结果时已获确认的帧号，`returnedPageFrame` 是该命令返回的页面帧号。
+
+开发桥读取结果时可能又收到了在途的帧。可选的 `inFlightPageFrames` 最多记录八个额外确认的页面帧号，限同一次输入、同一页、同一代次和同一修订。发送必须在页面结束本次命令前开始，确认必须早于下一次输入。帧号从 `acknowledgedPageFrame` 起严格递增，不能超过 `returnedPageFrame`。CLI 回执 `web-frame-N` 必须精确满足 `N = max(pageFrameOffset + F, returnedPageFrame)`，其中 `F` 只取 `acknowledgedPageFrame` 或列表中的实际确认值。未确认的包和列表中跳过的帧都不能作证。
+
+首绘可能早于 Worker 回执。这些区间会重叠，不能相加，也不能单独推算布局、绘制或物理呈现耗时。命令返回时动画可能已经推进，报告保留原始帧回执。待绘制的回执仍需后续确认，这类输入和未改变修订的输入将 `browserTiming` 记为 `null`。旧套件未提供计时标记时省略该字段。提供标记后，证据不全、错页、错代或帧与修订不符均使本轮测量失败。
+
 ### Linux 与 Web Preview 的拼音输入
 
 在 Linux 上使用同一开发包。按[原生窗口验收](../../packages/cavetto-sdk/README.md#linux-外部应用验收)准备 X11、Fcitx5 拼音与 XIM。浏览器另需 Python Playwright、可用 GTK 3 的 Chromium 和 Fcitx5 的 GTK 3 输入法模块。以下命令从仓库根目录运行，输出目录需为新目录。

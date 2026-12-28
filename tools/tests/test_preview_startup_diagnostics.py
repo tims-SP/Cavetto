@@ -72,3 +72,61 @@ class StartupReportTests(unittest.TestCase):
         self.assertEqual(failure, {"phase": "cold", "stage": "showcase-slider-inc", "type": "RuntimeError",
                                    "command": "act", "code": "HOST_ACTION_FAILED",
                                    "category": "Rune paint timeout", "paintReason": "late frame"})
+
+    def test_first_draw_timing_requires_the_same_page_for_each_of_the_five_commands(self):
+        self.check_five_commands(0, [3, 4, 5, 6, 7], [4, 5, 6, 7, 8])
+
+    def test_reloaded_page_matches_all_five_bridge_receipts_at_a_nonzero_offset(self):
+        self.check_five_commands(27, [13, 20, 23, 25, 27], [15, 23, 25, 27, 29])
+
+    def test_reloaded_page_can_confirm_a_second_packet_without_replacing_its_first_draw(self):
+        self.check_five_commands(24, [15, 25, 28, 30, 32], [17, 28, 30, 32, 34], in_flight=18)
+
+    def check_five_commands(self, offset, before, frames, *, in_flight=None):
+        startup = preview.startup
+        initial = dict(preview.StartupEvidenceTests.state(scrollMeasurement=dict(version=1, frame=3), framesPainted=3),
+                       inputMarks=[1], generation=1, frameSeq=offset + 3)
+        assets = [dict(path=path, start=1, end=3, bytes=1) for path in (
+            "/bridge/source", "/pkg/cavetto_rune_web_host_bg.wasm", "/pkg/cavetto_spidermonkey.wasm")]
+        final = dict(initial, inputMarks=[1], frameSeq=offset + frames[-1], sceneRevision=6,
+                     browserReports=dict(initial["browserReports"], scrollMeasurement=dict(version=1, frame=frames[-1]),
+                                         framesPainted=frames[-1]))
+        replies = [None]
+        for i, name in enumerate(startup.INPUTS):
+            stamp = 100 * (i + 1)
+            final["inputMarks"].append(dict(
+                pageBootId="new", generation=1, beforeFrame=before[i], beforeRevision=i + 1,
+                received=stamp, dispatch=stamp + 1, dispatched=stamp + 9,
+                commit=dict(start=stamp + 2, end=stamp + 6, draw=stamp + 17, revision=i + 2, frame=frames[i]),
+                revision=i + 2, observedFrame=frames[i], acknowledgedFrame=frames[i], frame=frames[i],
+            ))
+            receipt_frame = frames[i]
+            if i == 0 and in_flight is not None:
+                receipt_frame = final["inputMarks"][-1]["frame"] = in_flight
+                final["inputMarks"].append(dict(forInput=1, pageBootId="new", generation=1, revision=2, frame=in_flight))
+            outcome = dict(route="host_input", eventDispatched=True, listenerInvoked=True, routedPublicId=name,
+                           sceneRevision=i + 2, frameId=f"web-frame-{offset + receipt_frame}", frameChanged=True)
+            proof = dict(status="complete", scene_revision=i + 2, frame_id=outcome["frameId"])
+            replies.append(dict(data=dict(outcome=outcome, receipt=dict(stages=dict(
+                LayoutComplete=proof, FrameComplete=proof)))))
+        for old in (True, False):
+            final["inputMarks"][-1]["pageBootId"] = "private-old-page" if old else "new"
+            page, report = unittest.mock.Mock(), {}
+            page.evaluate.side_effect = [initial, assets, final]
+            with self.subTest(stale=old), patch.object(startup.suite, "run_cli", side_effect=replies) as cli, \
+                    patch.object(startup.suite, "wait_bounds", return_value={"observedRevision": 6}), \
+                    patch.object(startup.suite, "query_node", return_value={"value": 70}):
+                if old:
+                    with self.assertRaisesRegex(AssertionError, "timing"):
+                        startup.measure(page, None, None, None, report, float("inf"))
+                    self.assertNotIn("private", json.dumps(report))
+                else:
+                    startup.measure(page, None, None, None, report, float("inf"))
+                    self.assertEqual([e["browserTiming"]["inputToDrawMs"] for e in report["actions"]], [17] * 5)
+                    self.assertEqual([e["browserTiming"]["firstDrawnFrame"] for e in report["actions"]], frames)
+                    self.assertEqual([e["browserTiming"]["pageFrameOffset"] for e in report["actions"]], [offset] * 5)
+                    if in_flight is not None:
+                        self.assertEqual(report["actions"][0]["browserTiming"]["inFlightPageFrames"], [in_flight])
+                        self.assertEqual(report["actions"][0]["frameId"], "web-frame-42")
+                self.assertEqual(cli.call_count, 6)
+                self.assertEqual(page.evaluate.call_count, 3)
