@@ -8,6 +8,7 @@ interface ListProps<T> {
   items: readonly T[];
   selected: T | undefined;
   title: (item: T) => string;
+  rowLabel?: (item: T) => string;
   keywords?: (item: T) => readonly string[];
   placeholder: string;
   fullTitles?: boolean;
@@ -20,6 +21,14 @@ interface ListProps<T> {
 
 const PAGE_SIZE = 4;
 const ROW_HEIGHT = 54;
+
+export function compactListTitle(title: string, prefix = "") {
+  const letters = Array.from(title);
+  const room = 38 - Array.from(prefix).length;
+  if (letters.length <= room) return prefix + title;
+  // A disambiguated path needs the filename at the end, not the repeated directory.
+  return prefix ? prefix + "…" + letters.slice(1 - room).join("") : letters.slice(0, room - 1).join("") + "…";
+}
 
 export function FilterSummary(props: { id: string; count: number; onClear: () => void }) {
   return (
@@ -70,10 +79,9 @@ export function WorkList<T>(props: ListProps<T>) {
   function label(index: number) {
     const item = props.items[index];
     if (item === undefined) return "";
+    if (props.rowLabel) return props.rowLabel(item);
     const title = props.title(item);
-    if (props.fullTitles) return title;
-    const letters = Array.from(title);
-    return letters.length > 38 ? letters.slice(0, 37).join("") + "…" : title;
+    return props.fullTitles ? title : compactListTitle(title);
   }
   function choose(index: number) {
     const item = props.items[index];

@@ -4,6 +4,7 @@ import { start, Heading, Action, theme } from "./app.tsx";
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { WorkList } from "./work-list.tsx";
 import { ImageTags } from "./image-tags.tsx";
+import { imageTitles } from "./image-titles.ts";
 import { MediaFeedback, MediaImport, RemoveItem } from "./media-workspace.tsx";
 import { createCursor, createImportCursor, createRemoval, publicMediaReceipt } from "./media-selection.ts";
 
@@ -111,17 +112,13 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     return name ? group.filter(entry => entry.collections?.includes(name)) : group;
   }
   const visible = createMemo(() => collectionItems(collection()));
-  const duplicateNames = createMemo(() => {
-    const seen = new Set<string>();
-    const duplicates = new Set<string>();
-    for (const { name } of visible()) {
-      if (seen.has(name)) duplicates.add(name);
-      seen.add(name);
-    }
-    return duplicates;
-  });
+  const titles = createMemo(() => imageTitles(visible()));
   const images = createCursor(visible, image => image.id, () => state().selected);
   const item = images.item;
+  const description = () => {
+    const image = item();
+    return image && (titles().get(image.id)?.detail ?? image.name);
+  };
   // Keep the same controls across thumbnail refreshes, but retire both the
   // listener and its confirmation when the displayed image or candidate changes.
   const displayedId = createMemo(() => item()?.id);
@@ -271,7 +268,7 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
         <row id="image-desk" gap={18} align="start" minWidth={0} flexWrap={true}>
           <column width={388} flexGrow={4} flexShrink={1} minWidth={236} gap={12}>
             <row width="full" minWidth={0} justify="between" align="center" flexWrap={true} gap={8}>
-              <label id="image-name" fontWeight="semibold" fontSize={19} color={theme().ink}>{item()?.name}</label>
+              <label id="image-name" fontWeight="semibold" fontSize={19} color={theme().ink}>{description()}</label>
               <Action id="image-export" primary onClick={() => request("images_export", { id: item()?.id })}>Export PNG</Action>
               <Show when={shareKey()} keyed>{key => (
                 <Show when={shareSelection()?.requestId} keyed fallback={
@@ -351,13 +348,13 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
             <Show when={removal()} keyed>
               {current => (
                 <RemoveItem id="image" removal={current} label="Remove image"
-                  warning={"Remove edits and library copy of " + item()?.name + "? The original in Home stays."} />
+                  warning={"Remove edits and library copy of " + description() + "? The original in Home stays."} />
               )}
             </Show>
             <Show when={images.count() > 1}>
               <WorkList id="image" items={visible()} selected={item()}
-                title={(entry: ImageItem) => duplicateNames().has(entry.name) && entry.meta
-                  ? entry.meta + " · " + entry.name : entry.name}
+                title={(entry: ImageItem) => titles().get(entry.id)?.search ?? entry.name}
+                rowLabel={entry => titles().get(entry.id)?.row ?? entry.name}
                 keywords={(entry: ImageItem) => [entry.meta ?? "", ...entry.tags, ...(entry.collections ?? [])]}
                 placeholder="Filename, metadata, tag or collection" onPick={choose} />
             </Show>
