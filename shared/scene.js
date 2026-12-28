@@ -232,6 +232,7 @@ function toEasing(easing){
   return "ease_out";
 }
 export function registerMotionIdentity(node,opts={}){
+  if (node?._sceneToken && node._sceneToken !== sceneToken) return;
   const nid=typeof node==="number"?node:node?.id??null;
   const elementId=String(opts.elementId??node?.attrs?.id??(nid?`node-${nid}`:"root"));
   record(["motion",nid,{
@@ -241,6 +242,7 @@ export function registerMotionIdentity(node,opts={}){
   }]);
 }
 export function emitMotion(node,opts={}){
+  if (node?._sceneToken && node._sceneToken !== sceneToken) return;
   const nid=typeof node==="number"?node:node?.id??null;
   const trackId=String(opts.trackId??opts.track_id??`track-${nid??"global"}-${normalizeMotionChannel(opts.channel??opts.property)}`);
   const actionOp=opts.actionOp??opts.action;

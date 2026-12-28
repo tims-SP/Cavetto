@@ -3,7 +3,7 @@ import fs from "node:fs";
 import assert from "node:assert/strict";
 import {resetScene,makeNode,attach,detach,changeText,setAttr,
   setListener,swapListener,dispatchEvent,dispatchHostEvent,flush,findById,findByNumericId,
-  emitMotion,emitSharedTransition,registerMotionGroup,registerSharedElement,evictMotionElement,nextGeneration} from "../shared/scene.js";
+  emitMotion,emitSharedTransition,registerMotionIdentity,registerMotionGroup,registerSharedElement,evictMotionElement,nextGeneration} from "../shared/scene.js";
 const root=resetScene(),n=makeNode("element","label"),text=makeNode("text","","A");
 setAttr(n,"id","probe");attach(root,n);attach(n,text);changeText(text,"B");
 emitMotion(n,{trackId:"probe-fade",channel:"opacity",from:0,to:1,spring:"snappy"});
@@ -200,6 +200,36 @@ for(const kind of ["input","textarea"]){
   assert.deepEqual(flush(),[["remove",panel.id,action.id],["insert",root.id,action.id,null]]);
   const next=resetScene();
   assert.throws(()=>attach(next,panel),/another Scene/);
+}
+
+// A retained ref must not register, start or cancel motion on a reused ID.
+{
+  const previous = resetScene();
+  const stale = makeNode("element", "panel");
+  attach(previous, stale);
+  flush();
+  const scene = resetScene();
+  const current = makeNode("element", "panel");
+  assert.equal(current.id, stale.id);
+  const animate = owner => {
+    registerMotionIdentity(owner, { elementId: "panel" });
+    emitMotion(owner, { elementId: "panel", trackId: "fade" });
+    emitMotion(owner, { trackId: "fade", action: "cancel" });
+  };
+  const commands = () => flush().filter(([op]) => op === "motion").map(([, id, command]) => [id, command.op]);
+  const expected = ["register_identity", "submit_track", "control_track"].map(op => [current.id, op]);
+  animate(stale);
+  attach(scene, current);
+  assert.deepEqual(commands(), [], "old refs cannot queue motion for a new Scene");
+  animate(stale);
+  assert.deepEqual(commands(), [], "old refs cannot control the replacement node");
+  animate(current.id);
+  assert.deepEqual(commands(), expected, "numeric references still address the current Scene");
+  detach(current);
+  flush();
+  animate(current);
+  attach(scene, current);
+  assert.deepEqual(commands(), expected, "same-Scene refs can bind before reattachment");
 }
 
 // A cached group follows its panel, not the lifetime of the JavaScript VM.
