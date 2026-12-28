@@ -184,12 +184,35 @@ for (const rejected of [
     const resumed = merge(repeatedResult, frame(next, b), reviewRows(next, b));
     assert.equal(resumed.reviewRequests?.get("a")?.requestId, "new-request");
     assert.equal(merge(resumed, frame(success(next, 4, "Retry"), b)).committedSources?.size, 1);
+    // Old progress and review can arrive together after a retry has started.
+    for (const prior of [gap, reset]) {
+      const retrying = merge(prior, frame(next, b), reviewRows(next, b));
+      const stale = merge(retrying, frame(interrupted, b), activeReview);
+      const ignored = merge(stale, recovered);
+      const stored = readSubscriptionCache(consent, ignored, idle, port);
+      assert.deepEqual([writeAttempts, writes], [4, 3], "retired progress cannot displace the active retry");
+      assert.equal(stored.get("a")?.revision, 3);
+      assert.equal(stored.get("b")?.articles[0]?.pages[0], "Source B body");
+      assert.equal(ignored.reviewRequests?.get("a")?.requestId, next.requestId);
+      const delivered = merge(ignored, frame(success(next, 4, "Current retry"), b));
+      assert.equal(delivered.committedSources?.size, 1);
+      assert.equal(delivered.sources[0]?.articles[0]?.pages[0], "Current retry");
+    }
     const started = merge(late, frame(next, b), reviewRows(next, b));
     const done = merge(started, frame(success(next, 4, "New request"), b));
     assert.equal(done.committedSources?.size, 1);
     assert.equal(done.sources[0]?.articles[0]?.pages[0], "New request");
   }
 }
+const denied = new Map(idle);
+denied.set(a.sourceId, {sourceId: a.sourceId, url: a.url, phase: "declined"});
+for (const peer of [b, brokenPeer]) {
+  const afterDecline = merge(inFlight, frame(a, peer), denied);
+  const declinedReplay = merge(afterDecline, frame(interrupted, b), activeReview);
+  readSubscriptionCache(consent, merge(declinedReplay, recovered), idle, port);
+  assert.deepEqual([writeAttempts, writes], [4, 3], "a declined review cannot revive the previous request");
+}
+
 for (const foreign of [{...interrupted, requestId: "foreign"}, {...interrupted, url: b.url}]) {
   const gap = merge(inFlight, frame({...foreign, refresh: "failed"}, brokenPeer), activeReview);
   const retried = merge(gap, frame(interrupted, b), activeReview);
@@ -231,6 +254,21 @@ const legacyRequest: OnlineSubscriptionSource = {...active(aDone, "legacy"), aut
 const live = legacy(undefined, legacyRequest);
 const withdrawn = legacy(live, {...legacyRequest, requestId: "other", refresh: "cancelled", authorization: "unauthorized"});
 assert.equal(withdrawn.sources[0]?.authorization, "unauthorized");
+const legacyGap = (row: OnlineSubscriptionSource) =>
+  mergeOnlineSubscriptions(live, {available: true, sources: [row, brokenPeer]}, retired);
+assert.equal(legacyGap(replacement).sources[0]?.authorization, "authorized", "a foreign URL cannot revoke a grant");
+for (const denied of [withdrawn, legacy(live, a), legacyGap(a)]) {
+  assert.equal(denied.sources[0]?.authorization, "unauthorized");
+  const replay = legacy(denied, legacyRequest);
+  const late = legacy(replay, success(legacyRequest, 2, "Revoked bytes"));
+  assert.equal(late.sources[0]?.authorization, "unauthorized");
+  assert.deepEqual(contents(late), contents(live));
+  const review = legacy(late, {...a, authorization: "reviewing", reviewId: "new-review"});
+  const allowed = legacy(review, {...a, authorization: "authorized"});
+  const next = {...legacyRequest, requestId: "next-legacy"};
+  const done = legacy(legacy(allowed, next), success(next, 2, "After approval"));
+  assert.equal(done.sources[0]?.articles[0]?.pages[0], "After approval");
+}
 for (const refresh of ["failed", "cancelled"] as const) {
   const terminal = {...success(legacyRequest, 2, "Uncommitted"), refresh};
   const late = legacy(withdrawn, terminal);

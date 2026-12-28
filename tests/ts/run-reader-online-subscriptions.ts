@@ -188,6 +188,22 @@ function checkResourceReviewResults() {
   show({...retry, refresh: "cancelled"}, b, idleA, idleB);
   assert.equal(text(prefix + "refresh-state"), "Refresh cancelled");
 
+  // The previous failed refresh must not replace an in-flight retry, even
+  // when its old review and progress are redelivered together.
+  const restarted = {...pendingB, requestId: "request-b-retry"};
+  const reviewingRetry = {...refreshingB, requestId: restarted.requestId};
+  show(committedA, restarted, idleA, reviewingRetry);
+  show(committedA, pendingB, idleA, refreshingB);
+  show(committedA, {...pendingB, refresh: "succeeded", revision: 9,
+    articles: [{id: "same", title: "B", pages: ["Replayed B"]}]}, idleA, idleB);
+  click("reader-online-south-read-saved");
+  assert.equal(text("reader-online-article-body"), "B saved");
+  assert.equal(text("reader-online-south-refresh-state"), "Refreshing…");
+  show(committedA, {...restarted, refresh: "failed"}, idleA, idleB);
+  assert.equal(text("reader-online-south-refresh-state"), "Refresh failed");
+  click(prefix + "read-saved");
+  assert.equal(text("reader-online-article-body"), "A committed");
+
   // South was read but never paged. New stories arriving ahead of that
   // first article must not change what the reader returns to.
   const refresh = {...pendingB, requestId:"south-reordered"};
@@ -412,6 +428,14 @@ update({...cached, authorization: "authorized"}, true);
 assert.match(text("reader-online-unavailable"), /unavailable/);
 assert.ok(!find(prefix + "refresh"), "legacy authorization cannot enable ordinary refresh");
 click(prefix + "refresh");
+assert.equal(text("reader-online-article-body"), "Cached page");
+
+const oldGrant: OnlineSubscriptionSource = {...authorized, refresh: "refreshing", requestId: "old-grant"};
+update(oldGrant);
+update({...cached, refresh: "cancelled", requestId: "unrelated"});
+update(oldGrant);
+update({...oldGrant, refresh: "succeeded", revision: 2,
+  articles: [{...offline[0]!, pages: ["Revoked response"]}]});
 assert.equal(text("reader-online-article-body"), "Cached page");
 
 const secondCached: OnlineSubscriptionSource = {
