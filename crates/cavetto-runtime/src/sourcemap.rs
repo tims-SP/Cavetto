@@ -794,7 +794,10 @@ mod tests {
         let matches = by_node["matches"].as_array().unwrap();
         assert_eq!(matches.len(), 1);
         let owners = matches[0]["components"].as_array().unwrap();
-        assert_eq!(matches[0]["projectSource"], json!({"path":"src/main.tsx","line":51,"ownerIndex":0}));
+        assert_eq!(
+            matches[0]["projectSource"],
+            json!({"path":"src/main.tsx","line":51,"ownerIndex":0})
+        );
         assert_eq!(owners.len(), 3);
         assert_eq!(owners[0]["component_name"], "Show");
         assert_eq!(owners[0]["node_ids"], json!([2]));
@@ -1085,6 +1088,46 @@ mod tests {
         map["sources"] = json!(vec!["file"; 5000]);
         map["sourceRoot"] = json!("x".repeat(4000));
         assert!(ParsedSourceMap::parse_json(&map.to_string(), "rev", None).is_err());
+    }
+
+    #[test]
+    fn rejected_maps_preserve_the_live_mapping_and_its_owner_at_the_byte_limit() {
+        let mut raw = json!({
+            "version": 3, "sources": ["src/汉.tsx"], "mappings": "AAAA"
+        })
+        .to_string();
+        // Trailing whitespace is valid JSON. Only the byte count changes.
+        raw.push_str(&" ".repeat((16 << 20) - raw.len()));
+        let reg = SourceLookupRegistry::new();
+        reg.load_sourcemap(&raw, "live", None).unwrap();
+        let owner = ComponentOwnershipEntry {
+            generated_line: Some(1),
+            source_file: None,
+            source_line: None,
+            source_column: None,
+            ..component("Save", None, &[2], 1)
+        };
+        reg.sync_ownership("live", vec![owner]);
+        let mut scene = Scene::default();
+        scene
+            .apply_batch(&[
+                json!(["create", 1, "fragment", "", ""]),
+                json!(["create", 2, "element", "button", ""]),
+                json!(["insert", 1, 2, null]),
+            ])
+            .unwrap();
+        let bounds = BTreeMap::new();
+        let lookup = || reg.lookup_by_node("live", &scene, &bounds, Some(2), None);
+        let live = lookup();
+        assert_eq!(live["status"], "resolved");
+        let mounted = &live["matches"][0]["components"][0];
+        assert_eq!(mounted["instance_id"], "Save");
+        assert_eq!(mounted["source_file"], "src/汉.tsx");
+        raw.push(' ');
+        for invalid in [raw.as_str(), "{"] {
+            assert!(reg.load_sourcemap(invalid, "other", None).is_err());
+            assert_eq!(lookup(), live);
+        }
     }
 
     #[test]
