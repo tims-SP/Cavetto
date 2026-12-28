@@ -19,6 +19,7 @@ SCOPES = (
     ("ts.reader-subscriptions", "apps/foundation/reader-online-subscriptions.ts", "并发订阅更新失败或乱序时的列表一致性"),
     ("ts.reader-body-selection", "apps/foundation/source-excerpt.ts", "多字节文本、选区边界及切换阅读项后清空选区"),
     ("ts.foundation-images-search", "apps/foundation/images.tsx", "搜索、过滤与图片预览切换时选中项是否仍有效"),
+    ("ts.foundation-image-tags", "apps/foundation/image-tags.tsx", "图片标签保存时的重复点击、失败重试和切换图片后的草稿归属"),
     ("ts.foundation-images-selection", "apps/foundation/media-selection.ts", "图片范围多选后列表重排和选择锚点失效"),
     ("image_gallery", "tools/e2e/run-image-gallery.py", "跨越驻留上限后核对虚拟列表往返滚动的可见区和完整缩略图"),
     ("project_sources", "tools/e2e/run-project-sources.py", "SDK 面板卸载、隐藏时更新与恢复后的双向源码归属"),
