@@ -278,3 +278,147 @@ test("controller loss cancels preparation before the browser finishes releasing 
   await assert.rejects(running, /Preview controller closed/);
   assert.deepEqual(events, ["state", "source"]);
 });
+
+// Use the real frame callback, snapshot packaging and delivery queue. Advance
+// only the browser timer and the bridge acknowledgement, never the wall clock.
+const telemetry = new vm.Script([
+  section("let bridgeBatchQueue =", "let inspectorOpen ="),
+  section("function recordHostError(", "function escapeHtml("),
+  section("function hasPendingTelemetry(", "// Private recording is armed"),
+  section("function previewHostOnFrame(", "function callWorker("),
+].join("\n"), { filename: "cavetto-web-runtime.js" });
+
+function framePublisher() {
+  const timers = new Map(), sent = [], replies = [], errors = [];
+  const snapshot = { frameSeq: 0, sceneRevision: 0, boundsByNode: { root: {} } };
+  let snapshots = 0;
+  const page = {
+    window: {}, navigator: {}, bundleUrl: "fixture", controllerId: "owner", bridgeEngine: "worker",
+    startupFailed: false, startupPanel: {}, runtimeWorker: null, performance: { now: () => 1 },
+    inspectorOpen: false, latestInspectorData: null,
+    AbortSignal, activeRenderer: () => "cpu", inputCanvas: () => null, updatePreviewHud() {},
+    showHostErrorBanner(message) { errors.push(message); },
+    frameSnapshot() { snapshots++; return snapshot; },
+    setTimeout(fn, ms) { timers.set(fn, ms); return fn; }, clearTimeout(fn) { timers.delete(fn); },
+    async controllerRequest(path, { body }) {
+      assert.equal(path, "/bridge/telemetry");
+      sent.push(body);
+      if (replies.length) await replies.shift();
+    },
+  };
+  telemetry.runInNewContext(page);
+  return {
+    page, sent, errors, snapshots: () => snapshots,
+    paint(frame) {
+      snapshot.frameSeq = snapshot.sceneRevision = frame;
+      page.previewHostOnFrame(frame, frame, true);
+    },
+    hold() {
+      const ack = Promise.withResolvers();
+      replies.push(ack.promise);
+      return ack;
+    },
+    fire(delay) {
+      assert.deepEqual([...timers.values()], [delay]);
+      const [run] = timers.keys();
+      timers.delete(run);
+      return run();
+    },
+  };
+}
+
+test("an acknowledged first frame makes its scheduled flush idle but explicit refresh still works", async () => {
+  const p = framePublisher();
+  p.paint(1);
+  await p.page.pushTelemetryNow();
+  await p.fire(30);
+  assert.equal(p.snapshots(), 1);
+  assert.equal(p.sent.length, 1);
+  await p.page.pushTelemetryNow();
+  assert.equal(p.snapshots(), 2);
+  assert.deepEqual(p.sent.map(body => JSON.parse(body).telemetrySeq), [1, 2]);
+});
+
+test("a newer frame or an error on the same frame still reaches the bridge", async () => {
+  const p = framePublisher();
+  p.paint(1);
+  await p.page.pushTelemetryNow();
+  p.paint(2);
+  await p.fire(30);
+  p.page.recordHostError({ source: "rune", message: "test error" });
+  await p.fire(30);
+  assert.deepEqual(p.sent.map(body => JSON.parse(body).frameSeq), [1, 2, 2]);
+  assert.equal(JSON.parse(p.sent[2]).hostErrors[0].message, "test error");
+});
+
+async function loseAck(p) {
+  const dropped = p.hold();
+  const sending = p.fire(30);
+  dropped.reject(Error("lost acknowledgement"));
+  await sending;
+  assert.match(p.errors.at(-1), /lost acknowledgement/);
+}
+
+test("a background retry sends only the original bytes and preserves exponential backoff", async () => {
+  const p = framePublisher();
+  let inspections = 0;
+  p.page.inspectorOpen = true;
+  p.page.refreshPreviewInspector = async () => { inspections++; };
+  p.paint(1);
+  await loseAck(p);
+  const dropped = p.hold();
+  const sending = p.fire(250);
+  dropped.reject(Error("dropped again"));
+  await sending;
+  await p.fire(500);
+  assert.deepEqual(p.sent, [p.sent[0], p.sent[0], p.sent[0]]);
+  assert.equal(p.snapshots(), 1);
+  assert.equal(inspections, 1, "the visible inspector refreshes after acknowledgement");
+});
+
+test("an old frame timer cannot shorten retry delay or duplicate a frame queued during retry", async () => {
+  const p = framePublisher();
+  p.paint(1);
+  const dropped = p.hold();
+  const sending = p.page.pushTelemetryNow();
+  dropped.reject(Error("lost explicit ack"));
+  await assert.rejects(sending, /lost explicit ack/);
+  const ack = p.hold();
+  const retry = p.fire(250);
+  p.paint(2);
+  // Until the retry is acknowledged, a new frame also uses the backoff.
+  const scheduled = p.fire(250);
+  ack.resolve();
+  await Promise.all([retry, scheduled]);
+  assert.equal(p.sent[0], p.sent[1]);
+  assert.deepEqual(p.sent.map(body => JSON.parse(body).frameSeq), [1, 1, 2]);
+  assert.equal(p.snapshots(), 2);
+});
+
+test("explicit refresh during a pending retry still obtains one fresh snapshot", async () => {
+  const p = framePublisher();
+  p.paint(1);
+  await loseAck(p);
+  const ack = p.hold();
+  const retry = p.fire(250);
+  const explicit = p.page.pushTelemetryNow();
+  ack.resolve();
+  await Promise.all([retry, explicit]);
+  assert.equal(p.sent[0], p.sent[1]);
+  assert.deepEqual(p.sent.map(body => JSON.parse(body).telemetrySeq), [1, 1, 2]);
+  assert.equal(p.snapshots(), 2);
+});
+
+test("a late acknowledgement after controller release cannot publish a queued frame", async () => {
+  const p = framePublisher();
+  p.paint(1);
+  await loseAck(p);
+  const ack = p.hold();
+  const retry = p.fire(250);
+  p.page.controllerId = undefined;
+  p.paint(2);
+  ack.resolve();
+  await retry;
+  assert.equal(p.snapshots(), 1);
+  assert.deepEqual(p.sent, [p.sent[0], p.sent[0]]);
+});

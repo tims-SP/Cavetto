@@ -422,12 +422,14 @@ function hasPendingTelemetry() {
 
 function flushTelemetrySoon() {
   if (!controllerId || telemetryTimer) return;
+  const owner = controllerId;
   telemetryTimer = setTimeout(async () => {
     telemetryTimer = null;
     try {
-      await pushTelemetryNow();
+      // An explicit flush can acknowledge the frame before this timer runs.
+      await pushTelemetryNow(() => controllerId === owner && hasPendingTelemetry());
     } catch (error) {
-      if (controllerId) showHostErrorBanner("Web Preview could not synchronize with the host. " + error.message);
+      if (controllerId === owner) showHostErrorBanner("Web Preview could not synchronize with the host. " + error.message);
     }
   }, Math.max(30, retryDelay));
 }
@@ -519,26 +521,38 @@ async function deliverTelemetry() {
   retryDelay = 0;
 }
 
-async function doPushTelemetryOnce() {
-  if (retryDelivery) await deliverTelemetry();
-  await deliverTelemetry();
-  if (inspectorOpen) {
+async function doPushTelemetryOnce(shouldRefresh) {
+  const owner = controllerId;
+  let refreshed = true;
+  if (retryDelivery) {
+    await deliverTelemetry();
+    // Replaying the original bytes can satisfy a scheduled flush on its own.
+    refreshed = !shouldRefresh || shouldRefresh();
+  }
+  if (refreshed) await deliverTelemetry();
+  if (inspectorOpen && controllerId === owner) {
     refreshPreviewInspector().catch(() => {});
   }
+  return refreshed;
 }
 
-async function pushTelemetryNow() {
+async function pushTelemetryNow(shouldRefresh) {
   // A command only needs its own state published. A later animation frame
   // must not keep it waiting for an idle renderer. If a send is in progress,
   // wait for that send and join (or start) one covering our pending state.
   if (activeFlushPromise) {
-    await activeFlushPromise;
+    const refreshed = await activeFlushPromise;
     if (activeFlushPromise) return activeFlushPromise;
-    if (!hasPendingTelemetry()) return;
+    // Joining a replay alone cannot satisfy an explicit refresh.
+    if (refreshed && !hasPendingTelemetry()) return;
   }
-  const run = doPushTelemetryOnce()
+  if (shouldRefresh && !shouldRefresh()) return;
+  const run = doPushTelemetryOnce(shouldRefresh)
     .catch(error => {
       retryDelay = Math.min(3000, Math.max(250, 2 * retryDelay));
+      // Replace any pre-failure frame timer with the normal retry delay.
+      clearTimeout(telemetryTimer);
+      telemetryTimer = null;
       throw error;
     })
     .finally(() => {
