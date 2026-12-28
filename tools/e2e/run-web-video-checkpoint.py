@@ -8,11 +8,14 @@ import argparse
 import json
 from pathlib import Path
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+from package_web import MODULES
 
 SETUP = """
 async engine => {
@@ -70,8 +73,7 @@ def check(browser, engine, fixture):
         else:
             route.abort()
 
-    modules = {f"platforms/web/cavetto-{name}.js"
-               for name in ("foundation", "video", "video-static", "video-worker", "wasi")}
+    modules = {f"platforms/web/cavetto-{name}.js" for name in MODULES}
     page = browser.new_page()
     page.route("**/*", serve)
     page.goto("http://127.0.0.1:18876/")
