@@ -8,11 +8,16 @@ const a = { id: "a", name: "a.mp4", title: "A" };
 const b = { id: "b", name: "b.mp4", title: "B" };
 function open() {
   const nodes = new Map<string, number>();
+  const texts = new Map<number, string>();
+  let timeNode: number | undefined;
   const scene = vm.createContext({
     console, queueMicrotask, setTimeout, clearTimeout, performance,
     cavettoEmit(batch: string) {
-      for (const [op, node, attr, value] of JSON.parse(batch)) {
+      for (const [op, node, attr, value, text] of JSON.parse(batch)) {
         if (op === "attr" && attr === "id") nodes.set(value, node);
+        if (op === "insert" && node === nodes.get("video-position")) timeNode = attr;
+        if (op === "create" && attr === "text") texts.set(node, text);
+        if (op === "text") texts.set(node, attr);
       }
     },
   });
@@ -28,6 +33,7 @@ function open() {
     } });
   }
   function show(current: string | null, extra?: object) {
+    texts.clear();
     queue(current, extra);
     assert.equal(drain(), null);
   }
@@ -40,7 +46,11 @@ function open() {
     assert.ok(target, id);
     return target;
   }
-  return { show, queue, click, node };
+  function rendered(text: string) {
+    assert.ok(timeNode, "video-position text node");
+    assert.equal(texts.get(timeNode), text);
+  }
+  return { show, queue, click, node, rendered };
 }
 
 const video = open();
@@ -321,3 +331,29 @@ for (const playing of [false, true]) {
   assert.equal(player.node("video-back"), back);
 }
 console.log("VIDEO_RETURN_TARGET_OK");
+
+// Replay the exact requested offset as a saved, inactive movie would.
+const stepper = open();
+stepper.show(a.id, { position: 16.15 });
+stepper.rendered("16.2s · Paused");
+const back = 16.15 - 10;
+stepper.click("video-back", { action: "video_seek", position: back });
+stepper.show(a.id, { position: back });
+stepper.rendered("6.2s · Paused");
+stepper.click("video-forward", { action: "video_seek", position: back + 10 });
+stepper.show(a.id, { position: back + 10 });
+stepper.rendered("16.2s · Paused");
+stepper.show(a.id, { position: 6.149999 });
+stepper.rendered("6.1s · Paused");
+stepper.show(a.id, { position: 6.150001, playing: true });
+stepper.rendered("6.2s · Playing");
+stepper.show(a.id, { position: 6.150001 });
+stepper.rendered("6.2s · Paused");
+stepper.click("video-back", { action: "video_seek", position: 0 });
+stepper.show(a.id, { position: 0 });
+stepper.rendered("0.0s · Paused");
+stepper.show(a.id, { position: 86399.95 });
+stepper.click("video-forward", { action: "video_seek", position: 86400 });
+stepper.show(a.id, { position: 86400, playing: true });
+stepper.rendered("86400.0s · Playing");
+console.log("VIDEO_STEP_LABEL_OK");

@@ -79,9 +79,13 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
     return !!video && canPlay() && !playing && !transition() && !(playback === "local" && surface)
       && available?.includes(video.name) === false;
   };
-  // Round once to tenths so adding ten seconds preserves the displayed
-  // fraction even at half-tenth frame boundaries (6.15s and 16.15s).
-  const clock = () => (Math.round(state().position * 10) / 10).toFixed(1);
+  // A ten-second step can carry the rounding error of the larger value
+  // across a half-tenth boundary. Correct only the label, never the seek.
+  const clock = () => {
+    const position = state().position;
+    const tolerance = Number.EPSILON * (position + 10);
+    return (Math.round((position + tolerance) * 10) / 10).toFixed(1);
+  };
   const playbackStatus = () => canPlay()
     ? transition() || (state().playing ? "Playing" : "Paused")
     : state().unavailable_reason || "Playback unavailable on this host";
