@@ -352,7 +352,7 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
               )}
             </Show>
             <Show when={images.count() > 1}>
-              <WorkList id="image" items={visible()} selected={item()}
+              <WorkList id="image" items={visible()} selected={item()} itemKey={entry => entry.id}
                 title={(entry: ImageItem) => titles().get(entry.id)?.search ?? entry.name}
                 rowLabel={entry => titles().get(entry.id)?.row ?? entry.name}
                 keywords={(entry: ImageItem) => [entry.meta ?? "", ...entry.tags, ...(entry.collections ?? [])]}

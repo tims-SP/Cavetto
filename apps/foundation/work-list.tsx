@@ -7,6 +7,7 @@ interface ListProps<T> {
   id: string;
   items: readonly T[];
   selected: T | undefined;
+  itemKey?: (item: T) => string;
   title: (item: T) => string;
   rowLabel?: (item: T) => string;
   keywords?: (item: T) => readonly string[];
@@ -83,9 +84,16 @@ export function WorkList<T>(props: ListProps<T>) {
     const title = props.title(item);
     return props.fullTitles ? title : compactListTitle(title);
   }
-  function choose(index: number) {
+  // The public row ID follows its index. Retire the listener if that slot changes owners.
+  function pickKey(index: number) {
+    if (index === selected()) return;
+    if (!props.itemKey) return "pick";
     const item = props.items[index];
-    if (item === undefined || !rows().includes(index)) return;
+    return item === undefined ? undefined : `pick-${props.itemKey(item)}`;
+  }
+  function choose(index: number, key: string) {
+    const item = props.items[index];
+    if (item === undefined || !rows().includes(index) || pickKey(index) !== key) return;
     setPage(undefined);
     props.onPick(item, index);
   }
@@ -93,16 +101,18 @@ export function WorkList<T>(props: ListProps<T>) {
     return (
       <For each={rows()}>
         {(index: number) => (
-          <Show when={index === selected()} fallback={
-            <Action id={props.id + "-pick-" + index} fullWidth quiet onClick={() => choose(index)}>
-              {label(index)}
-            </Action>
-          }>
+          <Show when={pickKey(index)} keyed fallback={
             <row align="center" minWidth={0} width="full" background={theme().surface} radius={9} gap={8} padding={9}>
               <panel width={3} height={20} radius={2} flexShrink={0} background={theme().ink} />
               <label id={props.id + "-selected"} flex={1} flexShrink={1} minWidth={0} fontSize={14}
                 fontWeight="semibold" color={theme().ink}>{label(index)}</label>
             </row>
+          }>
+            {key => (
+              <Action id={props.id + "-pick-" + index} fullWidth quiet onClick={() => choose(index, key)}>
+                {label(index)}
+              </Action>
+            )}
           </Show>
         )}
       </For>

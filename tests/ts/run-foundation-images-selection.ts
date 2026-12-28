@@ -238,3 +238,25 @@ click("image-export", { action: "images_export", id: a.id });
 click("image-next", { action: "images_select", id: b.id });
 assert.deepEqual(warnings, []);
 console.log("Images retained the opened preview after the last collection membership was removed");
+
+// A row keeps its public index across filtering. A queued click still belongs to the old image.
+const near = { ...image("near"), favorite: true };
+const middle = image("middle");
+const far = { ...image("far"), favorite: true };
+load([near, middle, far], near.id);
+const oldMiddle = node("image-pick-1");
+load([{ ...near }, { ...middle, meta: "updated" }, { ...far }], near.id);
+assert.equal(node("image-pick-1"), oldMiddle, "a metadata refresh keeps the same mounted image");
+click("image-favorites");
+click("image-pick-1", null, oldMiddle);
+click("image-export", { action: "images_export", id: near.id });
+click("image-pick-1", { action: "images_select", id: far.id });
+load([near, middle, far], far.id);
+click("image-favorites", { action: "images_select", id: near.id });
+click("image-pick-1", null, oldMiddle);
+const newMiddle = node("image-pick-1");
+load([near, far, middle], near.id);
+click("image-pick-1", null, newMiddle);
+click("image-pick-2", { action: "images_select", id: middle.id });
+assert.deepEqual(warnings, []);
+console.log("Images retire replaced row listeners across filters and reordering");
