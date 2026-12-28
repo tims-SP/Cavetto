@@ -23,6 +23,7 @@ if sys.platform == "linux":
         import video_window
         from package_core import verified_bundle
         installed = importlib.import_module("run-linux-desktop")
+        upgrade = importlib.import_module("run-portable-upgrade")
 
 
 @unittest.skipUnless(sys.platform == "linux", "Linux desktop packaging")
@@ -37,6 +38,33 @@ class LinuxDesktopPackageTests(unittest.TestCase):
         path.parent.mkdir(exist_ok=True, parents=True)
         path.write_bytes(data)
         return path
+
+    def test_interrupted_first_copy_cannot_publish_even_a_dangling_launcher(self):
+        local = self.root / ".local"
+        base = local / "lib/cavetto-desktop"
+        profile = local / "share/cavetto"
+        self.file(".local/lib/cavetto-desktop/.stage-test/payload/cavetto", b"partial")
+        upgrade.require_unpublished(self.root, profile)
+        for path in (base / "current", base / "previous", local / "bin/cavetto",
+                     local / "bin/cavetto-manage", local / packages.ENTRY, local / packages.ICON, profile):
+            with self.subTest(path=path):
+                path.parent.mkdir(exist_ok=True, parents=True)
+                path.symlink_to("missing")
+                with self.assertRaisesRegex(AssertionError, "First install"):
+                    upgrade.require_unpublished(self.root, profile)
+                self.assertTrue(path.is_symlink())
+                path.unlink()
+
+    def test_interrupted_copy_retry_cannot_leave_a_stage_or_dangling_pointer(self):
+        upgrade.require_staging_cleared(self.root)
+        marker = self.root / ".preparing-v1"
+        marker.symlink_to(".stage-missing")
+        with self.assertRaisesRegex(AssertionError, "staging"):
+            upgrade.require_staging_cleared(self.root)
+        marker.unlink()
+        (self.root / ".stage-test").mkdir()
+        with self.assertRaisesRegex(AssertionError, "staging"):
+            upgrade.require_staging_cleared(self.root)
 
     def test_video_probe_rejects_clipping_icons_empty_interiors_and_wrong_window_size(self):
         image = Image.new("RGB", (960, 680))

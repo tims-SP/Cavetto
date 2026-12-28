@@ -67,6 +67,19 @@ def interrupt(package, base, work, env):
                 child.kill()
 
 
+def require_unpublished(home, profile):
+    local = home / ".local"
+    base = local / "lib/cavetto-desktop"
+    for path in (base / "current", base / "previous", local / "bin/cavetto",
+                 local / "bin/cavetto-manage", local / packages.ENTRY, local / packages.ICON, profile):
+        require(not os.path.lexists(path), f"First install published {path.name} before completing the copy")
+
+
+def require_staging_cleared(base):
+    require(not any(base.glob(".stage-*")) and not os.path.lexists(base / ".preparing-v1"),
+            "Interrupted staging files were not removed on retry")
+
+
 def exercise(before, after, work, out, report):
     releases = [before, after]
     report["inputs"] = [
@@ -80,6 +93,19 @@ def exercise(before, after, work, out, report):
         home = Path(env["HOME"])
         base = home / ".local/lib/cavetto-desktop"
         profile = Path(env["XDG_DATA_HOME"]) / "cavetto"
+        # Only the current installer is required to support interrupted staging.
+        # Exercise it on an empty profile before installing the upgrade baseline.
+        require(not os.path.lexists(base), "Expected a fresh portable installation")
+        require_unpublished(home, profile)
+        report["first_interruption"] = interrupt(after, base, work, env)
+        require_unpublished(home, profile)
+        packages.portable(after, work, env)
+        require_staging_cleared(base)
+        packages.remove_portable(work, env)
+        require_unpublished(home, profile)
+        report["first_retry"] = new["manifest"]
+        print("Verified interrupted first install and retry", flush=True)
+
         binary, menu = packages.portable(before, work, env)
         manage = binary.with_name("cavetto-manage")
 
@@ -119,14 +145,23 @@ def exercise(before, after, work, out, report):
         report["interruption"] = interrupt(after, base, work, env)
         checkpoint("killed-during-copy", old)
         command(after / "install")
-        require(not any(base.glob(".stage-*")) and not os.path.lexists(base / ".preparing-v1"),
-                "Interrupted staging files were not removed on retry")
+        require_staging_cleared(base)
         checkpoint("retried-update", new, old)
 
         # Exercise the installed manager against missing, generated and
         # replaced launchers. All test files are inside our disposable HOME.
         require(menu.is_symlink() and menu.resolve() == (base / "current" / installer.ENTRY).resolve(),
                 "Unexpected desktop shortcut")
+        menu.unlink()
+        stale = base / "previous" / installer.ENTRY
+        require(stale.is_file(), "Missing rollback entry")
+        menu.symlink_to(stale)
+        report["stale_launcher_rejected"] = []
+        for action in ("--status", "--repair"):
+            rejected([manage, action], work, env, "Another file owns")
+            require(menu.is_symlink() and menu.readlink() == stale and menu.is_file(),
+                    "Manager changed the mismatched desktop shortcut")
+            report["stale_launcher_rejected"].append(action)
         menu.unlink()
         rejected([manage, "--status"], work, env, "--repair")
         command(manage, "--repair")
