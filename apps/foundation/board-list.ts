@@ -147,6 +147,7 @@ export class BoardList {
     const hasReadable = rows.some(row => row.canRead);
     if (!hasReadable) {
       // A withdrawn source must not leave title fragments in the search box.
+      if (this.query || !rows.length) locateSelection = true;
       this.query = "";
     }
     const searchTitles=new Map(document.entries.map(entry=>[publicId(entry),entry.kind === "article" ? (labels.get(entry.id) ?? "Article unavailable")
@@ -189,8 +190,10 @@ export class BoardList {
               if (candidate?.canRead) {this.selected=candidate.id;break;}
             }
           } else this.selected=ids.length ? ids[(position+intent.delta+ids.length)%ids.length] : undefined;
-          const matched=matching(this.query).findIndex(row=>row.id===this.selected);
-          this.offset=Math.max(0,Math.floor(matched/BOARD_PAGE_SIZE))*BOARD_PAGE_SIZE;
+          if (hasReadable) {
+            const matched=matching(this.query).findIndex(row=>row.id===this.selected);
+            this.offset=Math.max(0,Math.floor(matched/BOARD_PAGE_SIZE))*BOARD_PAGE_SIZE;
+          } else if (intent.kind === "move") locateSelection = true;
           this.advance("view");
         } else if (intent.kind === "return_previous") {
           // Only the last save request may cross pages within the current search.
@@ -226,16 +229,16 @@ export class BoardList {
       const index = matches.findIndex(row => row.id === this.selected);
       if (index >= 0) this.offset = Math.floor(index / BOARD_PAGE_SIZE) * BOARD_PAGE_SIZE;
     }
-    // A disconnected selection can still move. Keep its page for reconnect
-    // without publishing an offset into an empty result set.
-    this.offset = hasReadable ? Math.min(this.offset, Math.max(0, (pages - 1) * BOARD_PAGE_SIZE))
-      : Math.floor(position / BOARD_PAGE_SIZE) * BOARD_PAGE_SIZE;
+    // Preserve a manual page privately while disconnected. An explicit
+    // selection or a discarded filter takes precedence on reconnect.
+    if (hasReadable) this.offset = Math.min(this.offset, Math.max(0, (pages - 1) * BOARD_PAGE_SIZE));
     const offset = hasReadable ? this.offset : 0;
     const selected=rows.find(row=>row.id===this.selected);
     const result:BoardListProjection={cursor:{generation,data:this.data,view:this.view},sequence:this.sequence,total:rows.length,matched:matches.length,
       offset,pages,query:this.query,hasReadable,...(selected ? {selected} : {}),position,
       items:matches.slice(offset,offset+BOARD_PAGE_SIZE),accepted,stale};
-    this.followSelection = !hasReadable || result.items.some(row => row.id === this.selected);
+    this.followSelection = hasReadable ? result.items.some(row => row.id === this.selected)
+      : this.followSelection || locateSelection;
     const previous=matches.find(row=>row.id===this.previous && row.id!==this.selected);
     if (previous) result.previous=previous;
     if (boardByteLength(JSON.stringify(result))>VIEW_BYTES) throw new Error("Board page exceeds its projection limit");
