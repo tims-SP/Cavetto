@@ -18981,15 +18981,17 @@
         "platforms": "Linux, Web Preview, 共享 Runtime",
         "priority": "P0",
         "dependencies": [],
-        "status": "部分完成",
+        "status": "已验证",
         "requirement": "按控制者租约验证和整体解析范围、路径与卸载级别",
         "acceptance": "错误作用域、应用和路径均阻止 Host 调用；有效的旧契约保留",
         "evidence": [
           "原 storage.cleanup 对错误的 scope 类型使用 all_caches，storage.export 忽略非文本路径。",
-          "877a107 · Runtime 26 项通过，拒绝错误类型、未知字段和不完整的清理、卸载与导出参数。"
+          "877a107 · Runtime 26 项通过，拒绝错误类型、未知字段和不完整的清理、卸载与导出参数。",
+          "755197d6 · CLI 曾将 9 个无效应用 ID 和 10 个无效路径选择带入目标查找。旧 Web Preview 将两个合法的保留数据清理范围误报为 INVALID_ARGUMENT。",
+          "0fed881d · docs/evidence/rune-linux-2026-12-28/storage-control/report.json。53 组参数中 21 组合法选择进入查找，其余 32 组提前拒绝。共享 Runtime 验证无效请求零宿主调用。Linux 与 Chromium Web Preview 各用全新配置复测两轮，清理范围和 Home 保留符合约定，两个 Web 清理别名均返回 UNSUPPORTED_CAPABILITY。Linux 另两轮真实导出验证逐项路径、旧格式和混合无效选择。"
         ],
-        "limits": "Web 禁止直接导出到宿主目录",
-        "next": "核对 CLI 参数、矩阵联验和误操作不会发出请求",
+        "limits": "六行矩阵每次仅启动一个目标。实测限 Linux X11 和 Linux 上的 Chromium Web Preview，未验证其他原生宿主或静态 Web。浏览器不能直接向宿主目录导出。",
+        "next": "控制协议扩展存储指令时重跑参数矩阵，保留旧别名和无宿主调用断言。",
         "decisions": [
           "debug",
           "storage",

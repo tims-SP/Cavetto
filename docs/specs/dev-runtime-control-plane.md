@@ -137,7 +137,9 @@ cavetto-dev golden diff \
 
 目录句柄实现覆盖 Unix 和 Windows。当前 Linux 已验证本地文件操作，Windows 仅执行交叉编译检查，macOS、iOS 与 Android 的实机路径行为待验证。缺少安全文件实现时返回 `UNSUPPORTED_CAPABILITY`。详见[运行时输入校验](../../crates/cavetto-runtime/src/fixtures.rs)与[基准图操作](../../crates/cavetto-runtime/src/golden.rs)。
 
-存储操作仅作用于当前宿主，独立应用通过 [package 命令](../../crates/cavetto-dev-cli/README.md#签名与安装独立应用)管理。无选项的 `storage cleanup` 会清除所有缓存。指定 `--app` 时须配合 `--scope app_caches` 或 `--scope retained_app_sandbox`，后者仅用于明确删除卸载后保留的数据。导出用 `storage export --dest DIRECTORY`，可追加 `--paths` 以逗号分隔相对路径。未知范围、额外参数和空白应用名会被拒绝。
+存储操作仅作用于当前宿主，独立应用通过 [package 命令](../../crates/cavetto-dev-cli/README.md#签名与安装独立应用)管理。无选项的 `storage cleanup` 会清除所有缓存。指定 `--app` 时须配合 `--scope app_caches` 或 `--scope retained_app_sandbox`，后者仅用于明确删除卸载后保留的数据。Web Preview 不支持清理保留沙箱。合法的 `retained_app_sandbox` 和 `retained` 请求都返回 `UNSUPPORTED_CAPABILITY`，不会发送浏览器清理命令。
+
+`storage export --dest DIRECTORY` 可追加 `--paths`，用逗号分隔 Home 下的相对文件路径。文件名含逗号时改用 `--path`，每个文件单独指定一次。两种写法不能混用。CLI 在查找会话前拒绝未知范围、额外参数、无效应用 ID、重复或无效路径。Runtime 对直接控制请求也会检查整组选项，任何一项无效就拒绝整次请求，不调用宿主。详见 [Linux 与 Web Preview 的存储回执](../evidence/rune-linux-2026-12-28/storage-control/report.json)。
 
 ## 2. 身份、生命周期与租约围栏（`Lease`）
 
