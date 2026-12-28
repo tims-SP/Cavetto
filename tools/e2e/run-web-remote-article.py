@@ -198,8 +198,11 @@ def article(view, dav, report):
         item = confirm(view, dav, report)
     report["receiptFrame"] = item["frame"]
     receipt = report["receipt"] = json.loads(item["value"])
-    assert receipt["status"] == STATUS[dav.case], receipt
-    if dav.case == "201":
+    if dav.case == "201" and report["detachOnRead"]:
+        assert report.get("detached") and receipt == {"status": "unknown"}, receipt
+    else:
+        assert receipt["status"] == STATUS[dav.case], receipt
+    if dav.case == "201" and not report["detachOnRead"]:
         assert receipt["bytes"] == len(product.EXPORT) and receipt["sha256"] == product.DIGEST, receipt
     dav.verify()
 
@@ -216,12 +219,18 @@ def exercise(options, browser, case):
     out = options.out / case
     out.mkdir()
     dav = Destination(case)
-    report = {"case": case, "calls": dav.calls, "clicks": [], "blocked": [], "errors": []}
+    report = {"case": case, "calls": dav.calls, "clicks": [], "blocked": [], "errors": [],
+              "detachOnRead": options.detach_on_read}
 
-    def guard(route):
+    def guard(route, page):
         req = route.request
         if (req.url.startswith(origin) and "?" not in req.url and req.method in ("GET", "PUT")
                 and (dav.confirming or not req.url.startswith(origin + "dav/"))):
+            if (options.detach_on_read and req.method == "GET" and req.url.startswith(origin + "dav/")
+                    and not report.get("detached")):
+                # Lose the host slot after authorizing GET, before accepting its bytes.
+                page.locator("#files-location").evaluate("slot => slot.remove()")
+                report["detached"] = True
             return route.continue_()
         report["blocked"].append(req.method)
         route.abort()
@@ -229,9 +238,9 @@ def exercise(options, browser, case):
     def session(reopen):
         context = launch(browser, profile, origin, options.executable)
         try:
-            context.route("**/*", guard)
-            context.route_web_socket("**/*", lambda ws: (report["blocked"].append("WS"), ws.close()))
             page = context.pages[0]
+            context.route("**/*", lambda route: guard(route, page))
+            context.route_web_socket("**/*", lambda ws: (report["blocked"].append("WS"), ws.close()))
             page.on("pageerror", lambda err: report["errors"].append(err.name))
             report["browser"] = context.browser.version
             response = page.goto(origin, wait_until="domcontentloaded")
@@ -253,10 +262,17 @@ def exercise(options, browser, case):
                 dav.verify()
                 dav.rechecking = dav.confirming = True
                 try:
-                    verified = view.click("file-check-remote", "file-receipt", "Original save unconfirmed")
+                    # A recheck starts with an unknown receipt already visible.
+                    task = view.click("file-check-remote", "file-task", "Save request")
+                    assert json.loads(task["value"])["phase"] == "finished"
+                    text = "Save unconfirmed." if options.detach_on_read else "Original save unconfirmed"
+                    verified, _ = view.node("file-receipt", text, task["revision"])
                     report["rechecked"] = json.loads(verified["value"])
-                    assert report["rechecked"] == {"status":"recovered", "bytes":len(product.EXPORT),
-                                                    "sha256":product.DIGEST}
+                    if options.detach_on_read:
+                        assert report.get("detached") and report["rechecked"] == {"status": "unknown"}
+                    else:
+                        assert report["rechecked"] == {"status":"recovered", "bytes":len(product.EXPORT),
+                                                       "sha256":product.DIGEST}
                 finally:
                     dav.confirming = False
             else:
@@ -280,7 +296,7 @@ def exercise(options, browser, case):
                 session(True)
         dav.verify()
         assert not report["errors"] and not report["blocked"], report
-        print("PASS", case, STATUS[case])
+        print("PASS", case, report["receipt"]["status"], "detached" if options.detach_on_read else "")
     finally:
         (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
 
@@ -330,6 +346,8 @@ def main():
     parser.add_argument("--site", type=Path)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--case", choices=STATUS)
+    parser.add_argument("--detach-on-read", action="store_true",
+                        help="Inject loss of the consent panel in a 201 read-back or a drop recheck")
     parser.add_argument("--executable", default=shutil.which("chromium"))
     options = parser.parse_args()
     if options.self_test:
@@ -338,9 +356,12 @@ def main():
         parser.error("--site and --out are required for a browser run")
     if options.out.resolve().is_relative_to(options.site.resolve()):
         parser.error("Keep evidence outside the public site directory")
+    cases = ("201", "drop") if options.detach_on_read else STATUS
+    if options.case and options.case not in cases:
+        parser.error("--detach-on-read requires a case with a GET")
     options.out.mkdir(parents=True)
     with sync_playwright() as playwright:
-        for case in ([options.case] if options.case else STATUS):
+        for case in ([options.case] if options.case else cases):
             exercise(options, playwright.chromium, case)
 
 

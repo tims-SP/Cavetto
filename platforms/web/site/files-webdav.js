@@ -125,6 +125,9 @@ export function filesWebDAV(changed) {
         }
         if (result.status === "denied") return {status:verify ? "unknown" : "failed"};
         if (result.status === "recovered" || result.status === "saved") {
+          // The host slot may have disappeared during read-back without
+          // aborting the request. Keep the version for an explicit recheck.
+          if (!live()) return {status:"unknown"};
           return {status:result.status, sha256, bytes};
         }
         return {status:result.status};
