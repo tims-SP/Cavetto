@@ -33,6 +33,21 @@ class Frontier(unittest.TestCase):
         for kw in ({'groups':5},{'width':True},{'width':0},{'topics':['M8-NO']}):
             with self.subTest(**kw),self.assertRaises(ValueError):choose(self.rows,{},**kw)
 
+    def test_profile_gets_one_local_field_and_its_paired_review(self):
+        topic='M1-PROFILE'
+        rows=[dict(self.rows[0],id=topic)]
+        selection=choose(rows,{},width='auto',local_ready=True)
+        self.assertFalse(selection['unregistered'])
+        self.assertEqual(selection['batches'],[dict(topics=[topic],cases=1,linux=False)])
+        (field,review),=list(pairs(self.rev,self.base,selection))
+        self.assertEqual(tuple(review.topics),(topic,))
+        self.assertEqual(tuple(review.after),(field.name,))
+        self.admit([(field,review)])
+        with snapshot(self.path) as c:
+            later=choose(rows,occupied(c,self.rev,self.base))
+        self.assertEqual(later['reserved'],{topic:[field.name]})
+        self.assertFalse(later['batches'])
+
     def test_local_ready_defers_whole_topic_only_when_registered_tool_is_missing(self):
         from unittest.mock import patch
         topic='M3-PICKER'

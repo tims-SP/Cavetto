@@ -97,6 +97,22 @@ class AssessmentTest(unittest.TestCase):
         (self.root/'logs/origin/surface_effects').write_text('not the verified log')
         self.assertRaises(ValueError,subset,self.p,normal,root=self.root)
 
+    def test_profile_sample_requires_nonempty_receipts_with_the_current_owner(self):
+        self.p=replace(self.p,topics=('M1-PROFILE','M8-WINDOWS'))
+        result=self.fixture()
+        topics,facts=subset(self.p,result,root=self.root)
+        self.assertEqual(topics,['M1-PROFILE'])
+        self.assertEqual(set(facts),{'desktop_release'})
+        self.assertEqual(facts['desktop_release']['task'],'M1-PROFILE')
+        report=json.loads((self.root/result['evidence']['path']).read_text())
+        row=report['cases']['desktop_release'][0]
+        row['task']='M1-INSTALL'
+        with self.assertRaisesRegex(Halt,'test scope differs'):
+            subset(self.p,dict(result,evidence=self.proof('previous',report)),root=self.root)
+        row.update(task='M1-PROFILE',tests=0)
+        with self.assertRaisesRegex(ValueError,'empty test'):
+            subset(self.p,dict(result,evidence=self.proof('empty',report)),root=self.root)
+
     def prepare_interrupted_sample(self):
         items = {'batches':[dict(topics=list(self.p.topics),linux=True)]}
         self.p, review = next(frontier.pairs(self.p.revision,self.p.base,items))

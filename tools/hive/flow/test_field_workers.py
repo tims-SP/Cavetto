@@ -18,6 +18,18 @@ from station import Registry, Plan, build
 
 
 class FieldWorkers(TestCase):
+    def test_desktop_release_checks_the_current_profile_without_rewriting_the_pinned_suite(self):
+        path = 'tools/tests/test_desktop_release.py'
+        key = 'desktop_release'
+        self.assertEqual(field_suite.coverage_cases.OWNER[key], 'M1-INSTALL')
+        self.assertEqual(field_suite.coverage_cases.FILES[key], path)
+        self.assertEqual(field_suite.select(['M1-PROFILE'])[key], ('M1-PROFILE', 'unittest', path))
+        self.assertEqual(commands(key), [sys.executable, '-B', '-m', 'unittest', path, '-v'])
+        self.assertEqual([k for k, row in field_suite.CASES.items() if row[2] == path], [key])
+        installation = field_suite.select(['M1-INSTALL'])
+        self.assertIn('linux_desktop_packages', installation)
+        self.assertNotIn(key, installation)
+
     def test_scroll_receipts_and_clipped_pixels_share_one_regression(self):
         from proposal_scopes import SCOPES
         name = 'compositor_scroll'
