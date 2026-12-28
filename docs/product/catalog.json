@@ -19042,10 +19042,11 @@
         "evidence": [
           "d3570cc · Node 事件实验显示已选 b，Remove book 发出 id=a。",
           "核对 #167，Books、Images、Video 对完整目录均取 available[0]，不能连续导入不同项。Web images_export 尚原样写入 JPEG 字节。",
-          "a21ac1a、9e86142 · Chromium OPFS/Worker 使用不同候选并验证移除、编辑导出和书签恢复。"
+          "a21ac1a、9e86142 · Chromium OPFS/Worker 使用不同候选并验证移除、编辑导出和书签恢复。",
+          "docs/evidence/rune-linux-2026-12-28/media-selection/summary.json · Linux 原生窗口与 Chromium Web Preview 的 OPFS、IndexedDB 各走完相同 27 步。换候选取消确认，移除第二本保留第一本书签与全部原件。重启可导出相同摘录，重新导入不恢复已移除的书签。另验三组媒体操作、28 项 Rust 宿主检查与三组应用回归。"
         ],
-        "limits": "媒体解码另验",
-        "next": "复跑 Linux 原生媒体操作",
+        "limits": "Linux 使用 Xvfb 开发宿主。两种浏览器存储仅在 Chromium 预览验收。解码器和设备覆盖另验。",
+        "next": "在 Windows、macOS、Android、iOS 与 Web 发布环境复核切换候选、移除第二本、重启与重新导入。",
         "decisions": [
           "input",
           "workspace",
