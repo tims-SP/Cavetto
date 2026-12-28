@@ -36,6 +36,13 @@ def _page_frames(state):
     return local, total - local
 
 
+def page_offset(state):
+    """Only measured runs recheck the same page and offset after the actions."""
+    if not state.get("inputMarks"):
+        return 0
+    return _page_frames(state)[1]
+
+
 def _group_marks(marks):
     """A successful in-flight delivery belongs only to the preceding input."""
     groups = []
@@ -99,10 +106,10 @@ def _measure(initial, final, actions, samples):
         totals = [max(_identity(offset + frame), returned) for frame in (acknowledged, *in_flight)]
         expected = next((frame for frame in totals if action["frameId"] == f"web-frame-{frame}"), None)
         _require(expected is not None, "bridge frame")
-        confirmed = uikit_frame(action, "web-frame-", legacy=False, previous=bridge_frame)
-        bridge_frame = expected
+        bridge_frame = uikit_frame(action, "web-frame-", legacy=False, previous=bridge_frame, web_offset=offset)
         # Pending input is confirmed by render.stats, whose drawn_frames is local.
-        page_frame = returned if action["frameChanged"] else confirmed
+        page_frame = returned if action["frameChanged"] else action["paint"]["drawn_frames"]
+        _require(page_frame >= returned, "pending paint predates command")
         current = _identity(sample["revision"])
         _require(_identity(sample["beforeRevision"]) == revision <= current
                  and _identity(action["sceneRevision"]) == _identity(action["frameReceipt"]["scene_revision"]) == current,
@@ -115,6 +122,9 @@ def _measure(initial, final, actions, samples):
         # A later poll can prove progress, but cannot time a pending input.
         if not action["frameChanged"]:
             _require(action["paint"]["generation"] == generation, "pending frame generation")
+            # This ordered trace requires the next beforeRevision (or the final
+            # state) to equal current. A newer paint would imply a revision rollback.
+            _require(action["paint"]["revision"] == current, "pending frame revision")
         if not action["frameChanged"] or not changed:
             result.append(None)
             continue

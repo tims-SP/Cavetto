@@ -82,6 +82,64 @@ class StartupReportTests(unittest.TestCase):
     def test_reloaded_page_can_confirm_a_second_packet_without_replacing_its_first_draw(self):
         self.check_five_commands(24, [15, 25, 28, 30, 32], [17, 28, 30, 32, 34], in_flight=18)
 
+    def test_invalid_stage_revision_cannot_be_hidden_by_an_equal_numeric_value(self):
+        suite = preview.startup.suite
+        for changed in (True, False):
+            event = dict(frameId="web-frame-41", frameChanged=changed, sceneRevision=6)
+            proof = dict(status="complete" if changed else "pending", scene_revision=6,
+                         frame_id=event["frameId"] if changed else None)
+            for bad in ("LayoutComplete", "FrameComplete"):
+                stages = dict(LayoutComplete=proof, FrameComplete=proof)
+                stages[bad] = dict(proof, scene_revision=6.0)
+                with self.subTest(changed=changed, bad=bad), patch.object(suite, "run_cli") as cli:
+                    with self.assertRaises(ValueError):
+                        suite.confirm_action_frame("cli", "ready", event.copy(), stages, web_offset=24)
+                    cli.assert_not_called()
+
+    def test_reloaded_page_confirms_a_pending_collection_without_replaying_input(self):
+        startup = preview.startup
+        initial = dict(preview.StartupEvidenceTests.state(scrollMeasurement=dict(version=1, frame=3), framesPainted=3),
+                       inputMarks=[1], generation=1, frameSeq=27)
+        final = dict(initial, inputMarks=[1], frameSeq=42, sceneRevision=6,
+                     browserReports=dict(initial["browserReports"], scrollMeasurement=dict(version=1, frame=18),
+                                         framesPainted=18))
+        assets = [dict(path=path, start=1, end=3, bytes=1) for path in (
+            "/bridge/source", "/pkg/cavetto_rune_web_host_bg.wasm", "/pkg/cavetto_spidermonkey.wasm")]
+        calls = [None]  # Acquire the controller once.
+        for i, name in enumerate(startup.INPUTS):
+            pending = name == "tab-collections-btn"
+            local, revision, stamp = min(14 + i, 17), i + 2, 100 * (i + 1)
+            final["inputMarks"].append(dict(
+                pageBootId="new", generation=1, beforeFrame=13 + i, beforeRevision=i + 1,
+                received=stamp, dispatch=stamp + 1, dispatched=stamp + 9,
+                commit=None if pending else dict(start=stamp + 2, end=stamp + 6, draw=stamp + 7,
+                                                 revision=revision, frame=local),
+                revision=revision, observedFrame=local, acknowledgedFrame=local, frame=local,
+            ))
+            outcome = dict(route="host_input", eventDispatched=True, listenerInvoked=True, routedPublicId=name,
+                           sceneRevision=revision, frameId=f"web-frame-{local + 24}", frameChanged=not pending)
+            proof = dict(status="pending" if pending else "complete", scene_revision=revision,
+                         frame_id=None if pending else outcome["frameId"])
+            calls.append(dict(data=dict(outcome=outcome, receipt=dict(stages=dict(
+                LayoutComplete=proof, FrameComplete=proof)))))
+        paint = dict(backend="rune", generation=1, revision=6, drawn_frames=18)
+        calls.extend(dict(data=value) for value in (dict(paint, drawn_frames=17), dict(paint, revision=5), paint))
+        page, report = unittest.mock.Mock(), {}
+        page.evaluate.side_effect = [initial, assets, final]
+        with patch.object(startup.suite, "run_cli", side_effect=calls) as cli, \
+                patch.object(startup.suite, "wait_bounds", return_value={"observedRevision": 6}), \
+                patch.object(startup.suite, "query_node", return_value={"value": 70}):
+            startup.measure(page, None, None, "old", report, float("inf"))
+        self.assertEqual([c.args[2] for c in cli.call_args_list], ["acquire"] + ["act"] * 5 + ["render"] * 3)
+        self.assertEqual([c.args[2:] for c in cli.call_args_list[-3:]], [("render", "stats")] * 3)
+        self.assertEqual(page.evaluate.call_count, 3)
+        last = report["actions"][-1]
+        self.assertEqual(last["frameId"], "web-frame-41")
+        self.assertEqual(last["frameReceipt"], dict(status="pending", scene_revision=6, frame_id=None))
+        self.assertEqual(last["paint"], paint)
+        self.assertIsNone(last["browserTiming"])
+        self.assertEqual([a["browserTiming"]["pageFrameOffset"] for a in report["actions"][:-1]], [24] * 4)
+
     def check_five_commands(self, offset, before, frames, *, in_flight=None):
         startup = preview.startup
         initial = dict(preview.StartupEvidenceTests.state(scrollMeasurement=dict(version=1, frame=3), framesPainted=3),

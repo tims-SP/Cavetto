@@ -4,7 +4,8 @@ import math
 import unittest
 from unittest.mock import patch
 
-from tools.e2e.preview_input_timing import input_timings
+from tools.e2e.preview_input_timing import input_timings, page_offset
+from tools.e2e.uikit_viewport import uikit_frame
 
 
 class PreviewTimingTests(unittest.TestCase):
@@ -250,6 +251,56 @@ class PreviewTimingTests(unittest.TestCase):
         del self.event["paint"]
         with self.assertRaises(AssertionError):
             self.read()
+
+    def test_reload_pending_paint_keeps_the_page_frame_until_the_next_input(self):
+        self.reload_race(returned=17)
+        self.event.update(frameChanged=False, frameId="web-frame-41",
+                          paint=dict(backend="rune", generation=1, revision=2, drawn_frames=18))
+        self.event["frameReceipt"].update(status="pending", frame_id=None)
+        self.sample.update(beforeFrame=17, commit=dict(start=80, end=85, revision=2))
+        self.assertEqual(self.read(), [None])
+        self.assertEqual(page_offset(self.start), 24)
+        with patch.dict(self.sample, frame=19), self.assertRaises(AssertionError):
+            self.read()
+        with patch.dict(self.event["frameReceipt"], scene_revision=2.0), self.assertRaises(ValueError):
+            uikit_frame(self.event, "web-frame-", legacy=False, web_offset=24)
+        for update in (dict(drawn_frames=17), dict(drawn_frames=35), dict(drawn_frames=True),
+                       dict(generation=2), dict(generation=True), dict(revision=1), dict(revision=3), dict(backend="other")):
+            with self.subTest(update=update), patch.dict(self.event["paint"], update), self.assertRaises(AssertionError):
+                self.read()
+        next_sample = dict(self.sample, beforeFrame=18, beforeRevision=2, revision=3, observedFrame=19,
+                           acknowledgedFrame=19, frame=19, received=90, dispatch=91, dispatched=99,
+                           commit=dict(revision=3, frame=19, start=92, end=95, draw=100))
+        next_event = dict(frameChanged=True, frameId="web-frame-43", sceneRevision=3,
+                          frameReceipt=dict(status="complete", scene_revision=3, frame_id="web-frame-43"))
+        self.finish.update(sceneRevision=3, inputMarks=[1, self.sample, next_sample])
+        actions = [self.event, next_event]
+        pending, confirmed = input_timings(self.start, self.finish, actions)
+        self.assertIsNone(pending)
+        self.assertEqual(confirmed["firstDrawnFrame"], 19)
+        with patch.dict(self.event["paint"], revision=3), self.assertRaises(AssertionError):
+            input_timings(self.start, self.finish, actions)
+        next_sample["beforeFrame"] = 17
+        with self.assertRaises(AssertionError):
+            input_timings(self.start, self.finish, actions)
+
+    def test_unverified_paint_cannot_supply_its_own_page_offset_or_shift_native_frames(self):
+        self.reload_race(returned=17)
+        event = dict(frameChanged=False, frameId="web-frame-41", sceneRevision=2,
+                     frameReceipt=dict(status="pending", scene_revision=2, frame_id=None),
+                     paint=dict(backend="rune", generation=1, revision=2, drawn_frames=18, pageFrameOffset=24))
+        with patch.dict(self.start, inputMarks=[]):
+            self.assertEqual(page_offset(self.start), 0)
+        with self.assertRaises(ValueError):
+            uikit_frame(event, "web-frame-", legacy=False)
+        for bad in (-1, 23, 24.0, False, 41, None):
+            with self.subTest(offset=bad), self.assertRaises(ValueError):
+                uikit_frame(event, "web-frame-", legacy=False, web_offset=bad)
+        self.assertEqual(uikit_frame(event, "web-frame-", legacy=False, web_offset=24), 42)
+        with patch.dict(event["paint"], revision=3):
+            self.assertEqual(uikit_frame(event, "web-frame-", legacy=False, web_offset=24), 42)
+        with self.assertRaises(ValueError):
+            uikit_frame(dict(event, frameId="frame-41"), "frame-", legacy=False, web_offset=24)
 
     def test_animation_without_a_scene_change_has_no_commit_measurement(self):
         self.event["sceneRevision"] = self.event["frameReceipt"]["scene_revision"] = 1

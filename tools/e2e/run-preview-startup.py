@@ -16,7 +16,7 @@ import time
 from playwright.sync_api import sync_playwright
 
 from dev_credentials import control_env
-from preview_input_timing import input_timings
+from preview_input_timing import input_timings, page_offset
 from project_sdk import require, sha256, until
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -122,7 +122,8 @@ def measure(page, ready, cli, previous, report, deadline):
     suite.wait_bounds(cli, ready, "uikit-showcase-root")
     suite.run_cli(cli, ready, "acquire", "--role", "controller")
     report["actions"] = []
-    frame, revision = first["frameSeq"], first["revision"]
+    offset = page_offset(initial)
+    frame, revision = first["frameSeq"] + offset, first["revision"]
     for name in INPUTS:
         report["stage"] = name
         suite.wait_bounds(cli, ready, name)
@@ -145,10 +146,10 @@ def measure(page, ready, cli, previous, report, deadline):
         # paint time. The 1200 ms frame deadline belongs to Web Preview.
         confirm_start = time.monotonic()
         try:
-            suite.confirm_action_frame(cli, ready, event, result["receipt"]["stages"])
+            suite.confirm_action_frame(cli, ready, event, result["receipt"]["stages"], web_offset=offset)
         finally:
             event["frameConfirmMs"] = round((time.monotonic() - confirm_start) * 1000, 2)
-        confirmed = suite.uikit_frame(event, "web-frame-", legacy=False, previous=frame)
+        confirmed = suite.uikit_frame(event, "web-frame-", legacy=False, previous=frame, web_offset=offset)
         require(type(event["sceneRevision"]) is int and event["sceneRevision"] >= revision,
                 f"{name} returned an invalid scene revision")
         report["actions"].append(event)

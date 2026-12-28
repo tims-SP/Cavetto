@@ -26,7 +26,8 @@ if __package__:
     from .uikit_remount import check_action_frames, check_missing, controller_args, run_remount
     from .uikit_viewport import (
         BASE_CONTROLS, DATA_CONTROLS, DEVICE_CONTROLS, PICKERS, Body, calendar_day, chart_pixels,
-        picker_targets, separator_pixels, uikit_frame, vector_pixels, verify_picker, verify_selections, visible_bounds,
+        pending_paint, picker_targets, separator_pixels, uikit_frame, vector_pixels, verify_picker,
+        verify_selections, visible_bounds,
     )
 else:
     from dev_credentials import control_env, control_failure
@@ -34,7 +35,8 @@ else:
     from uikit_remount import check_action_frames, check_missing, controller_args, run_remount
     from uikit_viewport import (
         BASE_CONTROLS, DATA_CONTROLS, DEVICE_CONTROLS, PICKERS, Body, calendar_day, chart_pixels,
-        picker_targets, separator_pixels, uikit_frame, vector_pixels, verify_picker, verify_selections, visible_bounds,
+        pending_paint, picker_targets, separator_pixels, uikit_frame, vector_pixels, verify_picker,
+        verify_selections, visible_bounds,
     )
 
 
@@ -115,21 +117,20 @@ def check_wheel_receipt(result):
     raise RuntimeError(f"Wheel input failed ({code})")
 
 
-def confirm_action_frame(cli_bin, ready_file, event, stages):
+def confirm_action_frame(cli_bin, ready_file, event, stages, *, web_offset=0):
     """A submitted action must never be replayed while its frame is pending."""
     for key in ("LayoutComplete", "FrameComplete"):
         receipt = {field: stages[key][field] for field in ("status", "scene_revision", "frame_id")}
+        if type(receipt["scene_revision"]) is not int or receipt["scene_revision"] != event["sceneRevision"]:
+            raise ValueError("Invalid UI Kit frame receipt revision")
         if event.setdefault("frameReceipt", receipt) != receipt:
             raise ValueError("Layout and frame receipts disagree")
     if receipt["status"] != "pending":
         return
     deadline = time.monotonic() + 6
-    previous = int(event["frameId"].rsplit("-", 1)[1])
     while time.monotonic() < deadline:
         stats = run_cli(cli_bin, ready_file, "render", "stats")["data"]
-        if stats["backend"] != "rune" or stats["generation"] != 1:
-            raise ValueError("UI Kit host changed while waiting for a frame")
-        if stats["drawn_frames"] > previous and stats["revision"] >= event["sceneRevision"]:
+        if pending_paint(event, stats, web_offset) is not None:
             event["paint"] = {key: stats[key] for key in ("backend", "generation", "revision", "drawn_frames")}
             return
         time.sleep(.05)

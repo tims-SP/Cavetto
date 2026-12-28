@@ -33,7 +33,24 @@ DEVICE_CONTROLS = (
 )
 
 
-def uikit_frame(event, prefix, *, legacy, previous=0):
+def pending_paint(event, paint, web_offset):
+    """Compare in Host coordinates while keeping Rune's raw page counter."""
+    identity = event["frameId"]
+    frame = int(identity.rsplit("-", 1)[1])
+    if (type(web_offset) is not int or not 0 <= web_offset < frame
+            or (web_offset and not identity.startswith("web-frame-"))):
+        raise ValueError("Invalid UI Kit page frame offset")
+    if not (isinstance(paint, dict) and paint.get("backend") == "rune"
+            and type(paint.get("generation")) is int and paint["generation"] == 1
+            and type(paint.get("revision")) is int and type(paint.get("drawn_frames")) is int):
+        raise ValueError("Invalid UI Kit Rune paint or generation")
+    total = paint["drawn_frames"] + web_offset
+    if total > frame and paint["revision"] >= event["sceneRevision"]:
+        return total
+    return None
+
+
+def uikit_frame(event, prefix, *, legacy, previous=0, web_offset=0):
     """Keep the immediate Host frame distinct from a later observed paint."""
     identity = event["frameId"]
     match = isinstance(identity, str) and re.fullmatch(prefix + r"([1-9][0-9]*)", identity)
@@ -48,19 +65,18 @@ def uikit_frame(event, prefix, *, legacy, previous=0):
     revision = event["sceneRevision"]
     expected = dict(status="complete" if changed else "pending", scene_revision=revision,
                     frame_id=identity if changed else None)
-    if type(changed) is not bool or event.get("frameReceipt") != expected:
+    receipt = event.get("frameReceipt")
+    if (type(changed) is not bool or type(revision) is not int or receipt != expected
+            or type(receipt["scene_revision"]) is not int):
         raise ValueError("UI Kit frame does not match the input receipt")
     if changed:
         if "paint" in event:
             raise ValueError("Unexpected replacement of a completed frame")
         return frame
-    paint = event.get("paint")
-    if not (isinstance(paint, dict) and paint.get("backend") == "rune"
-            and type(paint.get("generation")) is int and paint["generation"] == 1
-            and type(paint.get("revision")) is int and paint["revision"] >= revision
-            and type(paint.get("drawn_frames")) is int and paint["drawn_frames"] > frame):
+    observed = pending_paint(event, event.get("paint"), web_offset)
+    if observed is None:
         raise ValueError("Missing matching Rune paint after pending input")
-    return paint["drawn_frames"]
+    return observed
 
 
 def calendar_day(before):
