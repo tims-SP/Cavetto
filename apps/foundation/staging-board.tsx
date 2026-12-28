@@ -452,8 +452,11 @@ start<BoardState>({ items: [] }, (incoming, request) => {
 }, {board_document:value => {
   // Invalid durable input rejects this operation without stopping the Board app.
   try {return documents.receive(value);} catch (error) {
-    if (error instanceof SyntaxError || (error instanceof Error &&
-      /^(Invalid collection|Unknown or unreadable collection format|Unknown collection|Collection exceeds|Collection entry changed|Collection transaction expired or changed|A collected snapshot changed identity)/.test(error.message))) return null;
+    if (error instanceof SyntaxError) return null;
+    if (error instanceof Error && (
+      error.message === "Invalid legacy collection" || error.message === "Invalid excerpt snapshot" ||
+      /^(Invalid collection|Unknown or unreadable collection format|Unknown collection|Collection exceeds|Collection entry changed|Collection transaction expired or changed|A collected snapshot changed identity)/.test(error.message)
+    )) return null;
     throw error;
   }
 },board_list_protocol:()=>({version:1}),board_file_text_protocol:()=>({version:1}),board_item_protocol:()=>({version:1})});

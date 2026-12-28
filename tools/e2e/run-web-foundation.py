@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Drive browser file import, split Shell switching and recovery in Web Preview.
 
-The input feed must contain at least two articles. The test uses a disposable
-browser context. Fault injection is isolated from normal product operations and
+The file picker imports --feed as a local feed with at least two articles.
+The test uses a disposable browser context. Fault injection is isolated and
 repairs restore only the original bytes or objects captured from the running app.
 """
 import hashlib
@@ -34,6 +34,13 @@ async ({action, value}) => {
         if (action === "indexes") return {
             board:await library.read("board.json", null), books:await library.read("books.json", null)
         };
+        if (action === "checkpoint") {
+            const source = await library.read("reader-source.json", null);
+            const saved = await library.read("reader-progress.json", null, 4096);
+            const id = source?.records?.[1]?.reader?.id;
+            return typeof id === "string" && /^[0-9a-f]{64}$/.test(id)
+                && saved?.id === id && saved.page === 0 ? saved : null;
+        }
         if (action === "appearance") return library.read("workspace.json", null);
         if (action === "set-appearance") return library.store("workspace.json", value);
         if (action === "write") {
@@ -48,6 +55,9 @@ async ({action, value}) => {
 
 
 def drive(options, browser, *, host, cli, boots, **_):
+    # An explicit bridge --feed is session-only. It must never read or write
+    # a persistent checkpoint, even if the article IDs match a local feed.
+    options.default_feed = True
     canvas = Canvas(options, browser, cli, boots)
     node, click = canvas.node, canvas.click
     invalid = {"board": ["not-an-article-id"], "books": {"shelf": "damaged"}}
@@ -198,7 +208,12 @@ def drive(options, browser, *, host, cli, boots, **_):
         assert library("appearance") == {"theme": "light"}
         canvas.snapshot("light")
         click("nav-home", "home")
-        first = click("nav-reader", "article-title")["name"]
+        click("nav-reader", "article-title")
+        click("reader-source-menu", "reader-open-feed")
+        click("reader-open-feed", "reader-feed-status", "Local feed saved",
+              files={"name": "reading.xml", "mimeType": "application/xml", "buffer": options.feed.read_bytes()})
+        node("reader-feed-source", "Local feed")
+        first = click("reader-source-menu", "article-title")["name"]
         second = click("article-next", "article-title")["name"]
         assert first and second and first != second, "Use a feed with two distinct titles"
         assert click("nav-control", "control-identity-reader")["name"] == reader
@@ -211,6 +226,7 @@ def drive(options, browser, *, host, cli, boots, **_):
         # Deliberately checkpoint via explicit reader navigation, not openArticle.
         click("article-prev", "article-title", first)
         click("article-next", "article-title", second)
+        checkpoint = until(lambda: library("checkpoint"), "second article checkpoint", timeout=20)
         click("nav-files", "files-import")
         assert not canvas.read("files-open-home")
         click("files-import", "files-import-status", "Imported", files=file)
@@ -272,13 +288,16 @@ def drive(options, browser, *, host, cli, boots, **_):
         assert not canvas.read("appearance-error")
         click("nav-home", "home")
         click("nav-reader", "article-title", first)
+        assert library("checkpoint") == checkpoint
         click("article-resume", "article-title", second)
+        canvas.report["readerCheckpoint"] = {"source": "local", "article": 2, "page": checkpoint["page"]}
         click("skin-switch", "skin-deck", "Split deck")
         click("nav-books", "book-passage", "真实文件导入")
         node("book-bookmark", "Remove bookmark")
         assert library("read") == observed
         saved = library("indexes")
-        assert len(saved["board"]) == 1 and len(saved["books"]["shelf"]) == 1
+        assert saved["board"] == {"version": 2, "entries": [{"kind": "article", "id": checkpoint["id"]}]}
+        assert len(saved["books"]["shelf"]) == 1
         canvas.snapshot("restored")
         library("write", invalid)
 
@@ -286,7 +305,11 @@ def drive(options, browser, *, host, cli, boots, **_):
         check_boot()
         click("nav-books", "workspace-apps")
         node("nav-books", "Retry Books")
-        click("nav-books", "shell-status", "Restore the index")
+        click("nav-books", "shell-status", "Books needs attention")
+        node("book-recovery-status", "damaged index will be kept")
+        node("book-restore", "Restore previous version")
+        assert not canvas.read("book-passage") and library("indexes") == invalid
+        canvas.snapshot("books-recovery-offer")
         click("nav-board", "board-unavailable")
         click("board-retry", "shell-status", "Board unavailable")
         click("nav-reader", "article-title", first)

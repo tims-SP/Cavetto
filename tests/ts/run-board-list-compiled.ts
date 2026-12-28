@@ -22,6 +22,24 @@ const id=(index:number)=>index.toString(16).padStart(64,"0");
 let document:BoardDocument={version:2,entries:Array.from({length:12},(_,index)=>({kind:"article",id:id(index)}))};
 const display={articles:document.entries.map((entry,index)=>({id:entry.id,title:index===10 ? "Needle far page" : index===1 ? "Long visual label ".repeat(20)+"beyond-first-label" : "Story "+index})),canSave:true,readableExcerpts:"all"};
 let transaction=0;
+// A bad persisted document must reject the request, not escape the app
+// boundary and kill the Worker before the user can repair and retry.
+for (const input of [
+  JSON.stringify(["not-an-article-id"]),
+  JSON.stringify({version:2,entries:[{kind:"excerpt",id:id(1),snapshot:{}}]}),
+  JSON.stringify({version:2,entries:[{kind:"article",id:"invalid"}]}),
+  "{",
+]) {
+  const binding={generation:"compiled-1",transaction:++transaction,now:0};
+  const send=(value:Record<string,unknown>)=>JSON.parse(receive({type:"board_document",value:{...binding,...value}}));
+  send({op:"begin",bytes:boardByteLength(input),snapshot:id(99)});
+  assert.equal(send({op:"chunk",offset:0,text:input}).next,boardByteLength(input));
+  assert.equal(send({op:"finish"}),null,"invalid stored collection must be rejected");
+  assert.equal(send({op:"abort"}),null);
+}
+assert.throws(()=>receive({type:"board_document", value:{
+  op:"begin",generation:"unrelated",transaction:transaction+1,now:0,snapshot:"missing",bytes:0,
+}}),/Collection VM generation changed/);
 const project=(intent:unknown):BoardListProjection=>{
   const run=(mode:"references" | "view",request?:string):Record<string,unknown>=>{
     const binding={generation:"compiled-1",transaction:++transaction,now:0};
