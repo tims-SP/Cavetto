@@ -1,9 +1,10 @@
-"""Recompute the fixed 60-cycle sample from public data. Standard library only."""
+"""Recompute both 60-cycle samples from public data. Standard library only."""
 
 import argparse
 import copy
 import hashlib
 import json
+import math
 from pathlib import Path
 from statistics import median
 
@@ -156,14 +157,18 @@ def self_test(data, shapes, rows):
         ("trace counters", (2, 119, "overwritten"), 0),
         ("trace counters", (2, 50, "emitted"), rows[49]["emitted"]),
     ]
+    reject_controls(controls, [data, shapes, rows], verify)
+
+
+def reject_controls(controls, inputs, check):
     for reason, keys, replacement in controls:
-        candidate = copy.deepcopy([data, shapes, rows])
+        candidate = copy.deepcopy(inputs)
         item = candidate
         for key in keys[:-1]:
             item = item[key]
         item[keys[-1]] = replacement
         try:
-            verify(*candidate)
+            check(*candidate)
         except Mismatch as exc:
             require(str(exc) == reason, "negative control diagnosis")
         else:
@@ -171,26 +176,112 @@ def self_test(data, shapes, rows):
     print(f"Rejected {len(controls)} controls")
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--self-test", action="store_true")
-    args = parser.parse_args()
-    files = ["README.md", "summary.json", "series.jsonl", "shapes.json", "verify.py"]
-    hashes = [f"{sha((ROOT / name).read_bytes())}  {name}" for name in files]
-    require(sorted(hashes) == sorted((ROOT / "SHA256SUMS").read_text().splitlines()), "file checksums")
-    data = json.loads((ROOT / "summary.json").read_text())
-    shapes = json.loads((ROOT / "shapes.json").read_text())
-    rows = [json.loads(line) for line in (ROOT / "series.jsonl").read_text().splitlines()]
-    verify(data, shapes, rows)
-    print("Checked 2 x 60 cycles and 720 stage observations")
+def offset_layout(layout, original, host):
+    before, after = layout["before"], layout["after"]
+    require(layout["distance"] == 56, "scroll distance")
+    viewport = layout["viewport"]
+    top = 171.5 if host == "web" else 131.5
+    require(viewport == [14, top, 1252, 388 - top], "compact viewport")
+
+    def visible(rect):
+        x, y, w, h = rect
+        return 14 <= x < x + w <= 1266 and top <= y < y + h <= 388
+
+    for key in ("group", "box", "thumb", "detail"):
+        x, y, w, h = before[key]
+        require(before[key] == original[key] and visible(before[key]), "before scroll")
+        require(after[key] == [x, y - 56, w, h] and visible(after[key]), "parent and members")
+    x, y, w, h = original["proxy"]
+    require(after["progress"] == original["progress"] and after["proxy"] == [x, y - 56, w, h],
+            "shifted proxy")
+
+    x, y, w, h = layout["trigger"]
+    clip = math.ceil(top)
+    height = y + h - 56 - clip
+    require(visible(layout["trigger"]) and round(y + h / 2 - top) == 56
+            and layout["visible"] == [x, clip, w, height] and 0 < height < h
+            and clip + height < y, "clipped trigger")
+    return [round(x + w / 2), round(clip + height / 2)]
+
+
+def verify_offset(meta, rows, data, shapes):
+    require(meta["inputs"] == {k: data["inputs"][k] for k in ("app", "bundle", "map")}
+            and meta["observer"] == data["observer"], "same debug inputs")
+    require(len(rows) == 120, "offset runs")
+    signatures = profiles(shapes)
+    for host, subset in (("linux", rows[:60]), ("web", rows[60:])):
+        layouts = meta[host]["layouts"]
+        require(len(layouts) == 2, "offset directions")
+        points = [offset_layout(item["layout"], data[host]["geometry"][i], host)
+                  for i, item in enumerate(layouts)]
+        for item in layouts:
+            require(item["stalePaint"] == [0, item["paint"][1]], "old proxy location")
+        expanded = []
+        for i, row in enumerate(subset):
+            direction = i % 2
+            require(row["before"] == row["aliases"][2], "replaced moving node")
+            require(row["click"] == points[direction], "visible click")
+            expanded.append(dict(row, profile=meta["profile"], paint=layouts[direction]["paint"]))
+        host_rows(expanded, host, signatures)
+    for linux, web in zip(meta["linux"]["layouts"], meta["web"]["layouts"]):
+        require(linux["pixels"] == web["pixels"] and linux["paint"] == web["paint"], "offset RGB")
+    require(digest([meta, rows]) == "960c6142139de3dfeec1ba030438f59e8edae17764809d8fd16b4a07cd332622",
+            "offset archive identity")
+
+
+def offset_controls(meta, rows, data, shapes):
+    first = (0, "linux", "layouts", 0, "layout")
+    other = (0, "web", "layouts", 1, "layout")
+    controls = [
+        ("same debug inputs", (0, "inputs", "bundle"), data["early"]["baseline"]),
+        ("scroll distance", (*first, "distance"), 0),
+        ("compact viewport", (*other, "viewport", 1), 131.5),
+        ("before scroll", (*first, "before", "box", 1), 157.25),
+        ("parent and members", (*first, "after", "group", 1), 213.25),
+        ("parent and members", (*other, "after", "detail", 1), 253.25),
+        ("shifted proxy", (*other, "after", "proxy", 1), 253.25),
+        ("clipped trigger", (*first, "visible", 1), 131.5),
+        ("visible click", (1, 0, "click"), [648, 187]),
+        ("visible click", (1, 61, "click"), rows[1]["click"]),
+        ("replaced moving node", (1, 60, "before"), rows[61]["before"]),
+        ("App.tsx signature", (0, "profile", 2), meta["profile"][1]),
+        ("old proxy location", (0, "linux", "layouts", 0, "stalePaint"), [4195, 4515]),
+        ("offset RGB", (0, "web", "layouts", 1, "pixels", 0), "0" * 64),
+        ("RSS components", (1, 119, "memory", 5, 1), 0),
+        ("trace counters", (1, 59, "overwritten"), 0),
+    ]
+    reject_controls(controls, [meta, rows], lambda m, r: verify_offset(m, r, data, shapes))
+
+
+def report(mode, rows):
+    print(f"Checked 2 x 60 cycles and 720 stage observations ({mode})")
     for target, subset in (("Linux", rows[:60]), ("Web", rows[60:])):
         print(target, "median KiB, cycles 1–10 / 31–40 / 51–60")
         for index, name in enumerate(("VmRSS", "RssAnon", "RssFile", "RssShmem", "client tree")):
             values = [r["memory"][-1][index] if index < 4 else r["tree"] for r in subset]
             windows = [median(values[i:i+10]) for i in (0, 30, 50)]
             print(f"  {name}  {windows}  change {windows[-1] - windows[0]:+g}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--self-test", action="store_true")
+    args = parser.parse_args()
+    files = ["README.md", "summary.json", "series.jsonl", "shapes.json", "verify.py", "offset.json", "offset.jsonl"]
+    hashes = [f"{sha((ROOT / name).read_bytes())}  {name}" for name in files]
+    require(sorted(hashes) == sorted((ROOT / "SHA256SUMS").read_text().splitlines()), "file checksums")
+    data = json.loads((ROOT / "summary.json").read_text())
+    shapes = json.loads((ROOT / "shapes.json").read_text())
+    rows = [json.loads(line) for line in (ROOT / "series.jsonl").read_text().splitlines()]
+    verify(data, shapes, rows)
+    report("Stationary", rows)
+    meta = json.loads((ROOT / "offset.json").read_text())
+    offset = [json.loads(line) for line in (ROOT / "offset.jsonl").read_text().splitlines()]
+    verify_offset(meta, offset, data, shapes)
+    report("Scrolled", offset)
     if args.self_test:
         self_test(data, shapes, rows)
+        offset_controls(meta, offset, data, shapes)
 
 
 if __name__ == "__main__":
