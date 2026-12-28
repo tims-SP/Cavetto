@@ -169,7 +169,8 @@ class AssessmentTest(unittest.TestCase):
         self.p=replace(self.p,name='selection',topics=('M1-SELECTION','M8-WINDOWS'))
         self.reg.put(self.p)
         required={'books_removal','ts.foundation-image-tags','ts.foundation-images-search',
-                  'ts.foundation-images-selection','ts.foundation-tag-feedback','ts.web-image-tag-failure'}
+                  'ts.foundation-images-selection','ts.foundation-tag-feedback','ts.web-image-tag-failure',
+                  'ts.web-image-export-source'}
         topics,facts=subset(self.p,self.fixture(),root=self.root)
         self.assertEqual(topics,['M1-SELECTION'])
         self.assertEqual({key:row['task'] for key,row in facts.items()},

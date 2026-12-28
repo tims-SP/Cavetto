@@ -56,17 +56,20 @@ class FieldWorkers(TestCase):
         self.assertEqual({name for name, row in selected.items() if row[1] == 'script'}, {
             'ts.foundation-image-tags', 'ts.foundation-images-search',
             'ts.foundation-images-selection', 'ts.foundation-tag-feedback',
-            'ts.web-image-tag-failure',
+            'ts.web-image-tag-failure', 'ts.web-image-export-source',
         })
 
-    def test_web_tag_storage_failure_runs_the_provider_check_once(self):
+    def test_web_image_storage_runs_each_provider_check_once(self):
         from proposal_scopes import SCOPES
-        key, path = 'ts.web-image-tag-failure', 'tools/tests/test_web_image_tag_failure.ts'
-        self.assertEqual(field_suite.select(['M1-SELECTION']).get(key), ('M1-SELECTION', 'script', path))
-        self.assertEqual([k for k, row in field_suite.CASES.items() if row[2] == path], [key])
-        self.assertEqual(commands(key), ['node', 'tools/run-ts.mjs', path])
-        self.assertNotIn(key, field_suite.coverage_cases.FILES)
-        self.assertNotIn(key, {case for case, _, _ in SCOPES})
+        for key, path in (
+            ('ts.web-image-tag-failure', 'tools/tests/test_web_image_tag_failure.ts'),
+            ('ts.web-image-export-source', 'tools/tests/test_web_image_export_source.ts'),
+        ):
+            self.assertEqual(field_suite.select(['M1-SELECTION']).get(key), ('M1-SELECTION', 'script', path))
+            self.assertEqual([k for k, row in field_suite.CASES.items() if row[2] == path], [key])
+            self.assertEqual(commands(key), ['node', 'tools/run-ts.mjs', path])
+            self.assertNotIn(key, field_suite.coverage_cases.FILES)
+            self.assertNotIn(key, {case for case, _, _ in SCOPES})
 
     def test_desktop_release_checks_the_current_profile_without_rewriting_the_pinned_suite(self):
         path = 'tools/tests/test_desktop_release.py'

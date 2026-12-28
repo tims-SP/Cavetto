@@ -1,49 +1,80 @@
-import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import vm from 'node:vm';
-import { createHash } from 'node:crypto';
-import { transformSync } from 'esbuild';
+// Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import { publicMediaReceipt, receiptText } from "../../apps/foundation/media-selection.ts";
 
-const source = readFileSync('platforms/web/cavetto-foundation.js', 'utf8');
-const readImage = source.slice(source.indexOf('  async function readImage('), source.indexOf('  async function previewImage('));
-const applyImages = source.slice(source.indexOf('  async function applyImages('), source.indexOf('  async function applyBooks('));
-assert.ok(readImage.length && applyImages.length);
-const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+const source = readFileSync("platforms/web/cavetto-foundation.js", "utf8");
+function section(start: string, end: string) {
+  const from = source.indexOf(start);
+  const to = source.indexOf(end, from);
+  assert.ok(from >= 0 && to > from, start);
+  return source.slice(from, to);
+}
+
+// Use the provider's own source check, publication, readback and conflict handling.
+const provider = new vm.Script(`(() => {
+  ${section("const indexes = {images:", "const mediaRecoveryKeys =")}
+  ${section("function unchangedExportConflict(", "async function updateMedia(")}
+  ${section("async function readImage(", "async function previewImage(")}
+  ${section("async function applyImages(", "function booksVisible(")}
+  return applyImages;
+})()`);
+const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const original = new Uint8Array([1, 2, 3, 4]);
 const id = sha(original).slice(0, 16);
-const mediaTS = readFileSync('apps/foundation/media-selection.ts', 'utf8');
-const mediaJS = transformSync(mediaTS, {loader:'ts', format:'esm'}).code
-  .replace(/^import .*?;\n/gms, '').replace(/export\s*\{[^}]*\};?/gms, '');
-const ui = vm.runInNewContext(`(() => { ${mediaJS}; return {receiptText, publicMediaReceipt}; })()`);
-for (const mode of ['missing', 'changed', 'target', 'readback', 'conflict'].filter(mode => !process.env.L72_CASE || mode === process.env.L72_CASE)) {
+const path = "/private/source.png";
+const file = `Documents/images/image-${id}.png`;
+for (const mode of ["missing", "changed", "target", "readback", "conflict", "saved"]) {
   let writes = 0;
+  let commits = 0;
+  const reads: string[] = [];
   const library = {
-    async readHome() {
-      if (mode === 'missing') throw new Error('/private/source.png not found');
-      return mode === 'changed' ? new Uint8Array([4, 3, 2, 1]) : original;
+    async readHome(name: string) {
+      reads.push(name);
+      if (name === path) {
+        if (mode === "missing") throw new Error(path + " not found");
+        return mode === "changed" ? new Uint8Array([4, 3, 2, 1]) : original;
+      }
+      // The right length alone is insufficient for a verified receipt.
+      return mode === "readback" ? new Uint8Array([1, 3, 2, 4]) : original;
     },
-    async writeHome() { writes++; if (mode === 'target') throw new Error('/private/destination denied');
-      if (mode === 'conflict') throw new Error('conflict: private destination'); },
+    async writeHome() {
+      writes++;
+      if (mode === "target") throw new Error("/private/destination denied");
+      if (mode === "conflict") throw new Error("conflict: private destination");
+    },
+    async compareAndStore() { commits++; },
   };
-  const scope = { library, IMAGE_LIMIT:1024, digest:async (b: Uint8Array) => sha(b),
-    renderImage:async (b: Uint8Array) => ({arrayBuffer:async()=>b}),
-    imageExportPath:()=>`Documents/images/image-${id}.png`,
-    canCopyImage:false, indexes:{images:'images.json'}, unconfirmed:'Export unconfirmed.',
-    mediaExportReceipt:async()=>mode === 'readback' ? {status:'unknown'} : {status:'saved'},
-    persistMedia:async (_key: string, _old: unknown, value: unknown)=>value,
-  };
-  const apply = vm.runInNewContext(`(() => { ${readImage}; ${applyImages}; return applyImages; })()`, scope);
-  const result = await apply({items:[{id, path:'/private/source.png', name:'source.png', edits:{}}]}, {action:'images_export', id});
-  const expected = mode === 'missing' || mode === 'changed' ? 'source_unavailable' : 'The destination could not be written.';
-  if (mode === 'readback') assert.equal(result.receipt.status, 'unknown');
-  else {
-    assert.equal(result.receipt.reason, expected, mode);
-    const visible = ui.receiptText(result.receipt);
-    assert.match(visible, mode === 'missing' || mode === 'changed' ? /Restore.*import.*again/ : mode === 'conflict' ? /Existing file/ : /folder access/);
+  const apply = provider.runInNewContext({
+    library, profile: "debug", IMAGE_LIMIT: 1024, MEDIA_LIMITS: { "images.json": 4096 },
+    crypto: { randomUUID }, digest: async (bytes: Uint8Array) => sha(bytes),
+    renderImage: async (bytes: Uint8Array) => ({ arrayBuffer: async () => bytes }),
+  });
+  const action = { action: "images_export", id };
+  const result = await apply({ items: [{ id, path, name: "source.png", edits: {} }] }, action);
+  const unavailable = mode === "missing" || mode === "changed";
+  assert.deepEqual(reads, unavailable || mode === "target" ? [path] : [path, file]);
+  assert.equal(writes, unavailable ? 0 : 1, mode);
+  assert.equal(commits, 1, mode);
+  const receipt = result.receipt;
+  const visible = receiptText(receipt);
+  if (mode === "readback") {
+    assert.equal(receipt.status, "unknown");
+    assert.match(visible, /Check Files/);
+  } else if (mode === "saved") {
+    assert.deepEqual(publicMediaReceipt(receipt), { status: "saved", file, bytes: original.length, sha256: sha(original) });
+  } else {
+    assert.equal(receipt.reason, unavailable ? "source_unavailable" : "The destination could not be written.", mode);
+    assert.match(visible, unavailable ? /Restore.*import.*again/ : mode === "conflict" ? /Existing file/ : /folder access/);
   }
-  assert.equal(writes, mode === 'missing' || mode === 'changed' ? 0 : 1, mode);
-  const publicReceipt = ui.publicMediaReceipt({...result.receipt, error:'/private/secret', file:'/private/source.png'});
-  assert.ok(!JSON.stringify(publicReceipt).includes('/private/'));
-  if (mode === 'missing' || mode === 'changed') assert.equal(publicReceipt.reason, 'source_unavailable');
-  console.log(mode, 'PASS');
+  if (mode === "conflict") {
+    assert.equal(await apply(result, action), result);
+    assert.equal(commits, 1, "an identical conflict keeps the existing index revision");
+  }
+  const publicReceipt = publicMediaReceipt({ ...receipt, error: "/private/secret", file: path });
+  assert.ok(!JSON.stringify(publicReceipt).includes("/private/"));
+  if (unavailable) assert.equal(publicReceipt.reason, "source_unavailable");
+  console.log(mode, "PASS");
 }

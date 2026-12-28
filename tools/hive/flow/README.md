@@ -214,7 +214,7 @@ export CAVETTO_HIVE_PROVIDER=codex
 
 `M1-SAVE` 的 `linux_save_revocation` 依赖 Pillow，用临时文件检查排队撤权后的取消回执、原文件保留和重新确认。`M2-BOOT` 的 `preview_startup_state` 需要 Playwright 的 Python 包和 Node，用模拟时钟检查启动状态读取的超时阶段和首败记录。两项均为离线测试，不能证明实际窗口撤权成功或浏览器启动达标。
 
-`M1-SELECTION` 将 `books_removal` 与五项图片回归编入同组。该 Python 场景用夹具检查移除第二本书时的确认和取消、原文件保留、重开后的摘录归属及重新导入后的书签状态。其中 `ts.web-image-tag-failure` 用 Node VM 运行 Web 图片存储逻辑，核对写入失败后的索引、重试使用的版本和回执。六项必须全部通过才能完成本主题的配对复核。真实输入和持久化仍需在 Linux 和 Web Preview 分别验证。
+`M1-SELECTION` 将 `books_removal` 与六项图片回归编入同组。该 Python 场景用夹具检查移除第二本书时的确认和取消、原文件保留、重开后的摘录归属及重新导入后的书签状态。其中 `ts.web-image-tag-failure` 用 Node VM 运行 Web 图片存储逻辑，核对写入失败后的索引、重试使用的版本和回执。`ts.web-image-export-source` 核对源文件变动、目标冲突、写后读回和索引提交。七项必须全部通过才能完成本主题的配对复核。真实输入和持久化仍需在 Linux 和 Web Preview 分别验证。
 
 当前回归把 `desktop_release` 归入 `M1-PROFILE`。它用桌面发行包夹具核对 Cargo 回执和内嵌资源，检查带有 `devtools` 的引擎或开发宿主能否被拒绝。`M1-INSTALL` 保留 `linux_desktop_packages`，历史覆盖套件按原归属回放。真实依赖图、监听状态和调试能力仍须逐端验证。
 

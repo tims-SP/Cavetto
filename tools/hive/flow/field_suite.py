@@ -32,7 +32,8 @@ def cases():
         'books_removal': 'M1-SELECTION',
     }
     out = {key: (topic, 'unittest', f'tools/tests/test_{key}.py') for key, topic in modules.items()}
-    out['ts.web-image-tag-failure'] = ('M1-SELECTION', 'script', 'tools/tests/test_web_image_tag_failure.ts')
+    for name in ('web-image-tag-failure', 'web-image-export-source'):
+        out['ts.'+name] = ('M1-SELECTION', 'script', 'tools/tests/test_'+name.replace('-', '_')+'.ts')
     for item,(topic,path,_) in rust_cases.SUITES.items():
         out[item]=(topic,'rust',path)
     # Use current task ownership without changing the pinned coverage replay.

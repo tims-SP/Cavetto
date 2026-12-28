@@ -136,7 +136,7 @@ class Frontier(unittest.TestCase):
         topic='M1-SELECTION'
         rows=[dict(self.rows[0],id=topic,risk=6),self.rows[0]]
         plan=choose(rows,{},width=4,groups=1,local_ready=True)
-        self.assertEqual(plan['batches'],[dict(topics=[topic],cases=6,linux=False)])
+        self.assertEqual(plan['batches'],[dict(topics=[topic],cases=7,linux=False)])
         self.assertEqual(plan['remaining'],['M1-CI'])
         (field,review),=list(pairs(self.rev,self.base,plan))
         self.assertEqual(tuple(field.topics),(topic,))
