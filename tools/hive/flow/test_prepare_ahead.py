@@ -127,6 +127,101 @@ class SharedPreparation(unittest.TestCase):
         self.assertEqual(out['prepared'],{'assess':{'deferred':'Halt'}})
         self.assertEqual(order,['warm','triage','assess'])
 
+    def dual_selection(self,workers=LIMIT,mode='proposals'):
+        other=Plan('secondary','e'*40,topics=('M1-RUNE',),base='a'*40,workers=workers)
+        origin=Plan('primary',other.revision,topics=('M1-SHELL',),base=other.base,workers=LIMIT)
+        observer=Plan('observer',origin.revision,mode,topics=origin.topics,base=origin.base,
+                      observation=origin.name,contract='b'*64)
+        plans=(origin,make('first',origin),other,make('second',other),observer)
+        for p in plans:self.reg.put(p)
+        names=[p.name for p in plans]
+        return dict(names=names,added=names,revision=origin.revision,
+                    batches=[dict(field=origin.name),dict(field=other.name)])
+
+    def test_parallel_preparation_requires_two_new_full_capacity_sources(self):
+        selected=self.dual_selection(mode='routes')
+        names=selected['names']
+        self.assertEqual(ahead.independent_pair(self.reg,selected,names),
+                         ('observer',{'primary','secondary'},('second','secondary')))
+        for bad in (None,dict(selected,added=names[:-1]),dict(selected,revision='d'*40)):
+            self.assertIsNone(ahead.independent_pair(self.reg,bad,names))
+        self.assertIsNone(ahead.independent_pair(self.reg,selected,[*names,'extra']))
+        with self.reg.pool.transaction() as c:
+            c.execute("UPDATE flow_plan SET stamp='' WHERE name='observer'")
+        self.assertIsNone(ahead.independent_pair(self.reg,selected,names))
+
+    def test_smaller_worker_limit_does_not_start_parallel_preparation(self):
+        selected=self.dual_selection(LIMIT-1)
+        self.assertIsNone(ahead.independent_pair(self.reg,selected,selected['names']))
+
+    def dual(self, *, fail=False, broken=False, expire=False, ready=False):
+        selected=self.dual_selection()
+        names=selected['names']
+        running,started,release,expired=(threading.Event() for _ in range(4))
+        overlap=[]
+        def aggregate(ctx):
+            if not release.wait(5):raise Halt('missing observer')
+            return Result(dict(skipped=[],failed=['case'] if fail else []))
+        self.actions['aggregate']=Action(aggregate)
+        def load(p):
+            if p.mode=='proposals':
+                running.set()
+                started.wait(4)
+                release.set()
+            if ready and p.name=='secondary':
+                pool,summary=self.build(p,'aggregate')
+                pool.finish(pool.claim(),Result(dict(skipped=[],failed=[])))
+                return pool,summary
+            if ready and p.name=='second':
+                if not release.is_set():overlap.append(('checkout',p.name))
+                started.set()
+            return self.build(p,'aggregate' if p.mode=='test' else 'run')
+        def warm(p,parent):
+            if not running.wait(4):raise Halt('observer not started')
+            if not release.is_set():
+                overlap.append((p.name,parent.name))
+                if expire:expired.set()
+                started.set()
+            if broken:raise Halt('preflight unavailable')
+        with patch('station.build',load),patch('model_session.provider.locked',return_value=False),\
+             patch('prepare_ahead.exclusive'),patch('assessment_gate.prepare',side_effect=warm),\
+             patch('station.time') as clock:
+            clock.time.side_effect=lambda:time.time()+(120 if expired.is_set() else 0)
+            result=Station(self.reg,load).run(names,initial=selected,seconds=60)
+        return overlap,result
+
+    def test_only_warms_independent_source_while_observer_prepares(self):
+        overlap,out=self.dual()
+        self.assertEqual(overlap,[('second','secondary')])
+        self.assertTrue(out['finished'],out)
+        self.assertCountEqual(self.built,['primary','secondary','observer','first','second'])
+
+    def test_ready_checkout_keeps_priority_over_warmup(self):
+        overlap,out=self.dual(ready=True)
+        self.assertEqual(overlap,[('checkout','second')])
+        self.assertNotIn('second',out['prepared'])
+        self.assertTrue(out['finished'],out)
+
+    def test_failed_concurrent_preflight_still_uses_normal_checkout(self):
+        overlap,out=self.dual(broken=True)
+        self.assertEqual(overlap,[('second','secondary')])
+        self.assertEqual(out['prepared']['second'],{'deferred':'Halt'})
+        self.assertTrue(out['finished'],out)
+        self.assertEqual(self.built.count('second'),1)
+
+    def test_independent_warmup_cannot_release_failed_field(self):
+        overlap,out=self.dual(fail=True)
+        self.assertEqual(overlap,[('second','secondary')])
+        self.assertFalse(out['finished'],out)
+        self.assertEqual(out['waiting']['second'],{'secondary':'incomplete'})
+        self.assertNotIn('second',self.built)
+
+    def test_expired_independent_warmup_never_starts_review(self):
+        overlap,out=self.dual(expire=True)
+        self.assertEqual(overlap,[('second','secondary')])
+        self.assertTrue(out['timed_out'],out)
+        self.assertNotIn('second',self.built)
+
 class Ahead(unittest.TestCase):
     def setUp(self):
         tmp=TemporaryDirectory()

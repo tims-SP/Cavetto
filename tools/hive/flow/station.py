@@ -349,9 +349,10 @@ class Station:
         from model_session import provider
         import prepare_ahead
         local_only=self.loader is build and provider.locked()
-        defer=None
+        defer=independent=None
         if self.loader is build and not (local_only or discover or retry or resume or self.checks):
             defer=prepare_ahead.shared_triage(initial,requested)
+            independent=prepare_ahead.independent_pair(self.registry,initial,requested)
         # Neither checkout nor reporting occupies the dispatch loop or an agent lease.
         loading={}
         warming={}
@@ -431,11 +432,17 @@ class Station:
                     held=name
                     continue
                 checkout(name)
-            # A submitted checkout may still be validating its plan. Let the
-            # runnable set attach before warming, then keep one thread free.
-            if self.loader is build and not local_only and not warming and not loading:
+            # Runnable checkouts always go first. Once both fields have attached,
+            # the sole observer can overlap one warmup on the other checkout.
+            overlap=None
+            if independent and not self.errors and len(requested)==len(explicit_names):
+                observer,fields,pair=independent
+                if loading.keys()=={observer} and self.checks.keys()==fields and pair[0] not in warmed:
+                    overlap=pair
+            if self.loader is build and not local_only and not warming and (not loading or overlap):
                 ahead=prepare_ahead.select(self.registry,requested,self.checks,blocked,
                            set(warmed)|set(loading)|set(self.errors)|set(self.checks),discover=discover)
+                if overlap:ahead=[pair for pair in ahead if pair==overlap]
                 if held and not ahead:
                     if stop_admission():return
                     checkout(held)

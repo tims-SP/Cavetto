@@ -1,5 +1,5 @@
 """Warm only immutable master/worker plans, never production evidence or model work."""
-import time
+import sqlite3,time
 from graph import Halt,LIMIT
 from ledger import snapshot
 from workshop import exclusive
@@ -19,6 +19,27 @@ def shared_triage(initial,requested):
     if not isinstance(topics,(list,tuple)) or not 0<2*len(topics)<=LIMIT:return
     names=[batch.get('field'),batch.get('assessment'),proposal.get('name'),triage.get('name')]
     if requested==initial.get('names')==initial.get('added')==names:return triage['name']
+
+def independent_pair(registry,initial,requested):
+    """Find a fresh pair whose checkout lock is independent of the sole observer."""
+    if not initial or len(initial.get('batches',()))!=2:return
+    if not requested==initial.get('names')==initial.get('added'):return
+    try:
+        with snapshot(registry.db) as c:
+            plans=[registry.registered(c,key) for key in requested]
+    except (Halt,ValueError,TypeError,sqlite3.Error):
+        # Ordering hints cannot replace normal checkout and its error reporting.
+        return
+    if {p.revision for p in plans}!={initial.get('revision')} or len({p.base for p in plans})!=1:return
+    fields={p.name for p in plans if p.mode=='test' and p.workers==LIMIT and not p.after}
+    reviews={p.after[0]:p.name for p in plans if p.mode=='assess'}
+    observers=[p for p in plans if p.mode in ('proposals','routes')]
+    if len(fields)!=2 or reviews.keys()!=fields or len(observers)!=1:return
+    observer=observers[0]
+    if observer.observation not in fields:return
+    if set(requested)!=fields|set(reviews.values())|{observer.name}:return
+    other,=fields-{observer.observation}
+    return observer.name,fields,(reviews[other],other)
 
 def terminal_gap(c, source):
     # A skipped local measure can still recover through Linux. Once it has
