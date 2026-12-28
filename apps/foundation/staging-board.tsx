@@ -246,14 +246,39 @@ start<BoardState>({ items: [] }, (incoming, request) => {
     const first = state().items[0];
     if (first) setSelection({ first: first.id, id: entry.id });
   };
+  function currentNavigation() {
+    const binding = currentBinding(selectedBinding()?.key);
+    return total() > 1 ? binding : undefined;
+  }
   const move = (delta: number) => {
-    if(state().view){windowRequest({kind:"move",delta});return;}
+    const binding = currentNavigation();
+    if (!binding) return;
+    if (binding.cursor) { windowRequest({kind: "move", delta}, binding.cursor); return; }
     const { items } = state();
-    if (items.length < 2) return;
     const next = (position() + items.length + delta) % items.length;
     const entry = items[next];
     if (entry) choose(entry);
   };
+  function toggleTitles() {
+    const binding = currentNavigation();
+    if (!binding || !hasTitles()) return;
+    if (titles() && binding.cursor) windowRequest({kind: "query", query: ""}, binding.cursor);
+    setTitles(!titles());
+  }
+  function page(delta: number) {
+    const binding = currentNavigation();
+    if (binding?.cursor && titles() && hasTitles()) windowRequest({kind: "page", delta}, binding.cursor);
+  }
+  function search(value: string) {
+    // A previous keystroke may advance the view within the same collection.
+    const before = state().view?.cursor;
+    flush();
+    const {view, unavailable} = state();
+    if (!before || !view || unavailable || !view.hasReadable || view.total < 2 || !titles() ||
+      before.generation !== view.cursor.generation || before.data !== view.cursor.data) return;
+    setQuery(value);
+    windowRequest({kind: "query", query: value}, view.cursor);
+  }
   function beforePickTitle() {
     flush();
     return !state().unavailable && !state().view && titles() && hasTitles() && total() > 1;
@@ -306,7 +331,11 @@ start<BoardState>({ items: [] }, (incoming, request) => {
             <row gap={8} flexWrap={true}>
               <For each={group.ids}>{(id, index) => (
                 <Action id={`board-snapshot-${group.kind}-${id}`} compact
-                  onClick={() => request("board_open_snapshot", {kind:group.kind, id})}>
+                  onClick={() => {
+                    flush();
+                    const offers = group.kind === "image-item" ? state().boardImages : state().boardHistory;
+                    if (offers?.includes(id)) request("board_open_snapshot", {kind: group.kind, id});
+                  }}>
                   {group.kind === "image-item" ? `Open image ${index() + 1}` : `Open history item ${index() + 1}`}
                 </Action>
               )}</For>
@@ -326,7 +355,11 @@ start<BoardState>({ items: [] }, (incoming, request) => {
               </label>
             </>
           )}
-          <Action id="board-close-snapshot" quiet onClick={() => request("board_close_snapshot")}>Close shared item</Action>
+          <Action id="board-close-snapshot" quiet onClick={() => {
+            flush();
+            const current = state().boardSnapshot;
+            if (current?.kind === snapshot.kind && current.snapshotId === snapshot.snapshotId) request("board_close_snapshot");
+          }}>Close shared item</Action>
         </column>
       )}</Show>
       <Show when={!state().unavailable} fallback={
@@ -360,7 +393,7 @@ start<BoardState>({ items: [] }, (incoming, request) => {
                   </label>
                   <Action id="board-next" compact onClick={() => move(1)}>Next</Action>
                   <Show when={hasTitles()}>
-                    <Action id="board-titles" compact quiet onClick={() => {if(titles() && state().view)windowRequest({kind:"query",query:""});setTitles(!titles());}}>
+                    <Action id="board-titles" compact quiet onClick={toggleTitles}>
                       {titles() ? "Close" : "Titles"}
                     </Action>
                   </Show>
@@ -373,13 +406,13 @@ start<BoardState>({ items: [] }, (incoming, request) => {
                   }>
                     <Input id="board-search" name="Search collected titles" theme={theme().name}
                       placeholder="Search collected titles" value={query()}
-                      onInput={value=>{setQuery(value);windowRequest({kind:"query",query:value});}} />
+                      onInput={search} />
                     <label id="board-list-count" role="status" color={theme().muted}>
                       {"Matches · " + (state().view?.matched ?? 0)}
                     </label>
                     <row gap={6}>
-                      <Action id="board-list-prev" compact disabled={(state().view?.offset ?? 0)===0} onClick={()=>windowRequest({kind:"page",delta:-1})}>Previous results</Action>
-                      <Action id="board-list-next" compact disabled={(state().view?.offset ?? 0)+4>=(state().view?.matched ?? 0)} onClick={()=>windowRequest({kind:"page",delta:1})}>Next results</Action>
+                      <Action id="board-list-prev" compact disabled={(state().view?.offset ?? 0)===0} onClick={() => page(-1)}>Previous results</Action>
+                      <Action id="board-list-next" compact disabled={(state().view?.offset ?? 0)+4>=(state().view?.matched ?? 0)} onClick={() => page(1)}>Next results</Action>
                     </row>
                     {/* Preserve focus on an unchanged page. A new cursor retires every old row. */}
                     <Show when={selectedBinding()?.key} keyed>{key => (
@@ -454,9 +487,11 @@ start<BoardState>({ items: [] }, (incoming, request) => {
                 <Show when={nextReadable()}>
                   <row flexWrap={true}>
                     <Action id="board-next-readable" compact onClick={() => {
-                      if(state().view){windowRequest({kind:"move_readable",delta:1});return;}
+                      const binding = currentBinding(key);
                       const next = nextReadable();
-                      if (next) choose(next);
+                      if (!binding || !next) return;
+                      if (binding.cursor) windowRequest({kind: "move_readable", delta: 1}, binding.cursor);
+                      else choose(next);
                     }}>Next readable article</Action>
                   </row>
                 </Show>

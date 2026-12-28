@@ -403,6 +403,42 @@ publish({kind: "refresh", focus: id(0)});
 // chosen unfiltered page until selection navigation takes precedence.
 const allTitles = display.articles;
 publish(act("board-search", "input", "")?.intent);
+// A denial can arrive before the old controls are removed from the Scene.
+for (const publicId of ["board-search", "board-list-next", "board-next", "board-titles"]) {
+  const targetNodeId = ids.get(publicId);
+  assert.ok(typeof targetNodeId === "number");
+  receive({type: "state", value: {items: [], storageDenied: true}});
+  const event: BoardEvent = publicId === "board-search"
+    ? {publicId, targetNodeId, eventType: "input", inputEpoch: ++inputEpoch, value: "retired text"}
+    : {publicId, targetNodeId, eventType: "click"};
+  assert.equal(dispatch(event), true);
+  tick();
+  assert.equal(receive({type: "drain"}), "null", publicId + " must honor a queued denial");
+  update();
+  assert.ok(!searchValues().includes("retired text"));
+}
+const liveSearch = ids.get("board-search");
+assert.ok(typeof liveSearch === "number");
+view = project(act("board-search", "input", "Report")?.intent);
+receive({type: "state", value: {items: view.items, view}});
+const latest = act("board-search", "input", "", liveSearch)?.intent;
+assert.equal(latest?.query, "", "an earlier query echo must allow continued typing in the same data generation");
+publish(latest);
+assert.equal(view.query, "");
+display.articles = allTitles.slice(1);
+view = project({kind: "refresh"});
+receive({type: "state", value: {items: view.items, view}});
+assert.equal(act("board-search", "input", "from previous data", liveSearch), null);
+const readable = ids.get("board-next-readable");
+assert.ok(typeof readable === "number");
+view = project({kind: "refresh", focus: id(1)});
+receive({type: "state", value: {items: view.items, view}});
+assert.equal(act("board-next-readable", "click", undefined, readable), null, "the new selection is already readable");
+publish({kind: "refresh", focus: id(0)});
+publish(act("board-next-readable")?.intent);
+assert.equal(view.selected?.id, id(1));
+display.articles = allTitles;
+publish({kind: "refresh", focus: id(0)});
 publish(act("board-list-next")?.intent);
 assert.equal(view.offset, 4);
 display.articles = [];
@@ -551,5 +587,26 @@ const heldNext = ids.get("board-excerpt-next");
 assert.ok(typeof heldNext === "number");
 receive({type: "state", value: {items: [], storageDenied: true}});
 assert.equal(act("board-excerpt-next", "click", undefined, heldNext), null, "a queued denial blocks excerpt navigation");
+// A delayed Close belongs to the snapshot that was visible when clicked.
+{
+  const first = "00000000-0000-4000-8000-000000000001";
+  const second = "00000000-0000-4000-8000-000000000002";
+  const snapshot = (id: string) => receive({type: "state", value: {
+    items: [], boardHistory: [id], boardSnapshot: {kind: "history-text", snapshotId: id,
+      text: "Shared note", source: {sourceId: "history", itemId: id, objectVersion: "1",
+        capturedAt: 1, ownerId: "fixture", state: "saved"}},
+  }});
+  for (const publicId of ["board-close-snapshot", "board-snapshot-history-text-" + first]) {
+    snapshot(first);
+    tick();
+    const targetNodeId = ids.get(publicId);
+    assert.ok(typeof targetNodeId === "number");
+    snapshot(second);
+    assert.equal(act(publicId, "click", undefined, targetNodeId), null, "a replaced snapshot retires " + publicId);
+  }
+  snapshot(second);
+  assert.deepEqual(act("board-close-snapshot"), {action: "board_close_snapshot"});
+  assert.deepEqual(act("board-snapshot-history-text-" + second), {action: "board_open_snapshot", kind: "history-text", id: second});
+}
 assert.deepEqual(warnings,[],"compiled app must not hide reactive diagnostics");
 console.log("PASS compiled Board: streamed model view, real page/search/selection controls, stable next-page node, captured old-request rejection, zero digest and old-host DTO compatibility");
