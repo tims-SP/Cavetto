@@ -141,7 +141,15 @@ fn draw(items: &[Value], visual: &VisualProps) -> Option<El> {
                 mut dash,
                 fill_rule,
             } => {
-                let p = match motion {
+                // The sampled channel belongs to the canvas, which can
+                // also contain unrelated paths. Match every command kind.
+                let p = match motion.filter(|segments| {
+                    ops.len() == segments.len()
+                        && ops.iter().zip(*segments).all(|(op, segment)| {
+                            std::mem::discriminant(op)
+                                == std::mem::discriminant(&motion_op(segment))
+                        })
+                }) {
                     Some(segments) => path_from(segments.iter().map(motion_op), origin)?,
                     None => path_from(ops.into_iter(), origin)?,
                 };

@@ -138,9 +138,20 @@ fn fill_holes_beziers_stroke_caps_and_dashes() {
 
 #[test]
 fn scene_motion_replaces_path_segments_while_retaining_stroke() {
-    let (mut rt, _) = build(json!([{"kind":"path","stroke_width":6,
-        "color":{"r":1,"g":0,"b":0,"a":1},
-        "ops":[{"op":"move_to","x":10,"y":10},{"op":"line_to","x":180,"y":10}]}]));
+    let blue = json!({"r":0,"g":0,"b":1,"a":1});
+    let (mut rt, _) = build(json!([
+        {"kind":"path","stroke_width":6,"color":{"r":1,"g":0,"b":0,"a":1},
+            "ops":[{"op":"move_to","x":10,"y":10},{"op":"line_to","x":180,"y":10}]},
+        {"kind":"path","stroke_width":14,"color":blue,"ops":[]},
+        {"kind":"path","stroke_width":6,"color":blue,
+            "ops":[{"op":"move_to","x":16,"y":100},{"op":"curve_to","x":176,"y":100,"cx":96,"cy":60}]},
+        {"kind":"path","stroke_width":6,"color":blue,
+            "ops":[{"op":"move_to","x":16,"y":120},
+                {"op":"cubic_to","x":176,"y":120,"cp1x":16,"cp1y":100,"cp2x":176,"cp2y":100}]},
+        {"kind":"path","stroke_width":6,"color":blue,
+            "ops":[{"op":"move_to","x":16,"y":140},{"op":"line_to","x":176,"y":140},
+                {"op":"line_to","x":176,"y":120}]}
+    ]));
     let path = |y| {
         json!({"kind":"path_ops","segments":[
         {"op":"move_to","x":10,"y":y},{"op":"line_to","x":180,"y":y}]})
@@ -166,6 +177,11 @@ fn scene_motion_replaces_path_segments_while_retaining_stroke() {
     assert_eq!(rgb(&frame, 96, 10), [255; 3]);
     assert_eq!(rgb(&frame, 96, 61), [255, 0, 0]);
     assert_eq!(rgb(&frame, 96, 66), [255; 3]);
+    // The empty path did not overpaint the moving line. Both curves and
+    // the extra line segment still use their declared geometry.
+    for y in [80, 105, 140] {
+        assert_eq!(rgb(&frame, 96, y), [0, 0, 255]);
+    }
 }
 
 #[test]
