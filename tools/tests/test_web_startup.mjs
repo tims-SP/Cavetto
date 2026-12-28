@@ -29,7 +29,13 @@ async function boot(options={}) {
   Object.assign(navigator, options.navigator);
   if(!options.missingServiceWorker) navigator.serviceWorker={
     controller:null,
-    async register() {events.push("register"); if(options.registrationFails) throw Error("offline install failed"); if(options.registrationNever) return new Promise(()=>{}); return registration;}
+    async register() {
+      events.push("register");
+      if (options.registrationFails) throw Error("offline install failed");
+      if (options.registrationNever) return new Promise(()=>{});
+      await options.registrationDelay;
+      return registration;
+    }
   };
   const identity={};
   const context=vm.createContext({
@@ -114,8 +120,46 @@ test("stalled activation has a bounded online fallback",async()=>{
   const worker=new Worker("installing"),state=await boot({installing:worker});
   assert.ok(!state.events.includes("launch"));assert.equal(state.timers.size,1);
   await state.expire();assert.deepEqual(state.events,["register","launch"]);
+  const notice = state.elements.get("#notice");
+  assert.ok(!notice.attrs.has("hidden"));
+  await state.advance(worker,"activating");
+  assert.ok(!notice.attrs.has("hidden"));
   await state.advance(worker,"activated");assert.equal(state.events.filter(x=>x==="launch").length,1);
+  assert.ok(notice.attrs.has("hidden"));
+  assert.equal(state.timers.size, 0);
 });
+
+test("late registration recovers only after activation and never starts a second deadline", async () => {
+  const delay = Promise.withResolvers(), worker = new Worker("installing");
+  const state = await boot({registrationDelay: delay.promise, installing: worker});
+  await state.expire();
+  assert.deepEqual(state.events, ["register", "launch"]);
+  delay.resolve();
+  await settle();
+  assert.equal(state.timers.size, 0);
+  assert.ok(!state.elements.get("#notice").attrs.has("hidden"));
+  await state.advance(worker, "activated");
+  assert.ok(state.elements.get("#notice").attrs.has("hidden"));
+  assert.deepEqual(state.events, ["register", "launch"]);
+});
+
+for (const after of ["new warning", "pagehide", "failure"]) {
+  test(`late offline setup preserves the visible notice after ${after}`, async () => {
+    const worker = new Worker("installing"), callbacks = {};
+    const state = await boot({installing: worker, onLaunch: value => Object.assign(callbacks, value)});
+    await state.expire();
+    if (after === "new warning") callbacks.warn("Could not save this document");
+    if (after === "pagehide") state.window.dispatchEvent(new Event("pagehide"));
+    await state.advance(worker, after === "failure" ? "redundant" : "activated");
+    assert.ok(!state.elements.get("#notice").attrs.has("hidden"));
+    const text = state.elements.get("#notice span").textContent;
+    if (after === "new warning") assert.equal(text, "Could not save this document");
+    else assert.match(text, /Offline (use is unavailable|setup failed)/);
+    assert.deepEqual(state.events, ["register", "launch"]);
+    assert.equal(state.timers.size, 0);
+    assert.equal(state.released, after === "pagehide");
+  });
+}
 test("registration failure cannot permanently block workspace",async()=>{
   const state=await boot({registrationFails:true});
   assert.deepEqual(state.events,["register","launch"]);

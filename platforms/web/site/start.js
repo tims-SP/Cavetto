@@ -12,6 +12,7 @@ const startup = element("#startup");
 const statusLine = element("#status");
 const retry = element("#retry");
 const notice = element("#notice");
+let noticeVersion = 0;
 // A launch or application callback may settle after this page has left.
 const lifetime = new AbortController();
 const {signal} = lifetime;
@@ -25,6 +26,7 @@ element("#notice button").addEventListener("click", () => notice.setAttribute("h
 /** @param {string} message */
 function warn(message) {
   if (signal.aborted) return;
+  noticeVersion++;
   element("#notice span").textContent = message;
   notice.removeAttribute("hidden");
 }
@@ -37,25 +39,43 @@ function fail(message) {
   retry.removeAttribute("hidden");
 }
 
-/** @param {AbortSignal} signal */
-async function cacheApplication(signal) {
-  if (!navigator.serviceWorker) throw new Error("Offline storage unavailable");
-  // Registration can stall independently of activation. Neither phase may
-  // permanently hold the online workspace behind offline setup.
-  /** @type {ServiceWorkerRegistration} */
-  const registration = await new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error("Offline registration timed out")), 8000);
-    const cancel = () => {
+// Give registration and activation separate deadlines. A timeout lets the
+// online workspace start, but the installation can still finish in this tab.
+function prepareOffline() {
+  return new Promise(resolve => {
+    /** @type {number | undefined} */
+    let offlineWarning;
+    let timeout = setTimeout(unavailable, 8000);
+    function release() {
       clearTimeout(timeout);
-      reject(signal.reason);
-    };
-    signal.addEventListener("abort", cancel, {once:true});
-    navigator.serviceWorker.register("/offline.js", {updateViaCache:"none"}).then(resolve, reject).finally(() => {
+      signal.removeEventListener("abort", release);
+      resolve(undefined);
+    }
+    function unavailable() {
+      if (signal.aborted || offlineWarning !== undefined) return;
+      warn("Offline use is unavailable. Stay online to reopen Cavetto.");
+      offlineWarning = noticeVersion;
+      release();
+    }
+    signal.addEventListener("abort", release, {once:true});
+    cacheApplication(() => {
+      if (offlineWarning !== undefined) return;
       clearTimeout(timeout);
-      signal.removeEventListener("abort", cancel);
-    });
+      timeout = setTimeout(unavailable, 8000);
+    }).then(() => {
+      // A storage or update warning may now own the same banner.
+      if (!signal.aborted && offlineWarning === noticeVersion) notice.setAttribute("hidden", "");
+      release();
+    }, unavailable);
   });
+}
+
+/** @param {() => void} registered */
+async function cacheApplication(registered) {
+  if (!navigator.serviceWorker) throw new Error("Offline storage unavailable");
+  const registration = await navigator.serviceWorker.register("/offline.js", {updateViaCache:"none"});
   signal.throwIfAborted();
+  registered();
   // An update can start after register() resolves, or already be waiting
   // after a refresh. Keep the current generation until the last tab closes.
   /** @type {ServiceWorker | undefined} */
@@ -90,12 +110,10 @@ async function cacheApplication(signal) {
     let current;
     let finished = false;
     const cancel = () => finish();
-    const timeout = setTimeout(() => finish(new Error("Offline activation timed out")), 8000);
     /** @param {Error=} error */
     function finish(error) {
       if (finished) return;
       finished = true;
-      clearTimeout(timeout);
       signal.removeEventListener("abort", cancel);
       current?.removeEventListener("statechange", changed);
       registration.removeEventListener("updatefound", changed);
@@ -138,9 +156,7 @@ async function start() {
       fail("Cavetto is open in another tab. Close that tab before opening this workspace here.");
       return;
     }
-    await cacheApplication(signal).catch(() => {
-      if (!signal.aborted) warn("Offline use is unavailable. Stay online to reopen Cavetto.");
-    });
+    await prepareOffline();
     if (signal.aborted) return;
     const application = await Promise.race([import("./application.js"), hidden]);
     if (!application || signal.aborted) return;
