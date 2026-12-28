@@ -98,10 +98,15 @@ test("Project choices cannot be replayed or delivered into a later generation", 
   assert.equal(wakes, 1);
   assert.deepEqual(picker.next(), {type:"file.picker", requestId:1, result:{ok:false, code:"DENIED"}});
   accept(2);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(wakes, 2);
+  accept(3);
   controller.abort();
+  accept(4);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(picker.next(), undefined);
-  assert.equal(wakes, 1);
+  assert.equal(wakes, 2);
+  assert.deepEqual(calls.map(call => call.requestId), [1, 2, 3]);
 });
 
 test("Web Preview respects Cargo paths and separates RPC, browser and native sessions", t => {

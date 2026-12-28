@@ -76,6 +76,8 @@ export function bindFileDrop({zone, recipient, deliver, maxBytes, timeoutMs = 12
     selection.reader = reader;
     reader.onload = () => {
       if (pending !== selection) return;
+      // close() clears open before the queued close event reaches us.
+      if (!selection.dialog.open) return finish(selection);
       const bytes = reader.result;
       const beforeClose = cancellation;
       finish(selection);

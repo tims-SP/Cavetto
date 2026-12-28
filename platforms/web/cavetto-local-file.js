@@ -154,6 +154,7 @@ function confirmRecipient(appId, signal) {
 export function projectPicker(appId, request, wake, lifetime) {
   let lastId = 0;
   const replies = [];
+  lifetime.addEventListener("abort", () => { replies.length = 0; }, {once:true});
   const deliver = (requestId, result) => {
     if (lifetime.aborted) return;
     replies.push({type:"file.picker", requestId, result});
@@ -204,7 +205,7 @@ export function projectPicker(appId, request, wake, lifetime) {
   }
   return {
     accept(reply) {
-      if (!reply) return;
+      if (!reply || lifetime.aborted) return;
       const {picker} = JSON.parse(reply);
       const id = picker?.requestId;
       if (picker?.kind !== "feed" || !Number.isInteger(id) || id <= lastId || id > 0xffffffff) {

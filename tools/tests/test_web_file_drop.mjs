@@ -170,7 +170,7 @@ test("old approval cannot approve a new drop and invalidation aborts an approved
 });
 
 test("a read cannot deliver after a scope change or synchronous dialog cleanup cancellation", () => {
-  for (const change of ["during read", "focus retarget", "focus cancel"]) {
+  for (const change of ["during read", "closed before notification", "focus retarget", "focus cancel"]) {
     const f = fixture();
     f.drag("dragenter");
     f.drag("drop");
@@ -183,6 +183,7 @@ test("a read cannot deliver after a scope change or synchronous dialog cleanup c
     };
     dialog.children[1].fire("click", {button: 0});
     if (change === "during read") f.scope({...f.initial, generation: 2});
+    if (change === "closed before notification") dialog.close();
     assert.equal(f.reads.length, 1, change);
     f.readers[0].complete();
     assert.deepEqual(f.deliveries, [], change);
