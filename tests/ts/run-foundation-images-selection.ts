@@ -219,3 +219,22 @@ const hiddenGeneration = select("image-hidden-library", b.id, nextGeneration);
 loadSharing(b.id, undefined, [hidden]);
 select("image-hidden-library", null, hiddenGeneration);
 console.log("Images public single-image share, cancel, selection retirement and legacy actions passed");
+
+// Removing the last membership retires the filter. B's old pin must not override the newly opened A.
+const otherMember = { ...b, collections: ["Travel"] };
+loadCollections([collected, otherMember], b.id);
+click("image-collections");
+click("image-collection-list-pick-0");
+click("image-collection-edit");
+click("image-collection-remove-0", { action: "images_collection", id: b.id, collection: "Travel", member: false });
+loadCollections([collected, b], b.id);
+click("image-select", { action: "images_select", id: a.id });
+loadCollections([collected, b], a.id);
+click("image-export", { action: "images_export", id: a.id });
+click("image-collection-edit");
+click("image-collection-remove-0", { action: "images_collection", id: a.id, collection: "Travel", member: false });
+loadCollections([a, b], a.id);
+click("image-export", { action: "images_export", id: a.id });
+click("image-next", { action: "images_select", id: b.id });
+assert.deepEqual(warnings, []);
+console.log("Images retained the opened preview after the last collection membership was removed");

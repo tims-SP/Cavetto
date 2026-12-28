@@ -110,6 +110,33 @@ library.click("image-collection-list-pick-1", { action: "images_select", id: "b"
 library.click("image-collection-clear", { action: "images_select", id: "b" });
 library.click("image-export", { action: "images_export", id: "b" });
 
+// Returning to the same ID and filename must not revive the first confirmation.
+const navigation = open();
+navigation.load([a, b], b.id);
+navigation.click("image-remove");
+const firstConfirm = navigation.node("image-remove-confirm");
+const firstCancel = navigation.node("image-remove-cancel");
+navigation.click("image-prev", { action: "images_select", id: a.id });
+navigation.click("image-next", { action: "images_select", id: b.id });
+navigation.click("image-remove");
+navigation.click("image-remove-cancel", null, firstCancel);
+navigation.click("image-remove-confirm", null, firstConfirm);
+navigation.click("image-remove-confirm", { action: "images_remove", id: b.id });
+
+// Returning to All images requests A. A late Favorites snapshot still names B and reorders both rows.
+const groups = open();
+const favorite = { ...b, favorite: true };
+groups.load([a, favorite], b.id);
+groups.click("image-favorites");
+groups.click("image-remove");
+const favoriteConfirm = groups.node("image-remove-confirm");
+groups.click("image-favorites", { action: "images_select", id: a.id });
+groups.click("image-remove-confirm", null, favoriteConfirm);
+groups.click("image-export", { action: "images_export", id: a.id });
+groups.load([favorite, a], b.id);
+groups.click("image-remove");
+groups.click("image-remove-confirm", { action: "images_remove", id: a.id });
+
 // Identical names, different metadata. A late snapshot still names the other
 // image and reorders both rows before the user confirms the filtered choice.
 // A third visible item keeps the search controls mounted after removal.

@@ -167,8 +167,11 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
   }
   const groupItems = createMemo(() => state().items.filter(entry => matches(entry, view())));
   const collectionNames = createMemo(() => [...new Set(groupItems().flatMap(entry => entry.collections ?? []))].sort());
-  const [collection, setCollection] = createSignal<string | undefined>(previous =>
-    previous && collectionNames().includes(previous) ? previous : undefined);
+  const [collection, setCollection] = createSignal<string | undefined>(previous => {
+    // Track membership even before the first manual choice so the last removal clears the filter.
+    const names = collectionNames();
+    return previous && names.includes(previous) ? previous : undefined;
+  });
   const [browseCollections, setBrowseCollections] = createSignal(false);
   function collectionItems(name?: string) {
     const group = groupItems();
@@ -201,7 +204,11 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     const selected = shareSelection();
     return selected && selected.selectionGeneration + "-" + selected.selectionId;
   });
-  function selectImage(id: string | undefined, legacy = id !== undefined) {
+  function selectImage(target: ImageItem | undefined, legacy = target !== undefined) {
+    // Keep actions on the requested image across late replies and changes to the visible group.
+    if (target) images.pin(target);
+    else images.follow();
+    const id = target?.id;
     // Count gestures even when the same image remains visible.
     const generation = selectionGeneration() + 1;
     setSelectionGeneration(generation);
@@ -236,17 +243,15 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
   }
   function choose(entry: ImageItem) {
     removal().cancel();
-    images.pin(entry);
-    selectImage(entry.id);
+    selectImage(entry);
   }
   function switchView(group: View) {
     const target = state().items.find(entry => matches(entry, group));
     removal().cancel();
-    images.follow();
     setView(group);
     setCollection(undefined);
     setBrowseCollections(false);
-    selectImage(target?.id, !!target && target.id !== state().selected);
+    selectImage(target, !!target && target.id !== state().selected);
   }
   function selectCollection(name?: string) {
     if (name !== undefined && !collectionNames().includes(name)) return;
@@ -257,13 +262,12 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     removal().cancel();
     setCollection(name);
     setBrowseCollections(false);
-    if (target) images.pin(target);
-    selectImage(target?.id, !!target && target.id !== state().selected);
+    selectImage(target, !!target && target.id !== state().selected);
   }
   function move(step: -1 | 1) {
     removal().cancel();
     const target = images.move(step);
-    if (target) selectImage(target.id);
+    if (target) selectImage(target);
   }
   function edit(operation: keyof Omit<ImageItem["edits"], "rotation" | "brightness"> |
     "rotate" | "brightness_up" | "brightness_down" | "hidden" | "favorite") {
@@ -352,7 +356,7 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
             <column background="#08080A" radius={12} minWidth={0} width="full" minHeight={248}
               align="center" justify="center" overflow="hidden">
               <Show when={item()?.preview} fallback={
-                <Action id="image-select" onClick={() => selectImage(item()?.id)}>Load preview</Action>
+                <Action id="image-select" onClick={() => selectImage(item())}>Load preview</Action>
               }>
                 <image id="image-preview" src={item()?.preview} alt={item()?.name} width="full" height={264} fit="contain" />
               </Show>
