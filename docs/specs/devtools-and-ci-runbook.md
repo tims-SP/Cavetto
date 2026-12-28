@@ -217,6 +217,8 @@ python3 tools/e2e/run-linux-manager.py \
 
 [验收脚本](../../tools/e2e/run-linux-manager.py) 使用[公开 SDK 脚手架](../../tools/e2e/project_sdk.py)创建应用，在[临时发布目录](../../tools/e2e/manager_publisher.py)构建两个版本并分别准备签名包、独立公钥和错误公钥。签名私钥随发布目录清理。[桌面驱动](../../tools/e2e/manager_x11.py) 使用[独立 X11 会话](../../tools/e2e/project_x11.py)、真实 GTK 文件选择器和 XTEST 输入。从工作台 Apps 进入管理器，检查取消、错误公钥、签名和完整指纹，在 320×568 窄窗核对换行后的全部 64 位指纹并滚动到确认按钮。随后验证首次启动、编辑、更新后恢复、回退、禁用与启用、卸载保留、重新安装、删除后空白重装和清理。此流程的 CLI 仅对用户侧安装记录做只读核对。
 
+正式版的[应用管理与修复验收记录](../evidence/rune-linux-2026-12-28/manager/README.md)覆盖升级时的旧撤权确认、等长损坏、错误包、关闭确认窗口、文件选择门户掉线及回退后的修复。核对[目录轮询](../evidence/rune-linux-2026-12-28/manager/polling/README.md)时，分别记录稳定时段的安装记录读取和主动切换应用状态时的写租约。只有对照操作确实捕获了锁文件的打开和关闭、观察期间无事件丢失，才能判断本时段有无新申请写租约。
+
 单独运行[受损签名包恢复](../../tools/e2e/manager_repair.py)时使用新的输出目录。
 
 ```sh
