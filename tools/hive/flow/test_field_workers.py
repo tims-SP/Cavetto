@@ -363,7 +363,7 @@ class FieldWorkers(TestCase):
                     self.assertEqual(node_result(bad, 0, name=name)['verdict'], 'failed')
 
     def test_node_receipts_require_tap_with_and_without_vm_modules(self):
-        for case in ("web_file_drop", "web_startup", "web_application"):
+        for case in ("web_file_drop", "web_video", "web_startup", "web_application"):
             with self.subTest(case=case):
                 args = commands("node." + case)
                 self.assertIn("--test-reporter=tap", args[:-1])

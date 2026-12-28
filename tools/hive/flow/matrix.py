@@ -25,6 +25,7 @@ FIELD_CASES = CASES | dict.fromkeys(SETTINGS, 'M4-UX') | {
     'inline_text': 'M1-UI-TEXT',
     'web_offline': 'M3-STORAGE',
     'web_application': 'M1-PROFILE',
+    'web_video': 'M4-VIDEO',
     'foundation_access_recovery': 'M1-SHELL',
 }
 SLOTS=threading.Semaphore(4)
