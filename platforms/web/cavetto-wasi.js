@@ -4,6 +4,14 @@ export async function runWasi(module, input, write) {
   instance.exports._start();
 }
 
+// Check the two exports used by runWasi and its I/O without starting the command.
+/** @param {Uint8Array<ArrayBuffer>} bytes */
+export function hasWasiCommandExports(bytes) {
+  const module = new WebAssembly.Module(bytes);
+  const fields = new Map(WebAssembly.Module.exports(module).map(({ name, kind }) => [name, kind]));
+  return fields.get("_start") === "function" && fields.get("memory") === "memory";
+}
+
 // Shipping the CLI and the browser with the same ABI gate means a mismatched
 // reactor cannot receive even a single byte from the selected Home file.
 export function verifyVideoReactor(module) {

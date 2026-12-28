@@ -106,6 +106,19 @@ def write_offline_worker(site: Path) -> None:
     (site / "offline.js").write_bytes(prefix + assets + b";\n" + script)
 
 
+def stage_runtime_assets(source: Path, dest: Path) -> None:
+    """Preview and static sites both boot the staged SpiderMonkey command."""
+    copy_rune_assets(source, dest)
+    check = ('import {readFileSync} from "node:fs";'
+             'import {verifyWorkerABI} from "./tools/web-abi.mjs";'
+             'verifyWorkerABI(readFileSync(process.argv[1]));')
+    try:
+        subprocess.run(["node", "--input-type=module", "-e", check, str((dest / "cavetto_spidermonkey.wasm").absolute())],
+                       cwd=ROOT, capture_output=True, check=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ValueError("Cannot verify the staged SpiderMonkey Worker") from error
+
+
 def stage(pkg: Path, site: Path, *, webdav: bool = False) -> None:
     with (ROOT / "Cargo.toml").open("rb") as stream:
         revision = tomllib.load(stream)["workspace"]["dependencies"]["rune"]["rev"]
@@ -114,7 +127,7 @@ def stage(pkg: Path, site: Path, *, webdav: bool = False) -> None:
         raise ValueError("Missing Web video decoder and notices")
     if b"export function parse_local_feed(" not in read_asset(pkg / f"{HOST}.js"):
         raise ValueError("Expected a static-web Rune host")
-    copy_rune_assets(pkg, site / "pkg")
+    stage_runtime_assets(pkg, site / "pkg")
     # Keep the existing shared Host ABI checks. The Preview UI itself is
     # never copied into the site or executed during packaging.
     subprocess.run(["node", "tools/verify-web-abi.mjs",

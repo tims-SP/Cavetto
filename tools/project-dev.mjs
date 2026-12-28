@@ -8,7 +8,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { generatedImports, verifyWebABI } from "./web-abi.mjs";
+import { generatedImports, verifyWebABI, verifyWorkerABI } from "./web-abi.mjs";
 
 const execute = promisify(execFile);
 const WEB_FILES = [
@@ -92,7 +92,9 @@ export function verifyPreviewBinding(root, { requireVideo = false, runtime } = {
   if (video) for (const name of VIDEO_ASSETS) pending.add(name);
   for (const rel of pending) {
     const file = webFile(pkg, rel);
-    if (rel.endsWith(".wasm")) {
+    if (rel === "cavetto_spidermonkey.wasm") {
+      verifyWorkerABI(fs.readFileSync(file));
+    } else if (rel.endsWith(".wasm")) {
       const fd = fs.openSync(file, "r");
       try {
         const header = Buffer.alloc(WASM_HEADER.length);

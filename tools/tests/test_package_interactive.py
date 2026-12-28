@@ -8,7 +8,7 @@ import unittest
 from tools.package_interactive import APPS, WEB_ASSETS, stage
 
 
-def wasm_fixture(*, video=False, wrong_kind=False):
+def wasm_fixture(*, video=False, worker=False, wrong_kind=False):
     """Structural WASM only. Staging inspects imports and exports without running code."""
     def field(data):
         n = len(data)
@@ -18,6 +18,8 @@ def wasm_fixture(*, video=False, wrong_kind=False):
     names = ("_initialize cv_open cv_close cv_duration_us cv_has_audio cv_seek cv_next "
              "cv_pts_us cv_data cv_len cv_width cv_height") if video else (
              "cavetto_web_test cavettocaptions_new cavettocaptions_text_at __wbg_cavettocaptions_free")
+    if worker:
+        names = "_start"
     module = b"\0asm\1\0\0\0\1" + field(b"\1\x60\0\0")
     if video:
         module += b"\2" + field(b"\1" + field(b"cavetto_media") + field(b"read_at") + b"\0\0")
@@ -60,7 +62,7 @@ class InteractivePackageTests(unittest.TestCase):
             (pkg / name).write_text(name)
         (self.root / "platforms/web/cavetto-web-runtime.js").write_text(
             "import init, { cavetto_web_test } from '/pkg/cavetto_rune_web_host.js';")
-        (pkg / "cavetto_spidermonkey.wasm").write_bytes(b"\x00asm\x01\x00\x00\x00")
+        (pkg / "cavetto_spidermonkey.wasm").write_bytes(wasm_fixture(worker=True))
         (pkg / "cavetto_rune_web_host_bg.wasm").write_bytes(wasm_fixture())
         (pkg / "cavetto_video.wasm").write_bytes(wasm_fixture(video=True))
         for notice in ("LICENSE", "RELINK"):
@@ -181,6 +183,17 @@ class InteractivePackageTests(unittest.TestCase):
                     stage("web", dest, self.root)
                 self.assertFalse(dest.exists())
                 path.write_bytes(original)
+
+    def test_web_refuses_incomplete_or_mismatched_worker_before_publish(self):
+        worker = self.root / "pkg/cavetto_spidermonkey.wasm"
+        original = worker.read_bytes()
+        for name, data in (("empty", original[:8]), ("truncated", original[:-1]), ("reactor", wasm_fixture(video=True))):
+            with self.subTest(name=name):
+                worker.write_bytes(data)
+                dest = self.root / name
+                with self.assertRaisesRegex(ValueError, "SpiderMonkey Worker"):
+                    stage("web", dest, self.root)
+                self.assertFalse(dest.exists())
 
     def test_web_refuses_missing_video_and_stale_abi_before_publish(self):
         dest = self.root / "preview"

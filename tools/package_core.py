@@ -10,11 +10,11 @@ import tempfile
 import zipfile
 
 if __package__:
-    from .package_web import MODULES as WEB_MODULES
-    from .rune_web_assets import copy_rune_assets, video_assets
+    from .package_web import MODULES as WEB_MODULES, stage_runtime_assets
+    from .rune_web_assets import video_assets
 else:
-    from package_web import MODULES as WEB_MODULES
-    from rune_web_assets import copy_rune_assets, video_assets
+    from package_web import MODULES as WEB_MODULES, stage_runtime_assets
+    from rune_web_assets import video_assets
 
 DESKTOP = ("windows", "linux", "macos")
 # Web Preview loads the same Foundation modules as the static site.
@@ -119,7 +119,7 @@ def stage_web_assets(source: Path, root: Path) -> None:
             raise ValueError(f"Missing or invalid Web runtime asset: {file.name}")
         shutil.copy2(file, web)
     pkg = root / "pkg"
-    copy_rune_assets(source / "pkg", pkg)
+    stage_runtime_assets(source / "pkg", pkg)
     _require_video(pkg)
     # Inspect the staged bytes. Do not assume CI ran, execute the WASM or
     # require Node for desktop packaging and the browser benchmark.

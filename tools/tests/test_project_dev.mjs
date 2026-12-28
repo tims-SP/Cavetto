@@ -156,6 +156,16 @@ test("Web preflight requires Foundation dependencies, the chooser and media adap
   assert(!existsSync(path.join(root, ".cavetto")));
 });
 
+// One void function and one memory at index zero in their respective sections.
+function workerWasm(startKind = 0, memoryKind = 2) {
+  return Buffer.from([
+    0, 97, 115, 109, 1, 0, 0, 0,
+    1, 4, 1, 96, 0, 0, 3, 2, 1, 0, 5, 3, 1, 0, 1,
+    7, 19, 2, 6, ...Buffer.from("memory"), memoryKind, 0, 6, ...Buffer.from("_start"), startKind, 0,
+    10, 4, 1, 2, 0, 11,
+  ]);
+}
+
 function assets(t) {
   const root = project(t);
   const pkg = path.join(root, "pkg");
@@ -164,9 +174,8 @@ function assets(t) {
   for (const name of ["Inter-Regular.ttf", "Inter-Medium.ttf", "Inter-SemiBold.ttf", "Inter-LICENSE.txt"]) {
     write(name, "fixture");
   }
-  for (const name of ["cavetto_rune_web_host_bg.wasm", "cavetto_spidermonkey.wasm"]) {
-    write(name, Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]));
-  }
+  write("cavetto_rune_web_host_bg.wasm", Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]));
+  write("cavetto_spidermonkey.wasm", workerWasm());
   write("cavetto_rune_web_host.js", 'import { paint } from "./snippets/rune-1/inline.js";');
   write("snippets/rune-1/inline.js", 'import("./nested.js");');
   write("snippets/rune-1/nested.js", 'import "./inline.js"; throw Error("must not execute");');
@@ -199,6 +208,15 @@ test("Web preflight follows only reachable imports, tolerates cycles and rejects
   write("snippets/rune-1/nested.js", "export {}");
   write("cavetto_rune_web_host_bg.wasm", "not a module");
   assert.throws(() => verifyPreviewBinding(root), /Invalid WASM header/);
+});
+
+test("Web preflight requires a SpiderMonkey command with function and memory exports", t => {
+  const { root, write } = assets(t);
+  verifyPreviewBinding(root);
+  for (const invalid of [workerWasm().subarray(0, 8), workerWasm().subarray(0, -1), workerWasm(2), workerWasm(0, 0)]) {
+    write("cavetto_spidermonkey.wasm", invalid);
+    assert.throws(() => verifyPreviewBinding(root), /SpiderMonkey Worker/);
+  }
 });
 
 test("The static media kit must include both redistribution notices and the reactor", t => {
