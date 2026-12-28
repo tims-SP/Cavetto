@@ -14,14 +14,17 @@ const hidden = { ...b, id: "hidden", hidden: true };
 function open() {
   const nodes = new Map<string, number>();
   const counts = new Map<number, string>();
+  const sources = new Map<number, string>();
   const rendered: string[] = [];
   const scene = vm.createContext({
     console, setTimeout, clearTimeout, queueMicrotask,
     cavettoEmit(batch: string) {
       rendered.push(batch);
       for (const [op, node, attr, value] of JSON.parse(batch)) {
+        if (op === "remove") sources.delete(attr);
         if (op !== "attr") continue;
         if (attr === "id") nodes.set(value, node);
+        if (attr === "src") sources.set(node, value);
         if (attr === "value") counts.set(node, value);
       }
     },
@@ -53,6 +56,9 @@ function open() {
     assert.ok(scene.__cavettoDispatchEvent({ publicId, eventType: "input", value, inputEpoch: ++inputEpoch }));
     check();
   }
+  function expectPreview(src: string) {
+    assert.equal(sources.get(node("image-preview")), src);
+  }
   function expectMatches(count: number) {
     assert.equal(counts.get(node("image-matches")), String(count));
   }
@@ -60,7 +66,7 @@ function open() {
     input("image-search", value);
     assert.equal(counts.get(node("image-matches")), String(count), value);
   }
-  return { load, node, click, input, search, expectMatches, rendered };
+  return { load, node, click, input, search, expectMatches, expectPreview, rendered };
 }
 
 const ui = open();
@@ -156,4 +162,30 @@ for (const [target, remaining, index] of [[a, b, 0], [b, a, 1]] as const) {
   filtered.click("image-clear");
   filtered.click("image-export", { action: "images_export", id: remaining.id });
 }
+
+// Membership changes preserve the provider selection. Editing the sole
+// remaining member selects it, even without an explicit Load preview.
+const edited = open();
+const member = { ...b, collections: ["Travel"] };
+const outside = { ...member, collections: [] };
+const rotated = { ...a, edits: { ...a.edits, rotation: 1 }, preview: "rotated-a" };
+edited.load([a, member], a.id);
+edited.click("image-pick-1", { action: "images_select", id: b.id });
+edited.load([a, member], b.id);
+edited.click("image-collections");
+edited.click("image-collection-list-pick-0");
+edited.click("image-collection-edit");
+edited.click("image-collection-remove-0", { action: "images_collection", id: b.id, collection: "Travel", member: false });
+edited.load([a, outside], b.id);
+edited.click("image-rotate", { action: "images_edit", id: a.id, edit: "rotate" });
+edited.load([rotated, outside], a.id);
+edited.expectPreview(rotated.preview);
+edited.click("image-collection-edit");
+edited.click("image-collection-remove-0", { action: "images_collection", id: a.id, collection: "Travel", member: false });
+edited.load([{ ...rotated, collections: [] }, outside], a.id);
+edited.click("image-export", { action: "images_export", id: a.id });
+edited.expectPreview(rotated.preview);
+edited.click("image-remove");
+edited.click("image-remove-confirm", { action: "images_remove", id: a.id });
+
 console.log("Images metadata, duplicate names, tag refresh, reopen and selection passed");

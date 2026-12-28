@@ -274,6 +274,8 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     const image = item();
     if (!image) return;
     removal().cancel();
+    // Editing the remaining member supersedes a selection outside this collection.
+    images.pin(image);
     request("images_edit", { id: image.id, edit: operation });
   }
   return (
