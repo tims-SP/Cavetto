@@ -50,6 +50,14 @@ click("image-tags");
 typeTag(" lake ");
 click(add, save);
 click(add); // A second toggle before publication could remove the tag.
+typeTag("lake");
+click(add);
+typeTag(" lake ");
+click(add);
+typeTag("sky");
+click(add);
+typeTag("lake");
+click(add);
 publish([], "a", "Could not save tags");
 publish([]);
 click(add, save); // Explicit retry without typing again.
@@ -60,9 +68,41 @@ publish([]);
 click("image-tags");
 click(add); // Removing the confirmed tag must not revive the old draft.
 
+// Cancelling the draft does not cancel a toggle that has reached the host.
+typeTag("lake");
+click(add, save);
+click("image-tag-cancel");
+click("image-tags");
+typeTag(" lake ");
+click(add);
+publish(["lake"]);
+click("image-tags");
+click("image-tag-remove-0", save);
+click("image-tag-remove-0");
+publish([]);
+
+// A quick toggle and the editor share one pending tag operation for this image.
+const picked = { ...save, tag: "picked" };
+click("image-tag", picked);
+click("image-tag");
+typeTag("picked");
+click(add);
+publish(["picked"]);
+click("image-tag-remove-0", picked);
+click("image-tag");
+publish([]);
+click(add, picked); // The quick actions must not discard the manually typed draft.
+click("image-tag");
+publish(["picked"]);
+click("image-tag", picked);
+click("image-tag");
+publish([]);
+click("image-tags");
+
 typeTag("lake");
 click(add, save);
 typeTag("sky");
+click(add);
 publish(["lake"]);
 click(add, { ...save, tag: "sky" });
 publish(["lake"], "a", "Could not save tags");

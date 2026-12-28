@@ -19,49 +19,54 @@ function tagError(tag: string, tags: readonly string[]) {
 }
 
 export function ImageTags(props: { tags: readonly string[]; toggle: (tag: string) => void }) {
-  type Editor = { draft: string; pending?: string };
-  // This editor is keyed by image. Only a published tag confirms the toggle.
-  const [editor, setEditor] = createSignal<Editor | undefined>(previous => {
+  type Editor = { draft: string | undefined; pending?: { tag: string; fromDraft: boolean } };
+  // Editing or closing the draft cannot retract the toggle sent to this image's host.
+  const [editor, setEditor] = createSignal<Editor>(previous => {
     const tags = props.tags;
-    if (!previous?.pending) return previous;
-    return tags.includes(previous.pending) ? undefined : { draft: previous.draft };
+    if (!previous?.pending) return previous ?? { draft: undefined };
+    const { draft, pending } = previous;
+    if (pending.fromDraft && draft?.trim() === pending.tag && tags.includes(pending.tag)) return { draft: undefined };
+    return { draft };
   });
-  const draft = () => editor()?.draft ?? "";
+  const editing = () => editor().draft !== undefined;
+  const busy = () => !!editor().pending;
+  const draft = () => editor().draft ?? "";
+  const edit = (draft?: string) => setEditor(previous => ({ ...previous, draft }));
   const tag = () => draft().trim();
   const error = createMemo(() => tagError(tag(), props.tags));
   const picked = () => props.tags.includes("picked");
-  const canAdd = () => !editor()?.pending && !!tag() && !error();
-  function add() {
-    if (!canAdd()) return;
-    const pending = tag();
-    setEditor({ draft: draft(), pending });
-    props.toggle(pending);
+  const canAdd = () => !busy() && !!tag() && !error();
+  function toggle(name: string, fromDraft = false) {
+    if (busy()) return;
+    setEditor({ draft: editor().draft, pending: { tag: name, fromDraft } });
+    props.toggle(name);
   }
   return (
     <column gap={6} minWidth={0}>
       <row gap={6} flexWrap={true}>
-        <Action id="image-tag" compact disabled={!picked() && props.tags.length >= 16}
-          onClick={() => props.toggle("picked")}>
+        <Action id="image-tag" compact disabled={busy() || (!picked() && props.tags.length >= 16)}
+          onClick={() => toggle("picked")}>
           {picked() ? "Remove picked tag" : "Tag as picked"}
         </Action>
-        <Show when={!editor()}>
-          <Action id="image-tags" compact onClick={() => setEditor({ draft: "" })}>Edit tags</Action>
+        <Show when={!editing()}>
+          <Action id="image-tags" compact onClick={() => edit("")}>Edit tags</Action>
         </Show>
       </row>
-      <Show when={!!editor()}>
+      <Show when={editing()}>
         <Input id="image-tag-input" name="New image tag" theme={theme().name} placeholder="New tag"
-          value={draft()} invalid={!!error()} onInput={value => setEditor({ draft: value })} />
+          value={draft()} invalid={!!error()} onInput={edit} />
         <Show when={error()}>
           <label id="image-tag-error" role="status" color={theme().bad} fontSize={13}>{error()}</label>
         </Show>
         <row gap={6} flexWrap={true}>
-          <Action id="image-tag-add" compact primary disabled={!canAdd()} onClick={add}>Add tag</Action>
-          <Action id="image-tag-cancel" compact quiet onClick={() => setEditor(undefined)}>Cancel</Action>
+          <Action id="image-tag-add" compact primary disabled={!canAdd()}
+            onClick={() => canAdd() && toggle(tag(), true)}>Add tag</Action>
+          <Action id="image-tag-cancel" compact quiet onClick={() => edit()}>Cancel</Action>
         </row>
         <For each={props.tags}>
           {(name, index) => (
-            <Action id={"image-tag-remove-" + index()} compact quiet fullWidth
-              onClick={() => props.tags.includes(name) && props.toggle(name)}>
+            <Action id={"image-tag-remove-" + index()} compact quiet fullWidth disabled={busy()}
+              onClick={() => props.tags.includes(name) && toggle(name)}>
               {"Remove · " + name}
             </Action>
           )}

@@ -18,15 +18,15 @@ const initial = {
   selected: "a", status: "", receipt: null,
   items: [{ id: "a", name: "a.png", tags: ["old"], edits: {} }],
 };
-const snapshots = new Map([[key, structuredClone(initial)]]);
+type ImageIndex = typeof initial & { indexRevision?: string };
+const snapshots = new Map<string, ImageIndex>([[key, structuredClone(initial)]]);
 let denied = true;
-let attempts = 0;
-const writes: (typeof initial)[] = [];
+const attempts: { name: string; previous: ImageIndex; limit: number }[] = [];
+const writes: ImageIndex[] = [];
 const library = {
   async scanHome() { return []; },
-  async store(name: string, value: typeof initial) {
-    assert.equal(name, key);
-    attempts++;
+  async compareAndStore(name: string, previous: ImageIndex, value: ImageIndex, limit: number) {
+    attempts.push(structuredClone({ name, previous, limit }));
     if (denied) throw new Error("private storage detail");
     writes.push(structuredClone(value));
   },
@@ -40,31 +40,37 @@ const dispatch = vm.runInNewContext(`(async request => {
 })`, {
   TextEncoder, crypto: { randomUUID }, library, images: initial, indexes: { images: key },
   mediaSnapshots: snapshots, unavailable: new Set(), MEDIA_LIMITS: { [key]: 4096 },
-  IMAGE_EXT: [], IMAGE_LIMIT: 4096, previewImage: async () => null,
+  IMAGE_EXT: [], IMAGE_LIMIT: 4096, previewImage: async () => null, imageSharing: undefined,
 });
 
 const request = { action: "images_tag", id: "a", tag: "lake" };
 const failed = await dispatch(request);
 assert.equal(failed.status, "Could not save tags. Your draft is kept. Retry when storage is available.");
 assert.equal(failed.receipt, null);
+assert.equal(failed.imageSharing, undefined);
 assert.equal(failed.selected, "a");
 assert.deepEqual([...failed.items[0].tags], ["old"]);
 assert.deepEqual(snapshots.get(key), initial);
-assert.equal(attempts, 1);
+assert.deepEqual(attempts, [{ name: key, previous: initial, limit: 4096 }]);
 assert.equal(writes.length, 0);
 
 denied = false;
 const retried = await dispatch(request);
 assert.equal(retried.status, "Image tags updated");
+assert.deepEqual(attempts[1], { name: key, previous: initial, limit: 4096 });
 assert.equal(writes.length, 1);
+assert.ok(writes[0].indexRevision);
+assert.deepEqual(structuredClone(snapshots.get(key)), writes[0]);
 assert.deepEqual(writes[0].items[0].tags, ["old", "lake"]);
 assert.deepEqual([...retried.items[0].tags], ["old", "lake"]);
 
 denied = true;
 const invalid = await dispatch({ ...request, tag: " " });
 assert.equal(invalid.status, "tag must be 1-32 visible UTF-8 bytes");
-assert.equal(attempts, 2);
+assert.equal(attempts.length, 2);
 const edit = await dispatch({ action: "images_edit", id: "a", edit: "favorite" });
 assert.equal(edit.status, "Could not save changes. Check available storage and try again.");
-assert.equal(attempts, 3);
+assert.equal(attempts.length, 3);
+assert.deepEqual(attempts[2], { name: key, previous: writes[0], limit: 4096 });
+assert.deepEqual(structuredClone(snapshots.get(key)), writes[0]);
 assert.equal(writes.length, 1);
