@@ -1,0 +1,67 @@
+{
+  "commit": "90ab762247c4db20a98223c317644c412cf88ec1",
+  "tree": "8ebd4af3caf5f73bfa9646020ad2b96af02f562e",
+  "checkout": {
+    "excluded": [
+      "docs/"
+    ],
+    "clean_including_ignored": true,
+    "absent": [
+      "pkg/",
+      "dist/",
+      "target/",
+      "crates/cavetto-spidermonkey/target/",
+      ".zed-source/"
+    ]
+  },
+  "toolchain": [
+    "rustc 1.101.0 (4fe83d837 2026-12-22)",
+    "cargo 1.101.0 (6b5fa4792 2026-12-16)",
+    "clang version 23.1.6-wasi-sdk (https://github.com/llvm/llvm-project 5b10d2d74929eae78912771222c9855af97496f4)",
+    "devtools=1 node=0 offline=true debug=0 incremental=0 jobs=1"
+  ],
+  "inputs": {
+    "Cargo.lock": "78a1ba8088d5fa78a4c78d88905eb752fa8826d2bc878bc8e42974721c6ee219",
+    "Cargo.toml": "e709a47f29cb92d784393b4526c49a46935143ff249ec33f57361acc2749b8ed",
+    "tools/build-core-web.sh": "2f63bff5bad57b595039c5f75eef6f8f5a850da0e98970b8c7580b3e90e3c924",
+    "crates/cavetto-spidermonkey/Cargo.toml": "7cff3c574d18cc51c78e4ad9520ac86246e398b2c821da386703a67333a21cd8"
+  },
+  "mozjs_sha256": "54a9e57b4e7bcd19b9779d0e5904604a20a176c8280a22c12c3017e7fa4aac0a",
+  "web_package_sha256": "1621649994a204e7dfae8267affb75a4f8684bd7d0e0a78ca4df4f56e8386268",
+  "member": "pkg/cavetto_spidermonkey.wasm",
+  "member_sha256": "12247f92d79b98f1c6fee5920614e9db7889f8eb76817ee2cddf85c3487d7655",
+  "command": "bash tools/build-core-web.sh",
+  "target": "wasm32-wasip1",
+  "attempts": [
+    {
+      "start": "2026-12-28T16:57:25.530Z",
+      "end": "2026-12-28T17:00:51.002Z",
+      "new_empty_target": true,
+      "same_logical_target_path": false,
+      "target_path_embedded": true,
+      "symlink_to_empty_volume_directory": false,
+      "cargo_compiling_lines": 167,
+      "build_exit": 0,
+      "comparison_exit": 1,
+      "size": 38863792,
+      "sha256": "60410997acf091ea2bc9ce27467061844488273335970274d5e408a603a860fa",
+      "recipe_sha256": "430ec86584c83bad0b3f81e6a1e4381c62f24445ab52b239ab81acc3d198a173",
+      "log_sha256": "ebbda4d49e9653cc6fb1bc0ea7a9f4bf9975933a9bd20c24a16869e79ee3f957"
+    },
+    {
+      "start": "2026-12-28T17:02:11.400Z",
+      "end": "2026-12-28T17:05:49.851Z",
+      "new_empty_target": true,
+      "same_logical_target_path": true,
+      "target_path_embedded": true,
+      "symlink_to_empty_volume_directory": true,
+      "cargo_compiling_lines": 167,
+      "build_exit": 0,
+      "comparison_exit": 0,
+      "size": 38863728,
+      "sha256": "12247f92d79b98f1c6fee5920614e9db7889f8eb76817ee2cddf85c3487d7655",
+      "recipe_sha256": "ce29bf5d2b924ada4e179c260991bee7f686730aef728f3e16dd7b19e303ea67",
+      "log_sha256": "42a0959578d6875a832b70f6ce2c8201527e3468fe1980c49a7100ca8261a189"
+    }
+  ]
+}

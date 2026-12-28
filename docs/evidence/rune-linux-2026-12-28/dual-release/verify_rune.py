@@ -69,6 +69,26 @@ def builds(data, release):
           b["web_raw"] != web["pkg/cavetto_rune_web_host_bg.wasm"], "Web artifacts")
 
 
+def worker_rebuild(data, release, saved, worker):
+    b, web = data["build"], release["archives"]["web"]
+    check(saved["commit"] == SOURCE and saved["mozjs_sha256"] == b["worker_dependency"]
+          and saved["web_package_sha256"] == web["sha256"], "Worker rebuild inputs")
+    expected = web["members"][saved["member"]]
+    check(expected == b["worker"] == saved["member_sha256"], "recorded Worker")
+    alternate, repeated = saved["attempts"]
+    check(alternate["end"] < repeated["start"] and
+          all(r["start"] < r["end"] and r["new_empty_target"] is True and
+              r["build_exit"] == 0 and r["cargo_compiling_lines"] == data["stages"]["worker"]["compiled_lines"]
+              for r in (alternate, repeated)), "Worker build sequence")
+    check(not alternate["same_logical_target_path"] and alternate["comparison_exit"] == 1
+          and alternate["sha256"] != expected, "missing first mismatch")
+    check(repeated["same_logical_target_path"] and repeated["comparison_exit"] == 0 and
+          repeated["sha256"] == expected, "different Worker rebuild")
+    if worker is not None:
+        check(worker.is_file() and worker.stat().st_size == repeated["size"] and
+              sha256(worker.read_bytes()).hexdigest() == expected, "unexpected Worker file")
+
+
 def anchors(report):
     rev = 44
     for name in ("tooltip", "popover"):
@@ -168,11 +188,16 @@ def controls(data, release):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--summary", type=Path, default=HERE / "summary.json")
+    parser.add_argument("--worker", type=Path, help="compare an actual WASI Worker with the archive inventory")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
     record = frozen(HERE / "rune.json", PROOF)
     package = frozen(args.summary, RELEASE)
     verify(record, package)
+    saved = frozen(HERE / "worker-rebuild.json", "21d5e14ae449e1442ca0d3d7beb47779301f14a26388b1fdee56f0f0c931d4cc")
+    worker_rebuild(record, package, saved, args.worker)
+    if args.worker is not None:
+        print("Matched the supplied Worker to the recorded Web package")
     print("Verified the recorded build, UI Kit, input and remount summaries for both targets")
     if args.self_test:
         print(f"Rejected {controls(record, package)} invalid comparisons")
