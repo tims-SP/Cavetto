@@ -1,0 +1,613 @@
+{
+  "builds": {
+    "before": {
+      "release": "d62cb2e72e626c7fb66a7d7b113d826fdbb429f0",
+      "elf": "5a3fe94034f5790c11a3891388bc0af4762aa8ac6226a06ff760e90ecd425278",
+      "package": {
+        "Cavetto-0.1.0-linux-x86_64.tar.gz": "a987b44eb8bf3d4ed92d53eed506d8ccefe4ebd290f8d2a11a856e6db8f4d883",
+        "cavetto_0.1.0+local1798441886.a987b44eb8_amd64.deb": "08d286f90fc51295be23264888567f10793adba9e0952039b2a50c1dac8dc6b6"
+      }
+    },
+    "after": {
+      "release": "47e03aa8710cd1515505dede5e90a638dda8ac95",
+      "elf": "8915e8b45f70d9734c8d6da900e0494c84d581dc245348745be801c23bacc654",
+      "package": {
+        "Cavetto-0.1.0-linux-x86_64.tar.gz": "904b92db01c268ec154b1793b48f47cfb227f05495f12193a74e9d0965a5c8da",
+        "cavetto_0.1.0+local1798445335.904b92db01_amd64.deb": "adcff75e598c1bbd29681ac11dbccf254d4c76f4b01db58c40a84825bc9bca63"
+      }
+    }
+  },
+  "cli": {
+    "revision": "6530d4f0b003496f1365882004f645cc2c158a74",
+    "sha256": "6667609d78aac61b2624a7e5145e77f74c7eadf4cccf4ed18658a483d879bd8f"
+  },
+  "probeSha256": "d94959bb7cb047d1163a30ec5ac7ae24ceb4c0f60252419078cca5109327da2f",
+  "sourceSha256": {
+    "crates/cavetto-dev-host/src/bin/cavetto/manager/view.rs": "9aff1d2f2a60d76050c9945a192656b19b4d7da72678e87dedf789bea23ddccc",
+    "crates/cavetto-dev-host/src/bin/cavetto/manager/tests.rs": "0442dd51d1bd4c4734ffd6d083025341d039aece080b06156486b0662059b98a",
+    "tools/e2e/manager_title.py": "e180490d51b1b5638ddbdffd43cb3c2d75a594e392f45427c4165b90bdf93ad0",
+    "tools/e2e/manager_x11.py": "8cc8dd48c1582ad65208bbfb9d7f82e7f34d98143424627cf5eea76eef34d901",
+    "tools/e2e/project_x11.py": "589f515eb5e11de37750e8d5f806081e312888810c6eacc9ffce6383435f8d26",
+    "tools/e2e/run-linux-desktop.py": "2b4b4478678b73eb94d9815e7d8d9a1a5d5f511c8c722f2b2937ad2db858b00c",
+    "tools/e2e/run-linux-wayland.py": "10fc944fa62eb752773174753e6ae30ed295e485f4815c7d1afd55ad4b54b00b"
+  },
+  "fixtures": {
+    "zhb": {
+      "label": "Cavetto 笔记",
+      "fileSha256": "28c5abdb589178aaf8eaf707deed971548eaa37ddbcd645a0c5fa411af91e8f9",
+      "publicSha256": "02e63dd3eee75c351a15605580df79dae2966adf9904a2b101f5bb65a4583102"
+    },
+    "mix": {
+      "label": "Notes 手帳 메모 2026",
+      "fileSha256": "6ebe065f5dcf6af6f122ccb4f749de5200bd5f9f0ef8964964b506be7d201c00",
+      "publicSha256": "cbf9f2a1beda457ffc1633ea29cc0c20e743d8b04557af45505cdd3da5352393"
+    },
+    "latin": {
+      "label": "Field Journal",
+      "fileSha256": "b595e490f3a1ece3dea5d3cb71287058ecbccbd6b73cca06031950ec993e7e32",
+      "publicSha256": "ac3da0b5731acab7f06a8f22ff0789d304b75cb6506266540c80fac3a7932630"
+    }
+  },
+  "runs": {
+    "zhb/first": {
+      "build": "before",
+      "reportSha256": "e9b38af5c68944be6d548ed159883e6d119415d21fb033aecadf018aa1d30300",
+      "result": "fixed-title-check",
+      "scale": 1,
+      "limitedFontconfig": false,
+      "fontconfigFamilies": {
+        "U+7B14": 15,
+        "U+8BB0": 15
+      },
+      "windowMs": 327.86,
+      "firstSelectionMs": 643.02,
+      "title": {
+        "samples": 211,
+        "verifyToFirstMs": 185.53,
+        "firstGapMs": 4.34,
+        "maxGapMs": 57.79,
+        "spanMs": 4011.17,
+        "changesMs": [],
+        "firstWidths": [
+          18,
+          19
+        ],
+        "lastWidths": [
+          18,
+          19
+        ],
+        "firstEqualsLast": true,
+        "invalid": false
+      },
+      "fingerprint": {
+        "review": true,
+        "narrow": true,
+        "restored": true
+      },
+      "uninstalled": [
+        "before",
+        "review",
+        "after"
+      ],
+      "exit": 0,
+      "verifyHeight": 38,
+      "images": {
+        "first.png": "be59ad9118b931a6ee428172711776797a340af8958535f4bdca072c20aa0763",
+        "last.png": "be59ad9118b931a6ee428172711776797a340af8958535f4bdca072c20aa0763",
+        "narrow.png": "029866ef5da243a39644eb07e86149d349012fa96c360a22e39ca8d8fea81404",
+        "preselected.png": "a1d5bb34186ecbb83ffe19007df7ca0c547e40a6597ae2ff68f2e283a6751145",
+        "restored.png": "92825c218684e7d0299e80f679e9e2a96dd241440182aad64ede84161fc99020",
+        "review.png": "92825c218684e7d0299e80f679e9e2a96dd241440182aad64ede84161fc99020"
+      }
+    },
+    "zhb/new1": {
+      "build": "after",
+      "reportSha256": "cdbc22cdd1b6230795bdf26e11a496d366f232d1cb0e076bcb1fe4e7fb7a20a1",
+      "result": "fixed-title-check",
+      "scale": 1,
+      "limitedFontconfig": false,
+      "fontconfigFamilies": {
+        "U+7B14": 15,
+        "U+8BB0": 15
+      },
+      "windowMs": 208.1,
+      "firstSelectionMs": 384.89,
+      "title": {
+        "samples": 238,
+        "verifyToFirstMs": 53.63,
+        "firstGapMs": 4.62,
+        "maxGapMs": 25.33,
+        "spanMs": 4015.98,
+        "changesMs": [],
+        "firstWidths": [
+          18,
+          19
+        ],
+        "lastWidths": [
+          18,
+          19
+        ],
+        "firstEqualsLast": true,
+        "invalid": false
+      },
+      "fingerprint": {
+        "review": true,
+        "narrow": true,
+        "restored": true
+      },
+      "uninstalled": [
+        "before",
+        "review",
+        "after"
+      ],
+      "exit": 0,
+      "verifyHeight": 38,
+      "images": {
+        "first.png": "be59ad9118b931a6ee428172711776797a340af8958535f4bdca072c20aa0763",
+        "last.png": "be59ad9118b931a6ee428172711776797a340af8958535f4bdca072c20aa0763",
+        "narrow.png": "242c00e7c05dedd7afbb263a89086c5d6c841321a165db0028ed134895061746",
+        "preselected.png": "a1d5bb34186ecbb83ffe19007df7ca0c547e40a6597ae2ff68f2e283a6751145",
+        "restored.png": "29fc422b1bf540c75e03e7c610fec7701862a9251f892cf0dd6fb5e79e9ac6eb",
+        "review.png": "29fc422b1bf540c75e03e7c610fec7701862a9251f892cf0dd6fb5e79e9ac6eb"
+      }
+    },
+    "zhb/high": {
+      "build": "before",
+      "reportSha256": "5042ca7a872fca2ab84a850553c06e07c2470605b9efebc904a0f5a92b1d9537",
+      "result": "manual-glyph-review",
+      "scale": 2,
+      "limitedFontconfig": false,
+      "fontconfigFamilies": {
+        "U+7B14": 15,
+        "U+8BB0": 15
+      },
+      "windowMs": 512.98,
+      "firstSelectionMs": 1494.62,
+      "title": {
+        "samples": 170,
+        "verifyToFirstMs": 194.05,
+        "firstGapMs": 47.03,
+        "maxGapMs": 66.73,
+        "spanMs": 4013.72,
+        "changesMs": [],
+        "firstWidths": [
+          18,
+          19
+        ],
+        "lastWidths": [
+          18,
+          19
+        ],
+        "firstEqualsLast": true,
+        "invalid": false
+      },
+      "fingerprint": {
+        "review": true,
+        "narrow": true,
+        "restored": true
+      },
+      "uninstalled": [
+        "before",
+        "review",
+        "after"
+      ],
+      "exit": 0,
+      "verifyHeight": 76,
+      "images": {
+        "first.png": "e638ac34a2966f6e8822c4c617fc73fe9fbdd3b21c8f0f03e496987c3d576ec9",
+        "last.png": "e638ac34a2966f6e8822c4c617fc73fe9fbdd3b21c8f0f03e496987c3d576ec9",
+        "narrow.png": "e3fb2cb02848146badb51d9395a553c5e0539b03bea741326c5689671fcea520",
+        "preselected.png": "4ea8f80ff09c22e243443dccc4ce84bf2c1a5c43129740c0795b9cbaf86acfa0",
+        "restored.png": "6cefdb249630a4dd101d676f84f9e237a08ffbde01b57c8bc1a409e74ca75993",
+        "review.png": "6cefdb249630a4dd101d676f84f9e237a08ffbde01b57c8bc1a409e74ca75993"
+      }
+    },
+    "zhb/newhigh": {
+      "build": "after",
+      "reportSha256": "138c878e97542ef9dce35bc4c17efa0940ba521c243c164b96549d5db0672b18",
+      "result": "manual-glyph-review",
+      "scale": 2,
+      "limitedFontconfig": false,
+      "fontconfigFamilies": {
+        "U+7B14": 15,
+        "U+8BB0": 15
+      },
+      "windowMs": 203.31,
+      "firstSelectionMs": 693.92,
+      "title": {
+        "samples": 222,
+        "verifyToFirstMs": 59.79,
+        "firstGapMs": 8.15,
+        "maxGapMs": 101.38,
+        "spanMs": 4012.11,
+        "changesMs": [],
+        "firstWidths": [
+          18,
+          19
+        ],
+        "lastWidths": [
+          18,
+          19
+        ],
+        "firstEqualsLast": true,
+        "invalid": false
+      },
+      "fingerprint": {
+        "review": true,
+        "narrow": true,
+        "restored": true
+      },
+      "uninstalled": [
+        "before",
+        "review",
+        "after"
+      ],
+      "exit": 0,
+      "verifyHeight": 76,
+      "images": {
+        "first.png": "e638ac34a2966f6e8822c4c617fc73fe9fbdd3b21c8f0f03e496987c3d576ec9",
+        "last.png": "e638ac34a2966f6e8822c4c617fc73fe9fbdd3b21c8f0f03e496987c3d576ec9",
+        "narrow.png": "390fe025a8174efe5d6da3ffe049babbfa6b3475b4342676a811a15f6b0504c9",
+        "preselected.png": "4ea8f80ff09c22e243443dccc4ce84bf2c1a5c43129740c0795b9cbaf86acfa0",
+        "restored.png": "745724c73f5262bc212e30d6ed9dc63fb64724a71629462b9957cf14d79401ae",
+        "review.png": "745724c73f5262bc212e30d6ed9dc63fb64724a71629462b9957cf14d79401ae"
+      }
+    },
+    "mix/first": {
+      "build": "before",
+      "reportSha256": "1442a0e4d08e8019e2cd74f4ba6f3cf3ddfc658f595cd3f4fb3d2374bc273532",
+      "result": "manual-glyph-review",
+      "scale": 1,
+      "limitedFontconfig": false,
+      "fontconfigFamilies": {
+        "U+5E33": 15,
+        "U+624B": 15,
+        "U+7B14": 15,
+        "U+8BB0": 15,
+        "U+BA54": 15,
+        "U+BAA8": 15
+      },
+      "windowMs": 204.21,
+      "firstSelectionMs": 369.26,
+      "title": {
+        "samples": 229,
+        "verifyToFirstMs": 97.75,
+        "firstGapMs": 5.08,
+        "maxGapMs": 110.12,
+        "spanMs": 4015.65,
+        "changesMs": [],
+        "firstWidths": null,
+        "lastWidths": null,
+        "firstEqualsLast": true,
+        "invalid": false
+      },
+      "fingerprint": {
+        "review": true,
+        "narrow": true,
+        "restored": true
+      },
+      "uninstalled": [
+        "before",
+        "review",
+        "after"
+      ],
+      "exit": 0,
+      "verifyHeight": 38,
+      "images": {
+        "first.png": "d5cf5d2db751477d5abcc3224789ba754ebbb1d2c16003badf3a5a598037b704",
+        "last.png": "d5cf5d2db751477d5abcc3224789ba754ebbb1d2c16003badf3a5a598037b704",
+        "narrow.png": "b86e5286288e14a14a5113b2b8b78ffd2621d6d94badafb4b0d569f00f013e9a",
+        "preselected.png": "a1d5bb34186ecbb83ffe19007df7ca0c547e40a6597ae2ff68f2e283a6751145",
+        "restored.png": "6516601a4bf178c11a93d9f9d1eae6666aa47d8a0ac22b859c506c63ee9f07e5",
+        "review.png": "6516601a4bf178c11a93d9f9d1eae6666aa47d8a0ac22b859c506c63ee9f07e5"
+      }
+    },
+    "mix/newmix": {
+      "build": "after",
+      "reportSha256": "7350691540bb98da2c34fcf7881b347cb80a6f4a32023801d1a7c6ef3e36bfd8",
+      "result": "manual-glyph-review",
+      "scale": 1,
+      "limitedFontconfig": false,
+      "fontconfigFamilies": {
+        "U+5E33": 15,
+        "U+624B": 15,
+        "U+7B14": 15,
+        "U+8BB0": 15,
+        "U+BA54": 15,
+        "U+BAA8": 15
+      },
+      "windowMs": 202.41,
+      "firstSelectionMs": 357.31,
+      "title": {
+        "samples": 235,
+        "verifyToFirstMs": 33.62,
+        "firstGapMs": 7.36,
+        "maxGapMs": 56.37,
+        "spanMs": 4012.96,
+        "changesMs": [],
+        "firstWidths": null,
+        "lastWidths": null,
+        "firstEqualsLast": true,
+        "invalid": false
+      },
+      "fingerprint": {
+        "review": true,
+        "narrow": true,
+        "restored": true
+      },
+      "uninstalled": [
+        "before",
+        "review",
+        "after"
+      ],
+      "exit": 0,
+      "verifyHeight": 38,
+      "images": {
+        "first.png": "d5cf5d2db751477d5abcc3224789ba754ebbb1d2c16003badf3a5a598037b704",
+        "last.png": "d5cf5d2db751477d5abcc3224789ba754ebbb1d2c16003badf3a5a598037b704",
+        "narrow.png": "17c680be081cf6df2f41354f214144d7e203600f7831abe091d8d870137971d0",
+        "preselected.png": "a1d5bb34186ecbb83ffe19007df7ca0c547e40a6597ae2ff68f2e283a6751145",
+        "restored.png": "85e0655804968eba7a25a0b2d6b5e8b4a4009b70f3234a8ad84e94d8850c1690",
+        "review.png": "85e0655804968eba7a25a0b2d6b5e8b4a4009b70f3234a8ad84e94d8850c1690"
+      }
+    },
+    "zhb/limited": {
+      "build": "before",
+      "reportSha256": "770d392923e6daf5e057c86ac4725a0c715168d14a903a39140f38f2436d09cf",
+      "result": "not-verified",
+      "scale": 1,
+      "limitedFontconfig": true,
+      "fontconfigFamilies": {
+        "U+7B14": 0,
+        "U+8BB0": 0
+      },
+      "windowMs": 215.83,
+      "firstSelectionMs": 416.8,
+      "title": {
+        "samples": 227,
+        "verifyToFirstMs": 60.02,
+        "firstGapMs": 4.46,
+        "maxGapMs": 67.2,
+        "spanMs": 4006.59,
+        "changesMs": [],
+        "firstWidths": [
+          7,
+          7
+        ],
+        "lastWidths": [
+          7,
+          7
+        ],
+        "firstEqualsLast": true,
+        "invalid": true
+      },
+      "fingerprint": {
+        "review": true,
+        "narrow": true,
+        "restored": true
+      },
+      "uninstalled": [
+        "before",
+        "review",
+        "after"
+      ],
+      "exit": 0,
+      "stage": "review evidence",
+      "failure": "AssertionError",
+      "verifyHeight": 38,
+      "images": {
+        "first.png": "44bb37d707e59273ce9a6149be297b3ee9090bd54df11f0acfed83ec13647403",
+        "invalid.png": "44bb37d707e59273ce9a6149be297b3ee9090bd54df11f0acfed83ec13647403",
+        "last.png": "44bb37d707e59273ce9a6149be297b3ee9090bd54df11f0acfed83ec13647403",
+        "narrow.png": "8994c8c40d798b873bf3a9c701d71e9f12f2c2ce2a0fa1ee7ca473bcb36e9578",
+        "preselected.png": "a1d5bb34186ecbb83ffe19007df7ca0c547e40a6597ae2ff68f2e283a6751145",
+        "restored.png": "c62bb5c92f75bdbaf05e1dc5636e6b2d4c0610a94c6531468fe7d9bf86d12825",
+        "review.png": "c62bb5c92f75bdbaf05e1dc5636e6b2d4c0610a94c6531468fe7d9bf86d12825"
+      }
+    },
+    "zhb/newlimited": {
+      "build": "after",
+      "reportSha256": "b3bf8272fda8e3a85182599ca37f6b919d39f17267225bc325ba310f012ce3e9",
+      "result": "not-verified",
+      "scale": 1,
+      "limitedFontconfig": true,
+      "fontconfigFamilies": {
+        "U+7B14": 0,
+        "U+8BB0": 0
+      },
+      "windowMs": 244.52,
+      "firstSelectionMs": 416.27,
+      "title": {
+        "samples": 228,
+        "verifyToFirstMs": 78.38,
+        "firstGapMs": 5.58,
+        "maxGapMs": 86.38,
+        "spanMs": 4007.26,
+        "changesMs": [],
+        "firstWidths": [
+          7,
+          7
+        ],
+        "lastWidths": [
+          7,
+          7
+        ],
+        "firstEqualsLast": true,
+        "invalid": true
+      },
+      "fingerprint": {
+        "review": true,
+        "narrow": true,
+        "restored": true
+      },
+      "uninstalled": [
+        "before",
+        "review",
+        "after"
+      ],
+      "exit": 0,
+      "stage": "review evidence",
+      "failure": "AssertionError",
+      "verifyHeight": 38,
+      "images": {
+        "first.png": "44bb37d707e59273ce9a6149be297b3ee9090bd54df11f0acfed83ec13647403",
+        "invalid.png": "44bb37d707e59273ce9a6149be297b3ee9090bd54df11f0acfed83ec13647403",
+        "last.png": "44bb37d707e59273ce9a6149be297b3ee9090bd54df11f0acfed83ec13647403",
+        "narrow.png": "c3990206b966d61e838e0b3c2c53544eb8e23ec4d84dad709898fde95eb940d1",
+        "preselected.png": "a1d5bb34186ecbb83ffe19007df7ca0c547e40a6597ae2ff68f2e283a6751145",
+        "restored.png": "7f0ed01f84ff14d773eb13c374b28584d321bcc39daec551c25b0d209ae9d96f",
+        "review.png": "7f0ed01f84ff14d773eb13c374b28584d321bcc39daec551c25b0d209ae9d96f"
+      }
+    },
+    "latin/control": {
+      "build": "after",
+      "reportSha256": "ecff18aef364b03ab5ee611a602a325938104888f84d4e24e81cbbcd889b627f",
+      "result": "manual-glyph-review",
+      "scale": 1,
+      "limitedFontconfig": false,
+      "fontconfigFamilies": {
+        "U+7B14": 15,
+        "U+8BB0": 15
+      },
+      "windowMs": 304.53,
+      "firstSelectionMs": 520.77,
+      "title": {
+        "samples": 223,
+        "verifyToFirstMs": 82.48,
+        "firstGapMs": 4.75,
+        "maxGapMs": 118.61,
+        "spanMs": 4009.5,
+        "changesMs": [],
+        "firstWidths": null,
+        "lastWidths": null,
+        "firstEqualsLast": true,
+        "invalid": false
+      },
+      "fingerprint": {
+        "review": true,
+        "narrow": true,
+        "restored": true
+      },
+      "uninstalled": [
+        "before",
+        "review",
+        "after"
+      ],
+      "exit": 0,
+      "verifyHeight": 38,
+      "images": {
+        "first.png": "4844c6e20816338820cbfec4338dd989f8ecc6b73c14750a724d7f88d7590741",
+        "last.png": "4844c6e20816338820cbfec4338dd989f8ecc6b73c14750a724d7f88d7590741",
+        "narrow.png": "27077e89281dd37dd273e4c99a7eada7694fb1958b0216d6e05c87f265c3ad03",
+        "preselected.png": "a1d5bb34186ecbb83ffe19007df7ca0c547e40a6597ae2ff68f2e283a6751145",
+        "restored.png": "c49e35a494912c34bbbe1f9782b7d0163e15b49b99eab6aa309466ea8f2dcf21",
+        "review.png": "c49e35a494912c34bbbe1f9782b7d0163e15b49b99eab6aa309466ea8f2dcf21"
+      }
+    }
+  },
+  "published": {
+    "notes-first.png": [
+      "zhb/new1",
+      "first.png"
+    ],
+    "notes-review.png": [
+      "zhb/new1",
+      "review.png"
+    ],
+    "notes-narrow.png": [
+      "zhb/new1",
+      "narrow.png"
+    ],
+    "notes-2x-first.png": [
+      "zhb/newhigh",
+      "first.png"
+    ],
+    "mixed-review.png": [
+      "mix/newmix",
+      "review.png"
+    ],
+    "limited-first.png": [
+      "zhb/limited",
+      "invalid.png"
+    ],
+    "limited-before.png": [
+      "zhb/limited",
+      "review.png"
+    ],
+    "limited-after.png": [
+      "zhb/newlimited",
+      "review.png"
+    ],
+    "ascii-review.png": [
+      "latin/control",
+      "review.png"
+    ]
+  },
+  "managerTests": {
+    "release": "47e03aa8710cd1515505dede5e90a638dda8ac95",
+    "regular": {
+      "passed": [
+        "a_double_click_is_not_a_second_confirmation",
+        "a_failed_replacement_cannot_reuse_the_old_selection",
+        "a_running_child_must_be_closed_before_removal_and_poll_clears_it",
+        "cancelled_permission_review_cannot_confirm_or_cancel_another_resource",
+        "clipboard_requires_explicit_consent_and_records_only_decisions",
+        "delete_confirmation_stays_visible_and_inventory_retry_does_not_uninstall_again",
+        "failed_launch_suggests_closing_an_existing_window_before_retry",
+        "failed_refresh_requires_a_new_read_before_any_actions",
+        "feed_settings_cancel_block_restart_and_restore_each_time",
+        "font_guidance_depends_on_the_verified_app_name",
+        "partial_inventory_never_claims_the_user_has_no_apps",
+        "rejected_purge_refreshes_the_reinstalled_app_without_reusing_consent",
+        "signed_host_binds_subject_to_the_running_installation",
+        "signed_vm_observes_manager_decisions_and_recovers_the_private_note",
+        "stale_confirmations_cannot_remove_reinstalled_data_or_a_new_tombstone",
+        "storage_review_requires_a_confirmed_idle_app_and_current_permission",
+        "uninstall_receipt_survives_busy_inventory_until_read_only_retry"
+      ],
+      "ignored": [
+        "readding_notifications_after_rollback_requires_fresh_consent",
+        "signed_notifications_follow_manager_decisions_and_audit"
+      ],
+      "failed": 0,
+      "logSha256": "7ca5ce02fb39a13cc1cc211ee8e743ae45163db7e981406b2b912ef609838730"
+    },
+    "isolatedDunst": {
+      "passed": [
+        "readding_notifications_after_rollback_requires_fresh_consent",
+        "signed_notifications_follow_manager_decisions_and_audit"
+      ],
+      "ignored": [],
+      "failed": 0,
+      "logSha256": "d33bba737f9079c8caa6401044e484380680e51ee2b83f8c987fbbb2b06c2cad"
+    },
+    "serverVersion": "1.12.2",
+    "isolatedTestBinarySha256": "8184820165344ce8490386a84a51b05a37269033db3a03df85e3a961b71a9447"
+  },
+  "desktopSmoke": {
+    "release": "47e03aa8710cd1515505dede5e90a638dda8ac95",
+    "status": "passed",
+    "elfSha256": "8915e8b45f70d9734c8d6da900e0494c84d581dc245348745be801c23bacc654",
+    "x11": {
+      "frames": 11,
+      "exits": {
+        "gio-launch": 0,
+        "portable-restart": 0,
+        "dpkg-private-root": 0,
+        "dpkg-x11-fallback": 0
+      },
+      "reportSha256": "42b631631acbe4ef6ea409d18f4429d0d46d741e2318218ffac1e56c4df41833"
+    },
+    "wayland": {
+      "frames": 13,
+      "exits": {
+        "save": 0,
+        "disconnect": 1,
+        "reopen": 0,
+        "mixed": 0,
+        "inherited": 0
+      },
+      "reportSha256": "51ee228df1a72841ee1d70563dda01f86301f5145d133334d8982049425aed38"
+    }
+  }
+}
