@@ -283,10 +283,15 @@ export function Slider(props: SliderProps) {
       let anchor = BigInt(start);
       const point = start / scale;
       if (ahead(point)) {
-        // Anchor on the starting side, except for the raw representation
-        // of this same decimal tick (for example, 0.1 + 0.2).
-        const raw = min + Math.round((value - min) / step) * step;
-        if (scale === 1 || clean(raw) !== point || ahead(raw)) anchor -= BigInt(direction);
+        // Only accept the raw value of this exact tick (such as 0.1 + 0.2).
+        // For adjacent floats the midpoint rounds back to one of them.
+        const middle = (point + value) / 2;
+        const distance = anchor - origin;
+        const index = Number(distance / spacing);
+        const sameTick = scale !== 1 && (middle === point || middle === value)
+          && distance % spacing === BigInt(0) && Number.isSafeInteger(index)
+          && min + index * step === value;
+        if (!sameTick) anchor -= BigInt(direction);
       }
       const remainder = (anchor - origin) % spacing;
       const delta = direction > 0 ? spacing - remainder : -(remainder || spacing);
