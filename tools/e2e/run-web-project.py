@@ -17,8 +17,6 @@ import tempfile
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from playwright.sync_api import sync_playwright
-
 from project_sdk import NotesProject, project_artifact, require, sha256, until
 
 
@@ -114,22 +112,49 @@ class Project(NotesProject):
         self.record("access-control", rejected=rejected)
 
     @contextmanager
-    def start(self, watch, *, control="save-note"):
+    def preview_host(self, watch):
+        """Own just the SDK process and Chromium context for one preview."""
         args = [self.root / "node_modules/.bin/cavetto-app", "dev", "--web"]
         if not watch:
             args.append("--no-watch")
         self.log = self.temp / ("watch.log" if watch else "restart.log")
         context = self.browser.new_context(viewport={"width": 1120, "height": 720})
-        self.page = context.new_page()
-        self.page.on("pageerror", lambda error: self.record("browser-error", error=str(error)[:300]))
-        self.page.on("console", lambda message: print(message.text[:300]) if message.type == "error" else None)
-        with self.log.open("w") as log:
-            process = subprocess.Popen(args, env=self.env, cwd=self.root, stdout=log, stderr=subprocess.STDOUT)
+        process = None
         try:
+            self.page = context.new_page()
+            # Keep raw browser messages and launcher output in the disposable session.
+            self.page.on("pageerror", lambda error: self.record("browser-error", error=type(error).__name__))
+            self.page.on("console", lambda message: self.record("browser-console-error")
+                         if message.type == "error" else None)
+            with self.log.open("w") as log:
+                process = subprocess.Popen(args, env=self.env, cwd=self.root, stdout=log, stderr=subprocess.STDOUT)
             until(lambda: process.poll() is not None or self.ready.exists(), "Web Preview descriptor", timeout=180)
             require(process.poll() is None, "Web Preview exited before startup")
             self.url = json.loads(self.ready.read_text())["preview_url"]
             require(self.url.startswith("http://127.0.0.1:"), "unexpected preview origin")
+            yield process
+        except Exception as error:
+            self.record("failed", error=type(error).__name__,
+                        exit_status=process.poll() if process is not None else None)
+            if process is not None and not self.page.is_closed():
+                self.page.screenshot(path=self.output / "failure.png", timeout=15000)
+            raise
+        finally:
+            try:
+                context.close()
+            finally:
+                if process is not None and process.poll() is None:
+                    process.send_signal(signal.SIGTERM)
+                    try:
+                        process.wait(timeout=15)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
+        require(not self.ready.exists(), "stale Web Preview descriptor after normal stop")
+
+    @contextmanager
+    def start(self, watch, *, control="save-note"):
+        with self.preview_host(watch):
             self.check_boundaries()
             if watch:
                 # Catch failures both before the runtime can execute and
@@ -169,7 +194,7 @@ class Project(NotesProject):
             require(self.page.locator("#cavetto-startup").is_hidden(), "startup status obscures the first frame")
             require(not self.page.locator("#cavetto-preview-hud").evaluate("el => el.inert"), "HUD inactive")
             if watch:
-                second = context.new_page()
+                second = self.page.context.new_page()
                 try:
                     second.goto(self.url, wait_until="domcontentloaded", timeout=90000)
                     second.get_by_text("Preview could not start", exact=True).wait_for()
@@ -185,24 +210,6 @@ class Project(NotesProject):
             self.record("started", watch=watch, **self.engine_observation(state),
                         fallback=state["browserReports"].get("gpuFallback"))
             yield
-        except Exception as error:
-            self.record("failed", error=type(error).__name__, exit_status=process.poll())
-            if not self.page.is_closed():
-                self.page.screenshot(path=self.output / "failure.png", timeout=15000)
-            # The readiness line includes process details. Keep it out of evidence.
-            lines = [line for line in self.log.read_text().splitlines() if not line.startswith("CAVETTO_")]
-            print("\n".join(lines[-18:]), flush=True)
-            raise
-        finally:
-            context.close()
-            if process.poll() is None:
-                process.send_signal(signal.SIGTERM)
-                try:
-                    process.wait(timeout=15)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait()
-        require(not self.ready.exists(), "stale Web Preview descriptor after normal stop")
 
     def pointer(self, public_id):
         bounds = self.node(public_id)["bounds"]
@@ -872,6 +879,8 @@ def ime_scenario(args, temp, playwright):
 
 
 def main():
+    from playwright.sync_api import sync_playwright
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sdk", type=Path, required=True)
     parser.add_argument("--dev-home", type=Path, required=True)
