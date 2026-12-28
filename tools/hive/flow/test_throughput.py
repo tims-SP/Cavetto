@@ -9,7 +9,8 @@ from unittest.mock import patch
 
 import cli
 from capacity import ProviderPaused, ProviderWindow
-from graph import Action, Flow, Halt, Result, Spec
+from graph import Action, Flow, Halt, Result, Spec, identity
+from ledger import timing
 import throughput
 
 REV = 'a' * 40
@@ -106,6 +107,48 @@ class ThroughputTest(unittest.TestCase):
     def read(self, *runs):
         args = [arg for run in runs for arg in ('--run', run)]
         return json.loads(self.run_cli('--revision', REV, '--json', *args))
+
+    def test_tokens_require_matching_registration_and_include_short_and_retried_work(self):
+        self.group(PRIVATE, 'review')
+        self.group('second', 'develop')
+        self.group('old', 'review', revision=OTHER)
+        counts = dict(input_tokens=12, cached_input_tokens=3, output_tokens=2)
+        call = dict(begin=99.9, end=100, slot=0, provider='Codex CLI', outcome='json', task=PRIVATE,
+                    tokens=counts, flow_scope=identity([REV, PRIVATE]))
+        rows = [call, dict(call, outcome='invalid'), dict(call, begin=98, end=99, outcome='timeout', tokens=None),
+                dict(call, tokens=dict(counts, input_tokens=False)), dict(call, provider='OpenCode'),
+                dict(call, flow_scope=identity([OTHER, PRIVATE])), dict(call, flow_scope=identity([OTHER, 'old'])),
+                dict(call, flow_scope=identity([REV, 'second'])), dict(call, flow_scope=[PRIVATE]),
+                dict(call, begin=100.9, end=101), dict(call, begin=101), dict(call, slot=False)]
+        path = self.db.parent / 'usage.jsonl'
+        before = ('\n'.join(map(json.dumps, rows))).encode() + b'\n{\xff'
+        path.write_bytes(before)
+        selected = self.read(PRIVATE, PRIVATE)['codex_tokens']
+        self.assertEqual(selected, dict(measured=2, missing=2, totals=dict(
+            input_tokens=24, cached_input_tokens=6, output_tokens=4, total_tokens=28)))
+        self.assertEqual(self.read()['codex_tokens']['totals']['total_tokens'], 42)
+        self.assertEqual(throughput.report(self.db, OTHER)['codex_tokens']['measured'], 1)
+        self.assertEqual(timing(path)['calls'], 1)
+        rendered = self.run_cli('--revision', REV, '--run', PRIVATE)
+        self.assertIn('输入 24（含缓存 6）', rendered)
+        self.assertIn('合计 28', rendered)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_unscoped_or_unreadable_usage_never_becomes_a_measurement(self):
+        self.group('only', 'review')
+        path = self.db.parent / 'usage.jsonl'
+        none = dict(measured=0, missing=0, totals=None)
+        self.assertEqual(self.read()['codex_tokens'], none)
+        call = dict(begin=80, end=85, slot=0, provider='Codex CLI', outcome='json', task='only/review')
+        path.write_text(json.dumps(call) + '\n' + json.dumps(dict(call, outcome='deferred')))
+        self.assertEqual(timing(path)['codex_tokens'], dict(none, missing=1))
+        self.assertEqual(self.read('only')['codex_tokens'], none)
+        zeros = dict(input_tokens=0, cached_input_tokens=0, output_tokens=0)
+        path.write_text(json.dumps(dict(call, flow_scope=identity([REV, 'only']), tokens=zeros)))
+        self.assertEqual(self.read('only')['codex_tokens'],
+                         dict(measured=1, missing=0, totals=dict(zeros, total_tokens=0)))
+        with patch('throughput.recorded_calls', side_effect=PermissionError(PRIVATE)):
+            self.assertEqual(self.read()['codex_tokens'], none)
 
     def test_identical_roles_split_by_actual_claim_and_share_one_window(self):
         model = self.group(PRIVATE, 'review', 'review')

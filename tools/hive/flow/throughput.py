@@ -1,4 +1,4 @@
-"""Count work recorded for one revision. Never inspect provider logs or change the queue."""
+"""Count work recorded for one revision. Read only the queue and local call receipts."""
 from collections import Counter, defaultdict
 import json
 import re
@@ -6,8 +6,9 @@ import time
 
 from agents import N, git
 from capacity import ADAPTIVE_MAX
-from graph import Halt, label
-from ledger import LIMIT, LEASE_ROLES, lease_activity, lease_history, lease_state, snapshot, valid_time
+from graph import Halt, identity, label
+from ledger import (LIMIT, LEASE_ROLES, call_stats, lease_activity, lease_history, lease_state,
+                    recorded_calls, snapshot, valid_time)
 
 STATES = dict(ready='待领', running='运行', expired='过期', unconfirmed='期限不明',
               waiting='等待', blocked='阻塞', stale='废弃', done='完成', unknown='未知')
@@ -181,7 +182,8 @@ def report(db, revision=None, *, runs=()):
     events = dict(count=0, seconds=None)
     data = dict(revision=revision, queue='missing', groups=0, nodes=0, counts=states,
                 attempts=0, retries=0, events=events, leases=leases, regression=checks,
-                opinions=dict(total=0, independent=0, by_role=opinions))
+                opinions=dict(total=0, independent=0, by_role=opinions),
+                codex_tokens=call_stats(())['codex_tokens'])
     if not db.is_file():
         if runs:
             raise Halt(UNKNOWN)
@@ -239,6 +241,14 @@ def report(db, revision=None, *, runs=()):
         if window.ordered and window.count and valid_time(window.last - window.start):
             events['seconds'] = window.last - window.start
 
+    # Run names need not match a log directory. Only use the exact registration
+    # inherited by each call, including earlier attempts of a resumed batch.
+    scopes = {identity([revision, name]) for name in groups}
+    try:
+        calls = recorded_calls(db.parent / 'usage.jsonl', 0, now, scopes=scopes)
+        data['codex_tokens'] = call_stats(calls)['codex_tokens']
+    except OSError:
+        pass  # Optional receipts may be unavailable. Never report an unreadable partial sum.
     data.update(queue='observed', groups=len(groups), nodes=sum(states.values()))
     complete = not unfinished and (not runs or len(groups) == len(runs))
     if complete:
@@ -309,6 +319,15 @@ def render(data):
         else:
             lines.append("领取分类记录不完整，无法拆分历史租约。")
         lines.append("以上仅反映队列记录，无法推算主机空闲时间、CPU 利用率或人时。")
+    usage = data.get('codex_tokens')
+    if usage:
+        totals = usage['totals']
+        lines.append(f"{scope}可归属的 Codex 用量 · 已计量 {usage['measured']} 次 · 缺少用量 {usage['missing']} 次")
+        if totals is None:
+            lines.append("暂无可核对的 Token 数。")
+        else:
+            lines.append(f"已计量 Token · 输入 {totals['input_tokens']}（含缓存 {totals['cached_input_tokens']}）"
+                         f" · 输出 {totals['output_tokens']} · 合计 {totals['total_tokens']}")
     current = leases.get('active_by_kind')
     if current:
         lines.append(f"当前有效租约 · 模型 {current['model']} · 非模型 {current['non_model']}")

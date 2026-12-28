@@ -11,8 +11,8 @@ import time
 sys.path.insert(0, str(I.parent))
 from capacity import LIMIT as CONCURRENCY, worker_slot, ProviderPaused, WINDOW
 def ask(wd, prompt, log, role):
-    from model_session import provider
-    with worker_slot() as slot:
+    from model_session import provider, usage_scope
+    with worker_slot() as slot, usage_scope() as usage:
         start=time.time()
         outcome='error'
         try:
@@ -29,10 +29,11 @@ def ask(wd, prompt, log, role):
             outcome='invalid'
             raise
         finally:
+            row=dict(task=str(log.relative_to(I)),role=role,slot=slot,provider=provider.PROVIDER,
+                     model=provider.MODEL,outcome=outcome,begin=start,end=time.time())
+            if 'tokens' in usage:row.update(usage)
             with (I/'usage.jsonl').open('a') as out:
-                print(json.dumps({'task':str(log.relative_to(I)), 'role':role,'slot':slot,
-                      'provider':provider.PROVIDER,'model':provider.MODEL,'outcome':outcome,
-                      'begin':start,'end':time.time()}),file=out)
+                out.write(json.dumps(row)+'\n')
 def source(p,a=1,b=None):
     return p+'\n'+'\n'.join((N/p).read_text().splitlines()[a-1:b])
 def log(p,a=1,b=None):

@@ -15,6 +15,7 @@ from typing import Callable
 
 from source_map import I
 from ready import Job, Pool, ProviderPaused
+from model_session import usage_scope
 from capacity import LIMIT, WINDOW, model_allowance, current as admission_limit, model_limit
 
 
@@ -390,7 +391,7 @@ class Flow(Pool):
                 def validate():
                     if not ctx.alive():
                         raise Halt("stale lease")
-                with model_allowance(allowance, validate):
+                with model_allowance(allowance, validate), usage_scope(identity([self.revision,self.run_id])):
                     value=handle.work(ctx)
                 if not isinstance(value,Result) or not isinstance(value.data,dict):
                     raise Halt("invalid result")

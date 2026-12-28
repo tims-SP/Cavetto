@@ -72,18 +72,31 @@ def check_links(records):
 def valid_time(value):
     return type(value) is int or (type(value) is float and math.isfinite(value))
 
-def recorded_calls(usage,start,stop):
-    if not Path(usage).exists():return
-    with Path(usage).open('rb') as f:
+def recorded_calls(usage,start,stop,*,scopes=None):
+    from codex_session import PROVIDER,token_counts
+    from engine import unique_object
+    path=Path(usage)
+    if not path.is_file() or path.is_symlink():return
+    with path.open('rb') as f:
         for line in f:
             try:
-                item=json.loads(line)
+                item=json.loads(line,object_pairs_hook=unique_object)
                 begin,end,slot=item['begin'],item['end'],item['slot']
                 outcome=item.get('outcome','unclassified')
-                if not valid_time(begin) or not valid_time(end) or not start<=begin<end<=stop:continue
+                if not valid_time(begin) or not valid_time(end) or not start<=begin<=end<=stop:continue
                 if type(slot) is not int or slot<0 or not isinstance(outcome,str):continue
-                if end>=begin+.20:yield begin,end,slot,outcome,item.get('model')
-            except (ValueError,KeyError,TypeError,OverflowError):continue
+                if scopes is not None and item.get('flow_scope') not in scopes:continue
+                # None excludes a call from this meter. An empty dict denotes missing counts.
+                tokens=None
+                if item.get('provider')==PROVIDER:
+                    # A shared pause can return before the CLI is invoked at all.
+                    if outcome not in ('deferred','paused') or 'tokens' in item:
+                        tokens={}
+                        if outcome in ('json','invalid','error'):
+                            tokens=token_counts(item.get('tokens')) or {}
+                if end>=begin+.20 or tokens is not None:
+                    yield begin,end,slot,outcome,item.get('model'),tokens
+            except (ValueError,KeyError,TypeError,OverflowError,RecursionError):continue
 
 def timing(usage,start=0,*,model=None):
     return call_stats(recorded_calls(usage,start,math.inf),model)
@@ -91,8 +104,16 @@ def timing(usage,start=0,*,model=None):
 def call_stats(calls,model=None):
     ev=[]; intervals=[];slots=set()
     outcomes=Counter()
-    for begin,end,slot,outcome,tag in calls:
+    usage=Counter()
+    measured=missing=0
+    for begin,end,slot,outcome,tag,tokens in calls:
         if model is not None and tag!=model:continue
+        if tokens:
+            usage.update(tokens)
+            measured+=1
+        elif tokens is not None:missing+=1
+        # The historical duration floor applies to timing, never to known token usage.
+        if end<begin+.20:continue
         ev.extend([(begin,1),(end,-1)])
         intervals.append(end-begin)
         outcomes[outcome]+=1
@@ -102,7 +123,9 @@ def call_stats(calls,model=None):
         active+=d;peak=max(peak,active)
     intervals.sort()
     def pct(q):return round(intervals[max(0,math.ceil(len(intervals)*q)-1)],1) if intervals else 0
-    return dict(peak=peak,calls=len(intervals),p50=pct(.5),p95=pct(.95),slots=len(slots),outcomes=dict(outcomes))
+    if measured:usage['total_tokens']=usage['input_tokens']+usage['output_tokens']
+    return dict(peak=peak,calls=len(intervals),p50=pct(.5),p95=pct(.95),slots=len(slots),outcomes=dict(outcomes),
+                codex_tokens=dict(measured=measured,missing=missing,totals=dict(usage) if measured else None))
 
 # Classify the registered job, never a model label, task name or suggested action.
 LEASE_ROLES={

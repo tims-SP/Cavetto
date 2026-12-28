@@ -102,6 +102,10 @@ codex login --device-auth
 
 需要本轮汇总时，在 `live --auto` 命令加上 `--throughput`。退出前的 `throughput` 行按[执行效率](flow/README.md#查同一提交的执行效率)的 JSON 格式统计正式接入的所有批次，包含回补和配对复核。续跑时统计这些批次在队列中已有的全部记录。若实际接入与正式选择不符或无法读取指定范围，命令输出 `throughput unavailable` 并返回非零状态，不会扩大到同一提交的其他批次。汇总不会重跑任务或改产品状态。
 
+用 `./hive flow throughput --revision "$SHA" --json` 查看一个完整提交的 `codex_tokens`。可重复指定 `--run 组名`。仅统计本地 `iteration/usage.jsonl` 可读的调用记录。按提交与组名的摘要归属调用，重试逐次计量。旧记录缺少归属时不按路径或时间猜测。全局观察窗口的 `flow status --json` 在 `timing.codex_tokens` 中包含未分组的 Codex 调用。
+
+`measured` 是取得完整计数的次数，`missing` 是有调用记录但缺少可靠计数的次数。`totals` 只合计实测值，无可用计数时为 `null`。`input_tokens` 已含 `cached_input_tokens`，`total_tokens` 仅加总输入与 `output_tokens`。短于 0.2 秒的调用也可计量，连接探针和未发出请求的等待不计。仅从 `codex exec --json` 的单一 `turn.completed.usage` 提取计数，不把事件流、提示或答复写入用量记录。用量不代表账单或产品验收结果。
+
 子代理在临时空目录通过 `codex exec` 读取标准输入，使用只读沙箱和临时会话，关闭命令执行、插件和在线搜索。仅最终答复进入原有 JSON 校验。子代理不运行验收或写入产品工作树。结束后用 `unset CAVETTO_HIVE_PROVIDER CAVETTO_CODEX_MODEL` 恢复默认通道。
 
 ## 暂停、存档与恢复

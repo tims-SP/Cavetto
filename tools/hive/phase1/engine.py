@@ -16,7 +16,7 @@ from pathlib import Path
 from tasks import AGENT, ANDROID, AT, HERE, MOBILE, REPO, RUST, SDK, WEB
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import capacity
-from model_session import provider
+from model_session import provider, usage_scope
 
 
 class Invalid(ValueError):
@@ -369,7 +369,9 @@ def provider_call(wd, prompt, log, role):
         # A probing lease is shared by every foreground process. Never use a
         # large, slow change review as its connectivity test.
         probe_log = log.with_suffix(f".{time.time_ns()}.probe.json")
-        _exchange(wd, PROBE, probe_log, "probe", ticket, 45)
+        # The connectivity probe must not supply the following assignment's usage.
+        with usage_scope():
+            _exchange(wd, PROBE, probe_log, "probe", ticket, 45)
         ticket = capacity.WINDOW.enter(time.time())
         if ticket[1]:
             until = capacity.WINDOW.limited(ticket, time.time(), cause='network')
