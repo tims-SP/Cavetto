@@ -158,6 +158,16 @@ for (const rejected of [
     const gap = merge(inFlight, frame(rejected, brokenPeer), reviews);
     readSubscriptionCache(consent, merge(gap, recovered), idle, port);
     assert.deepEqual([writeAttempts, writes], [4, 3], "a malformed peer must not reopen a rejected result");
+    const reset = merge(gap, frame(a, b), idle);
+    assert.deepEqual(reset.sources[0], a, "an idle projection clears the rejected refresh status");
+    const repeated = merge(reset, frame(interrupted, b), activeReview);
+    const repeatedResult = merge(repeated, recovered);
+    const snapshot = readSubscriptionCache(consent, repeatedResult, idle, port);
+    assert.deepEqual([writeAttempts, writes], [4, 3], "idle must not make rejected progress writable again");
+    assert.equal(snapshot.get("a")?.articles[0]?.pages[0], "Fresh A");
+    assert.equal(repeated.reviewRequests?.has("a"), false);
+    assert.equal(repeatedResult.committedSources?.size, 0);
+
     const replay = merge(gap, frame(interrupted, b), activeReview);
     const late = merge(replay, recovered);
     const kept = readSubscriptionCache(consent, late, idle, port);
@@ -171,6 +181,9 @@ for (const rejected of [
     assert.deepEqual(contents(late), contents(inFlight));
 
     const next = active(a, "new-request");
+    const resumed = merge(repeatedResult, frame(next, b), reviewRows(next, b));
+    assert.equal(resumed.reviewRequests?.get("a")?.requestId, "new-request");
+    assert.equal(merge(resumed, frame(success(next, 4, "Retry"), b)).committedSources?.size, 1);
     const started = merge(late, frame(next, b), reviewRows(next, b));
     const done = merge(started, frame(success(next, 4, "New request"), b));
     assert.equal(done.committedSources?.size, 1);
@@ -197,6 +210,18 @@ assert.equal(afterGap.get("a")?.articles[0]?.pages[0], "Recovered A");
 assert.equal(afterGap.get("b")?.articles[0]?.pages[0], "Source B body");
 readSubscriptionCache(consent, merge(completedAfterGap, recovered), idle, port);
 assert.deepEqual([writeAttempts, writes], [5, 4]);
+
+// Settled IDs survive repeated idle and malformed frames only for the same registration.
+const settled = merge(merge(completedAfterGap, frame(a, b)), frame(b, a));
+const idleGap = merge(settled, frame(a, brokenPeer));
+assert.equal(merge(idleGap, frame(interrupted, b), activeReview).reviewRequests?.has("a"), false);
+const removed = merge(idleGap, frame(b), reviewRows(b));
+assert.equal(merge(removed, frame(interrupted, b), activeReview).reviewRequests?.has("a"), true);
+const moved = active(replacement, "interrupted");
+const switched = merge(idleGap, frame(moved, b), reviewRows(moved, b));
+assert.equal(switched.reviewRequests?.get("a")?.url, replacement.url);
+assert.deepEqual(records.get("reader-subscription-v1:" + JSON.stringify([a.sourceId, a.url])),
+  {version: 1, sourceId: a.sourceId, url: a.url, revision: 4, articles: recovered.sources[0]?.articles});
 
 // In the legacy projection a revocation may arrive with another request's
 // status. A late failure can settle the refresh, never grant access again.

@@ -37,6 +37,8 @@ type ActiveReview = Extract<ResourceReviewSource, { phase: "refreshing" }>;
 
 export interface OnlineSubscriptionState extends OnlineSubscriptions {
   readonly reviewRequests?: ReadonlyMap<string, ActiveReview>;
+  /** One terminal request per idle registration. Never part of the saved snapshot. */
+  readonly settledBeforeIdle?: ReadonlyMap<string, string>;
   readonly committedSources?: ReadonlySet<OnlineSubscriptionSource>;
 }
 
@@ -131,6 +133,11 @@ function mergeReviewedSubscriptions(
   const previousSources = new Map(previous?.sources.map(source => [source.sourceId, source]));
   const reviewRequests = new Map<string, ActiveReview>();
   const committedSources = new Set<OnlineSubscriptionSource>();
+  function lastSettled(source: OnlineSubscriptionSource) {
+    const prior = previousSources.get(source.sourceId);
+    if (prior?.url !== source.url || prior.refresh === "refreshing") return;
+    return prior.requestId ?? previous?.settledBeforeIdle?.get(source.sourceId);
+  }
   function currentReview(source: OnlineSubscriptionSource) {
     const review = reviews?.get(source.sourceId);
     return review?.url === source.url ? review : undefined;
@@ -170,7 +177,8 @@ function mergeReviewedSubscriptions(
     for (const source of sources) {
       if (source.refresh === "refreshing") retainActiveRequest(source);
     }
-    return { available: false, sources, reviewRequests };
+    const settledBeforeIdle = previous.settledBeforeIdle ?? new Map<string, string>();
+    return { available: false, sources, reviewRequests, settledBeforeIdle };
   }
   const sources = current.sources.map(source => {
     const prior = previousSources.get(source.sourceId);
@@ -183,7 +191,7 @@ function mergeReviewedSubscriptions(
     const before = prior?.url === source.url ? prior : { ...source, refresh: "idle" as const, requestId: null };
     const retiredIds = retired.get(source.sourceId);
     if (source.refresh === "refreshing" && review?.phase === "refreshing" && source.requestId === review.requestId
-      && !retiredIds?.has(review.requestId) && (before.refresh === "refreshing" || before.requestId !== review.requestId)) {
+      && !retiredIds?.has(review.requestId) && lastSettled(source) !== review.requestId) {
       reviewRequests.set(source.sourceId, review);
       return retainContent(source, before);
     }
@@ -205,7 +213,15 @@ function mergeReviewedSubscriptions(
     }
     return before.refresh === "refreshing" ? { ...before, refresh: "idle" as const, requestId: null } : before;
   }).filter(source => source !== undefined);
-  return { available: current.available, sources, reviewRequests, committedSources };
+  // Idle clears the displayed request ID, not the outcome of its last
+  // refresh. Drop the marker on a new refresh, address change or removal.
+  const settledBeforeIdle = new Map<string, string>();
+  for (const source of sources) {
+    if (source.refresh !== "idle") continue;
+    const settled = lastSettled(source);
+    if (settled) settledBeforeIdle.set(source.sourceId, settled);
+  }
+  return { available: current.available, sources, reviewRequests, committedSources, settledBeforeIdle };
 }
 
 // The first frame can restore committed data after reopening. Later frames

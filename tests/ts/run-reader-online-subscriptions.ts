@@ -169,6 +169,13 @@ function checkResourceReviewResults() {
   show(committedA, {...pendingB, refresh: "failed"}, idleA, idleB);
   assert.equal(text("reader-online-south-refresh-state"), "Refresh failed");
   assert.equal(text("reader-online-article-body"), "B saved");
+  show(committedA, b, idleA, idleB);
+  assert.equal(text("reader-online-south-refresh-state"), "No refresh in progress");
+  show(committedA, pendingB, idleA, refreshingB);
+  show(committedA, {...pendingB, refresh: "succeeded", revision: 8,
+    articles: [{id: "same", title: "B", pages: ["Late B"]}]}, idleA, idleB);
+  assert.equal(text("reader-online-article-body"), "B saved", "an idle row cannot reopen a failed request");
+  assert.equal(text("article-body"), "Local page");
 
   click(prefix + "read-saved");
   click(prefix + "review", action("review_subscription"));
