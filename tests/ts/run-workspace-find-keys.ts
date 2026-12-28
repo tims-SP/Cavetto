@@ -43,11 +43,12 @@ for (const bundle of ["shell", "shell-deck"] as const) {
   const key = (key: string, expected?: unknown) => step("find-input", "command", { key }, expected);
   let inputEpoch = 0;
   const type = (value: string) => step("find-input", "input", { value, inputEpoch: ++inputEpoch });
-  const requestFind = (revision: number, findRequest = true, board = true) => {
+  const requestFind = (revision: number, findRequest = true, board = true, books = false) => {
     app.__cavettoReceive({ type: "state", value: {
       selected: "home", skin: bundle === "shell" ? "columns" : "deck",
       workspace: { section: "home", platform: "linux", theme: "dark", managerAvailable: true, revision,
-        findRequest, apps: [{ name: "reader", running: true }, { name: "board", running: board }] },
+        findRequest, apps: [{ name: "reader", running: true }, { name: "board", running: board },
+          { name: "books", running: books }] },
     } });
     app.__cavettoTick();
     assert.equal(drain(), null);
@@ -130,6 +131,22 @@ for (const bundle of ["shell", "shell-deck"] as const) {
   type("a");
   assert.deepEqual(active(), ["find-apps"]);
   key("escape");
+
+  requestFind(13, true, false);
+  assert.deepEqual(active(), ["find-home"], "a new dialog starts at Home");
+  type("b");
+  assert.ok(byId("find-empty"));
+  requestFind(14, false);
+  assert.ok(byId("find-board"));
+  assert.equal(byId("find-unavailable")?.role, "status");
+  assert.deepEqual(active(), [], "a result arriving after no matches requires a choice");
+  requestFind(15, false, false, true);
+  assert.ok(byId("find-books"));
+  key("enter");
+  assert.ok(byId("find-input"));
+  key("down");
+  assert.deepEqual(active(), ["find-books"]);
+  key("enter", { action: "books" });
 }
 
 console.log("WORKSPACE_FIND_KEYS_OK: shell and shell-deck");

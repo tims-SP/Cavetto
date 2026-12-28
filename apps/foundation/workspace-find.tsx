@@ -25,8 +25,11 @@ export function WorkspaceFind(props: PaneProps & { onInstalledSearch: (term: str
   const results = createMemo(() => matches(query()));
   // Keep the user's choice through a refresh. If it is no longer available,
   // Enter must not open the result that took its place.
-  const active = createMemo(() => current() ? results().find(item => item === current()) : results()[0]);
+  const active = createMemo(() => results().find(item => item === current()));
   const change = (value: boolean) => {
+    // Only opening or editing the query can pick a default. If the initial
+    // list was empty, a later host update cannot choose on the user's behalf.
+    if (value && !open()) setCurrent(matches(query())[0]);
     setOpen(value);
     if (!value) {
       setQuery("");
@@ -93,9 +96,9 @@ export function WorkspaceFind(props: PaneProps & { onInstalledSearch: (term: str
             setQuery(value);
             setCurrent(matches(value)[0]);
           }} />
-        <Show when={current() && !active() && results().length}>
+        <Show when={!active() && results().length}>
           <label id="find-unavailable" role="status" width="full" color={theme().muted}>
-            This app is unavailable. Choose another result.
+            {current() ? "This app is unavailable. Choose another result." : "Results changed. Choose a result."}
           </label>
         </Show>
         <row id="find-results" role={results().length ? "listbox" : undefined}
