@@ -270,6 +270,98 @@ class PairedPreflight(unittest.TestCase):
         self.assertIsNone(out['warmup_choice'])
         self.assertEqual(self.built.count('second'),1)
 
+    def review_gap(self, *, shared=False, fault=None):
+        """One source passes while both observers are preparing. Keep its review busy."""
+        from graph import claim_group
+        s = self.selection(same=shared)
+        if fault=='resuming':s['resuming']=['primary']
+        both, ready, busy, finish, settle = (threading.Event() for _ in range(5))
+        observers = threading.Barrier(2, action=both.set)
+        def wait(event):
+            if not event.wait(6):raise Halt('unexpected preparation order')
+            return Result(dict(failed=[],skipped=[]))
+        self.actions.update(fast=Action(lambda ctx:wait(both)),slow=Action(lambda ctx:wait(settle)))
+        def load(p):
+            if p.mode=='test':
+                return self.build(p,'fast' if p.name=='primary' else 'slow')
+            if p.mode in ('routes','proposals'):
+                observers.wait(6)
+                wait(ready if p.name=='large' else busy)
+                if p.name=='small' and fault=='observer':raise Halt('broken observer')
+            if p.name=='first':
+                busy.set()
+                wait(finish)
+            return self.build(p)
+        original = self.reg.blocked
+        def blocked():
+            rows=original()
+            if both.is_set() and 'first' not in rows:ready.set()
+            return rows
+        def dispatch(*args,**kw):
+            if 'small' in station.checks or 'small' in station.errors:finish.set()
+            return claim_group(*args,**kw)
+        def warm(*_):
+            settle.set()
+            if fault=='warmup':raise Halt('failed warmup')
+        class Controller(Station):
+            def accept(self,name,*args,**kw):
+                super().accept(name,*args,**kw)
+                if name=='small' and fault=='stale':
+                    transition(self.registry.db,'large','supersede')
+        with patch('station.build',load), patch('model_session.provider.locked',return_value=False), \
+                patch('proposals.bindings',return_value=range(LIMIT-1)), patch('prepare_ahead.exclusive'), \
+                patch('graph.claim_group',side_effect=dispatch), patch.object(self.reg,'blocked',blocked), \
+                patch('assessment_gate.prepare',side_effect=warm):
+            station=Controller(self.reg,load)
+            out=station.run(s['names'],paired_preflight=s,seconds=30)
+        return out
+
+    def test_free_thread_can_warm_while_the_first_review_is_preparing(self):
+        out=self.review_gap()
+        self.assertTrue(out['finished'],out)
+        _,first,_,second,proposal,triage=out['paired_timing']
+        self.assertIsNone(first['warmup'])
+        self.assertIsNone(out['warmup_choice'])
+        self.assertLessEqual(proposal['checkout']['attached'],first['checkout']['submitted'])
+        self.assertLessEqual(first['checkout']['submitted'],triage['checkout']['attached'])
+        self.assertLessEqual(triage['checkout']['attached'],second['warmup']['submitted'])
+        self.assertLess(second['warmup']['submitted'],first['checkout']['ended'])
+        self.assertLessEqual(second['warmup']['ended'],second['checkout']['submitted'])
+        self.assertEqual(self.built.count('second'),1)
+
+    def test_review_overlap_requires_distinct_sources(self):
+        out=self.review_gap(shared=True)
+        self.assertTrue(out['finished'],out)
+        _,first,_,second,*_=out['paired_timing']
+        self.assertLessEqual(first['checkout']['attached'],second['warmup']['submitted'])
+
+    def test_review_overlap_excludes_resumed_sources(self):
+        out=self.review_gap(fault='resuming')
+        self.assertTrue(out['finished'],out)
+        _,first,_,second,*_=out['paired_timing']
+        self.assertLessEqual(first['checkout']['attached'],second['warmup']['submitted'])
+
+    def test_review_overlap_requires_live_observers(self):
+        out=self.review_gap(fault='stale')
+        self.assertEqual(out['batches']['large']['stage'],'stale')
+        _,first,_,second,*_=out['paired_timing']
+        self.assertLessEqual(first['checkout']['attached'],second['warmup']['submitted'])
+
+    def test_review_overlap_cannot_follow_observer_failure(self):
+        out=self.review_gap(fault='observer')
+        self.assertEqual(out['errors'],{'small':'Halt'})
+        _,first,_,second,*_=out['paired_timing']
+        self.assertLessEqual(first['checkout']['attached'],second['warmup']['submitted'])
+
+    def test_overlapping_review_warmup_failure_keeps_both_checkouts(self):
+        out=self.review_gap(fault='warmup')
+        self.assertTrue(out['finished'],out)
+        _,first,_,second,*_=out['paired_timing']
+        self.assertLess(second['warmup']['submitted'],first['checkout']['ended'])
+        self.assertEqual(second['warmup']['state'],'failed')
+        self.assertEqual(first['checkout']['state'],'attached')
+        self.assertEqual(second['checkout']['state'],'attached')
+
     def test_small_proposal_wave_prefers_the_larger_nearly_ready_review(self):
         first,out = self.first_warmup()
         self.assertEqual(first,('second','secondary'))
