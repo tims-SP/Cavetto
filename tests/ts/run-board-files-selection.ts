@@ -67,14 +67,16 @@ function app(name: "staging-board" | "file-manager") {
     return value.text + value.children.map(text).join("");
   };
   const queue = (value: Record<string, unknown>) => receive({type: "state", value: structuredClone(value)});
+  const press = (publicId: string, targetNodeId?: number) =>
+    dispatch({publicId, eventType: "click", ...(targetNodeId === undefined ? {} : {targetNodeId})});
   return {
-    node, text, queue, has: (id: number) => nodes.has(id),
+    node, text, queue, press, has: (id: number) => nodes.has(id),
     async load(value: Record<string, unknown>) {
       queue(value);
       await tick();
     },
     async click(publicId: string, expected: unknown = null, targetNodeId?: number) {
-      dispatch({publicId, eventType: "click", ...(targetNodeId === undefined ? {} : {targetNodeId})});
+      press(publicId, targetNodeId);
       await tick();
       assert.deepEqual(JSON.parse(receive({type: "drain"})), expected, publicId);
     },
@@ -243,3 +245,52 @@ for (const file of [
   assert.equal(JSON.parse(String(files.node("file-receipt")[1].attrs.get("value"))).file, undefined);
 }
 console.log("Files actual path filtering, empty/error states and stable selection availability passed (compiled App, no selection-buffer or OS clipboard claim)");
+
+// Changes can arrive before Solid retires the button held by a user.
+for (const id of ["save-1", 1]) {
+  const waiting = {id, revision: 1, phase: "waiting", preparedBytes: 0, totalBytes: 24};
+  const preparing = {...waiting, revision: 2, phase: "preparing", preparedBytes: 12};
+  for (const frame of [
+    {task: {...preparing, revision: 3, phase: "cancelling"}},
+    {task: {...preparing, revision: 3, phase: "verifying", preparedBytes: 24}},
+    {task: {...preparing, revision: 3, phase: "finished"}, receipt: {status: "cancelled"}},
+    {task: {...waiting, id: typeof id === "string" ? "save-2" : 2}},
+  ]) {
+    await files.load({files: paths, task: preparing});
+    const stop = files.node("save-stop")[0];
+    files.queue({files: paths, ...frame});
+    await files.click("save-stop", null, stop);
+    assert.equal(files.has(stop), false);
+    if (frame.task.id !== id) await files.click("save-stop", {action: "stop", id: frame.task.id});
+  }
+  await files.load({files: paths, task: waiting});
+  const stop = files.node("save-stop")[0];
+  files.queue({files: paths, task: preparing});
+  await files.click("save-stop", {action: "stop", id}, stop);
+  assert.equal(files.node("save-stop")[0], stop);
+}
+
+const preview = "file-preview-epoch:1";
+const library = {...saved, filePreviewEpoch: "epoch"};
+await files.load(library);
+const heldPreview = files.node(preview)[0];
+await files.load({...library, filePreviewStatus: "Ready"});
+assert.equal(files.node(preview)[0], heldPreview, "the same Home listing keeps its preview buttons");
+await files.click(preview, {action: "preview_home_export", id: "epoch:1"}, heldPreview);
+files.queue({files: [selectedPath, firstPath], filePreviewEpoch: "new"});
+await files.click(preview, null, heldPreview);
+assert.equal(files.has(heldPreview), false);
+await files.click("file-preview-new:1", {action: "preview_home_export", id: "new:1"});
+
+// Clearing a filter can hide every preview control without changing the listing epoch.
+const documents = Array.from({length: 32}, (_, index) =>
+  "Documents/article-" + index.toString(16).padStart(16, "0") + ".txt");
+await files.load({files: [...documents, archivePath], filePreviewEpoch: "many"});
+await files.click("file-scope-documents");
+const last = "file-preview-many:31";
+const boundary = files.node(last)[0];
+files.press("file-clear");
+await files.click(last, null, boundary);
+assert.equal(files.has(boundary), false);
+await files.click("file-scope-documents");
+await files.click(last, {action: "preview_home_export", id: "many:31"});

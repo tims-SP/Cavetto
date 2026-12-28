@@ -265,6 +265,7 @@ start<FileState>({ files: [] }, (state, request) => {
       /^(Documents|Archive)\/(article|excerpt)-[a-f0-9]{16}\.txt$/.test(file)
       ? [{file, id: `${epoch}:${index}`}] : []);
   });
+  const tooManyPreviews = () => previewRows().length > 32;
   const listing = () => state().listError || matches().join("\n") || (active() ? "" : "No saved files yet.");
   // A different task can publish identical receipt fields. Track both the
   // task and the exact public value already emitted on the status node.
@@ -386,6 +387,7 @@ start<FileState>({ files: [] }, (state, request) => {
           <Show when={cancellableId()} keyed>
             {id => (
               <Action id="save-stop" onClick={() => {
+                flush();
                 if (cancellableId() === id) request("stop", { id });
               }}>Cancel save</Action>
             )}
@@ -487,17 +489,18 @@ start<FileState>({ files: [] }, (state, request) => {
           </Show>
           <label id="file-list" selectable={!state().listError && matches().length > 0}
             width="full" color={state().listError ? theme().bad : theme().ink}>{listing()}</label>
-          <Show when={previewRows().length > 0 && previewRows().length <= 32}>
-            <For each={previewRows()}>{row => (
-              <Action id={`file-preview-${row.id}`} quiet onClick={() => {
+          <Show when={previewRows().length > 0 && !tooManyPreviews()}>
+            <For each={previewRows()} keyed={row => row.id}>{row => (
+              <Action id={`file-preview-${row().id}`} quiet onClick={() => {
+                const {id} = row();
                 flush();
-                if (previewRows().some(item => item.id === row.id)) request("preview_home_export", {id: row.id});
+                if (!tooManyPreviews() && previewRows().some(item => item.id === id)) request("preview_home_export", {id});
               }}>
-                {`Preview ${row.file}`}
+                {`Preview ${row().file}`}
               </Action>
             )}</For>
           </Show>
-          <Show when={previewRows().length > 32}>
+          <Show when={tooManyPreviews()}>
             <label color={theme().muted}>Narrow the search to preview a file.</label>
           </Show>
           <Show when={state().filePreviewStatus}>
