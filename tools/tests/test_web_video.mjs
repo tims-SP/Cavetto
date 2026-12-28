@@ -283,6 +283,50 @@ for (const first of ["loadeddata", "seeked"]) {
   });
 }
 
+test("a re-presented picture cannot move the clock back to its start after a seek", async t => {
+  const h = setup(t, "browser");
+  await h.play();
+  const {video, player} = h;
+  video.deliver(0);
+  player.seek(10.25);
+  video.fire("seeked");
+  assert.equal(player.take().position, 10.25);
+  video.currentTime = 10.28;
+  video.deliver(10);
+  assert.equal(h.caption, String(10.28 * us));
+  assert.equal(player.take(), null);
+  h.elapse(5.5);
+  video.currentTime = 15.5;
+  video.deliver(10);
+  assert.deepEqual(player.take(), {id:"a", status:"Playing", position:15.5, save:true});
+});
+
+test("a pending resume cannot rewind a held frame or undo a subsequent pause", async t => {
+  const h = setup(t, "browser");
+  await h.play();
+  const {video, player} = h;
+  video.deliver(0);
+  video.time(5.25);
+  player.pause();
+  video.fire("pause");
+  assert.equal(player.take().position, 5.25);
+  const gate = Promise.withResolvers();
+  video.play = () => { video.paused = false; return gate.promise; };
+  h.elapse(11);
+  await h.play();
+  video.deliver(0);
+  assert.deepEqual(player.take(), {id:"a", status:"Playing", position:5.25, save:true});
+  assert.equal(h.caption, String(5.25 * us));
+  player.pause();
+  video.fire("pause");
+  assert.equal(player.take().status, "Paused");
+  gate.reject(new DOMException("interrupted by pause", "AbortError"));
+  await gate.promise.catch(() => {});
+  await Promise.resolve();
+  assert.equal(player.active, true);
+  assert.equal(player.take(), null);
+});
+
 for (const switchMovie of [false, true]) {
   test("a queued first paint cannot duplicate a frame or reach another movie, switch " + switchMovie, async t => {
     const h = setup(t, "browser");

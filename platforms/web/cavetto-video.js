@@ -65,7 +65,7 @@ function browserDecoder(canvas, sink) {
   const ctx = canvas.getContext("2d");
   const video = document.createElement("video");
   const lifetime = new AbortController();
-  let url, callback, firstPaint, presented = 0;
+  let url, callback, firstPaint, playRequest, presented = 0;
   let awaitingSeek = false, restoring = false, frameSeen = false, loaded = false;
   video.disableRemotePlayback = true;
   video.disablePictureInPicture = true;
@@ -83,7 +83,7 @@ function browserDecoder(canvas, sink) {
       callback = null;
       if (metadata.presentedFrames && !video.paused && Number.isFinite(metadata.mediaTime)) {
         frameSeen = true;
-        paint(presented ? metadata.mediaTime : video.currentTime);
+        paint();
       }
       if (!video.paused && !video.ended) observe();
     });
@@ -112,13 +112,16 @@ function browserDecoder(canvas, sink) {
     if (presented || restoring || awaitingSeek || !loaded || !frameSeen || firstPaint != null) return;
     firstPaint = requestAnimationFrame(() => {
       firstPaint = null;
-      if (!presented && !video.paused && !video.ended) paint(video.currentTime);
+      if (!presented && !video.paused && !video.ended) paint();
     });
   }
-  function paint(time) {
+  function paint() {
     // A zero frame can arrive before loadedmetadata tells us whether
     // the saved offset is playable. Never expose it as a restored frame.
     if (lifetime.signal.aborted || restoring || awaitingSeek || !frameSeen) return;
+    // The callback marks a drawable picture. Its PTS can precede a seek,
+    // resume or cue by seconds when the same picture is held on screen.
+    const time = video.currentTime;
     const width = video.videoWidth, height = video.videoHeight;
     if (!video.seeking && video.readyState >= 2 && width && height && Number.isFinite(time)) {
       try {
@@ -156,7 +159,7 @@ function browserDecoder(canvas, sink) {
     if (video.seeking) return;
     awaitingSeek = false;
     if (!presented) restorePicture();
-    else if (!video.ended) paint(video.currentTime);
+    else if (!video.ended) paint();
     if (!video.paused && !video.ended) observe();
   });
   listen("pause", () => {
@@ -175,7 +178,7 @@ function browserDecoder(canvas, sink) {
           } else if (restoring) {
             restoring = false;
             if (offset < video.duration) seekTo(offset);
-            else if (!video.paused && !video.ended) paint(video.currentTime);
+            else if (!video.paused && !video.ended) paint();
           }
         });
         video.src = url;
@@ -184,12 +187,21 @@ function browserDecoder(canvas, sink) {
       // including the picture at a restored position.
       const before = presented;
       observe();
-      await video.play();
+      const request = playRequest = video.play();
+      try {
+        await request;
+      } catch (error) {
+        // A later pause can interrupt play() after a frame was delivered.
+        if (playRequest === request) throw error;
+        return;
+      }
+      if (playRequest !== request) return;
       // Resuming a held picture need not present a new decoded frame. Only
       // confirm playback if we can actually repaint this movie's pixels.
-      if (!blob && before === presented && !video.paused && !video.ended) paint(video.currentTime);
+      if (!blob && before === presented && !video.paused && !video.ended) paint();
     },
     pause() {
+      playRequest = null;
       unobserve();
       video.pause();
     },
