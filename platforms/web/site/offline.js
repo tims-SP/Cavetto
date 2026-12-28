@@ -29,7 +29,12 @@ self.addEventListener("install", event => {
 
 self.addEventListener("activate", event => {
   event.waitUntil((async () => {
-    for (const name of await caches.keys()) {
+    const names = await caches.keys().catch(() => {
+      // Enumeration only serves cleanup. The new cache is already complete.
+      console.warn("Cavetto could not list previous offline caches.");
+      return [];
+    });
+    for (const name of names) {
       if (/^cavetto-web-v1-[a-f0-9]{64}$/.test(name) && name !== CACHE) await discardCache(name);
     }
     // Firefox can wait for a dedicated Worker blocked in Atomics.wait to

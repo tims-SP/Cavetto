@@ -52,6 +52,14 @@ test("a busy old cache cannot strand another release or block the installed work
   assert.equal(claims, 1);
 });
 
+test("cleanup enumeration failure still lets the installed worker claim clients", async () => {
+  let claims = 0;
+  await dispatchOffline("activate", {
+    async keys() { throw new Error("list unavailable"); },
+  }, async () => { claims++; });
+  assert.equal(claims, 1);
+});
+
 const source = await readFile(new URL("../../platforms/web/site/start.js", import.meta.url), "utf8");
 class Worker extends EventTarget {
   constructor(state) { super(); this.state = state; }
