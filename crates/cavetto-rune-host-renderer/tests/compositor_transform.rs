@@ -12,7 +12,13 @@ use serde_json::json;
 use std::sync::{mpsc::Sender, Arc};
 
 #[derive(Default)]
-struct Clicks(Mutex<Vec<u64>>);
+struct Clicks(Mutex<Vec<HostEvent>>);
+
+impl Clicks {
+    fn take_targets(&self) -> Vec<u64> {
+        self.0.lock().drain(..).map(|e| e.target_node_id).collect()
+    }
+}
 
 impl UiEventSink for Clicks {
     fn dispatch_events(
@@ -21,12 +27,9 @@ impl UiEventSink for Clicks {
         events: Vec<HostEvent>,
         _: Option<Sender<Result<(), String>>>,
     ) -> Result<(), String> {
-        self.0.lock().extend(
-            events
-                .into_iter()
-                .filter(|e| e.event_type == "click")
-                .map(|e| e.target_node_id),
-        );
+        self.0
+            .lock()
+            .extend(events.into_iter().filter(|e| e.event_type == "click"));
         Ok(())
     }
 }
@@ -124,7 +127,7 @@ fn singular_parent_cannot_restore_a_clickable_subtree_during_renderer_handover()
             rt.pointer_down(x as f32, 16.);
             rt.pointer_up(x as f32, 16.);
             rt.frame(0.);
-            let received = std::mem::take(&mut *clicks.0.lock());
+            let received = clicks.take_targets();
             assert_eq!(
                 received,
                 if hit { vec![4] } else { vec![] },
@@ -211,7 +214,7 @@ fn rounded_translated_clip_excludes_corner_presses_even_after_scrolling() {
             rt.pointer_down(x as f32, y as f32);
             rt.pointer_up(x as f32, y as f32);
             rt.frame(0.);
-            let hits = std::mem::take(&mut *clicks.0.lock());
+            let hits = clicks.take_targets();
             let color = if inside { [255, 0, 0] } else { [255, 255, 255] };
             assert_eq!(&rgba[i..i + 3], color, "{overflow} ({x},{y})");
             assert_eq!(
@@ -221,4 +224,137 @@ fn rounded_translated_clip_excludes_corner_presses_even_after_scrolling() {
             );
         }
     }
+}
+
+#[test]
+fn moving_parent_preserves_sample_and_retires_the_old_target() {
+    use cavetto_motion::{ClockMode, TrackState};
+
+    let mut host = UiHostState {
+        generation: 1,
+        ..Default::default()
+    };
+    host.scene
+        .apply_batch(&[
+            json!(["create", 1, "fragment", "", ""]),
+            json!(["create", 2, "element", "panel", ""]),
+            json!(["attr", 2, "width", 64]),
+            json!(["attr", 2, "height", 48]),
+            json!(["attr", 2, "overflow", "hidden"]),
+            json!(["attr", 2, "transform2d", {"translateX":8, "translateY":4}]),
+            json!(["insert", 1, 2, null]),
+        ])
+        .unwrap();
+    let card = |id: u64| {
+        [
+            json!(["create", id, "element", "button", ""]),
+            json!(["attr", id, "id", "card"]),
+            json!(["attr", id, "name", "Open card"]),
+            json!(["attr", id, "position", "absolute"]),
+            json!(["attr", id, "left", 4]),
+            json!(["attr", id, "top", 8]),
+            json!(["attr", id, "width", 32]),
+            json!(["attr", id, "height", 16]),
+            json!(["attr", id, "transform2d", {"translateX":4}]),
+            json!(["attr", id, "background", "#ff0000"]),
+            json!(["event", id, "click", true]),
+            json!(["insert", 2, id, null]),
+        ]
+    };
+    host.scene.apply_batch(&card(4)).unwrap();
+    let shared = Arc::new((Mutex::new(host), Condvar::new()));
+    let clicks = Arc::new(Clicks::default());
+    let state = RuneView::new(shared.clone(), clicks.clone());
+    let motion = state.motion();
+    motion.lock().clock.set_mode(ClockMode::DeterministicTest);
+    let mut rt = Runtime::new(
+        state,
+        |v, cx| {
+            rune::col()
+                .key("window")
+                .w_full()
+                .h_full()
+                .instant_changes()
+                .child(view(v, cx))
+        },
+        (176., 112.),
+        Env::new(false, 1.),
+    );
+    rt.set_renderer_kind(RendererKind::Cpu);
+    rt.frame(0.);
+    shared
+        .0
+        .lock()
+        .scene
+        .apply_batch(&[json!(["motion", 4, {"op":"submit_track","track":{
+            "track_id":"slide","identity":{"scene_id":"main","element_id":"card"},
+            "channel":"left","driver":{"kind":"tween","duration_ms":128,"easing":"linear"},
+            "from":{"kind":"scalar","value":8},"to":{"kind":"scalar","value":72}
+        }}])])
+        .unwrap();
+
+    // Left samples 24 then 40. Add the parent and child translations (8 + 4)
+    // and the window inset. The moved parent clips at x = 56 + 8 + 64.
+    for (left, top, advance, id, [x, y, width], miss) in [
+        (8., 40., true, 4, [44, 52, 32], (28, 60)),
+        (56., 8., false, 4, [92, 20, 32], (52, 60)),
+        (56., 8., true, 4, [108, 20, 20], (100, 28)),
+        (56., 8., false, 5, [72, 20, 32], (116, 28)),
+    ] {
+        if id == 5 {
+            let mut replace = vec![json!(["remove", 2, 4])];
+            replace.extend(card(5));
+            shared.0.lock().scene.apply_batch(&replace).unwrap();
+        }
+        rt.set_safe_area([top, 0., 0., left]);
+        rt.update(|v, tx| {
+            v.refresh(false);
+            if advance {
+                motion.lock().step_frame(Some(32.));
+                v.refresh(true);
+            }
+            tx.instant();
+        });
+        rt.frame(0.);
+        frame_drawn(&rt);
+        let (rev, frame) = {
+            let host = shared.0.lock();
+            assert_eq!(host.painted_scene_rev, host.scene.revision());
+            assert!(host
+                .painted_scene
+                .as_ref()
+                .unwrap()
+                .same_snapshot(&host.scene));
+            assert_eq!(host.painted_bounds.contains_key(&4), id == 4);
+            let b = &host.painted_bounds[&id];
+            assert_eq!(
+                [b.x, b.y, b.width, b.height],
+                [x as f32, y as f32, width as f32, 16.]
+            );
+            assert_eq!(host.local_bounds_by_node[&id].width, 32.);
+            (host.painted_scene_rev, format!("frame-{}", host.frame_seq))
+        };
+        let image = rt.capture_subtree_pixels("window").unwrap();
+        assert_eq!(image.size(), (176, 112));
+        for ((px, py), hit) in [(miss, false), ((136, 28), false), ((x + 8, y + 8), true)] {
+            let i = 4 * (176 * py + px);
+            assert_eq!(
+                image.rgba()[i..i + 3] == [255, 0, 0],
+                hit,
+                "pixel {px},{py}"
+            );
+            rt.pointer_down(px as f32, py as f32);
+            rt.pointer_up(px as f32, py as f32);
+            rt.frame(0.);
+            let events = std::mem::take(&mut *clicks.0.lock());
+            assert_eq!(events.len(), usize::from(hit), "hit {px},{py}");
+            if hit {
+                assert_eq!(events[0].target_node_id, id);
+                assert_eq!(events[0].point, Some([px as f32, py as f32]));
+                assert_eq!(events[0].scene_revision, rev);
+                assert_eq!(events[0].frame_id.as_ref(), Some(&frame));
+            }
+        }
+    }
+    assert_eq!(motion.lock().tracks["slide"].state, TrackState::Cancelled);
 }
