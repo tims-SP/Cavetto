@@ -160,6 +160,24 @@ const restoredSave = pending.node("save-as")[0];
 pending.queue({items: entries, storageDenied: true});
 await pending.click("save-as", null, restoredSave);
 
+// A retry is valid only while Board still offers to read the collection again.
+const unavailable = {items: [], unavailable: true};
+for (const next of [
+  {items: entries},
+  {...unavailable, storageDenied: true},
+  {...unavailable, displayError: "This collection is too large to display at once."},
+]) {
+  await pending.load(unavailable);
+  const held = pending.node("board-retry")[0];
+  pending.queue(next);
+  await pending.click("board-retry", null, held);
+  assert.equal(pending.has(held), false);
+}
+await pending.load(unavailable);
+const retryNode = pending.node("board-retry")[0];
+pending.queue(unavailable);
+await pending.click("board-retry", {action: "retry_board"}, retryNode);
+
 // An article and an excerpt enter Files through Host state fixtures.
 // The App test covers receipt and list rendering; actual saves use the Web runner.
 const paths = ["Documents/article-" + first.slice(0, 16) + ".txt",

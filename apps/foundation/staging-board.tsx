@@ -116,8 +116,10 @@ start<BoardState>({ items: [] }, (incoming, request) => {
     }
     return { first, id: first };
   });
+  const canRetry = () => state().unavailable && !state().storageDenied && !state().displayError;
   function retryBoard() {
-    if (!state().unavailable || state().storageDenied) return;
+    flush();
+    if (!canRetry()) return;
     // A restored collection may have a different head. Match by digest once,
     // then follow new collections to the front as usual.
     setSelection(previous => previous && { id: previous.id });
@@ -160,7 +162,6 @@ start<BoardState>({ items: [] }, (incoming, request) => {
     const edit = articleEdit();
     return edit ? JSON.stringify([edit.id, edit.grant]) : undefined;
   };
-  const rowBindings = createMemo(() => state().items.map(entry => ({entry, key: selectedBinding()?.key})));
   // Use the same digest prefix as the exported filename. Extend it only
   // when two different references would still be indistinguishable.
   function referenceTitle(entry: BoardItem | undefined) {
@@ -306,7 +307,7 @@ start<BoardState>({ items: [] }, (incoming, request) => {
               ? "Board storage access is unavailable. Saved articles have not been removed."
               : "Cannot read this collection. Check your saved data and file access, then retry.")}
           </label>
-          <Show when={!state().storageDenied && !state().displayError}>
+          <Show when={canRetry()}>
             <row>
               <Action id="board-retry" onClick={retryBoard}>Retry</Action>
             </row>
@@ -351,11 +352,14 @@ start<BoardState>({ items: [] }, (incoming, request) => {
                       <Action id="board-list-prev" compact disabled={(state().view?.offset ?? 0)===0} onClick={()=>windowRequest({kind:"page",delta:-1})}>Previous results</Action>
                       <Action id="board-list-next" compact disabled={(state().view?.offset ?? 0)+4>=(state().view?.matched ?? 0)} onClick={()=>windowRequest({kind:"page",delta:1})}>Next results</Action>
                     </row>
-                    <For each={rowBindings()}>{({entry, key})=>(
-                      <Show when={entry.id===item()?.id} fallback={
-                        <Action id={"board-pick-"+entry.id} fullWidth quiet onClick={() => pickResult(entry.id, key)}>{rowTitle(entry)}</Action>
-                      }><label id="board-selected" color={theme().ink}>{rowTitle(entry)}</label></Show>
-                    )}</For>
+                    {/* Preserve focus on an unchanged page. A new cursor retires every old row. */}
+                    <Show when={selectedBinding()?.key} keyed>{key => (
+                      <For each={state().items} keyed={entry => entry.id}>{entry => (
+                        <Show when={entry().id === item()?.id} fallback={
+                          <Action id={"board-pick-" + entry().id} fullWidth quiet onClick={() => pickResult(entry().id, key)}>{rowTitle(entry())}</Action>
+                        }><label id="board-selected" color={theme().ink}>{rowTitle(entry())}</label></Show>
+                      )}</For>
+                    )}</Show>
                   </Show>
                 </Show>
               </column>

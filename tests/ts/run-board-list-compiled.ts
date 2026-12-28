@@ -70,6 +70,14 @@ const act=(publicId:string,eventType:"click" | "input"="click",value?:string,tar
 update();assert.equal(view.selected?.id,id(0));act("board-titles");const compact=Array.from(display.articles[1]?.title ?? "").slice(0,37).join("")+"…";assert.ok(operations.some(op=>(op[0]==="text"&&op[2]===compact)||(op[0]==="create"&&op[2]==="text"&&op[4]===compact)),"result rows remain compact while business search retains complete titles");assert.ok(ids.has("board-list-next"));const nextButton=ids.get("board-list-next");
 const oldPick = ids.get("board-pick-" + id(1));
 assert.ok(typeof oldPick === "number");
+view = project({kind: "refresh"});
+update();
+assert.equal(ids.get("board-pick-" + id(1)), oldPick, "an unchanged page must preserve the focused result");
+const heldPick = act("board-pick-" + id(1), "click", undefined, oldPick);
+assert.equal(heldPick?.action, "board_window");
+assert.equal(heldPick.intent?.kind, "select");
+assert.equal(heldPick.intent.id, id(1));
+assert.deepEqual(heldPick.intent.cursor, view.cursor);
 view = project({kind: "refresh", focus: id(0)});
 receive({type: "state", value: {items: view.items, view}});
 assert.equal(act("board-pick-" + id(1), "click", undefined, oldPick), null,
