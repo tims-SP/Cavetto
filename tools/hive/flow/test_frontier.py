@@ -111,7 +111,14 @@ class Frontier(unittest.TestCase):
             with self.subTest(**kw),self.assertRaises(ValueError):choose(self.rows,{},**kw)
 
     def test_profile_gets_one_local_field_and_its_paired_review(self):
-        topic='M1-PROFILE'
+        self.assert_local_pair('M1-PROFILE')
+
+    def test_spidermonkey_uses_the_local_worker_proof_and_its_paired_review(self):
+        self.assertEqual(CASES.get('web_worker_proof'),
+                         ('M2-SM','unittest','tools/tests/test_web_worker_proof.py'))
+        self.assert_local_pair('M2-SM')
+
+    def assert_local_pair(self,topic):
         rows=[dict(self.rows[0],id=topic)]
         selection=choose(rows,{},width='auto',local_ready=True)
         self.assertFalse(selection['unregistered'])

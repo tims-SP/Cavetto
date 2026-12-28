@@ -22,6 +22,7 @@ def cases():
         'linux_save_revocation': 'M1-SAVE',
         'effect_pixels': 'M1-CPU-BLUR', 'web_rendering': 'M2-BOOT', 'preview_startup': 'M2-BOOT',
         'preview_startup_diagnostics': 'M2-BOOT', 'preview_input_timing': 'M2-BOOT',
+        'web_worker_proof': 'M2-SM',
         'preview_startup_state': 'M2-BOOT', 'project_sdk': 'M1-REMOUNT',
         'project_sources': 'M1-REMOUNT', 'uikit_remount_sources': 'M1-REMOUNT',
         'project_calendar': 'M1-CANVAS', 'project_sessions': 'M2-SESSIONS',
