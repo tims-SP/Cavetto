@@ -21,6 +21,7 @@ from workshop import exclusive
 from routing import Routing,completion
 
 OBSERVERS = ('sample', 'routes', 'proposals')
+ADVISORY = (*OBSERVERS, 'develop')
 
 @dataclass(frozen=True)
 class Plan:
@@ -39,7 +40,7 @@ class Plan:
         if self.workers is not None and (self.mode!='test' or type(self.workers) is not int or not 1<=self.workers<=LIMIT):
             raise ValueError(f'expected 1..{LIMIT} local field workers')
         if len(label(self.name))>54:raise ValueError('name too long')
-        if self.mode not in ('test','focus','acceptance','delivery','assess','host','manager',*OBSERVERS):raise ValueError('unregistered work')
+        if self.mode not in ('test','focus','acceptance','delivery','assess','host','manager',*ADVISORY):raise ValueError('unregistered work')
         if self.mode not in OBSERVERS and self.observation!='':raise ValueError('unexpected observation')
         if self.mode=='delivery':
             if self.topics or self.linux or not re.fullmatch('[0-9a-f]{64}',self.contract) or len(self.name)>47:
@@ -50,6 +51,9 @@ class Plan:
         elif self.mode=='assess':
             if not self.topics or self.linux or len(self.after)!=1 or not re.fullmatch('[0-9a-f]{64}',self.contract):
                 raise ValueError('assessment requires a scoped parent')
+        elif self.mode=='develop':
+            if not self.topics or self.linux or self.after or not re.fullmatch('[0-9a-f]{64}',self.contract):
+                raise ValueError('implementation requires frozen production topics')
         elif self.mode in OBSERVERS:
             if not self.topics or self.linux or self.after or label(self.observation)==self.name or not re.fullmatch('[0-9a-f]{64}',self.contract):
                 raise ValueError('invalid read-only observation')
@@ -87,6 +91,9 @@ def scoped(plan):
     elif plan.mode=='routes':
         from catalog_routes import origin
         origin(plan,Registry())
+    elif plan.mode=='develop':
+        from development import resolve
+        resolve(plan)
     elif plan.mode=='proposals':
         from proposals import origin
         origin(plan,Registry())
@@ -135,7 +142,7 @@ class Registry:
             parent=c.execute('SELECT spec,stamp FROM flow_plan WHERE name=?',(source,)).fetchone()
             if parent:
                 spec=Plan(**json.loads(parent[0]))
-                if spec.mode in OBSERVERS:raise Halt('advisory work cannot authorize downstream work')
+                if spec.mode in ADVISORY:raise Halt('advisory work cannot authorize downstream work')
                 if spec.name!=source or spec.record()!=parent[0] or identity(parent[0])!=parent[1]:
                     raise Halt('prerequisite definition changed')
                 rev,base=spec.revision,spec.base
@@ -220,7 +227,7 @@ def declare(plan):
     scoped(plan)
     with exclusive('definition-'+plan.name):
         reg=Registry()
-        if plan.mode in ('test','acceptance','assess'):
+        if plan.mode in ('test','acceptance','assess','develop'):
             with snapshot() as c:
                 known=c.execute('SELECT 1 FROM flow_plan WHERE name=?',(plan.name,)).fetchone()
             if not known and has_workspace(I,plan.name):
@@ -246,7 +253,7 @@ def build(p,*,cache=None,paired=None):
         if p.mode=='manager':
             from manager_lane import Manager
             return Manager(p,Registry()).flow,None
-        if p.mode in ('focus','delivery','assess','host',*OBSERVERS):
+        if p.mode in ('focus','delivery','assess','host',*ADVISORY):
             from model_session import provider
             if provider.locked():raise Halt('use hive flow live to attach model work')
             if p.mode=='host':
@@ -258,6 +265,9 @@ def build(p,*,cache=None,paired=None):
             if p.mode=='routes':
                 from catalog_routes import Routes
                 return Routes(p,Registry(),paired=paired).flow,None
+            if p.mode=='develop':
+                from development import Development
+                return Development(p,Registry()).flow,None
             if p.mode=='proposals':
                 from proposals import Proposals
                 return Proposals(p,Registry(),paired=paired).flow,None

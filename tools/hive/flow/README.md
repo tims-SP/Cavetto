@@ -25,6 +25,22 @@
 ./hive flow board
 ```
 
+### 连续实施同一批生产功能
+
+先看 `plan --batches --ready --json` 的 `implementation`，核对各主题的功能目标和文件归属。准备好[模型会话](../README.md#使用-codex-cli-子代理)，在干净的实际候选上使用新的批次名。
+
+```sh
+./hive flow queue reader-work --develop --topic M4-SOURCE --topic M1-SAVE
+./hive flow live reader-work --board
+./hive flow proposals reader-work
+./hive flow proposals reader-work --case reader.update
+```
+
+- 省略 `--topic` 选取当前已登记且可实施的生产范围。缺文件或上下文超限会列入 `implementation_issues`，该主题整体暂缓。指定的主题必须全部就绪且容纳完整文件。依赖、平台、待分析、待验证及验收失败项仍从计划查看，按各自需要处理。整个批次绑定提交和预检基线，不接收自选路径。每组使用完整源文件，跨组不得重复分配同一文件。
+- 不要求先做全量回归。派工前执行主控和实施预检，使用同一套模型会话、队列、租约和负载预算。直接点名和 `--auto` 在容量配置为 `auto` 时默认动态调整。前台中断可用 `live reader-work --resume` 接续。当前提交、源码或范围变化时，先确认版本再重新派工。
+- 每组只返回精确替换或说明。模型没有写入和执行权。`assemble` 表示可供集中集成，`covered` 只代表模型判断已有行为，`blocked` 需补依据。默认隐藏原文。显式查看前重新核对来源、角色、输入及回执。草稿按不可信数据处理。已有 `--propose` 仍可在需要现场对照和逐项独立挑战时使用。
+- 选用的改动经过语义复核后按功能组装，在实际组装版本集中构建、调试与回归。实施批次不能作为 `--after` 的通过依据，不能代替独立复核、平台证据、CI 或用户验收。
+
 ### 读懂离线看板
 
 - 前台指定 `--board` 时，执行中合并连续事件。上次成功导出耗时越长，两次导出的间隔越长，额外等待最多 10 秒。调度和任务领取不等待看板。前台结束时始终再导出完整快照。需要即时快照可用 `./hive flow board`。每次导出重新筛选证据路径，文件内容由 `./hive flow verify` 独立核对。

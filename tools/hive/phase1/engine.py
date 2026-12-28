@@ -293,12 +293,10 @@ def check_android(old, new):
     )
 
 
-def edits(wd, task, base, response, allowed=None):
-    ensure_paths(wd, task, base)
-    items = response.get("edits")
+def exact_replacements(originals, items):
+    """Return the changed texts without applying them or authorizing a write."""
     if not isinstance(items, list) or not 1 <= len(items) <= 10:
         raise Invalid("edits must contain 1..10 exact edits")
-    originals = {f: (wd / f).read_text() for f in (allowed or task.paths)}
     changed = originals.copy()
     for item in items:
         if not isinstance(item, dict):
@@ -313,6 +311,13 @@ def edits(wd, task, base, response, allowed=None):
         changed[f] = changed[f].replace(old, new, 1)
     if originals == changed:
         raise Invalid("no change")
+    return changed
+
+
+def edits(wd, task, base, response, allowed=None):
+    ensure_paths(wd, task, base)
+    originals = {f: (wd / f).read_text() for f in (allowed or task.paths)}
+    changed = exact_replacements(originals, response.get("edits"))
     for f, data in changed.items():
         before = git(wd, "show", base + ":" + f) + "\n"
         if f == ANDROID:

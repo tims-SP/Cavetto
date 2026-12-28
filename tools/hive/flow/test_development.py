@@ -1,0 +1,161 @@
+"""An implementation batch works on frozen product files without inventing a field."""
+from dataclasses import replace
+import json
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+
+import cli
+import development as dev
+import live
+from agents import Invalid, digest
+from capacity import ProviderWindow
+from graph import Halt
+from proposal_inbox import inspect_batch
+from station import Plan, Registry
+
+
+class ImplementationTests(TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.repo = self.root / 'repo'
+        self.repo.mkdir()
+        self.db = self.root / 'dispatch.db'
+        self.registry = Registry(self.db)
+        self.sources = {'app/list.ts':'const value = 1;\n', 'app/current.ts':'const current = 1;\n'}
+        for path, text in self.sources.items():
+            item = self.repo / path
+            item.parent.mkdir(exist_ok=True)
+            item.write_bytes(text.encode())
+
+        def git(*args):
+            return subprocess.check_output(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'core.autocrlf=false',
+                '-c', 'commit.gpgsign=false', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                *args], cwd=self.repo).decode().strip()
+        git('init', '-q')
+        git('add', '--', *self.sources)
+        git('commit', '-qm', 'batch')
+        self.rev = git('rev-parse', 'HEAD')
+        self.rows = [dict(id='A', ready='ready', status='部分完成', risk=4, title='列表',
+                          contract='切换', acceptance='保持选中项')]
+        self.groups = [('A','list','列表与选中项保持一致', tuple(self.sources))]
+        self.enterContext(patch.object(dev, 'IMPLEMENTATION', self.groups))
+        self.enterContext(patch.object(dev, 'catalog', return_value=self.rows))
+        self.enterContext(patch.object(dev, 'architecture_base', return_value='a'*40))
+        for module in ('development','proposals','proposal_inbox'):
+            self.enterContext(patch(module+'.N', self.repo))
+        for module in ('development','investigate','delivery','workshop'):
+            self.enterContext(patch(module+'.I', self.root))
+        self.batch = dev.plan('series', self.rev, [])
+        self.registry.put(self.batch)
+        self.answer = dict(decision='implement', finding='private finding', check='private acceptance',
+            edits=[dict(file=k,old=v,new=v.replace('1','2')) for k,v in self.sources.items()])
+
+    def test_selection_waits_for_dependencies_and_respects_source_ownership(self):
+        for ready, status in [('dependencies','部分完成'),('environment','部分完成'),
+                              ('ready','待验证'),('ready','验收失败'),('ready','待分析')]:
+            with self.subTest(status=status, ready=ready), self.assertRaises(Halt):
+                dev.selected([dict(self.rows[0],ready=ready,status=status)],['A'])
+        with self.assertRaises(Halt):
+            dev.plan('extra',self.rev,['A','B'])
+        with patch.object(dev, 'SOURCE_BYTES', 34), self.assertRaises(Halt):
+            dev.plan('overflow',self.rev,['A'])
+        self.groups.append(('A','second','不得重复派工',('app/list.ts',)))
+        with self.assertRaises(Halt):
+            dev.plan('overlap',self.rev,[])
+
+    def test_invalid_group_does_not_block_planning_other_topics(self):
+        self.rows.append(dict(self.rows[0],id='B'))
+        self.groups.append(('B','missing','缺少文件',('app/gone.ts',)))
+        groups, issues = dev.available(self.rev,self.rows)
+        self.assertEqual(set(issues), {'B'})
+        self.assertEqual(set(groups), {'list'})
+        self.assertEqual(dev.plan('other',self.rev,[]).topics, ['A'])
+        with self.assertRaises(Halt):
+            dev.plan('mixed',self.rev,['A','B'])
+
+    def test_pinned_contract_and_no_approval_authority(self):
+        dev.resolve(self.batch)
+        self.assertEqual(self.batch.topics, ['A'])
+        with self.assertRaises(Halt):
+            self.registry.put(Plan('downstream',self.rev,after=[self.batch.name]))
+        for change in (dict(linux=True),dict(observation='field'),dict(topics=[]),
+                       dict(after=['field']),dict(workers=2),dict(contract='')):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                replace(self.batch,**change).record()
+        with patch.object(dev, 'architecture_base', return_value='c'*40), self.assertRaises(Halt):
+            dev.resolve(self.batch)
+        self.groups[0] = ('A','list','changed goal',tuple(self.sources))
+        with self.assertRaises(Halt):
+            dev.resolve(self.batch)
+
+    def test_no_tests_commands_or_unmatched_changes(self):
+        edit = self.answer['edits'][0]
+        for change in (dict(decision='test'), dict(decision='covered'), dict(command='ignored'),
+                       dict(edits=[]), dict(edits=[dict(edit,old='absent')]),
+                       dict(edits=[dict(edit,new=edit['old'])]), dict(edits=[dict(edit,file='test.ts')]),
+                       dict(edits=[dict(edit,extra='ignored')])):
+            with self.subTest(change=change), self.assertRaises(Invalid):
+                dev.validate(dict(self.answer,**change),self.sources)
+
+    def inspect(self, key=None):
+        return inspect_batch('series',key,db=self.db,root=self.root)
+
+    def test_real_queue_round_trip_reuses_one_preflight_and_never_executes_an_edit(self):
+        def answer(repo, text, path, role):
+            self.assertEqual(role, 'develop')
+            for raw in self.sources.values():
+                self.assertIn(raw, text)
+            path.write_text(json.dumps(self.answer))
+            path.with_suffix('.meta.json').write_text(json.dumps(dict(role=role,exit=0,
+                prompt_sha256=digest(text.encode()))))
+            return self.answer
+
+        with patch('field_intake.preflight') as prepare, patch('investigate.ask',side_effect=answer) as ask:
+            flow = dev.Development(self.batch,self.registry).flow
+            self.assertTrue(flow.elastic)
+            flow.window = ProviderWindow(self.root / 'window')
+            self.assertEqual(set(flow.actions), {'develop'})
+            self.assertEqual(flow.max_depth, 0)
+            flow.run()
+            flow.run()
+            self.assertEqual(flow.states(), {'list':'done'})
+            self.assertEqual(ask.call_count, 1)
+            prepare.assert_called_once_with('series',self.repo,self.rev,'a'*40,set(self.sources))
+        for name, text in self.sources.items():
+            self.assertEqual((self.repo/name).read_text(), text)
+        public = self.inspect()
+        self.assertEqual(public['next_counts'], {'assemble':1})
+        self.assertNotIn('private',json.dumps(public))
+        self.assertEqual(self.inspect('list')['items'][0]['untrusted_drafts']['develop'],self.answer)
+        source = self.repo / 'app/list.ts'
+        source.write_bytes(b'changed')
+        self.assertEqual(self.inspect()['next_counts'],{'inactive':1})
+        with self.assertRaises(Halt):
+            self.inspect('list')
+        source.write_bytes(self.sources['app/list.ts'].encode())
+        path = next((self.root/'logs/flow-artifacts/series').glob('*.meta.json'))
+        path.write_bytes(path.read_bytes()+b' ')
+        with self.assertRaises(Halt):
+            self.inspect()
+
+    def test_cli_rejects_mixed_work_and_uses_named_adaptive_budget(self):
+        with patch('cli.declare') as declare:
+            for flag in (['--linux'],['--after','parent'],['--with-focus','other'],
+                         ['--revision',self.rev],['--workers','2']):
+                with self.assertRaises(Halt):
+                    cli.main(['queue','series','--develop',*flag])
+            declare.assert_not_called()
+        with patch('live.session.unlock'), patch('live.session.close'), patch('engine.probe_provider'), \
+                patch('live.Station') as station, patch('adaptive.Admission') as admission, \
+                patch('live.ADAPTIVE_MAX','auto'), patch('builtins.print'):
+            admission.return_value.summary.return_value = {}
+            station.return_value.cache = None
+            station.return_value.run.return_value = dict(finished=True,batches={},errors={},waiting={},timed_out=False)
+            self.assertEqual(live.main(['series']),0)
+            self.assertEqual(live.main(['series','--resume','--no-auto-capacity']),0)
+            self.assertEqual(admission.call_count,1)

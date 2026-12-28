@@ -233,6 +233,12 @@ def batch_plan(*,ready=False):
     """Project a single pinned plan, without changing the catalog rows used by execution."""
     from field_suite import CASES
     tasks,revision,index,features=_read_catalog(N,None)
+    from development import ready_topics, available
+    units,issues=defaultdict(dict),{}
+    if ready_topics(tasks):
+        groups,issues=available(revision,tasks)
+        for unit,(owner,goal,files) in groups.items():
+            units[owner][unit]=dict(goal=goal,paths=files)
     by_feature={f['id']:f for f in features}
     topics={t['id'] for t in tasks if not ready or t['ready']=='ready'}
     # Registration is not a result or a platform check. Only advertise a
@@ -259,11 +265,13 @@ def batch_plan(*,ready=False):
             groups[group]=dict(feature=f['id'],title=f['title'],domain=f['domain'],contracts=f['contracts'],
                                spec_path=f.get('spec_path'),work=work,risk=t['risk'],ready=t['ready'],
                                environment=environment,blocked_by=t['blocked_by'],
-                               regressions={},missing_regressions=[],tasks=[])
+                               implementation={},implementation_issues={},regressions={},missing_regressions=[],tasks=[])
         batch=groups[group]
         meta=index[key]
         batch['tasks'].append(dict(t,rank=order,source=meta['source'],value=meta['value'],limits=meta['limits'],
                                    dependencies=meta['dependencies']))
+        if key in units:batch['implementation'][key]=units[key]
+        if key in issues:batch['implementation_issues'][key]=issues[key]
         if key in registered:batch['regressions'][key]=registered[key]
         else:batch['missing_regressions'].append(key)
     return dict(revision=revision,task_count=len(topics),batches=list(groups.values()))

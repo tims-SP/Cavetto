@@ -79,7 +79,7 @@ def checked_answer(row, batch, key, seen, root):
         return None
     # A completed developer waits for its child and retains the original receipt.
     require(row['state'] == 'done' or
-            (role == 'develop' and row['state'] in ('waiting', 'blocked', 'stale')))
+            (batch.mode == 'proposals' and role == 'develop' and row['state'] in ('waiting', 'blocked', 'stale')))
     result = json.loads(row['result'])
     require(result['case'] == key and result['task'] in batch.topics)
     out = root / result['receipt']
@@ -150,11 +150,47 @@ def next_step(develop, review, evidence):
     return 'exercise'
 
 
+def implementation(batch, run, pairs, blocked, current, case):
+    """Recheck the same source and receipt without manufacturing a review or a field."""
+    from development import context, prompt as brief, resolve, snapshot as clean, validate as check
+    active = current and run['state'] == 'open'
+    if active:
+        resolve(batch)
+        jobs = context(batch)
+        require(pairs.keys() == jobs.keys())
+    items = []
+    for key, pair in sorted(pairs.items()):
+        require(set(pair) == {'develop'})
+        record = pair['develop']
+        decision = record['proposal']['decision'] if record else None
+        require(decision in (None, 'blocked', 'covered', 'implement'))
+        topic = record['task'] if record else None
+        if active:
+            job = jobs[key]
+            if record:
+                require(topic == job[0])
+                check(record['proposal'], job[-1])
+                body = f"{CONTRACT}\n基线 {batch.base} 候选 {batch.revision}\n{brief(job)}"
+                require(digest(body.encode()) == record['prompt'])
+            topic = job[0]
+        if case and case != key:
+            continue
+        step = 'assemble' if decision == 'implement' else decision or 'await-developer'
+        if key in blocked:
+            step = 'blocked'
+        item = dict(case=key, task=topic, develop=decision, next=step if active else 'inactive')
+        if case and record:
+            item['untrusted_drafts'] = {'develop':record['proposal']}
+        items.append(item)
+    if active:
+        clean(batch.revision)
+    return dict(name=batch.name, revision=batch.revision, mode=batch.mode, state=run['state'],
+                current=current, next_counts=dict(Counter(r['next'] for r in items)), items=items)
+
+
 def _inspect(c, name, case, root):
     batch = Registry.registered(c, name)
-    require(batch.mode == 'proposals')
-    field = Registry.registered(c, batch.observation)
-    require((field.mode, field.revision, field.base) == ('test', batch.revision, batch.base))
+    require(batch.mode in ('develop','proposals'))
     run = c.execute("SELECT revision,base,state FROM flow_run WHERE name=?", (name,)).fetchone()
     require(run and tuple(run[:2]) == (batch.revision, batch.base))
     current = git(N, 'rev-parse', 'HEAD') == batch.revision and not git(N, 'status', '--porcelain')
@@ -164,6 +200,10 @@ def _inspect(c, name, case, root):
     pairs, blocked = nodes(c, batch, root)
     if case and label(case) not in pairs:
         raise Halt('unknown proposal case')
+    if batch.mode == 'develop':
+        return implementation(batch, run, pairs, blocked, current, case)
+    field = Registry.registered(c, batch.observation)
+    require((field.mode, field.revision, field.base) == ('test', batch.revision, batch.base))
     if active:
         require(plan(name, field, batch.topics).record() == batch.record())
         topics = {row['id']: row for row in catalog(N, batch.revision)}

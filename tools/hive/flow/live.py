@@ -83,7 +83,7 @@ def main(argv=None):
     p.add_argument('--seconds',type=int)
     p.add_argument('--board',action='store_true')
     p.add_argument('--auto-capacity', action=argparse.BooleanOptionalAction,
-                   help='随 --auto 按 CPU、内存和系统进程余量调整并发。配置为 auto 时默认启用')
+                   help='按 CPU、内存和系统进程余量调整并发，适用于 --auto 或直接点名批次。配置为 auto 时默认启用')
     p.add_argument('--throughput', action='store_true',
                    help='随 --auto 在结束时汇总本轮接入的批次，含回补和配对复核')
     p.add_argument('--retire-settled',action='store_true',
@@ -94,10 +94,12 @@ def main(argv=None):
     if args.paired_preflight and not (args.auto==4 and args.auto_workers and args.width=='auto'
                                     and args.propose and args.triage):
         p.error('--paired-preflight requires --auto 4 --auto-workers --auto-width --propose --triage')
-    if args.auto_capacity is not None and not args.auto:
-        p.error('--[no-]auto-capacity requires --auto')
+    named = bool(args.names) and not (args.discover or args.frontier or args.pending_reviews
+            or args.feed or args.settings or args.from_verify or args.after_delivery)
+    if args.auto_capacity is not None and not (args.auto or named):
+        p.error('--[no-]auto-capacity requires --auto or named batches')
     if args.auto_capacity is None:
-        args.auto_capacity = bool(args.auto) and ADAPTIVE_MAX == 'auto'
+        args.auto_capacity = (bool(args.auto) or named) and ADAPTIVE_MAX == 'auto'
     if args.throughput and not args.auto:
         p.error('--throughput requires --auto')
     if args.local_ready and not args.auto:

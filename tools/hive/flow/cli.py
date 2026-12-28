@@ -49,7 +49,7 @@ def parser():
     s.add_argument('--ready',action='store_true')
     s.add_argument('--json',action='store_true')
     command('show','查看单个任务的依据、依赖和尝试记录').add_argument('task')
-    s=command('proposals','只读核对提案、独立复核和同版现场回归，默认隐藏模型原文')
+    s=command('proposals','只读核对实施草稿或提案、复核和同版回归，默认隐藏模型原文')
     s.add_argument('name',help='提案批次名')
     s.add_argument('--case',help='显式查看当前干净提交的单项本机草稿，内容未经执行')
     command('verify','重新计算回执文件摘要，不代表产品验收通过').add_argument('name',nargs='?')
@@ -87,6 +87,9 @@ def parser():
             s.add_argument('--linux',action='store_true',help='将允许的跳过项派往版本一致的 Linux 容器')
             s.add_argument('--topic',action='append',default=[],metavar='M1-SAVE')
             variant=s.add_mutually_exclusive_group()
+            if key=='queue':
+                variant.add_argument('--develop',action='store_true',
+                    help='按生产模块连续实施。默认选全部已注册就绪范围，可用 --topic 限定；用 live 执行')
             variant.add_argument('--focus',action='store_true',help='只使用本机注册的独立研判任务集')
             variant.add_argument('--delivery',action='store_true',help='登记固定范围与版本的本地交接流程，使用 live 执行')
             variant.add_argument('--contrast',action='store_true',help='运行临时应用副本上的边界对照，不修改产品')
@@ -146,6 +149,8 @@ def print_batches(plan):
             print('    验收',t['acceptance'])
             print('    下一步',t['next'],'限制',t['limits'])
             print('    关键路径',t['critical'],'下游',t['downstream'],'可解除',*(t['unlocks'] or ['无']))
+        if b['implementation']:print('   可派实施',*(f'{k}（{len(v)}）' for k,v in b['implementation'].items()))
+        for k,v in b['implementation_issues'].items():print('   实施范围需调整',k,v)
         if b['regressions']:print('   回归主题',*(f'{k}（{len(v)}）' for k,v in b['regressions'].items()))
         if b['missing_regressions']:print('   缺少回归入口',*b['missing_regressions'])
 
@@ -258,6 +263,14 @@ def main(args=None):
     if getattr(a,'seconds',None) is not None and not 0<a.seconds<=86400:raise Halt('invalid duration')
     names=[]
     if a.action in ('queue','run'):
+        if getattr(a,'develop',False):
+            if a.workers is not None or a.linux or a.after or a.with_focus or a.revision:
+                raise Halt('--develop uses current production sources and optional --topic only')
+            from development import plan
+            p=plan(a.name,git(N,'rev-parse','HEAD'),a.topic)
+            declare(p)
+            display(dict(queued=[p.name],revision=p.revision,topics=p.topics,waiting=Registry().blocked()))
+            return 0
         if a.workers is not None and any((a.contrast,a.focus,a.delivery,a.assess,a.host,a.manager,a.routes)):
             raise Halt('--workers is only available for local regression batches')
         from focus import REGISTRY
