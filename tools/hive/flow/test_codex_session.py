@@ -176,6 +176,17 @@ print("PRIVATE_DIAGNOSTIC", file=sys.stderr)
                          (1, 2, 89))
         self.assertNotIn("PRIVATE", "".join(p.read_text() for p in self.root.glob("*.json*")))
 
+    def test_failed_call_keeps_its_scope_without_a_token_receipt(self):
+        scope = graph.identity(["a"*40, "review"])
+        with model_session.usage_scope(scope), patch.object(agents, "provider_call", side_effect=TimeoutError):
+            with self.assertRaises(TimeoutError):
+                agents.ask(self.root, "work", self.log, "review")
+        path = self.root / "usage.jsonl"
+        row = json.loads(path.read_text())
+        self.assertEqual((row["flow_scope"], row["outcome"]), (scope, "error"))
+        self.assertNotIn("tokens", row)
+        self.assertEqual(timing(path)["codex_tokens"], dict(measured=0, missing=1, totals=None))
+
     def test_concurrent_flow_calls_keep_their_own_run_and_tokens(self):
         barrier = threading.Barrier(2)
         db = self.root / 'jobs'

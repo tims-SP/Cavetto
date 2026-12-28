@@ -31,7 +31,7 @@ def ask(wd, prompt, log, role):
         finally:
             row=dict(task=str(log.relative_to(I)),role=role,slot=slot,provider=provider.PROVIDER,
                      model=provider.MODEL,outcome=outcome,begin=start,end=time.time())
-            if 'tokens' in usage:row.update(usage)
+            row.update(usage)
             with (I/'usage.jsonl').open('a') as out:
                 out.write(json.dumps(row)+'\n')
 def source(p,a=1,b=None):
