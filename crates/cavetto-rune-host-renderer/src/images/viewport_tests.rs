@@ -415,22 +415,23 @@ fn rapidly_reversed_pressure_skips_the_abandoned_reservation() {
 #[test]
 fn unmount_before_retry_releases_the_reservation_to_the_returning_row() {
     const ROWS: usize = MAX_IMAGES + 32;
-    const PAGE: usize = 4;
     let scene = gallery(ROWS, 2);
     let mut moving = runtime(scene.clone());
-    let mut pinned = runtime(scene);
+    let mut pinned = runtime(scene.clone());
     settle(&mut pinned);
     settle(&mut moving);
-    // Stop at the first eviction, before the retry can claim the slots.
-    for _ in (PAGE..ROWS).step_by(PAGE) {
-        moving.wheel(12., 12., -(PAGE as f32) * 24.);
-        moving.frame(0.);
-        frame_drawn(&moving);
-        if moving.state.images.retry.get() {
-            break;
-        }
-        settle(&mut moving);
+    // Fill the cache before jumping. Paging a few rows at a time can
+    // reclaim a clipped miss without ever needing a visible retry.
+    let images = &mut moving.state.images;
+    for id in 3..3 + MAX_IMAGES as u64 {
+        assert!(images.get(&scene, scene.node(id).unwrap()).is_some());
     }
+    images.settle_offscreen();
+    assert!(images.completed());
+    assert_eq!(images.entries.borrow().len(), MAX_IMAGES);
+    moving.wheel(12., 12., -(ROWS as f32) * 24.);
+    moving.frame(0.);
+    frame_drawn(&moving);
     let images = &moving.state.images;
     assert!(images.retry.get());
     assert!(!images.entries.borrow().contains_key(&3));
