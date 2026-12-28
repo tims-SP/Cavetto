@@ -171,6 +171,71 @@ class LocalBatchTests(TestCase):
             with patch.object(frontier, 'installed', return_value=True):
                 self.assertEqual(len(self.auto()['names']), 3)
 
+    def test_auto_passes_a_cold_rust_group_only_while_short_of_space(self):
+        self.rows.append(dict(self.rows[0], id='M5-CATALOG', unlocks=['next']))
+        plain = frontier.CHECKOUT_MIB
+        rust = frontier.checkout_mib(['M5-CATALOG'])
+        free = frontier.MIB * (frontier.HEADROOM_MIB + plain)
+        with patch.object(frontier, 'workspace_space', return_value=free) as space:
+            self.assertFalse(self.auto(1, topics=['M5-CATALOG'], apply=True)['names'])
+            preview = self.auto(1)
+            self.assertEqual([b['topics'] for b in preview['batches']], [['M1-CI']])
+            self.assertFalse(self.registry.pending())
+            reserve = frontier.reserve
+            def lose_space(*args, **kwargs):
+                space.return_value -= 1
+                return reserve(*args, **kwargs)
+            with patch.object(frontier, 'reserve', side_effect=lose_space):
+                self.assertFalse(self.auto(1, apply=True)['names'])
+            self.assertFalse(self.registry.pending())
+            space.return_value = free
+            first = self.auto(1, apply=True)
+            self.assertEqual(first['added'], preview['names'])
+            self.assertEqual(first['remaining'], ['M5-CATALOG','M1-INSTALL','M1-SAVE'])
+            self.assertFalse(self.auto(1, attached=first['names'])['names'])
+            # Keep the first cold reservation and never spend a third group.
+            space.return_value += 2 * plain * frontier.MIB
+            self.assertEqual([b['topics'] for b in self.auto(2, attached=first['names'])['batches']],
+                             [['M1-INSTALL'], ['M1-SAVE']])
+            space.return_value = free + rust * frontier.MIB
+            second = self.auto(1, attached=first['names'], apply=True)
+            self.assertEqual(second['capacity']['reserved_mib'], plain)
+            self.assertEqual([b['topics'] for b in second['batches']], [['M5-CATALOG']])
+            self.assertEqual(second['remaining'], ['M1-INSTALL','M1-SAVE'])
+            self.assertTrue(set(first['names']).isdisjoint(second['names']))
+            self.assertCountEqual(self.registry.pending(), first['fields'] + second['fields'])
+
+    def test_refill_wakes_when_the_first_affordable_group_fits(self):
+        from refill import Pipeline
+        from routing import Routing
+        first = self.auto(1, topics=['M1-SAVE'], apply=True)
+        self.finish_field(first['fields'][0])
+        due = self.auto(1, apply=True)
+        review, = due['names']
+        pool = Flow(self.db, review, self.rev, frontier.BASE, {'assess': Action(lambda _: Result({}))})
+        pool.add([Spec('read', 'assess')])
+        pool.run()
+        self.rows.append(dict(self.rows[0], id='M5-CATALOG', unlocks=['next']))
+        router = Pipeline(Routing(), 1, 1, [], due, workers=LIMIT, automatic=True)
+        free = frontier.MIB * (frontier.HEADROOM_MIB + frontier.CHECKOUT_MIB)
+        def tick():
+            return router.run(self.registry, due['names'], {}, discover=False, local_only=False)
+        with patch('refill.git', side_effect=self.git), patch.object(frontier, 'workspace_space', return_value=free-1) as space:
+            self.assertEqual(tick(), ((), {}))
+            self.assertEqual((router.status, router.remaining), ('storage', 1))
+            before = router.stamp(self.registry, due['names'], {})
+            self.assertEqual(tick(), ((), {}))
+            self.assertEqual(len(router.reports), 1)
+            space.return_value += 1
+            self.assertNotEqual(router.stamp(self.registry, due['names'], {}), before)
+            (field, assessment), errors = tick()
+            self.assertFalse(errors)
+            self.assertEqual(self.registry.load(field).topics, ['M1-CI'])
+            self.assertEqual(self.registry.blocked()[assessment], {field: 'pending'})
+            self.assertEqual((router.status, router.remaining), ('limit', 0))
+            self.assertEqual(tick(), ((), {}))
+            self.assertEqual(len(router.reports), 2)
+
     def test_refill_skips_attached_due_review_and_interrupted_pair(self):
         first = self.pick()
         self.finish_field(first['fields'][0])

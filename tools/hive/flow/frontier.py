@@ -37,7 +37,7 @@ def occupied(c,revision,base):
             owners[t].append(plan.name)
     return dict(owners)
 
-def choose(rows,owners,*,width=25,groups=1,topics=(),linux=True,cases=CASES):
+def choose(rows,owners,*,width=25,groups=1,topics=(),linux=True,cases=CASES,available_mib=None):
     if type(width)!=int or not 1<=width<=100 or type(groups)!=int or not 1<=groups<=4:
         raise ValueError('width 1..100, groups 1..4')
     allowed=set(topics)
@@ -58,11 +58,17 @@ def choose(rows,owners,*,width=25,groups=1,topics=(),linux=True,cases=CASES):
         # Keep Cargo's cold build, cache budget and failures independent of
         # Node/Python checks. Preserve priority order within each group.
         rust = pending[0] in rust_cases.TOPICS
+        # A single refill can still fit a plain group while Cargo is cold.
+        # Leave skipped topics in priority order for the next selection.
+        if (rust and available_mib is not None and CHECKOUT_MIB <= available_mib < checkout_mib(pending[:1])
+                and any(topic not in rust_cases.TOPICS for topic in pending)):
+            rust = False
         for topic in pending:
             if count>=width:break
             if (topic in rust_cases.TOPICS)!=rust:continue
             take.append(topic);count+=sizes[topic]
         pending=[topic for topic in pending if topic not in take]
+        if available_mib is not None:available_mib-=checkout_mib(take)
         use_linux=linux and linux_needed(take,cases)
         batches.append(dict(topics=take,cases=count,linux=bool(use_linux)))
     return dict(batches=batches,remaining=pending,reserved=covered,unregistered=unregistered,held=held)
@@ -166,12 +172,16 @@ def trim(summary, capacity):
     summary['remaining'][:0]=[t for i,b in enumerate(batches) if i not in capacity['selected'] for t in b['topics']]
     summary['batches']=[batches[i] for i in capacity['selected']]
 
-def frontier(*,apply=False,width=25,groups=1,linux=True,topics=(),revision=None,workers=None,restoring=()):
+def frontier(*,apply=False,width=25,groups=1,linux=True,topics=(),revision=None,workers=None,restoring=(),budget=None):
     registry=Registry()
     rev=revision or git(N,'rev-parse','HEAD')
     rows=catalog(sha=rev)
-    with snapshot(registry.db) as c:owners=occupied(c,rev,BASE)
-    summary=choose(rows,owners,width=width,groups=groups,linux=linux,topics=topics)
+    with snapshot(registry.db) as c:
+        owners=occupied(c,rev,BASE)
+        if budget is None:budget=disk_budget(c,0,restoring=restoring)
+    # This estimate only orders candidates. reserve() checks space again under the write lock.
+    available=budget['free_mib']-budget['headroom_mib']-budget['reserved_mib']
+    summary=choose(rows,owners,width=width,groups=groups,linux=linux,topics=topics,available_mib=available)
     plans=list(pairs(rev,BASE,summary,workers=workers))
     summary.update(revision=rev,base=BASE,added=[])
     if not apply or not plans:return summary
@@ -239,7 +249,7 @@ def local_batches(*, width, groups, workers, topics, linux, apply=True, review_s
         reviews.append(review.name)
     room = groups - len(pending) - len(due)
     result = frontier(apply=apply and bool(room), width=width, groups=room or 1, workers=workers,
-                      topics=topics, linux=linux, revision=revision, restoring=restoring)
+                      topics=topics, linux=linux, revision=revision, restoring=restoring, budget=budget)
     if not room:
         result['remaining'][:0] = [t for b in result['batches'] for t in b['topics']]
         result['batches'] = []

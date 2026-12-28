@@ -149,13 +149,14 @@ class Pipeline:
                 if result['remaining'] or result.get('deferred_space'):
                     self.status='storage'
                     capacity=result.get('capacity') or {}
-                    # A refill asks for one group. trim() puts declined topics
-                    # first, and choose() never mixes Rust and plain checkouts.
+                    # A refill asks for one group. Any affordable topic can
+                    # wake it, even behind a higher priority Cargo group.
                     if (self.automatic and result['remaining'] and not result.get('deferred_space')
                             and capacity.get('requested')==1 and capacity.get('admitted')==0):
                         # The actual reservation includes cold parents of
                         # already attached reviews, even after their field ran.
-                        need=capacity['headroom_mib']+capacity['reserved_mib']+checkout_mib(result['remaining'][:1])
+                        cheapest=min(checkout_mib([topic]) for topic in result['remaining'])
+                        need=capacity['headroom_mib']+capacity['reserved_mib']+cheapest
                         self.deferred=(need,state)
                 elif result.get('triage_deferred') or result.get('proposals_deferred'):self.status='awaiting'
                 else:self.status='covered'
