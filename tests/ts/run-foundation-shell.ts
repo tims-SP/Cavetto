@@ -910,8 +910,9 @@ function verifyHome() {
   act("home-edit", null);
   update({ primary: true, placements });
   act("home-edit", null);
-  update({ primary: true, placements });
   const secondRemove = target("home-remove");
+  assert.notEqual(beforeDone, secondRemove);
+  update({ primary: true, placements });
   act("home-remove", null, beforeDone);
   act("home-remove", null, firstRemove);
   act("home-hide", { action: "home_edit", edit: "hide", id: 8 });
