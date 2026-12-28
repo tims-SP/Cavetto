@@ -128,6 +128,21 @@ class ImplementationTests(TestCase):
             with self.assertRaises(Halt):
                 checked_answer(dict(row,result='{"receipt":"fake"}'),self.batch,'list',set(),self.root)
 
+    def test_only_registered_implementation_can_resume_with_existing_preflight(self):
+        from ledger import snapshot
+        from station import declare
+        (self.root / 'locks').mkdir(exist_ok=True)
+        other = replace(self.batch, name='unclaimed')
+        for plan in (self.batch, other):
+            (self.root / 'plans' / (plan.name + '-worker')).mkdir(parents=True)
+        with patch('station.I', self.root), patch('station.Registry', return_value=self.registry), \
+                patch('station.scoped'), patch('station.snapshot', lambda: snapshot(self.db)):
+            declare(self.batch)
+            with self.assertRaisesRegex(Halt, 'fresh batch'):
+                declare(other)
+            declare(replace(other, name='unclaimed-new'))
+        self.assertEqual(self.registry.load(self.batch.name).record(), self.batch.record())
+
     def test_real_queue_round_trip_reuses_one_preflight_and_never_executes_an_edit(self):
         self.groups[:] = [('A','list','列表',('app/list.ts',)), ('A','late','其他',('app/current.ts',))]
         self.batch = dev.plan('mixed',self.rev,['A'])

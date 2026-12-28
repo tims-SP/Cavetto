@@ -53,6 +53,18 @@ class CheckoutPaths(unittest.TestCase):
         self.assertTrue(has_workspace(self.state, 'broken'))
         self.assertTrue(has_workspace(self.state, 'partial'))
 
+    def test_orphaned_preflight_outputs_reserve_only_their_batch(self):
+        plans = self.state / 'plans'
+        plans.mkdir()
+        (plans / 'reader-master').mkdir()
+        (plans / 'desktop-field').mkdir()
+        (plans / 'images-worker').symlink_to(plans / 'removed')
+        self.assertTrue(has_workspace(self.state, 'reader'))
+        self.assertTrue(has_workspace(self.state, 'desktop'))
+        self.assertTrue(has_workspace(self.state, 'images'))
+        self.assertFalse(has_workspace(self.state, 'read'))
+        self.assertFalse(has_workspace(self.state, 'reader-new'))
+
     def test_standalone_keeps_existing_layout(self):
         state = self.home / 'pool/iteration'
         self.assertEqual(ensure_root(state), state / 'verified')

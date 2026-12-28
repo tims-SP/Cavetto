@@ -43,9 +43,13 @@ def workspace_space(state: Path) -> int:
 
 
 def has_workspace(state: Path, name: str) -> bool:
+    # Even a partial pair can survive loss of the queue. Commit and
+    # baseline alone cannot identify which files that earlier plan covered.
+    plans = state / 'plans'
     return any(path.exists() or path.is_symlink() for path in (
         checkout_root(state) / name, state / 'verified' / name,
-        state / 'plans' / name, state / 'logs' / name))
+        plans / name, plans / (name + '-master'), plans / (name + '-worker'),
+        plans / (name + '-field'), state / 'logs' / name))
 
 
 if __name__ == '__main__':
