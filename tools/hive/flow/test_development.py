@@ -86,6 +86,49 @@ class ImplementationTests(TestCase):
         self.assertNotIn(rule, dev.prompt(fallback))
         self.assertEqual(fallback[-1], self.sources)
 
+    def test_caller_comes_from_pinned_blob_without_expanding_editable_scope(self):
+        path = 'app/host.ts'
+        fragment = '  function dispatch() {\n    if (ok) {\n      choose();\n    }\n  }\n'
+        host = self.repo / path
+        host.write_text('earlier\n' + fragment + 'later\n')
+        self.git('add', path)
+        self.git('commit', '-qm', 'caller')
+        rev = self.git('rev-parse', 'HEAD')
+        with patch.object(dev, 'CALLERS', {'list': ((path, 'function dispatch('),)}):
+            batch = dev.plan('withcaller', rev, [])
+            job = dev.context(batch)['list']
+            self.assertIn(fragment, job[2])
+            self.assertNotIn('earlier', job[2])
+            self.assertNotIn('later', job[2])
+            self.assertEqual(job[-1], self.sources)
+            outside = dict(file=path, old='choose()', new='replace()')
+            with self.assertRaises(Invalid):
+                dev.validate(dict(self.answer, edits=[outside]), job[-1])
+            host.write_text('uncommitted')
+            self.assertIn(fragment, dev.caller_text(rev, ['list'])[path])
+            host.write_text('earlier\n' + fragment + 'later\n')
+        with self.assertRaises(Halt):
+            dev.resolve(batch)
+
+    def test_caller_quotes_skip_ambiguous_incomplete_or_oversize_references(self):
+        names = ['big', 'ambiguous', 'incomplete', 'link', 'small']
+        unit = 'fn read() {\n    return 1;\n}\n'
+        for name, data in [('big', 'x' * 36000), ('ambiguous', unit * 2),
+                           ('incomplete', unit[:-2]), ('small', 'neighbor_data')]:
+            (self.repo / name).write_text(data)
+        (self.repo / 'link').symlink_to('small')
+        self.git('add', *names)
+        self.git('commit', '-qm', 'optional neighbors')
+        rev = self.git('rev-parse', 'HEAD')
+        refs = [('big', ''), ('ambiguous', 'fn read('), ('incomplete', 'fn read('),
+                ('link', ''), ('removed', ''), ('small', '')]
+        with patch.object(dev, 'CALLERS', {'list': refs}):
+            job = dev.context(dev.plan('references', rev, []))['list']
+            self.assertEqual(job[2].count('neighbor_data'), 1)
+            self.assertNotIn('fn read(', job[2])
+            self.assertNotIn('x' * 100, job[2])
+            self.assertEqual(job[-1], self.sources)
+
     def test_selection_waits_for_dependencies_and_respects_source_ownership(self):
         for ready, status in [('dependencies','部分完成'),('environment','部分完成'),
                               ('ready','待验证'),('ready','验收失败'),('ready','待分析')]:

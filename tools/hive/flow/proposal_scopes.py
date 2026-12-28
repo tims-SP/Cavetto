@@ -195,3 +195,60 @@ IMPLEMENTATION = (
     ('M5-SIGN', 'apps.browser', '本地应用试用窗口、更新确认与取消保持安装版本和当前试用一致，退出后释放已打开的资源，保持既有包验证规则',
      (WEB+'site/trial-view.js', WEB+'site/verify-app.js')),
 )
+
+# Related production excerpts help distinguish a local gap from an invariant
+# supplied by another module. Anchors select quoted context, never edit rights.
+VIEW = RUNE+'lib.rs'
+FRAME = SCENE+'ui_backend.rs'
+SHELL = BUNDLED+'workspace.rs'
+DESK = DESKTOP+'sm_host/desktop.rs'
+MANAGER = DESKTOP+'bin/cavetto/manager/mod.rs'
+FOUNDATION = WEB+'cavetto-foundation.js'
+INPUT_PATH = (SCENE+'lib.rs', 'fn input_path(')
+REFRESH = (VIEW, 'fn refresh(')
+FOCUS = (VIEW, 'fn refresh_with_focus(')
+PUBLISH = (FRAME, 'fn publish_ui_host_state(')
+CALLERS = {
+    'ui.context': ((RUNE+'input.rs', 'fn context_action('), INPUT_PATH),
+    'ui.motion': ((SCENE+'motion.rs', ''), (RUNE+'motion.rs', 'fn ingest(')),
+    'context.input': (INPUT_PATH, (RUNE+'renderer.rs', 'fn pointer(')),
+    'context.keyboard': (INPUT_PATH, (RUNE+'input.rs', 'fn focus_target('), FOCUS),
+    'remount.focus': (FOCUS, (RUNE+'input.rs', 'fn focus_target('), REFRESH),
+    'remount.overlay': ((RUNE+'backend/commands.rs', 'fn handle('), FOCUS, INPUT_PATH),
+    'remount.motion': (REFRESH, PUBLISH, (VIEW, 'fn view(')),
+    'images.surface': ((RUNE+'media.rs', ''), REFRESH, (VIEW, 'fn view(')),
+    'images.resident': ((VIEW, 'fn frame_drawn_with_viewports('), REFRESH),
+    'paint.layout': ((RUNE+'motion.rs', 'fn sample('), REFRESH, (VIEW, 'fn frame_drawn_with_viewports(')),
+    'paint.composite': ((RUNE+'renderer.rs', 'fn subtree_transform('), (VIEW, 'fn render_path(')),
+    'paint.renderer': ((RUNE+'input.rs', 'fn interactive('), INPUT_PATH, (VIEW, 'fn view(')),
+    'canvas.paint': ((RUNE+'motion.rs', 'fn apply_motion_overrides('),),
+    'text.inline': ((RUNE+'renderer.rs', 'fn element('), (RUNE+'input.rs', 'fn accessible(')),
+    'text.fields': (FOCUS, (RUNE+'input.rs', 'fn sync('), INPUT_PATH),
+    'rune.lifecycle': (PUBLISH, (VIEW, 'fn poll('), REFRESH),
+    'rune.frame': (PUBLISH, (RUNE+'motion.rs', 'fn sample(')),
+    'rune.dispatch': ((FRAME, 'fn painted_input_scene('), INPUT_PATH),
+    'workspace.find': ((BUNDLED+'lib.rs', 'fn show_find('), (RUNE+'backend/shortcut.rs', '')),
+    'workspace.apps': ((SHELL, 'fn set_desktop_context('), (SHELL, 'fn installed_access_visible(')),
+    'workspace.settings': ((SHELL, 'fn open_section('), (SHELL, 'fn desktop_request('),
+                           (BUNDLED+'lib.rs', 'fn cleanup_storage(')),
+    'workspace.desktop': ((SHELL, 'fn set_desktop_context('),),
+    'access.desktop': ((SHELL, 'fn installed_access_visible('), (DESK, 'fn refresh(')),
+    'recovery.review': ((DESK, 'fn finish_resource_action('), (DESK, 'fn pending_resource_review('),
+                        (SHELL, 'fn bind_mounted_http_read('), (SHELL, 'fn try_take_mounted_http_read(')),
+    'recovery.activation': ((BUNDLED+'lib.rs', 'pub fn dispatch('), (BUNDLED+'lib.rs', 'fn active_bindings('),
+                            (DESKTOP+'sm_host/lifecycle.rs', 'fn window_focus_changed(')),
+    'recovery.storage': ((BUNDLED+'lib.rs', 'fn cleanup_storage('), (BUNDLED+'lib.rs', 'pub fn close(')),
+    'lifecycle.desktop': ((BUNDLED+'paused.rs', 'fn pause_provider('), (BUNDLED+'lib.rs', 'pub fn dispatch(')),
+    'storage.grants': ((FOUNDATION, 'if (action?.action === "provider_access"'), (FOUNDATION, 'function editingSource(')),
+    'board.native': ((BUNDLED+'lib.rs', 'fn board_provider_payload('),),
+    'files.manager': ((FOUNDATION, 'function startFilesPreview('), (FOUNDATION, 'function bindFilesRead(')),
+    'profile.start': ((WEB+'cavetto-spidermonkey.js', 'postMessage(command) {'),
+                      (WEB+'cavetto-spidermonkey.js', 'closeWorkspace() {')),
+    'profile.web': (('tools/build-core-web.sh', ''), ('crates/cavetto-rune-web-host/Cargo.toml', '')),
+    'apps.activate': ((INSTALL+'status.rs', 'fn review_installation('),),
+    'apps.operations': ((DESKTOP+'bin/cavetto/manager/confirmation.rs', 'impl ReviewIds {'),),
+    'apps.manager': ((MANAGER, 'fn act('), (MANAGER, 'fn reload('), (MANAGER, 'fn poll(')),
+    'apps.trial': ((INSTALL+'launch.rs', 'fn confirm_app('), (MANAGER, 'fn poll('),
+                   (FRAME, 'fn publish_ui_host_state(')),
+    'apps.registry': ((MANAGER, 'fn refresh_registry_inventory('), (MANAGER, 'fn act(')),
+}
