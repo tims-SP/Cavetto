@@ -17,6 +17,7 @@ interface ListProps<T> {
     restore: () => number;
     remember: (item: T) => void;
   } | undefined;
+  beforePick?: () => boolean;
   onPick: (item: T, index: number) => void;
 }
 
@@ -92,6 +93,8 @@ export function WorkList<T>(props: ListProps<T>) {
     return item === undefined ? undefined : `pick-${props.itemKey(item)}`;
   }
   function choose(index: number, key: string) {
+    // Apply pending updates before validating the slot or clearing a manual page.
+    if (props.beforePick?.() === false) return;
     const item = props.items[index];
     if (item === undefined || !rows().includes(index) || pickKey(index) !== key) return;
     setPage(undefined);

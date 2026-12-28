@@ -576,6 +576,23 @@ start<FeedState>({ articles: [] }, (state, request) => {
     setCursor({ article: entry, page: nextPage, explicit: true });
     if (state().trackProgress) request("read_progress", { id: entry.id, page: nextPage });
   };
+  // A press belongs to the article in this source revision, independent of the page.
+  const articleKey = (entry: Article) => JSON.stringify([source(), entry.id]);
+  const collectBinding = createMemo(() => {
+    const entry = article();
+    return entry && (state().collectBlocked ? "blocked" : articleKey(entry));
+  });
+  function collect(binding: string) {
+    flush();
+    const current = article();
+    if (current && !state().collectBlocked && articleKey(current) === binding) {
+      request("collect", { id: current.id });
+    }
+  }
+  function beforePickTitle() {
+    flush();
+    return panel() === "titles" && !!article();
+  }
   const move = (delta: number) => {
     const n = articles().length;
     if (n > 1) select((index() + delta + n) % n, 0);
@@ -693,10 +710,10 @@ start<FeedState>({ articles: [] }, (state, request) => {
                 </Action>
               </row>
               <Show when={panel() === "titles"}>
-                <WorkList id="article" items={articles()} selected={article()}
+                <WorkList id="article" items={articles()} selected={article()} itemKey={articleKey}
                   viewport={feed()?.titleAnchor === undefined ? undefined : titles}
                   title={(entry: Article) => entry.title} placeholder="Search article titles"
-                  onPick={(_, target) => select(target, 0)} />
+                  beforePick={beforePickTitle} onPick={(_, target) => select(target, 0)} />
               </Show>
             </column>
           </Show>
@@ -710,10 +727,10 @@ start<FeedState>({ articles: [] }, (state, request) => {
             <row justify="between" align="center" flexWrap={true} gap={8}>
               <ReadingSize id="article" size={size()} onChange={setSize} />
               {/* Retire held presses across a storage or sharing decision, keeping the reading cursor. */}
-              <Show when={state().collectBlocked ? "blocked" : "ready"} keyed>
-                {access => (
-                  <Action id="collect" primary compact disabled={access === "blocked"}
-                    onClick={() => request("collect", { id: article()?.id })}>Add to board</Action>
+              <Show when={collectBinding()} keyed>
+                {binding => (
+                  <Action id="collect" primary compact disabled={binding === "blocked"}
+                    onClick={() => collect(binding)}>Add to board</Action>
                 )}
               </Show>
             </row>
