@@ -23,7 +23,7 @@ from PIL import Image, ImageStat
 if __package__:
     from .dev_credentials import control_env, control_failure
     from .uikit_anchors import run_anchors
-    from .uikit_remount import check_action_frames, check_missing, controller_args, run_remount
+    from .uikit_remount import check_action_frames, check_missing, check_sources, controller_args, run_remount
     from .uikit_viewport import (
         BASE_CONTROLS, DATA_CONTROLS, DEVICE_CONTROLS, PICKERS, Body, calendar_day, chart_pixels,
         pending_paint, picker_targets, separator_pixels, uikit_frame, vector_pixels, verify_picker,
@@ -32,7 +32,7 @@ if __package__:
 else:
     from dev_credentials import control_env, control_failure
     from uikit_anchors import run_anchors
-    from uikit_remount import check_action_frames, check_missing, controller_args, run_remount
+    from uikit_remount import check_action_frames, check_missing, check_sources, controller_args, run_remount
     from uikit_viewport import (
         BASE_CONTROLS, DATA_CONTROLS, DEVICE_CONTROLS, PICKERS, Body, calendar_day, chart_pixels,
         pending_paint, picker_targets, separator_pixels, uikit_frame, vector_pixels, verify_picker,
@@ -478,16 +478,29 @@ def run_suite(args: argparse.Namespace) -> dict:
             if args.remount_cycles:
                 from browser_metrics import process_tree_rss_kib
                 from project_x11 import X11
+                def rpc(*params):
+                    return run_cli(cli_bin, ready_file, *params)["data"]
+
+                sources = None
+                if args.remount_sources:
+                    if __package__:
+                        from .uikit_remount_sources import SourceChecks
+                    else:
+                        from uikit_remount_sources import SourceChecks
+                    sources = SourceChecks(rpc, bundle_path, digest)
                 details = run_remount(
                     args.remount_cycles, X11(env, (chrome_proc or bridge_proc).pid),
                     None if native else reports["windowGeometry"],
-                    lambda *params: run_cli(cli_bin, ready_file, *params)["data"],
+                    rpc,
                     lambda name: run_cli(cli_bin, ready_file, "act", name, "--action", "click", expect_missing=name),
                     switch_panel, act, lambda previous: await_live_draw(cli_bin, ready_file, previous),
                     lambda path: capture_and_verify_png(cli_bin, ready_file, path), screenshots_dir,
                     lambda: process_tree_rss_kib((chrome_proc or bridge_proc).pid),
-                    archive_motion_trace=args.archive_motion_trace,
+                    archive_motion_trace=args.archive_motion_trace, sources=sources,
                 )
+                if sources:
+                    check_sources(sources.info, details["cycles"], digest)
+                    details["sources"] = sources.info
                 check_action_frames(details["cycles"], routed, "linux" if native else "web")
                 if digest != hashlib.sha256(bundle_path.read_bytes()).hexdigest():
                     raise AssertionError("UI Kit bundle changed during the acceptance run")
@@ -936,11 +949,15 @@ def main() -> int:
     ap.add_argument("--out")
     ap.add_argument("--remount-cycles", type=int, metavar="N",
                     help="Run N isolated motion and dialog remounts on X11 instead of the full suite")
+    ap.add_argument("--remount-sources", action="store_true",
+                    help="Verify mounted and retired nodes against the matching UI Kit debug source map")
     ap.add_argument("--archive-motion-trace", action="store_true",
                     help="Record a continuous v2 Motion history across bounded trace windows")
     args = ap.parse_args()
     if not __debug__:
         ap.error("UI Kit acceptance requires Python assertions. Run without -O or PYTHONOPTIMIZE.")
+    if args.remount_sources and args.remount_cycles is None:
+        ap.error("--remount-sources requires --remount-cycles")
     if args.archive_motion_trace and args.remount_cycles is None:
         ap.error("--archive-motion-trace requires --remount-cycles")
     if args.remount_cycles is not None and (not sys.platform.startswith("linux") or args.remount_cycles < 2):
