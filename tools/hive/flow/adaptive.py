@@ -138,8 +138,12 @@ class Admission:
             self.reasons[reason] += 1
             self.started = True
             c.execute("DELETE FROM flow_capacity WHERE expires<=? OR expires>?", (now, now + TTL))
-            c.execute("""INSERT OR REPLACE INTO flow_capacity(owner,target,expires,model_target)
-                         VALUES(?,?,?,?)""", (self.owner, self.target, now + TTL, self.model_ceiling))
+            # Keep the three-column vote writable by existing controllers.
+            # The model constraint follows its owner's expiry in this transaction.
+            c.execute("INSERT OR REPLACE INTO flow_capacity(owner,target,expires) VALUES(?,?,?)",
+                      (self.owner, self.target, now + TTL))
+            c.execute("INSERT OR REPLACE INTO flow_model_limit(owner,slots) VALUES(?,?)",
+                      (self.owner, self.model_ceiling))
         self.applied = min(self.target, current(c, now))
         self.peak = max(self.peak, self.applied)
         return self.applied

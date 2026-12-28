@@ -126,6 +126,6 @@ def initial():
             reply=task(title,"test","检查该测试实际可证明的行为和首要遗漏。不要根据名称断言功能已实现或缺失。提出可落地的一条追加测试或证明已有覆盖足够，无代码改动与外部访问。输出 {\"line\":正整数,\"quote\":\"断言原文子串\",\"covers\":\"当前证据\",\"next\":\"最重要的增量或无\",\"check\":\"前置动作和反例预期\",\"needs_host\":true或false}，不超230汉字。",report+'\n'+assertions(repo,name),repo,sha)
             if not reply:raise Invalid('no valid response')
             return {'response':title+'.json','sha':sha}
-        return [Job(key,'node',check,attempts=1,version=sha),Job(key+'-review','test',probe,after=(key,),priority=2,version=sha)]
+        return [Job(key,'node',check,attempts=1,version=sha),Job(key+'-review','test',probe,remote=True,after=(key,),priority=2,version=sha)]
     print(Pool(I/'dispatch.db',[j for name in CASES for j in create(name)]).run())
 if __name__=="__main__": initial()

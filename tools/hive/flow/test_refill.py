@@ -121,6 +121,19 @@ class RefillTests(unittest.TestCase):
         self.c.execute("UPDATE flow_capacity SET target=1")
         self.assertEqual(demand(self.c,REV,'field-a',automatic=True),'admit')
 
+    def test_late_pause_keeps_the_refill_budget_and_does_not_report_full_disk(self):
+        choose=self.auto()
+        self.finish(30)
+        choose.return_value=dict(group(),fields=[],pending_reviews=[],names=[],added=[],batches=[],
+                                 capacity=dict(paused=True,admitted=0))
+        self.tick('field-a')
+        self.assertEqual((self.pipeline.status,self.pipeline.remaining),('hold',1))
+        self.assertIsNone(self.pipeline.deferred)
+        choose.return_value=dict(group('b'),fields=['field-b'],pending_reviews=[],
+                                 names=['field-b','assess-b'])
+        self.tick('field-a')
+        self.assertEqual(self.pipeline.remaining,0)
+
     def test_primary_does_not_inherit_from_unrelated_sources(self):
         self.finish()
         self.tick('unrelated')

@@ -32,6 +32,15 @@ def current(c, now):
     return target if type(target) is int and 0 <= target <= executor_size() else LIMIT
 
 
+def model_limit(c, now, total):
+    """Only a live total vote can constrain its model subset."""
+    if not c.execute("SELECT 1 FROM flow_model_limit LIMIT 1").fetchone():
+        return total
+    row = c.execute("""SELECT min(m.slots) FROM flow_model_limit m JOIN flow_capacity v USING(owner)
+                       WHERE v.expires>? AND v.expires<=?""", (now, now + TTL)).fetchone()
+    return total if row[0] is None else min(total, row[0])
+
+
 # An allowance belongs to one admitted call, never an entire process.
 _allowance = ContextVar("hive_model_allowance", default=LIMIT)
 _validate = ContextVar("hive_lease_check", default=None)

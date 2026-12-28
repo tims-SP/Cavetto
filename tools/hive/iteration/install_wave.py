@@ -61,6 +61,6 @@ def run(n):
  command([I/'run','docker','cp',path,'cavetto-p0:/next/'+path])
  command([I/'run','dx','bash','-ec','for mask in 0022 0077 0000; do (umask "$mask"; cargo test --locked -p cavetto-core --lib install::first_install); done'])
  return {'log':file.name}
-jobs=[Job(job,'develop',worker,version=sha),Job(job+'-test','test',tests,version=sha),Job(job+'-edit','write',develop,after=(job,),writes=(path,),attempts=1,version=sha),Job(job+'-check','test-run',run,after=(job+'-edit',),writes=('cargo-docker',),attempts=1,version=sha)]
+jobs=[Job(job,'develop',worker,remote=True,version=sha),Job(job+'-test','test',tests,remote=True,version=sha),Job(job+'-edit','write',develop,after=(job,),writes=(path,),attempts=1,version=sha),Job(job+'-check','test-run',run,after=(job+'-edit',),writes=('cargo-docker',),attempts=1,version=sha)]
 pool=Pool(I/'dispatch.db', jobs)
 print(pool.run())

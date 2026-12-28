@@ -1387,6 +1387,23 @@ class LocalBatchTests(TestCase):
         with patch.object(frontier, 'workspace_space', return_value=0):
             self.assertEqual(self.auto(2, triage=True, apply=True)['names'], [])
 
+    def test_pause_during_scope_check_holds_new_observer_until_next_selection(self):
+        import time
+        self.add_unregistered()
+        self.pick()
+        def pause(_):
+            with self.registry.pool.transaction() as c:
+                c.execute("CREATE TABLE IF NOT EXISTS flow_capacity(owner TEXT PRIMARY KEY,target,expires)")
+                c.execute("INSERT OR REPLACE INTO flow_capacity VALUES(?,?,?)",('peer',0,time.time()+10))
+        with patch.object(frontier,'scoped',side_effect=pause):
+            result=self.auto(2,triage=True,apply=True)
+        self.assertTrue(result['capacity']['paused'])
+        self.assertNotIn('triage',result)
+        with self.registry.pool.transaction() as c:
+            self.assertFalse(list(frontier.declarations(c,self.rev,frontier.BASE,'routes')))
+            c.execute("DELETE FROM flow_capacity WHERE owner='peer'")
+        self.assertIn('triage',self.auto(2,triage=True,apply=True))
+
     def test_simultaneous_manual_registration_cannot_create_overlapping_triage(self):
         import catalog_routes
         self.add_unregistered()

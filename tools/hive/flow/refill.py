@@ -190,6 +190,10 @@ class Pipeline:
             for key in ('auto_width','field_workers','proposals_oversize','deferred_tools','proposal_alternate_source'):
                 if result.get(key):self.reports[-1][key]=result[key]
             if not selected:
+                if (result.get('capacity') or {}).get('paused'):
+                    self.status='hold'
+                    self.deferred=None
+                    return children,errors
                 if result['remaining'] or result.get('deferred_space'):
                     self.status='storage'
                     capacity=result.get('capacity') or {}

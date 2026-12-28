@@ -15,7 +15,7 @@ from typing import Callable
 
 from source_map import I
 from ready import Job, Pool, ProviderPaused
-from capacity import LIMIT, TTL, WINDOW, model_allowance, current as admission_limit
+from capacity import LIMIT, WINDOW, model_allowance, current as admission_limit, model_limit
 
 
 class Halt(ValueError):
@@ -209,13 +209,10 @@ class Flow(Pool):
             c.execute("CREATE TABLE IF NOT EXISTS flow_deadline(token TEXT PRIMARY KEY, id TEXT UNIQUE, deadline REAL)")
             c.execute("""CREATE TABLE IF NOT EXISTS flow_offer(
                          id TEXT PRIMARY KEY, priority TEXT, remote INTEGER, expires REAL)""")
-            c.execute("CREATE TABLE IF NOT EXISTS flow_remote(id TEXT PRIMARY KEY)")
             c.execute("""CREATE TABLE IF NOT EXISTS flow_capacity(
-                         owner TEXT PRIMARY KEY, target INTEGER NOT NULL, expires REAL NOT NULL,
-                         model_target INTEGER)""")
-            # Legacy votes still bound total occupancy until their original expiry.
-            if not any(r[1]=='model_target' for r in c.execute("PRAGMA table_info(flow_capacity)")):
-                c.execute("ALTER TABLE flow_capacity ADD COLUMN model_target INTEGER")
+                         owner TEXT PRIMARY KEY, target INTEGER NOT NULL, expires REAL NOT NULL)""")
+            c.execute("""CREATE TRIGGER IF NOT EXISTS release_model_limit AFTER DELETE ON flow_capacity
+                         BEGIN DELETE FROM flow_model_limit WHERE owner=OLD.owner; END""")
             c.execute("""CREATE TABLE IF NOT EXISTS flow_lease_kind(
                          event_row INTEGER, at REAL, remote INTEGER NOT NULL CHECK(remote IN (0,1)),
                          PRIMARY KEY(event_row,at)) WITHOUT ROWID""")
@@ -224,9 +221,6 @@ class Flow(Pool):
             c.execute("""CREATE TRIGGER IF NOT EXISTS release_probe AFTER UPDATE OF state ON job
                        WHEN OLD.state='running' AND NEW.state<>'running'
                        BEGIN DELETE FROM flow_probe WHERE id=OLD.id; END""")
-            c.execute("""CREATE TRIGGER IF NOT EXISTS release_remote AFTER UPDATE OF state ON job
-                       WHEN OLD.state='running' AND NEW.state<>'running'
-                       BEGIN DELETE FROM flow_remote WHERE id=OLD.id; END""")
             c.execute("""CREATE TRIGGER IF NOT EXISTS free_flow_deadline AFTER UPDATE OF state ON job
                        WHEN OLD.state='running' AND NEW.state<>'running'
                        BEGIN DELETE FROM flow_deadline WHERE token=OLD.token; END""")
@@ -410,7 +404,8 @@ class Flow(Pool):
             except Exception as exc:
                 # Persist error type only. Broker stderr and file contents are private.
                 raise RuntimeError(type(exc).__name__) from None
-        job=Job(key,row['role'],invoke,writes=tuple(json.loads(row['resources'])),attempts=row['budget'])
+        job=Job(key,row['role'],invoke,writes=tuple(json.loads(row['resources'])),attempts=row['budget'],
+                remote=handle.remote)
         now=time.time()
         if until is not None and now>=until:return None
         claim=self.reserve(c,job,row['attempt'],now)
@@ -419,7 +414,6 @@ class Flow(Pool):
         # second fence against hung workers continuing to renew forever.
         end=now+handle.limit(row['spec'])
         c.execute("INSERT INTO flow_deadline VALUES(?,?,?)",(token,key,end))
-        if handle.remote:c.execute("INSERT INTO flow_remote VALUES(?)",(key,))
         # reserve just appended this event. A deferred claim can reuse the same
         # attempt number. Keep its actual registration before release_remote runs.
         c.execute("""INSERT INTO flow_lease_kind(event_row,at,remote)
@@ -617,13 +611,11 @@ def claim_group(pools,amount,*,until=None,admission=None):
                 trial[p]=(str(p.window.directory.resolve()),w['epoch'])
         # A local completion releases a lease, not necessarily the memory
         # and thread budget of a model. Observe every foreground's vote.
-        voted=c.execute("""SELECT min(model_target) FROM flow_capacity
-                           WHERE expires>? AND expires<=?""",(now,now+TTL)).fetchone()[0]
-        model_limit=limit if voted is None else min(limit,voted)
+        model_cap=model_limit(c,now,limit)
         def ceiling(p):
             if p in trial:
-                return min(model_limit,initial_active+int(trial[p] not in held))
-            return remote_limit(windows[id(p.window)],now,model_limit)
+                return min(model_cap,initial_active+int(trial[p] not in held))
+            return remote_limit(windows[id(p.window)],now,model_cap)
         initial_active=remote_active
         choices=[]
         priority_local=set()

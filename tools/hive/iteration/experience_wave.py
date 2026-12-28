@@ -29,7 +29,7 @@ def ticket(p):
       not all(isinstance(value.get(k),str) and 0<len(value[k].strip())<=185 for k in ('entry','action','recovery','anchor')) or
       value['anchor'] not in body or not 5<=len(value['anchor'])<=55):raise Invalid('unverified intent or source quote')
   return {'sha':sha,'response':key+'.json','source':p.name}
- return Job(name,'read',run,after=(root,),version=digest((sha+content+goal).encode()))
+ return Job(name,'read',run,remote=True,after=(root,),version=digest((sha+content+goal).encode()))
 jobs.extend(ticket(p) for p in sorted((I/'inputs').glob('[0-9]*.json')))
 def verify_wave(n):
  import sqlite3

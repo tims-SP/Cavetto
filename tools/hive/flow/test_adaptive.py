@@ -580,8 +580,38 @@ with open(sys.argv[1],'a') as f:
         pool = self.flow('upgrade')
         self.assertEqual(self.claim(pool), 2)
         with pool.transaction() as c:
-            self.assertEqual(tuple(c.execute("SELECT target,model_target FROM flow_capacity WHERE owner='older'").fetchone()),
-                             (2, None))
+            self.assertEqual(c.execute("SELECT target FROM flow_capacity WHERE owner='older'").fetchone()[0], 2)
+            # The previous version writes a positional vote while we are still live.
+            c.execute("INSERT OR REPLACE INTO flow_capacity VALUES (?,?,?)", ('older', 1, time.time()+10))
+            self.assertEqual(current(c, time.time()), 1)
+        self.control.close(pool)
+        with pool.transaction() as c:
+            self.assertFalse(c.execute("SELECT 1 FROM flow_model_limit").fetchone())
+
+    def test_simple_pool_and_flow_share_the_same_model_budget(self):
+        from ready import Job, Pool
+        from adaptive import PER_SLOT, RESERVE
+        local = self.flow('local', remote=False, parallel=4)
+        models = self.flow('models')
+        simple = Pool(self.db, [Job('model', 'test', lambda n: n, remote=True),
+                                Job('local', 'test', lambda n: n)])
+        self.assertEqual(self.claim(local), 4)
+        self.feed.value = (.4, RESERVE + PER_SLOT)
+        self.assertEqual(self.claim(models), 1)
+        for _ in range(4):
+            pool, task = self.calls.pop(0)
+            pool._execute(task)
+        light = simple.claim()
+        self.assertEqual(light[0].key, 'local')
+        self.assertIsNone(simple.claim())
+        pool, task = self.calls.pop()
+        pool._execute(task)
+        job = simple.claim()
+        self.assertEqual(job[0].key, 'model')
+        self.assertFalse(self.claim(models, step=0))
+        simple.finish(job, {})
+        self.assertEqual(self.claim(models, step=0), 1)
+        simple.finish(light, {})
 
     def test_local_prerequisite_retains_one_turn_while_models_are_above_base(self):
         from station import Registry, Plan

@@ -76,7 +76,7 @@ def claim_wave(label, paths, jobs, repo=N):
             if not reply:
                 raise Invalid('no valid response')
             return {'response':key+'.json','sha':sha}
-        return Job(label+'-'+name,kind,run,version=digest((sha+goal+body).encode()))
+        return Job(label+'-'+name,kind,run,remote=True,version=digest((sha+goal+body).encode()))
     pool=Pool(I/'dispatch.db',[request(*spec) for spec in jobs])
     states=pool.run()
     print('batch',label,states)

@@ -10,6 +10,7 @@ from pathlib import Path
 from collections import Counter,defaultdict
 from contextlib import ExitStack
 from graph import LIMIT,Halt,identity,I
+from capacity import current
 from station import Plan,Registry,scoped
 from field_intake import make
 from field_suite import CASES
@@ -277,6 +278,12 @@ class _ToolsChanged(Halt):
 def reserve(registry,revision,base,plans,*,capacity=None,restoring=(),local_ready=False):
     """Commit test and review together. Recheck overlap under BEGIN IMMEDIATE."""
     with registry.pool.transaction() as c:
+        # Selection and Git checks run outside this lock. A peer can have
+        # paused admission while they were in progress.
+        if current(c,time.time())==0:
+            if capacity is not None:
+                capacity.update(requested=len(plans),admitted=0,selected=[],paused=True)
+            return []
         taken=set(occupied(c,revision,base))
         if local_ready:
             missing=missing_tools({t for field,_ in plans for t in field.topics})
@@ -435,6 +442,8 @@ def autonomous(*, groups, width=25, workers=None, topics=(), linux=True, apply=F
                            cargo_first=cargo_first,group_proposals=group_proposals)
     if workers is not None:result['field_workers']=workers
     spare = groups - len(result['pending_reviews']) - len(result['fields'])
+    if result.get('capacity', {}).get('paused'):
+        return result
     if propose and spare > 0:
         import proposals
         wanted = proposals.ready(catalog(N, result['revision']), topics)
@@ -442,7 +451,7 @@ def autonomous(*, groups, width=25, workers=None, topics=(), linux=True, apply=F
             add_observer(result, Registry(), 'proposals', wanted, workers=workers, apply=apply,
                          attached=attached, warming=warming)
             spare -= int('proposals' in result)
-    if triage and result['unregistered'] and spare > 0:
+    if triage and result['unregistered'] and spare > 0 and not result.get('capacity', {}).get('paused'):
         add_observer(result, Registry(), 'triage', set(result['unregistered']),
                      workers=workers, apply=apply, attached=attached)
     return result
@@ -586,6 +595,9 @@ def add_observer(result, registry, kind, wanted, *, workers, apply, attached=(),
             if git(N, 'rev-parse', 'HEAD') != revision or git(N, 'status', '--porcelain'):
                 raise Halt(f'candidate moved before {kind}')
             with registry.pool.transaction() as c:
+                if current(c,time.time())==0:
+                    result.setdefault('capacity', {})['paused']=True
+                    return
                 prior = declarations(c, revision, BASE, mode)
                 if any(set(proposal.topics).intersection(p.topics) for p in prior):
                     raise Halt(f'{kind} already reserved')

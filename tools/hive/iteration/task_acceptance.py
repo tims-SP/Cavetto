@@ -24,7 +24,7 @@ def make(r):
             raise Invalid('invalid test case format')
         return dict(source=outname+'.json',sha=sha,task=r['id'],catalog_sha256=digest(payload))
     priority={'P0':3,'P1':2,'P2':1}.get(r['priority'],0)
-    return Job(key,'test',run,priority=priority,version=digest((sha+goal+body).encode()))
+    return Job(key,'test',run,remote=True,priority=priority,version=digest((sha+goal+body).encode()))
 jobs=[make(t) for t in open_rows]
 print('tasks',len(jobs),'budget',CONCURRENCY,flush=True)
 results=Pool(I/'dispatch.db',jobs).run()

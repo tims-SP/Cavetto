@@ -264,6 +264,21 @@ class Frontier(unittest.TestCase):
         self.assertEqual(plan['batches'][0]['topics'],[ids[2],ids[4]])
         self.assertEqual(plan['remaining'],[ids[0],ids[1],ids[3]])
 
+    def test_locked_reservation_honors_a_late_pause_without_losing_the_pair(self):
+        import time
+        plans=self.groups()
+        with self.registry.pool.transaction() as c:
+            c.execute("CREATE TABLE IF NOT EXISTS flow_capacity(owner TEXT PRIMARY KEY,target,expires)")
+            c.execute("INSERT INTO flow_capacity VALUES(?,?,?)", ('peer',0,time.time()+10))
+        budget={}
+        self.assertEqual(reserve(self.registry,self.rev,self.base,plans,capacity=budget),[])
+        self.assertTrue(budget['paused'])
+        self.assertFalse(budget['selected'])
+        self.assertEqual(self.registry.pending(),[])
+        with self.registry.pool.transaction() as c:
+            c.execute("DELETE FROM flow_capacity WHERE owner='peer'")
+        self.assertEqual(len(self.admit(plans)),2*len(plans))
+
     def test_atomic_conflict(self):
         plans=self.groups()
         self.registry.put(Plan(plans[-1][1].name,self.rev,'focus',base=self.base))

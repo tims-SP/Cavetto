@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import concurrent.futures, json, sqlite3, threading, time, uuid, sys, hashlib
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from capacity import LIMIT, ProviderPaused, current as admission_limit
+from capacity import LIMIT, ProviderPaused, current as admission_limit, model_limit
 
 def open_queue(path, **options):
     """Retry a short-lived open error only. No SQL or user callback is retried."""
@@ -31,6 +31,8 @@ class Job:
     writes: tuple = ()
     attempts: int = 2
     version: str = ''
+    # Admission metadata only. Keep completed jobs and attempt identities stable.
+    remote: bool = False
 
     def identity(self):
         data = [self.role, self.priority, self.after, self.writes, self.attempts, self.version]
@@ -58,6 +60,11 @@ class Pool:
                  until_time REAL, result TEXT, priority INTEGER)""")
             c.execute("CREATE TABLE IF NOT EXISTS event(at REAL, id TEXT, attempt INTEGER, state TEXT, note TEXT)")
             c.execute("CREATE TABLE IF NOT EXISTS writer(resource TEXT PRIMARY KEY, id TEXT)")
+            c.execute("CREATE TABLE IF NOT EXISTS flow_remote(id TEXT PRIMARY KEY)")
+            c.execute("CREATE TABLE IF NOT EXISTS flow_model_limit(owner TEXT PRIMARY KEY, slots INTEGER NOT NULL)")
+            c.execute("""CREATE TRIGGER IF NOT EXISTS release_remote AFTER UPDATE OF state ON job
+                       WHEN OLD.state='running' AND NEW.state<>'running'
+                       BEGIN DELETE FROM flow_remote WHERE id=OLD.id; END""")
             # Workers from other batches need the persisted attempt budget to
             # recover an expired lease even if the original process disappeared.
             c.execute("CREATE TABLE IF NOT EXISTS budget(id TEXT PRIMARY KEY, attempts INTEGER NOT NULL)")
@@ -102,6 +109,8 @@ class Pool:
                   (n, token,now+self.lease,j.key))
         c.executemany("INSERT INTO writer VALUES(?,?)",[(f,j.key) for f in j.writes])
         self.mark(c,j.key,n,'running',j.role)
+        if j.remote:
+            c.execute("INSERT INTO flow_remote VALUES(?)", (j.key,))
         return j,n,token
 
     def claim(self):
@@ -128,11 +137,14 @@ class Pool:
                     changed.add(j.key)
                 blocked = changed
             busy={r[0] for r in c.execute("SELECT resource FROM writer")}
-            if sum(v=='running' for v in states.values())>=min(LIMIT,admission_limit(c,now)):
+            total=min(LIMIT,admission_limit(c,now))
+            if sum(v=='running' for v in states.values())>=total:
                 return
+            models=c.execute("SELECT count(*) FROM flow_remote").fetchone()[0]
+            model_room=models<model_limit(c,now,total)
             for row in c.execute("SELECT id,attempt FROM job WHERE state='ready' ORDER BY priority, rowid"):
                 j=self.jobs.get(row['id'])
-                if not j or set(j.writes) & busy or not all(states[k]=='done' for k in j.after):
+                if not j or (j.remote and not model_room) or set(j.writes) & busy or not all(states[k]=='done' for k in j.after):
                     continue
                 return self.reserve(c,j,row['attempt'],now)
 

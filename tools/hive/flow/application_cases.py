@@ -43,6 +43,6 @@ def application_cases():
             reply=task(title,'develop','结合实际测试摘要，给出最有用户价值且可独立验证的一个增量。行号和原文必须来自材料。若现有覆盖充分，不要杜撰缺陷。只能给出追加断言或设计建议，保留现有断言和验收。禁止命令、外部访问或更改文件。输出 {"line":正整数,"quote":"原文子串","status":"covered|test|unknown","behavior":"已证实的能力","next":"未验收的增量","test":"可附加的简短TS断言或更适合的实际宿主验收"}，最多330汉字。',report+'\n'+info,repo,sha)
             if not reply: raise Invalid("missing proposal")
             return dict(response=title+'.json',sha=sha)
-        return [Job(name,'application',run,attempts=1,version=sha),Job(name+'-plan','develop',propose,after=(name,),priority=2,version=sha)]
+        return [Job(name,'application',run,attempts=1,version=sha),Job(name+'-plan','develop',propose,remote=True,after=(name,),priority=2,version=sha)]
     print(Pool(I/'dispatch.db',[j for key in APP_TESTS for j in specs(key)]).run())
 if __name__=='__main__': application_cases()
