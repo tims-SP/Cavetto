@@ -39,8 +39,119 @@ class ThroughputTest(unittest.TestCase):
         self.assertNotIn(PRIVATE, output.getvalue())
         return output.getvalue()
 
-    def read(self):
-        return json.loads(self.run_cli('--revision', REV, '--json'))
+    def read(self, *runs):
+        args = [arg for run in runs for arg in ('--run', run)]
+        return json.loads(self.run_cli('--revision', REV, '--json', *args))
+
+    def test_exact_selection_scopes_every_counter_and_hides_names(self):
+        self.field()
+        one = self.group(PRIVATE, 'review')
+        two = self.group('two', 'develop')
+        other = self.group('external', 'review', 'review')
+        other.claim_many(2)
+        self.clock.return_value = 105
+        a = one.claim()
+        self.clock.return_value = 106
+        b = two.claim()
+        self.assertEqual(self.read(PRIVATE)['leases']['active'], 1)
+        self.assertEqual(self.read()['leases']['active'], 4)
+        self.clock.return_value = 108
+        one.finish(a, Result(dict(opinion=dict(decision='hold', finding=PRIVATE))))
+        self.clock.return_value = 109
+        two.finish(b, Result(dict(opinion=dict(decision='exercise'))))
+        before = self.db.read_bytes()
+        data = self.read('checks', PRIVATE, 'two', PRIVATE)
+        self.assertEqual(data, self.read('two', 'checks', PRIVATE))
+        self.assertEqual((data['groups'], data['nodes'], data['attempts']), (3, 6, 6))
+        self.assertEqual(data['events'], dict(count=18, seconds=9))
+        self.assertEqual(data['regression']['scenarios_per_minute'], 20)
+        self.assertEqual(data['opinions']['independent'], 1)
+        self.assertEqual((data['leases']['peak'], data['leases']['active']), (2, 0))
+        self.assertEqual(data['leases']['observed'],
+                         dict(seconds=9, gap_seconds=5, mean_active=0.67, nodes_per_minute=40))
+        self.assertIn('空档', self.run_cli('--revision', REV, '--run', PRIVATE))
+        self.assertEqual(self.db.read_bytes(), before)
+
+    def test_unknown_foreign_and_invalid_selectors_do_not_widen_scope(self):
+        with self.assertRaises(Halt):
+            self.read('missing')
+        self.assertFalse(self.db.exists())
+        self.group('known', 'review')
+        self.group('foreign', 'review', revision=OTHER)
+        for name in ('missing', 'foreign', '', '*', 'known,foreign', '../'+PRIVATE):
+            with self.subTest(name=name), self.assertRaises(ValueError) as caught:
+                self.read('known', name)
+            self.assertNotIn(PRIVATE, str(caught.exception))
+
+    def test_empty_and_unfinished_groups_are_not_complete_windows(self):
+        self.field()
+        self.group('empty')
+        live = self.group('live', 'review')
+        self.assertEqual(self.read('empty')['queue'], 'empty')
+        self.clock.return_value = 105
+        claim = live.claim()
+        self.clock.return_value = 106
+        self.assertIsNone(self.read('checks', 'live')['leases']['observed'])
+        live.finish(claim, Result({}))
+        self.assertIsNotNone(self.read('checks', 'live')['leases']['observed'])
+        mixed = self.read('checks', 'live', 'empty')
+        self.assertIsNone(mixed['leases']['observed'])
+        self.assertIsNone(mixed['regression']['scenarios_per_minute'])
+        self.assertIsNone(self.read('checks')['leases']['observed'])
+
+    def test_original_rate_includes_waiting_before_an_instant_lease_window(self):
+        flow = self.field()
+        with flow.transaction() as c:
+            c.execute("UPDATE event SET at=90 WHERE state='ready'")
+        data = self.read()
+        self.assertEqual(data['events']['seconds'], 10)
+        self.assertEqual(data['regression']['scenarios_per_minute'], 18)
+        self.assertIsNone(data['leases']['observed'])
+
+    def test_only_decision_presence_is_projected_from_a_model_result(self):
+        work = self.group('work', 'develop', 'review', 'refute')
+        for decision in ('proceed', '\u3000\n\u00a0', ['hold']):
+            work.finish(work.claim(), Result(dict(opinion=dict(decision=decision, finding=PRIVATE))))
+        with patch.object(throughput.json, 'loads', wraps=json.loads) as parse:
+            result = throughput.report(self.db, REV, runs=['work'])
+        self.assertEqual(result['opinions']['total'], 1)
+        self.assertNotIn(PRIVATE, str(parse.call_args_list))
+
+    def test_retry_and_duplicate_running_do_not_double_count(self):
+        flow = self.group('one', 'review')
+        first = flow.claim()
+        self.clock.return_value = 101
+        with flow.transaction() as c:
+            c.execute("INSERT INTO event VALUES (101,'one:n0',1,'running','')")
+        self.clock.return_value = 102
+        flow.finish(first, {}, False)
+        self.clock.return_value = 105
+        second = flow.claim()
+        with flow.transaction() as c:
+            c.execute("INSERT INTO event VALUES (106,'one:n0',1,'ready','')")
+        self.clock.return_value = 110
+        flow.finish(second, Result({}))
+        report = self.read('one')
+        self.assertEqual((report['leases']['peak'], report['retries']), (1, 1))
+        self.assertEqual(report['leases']['observed'],
+                         dict(seconds=10, gap_seconds=3, mean_active=0.7, nodes_per_minute=6))
+
+    def test_unordered_missing_or_incomplete_events_have_no_window(self):
+        self.field()
+        group = self.group('last', 'review')
+        claim = group.claim()
+        self.clock.return_value = 106
+        group.finish(claim, Result({}))
+        for value in (99, None, float('inf')):
+            with self.subTest(at=value):
+                with group.transaction() as c:
+                    c.execute("UPDATE event SET at=? WHERE id='last:n0' AND state='running'", (value,))
+                data = self.read()
+                self.assertIsNone(data['leases']['observed'])
+                self.assertIsNone(data['regression']['scenarios_per_minute'])
+        with group.transaction() as c:
+            c.execute("DELETE FROM event WHERE id='last:n0' AND state='running'")
+        self.assertIsNone(self.read()['leases']['observed'])
 
     def test_no_database_no_creation_and_no_git_expressions(self):
         with patch.object(throughput, 'git', return_value=REV) as git:
@@ -81,6 +192,7 @@ class ThroughputTest(unittest.TestCase):
         data = self.read()
         self.assertEqual(data['counts'], dict(expired=2, running=1))
         self.assertEqual((data['leases']['active'], data['leases']['expired']), (1, 2))
+        self.assertIsNone(self.read('one')['leases']['observed'])
         self.assertEqual(self.db.read_bytes(), before)
         self.assertNotIn(first[-1], json.dumps(data))
         self.assertNotIn(second[-1], json.dumps(data))
@@ -155,7 +267,9 @@ class ThroughputTest(unittest.TestCase):
         group.finish(group.claim(), Result(remote))
         total = dict(counts=dict(passed=1), verifications=4, skipped=[], failed=[], recovered=1)
         group.finish(group.claim(), Result(total))
-        data = self.read()['regression']
+        sample = self.read()
+        self.assertEqual(sample['leases']['observed']['gap_seconds'], 60)
+        data = sample['regression']
         self.assertEqual((data['scenarios'], data['checks'], data['scenarios_per_minute']), (1, 4, 1))
         for bad in (dict(remote, task='B'), dict(remote, path='private.py'), {}, 'broken'):
             with self.subTest(bad=bad):

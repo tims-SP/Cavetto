@@ -120,16 +120,18 @@ def lease_activity(c,now):
         remote+=model
     return counts,remote,expired
 
-def lease_history(c):
+def lease_history(c,*,observe=None):
     """Replay committed transitions once, including non-flow jobs in the shared peak."""
     active={}
     counts,peaks=Counter(),Counter()
     peak=0
     # Events in one transaction can share a timestamp. A paused run keeps its
     # leases until finish or expiry, which the queue records as job transitions.
-    for key,run,attempt,state in c.execute("""
-            SELECT e.id,n.run,e.attempt,e.state FROM event e
+    for key,run,attempt,state,at in c.execute("""
+            SELECT e.id,n.run,e.attempt,e.state,e.at FROM event e
             LEFT JOIN flow_node n USING(id) ORDER BY e.rowid"""):
+        # The holders before this transition occupied the preceding interval.
+        if observe is not None:observe(key,attempt,state,at,len(active))
         if state=='running':
             held=key in active
             active[key]=attempt

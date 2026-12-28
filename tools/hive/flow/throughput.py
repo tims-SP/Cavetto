@@ -5,27 +5,74 @@ import re
 import time
 
 from agents import N, git
-from graph import Halt
+from graph import Halt, label
 from ledger import LIMIT, LEASE_ROLES, lease_activity, lease_history, lease_state, snapshot, valid_time
 
 STATES = dict(ready='待领', running='运行', expired='过期', unconfirmed='期限不明',
               waiting='等待', blocked='阻塞', stale='废弃', done='完成', unknown='未知')
 INDEPENDENT = ('review', 'refute', 'challenge')
+UNKNOWN = '批次不存在或不属于指定提交'
 
 
 class Revision:
     """Scope both shared lease queries to exactly the same nodes, keeping event order."""
-    def __init__(self, connection, revision):
+    def __init__(self, connection, revision, runs=()):
         self.connection = connection
-        self.revision = revision
+        self.where = 'r.revision=?'
+        self.params = (revision,)
+        if runs:
+            self.where += ' AND r.name IN (SELECT value FROM json_each(?))'
+            self.params += (json.dumps(runs),)
+            count, = connection.execute('SELECT count(*) FROM flow_run r WHERE ' + self.where,
+                                        self.params).fetchone()
+            if count != len(runs):
+                raise Halt(UNKNOWN)
 
     def execute(self, query):
-        return self.connection.execute("""
+        return self.connection.execute(f"""
             WITH selected AS (SELECT n.id FROM flow_node n JOIN flow_run r ON n.run=r.name
-                              WHERE r.revision=?),
+                              WHERE {self.where}),
                  job AS (SELECT j.* FROM main.job j JOIN selected USING(id)),
-                 event AS (SELECT e.rowid AS rowid,e.* FROM main.event e JOIN selected USING(id))
-            """ + query, (self.revision,))
+                 event AS (SELECT e.rowid AS rowid,e.id,e.state,e.attempt,e.at
+                           FROM main.event e JOIN selected USING(id))
+            """ + query, self.params)
+
+
+class LeaseWindow:
+    """Integrate the recorded holder count, without reconstructing deadlines."""
+    def __init__(self):
+        self.first = self.last = None
+        self.gaps = self.area = 0
+        self.ordered = True
+        self.attempts = {}
+
+    def observe(self, key, attempt, state, at, held):
+        if not valid_time(at) or (self.last is not None and at < self.last):
+            self.ordered = False
+            return
+        if self.first is not None:
+            elapsed = at - self.last
+            self.area += elapsed * held
+            if not held:
+                self.gaps += elapsed
+        if state == 'running' and type(attempt) is int and attempt > 0:
+            if self.first is None:
+                self.first = at
+            self.attempts[key] = attempt
+        elif state == 'done' and key in self.attempts and self.attempts[key] == attempt:
+            self.attempts[key] = None
+        self.last = at
+
+    def result(self, nodes):
+        if not self.ordered or self.first is None or self.last <= self.first:
+            return None
+        if len(self.attempts) != nodes or any(n is not None for n in self.attempts.values()):
+            return None
+        seconds = self.last - self.first
+        values = dict(seconds=seconds, gap_seconds=self.gaps, mean_active=self.area / seconds,
+                      nodes_per_minute=nodes * 60 / seconds)
+        if all(map(valid_time, values.values())):
+            return {k: round(v, 2) for k, v in values.items()}
 
 
 def field(rows):
@@ -74,32 +121,48 @@ def field(rows):
     return counts, checks
 
 
-def report(db, revision=None):
+def report(db, revision=None, *, runs=()):
     if revision is None:
         revision = git(N, 'rev-parse', 'HEAD')
     if not re.fullmatch('[0-9a-f]{40}', revision):
         raise Halt('请使用完整的 40 位小写提交号')
+    runs = tuple(dict.fromkeys(label(name) for name in runs))
     states = Counter()
     opinions = dict.fromkeys(('develop', 'assess', 'assign', *INDEPENDENT), 0)
     checks = dict(counts=dict(passed=0, skipped=0, failed=0), scenarios=0, checks=0,
                   groups=0, invalid_groups=0, scenarios_per_minute=None)
     leases = dict(active=0, active_by_role=dict.fromkeys((*LEASE_ROLES, 'other'), 0),
-                  expired=0, peak=0, shared_limit=LIMIT)
+                  expired=0, peak=0, shared_limit=LIMIT, observed=None)
     events = dict(count=0, seconds=None)
     data = dict(revision=revision, queue='missing', groups=0, nodes=0, counts=states,
                 attempts=0, retries=0, events=events, leases=leases, regression=checks,
                 opinions=dict(total=0, independent=0, by_role=opinions))
     if not db.is_file():
+        if runs:
+            raise Halt(UNKNOWN)
         return data
     groups, unfinished = defaultdict(list), set()
     with snapshot(db, detached=True) as conn:
         data['queue'] = 'empty'
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_run'").fetchone():
+            if runs:
+                raise Halt(UNKNOWN)
             return data
-        scope = Revision(conn, revision)
+        scope = Revision(conn, revision, runs)
+        if runs:
+            data['selected_groups'] = len(runs)
         now = time.time()
-        for run, role, state, attempt, until, raw in scope.execute("""
-                SELECT n.run,j.role,j.state,j.attempt,j.until_time,j.result FROM job j
+        for run, role, state, attempt, until, raw, decided in scope.execute("""
+                SELECT n.run,j.role,j.state,j.attempt,j.until_time,
+                       CASE WHEN j.state='done' AND j.role IN ('measure','linux','aggregate')
+                            THEN j.result END,
+                       CASE WHEN j.state='done' AND json_valid(j.result)
+                            THEN json_type(j.result,'$.opinion.decision')='text' AND
+                                 -- Match str.strip() without returning the decision or the reply.
+                                 trim(json_extract(j.result,'$.opinion.decision'),
+                                      char(9,10,11,12,13,28,29,30,31,32,133,160,5760,8192,8193,8194,8195,
+                                           8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288))<>'' END
+                FROM job j
                 JOIN flow_node n USING(id) ORDER BY n.rowid"""):
             if state == 'running':
                 state = lease_state(until, now)
@@ -115,21 +178,23 @@ def report(db, revision=None):
             if not isinstance(result, dict):
                 result = {}
             groups[run].append((role, result))
-            opinion = result.get('opinion')
-            decision = opinion.get('decision') if isinstance(opinion, dict) else None
-            if role in opinions and isinstance(decision, str) and decision.strip():
+            if role in opinions and decided:
                 opinions[role] += 1
         if not groups:
             return data
         roles, _, expired = lease_activity(scope, now)
+        window = LeaseWindow()
         leases.update(active=sum(roles.values()), active_by_role=roles, expired=expired,
-                      peak=lease_history(scope)[0])
+                      peak=lease_history(scope, observe=window.observe)[0])
         count, start, end = scope.execute('SELECT count(*), min(at), max(at) FROM event').fetchone()
         events['count'] = count
-        if valid_time(start) and valid_time(end) and valid_time(end-start):
+        if window.ordered and valid_time(start) and valid_time(end) and valid_time(end-start):
             events['seconds'] = end-start
 
     data.update(queue='observed', groups=len(groups), nodes=sum(states.values()))
+    complete = not unfinished and (not runs or len(groups) == len(runs))
+    if complete:
+        leases['observed'] = window.result(data['nodes'])
     data['opinions'].update(total=sum(opinions.values()), independent=sum(opinions[k] for k in INDEPENDENT))
     for run, rows in groups.items():
         if run in unfinished or not {'measure', 'aggregate'} <= {role for role, _ in rows}:
@@ -151,7 +216,7 @@ def report(db, revision=None):
         checks['scenarios'] += sum(counts.values())
         for key, value in counts.items():
             checks['counts'][key] += value
-    if events['seconds'] and not unfinished and checks['scenarios'] and not checks['invalid_groups']:
+    if events['seconds'] and complete and checks['scenarios'] and not checks['invalid_groups']:
         rate = checks['scenarios'] * 60 / events['seconds']
         if valid_time(rate):
             checks['scenarios_per_minute'] = round(rate, 2)
@@ -160,21 +225,30 @@ def report(db, revision=None):
 
 def render(data):
     lines = ['提交 ' + data['revision']]
+    scope = '所选组' if data.get('selected_groups') else '同版'
+    if data.get('selected_groups'):
+        lines.append(f"仅统计指定的 {data['selected_groups']} 组")
     if not data['nodes']:
-        return '\n'.join(lines + ['本机队列不存在' if data['queue'] == 'missing' else '该提交暂无节点记录'])
+        empty = '所选组暂无节点记录' if data.get('selected_groups') else '该提交暂无节点记录'
+        return '\n'.join(lines + ['本机队列不存在' if data['queue'] == 'missing' else empty])
     leases, window, field, advice = (data[k] for k in ('leases', 'events', 'regression', 'opinions'))
     roles, counts, by_role = leases['active_by_role'], field['counts'], advice['by_role']
     states = ' '.join(f"{label} {data['counts'][s]}" for s, label in STATES.items() if data['counts'].get(s))
     span = '未知' if window['seconds'] is None else f"{window['seconds']:.2f} 秒"
     rate = field['scenarios_per_minute']
+    sample = leases.get('observed')
+    if sample:
+        lines.append(f"首次领取至末事件 {sample['seconds']:.2f} 秒 · 无租约空档 {sample['gap_seconds']:.2f} 秒"
+                     f" · 平均占槽 {sample['mean_active']:.2f} · 每分钟 {sample['nodes_per_minute']} 个节点")
+        lines.append("以上仅反映队列记录，无法推算主机空闲时间、CPU 利用率或人时。")
     lines.extend([
         f"{data['groups']} 组 · {data['nodes']} 个节点 · {states}",
         f"尝试 {data['attempts']} 次，含重试 {data['retries']} 次 · {window['count']} 个事件，跨度 {span}",
-        f"同版租约峰值 {leases['peak']}，当前 {leases['active']}，全局共享上限 {leases['shared_limit']}",
+        f"{scope}租约峰值 {leases['peak']}，当前 {leases['active']}，全局共享上限 {leases['shared_limit']}",
         f"开发 {roles['development']} 验证 {roles['verification']} 复核 {roles['review']} 其他 {roles['other']}",
         f"回归 {field['scenarios']} 场景 · 通过 {counts['passed']} 跳过 {counts['skipped']} 失败 {counts['failed']}"
         f" · 核对 {field['checks']} 项 · 汇总不符 {field['invalid_groups']} 组",
-        f"同版事件跨度内每分钟 {rate} 个场景，含跳过与失败" if rate is not None else "样本不足或尚未完成，暂不折算每分钟场景数",
+        f"{scope}事件跨度内每分钟 {rate} 个场景，含跳过与失败" if rate is not None else "样本不足或尚未完成，暂不折算每分钟场景数",
         f"意见 {advice['total']} 条 · 开发 {by_role['develop']} 研判 {by_role['assess']} 拆分 {by_role['assign']}"
         f" 独立复核与反证 {advice['independent']}",
         "节点完成、回归结果和意见均不代表产品验收通过。",
