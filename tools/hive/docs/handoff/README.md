@@ -1,6 +1,6 @@
 # Cavetto 永久交接入口
 
-[最近一次交接 · 2026-12-25](2026-12-25/README.md) · [产品任务源](../../../../docs/product/catalog.json) · [蜂群操作](../../README.md) · [历史实验](../../flow/README.md) · [派工与复核清单](../checklist/README.md)
+[最近一次交接 · 2026-12-28](2026-12-28/README.md) · [上一轮 · 2026-12-25](2026-12-25/README.md) · [产品任务源](../../../../docs/product/catalog.json) · [蜂群操作](../../README.md) · [历史实验](../../flow/README.md) · [派工与复核清单](../checklist/README.md)
 
 ## 从全新环境接手
 

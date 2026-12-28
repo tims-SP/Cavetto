@@ -1,0 +1,1034 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline';base-uri 'none';form-action 'none'">
+<title>Cavetto · 交付快照 · 2026-12-28</title>
+<style>
+:root{color-scheme:light dark;--ink:#142b3a;--soft:#506272;--bg:#f3f6f8;--paper:#fff;--rule:#dae3e9;--green:#006a55;--green-bg:#e0f5ef;--red:#ac331e;--red-bg:#ffede6;--blue:#1a518b;--blue-bg:#e9f2ff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,"Noto Sans CJK SC",sans-serif;overflow-wrap:anywhere}
+main{max-width:1160px;margin:auto;padding:26px clamp(14px,4vw,42px) 60px}
+h1,h2,p{margin:0}h1{font-size:clamp(26px,4vw,36px);letter-spacing:.02em;line-height:1.25;margin:27px 0 12px}
+h2{font-size:18px}small,footer,.hint,.key,.sub,label{color:var(--soft)}
+small,.key,code,.priority,.brand{font:600 13px/1.5 ui-monospace,Consolas,monospace}
+.brand{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.brand b{display:flex;align-items:center;font-size:15px;letter-spacing:.16em}
+.brand b:before{content:"";display:inline-block;width:19px;height:19px;border:5px solid var(--green);border-right-color:transparent;border-radius:100%;margin-right:9px;box-sizing:border-box}
+.sub{font-size:14px}a{color:var(--blue);text-underline-offset:3px}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:22px 0 12px}
+.metrics article,.note,details{background:var(--paper);border:1px solid var(--rule);border-radius:12px}
+.metrics article{padding:14px 18px;color:var(--soft);font-size:14px}
+.metrics strong{display:block;color:var(--ink);font-size:30px;line-height:1.2;font-variant-numeric:tabular-nums;margin-top:4px}
+.metrics strong small{font-size:17px}
+.metrics article:first-child{background:var(--green-bg);color:var(--green);border-color:transparent}
+.metrics article:first-child strong{color:inherit}
+.metrics article:last-child strong,.P0{color:var(--red)}
+.note{padding:14px 18px;font-size:14px}.note p+p{margin-top:6px}
+.controls{margin-top:28px}
+.filters,.query,.meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.filters{margin:14px 0 9px}button,input,select{font:inherit;font-size:14px;padding:8px 11px;border-radius:8px;background:var(--paper);color:var(--ink);border:1px solid var(--rule);min-height:41px;max-width:100%}
+button,select,summary{cursor:pointer}button:hover,summary:hover{color:var(--green)}
+button[aria-pressed=true]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+strong{font-variant-numeric:tabular-nums}
+.query input{flex:1 1 210px;min-width:0}.query select{flex:0 1 auto}.meta{justify-content:space-between;margin:13px 1px 9px;font-size:14px}
+:focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+details{margin-bottom:7px;scroll-margin-top:12px}
+details:target{border-color:var(--blue)}
+summary{display:grid;align-items:center;grid-template-columns:18px minmax(140px,1.2fr) minmax(160px,2.5fr) 40px 86px 126px;gap:9px;padding:14px 16px;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary:before{content:"+";color:var(--soft);font:bold 17px/1 monospace}
+details[open]>summary:before{content:"−"}summary b{font-weight:600}.state{justify-self:start;background:var(--bg);font-size:13px;padding:3px 9px;border-radius:7px}
+.verified .state{background:var(--green-bg);color:var(--green)}.failed .state{background:var(--red-bg);color:var(--red)}
+.ready .hint{color:var(--green)}.hint{font-size:13px;text-align:right}.priority{text-align:center}
+dl{display:grid;gap:9px 14px;grid-template-columns:95px 1fr;padding:14px 0 17px;margin:0 16px;border-top:1px solid var(--rule);font-size:14px}
+dt{color:var(--soft)}dd{margin:0;min-width:0}.ref{display:inline-block;margin-right:5px;font-family:ui-monospace,monospace}
+#empty{text-align:center;padding:35px;color:var(--soft)}footer{display:flex;justify-content:space-between;gap:12px;margin-top:23px;font-size:13px}footer a{white-space:nowrap}
+@media(max-width:820px){
+  summary{grid-template-columns:16px minmax(0,1fr) auto auto;gap:5px 9px;padding:13px}
+  summary:before{grid-row:1/3}summary .key{grid-column:2;grid-row:2}summary b{grid-column:2/4;grid-row:1}
+  .priority{grid-column:4;grid-row:1;text-align:right}.state{grid-column:3;grid-row:2;padding:2px 7px}
+  .hint{grid-row:2;grid-column:4}
+}
+@media(max-width:630px){
+  .metrics{grid-template-columns:repeat(2,1fr);gap:7px}.metrics article{padding:11px 14px}.metrics strong{font-size:25px}
+  .query input{flex-basis:100%}.query select{flex:1;min-width:90px}.note{padding:12px 14px}
+  dl{grid-template-columns:1fr;gap:2px}dd+dt{margin-top:7px;font-weight:600}
+  .hint{grid-row:3;grid-column:2/5;text-align:left}.state{grid-column:3/5;justify-self:end}
+  summary:before{grid-row:1/2}.filters{gap:5px}button{padding:8px}
+}
+@media(prefers-color-scheme:dark){
+  :root{--ink:#e6f0f5;--soft:#adbfca;--bg:#101a23;--paper:#172733;--rule:#334758;--green:#74e5c9;--green-bg:#123c39;--red:#ffad95;--red-bg:#4c2923;--blue:#96c9ff;--blue-bg:#233b58}
+}
+@media print{.controls,.meta,footer a{display:none}main{padding:0}details{break-inside:avoid}}
+</style>
+</head>
+<body>
+<main id="top">
+  <header>
+    <div class="brand"><b>CAVETTO</b><small>2026-12-28 · PR #192 · ecd129665e</small></div>
+    <h1>交付进度与验收清单</h1>
+    <p class="sub">本地快照 · <code>iterate/20261224-resume</code> · 每项按约定范围统计，发布前仍需通过独立复核。</p>
+  </header>
+  <section class="metrics" aria-label="任务统计">
+    <article>已验证<strong>11 <small>/ 74</small></strong></article>
+    <article>待办总数<strong>63</strong></article>
+    <article>可启动 / 等依赖<strong>38 <small>/ 25</small></strong></article>
+    <article>P0 待办<strong>30 <small>项</small></strong></article>
+  </section>
+  <section class="note" aria-label="关键路径">
+    <p><b>3 项验收失败</b>　<a href="#M1-REMOUNT">重复挂载</a>、<a href="#M2-BOOT">浏览器启动</a>、<a href="#M1-CI">交互包与质量门禁</a>。保留首次失败，复测只覆盖实际运行的目标。</p>
+    <p><b>优先前置</b>　<a href="#M1-RUNE">Rune 宿主</a> 完成可解锁 7 项。22 项 P0 已满足目录依赖，开工前还需确认设备、工具和权限。</p>
+  </section>
+  <section class="controls" hidden aria-label="筛选任务">
+    <h2>任务明细</h2>
+    <div class="filters" role="group" aria-label="任务范围">
+      <button type="button" data-kind="open" aria-pressed="false">待办 <strong>63</strong></button>
+      <button type="button" data-kind="ready" aria-pressed="false">可启动 <strong>38</strong></button>
+      <button type="button" data-kind="deps" aria-pressed="false">等依赖 <strong>25</strong></button>
+      <button type="button" data-kind="p0" aria-pressed="false">待办 P0 <strong>30</strong></button>
+      <button type="button" data-kind="failed" aria-pressed="false">验收失败 <strong>3</strong></button>
+      <button type="button" data-kind="verified" aria-pressed="false">已验证 <strong>11</strong></button>
+      <button type="button" data-kind="decision" aria-pressed="false">历史决策 <strong>3</strong></button>
+      <button type="button" data-kind="all" aria-pressed="true">全部 <strong>74</strong></button>
+    </div>
+    <div class="query">
+      <input type="search" aria-label="搜索任务" placeholder="搜索编号、名称、平台或验收条件">
+      <select aria-label="阶段"><option value="">全部阶段</option></select>
+      <select aria-label="状态"><option value="">全部状态</option>
+          <option>已验证</option>
+          <option>部分完成</option>
+          <option>验收失败</option>
+          <option>开发中</option>
+          <option>待分析</option>
+          <option>待验证</option>
+          <option>待开发</option>
+          <option>已阻塞</option>
+      </select>
+      <button type="button" id="reset">重置</button>
+    </div>
+  </section>
+  <div class="meta"><span id="count" role="status" aria-live="polite">显示 74 项</span><span class="sub">展开查看范围、依赖和下一步</span></div>
+  <noscript>当前浏览器未启用脚本，仍可展开所有任务并使用浏览器查找。</noscript>
+  <section id="list" aria-label="交付任务">
+  <details id="M1-REMOUNT" class="failed" data-tags="all open ready p0 failed" data-status="验收失败">
+    <summary><span class="key">M1-REMOUNT</span><b>缓存控件重复挂载与源码归属</b><span class="priority P0">P0</span><span class="state">验收失败</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>交替选项卡、弹层多次开启、隐藏时更新并恢复，Scene、真实 Linux 和 Web 窗口都通过且归属不增长</dd>
+      <dt>范围与限制</dt><dd>已覆盖两个新工程的相同操作，任意长会话和内存增长待复核。</dd>
+      <dt>下一步</dt><dd>保留原 CI 首败，复核直接卸载活动轨道、动态父容器偏移、长会话内存和相同提交的双端结果。</dd>
+      <dt>功能与平台</dt><dd>FTR-FRM-004 · 六端</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M1-SAVE" class="ready" data-tags="all open ready p0" data-status="部分完成">
+    <summary><span class="key">M1-SAVE</span><b>真实授权、原子导出与回执</b><span class="priority P0">P0</span><span class="state">部分完成</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>取消、冲突、拒绝权限、外部删除和内容变更均不伪报成功</dd>
+      <dt>范围与限制</dt><dd>Linux 正式包实测早于配色修复。Web 对照只验证回执呈现。其他系统与远程存储仍需独立验收。</dd>
+      <dt>下一步</dt><dd>重建桌面发行包复验回执，补测权限拒绝及撤权后的取消和重启。</dd>
+      <dt>功能与平台</dt><dd>FTR-ECO-003 · Linux, Windows, macOS, Android, iOS</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M2-BOOT" class="failed" data-tags="all open ready p0 failed" data-status="验收失败">
+    <summary><span class="key">M2-BOOT</span><b>浏览器启动可见性和可用时间</b><span class="priority P0">P0</span><span class="state">验收失败</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>断开服务和缺资源可重试，冷暖启动与首个真实交互有同负载对照</dd>
+      <dt>范围与限制</dt><dd>显式调试包补验，未证明开发套件自含示例。CPU 与并发负载有波动，未建立空载或物理 GPU 性能结论。</dd>
+      <dt>下一步</dt><dd>保留 1200 毫秒门槛，复测空载和高负载时的冷启动、进入集合面板首帧，区分分发、提交、布局和绘制成本。补物理 GPU 与空目录独立工具包验收。</dd>
+      <dt>功能与平台</dt><dd>FTR-ECO-002 · Web Preview</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M1-CI" class="failed" data-tags="all open ready p0 failed" data-status="验收失败">
+    <summary><span class="key">M1-CI</span><b>交互包资源与质量门禁</b><span class="priority P0">P0</span><span class="state">验收失败</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>反例被拒绝，受支持旧报告按历史边界读取，真实包可启动</dd>
+      <dt>范围与限制</dt><dd>本地复测仅归属实际运行的入口。需要相同修订的干净 CI 与双端归档，仍需独立产品验收。</dd>
+      <dt>下一步</dt><dd>保留主机输出分组，补发行环境、跨平台与性能验收。</dd>
+      <dt>功能与平台</dt><dd>FTR-PLT-004 · Linux, Windows, macOS, Android, iOS, Web</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M1-RECOVERY" class="ready" data-tags="all open ready p0" data-status="部分完成">
+    <summary><span class="key">M1-RECOVERY</span><b>跨根撤权、跨进程恢复与移动端升级隔离</b><span class="priority P0">P0</span><span class="state">部分完成</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>重启和异常恢复不越权、不丢数据，移动端升级实测独立记录。</dd>
+      <dt>范围与限制</dt><dd>Linux 使用隔离合成器，未核验物理显示及移动端升级。</dd>
+      <dt>下一步</dt><dd>在 Android 和 iOS 分别验收升级隔离、撤权与重启恢复。</dd>
+      <dt>功能与平台</dt><dd>FTR-ECO-001 · 六端</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M1-RUNE" class="ready" data-tags="all open ready p0" data-status="部分完成">
+    <summary><span class="key">M1-RUNE</span><b>Rune 全面替换 GPUI，Linux Desktop 与 Web Preview 同步迁移验收</b><span class="priority P0">P0</span><span class="state">部分完成</span><span class="hint">可启动 · 解锁 7</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>无 Zed 干净构建。同一提交和应用包经 Linux 原生窗口与 Web Preview 分别运行，真实输入驱动 JS、Scene 新修订与可见新帧，复核命中、调试和重挂载。任一端缺证或失败均不能通过双端验收。</dd>
+      <dt>范围与限制</dt><dd>Linux 虚拟显示，未验证物理设备或其他五端正式宿主。</dd>
+      <dt>下一步</dt><dd>在同一提交验证原生与 Web Preview 的首帧、指示器归零、弹窗关闭与重开、重挂载和签名安装。按 #172 补物理 GPU、多 DPI、长期输入及其他平台。</dd>
+      <dt>功能与平台</dt><dd>FTR-SCN-002 · 六端</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd><a class="ref" href="#M1-EVENTS">M1-EVENTS</a> <a class="ref" href="#M1-INPUT">M1-INPUT</a> <a class="ref" href="#M1-STARTUP">M1-STARTUP</a> <a class="ref" href="#M1-ORDERLY">M1-ORDERLY</a> <a class="ref" href="#M1-SCHED">M1-SCHED</a> <a class="ref" href="#M1-WARM">M1-WARM</a> <a class="ref" href="#M2-RELOAD">M2-RELOAD</a></dd>
+    </dl>
+  </details>
+  <details id="M1-SHELL" class="ready" data-tags="all open ready p0" data-status="部分完成">
+    <summary><span class="key">M1-SHELL</span><b>Solid 工作台与独立业务页重构</b><span class="priority P0">P0</span><span class="state">部分完成</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>首页、文件、应用与设置等五项可操作，五个业务页在 Linux/Web 实测，切换和重启保留数据。</dd>
+      <dt>范围与限制</dt><dd>PR 原型与单元测试均不能代替集成。</dd>
+      <dt>下一步</dt><dd>在真实 Linux 与 Web 窗口联验 Reader 升级、多应用切换和重启后的授权恢复。</dd>
+      <dt>功能与平台</dt><dd>FTR-ECO-002 · 六端</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M1-CJK" class="ready" data-tags="all open ready p0" data-status="部分完成">
+    <summary><span class="key">M1-CJK</span><b>确认安装前能看清中文应用名</b><span class="priority P0">P0</span><span class="state">部分完成</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>冷启动录制首次可见与稳定画面，中文名称无缺字框，指纹、宽窄布局与启动耗时复核</dd>
+      <dt>范围与限制</dt><dd>仅当前字体集和调试构建，采样不能证明所有设备首帧。</dd>
+      <dt>下一步</dt><dd>复查发行包的多语言名称、无覆盖字体与高 DPI。</dd>
+      <dt>功能与平台</dt><dd>FTR-SCN-002 · Linux, Web Preview</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M1-SCROLL" class="ready" data-tags="all open ready p0" data-status="部分完成">
+    <summary><span class="key">M1-SCROLL</span><b>滚动回执与真实已绘制位置</b><span class="priority P0">P0</span><span class="state">部分完成</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>原期限内核验滚动坐标、方向、边界、嵌套页面与多次重载，运行 Chromium 与 X11 CPU/Vulkan</dd>
+      <dt>范围与限制</dt><dd>对照只覆盖本机 X11 和软件 Vulkan。物理 GPU 未测，少量样本无法估算长尾延迟。</dd>
+      <dt>下一步</dt><dd>保留 5 秒期限，在同一提交复跑 Chromium、X11 CPU 和 Vulkan 的滚动、边界、嵌套与重载；补充物理 GPU 对照。</dd>
+      <dt>功能与平台</dt><dd>FTR-INP-001 · Linux, Web Preview</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M1-SPACES" class="ready" data-tags="all open ready p0" data-status="部分完成">
+    <summary><span class="key">M1-SPACES</span><b>三空间与卸载生命周期</b><span class="priority P0">P0</span><span class="state">部分完成</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>未保存重启无错误，拒绝清理后仍可导航，卸载后旧句柄失效，Home 保留</dd>
+      <dt>范围与限制</dt><dd>内置固定依赖需显式说明</dd>
+      <dt>下一步</dt><dd>用重编后的开发包及桌面发行包重测可选应用</dd>
+      <dt>功能与平台</dt><dd>FTR-ECO-002 · Linux, Windows, macOS, Android, iOS</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M1-UI-TEXT" class="ready" data-tags="all open ready" data-status="部分完成">
+    <summary><span class="key">M1-UI-TEXT</span><b>混排标签和选择行为</b><span class="priority P1">P1</span><span class="state">部分完成</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>进度条百分号、非拉丁语、动态更新、空格、选择、换行、子树命中真实验收</dd>
+      <dt>范围与限制</dt><dd>独立工程调试版，未覆盖所有输入法与高 DPI。</dd>
+      <dt>下一步</dt><dd>复验正式安装环境和禁用状态、窄窗换行及可访问名称。</dd>
+      <dt>功能与平台</dt><dd>FTR-UIK-003 · 六端</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M2-SESSIONS" class="ready" data-tags="all open ready p0" data-status="部分完成">
+    <summary><span class="key">M2-SESSIONS</span><b>双端会话独立与认证</b><span class="priority P0">P0</span><span class="state">部分完成</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>同时启动、关闭、重复打开，另一端可继续观察和操作，未授权调用被拒绝</dd>
+      <dt>范围与限制</dt><dd>远程入口另需安全契约</dd>
+      <dt>下一步</dt><dd>复核凭据脱敏、权限降级、失效目标与并发发布</dd>
+      <dt>功能与平台</dt><dd>FTR-DEV-001 · Linux, Web Preview</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M2-WORKER" class="ready" data-tags="all open ready p0" data-status="部分完成">
+    <summary><span class="key">M2-WORKER</span><b>Web Preview 接入 Rune、Worker 与输入恢复</b><span class="priority P0">P0</span><span class="state">部分完成</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>OPFS/IndexedDB、切换重启、错误和撤权场景实测</dd>
+      <dt>范围与限制</dt><dd>仅限 Chromium CPU 路径。硬件图形、WebKit 与发布环境仍待验。</dd>
+      <dt>下一步</dt><dd>核对预编辑文字、独立应用、浏览器 GPU 和设备恢复。</dd>
+      <dt>功能与平台</dt><dd>FTR-ECO-002 · Web Preview</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M1-CANVAS" class="ready" data-tags="all open ready p0" data-status="部分完成">
+    <summary><span class="key">M1-CANVAS</span><b>补齐图表和矢量画布</b><span class="priority P0">P0</span><span class="state">部分完成</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>真窗和浏览器的 Chart 高度非零，能看见数据系列、曲线和文字，点击命中不偏移</dd>
+      <dt>范围与限制</dt><dd>全局任意内容裁剪仍未验证。</dd>
+      <dt>下一步</dt><dd>用同一公开项目联测翻月、数据变更、曲线和命中。</dd>
+      <dt>功能与平台</dt><dd>FTR-SCN-002 · 六端</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M1-DEBUG" class="ready" data-tags="all open ready p0" data-status="部分完成">
+    <summary><span class="key">M1-DEBUG</span><b>暂停调试时的预算、断连和正常退出</b><span class="priority P0">P0</span><span class="state">部分完成</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>实际暂停后断开可关窗并重连，重复暂停 ID 和长表达式有回归测试</dd>
+      <dt>范围与限制</dt><dd>Linux 验证，真实 X11 窗口使用虚拟显示。</dd>
+      <dt>下一步</dt><dd>复验开发依赖拆分、长表达式中断、移动端断开及反复重连。</dd>
+      <dt>功能与平台</dt><dd>FTR-DEV-001 · 共享 Runtime、Linux 优先</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M1-PAINT" class="ready" data-tags="all open ready p0" data-status="部分完成">
+    <summary><span class="key">M1-PAINT</span><b>高级绘制和命中契约迁移</b><span class="priority P0">P0</span><span class="state">部分完成</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>嵌套裁切、逆变换命中、内容及背景模糊均有几何断言和真实帧对照，能力缺口显式报告。</dd>
+      <dt>范围与限制</dt><dd>旧合成器证据仅供对照。</dd>
+      <dt>下一步</dt><dd>测试嵌套裁切、跨后端设备丢失及任意角度，保留物理 GPU 缺口。</dd>
+      <dt>功能与平台</dt><dd>FTR-SCN-006 · 六端</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M1-SELECTION" class="ready" data-tags="all open ready p0" data-status="部分完成">
+    <summary><span class="key">M1-SELECTION</span><b>媒体选择与误删防护</b><span class="priority P0">P0</span><span class="state">部分完成</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>两本书打开第二本后移除仅影响该书，误选与异常路径有回归</dd>
+      <dt>范围与限制</dt><dd>媒体解码另验</dd>
+      <dt>下一步</dt><dd>复跑 Linux 原生媒体操作</dd>
+      <dt>功能与平台</dt><dd>FTR-ECO-002 · Linux, Windows, macOS, Android, iOS, Web</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M2-MAPS" class="ready" data-tags="all open ready p0" data-status="部分完成">
+    <summary><span class="key">M2-MAPS</span><b>调试映射文件来源与代次</b><span class="priority P0">P0</span><span class="state">部分完成</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>CLI 有权加载项目侧文本，RPC 路径、无权限或错误代次均失败，调试仍能定位新界面</dd>
+      <dt>范围与限制</dt><dd>真实断点及重连仍待联测。</dd>
+      <dt>下一步</dt><dd>复查真实断点、项目热更新和跨代次访问拒绝。</dd>
+      <dt>功能与平台</dt><dd>FTR-DEV-010 · Linux, Web Preview, 共享 Runtime</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M4-VIDEO" class="ready" data-tags="all open ready p0" data-status="部分完成">
+    <summary><span class="key">M4-VIDEO</span><b>静态嵌入视频内核及各端输出</b><span class="priority P0">P0</span><span class="state">部分完成</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>逐端在无外部播放器环境验证授权、帧、声音、字幕、拖动、暂停、重启、撤权与错误。核查包体、内存、硬解、合规与重链接。</dd>
+      <dt>范围与限制</dt><dd>安装版只验画面和 ALSA FIFO，时间读数来自开发宿主与预览。未证明物理输出或其他四端运行。</dd>
+      <dt>下一步</dt><dd>补安装版精确续播时间和默认窗口字幕可见性、物理音频和多 DPI、长播放及其他宿主。</dd>
+      <dt>功能与平台</dt><dd>FTR-ECO-002 · 六端</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M1-PROFILE" class="ready" data-tags="all open ready p0" data-status="开发中">
+    <summary><span class="key">M1-PROFILE</span><b>拆分开发调试与正式宿主依赖</b><span class="priority P0">P0</span><span class="state">开发中</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>逐端验证构建特性、暂存内容、无监听、调试能力报告与受控负例</dd>
+      <dt>范围与限制</dt><dd>构建配置仅在 Linux 本机验证。</dd>
+      <dt>下一步</dt><dd>重跑最小发行包、开发套件和纯本地无监听调试。</dd>
+      <dt>功能与平台</dt><dd>FTR-DEV-005 · 六端</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M1-SECRETS" class="ready" data-tags="all open ready p0" data-status="部分完成">
+    <summary><span class="key">M1-SECRETS</span><b>凭据后端与权限真实报告</b><span class="priority P0">P0</span><span class="state">部分完成</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>无安全后端环境中无明文或虚假可用状态，隔离与撤权有回归</dd>
+      <dt>范围与限制</dt><dd>各平台后端单独验收</dd>
+      <dt>下一步</dt><dd>验证 Core 卸载与真实服务的清理和重试</dd>
+      <dt>功能与平台</dt><dd>FTR-CAP-003 · Linux, Windows, macOS, Android, iOS</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M1-CFG" class="ready" data-tags="all open ready p0" data-status="待验证">
+    <summary><span class="key">M1-CFG</span><b>非 Linux 平台编译回归</b><span class="priority P0">P0</span><span class="state">待验证</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>四端同修订的实际 CI 编译与运行</dd>
+      <dt>范围与限制</dt><dd>当前仅 Linux 和独立 wasm 函数检查</dd>
+      <dt>下一步</dt><dd>在获授权的多端环境复跑</dd>
+      <dt>功能与平台</dt><dd>FTR-PLT-002 · Windows, macOS, Android, iOS</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M2-SM" class="ready" data-tags="all open ready p0" data-status="开发中">
+    <summary><span class="key">M2-SM</span><b>SpiderMonkey 真机调试和发布校验</b><span class="priority P0">P0</span><span class="state">开发中</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>实际 Linux 与 Worker 调试，热替换可定位到源码，发布端无调试后门，其他平台逐一验收。</dd>
+      <dt>范围与限制</dt><dd>部分真机不可用。</dd>
+      <dt>下一步</dt><dd>复验移动端、Windows、macOS 调试器和正式包隔离。Web Preview 仅验 Worker 与源码映射，未验 WASI 暂停栈。</dd>
+      <dt>功能与平台</dt><dd>FTR-FRM-010 · 六端</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M3-SDK" class="ready" data-tags="all open ready" data-status="部分完成">
+    <summary><span class="key">M3-SDK</span><b>独立 SDK、UI Kit、脚手架与构建</b><span class="priority P1">P1</span><span class="state">部分完成</span><span class="hint">可启动 · 解锁 1</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>空目录安装打包 SDK，初始化、类型检查、构建，失败不覆盖项目</dd>
+      <dt>范围与限制</dt><dd>发布到外部 npm 未授权</dd>
+      <dt>下一步</dt><dd>同一发布提交重建双宿主，复测无缓存首次安装、调试会话切换、签名安装授权和受控分发。</dd>
+      <dt>功能与平台</dt><dd>FTR-FRM-004 · Linux, Web Preview</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd><a class="ref" href="#M3-STORAGE">M3-STORAGE</a></dd>
+    </dl>
+  </details>
+  <details id="M5-SIGN" class="ready" data-tags="all open ready" data-status="部分完成">
+    <summary><span class="key">M5-SIGN</span><b>独立签名包和安装信任</b><span class="priority P1">P1</span><span class="state">部分完成</span><span class="hint">可启动 · 解锁 1</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>篡改、错误发布者、降级、断电恢复和分级卸载均有测试</dd>
+      <dt>范围与限制</dt><dd>需用新 VM 租约和正式安装入口验证。</dd>
+      <dt>下一步</dt><dd>验证损坏修复、空白试运行与正式安装入口。</dd>
+      <dt>功能与平台</dt><dd>FTR-ECO-005 · Linux</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd><a class="ref" href="#M5-DIST">M5-DIST</a></dd>
+    </dl>
+  </details>
+  <details id="M3-PICKER" class="ready" data-tags="all open ready" data-status="部分完成">
+    <summary><span class="key">M3-PICKER</span><b>第三方应用的单次只读文本选择</b><span class="priority P1">P1</span><span class="state">部分完成</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>真实鼠标与键盘触发，回放、未声明、过期、二次使用和撤销拒绝。热重载和窗口关闭后无泄漏，错误与聚焦可恢复。</dd>
+      <dt>范围与限制</dt><dd>需原生选择器和浏览器分别验证，禁止仅放行清单。</dd>
+      <dt>下一步</dt><dd>复核正式安装包升级、系统选择器、macOS、Windows、移动端及 Web 的授权撤回。</dd>
+      <dt>功能与平台</dt><dd>FTR-CAP-001 · 六端</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M4-SOURCE" class="ready" data-tags="all open ready" data-status="部分完成">
+    <summary><span class="key">M4-SOURCE</span><b>从桌面和预览直接选择本地订阅源</b><span class="priority P1">P1</span><span class="state">部分完成</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>桌面图标或普通预览启动，选择本机源、阅读、收藏、导出、重启。无法解析、超量、取消或显式 --feed 不破坏上次成功的内容。</dd>
+      <dt>范围与限制</dt><dd>门户和浏览器选择器需分别实测，不能授予任意路径访问。</dd>
+      <dt>下一步</dt><dd>用最终场景唯一性判断重验新用户保存和旧用户升级，覆盖缺少授权与资源错误。</dd>
+      <dt>功能与平台</dt><dd>FTR-ECO-003 · 六端</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M5-DISCOVER" class="ready" data-tags="all open ready" data-status="部分完成">
+    <summary><span class="key">M5-DISCOVER</span><b>普通用户从受控目录发现、选择和安装应用</b><span class="priority P1">P1</span><span class="state">部分完成</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>手动选配置和独立公钥后发现、选版、下载、拒绝错误版本、取消、确认、启动、保存、更新、恢复和回退。记录中不泄露凭据。</dd>
+      <dt>范围与限制</dt><dd>仅本机回环，远程发布服务与生产凭据另计。</dd>
+      <dt>下一步</dt><dd>复测分页、旧凭据失效、取消重试和最新安装环境。</dd>
+      <dt>功能与平台</dt><dd>FTR-ECO-005 · Linux 优先</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M1-CONTEXT" class="ready" data-tags="all open ready" data-status="部分完成">
+    <summary><span class="key">M1-CONTEXT</span><b>按钮的上下文菜单与次键动作</b><span class="priority P1">P1</span><span class="state">部分完成</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>右键、菜单键、Shift+F10、长按及取消，常规点击不重复。双端核验真实交互。</dd>
+      <dt>范围与限制</dt><dd>触控与键盘平台差异需分别验证。</dd>
+      <dt>下一步</dt><dd>补设备长按、辅助技术和正式安装环境。</dd>
+      <dt>功能与平台</dt><dd>FTR-UIK-008 · 六端</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M1-FIND" class="ready" data-tags="all open ready" data-status="部分完成">
+    <summary><span class="key">M1-FIND</span><b>从原生快捷键打开工作区查找</b><span class="priority P1">P1</span><span class="state">部分完成</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>真实键盘打开、过滤、执行、取消、焦点恢复；无重复提交和后台误触。</dd>
+      <dt>范围与限制</dt><dd>命令注入不能代替窗口键盘输入。</dd>
+      <dt>下一步</dt><dd>复测升级和输入法候选窗口、其他桌面平台。</dd>
+      <dt>功能与平台</dt><dd>FTR-ECO-002 · 桌面、Web</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M1-IMAGE-CACHE" class="ready" data-tags="all open ready" data-status="部分完成">
+    <summary><span class="key">M1-IMAGE-CACHE</span><b>滚动时回收已离开可见区域的图像</b><span class="priority P1">P1</span><span class="state">部分完成</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>滚动跨越 128 个驻留项后持续显示，坏源、快速来回、来源替换和多视图下保持预算。</dd>
+      <dt>范围与限制</dt><dd>虚拟屏幕和软件绘制，不能据此推断显卡占用。</dd>
+      <dt>下一步</dt><dd>在移动端和原生 GPU 测内存上界、纹理恢复及跨屏尺寸。</dd>
+      <dt>功能与平台</dt><dd>FTR-SCN-002 · 六端</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M4-UX" class="ready" data-tags="all open ready" data-status="待开发">
+    <summary><span class="key">M4-UX</span><b>交互、视觉与无障碍</b><span class="priority P2">P2</span><span class="state">待开发</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>真实 Host 多尺寸、键盘指针、辅助功能及视觉回归</dd>
+      <dt>范围与限制</dt><dd>设备差异需实测</dd>
+      <dt>下一步</dt><dd>按主业务流程逐项验证</dd>
+      <dt>功能与平台</dt><dd>FTR-UIK-008 · Linux, Windows, macOS, Android, iOS, Web</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M5-OWNERSHIP" class="ready" data-tags="all open ready" data-status="待验证">
+    <summary><span class="key">M5-OWNERSHIP</span><b>临时访问文件清理保护</b><span class="priority P1">P1</span><span class="state">待验证</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>替换内容相同的就绪与访问文件，重启和退出后都不误删。</dd>
+      <dt>范围与限制</dt><dd>共享实现需桌面平台复验。</dd>
+      <dt>下一步</dt><dd>运行九项真实目录服务测试并复查 Windows 句柄。</dd>
+      <dt>功能与平台</dt><dd>FTR-ECO-005 · Linux、Windows、macOS</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M0-MAP" class="ready" data-tags="all open ready" data-status="部分完成">
+    <summary><span class="key">M0-MAP</span><b>追溯与文档纠偏</b><span class="priority P2">P2</span><span class="state">部分完成</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>四个直接依赖、缺失 README、构建与开发入口可反查</dd>
+      <dt>范围与限制</dt><dd>区分旧证据与现行状态</dd>
+      <dt>下一步</dt><dd>补齐控制协议及六个内置服务的入口说明</dd>
+      <dt>功能与平台</dt><dd>FTR-IFC-006 · Linux, Windows, macOS, Android, iOS, Web</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M3-NODE" class="ready" data-tags="all open ready" data-status="部分完成">
+    <summary><span class="key">M3-NODE</span><b>Linux Node 兼容台账和分阶段交付</b><span class="priority P1">P1</span><span class="state">部分完成</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>API 来源、状态、测试、权限和跨端差异逐项可查。</dd>
+      <dt>范围与限制</dt><dd>版本清单和产物一致不能证明每个内置模块实现。</dd>
+      <dt>下一步</dt><dd>对照 #59、#175 与 Rune 的 API 台账、官方样本和锁文件，先复核权限、生命周期及宿主接入。按同一提交分别验证原生与 Web，保留待核的行为差异。</dd>
+      <dt>功能与平台</dt><dd>FTR-FRM-010 · 六端</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M3-TOOLS" class="ready" data-tags="all open ready decision" data-status="部分完成">
+    <summary><span class="key">M3-TOOLS</span><b>测试 SDK、CLI、MCP 与调试接口一致性</b><span class="priority P2">P2</span><span class="state">部分完成</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>已安装 SDK 通过类型、控制、观察和错误回执测试</dd>
+      <dt>范围与限制</dt><dd>暂停、源码级调试与离线回放需单独证明</dd>
+      <dt>下一步</dt><dd>对齐 Capture、Golden 和 MCP、公开 SDK 的输出失败与来源。</dd>
+      <dt>功能与平台</dt><dd>FTR-IFC-004 · Linux, Web Preview</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+      <dt>历史决策</dt><dd>前次存档列为待评估。需结合新证据重新审议，未沿用授权。</dd>
+    </dl>
+  </details>
+  <details id="M5-SERVER" class="ready" data-tags="all open ready decision" data-status="待分析">
+    <summary><span class="key">M5-SERVER</span><b>统一服务端提案与已实现分发链核对</b><span class="priority P2">P2</span><span class="state">待分析</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>给出功能差异和迁移决策，验证受控环境客户端与服务端。</dd>
+      <dt>范围与限制</dt><dd>草案未合并，不预设正式部署方式。</dd>
+      <dt>下一步</dt><dd>复用已验证的发布链。</dd>
+      <dt>功能与平台</dt><dd>FTR-ECO-005 · 六端</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+      <dt>历史决策</dt><dd>前次存档列为待评估。需结合新证据重新审议，未沿用授权。</dd>
+    </dl>
+  </details>
+  <details id="M1-RUNE-MOTION-RFC" class="ready" data-tags="all open ready decision" data-status="待分析">
+    <summary><span class="key">M1-RUNE-MOTION-RFC</span><b>评估 Rune Motion 候选方案</b><span class="priority P5">P5</span><span class="state">待分析</span><span class="hint">可启动</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>独立实验在一致硬件、代码与输入上可重复，确认语义和资源差异，按正式决策决定是否迁移。</dd>
+      <dt>范围与限制</dt><dd>草案尚未定案，不引入第二套产品路径。</dd>
+      <dt>下一步</dt><dd>跟踪评审和固定版本 API，仅在隔离实验核实。</dd>
+      <dt>功能与平台</dt><dd>FTR-SCN-005 · 六端</dd>
+      <dt>直接待办</dt><dd>无</dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+      <dt>历史决策</dt><dd>前次存档列为待评估。需结合新证据重新审议，未沿用授权。</dd>
+    </dl>
+  </details>
+  <details id="M1-BEHAVIOR" class="deps" data-tags="all open deps p0" data-status="部分完成">
+    <summary><span class="key">M1-BEHAVIOR</span><b>基础控件行为、焦点与输入规范</b><span class="priority P0">P0</span><span class="state">部分完成</span><span class="hint">等 2 项</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>每类控件都有行为用例，真实鼠标、键盘、输入法测试与浏览器对照。</dd>
+      <dt>范围与限制</dt><dd>触控真机另验。</dd>
+      <dt>下一步</dt><dd>在新版本中核对真实删除/恢复、触摸、输入法和键盘路径。</dd>
+      <dt>功能与平台</dt><dd>FTR-UIK-008 · 六端</dd>
+      <dt>直接待办</dt><dd><a class="ref" href="#M1-SCROLL">M1-SCROLL</a> <a class="ref" href="#M1-UI-TEXT">M1-UI-TEXT</a></dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M1-DECK" class="deps" data-tags="all open deps p0" data-status="部分完成">
+    <summary><span class="key">M1-DECK</span><b>切换外观导致原生工作区冻结</b><span class="priority P0">P0</span><span class="state">部分完成</span><span class="hint">等 2 项</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>双栏和标准视图来回切换、导航、重启，失效事件被拒绝</dd>
+      <dt>范围与限制</dt><dd>移动端另验 旧宿主结果只作历史对照，需在 Rune 重新验收。</dd>
+      <dt>下一步</dt><dd>延长多应用持续运行并在发行版验证双应用交替安装与权限。</dd>
+      <dt>功能与平台</dt><dd>FTR-ECO-002 · Linux, Windows, macOS, Android, iOS</dd>
+      <dt>直接待办</dt><dd><a class="ref" href="#M1-RUNE">M1-RUNE</a> <a class="ref" href="#M1-SHELL">M1-SHELL</a></dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M1-DESKTOP" class="deps" data-tags="all open deps p0" data-status="部分完成">
+    <summary><span class="key">M1-DESKTOP</span><b>Linux 正式桌面入口与安装包</b><span class="priority P0">P0</span><span class="state">部分完成</span><span class="hint">等 2 项</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>离开仓库安装启动，鼠标完成保存、退出重启、升级卸载并保留用户文件</dd>
+      <dt>范围与限制</dt><dd>Debian 13 x86_64 隔离根，Xvfb 和嵌套 Sway 软件呈现。系统包原位升级和物理桌面待验。</dd>
+      <dt>下一步</dt><dd>先核验隔离缓存重建的 ELF 与两种安装包，再验证旧版至新版的系统包升级、回退和断电恢复，复查已有用户的文件、应用和权限。</dd>
+      <dt>功能与平台</dt><dd>FTR-PLT-001 · Linux</dd>
+      <dt>直接待办</dt><dd><a class="ref" href="#M1-RUNE">M1-RUNE</a> <a class="ref" href="#M1-SHELL">M1-SHELL</a></dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M1-EVENTS" class="deps" data-tags="all open deps p0" data-status="部分完成">
+    <summary><span class="key">M1-EVENTS</span><b>受控输入、真实点击与过时请求</b><span class="priority P0">P0</span><span class="state">部分完成</span><span class="hint">等 1 项</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>同一源码真实窗口连续键入、保存和重启恢复。过时请求无副作用。</dd>
+      <dt>范围与限制</dt><dd>模态层遮挡时的输入回执和并发重载仍需复验。</dd>
+      <dt>下一步</dt><dd>核对 Inspector 阻塞时的回执、重新挂载和输入所有权。</dd>
+      <dt>功能与平台</dt><dd>FTR-INP-001 · Linux / Web Preview</dd>
+      <dt>直接待办</dt><dd><a class="ref" href="#M1-RUNE">M1-RUNE</a></dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M1-ORDERLY" class="deps" data-tags="all open deps p0" data-status="部分完成">
+    <summary><span class="key">M1-ORDERLY</span><b>正常退出和试用版本回收</b><span class="priority P0">P0</span><span class="state">部分完成</span><span class="hint">等 1 项</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>多次关窗退出、重启和失败试用均不残留进程、污染数据或锁死</dd>
+      <dt>范围与限制</dt><dd>旧 ELF 退出码为 0 不证明资源正常析构。</dd>
+      <dt>下一步</dt><dd>在发行包复核用户提前关闭、持久化失败与异常恢复。</dd>
+      <dt>功能与平台</dt><dd>FTR-PLT-001 · Linux、macOS、Windows</dd>
+      <dt>直接待办</dt><dd><a class="ref" href="#M1-RUNE">M1-RUNE</a></dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M2-RELOAD" class="deps" data-tags="all open deps p0" data-status="部分完成">
+    <summary><span class="key">M2-RELOAD</span><b>签名工作台热重载后未绘制</b><span class="priority P0">P0</span><span class="state">部分完成</span><span class="hint">等 1 项</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>正常与受压切换后每次都有对应的新帧或明确失败且可恢复</dd>
+      <dt>范围与限制</dt><dd>另有编译期间历史 1.2 秒和 5 秒失效回执，尚须重跑原负荷。</dd>
+      <dt>下一步</dt><dd>在锁定构建上重跑高负荷、多代、错代和失败恢复。</dd>
+      <dt>功能与平台</dt><dd>FTR-DEV-010 · Linux + Web Preview</dd>
+      <dt>直接待办</dt><dd><a class="ref" href="#M1-RUNE">M1-RUNE</a></dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M1-INPUT" class="deps" data-tags="all open deps p0" data-status="部分完成">
+    <summary><span class="key">M1-INPUT</span><b>窗口、输入与中文</b><span class="priority P0">P0</span><span class="state">部分完成</span><span class="hint">等 1 项</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>原生键盘鼠标、CJK 输入和小窗口下的状态、几何、重绘一致</dd>
+      <dt>范围与限制</dt><dd>高 DPI、Wayland 组合输入与多语言键盘仍需验证。</dd>
+      <dt>下一步</dt><dd>核对键盘命令、次键、连续撤销和两端预编辑文字的可见性，复测 Wayland 与不同输入法。</dd>
+      <dt>功能与平台</dt><dd>FTR-INP-001 · Linux</dd>
+      <dt>直接待办</dt><dd><a class="ref" href="#M1-RUNE">M1-RUNE</a></dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M1-STARTUP" class="deps" data-tags="all open deps p0" data-status="部分完成">
+    <summary><span class="key">M1-STARTUP</span><b>高负荷下窗口启动失败</b><span class="priority P0">P0</span><span class="state">部分完成</span><span class="hint">等 1 项</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>并发编译下重复冷启动和操作无超时，脚本超限仍终止且可恢复</dd>
+      <dt>范围与限制</dt><dd>新摘要优化未证明能消除早期 3 秒 JS 超时。高负载调试回放超过响应门槛，未完成发行业务验收。</dd>
+      <dt>下一步</dt><dd>以锁定版本复测争用单核和空闲 Release，检查首帧及首次可交互尾延时。</dd>
+      <dt>功能与平台</dt><dd>FTR-FRM-010 · Linux，联检其他原生端</dd>
+      <dt>直接待办</dt><dd><a class="ref" href="#M1-RUNE">M1-RUNE</a></dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M7-RELEASE" class="deps" data-tags="all open deps" data-status="开发中">
+    <summary><span class="key">M7-RELEASE</span><b>Linux 生产验收与运维</b><span class="priority P1">P1</span><span class="state">开发中</span><span class="hint">等 15 项 · 解锁 5</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>实测首帧、交互、内存、CPU、压力、多应用和长期数据恢复；无 P0</dd>
+      <dt>范围与限制</dt><dd>硬件呈现与多发行版需目标环境</dd>
+      <dt>下一步</dt><dd>重建干净环境与宿主包升级基线，测实体设备首帧、输入、音频、内存与长期负载。</dd>
+      <dt>功能与平台</dt><dd>FTR-PLT-001 · Linux</dd>
+      <dt>直接待办</dt><dd><a class="ref" href="#M6-E2E">M6-E2E</a> <a class="ref" href="#M1-INPUT">M1-INPUT</a> <a class="ref" href="#M1-SECRETS">M1-SECRETS</a> <a class="ref" href="#M1-CI">M1-CI</a> <a class="ref" href="#M4-MEDIA">M4-MEDIA</a> <a class="ref" href="#M4-UX">M4-UX</a> <a class="ref" href="#M1-STARTUP">M1-STARTUP</a> <a class="ref" href="#M1-SCHED">M1-SCHED</a> <a class="ref" href="#M1-WARM">M1-WARM</a> <a class="ref" href="#M1-FIND">M1-FIND</a> <a class="ref" href="#M1-CONTEXT">M1-CONTEXT</a> <a class="ref" href="#M1-IMAGE-CACHE">M1-IMAGE-CACHE</a> <a class="ref" href="#M1-PROFILE">M1-PROFILE</a> <a class="ref" href="#M4-VIDEO">M4-VIDEO</a> <a class="ref" href="#M5-OWNERSHIP">M5-OWNERSHIP</a></dd>
+      <dt>间接待办</dt><dd><a class="ref" href="#M1-BEHAVIOR">M1-BEHAVIOR</a> <a class="ref" href="#M1-CANVAS">M1-CANVAS</a> <a class="ref" href="#M1-CJK">M1-CJK</a> <a class="ref" href="#M1-DEBUG">M1-DEBUG</a> <a class="ref" href="#M1-DECK">M1-DECK</a> <a class="ref" href="#M1-DESKTOP">M1-DESKTOP</a> <a class="ref" href="#M1-EVENTS">M1-EVENTS</a> <a class="ref" href="#M1-ORDERLY">M1-ORDERLY</a> <a class="ref" href="#M1-PAINT">M1-PAINT</a> <a class="ref" href="#M1-REMOUNT">M1-REMOUNT</a> <a class="ref" href="#M1-RUNE">M1-RUNE</a> <a class="ref" href="#M1-SAVE">M1-SAVE</a> <a class="ref" href="#M1-SCROLL">M1-SCROLL</a> <a class="ref" href="#M1-SELECTION">M1-SELECTION</a> <a class="ref" href="#M1-SHELL">M1-SHELL</a> <a class="ref" href="#M1-SPACES">M1-SPACES</a> <a class="ref" href="#M1-UI-TEXT">M1-UI-TEXT</a> <a class="ref" href="#M2-BOOT">M2-BOOT</a> <a class="ref" href="#M2-EDIT">M2-EDIT</a> <a class="ref" href="#M2-MAPS">M2-MAPS</a> <a class="ref" href="#M2-RELOAD">M2-RELOAD</a> <a class="ref" href="#M2-SESSIONS">M2-SESSIONS</a> <a class="ref" href="#M2-WORKER">M2-WORKER</a> <a class="ref" href="#M3-PICKER">M3-PICKER</a> <a class="ref" href="#M3-SDK">M3-SDK</a> <a class="ref" href="#M3-STORAGE">M3-STORAGE</a> <a class="ref" href="#M4-APPS">M4-APPS</a> <a class="ref" href="#M4-SOURCE">M4-SOURCE</a> <a class="ref" href="#M5-DISCOVER">M5-DISCOVER</a> <a class="ref" href="#M5-DIST">M5-DIST</a> <a class="ref" href="#M5-MANAGER">M5-MANAGER</a> <a class="ref" href="#M5-SIGN">M5-SIGN</a></dd>
+      <dt>完成后解锁</dt><dd><a class="ref" href="#M8-WINDOWS">M8-WINDOWS</a> <a class="ref" href="#M8-MACOS">M8-MACOS</a> <a class="ref" href="#M8-ANDROID">M8-ANDROID</a> <a class="ref" href="#M8-IOS">M8-IOS</a> <a class="ref" href="#M8-WEB">M8-WEB</a></dd>
+      <dt>已验证前置</dt><dd><a class="ref" href="#M1-DISPLAY">M1-DISPLAY</a> <a class="ref" href="#M1-INSTALL">M1-INSTALL</a></dd>
+    </dl>
+  </details>
+  <details id="M3-STORAGE" class="deps" data-tags="all open deps" data-status="部分完成">
+    <summary><span class="key">M3-STORAGE</span><b>第三方私有数据与权限</b><span class="priority P1">P1</span><span class="state">部分完成</span><span class="hint">等 1 项</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>二个独立主体、更新、撤权、重启、失败恢复实测</dd>
+      <dt>范围与限制</dt><dd>Web Worker 能力单独声明</dd>
+      <dt>下一步</dt><dd>对照安装身份，测双主体、更新、失败、撤权和恢复</dd>
+      <dt>功能与平台</dt><dd>FTR-CAP-001 · Linux, Web Preview</dd>
+      <dt>直接待办</dt><dd><a class="ref" href="#M3-SDK">M3-SDK</a></dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M2-EDIT" class="deps" data-tags="all open deps" data-status="部分完成">
+    <summary><span class="key">M2-EDIT</span><b>同一独立工程预览与重载</b><span class="priority P1">P1</span><span class="state">部分完成</span><span class="hint">等 4 项</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>同项目两端改 UI 和业务、错误恢复、日志观测、保存重启</dd>
+      <dt>范围与限制</dt><dd>WASI 暂停栈不可用</dd>
+      <dt>下一步</dt><dd>补浏览器与原生持续编辑、撤销重做、项目重新打开和长会话内存实测。</dd>
+      <dt>功能与平台</dt><dd>FTR-DEV-010 · Linux, Web Preview</dd>
+      <dt>直接待办</dt><dd><a class="ref" href="#M3-SDK">M3-SDK</a> <a class="ref" href="#M2-SESSIONS">M2-SESSIONS</a> <a class="ref" href="#M2-WORKER">M2-WORKER</a> <a class="ref" href="#M1-RUNE">M1-RUNE</a></dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M4-APPS" class="deps" data-tags="all open deps" data-status="部分完成">
+    <summary><span class="key">M4-APPS</span><b>首页、设置、应用发现及多应用协作</b><span class="priority P1">P1</span><span class="state">部分完成</span><span class="hint">等 2 项</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>内置与第三方应用并行，启动切换、拒绝撤权、卸载隔离实测</dd>
+      <dt>范围与限制</dt><dd>固定组合和独立第三方流程需整合</dd>
+      <dt>下一步</dt><dd>验收全部操作和失败路径</dd>
+      <dt>功能与平台</dt><dd>FTR-ECO-002 · Linux, Windows, macOS, Android, iOS, Web</dd>
+      <dt>直接待办</dt><dd><a class="ref" href="#M1-SPACES">M1-SPACES</a> <a class="ref" href="#M3-STORAGE">M3-STORAGE</a></dd>
+      <dt>间接待办</dt><dd><a class="ref" href="#M3-SDK">M3-SDK</a></dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M5-DIST" class="deps" data-tags="all open deps" data-status="部分完成">
+    <summary><span class="key">M5-DIST</span><b>受控上传、发布与下载</b><span class="priority P1">P1</span><span class="state">部分完成</span><span class="hint">等 1 项</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>新用户发现、下载、安装、更新、失败恢复与卸载成功，拒绝错误凭据</dd>
+      <dt>范围与限制</dt><dd>受控测试，不使用生产密钥</dd>
+      <dt>下一步</dt><dd>验收发行服务重启、并发/网络中断、版本发布失败和归档恢复。</dd>
+      <dt>功能与平台</dt><dd>FTR-ECO-005 · Linux</dd>
+      <dt>直接待办</dt><dd><a class="ref" href="#M5-SIGN">M5-SIGN</a></dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M5-MANAGER" class="deps" data-tags="all open deps" data-status="部分完成">
+    <summary><span class="key">M5-MANAGER</span><b>普通用户的应用管理</b><span class="priority P1">P1</span><span class="state">部分完成</span><span class="hint">等 2 项</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>独立用户无需编辑文件或内部数据库，失败时数据保留且原因可见</dd>
+      <dt>范围与限制</dt><dd>首次确认页中文名出现短暂缺字，信任流程尚不能验收。</dd>
+      <dt>下一步</dt><dd>补字体冷启动、无开发路径环境及发行包回归。</dd>
+      <dt>功能与平台</dt><dd>FTR-ECO-005 · Linux</dd>
+      <dt>直接待办</dt><dd><a class="ref" href="#M5-SIGN">M5-SIGN</a> <a class="ref" href="#M1-CJK">M1-CJK</a></dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+      <dt>已验证前置</dt><dd><a class="ref" href="#M5-REVIEW">M5-REVIEW</a> <a class="ref" href="#M5-CATALOG">M5-CATALOG</a></dd>
+    </dl>
+  </details>
+  <details id="M1-SCHED" class="deps" data-tags="all open deps" data-status="开发中">
+    <summary><span class="key">M1-SCHED</span><b>多应用并发调度与响应性</b><span class="priority P1">P1</span><span class="state">开发中</span><span class="hint">等 1 项</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>真实多窗口同步输入与事件传递，记录尾延时、CPU、内存、回收与异常。</dd>
+      <dt>范围与限制</dt><dd>需在新渲染路径复跑。</dd>
+      <dt>下一步</dt><dd>先验证断连与重入，再比较串行和多应用尾延时。</dd>
+      <dt>功能与平台</dt><dd>FTR-DEV-001 · 六端</dd>
+      <dt>直接待办</dt><dd><a class="ref" href="#M1-RUNE">M1-RUNE</a></dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M1-WARM" class="deps" data-tags="all open deps" data-status="开发中">
+    <summary><span class="key">M1-WARM</span><b>SpiderMonkey 冷热启动与缓存研究</b><span class="priority P1">P1</span><span class="state">开发中</span><span class="hint">等 1 项</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>相同源码、设备和负载下报告冷、热启动及退化和回退。</dd>
+      <dt>范围与限制</dt><dd>实验收益需测量。</dd>
+      <dt>下一步</dt><dd>固定源码、进程及 CPU 比较调试器空闲成本和冷暖启动，联动 M1-STARTUP。</dd>
+      <dt>功能与平台</dt><dd>FTR-FRM-010 · 六端</dd>
+      <dt>直接待办</dt><dd><a class="ref" href="#M1-RUNE">M1-RUNE</a></dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M4-MEDIA" class="deps" data-tags="all open deps" data-status="部分完成">
+    <summary><span class="key">M4-MEDIA</span><b>图片、图书、播放和字幕</b><span class="priority P1">P1</span><span class="state">部分完成</span><span class="hint">等 2 项</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>导出 MIME 和内容、书签与摘录、实际播放和失败反馈</dd>
+      <dt>范围与限制</dt><dd>当前状态按钮不足以证明解码</dd>
+      <dt>下一步</dt><dd>分别按宿主验证受控媒体导入、解码、回执、字幕、保存与回收。</dd>
+      <dt>功能与平台</dt><dd>FTR-ECO-002 · 六端</dd>
+      <dt>直接待办</dt><dd><a class="ref" href="#M1-SELECTION">M1-SELECTION</a> <a class="ref" href="#M4-VIDEO">M4-VIDEO</a></dd>
+      <dt>间接待办</dt><dd>无</dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M6-E2E" class="deps" data-tags="all open deps" data-status="部分完成">
+    <summary><span class="key">M6-E2E</span><b>第三方完整业务闭环</b><span class="priority P1">P1</span><span class="state">部分完成</span><span class="hint">等 23 项</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>A–F 全部业务、异常、签名回退与数据恢复必须真实完成</dd>
+      <dt>范围与限制</dt><dd>本地测试签名、回环服务。两名接收者独立，失败版本由 CLI 验证。非公网或六端验收。</dd>
+      <dt>下一步</dt><dd>用正式安装版复测开发到分发全程，覆盖桌面重装、离线、网络中断、安装权限变化及宿主跨版本升级，核对场景 A–F。</dd>
+      <dt>功能与平台</dt><dd>FTR-ECO-002 · Linux, Web Preview</dd>
+      <dt>直接待办</dt><dd><a class="ref" href="#M1-DESKTOP">M1-DESKTOP</a> <a class="ref" href="#M1-DECK">M1-DECK</a> <a class="ref" href="#M1-SAVE">M1-SAVE</a> <a class="ref" href="#M2-EDIT">M2-EDIT</a> <a class="ref" href="#M3-STORAGE">M3-STORAGE</a> <a class="ref" href="#M4-APPS">M4-APPS</a> <a class="ref" href="#M5-DIST">M5-DIST</a> <a class="ref" href="#M5-MANAGER">M5-MANAGER</a> <a class="ref" href="#M2-MAPS">M2-MAPS</a> <a class="ref" href="#M1-BEHAVIOR">M1-BEHAVIOR</a> <a class="ref" href="#M1-PAINT">M1-PAINT</a> <a class="ref" href="#M1-EVENTS">M1-EVENTS</a> <a class="ref" href="#M1-ORDERLY">M1-ORDERLY</a> <a class="ref" href="#M2-RELOAD">M2-RELOAD</a> <a class="ref" href="#M1-DEBUG">M1-DEBUG</a> <a class="ref" href="#M2-BOOT">M2-BOOT</a> <a class="ref" href="#M1-REMOUNT">M1-REMOUNT</a> <a class="ref" href="#M1-CANVAS">M1-CANVAS</a> <a class="ref" href="#M1-CJK">M1-CJK</a> <a class="ref" href="#M1-SCROLL">M1-SCROLL</a> <a class="ref" href="#M5-DISCOVER">M5-DISCOVER</a> <a class="ref" href="#M3-PICKER">M3-PICKER</a> <a class="ref" href="#M4-SOURCE">M4-SOURCE</a></dd>
+      <dt>间接待办</dt><dd><a class="ref" href="#M1-RUNE">M1-RUNE</a> <a class="ref" href="#M1-SHELL">M1-SHELL</a> <a class="ref" href="#M1-SPACES">M1-SPACES</a> <a class="ref" href="#M1-UI-TEXT">M1-UI-TEXT</a> <a class="ref" href="#M2-SESSIONS">M2-SESSIONS</a> <a class="ref" href="#M2-WORKER">M2-WORKER</a> <a class="ref" href="#M3-SDK">M3-SDK</a> <a class="ref" href="#M5-SIGN">M5-SIGN</a></dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+      <dt>已验证前置</dt><dd><a class="ref" href="#M1-SCOPE">M1-SCOPE</a> <a class="ref" href="#M5-TRIAL">M5-TRIAL</a> <a class="ref" href="#M5-REPAIR">M5-REPAIR</a> <a class="ref" href="#M5-CATALOG">M5-CATALOG</a> <a class="ref" href="#M1-CPU-BLUR">M1-CPU-BLUR</a></dd>
+    </dl>
+  </details>
+  <details id="M8-ANDROID" class="deps" data-tags="all open deps" data-status="已阻塞">
+    <summary><span class="key">M8-ANDROID</span><b>Android 生产交付</b><span class="priority P2">P2</span><span class="state">已阻塞</span><span class="hint">等 1 项</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>在目标系统上完成正式包和独立 A–F 验收</dd>
+      <dt>范围与限制</dt><dd>当前 Linux 环境未验证该目标正式系统与设备，模拟与 CI 不能代替</dd>
+      <dt>下一步</dt><dd>Linux 验收后逐个平台实测</dd>
+      <dt>功能与平台</dt><dd>FTR-PLT-003 · Android</dd>
+      <dt>直接待办</dt><dd><a class="ref" href="#M7-RELEASE">M7-RELEASE</a></dd>
+      <dt>间接待办</dt><dd><a class="ref" href="#M1-BEHAVIOR">M1-BEHAVIOR</a> <a class="ref" href="#M1-CANVAS">M1-CANVAS</a> <a class="ref" href="#M1-CI">M1-CI</a> <a class="ref" href="#M1-CJK">M1-CJK</a> <a class="ref" href="#M1-CONTEXT">M1-CONTEXT</a> <a class="ref" href="#M1-DEBUG">M1-DEBUG</a> <a class="ref" href="#M1-DECK">M1-DECK</a> <a class="ref" href="#M1-DESKTOP">M1-DESKTOP</a> <a class="ref" href="#M1-EVENTS">M1-EVENTS</a> <a class="ref" href="#M1-FIND">M1-FIND</a> <a class="ref" href="#M1-IMAGE-CACHE">M1-IMAGE-CACHE</a> <a class="ref" href="#M1-INPUT">M1-INPUT</a> <a class="ref" href="#M1-ORDERLY">M1-ORDERLY</a> <a class="ref" href="#M1-PAINT">M1-PAINT</a> <a class="ref" href="#M1-PROFILE">M1-PROFILE</a> <a class="ref" href="#M1-REMOUNT">M1-REMOUNT</a> <a class="ref" href="#M1-RUNE">M1-RUNE</a> <a class="ref" href="#M1-SAVE">M1-SAVE</a> <a class="ref" href="#M1-SCHED">M1-SCHED</a> <a class="ref" href="#M1-SCROLL">M1-SCROLL</a> <a class="ref" href="#M1-SECRETS">M1-SECRETS</a> <a class="ref" href="#M1-SELECTION">M1-SELECTION</a> <a class="ref" href="#M1-SHELL">M1-SHELL</a> <a class="ref" href="#M1-SPACES">M1-SPACES</a> <a class="ref" href="#M1-STARTUP">M1-STARTUP</a> <a class="ref" href="#M1-UI-TEXT">M1-UI-TEXT</a> <a class="ref" href="#M1-WARM">M1-WARM</a> <a class="ref" href="#M2-BOOT">M2-BOOT</a> <a class="ref" href="#M2-EDIT">M2-EDIT</a> <a class="ref" href="#M2-MAPS">M2-MAPS</a> <a class="ref" href="#M2-RELOAD">M2-RELOAD</a> <a class="ref" href="#M2-SESSIONS">M2-SESSIONS</a> <a class="ref" href="#M2-WORKER">M2-WORKER</a> <a class="ref" href="#M3-PICKER">M3-PICKER</a> <a class="ref" href="#M3-SDK">M3-SDK</a> <a class="ref" href="#M3-STORAGE">M3-STORAGE</a> <a class="ref" href="#M4-APPS">M4-APPS</a> <a class="ref" href="#M4-MEDIA">M4-MEDIA</a> <a class="ref" href="#M4-SOURCE">M4-SOURCE</a> <a class="ref" href="#M4-UX">M4-UX</a> <a class="ref" href="#M4-VIDEO">M4-VIDEO</a> <a class="ref" href="#M5-DISCOVER">M5-DISCOVER</a> <a class="ref" href="#M5-DIST">M5-DIST</a> <a class="ref" href="#M5-MANAGER">M5-MANAGER</a> <a class="ref" href="#M5-OWNERSHIP">M5-OWNERSHIP</a> <a class="ref" href="#M5-SIGN">M5-SIGN</a> <a class="ref" href="#M6-E2E">M6-E2E</a></dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M8-IOS" class="deps" data-tags="all open deps" data-status="已阻塞">
+    <summary><span class="key">M8-IOS</span><b>iOS 生产交付</b><span class="priority P2">P2</span><span class="state">已阻塞</span><span class="hint">等 1 项</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>在目标系统上完成正式包和独立 A–F 验收</dd>
+      <dt>范围与限制</dt><dd>当前 Linux 环境未验证该目标正式系统与设备，模拟与 CI 不能代替</dd>
+      <dt>下一步</dt><dd>Linux 验收后逐个平台实测</dd>
+      <dt>功能与平台</dt><dd>FTR-PLT-002 · iOS</dd>
+      <dt>直接待办</dt><dd><a class="ref" href="#M7-RELEASE">M7-RELEASE</a></dd>
+      <dt>间接待办</dt><dd><a class="ref" href="#M1-BEHAVIOR">M1-BEHAVIOR</a> <a class="ref" href="#M1-CANVAS">M1-CANVAS</a> <a class="ref" href="#M1-CI">M1-CI</a> <a class="ref" href="#M1-CJK">M1-CJK</a> <a class="ref" href="#M1-CONTEXT">M1-CONTEXT</a> <a class="ref" href="#M1-DEBUG">M1-DEBUG</a> <a class="ref" href="#M1-DECK">M1-DECK</a> <a class="ref" href="#M1-DESKTOP">M1-DESKTOP</a> <a class="ref" href="#M1-EVENTS">M1-EVENTS</a> <a class="ref" href="#M1-FIND">M1-FIND</a> <a class="ref" href="#M1-IMAGE-CACHE">M1-IMAGE-CACHE</a> <a class="ref" href="#M1-INPUT">M1-INPUT</a> <a class="ref" href="#M1-ORDERLY">M1-ORDERLY</a> <a class="ref" href="#M1-PAINT">M1-PAINT</a> <a class="ref" href="#M1-PROFILE">M1-PROFILE</a> <a class="ref" href="#M1-REMOUNT">M1-REMOUNT</a> <a class="ref" href="#M1-RUNE">M1-RUNE</a> <a class="ref" href="#M1-SAVE">M1-SAVE</a> <a class="ref" href="#M1-SCHED">M1-SCHED</a> <a class="ref" href="#M1-SCROLL">M1-SCROLL</a> <a class="ref" href="#M1-SECRETS">M1-SECRETS</a> <a class="ref" href="#M1-SELECTION">M1-SELECTION</a> <a class="ref" href="#M1-SHELL">M1-SHELL</a> <a class="ref" href="#M1-SPACES">M1-SPACES</a> <a class="ref" href="#M1-STARTUP">M1-STARTUP</a> <a class="ref" href="#M1-UI-TEXT">M1-UI-TEXT</a> <a class="ref" href="#M1-WARM">M1-WARM</a> <a class="ref" href="#M2-BOOT">M2-BOOT</a> <a class="ref" href="#M2-EDIT">M2-EDIT</a> <a class="ref" href="#M2-MAPS">M2-MAPS</a> <a class="ref" href="#M2-RELOAD">M2-RELOAD</a> <a class="ref" href="#M2-SESSIONS">M2-SESSIONS</a> <a class="ref" href="#M2-WORKER">M2-WORKER</a> <a class="ref" href="#M3-PICKER">M3-PICKER</a> <a class="ref" href="#M3-SDK">M3-SDK</a> <a class="ref" href="#M3-STORAGE">M3-STORAGE</a> <a class="ref" href="#M4-APPS">M4-APPS</a> <a class="ref" href="#M4-MEDIA">M4-MEDIA</a> <a class="ref" href="#M4-SOURCE">M4-SOURCE</a> <a class="ref" href="#M4-UX">M4-UX</a> <a class="ref" href="#M4-VIDEO">M4-VIDEO</a> <a class="ref" href="#M5-DISCOVER">M5-DISCOVER</a> <a class="ref" href="#M5-DIST">M5-DIST</a> <a class="ref" href="#M5-MANAGER">M5-MANAGER</a> <a class="ref" href="#M5-OWNERSHIP">M5-OWNERSHIP</a> <a class="ref" href="#M5-SIGN">M5-SIGN</a> <a class="ref" href="#M6-E2E">M6-E2E</a></dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M8-MACOS" class="deps" data-tags="all open deps" data-status="已阻塞">
+    <summary><span class="key">M8-MACOS</span><b>macOS 生产交付</b><span class="priority P2">P2</span><span class="state">已阻塞</span><span class="hint">等 1 项</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>在目标系统上完成正式包和独立 A–F 验收</dd>
+      <dt>范围与限制</dt><dd>当前 Linux 环境未验证该目标正式系统与设备，模拟与 CI 不能代替</dd>
+      <dt>下一步</dt><dd>Linux 验收后逐个平台实测</dd>
+      <dt>功能与平台</dt><dd>FTR-PLT-002 · macOS</dd>
+      <dt>直接待办</dt><dd><a class="ref" href="#M7-RELEASE">M7-RELEASE</a></dd>
+      <dt>间接待办</dt><dd><a class="ref" href="#M1-BEHAVIOR">M1-BEHAVIOR</a> <a class="ref" href="#M1-CANVAS">M1-CANVAS</a> <a class="ref" href="#M1-CI">M1-CI</a> <a class="ref" href="#M1-CJK">M1-CJK</a> <a class="ref" href="#M1-CONTEXT">M1-CONTEXT</a> <a class="ref" href="#M1-DEBUG">M1-DEBUG</a> <a class="ref" href="#M1-DECK">M1-DECK</a> <a class="ref" href="#M1-DESKTOP">M1-DESKTOP</a> <a class="ref" href="#M1-EVENTS">M1-EVENTS</a> <a class="ref" href="#M1-FIND">M1-FIND</a> <a class="ref" href="#M1-IMAGE-CACHE">M1-IMAGE-CACHE</a> <a class="ref" href="#M1-INPUT">M1-INPUT</a> <a class="ref" href="#M1-ORDERLY">M1-ORDERLY</a> <a class="ref" href="#M1-PAINT">M1-PAINT</a> <a class="ref" href="#M1-PROFILE">M1-PROFILE</a> <a class="ref" href="#M1-REMOUNT">M1-REMOUNT</a> <a class="ref" href="#M1-RUNE">M1-RUNE</a> <a class="ref" href="#M1-SAVE">M1-SAVE</a> <a class="ref" href="#M1-SCHED">M1-SCHED</a> <a class="ref" href="#M1-SCROLL">M1-SCROLL</a> <a class="ref" href="#M1-SECRETS">M1-SECRETS</a> <a class="ref" href="#M1-SELECTION">M1-SELECTION</a> <a class="ref" href="#M1-SHELL">M1-SHELL</a> <a class="ref" href="#M1-SPACES">M1-SPACES</a> <a class="ref" href="#M1-STARTUP">M1-STARTUP</a> <a class="ref" href="#M1-UI-TEXT">M1-UI-TEXT</a> <a class="ref" href="#M1-WARM">M1-WARM</a> <a class="ref" href="#M2-BOOT">M2-BOOT</a> <a class="ref" href="#M2-EDIT">M2-EDIT</a> <a class="ref" href="#M2-MAPS">M2-MAPS</a> <a class="ref" href="#M2-RELOAD">M2-RELOAD</a> <a class="ref" href="#M2-SESSIONS">M2-SESSIONS</a> <a class="ref" href="#M2-WORKER">M2-WORKER</a> <a class="ref" href="#M3-PICKER">M3-PICKER</a> <a class="ref" href="#M3-SDK">M3-SDK</a> <a class="ref" href="#M3-STORAGE">M3-STORAGE</a> <a class="ref" href="#M4-APPS">M4-APPS</a> <a class="ref" href="#M4-MEDIA">M4-MEDIA</a> <a class="ref" href="#M4-SOURCE">M4-SOURCE</a> <a class="ref" href="#M4-UX">M4-UX</a> <a class="ref" href="#M4-VIDEO">M4-VIDEO</a> <a class="ref" href="#M5-DISCOVER">M5-DISCOVER</a> <a class="ref" href="#M5-DIST">M5-DIST</a> <a class="ref" href="#M5-MANAGER">M5-MANAGER</a> <a class="ref" href="#M5-OWNERSHIP">M5-OWNERSHIP</a> <a class="ref" href="#M5-SIGN">M5-SIGN</a> <a class="ref" href="#M6-E2E">M6-E2E</a></dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M8-WEB" class="deps" data-tags="all open deps" data-status="待验证">
+    <summary><span class="key">M8-WEB</span><b>Web 生产交付</b><span class="priority P2">P2</span><span class="state">待验证</span><span class="hint">等 1 项</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>在目标系统上完成正式包和独立 A–F 验收</dd>
+      <dt>范围与限制</dt><dd>本地回环和隔离测试配置。WebKit 以停服和响应来源核验，未通过模拟断网。未覆盖独立 HTTPS 部署、设备和完整 A–F 验收。</dd>
+      <dt>下一步</dt><dd>在正式发行环境验收部署、权限、存储恢复及性能。</dd>
+      <dt>功能与平台</dt><dd>FTR-PLT-001 · Web</dd>
+      <dt>直接待办</dt><dd><a class="ref" href="#M7-RELEASE">M7-RELEASE</a></dd>
+      <dt>间接待办</dt><dd><a class="ref" href="#M1-BEHAVIOR">M1-BEHAVIOR</a> <a class="ref" href="#M1-CANVAS">M1-CANVAS</a> <a class="ref" href="#M1-CI">M1-CI</a> <a class="ref" href="#M1-CJK">M1-CJK</a> <a class="ref" href="#M1-CONTEXT">M1-CONTEXT</a> <a class="ref" href="#M1-DEBUG">M1-DEBUG</a> <a class="ref" href="#M1-DECK">M1-DECK</a> <a class="ref" href="#M1-DESKTOP">M1-DESKTOP</a> <a class="ref" href="#M1-EVENTS">M1-EVENTS</a> <a class="ref" href="#M1-FIND">M1-FIND</a> <a class="ref" href="#M1-IMAGE-CACHE">M1-IMAGE-CACHE</a> <a class="ref" href="#M1-INPUT">M1-INPUT</a> <a class="ref" href="#M1-ORDERLY">M1-ORDERLY</a> <a class="ref" href="#M1-PAINT">M1-PAINT</a> <a class="ref" href="#M1-PROFILE">M1-PROFILE</a> <a class="ref" href="#M1-REMOUNT">M1-REMOUNT</a> <a class="ref" href="#M1-RUNE">M1-RUNE</a> <a class="ref" href="#M1-SAVE">M1-SAVE</a> <a class="ref" href="#M1-SCHED">M1-SCHED</a> <a class="ref" href="#M1-SCROLL">M1-SCROLL</a> <a class="ref" href="#M1-SECRETS">M1-SECRETS</a> <a class="ref" href="#M1-SELECTION">M1-SELECTION</a> <a class="ref" href="#M1-SHELL">M1-SHELL</a> <a class="ref" href="#M1-SPACES">M1-SPACES</a> <a class="ref" href="#M1-STARTUP">M1-STARTUP</a> <a class="ref" href="#M1-UI-TEXT">M1-UI-TEXT</a> <a class="ref" href="#M1-WARM">M1-WARM</a> <a class="ref" href="#M2-BOOT">M2-BOOT</a> <a class="ref" href="#M2-EDIT">M2-EDIT</a> <a class="ref" href="#M2-MAPS">M2-MAPS</a> <a class="ref" href="#M2-RELOAD">M2-RELOAD</a> <a class="ref" href="#M2-SESSIONS">M2-SESSIONS</a> <a class="ref" href="#M2-WORKER">M2-WORKER</a> <a class="ref" href="#M3-PICKER">M3-PICKER</a> <a class="ref" href="#M3-SDK">M3-SDK</a> <a class="ref" href="#M3-STORAGE">M3-STORAGE</a> <a class="ref" href="#M4-APPS">M4-APPS</a> <a class="ref" href="#M4-MEDIA">M4-MEDIA</a> <a class="ref" href="#M4-SOURCE">M4-SOURCE</a> <a class="ref" href="#M4-UX">M4-UX</a> <a class="ref" href="#M4-VIDEO">M4-VIDEO</a> <a class="ref" href="#M5-DISCOVER">M5-DISCOVER</a> <a class="ref" href="#M5-DIST">M5-DIST</a> <a class="ref" href="#M5-MANAGER">M5-MANAGER</a> <a class="ref" href="#M5-OWNERSHIP">M5-OWNERSHIP</a> <a class="ref" href="#M5-SIGN">M5-SIGN</a> <a class="ref" href="#M6-E2E">M6-E2E</a></dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M8-WINDOWS" class="deps" data-tags="all open deps" data-status="已阻塞">
+    <summary><span class="key">M8-WINDOWS</span><b>Windows 生产交付</b><span class="priority P2">P2</span><span class="state">已阻塞</span><span class="hint">等 1 项</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>在目标系统上完成正式包和独立 A–F 验收</dd>
+      <dt>范围与限制</dt><dd>当前 Linux 环境未验证该目标正式系统与设备，模拟与 CI 不能代替</dd>
+      <dt>下一步</dt><dd>Linux 验收后逐个平台实测</dd>
+      <dt>功能与平台</dt><dd>FTR-PLT-002 · Windows</dd>
+      <dt>直接待办</dt><dd><a class="ref" href="#M7-RELEASE">M7-RELEASE</a></dd>
+      <dt>间接待办</dt><dd><a class="ref" href="#M1-BEHAVIOR">M1-BEHAVIOR</a> <a class="ref" href="#M1-CANVAS">M1-CANVAS</a> <a class="ref" href="#M1-CI">M1-CI</a> <a class="ref" href="#M1-CJK">M1-CJK</a> <a class="ref" href="#M1-CONTEXT">M1-CONTEXT</a> <a class="ref" href="#M1-DEBUG">M1-DEBUG</a> <a class="ref" href="#M1-DECK">M1-DECK</a> <a class="ref" href="#M1-DESKTOP">M1-DESKTOP</a> <a class="ref" href="#M1-EVENTS">M1-EVENTS</a> <a class="ref" href="#M1-FIND">M1-FIND</a> <a class="ref" href="#M1-IMAGE-CACHE">M1-IMAGE-CACHE</a> <a class="ref" href="#M1-INPUT">M1-INPUT</a> <a class="ref" href="#M1-ORDERLY">M1-ORDERLY</a> <a class="ref" href="#M1-PAINT">M1-PAINT</a> <a class="ref" href="#M1-PROFILE">M1-PROFILE</a> <a class="ref" href="#M1-REMOUNT">M1-REMOUNT</a> <a class="ref" href="#M1-RUNE">M1-RUNE</a> <a class="ref" href="#M1-SAVE">M1-SAVE</a> <a class="ref" href="#M1-SCHED">M1-SCHED</a> <a class="ref" href="#M1-SCROLL">M1-SCROLL</a> <a class="ref" href="#M1-SECRETS">M1-SECRETS</a> <a class="ref" href="#M1-SELECTION">M1-SELECTION</a> <a class="ref" href="#M1-SHELL">M1-SHELL</a> <a class="ref" href="#M1-SPACES">M1-SPACES</a> <a class="ref" href="#M1-STARTUP">M1-STARTUP</a> <a class="ref" href="#M1-UI-TEXT">M1-UI-TEXT</a> <a class="ref" href="#M1-WARM">M1-WARM</a> <a class="ref" href="#M2-BOOT">M2-BOOT</a> <a class="ref" href="#M2-EDIT">M2-EDIT</a> <a class="ref" href="#M2-MAPS">M2-MAPS</a> <a class="ref" href="#M2-RELOAD">M2-RELOAD</a> <a class="ref" href="#M2-SESSIONS">M2-SESSIONS</a> <a class="ref" href="#M2-WORKER">M2-WORKER</a> <a class="ref" href="#M3-PICKER">M3-PICKER</a> <a class="ref" href="#M3-SDK">M3-SDK</a> <a class="ref" href="#M3-STORAGE">M3-STORAGE</a> <a class="ref" href="#M4-APPS">M4-APPS</a> <a class="ref" href="#M4-MEDIA">M4-MEDIA</a> <a class="ref" href="#M4-SOURCE">M4-SOURCE</a> <a class="ref" href="#M4-UX">M4-UX</a> <a class="ref" href="#M4-VIDEO">M4-VIDEO</a> <a class="ref" href="#M5-DISCOVER">M5-DISCOVER</a> <a class="ref" href="#M5-DIST">M5-DIST</a> <a class="ref" href="#M5-MANAGER">M5-MANAGER</a> <a class="ref" href="#M5-OWNERSHIP">M5-OWNERSHIP</a> <a class="ref" href="#M5-SIGN">M5-SIGN</a> <a class="ref" href="#M6-E2E">M6-E2E</a></dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M8-PORTS" class="deps" data-tags="all open deps" data-status="部分完成">
+    <summary><span class="key">M8-PORTS</span><b>六端迁移和历史验收</b><span class="priority P1">P1</span><span class="state">部分完成</span><span class="hint">等 5 项</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>六端安装、输入与恢复证据，历史逐条核对，基准有前后数据。</dd>
+      <dt>范围与限制</dt><dd>模拟目标仅验证接口与来源，不能替代目标平台实测。</dd>
+      <dt>下一步</dt><dd>核验实际设备健康数据与权限，逐端重测。</dd>
+      <dt>功能与平台</dt><dd>FTR-PLT-001 · 六端</dd>
+      <dt>直接待办</dt><dd><a class="ref" href="#M8-WINDOWS">M8-WINDOWS</a> <a class="ref" href="#M8-MACOS">M8-MACOS</a> <a class="ref" href="#M8-ANDROID">M8-ANDROID</a> <a class="ref" href="#M8-IOS">M8-IOS</a> <a class="ref" href="#M8-WEB">M8-WEB</a></dd>
+      <dt>间接待办</dt><dd><a class="ref" href="#M1-BEHAVIOR">M1-BEHAVIOR</a> <a class="ref" href="#M1-CANVAS">M1-CANVAS</a> <a class="ref" href="#M1-CI">M1-CI</a> <a class="ref" href="#M1-CJK">M1-CJK</a> <a class="ref" href="#M1-CONTEXT">M1-CONTEXT</a> <a class="ref" href="#M1-DEBUG">M1-DEBUG</a> <a class="ref" href="#M1-DECK">M1-DECK</a> <a class="ref" href="#M1-DESKTOP">M1-DESKTOP</a> <a class="ref" href="#M1-EVENTS">M1-EVENTS</a> <a class="ref" href="#M1-FIND">M1-FIND</a> <a class="ref" href="#M1-IMAGE-CACHE">M1-IMAGE-CACHE</a> <a class="ref" href="#M1-INPUT">M1-INPUT</a> <a class="ref" href="#M1-ORDERLY">M1-ORDERLY</a> <a class="ref" href="#M1-PAINT">M1-PAINT</a> <a class="ref" href="#M1-PROFILE">M1-PROFILE</a> <a class="ref" href="#M1-REMOUNT">M1-REMOUNT</a> <a class="ref" href="#M1-RUNE">M1-RUNE</a> <a class="ref" href="#M1-SAVE">M1-SAVE</a> <a class="ref" href="#M1-SCHED">M1-SCHED</a> <a class="ref" href="#M1-SCROLL">M1-SCROLL</a> <a class="ref" href="#M1-SECRETS">M1-SECRETS</a> <a class="ref" href="#M1-SELECTION">M1-SELECTION</a> <a class="ref" href="#M1-SHELL">M1-SHELL</a> <a class="ref" href="#M1-SPACES">M1-SPACES</a> <a class="ref" href="#M1-STARTUP">M1-STARTUP</a> <a class="ref" href="#M1-UI-TEXT">M1-UI-TEXT</a> <a class="ref" href="#M1-WARM">M1-WARM</a> <a class="ref" href="#M2-BOOT">M2-BOOT</a> <a class="ref" href="#M2-EDIT">M2-EDIT</a> <a class="ref" href="#M2-MAPS">M2-MAPS</a> <a class="ref" href="#M2-RELOAD">M2-RELOAD</a> <a class="ref" href="#M2-SESSIONS">M2-SESSIONS</a> <a class="ref" href="#M2-WORKER">M2-WORKER</a> <a class="ref" href="#M3-PICKER">M3-PICKER</a> <a class="ref" href="#M3-SDK">M3-SDK</a> <a class="ref" href="#M3-STORAGE">M3-STORAGE</a> <a class="ref" href="#M4-APPS">M4-APPS</a> <a class="ref" href="#M4-MEDIA">M4-MEDIA</a> <a class="ref" href="#M4-SOURCE">M4-SOURCE</a> <a class="ref" href="#M4-UX">M4-UX</a> <a class="ref" href="#M4-VIDEO">M4-VIDEO</a> <a class="ref" href="#M5-DISCOVER">M5-DISCOVER</a> <a class="ref" href="#M5-DIST">M5-DIST</a> <a class="ref" href="#M5-MANAGER">M5-MANAGER</a> <a class="ref" href="#M5-OWNERSHIP">M5-OWNERSHIP</a> <a class="ref" href="#M5-SIGN">M5-SIGN</a> <a class="ref" href="#M6-E2E">M6-E2E</a> <a class="ref" href="#M7-RELEASE">M7-RELEASE</a></dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M9-FINAL" class="deps" data-tags="all open deps" data-status="待验证">
+    <summary><span class="key">M9-FINAL</span><b>六端独立验收与全量复审</b><span class="priority P1">P1</span><span class="state">待验证</span><span class="hint">等 13 项</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>§20 二十项均有证据；场景 A–F、各端真机和独立审查全部通过，无待解决阻塞</dd>
+      <dt>范围与限制</dt><dd>任何缺测都不能推断完成</dd>
+      <dt>下一步</dt><dd>保留最终交付物、审计和未解决限制</dd>
+      <dt>功能与平台</dt><dd>FTR-PLT-001 · Linux, Windows, macOS, Android, iOS, Web</dd>
+      <dt>直接待办</dt><dd><a class="ref" href="#M8-WINDOWS">M8-WINDOWS</a> <a class="ref" href="#M8-MACOS">M8-MACOS</a> <a class="ref" href="#M8-ANDROID">M8-ANDROID</a> <a class="ref" href="#M8-IOS">M8-IOS</a> <a class="ref" href="#M8-WEB">M8-WEB</a> <a class="ref" href="#M1-CFG">M1-CFG</a> <a class="ref" href="#M0-MAP">M0-MAP</a> <a class="ref" href="#M3-TOOLS">M3-TOOLS</a> <a class="ref" href="#M8-PORTS">M8-PORTS</a> <a class="ref" href="#M2-SM">M2-SM</a> <a class="ref" href="#M1-RECOVERY">M1-RECOVERY</a> <a class="ref" href="#M5-SERVER">M5-SERVER</a> <a class="ref" href="#M3-NODE">M3-NODE</a></dd>
+      <dt>间接待办</dt><dd><a class="ref" href="#M1-BEHAVIOR">M1-BEHAVIOR</a> <a class="ref" href="#M1-CANVAS">M1-CANVAS</a> <a class="ref" href="#M1-CI">M1-CI</a> <a class="ref" href="#M1-CJK">M1-CJK</a> <a class="ref" href="#M1-CONTEXT">M1-CONTEXT</a> <a class="ref" href="#M1-DEBUG">M1-DEBUG</a> <a class="ref" href="#M1-DECK">M1-DECK</a> <a class="ref" href="#M1-DESKTOP">M1-DESKTOP</a> <a class="ref" href="#M1-EVENTS">M1-EVENTS</a> <a class="ref" href="#M1-FIND">M1-FIND</a> <a class="ref" href="#M1-IMAGE-CACHE">M1-IMAGE-CACHE</a> <a class="ref" href="#M1-INPUT">M1-INPUT</a> <a class="ref" href="#M1-ORDERLY">M1-ORDERLY</a> <a class="ref" href="#M1-PAINT">M1-PAINT</a> <a class="ref" href="#M1-PROFILE">M1-PROFILE</a> <a class="ref" href="#M1-REMOUNT">M1-REMOUNT</a> <a class="ref" href="#M1-RUNE">M1-RUNE</a> <a class="ref" href="#M1-SAVE">M1-SAVE</a> <a class="ref" href="#M1-SCHED">M1-SCHED</a> <a class="ref" href="#M1-SCROLL">M1-SCROLL</a> <a class="ref" href="#M1-SECRETS">M1-SECRETS</a> <a class="ref" href="#M1-SELECTION">M1-SELECTION</a> <a class="ref" href="#M1-SHELL">M1-SHELL</a> <a class="ref" href="#M1-SPACES">M1-SPACES</a> <a class="ref" href="#M1-STARTUP">M1-STARTUP</a> <a class="ref" href="#M1-UI-TEXT">M1-UI-TEXT</a> <a class="ref" href="#M1-WARM">M1-WARM</a> <a class="ref" href="#M2-BOOT">M2-BOOT</a> <a class="ref" href="#M2-EDIT">M2-EDIT</a> <a class="ref" href="#M2-MAPS">M2-MAPS</a> <a class="ref" href="#M2-RELOAD">M2-RELOAD</a> <a class="ref" href="#M2-SESSIONS">M2-SESSIONS</a> <a class="ref" href="#M2-WORKER">M2-WORKER</a> <a class="ref" href="#M3-PICKER">M3-PICKER</a> <a class="ref" href="#M3-SDK">M3-SDK</a> <a class="ref" href="#M3-STORAGE">M3-STORAGE</a> <a class="ref" href="#M4-APPS">M4-APPS</a> <a class="ref" href="#M4-MEDIA">M4-MEDIA</a> <a class="ref" href="#M4-SOURCE">M4-SOURCE</a> <a class="ref" href="#M4-UX">M4-UX</a> <a class="ref" href="#M4-VIDEO">M4-VIDEO</a> <a class="ref" href="#M5-DISCOVER">M5-DISCOVER</a> <a class="ref" href="#M5-DIST">M5-DIST</a> <a class="ref" href="#M5-MANAGER">M5-MANAGER</a> <a class="ref" href="#M5-OWNERSHIP">M5-OWNERSHIP</a> <a class="ref" href="#M5-SIGN">M5-SIGN</a> <a class="ref" href="#M6-E2E">M6-E2E</a> <a class="ref" href="#M7-RELEASE">M7-RELEASE</a></dd>
+      <dt>完成后解锁</dt><dd>无</dd>
+    </dl>
+  </details>
+  <details id="M0-AUDIT" class="verified" data-tags="all verified" data-status="已验证">
+    <summary><span class="key">M0-AUDIT</span><b>历史与现状核对</b><span class="priority P0">P0</span><span class="state">已验证</span><span class="hint">已归档</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>每项可定位到实现、证据或待复验原因，重查开放分支增量</dd>
+      <dt>范围与限制</dt><dd>原核对结论限当时范围。#174 新增修改、历史讨论与 CI 的全量复核未完成。</dd>
+      <dt>下一步</dt><dd>每轮复查新增条目与未结束检查，最终验收重读全历史。</dd>
+      <dt>功能与平台</dt><dd>FTR-IFC-006 · Linux, Windows, macOS, Android, iOS, Web</dd>
+    </dl>
+  </details>
+  <details id="M0-QUEUE" class="verified" data-tags="all verified" data-status="已验证">
+    <summary><span class="key">M0-QUEUE</span><b>交付队列与恢复</b><span class="priority P0">P0</span><span class="state">已验证</span><span class="hint">已归档</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>恢复时可从同一队列确认每项技术选择的共用契约、六端路径、宿主适配、证据范围及未验项。验证调度、依赖和目标范围校验。</dd>
+      <dt>范围与限制</dt><dd>任务状态只覆盖本项验收</dd>
+      <dt>下一步</dt><dd>后续验证随目录维护，证据不足重新打开</dd>
+      <dt>功能与平台</dt><dd>FTR-IFC-006 · Linux, Windows, macOS, Android, iOS, Web</dd>
+    </dl>
+  </details>
+  <details id="M0-BASE" class="verified" data-tags="all verified" data-status="已验证">
+    <summary><span class="key">M0-BASE</span><b>可重现构建与运行基线</b><span class="priority P0">P0</span><span class="state">已验证</span><span class="hint">已归档</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>原生 OS 输入与浏览器操作保存，核对磁盘与重启，并记录失败</dd>
+      <dt>范围与限制</dt><dd>CI 包为 debug，Xvfb 软件渲染，物理性能未知</dd>
+      <dt>下一步</dt><dd>每个候选版本重新构建和安装验收</dd>
+      <dt>功能与平台</dt><dd>FTR-PLT-001 · Linux, Web Preview</dd>
+    </dl>
+  </details>
+  <details id="M1-CPU-BLUR" class="verified" data-tags="all verified" data-status="已验证">
+    <summary><span class="key">M1-CPU-BLUR</span><b>软件渲染内容模糊和显式能力反馈</b><span class="priority P0">P0</span><span class="state">已验证</span><span class="hint">已归档</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>同一区域像素与对照组不同，兄弟背景不受影响，动态切换不重复模糊。无法支持时明确降级，不计为效果通过</dd>
+      <dt>范围与限制</dt><dd>仅支持可附加隔离层的非滚动容器等节点。离屏、编辑器或超预算会明确报告未完成。软件 Vulkan 不代表物理 GPU。</dd>
+      <dt>下一步</dt><dd>继续跟踪多层像素总预算、嵌套透明、异常尺寸、物理 GPU 切换和多设备窗口。</dd>
+      <dt>功能与平台</dt><dd>FTR-SCN-006 · Linux, Web Preview</dd>
+    </dl>
+  </details>
+  <details id="M1-INSTALL" class="verified" data-tags="all verified" data-status="已验证">
+    <summary><span class="key">M1-INSTALL</span><b>安装中断恢复与桌面入口一致性</b><span class="priority P0">P0</span><span class="state">已验证</span><span class="hint">已归档</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>首次安装及升级中杀进程，重试、回退、卸载和重装成功。新旧入口错配可诊断，不能删除用户目录。</dd>
+      <dt>范围与限制</dt><dd>两次试验均在 Linux 用户目录内使用便携 Release 包、Xvfb 和 XTEST，复制时终止安装进程。未模拟整机断电或文件系统写缓存丢失。</dd>
+      <dt>下一步</dt><dd>发行前用当次正式包复查桌面入口、卸载数据保留和旧版回退。</dd>
+      <dt>功能与平台</dt><dd>FTR-PLT-001 · Linux</dd>
+    </dl>
+  </details>
+  <details id="M1-DISPLAY" class="verified" data-tags="all verified" data-status="已验证">
+    <summary><span class="key">M1-DISPLAY</span><b>无效显示服务的启动恢复</b><span class="priority P0">P0</span><span class="state">已验证</span><span class="hint">已归档</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>无效 X11 和 Wayland 可诊断退出，单个显示失败仍能尝试另一个，验证正常窗口、缺驱动与窗口退出</dd>
+      <dt>范围与限制</dt><dd>限 Linux Xvfb、嵌套 Sway 和软件渲染。X11 断开由 Xlib 报告。只有继承的连接时仍不提供目录打开。</dd>
+      <dt>下一步</dt><dd>在物理显示和硬件 GPU 上补测中断恢复，跟踪不同桌面门户的兼容性。</dd>
+      <dt>功能与平台</dt><dd>FTR-PLT-001 · Linux</dd>
+    </dl>
+  </details>
+  <details id="M5-TRIAL" class="verified" data-tags="all verified" data-status="已验证">
+    <summary><span class="key">M5-TRIAL</span><b>空白试用版本自动退出与恢复</b><span class="priority P0">P0</span><span class="state">已验证</span><span class="hint">已归档</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>真实空白签名更新在 30 秒截止后自行退出，上一版笔记和最高版本钉扎仍在</dd>
+      <dt>范围与限制</dt><dd>本项验证 Linux X11 的空白升级，未包括物理设备或长期压力。</dd>
+      <dt>下一步</dt><dd>发行包重新执行完整分发用例。</dd>
+      <dt>功能与平台</dt><dd>FTR-ECO-005 · Linux</dd>
+    </dl>
+  </details>
+  <details id="M1-SCOPE" class="verified" data-tags="all verified" data-status="已验证">
+    <summary><span class="key">M1-SCOPE</span><b>存储控制指令参数校验</b><span class="priority P0">P0</span><span class="state">已验证</span><span class="hint">已归档</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>错误作用域、应用和路径均阻止 Host 调用；有效的旧契约保留</dd>
+      <dt>范围与限制</dt><dd>六行矩阵每次仅启动一个目标。实测限 Linux X11 和 Linux 上的 Chromium Web Preview，未验证其他原生宿主或静态 Web。浏览器不能直接向宿主目录导出。</dd>
+      <dt>下一步</dt><dd>控制协议扩展存储指令时重跑参数矩阵，保留旧别名和无宿主调用断言。</dd>
+      <dt>功能与平台</dt><dd>FTR-DEV-001 · Linux, Web Preview, 共享 Runtime</dd>
+    </dl>
+  </details>
+  <details id="M5-REVIEW" class="verified" data-tags="all verified" data-status="已验证">
+    <summary><span class="key">M5-REVIEW</span><b>防止过期授权误删重装后的数据</b><span class="priority P0">P0</span><span class="state">已验证</span><span class="hint">已归档</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>重装相同版本和重复卸载都使旧确认失效，新的明确请求仍可执行</dd>
+      <dt>范围与限制</dt><dd>本项限 Linux 同文件身份与旧确认拒绝，其他平台单独验收。</dd>
+      <dt>下一步</dt><dd>发行包验收重复旧确认与新请求。</dd>
+      <dt>功能与平台</dt><dd>FTR-ECO-005 · Linux，共享 Core</dd>
+    </dl>
+  </details>
+  <details id="M5-CATALOG" class="verified" data-tags="all verified" data-status="已验证">
+    <summary><span class="key">M5-CATALOG</span><b>安装目录并发刷新与完整性</b><span class="priority P0">P0</span><span class="state">已验证</span><span class="hint">已归档</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>稳定时不占写锁，更换相同状态的包时能刷新，失败不展示已验证状态</dd>
+      <dt>范围与限制</dt><dd>Linux 便携包、Xvfb 和独立用户目录。显示缓存最长 60 秒，启动仍在独占租约内重验。只观察稳定时段有无新打开写租约，未量测锁持有时长。单个损坏记录仍会影响管理器的严格清单。</dd>
+      <dt>下一步</dt><dd>发行前复查并发升级与撤权，跟踪多个损坏记录共存时的清单提示。</dd>
+      <dt>功能与平台</dt><dd>FTR-ECO-005 · Linux</dd>
+    </dl>
+  </details>
+  <details id="M5-REPAIR" class="verified" data-tags="all verified" data-status="已验证">
+    <summary><span class="key">M5-REPAIR</span><b>单个损坏安装的管理和安全修复</b><span class="priority P0">P0</span><span class="state">已验证</span><span class="hint">已归档</span></summary>
+    <dl>
+      <dt>验收条件</dt><dd>正常兄弟应用可管理，错误发布者和错误版本被拒绝，修复后能读原数据</dd>
+      <dt>范围与限制</dt><dd>覆盖 Linux 便携发行包和共享 Core。服务中断仅覆盖文件选择门户的两次请求之间，未测目录服务器中断或写入时断电。</dd>
+      <dt>下一步</dt><dd>下一轮发行包复核同版精确修复和最高版本约束，保持拒绝未知发布者。</dd>
+      <dt>功能与平台</dt><dd>FTR-ECO-005 · Linux、共享 Core</dd>
+    </dl>
+  </details>
+  </section>
+  <p id="empty" hidden>暂无符合条件的任务。请更改筛选条件或重置。</p>
+  <footer><span>源自产品目录与同版 Hive 计划。此页离线可用，后续状态以当前提交为准。</span><a href="#top">返回顶部</a></footer>
+</main>
+<script>
+"use strict";
+const find = selector => document.querySelector(selector);
+const cards = Array.from(document.querySelectorAll("details"));
+const choices = Array.from(document.querySelectorAll("[data-kind]"));
+const [stage, state] = document.querySelectorAll("select");
+const search = find("input");
+const normalize = value => value.toLocaleLowerCase().trim();
+const text = cards.map(card => normalize(card.textContent));
+const phases = [...new Set(cards.map(card => card.id.split("-")[0]))].sort();
+for (const phase of phases) stage.add(new Option(phase, phase));
+let kind = "all";
+function apply() {
+  const query = normalize(search.value);
+  let count = 0;
+  for (const option of choices) option.setAttribute("aria-pressed", String(kind === option.dataset.kind));
+  cards.forEach((card, index) => {
+    card.hidden = !card.dataset.tags.split(" ").includes(kind) ||
+      (stage.value && !card.id.startsWith(stage.value + "-")) ||
+      (state.value && card.dataset.status !== state.value) || !text[index].includes(query);
+    if (!card.hidden) count++;
+  });
+  find("#count").textContent = "显示 " + count + " / " + cards.length + " 项";
+  find("#empty").hidden = count !== 0;
+}
+function reset() {
+  kind = "all";
+  search.value = stage.value = state.value = "";
+  apply();
+}
+function reveal(id) {
+  const item = document.getElementById(id);
+  if (!item || item.tagName !== "DETAILS") return;
+  if (item.hidden) reset();
+  item.open = true;
+  item.querySelector("summary").focus({preventScroll: true});
+  item.scrollIntoView({block: "start"});
+}
+for (const option of choices) option.addEventListener("click", () => {
+  kind = option.dataset.kind;
+  apply();
+});
+for (const field of [search, stage, state]) field.addEventListener("input", apply);
+find("#reset").addEventListener("click", reset);
+document.addEventListener("click", event => {
+  const link = event.target.closest('a[href^="#M"]');
+  if (link) reveal(link.hash.slice(1));
+});
+window.addEventListener("hashchange", () => reveal(location.hash.slice(1)));
+find(".controls").hidden = false;
+apply();
+reveal(location.hash.slice(1));
+</script>
+</body>
+</html>
