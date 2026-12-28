@@ -104,6 +104,40 @@ class StartupInputsTests(unittest.TestCase):
                     startup.check(args)
                 self.assertFalse(self.output.exists())
 
+    def test_report_identifies_runner_and_staged_assets_and_rejects_changed_bytes(self):
+        self.build(self.default)
+        for name in importlib.import_module("package_core").WEB_ASSETS:
+            (self.kit / "platforms/web" / ("cavetto-" + name)).write_bytes(b"asset")
+        pkg = self.kit / "pkg"
+        for name in ("cavetto_rune_web_host.js", "Inter-Regular.ttf", "Inter-Medium.ttf", "Inter-SemiBold.ttf"):
+            (pkg / name).write_bytes(b"asset")
+        snippet = pkg / "snippets/rune-123/browser.js"
+        snippet.parent.mkdir(parents=True)
+        snippet.write_bytes(b"asset")
+        args = SimpleNamespace(kit=self.kit, bundle=None, out=self.output, executable="mock")
+
+        def observe(page, ready, cli, previous, report, deadline):
+            report["overlapMs"] = 1
+            if previous:
+                snippet.write_bytes(b"updated")
+            return "private-page"
+
+        with patch.object(startup, "control_env", return_value={}), patch.object(startup, "running"), \
+                patch.object(startup.suite, "await_descriptor", return_value={"web_url": "about:blank"}), \
+                patch.object(startup, "sync_playwright") as driver, patch.object(startup, "measure", observe):
+            driver.return_value.__enter__.return_value.chromium.launch.return_value.version = "fixture"
+            with self.assertRaisesRegex(AssertionError, "inputs changed"):
+                startup.check(args)
+        raw = (self.output / "report.json").read_text()
+        report = json.loads(raw)
+        self.assertEqual(report["scripts"]["run-preview-startup.py"], startup.sha256(Path(startup.__file__)))
+        for key in ("cavetto-web-runtime.html", "cavetto-spidermonkey-worker.js",
+                    "cavetto_rune_web_host.js", "Inter-Regular.ttf", "pkg/snippets/rune-123/browser.js"):
+            self.assertEqual(report["inputs"][key], hashlib.sha256(b"asset").hexdigest())
+        self.assertNotIn(str(self.kit), raw)
+        self.assertNotIn("private-page", raw)
+        self.assertEqual(report["failure"]["stage"], "verify inputs")
+
 
 @unittest.skipUnless(HAS_PLAYWRIGHT, "Web acceptance requires Playwright")
 class StartupEvidenceTests(unittest.TestCase):
@@ -130,12 +164,84 @@ class StartupEvidenceTests(unittest.TestCase):
                     startup.measure(page, None, None, "old", {}, float("inf"))
                 page.evaluate.assert_called_once()
 
+    def test_state_request_cannot_outlive_boot_deadline(self):
+        clock = SimpleNamespace(now=119.5)
+        page, report = Mock(), {}
+
+        def stalled(*args):
+            clock.now = 121
+            return self.state()
+
+        page.evaluate.side_effect = stalled
+        with patch.object(startup.time, "monotonic", lambda: clock.now), \
+                self.assertRaisesRegex(TimeoutError, "startup state"):
+            startup.measure(page, None, None, None, report, 120)
+        page.evaluate.assert_called_once()
+        script, remaining = page.evaluate.call_args.args
+        self.assertEqual(remaining, 500)
+        self.assertIn("AbortSignal.timeout", script)
+        self.assertEqual(report["stage"], "startup state")
+
+    def test_state_failures_are_classified_without_recording_private_payloads(self):
+        for state, error, reason in (
+            ({"fetchFailure": "timeout"}, TimeoutError, "startup state"),
+            ({"fetchFailure": "unavailable"}, RuntimeError, "unavailable"),
+            ({"fetchFailure": "http", "status": 503}, RuntimeError, "unavailable"),
+            ({**self.state("private-page"), "hostErrors": [{"message": "private-detail"}]},
+             AssertionError, "Host error"),
+        ):
+            page, report = Mock(), {}
+            page.evaluate.return_value = state
+            with self.subTest(reason=reason):
+                with self.assertRaisesRegex(error, reason) as raised:
+                    startup.measure(page, None, None, None, report, float("inf"))
+                self.assertNotIn("private", str(raised.exception) + json.dumps(report))
+                page.evaluate.assert_called_once()
+                if "status" in state:
+                    self.assertEqual(report["httpStatus"], 503)
+                if "hostErrors" in state:
+                    self.assertEqual(report["hostErrorCount"], 1)
+
+    def test_slider_and_panel_each_require_a_new_confirmed_frame_and_revision(self):
+        assets = [dict(path=path, start=1, end=3, bytes=1) for path in (
+            "/bridge/source", "/pkg/cavetto_rune_web_host_bg.wasm", "/pkg/cavetto_spidermonkey.wasm")]
+        for index, stale in ((0, "frame"), (0, "revision"), (4, "frame"), (4, "revision"),
+                             (2, "revision"), (4, "pending")):
+            page, report = Mock(), {}
+            page.evaluate.side_effect = [self.state(), assets, self.state()]
+            calls = [None]  # Acquire the controller before sending input.
+            for i, name in enumerate(startup.INPUTS):
+                pending = i == index and stale == "pending"
+                frame = i + 3 - int(i == index and stale in ("frame", "pending"))
+                revision = i + 2 - int(i == index and stale == "revision")
+                outcome = dict(route="host_input", eventDispatched=True, listenerInvoked=True,
+                               routedPublicId=name, sceneRevision=revision, frameId=f"web-frame-{frame}",
+                               frameChanged=not pending)
+                receipt = dict(status="pending" if pending else "complete", scene_revision=revision,
+                               frame_id=None if pending else outcome["frameId"])
+                stages = dict(LayoutComplete=receipt, FrameComplete=receipt)
+                calls.append(dict(data=dict(outcome=outcome, receipt=dict(stages=stages))))
+                if pending:
+                    calls.append(dict(data=dict(backend="rune", generation=1, revision=revision, drawn_frames=7)))
+            with self.subTest(index=index, stale=stale), \
+                    patch.object(startup.suite, "wait_bounds", return_value={"observedRevision": revision}), \
+                    patch.object(startup.suite, "query_node", return_value={"value": 70}), \
+                    patch.object(startup.suite, "run_cli", side_effect=calls) as cli:
+                if index == 2 or stale == "pending":
+                    self.assertEqual(startup.measure(page, None, None, None, report, float("inf")), "new")
+                else:
+                    with self.assertRaisesRegex(AssertionError, startup.INPUTS[index]):
+                        startup.measure(page, None, None, None, report, float("inf"))
+                    self.assertEqual(cli.call_count, index + 2)
+
     def test_warm_boot_and_five_actions_must_belong_to_one_page(self):
         assets = [dict(path=path, start=1, end=3, bytes=1) for path in (
             "/bridge/source", "/pkg/cavetto_rune_web_host_bg.wasm", "/pkg/cavetto_spidermonkey.wasm")]
         for last in ("new", "another"):
             page, suite, report = Mock(), Mock(), {}
-            page.evaluate.side_effect = [self.state("old"), self.state(), assets, self.state(last)]
+            boot = self.state(spiderMonkeyBoot={"waitForPaintMs": 5, "identity": "private"})
+            boot["browserReports"]["firstContentFrame"]["identity"] = "private"
+            page.evaluate.side_effect = [self.state("old"), boot, assets, self.state(last)]
             suite.run_cli.side_effect = [None] + [
                 dict(data=dict(outcome=dict(route="host_input", eventDispatched=True, listenerInvoked=True,
                                             routedPublicId=name, sceneRevision=i, frameId=f"web-frame-{i}",
@@ -150,7 +256,9 @@ class StartupEvidenceTests(unittest.TestCase):
                         startup.measure(page, None, None, "old", report, float("inf"))
                 else:
                     self.assertEqual(startup.measure(page, None, None, "old", report, float("inf")), "new")
-                self.assertEqual(report["pageBootId"], "new")
+                self.assertEqual(report["pageBootSha256"], hashlib.sha256(b"new").hexdigest())
+                self.assertNotIn("pageBootId", report)
+                self.assertNotIn("private", json.dumps(report))
                 self.assertEqual([v["target"] for v in report["actions"]], list(startup.INPUTS))
                 self.assertTrue(all(v["frameConfirmMs"] >= 0 for v in report["actions"]))
                 self.assertEqual(suite.run_cli.call_count, 6)
