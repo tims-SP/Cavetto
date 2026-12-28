@@ -66,7 +66,11 @@ runtime.onerror = err => {
   throw err;
 };
 runtime.onmessage = ({data}) => {
-  if (data.type === "reset_scene") rune.cavetto_web_reset_scene();
+  if (data.type === "reset_scene") {
+    const before = window.drawStats();
+    rune.cavetto_web_reset_scene();
+    window.resetDraw = {before, reset:window.drawStats()};
+  }
   if (data.type === "emit") rune.cavetto_web_commit_batch(JSON.stringify(data.batchJson));
   if (data.type === "ready") document.querySelector("#startup").hidden = true;
   if (data.type === "cmd_result") {
@@ -75,6 +79,7 @@ runtime.onmessage = ({data}) => {
     if (data.id === "reload") window.result = data;
   }
 };
+window.drawStats = () => JSON.parse(rune.cavetto_web_render_stats());
 window.reloadCandidate = () => {
   window.result = null;
   runtime.postMessage({type:"hot_reload", id:"reload", candidate});
@@ -183,9 +188,24 @@ def exercise(browser, site, out, reload):
             assert live_workers() == initial
             page.screenshot(path=out / (mode + "-continued.png"))
             if reload:
+                assert page.evaluate("window.resetDraw === undefined")
                 limit(2 * FULL)
                 assert replace()["ok"]
                 node("home")
+                draws = page.evaluate("({...window.resetDraw, after:drawStats()})")
+                report["reloadDraws"] = draws
+                before, reset, after = (draws[key] for key in ("before", "reset", "after"))
+                assert before["generation"] > 0 and before["render_path"]["renderer"] in ("cpu", "gpu")
+                # At the synchronous reset no frame belongs to the new scene.
+                # The lifetime frame count survives, the old paint data must not.
+                assert reset["drawn_frames"] == before["drawn_frames"]
+                assert reset["render_path"] is None and reset["virtual_lists"] == []
+                assert all(reset[k] == 0 for k in (
+                    "generation", "revision", "visible_scene_nodes", "drawn_content_blur_nodes",
+                    "drawn_backdrop_blur_nodes", "drawn_group_opacity_nodes"))
+                assert after["drawn_frames"] > before["drawn_frames"]
+                assert after["generation"] > before["generation"] and after["revision"] > 0
+                assert after["render_path"]["renderer"] in ("cpu", "gpu")
                 peak = 2 * FULL
             else:
                 limit(FULL + SHELL)

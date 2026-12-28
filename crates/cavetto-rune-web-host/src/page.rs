@@ -416,6 +416,9 @@ pub fn cavetto_web_reset_scene() -> Result<String, JsValue> {
         .generation
         .checked_add(1)
         .ok_or_else(|| JsValue::from_str("Web generation exhausted"))?;
+    // A reload retires even the last completed frame's effects and render path.
+    // Keep lifetime counters on the host, but expose no draw until the new paint.
+    runtime.last_draw.replace(Draw::default());
     runtime.publish(Scene::default(), WebSurfaces::default(), generation);
     Ok(json!({ "ok":true, "sceneRevision":0 }).to_string())
 }
