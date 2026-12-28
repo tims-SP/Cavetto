@@ -3,6 +3,7 @@ import json
 import re
 from pathlib import Path
 import subprocess
+import sys
 import time
 
 from graph import Action, Flow, Halt, I, Result, Spec, identity, label
@@ -256,16 +257,25 @@ def validate(answer, source):
     return answer
 
 
-def paired_checks(sample, started):
+def paired_checks(sample, started, *, blocked=None):
     """Decide once, after reading the batch. Never delay dispatch to sample."""
     from adaptive import RESERVE, TTL
     now = time.monotonic()
     reading = sample.read(now)
     # Two independent architecture checks spawn compilers and tests. Allow
     # 512 MiB per process tree in addition to the ordinary model reserve.
-    return (0 < now - started < TTL and reading is not None and reading[0] <= .70
-            and sample.idle_cores >= 2 and reading[1] >= RESERVE + 2 * (512 << 20)
-            and sample.process_room is not None and sample.process_room >= 2)
+    if not 0 < now - started < TTL:
+        reasons = ['sample_age']
+    elif reading is None:
+        reasons = ['missing_sample']
+    else:
+        checks = (('cpu', reading[0] <= .70), ('idle_cores', sample.idle_cores >= 2),
+                  ('memory', reading[1] >= RESERVE + 2 * (512 << 20)),
+                  ('process_room', sample.process_room is not None and sample.process_room >= 2))
+        reasons = [key for key, enough in checks if not enough]
+    if blocked is not None:
+        blocked.extend(reasons)
+    return not reasons
 
 
 class Development:
@@ -279,9 +289,27 @@ class Development:
             sample.read(started)
         self.jobs = context(p)
         paths = {path for *_, files in self.jobs.values() for path in files}
-        if paired is not None and not paired_checks(sample, started):
+        blocked = ['not_reserved'] if paired is None else []
+        if paired is not None and not paired_checks(sample, started, blocked=blocked):
             paired = None
-        preflight(p.name, N, p.revision, architecture_base(p.revision, p.base), paths, paired=paired)
+        base = architecture_base(p.revision, p.base)
+        before = time.monotonic()
+        state = 'failed'
+        try:
+            preflight(p.name, N, p.revision, base, paths, paired=paired)
+            state = 'returned'
+        finally:
+            # Observe only the call, including any wait for the other report.
+            # A diagnostic must not mask a failed preflight or imply approval.
+            note = dict(mode='serial' if paired is None else 'parallel', state=state,
+                        seconds=round(time.monotonic() - before, 6), blocked_by=blocked)
+            stream = sys.stderr
+            if stream is not None:
+                try:
+                    stream.write('development preflight ' + json.dumps(note) + '\n')
+                    stream.flush()
+                except (OSError, ValueError):
+                    pass
         snapshot(p.revision)
         action = Action(self.work, True, version=identity([p.contract, self.jobs]))
         self.flow = Flow(registry.db, p.name, p.revision, p.base, {'develop': action},

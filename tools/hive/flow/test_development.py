@@ -1,11 +1,13 @@
 """An implementation batch works on frozen product files without inventing a field."""
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
+from io import StringIO
 import json
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import cli
 import development as dev
@@ -302,7 +304,10 @@ class ImplementationTests(TestCase):
             if enabled:
                 station.fleet.admission = Admission()
             sample = SimpleNamespace(idle_cores=3., process_room=10,
-                                     read=lambda now: (.91 if busy else .1, 3 << 30))
+                                     read=Mock(return_value=(.91 if busy else .1, 3 << 30)))
+            reserved = enabled and not resume
+            clock = iter([1, 1.25, 4, 6.5] if reserved else [4, 6.5])
+            out, log = StringIO(), StringIO()
             picked = []
             def stop_before_dispatch(*args, paired):
                 picked.append(paired is not None)
@@ -313,24 +318,56 @@ class ImplementationTests(TestCase):
                     patch('model_session.provider.locked', return_value=False), \
                     patch('station.scoped'), patch('station.Registry', return_value=self.registry), \
                     patch('station.exclusive'), patch('field_intake.preflight', side_effect=stop_before_dispatch), \
-                    patch('load_sample.Sampler', return_value=sample):
+                    patch('load_sample.Sampler', return_value=sample), \
+                    patch.object(dev, 'time', SimpleNamespace(monotonic=lambda: next(clock))), \
+                    redirect_stdout(out), redirect_stderr(log):
                 with self.assertRaisesRegex(Halt, 'no model work'):
                     station.run([self.batch.name], resume=resume, seconds=8)
                 self.assertEqual(picked, [enabled and not resume and not busy])
                 self.assertFalse(station.checks)
+                self.assertEqual(sample.read.call_count, 2 if reserved else 0)
+                self.assertEqual(out.getvalue(), '')
+                expected = dict(mode='parallel' if picked[0] else 'serial', state='failed', seconds=2.5,
+                                blocked_by=['not_reserved'] if not reserved else ['cpu'] if busy else [])
+                line, = log.getvalue().splitlines()
+                self.assertTrue(line.startswith('development preflight '))
+                self.assertEqual(json.loads(line.removeprefix('development preflight ')), expected)
+
+    def test_preflight_log_is_not_an_approval_or_a_dependency(self):
+        with patch('field_intake.preflight'), redirect_stderr(StringIO()) as log:
+            flow = dev.Development(self.batch, self.registry).flow
+            self.assertEqual(flow.states(), {'list':'ready'})
+        note = json.loads(log.getvalue().removeprefix('development preflight '))
+        self.assertEqual(note['state'], 'returned')
+        self.assertGreaterEqual(note['seconds'], 0)
+        with patch('field_intake.preflight'), redirect_stderr(StringIO()) as log, \
+                patch.object(dev, 'snapshot', side_effect=[None, Halt('moved')]), patch.object(dev, 'Flow') as pool:
+            with self.assertRaisesRegex(Halt, 'moved'):
+                dev.Development(self.batch, self.registry)
+            pool.assert_not_called()
+            self.assertEqual(json.loads(log.getvalue().removeprefix('development preflight '))['state'], 'returned')
+        with patch('field_intake.preflight', side_effect=Halt('first failure')), \
+                redirect_stderr(Mock(write=Mock(side_effect=BrokenPipeError))):
+            with self.assertRaisesRegex(Halt,'first failure'):
+                dev.Development(self.batch,self.registry)
 
     def test_development_prefers_serial_on_incomplete_or_stale_resource_samples(self):
         from types import SimpleNamespace
         from adaptive import TTL
-        def decide(*, reading=(.50, 2 << 30), idle=2, room=2, age=1):
+        def decide(*, reading=(.50, 2 << 30), idle=2, room=2, age=1, blocked=None):
             sample = SimpleNamespace(idle_cores=idle, process_room=room, read=lambda now: reading)
             with patch('development.time.monotonic', return_value=age):
-                return dev.paired_checks(sample, 0)
+                return dev.paired_checks(sample, 0, blocked=blocked)
         self.assertTrue(decide())
         for condition in (dict(reading=None), dict(reading=(.71, 4 << 30)), dict(reading=(.2, (2 << 30)-1)),
                           dict(idle=1.99), dict(room=1), dict(room=None), dict(age=TTL), dict(age=0)):
             with self.subTest(**condition):
                 self.assertFalse(decide(**condition))
+        for condition, expected in ((dict(reading=None), ['missing_sample']), (dict(age=TTL), ['sample_age']),
+                                    (dict(reading=(.8,0), idle=1, room=0), ['cpu','idle_cores','memory','process_room'])):
+            blocked = []
+            self.assertFalse(decide(**condition, blocked=blocked))
+            self.assertEqual(blocked, expected)
 
     def test_only_registered_implementation_can_resume_with_existing_preflight(self):
         from ledger import snapshot
