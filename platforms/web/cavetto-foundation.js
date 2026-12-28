@@ -625,6 +625,11 @@ function startSave(library, folder, record, id, wake, remote, transfer, authorit
       task.result = {status:cancelled() ? "cancelled" : "failed"};
     } finally {
       clearTimeout(timer);
+      // A failed or cancelled read-only check says nothing about the
+      // original PUT. Keep it unconfirmed and eligible for another GET.
+      if (transfer?.verify && task.result?.status !== "recovered") {
+        task.result = {status:"unknown"};
+      }
       update("finished");
     }
   }

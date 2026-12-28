@@ -133,6 +133,38 @@ def cancel_picker(view):
     return view.click("nav-files", "file-receipt", "cancel")
 
 
+def cancel_recheck(view, dav, report):
+    # Keep the real writer lock busy. Stopping a queued GET must not turn an
+    # unconfirmed PUT into a claim that the remote file was never created.
+    release = view.page.evaluate_handle("""async () => {
+      const {openLibrary} = await import("/cavetto-foundation.js");
+      const {lock} = await openLibrary();
+      const held = Promise.withResolvers();
+      const unlock = Promise.withResolvers();
+      const done = navigator.locks.request(lock, () => {
+        held.resolve();
+        return unlock.promise;
+      });
+      await Promise.race([held.promise, done]);
+      return async () => { unlock.resolve(); await done; };
+    }""")
+    try:
+        view.click("file-check-remote", "save-stop")
+        task = view.click("save-stop", "file-task")
+        if json.loads(task["value"])["phase"] == "cancelling":
+            task, _ = view.node("file-task", minimum=task["revision"] + 1)
+        assert json.loads(task["value"])["phase"] == "finished", task
+        item, _ = view.node("file-receipt", minimum=task["revision"])
+        report["cancelledRecheck"] = json.loads(item["value"])
+        assert report["cancelledRecheck"] == {"status": "unknown"}, item
+        assert "No file was created" not in task["name"], task
+        view.node("file-check-remote")
+        dav.verify()
+    finally:
+        release.evaluate("unlock => unlock()")
+        release.dispose()
+
+
 def confirm(view, dav, report):
     # Compare browser timestamps, not the time Python started locating the button.
     # A lost response leaves Playwright request.timing.startTime at zero.
@@ -260,6 +292,7 @@ def exercise(options, browser, case):
                 consent(view)
                 view.node("file-check-remote")
                 dav.verify()
+                cancel_recheck(view, dav, report)
                 dav.rechecking = dav.confirming = True
                 try:
                     # A recheck starts with an unknown receipt already visible.
