@@ -30,6 +30,23 @@ class Samples(unittest.TestCase):
         self.scopes = self.enterContext(patch('load_sample.cgroup_scopes', return_value=[self.parent, self.leaf]))
         self.sample = Sampler()
 
+    def test_free_cores_uses_the_tightest_remaining_budget_and_forgets_stale_values(self):
+        write(self.parent, cpu_max='600000 100000')
+        self.assertIsNone(self.sample.read(0))
+        self.assertEqual(self.sample.idle_cores, 0)
+        # The leaf has four cores available, but other jobs used 4.5 of
+        # the six cores in the parent. The remaining budget is 1.5.
+        write(self.parent, cpu_stat='usage_usec 4502000')
+        self.assertEqual(self.sample.read(1)[0], .75)
+        self.assertAlmostEqual(self.sample.idle_cores, 1.5)
+        write(self.parent, cpu_stat='usage_usec 8002000')
+        write(self.leaf, cpu_stat='usage_usec 3002000')
+        self.assertEqual(self.sample.read(2)[0], .75)
+        self.assertEqual(self.sample.idle_cores, 1.)
+        (self.leaf / 'cpu.stat').unlink()
+        self.assertIsNone(self.sample.read(3))
+        self.assertEqual(self.sample.idle_cores, 0.)
+
     def test_process_budget_includes_parent_current_count_and_descriptors(self):
         write(self.parent, pids_max=176, pids_current=48)
         write(self.leaf, pids_max=160, pids_current=0)

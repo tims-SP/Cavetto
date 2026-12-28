@@ -267,7 +267,7 @@ def build(p,*,cache=None,paired=None):
                 return Routes(p,Registry(),paired=paired).flow,None
             if p.mode=='develop':
                 from development import Development
-                return Development(p,Registry()).flow,None
+                return Development(p,Registry(),paired=paired).flow,None
             if p.mode=='proposals':
                 from proposals import Proposals
                 return Proposals(p,Registry(),paired=paired).flow,None
@@ -392,10 +392,12 @@ class Station:
         from model_session import provider
         import prepare_ahead
         local_only=self.loader is build and provider.locked()
-        defer=independent=observers=paired_busy=fresh=None
+        defer=independent=observers=paired_busy=fresh=development=None
         reservations=[]
         observer_trees=review_trees=warmup_choice=None
         if self.loader is build and not (local_only or discover or retry or resume or self.checks):
+            if self.fleet.admission is not None and not (initial or paired_preflight):
+                development=prepare_ahead.single_development(self.registry,requested)
             defer=prepare_ahead.shared_triage(initial,requested)
             independent=prepare_ahead.independent_pair(self.registry,initial,requested)
             if paired_preflight and not initial:
@@ -522,6 +524,10 @@ class Station:
                 if name in self.checks or name in self.errors or name in loading or name in warming:continue
                 if paired_busy or len(loading)+len(warming)>=2:break
                 if stop_admission():return
+                if (name==development and requested==[name] and not other and
+                        not (loading or warming or self.checks or self.errors)):
+                    checkout(name,paired=True)
+                    break
                 if observers and name in observers:
                     # Wait for the other field without occupying the idle thread.
                     if loading or warming:break

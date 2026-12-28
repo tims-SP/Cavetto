@@ -128,6 +128,48 @@ class ImplementationTests(TestCase):
             with self.assertRaises(Halt):
                 checked_answer(dict(row,result='{"receipt":"fake"}'),self.batch,'list',set(),self.root)
 
+    def test_named_development_reserves_only_idle_preparation_threads(self):
+        from station import Station
+        from adaptive import Admission
+        from types import SimpleNamespace
+        import threading
+
+        for enabled, resume, busy in ((True,False,False), (True,True,False), (False,False,False),
+                                      (True,False,True)):
+            station = Station(self.registry)
+            if enabled:
+                station.fleet.admission = Admission()
+            sample = SimpleNamespace(idle_cores=3., process_room=10,
+                                     read=lambda now: (.91 if busy else .1, 3 << 30))
+            picked = []
+            def stop_before_dispatch(*args, paired):
+                picked.append(paired is not None)
+                if paired:
+                    self.assertNotEqual(threading.get_ident(), paired.submit(threading.get_ident).result(3))
+                raise Halt('no model work in the test')
+            with self.subTest(enabled=enabled,resume=resume,busy=busy), \
+                    patch('model_session.provider.locked', return_value=False), \
+                    patch('station.scoped'), patch('station.Registry', return_value=self.registry), \
+                    patch('station.exclusive'), patch('field_intake.preflight', side_effect=stop_before_dispatch), \
+                    patch('load_sample.Sampler', return_value=sample):
+                with self.assertRaisesRegex(Halt, 'no model work'):
+                    station.run([self.batch.name], resume=resume, seconds=8)
+                self.assertEqual(picked, [enabled and not resume and not busy])
+                self.assertFalse(station.checks)
+
+    def test_development_prefers_serial_on_incomplete_or_stale_resource_samples(self):
+        from types import SimpleNamespace
+        from adaptive import TTL
+        def decide(*, reading=(.50, 2 << 30), idle=2, room=2, age=1):
+            sample = SimpleNamespace(idle_cores=idle, process_room=room, read=lambda now: reading)
+            with patch('development.time.monotonic', return_value=age):
+                return dev.paired_checks(sample, 0)
+        self.assertTrue(decide())
+        for condition in (dict(reading=None), dict(reading=(.71, 4 << 30)), dict(reading=(.2, (2 << 30)-1)),
+                          dict(idle=1.99), dict(room=1), dict(room=None), dict(age=TTL), dict(age=0)):
+            with self.subTest(**condition):
+                self.assertFalse(decide(**condition))
+
     def test_only_registered_implementation_can_resume_with_existing_preflight(self):
         from ledger import snapshot
         from station import declare
@@ -169,7 +211,7 @@ class ImplementationTests(TestCase):
             flow.run()
             self.assertEqual(flow.states(), {'list':'done','late':'blocked'})
             self.assertEqual(ask.call_count, 2)
-            prepare.assert_called_once_with('mixed',self.repo,self.rev,'a'*40,set(self.sources))
+            prepare.assert_called_once_with('mixed',self.repo,self.rev,'a'*40,set(self.sources),paired=None)
         for name, text in self.sources.items():
             self.assertEqual((self.repo/name).read_text(), text)
         public = self.inspect()

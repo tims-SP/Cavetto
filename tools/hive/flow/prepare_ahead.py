@@ -4,6 +4,18 @@ from graph import Halt,LIMIT
 from ledger import snapshot
 from workshop import exclusive
 
+def single_development(registry, requested):
+    """Only offer the spare thread to an explicitly named implementation."""
+    if len(requested) != 1:
+        return
+    try:
+        plan = registry.load(requested[0])
+    except (Halt, KeyError, ValueError, TypeError, sqlite3.Error):
+        return  # Ordinary checkout still diagnoses invalid registrations.
+    if plan.mode == 'develop' and not plan.after:
+        return plan.name
+
+
 def shared_triage(initial,requested):
     """Order hint for exactly one fresh automatic group sharing a checkout."""
     if not initial or len(initial.get('batches',()))!=1:return

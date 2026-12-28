@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import subprocess
+import time
 
 from graph import Action, Flow, Halt, I, Result, Spec, identity, label
 from agents import Invalid, N, git
@@ -143,13 +144,32 @@ def validate(answer, source):
     return answer
 
 
+def paired_checks(sample, started):
+    """Decide once, after reading the batch. Never delay dispatch to sample."""
+    from adaptive import RESERVE, TTL
+    now = time.monotonic()
+    reading = sample.read(now)
+    # Two independent architecture checks spawn compilers and tests. Allow
+    # 512 MiB per process tree in addition to the ordinary model reserve.
+    return (0 < now - started < TTL and reading is not None and reading[0] <= .70
+            and sample.idle_cores >= 2 and reading[1] >= RESERVE + 2 * (512 << 20)
+            and sample.process_room is not None and sample.process_room >= 2)
+
+
 class Development:
-    def __init__(self, p, registry):
+    def __init__(self, p, registry, *, paired=None):
         from field_intake import preflight
         self.name = p.name
+        if paired is not None:
+            from load_sample import Sampler
+            sample = Sampler()
+            started = time.monotonic()
+            sample.read(started)
         self.jobs = context(p)
         paths = {path for *_, files in self.jobs.values() for path in files}
-        preflight(p.name, N, p.revision, architecture_base(p.revision, p.base), paths)
+        if paired is not None and not paired_checks(sample, started):
+            paired = None
+        preflight(p.name, N, p.revision, architecture_base(p.revision, p.base), paths, paired=paired)
         snapshot(p.revision)
         action = Action(self.work, True, version=identity([p.contract, self.jobs]))
         self.flow = Flow(registry.db, p.name, p.revision, p.base, {'develop': action},

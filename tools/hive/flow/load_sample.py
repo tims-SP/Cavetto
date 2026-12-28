@@ -161,6 +161,7 @@ class Sampler:
     def __init__(self):
         self.previous = None
         self.events = {}
+        self.idle_cores = 0.
         self.process_room = self.available = self.memory_limit = None
 
     def _bounds(self, scopes):
@@ -211,6 +212,7 @@ class Sampler:
 
     def read(self, now):
         previous, self.previous = self.previous, None
+        self.idle_cores = 0.
         self.process_room = self.available = self.memory_limit = None
         if sys.platform!='linux' or type(now) not in (float,int):
             return None
@@ -240,6 +242,9 @@ class Sampler:
                       for (cores,used),(_,old) in zip(usage,old_usage)]
             if min(ratios)<0 or not math.isfinite(max(ratios)):
                 return None
+            # Capacity and load can be limited by different ancestors.
+            self.idle_cores = max(0., min(cores * (1. - ratio)
+                                         for (cores, _), ratio in zip(usage, ratios)))
             return max(ratios), self.available
         except _ERRORS:
             self.previous = None
