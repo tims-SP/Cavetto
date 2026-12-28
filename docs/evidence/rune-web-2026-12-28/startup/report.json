@@ -1,0 +1,807 @@
+{
+  "hud": {
+    "runner": "08c1a96ff2e0f43ae9af98f5004f84c99f3cc98d",
+    "artifacts": "755197d6a0c42ac55efc9e23ae13782ab0fceb49",
+    "recipe": "47fa75644fd1f5ce868c169ba2c814ff5754079674e495d573ad1f07761e5a84",
+    "tests": [
+      {
+        "source": "10f0dadca9789ad5f947153d00461e80d8a6b0d71ef11c2200078b44a548e127",
+        "scale": 1,
+        "captures": {
+          "target-initial.png": "af62d9151b70eace25cc9921a56c613f21b5263cb8be8ab8aca1be7f0a081ba2",
+          "target-reloaded.png": "bc4362434be9603885add99766a13316a59572bcf77bc6deb7dd2e6688bf183e",
+          "target-returned.png": "af62d9151b70eace25cc9921a56c613f21b5263cb8be8ab8aca1be7f0a081ba2",
+          "target-switched.png": "bc4362434be9603885add99766a13316a59572bcf77bc6deb7dd2e6688bf183e"
+        },
+        "targets": {
+          "initial": {
+            "bundle": "/dist/uikit-showcase.debug.js",
+            "label": "UIKit Showcase (81)",
+            "contrast": 10.443109963159007,
+            "scale": 1,
+            "pixels": [
+              144,
+              33
+            ],
+            "css_size": [
+              144,
+              33
+            ],
+            "root": "uikit-showcase-root",
+            "revision": 1,
+            "generation": "gen-1"
+          },
+          "switched": {
+            "bundle": "/dist/settings-solid.debug.js",
+            "label": "Settings Solid",
+            "contrast": 9.791606710586052,
+            "scale": 1,
+            "pixels": [
+              144,
+              33
+            ],
+            "css_size": [
+              144,
+              33
+            ],
+            "root": "settings-app",
+            "revision": 1,
+            "generation": "gen-1"
+          },
+          "reloaded": {
+            "bundle": "/dist/settings-solid.debug.js",
+            "label": "Settings Solid",
+            "contrast": 9.791606710586052,
+            "scale": 1,
+            "pixels": [
+              144,
+              33
+            ],
+            "css_size": [
+              144,
+              33
+            ],
+            "root": "settings-app",
+            "revision": 1,
+            "generation": "gen-2"
+          },
+          "returned": {
+            "bundle": "/dist/uikit-showcase.debug.js",
+            "label": "UIKit Showcase (81)",
+            "contrast": 10.443109963159007,
+            "scale": 1,
+            "pixels": [
+              144,
+              33
+            ],
+            "css_size": [
+              144,
+              33
+            ],
+            "root": "uikit-showcase-root",
+            "revision": 1,
+            "generation": "gen-2"
+          }
+        }
+      },
+      {
+        "source": "a705682b29190e63ed4ba151d0e541f1135fbb2947fb240f7044751b60d3d820",
+        "scale": 2,
+        "captures": {
+          "target-initial.png": "7f6aeaf702a3a9d428df5f2256a521cbcf80cca25c7771cc57ed044ff7410fb9",
+          "target-reloaded.png": "4d895cdba8237689165f1d1e1b26adca733b83994bb21fc2db69a118c8fff98f",
+          "target-returned.png": "7f6aeaf702a3a9d428df5f2256a521cbcf80cca25c7771cc57ed044ff7410fb9",
+          "target-switched.png": "4d895cdba8237689165f1d1e1b26adca733b83994bb21fc2db69a118c8fff98f"
+        },
+        "targets": {
+          "initial": {
+            "bundle": "/dist/uikit-showcase.debug.js",
+            "label": "UIKit Showcase (81)",
+            "contrast": 11.927622214398156,
+            "scale": 2,
+            "pixels": [
+              288,
+              66
+            ],
+            "css_size": [
+              144,
+              33
+            ],
+            "root": "uikit-showcase-root",
+            "revision": 1,
+            "generation": "gen-1"
+          },
+          "switched": {
+            "bundle": "/dist/settings-solid.debug.js",
+            "label": "Settings Solid",
+            "contrast": 11.927622214398156,
+            "scale": 2,
+            "pixels": [
+              288,
+              66
+            ],
+            "css_size": [
+              144,
+              33
+            ],
+            "root": "settings-app",
+            "revision": 1,
+            "generation": "gen-1"
+          },
+          "reloaded": {
+            "bundle": "/dist/settings-solid.debug.js",
+            "label": "Settings Solid",
+            "contrast": 11.927622214398156,
+            "scale": 2,
+            "pixels": [
+              288,
+              66
+            ],
+            "css_size": [
+              144,
+              33
+            ],
+            "root": "settings-app",
+            "revision": 1,
+            "generation": "gen-2"
+          },
+          "returned": {
+            "bundle": "/dist/uikit-showcase.debug.js",
+            "label": "UIKit Showcase (81)",
+            "contrast": 11.927622214398156,
+            "scale": 2,
+            "pixels": [
+              288,
+              66
+            ],
+            "css_size": [
+              144,
+              33
+            ],
+            "root": "uikit-showcase-root",
+            "revision": 1,
+            "generation": "gen-2"
+          }
+        }
+      }
+    ],
+    "inputs": {
+      "cavetto-web-bridge": "1930a918196c1c30b5c11ddb3e2ce4a6cc15f60de91b79d9139c9b8c2b421cfc",
+      "cavetto-dev": "8585270a587dbafa32921418fbd08b155e09d216ffa16718201fbae14b9e9fba",
+      "uikit-showcase.debug.js": "0f51becdc0b287afd4ffc84ff2878f1180e39c9dc33782a76747d2ebb8320046",
+      "uikit-showcase.debug.js.manifest.json": "d6219eb905b3e9444c97385a5e3e4716614f31c4e278c1f5e30a365f3ee73289",
+      "cavetto-board-item-intake.d.ts": "d0e557fd33273dcc8c56c1d9614687d61afeb48d089bb9260537e64326da3f0f",
+      "cavetto-board-item-intake.js": "700a41a75b1f1adcf9bdbaf361239dc98cee320d3d3abe7c59638809e8f32608",
+      "cavetto-builtin-access.js": "6730234e7170412a575d17bb3c439df532660253f14bd3f81202a07490466cc0",
+      "cavetto-file-drop.js": "b1b09643616439cc9ea78571b68a42ba827fb4efa40023a563ffc9430e7ef585",
+      "cavetto-foundation.js": "3f1de7eb70c91d8d9732f30281d7e2dc70ec6ccafbcb9247b0b8d0c02be18965",
+      "cavetto-image-sharing.ts": "f350f55ec1ba066bc7c9e1c7afbdc21c9b80d91e8cc2d8fae41f2b9cd336520f",
+      "cavetto-local-file.js": "fb6ba70f6577e72c404efe257ac48275bb5966eea7b74bdcce9cb4c4f5bd5a56",
+      "cavetto-spidermonkey-worker.js": "cc1294d259032e0029397d4f5f44dc6f3aa12af1b850a7d948c12554cd25f061",
+      "cavetto-spidermonkey.js": "45620c05d3854bde0cd797e2bef9cf401e97f6e5afcec66ba666586c720e13bc",
+      "cavetto-video-static.js": "a89d6be2297cd51858026da6581c6c427b1d3ffb1331dff1c511cacae99073a0",
+      "cavetto-video-worker.js": "49e7d4adc515db36ce41f75d64ac1303d6798af92ec9d81cf95d276d8f2cfbe5",
+      "cavetto-video.js": "9fbc929a4d63e111213e62b35ea82c3fc0378f737e8f4f80464146e390bc0a02",
+      "cavetto-wasi.js": "85ef91a857897a272c9540096be586a47444a5995994b56349f6b3b27a39d2f4",
+      "cavetto-web-runtime.html": "56c2a272fd6e3f3ab6d12a6e45122690f0f0873c4a2ce81649361a8c312c836c",
+      "cavetto-web-runtime.js": "3e36bd96b79a4b29d44842dba7e4971722f98a500c58b1bd98fd8de9fd3e504c",
+      "cavetto_rune_web_host_bg.wasm": "911b4385b019f9d822cd7608391fa0d6112f9b080c8b0c17103fff1c0731f144",
+      "cavetto_spidermonkey.wasm": "fba1d9fad47f12602087ac2fbb06e0890e58b64aa11eccde2cda6fefd524bed9",
+      "cavetto_video.wasm": "0c13f96f2d0184f51122edd7c64e325a72380e2c380ab631bac5904d44c6d17c",
+      "cavetto_rune_web_host.js": "d85254e70950ea01ed95d76f267a98b44de8223591f3bdbcd48e8c89ffdc5678",
+      "Inter-Medium.ttf": "8c9adf259af2fc4de93fe23f94ff0c131c5a9df2b02cd679f53a789373d8de06",
+      "Inter-Regular.ttf": "f9c9b86861308df65b1b245a3680dbfcb26fd5f8d6453e57c8c6f270aa31ceda",
+      "Inter-SemiBold.ttf": "74721935ac7ddcb741df061737cd319cc9354cec7ed244a3c8fcf4574cd0ec9f",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/bridge.js": "80d2cfde1703143a06abfde2c766dcf37baf9997e2792ee8c4adeffb8230eb95",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas.js": "c10391b933d8edf4530d032f1396087ec720658d849dc7b35dcb4606fa0f3ec3",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas_gl.js": "703771062bae43de01928df0dab83a10c8e41ff062e9bfcfb36d3be3c0d4e738",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/health.js": "dd30341f2c3e253b0c33a09076ea38d8f4f30d391f63bd0715b65a0783cca5e1",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/islands/js_bridge.js": "556c9bbe06a76e70ea0051cf981574b7f3a4b41276a6fc1e59b086c3a1f99341",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/pipelines.js": "e6b6d1e95a21e518702c55f4032074dbfed5261dbb630f0531e3213b3d3aa5db",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/platform.js": "53acf113436cd265c1bdd7a9fbd7fbb805117323d1c24666eea6b6ffbf0c37eb",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/service_worker.js": "cc996eb5f3fd4f7bc5d99c868745e60452e6098a8b86758c0393c1e00258f53f",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/wasm_worker.js": "e90de530d1ee8902ffb21e111e738656a34393132facf12050989f815f653634",
+      "pkg/snippets/rune-gpu-4303e599f0048915/src/webgpu/hot.js": "8fe393b5ac46635d8f80b0d4cbbd139264a2bf47cbb00c83a6446d2d9c260dd9",
+      "pkg/snippets/rune-image-290a1f3643548f35/src/from_url.js": "7f764d4c10c3fa0e6e3eda7c4768228c6f0e891f66bb28f011043cb3d0ef93da",
+      "pkg/snippets/rune-image-290a1f3643548f35/src/persistent/idb.js": "247d06a676fda685d91497131f9c47d614cd2dbaf8164fbed0c549d6f0bd4bda",
+      "pkg/snippets/rune-image-290a1f3643548f35/src/transform/web.js": "8503a67d3e94f88127bedb59fcc72d0d4a34a1653ef01bffca2eb190594a81e1",
+      "pkg/snippets/rune-text-3b942e9dab7e9790/src/segmenter/web.js": "3f68fdaf656f1a3f4e79cab36ba38bc3d9d78dfddf2a7fb32d2bfb03030873b4",
+      "pkg/snippets/rune-text-fonts-c55f22749241df22/src/fonts/collate/web.js": "d988322f08bcd95f0255859b62b7f7cc32cd9552d26e8bc95cd0299b3c716db4",
+      "pkg/snippets/rune-text-fonts-c55f22749241df22/src/fonts/platform_text.js": "c396511bff9301055a3ec4917d5b90c8d1ac9b4748575f5403dbb1a2b225c4b3",
+      "pkg/snippets/rune-text-raster-d0ea3afe13fe1fbc/src/raster/browser_platform.js": "09ab5fef2338b9446b014934129ec6f5aae40efc9f3d669766b97f15e0a9a6f9",
+      "pkg/snippets/rune-window-24441365a5c360a3/inline0.js": "228d96a15a35e3a2a0a4e46ff0db2caf782d507b6649f0026bd1874d4372a4e2",
+      "settings-solid.debug.js": "a36dbed4424f2eb84d061d65170945cae4fee1ebf353f128f0b2daa9a6bf937d",
+      "settings-solid.debug.js.manifest.json": "821c3737b05e22af02ba8c47fea83b65f9f68635e5910028b2dca14cca9a0608"
+    },
+    "browser": "26.5"
+  },
+  "cpuPreview": {
+    "bundleSuppliedSeparately": true,
+    "profile": "cpu",
+    "runner": "5d3d59d938a70081aad182464997ea144b3abee2",
+    "trials": [
+      {
+        "source": "1f87a44f4e8624d1c2826c1964e7fea9af84a419565a13f3fdab15a93620e323",
+        "oneMinuteLoadAtStartAndEnd": [
+          4.21,
+          3.84
+        ],
+        "cold": {
+          "firstFrameMs": 4447.685,
+          "firstInteractiveMs": 4463.83,
+          "firstContentFrame": {
+            "frameSeq": 3,
+            "revision": 1,
+            "renderer": "cpu"
+          },
+          "spiderMonkeyBoot": {
+            "connectMs": 9.115000002086164,
+            "hostAndAppsMs": 1844.42499999702,
+            "modulesMs": 1803.445000000298,
+            "storageCheckMs": 56.05499999970198,
+            "waitForPaintMs": 459.4050000011921,
+            "workerBootMs": 1779.089999999851
+          },
+          "actions": [
+            {
+              "frameId": "web-frame-22",
+              "sceneRevision": 2,
+              "frameChanged": true,
+              "target": "showcase-slider-inc",
+              "cliMs": 243.21,
+              "frameReceipt": {
+                "status": "complete",
+                "scene_revision": 2,
+                "frame_id": "web-frame-22"
+              },
+              "frameConfirmMs": 0.01
+            },
+            {
+              "frameId": "web-frame-35",
+              "sceneRevision": 3,
+              "frameChanged": true,
+              "target": "showcase-input",
+              "cliMs": 173.42,
+              "frameReceipt": {
+                "status": "complete",
+                "scene_revision": 3,
+                "frame_id": "web-frame-35"
+              },
+              "frameConfirmMs": 0.01
+            },
+            {
+              "frameId": "web-frame-43",
+              "sceneRevision": 4,
+              "frameChanged": true,
+              "target": "showcase-checkbox",
+              "cliMs": 114.93,
+              "frameReceipt": {
+                "status": "complete",
+                "scene_revision": 4,
+                "frame_id": "web-frame-43"
+              },
+              "frameConfirmMs": 0.01
+            },
+            {
+              "frameId": "web-frame-53",
+              "sceneRevision": 5,
+              "frameChanged": true,
+              "target": "showcase-switch",
+              "cliMs": 132.17,
+              "frameReceipt": {
+                "status": "complete",
+                "scene_revision": 5,
+                "frame_id": "web-frame-53"
+              },
+              "frameConfirmMs": 0.01
+            },
+            {
+              "frameId": "web-frame-62",
+              "sceneRevision": 6,
+              "frameChanged": true,
+              "target": "tab-collections-btn",
+              "cliMs": 540.26,
+              "frameReceipt": {
+                "status": "complete",
+                "scene_revision": 6,
+                "frame_id": "web-frame-62"
+              },
+              "frameConfirmMs": 0.01
+            }
+          ],
+          "screen": "4ff9319b20e01a3192e8a9dc2bffaa08ba9d84db63f9da12369296f723013234"
+        },
+        "warm": {
+          "firstFrameMs": 1356.995,
+          "firstInteractiveMs": 1359.33,
+          "firstContentFrame": {
+            "frameSeq": 3,
+            "revision": 1,
+            "renderer": "cpu"
+          },
+          "spiderMonkeyBoot": {
+            "connectMs": 4.355000000447035,
+            "hostAndAppsMs": 536.4449999965727,
+            "modulesMs": 612.5400000028312,
+            "storageCheckMs": 35.560000002384186,
+            "waitForPaintMs": 90.61000000312924,
+            "workerBootMs": 532.5099999979138
+          },
+          "actions": [
+            {
+              "frameId": "web-frame-83",
+              "sceneRevision": 2,
+              "frameChanged": true,
+              "target": "showcase-slider-inc",
+              "cliMs": 400.03,
+              "frameReceipt": {
+                "status": "complete",
+                "scene_revision": 2,
+                "frame_id": "web-frame-83"
+              },
+              "frameConfirmMs": 0.01
+            },
+            {
+              "frameId": "web-frame-97",
+              "sceneRevision": 3,
+              "frameChanged": true,
+              "target": "showcase-input",
+              "cliMs": 330.7,
+              "frameReceipt": {
+                "status": "complete",
+                "scene_revision": 3,
+                "frame_id": "web-frame-97"
+              },
+              "frameConfirmMs": 0.01
+            },
+            {
+              "frameId": "web-frame-109",
+              "sceneRevision": 4,
+              "frameChanged": true,
+              "target": "showcase-checkbox",
+              "cliMs": 227.46,
+              "frameReceipt": {
+                "status": "complete",
+                "scene_revision": 4,
+                "frame_id": "web-frame-109"
+              },
+              "frameConfirmMs": 0.01
+            },
+            {
+              "frameId": "web-frame-119",
+              "sceneRevision": 5,
+              "frameChanged": true,
+              "target": "showcase-switch",
+              "cliMs": 149.35,
+              "frameReceipt": {
+                "status": "complete",
+                "scene_revision": 5,
+                "frame_id": "web-frame-119"
+              },
+              "frameConfirmMs": 0.01
+            },
+            {
+              "frameId": "web-frame-135",
+              "sceneRevision": 6,
+              "frameChanged": true,
+              "target": "tab-collections-btn",
+              "cliMs": 398.25,
+              "frameReceipt": {
+                "status": "complete",
+                "scene_revision": 6,
+                "frame_id": "web-frame-135"
+              },
+              "frameConfirmMs": 0.01
+            }
+          ],
+          "screen": "e7f044b91fd19ddde5d72807d49cb0f2515ca1c396527677e9c9ee50690f11e0"
+        }
+      },
+      {
+        "source": "36cbaf3cec7aa2516fe60be6ea5e07bf14efabdb8f5db8a5d354a865e081a2e3",
+        "oneMinuteLoadAtStartAndEnd": [
+          3.81,
+          3.32
+        ],
+        "cold": {
+          "firstFrameMs": 4163.64,
+          "firstInteractiveMs": 4182.06,
+          "firstContentFrame": {
+            "frameSeq": 3,
+            "revision": 1,
+            "renderer": "cpu"
+          },
+          "spiderMonkeyBoot": {
+            "connectMs": 6.304999999701977,
+            "hostAndAppsMs": 1997.2400000020864,
+            "modulesMs": 1460.64999999851,
+            "storageCheckMs": 445.41499999910593,
+            "waitForPaintMs": 422.2349999994039,
+            "workerBootMs": 1944.0800000019372
+          },
+          "actions": [
+            {
+              "frameId": "web-frame-24",
+              "sceneRevision": 2,
+              "frameChanged": true,
+              "target": "showcase-slider-inc",
+              "cliMs": 221.7,
+              "frameReceipt": {
+                "status": "complete",
+                "scene_revision": 2,
+                "frame_id": "web-frame-24"
+              },
+              "frameConfirmMs": 0.01
+            },
+            {
+              "frameId": "web-frame-38",
+              "sceneRevision": 3,
+              "frameChanged": true,
+              "target": "showcase-input",
+              "cliMs": 207.29,
+              "frameReceipt": {
+                "status": "complete",
+                "scene_revision": 3,
+                "frame_id": "web-frame-38"
+              },
+              "frameConfirmMs": 0.01
+            },
+            {
+              "frameId": "web-frame-45",
+              "sceneRevision": 4,
+              "frameChanged": true,
+              "target": "showcase-checkbox",
+              "cliMs": 165.52,
+              "frameReceipt": {
+                "status": "complete",
+                "scene_revision": 4,
+                "frame_id": "web-frame-45"
+              },
+              "frameConfirmMs": 0.01
+            },
+            {
+              "frameId": "web-frame-54",
+              "sceneRevision": 5,
+              "frameChanged": true,
+              "target": "showcase-switch",
+              "cliMs": 129.56,
+              "frameReceipt": {
+                "status": "complete",
+                "scene_revision": 5,
+                "frame_id": "web-frame-54"
+              },
+              "frameConfirmMs": 0.01
+            },
+            {
+              "frameId": "web-frame-67",
+              "sceneRevision": 6,
+              "frameChanged": true,
+              "target": "tab-collections-btn",
+              "cliMs": 462.98,
+              "frameReceipt": {
+                "status": "complete",
+                "scene_revision": 6,
+                "frame_id": "web-frame-67"
+              },
+              "frameConfirmMs": 0.01
+            }
+          ],
+          "screen": "ece28eb4c5d467a53cec813752c3656bf762bd50a699ad048b397cee7bef2b08"
+        },
+        "warm": {
+          "firstFrameMs": 1602.86,
+          "firstInteractiveMs": 1605.6,
+          "firstContentFrame": {
+            "frameSeq": 3,
+            "revision": 1,
+            "renderer": "cpu"
+          },
+          "spiderMonkeyBoot": {
+            "connectMs": 4.350000001490116,
+            "hostAndAppsMs": 393.28999999910593,
+            "modulesMs": 982.35000000149,
+            "storageCheckMs": 10.614999998360872,
+            "waitForPaintMs": 92.62000000104308,
+            "workerBootMs": 358.679999999702
+          },
+          "actions": [
+            {
+              "frameId": "web-frame-85",
+              "sceneRevision": 2,
+              "frameChanged": true,
+              "target": "showcase-slider-inc",
+              "cliMs": 120.48,
+              "frameReceipt": {
+                "status": "complete",
+                "scene_revision": 2,
+                "frame_id": "web-frame-85"
+              },
+              "frameConfirmMs": 0.01
+            },
+            {
+              "frameId": "web-frame-96",
+              "sceneRevision": 3,
+              "frameChanged": true,
+              "target": "showcase-input",
+              "cliMs": 140.27,
+              "frameReceipt": {
+                "status": "complete",
+                "scene_revision": 3,
+                "frame_id": "web-frame-96"
+              },
+              "frameConfirmMs": 0.01
+            },
+            {
+              "frameId": "web-frame-104",
+              "sceneRevision": 4,
+              "frameChanged": true,
+              "target": "showcase-checkbox",
+              "cliMs": 141.55,
+              "frameReceipt": {
+                "status": "complete",
+                "scene_revision": 4,
+                "frame_id": "web-frame-104"
+              },
+              "frameConfirmMs": 0.01
+            },
+            {
+              "frameId": "web-frame-113",
+              "sceneRevision": 5,
+              "frameChanged": true,
+              "target": "showcase-switch",
+              "cliMs": 100.46,
+              "frameReceipt": {
+                "status": "complete",
+                "scene_revision": 5,
+                "frame_id": "web-frame-113"
+              },
+              "frameConfirmMs": 0.01
+            },
+            {
+              "frameId": "web-frame-129",
+              "sceneRevision": 6,
+              "frameChanged": true,
+              "target": "tab-collections-btn",
+              "cliMs": 309.28,
+              "frameReceipt": {
+                "status": "complete",
+                "scene_revision": 6,
+                "frame_id": "web-frame-129"
+              },
+              "frameConfirmMs": 0.01
+            }
+          ],
+          "screen": "4ff9319b20e01a3192e8a9dc2bffaa08ba9d84db63f9da12369296f723013234"
+        }
+      },
+      {
+        "source": "ae8e2edb5914cc3fddd4911d3ca893bdda4adce6e1dbe4d6fffbb0ff32a308be",
+        "oneMinuteLoadAtStartAndEnd": [
+          11.6,
+          9.64
+        ],
+        "cold": {
+          "firstFrameMs": 5307.69,
+          "firstInteractiveMs": 5344.025,
+          "firstContentFrame": {
+            "frameSeq": 3,
+            "revision": 1,
+            "renderer": "cpu"
+          },
+          "spiderMonkeyBoot": {
+            "connectMs": 8.625,
+            "hostAndAppsMs": 2340.280000001192,
+            "modulesMs": 1610.2599999997765,
+            "storageCheckMs": 906.2550000008196,
+            "waitForPaintMs": 706.070000000298,
+            "workerBootMs": 2181.910000000149
+          },
+          "actions": [
+            {
+              "frameId": "web-frame-26",
+              "sceneRevision": 2,
+              "frameChanged": true,
+              "target": "showcase-slider-inc",
+              "cliMs": 451.65,
+              "frameReceipt": {
+                "status": "complete",
+                "scene_revision": 2,
+                "frame_id": "web-frame-26"
+              },
+              "frameConfirmMs": 0.03
+            },
+            {
+              "frameId": "web-frame-44",
+              "sceneRevision": 3,
+              "frameChanged": true,
+              "target": "showcase-input",
+              "cliMs": 207.77,
+              "frameReceipt": {
+                "status": "complete",
+                "scene_revision": 3,
+                "frame_id": "web-frame-44"
+              },
+              "frameConfirmMs": 0.01
+            },
+            {
+              "frameId": "web-frame-46",
+              "sceneRevision": 4,
+              "frameChanged": true,
+              "target": "showcase-checkbox",
+              "cliMs": 157.69,
+              "frameReceipt": {
+                "status": "complete",
+                "scene_revision": 4,
+                "frame_id": "web-frame-46"
+              },
+              "frameConfirmMs": 0.01
+            },
+            {
+              "frameId": "web-frame-48",
+              "sceneRevision": 5,
+              "frameChanged": true,
+              "target": "showcase-switch",
+              "cliMs": 187.28,
+              "frameReceipt": {
+                "status": "complete",
+                "scene_revision": 5,
+                "frame_id": "web-frame-48"
+              },
+              "frameConfirmMs": 0.01
+            },
+            {
+              "frameId": "web-frame-50",
+              "sceneRevision": 6,
+              "frameChanged": true,
+              "target": "tab-collections-btn",
+              "cliMs": 633.8,
+              "frameReceipt": {
+                "status": "complete",
+                "scene_revision": 6,
+                "frame_id": "web-frame-50"
+              },
+              "frameConfirmMs": 0.01
+            }
+          ],
+          "screen": "8ed85c1ff5cf1f97ecd6b9b63b10efe9ac1458f292ba78cd26e880cbe6933c80"
+        },
+        "warm": {
+          "firstFrameMs": 1811.015,
+          "firstInteractiveMs": 1812.695,
+          "firstContentFrame": {
+            "frameSeq": 3,
+            "revision": 1,
+            "renderer": "cpu"
+          },
+          "spiderMonkeyBoot": {
+            "connectMs": 4.509999999776483,
+            "hostAndAppsMs": 460.2249999996274,
+            "modulesMs": 1030.929999999702,
+            "storageCheckMs": 29.694999998435375,
+            "waitForPaintMs": 151.035000000149,
+            "workerBootMs": 448.7550000008195
+          },
+          "actions": [
+            {
+              "frameId": "web-frame-79",
+              "sceneRevision": 2,
+              "frameChanged": true,
+              "target": "showcase-slider-inc",
+              "cliMs": 175.01,
+              "frameReceipt": {
+                "status": "complete",
+                "scene_revision": 2,
+                "frame_id": "web-frame-79"
+              },
+              "frameConfirmMs": 0.01
+            },
+            {
+              "frameId": "web-frame-98",
+              "sceneRevision": 3,
+              "frameChanged": true,
+              "target": "showcase-input",
+              "cliMs": 373.58,
+              "frameReceipt": {
+                "status": "complete",
+                "scene_revision": 3,
+                "frame_id": "web-frame-98"
+              },
+              "frameConfirmMs": 0.01
+            },
+            {
+              "frameId": "web-frame-109",
+              "sceneRevision": 4,
+              "frameChanged": true,
+              "target": "showcase-checkbox",
+              "cliMs": 183.9,
+              "frameReceipt": {
+                "status": "complete",
+                "scene_revision": 4,
+                "frame_id": "web-frame-109"
+              },
+              "frameConfirmMs": 0.01
+            },
+            {
+              "frameId": "web-frame-119",
+              "sceneRevision": 5,
+              "frameChanged": true,
+              "target": "showcase-switch",
+              "cliMs": 142.18,
+              "frameReceipt": {
+                "status": "complete",
+                "scene_revision": 5,
+                "frame_id": "web-frame-119"
+              },
+              "frameConfirmMs": 0.01
+            },
+            {
+              "frameId": "web-frame-133",
+              "sceneRevision": 6,
+              "frameChanged": true,
+              "target": "tab-collections-btn",
+              "cliMs": 549.81,
+              "frameReceipt": {
+                "status": "complete",
+                "scene_revision": 6,
+                "frame_id": "web-frame-133"
+              },
+              "frameConfirmMs": 0.01
+            }
+          ],
+          "screen": "20a3f9db9d595825279aebe00a7a74a58cfff052e6a8ff7b9992ce1ab394e51d"
+        }
+      }
+    ],
+    "inputs": {
+      "cavetto-dev": "8585270a587dbafa32921418fbd08b155e09d216ffa16718201fbae14b9e9fba",
+      "cavetto-web-bridge": "1930a918196c1c30b5c11ddb3e2ce4a6cc15f60de91b79d9139c9b8c2b421cfc",
+      "uikit-showcase.debug.js": "d6be19d674a2a3795b546564e8a633e102ae8a4b45efce4c29f7ccb48f10fe64",
+      "uikit-showcase.debug.js.manifest.json": "9592aee4cff9f869fa0a6f6b333f7dfb5d94b09d0361f784620377978d729a28",
+      "uikit-showcase.debug.js.map": "756bf3a4640bcfeed7396c57485aae94cd0c54dcf19dd1b9ab2a6b880f320ed1",
+      "cavetto_rune_web_host.js": "d85254e70950ea01ed95d76f267a98b44de8223591f3bdbcd48e8c89ffdc5678",
+      "cavetto_rune_web_host_bg.wasm": "911b4385b019f9d822cd7608391fa0d6112f9b080c8b0c17103fff1c0731f144",
+      "cavetto_spidermonkey.wasm": "fba1d9fad47f12602087ac2fbb06e0890e58b64aa11eccde2cda6fefd524bed9",
+      "cavetto-board-item-intake.js": "700a41a75b1f1adcf9bdbaf361239dc98cee320d3d3abe7c59638809e8f32608",
+      "cavetto-builtin-access.js": "6730234e7170412a575d17bb3c439df532660253f14bd3f81202a07490466cc0",
+      "cavetto-foundation.js": "3f1de7eb70c91d8d9732f30281d7e2dc70ec6ccafbcb9247b0b8d0c02be18965",
+      "cavetto-local-file.js": "4a5a6db342d0e725b3cd1df13ca7265e4096507fc2fdb37e338e778b1b7ca14a",
+      "cavetto-spidermonkey.js": "45620c05d3854bde0cd797e2bef9cf401e97f6e5afcec66ba666586c720e13bc",
+      "cavetto-spidermonkey-worker.js": "cc1294d259032e0029397d4f5f44dc6f3aa12af1b850a7d948c12554cd25f061",
+      "cavetto-wasi.js": "85ef91a857897a272c9540096be586a47444a5995994b56349f6b3b27a39d2f4",
+      "cavetto-video.js": "9fbc929a4d63e111213e62b35ea82c3fc0378f737e8f4f80464146e390bc0a02",
+      "cavetto-video-static.js": "a89d6be2297cd51858026da6581c6c427b1d3ffb1331dff1c511cacae99073a0",
+      "cavetto-video-worker.js": "49e7d4adc515db36ce41f75d64ac1303d6798af92ec9d81cf95d276d8f2cfbe5",
+      "cavetto-web-runtime.html": "7a34f75135f21876c87ade52945f616b4223c5e98bf94ea3321d9dcdd9a16355",
+      "cavetto-web-runtime.js": "679ae80e90a2cdd1d7a9e4dad29017a12428ca69fc9855554285906b5c7ae8a2",
+      "Inter-Regular.ttf": "f9c9b86861308df65b1b245a3680dbfcb26fd5f8d6453e57c8c6f270aa31ceda",
+      "Inter-Medium.ttf": "8c9adf259af2fc4de93fe23f94ff0c131c5a9df2b02cd679f53a789373d8de06",
+      "Inter-SemiBold.ttf": "74721935ac7ddcb741df061737cd319cc9354cec7ed244a3c8fcf4574cd0ec9f",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/bridge.js": "80d2cfde1703143a06abfde2c766dcf37baf9997e2792ee8c4adeffb8230eb95",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas.js": "c10391b933d8edf4530d032f1396087ec720658d849dc7b35dcb4606fa0f3ec3",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas_gl.js": "703771062bae43de01928df0dab83a10c8e41ff062e9bfcfb36d3be3c0d4e738",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/health.js": "dd30341f2c3e253b0c33a09076ea38d8f4f30d391f63bd0715b65a0783cca5e1",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/islands/js_bridge.js": "556c9bbe06a76e70ea0051cf981574b7f3a4b41276a6fc1e59b086c3a1f99341",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/pipelines.js": "e6b6d1e95a21e518702c55f4032074dbfed5261dbb630f0531e3213b3d3aa5db",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/platform.js": "53acf113436cd265c1bdd7a9fbd7fbb805117323d1c24666eea6b6ffbf0c37eb",
+      "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/service_worker.js": "cc996eb5f3fd4f7bc5d99c868745e60452e6098a8b86758c0393c1e00258f53f",
+      "pkg/snippets/rune-gpu-4303e599f0048915/src/webgpu/hot.js": "8fe393b5ac46635d8f80b0d4cbbd139264a2bf47cbb00c83a6446d2d9c260dd9",
+      "pkg/snippets/rune-image-290a1f3643548f35/src/from_url.js": "7f764d4c10c3fa0e6e3eda7c4768228c6f0e891f66bb28f011043cb3d0ef93da",
+      "pkg/snippets/rune-text-3b942e9dab7e9790/src/segmenter/web.js": "3f68fdaf656f1a3f4e79cab36ba38bc3d9d78dfddf2a7fb32d2bfb03030873b4",
+      "pkg/snippets/rune-text-fonts-c55f22749241df22/src/fonts/platform_text.js": "c396511bff9301055a3ec4917d5b90c8d1ac9b4748575f5403dbb1a2b225c4b3",
+      "pkg/snippets/rune-text-raster-d0ea3afe13fe1fbc/src/raster/browser_platform.js": "09ab5fef2338b9446b014934129ec6f5aae40efc9f3d669766b97f15e0a9a6f9",
+      "pkg/snippets/rune-window-24441365a5c360a3/inline0.js": "228d96a15a35e3a2a0a4e46ff0db2caf782d507b6649f0026bd1874d4372a4e2"
+    },
+    "scripts": {
+      "run-preview-startup.py": "83e5e5aa5c2dc061e451237fec3e9afde8e22773bc2a2059149aae69729746e7",
+      "run-uikit-cli-suite.py": "abf82111e7ee45bbb072142b0242164978a24cbd8aa751cf01e3de487d5a7d8f",
+      "uikit_viewport.py": "49f5b2aed7257378d6d001609eecb732423164b987f721bc327536038e5dba02",
+      "project_sdk.py": "1cfb40271aafff2077c34e0eebfc11eb1d91b164240ce4e1c0e03caf146d96f9"
+    },
+    "browser": "156.0.8078.79",
+    "withoutExternalBundle": {
+      "started": false,
+      "log": "3eb0c33db057521bc0be6b03cf227bcdb574a5e4c5f5696e978f6818355aebd4",
+      "reason": "Missing kit demo"
+    }
+  }
+}

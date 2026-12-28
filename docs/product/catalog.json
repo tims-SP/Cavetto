@@ -18009,9 +18009,11 @@
           "8a5c5514 · docs/evidence/rune-linux-2026-12-20/preview-retry/cache-experiment.json。试验仅为两份引擎 WASM 增加按内容校验的私有缓存。Chromium 临时配置刷新仍传输 70.8 MB，持久配置刷新两项均返回 304，Resource Timing 合计 600 字节。持久配置刷新到可交互候选为 7.93 秒，基线为 5.32 秒，各一次且有并发构建。未证明本地启动提速，撤回该试验，保留 no-store。",
           "cd8f512d · docs/evidence/rune-linux-2026-12-20/webkit-presentation/summary.json。Linux WebKit GTK 的 WebGL2 上传曾让窗口停在前一帧。控制实验保留旧版与显式开启时的失败。预览页默认使用 Rune 的 Canvas 2D 上传后，在 6 项启动故障恢复后完成滚动与点击。读回前后，GTK 的 X11 窗口与 Rune 帧均显示 65 → 70。",
           "cd8f512d · WPE WebKit 的 HUD 帧数在按下和抬起间从第 10 帧更新至第 11 帧，点击没有触发。摘要让按钮直接接收指针后，15 次鼠标操作与 5 次 Escape 关闭均符合预期。Chromium、Firefox 和 WebKit 分别通过合成效果、HUD、滚轮和滑块验证，先取页面截图，再逐像素对照 Rune 轨道与数字。软件渲染、虚拟显示和本地开发包结果，物理 GPU 与正式 Web 待验。",
-          "cd8f512d · 独立复核确认 Linux 的 26 次待绘制回执均有后续绘制证据。另在 browser/v2-webkit/hud.png 发现目标选项白底浅字，对比约 1.05∶1。该轮 HUD 检查仅覆盖开关与提示，选项可读性验收失败。"
+          "cd8f512d · 独立复核确认 Linux 的 26 次待绘制回执均有后续绘制证据。另在 browser/v2-webkit/hud.png 发现目标选项白底浅字，对比约 1.05∶1。该轮 HUD 检查仅覆盖开关与提示，选项可读性验收失败。",
+          "755197d6 产物、08c1a96f 驱动 · docs/evidence/rune-web-2026-12-28/startup/report.json。Linux WPE WebKit 在 1 倍和 2 倍下切换目标、重载和返回，8 次选项文字对比度最低 9.79∶1。保留此前 1.05∶1 的失败记录。",
+          "5d3d59d9 · 同一报告的 3 组 Chromium 冷启动和刷新在空目录运行，显式传入外部 UI Kit 调试包。30 个输入取得完整绘制回执，集合面板命令往返耗时 309–634 毫秒。缺少外部包的首次启动在导航前就被拒绝。"
         ],
-        "limits": "未建立空载性能结论。",
+        "limits": "显式调试包补验，未证明开发套件自含示例。CPU 与并发负载有波动，未建立空载或物理 GPU 性能结论。",
         "next": "保留 1200 毫秒门槛，复测空载和高负载时的冷启动、进入集合面板首帧，区分分发、提交、布局和绘制成本。补物理 GPU 与空目录独立工具包验收。",
         "decisions": [
           "render",
@@ -19873,9 +19875,12 @@
         "status": "待验证",
         "requirement": "构建、安装、输入、权限、存储、恢复、应用生态与性能",
         "acceptance": "在目标系统上完成正式包和独立 A–F 验收",
-        "evidence": [],
-        "limits": "静态 Web 生产站与本地 Web Preview 分开验收",
-        "next": "Linux 验收后逐个平台实测",
+        "evidence": [
+          "99cf411d · docs/evidence/rune-web-2026-12-28/offline/report.json。独立静态站在 Linux Chromium、Firefox 各测 OPFS 与 IndexedDB，WebKit 测 IndexedDB。5 次在线保存、退出、停服、同配置重启均读回相同文章，同名保存报告冲突。WebKit 的 53 个重启响应均来自 Service Worker。",
+          "c4e9aa55 · 组合站点首帧后注入停止事件，Chromium 从隐藏的失败提示修复为可见，点击重试后画布和 8 个应用 Worker 均恢复。"
+        ],
+        "limits": "本地回环和隔离测试配置。WebKit 以停服和响应来源核验，未通过模拟断网。未覆盖独立 HTTPS 部署、设备和完整 A–F 验收。",
+        "next": "在正式发行环境验收部署、权限、存储恢复及性能。",
         "decisions": [
           "video",
           "render",

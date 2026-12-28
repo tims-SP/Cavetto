@@ -101,6 +101,27 @@ python3 tools/e2e/run-uikit-cli-suite.py --bridge-bin target/debug/cavetto-web-b
 
 窗口异常退出另看[安装包记录中的 Wayland 启动序列](../evidence/rune-linux-2026-12-28/portable-upgrade/release.json)。核对断开诊断、退出状态与再次打开后的文章摘要。[回执配色对照](../evidence/rune-web-2026-12-28/receipt-theme/README.md)来自 Chromium 的本地组合站点，桌面包须在重建后另验。
 
+### 静态 Web 停服重启与 Preview 启动
+
+按 [Web 构建说明](../../README.md)准备工具链和全新的站点目录。安装 Playwright 与对应浏览器后，在仓库根目录运行以下命令。输出目录必须尚未创建。
+
+```sh
+python3 tools/package_web.py --out target/web-site
+for engine in chromium firefox webkit
+do
+  python3 tools/e2e/run-web-product.py --site target/web-site \
+    --browser "$engine" --out "target/reports/web-site-$engine"
+done
+```
+
+验收先验证隔离头缺失时不会启动应用，再通过真实画布从 Reader 保存文章。关闭进程和静态服务器，仅复用浏览器配置。重启后核对文件读回、同名冲突及错误记录。Chromium、Firefox 同时启用模拟断网。Linux WPE WebKit 的模拟断网会在 Service Worker 处理导航前报错，因此 WebKit 改为连接原端口确认拒绝，再要求每个 HTTP 响应来自 Service Worker，不能有失败请求。
+
+[独立站点的五组结果](../evidence/rune-web-2026-12-28/offline/report.json)中，`actions` 按在线和停服后的操作列出预期目标，`frames` 中的每对数字依次为场景修订与帧号。打包前的 WebKit 试验中，首页已由缓存提供，Worker 导入的模块仍然失败。现在先把四个 Worker 入口及其 JavaScript 依赖打包，再计算离线资源摘要。构建时出现的 53 条重复键警告来自生成的绑定，核对过每个同名键指向同一模块。
+
+报告的 `injectedStopOnStagedSite` 单独记录 Chromium 受控故障。测试页面在宿主首次绘制成功后、启动回调完成前派发一次 `runepanic`。[原画面](../evidence/rune-web-2026-12-28/offline/before-stop.png)隐藏了错误和重试入口。修复后[显示错误](../evidence/rune-web-2026-12-28/offline/after-stop.png)，点击重试后[恢复工作区](../evidence/rune-web-2026-12-28/offline/reloaded.png)。这是组合站点的时序对照，未计入五组停服验收。
+
+[Web Preview 的启动与目标切换](../evidence/rune-web-2026-12-28/startup/report.json)分别记录 Chromium 的三组冷暖启动和 WPE WebKit 的两个缩放比例。启动对照从空目录传入外部 UI Kit 调试包，`cliMs` 为命令往返时间。1200 毫秒的绘制期限只检查单次输入，不用于判断整个页面启动时间。目标切换覆盖初始、切换、热重载和返回四个状态。
+
 ### Linux Desktop 与 Web Preview 联合验收
 
 在同一轮 Core 工作流中，Linux、安装版 Linux Desktop 和 Web 三个作业均成功后，`rune-pair` 从该轮取得 Linux 和 Web 两份 Core 归档。下载原始 ZIP 并按 Actions 归档摘要核对后，可在本地复查。

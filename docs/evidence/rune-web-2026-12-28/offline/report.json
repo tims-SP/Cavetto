@@ -1,0 +1,939 @@
+{
+  "revision": "99cf411d30a285c08ed8c16d02d35706a319f963",
+  "builder": "bdb9b7ad840f84a513726cb3f4dd17656784c48af7b05bc223a6a5676d2b1940",
+  "driver": "f399c96241aa024a2c3c6b588d6cd79e8f5b0d6076bc9ced99effdb9320b76d4",
+  "manifest": "346bde68a5798c23b417ddd1b6a9de3095d2be551b8b07637b819c85c97d6521",
+  "files": 63,
+  "cacheVersion": "ad9a49ca224522f91a09caee08b8d96cbed1a51aeae98cfabd1ccb943d553d77",
+  "pinnedAssets": 61,
+  "offlineScript": "e8be2c154cde50df4699e45aae2bcd41a1f13cb504c48af1069ea38735811af3",
+  "workers": {
+    "cavetto-spidermonkey-worker.js": {
+      "bytes": 3597,
+      "sha256": "ba711e657ea80f4306da82dff56e25b35c3ec66aa7d4a0a59d8d690f29c8d35d"
+    },
+    "cavetto-video-worker.js": {
+      "bytes": 8231,
+      "sha256": "70af1220aa9d2ae8038103828a8944e9f6e82be1a047d64a7ef140fee4ba63fd"
+    },
+    "reader.js": {
+      "bytes": 586305,
+      "sha256": "3de7c4645206f4b1d32b99a3ce35ce767be7677dadfde767843b70dcdd2a32fb"
+    },
+    "verify-app.js": {
+      "bytes": 8720,
+      "sha256": "124de11e60b4c4ee9106a727d3d0ced03ec47e47bd0379314bc6955ff3d67e02"
+    }
+  },
+  "generatedDuplicateKeysWithIdenticalModuleNames": 53,
+  "online": {
+    "status": "saved",
+    "bytes": 29,
+    "file": "Documents/article-fa8671d572d8eaa3.txt",
+    "sha256": "fa8671d572d8eaa3a7b6b8e2b3c91ade94b2bb79fb22cc71850724aea1419023"
+  },
+  "offline": {
+    "status": "saved",
+    "bytes": 29,
+    "file": "Documents/article-fa8671d572d8eaa3.txt",
+    "sha256": "fa8671d572d8eaa3a7b6b8e2b3c91ade94b2bb79fb22cc71850724aea1419023"
+  },
+  "conflict": {
+    "status": "conflict",
+    "file": "Documents/article-fa8671d572d8eaa3.txt"
+  },
+  "actions": {
+    "online": [
+      "nav-settings → appearance-summary",
+      "settings-open-services → settings-control-status",
+      "settings-back → settings-open-services",
+      "theme-light → appearance-summary",
+      "nav-home → home",
+      "nav-reader → article-title",
+      "reader-source-menu → reader-open-feed",
+      "reader-open-feed → reader-feed-status",
+      "reader-open-feed → reader-feed-status",
+      "reader-open-feed → reader-feed-status",
+      "reader-source-menu → article-title",
+      "article-next → article-title",
+      "collect → board-title",
+      "skin-deck → skin-badge",
+      "save-as → picker-title",
+      "save-cancel → file-receipt",
+      "nav-board → board-title",
+      "save-as → picker-title",
+      "save-documents → file-receipt-toggle",
+      "file-receipt-toggle → file-digest"
+    ],
+    "offline": [
+      "nav-settings → appearance-summary",
+      "nav-home → home",
+      "nav-reader → article-title",
+      "article-resume → article-title",
+      "nav-board → board-title",
+      "board-read → article-title",
+      "nav-files → file-receipt-toggle",
+      "file-receipt-toggle → file-digest",
+      "nav-board → board-title",
+      "save-as → picker-title",
+      "save-documents → file-receipt"
+    ]
+  },
+  "runs": [
+    {
+      "engine": "chromium",
+      "version": "156.0.8078.79",
+      "storage": "OPFS",
+      "source": "76c463bf11b6b56c7e5a72d9dcdc0de6743e16a35b16c15177f1e1b1eaf3455a",
+      "frames": {
+        "online": [
+          [
+            2,
+            5
+          ],
+          [
+            3,
+            11
+          ],
+          [
+            4,
+            13
+          ],
+          [
+            5,
+            15
+          ],
+          [
+            6,
+            21
+          ],
+          [
+            7,
+            29
+          ],
+          [
+            8,
+            34
+          ],
+          [
+            10,
+            38
+          ],
+          [
+            12,
+            48
+          ],
+          [
+            14,
+            60
+          ],
+          [
+            15,
+            62
+          ],
+          [
+            16,
+            66
+          ],
+          [
+            17,
+            77
+          ],
+          [
+            18,
+            85
+          ],
+          [
+            19,
+            92
+          ],
+          [
+            20,
+            101
+          ],
+          [
+            21,
+            111
+          ],
+          [
+            22,
+            116
+          ],
+          [
+            24,
+            125
+          ],
+          [
+            25,
+            127
+          ]
+        ],
+        "offline": [
+          [
+            2,
+            5
+          ],
+          [
+            3,
+            7
+          ],
+          [
+            4,
+            9
+          ],
+          [
+            5,
+            14
+          ],
+          [
+            6,
+            21
+          ],
+          [
+            7,
+            32
+          ],
+          [
+            8,
+            38
+          ],
+          [
+            9,
+            47
+          ],
+          [
+            10,
+            49
+          ],
+          [
+            11,
+            57
+          ],
+          [
+            13,
+            65
+          ]
+        ]
+      },
+      "screens": {
+        "online-home": "53a7af1bf22609792445be3dc18b2d203d10a053eac0266e75da648fc1399256",
+        "online-receipt": "5e076c5166f4d64d4191530dc2e3f02d1d3e1bede336cdc119b4657596656028",
+        "offline-home": "01939db5b6a8be1c245db370ae8ec611c95f85cb839377ec009c3b72294e8864",
+        "offline-receipt": "8f7e8d0fe1f508d8baeb5022c6caed1e2aa8efc89d013ed36149c643bbabf46f"
+      },
+      "newTabDenied": true,
+      "sameOriginSingleNavigation": true,
+      "recovery": {
+        "emulatedOffline": true
+      },
+      "unexpectedRequests": 0,
+      "errors": 0
+    },
+    {
+      "engine": "chromium",
+      "version": "156.0.8078.79",
+      "storage": "IndexedDB",
+      "source": "58b47f7b06946e9a0c3ceacce922e574deaa891a26282aa7d3e05c46d2a14c28",
+      "frames": {
+        "online": [
+          [
+            2,
+            5
+          ],
+          [
+            3,
+            8
+          ],
+          [
+            4,
+            10
+          ],
+          [
+            5,
+            12
+          ],
+          [
+            6,
+            14
+          ],
+          [
+            7,
+            16
+          ],
+          [
+            8,
+            21
+          ],
+          [
+            10,
+            25
+          ],
+          [
+            12,
+            35
+          ],
+          [
+            14,
+            47
+          ],
+          [
+            15,
+            49
+          ],
+          [
+            16,
+            53
+          ],
+          [
+            17,
+            63
+          ],
+          [
+            18,
+            69
+          ],
+          [
+            19,
+            77
+          ],
+          [
+            20,
+            83
+          ],
+          [
+            21,
+            90
+          ],
+          [
+            22,
+            97
+          ],
+          [
+            24,
+            107
+          ],
+          [
+            25,
+            109
+          ]
+        ],
+        "offline": [
+          [
+            2,
+            5
+          ],
+          [
+            3,
+            7
+          ],
+          [
+            4,
+            9
+          ],
+          [
+            5,
+            15
+          ],
+          [
+            6,
+            23
+          ],
+          [
+            7,
+            33
+          ],
+          [
+            8,
+            40
+          ],
+          [
+            9,
+            51
+          ],
+          [
+            10,
+            53
+          ],
+          [
+            11,
+            62
+          ],
+          [
+            13,
+            71
+          ]
+        ]
+      },
+      "screens": {
+        "online-home": "53a7af1bf22609792445be3dc18b2d203d10a053eac0266e75da648fc1399256",
+        "online-receipt": "1debd22af59f85c448ada682e33c93c338828de65333d9989a56eba14b701178",
+        "offline-home": "01939db5b6a8be1c245db370ae8ec611c95f85cb839377ec009c3b72294e8864",
+        "offline-receipt": "b1c5806515db9c30a6edf85ecbf5357553e30ec561348895e1c3238f8917f2eb"
+      },
+      "newTabDenied": true,
+      "sameOriginSingleNavigation": true,
+      "recovery": {
+        "emulatedOffline": true
+      },
+      "unexpectedRequests": 0,
+      "errors": 0
+    },
+    {
+      "engine": "firefox",
+      "version": "153.0",
+      "storage": "OPFS",
+      "source": "fe33b026e2fa9ec15fe174fef11d6ec9de54cfed47371c076592f97b4414269f",
+      "frames": {
+        "online": [
+          [
+            2,
+            15
+          ],
+          [
+            3,
+            24
+          ],
+          [
+            4,
+            32
+          ],
+          [
+            5,
+            53
+          ],
+          [
+            6,
+            75
+          ],
+          [
+            7,
+            85
+          ],
+          [
+            8,
+            99
+          ],
+          [
+            10,
+            111
+          ],
+          [
+            12,
+            129
+          ],
+          [
+            14,
+            145
+          ],
+          [
+            15,
+            153
+          ],
+          [
+            16,
+            178
+          ],
+          [
+            17,
+            198
+          ],
+          [
+            18,
+            225
+          ],
+          [
+            19,
+            242
+          ],
+          [
+            20,
+            254
+          ],
+          [
+            21,
+            274
+          ],
+          [
+            22,
+            287
+          ],
+          [
+            24,
+            300
+          ],
+          [
+            25,
+            312
+          ]
+        ],
+        "offline": [
+          [
+            2,
+            13
+          ],
+          [
+            3,
+            34
+          ],
+          [
+            4,
+            42
+          ],
+          [
+            5,
+            58
+          ],
+          [
+            6,
+            71
+          ],
+          [
+            7,
+            87
+          ],
+          [
+            8,
+            101
+          ],
+          [
+            9,
+            116
+          ],
+          [
+            10,
+            130
+          ],
+          [
+            11,
+            141
+          ],
+          [
+            13,
+            158
+          ]
+        ]
+      },
+      "screens": {
+        "online-home": "6598730f8bd74afd8adbce7ed5617a495d8689c17816a99c85815508b94eb3bd",
+        "online-receipt": "76a9ba9526da68f87ec650ecbf67f67d292da9df20ce9f9587ecbdd31005bfed",
+        "offline-home": "159edc37770700471d036fdc1f855dc379971a36fda4262842789a68db99a2d3",
+        "offline-receipt": "cf025d48018c152075ceae3f8f743ba8217cbd4fc94e44f350d6a332fbe6aa85"
+      },
+      "newTabDenied": true,
+      "sameOriginSingleNavigation": true,
+      "recovery": {
+        "emulatedOffline": true
+      },
+      "unexpectedRequests": 0,
+      "errors": 0
+    },
+    {
+      "engine": "firefox",
+      "version": "153.0",
+      "storage": "IndexedDB",
+      "source": "3d6ad5c1de6fc4106aa1e3c5d60ae3df87f233a7c17e4f6723c69a8786a2ee7e",
+      "frames": {
+        "online": [
+          [
+            2,
+            14
+          ],
+          [
+            3,
+            22
+          ],
+          [
+            4,
+            30
+          ],
+          [
+            5,
+            44
+          ],
+          [
+            6,
+            72
+          ],
+          [
+            7,
+            80
+          ],
+          [
+            8,
+            94
+          ],
+          [
+            10,
+            113
+          ],
+          [
+            12,
+            131
+          ],
+          [
+            14,
+            148
+          ],
+          [
+            15,
+            155
+          ],
+          [
+            16,
+            173
+          ],
+          [
+            17,
+            189
+          ],
+          [
+            18,
+            219
+          ],
+          [
+            19,
+            239
+          ],
+          [
+            20,
+            256
+          ],
+          [
+            21,
+            277
+          ],
+          [
+            22,
+            297
+          ],
+          [
+            24,
+            314
+          ],
+          [
+            25,
+            333
+          ]
+        ],
+        "offline": [
+          [
+            2,
+            11
+          ],
+          [
+            3,
+            30
+          ],
+          [
+            4,
+            41
+          ],
+          [
+            5,
+            58
+          ],
+          [
+            6,
+            73
+          ],
+          [
+            7,
+            93
+          ],
+          [
+            8,
+            105
+          ],
+          [
+            9,
+            125
+          ],
+          [
+            10,
+            140
+          ],
+          [
+            11,
+            157
+          ],
+          [
+            13,
+            174
+          ]
+        ]
+      },
+      "screens": {
+        "online-home": "6598730f8bd74afd8adbce7ed5617a495d8689c17816a99c85815508b94eb3bd",
+        "online-receipt": "bd44aa993c52d7d4addbe215a4a03ab689544fc0b59449f0e2d7baf6d27ed325",
+        "offline-home": "159edc37770700471d036fdc1f855dc379971a36fda4262842789a68db99a2d3",
+        "offline-receipt": "3cf1b0a998316c98442383c5cdb320d9bbea0d58e0ec1b850e23a1e2fbeebfdc"
+      },
+      "newTabDenied": true,
+      "sameOriginSingleNavigation": true,
+      "recovery": {
+        "emulatedOffline": true
+      },
+      "unexpectedRequests": 0,
+      "errors": 0
+    },
+    {
+      "engine": "webkit",
+      "version": "26.5",
+      "storage": "IndexedDB",
+      "source": "483e2efa96a8a41e1f9aafabbb34aebf373f8480a7df396f9e0def869e8ccbc4",
+      "frames": {
+        "online": [
+          [
+            2,
+            14
+          ],
+          [
+            3,
+            24
+          ],
+          [
+            4,
+            32
+          ],
+          [
+            5,
+            40
+          ],
+          [
+            6,
+            49
+          ],
+          [
+            7,
+            57
+          ],
+          [
+            8,
+            69
+          ],
+          [
+            10,
+            79
+          ],
+          [
+            12,
+            84
+          ],
+          [
+            14,
+            95
+          ],
+          [
+            15,
+            97
+          ],
+          [
+            16,
+            104
+          ],
+          [
+            17,
+            114
+          ],
+          [
+            18,
+            119
+          ],
+          [
+            19,
+            128
+          ],
+          [
+            20,
+            132
+          ],
+          [
+            21,
+            137
+          ],
+          [
+            22,
+            150
+          ],
+          [
+            24,
+            163
+          ],
+          [
+            25,
+            165
+          ]
+        ],
+        "offline": [
+          [
+            2,
+            10
+          ],
+          [
+            3,
+            21
+          ],
+          [
+            4,
+            29
+          ],
+          [
+            5,
+            39
+          ],
+          [
+            6,
+            46
+          ],
+          [
+            7,
+            56
+          ],
+          [
+            8,
+            63
+          ],
+          [
+            9,
+            72
+          ],
+          [
+            10,
+            78
+          ],
+          [
+            11,
+            85
+          ],
+          [
+            13,
+            94
+          ]
+        ]
+      },
+      "screens": {
+        "online-home": "2f55df9287043e4b3043fa288d333bc8d522929daca1ba1e135009dcc635e3c2",
+        "online-receipt": "1df7717e8cb6937d2855bd71cc4d9f0d7d7fd4afb1f666da4b801c662372ad8f",
+        "offline-home": "c8ba61e51591938bc8ef0f833c6a6c0d49bd09c3a95e7c73f745e8aca705835e",
+        "offline-receipt": "760fa6f715a0242c36ecb0923e86887f9615ca8982729c1041059ca3c4566c9b"
+      },
+      "newTabDenied": true,
+      "sameOriginSingleNavigation": true,
+      "recovery": {
+        "serverRefused": true,
+        "emulatedOffline": false,
+        "fromWorker": 53,
+        "otherResponses": 0,
+        "failed": 0
+      },
+      "unexpectedRequests": 0,
+      "errors": 0
+    }
+  ],
+  "earlierTrials": {
+    "unbundled": {
+      "report": "5a63ff9a7afc3dea902204c9216f8c9ca77fdcb75b0140c781d78718b892cf94",
+      "homepageFromWorker": true,
+      "serverRefused": true,
+      "failedRequestsByPath": {
+        "/cavetto-wasi.js": 3
+      }
+    },
+    "skinSwitch": {
+      "report": "ebc7e523de758592355062054106cd9e94ca42238a61ff72e6dc172e2da2fa76",
+      "input": "skin-deck",
+      "observed": false
+    },
+    "emulationProbe": {
+      "report": "1cbd2214e6a9311bd42d101340cb0ccd78a0bf6ae71264e9db49f85545e0581e",
+      "observations": [
+        {
+          "mode": "no-restart",
+          "stage": "warm",
+          "ok": true,
+          "fromWorker": true
+        },
+        {
+          "mode": "no-restart",
+          "stage": "offline",
+          "ok": false,
+          "fromWorker": null
+        },
+        {
+          "mode": "online",
+          "stage": "warm",
+          "ok": true,
+          "fromWorker": true
+        },
+        {
+          "mode": "online",
+          "stage": "online-restart",
+          "ok": true,
+          "fromWorker": true
+        },
+        {
+          "mode": "server-stop",
+          "stage": "warm",
+          "ok": true,
+          "fromWorker": true
+        },
+        {
+          "mode": "server-stop",
+          "stage": "no-http",
+          "ok": true,
+          "fromWorker": true
+        },
+        {
+          "mode": "offline",
+          "stage": "warm",
+          "ok": true,
+          "fromWorker": true
+        },
+        {
+          "mode": "offline",
+          "stage": "no-http",
+          "ok": false,
+          "fromWorker": null
+        }
+      ]
+    }
+  },
+  "injectedStopOnStagedSite": {
+    "before": {
+      "input": "fc3597ded66b62cd56dbb634cd862367bb395a5d49035bbf96a8f11ead86cf6a",
+      "planned": "synthetic runepanic between first frame and completion of launch",
+      "browser": "chromium",
+      "errors": [],
+      "browserVersion": "156.0.8078.79",
+      "retryVisible": false,
+      "startupVisible": false,
+      "canvas": 1,
+      "workers": 8,
+      "message": "Cavetto stopped. Reopen the workspace to recover your saved changes.",
+      "requests": 68,
+      "stoppedFrame": "53a7af1bf22609792445be3dc18b2d203d10a053eac0266e75da648fc1399256",
+      "script": "1fefeb4105372fa34c4381258725cbc52e12ae4ea1bc0634ca1343a708e12e42"
+    },
+    "after": {
+      "input": "6d7371d89667104088c55eaa2743db7f671aa3c5f3cb6b4744806a2a83b97155",
+      "planned": "synthetic runepanic between first frame and completion of launch",
+      "browser": "chromium",
+      "errors": [],
+      "browserVersion": "156.0.8078.79",
+      "retryVisible": true,
+      "startupVisible": true,
+      "canvas": 1,
+      "workers": 8,
+      "message": "Cavetto stopped. Reopen the workspace to recover your saved changes.",
+      "fresh": {
+        "workers": 8,
+        "visible": true,
+        "reload": true
+      },
+      "requests": 69,
+      "reloadedFrame": "53a7af1bf22609792445be3dc18b2d203d10a053eac0266e75da648fc1399256",
+      "stoppedFrame": "d2e3c880bf0f265be25afea369cbcf94be5c3d38b2bcea02e04d914893a8902d",
+      "script": "1fefeb4105372fa34c4381258725cbc52e12ae4ea1bc0634ca1343a708e12e42"
+    }
+  }
+}
