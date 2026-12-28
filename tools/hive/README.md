@@ -2,7 +2,7 @@
 
 **换机或新会话先读[永久交接入口](docs/handoff/README.md)**。无需旧队列或模型凭据即可读取产品待办、分支关系和历史验收范围。
 
-在当前 Cavetto 工作区内按依赖组织开发、测试与独立复核。队列使用 SQLite 持久化。下面的离线演示不需要 API 密钥、模型服务、Docker 或已有数据库。
+在当前 Cavetto 工作区内按业务域批量实现，按风险安排验证，集中调试并独立验收。队列使用 SQLite 持久化。下面的离线演示不需要 API 密钥、模型服务、Docker 或已有数据库。
 
 [一页清单](docs/checklist/README.md) · [经验与派工模板](docs/README.md) · [调度操作与历史记录](flow/README.md) · [产品工程约定](../../AGENTS.md)
 
@@ -16,8 +16,7 @@ cd tools/hive
 ./hive doctor
 ./hive init
 ./hive flow status
-./hive flow plan --ready
-./hive flow frontier --groups 1 --width 25
+./hive flow plan --batches --ready
 ./hive flow board
 ```
 
@@ -35,6 +34,17 @@ python3 -m venv .venv
 ```
 
 启动器会优先使用该虚拟环境。安装依赖需要可用的软件包来源，回归测试本身不调用模型。浏览器专项还需要 Playwright 和 Chromium。产品验收沿用仓库的 Node、npm、Rust 和系统依赖，见[项目说明](../../README.md)。
+
+## 从完整用户流程派工
+
+先读[研发清单](docs/checklist/README.md)。从同一提交的产品目录按功能、依赖和风险组织实施。明确验收条件后连续实现，集中构建、调试和清理，最终由独立复核者检查实际版本及其证据。已知问题先复现，重大不确定性先验证关键路径。用户目标或公共契约发生冲突时再交主控。
+
+```sh
+./hive flow plan --batches
+./hive flow plan --batches --ready --json
+```
+
+计划只读。分组提供交接范围，实施者仍要对照共享写入位置和实际可用环境。已有回归入口用于安排组装后的验证。缺入口的范围保留原验收条件。测试组宽度、租约数、提案数都不决定实施批次的大小。
 
 ## 按风险接续本地检查
 
