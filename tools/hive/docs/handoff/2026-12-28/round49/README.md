@@ -10,6 +10,7 @@
 | 后续交互、恢复和计划分组 | `1962949db510765ff916830cf3e365169cdcb22e` | `b678c1b0772e9b7267d2330f73487f78764e40c1` |
 | 第 50 轮，桌面包与调度 | `c4098d0eefb5244c779bb1063ee56f0faee6502d` | `b122f1b1921694dc2bd7d04321b8e61d1d2f12f6` |
 | 第 51 轮，应用操作归属与调度修正 | `9dc4ff35235f65267d1b88f4df774e289d4191c2` | `2c58def167a4b293bfd8f0a8842e0bbb6b89eb6e` |
+| 第 52 轮，批量实施与集中回归、工作区与静态站 | `c1ff80bccdc24d0272296dd2054b29401a8e99ea` | `93a1d3db435c825821261bc9064c5247f081f0ee` |
 
 ## 可以完成哪些操作
 
@@ -17,8 +18,10 @@
 - 用户可在窄屏和常规 Linux 窗口中查找、切页和恢复导航焦点。Web Preview 用 OPFS 和 IndexedDB 分别核对键盘筛选、分屏重启和异常设置恢复。应用 `a1a8a520` 与宿主 `90ab7622` 的输入摘要见[交互记录](../../../../../../docs/evidence/rune-linux-2026-12-28/workspace-recovery/interactions.json)。目标变化中旧操作失效的边界还需实窗复核。
 - [Reader 本地源](../../../../../../docs/evidence/rune-linux-2026-12-28/reader-source/README.md)和[收藏返回](../../../../../../docs/evidence/rune-linux-2026-12-28/reader-roundtrip/README.md)分别记录选择、重排、保留原文和返回路径。[两个开发项目的独立存储](../../../../../../docs/evidence/rune-linux-2026-12-28/project-storage/summary.json)记录改动失败后读到原值及重启恢复。签名安装身份和用户撤权仍待核对。
 - [双端同版 UI Kit](../../../../../../docs/evidence/rune-linux-2026-12-28/dual-release/README.md)和[转场中滚动](../../../../../../docs/evidence/rune-linux-2026-12-28/remount/active-scroll/README.md)各自限定构建、输入和测量条件。继续查长时内存归属、物理输入和其他平台。
-- `c4098d0e` 的 Linux 发行包通过 `run-linux-desktop.py --wayland`。在私有 X11 与嵌套 Sway 上执行输入、保存和重开。包内 ELF 的 SHA-256 为 `95129f46f0ba5f0a838720e2a754b5bc15ee51de8d8d2aff754e4879ccc8ebad`。`run-linux-installed-video.py` 使用同一文件和 ALSA 空设备采集视频播放、暂停和恢复。物理输出与精确续播还要分别核对。
+- `c4098d0e` 的 Linux 发行包通过 `run-linux-desktop.py --wayland`。在私有 X11 与嵌套 Sway 上执行输入、保存和重开。包内 ELF 的 SHA-256 为 `95129f46f0ba5f0a838720e2a754b5bc15ee51de8d8d2aff754e4879ccc8ebad`。`run-linux-installed-video.py` 使用同一文件。960×680 窗口重开后[停在 10 秒](../../../../../../docs/evidence/rune-linux-2026-12-28/media-selection/restored.png)，继续播放后[目标画面和字幕可见](../../../../../../docs/evidence/rune-linux-2026-12-28/media-selection/continued.png)。[报告](../../../../../../docs/evidence/rune-linux-2026-12-28/media-selection/video-c409.json)区分 ALSA FIFO 中的 PCM 和物理音频输出。
 - `9ff5f1ff` 的发行应用包验证了书架和视频移除确认的目标归属、视频切换和图片标签动作。重排时保留同一项，取消后旧确认失效，重新确认可用。Reader、收藏板和 Files 同批调整了操作条件。需在包含这些变更的实际发行包上复核。
+- [同版保存检查](../../../../../../docs/evidence/rune-linux-2026-12-28/workspace-recovery/save-c409.json)区分 Linux 桌面版、开发宿主、静态站点和 Web Preview。[脚本更新后的回环实验](../../../../../../docs/evidence/rune-linux-2026-12-28/workspace-recovery/web-371ea1f1.json)用 `371ea1f1` 的发行脚本和 `c4098d0e` 的二进制输入。WebDAV 写入后丢失响应，用户可取消核对，并在原页面再次核对。一次条件写入和一次读回就能找回保存回执。撤去目标时保留未知状态。
+- 第 52 轮调整了工作区切换期间的旧操作、Reader 的订阅与收藏跳转、图片筛选时的标签草稿以及日历模式切换。静态站点在退出后忽略迟到启动与输入。运行 `npm run ci` 可覆盖站点启动和退场。还要在同版发行物核对实窗与浏览器的输入、绘制、离线更新和恢复。
 
 ## 下一批如何接续
 
@@ -26,9 +29,13 @@
 
 `M1-CI` 仍为验收失败。跨版本的局部结果不能拼成同版验收。按根指南在实际提交重新执行完整检查。原看板的待复核条目不能替代新差异。干净 CI、目标平台构建、启动与绘制、用户验收及发行物检查尚未集齐。
 
+从[连续实施说明](../../../flow/README.md#连续实施同一批生产功能)接续。先核对 `implementation` 及未就绪范围。按用户流程选主题，用 `flow queue 批次名 --develop` 和 `flow live 批次名` 启动，集中查看 `flow proposals 批次名 --drafts`，核对语义和代码归属再组装。单组回复、队列完成或局部构建都不能更新正式验收状态。
+
 ## 上轮耗时的解释
 
 第 49 轮回归覆盖 95 个场景。首末事件相距约 398 秒，首个模型启动前约 134 秒。模型调用峰值 48，超过 25 的时间约 56 秒，平均同时调用 14.3。峰值反映当时的资源和待执行工作。新版在同一队列上调节可用预算。先按用户流程连续实现，再把相关回归集中交给已有执行器。调用次数、测试次数和复核节点不计作产品完成量。
+
+第 52 轮的原生实施在 `551748e1` 选择了 10 个主题。32 组分配 57 个互不重叠的文件，预检与派工至收齐约 168 秒，其中租约覆盖 108 秒。起始预算 25，动态峰值 31，超过 25 约 6 秒。33 次调用含一次重试，合计 526417 token，其中缓存输入 214400。少数耗时较长的组在最后独自运行。19 组提交候选，9 组缺上下文或证据，4 组认为现状已覆盖。实际采纳和验收须查后续版本。
 
 第 50 轮起旧队列和动态调度共享模型配额。第 51 轮将看板刷新间隔与导出耗时挂钩，导出失败也计时，结束时仍写最新视图。在相同的 270 组本地历史上，四次交替测量的单次看板平均 CPU 时间从 6.14 秒降至 3.53 秒。此项只衡量生成看板的开销。
 
