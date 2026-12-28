@@ -18160,10 +18160,11 @@
           "9edd07ab · 审查复现 [a,b,a] 时打开首篇无效。读取、恢复、翻页和标题列表共用唯一标识序列，全部歧义显示空态。重新构建的 TS 场景及类型检查通过，未打入 0344。",
           "0fed881d · docs/evidence/rune-linux-2026-12-28/storage-control/access.json。Linux 6 项宿主测试通过，含显式启用的两项发布配置场景。storage.app 重授能唤醒空闲队列，Reader 和 Board 恢复原页及独立选择。已退役的唤醒器不能通知新队列。",
           "b561921a · 同一报告记录 3 项发布配置 Solid 应用回归。Apps 等待宿主确认，Reader 与 Board 原位恢复，Home 恢复后旧重置确认失效。",
-          "c11ae840 · docs/evidence/rune-linux-2026-12-28/workspace-recovery/README.md。实际 Web 点击切换五个工作台入口，恢复第二篇文章与原书签。损坏旧收藏和无效摘录不再终止应用，放回有效索引后可重试。Linux XTEST 两组 56 次点击覆盖断开、恢复与选中位置。"
+          "c11ae840 · docs/evidence/rune-linux-2026-12-28/workspace-recovery/README.md。实际 Web 点击切换五个工作台入口，恢复第二篇文章与原书签。损坏旧收藏和无效摘录不再终止应用，放回有效索引后可重试。Linux XTEST 两组 56 次点击覆盖断开、恢复与选中位置。",
+          "d214cb14、735081c9 · docs/evidence/rune-linux-2026-12-28/workspace-recovery/retry.md。旧驱动四实例中两次 OPFS 失败。核对词和焦点后再发键，两轮各四实例全部通过，合计 628 次点击、24 次启动、212 张截图。"
         ],
         "limits": "PR 原型与单元测试均不能代替集成。",
-        "next": "在同一发行包上补测 Reader 升级后授权、独立业务页和多应用切换。复查压力下搜索键盘操作及其余四端。",
+        "next": "在同一发行包上补测 Reader 升级后授权、独立业务页和多应用切换。复核其余四端。",
         "decisions": [
           "workspace"
         ]
@@ -18210,7 +18211,8 @@
         "requirement": "通过统一事件桥转交查找意图，保留编辑器、输入法和模态层优先级。",
         "acceptance": "真实键盘打开、过滤、执行、取消、焦点恢复；无重复提交和后台误触。",
         "evidence": [
-          "e6243e1 · docs/evidence/rune-linux-2026-12-19/workspace/shortcut/。320×568 真实 Ctrl+K 查找、过滤、重复按键、Esc、焦点返回及进入设置。授权确认期间快捷键不触发操作。c1015c2 修正测试中缺少真实按键后的绘制回合。"
+          "e6243e1 · docs/evidence/rune-linux-2026-12-19/workspace/shortcut/。320×568 真实 Ctrl+K 查找、过滤、重复按键、Esc、焦点返回及进入设置。授权确认期间快捷键不触发操作。c1015c2 修正测试中缺少真实按键后的绘制回合。",
+          "d214cb14、735081c9 · 320 × 568 下的 OPFS 和 IndexedDB 各四次。键盘搜索、空结果、Escape、关闭、Tab 和 Enter 进入设置均通过。并发首败和修订序号见 docs/evidence/rune-linux-2026-12-28/workspace-recovery/retry.md。"
         ],
         "limits": "命令注入不能代替窗口键盘输入。",
         "next": "复测升级和输入法候选窗口、其他桌面平台。",
@@ -18951,15 +18953,17 @@
         "platforms": "Linux, Windows, macOS, Android, iOS, Web",
         "priority": "P2",
         "dependencies": [],
-        "status": "部分完成",
+        "status": "已验证",
         "requirement": "撤去现行功能对已退役引擎的依赖并补 PR 与单元归属",
         "acceptance": "四个直接依赖、缺失 README、构建与开发入口可反查",
         "evidence": [
           "已按 143 个可达合入提交和各自差异核对 history，补 #136 #168 #170 #171。",
-          "4 条依赖已改用现行 FRM-010/SCN-001，目录验证拒绝重新引入退役依赖。"
+          "4 条依赖已改用现行 FRM-010/SCN-001，目录验证拒绝重新引入退役依赖。",
+          "1215cb62、0faa7dca · 九份模块说明补齐控制协议、六个宿主服务、仓库客户端和 Rune 适配器。架构总览 §3.2 的 41 个单元共 40 个目录，均有就近说明，新增的 72 个链接、44 个代码符号及 17 处规范引用已核对。五个 npm 命令和相应的 package.json 脚本引用可分别反查组件。",
+          "复核 c25b2379 的父提交及当前目录。前文的四条按功能计数，实际为四个功能的五条直接依赖，FTR-PLT-004 曾同时引用 FTR-FRM-001、FTR-FRM-007。现行功能直接引用退役功能共零条。143 个 PR 和 7 个提交均可达。#63 补单元说明，#90 移动桌面宿主，#91 更新文档状态，1c0939e0 删除该宿主。"
         ],
-        "limits": "区分旧证据与现行状态",
-        "next": "补齐控制协议及六个内置服务的入口说明",
+        "limits": "验收范围为仓库内的共享追溯和文档。历史 PR、现行实现和各平台实测分开记录。",
+        "next": "新增或移动单元、变更工作区脚本时，重查入口、调用关系与对应的提交历史。",
         "decisions": [
           "release"
         ]
@@ -19055,9 +19059,10 @@
           "37e72e4a · docs/evidence/rune-web-2026-12-28/receipt-theme/comparison.json。Chromium 组合站点实测深色明细文字对比度从 1.10∶1 提升到 15.57∶1，深浅主题的回执字段位置和读回内容一致。",
           "85106fcb 驱动、6530d4f0 套件 · docs/evidence/rune-linux-2026-12-28/save/revocation/README.md。Linux 开发窗口两轮实测在写入排队时撤权。写锁释放前自动取消，重开保留第一篇回执，禁用操作不产生任务。重新授权并再次选址后才保存第二篇。",
           "d62cb2e7 · docs/evidence/rune-linux-2026-12-28/save/theme/README.md。Linux 便携包中深色保存成功和冲突状态的对比度均由 1.10∶1 提至 15.57∶1。保留误点同名入口的首次失败和原期限。",
-          "19d9f7a9 · docs/evidence/rune-linux-2026-12-28/workspace-recovery/README.md。Linux 等待锁、重接、取消和重试均通过，取消时写入 0 字节，重试完成 79 字节。Web 作独立对照。保留同发行包授权和远端存储缺口。"
+          "19d9f7a9 · docs/evidence/rune-linux-2026-12-28/workspace-recovery/README.md。Linux 等待锁、重接、取消和重试均通过，取消时写入 0 字节，重试完成 79 字节。Web 作独立对照。保留同发行包授权和远端存储缺口。",
+          "2b82b012、735081c9 · 过期定位先有五项失败，修复后 12 项通过。Linux 两次启动、30 次点击，重试和重开命中同一回执。87eaa234 静态 Web 的文章和摘录中断恢复及 OPFS、IndexedDB 的正常定位另作对照，见 docs/evidence/rune-linux-2026-12-28/workspace-recovery/retry.md。"
         ],
-        "limits": "Linux 已在开发套件上测排队中撤权，在便携包上测完整回执和深色状态。尚未用同一发行包验完全部权限场景。Web 对照仅覆盖呈现。",
+        "limits": "Linux 已在开发套件上测排队中撤权，在便携包上测完整回执和深色状态。尚未用同一发行包验完全部权限场景。静态 Web 的恢复和定位仅作跨端对照。",
         "next": "使用同一发行包补验撤权、拒绝后的取消与重启，并复核远程存储冲突和重试。",
         "decisions": [
           "workspace",
@@ -19212,16 +19217,17 @@
         "platforms": "Linux, Web Preview, 共享 Runtime",
         "priority": "P0",
         "dependencies": [],
-        "status": "部分完成",
+        "status": "已验证",
         "requirement": "限制映射大小、权限与版本，映射缺口不误定位，失败保留旧版本",
         "acceptance": "CLI 有权加载项目侧文本，RPC 路径、无权限或错误代次均失败，调试仍能定位新界面",
         "evidence": [
           "原 debug.sourcemap.load 会按远程传入路径从宿主读任意文件，旧映射可覆盖当前项目。",
           "89530a9、7c9c1dc · 独立工程双向源码查询通过，后者另按 Scene 身份刷新。",
-          "e966fc7、11903d5 · docs/evidence/rune-linux-2026-12-19/excerpts/。直接 JSX 精确回溯，20 次双向查询，调试信息与发布构建区分。"
+          "e966fc7、11903d5 · docs/evidence/rune-linux-2026-12-19/excerpts/。直接 JSX 精确回溯，20 次双向查询，调试信息与发布构建区分。",
+          "cd5c85d4、25b8f2f3、735081c9 · docs/evidence/rune-linux-2026-12-28/debugger/README.md。独立工程在 Linux 与 Web Preview 逐版对齐，按钮从第 33 行移到第 66 行。14 次定位核对，当前映射均可装载，跨代次与观察者请求均拒绝，原有归属保留且新版保存生效。共享 Runtime 验证拒绝路径、错误修订与摘要、映射缺口、16 MiB 字节边界及失败回退。"
         ],
-        "limits": "真实断点及重连仍待联测。",
-        "next": "复查真实断点、项目热更新和跨代次访问拒绝。",
+        "limits": "真实断点、租约到期与重连覆盖 Linux Settings 的生成 JS。Web Preview 验证项目映射、更新和隔离，未验证 VM 行断点。运行使用已登记摘要的本地开发工具。",
+        "next": "宿主、编译器或制品清单变化时复跑双端换代和调试重连，继续跟踪 TypeScript 源级断点。",
         "decisions": [
           "runtime",
           "debug",
