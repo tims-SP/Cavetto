@@ -21,6 +21,24 @@ if sys.platform == "linux":
 
 @unittest.skipUnless(sys.platform == "linux", "Linux Wayland client")
 class WaylandTests(unittest.TestCase):
+    def test_long_temporary_root_does_not_truncate_sway_ipc_path(self):
+        def bind_ipc(binary, output, temp, session):
+            runtime = temp / "disconnect"
+            runtime.mkdir(mode=0o700)
+            with socket.socket(socket.AF_UNIX) as ipc:
+                ipc.bind(str(runtime / "sway-ipc.1000.123456.sock"))
+            return {}
+
+        with tempfile.TemporaryDirectory() as root:
+            parent = Path(root) / ("workspace-" * 10)
+            parent.mkdir()
+            args = ["run-linux-wayland.py", "--desktop", sys.executable, "--out", str(parent / "frames")]
+            with patch.object(tempfile, "tempdir", str(parent)), patch.object(sys, "argv", args), \
+                    patch.object(wayland, "desktop"), patch.object(wayland, "run", side_effect=bind_ipc) as run:
+                wayland.main()
+            run.assert_called_once()
+            self.assertFalse(run.call_args.args[2].exists())
+
     def test_cursor_parks_inside_the_window_only_after_button_release(self):
         window = Mock()
         wayland.Window.click(window, 63, 222)

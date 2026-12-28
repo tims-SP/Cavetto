@@ -217,7 +217,9 @@ def main():
     binary = args.desktop.resolve(strict=True)
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=False)
-    with tempfile.TemporaryDirectory(prefix="cv-wl-") as directory:
+    # Sway binds a Unix socket below each stage. A long build TMPDIR can
+    # overflow sun_path at "disconnect" even if "save" started successfully.
+    with tempfile.TemporaryDirectory(prefix="cv-wl-", dir="/tmp") as directory:
         temp = Path(directory)
         with desktop(temp, os.environ.copy(), size=(1280, 960)) as session:
             report = run(binary, out, temp, session)
