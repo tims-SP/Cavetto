@@ -18,6 +18,25 @@ from station import Registry, Plan, build
 
 
 class FieldWorkers(TestCase):
+    def test_session_reopen_and_blur_archive_have_explicit_regressions(self):
+        from proposal_scopes import SCOPES
+        for key, owner in (('project_sessions', 'M2-SESSIONS'), ('blur_archive', 'M1-CPU-BLUR')):
+            with self.subTest(case=key):
+                path = f'tools/tests/test_{key}.py'
+                self.assertEqual(field_suite.select([owner]).get(key), (owner, 'unittest', path))
+                self.assertEqual(commands(key), [sys.executable, '-B', '-m', 'unittest', path, '-v'])
+                self.assertEqual([k for k, v in field_suite.CASES.items() if v[2] == path], [key])
+        self.assertEqual([path for k, path, _ in SCOPES if k == 'project_sessions'],
+                         ['tools/e2e/run-project-sessions.py'])
+        self.assertNotIn('blur_archive', {k for k, _, _ in SCOPES})
+
+    def test_preview_proposals_include_the_startup_receipts_instead_of_scale_tests(self):
+        from proposal_scopes import SCOPES
+        path = 'tools/tests/test_preview_startup.py'
+        self.assertEqual(field_suite.select(['M2-BOOT'])['preview_startup'], ('M2-BOOT', 'unittest', path))
+        self.assertEqual(commands('preview_startup'), [sys.executable, '-B', '-m', 'unittest', path, '-v'])
+        self.assertEqual([k for k, p, _ in SCOPES if p == 'tools/e2e/run-preview-startup.py'], ['preview_startup'])
+
     def test_cache_rows_and_hidden_project_updates_use_their_actual_tasks(self):
         from proposal_scopes import SCOPES
         paths = {key: path for key, path, _ in SCOPES}

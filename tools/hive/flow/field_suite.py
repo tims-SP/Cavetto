@@ -19,8 +19,9 @@ LINUX=frozenset('linux_audio x11_supervisor linux_desktop_wayland linux_desktop_
 def cases():
     modules = {
         'manager_title': 'M1-CJK', 'dev_credentials': 'M2-SESSIONS', 'foundation_references': 'M1-SAVE',
-        'effect_pixels': 'M1-CPU-BLUR', 'web_rendering': 'M2-BOOT',
-        'project_sources': 'M1-REMOUNT',
+        'effect_pixels': 'M1-CPU-BLUR', 'web_rendering': 'M2-BOOT', 'preview_startup': 'M2-BOOT',
+        'project_sources': 'M1-REMOUNT', 'project_sessions': 'M2-SESSIONS',
+        'blur_archive': 'M1-CPU-BLUR',
     }
     out = {key: (topic, 'unittest', f'tools/tests/test_{key}.py') for key, topic in modules.items()}
     for item,(topic,path,_) in rust_cases.SUITES.items():

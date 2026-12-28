@@ -66,7 +66,7 @@ export CAVETTO_HIVE_PROVIDER=codex
 
 ### 绘制回归的证据范围
 
-`M1-CPU-BLUR` 的 `effect_pixels` 用已归档的 X11 截图检查动态模糊的通过条件与反例。`M2-BOOT` 的 `web_rendering` 检查浏览器像素密度设置和控件尺寸。两个入口各自核对完整的 Python 用例回执，缺少 Playwright 产生的跳过仍按未完成处理。真实窗口、Web Preview 和启动耗时需另按[验收手册](../../../docs/specs/devtools-and-ci-runbook.md)验证。
+`M1-CPU-BLUR` 的 `effect_pixels` 用已归档的 X11 截图检查动态模糊的通过条件与反例。`M2-BOOT` 的 `web_rendering` 检查提示、浏览器像素密度和控件尺寸，`preview_startup` 单独核对启动资源、限时和首末动作的帧回执。启动提案携带完整的启动脚本和对应测试文件。每个入口各自核对完整的 Python 用例回执，缺少 Playwright 产生的跳过仍按未完成处理。真实窗口、Web Preview 和启动耗时需另按[验收手册](../../../docs/specs/devtools-and-ci-runbook.md)验证。
 
 ### 拆分缺少回归入口的工作
 
@@ -107,6 +107,8 @@ export CAVETTO_HIVE_PROVIDER=codex
 蜂群按登记模块执行详细模式的 unittest。只有测试名称和模块一致、用例没有重复、汇总顺序与实际数量吻合且退出码为零时，才能计入通过。跳过的用例保留平台缺口。控制会话诊断登记在 `M2-SESSIONS`，失效文章回执和清理控件登记在 `M1-SAVE`。这些回归只检查工具与断言，实际窗口和多会话联验单独执行。
 
 `image_gallery` 属于 `M1-IMAGE-CACHE`，回放两端图库的行序和首尾截图。媒体选择仍由 `M1-SELECTION` 下的应用用例验证。`project_sources` 属于 `M1-REMOUNT`，检查 SDK 面板隐藏期间及重新挂载后的映射。上述 Python 结果不代替在目标版本运行双端 SDK 工程。
+
+`M2-SESSIONS` 的 `project_sessions` 检查保留端在对端关闭和重开时的身份、输入与清理条件。实测使用 [SDK 双端脚本](../../e2e/run-project-sessions.py) 和同版独立开发包。`M1-CPU-BLUR` 的 `blur_archive` 离线重放[固定样本](../../../docs/evidence/rune-linux-2026-12-28/cpu-blur/README.md)，仅核验该次采样。自动选题继续服从产品目录的状态和依赖。
 
 ### 本机 Rust 回归
 
