@@ -25,7 +25,7 @@ from pathlib import Path
 from PIL import Image, ImageStat
 
 from dev_credentials import control_env, control_failure, session_token
-from effect_pixels import check_effect_pixels, measure_blur_cycle, validate_effect_stats
+from effect_pixels import check_effect_pixels, measure_blur_cycle, measure_blur_degradation, validate_effect_stats
 from project_sdk import until
 from project_x11 import X11, desktop
 
@@ -430,7 +430,9 @@ def run_on_display(work_dir, env, app_bin, cli_bin, bundle, framework, mode,
                     def capture_blur(target, label, step):
                         query = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", target)
                         box = query["data"]["matches"][0]["bounds"]
-                        window.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+                        point = [round(box["x"] + box["width"] / 2), round(box["y"] + box["height"] / 2)]
+                        window.click(*point)
+                        smoke_info.setdefault("blur_clicks", []).append({"target": target, "point": point})
                         run_cli(cli_bin, endpoint, token, epoch, "wait", "--id", "compositor-blur-state",
                                 "--text", label, "--ready")
                         state = wait_rendered_settled(cli_bin, endpoint, token, epoch)
@@ -441,6 +443,9 @@ def run_on_display(work_dir, env, app_bin, cli_bin, bundle, framework, mode,
                         return shot, painted
 
                     smoke_info["blur_cycle"] = measure_blur_cycle(screenshot, boxes, stats, capture_blur)
+                    last = smoke_info["blur_cycle"][-1]
+                    smoke_info["blur_degradation"] = measure_blur_degradation(
+                        out_dir / last["file"], boxes, last["stats"], capture_blur)
                 # Validate both directions through the public control command
                 # against painted child geometry, not the stationary viewport.
                 ys = [sb["y"]]

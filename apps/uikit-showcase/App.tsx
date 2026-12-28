@@ -177,7 +177,8 @@ export function UIKitShowcaseApp() {
   const [tweenState, setTweenState] = createSignal("idle");
   const [rotatedClicks, setRotatedClicks] = createSignal(0);
   const [stageMissClicks, setStageMissClicks] = createSignal(0);
-  const [blurEnabled, setBlurEnabled] = createSignal(true);
+  const [blurRadius, setBlurRadius] = createSignal<0 | 6 | 65>(6);
+  const blurLabel = () => blurRadius() === 65 ? "Request 65" : blurRadius() ? "Blur 6" : "Sharp";
   const [colorsSwapped, setColorsSwapped] = createSignal(false);
 
   // A live proxy needs two mounted participants. Keep both layout
@@ -657,9 +658,16 @@ export function UIKitShowcaseApp() {
                   </column>
                   <column gap={4}>
                     <label id="compositor-blur-state" fontSize={12}>
-                      {`${blurEnabled() ? "Blur 6" : "Sharp"} · ${colorsSwapped() ? "Light first" : "Dark first"}`}
+                      {`${blurLabel()} · ${colorsSwapped() ? "Light first" : "Dark first"}`}
                     </label>
-                    <panel id="compositor-content-blur-auto" position="relative" width={112} height={48} contentBlur={blurEnabled() ? 6 : 0}>
+                    <panel
+                      id="compositor-content-blur-auto"
+                      position="relative"
+                      width={112}
+                      height={48}
+                      contentBlur={blurRadius()}
+                      onClick={() => setBlurRadius((radius) => radius === 65 ? 6 : 65)}
+                    >
                       <panel position="absolute" left={0} top={0} width={56} height={48} background={colorsSwapped() ? "#F0F0F0" : "#101010"} />
                       <panel position="absolute" left={56} top={0} width={56} height={48} background={colorsSwapped() ? "#101010" : "#F0F0F0"} />
                     </panel>
@@ -683,13 +691,14 @@ export function UIKitShowcaseApp() {
                     </panel>
                   </column>
                 </row>
-                <row gap={10}>
-                  <Button id="compositor-toggle-blur" size="sm" onClick={() => setBlurEnabled((on) => !on)}>
-                    {blurEnabled() ? "Disable blur" : "Enable blur"}
+                <row gap={10} align="center">
+                  <Button id="compositor-toggle-blur" size="sm" onClick={() => setBlurRadius((radius) => radius ? 0 : 6)}>
+                    {blurRadius() ? "Disable blur" : "Enable blur"}
                   </Button>
                   <Button id="compositor-swap-colors" variant="outline" size="sm" onClick={() => setColorsSwapped((on) => !on)}>
                     Swap colors
                   </Button>
+                  <label fontSize={12}>Click the blur sample to request 65 px or restore 6 px.</label>
                 </row>
               </Card>
               <Card

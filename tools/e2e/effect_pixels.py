@@ -24,6 +24,8 @@ def validate_effect_stats(stats: dict, renderer: str):
 
 class EffectSamples:
     def __init__(self, path: Path | BinaryIO, bounds: dict):
+        if not __debug__:
+            raise RuntimeError("Python optimizations disable the pixel assertions")
         with Image.open(path) as image:
             self.frame = image.convert("RGB")
         self.bounds = bounds
@@ -100,6 +102,11 @@ def check_effect_pixels(path: Path | BinaryIO, bounds: dict) -> dict:
 def check_blur_step(control: EffectSamples, previous: dict, stats: dict, image: Path | BinaryIO,
                     enabled: bool, swapped: bool) -> dict:
     """Check a fresh CPU frame against the original, independently of its label."""
+    return _check_blur_frame(control, previous, stats, image, filtered=enabled, swapped=swapped, omitted=False)
+
+
+def _check_blur_frame(control: EffectSamples, previous: dict, stats: dict, image: Path | BinaryIO,
+                      *, filtered: bool, swapped: bool, omitted: bool) -> dict:
     path = stats["render_path"]
     assert stats["backend"] == "rune" and path["renderer"] == "cpu", path
     for key in ("generation", "revision", "drawn_frames"):
@@ -107,11 +114,11 @@ def check_blur_step(control: EffectSamples, previous: dict, stats: dict, image: 
         assert type(value) is int and value > 0
         assert (value == previous[key] if key == "generation" else value > previous[key]), (key, value)
     for source, key, expected in (
-        (stats, "drawn_content_blur_nodes", int(enabled)),
+        (stats, "drawn_content_blur_nodes", int(filtered)),
         (stats, "drawn_backdrop_blur_nodes", 1),
         (stats, "drawn_group_opacity_nodes", 3),
-        (path, "cpu_content_blurs", int(enabled)),
-        (path, "omitted_content_blurs", 0),
+        (path, "cpu_content_blurs", int(filtered)),
+        (path, "omitted_content_blurs", int(omitted)),
     ):
         assert type(source[key]) is int and source[key] == expected, (key, source[key], expected)
 
@@ -119,7 +126,7 @@ def check_blur_step(control: EffectSamples, previous: dict, stats: dict, image: 
     assert current.frame.size == control.frame.size, current.frame.size
     panel = "content-blur-auto"
     for name in (panel, "crisp-sibling", "backdrop-stage", "opacity-group"):
-        target = "crisp-sibling" if name == panel and not enabled else name
+        target = "crisp-sibling" if name == panel and not filtered else name
         for dx in ((-36, 0, 36) if name == "opacity-group" else (-28, -3, 3, 28)):
             # An even-width panel mirrors pixel i onto width - 1 - i.
             source_x = -dx - 1 if name == panel and swapped else dx
@@ -127,6 +134,11 @@ def check_blur_step(control: EffectSamples, previous: dict, stats: dict, image: 
             actual = current.sample(name, dx)
             assert max(abs(a - b) for a, b in zip(actual, expected)) <= 5, (name, dx, actual, expected)
     return {"near": current.contrast(panel, 3), "far": current.contrast(panel, 28)}
+
+
+def _blur_record(target: str, label: str, image: Path, stats: dict, samples: dict) -> dict:
+    return {"target": target, "label": label, "samples": samples, "stats": stats,
+            "file": image.name, "sha256": hashlib.sha256(image.read_bytes()).hexdigest()}
 
 
 def measure_blur_cycle(baseline: Path, bounds: dict, stats: dict, capture) -> list[dict]:
@@ -146,7 +158,25 @@ def measure_blur_cycle(baseline: Path, bounds: dict, stats: dict, capture) -> li
         target = "compositor-" + action
         image, new_stats = capture(target, label, len(steps) + 1)
         samples = check_blur_step(control, stats, new_stats, image, enabled, swapped)
-        steps.append({"target": target, "label": label, "samples": samples, "stats": new_stats,
-                      "file": image.name, "sha256": hashlib.sha256(image.read_bytes()).hexdigest()})
+        steps.append(_blur_record(target, label, image, new_stats, samples))
         stats = new_stats
     return steps
+
+
+def measure_blur_degradation(baseline: Path, bounds: dict, stats: dict, capture) -> dict:
+    """Click the same sample above the CPU limit (64) and back to a supported radius."""
+    validate_effect_stats(stats, "cpu")
+    control = EffectSamples(baseline, bounds)
+    _blur_edges(control)
+    target = "compositor-content-blur-auto"
+    results = {}
+    for phase, label in (("omitted", "Request 65 · Dark first"), ("restored", "Blur 6 · Dark first")):
+        image, new_stats = capture(target, label, phase)
+        omitted = phase == "omitted"
+        samples = _check_blur_frame(control, stats, new_stats, image,
+                                    filtered=not omitted, swapped=False, omitted=omitted)
+        record = _blur_record(target, label, image, new_stats, samples)
+        record["result"] = "content_blur_unavailable" if omitted else "content_blur_restored"
+        results[phase] = record
+        stats = new_stats
+    return results

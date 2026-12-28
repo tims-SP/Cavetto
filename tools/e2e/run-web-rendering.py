@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Inspect the Web Preview HUD and compare Rune effects and controls to browser pixels.
 
-Run from a Web Preview kit with a built UI Kit showcase. Skipped content blur
-produces a diagnostic report and a nonzero exit code, even with an accurate HUD.
+Run from a Web Preview kit with a built UI Kit showcase. Skipping a supported
+blur fails even with an accurate HUD. The CPU limit is exercised separately.
 """
 
 import argparse
@@ -19,7 +19,7 @@ from PIL import Image
 from playwright.sync_api import sync_playwright
 
 from dev_credentials import control_env
-from effect_pixels import EffectSamples, check_effect_pixels, measure_blur_cycle
+from effect_pixels import EffectSamples, check_effect_pixels, measure_blur_cycle, measure_blur_degradation
 from project_sdk import require, sha256, until
 
 suite = importlib.import_module("run-uikit-cli-suite")
@@ -254,6 +254,29 @@ def measure_targets(page, ready, args, report):
     report["result"] = "hud_targets_verified"
 
 
+def blur_notice(page, out, step, stats):
+    """Check the visible limitation and its removal while still on the sample."""
+    panel = page.locator("#cavetto-hud-panel")
+    note = page.locator("#cavetto-hud-render-info")
+    page.locator("#cavetto-hud-pill").click(delay=150)
+    panel.wait_for(state="visible")
+    text = note.text_content()
+    page.screenshot(path=out / f"blur-{step}-hud.png")
+    # Moving the pointer to the HUD may repaint the same scene.
+    require(page.locator("#cavetto-hud-gen").inner_text() == f"gen-{stats['generation']}"
+            and page.locator("#cavetto-hud-rev").inner_text() == str(stats["revision"]),
+            "Stale blur notice generation or revision")
+    require("Frame details are unavailable" not in text, "Missing frame details for blur notice")
+    if step == "omitted":
+        require("Content blur was skipped on 1 layer." in text and note.is_visible(),
+                "Missing or incorrect skipped blur notice")
+    else:
+        require("Content blur was skipped" not in text, "Stale skipped blur notice")
+    page.keyboard.press("Escape")
+    panel.wait_for(state="hidden")
+    return text
+
+
 def measure(page, ready, args, report):
     def bounds(name):
         return suite.wait_bounds(str(args.cli), ready, name, timeout=25)["bounds"]
@@ -333,6 +356,15 @@ def measure(page, ready, args, report):
             return shot, painted["stats"]
 
         report["blur_cycle"] = measure_blur_cycle(image, boxes, stats, capture_blur)
+
+        def capture_limit(target, label, step):
+            shot, painted = capture_blur(target, label, step)
+            report.setdefault("blur_hud", {})[step] = blur_notice(page, args.out, step, painted)
+            return shot, painted
+
+        last = report["blur_cycle"][-1]
+        report["blur_degradation"] = measure_blur_degradation(
+            args.out / last["file"], boxes, last["stats"], capture_limit)
     click("tab-base-btn")
     bounds("showcase-btn-primary")
     pill.click()

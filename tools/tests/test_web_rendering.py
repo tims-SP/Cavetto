@@ -157,6 +157,42 @@ class StartupEvidenceTests(unittest.TestCase):
 
 
 @unittest.skipUnless(HAS_PLAYWRIGHT, "Web acceptance requires Playwright")
+class BlurNoticeTests(unittest.TestCase):
+    def test_only_a_visible_skip_notice_is_evidence_and_restoration_clears_it(self):
+        skipped = "WebGPU is unavailable. Content blur was skipped on 1 layer."
+        fallback = "WebGPU is unavailable."
+        for step, text, visible, valid in (
+            ("omitted", skipped, True, True), ("omitted", skipped, False, False),
+            ("omitted", "Content blur was skipped on 2 layers.", True, False),
+            ("restored", "Frame details are unavailable.", True, False),
+            ("omitted", fallback, True, False), ("restored", fallback, True, True),
+            ("restored", "", False, True), ("restored", skipped, False, False),
+        ):
+            with self.subTest(step=step, text=text, visible=visible):
+                page = Mock()
+                note = page.locator.return_value
+                note.inner_text.side_effect = ["gen-2", "8"]
+                note.text_content.return_value = text
+                note.is_visible.return_value = visible
+                stats = {"generation": 2, "revision": 8}
+                if valid:
+                    self.assertEqual(runner.blur_notice(page, Path("results"), step, stats), text)
+                    page.screenshot.assert_called_once_with(path=Path(f"results/blur-{step}-hud.png"))
+                    page.keyboard.press.assert_called_once_with("Escape")
+                else:
+                    with self.assertRaisesRegex(AssertionError, "blur notice"):
+                        runner.blur_notice(page, Path("results"), step, stats)
+
+    def test_hud_must_belong_to_the_measured_scene(self):
+        for shown in (["gen-1", "8"], ["gen-2", "7"]):
+            page = Mock()
+            page.locator.return_value.inner_text.side_effect = shown
+            page.locator.return_value.text_content.return_value = "Content blur was skipped on 1 layer."
+            with self.subTest(shown=shown), self.assertRaisesRegex(AssertionError, "generation or revision"):
+                runner.blur_notice(page, Path("results"), "omitted", {"generation": 2, "revision": 8})
+
+
+@unittest.skipUnless(HAS_PLAYWRIGHT, "Web acceptance requires Playwright")
 class PreviewScaleTests(unittest.TestCase):
     def test_only_firefox_with_explicit_scale_gets_a_profile_preference(self):
         for engine in ("chromium", "firefox", "webkit"):
