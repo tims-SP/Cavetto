@@ -1,6 +1,16 @@
 // The packager prepends a content-addressed CACHE and an ASSETS integrity
 // map. Only public release assets belong here, never a request or user file.
 // A failed install cannot replace the active, complete generation.
+async function discardCache(name) {
+  try {
+    await caches.delete(name);
+  } catch {
+    // Cleanup must not hide an install failure or block a complete release.
+    // A later activation will retry any remaining old generations.
+    console.warn("Cavetto could not remove an unused offline cache.");
+  }
+}
+
 self.addEventListener("install", event => {
   event.waitUntil((async () => {
     if (!ASSETS["/index.html"] || !ASSETS["/start.js"]) throw Error("Incomplete startup manifest");
@@ -11,7 +21,7 @@ self.addEventListener("install", event => {
         new Request(path, {integrity, cache:"reload", credentials:"omit", redirect:"error"})));
     } catch (error) {
       // addAll is atomic. Drop only the empty cache created by this attempt.
-      if (fresh) await caches.delete(CACHE);
+      if (fresh) await discardCache(CACHE);
       throw error;
     }
   })());
@@ -20,7 +30,7 @@ self.addEventListener("install", event => {
 self.addEventListener("activate", event => {
   event.waitUntil((async () => {
     for (const name of await caches.keys()) {
-      if (/^cavetto-web-v1-[a-f0-9]{64}$/.test(name) && name !== CACHE) await caches.delete(name);
+      if (/^cavetto-web-v1-[a-f0-9]{64}$/.test(name) && name !== CACHE) await discardCache(name);
     }
     // Firefox can wait for a dedicated Worker blocked in Atomics.wait to
     // acknowledge the claim. Holding activation also blocks new fetches.
