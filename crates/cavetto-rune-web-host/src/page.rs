@@ -52,6 +52,14 @@ extern "C" {
 
 type Shared = Arc<(Mutex<UiHostState>, Condvar)>;
 
+const MAX_GENERATION: u64 = (1 << 53) - 1; // Number.MAX_SAFE_INTEGER
+
+fn next_generation(current: u64) -> Result<u64, JsValue> {
+    (current < MAX_GENERATION)
+        .then(|| current + 1)
+        .ok_or_else(|| JsValue::from_str("Web generation exhausted"))
+}
+
 #[derive(Default)]
 struct Draw {
     effects: [usize; 3],
@@ -247,7 +255,7 @@ pub fn cavetto_web_start(width: f32, height: f32, generation: u64) -> Result<(),
     if !width.is_finite() || width <= 0.0 || !height.is_finite() || height <= 0.0 {
         return Err(JsValue::from_str("Expected nonempty viewport dimensions"));
     }
-    if generation == 0 || generation >= 1 << 53 {
+    if generation == 0 || generation > MAX_GENERATION {
         return Err(JsValue::from_str("Invalid initial Web generation"));
     }
     let shared = Arc::new((
@@ -367,6 +375,12 @@ pub fn cavetto_web_validate_batches(batches_json: &str, reset: bool) -> Result<(
         .map_err(|e| JsValue::from_str(&format!("invalid candidate batches: {e}")))?;
     let runtime = page()?;
     let (mut scene, mut surfaces) = if reset {
+        // Initial load also validates from empty. Only an existing scene
+        // needs a new generation, checked before the old workers retire.
+        let host = runtime.shared.0.lock();
+        if host.scene.root_id().is_some() {
+            next_generation(host.generation)?;
+        }
         (Scene::default(), WebSurfaces::default())
     } else {
         (
@@ -409,13 +423,7 @@ pub fn cavetto_web_commit_batch(batch_json: &str) -> Result<String, JsValue> {
 #[wasm_bindgen]
 pub fn cavetto_web_reset_scene() -> Result<String, JsValue> {
     let runtime = page()?;
-    let generation = runtime
-        .shared
-        .0
-        .lock()
-        .generation
-        .checked_add(1)
-        .ok_or_else(|| JsValue::from_str("Web generation exhausted"))?;
+    let generation = next_generation(runtime.shared.0.lock().generation)?;
     // A reload retires even the last completed frame's effects and render path.
     // Keep lifetime counters on the host, but expose no draw until the new paint.
     runtime.last_draw.replace(Draw::default());

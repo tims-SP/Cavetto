@@ -84,7 +84,9 @@ window.reloadCandidate = () => {
   window.result = null;
   runtime.postMessage({type:"hot_reload", id:"reload", candidate});
 };
-rune.cavetto_web_start(innerWidth, innerHeight, 1n);
+// Start one below the last distinct generation shared with JS. Keep the
+// current workers usable if another replacement would alias their input.
+rune.cavetto_web_start(innerWidth, innerHeight, BigInt(Number.MAX_SAFE_INTEGER - 1));
 runtime.postMessage({type:"init", candidate});
 """
 
@@ -204,7 +206,8 @@ def exercise(browser, site, out, reload):
                     "generation", "revision", "visible_scene_nodes", "drawn_content_blur_nodes",
                     "drawn_backdrop_blur_nodes", "drawn_group_opacity_nodes"))
                 assert after["drawn_frames"] > before["drawn_frames"]
-                assert after["generation"] > before["generation"] and after["revision"] > 0
+                assert before["generation"] == 2**53 - 2
+                assert after["generation"] == 2**53 - 1 and after["revision"] > 0
                 assert after["render_path"]["renderer"] in ("cpu", "gpu")
                 peak = 2 * FULL
             else:
@@ -216,6 +219,23 @@ def exercise(browser, site, out, reload):
             click("nav-books", "book-empty")
             page.screenshot(path=out / (mode + "-books.png"))
             assert len(live_workers() & initial) == (0 if reload else 7)
+            if reload:
+                current = live_workers()
+                before = page.evaluate("drawStats()")
+                denied = report["exhausted"] = replace()
+                assert not denied["ok"] and "Web generation exhausted" in denied["error"], denied
+                assert live_workers() == current
+                # Direct reset must also decline before losing the last paint.
+                error = page.evaluate("""async () => {
+                  const rune = await import('/pkg/cavetto_rune_web_host.js');
+                  try { rune.cavetto_web_reset_scene(); } catch (e) { return String(e); }
+                }""")
+                assert error == "Web generation exhausted", error
+                after = page.evaluate("drawStats()")
+                for key in ("generation", "revision", "visible_scene_nodes", "render_path"):
+                    assert after[key] == before[key], (before, after)
+                click("nav-reader", "article-title")
+                assert usage("retained", FULL) == report["recovered"]
             report["sent"] = page.evaluate("sent")
             if reload:
                 # A second coordinator on the very same JS page must neither
