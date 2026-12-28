@@ -56,6 +56,7 @@ def main(argv=None):
                    help='在当前干净候选上按风险自动加入至多 N 组回归和相应复核（1 到 4）')
     p.add_argument('--auto',type=int,choices=range(1,5),metavar='N',
                    help='优先接续同版待复核和未完成组，再按风险补足至多 N 组（1 到 4）')
+    p.add_argument('--propose', action='store_true', help='仅与 --auto 配合。用一组余量生成只读源码提案并独立复核')
     p.add_argument('--triage', action='store_true',
                    help='仅与 --auto 配合。用一组余量只读拆分尚无回归入口的就绪主题')
     p.add_argument('--pending-reviews',type=int,choices=range(1,5),metavar='N',
@@ -73,6 +74,8 @@ def main(argv=None):
     p.add_argument('--refill',type=int,choices=range(1,4),metavar='N',
                    help='按本轮进度、待处理量和磁盘余量分次再接入最多 N 组，限 1 到 3。支持 --auto')
     args=p.parse_args(argv)
+    if args.propose and not args.auto:
+        p.error('--propose requires --auto')
     if args.triage and not args.auto:
         p.error('--triage requires --auto')
     if args.auto and (args.names or args.frontier or args.pending_reviews or args.discover or args.resume
@@ -107,7 +110,7 @@ def main(argv=None):
     if args.auto:
         from frontier import autonomous
         options = dict(groups=args.auto, topics=tuple(args.topic), width=args.width or 25, workers=args.workers,
-                       triage=args.triage)
+                       triage=args.triage, propose=args.propose)
         preview = autonomous(**options)
         if not preview['names']:
             print('no eligible work', json.dumps(preview), flush=True)
@@ -159,7 +162,7 @@ def main(argv=None):
             from routing import Routing
             pipeline=Pipeline(router or Routing(),args.refill,args.width or 25,args.topic,
                               plan if args.auto else selected,workers=args.workers,
-                              automatic=bool(args.auto),triage=args.triage)
+                              automatic=bool(args.auto),triage=args.triage,propose=args.propose)
         active=pipeline or router
         if args.retire_settled:
             from dependency_cache import Foreground

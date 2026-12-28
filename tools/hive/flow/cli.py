@@ -32,6 +32,7 @@ def parser():
     action.add_argument('--apply',action='store_true',help='将回归和独立研判一起登记，默认只展示')
     action.add_argument('--auto',action='store_true',help='只预览同版待复核、可接续和可新建的批次，不登记或启动')
     s.add_argument('--triage', action='store_true', help='仅与 --auto 配合。空余一组可拆分尚无回归入口的就绪主题')
+    s.add_argument('--propose', action='store_true', help='仅与 --auto 配合。空余一组可为就绪主题预览源码提案和独立复核')
     action.add_argument('--run-local',action='store_true',help='先接续同版未完成组，再按风险开新组。只执行本地回归，复核留在队列')
     s.add_argument('--workers',type=int,help='本地回归组的执行上限，保留全局共享容量')
     s.add_argument('--seconds',type=int,help='前台执行时长，到时停止领取新任务')
@@ -145,13 +146,16 @@ def main(args=None):
         return 0
     if a.action=='frontier':
         from frontier import frontier, local_batches
+        if a.propose and not a.auto:
+            raise Halt('--propose requires --auto')
         if a.triage and not a.auto:
             raise Halt('--triage requires --auto')
         if a.auto:
             from frontier import autonomous
             if a.board or a.seconds is not None or a.no_linux:
                 raise Halt('--auto previews the same scope as live --auto')
-            display(autonomous(topics=a.topic,width=a.width,groups=a.groups,workers=a.workers,triage=a.triage))
+            display(autonomous(topics=a.topic,width=a.width,groups=a.groups,workers=a.workers,
+                               triage=a.triage,propose=a.propose))
             return 0
         if not a.run_local:
             if a.workers is not None or a.seconds is not None or a.board:

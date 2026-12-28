@@ -258,6 +258,38 @@ class LocalBatchTests(TestCase):
         self.enterContext(patch('catalog_routes.catalog', return_value=self.rows))
         self.enterContext(patch('catalog_routes.architecture_base', return_value='a'*40))
 
+    def test_proposals_are_opt_in_and_reuse_the_verified_origin_without_duplicate_drafts(self):
+        self.add_unregistered()
+        self.enterContext(patch('proposals.catalog', return_value=self.rows))
+        self.enterContext(patch('proposals.architecture_base', return_value='a'*40))
+        self.assertNotIn('proposals', self.auto(3))
+        self.assertNotIn('proposals', self.auto(1, propose=True))
+        options = dict(propose=True, triage=True)
+        preview = self.auto(2, **options)
+        self.assertNotIn('triage', preview)
+        self.assertEqual(self.registry.pending(), [])
+        self.assertEqual(preview['proposals']['topics'], ['M1-SAVE'])
+        run = self.auto(3, apply=True, **options)
+        self.assertEqual(len(run['names']), 4)
+        name = run['proposals']['name']
+        self.assertEqual(name, preview['proposals']['name'])
+        self.assertEqual(self.registry.load(name).observation, run['fields'][0])
+        self.assertEqual(self.registry.load(name).mode, 'proposals')
+        self.assertNotEqual(name, run['triage']['name'])
+        self.assertFalse(self.auto(3, **options, apply=True)['added'])
+        self.assertTrue(self.auto(3, **options)['proposals']['resuming'])
+        self.assertNotIn('proposals', self.auto(3, propose=True, topics=['M0-ONE']))
+        with patch('proposals.architecture_base', return_value='c'*40):
+            with self.assertRaisesRegex(Halt, 'proposals inputs changed'):
+                self.auto(3, propose=True)
+        from ledger import transition
+        pool = Flow(self.db, name, self.rev, frontier.BASE, {'develop': Action(lambda _: Result({}))})
+        pool.add([Spec('edit','develop')])
+        transition(self.db, name, 'pause')
+        settled = self.auto(3, apply=True, **options)
+        self.assertNotIn(name, settled['names'])
+        self.assertEqual(settled['proposed'], {name: ['M1-SAVE']})
+
     def test_triage_uses_one_spare_group_and_no_acceptance_edge(self):
         self.add_unregistered()
         self.assertNotIn('triage', self.auto())

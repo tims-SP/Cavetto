@@ -69,6 +69,19 @@ export CAVETTO_HIVE_PROVIDER=codex
 
 主控可用 `./hive flow decisions --major` 查看当前提交的产品取舍与复核请求。完整的同版架构预检按原始待审行去重，只输出分类和计数。它不批准变更。用 `./hive flow decisions` 查看失败、暂停、环境缺口和等待情况，`--history` 另含历史批次。这些视图不改变任务状态。
 
+### 并行开发与独立复核
+
+给 `--auto` 加 `--propose` 可在本地回归、待复核和中断批次分配后，用一个空余组处理源码提案。先预览范围，再启动相同的前台任务。
+
+```sh
+./hive flow frontier --auto --propose --topic M1-REMOUNT --topic M2-BOOT --groups 2 --workers 25
+./hive flow live --auto 2 --propose --topic M1-REMOUNT --topic M2-BOOT --workers 25 --seconds 1800 --board
+```
+
+只选产品目录中已就绪且有[源码与回归对照](proposal_scopes.py)的主题。每个开发节点读一个实现和一个已登记的回归文件。代码提案必须指向给定文件内唯一的原文行，随后由独立节点检查反例。已有覆盖或信息不足时不生成复核。预览里的 `proposals` 列出本轮范围，`proposed` 列出已登记的范围，`proposals_deferred` 表示没有可共享的同版检出。加上 `--triage` 时再用余量拆分缺少回归的主题。
+
+开发和复核共享全局执行槽。未完成的同版批次可用相同范围接续，暂停过的批次不会自动唤醒。`--refill` 统计两类节点的进度。用 `./hive flow show 批次名:节点名` 查本机回执位置。提案原文只留在私有记录中。`exercise` 表示值得做隔离实验。蜂群不执行、应用或提交提案，不据此通过验收或解锁下游。
+
 ### 本机 Python 回归
 
 蜂群按登记模块执行详细模式的 unittest。只有测试名称和模块一致、用例没有重复、汇总顺序与实际数量吻合且退出码为零时，才能计入通过。跳过的用例保留平台缺口。控制会话诊断登记在 `M2-SESSIONS`，失效文章回执和清理控件登记在 `M1-SAVE`。这些回归只检查工具与断言，实际窗口和多会话联验单独执行。

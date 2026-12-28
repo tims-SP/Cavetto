@@ -10,6 +10,11 @@ def group(tag='a',remaining=1):
     return dict(revision=REV,added=['field-'+tag,'assess-'+tag],batches=[dict(cases=19)],remaining=['later']*remaining)
 
 class RefillTests(unittest.TestCase):
+    def test_proposal_pipeline_tracks_development_and_independent_review(self):
+        from refill import progress_sources
+        selection = dict(fields=['a'], pending_reviews=['b'], proposals={'name':'draft'}, triage={'name':'c'})
+        self.assertEqual(set(progress_sources(selection)), {'a','b','draft','c'})
+
     def setUp(self):
         d=tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
@@ -101,7 +106,8 @@ class RefillTests(unittest.TestCase):
     def auto(self, *, groups=1, **overrides):
         plan=dict(group(), fields=['field-a'], pending_reviews=[], names=['field-a','assess-a'])
         plan.update(overrides)
-        self.pipeline=Pipeline(self.parent,groups,19,['M1-CI'],plan,workers=LIMIT,automatic=True,triage=True)
+        self.pipeline=Pipeline(self.parent,groups,19,['M1-CI'],plan,workers=LIMIT,
+                               automatic=True,triage=True,propose=True)
         return self.enterContext(patch('refill.autonomous'))
 
     def test_auto_budget_counts_resumed_pairs_and_reviews_even_without_new_plans(self):
@@ -116,7 +122,7 @@ class RefillTests(unittest.TestCase):
         names=('field-a','assess-a')
         self.assertEqual(self.tick(*names),(('parallel','field-b','assess-b'),{}))
         choose.assert_called_once_with(revision=REV,apply=True,width=19,topics=('M1-CI',),groups=1,
-            workers=LIMIT,attached=frozenset((*names,'parallel')),triage=True)
+            workers=LIMIT,attached=frozenset((*names,'parallel')),triage=True,propose=True)
         self.assertEqual(self.pipeline.remaining,1)
         names+=('field-b','assess-b')
         self.tick(*names)
@@ -135,7 +141,9 @@ class RefillTests(unittest.TestCase):
             ('assess','assess-due',dict(pending_reviews=['assess-due'])),
             ('assess','assess-split-local',dict(pending_reviews=['assess-split'],
                                                advisory={'assess-split':dict(name='assess-split-local')})),
-            ('assign','triage-source',dict(triage={'name':'triage-source'}))):
+            ('assign','triage-source',dict(triage={'name':'triage-source'})),
+            ('develop','proposals-first',dict(proposals={'name':'proposals-first'})),
+            ('review','proposals-second',dict(proposals={'name':'proposals-second'}))):
             with self.subTest(role=role,name=name):
                 choose=self.auto(fields=[],remaining=[],added=[],names=[name],**options)
                 choose.return_value=dict(group('b'),added=[],fields=[],pending_reviews=[],

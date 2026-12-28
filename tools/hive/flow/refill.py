@@ -9,7 +9,7 @@ def demand(c,revision,field,*peers,automatic=False):
     # measured cases settle, or when their remaining backlog is very small.
     # Never use this heuristic to open a dependency gate.
     names=(field,*peers)
-    roles=('measure','assess','refute','assign','challenge') if automatic else ('measure',)
+    roles=('measure','assess','refute','assign','challenge','develop','review') if automatic else ('measure',)
     rows=list(c.execute(f"""SELECT r.state,r.revision,COUNT(*),
         SUM(j.state IN ('done','blocked')) FROM flow_run r JOIN flow_node n ON n.run=r.name
         JOIN job j USING(id) WHERE r.name IN ({','.join('?' for _ in names)})
@@ -34,10 +34,11 @@ def progress_sources(selection):
     sources=list(selection['fields'])
     sources.extend(advisory.get(name,{}).get('name',name) for name in selection['pending_reviews'])
     if selection.get('triage'):sources.append(selection['triage']['name'])
+    if selection.get('proposals'):sources.append(selection['proposals']['name'])
     return tuple(sources)
 
 class Pipeline:
-    def __init__(self,router,count,width,topics,selection=None,*,workers=None,automatic=False,triage=False):
+    def __init__(self,router,count,width,topics,selection=None,*,workers=None,automatic=False,triage=False,propose=False):
         if type(count)!=int or not 1<=count<=3:raise ValueError('one to three additional groups')
         if workers is not None and (type(workers)!=int or not 1<=workers<=LIMIT):
             raise ValueError('invalid worker count')
@@ -48,6 +49,7 @@ class Pipeline:
         self.topics=tuple(topics)
         self.automatic=automatic
         self.triage=triage
+        self.propose=propose
         self.revision=None
         self.targets=()
         self.reports=[]
@@ -98,7 +100,7 @@ class Pipeline:
             options=dict(revision=self.revision,apply=True,width=self.width,topics=self.topics,groups=1,workers=self.workers)
             if self.automatic:
                 attached=frozenset((*names,*children))
-                result=autonomous(**options,attached=attached,triage=self.triage)
+                result=autonomous(**options,attached=attached,triage=self.triage,propose=self.propose)
                 selected=result['names']
                 if (result['revision']!=self.revision or attached.intersection(selected)
                         or len(progress_sources(result))!=int(bool(selected))):

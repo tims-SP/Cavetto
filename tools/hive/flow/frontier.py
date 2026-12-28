@@ -258,7 +258,7 @@ def local_batches(*, width, groups, workers, topics, linux, apply=True, review_s
     return result
 
 def autonomous(*, groups, width=25, workers=None, topics=(), linux=True, apply=False, revision=None,
-               triage=False, attached=()):
+               triage=False, propose=False, attached=()):
     """One finite allowance covers ready assessments, interrupted pairs and new suites."""
     attached = frozenset(attached)
     ready = pending_reviews(groups=groups, topics=topics, include_samples=True, attached=attached)
@@ -266,23 +266,37 @@ def autonomous(*, groups, width=25, workers=None, topics=(), linux=True, apply=F
         raise Halt('candidate moved during autonomous admission')
     result = local_batches(width=width, groups=groups, workers=workers, topics=topics, linux=linux,
                            apply=apply, review_selection=ready, attached=attached)
-    if triage and result['unregistered'] and len(result['pending_reviews']) + len(result['fields']) < groups:
-        add_triage(result, Registry(), workers=workers, apply=apply, attached=attached)
+    spare = groups - len(result['pending_reviews']) - len(result['fields'])
+    if propose and spare > 0:
+        import proposals
+        wanted = proposals.ready(catalog(N, result['revision']), topics)
+        if wanted:
+            add_observer(result, Registry(), 'proposals', wanted, workers=workers, apply=apply, attached=attached)
+            spare -= int('proposals' in result)
+    if triage and result['unregistered'] and spare > 0:
+        add_observer(result, Registry(), 'triage', set(result['unregistered']),
+                     workers=workers, apply=apply, attached=attached)
     return result
 
-def triage_name(parent, topics):
+def observer_name(kind, parent, topics):
     token = identity([parent.record(), sorted(topics)])
-    return 'triage-' + parent.revision[:10] + '-' + token[:12]
+    return kind + '-' + parent.revision[:10] + '-' + token[:12]
 
-def add_triage(result, registry, *, workers, apply, attached=()):
+def add_observer(result, registry, kind, wanted, *, workers, apply, attached=()):
     """One observer can share an admitted checkout, never open another cold field."""
-    from catalog_routes import plan
     from route_context import eligible
     from types import SimpleNamespace
+    if kind == 'triage':
+        from catalog_routes import plan
+        mode, reserved = 'routes', 'routed'
+    elif kind == 'proposals':
+        from proposals import plan
+        mode, reserved = 'proposals', 'proposed'
+    else:
+        raise Halt('unknown observer')
     revision = result['revision']
-    wanted = set(result['unregistered'])
     with snapshot(registry.db) as c:
-        known = list(declarations(c, revision, BASE, 'routes'))
+        known = list(declarations(c, revision, BASE, mode))
     # Include proposed pairs for previews. Outside this admission, reuse only
     # installed, successful field checkouts without running their suites again.
     parents = {field.name: field for field, _ in pairs(revision, BASE, result, workers=workers)}
@@ -302,27 +316,27 @@ def add_triage(result, registry, *, workers, apply, attached=()):
             continue
         field = registry.load(name)
         if (field.mode, field.revision, field.base) != ('test', revision, BASE):
-            raise Halt('triage source does not match the selected revision')
+            raise Halt(f'{kind} source does not match the selected revision')
         parents[name] = field
     if known:
-        result['routed'] = {p.name: sorted(wanted.intersection(p.topics)) for p in known
+        result[reserved] = {p.name: sorted(wanted.intersection(p.topics)) for p in known
                             if wanted.intersection(p.topics)}
     pending.difference_update(attached)
     fresh = sorted(wanted.difference(*(p.topics for p in known)))
     if not fresh and not any(p.name in pending and set(p.topics) <= wanted for p in known):
         return
     if not parents:
-        result['triage_deferred'] = 'need an admitted or installed successful field'
+        result[kind + '_deferred'] = 'need an admitted or installed successful field'
         return
 
     for prior in known:
         parent = parents.get(prior.observation)
         if (not parent or prior.name not in pending or not set(prior.topics) <= wanted
-                or prior.name != triage_name(parent, prior.topics)):
+                or prior.name != observer_name(kind, parent, prior.topics)):
             continue
         proposal = plan(prior.name, parent, prior.topics)
         if proposal.record() != prior.record():
-            raise Halt('triage inputs changed')
+            raise Halt(f'{kind} inputs changed')
         resumed = True
         break
     else:
@@ -331,27 +345,27 @@ def add_triage(result, registry, *, workers, apply, attached=()):
         if not fresh:
             return
         parent = next(iter(parents.values()))
-        proposal = plan(triage_name(parent, fresh), parent, fresh)
+        proposal = plan(observer_name(kind, parent, fresh), parent, fresh)
         resumed = False
 
     if apply and not resumed:
         with exclusive('definition-' + proposal.name):
             scoped(proposal)
             if has_workspace(I, proposal.name):
-                raise Halt('unowned triage directory')
+                raise Halt(f'unowned {kind} directory')
             if git(N, 'rev-parse', 'HEAD') != revision or git(N, 'status', '--porcelain'):
-                raise Halt('candidate moved before triage')
+                raise Halt(f'candidate moved before {kind}')
             with registry.pool.transaction() as c:
-                prior = declarations(c, revision, BASE, 'routes')
+                prior = declarations(c, revision, BASE, mode)
                 if any(set(proposal.topics).intersection(p.topics) for p in prior):
-                    raise Halt('triage already reserved')
+                    raise Halt(f'{kind} already reserved')
                 if not registry.insert(c, proposal):
-                    raise Halt('duplicate triage declaration')
+                    raise Halt(f'duplicate {kind} declaration')
             result['added'].append(proposal.name)
     if git(N, 'rev-parse', 'HEAD') != revision or git(N, 'status', '--porcelain'):
-        raise Halt('candidate moved during triage')
-    result['triage'] = dict(name=proposal.name, topics=proposal.topics,
-                            field=proposal.observation, resuming=resumed)
+        raise Halt(f'candidate moved during {kind}')
+    result[kind] = dict(name=proposal.name, topics=proposal.topics,
+                        field=proposal.observation, resuming=resumed)
     result['names'].append(proposal.name)
 
 def interrupted_samples(registry, revision, requested, pending, attached=()):
