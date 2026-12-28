@@ -414,7 +414,7 @@ for (const engine of ["browser", "static"]) {
         h.video.time(14);
       } else {
         h.post({type:"ready", duration:15 * us, audio:false});
-        h.post({type:"batch", packets:[{...picture(0, 7), end:15 * us}], done:true});
+        h.post({type:"batch", packets:[{...picture(0, 7), end:15 * us}], done:event === "ended"});
         h.tick(0);
         h.tick(14);
       }
@@ -429,8 +429,13 @@ for (const engine of ["browser", "static"]) {
       // Its queued poll runs only after the current application turn.
       const final = event === "ended" ? 0 : 14.6;
       if (event !== "playing") {
-        if (engine === "browser") h.video.fire(event === "ended" ? "ended" : "error");
-        else if (event === "ended") h.tick(15);
+        if (engine === "browser") {
+          if (event === "ended") {
+            h.video.currentTime = h.video.duration;
+            h.video.ended = true;
+          }
+          h.video.fire(event === "ended" ? "ended" : "error");
+        } else if (event === "ended") h.tick(15);
         else h.post({type:"error", phase:"decode"});
         assert.equal(h.player.active, false);
         assert.equal(h.player.pending, true);
@@ -635,6 +640,54 @@ test("a terminal error during a seek retires its Worker, but cannot stop a retry
   assert.equal(h.player.state.playing, true);
   assert.deepEqual(h.paints, [1, 3]);
 });
+
+for (const failure of ["decode", "audio"]) {
+  test("static " + failure + " failure retires the picture, scheduled sound and late packets", async t => {
+    let mounted = false, started = 0, stopped = 0, disconnected = 0, closed = 0;
+    const device = {
+      state:"running", currentTime:0, async close() { closed++; },
+      createAnalyser:() => ({connect() {}, disconnect() {}, getFloatTimeDomainData() {}}),
+      createBuffer(_, length, rate) {
+        if (started) throw Error("audio unavailable");
+        return {duration:length / rate, getChannelData:() => new Float32Array(length)};
+      },
+      createBufferSource:() => ({
+        connect() {}, start() { started++; }, stop() { stopped++; }, disconnect() { disconnected++; },
+      }),
+    };
+    const h = setup(t, "static", device);
+    document.body.appendChild = plane => {
+      mounted = true;
+      plane.remove = () => { mounted = false; };
+    };
+    const sound = {type:"audio", pts:0, bytes:new Float32Array(2 * 6000).buffer};
+    await h.play();
+    h.post({type:"ready", duration:8 * us, audio:true});
+    h.post({type:"batch", packets:[{...picture(0, 7), end:us}, sound], done:false});
+    h.tick(0);
+    assert.equal(mounted, true);
+    assert.equal(started, 1);
+    assert.equal(h.player.take().status, "Playing");
+    const latePacket = h.worker.onmessage, lateTick = h.animation;
+    if (failure === "decode") h.post({type:"error", phase:"decode"});
+    else h.post({type:"batch", packets:[{...sound, pts:125000}], done:false});
+    assert.equal(h.player.active, false);
+    assert.equal(mounted, false);
+    assert.equal(h.animation, undefined);
+    assert.deepEqual([stopped, disconnected, closed], [1, 1, 1]);
+    const failed = h.player.take();
+    assert.match(failed.status, /Cannot decode/);
+    assert.equal(failed.save, true);
+    latePacket({data:{type:"batch", epoch:1, packets:[picture(us, 8), sound]}});
+    lateTick();
+    h.player.stop();
+    h.player.close();
+    assert.equal(h.player.take(), null);
+    assert.deepEqual(h.paints, [7]);
+    assert.deepEqual([started, stopped, disconnected, closed], [1, 1, 1, 1]);
+    assert.equal(h.commands.filter(command => command.type === "close").length, 1);
+  });
+}
 
 test("cancelling a pending audio resume closes the decoder before any open", async t => {
   const gate = Promise.withResolvers();
