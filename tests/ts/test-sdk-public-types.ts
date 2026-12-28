@@ -63,3 +63,43 @@ async function checkOriginalMotionSnapshotResponse(client: Public) {
   const result: Promise<RuntimeResponse> = client.motionCompare(baseline, { trackId: "a" });
   return result;
 }
+
+// The supervised replay driver uses the same public helper as a single-session run.
+import type { ScenarioRunOptions, ScenarioSpec, ScenarioStep } from "@cavetto/test-sdk";
+import type { ScenarioRunOptions as SourceRunOptions, ScenarioStep as SourceStep } from "../../packages/cavetto-test-sdk/src/index.ts";
+import type { ScenarioRunOptions as ShippedRunOptions, ScenarioStep as ShippedStep } from "../../packages/cavetto-test-sdk/index.mjs";
+export type DeclaredRunOptions = CheckClient<SourceRunOptions, ScenarioRunOptions>;
+export type ImplementedRunOptions = CheckClient<ScenarioRunOptions, SourceRunOptions>;
+export type ShippedRunOptionsCheck = CheckClient<ScenarioRunOptions, ShippedRunOptions>;
+export type DeclaredStep = CheckClient<SourceStep, ScenarioStep>;
+export type ImplementedStep = CheckClient<ScenarioStep, SourceStep>;
+export type ShippedStepCheck = CheckClient<ScenarioStep, ShippedStep>;
+
+function checkPublicScenario(client: Public, scenario: ScenarioSpec) {
+  const steps: ScenarioStep[] = [
+    { action: "navigate", target_id: "main-tabs-data" },
+    { action: "double_click", target_id: "card", anchor: "top_left", offset: [2, 1], route: "host_input" },
+    { action: "pointer_down", point: [5, 7] }, { action: "pointer_move" }, { action: "pointer_up" },
+    { action: "key_down" }, { action: "scroll", value: [0, 20] },
+    { action: "clock_mode" }, { action: "clock_advance", value: 16 }, { action: "clock_step" },
+    { action: "trajectory", value: [] }, { action: "click", target_id: "save", route: "framework_invoke" },
+  ];
+  const restartFrom = { pid: 12, sessionId: "old-session", processInstanceId: "old-process" };
+  const run = { ...scenario, steps, lifecycle_policy: "restart_app" } satisfies ScenarioSpec;
+  const initial: Promise<RuntimeResponse> = client.runScenario(scenario);
+  const restarted: Promise<RuntimeResponse> = client.runScenario(run, { restartFrom });
+  client.runScenario(run, { restartFrom: { ...restartFrom, leaseEpoch: 1 } });
+  // @ts-expect-error A restart identity requires the previous process instance.
+  client.runScenario(run, { restartFrom: { pid: 12, sessionId: "old-session" } });
+  // @ts-expect-error The recorded lease epoch must be numeric.
+  client.runScenario(run, { restartFrom: { ...restartFrom, leaseEpoch: "1" } });
+  // @ts-expect-error Only actions dispatched by the scenario runtime are public.
+  steps.push({ action: "key_up" });
+  // @ts-expect-error The route must be an explicit supported dispatch path.
+  steps.push({ action: "click", route: "native" });
+  // @ts-expect-error The wire anchor uses snake_case.
+  steps.push({ action: "click", anchor: "topLeft" });
+  // @ts-expect-error The offset must contain exactly two coordinates.
+  steps.push({ action: "click", offset: [1] });
+  return [initial, restarted];
+}

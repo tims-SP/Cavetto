@@ -10,6 +10,7 @@ export type {
   MotionCompareOptions,
   RuntimeResponse,
   ScenarioAssertion,
+  ScenarioRunOptions,
   ScenarioSpec,
   ScenarioStep,
 } from "./index.js";

@@ -369,11 +369,17 @@ class CavettoTestSdkClient {
    * Runs a declarative scenario specification.
    *
    * @param scenario - Scenario specification.
+   * @param options - For restart_app, supply the previous identity after supervising a real restart.
    * @returns The host RPC result envelope.
    * @throws Throws when the HTTP request fails or returns a non-2xx status.
    */
-  runScenario(scenario) {
-    return this.call("scenario.run", { scenario });
+  runScenario(scenario, { restartFrom } = {}) {
+    if (restartFrom === void 0) return this.call("scenario.run", { scenario });
+    const { pid, sessionId, processInstanceId, leaseEpoch } = restartFrom;
+    return this.call("scenario.run", {
+      scenario,
+      restartFrom: { pid, sessionId, processInstanceId, leaseEpoch }
+    });
   }
   /**
    * Captures the current UI frame.

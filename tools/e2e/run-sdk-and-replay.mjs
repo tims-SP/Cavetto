@@ -72,7 +72,7 @@ async function withHost(dataDir, run) {
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "cavetto-sdk-e2e-"));
 try {
   let previous = await withHost(dataDir, async (sdk, identity) => {
-    const same = await sdk.call("scenario.run", { scenario, restartFrom: identity });
+    const same = await sdk.runScenario(scenario, { restartFrom: identity });
     assert.equal(same.error?.code, "UNSUPPORTED_CAPABILITY");
     const missing = await sdk.call("test_control.route.navigate", { routeId: "missing-tab" });
     assert.equal(missing.error?.code, "UNSUPPORTED_CAPABILITY");
@@ -84,7 +84,7 @@ try {
       assert.notEqual(current.pid, previous.pid);
       assert.notEqual(current.sessionId, previous.sessionId);
       assert.notEqual(current.processInstanceId, previous.processInstanceId);
-      const result = await sdk.call("scenario.run", { scenario, restartFrom: previous });
+      const result = await sdk.runScenario(scenario, { restartFrom: previous });
       assert.equal(result.data?.outcome, "passed", "restart/navigation failed on run " + i);
       await sdk.waitForId("chart-card");
       await sdk.waitForId("settings-card", 8000, "absent");

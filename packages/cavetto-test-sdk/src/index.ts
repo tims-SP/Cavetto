@@ -110,10 +110,26 @@ interface DispatchEvent {
 
 /** Single recorded input step in a reusable scenario. */
 export interface ScenarioStep {
-  action: "click" | "input" | "type" | "toggle" | "change" | "dismiss";
+  action:
+    | "click" | "double_click" | "input" | "type" | "toggle" | "change" | "dismiss"
+    | "pointer_down" | "pointer_move" | "pointer_up" | "key_down" | "scroll"
+    | "clock_mode" | "clock_advance" | "clock_step" | "trajectory" | "navigate";
   target_id?: string;
   point?: [number, number];
+  anchor?: "center" | "top_left" | "top" | "top_right" | "left" | "right" | "bottom_left" | "bottom" | "bottom_right";
+  offset?: [number, number];
+  route?: "host_input" | "framework_invoke";
   value?: unknown;
+}
+
+/** Previous process observed by the supervisor. The runtime verifies the restart. */
+export interface ScenarioRunOptions {
+  restartFrom?: {
+    pid: number;
+    sessionId: string;
+    processInstanceId: string;
+    leaseEpoch?: number;
+  };
 }
 
 /** Assertion evaluated after a scenario run. */
@@ -547,10 +563,17 @@ export class CavettoTestSdkClient {
    * Runs a declarative scenario specification.
    *
    * @param scenario - Scenario specification.
+   * @param options - For restart_app, supply the previous identity after supervising a real restart.
    * @returns The host RPC result envelope.
    * @throws Throws when the HTTP request fails or returns a non-2xx status.
    */
-  runScenario(scenario: ScenarioSpec) { return this.call("scenario.run", { scenario }); }
+  runScenario(scenario: ScenarioSpec, { restartFrom }: ScenarioRunOptions = {}) {
+    if (restartFrom === undefined) return this.call("scenario.run", { scenario });
+    const { pid, sessionId, processInstanceId, leaseEpoch } = restartFrom;
+    return this.call("scenario.run", {
+      scenario, restartFrom: { pid, sessionId, processInstanceId, leaseEpoch },
+    });
+  }
   /**
    * Captures the current UI frame.
    *

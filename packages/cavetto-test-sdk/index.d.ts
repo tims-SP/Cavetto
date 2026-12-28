@@ -59,10 +59,26 @@ export interface HostInputDispatch {
 }
 
 export interface ScenarioStep {
-  action: "click" | "input" | "type" | "toggle" | "change" | "dismiss";
+  action:
+    | "click" | "double_click" | "input" | "type" | "toggle" | "change" | "dismiss"
+    | "pointer_down" | "pointer_move" | "pointer_up" | "key_down" | "scroll"
+    | "clock_mode" | "clock_advance" | "clock_step" | "trajectory" | "navigate";
   target_id?: string;
   point?: [number, number];
+  anchor?: "center" | "top_left" | "top" | "top_right" | "left" | "right" | "bottom_left" | "bottom" | "bottom_right";
+  offset?: [number, number];
+  route?: "host_input" | "framework_invoke";
   value?: unknown;
+}
+
+/** Previous process observed by the supervisor. The runtime verifies the restart. */
+export interface ScenarioRunOptions {
+  restartFrom?: {
+    pid: number;
+    sessionId: string;
+    processInstanceId: string;
+    leaseEpoch?: number;
+  };
 }
 
 export interface ScenarioAssertion {
@@ -148,7 +164,7 @@ export declare class CavettoTestSdkClient {
   reloadApp(): Promise<RuntimeResponse>;
   trace(filter?: Record<string, unknown>): Promise<RuntimeResponse>;
   traceHostInput(input: HostInputResult): Promise<HostInputDispatch>;
-  runScenario(scenario: ScenarioSpec): Promise<RuntimeResponse>;
+  runScenario(scenario: ScenarioSpec, options?: ScenarioRunOptions): Promise<RuntimeResponse>;
   capture(): Promise<RuntimeResponse>;
   readArtifact(relativeKey: string): Promise<RuntimeResponse>;
   capList(): Promise<RuntimeResponse>;
