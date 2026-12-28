@@ -8,12 +8,14 @@ import type { JsonValue, StorageResult } from "../../packages/cavetto-sdk/src/st
 
 const records = new Map<string, JsonValue>();
 let reads = 0, writes = 0, failWrite = false;
+let writeAttempts = 0;
 const port = {
   get(key: string): StorageResult<unknown> {
     reads++;
     return {ok: true, value: records.get(key) ?? null};
   },
   set(key: string, value: JsonValue): StorageResult<void> {
+    writeAttempts++;
     if (failWrite) return {ok: false, code: "STORAGE_ERROR"};
     writes++;
     records.set(key, JSON.parse(JSON.stringify(value)));
@@ -88,8 +90,10 @@ const invalid = {...success(retry, 2, "First"), articles: [...success(retry, 2, 
 readSubscriptionCache(consent, merge(beforeRetry, frame(invalid, b)), idle, port);
 assert.equal(writes, 2, "conflicting duplicate content cannot enter storage");
 
+const unsaved = merge(beforeRetry, frame(success(retry, 2, "New A"), b));
 failWrite = true;
-const failed = readSubscriptionCache(consent, merge(beforeRetry, frame(success(retry, 2, "New A"), b)), idle, port);
+const failed = readSubscriptionCache(consent, unsaved, idle, port);
+assert.deepEqual([writeAttempts, writes], [3, 2], "revision 2 reached storage but was not saved");
 assert.equal(failed.get("a")?.articles[0]?.pages[0], "Source A body");
 assert.equal(failed.get("b")?.articles[0]?.pages[0], "Source B body");
 
@@ -100,4 +104,35 @@ assert.equal(reads, beforeRevokeReads);
 assert.equal(withSubscriptionCache(revoked, reopened, idle, restored), reopened);
 assert.deepEqual(readSubscriptionCache(consent, reopened, idle, port), restored);
 assert.equal(writes, 2);
+
+failWrite = false;
+const freshRequest = active(a, "fresh-a");
+const refreshingAgain = merge(unsaved, frame(freshRequest, b), reviewRows(freshRequest, b));
+const fresh = merge(refreshingAgain, frame(success(freshRequest, 3, "Fresh A"), b));
+const beforeFresh = reads;
+assert.equal(readSubscriptionCache(revoked, fresh, idle, port).size, 0);
+assert.deepEqual([reads, writeAttempts, writes], [beforeFresh, 3, 2]);
+const saved = readSubscriptionCache(consent, fresh, idle, port);
+assert.deepEqual([writeAttempts, writes], [4, 3], "a new request can save after a failed write");
+assert.equal(saved.get("a")?.articles[0]?.pages[0], "Fresh A");
+
+// Replay the original commits so the storage guard sees the same write intent.
+for (const replay of [fresh, unsaved]) {
+  const cached = readSubscriptionCache(consent, replay, idle, port);
+  assert.deepEqual([writeAttempts, writes], [4, 3], "equal and older revisions must not attempt a write");
+  assert.equal(cached.get("a")?.revision, 3);
+  assert.equal(cached.get("a")?.articles[0]?.pages[0], "Fresh A");
+}
+
+const restarted = mergeOnlineSubscriptions(undefined, frame(a, b), new Map(), idle);
+const reloaded = readSubscriptionCache(consent, restarted, idle, port);
+const contents = (state: OnlineSubscriptionState) => state.sources.map(({sourceId, revision, articles}) =>
+  [sourceId, revision, articles.map(article => article.pages[0])]);
+assert.deepEqual(contents(withSubscriptionCache(consent, restarted, idle, reloaded)),
+  [["a", 3, ["Fresh A"]], ["b", 1, ["Source B body"]]]);
+for (const state of [restarted, changed]) {
+  const isolated = withSubscriptionCache(consent, state, reviewRows(replacement, b), reloaded);
+  assert.deepEqual(contents(isolated), [["a", null, []], ["b", 1, ["Source B body"]]]);
+}
+assert.deepEqual([writeAttempts, writes], [4, 3]);
 console.log("Reader source cache permission projection, request matching and reopen isolation passed (TS data port)");
