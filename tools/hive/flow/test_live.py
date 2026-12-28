@@ -69,6 +69,26 @@ class LiveWorkersTests(unittest.TestCase):
             close.assert_called_once()
 
 class AutonomousTests(unittest.TestCase):
+    def test_local_ready_requires_auto_and_propagates_through_both_selections_and_refill(self):
+        import cli
+        from graph import Halt
+        with patch('live.session.unlock') as unlock,patch('sys.stderr'):
+            for action in (['--frontier','1'],['--pending-reviews','1'],['manual']):
+                with self.assertRaises(SystemExit):main([*action,'--local-ready'])
+            for action in ([],['--run-local'],['--apply']):
+                with self.assertRaises(Halt):cli.main(['frontier',*action,'--local-ready'])
+            unlock.assert_not_called()
+        plan=dict(names=['field-a','assess-a'],fields=['field-a'],added=[],pending_reviews=[],
+                  revision='e'*40,remaining=[])
+        with patch('live.session.unlock'),patch('live.session.close'),patch('builtins.print'),\
+                patch('engine.probe_provider'),patch('live.Station') as station,\
+                patch('frontier.autonomous',return_value=plan) as pick:
+            station.return_value.cache=None
+            station.return_value.run.return_value=dict(finished=True,batches={},errors={},waiting={},timed_out=False)
+            self.assertEqual(main(['--auto','2','--auto-width','--local-ready','--refill','1']),0)
+            self.assertEqual([c.kwargs['local_ready'] for c in pick.call_args_list],[True,True])
+            self.assertTrue(station.return_value.run.call_args.kwargs['router'].local_ready)
+
     def test_auto_width_is_opt_in_and_exclusive_even_with_explicit_default(self):
         import cli
         from graph import Halt

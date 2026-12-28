@@ -141,6 +141,102 @@ class LocalBatchTests(TestCase):
     def auto(self, groups=3, **options):
         return frontier.autonomous(width=1, groups=groups, workers=LIMIT, **options)
 
+    def test_local_ready_only_deferred_is_visible_without_registration_or_provider(self):
+        import json,live
+        self.rows.append(dict(self.rows[0],id='M3-PICKER'))
+        flags=['--local-ready','--auto-width','--topic','M3-PICKER','--triage','--propose']
+        # Even a proposal-enabled topic must not leave refill waiting for a checkout it will never open.
+        with patch('sys.platform','linux'),patch('proposals.ready',return_value={'M3-PICKER'}),\
+                patch('cli.display') as out,patch('live.session.unlock') as unlock,\
+                patch('builtins.print') as output,patch.object(frontier,'exclusive') as lock:
+            self.assertEqual(cli.main(['frontier','--auto',*flags]),0)
+            preview=out.call_args.args[0]
+            self.assertFalse(preview['names'] or preview['remaining'] or preview['unregistered'])
+            self.assertNotIn('proposals_deferred',preview)
+            self.assertEqual(preview['auto_width'],dict(target=None,groups=0))
+            self.assertEqual(preview['deferred_tools'][0]['topic'],'M3-PICKER')
+            self.assertEqual(live.main(['--auto','1',*flags]),2)
+            self.assertEqual(json.loads(output.call_args.args[1])['deferred_tools'],preview['deferred_tools'])
+            lock.assert_not_called()
+            unlock.assert_not_called()
+        self.assertFalse(self.registry.pending())
+
+    def test_local_ready_rechecks_before_writing_and_keeps_eligible_topics(self):
+        self.rows[:]=[dict(self.rows[0],id='M3-PICKER',risk=6),self.rows[0]]
+        opts=dict(width='auto',groups=2,workers=LIMIT,local_ready=True)
+        reserve=frontier.reserve
+        with patch('sys.platform','darwin'),patch('shutil.which',return_value='xcrun') as tool:
+            preview=frontier.autonomous(**opts)
+            self.assertEqual(preview['batches'][0]['topics'],['M3-PICKER','M1-SAVE'])
+            def lose_tool(*args,**kw):
+                tool.return_value=None
+                return reserve(*args,**kw)
+            with patch.object(frontier,'reserve',side_effect=lose_tool):
+                run=frontier.autonomous(**opts,apply=True)
+        self.assertEqual(run['deferred_tools'][0]['topic'],'M3-PICKER')
+        self.assertEqual(run['batches'][0]['topics'],['M1-SAVE'])
+        self.assertEqual(run['auto_width'],dict(target=100,groups=1))
+        self.assertEqual(self.registry.pending(),run['fields'])
+        self.assertEqual(list(self.registry.blocked()),run['reviews'])
+        self.assertFalse(set(run['added']).intersection(preview['names']))
+
+    def test_local_ready_repeated_tool_changes_abort_without_partial_declarations(self):
+        self.rows.insert(0,dict(self.rows[0],id='M3-PICKER',risk=6))
+        with patch('sys.platform','darwin'),patch('shutil.which',side_effect=['xcrun',None]*2),\
+                self.assertRaisesRegex(Halt,'M3-PICKER.*ios_picker.*xcrun'):
+            self.auto(3,local_ready=True,apply=True)
+        self.assertFalse(self.registry.pending() or self.registry.blocked())
+
+    def test_local_ready_never_splits_an_existing_pair_or_changes_its_observer(self):
+        self.rows[:]=[self.rows[0],dict(self.rows[0],id='M3-PICKER')]
+        self.enterContext(patch('proposals.catalog',return_value=self.rows))
+        self.enterContext(patch('proposals.architecture_base',return_value='a'*40))
+        opts=dict(width=100,groups=2,workers=LIMIT,propose=True,apply=True)
+        with patch('sys.platform','linux'):
+            original=frontier.autonomous(**opts)
+            self.assertEqual(original['batches'][0]['topics'],['M1-SAVE','M3-PICKER'])
+            resumed=frontier.autonomous(**opts,local_ready=True)
+            self.assertEqual(resumed['names'],original['names'])
+            self.assertEqual(resumed['proposals'],dict(original['proposals'],resuming=True))
+            self.assertFalse(resumed['added'] or resumed.get('deferred_tools'))
+            self.finish_field(original['fields'][0])
+            review=self.auto(1,local_ready=True,apply=True)
+            self.assertEqual(review['names'],original['reviews'])
+            self.assertFalse(review['added'] or review.get('deferred_tools'))
+
+    def test_local_ready_refill_distinguishes_disk_limits_and_tool_deferral(self):
+        from capacity import ProviderWindow
+        from refill import Pipeline
+        from routing import Routing
+        self.rows[:]=[dict(self.rows[0],id='M3-PICKER',risk=6),self.rows[0],self.rows[1]]
+        free=(frontier.HEADROOM_MIB+2*frontier.CHECKOUT_MIB)*frontier.MIB
+        with patch('sys.platform','linux'),patch('refill.git',side_effect=self.git),\
+                patch.object(frontier,'workspace_space',return_value=free-1) as space:
+            first=self.auto(1,local_ready=True,apply=True)
+            self.assertEqual(first['batches'][0]['topics'],['M1-CI'])
+            names=list(first['names'])
+            pipeline=Pipeline(Routing(),2,'auto',[],first,workers=LIMIT,automatic=True,local_ready=True)
+            def progress(name):
+                flow=Flow(self.db,name,self.rev,frontier.BASE,{'measure':Action(lambda _:Result({}))},
+                          window=ProviderWindow(self.db.parent))
+                flow.add([Spec('first','measure'),Spec('last','measure')])
+                flow.finish(flow.claim(),Result({}))
+            def tick():
+                return pipeline.run(self.registry,names,self.registry.blocked(),discover=False,local_only=False)
+            progress(first['fields'][0])
+            self.assertEqual(tick(),((),{}))
+            self.assertEqual(pipeline.status,'storage')
+            space.return_value=free
+            (field,review),errors=tick()
+            self.assertFalse(errors)
+            self.assertEqual(self.registry.load(field).topics,['M1-SAVE'])
+            names.extend([field,review])
+            progress(field)
+            self.assertEqual(tick(),((),{}))
+            self.assertEqual((pipeline.status,pipeline.remaining),('deferred-tools',0))
+            self.assertEqual([r['deferred_tools'] for r in pipeline.reports],[first['deferred_tools']]*3)
+            self.assertEqual(len(self.registry.blocked()),2)
+
     def test_auto_prefers_due_reviews_then_interrupted_fields_then_new_pairs(self):
         first = self.pick()
         self.finish_field(first['fields'][0])

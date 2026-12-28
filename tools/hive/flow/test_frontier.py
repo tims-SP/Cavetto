@@ -33,6 +33,40 @@ class Frontier(unittest.TestCase):
         for kw in ({'groups':5},{'width':True},{'width':0},{'topics':['M8-NO']}):
             with self.subTest(**kw),self.assertRaises(ValueError):choose(self.rows,{},**kw)
 
+    def test_local_ready_defers_whole_topic_only_when_registered_tool_is_missing(self):
+        from unittest.mock import patch
+        topic='M3-PICKER'
+        rows=[dict(self.rows[0],id=topic)]
+        self.assertEqual({key for key,row in CASES.items() if row[0]==topic},{'ios_picker','linux_picker'})
+        with patch('shutil.which',side_effect=AssertionError('unexpected tool probe')):
+            default=choose(rows,{})
+        self.assertEqual(default['batches'][0]['cases'],2)
+        for platform,tool in [('linux','xcrun'),('darwin',None),('darwin','xcrun')]:
+            with self.subTest(platform=platform,tool=tool),patch('sys.platform',platform),patch('shutil.which',return_value=tool):
+                plan=choose(rows,{},local_ready=True)
+                if platform=='darwin' and tool:
+                    self.assertEqual(plan,default)
+                    continue
+                self.assertFalse(plan['batches'] or plan['remaining'] or plan['held'] or plan['unregistered'])
+                issue,=plan['deferred_tools']
+                self.assertEqual((issue['topic'],issue['case']),(topic,'ios_picker'))
+                self.assertIn('xcrun',issue['reason'])
+                self.assertIn('test_uikit_link',issue['reason'])
+
+    def test_local_ready_uses_case_ownership_and_leaves_prior_gates_untouched(self):
+        from unittest.mock import patch
+        cases={'ios_picker':('M1-CI','unittest','picker.py'),'other':('M3-PICKER','unittest','other.py')}
+        rows=[self.rows[0],dict(self.rows[0],id='M3-PICKER')]
+        with patch('sys.platform','linux'):
+            selected=choose(rows,{},cases=cases,local_ready=True,width=1)
+            self.assertEqual(selected['deferred_tools'][0]['topic'],'M1-CI')
+            self.assertEqual(selected['batches'][0]['topics'],['M3-PICKER'])
+            for owners,topics in (({'M1-CI':['old']},()),({},['M3-PICKER'])):
+                self.assertEqual(choose(rows,owners,cases=cases,topics=topics,local_ready=True),
+                                 choose(rows,owners,cases=cases,topics=topics))
+            rows[0]['ready']='dependencies'
+            self.assertEqual(choose(rows,{},cases=cases,local_ready=True),choose(rows,{},cases=cases))
+
     def layout(self,*,width='auto',groups=4,space=None,cargo=False,owners=None):
         topics=[('M0-'+str(i),size) for i,size in enumerate((23,31,23,22,2,6))]
         if cargo:topics.insert(1,('M2-SESSIONS',3))

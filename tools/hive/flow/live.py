@@ -4,7 +4,7 @@ from pathlib import Path
 from graph import I,LIMIT,Halt,Flow
 from station import Station,Registry
 from ledger import snapshot
-from cli import publish,width_options
+from cli import publish,frontier_options
 from model_session import provider as session
 
 def admission(args):
@@ -64,7 +64,7 @@ def main(argv=None):
     p.add_argument('--after-delivery',type=int,choices=range(1,5),metavar='N',
                    help='指定交付通过后，按交接版本累计追加至多 N 组回归和相应复核（1 到 4）')
     p.add_argument('--topic',action='append',default=[],help='只考虑指定目录主题，可重复')
-    width_options(p)
+    frontier_options(p)
     p.add_argument('--workers',type=int,metavar='N',
                    help=f'--frontier 或 --auto 每组本地回归并发上限，范围 1 到 {LIMIT}')
     p.add_argument('--seconds',type=int)
@@ -74,6 +74,8 @@ def main(argv=None):
     p.add_argument('--refill',type=int,choices=range(1,4),metavar='N',
                    help='按本轮进度、待处理量和磁盘余量分次再接入最多 N 组，限 1 到 3。支持 --auto')
     args=p.parse_args(argv)
+    if args.local_ready and not args.auto:
+        p.error('--local-ready requires --auto')
     if args.propose and not args.auto:
         p.error('--propose requires --auto')
     if args.triage and not args.auto:
@@ -112,7 +114,7 @@ def main(argv=None):
     if args.auto:
         from frontier import autonomous
         options = dict(groups=args.auto, topics=tuple(args.topic), width=args.width or 25, workers=args.workers,
-                       triage=args.triage, propose=args.propose)
+                       triage=args.triage, propose=args.propose, local_ready=args.local_ready)
         preview = autonomous(**options)
         if not preview['names']:
             print('no eligible work', json.dumps(preview), flush=True)
@@ -164,7 +166,8 @@ def main(argv=None):
             from routing import Routing
             pipeline=Pipeline(router or Routing(),args.refill,args.width or 25,args.topic,
                               plan if args.auto else selected,workers=args.workers,
-                              automatic=bool(args.auto),triage=args.triage,propose=args.propose)
+                              automatic=bool(args.auto),triage=args.triage,propose=args.propose,
+                              local_ready=args.local_ready)
         active=pipeline or router
         if args.retire_settled:
             from dependency_cache import Foreground

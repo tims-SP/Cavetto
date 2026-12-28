@@ -5,7 +5,7 @@ review or operator) prevents a duplicate but never counts as evidence or approva
 The child consumes one exact certificate, subject to the normal dependency gate.
 """
 from tree_paths import checkout_root, has_workspace, workspace_space
-import json,time
+import json,shutil,sys,time
 from collections import Counter,defaultdict
 from contextlib import ExitStack
 from graph import LIMIT,Halt,identity,I
@@ -43,7 +43,14 @@ def check_limits(width,groups):
     if (width!='auto' and (type(width)!=int or not 1<=width<=MAX_WIDTH)) or type(groups)!=int or not 1<=groups<=4:
         raise ValueError('width 1..100, groups 1..4')
 
-def choose(rows,owners,*,width=25,groups=1,topics=(),linux=True,cases=CASES,available_mib=None):
+def missing_tools(topics,cases=CASES):
+    """Mirror test_ios_picker.test_uikit_link's explicit skip gate. Never run a test here."""
+    picker=cases.get('ios_picker')
+    if picker and picker[0] in topics and (sys.platform!='darwin' or not shutil.which('xcrun')):
+        return [dict(topic=picker[0],case='ios_picker',reason='test_uikit_link requires macOS and Xcode (xcrun)')]
+    return []
+
+def choose(rows,owners,*,width=25,groups=1,topics=(),linux=True,cases=CASES,available_mib=None,local_ready=False):
     check_limits(width,groups)
     allowed=set(topics)
     if allowed-{r['id'] for r in rows}:raise ValueError('unknown catalog topic')
@@ -56,11 +63,16 @@ def choose(rows,owners,*,width=25,groups=1,topics=(),linux=True,cases=CASES,avai
         elif k in owners:covered[k]=owners[k]
         elif not sizes[k]:unregistered.append(k)
         else:pending.append(k)
+    deferred=missing_tools(pending,cases) if local_ready else []
+    if deferred:
+        excluded={issue['topic'] for issue in deferred}
+        pending=[t for t in pending if t not in excluded]
     automatic=width=='auto'
     if automatic:width=balanced_width(pending,sizes,groups,available_mib)
     batches,remaining=partition(pending,sizes,width,groups,available_mib)
     for b in batches:b['linux']=bool(linux and linux_needed(b['topics'],cases))
     result=dict(batches=batches,remaining=remaining,reserved=covered,unregistered=unregistered,held=held)
+    if deferred:result['deferred_tools']=deferred
     if automatic:result['auto_width']=dict(target=width if batches else None,groups=len(batches))
     return result
 
@@ -184,10 +196,16 @@ def disk_budget(c, wanted, root=I, *, reconnect=(), restoring=(), batches=()):
     return result
 
 
-def reserve(registry,revision,base,plans,*,capacity=None,restoring=()):
+class _ToolsChanged(Halt):
+    """No pair has been inserted. The definition locks must be released before regrouping."""
+
+def reserve(registry,revision,base,plans,*,capacity=None,restoring=(),local_ready=False):
     """Commit test and review together. Recheck overlap under BEGIN IMMEDIATE."""
     with registry.pool.transaction() as c:
         taken=set(occupied(c,revision,base))
+        if local_ready:
+            missing=missing_tools({t for field,_ in plans for t in field.topics})
+            if missing:raise _ToolsChanged('local tools changed before reservation: '+json.dumps(missing))
         if capacity is not None:
             capacity.update(disk_budget(c,len(plans),restoring=restoring,batches=[p.topics for p,_ in plans]))
             plans=[plans[i] for i in capacity['selected']]
@@ -209,7 +227,8 @@ def trim(summary, capacity):
     summary['batches']=[batches[i] for i in capacity['selected']]
     if 'auto_width' in summary:summary['auto_width']['groups']=len(summary['batches'])
 
-def frontier(*,apply=False,width=25,groups=1,linux=True,topics=(),revision=None,workers=None,restoring=(),budget=None):
+def frontier(*,apply=False,width=25,groups=1,linux=True,topics=(),revision=None,workers=None,restoring=(),budget=None,
+             local_ready=False):
     registry=Registry()
     rev=revision or git(N,'rev-parse','HEAD')
     rows=catalog(sha=rev)
@@ -218,28 +237,37 @@ def frontier(*,apply=False,width=25,groups=1,linux=True,topics=(),revision=None,
         if budget is None:budget=disk_budget(c,0,restoring=restoring)
     # This estimate only orders candidates. reserve() checks space again under the write lock.
     available=budget['free_mib']-budget['headroom_mib']-budget['reserved_mib']
-    summary=choose(rows,owners,width=width,groups=groups,linux=linux,topics=topics,available_mib=available)
-    plans=list(pairs(rev,BASE,summary,workers=workers))
-    summary.update(revision=rev,base=BASE,added=[])
-    if not apply or not plans:return summary
-    with ExitStack() as stack:
-        for name in sorted(p.name for pair in plans for p in pair):
-            stack.enter_context(exclusive('definition-'+name))
-            if has_workspace(I,name):raise Halt('unowned directory')
-        for p,_ in plans:scoped(p)
-        if git(N,'rev-parse','HEAD')!=rev or git(N,'status','--porcelain'):raise Halt('candidate moved')
-        capacity={}
-        summary['added']=reserve(registry,rev,BASE,plans,capacity=capacity,restoring=restoring)
-        trim(summary,capacity)
-    return summary
+    for retry in (False,True):
+        summary=choose(rows,owners,width=width,groups=groups,linux=linux,topics=topics,available_mib=available,
+                       local_ready=local_ready)
+        plans=list(pairs(rev,BASE,summary,workers=workers))
+        summary.update(revision=rev,base=BASE,added=[])
+        if not apply or not plans:return summary
+        with ExitStack() as stack:
+            for name in sorted(p.name for pair in plans for p in pair):
+                stack.enter_context(exclusive('definition-'+name))
+                if has_workspace(I,name):raise Halt('unowned directory')
+            for p,_ in plans:scoped(p)
+            if git(N,'rev-parse','HEAD')!=rev or git(N,'status','--porcelain'):raise Halt('candidate moved')
+            capacity={}
+            try:
+                summary['added']=reserve(registry,rev,BASE,plans,capacity=capacity,restoring=restoring,
+                                         local_ready=local_ready)
+            except _ToolsChanged:
+                if retry:raise
+                continue
+            trim(summary,capacity)
+            return summary
 
 
-def local_batches(*, width, groups, workers, topics, linux, apply=True, review_selection=None, attached=()):
+def local_batches(*, width, groups, workers, topics, linux, apply=True, review_selection=None, attached=(),
+                  local_ready=False):
     """Reconnect matching open pairs first. Leave assessments to independent review."""
     if workers is not None and (type(workers) is not int or not 1 <= workers <= LIMIT):
         raise ValueError(f'expected 1..{LIMIT} local workers')
     check_limits(width,groups)
     if width=='auto' and not review_selection:raise ValueError('automatic width requires --auto')
+    if local_ready and not review_selection:raise ValueError('--local-ready requires --auto')
     registry = Registry()
     revision = git(N, 'rev-parse', 'HEAD')
     if git(N, 'status', '--porcelain'):
@@ -286,7 +314,8 @@ def local_batches(*, width, groups, workers, topics, linux, apply=True, review_s
         reviews.append(review.name)
     room = groups - len(pending) - len(due)
     result = frontier(apply=apply and bool(room), width=width, groups=room or 1, workers=workers,
-                      topics=topics, linux=linux, revision=revision, restoring=restoring, budget=budget)
+                      topics=topics, linux=linux, revision=revision, restoring=restoring, budget=budget,
+                      local_ready=local_ready)
     if not room:
         result['remaining'][:0] = [t for b in result['batches'] for t in b['topics']]
         result['batches'] = []
@@ -309,14 +338,14 @@ def local_batches(*, width, groups, workers, topics, linux, apply=True, review_s
     return result
 
 def autonomous(*, groups, width=25, workers=None, topics=(), linux=True, apply=False, revision=None,
-               triage=False, propose=False, attached=()):
+               triage=False, propose=False, attached=(), local_ready=False):
     """One finite allowance covers ready assessments, interrupted pairs and new suites."""
     attached = frozenset(attached)
     ready = pending_reviews(groups=groups, topics=topics, include_samples=True, attached=attached)
     if revision is not None and ready['revision'] != revision:
         raise Halt('candidate moved during autonomous admission')
     result = local_batches(width=width, groups=groups, workers=workers, topics=topics, linux=linux,
-                           apply=apply, review_selection=ready, attached=attached)
+                           apply=apply, review_selection=ready, attached=attached, local_ready=local_ready)
     spare = groups - len(result['pending_reviews']) - len(result['fields'])
     if propose and spare > 0:
         import proposals
@@ -383,7 +412,8 @@ def add_observer(result, registry, kind, wanted, *, workers, apply, attached=())
         result[reserved] = {p.name: sorted(wanted.intersection(p.topics)) for p in known
                             if wanted.intersection(p.topics)}
     pending.difference_update(attached)
-    fresh = sorted(wanted.difference(*(p.topics for p in known)))
+    deferred = {issue['topic'] for issue in result.get('deferred_tools', ())}
+    fresh = sorted(wanted.difference(deferred, *(p.topics for p in known)))
     if not fresh and not any(p.name in pending and set(p.topics) <= wanted for p in known):
         return
     if not parents:

@@ -61,7 +61,8 @@ def admission_state(c,revision,attached,blocked,budget):
     return plans,runs,frozenset(attached),gates,budget.get('reserved_mib')
 
 class Pipeline:
-    def __init__(self,router,count,width,topics,selection=None,*,workers=None,automatic=False,triage=False,propose=False):
+    def __init__(self,router,count,width,topics,selection=None,*,workers=None,automatic=False,triage=False,propose=False,
+                 local_ready=False):
         if type(count)!=int or not 1<=count<=3:raise ValueError('one to three additional groups')
         if workers is not None and (type(workers)!=int or not 1<=workers<=LIMIT):
             raise ValueError('invalid worker count')
@@ -71,6 +72,7 @@ class Pipeline:
         self.width=width
         self.topics=tuple(topics)
         self.automatic=automatic
+        self.local_ready=local_ready
         self.triage=triage
         self.propose=propose
         self.revision=None
@@ -145,6 +147,7 @@ class Pipeline:
             self.deferred=None
             options=dict(revision=self.revision,apply=not reconnect,width=self.width,topics=self.topics,groups=1,workers=self.workers)
             if self.automatic:
+                if self.local_ready:options['local_ready']=True
                 result=autonomous(**options,attached=attached,triage=self.triage and not reconnect,
                                   propose=self.propose and not reconnect)
                 selected=result['names']
@@ -166,7 +169,7 @@ class Pipeline:
                 added=result['added'],names=selected,
                 cases=sum(t['cases'] for t in result['batches']),remaining=len(result['remaining']),
                 capacity=result.get('capacity')))
-            for key in ('auto_width','proposals_oversize'):
+            for key in ('auto_width','proposals_oversize','deferred_tools'):
                 if result.get(key):self.reports[-1][key]=result[key]
             if not selected:
                 if result['remaining'] or result.get('deferred_space'):
@@ -182,8 +185,9 @@ class Pipeline:
                         need=capacity['headroom_mib']+capacity['reserved_mib']+cheapest
                         self.deferred=(need,state)
                 elif result.get('triage_deferred') or result.get('proposals_deferred'):self.status='awaiting'
-                else:self.status='covered'
-                if self.status=='covered':self.remaining=0
+                else:
+                    self.status='deferred-tools' if result.get('deferred_tools') else 'covered'
+                    self.remaining=0
                 return children,errors
             self.remaining-=1
             self.seed(result)
