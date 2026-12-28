@@ -37,7 +37,9 @@ for (const stall of ["initWasm", "prepareEngine", "probeDb5Storage", "source", n
       },
       cavetto_web_start: noop, initPreviewHud: noop, controllerId: null,
       async bootWorker(url, candidate) { workers.push(candidate); return { proof: { revision: 1 } }; },
-      waitForPaintedFrame: noop, startMemoryReporting: noop, updatePreviewHud: noop, pushTelemetryNow: noop,
+      latestFrameSeq: 1, latestPaintedRev: 1,
+      waitForPaintedFrame: async () => ({ frameSeq: 1, sceneRevision: 1 }),
+      startMemoryReporting: noop, updatePreviewHud: noop, pushTelemetryNow: noop,
     };
     script.runInNewContext(context);
     const running = context.main();
@@ -176,6 +178,35 @@ async function openPreview(pause, locks) {
   const running = context.startPreview(() => events.push("retry"));
   await turn();
   return { context, pending, connection, running, events, timers, reports, ready, paint };
+}
+
+const startupHud = new vm.Script(section("function updatePreviewHud(", "function inspectorNodeId("));
+for (const change of ["none", "frame", "revision"]) {
+  test(`startup HUD reuses only the confirmed paint (intervening change: ${change})`, async () => {
+    const {context, paint, running} = await openPreview("paint");
+    const frame = {}, revision = {};
+    let reads = 0;
+    context.document.getElementById = id => ({"cavetto-hud-frame": frame, "cavetto-hud-rev": revision})[id];
+    context.latestActivePause = null;
+    context.activeRenderer = () => "cpu";
+    context.updateRenderInfo = () => {};
+    context.frameSnapshot = () => {
+      reads++;
+      return {frameSeq: context.latestFrameSeq, sceneRevision: context.latestPaintedRev, boundsByNode: {root: {}}};
+    };
+    startupHud.runInNewContext(context);
+
+    paint();
+    // The waiter is resolved. Its continuation runs in the next microtask.
+    if (change === "frame") context.latestFrameSeq++;
+    if (change === "revision") context.latestPaintedRev++;
+    await turn();
+    assert.equal(frame.textContent, change === "frame" ? "2" : "1");
+    assert.equal(revision.textContent, change === "revision" ? "2" : "1");
+    assert.equal(reads, change === "none" ? 1 : 2);
+    context.window.dispatchEvent(new Event("pagehide"));
+    await running;
+  });
 }
 
 for (const phase of ["state", "source", "worker", "paint", "poll"]) {

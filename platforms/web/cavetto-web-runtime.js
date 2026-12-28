@@ -2567,7 +2567,8 @@ async function main(lifetime = new AbortController().signal) {
   };
 
   startupStatus.textContent = "Drawing the first frame…";
-  await waitForPaintedFrame(0, true, 10000, readyMsg.proof.revision, undefined, undefined, lifetime);
+  const {frameSeq, sceneRevision} = await waitForPaintedFrame(
+    0, true, 10000, readyMsg.proof.revision, undefined, undefined, lifetime);
   lifetime.throwIfAborted();
   latestBrowserReports.spiderMonkeyBoot.waitForPaintMs = performance.now() - workersReady;
   previewHud.inert = false;
@@ -2575,7 +2576,9 @@ async function main(lifetime = new AbortController().signal) {
   latestBrowserReports.firstInteractiveMs = Math.round(performance.now() * 1000) / 1000;
   startMemoryReporting(lifetime);
   dirtyBrowserReports = true;
-  updatePreviewHud();
+  // The HUD needs only the two counters. Telemetry still reads fresh geometry.
+  updatePreviewHud(frameSeq === latestFrameSeq && sceneRevision === latestPaintedRev
+    ? {frameSeq, sceneRevision} : null);
   try {
     await pushTelemetryNow();
   } catch (error) {
