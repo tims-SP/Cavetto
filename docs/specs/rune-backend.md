@@ -78,6 +78,8 @@ python3 tools/docs_catalog.py --check
 
 Linux 验证 X11 与 Wayland、中文字体和输入法、滚动与虚拟列表、缩放、黑白主题切换、点击和动画中命中。Web 分别验证可用及不可用 WebGPU 的实际图形路径。Android 的 Vulkan 可用性、iOS 的输入与生命周期、Windows 和 macOS 的桌面集成需各自实测。模拟器和物理设备分开留档。缺少设备或无法确认覆盖时保留阻塞，不合入主线。
 
+[X11 合成页滚动验收](../../tools/e2e/compositor_scroll.py)在同一代场景逐次核对目标、布局和绘制回执、子节点位移和实际窗口像素。首次滚动时，只有视口固定、参照与模糊样本完全移出上边界、节点仍可查但无绘制范围，且背板和透明组按同一距离移动，才接受 GPU 对该模糊层的零次绘制。还要核对新露出的 Multiply、Screen 和两侧底色，禁止把省略滤镜计作裁剪。CPU 仍须报告已处理的模糊。回程重新采样模糊、透明组和旋转控件。保留原 5 秒输入期限，结果未知时不重放输入。
+
 [虚拟图片列表验收](../../tools/e2e/run-image-gallery.py)在一个独立 SDK 工程里验证原生窗口和 Web Preview。先将 Linux 开发套件解压到 `CAVETTO_DEV_HOME`，将 `CAVETTO_SDK_TGZ` 指向开发套件对应的 SDK 压缩包，并指定一个尚不存在的输出目录 `EVIDENCE_DIR`。需要 Xvfb、xfwm4、xdotool、ImageMagick、Pillow、Playwright 和 Chromium。以下命令强制 Linux 原生窗口使用软件光栅，浏览器按实际绘制路径记录。首次联网安装依赖时去掉 `--offline`。
 
 ```sh

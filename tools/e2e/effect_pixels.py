@@ -7,13 +7,18 @@ from typing import BinaryIO
 from PIL import Image, ImageStat
 
 
-def validate_effect_stats(stats: dict, renderer: str):
+def validate_effect_stats(stats: dict, renderer: str, *, content_clipped: bool = False):
     """Require the chosen compositor to have executed all visible layers."""
     path = stats["render_path"]
     if renderer not in ("cpu", "gpu") or stats["backend"] != "rune" or path["renderer"] != renderer:
         raise AssertionError("Unexpected compositor backend")
-    counts = (stats["drawn_frames"], stats["drawn_content_blur_nodes"],
-              stats["drawn_backdrop_blur_nodes"], stats["drawn_group_opacity_nodes"])
+    counts = (stats["drawn_frames"], stats["drawn_backdrop_blur_nodes"], stats["drawn_group_opacity_nodes"])
+    content = stats["drawn_content_blur_nodes"]
+    if content_clipped:
+        if renderer != "gpu" or type(content) is not int or content != 0:
+            raise AssertionError("Expected exactly zero draws for the clipped GPU blur")
+    else:
+        counts += (content,)
     if any(type(count) is not int or count <= 0 for count in counts):
         raise AssertionError("Missing compositor frame or visible effect")
     required = stats["drawn_content_blur_nodes"] if renderer == "cpu" else 0

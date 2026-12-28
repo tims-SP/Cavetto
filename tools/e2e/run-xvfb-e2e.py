@@ -24,6 +24,7 @@ import ssl
 from pathlib import Path
 from PIL import Image, ImageStat
 
+from compositor_scroll import check_scroll_frame, check_scroll_receipt, read_scroll_view
 from dev_credentials import control_env, control_failure, session_token
 from effect_pixels import check_effect_pixels, measure_blur_cycle, measure_blur_degradation, validate_effect_stats
 from project_sdk import until
@@ -204,6 +205,11 @@ def verify_compositor(stats, requested):
     """An automatic run may hand over, but each observed frame must be valid."""
     path = stats["render_path"]
     validate_effect_stats(stats, path["renderer"] if requested == "auto" else requested)
+    return compositor_sample(stats)
+
+
+def compositor_sample(stats):
+    path = stats["render_path"]
     return {"renderer": path["renderer"], "tier": path["tier"],
             "drawn_frames": stats["drawn_frames"]}
 
@@ -448,6 +454,15 @@ def run_on_display(work_dir, env, app_bin, cli_bin, bundle, framework, mode,
                         out_dir / last["file"], boxes, last["stats"], capture_blur)
                 # Validate both directions through the public control command
                 # against painted child geometry, not the stationary viewport.
+                def painted_node(identifier):
+                    return run_cli(cli_bin, endpoint, token, epoch, "query", "--id", identifier)["data"]
+
+                previous = run_cli(cli_bin, endpoint, token, epoch, "render", "stats")["data"]
+                verify_compositor(previous, uikit_renderer)
+                start = read_scroll_view(painted_node, previous["revision"])
+                assert all(start[name] == box for name, box in boxes.items()), "initial layout changed"
+                smoke_info["scroll_view"] = start
+                smoke_info["scroll_frames"] = []
                 ys = [sb["y"]]
                 for delta in (-120, 120):
                     moved = run_cli(cli_bin, endpoint, token, epoch, "act", "showcase-scroll-body",
@@ -455,8 +470,7 @@ def run_on_display(work_dir, env, app_bin, cli_bin, bundle, framework, mode,
                     assert moved["ok"], moved
 
                     def painted_position():
-                        q = run_cli(cli_bin, endpoint, token, epoch, "query", "--id", "compositor-transform-stage")
-                        matches = q["data"]["matches"]
+                        matches = painted_node("compositor-transform-stage")["matches"]
                         if matches and (box := matches[0].get("bounds")):
                             if (box["y"] - ys[-1]) * delta > 0:
                                 return box
@@ -464,9 +478,19 @@ def run_on_display(work_dir, env, app_bin, cli_bin, bundle, framework, mode,
 
                     ys.append(until(painted_position, "scroll offset in painted layout", timeout=12)["y"])
                     after = run_cli(cli_bin, endpoint, token, epoch, "render", "stats")["data"]
-                    sample = verify_compositor(after, uikit_renderer)
+                    view = read_scroll_view(painted_node, after["revision"])
+                    assert view["transform-stage"]["y"] == ys[-1], "unstable child position"
+                    frame = check_scroll_receipt(moved["data"], previous, after)
+                    label = "returned" if delta > 0 else "scrolled"
+                    shot = out_dir / f"linux-{arch}-uikit-{label}.png"
+                    window.screenshot(shot)
+                    proof = check_scroll_frame(start, view, previous, after, uikit_renderer, shot, returning=delta > 0)
+                    proof.update(frame=frame, file=shot.name, screenshot=check_png_non_blank(shot), view=view, stats=after)
+                    smoke_info["scroll_frames"].append(proof)
+                    sample = compositor_sample(after)
                     assert sample["drawn_frames"] > samples[-1]["drawn_frames"], "missing scroll frame"
                     samples.append(sample)
+                    previous = after
                 assert abs(ys[0] - ys[-1]) < 1, ys
                 smoke_info["scroll_stage_y"] = ys
             if framework == "redux":
