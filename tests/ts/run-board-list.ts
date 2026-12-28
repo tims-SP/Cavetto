@@ -66,6 +66,8 @@ assert.deepEqual(document,original,"view operations never mutate durable documen
   const display = {...context, articles};
   const show = (intent: BoardListIntent) => saved.project(doc, {context: display, intent}, "saved");
   let result = show({kind: "refresh", focus: id(10)});
+  assert.equal(result.offset, 8, "an explicit focus locates the selected page");
+  assert.deepEqual(result.items.map(row => row.id), [8, 9, 10, 11].map(id));
   let sequence = 0;
   function decline(target = id(10), cursor = result.cursor, order = ++sequence) {
     const before = result;

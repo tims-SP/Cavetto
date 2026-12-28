@@ -344,5 +344,53 @@ view=project({kind:"refresh"});
 update();
 assert.equal(view.selected?.id,mixedId);
 assert.equal(view.selected?.kind,"article");
+
+// A second writer can collect an existing article, moving it to the front.
+display.articles = Array.from({length: 12}, (_, index) => ({
+  id: id(index), title: (index % 2 ? "Note " : "Report ") + index,
+}));
+document = {version: 2, entries: display.articles.map(({id}) => ({kind: "article", id}))};
+function collect(index: number) {
+  const entry = {kind: "article" as const, id: id(index)};
+  document = readBoardDocument(changeBoardDocument(JSON.stringify(document), {type: "collect", entry}));
+}
+const publish = (intent: unknown) => {
+  view = project(intent);
+  update();
+  assert.equal(receive({type:"drain"}), "null", "reordering must not trigger an action");
+};
+publish({kind: "refresh", focus: id(0)});
+publish(act("board-search", "input", "Report")?.intent);
+publish(act("board-pick-" + id(6))?.intent);
+const beforeReorder = view.cursor;
+collect(10);
+publish({kind: "refresh"});
+assert.equal(view.selected?.id, id(6));
+assert.equal(view.query, "Report");
+assert.deepEqual(view.items.map(row => row.id), [id(6), id(8)], "follow the visible selection across filtered pages");
+publish({kind: "select", id: id(0), cursor: beforeReorder, sequence: view.sequence + 1});
+assert.equal(view.stale, true);
+assert.equal(view.offset, 4);
+publish(act("board-list-prev")?.intent);
+collect(4);
+publish({kind: "refresh"});
+assert.equal(view.selected?.id, id(6));
+assert.equal(view.offset, 0, "an explicit page away from the selection remains open");
+assert.deepEqual(view.items.map(row => row.id), [4, 10, 0, 2].map(id));
+publish({kind: "refresh", focus: id(8)});
+assert.equal(view.offset, 4, "locate an explicit focus in matches");
+publish({kind: "refresh", focus: id(5)});
+assert.equal(view.offset, 4, "an out-of-filter focus must not reset the page");
+assert.equal(view.selected?.id, id(5));
+publish(act("board-search", "input", "")?.intent);
+assert.equal(view.offset, 0, "editing a query still starts at the first page");
+publish({kind: "refresh", focus: id(11)});
+collect(9);
+document = readBoardDocument(changeBoardDocument(JSON.stringify(document), {type: "remove", key: "article:" + id(11)}));
+publish({kind: "refresh"});
+assert.equal(view.selected?.id, id(9), "the former next-to-last entry moved to the front before removal");
+assert.equal(view.offset, 0);
+assert.equal(view.items[0]?.id, id(9));
+assert.equal(act("save-as")?.id, id(9), "only an explicit click may send the new target");
 assert.deepEqual(warnings,[],"compiled app must not hide reactive diagnostics");
 console.log("PASS compiled Board: streamed model view, real page/search/selection controls, stable next-page node, captured old-request rejection, zero digest and old-host DTO compatibility");

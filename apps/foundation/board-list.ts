@@ -87,6 +87,7 @@ export class BoardList {
   private ids:string[]=[];
   private query="";
   private offset=0;
+  private followSelection = false;
 
   private advance(key:"data" | "view"):void {
     if(this[key]>=Number.MAX_SAFE_INTEGER)throw new Error("Board view generation exhausted");
@@ -109,7 +110,10 @@ export class BoardList {
     if (!intent || !["refresh","query","page","select","return_previous","move","move_readable","use"].includes(intent.kind)) throw new Error("Invalid Board view intent");
     const ids=document.entries.map(publicId);
     const signature=JSON.stringify([document,display]);
+    let locateSelection = false;
     if (signature !== this.signature) {
+      // Keep browsing an explicitly chosen page away from the selection.
+      locateSelection = this.followSelection;
       this.signature=signature;
       this.advance("data");
       this.advance("view");
@@ -120,6 +124,7 @@ export class BoardList {
         const oldPosition = this.ids.indexOf(this.selected);
         const remaining = new Set(ids);
         this.selected = this.ids.find((id, index) => index > oldPosition && remaining.has(id))
+          ?? this.ids.findLast((id, index) => index < oldPosition && remaining.has(id))
           ?? ids[Math.min(oldPosition, ids.length - 1)];
       }
       if (!ids.includes(this.previous ?? "")) this.previous=undefined;
@@ -152,7 +157,11 @@ export class BoardList {
     let stale=false;
     let accepted=true;
     if (intent.kind === "refresh") {
-      if (intent.focus !== undefined && ids.includes(intent.focus)) {this.selected=intent.focus;this.offset=0;this.advance("view");}
+      if (intent.focus !== undefined && ids.includes(intent.focus)) {
+        this.selected = intent.focus;
+        locateSelection = true;
+        this.advance("view");
+      }
     } else {
       const token=intent.cursor;
       const ordered=natural(intent.sequence) && intent.sequence>this.sequence;
@@ -213,6 +222,10 @@ export class BoardList {
     const matches=matching(this.query);
     const pages=Math.ceil(matches.length/BOARD_PAGE_SIZE);
     const position = Math.max(0, ids.indexOf(this.selected ?? ""));
+    if (locateSelection) {
+      const index = matches.findIndex(row => row.id === this.selected);
+      if (index >= 0) this.offset = Math.floor(index / BOARD_PAGE_SIZE) * BOARD_PAGE_SIZE;
+    }
     // A disconnected selection can still move. Keep its page for reconnect
     // without publishing an offset into an empty result set.
     this.offset = hasReadable ? Math.min(this.offset, Math.max(0, (pages - 1) * BOARD_PAGE_SIZE))
@@ -222,6 +235,7 @@ export class BoardList {
     const result:BoardListProjection={cursor:{generation,data:this.data,view:this.view},sequence:this.sequence,total:rows.length,matched:matches.length,
       offset,pages,query:this.query,hasReadable,...(selected ? {selected} : {}),position,
       items:matches.slice(offset,offset+BOARD_PAGE_SIZE),accepted,stale};
+    this.followSelection = !hasReadable || result.items.some(row => row.id === this.selected);
     const previous=matches.find(row=>row.id===this.previous && row.id!==this.selected);
     if (previous) result.previous=previous;
     if (boardByteLength(JSON.stringify(result))>VIEW_BYTES) throw new Error("Board page exceeds its projection limit");
