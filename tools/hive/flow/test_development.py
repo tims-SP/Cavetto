@@ -36,6 +36,7 @@ class ImplementationTests(TestCase):
             return subprocess.check_output(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'core.autocrlf=false',
                 '-c', 'commit.gpgsign=false', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
                 *args], cwd=self.repo).decode().strip()
+        self.git = git
         git('init', '-q')
         git('add', '--', *self.sources)
         git('commit', '-qm', 'batch')
@@ -54,6 +55,36 @@ class ImplementationTests(TestCase):
         self.registry.put(self.batch)
         self.answer = dict(decision='implement', finding='private finding', check='private acceptance',
             edits=[dict(file=k,old=v,new=v.replace('1','2')) for k,v in self.sources.items()])
+
+    def test_direct_spec_links_are_pinned_read_only_and_never_split(self):
+        spec = self.repo / 'docs/specs/list.md'
+        spec.parent.mkdir(parents=True)
+        rule = '保持顺序 [列表](../../app/list.ts::List) 与 [选中项](../../app/current.ts)'
+        spec.write_text(rule + '\n[直接引用](../../app/list.ts)\n[无关文件](../../app/list.tsx)\n')
+        archive = self.repo / 'docs/old.md'
+        archive.write_text('历史建议 [列表](../../app/list.ts)\n')
+        self.git('add', 'docs')
+        self.git('commit', '-qm', 'link current behavior')
+        rev = self.git('rev-parse', 'HEAD')
+        job = dev.context(dev.plan('linked', rev, []))['list']
+        body = dev.prompt(job)
+        self.assertEqual(body.count(rule), 1)
+        self.assertIn('直接引用', body)
+        self.assertNotIn('无关文件', body)
+        self.assertNotIn('历史建议', body)
+        self.assertEqual(job[-1], self.sources)
+        with self.assertRaises(Invalid):
+            dev.validate(dict(self.answer, edits=[dict(file='docs/specs/list.md', old=rule, new='x')]), job[-1])
+
+        spec.write_text(rule + '\n' + '界' * 12000 + ' [原文](../../app/list.ts)\n')
+        groups = dev.selected(self.rows, [])
+        self.assertEqual(len(dev.linked_contracts(rev, groups)['list']), 2)
+        self.assertIn('直接引用', dev.linked_contracts(rev, groups)['list'][1])
+        self.git('commit', '-qam', 'large linked specification')
+        full = dev.plan('overflow', self.git('rev-parse', 'HEAD'), [])
+        fallback = dev.context(full)['list']
+        self.assertNotIn(rule, dev.prompt(fallback))
+        self.assertEqual(fallback[-1], self.sources)
 
     def test_selection_waits_for_dependencies_and_respects_source_ownership(self):
         for ready, status in [('dependencies','部分完成'),('environment','部分完成'),

@@ -13,8 +13,10 @@ CONTRACT="""你是 Cavetto 子任务执行者。只读使用所给材料，禁�
 
 def check_context(text,kind):
     # Review reads a complete multi-file patch. Never truncate the diff or omit the contract.
-    if len(text.encode('utf-8'))>(65536 if kind=='review' else 36000):
+    remaining = (65536 if kind == 'review' else 36000) - len(text.encode('utf-8'))
+    if remaining < 0:
         raise Halt("oversize context")
+    return remaining
 
 def send(ctx,repo,prompt,tag,kind):
     if not ctx.alive() or git(repo,"rev-parse","HEAD")!=ctx.revision:
