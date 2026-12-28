@@ -190,6 +190,33 @@ class ImplementationTests(TestCase):
         registry = update('tools/hive/flow/proposal_scopes.py','raise AssertionError\n')
         self.assertEqual(set(dev.context(dev.plan('whole',registry,[],since=removed))),{'list','keep'})
 
+    def test_incremental_selection_tracks_full_task_records_without_reassigning_neighbors(self):
+        from ledger import catalog
+        self.groups[:] = [('A','list','列表',('app/list.ts',)), ('B','keep','不变',('app/current.ts',))]
+        doc = self.repo/'docs/product/catalog.json'
+        doc.parent.mkdir(parents=True)
+        task = dict(id='A', title='列表', priority='P0', dependencies=[], status='部分完成',
+                    next='翻页', acceptance='保留选择', requirement='保存', platforms='Web',
+                    feature='FTR-EXAMPLE', limits='首版', value='可继续', source='设计', evidence=[])
+        def write():
+            doc.write_text(json.dumps(dict(delivery=dict(tasks=[task, other], resume={}),features=[])))
+            self.git('add','docs')
+            self.git('commit','-qm','catalog')
+            return self.git('rev-parse','HEAD')
+        other = dict(task, id='B')
+        before = write()
+        with patch.object(dev, 'catalog', catalog):
+            for field in ('limits','source','value','evidence','requirement'):
+                task[field] = ['实测'] if field == 'evidence' else '新范围'
+                head = write()
+                with self.subTest(field=field):
+                    batch = dev.plan('delta', head, [], since=before)
+                    self.assertEqual(batch.topics, ['A'])
+                    self.assertEqual(list(dev.context(batch)), ['list'])
+                    with self.assertRaisesRegex(Halt,'no changed'):
+                        dev.plan('other', head, ['B'], since=before)
+                before = head
+
     def test_selection_waits_for_dependencies_and_respects_source_ownership(self):
         for ready, status in [('dependencies','部分完成'),('environment','部分完成'),
                               ('ready','待验证'),('ready','验收失败'),('ready','待分析')]:

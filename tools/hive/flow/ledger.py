@@ -229,6 +229,12 @@ def _read_catalog(repo,sha):
     tasks.sort(key=lambda v:(v['ready']!='ready',-v['risk'],-len(v['unlocks']),-v['critical'],-v['downstream'],v['id']))
     return tasks,sha,index,raw['features']
 
+def task_changes(repo,since,revision):
+    """Compare full declarations too. The ranked view omits evidence and limits."""
+    prior,_,old,_=_read_catalog(repo,since)
+    _,_,current,_=_read_catalog(repo,revision)
+    return prior,{key for key,task in current.items() if old.get(key)!=task}
+
 def batch_plan(*,ready=False,since=None):
     """Project a single pinned plan, without changing the catalog rows used by execution."""
     from field_suite import CASES

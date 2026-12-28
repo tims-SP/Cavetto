@@ -11,7 +11,7 @@ from delivery import proof
 from engine import exact_replacements
 from field_suite import architecture_base
 from investigate import BASE, CONTRACT, check_context, send
-from ledger import catalog
+from ledger import catalog, task_changes
 from proposal_scopes import CALLERS, IMPLEMENTATION
 from proposals import SOURCE_BYTES, blob_sizes, read_source, source_paths
 from station import Plan
@@ -87,7 +87,9 @@ def changed(groups, revision, rows, since):
     # Never import a historical registry. If its definitions changed, keep the whole scope.
     if 'tools/hive/flow/proposal_scopes.py' in paths or not groups:
         return groups
-    prior = catalog(N, since) if 'docs/product/catalog.json' in paths else rows
+    prior, revised = rows, set()
+    if 'docs/product/catalog.json' in paths:
+        prior, revised = task_changes(N, since, revision)
     old = {r['id']: r for r in prior}
     current = {r['id']: r for r in rows}
     previous = available(since, prior)[0] if ready_topics(prior) else {}
@@ -99,7 +101,7 @@ def changed(groups, revision, rows, since):
 
     def affected(key, group):
         topic, _, files = group
-        if key not in previous or paths.intersection(files) or old[topic] != current[topic]:
+        if key not in previous or topic in revised or paths.intersection(files) or old[topic] != current[topic]:
             return True
         if before.get(key) != after.get(key):
             return True
