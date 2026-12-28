@@ -32,25 +32,38 @@ function SubscriptionPanel(props: {
     const value = props.value;
     return value?.preview ? planSubscriptions(value.catalog, value.preview) : undefined;
   });
+  // Cancel carries no token to the host. A replacement preview must retire its predecessor's controls.
+  function available(token?: string) {
+    flush();
+    return !props.pending && props.value?.available && (token === undefined || props.value.preview?.token === token);
+  }
   return (
     <column id="reader-subscriptions" gap={8} width="full">
       <row align="center" gap={12} flexWrap={true}>
         <Heading level={3}>Subscriptions · OPML</Heading>
         <Show when={props.value?.available} fallback={<label color={theme().muted}>OPML is unavailable in this Host build.</label>}>
           <label id="reader-subscription-count" color={theme().ink}>{(props.value?.unavailable ? "Directory unavailable · last known " : "Saved directory · ") + (props.value?.catalog.entries.length ?? 0) + " subscriptions"}</label>
-          <Action id="reader-open-opml" compact disabled={props.pending} onClick={() => props.request("open_opml")}>Preview OPML file</Action>
+          <Action id="reader-open-opml" compact disabled={props.pending} onClick={() => {
+            if (available()) props.request("open_opml");
+          }}>Preview OPML file</Action>
         </Show>
       </row>
       <Show when={props.value?.available}>
         <label color={theme().muted}>Import previews a local directory. No feed is fetched and your current article stays open.</label>
-        <Show when={plan()} keyed>{selected => (
+        <Show when={props.value?.preview?.token} keyed>{token => (
           <column gap={6}>
-            <label id="reader-opml-preview" role="status" color={theme().ink}>{selected.added.length} new · {selected.skipped} skipped</label>
-            <For each={selected.added}>{entry => <label width="full" color={theme().ink}>{entry.title + " · " + entry.url + (entry.folder ? " · " + entry.folder : "")}</label>}</For>
+            <label id="reader-opml-preview" role="status" color={theme().ink}>{plan()?.added.length} new · {plan()?.skipped} skipped</label>
+            <For each={plan()?.added}>{entry => <label width="full" color={theme().ink}>{entry.title + " · " + entry.url + (entry.folder ? " · " + entry.folder : "")}</label>}</For>
             <row gap={8}>
-              <Action id="reader-cancel-opml" compact disabled={props.pending} onClick={() => props.request("cancel_opml")}>Cancel import</Action>
-              <Action id="reader-confirm-opml" primary compact disabled={props.pending || !selected.added.length || !!props.value?.unavailable}
-                onClick={() => props.request("confirm_opml", {token: props.value?.preview?.token, catalog: selected.catalog})}>Import subscriptions</Action>
+              <Action id="reader-cancel-opml" compact disabled={props.pending} onClick={() => {
+                if (available(token)) props.request("cancel_opml");
+              }}>Cancel import</Action>
+              <Action id="reader-confirm-opml" primary compact disabled={props.pending || !plan()?.added.length || !!props.value?.unavailable}
+                onClick={() => {
+                  if (!available(token) || props.value?.unavailable) return;
+                  const selected = plan();
+                  if (selected?.added.length) props.request("confirm_opml", {token, catalog: selected.catalog});
+                }}>Import subscriptions</Action>
             </row>
           </column>
         )}</Show>
@@ -58,7 +71,11 @@ function SubscriptionPanel(props: {
           <row align="center" gap={8} flexWrap={true}>
             <Input id="reader-opml-name" name="OPML export filename" value={name()} onInput={setName} theme={theme().name} />
             <Action id="reader-export-opml" compact disabled={props.pending || !!props.value?.unavailable}
-              onClick={() => props.request("export_opml", {name: name()})}>Export OPML to Files</Action>
+              onClick={() => {
+                if (available() && !props.value?.unavailable && props.value?.catalog.entries.length) {
+                  props.request("export_opml", {name: name()});
+                }
+              }}>Export OPML to Files</Action>
           </row>
         </Show>
       </Show>
@@ -447,6 +464,13 @@ start<FeedState>({ articles: [] }, (state, request) => {
   const resourceReview = createMemo(() => readResourceReview(feed()?.resourceReview, readerResourceReviewDeclaration));
   const transferBusy = createMemo(() => feed()?.resourceRecords !== undefined &&
     Array.from(resourceReview()?.values() ?? []).some(row => row.phase === "reviewing" || row.phase === "refreshing"));
+  const sourceLocked = () => panel() !== "source" || sourceBusy() || transferBusy();
+  const canOpenFeed = () => feed()?.canOpen && (!feed()?.upgrade || (updateSubscriptions() && feed()?.upgrade === "available"))
+    && feed()?.source !== "override";
+  function openFeed() {
+    flush();
+    if (canOpenFeed() && !sourceLocked()) request("open_feed");
+  }
   const onlineSubscriptions = createMemo<OnlineSubscriptionState>(previous => {
     const current = feed();
     if (current?.resourceRecords !== undefined) {
@@ -661,14 +685,12 @@ start<FeedState>({ articles: [] }, (state, request) => {
               </Show>
             </row>
           </Show>
-          <Show when={feed()?.canOpen && (!feed()?.upgrade || (updateSubscriptions() && feed()?.upgrade === "available"))
-            && feed()?.source !== "override"}>
-            <Action id="reader-open-feed" compact primary disabled={sourceBusy() || transferBusy()}
-              onClick={() => request("open_feed")}>
+          <Show when={canOpenFeed()}>
+            <Action id="reader-open-feed" compact primary disabled={sourceLocked()} onClick={openFeed}>
               {feed()?.pending ? "Choosing file…" : feed()?.saveBusy ? "Saving…" : "Open feed"}
             </Action>
           </Show>
-          <SubscriptionPanel value={feed()?.opml} pending={sourceBusy() || transferBusy()} request={request} />
+          <SubscriptionPanel value={feed()?.opml} pending={sourceLocked()} request={request} />
           <Show when={!updateSubscriptions() || !!visibleSubscriptions().sources.length}>
             <OnlineSubscriptionPanel value={visibleSubscriptions()} resourceReview={resourceReview()}
               pending={sourceBusy()} request={request}

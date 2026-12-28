@@ -78,11 +78,14 @@ interface Opml {
   unavailable?: boolean;
   status?: string;
 }
-async function load(opml: Opml, pending = false) {
+function queue(opml: Opml, pending = false, saveBusy = false) {
   receive!({type: "state", value: structuredClone({
     articles: [{id: "reading", title: "Current article", pages: ["Current page"]}],
-    feed: {source: "local", revision: 7, canOpen: true, pending, opml},
+    feed: {source: "local", revision: 7, canOpen: true, pending, saveBusy, opml},
   })});
+}
+async function load(opml: Opml, pending = false) {
+  queue(opml, pending);
   await tick!();
 }
 async function click(publicId: string, expected: unknown = null, targetNodeId?: number) {
@@ -172,4 +175,25 @@ assert.equal(text("reader-subscription-count"), "Directory unavailable · last k
 assert.equal(find("reader-confirm-opml"), undefined);
 assert.equal(disabled("reader-export-opml"), true);
 await click("reader-export-opml");
+// A save or a new directory preview can reach the app before the held press.
+const ready = {available: true, catalog: original, preview: {token: "first", entries: [b], skipped: 0}};
+for (const id of ["reader-open-opml", "reader-export-opml", "reader-cancel-opml", "reader-confirm-opml"]) {
+  await load(ready);
+  const [held] = node(id);
+  assert.equal(disabled(id), false);
+  queue(ready, false, true);
+  await click(id, null, held);
+  assert.equal(disabled(id), true);
+}
+for (const id of ["reader-cancel-opml", "reader-confirm-opml"]) {
+  await load(ready);
+  const [held] = node(id);
+  await load({...ready, status: "Review the preview"});
+  assert.equal(node(id)[0], held, "the same proposal must keep its controls");
+  queue({...ready, preview: {...ready.preview, token: "replacement"}});
+  await click(id, null, held);
+  assert.notEqual(node(id)[0], held);
+  await click(id, id === "reader-cancel-opml" ? {action: "cancel_opml"}
+    : {action: "confirm_opml", token: "replacement", catalog: pair});
+}
 console.log("Reader OPML duplicate, failed-confirmation recovery, bounded retry, stale target and reopen/export wiring passed (compiled App/state fixtures only)");
