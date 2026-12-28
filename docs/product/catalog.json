@@ -18011,10 +18011,11 @@
           "cd8f512d · WPE WebKit 的 HUD 帧数在按下和抬起间从第 10 帧更新至第 11 帧，点击没有触发。摘要让按钮直接接收指针后，15 次鼠标操作与 5 次 Escape 关闭均符合预期。Chromium、Firefox 和 WebKit 分别通过合成效果、HUD、滚轮和滑块验证，先取页面截图，再逐像素对照 Rune 轨道与数字。软件渲染、虚拟显示和本地开发包结果，物理 GPU 与正式 Web 待验。",
           "cd8f512d · 独立复核确认 Linux 的 26 次待绘制回执均有后续绘制证据。另在 browser/v2-webkit/hud.png 发现目标选项白底浅字，对比约 1.05∶1。该轮 HUD 检查仅覆盖开关与提示，选项可读性验收失败。",
           "755197d6 产物、08c1a96f 驱动 · docs/evidence/rune-web-2026-12-28/startup/report.json。Linux WPE WebKit 在 1 倍和 2 倍下切换目标、重载和返回，8 次选项文字对比度最低 9.79∶1。保留此前 1.05∶1 的失败记录。",
-          "5d3d59d9 · 同一报告的 3 组 Chromium 冷启动和刷新在空目录运行，显式传入外部 UI Kit 调试包。30 个输入取得完整绘制回执，集合面板命令往返耗时 309–634 毫秒。缺少外部包的首次启动在导航前就被拒绝。"
+          "5d3d59d9 · 同一报告的 3 组 Chromium 冷启动和刷新在空目录运行，显式传入外部 UI Kit 调试包。30 个输入取得完整绘制回执，集合面板命令往返耗时 309–634 毫秒。缺少外部包的首次启动在导航前就被拒绝。",
+          "6530d4f0、60b25980 · docs/evidence/rune-web-2026-12-28/startup/README.md。同一套件和外部示例在两轮并发任务中完成 11 组 Chromium 冷启动和刷新，110 次输入回执完整。另保留第一组读取启动状态超时。进入集合面板最慢一次从接收输入到绘制为 1966 毫秒。"
         ],
         "limits": "显式调试包补验，未证明开发套件自含示例。CPU 与并发负载有波动，未建立空载或物理 GPU 性能结论。",
-        "next": "保留 1200 毫秒门槛，复测空载和高负载时的冷启动、进入集合面板首帧，区分分发、提交、布局和绘制成本。补物理 GPU 与空目录独立工具包验收。",
+        "next": "保持分发返回后的 1200 毫秒绘制限时，复验首次状态读取，分开测集合面板布局、渲染和 Worker 回调。补同负载对照、物理 GPU 与不依赖外部示例的空目录启动。",
         "decisions": [
           "render",
           "runtime",
@@ -18045,10 +18046,11 @@
           "7e1a258e · Linux X11 和 Chromium Web Preview 在相同 UI Kit 应用包上各完成 3 轮重挂载，分别留存 9 张画面。在线和离线检查均通过，配对复核了应用摘要和轮次。见 docs/evidence/rune-linux-2026-12-20/worker-startup/remount.json。",
           "088a2794 · docs/evidence/rune-linux-2026-12-20/select/dual-host.json。相同调试包双端各三轮，分别核对 9 张画面，重挂载在线、离线与摘要配对均通过。",
           "d382c7c5 · docs/evidence/rune-linux-2026-12-20/uikit-v4/summary.json。两端各 3 轮、9 张图，双端完整套件与重挂载包摘要相同，在线和离线核验通过。单端归档也要求完整套件和重挂载摘要一致。",
-          "docs/evidence/rune-linux-2026-12-28/remount/README.md · Linux 与 Web Preview 各完成 60 轮。两端八个采样点的节点、边界和监听数稳定。另有四组 Linux 对照，显式主回收后引擎计费堆回落，宿主 RSS 首末十轮中位数仍相差 8,514 KiB。"
+          "docs/evidence/rune-linux-2026-12-28/remount/README.md · Linux 与 Web Preview 各完成 60 轮。两端八个采样点的节点、边界和监听数稳定。另有四组 Linux 对照，显式主回收后引擎计费堆回落，宿主 RSS 首末十轮中位数仍相差 8,514 KiB。",
+          "6530d4f0 · docs/evidence/rune-linux-2026-12-28/remount/track/README.md。Linux 原生和 Chromium Preview 同一示例卸载活动轨道、重挂并复用 ID，两条轨道均从 24 移至 93，邻轨保持 75。卸载后旧节点查无结果，重挂后均指向新的声明位置。"
         ],
-        "limits": "窗口内的组件源码归属查询不可用。两端运行和内存诊断使用不同制品，有限对照不足以判断长期增长或归因。",
-        "next": "保留原 CI 首败，复核直接卸载活动轨道、动态父容器偏移和相同提交的双端源码归属。区分引擎堆、原生分配与宿主驻留内存。",
+        "limits": "SDK 示例能查源码。原 UI Kit 窗口长测缺少逐节点源码归属，双端长测与内存诊断使用的制品也不同，不能判断长期增长或归因。",
+        "next": "保留原 CI 首败，在同一制品补测动态父容器偏移和重复挂载的逐节点源码归属。区分引擎堆、原生分配与宿主驻留内存。",
         "decisions": [
           "render",
           "motion",
@@ -18317,9 +18319,10 @@
           "f6f2376 · 原版实窗多次 HOST_ACTION_RESULT_UNKNOWN。修复帧后额外重绘，8 项注入测试通过。浏览器输入方向另待修复。",
           "ed4c445 · Chromium 实测 0→133.5→0，到边界 NODE_NOT_ACTIONABLE。独立 llvmpipe 强制 GPU 首次滚动迟到。预热全部效果耗时 21.347s，对照 17.806s，均超时。",
           "a224d26、a2645cd · Web 当前组合正常，新旧资源交错两向均拒绝；Linux 自动 CPU 20 帧通过。先在高窗显示 BlendModes 后缩窗，首次滚动 0.610s。",
-          "09428fdc、68686ebd · docs/evidence/rune-linux-2026-12-28/scroll/trials.json。Linux X11 强制 llvmpipe 每次清空着色器缓存。低负载首次滚动中位数 3.839→0.765 秒；并行负载按时完成由 1/3 到 3/3。保留两次结果未知。14 组完整往返重放均通过，14 组回程残留边界均拒绝。"
+          "09428fdc、68686ebd · docs/evidence/rune-linux-2026-12-28/scroll/trials.json。Linux X11 强制 llvmpipe 每次清空着色器缓存。低负载首次滚动中位数 3.839→0.765 秒；并行负载按时完成由 1/3 到 3/3。保留两次结果未知。14 组完整往返重放均通过，14 组回程残留边界均拒绝。",
+          "5fadcb6f 驱动、6530d4f0 套件 · Chromium 实鼠和 CLI 的偏移依次为 0、133.5、0、133.5。顶部拒绝后位置不变。两次命中同一滚动节点，布局和绘制回执分别为 69、92 帧，页面读回 70、92 帧。"
         ],
-        "limits": "对照只覆盖本机 X11 和软件 Vulkan。物理 GPU 未测，少量样本无法估算长尾延迟。",
+        "limits": "Linux 使用 X11 和软件 Vulkan。Chromium 单页证据未覆盖跨页重载，两端制品版本不同。物理 GPU 未测，少量样本无法估算长尾延迟。",
         "next": "保留 5 秒期限，在同一提交复跑 Chromium、X11 CPU 和 Vulkan 的滚动、边界、嵌套与重载；补充物理 GPU 对照。",
         "decisions": [
           "render",
@@ -18899,9 +18902,11 @@
         "status": "待分析",
         "requirement": "核对提案与受控注册服务的身份、存储、发布和升级接口。",
         "acceptance": "给出功能差异和迁移决策，验证受控环境客户端与服务端。",
-        "evidence": [],
+        "evidence": [
+          "60b25980 · docs/evidence/rune-linux-2026-12-28/registry/README.md。现有本机服务的目录同步失败重试、不可变版本冲突和重启恢复通过。"
+        ],
         "limits": "草案未合并，不预设正式部署方式。",
-        "next": "复用已验证的发布链。",
+        "next": "对照现有发布链与统一服务草案的身份、存储、发布和升级接口，列出迁移影响并交独立评审。",
         "decisions": [
           "capabilities",
           "registry"
@@ -19017,10 +19022,11 @@
           "Linux 开发包 05-saved、08-recovered，独立读回文件，确认取消、冲突保留、recovered、unknown、conflict 和 UI 清理。",
           "f44b3292 · docs/evidence/rune-linux-2026-12-20/installed-desktop/installed.json。X11 便携卸载、dpkg 移除、管理器卸载后文章字节数和摘要一致。独立 Wayland 用户资料在断线和重新启动后也能打开保存的文章。",
           "38534cf7 · docs/evidence/rune-linux-2026-12-28/save/README.md。Linux 便携包安装后取消排队保存，重启无残留文件，重新保存并独立读回。等长改写、移出、同名冲突及恢复后，Files 显示当前核验状态，Activity 保留原任务结果。",
-          "37e72e4a · docs/evidence/rune-web-2026-12-28/receipt-theme/comparison.json。Chromium 组合站点实测深色明细文字对比度从 1.10∶1 提升到 15.57∶1，深浅主题的回执字段位置和读回内容一致。"
+          "37e72e4a · docs/evidence/rune-web-2026-12-28/receipt-theme/comparison.json。Chromium 组合站点实测深色明细文字对比度从 1.10∶1 提升到 15.57∶1，深浅主题的回执字段位置和读回内容一致。",
+          "85106fcb 驱动、6530d4f0 套件 · docs/evidence/rune-linux-2026-12-28/save/revocation/README.md。Linux 开发窗口两轮实测在写入排队时撤权。写锁释放前自动取消，重开保留第一篇回执，禁用操作不产生任务。重新授权并再次选址后才保存第二篇。"
         ],
-        "limits": "Linux 正式包实测早于配色修复。Web 对照只验证回执呈现。其他系统与远程存储仍需独立验收。",
-        "next": "重建桌面发行包复验回执，补测权限拒绝及撤权后的取消和重启。",
+        "limits": "Linux 撤权实测用开发套件，正式安装包的回执实测早于配色修复。Web 对照只验证回执呈现。其他系统与远程存储仍需独立验收。",
+        "next": "重建桌面发行包复验深浅主题、拒绝与撤权后的取消和重启。核对远程存储冲突及重试。",
         "decisions": [
           "workspace",
           "storage",
@@ -19537,10 +19543,11 @@
         "requirement": "同时检查内容、文件和父目录身份，拒绝删除替换件。",
         "acceptance": "替换内容相同的就绪与访问文件，重启和退出后都不误删。",
         "evidence": [
-          "ee6c5c1 · 旧版误删复现，独立修复回归通过。"
+          "ee6c5c1 · 旧版误删复现，独立修复回归通过。",
+          "60b25980 · docs/evidence/rune-linux-2026-12-28/registry/README.md。普通用户在隔离的 X11 与通知服务下串行完成 16 项 Linux 集成测试。包括同内容替换件与重建发布文件的退出清理，均通过。"
         ],
-        "limits": "共享实现需桌面平台复验。",
-        "next": "运行九项真实目录服务测试并复查 Windows 句柄。",
+        "limits": "本次仅测 Linux 本机服务和 CLI。",
+        "next": "复查 Windows 句柄和 macOS 目录身份，验证同内容替换与服务重启后的保留行为。",
         "decisions": [
           "storage",
           "capabilities",
@@ -19594,7 +19601,8 @@
         "acceptance": "手动选配置和独立公钥后发现、选版、下载、拒绝错误版本、取消、确认、启动、保存、更新、恢复和回退。记录中不泄露凭据。",
         "evidence": [
           "2587fe9、0aafd0b、ed331ea · 0120 联编后核对九个内嵌角色。8 个 CLI TCP、5 个共享客户端、30 个 Host 和 16 个桌面测试通过。",
-          "a95a828 · docs/evidence/rune-linux-2026-12-19/registry-window/summary.json。受控目录从 GUI 选版本，断网保留旧版，恢复后更新并回退。"
+          "a95a828 · docs/evidence/rune-linux-2026-12-19/registry-window/summary.json。受控目录从 GUI 选版本，断网保留旧版，恢复后更新并回退。",
+          "60b25980 · docs/evidence/rune-linux-2026-12-28/registry/README.md。受控 CLI 的列表与展示名、下载、安装、服务重启及更新中断恢复均通过。"
         ],
         "limits": "仅本机回环，远程发布服务与生产凭据另计。",
         "next": "复测分页、旧凭据失效、取消重试和最新安装环境。",
