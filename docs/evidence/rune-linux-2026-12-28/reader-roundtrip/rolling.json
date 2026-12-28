@@ -1,0 +1,75 @@
+{
+  "revision": "cb522927b189f9aedb112a322861f07f0b10b308",
+  "profile": "release",
+  "startUTC": "2026-12-28T17:17:24+00:00",
+  "endUTC": "2026-12-28T17:17:31+00:00",
+  "size": [
+    320,
+    568
+  ],
+  "scale": 1.0,
+  "display": "Xvfb",
+  "input": "X11 XTEST",
+  "host": "native-window",
+  "engineVersion": "JavaScript-C153.9.0",
+  "exit": 0,
+  "hostExit": 0,
+  "reportSha256": "f4dea96c99ebf1a7ce6c1366872f6eda9f0292dcd588552553a2fb6453a55ae7",
+  "referenceReportSha256": "b8ca1b1fa737629daf9841355485e47cd97d1bc0792393f644eacf987d86302d",
+  "privateDriverSha256": "786bdbb665bc57cdad276285c2dfa9667d45c8869c0d1238dcf19154a754e394",
+  "feedSha256": "798ab0c585279e017320b7da77d2c1623601d6bfe0b466b198a8226e2204ebdf",
+  "articleSha256": "bfe534d30a5a9f16f7a65b26944df11beca033298f76edaefaeff4e8742006de",
+  "page": "Page 1 / 1",
+  "wheel": [
+    {
+      "button": 5,
+      "count": 3,
+      "point": [
+        160,
+        465
+      ],
+      "delayMs": 90
+    },
+    {
+      "button": 4,
+      "count": 3,
+      "point": [
+        160,
+        465
+      ],
+      "delayMs": 90
+    }
+  ],
+  "frames": [
+    {
+      "phase": "before",
+      "sceneRevision": 8,
+      "bodyY": 424.75,
+      "visibleHeight": 99.25,
+      "bodyInk": 1596,
+      "lastInkRow": 523,
+      "sha256": "69069219a8ad711746598c8dae18d23ece566254464c7ef8c6f1cb10635dd9a4"
+    },
+    {
+      "phase": "down",
+      "sceneRevision": 8,
+      "bodyY": 374.75,
+      "visibleHeight": 135.0,
+      "bodyInk": 2083,
+      "lastInkRow": 504,
+      "sha256": "2ff08eacedec88e684824e9abf0034571d23effff5f47e6962293358af236110"
+    },
+    {
+      "phase": "returned",
+      "sceneRevision": 8,
+      "bodyY": 424.75,
+      "visibleHeight": 99.25,
+      "bodyInk": 1596,
+      "lastInkRow": 523,
+      "sha256": "69069219a8ad711746598c8dae18d23ece566254464c7ef8c6f1cb10635dd9a4"
+    }
+  ],
+  "bottomPadding": 14.0,
+  "fullBodyCharacters": 168,
+  "fullBodyOCRMatchesIgnoringWhitespace": true
+}

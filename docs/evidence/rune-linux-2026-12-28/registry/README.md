@@ -62,3 +62,57 @@ python3 tools/e2e/run-linux-registry.py --offline \
   --desktop "$CAVETTO_DESKTOP" --dev-home "$CAVETTO_DEV_HOME" \
   --sdk "$SDK_TARBALL" --portal-prefix "$PORTAL_PREFIX" --out "$OUT"
 ```
+
+## M5-SIGN 与 M5-DIST · Linux 回环分发、重装与写入中断
+
+[脱敏回执](signed-installs.json)覆盖 Linux Xvfb 的受控测试。三组窗口演练的桌面程序、CLI 与 SDK 输入摘要相同。主链的管理窗口辅助脚本对应 `303613cc`，提前关窗与修复两组对应 `24d88960`。组内按报告核对签名包和发布者的一致性。没有据此认证外部发布者。
+
+| 操作 | 复核结果 |
+|---|---|
+| 发布与试用 | 主链 264 个事件、96 张 PNG。三个版本的签名包摘要互异，与原两次安装恢复报告一致。第 2 版试用失败回到第 1 版，最高版本仍为 2。第 3 版更新成功，显式回退到第 1 版后，保留数据卸载再安装第 1 版被拒，最高版本仍为 3。 |
+| 图形入口 | 管理窗口独立核对第 1、3 版，五次进程退出码均为 0。两次用同一第 3 版重装。保留数据后恢复旧内容，删除后显示初始状态。两张验收帧摘要不同，最终回执确认移除应用及私有数据。 |
+| 空白试用与修复 | 另一应用第 5 版空白试用在 30.118 秒超时。单独一轮提前关窗在 0.316 秒时以 1 退出，两轮都恢复第 4 版。安装文件位翻转后，只接受原版修复，拒绝不同版本、同版不同内容及过期审批。禁用状态保留，两个应用的内容均可恢复。 |
+| 安装中断 | 首装第 1 版和更新到第 3 版均在写入一半时由 `SIGXFSZ` 结束安装进程。首装重开时没有选中版本，半包留到重试。更新重开时保留第 1 版并清理半包。两次重试均待试用确认。随后拒绝第 2 版并保持第 3 版。原驱动 `845a67fa` 的普通与 Python 优化模式各有 9 个事件，两份报告逐字节一致。 |
+
+主链还记录 7 条浏览器控制台错误和一次启动重试回执，涉及开发预览的缺模块、断开连接和 WebAssembly 重试演练。未逐条归因。主链、提前关闭、修复三组分别有 96、14、27 张 PNG，按内容去重后为 53、12、24 种。所有图与原回执中的摘要一致。内容判断沿用原驱动的界面检查，未再次做文字识别。`png_digest_multiset_sha256` 是各图 SHA-256 按十六进制排序后，将含重复项的原始 32 字节摘要依次拼接再取 SHA-256。
+
+### 完整更新包写入后中断选择记录
+
+`a53003f3` 的[恢复驱动](../../../../tools/e2e/run-install-recovery.py)在原有 8 个步骤和结束事件之间增加 3 个事件。两组普通与 `-O` 运行共 [4 份记录](record-recovery.json)，每份 12 个事件。CLI、分发主链及其三个包的摘要与原 9 事件记录一致，恢复驱动均未启用历史诊断兼容选项。移除新增的三个事件后，按原格式写回内存，四次均与原 9 事件报告的 SHA-256 相符。
+
+新增步骤使用独立测试目录和一次性签名的小包。这里的第 2 版是从第 1 版更新的候选，和分发主链里被拒绝的降级包分开。驱动把安装子进程的文件大小上限设为旧记录长度减一。678 字节的更新包能完整写入，随后写选择记录时进程收到 `SIGXFSZ`，退出码 −25。
+
+| 组别 | Python | 旧记录字节 | 中断前缀字节 | 重试记录字节 |
+| --- | --- | ---: | ---: | ---: |
+| 1 | 普通 | 1273 | 1272 | 1273 |
+| 1 | `-O` | 1253 | 1252 | 1253 |
+| 2 | 普通 | 1257 | 1256 | 1257 |
+| 2 | `-O` | 1263 | 1262 | 1263 |
+
+重开前驱动检查两份完整包仍在，旧记录逐字节未变，唯一暂存前缀与旧记录相同长度的部分不同。重开后状态仍等于第 1 版，未提交的新包和暂存文件都已清理。重试后选中第 2 版，最高版本为 2，仍需试用确认。中断片段逐字节匹配新记录的严格前缀，旧包与暂存均已清理。四份完整报告摘要各不相同。另有 5 次独立尺寸探测，未并入四次演练。
+
+两次安装恢复命令使用更新后的驱动时各产生 12 个事件。复跑应检查每次真实长度及前缀关系。可运行 `python3 -IB tools/tests/test_install_recovery.py` 和对应的 `-IBO` 模式检查[拒绝用例](../../../../tools/tests/test_install_recovery.py)。摘要保留驱动的检查结果，没有原始记录内容。26 个离线变异仅检查证据一致性。未在这里运行应用、确认画面或模拟设备掉电。
+
+### 复跑
+
+在本目录核对公开摘要。摘要仅供比对，不能单独复原原始画面或签名包。
+
+```sh
+sha256sum -c <<'EOF'
+e7a0722418b76c5aee7f8b52798d168535b85eb13594d787424107cfb91a7a3f  signed-installs.json
+eecaf5c232b1ca587be42b039fe695e6785df8e08ec92f7866be1d7d07209a4c  record-recovery.json
+EOF
+```
+
+按 [FTR-ECO-005](../../../product/features/FTR-ECO-005-independent-apps.md) 准备已安装的桌面程序、开发套件、SDK 包、Chromium、桌面门户和离线缓存。下列变量指向本机测试制品及全新输出目录。首条命令保留下载产物。最后两条分别使用全新输出目录，运行上面的 12 事件驱动。仅使用合成样例和本机回环。
+
+```sh
+python3 tools/e2e/run-ecosystem.py --dev-home "$DEV" --sdk "$SDK" --desktop "$DESKTOP" --executable "$CHROMIUM" --offline --out "$CHAIN"
+python3 tools/e2e/run-ecosystem.py --dev-home "$DEV" --verify-only --out "$CHAIN"
+python3 tools/e2e/run-registry-trial.py --dev-home "$DEV" --sdk "$SDK" --desktop "$DESKTOP" --offline --out "$EARLY"
+python3 tools/e2e/run-linux-manager.py --dev-home "$DEV" --sdk "$SDK" --desktop "$DESKTOP" --offline --repair --out "$REPAIR"
+python3 tools/e2e/run-install-recovery.py --dev-home "$DEV" --ecosystem "$CHAIN" --out "$CUT"
+python3 -O tools/e2e/run-install-recovery.py --dev-home "$DEV" --ecosystem "$CHAIN" --out "$CUT_OPT"
+```
+
+[安装存储](../../../../crates/cavetto-core/src/install.rs)先同步暂存内容，再重命名并同步目录。安装记录的重命名是选择提交点。进程中断覆盖部分写入后的恢复，硬件掉电与缓存持久性仍待验证。错误公钥、同址重启后旧访问返回 401 和中断下载重试见独立的[管理窗口记录](window-b.json)。这些步骤未计入本次三版本链。线上分发和其他系统另验。18 个离线反例只验证记录核查能拒绝不一致，不能替代产品拒绝测试。

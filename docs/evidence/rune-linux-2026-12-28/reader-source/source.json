@@ -1,0 +1,234 @@
+{
+  "drivers": {
+    "firstSevenBase": "a17258bc4e24fb1f0f7d0b9c9d42aa4d8375f80d",
+    "patch": "60b3c963cad967ca5fdb78e087b028daab9fd883f0260632780741011741055e",
+    "patched": "6da65bcc2f54bbb65d9ddb1ef7492c7b5d5af3fe",
+    "lastThree": "410b1510b64f37730f8f55fc02933949d808194c",
+    "inputs": "1f1db1750046726b62b8d8195503b26ebfb8851cb1d45c04569b318e6f549586",
+    "artifacts": "09ac4cc56c3144c9e4a33f38bb462d3617beeea869ff29dd4469e69e8846da17",
+    "site": "3f4d9a03209e4ac001ea86c3e359656e9ae32652f24d084d9150b06eb5e59958"
+  },
+  "runs": {
+    "linux-local": {
+      "report": "bc91ebd4a77433b60a66276d2e69da3dd8ff4d4cdd7ab7f0ea4245a0a0e21b2a",
+      "png": 19
+    },
+    "linux-reorder": {
+      "report": "901d3124059314e851016efd75c0c4af1834c9202c33bfc279774b66d029730f",
+      "png": 23
+    },
+    "web-opfs": {
+      "report": "3ef0a362474bb35847af69beb0ece701b9d014ef1136c893245a459de8421cc5",
+      "png": 6
+    },
+    "web-idb": {
+      "report": "249cd90fdefa51c8c94c7d40309667e0170f17d512b5313a441f38623ef36d74",
+      "png": 6
+    },
+    "static-opfs": {
+      "report": "520e07fad2941f20ca297debaf16da3e09fcfb93f676c9b0c23fffd072dd538f",
+      "png": 4
+    },
+    "static-idb": {
+      "report": "01ca4cc92eed6406202c40c83a77a522a04480f974035a7205facdbe87601dc3",
+      "png": 4
+    },
+    "article-pair": {
+      "report": "d0cb2477fc9b541fb52a8799306a8edc05feb9fc4f694d34669e94a84d1151bc",
+      "png": 0
+    },
+    "linux-connections": {
+      "report": "4b51c1d9ffb1c85f21bb0cbc064baeb698af38f99957e25529ff2f73afeda84c",
+      "png": 14
+    },
+    "workspace-opfs": {
+      "report": "df1b6f9aa7354cfaeeb8d42daa24c7d949f980ab7a35bbbe9c13f3299f53600c",
+      "png": 26
+    },
+    "workspace-idb": {
+      "report": "2f1d60ad70b37fb6ebd5e335427472179a7b02df8f28324d7446bf5b83e0ca9e",
+      "png": 27
+    }
+  },
+  "desktop": {
+    "release": "47e03aa8710cd1515505dede5e90a638dda8ac95",
+    "executable": "8915e8b45f70d9734c8d6da900e0494c84d581dc245348745be801c23bacc654",
+    "override": [
+      false,
+      true,
+      false
+    ],
+    "picker": [
+      "cancel",
+      "open",
+      "cancel",
+      "open",
+      "open"
+    ],
+    "export": {
+      "bytes": 44,
+      "sha256": "cc15c3f650e557b6c7696f6f6a4730bbac5ef5d1e5e5acd9c246908141aa0e30"
+    },
+    "atom": [
+      "b126d779de2de9de7651d6d746206997ae5ba439c35c6ad16ab845ca02a2ad30",
+      "fe15fd4319a3dd9eef6cc121bac44f0f689035abed87263c725b5313a2dd44be"
+    ],
+    "order": [
+      6,
+      1,
+      5,
+      2,
+      3,
+      4
+    ],
+    "board": "5b9753a488b0adc6902e3fa91983de8f41f7bde2e9f4c6b9cdc6b60eaa30fd8c",
+    "references": {
+      "live": "cc15c3f650e557b6c7696f6f6a4730bbac5ef5d1e5e5acd9c246908141aa0e30",
+      "restored": "cc15c3f650e557b6c7696f6f6a4730bbac5ef5d1e5e5acd9c246908141aa0e30"
+    },
+    "originalFrames": [
+      "873b14b6e45716ab8733d47989f9a113254a6df5e2c68a9a12d7f9bf04d2a0f0",
+      "58b496bd313a5518d2137f5a94c96407c1c727f6e70300eff3514edb83ddebcd"
+    ]
+  },
+  "staging": {
+    "firstExit": 1,
+    "staticExit": 0,
+    "firstLog": "af1c75f8f2775a6cbdd2bf64aa8bf5ccf95621e370e9a67390c43cebfd61155c"
+  },
+  "browser": "156.0.8078.79",
+  "preview": {
+    "OPFS": {
+      "boots": 4,
+      "clicks": 22,
+      "committed": [
+        7,
+        9,
+        11,
+        13,
+        15,
+        17,
+        19
+      ],
+      "choices": 7,
+      "parseRequests": 4,
+      "externalRequests": 0,
+      "resumed": "5029c90c98bcb58720710b73156a45ba51c348aff58e41ffcdafe19b2effba74"
+    },
+    "IndexedDB": {
+      "boots": 4,
+      "clicks": 22,
+      "committed": [
+        7,
+        9,
+        11,
+        13,
+        15,
+        17,
+        19
+      ],
+      "choices": 7,
+      "parseRequests": 4,
+      "externalRequests": 0,
+      "resumed": "5029c90c98bcb58720710b73156a45ba51c348aff58e41ffcdafe19b2effba74"
+    }
+  },
+  "packaged": {
+    "OPFS": {
+      "steps": [
+        20,
+        11
+      ],
+      "bytes": 29,
+      "saved": "fa8671d572d8eaa3a7b6b8e2b3c91ade94b2bb79fb22cc71850724aea1419023",
+      "reopened": "fa8671d572d8eaa3a7b6b8e2b3c91ade94b2bb79fb22cc71850724aea1419023",
+      "repeat": "conflict"
+    },
+    "IndexedDB": {
+      "steps": [
+        20,
+        11
+      ],
+      "bytes": 29,
+      "saved": "fa8671d572d8eaa3a7b6b8e2b3c91ade94b2bb79fb22cc71850724aea1419023",
+      "reopened": "fa8671d572d8eaa3a7b6b8e2b3c91ade94b2bb79fb22cc71850724aea1419023",
+      "repeat": "conflict"
+    }
+  },
+  "workspace": {
+    "OPFS": {
+      "boots": 3,
+      "checkpoint": {
+        "source": "local",
+        "article": 2,
+        "page": 0
+      },
+      "preservedMalformed": true
+    },
+    "IndexedDB": {
+      "boots": 3,
+      "checkpoint": {
+        "source": "local",
+        "article": 2,
+        "page": 0
+      },
+      "preservedMalformed": true
+    }
+  },
+  "release": {
+    "reader": "4a400e0f2537ac41e1e89329ab170fd65580b4cfb80bbb21733805ca0d283a0c",
+    "bridge": "f00c48597779a041b9b9c8b7f3fe8276aaa75f2d2bfea75728b01b435c53dab2",
+    "workerScript": "610cac155171d3ef34e8924463f627e6233d1ef2492838517135d6b268233fbf",
+    "opfsPair": {
+      "apps": 9,
+      "previewReadback": "fa8671d572d8eaa3a7b6b8e2b3c91ade94b2bb79fb22cc71850724aea1419023"
+    }
+  },
+  "connections": {
+    "collectSave": {
+      "initial": [
+        "Allowed",
+        "Allowed"
+      ],
+      "sharing-off": [
+        "Not allowed",
+        "Allowed"
+      ],
+      "cancelled-review": [
+        "Not allowed",
+        "Not allowed"
+      ],
+      "restarted": [
+        "Not allowed",
+        "Not allowed"
+      ],
+      "sharing-on": [
+        "Allowed",
+        "Not allowed"
+      ],
+      "both-on": [
+        "Allowed",
+        "Allowed"
+      ],
+      "reopened": [
+        "Allowed",
+        "Allowed"
+      ]
+    },
+    "disabled": [
+      "save-as",
+      "collect",
+      "save-as",
+      "save-as"
+    ],
+    "bytes": 193,
+    "saved": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b",
+    "reopened": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+  },
+  "previousUpgrade": {
+    "report": "8efaee09e7dac967243e1e170bade22542f62d2c3a2a55b0d4ed90a2f65f38e4",
+    "frames": 19,
+    "uniqueImages": 15,
+    "samePositionClicked": false
+  }
+}

@@ -1,0 +1,246 @@
+{
+  "build": {
+    "revision": "cb522927b189f9aedb112a322861f07f0b10b308",
+    "dateUTC": "2026-12-28",
+    "profile": "release",
+    "sourceSha256": {
+      "apps/foundation/feed-reader.tsx": "55bbaa3ba6b46821b71943913cef73858a2e7b98d1880434072cd1b2bab6901d",
+      "apps/foundation/staging-board.tsx": "aba311d6760e9bfef723098ef0e1ac34a5b8a1886e85aa7efa37aaf229fa56cb",
+      "apps/foundation/board-list.ts": "d7b038a33db8fed24f8b46b40659ed09096543c35eaa01545c29b0312d6b33e7",
+      "tools/e2e/run-linux-workspace.py": "69cdcba05ff2680573b635a2b3ba2095448524b7bb72ae95dccc6d54ed3f1d29",
+      "tools/e2e/foundation_pixels.py": "ddf1b8b9bf241448bff4adb474c85a2c433f809814b7b0434a3ecec8acf0e504",
+      "tools/e2e/foundation_x11.py": "e097b9132222d50b765779e835e995e6bb7b57f7faf94b7e4e526755541975a8",
+      "tools/e2e/run-web-foundation.py": "1dc97196c8281c8d98f42eeb1b9d708c381ee03356f95ed79464dd0041b3cac5",
+      "tools/e2e/web_canvas.py": "027e438506b06c6b80e5a3fbebe1e3201bf55f9ac90956a643c28116d2c7401a",
+      "apps/foundation/welcome.xml": "798ab0c585279e017320b7da77d2c1623601d6bfe0b466b198a8226e2204ebdf",
+      "tests/fixtures/foundation.xml": "94ebababceea39762d6eba9b44ee7ad04172d5d95f3a71573f257755e1b5251c"
+    },
+    "applicationsSha256": {
+      "shell.js": "9828112b2e07bda6858c5d8f9880d0c3c90f1fd8419ce1a5c97b0ef8ba186f86",
+      "feed-reader.js": "c9004f01b50d166dc4fe3f8a4fe8b5b4fd30b18f6528baa302b3740951de66ba",
+      "staging-board.js": "28e2fed39ffd30e0e67c66041598d7495ed57fefa60e00a77e644e516ef0a33c",
+      "file-manager.js": "c7183e3cdf9a3d3740affdd10de575a4b4d46dc342a16217811647e6a68dd7c4"
+    },
+    "toolsSha256": {
+      "cavetto-dev-host": "6e664232683ac2f837abc41ffe903537bb6849021fb9a43125725b0a27895d02",
+      "cavetto-dev": "4a016ebf2213c5f594ffa208c4c2cb67634490b4854afb611e6c61c316d84865",
+      "cavetto-web-bridge": "f00c48597779a041b9b9c8b7f3fe8276aaa75f2d2bfea75728b01b435c53dab2",
+      "cavetto_rune_web_host_bg.wasm": "a13fb125e394fcc2594eb5c53d7c1fb67fdeddd0d4c75e1f455f010318c7f7d1",
+      "cavetto-foundation.js": "32437a20a20ba973bc8342f3a1957f93a79a2a079800d705b096f4bd04f69ab5"
+    }
+  },
+  "board": {
+    "reportSha256": "58431fed62a0275d3ca47c46c273807e883f474eeb53a5bf5e9709e9a21c43c2",
+    "privateDriverSha256": "a83ecde7971465125ea66597fb935429655935419e718996fbca58fc4ece5f42",
+    "feedSha256": "768f8cd8e4b613720997587ec2b2367d3523c259807772f22591591f9d5cf473",
+    "titles": ["Harbor Notes", "Cedar Notes", "Garden Notes", "River Notes", "Valley Notes", "Meadow Notes"],
+    "size": [1180, 920],
+    "clicks": 26,
+    "screens": 6,
+    "exit": 0,
+    "receipt": {
+      "status": "saved",
+      "file": "Documents/article-b0c362539fea47c0.txt",
+      "bytes": 49,
+      "sha256": "b0c362539fea47c096a646e46ec952fbecdd642ae9477ef45db2b960ed58b4e6"
+    },
+    "engine": "JavaScript-C153.9.0",
+    "revisions": {
+      "collected": 20,
+      "picker": 21,
+      "verified": 23,
+      "results": 25,
+      "nextPage": 26,
+      "picked": 27,
+      "returned": 28,
+      "opened": 29,
+      "files": 30
+    },
+    "readback": {
+      "first": [20, "Harbor Notes"],
+      "second": [27, "Meadow Notes"],
+      "restored": [28, "Harbor Notes"],
+      "read": [29, "Harbor Notes"]
+    },
+    "settled": [
+      {
+        "atMs": 146,
+        "revision": 28,
+        "exportUnchanged": true,
+        "pickerAbsent": true
+      },
+      {
+        "atMs": 625,
+        "revision": 28,
+        "exportUnchanged": true,
+        "pickerAbsent": true
+      },
+      {
+        "atMs": 1124,
+        "revision": 28,
+        "exportUnchanged": true,
+        "pickerAbsent": true
+      }
+    ],
+    "final": {
+      "savedBytes": "b0c362539fea47c096a646e46ec952fbecdd642ae9477ef45db2b960ed58b4e6",
+      "onlyOriginal": true,
+      "pickerAbsent": true,
+      "indexUnchanged": true,
+      "originalOpened": true
+    },
+    "secondSha256": "cff20268ebf52a46572685fd501074c2aa48885f1717e1488e73a2a42487619b",
+    "returnedSha256": "539f48be5a1e34c43a672ea71fd59b6a5cdb32f0b9d88b9ea34864396e5a1758"
+  },
+  "workspace": {
+    "960": {
+      "reportSha256": "f4e17ed957f35cde6c2478c57cdcf10482d2f4a391c1887b0bdee7cd6b156332",
+      "exit": 0,
+      "clicks": 21,
+      "screens": 20,
+      "startUTC": "2026-12-28T16:44:48+00:00",
+      "endUTC": "2026-12-28T16:45:07+00:00",
+      "size": [960, 680],
+      "exits": [0, 0],
+      "appearance": {
+        "home": 17,
+        "recent": 255,
+        "restarted": 255
+      },
+      "revisions": {
+        "control-open-reader": 31,
+        "home-recent-reader": 58
+      },
+      "dark": {
+        "ink": [1056, 2228],
+        "sha256": "7872c0a2e9b7711b897a3b8f2ab004ae7c1bc313e1e7449cf0ed6f3a20da3d45"
+      },
+      "light": {
+        "ink": [1010, 2127],
+        "sha256": "51bccbde83aaa8484e465cbd5a85b1b1d77f12fb3c2b8885b7becbac6905b9e4"
+      }
+    },
+    "320": {
+      "reportSha256": "b8ca1b1fa737629daf9841355485e47cd97d1bc0792393f644eacf987d86302d",
+      "exit": 0,
+      "clicks": 21,
+      "screens": 20,
+      "startUTC": "2026-12-28T16:45:38+00:00",
+      "endUTC": "2026-12-28T16:46:00+00:00",
+      "size": [320, 568],
+      "exits": [0, 0],
+      "appearance": {
+        "home": 17,
+        "recent": 255,
+        "restarted": 255
+      },
+      "revisions": {
+        "control-open-reader": 31,
+        "home-recent-reader": 58
+      },
+      "dark": {
+        "ink": [1056, 1683],
+        "sha256": "e773f0d0a38c74d8f7e90f02d8bbefb83b5ff94453ad3feaaff149082d642297"
+      },
+      "light": {
+        "ink": [1010, 1596],
+        "sha256": "69069219a8ad711746598c8dae18d23ece566254464c7ef8c6f1cb10635dd9a4"
+      }
+    }
+  },
+  "preview": {
+    "OPFS": {
+      "reportSha256": "1e31380c1218525afe93ed7faca1e1cb3419a23c477a5df7ca3fea1d172125ac",
+      "exit": 0,
+      "clicks": 77,
+      "screens": 26,
+      "startUTC": "2026-12-28T16:44:48+00:00",
+      "endUTC": "2026-12-28T16:45:59+00:00",
+      "browser": "156.0.8078.79",
+      "renderer": "cpu",
+      "fallbackStage": "init",
+      "frames": [
+        [8, 3, 1, 1.0, 24.035, 0.0],
+        [8, 3, 1, 1.0, 25.874, 0.0],
+        [8, 3, 1, 1.0, 24.018, 0.0]
+      ],
+      "readbacks": [
+        ["c671e58a2d7de7bb11c83cbdf2aff208f1a68e11dec8d8864d696066fa9f3e0d", "a3c01e07563c25181685238a5b66a0e772aeea11dd59cc7227c3732fe6b1b395"],
+        ["7810c20650f37fa8a89746053db5db6bf666285f0770135191e3ca45049527c2", "b3ef6774661b009a1eaa9f1fd939da80bba0908cd8c062d7c28763775804e955"],
+        ["758a132b4825782e2d28606915a4c71c979a14b68be02ba7af35e5508897ca96", "e49b560c5e493e7b08635127aa570b34e1f2b3c8c61f7e15837f1e3e046173f0"]
+      ],
+      "events": [
+        [1, "reader-open-feed", "reader-feed-status", 37, 39],
+        [1, "article-next", "article-title", 40, 41],
+        [1, "collect", "board-title", 43, 44],
+        [1, "board-read", "article-title", 47, 48],
+        [1, "article-next", "article-title", 49, 50],
+        [2, "theme-dark", "appearance-error", 2, 3],
+        [2, "theme-dark", "appearance-summary", 3, 4],
+        [2, "article-resume", "article-title", 6, 7],
+        [3, "board-retry", "shell-status", 4, 5],
+        [3, "collect", "board-unavailable", 6, 7],
+        [3, "board-retry", "board-title", 7, 8]
+      ],
+      "readerCheckpoint": {
+        "source": "local",
+        "article": 2,
+        "page": 0
+      },
+      "recovery": {
+        "preservedMalformed": true,
+        "restored": ["board", "books"]
+      },
+      "firstSwitchAfterMs": 31005,
+      "rejectedSha256": "0976e45c851ba3e408e3923684bc77362c362d2c93fad6ae217538ba639135a1",
+      "repairedSha256": "786771b99f18391daf1842e19c705095f8eff393088a9fe13137122428fdd2a0"
+    },
+    "IndexedDB": {
+      "reportSha256": "ebe4582bdcae1795fdb50243caf52236568cf0f9ca80006884125afb9793e299",
+      "exit": 0,
+      "clicks": 80,
+      "screens": 27,
+      "startUTC": "2026-12-28T16:46:13+00:00",
+      "endUTC": "2026-12-28T16:47:29+00:00",
+      "browser": "156.0.8078.79",
+      "renderer": "cpu",
+      "fallbackStage": "init",
+      "frames": [
+        [8, 3, 1, 1.0, 24.035, 0.0],
+        [8, 3, 1, 1.0, 25.874, 0.0],
+        [8, 3, 1, 1.0, 24.018, 0.0]
+      ],
+      "readbacks": [
+        ["cc8fbcc6bbef7bcb4bd291b169eec41491fef1d4aa682d2ad8b4916f38240665", "a3c01e07563c25181685238a5b66a0e772aeea11dd59cc7227c3732fe6b1b395"],
+        ["7a853ce7da1a93f13bd82240d62b28a3d5180066fee351fecc4ab8915999b217", "b3ef6774661b009a1eaa9f1fd939da80bba0908cd8c062d7c28763775804e955"],
+        ["822448629dee499e00cbfe5f854305fd255c4e4ed0456ca52abcba2be30d76fa", "e49b560c5e493e7b08635127aa570b34e1f2b3c8c61f7e15837f1e3e046173f0"]
+      ],
+      "events": [
+        [1, "reader-open-feed", "reader-feed-status", 37, 39],
+        [1, "article-next", "article-title", 40, 41],
+        [1, "collect", "board-title", 43, 44],
+        [1, "board-read", "article-title", 47, 48],
+        [1, "article-next", "article-title", 49, 50],
+        [2, "theme-dark", "appearance-error", 2, 3],
+        [2, "theme-dark", "appearance-summary", 3, 4],
+        [2, "article-resume", "article-title", 6, 7],
+        [3, "board-retry", "shell-status", 4, 5],
+        [3, "collect", "board-unavailable", 6, 7],
+        [3, "board-retry", "board-title", 7, 8]
+      ],
+      "readerCheckpoint": {
+        "source": "local",
+        "article": 2,
+        "page": 0
+      },
+      "recovery": {
+        "preservedMalformed": true,
+        "restored": ["board", "books"]
+      },
+      "firstSwitchAfterMs": 31005,
+      "rejectedSha256": "505d72425121238465497f230c231fd9f910987ca732291ea2cb87b72e779b8b",
+      "repairedSha256": "620ba0d0a1b1313901ab5a2df5aa517177d8e10116d78f51fe0f59b0583844be",
+      "largeListBytes": 1083586
+    }
+  }
+}

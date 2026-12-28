@@ -1,0 +1,81 @@
+{
+  "target": "linux-install-recovery",
+  "driver_change": "a53003f3957b8e073a04fc08291b08e1918b8d69",
+  "driver_sha256": "1516ab67f529d12bb6afddd41307ddecbe09a0980621d2df044bd26d33ae70a7",
+  "test_sha256": "8b112bda54db275a9a7109854056013c57a29cd13513a0353ca4baa502a3cd59",
+  "signed_installs_sha256": "e7a0722418b76c5aee7f8b52798d168535b85eb13594d787424107cfb91a7a3f",
+  "cli_sha256": "4a016ebf2213c5f594ffa208c4c2cb67634490b4854afb611e6c61c316d84865",
+  "ecosystem_sha256": "233f462d1bab92a279ce41be2654b078b67081448dcaf72e43a237fcd30c0bc1",
+  "archived_ecosystem": false,
+  "earlier_events": 9,
+  "expanded_events": 12,
+  "earlier_reports": 2,
+  "earlier_summary_sha256": "dfeadf6247656d73226c81ed94851560bfeadc0e8ce3334c2dc33576637f5de6",
+  "earlier_projection_matches": 4,
+  "matched_release_receipts": 3,
+  "signal": "SIGXFSZ",
+  "inserted": [
+    "record-interrupted",
+    "record-reopened",
+    "record-retry"
+  ],
+  "isolated_update": {
+    "version": 2,
+    "signed_bytes": 678,
+    "exit": -25,
+    "reopened": {
+      "event": "record-reopened",
+      "selected": 1,
+      "pending": false,
+      "unpublished": false
+    },
+    "retry_selected": 2,
+    "prefix_matched": true,
+    "runs": [
+      {
+        "pair": 1,
+        "optimized": false,
+        "summary_sha256": "fdaaba9234f3762efeb7a3008ec3ba3091235e8051a2b73a5f2b39a0c32cd584",
+        "old_bytes": 1273,
+        "prefix_bytes": 1272,
+        "record_bytes": 1273
+      },
+      {
+        "pair": 1,
+        "optimized": true,
+        "summary_sha256": "370231e1395550d6bcdcf67723b734fc531db346002a31cfa8b49a84c162ddb0",
+        "old_bytes": 1253,
+        "prefix_bytes": 1252,
+        "record_bytes": 1253
+      },
+      {
+        "pair": 2,
+        "optimized": false,
+        "summary_sha256": "0ab05bfff2ffde5a89dd0e23f1c6b9dfe6ed48f483c89f44402892c809a75220",
+        "old_bytes": 1257,
+        "prefix_bytes": 1256,
+        "record_bytes": 1257
+      },
+      {
+        "pair": 2,
+        "optimized": true,
+        "summary_sha256": "45ca5c2a54b69e750d9b5fcab49fbfd6a472c90d7238610074c225b635a6aa7b",
+        "old_bytes": 1263,
+        "prefix_bytes": 1262,
+        "record_bytes": 1263
+      }
+    ]
+  },
+  "separate_size_probes": {
+    "old_bytes": [
+      1255,
+      1271,
+      1261,
+      1265,
+      1261
+    ],
+    "log_sha256": "573ce8c6a2c40518fdbe8e569fad239f4e7ef39dd11be50937af121326b3c23c"
+  },
+  "cross_check_log_sha256": "86b7f78f1ed1bffdf16e94b3c158070e1d5b96057bd578e6e3739ee3d645d943",
+  "offline_mutations_rejected": 26
+}
