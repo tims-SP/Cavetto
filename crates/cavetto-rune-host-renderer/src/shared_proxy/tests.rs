@@ -248,6 +248,69 @@ fn stale_opt_in_duplicate_or_stateful_content_retires_only_this_proxy() {
 }
 
 #[test]
+fn delayed_workspace_cannot_replace_current_pixels_hit_target_or_proxy() {
+    let (mut rt, clicks) = build();
+    let original = rt.state.scene.clone();
+    let mut shell = original.clone();
+    shell
+        .apply_batch(&[
+            json!(["attr", 3, "left", 28]),
+            transition("thumb", "detail"),
+        ])
+        .unwrap();
+    let mut provider = Scene::default();
+    provider
+        .apply_batch(&[json!(["create", 1, "fragment", "", ""])])
+        .unwrap();
+    let current = shell
+        .mount_surfaces(&[("detail", &provider, 1)], 3)
+        .unwrap();
+    publish_ui_host_state(&rt.state.shared, &current, 3, |_| {});
+    let active = draw(&mut rt, 80., &[]);
+    assert_eq!(rt.state.drawn_live_proxies(), 1);
+    assert_eq!(pixel(&active, 12, 50), [255; 3]);
+
+    let foreign = scene().mount_surfaces(&[], current.revision()).unwrap();
+    for late in [original, foreign] {
+        publish_ui_host_state(&rt.state.shared, &late, 3, |_| {});
+        rt.update(|view, tx| {
+            assert!(!view.refresh_with_focus(true, tx));
+            tx.instant();
+        });
+        rt.frame(0.);
+        crate::frame_drawn(&rt);
+        assert!(rt.state.scene.same_snapshot(&current));
+        assert_eq!(rt.state.drawn_live_proxies(), 1);
+        assert_eq!(rt.state.shared.0.lock().painted_bounds[&3].x, 28.);
+        let pixels = rt.capture_subtree_pixels("cavetto-surface").unwrap();
+        assert!(
+            pixels.rgba()[..] == active[..],
+            "obsolete workspace changed the frame"
+        );
+    }
+    // The old thumb occupied this point. The current hit belongs to the panel.
+    publish_ui_host_state(&rt.state.shared, &current, 3, |_| {});
+    rt.pointer_down(12., 50.);
+    rt.pointer_up(12., 50.);
+    rt.frame(0.);
+    assert_eq!(*clicks.0.lock(), [(2, EventPhase::Target)]);
+}
+
+#[test]
+fn an_independent_root_with_a_lower_revision_cannot_inherit_a_proxy() {
+    let (mut rt, _) = build();
+    draw(&mut rt, 60., &[transition("thumb", "detail")]);
+    assert_eq!(rt.state.drawn_live_proxies(), 1);
+    let replacement = scene();
+    assert!(replacement.revision() < rt.state.scene.revision());
+    publish_ui_host_state(&rt.state.shared, &replacement, 3, |_| {});
+    draw(&mut rt, 0., &[]);
+    assert!(rt.state.scene.same_snapshot(&replacement));
+    assert_eq!(rt.state.drawn_live_proxies(), 0);
+    assert!(rt.state.motion().lock().sessions.is_empty());
+}
+
+#[test]
 fn old_projection_is_not_reused_by_the_next_generation() {
     let (mut rt, _) = build();
     draw(&mut rt, 60., &[transition("thumb", "detail")]);

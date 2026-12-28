@@ -37,6 +37,11 @@ impl Stream {
         epoch: Instant,
         changed: bool,
     ) -> bool {
+        if self.stale_publication(scene) {
+            // Never resolve a current proxy against an obsolete tree or
+            // consume a clock sample on behalf of the wrong publication.
+            return domain.clock.mode != ClockMode::DeterministicTest && domain.needs_frame();
+        }
         if changed {
             self.ingest(domain, scene, epoch);
         }
@@ -71,7 +76,16 @@ impl Stream {
         }
     }
 
-    fn stale_publication(&self, scene: &Scene) -> bool {
+    pub(super) fn independent_root(&self, scene: &Scene) -> bool {
+        self.provider_motion.is_empty()
+            && scene.mounted_motion().is_empty()
+            && self
+                .motion_root
+                .as_ref()
+                .is_some_and(|root| !root.owns(scene))
+    }
+
+    pub(super) fn stale_publication(&self, scene: &Scene) -> bool {
         self.motion_root.as_ref().is_some_and(|root| {
             scene.revision() < self.last_scene_revision
                 || (scene.revision() == self.last_scene_revision && !root.owns(scene))
@@ -98,12 +112,6 @@ impl Stream {
     }
 
     fn ingest(&mut self, domain: &mut MotionDomain, scene: &Scene, epoch: Instant) {
-        // Composed revisions are ordered within the Host generation, but an
-        // individual shell VM starts its Motion sequence at zero. A delayed
-        // paint of an older shell must never retire a newer one.
-        if self.stale_publication(scene) {
-            return;
-        }
         if self
             .motion_root
             .as_ref()
@@ -520,6 +528,58 @@ mod tests {
             previous = Some(scene.clone());
         }
         assert_eq!(stream.motion_gap_count, 0);
+    }
+
+    #[test]
+    fn obsolete_samples_cannot_advance_or_rebuild_the_current_presentation() {
+        let mut scene = Scene::default();
+        scene
+            .apply_batch(&[
+                json!(["create", 1, "fragment", "", ""]),
+                json!(["create", 2, "element", "panel", ""]),
+                json!(["attr", 2, "id", "hero"]),
+                json!(["insert", 1, 2, null]),
+            ])
+            .unwrap();
+        let older = scene.clone();
+        scene
+            .apply_batch(&[json!(["motion", 2, {"op":"submit_track","track":{
+                "track_id":"grow","identity":{"scene_id":"main","element_id":"hero"},
+                "channel":"width","driver":{"kind":"tween","duration_ms":500,"easing":"linear"},
+                "from":{"kind":"scalar","value":100.0},"to":{"kind":"scalar","value":240.0}
+            }}])])
+            .unwrap();
+        let mut other = Scene::default();
+        other
+            .apply_batch(&[json!(["create", 1, "fragment", "", ""])])
+            .unwrap();
+        let other = other.mount_surfaces(&[], scene.revision()).unwrap();
+        let mut stream = Stream::default();
+        let mut domain = MotionDomain::default();
+        domain.clock.set_mode(ClockMode::DeterministicTest);
+        let epoch = Instant::now() - std::time::Duration::from_millis(100);
+        assert!(!stream.sample(&mut domain, &scene, epoch, true));
+        let before = stream.overrides.clone();
+        domain.advance_ms(30.);
+        // An explicit step is visible only when the current Scene is sampled.
+        for mode in [ClockMode::DeterministicTest, ClockMode::LiveDebug] {
+            domain.clock.set_mode(mode);
+            let clock = domain.clock.clone();
+            for obsolete in [&older, &other] {
+                for changed in [true, false] {
+                    assert_eq!(
+                        stream.sample(&mut domain, obsolete, epoch, changed),
+                        mode == ClockMode::LiveDebug
+                    );
+                    assert_eq!(domain.clock, clock);
+                    assert_eq!(stream.overrides, before);
+                    assert_eq!(stream.last_motion_seq, scene.motion_seq());
+                }
+            }
+        }
+        assert!(stream.sample(&mut domain, &scene, epoch, false));
+        assert!(domain.clock.now_us > 30_000);
+        assert_ne!(stream.overrides, before);
     }
 
     #[test]

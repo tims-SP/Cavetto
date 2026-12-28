@@ -228,8 +228,18 @@ impl RuneView {
                 host.media_binding().cloned(),
             )
         };
-        let media_changed = self.media.sync(media);
         let changed = self.generation != generation || !self.scene.same_snapshot(&scene);
+        if changed && self.generation == generation && self.stream.stale_publication(&scene) {
+            // Composed revisions are ordered across shell replacements. Reject
+            // a late tree before it changes focus, hit targets or presentation.
+            if !self.stream.independent_root(&scene) {
+                return false;
+            }
+            // Standalone producers have independent revision counters.
+            self.motion.lock().retire_root();
+            self.stream = motion::Stream::default();
+        }
+        let media_changed = self.media.sync(media);
         #[cfg(target_os = "ios")]
         { if generation != self.generation { self.ios_anchor.retire(); } else { self.ios_anchor.revalidate(); } }
         let mut domain = self.motion.lock();
