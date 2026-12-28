@@ -280,6 +280,30 @@ def declared_revisions(c, barriers):
         verified[name] = plan.revision
     return verified
 
+def unstarted_proposals(c):
+    """A proposal observes a checkout without a dependency edge or a run during setup."""
+    from station import Registry
+    if c.execute("""SELECT count(*) FROM sqlite_master WHERE type='table'
+                 AND name IN ('flow_plan','flow_edge','flow_run')""").fetchone()[0] != 3:
+        return {}
+    result = {}
+    for name, in c.execute("""SELECT p.name FROM flow_plan p LEFT JOIN flow_run r USING(name)
+                            WHERE r.name IS NULL ORDER BY p.name"""):
+        try:
+            plan = Registry.registered(c, name)
+            if plan.mode != 'proposals' or plan.base != BASE:
+                continue
+            parent = Registry.registered(c, plan.observation)
+            if (parent.mode, parent.revision, parent.base) != ('test', plan.revision, plan.base):
+                continue
+            run = c.execute('SELECT revision,base FROM flow_run WHERE name=?', (parent.name,)).fetchone()
+            if run and tuple(run) != (parent.revision, parent.base):
+                continue
+        except (ValueError, TypeError, KeyError):
+            continue
+        result[name] = dict(revision=plan.revision, field=parent.name, topics=plan.topics)
+    return result
+
 def report(db=DB,run=None,*,include_catalog=True):
     from model_session import provider
     with snapshot(db,detached=True) as c:
@@ -296,6 +320,7 @@ def report(db=DB,run=None,*,include_catalog=True):
                 waits=requirements(c,name)
                 if waits and (not run or name==run or run in waits):barriers[name]=waits
         declarations=declared_revisions(c,barriers)
+        proposals={} if run else unstarted_proposals(c)
         tasks=[n for r in groups for n in r['nodes']]
         total=dict(Counter(x['state'] for x in tasks))
         busy=[dict(r) for r in c.execute("SELECT resource,id FROM writer ORDER BY resource")]
@@ -311,7 +336,7 @@ def report(db=DB,run=None,*,include_catalog=True):
     result=dict(now=now,base=BASE,revision=git(N,'rev-parse','HEAD'),limit=LIMIT,active=sum(active_by_role.values()),
                 active_by_role=active_by_role,expired=expired,
                 lease_peak=lease_peak,provider=window,resources=busy,counts=total,groups=groups,barriers=barriers,
-                declarations=declarations,timing=call_stats(calls))
+                declarations=declarations,unstarted_proposals=proposals,timing=call_stats(calls))
     if include_catalog:result['catalog']=catalog(sha=result['revision'])
     return result
 

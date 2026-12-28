@@ -6,8 +6,12 @@ from unittest import TestCase
 from unittest.mock import patch
 
 import cli
+import ledger
+from capacity import ProviderWindow
+from dashboard import public
 from decisions import inbox, preflight_reviews
 from field_intake import make
+from graph import Action, Flow, Halt, Result, Spec
 from ledger import declared_revisions, snapshot
 from station import Plan, Registry
 
@@ -26,6 +30,92 @@ class PendingDecisions(TestCase):
         with snapshot(self.registry.db) as c:
             declarations = declared_revisions(c, waiting)
         return inbox(dict(revision=head, groups=[], barriers=waiting, declarations=declarations))
+
+    def report(self, head, run=None):
+        root = self.registry.db.parent
+        with patch.multiple(ledger, I=root, BASE=self.field.base, WINDOW=ProviderWindow(root)), \
+                patch.object(ledger, 'git', return_value=head):
+            return ledger.report(self.registry.db, run, include_catalog=False)
+
+    def measure(self, plan, verdict):
+        summary = dict(counts={verdict: 1}, failed=['case'] if verdict == 'failed' else [], skipped=[])
+        actions = {'measure': Action(lambda _: Result(dict(verdict=verdict, reason='private detail'))),
+                   'aggregate': Action(lambda _: Result(summary))}
+        field = Flow(self.registry.db, plan.name, plan.revision, plan.base, actions,
+                     window=ProviderWindow(self.registry.db.parent))
+        field.add([Spec('case', 'measure'), Spec('summary', 'aggregate', after=('case',))])
+        field.run()
+
+    def proposal(self):
+        self.registry.put(Plan('draft', self.field.revision, 'proposals', topics=['M1-SAVE'],
+                               observation=self.field.name, base=self.field.base, contract='d'*64))
+
+    def test_unstarted_proposal_is_visible_without_creating_work_or_reporting_failure(self):
+        self.measure(self.field, 'passed')
+        self.proposal()
+        before = self.registry.pending()
+        current = self.report(self.field.revision)
+        row, = inbox(current)
+        self.assertEqual((row['batch'], row['stage'], row['current']), ('draft', 'pending', True))
+        self.assertEqual(set(row['keys']), {'M1-SAVE', self.field.name})
+        self.assertEqual([g['name'] for g in current['groups']], [self.field.name])
+        self.assertEqual((current['active'], current['barriers']), (0, {}))
+        self.assertFalse(inbox(self.report(self.field.revision, self.field.name)))
+        with patch('cli.report', return_value=current), patch('cli.display') as show:
+            cli.main(['decisions', '--major', '--json'])
+            show.assert_called_once_with([])
+        old = self.report('c'*40)
+        historical, = public(dict(old, catalog=[]))['inbox']
+        self.assertEqual((historical['stage'], historical['current']), ('history', False))
+        with patch('cli.report', return_value=old), patch('cli.display') as show:
+            cli.main(['decisions', '--json'])
+            show.assert_called_once_with([])
+            cli.main(['decisions', '--history', '--json'])
+            self.assertEqual(show.call_args.args[0], [historical])
+        self.assertEqual(self.registry.pending(), before)
+        Flow(self.registry.db, 'draft', self.field.revision, self.field.base,
+             {'develop': Action(lambda _: Result({}))}, window=ProviderWindow(self.registry.db.parent))
+        self.assertFalse(inbox(self.report(self.field.revision)))
+
+    def test_unstarted_proposals_require_both_immutable_declarations_and_matching_source(self):
+        self.measure(self.field, 'passed')
+        self.proposal()
+        for name, revision, base in (('other-version', 'e'*40, self.field.base),
+                                     ('other-base', self.field.revision, 'f'*40)):
+            self.registry.put(Plan(name, revision, 'proposals', topics=['M1-SAVE'],
+                                   observation=self.field.name, base=base, contract='d'*64))
+        with patch.object(ledger, 'BASE', self.field.base), self.registry.pool.transaction() as c:
+            self.assertEqual(set(ledger.unstarted_proposals(c)), {'draft'})
+            for sql in ("UPDATE flow_plan SET stamp='bad' WHERE name='draft'",
+                        "UPDATE flow_plan SET stamp='bad' WHERE name='field'",
+                        "DELETE FROM flow_plan WHERE name='field'",
+                        "UPDATE flow_run SET revision='other' WHERE name='field'",
+                        "UPDATE flow_run SET base='other' WHERE name='field'",
+                        "INSERT INTO flow_edge VALUES('draft','field')"):
+                with self.subTest(sql=sql):
+                    c.execute('SAVEPOINT mutation')
+                    c.execute(sql)
+                    self.assertFalse(ledger.unstarted_proposals(c))
+                    c.execute('ROLLBACK TO mutation')
+                    c.execute('RELEASE mutation')
+
+    def test_failed_measurement_requires_diagnosis_and_a_separate_review_after_retest(self):
+        self.measure(self.field, 'failed')
+        blocked = {self.review.name: {self.field.name: 'incomplete'}}
+        self.assertEqual(self.registry.blocked(), blocked)
+        self.assertFalse(self.registry.pending())
+        new = Plan('recheck', self.field.revision, topics=self.field.topics, base=self.field.base)
+        self.registry.put(new)
+        self.registry.put(make('review-again', new))
+        self.measure(new, 'passed')
+        row, = inbox(self.report('c'*40))
+        self.assertEqual((row['stage'], row['keys'], row['blocked']), ('failed', ['case'], ['assess']))
+        self.assertIn('flow show', row['summary'])
+        self.assertNotIn('private detail', json.dumps(row))
+        self.assertEqual(self.registry.blocked(), blocked)
+        self.assertEqual(self.registry.pending(), ['review-again'])
+        with self.assertRaises(Halt):
+            self.registry.load(self.review.name)
 
     def test_unstarted_pair_is_historical_only_after_a_revision_change(self):
         current, = self.pending(self.field.revision)

@@ -57,7 +57,16 @@ def inbox(data):
             host='Windows cmd.exe' if 'windows_launcher' in cases else '对应宿主'
             record('platform','需要 '+host,'在相同提交的真实宿主补跑缺失项。已完成的部分仅供研判。',source=g,keys=cases)
         elif state=='failed':
-            record('failed','测试或实验未得到预期结果','核对首败和对照实验，再决定是否需要修复。',source=g,keys=out.get('failed',[]))
+            failed=out.get('failed',[])
+            failed_ids={name+':'+key for key in failed if safe(key)}
+            held=any(data['barriers'][child][name]=='incomplete' for child in waiting.get(name,()))
+            if held and any(n.get('id') in failed_ids and n.get('role')=='measure' and n.get('state')=='done'
+                            and n.get('verdict')=='failed' for n in g['nodes']):
+                record('failed','测量失败，先查因，复测须另建批次',
+                       '用 flow show 核对失败节点。预检不能解锁复核，--retry 不会重测已落账的结果。查明原因后如需复测，另建批次并配对复核。',
+                       source=g,keys=failed)
+            else:
+                record('failed','测试或实验未得到预期结果','核对首败和对照实验，再决定是否需要修复。',source=g,keys=failed)
         elif state=='blocked':
             root=[n['id'].split(':')[-1] for n in g['nodes'] if n.get('state')=='blocked' and not n.get('wait')]
             record('blocked','执行受阻','先检查没有未完成前置的失败节点。',source=g,keys=root)
@@ -71,6 +80,15 @@ def inbox(data):
                 record('decision','建议复核产品决策','只读研判涉及产品取舍。先核对适用版本与产品待办，再决定是否介入。',source=g,keys=topics)
         if name in waiting and not any(r['batch']==name for r in result):
             record('pending','下游等待前置验收','前置工作完成后会按原范围自动解除阻塞。',source=g)
+    for name,plan in data.get('unstarted_proposals',{}).items():
+        if name in groups or not safe(plan['field']):continue
+        prior=plan['revision']!=head
+        record('history' if prior else 'pending',
+               '旧版提案无执行记录' if prior else '提案已登记，尚无执行记录',
+               '保留原绑定。对照原版启动日志核查输入文件和字节上限，修正后在新提交预演。' if prior else
+               '可能正在准备。先核对前台进度和启动日志。接续时保留原范围和工作树。',
+               source=dict(name=name,revision=plan['revision']),keys=[plan['field'],*plan['topics']],
+               label='旧版提案' if prior else '待启动')
     declared=data.get('declarations',{})
     for source,children in waiting.items():
         if source not in groups:
