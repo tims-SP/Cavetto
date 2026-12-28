@@ -35,6 +35,7 @@ from PIL import Image, ImageStat
 from browser_launcher import launch_browser, normalize_window, resolve_browser
 from browser_metrics import canvas_origin, median_tree_rss_kib
 from dev_credentials import control_env, control_failure, session_token
+from project_sdk import engine_version, require
 
 
 def http_json(url: str, body: dict | None = None, timeout: float = 15.0, *, test_key: str | None = None) -> dict:
@@ -211,6 +212,32 @@ def xdotool_click_point(display_env, cx, cy):
 def suite_path(directory: Path, browser: str, framework: str) -> Path:
     tag = "" if browser == "chromium" else f"-{browser}"
     return directory / f"web{tag}-wasm32-{framework}-full.json"
+
+
+def verify_worker(state, observations, phase, *, generation_id=None):
+    """Check each painted single-app Worker without publishing the page or its proof."""
+    require(phase in ("reloaded", "refreshed") if observations else phase == "started",
+            "unexpected Worker observation")
+    require(state.get("engine") == "spidermonkey-worker", "Expected spidermonkey-worker engine")
+    reports = state.get("browserReports")
+    require(isinstance(reports, dict) and reports.get("workerBooted") is True, "missing booted Web worker")
+    page = reports.get("pageBootId")
+    proof = reports.get("spiderMonkeyProof")
+    current = dict(event=phase, target="web", backend=reports.get("backend"), renderer=reports.get("renderer"),
+                   proof=proof, frame=state.get("frameSeq"), generation=state.get("generation"), page=page)
+    engine_version([*observations, current])
+    require(isinstance(page, str) and page.strip() and type(state.get("sceneRevision")) is int
+            and proof["revision"] <= state["sceneRevision"], "missing Worker page or painted revision")
+    if observations:
+        previous = observations[-1]
+        require(current["frame"] > previous["frame"], "stale Worker frame")
+        if phase == "reloaded":
+            require(page == previous["page"] and generation_id == f'gen-{current["generation"]}',
+                    "wrong Worker after hot reload")
+        else:
+            require(page != previous["page"], "page refresh retained the previous Worker page")
+    observations.append(current)
+    return reports["workerBooted"]
 
 
 def startup_summary(state: dict, query: dict) -> dict:
@@ -424,12 +451,11 @@ def verify_single_target(
             assert max_stddev > 8.0, f"Chrome Rune canvas appears blank (max_stddev={max_stddev})"
 
             state_before = http_json(f"{web_url}bridge/state")
-            assert state_before.get("engine") == "spidermonkey-worker", f"Expected spidermonkey-worker engine: {state_before}"
+            workers = []
+            worker_booted = verify_worker(state_before, workers, "started")
             db5_probe = (state_before.get("browserReports") or {}).get("db5Probe") or {}
             assert db5_probe.get("crossOriginIsolated") is True, f"Expected mandatory COOP/COEP isolation: {db5_probe}"
             assert db5_probe.get("db5Backend") == "web_opfs_worker", f"Expected OPFS DB5 backend: {db5_probe}"
-            sm_proof = (state_before.get("browserReports") or {}).get("spiderMonkeyProof") or {}
-            assert sm_proof, f"Expected SpiderMonkey proof in browserReports: {state_before.get('browserReports')}"
 
             # Browser-side timing and memory. `firstFrameMs` is reported by the page from
             # navigationStart to the first painted Rune frame; browser RSS is sampled
@@ -498,7 +524,7 @@ def verify_single_target(
 
                 # 5. Hot reload gen-1 -> gen-2 over live Chrome SpiderMonkey WASI Worker bridge
                 rel = run_cli(cli_bin, rpc_endpoint, token, epoch, "reload")
-                assert rel["ok"] and rel["data"]["new_generation"] == "gen-2", f"hot reload failed: {rel}"
+                require(rel["ok"] is True and rel["data"]["new_generation"] == "gen-2", "hot reload failed")
 
                 # 6. Verify debug targets reports SpiderMonkey WASI execution mode cleanly
                 if full_suite:
@@ -595,6 +621,11 @@ def verify_single_target(
                 assert len(insp_redux.get("coverage", [])) >= 1
                 assert len(insp_redux.get("testRuns", [])) >= 1
 
+            if framework in ("solid", "redux"):
+                generation = rel["data"]["new_generation"] if framework == "solid" else insp_redux["generationId"]
+                state_hot = http_json(f"{web_url}bridge/state")
+                worker_booted = verify_worker(state_hot, workers, "reloaded", generation_id=generation)
+
             gateway_res = None
             reload_persisted = False
             if full_suite:
@@ -661,7 +692,8 @@ def verify_single_target(
                         reload_persisted = True
                         break
                     time.sleep(0.15)
-                assert reload_persisted, f"DB5 OPFS + IndexedDB marker did not survive Chrome page reload! last_state={st_after}"
+                require(reload_persisted, "DB5 OPFS + IndexedDB marker did not survive Chrome page reload!")
+                worker_booted = verify_worker(st_after, workers, "refreshed")
 
             # Steady-state browser metrics. Microtask memory sampling starts after the
             # first paint and `measureUserAgentSpecificMemory()` resolves asynchronously,
@@ -728,7 +760,7 @@ def verify_single_target(
             summary["browser"] = browser
             summary["wasm_rune_web"] = True
             summary["coop_coep"] = True
-            summary["spidermonkey_worker"] = True
+            summary["spidermonkey_worker"] = worker_booted
             summary["first_frame_ms"] = first_frame_ms
             summary["browser_tree_rss_kib"] = browser_tree_rss_kib
             summary["ua_memory_bytes"] = ua_memory_bytes
