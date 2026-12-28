@@ -136,6 +136,54 @@ test("invalid operations, byte limits, special keys and corrupt snapshots", asyn
   await assert.rejects(host.start());
 });
 
+test("a stable commit survives a lost reply and the next write on the same lease", async t => {
+  for (const interruption of ["retired caller", "selection read failed"]) {
+    await t.test(interruption, async () => {
+      const host = workspace();
+      await seed(host);
+      const lease = await host.start();
+      const caller = new AbortController();
+      const save = host.store.writeBusiness;
+      const read = host.store.read;
+      host.store.writeBusiness = async (...args) => {
+        await save(...args);
+        host.store.writeBusiness = save;
+        if (interruption === "retired caller") caller.abort();
+        else host.store.read = async () => {
+          host.store.read = read;
+          throw Error("selection not readable");
+        };
+      };
+      const reply = await call(lease, "set", {key:"note", value:"B"}, caller.signal);
+      assert.deepEqual(reply, interruption === "retired caller" ? denied : {status:"error"});
+      assert.equal(host.business.get("a").values.note, "B");
+      assert.deepEqual(await get(lease), {key:"note", value:"B"});
+      assert.deepEqual(await set(lease, "C", "other"), {key:"other", ok:true});
+      await lease.close();
+      const reopened = await host.start();
+      assert.deepEqual(await get(reopened), {key:"note", value:"B"});
+      assert.deepEqual(await get(reopened, "other"), {key:"other", value:"C"});
+    });
+  }
+});
+
+test("trial writes remain private until the final selection check succeeds", async () => {
+  const host = workspace();
+  await seed(host);
+  host.select(first, {...updated, token:"new"});
+  const trial = await host.start();
+  const read = host.store.read;
+  let calls = 0;
+  host.store.read = async () => {
+    if (++calls === 2) throw Error("selection not readable");
+    return read();
+  };
+  assert.deepEqual(await set(trial, "rejected"), {status:"error"});
+  assert.deepEqual(await get(trial), {key:"note", value:"A"});
+  await trial.stage();
+  assert.equal(host.business.get("b").values.note, "A");
+});
+
 test("a failed publication never acknowledges a stable write or replaces A", async () => {
   const host = workspace();
   await seed(host);

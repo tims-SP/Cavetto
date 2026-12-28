@@ -104,9 +104,14 @@ export async function appStorage(store, record, info, signal) {
       const next = {...values, [key]:structuredClone(args.value)};
       const data = {...snapshot, values:next};
       if (bytes(data) > maxBusiness) return {status:"error"};
-      if (!candidate) await save(data);
+      if (!candidate) {
+        await save(data);
+        // Publication has already succeeded. A lost reply must not let the
+        // next write on this lease replace the committed key with old data.
+        values[key] = next[key];
+      }
       if (!await current() || stopped() || worker.aborted) return denied();
-      values[key] = next[key];
+      if (candidate) values[key] = next[key];
       return {key, ok:true};
     } catch { return {status:"error"}; }
     finally {
