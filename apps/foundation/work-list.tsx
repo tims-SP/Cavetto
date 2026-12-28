@@ -125,8 +125,14 @@ export function WorkList<T>(props: ListProps<T>) {
     // Only the full, unfiltered list owns an anchor. A reveal targets a row
     // once on mount, never a saved pixel offset or an article selection.
     const target = untrack(() => props.viewport?.restore() ?? -1);
-    const [jump, setJump] = createSignal<number | undefined>(
+    const [requested, setJump] = createSignal<number | undefined>(
       target >= 0 ? target : untrack(() => Math.max(0, selected())));
+    // The list may shrink before the requested range arrives. Use the same
+    // reachable target for the reveal and its acknowledgement.
+    const jump = () => {
+      const index = requested();
+      return index === undefined || !rows().length ? undefined : Math.min(index, rows().length - 1);
+    };
     // Do not mutate the Scene on each wheel observation. The shell can
     // then process an entire burst against the same mounted controls.
     let visible = { start: 0, end: PAGE_SIZE };

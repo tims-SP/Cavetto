@@ -90,4 +90,20 @@ await send("article-clear");
 reveal(0);
 await range(0, 4);
 await send("collect", "click", undefined, { action: "collect", id: "id-8" });
+// A source can shrink between a keyboard reveal and its first range event.
+await send("article-pick-0", "click", undefined, { action: "read_progress", id: "id-0", page: 0 });
+await send("article-later");
+reveal(7);
+ops.length = 0;
+receive({ type: "state", value: {
+  articles: articles.slice(0, 6), trackProgress: true, feed: { source: "local", titleAnchor: "id-0" },
+} });
+await tick();
+assert.equal(JSON.parse(receive({ type: "drain" })), null);
+reveal(5);
+await range(4, 8);
+await range(0, 4);
+await range(2, 6, "id-5");
+await range(0, 4, "id-0");
+await send("collect", "click", undefined, { action: "collect", id: "id-0" });
 console.log("Reader title viewport: 12 titles, reverse ranges, filter clear, reopen and bidirectional controls passed (compiled component only)");
