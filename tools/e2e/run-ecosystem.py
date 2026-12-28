@@ -208,6 +208,10 @@ def verify_recipients(events, *, reinstalled=False):
 
 def verify_reinstall_frames(root, events):
     """Verify recorded bytes locally, without following paths supplied by a receipt."""
+    for trial in (e for e in events if e["event"] == "trial-timeout"):
+        frame = root / "blank-trial.png"
+        require(not frame.is_symlink() and frame.is_file() and sha256(frame) == trial["screenshot_sha256"],
+                "missing or changed blank trial capture")
     checks = [e for e in events if e["event"] == "reinstall-checked" and e["target"] == "registry-manager"]
     for session, check in enumerate(checks, 4):
         frame = root / f"recipient-{session}-reinstalled-opened.png"
@@ -222,7 +226,8 @@ def verify_handoff(events, *, require_reinstall=False):
     verify_recipients(events, reinstalled=reinstalled)
     cli = ["first-release", "provisioned", "published", "installed", "closed", "closed", "launch-rejected",
            "published", "installed", "launch-rejected", "closed",
-           "published", "installed", "closed", "closed", "launch-rejected", "closed",
+           "published", "installed", "closed", "closed", "launch-rejected",
+           "closed", "closed", "trial-timeout", "launch-rejected", "closed", "parallel", "closed",
            "downgrade-rejected", "installed", "closed", "deleted", "installed", "closed", "deleted", "complete"]
     gui = ["verified", "download-verified", "download-verified",
            "trusted-fingerprint", "opened-selection", "saved", "desktop-closed",
@@ -234,10 +239,10 @@ def verify_handoff(events, *, require_reinstall=False):
     phases = [("native", ["shared-revision"] * 2), ("registry", cli), ("registry-manager", gui),
               ("registry", ["ecosystem-complete"])]
     expected = [(target, name) for target, names in phases for name in names]
-    names = {name for _, name in expected}
-    # Only the notes app belongs to this release chain. A sibling launches during the concurrency test.
+    names = {name for _, name in expected} | {"trial-user-close"}
+    # Exclude the developer hosts' own closes. Both signed apps must remain in the timeline.
     steps = [e for e in events if e["event"] in names
-             and (e["event"] not in ("closed", "launch-rejected") or e.get("app_id") == registry.APP)]
+             and not (e["event"] == "closed" and e["target"] in ("native", "web") and "app_id" not in e)]
     require([(e["target"], e["event"]) for e in steps] == expected and events[-1] is steps[-1],
             "invalid ecosystem event order")
     for step in steps:
@@ -246,18 +251,31 @@ def verify_handoff(events, *, require_reinstall=False):
                 require(type(step[field]) is int, "expected integer " + field)
     installs = [(e["version"], e["previous"]) for e in steps if e["event"] == "installed"]
     require(installs == [(1, None), (2, 1), (3, 1), (3, None), (3, None)], "unexpected installation history")
-    closed = [(e["version"], e["highest"]) for e in steps if e["event"] == "closed"]
-    require(closed == [(1, 1), (1, 1), (1, 2), (3, 3), (3, 3), (1, 3), (3, 3), (3, 3)],
+    notes, journal = registry.APP, registry.JOURNAL
+    closed = [(e.get("app_id"), e.get("version"), e.get("highest"), e["previous"])
+              for e in steps if e["event"] == "closed"]
+    require(closed == [(notes, 1, 1, None), (notes, 1, 1, None), (notes, 1, 2, None),
+                       (notes, 3, 3, 1), (notes, 3, 3, 1),
+                       (journal, 4, 4, None), (journal, 4, 4, None), (journal, 4, 5, None),
+                       (notes, 1, 3, None), (notes, 3, 3, None), (notes, 3, 3, None)],
             "unexpected recovery or rollback")
+    trial = next(e for e in steps if e["event"] == "trial-timeout")
+    elapsed, capture = trial.get("elapsed_s"), trial.get("screenshot_sha256")
+    require(trial.get("app_id") == journal and type(elapsed) in (int, float) and 30 <= elapsed < float("inf")
+            and isinstance(capture, str) and re.fullmatch(r"[0-9a-f]{64}", capture), "invalid blank trial timeout")
+    parallel = next(e for e in steps if e["event"] == "parallel")
+    require(parallel.get("primary") == notes and parallel.get("removed") == journal,
+            "unexpected parallel installation")
     cli_end = next(e for e in steps if e["event"] == "complete")
     require(cli_end["last_release"] == 3 and cli_end["uninstalled"] is True and steps[-2]["restarts"] == (4 if reinstalled else 2),
             "incomplete CLI removal or desktop restarts")
     builds = [e for e in events if e["event"] == "shared-revision"]
     release = next(e for e in events if e["event"] == "first-release")
     published = [e for e in events if e["event"] == "published"]
-    reasons = [e["reason"] for e in steps if e["event"] == "launch-rejected"]
+    reasons = [(e.get("app_id"), e.get("reason")) for e in steps if e["event"] == "launch-rejected"]
     require(all(e["failing_trial"] is (e["version"] == 2) for e in published)
-            and reasons == ["disabled", registry.TRIAL_FAILURE, "application busy"],
+            and reasons == [(notes, "disabled"), (notes, registry.TRIAL_FAILURE), (notes, "application busy"),
+                            (journal, "No usable frame")],
             "missing staged write rejection or wrong trial")
     first, end = published[0], events[-1]
     require(all(builds[-1][k] == release[k] == first[k] for k in ("source_sha256", "config_sha256"))

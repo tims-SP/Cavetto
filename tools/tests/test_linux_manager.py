@@ -45,7 +45,7 @@ class RegistryWindowTest(unittest.TestCase):
         driver = Mock()
         check = registry_window.Recipient.order
         for rows in ([(10, 20)], [(9, 21), (10, 26)], [(9, 21), (10, 21)],
-                     [(10, 18), (9, 30), (10, 44)]):
+                     [(10, 18), (9, 30), (10, 44)], [(10, 18), (9, 30), (1, 44)]):
             positions = {}
             for version, y in rows:
                 positions.setdefault(x11.words(f"Choose v{version}"), []).append((10, y))

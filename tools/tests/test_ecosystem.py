@@ -341,6 +341,7 @@ class ReceiptChecks(unittest.TestCase):
         checks = []
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)
+            (root / "blank-trial.png").write_bytes((run.parent / "blank-trial.png").read_bytes())
             for n in (4, 5):
                 capture = root / f"recipient-{n}-reinstalled-opened.png"
                 Image.new("RGB", (8, 8), (n, 20, 20)).save(capture)
@@ -364,6 +365,36 @@ class ReceiptChecks(unittest.TestCase):
             capture.unlink()
             with self.assertRaises(AssertionError):
                 suite.verify_reinstall_frames(root, events)
+
+    def test_blank_trial_requires_journal_deadline_and_recovery_while_notes_is_active(self):
+        events = self.events
+        suite.verify_handoff(events)
+        trial = next(e for e in events if e["event"] == "trial-timeout")
+        rejected = next(e for e in events if e.get("reason") == "No usable frame")
+        restored = next(e for e in events if e.get("highest") == 5)
+        parallel = next(e for e in events if e["event"] == "parallel")
+        sequence = [e for e in events if e.get("app_id") == suite.registry.JOURNAL or e is parallel]
+        rest = [e for e in events if e not in sequence]
+        early = dict(trial, event="trial-user-close")
+        for changed in (rest, sequence + rest, events[:-1] + sequence + events[-1:],
+                        [early] + events, [e for e in events if e is not trial]):
+            with self.subTest(count=len(changed)), self.assertRaises(AssertionError):
+                suite.verify_handoff(changed)
+        for event, field, value in (
+            (trial, "elapsed_s", 29.999), (trial, "elapsed_s", float("inf")),
+            (trial, "app_id", suite.registry.APP), (trial, "target", "native"), (trial, "screenshot_sha256", None),
+            (restored, "previous", 5), (restored, "app_id", suite.registry.APP),
+            (rejected, "reason", "disabled"), (restored, "highest", 4), (restored, "version", 5),
+            (parallel, "removed", suite.registry.APP), (parallel, "primary", suite.registry.JOURNAL),
+        ):
+            with self.subTest(field=field), patch.dict(event, {field: value}), self.assertRaises(AssertionError):
+                suite.verify_handoff(events)
+
+    def test_blank_trial_frame_is_bound_to_the_recorded_timeout(self):
+        trial = next(e for e in self.events if e["event"] == "trial-timeout")
+        suite.verify_reinstall_frames(self.root, self.events)
+        with patch.dict(trial, screenshot_sha256="0" * 64), self.assertRaises(AssertionError):
+            suite.verify_reinstall_frames(self.root, self.events)
 
     def test_broken_trial_requires_the_actual_staged_write_rejection(self):
         events = self.events
