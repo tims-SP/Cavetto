@@ -292,6 +292,34 @@ class ManagerScreenTest(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 x11.matches_digest(line, expected[:-1], {})
 
+    def test_first_complete_digest_cannot_be_replaced_by_a_later_guess(self):
+        line = Image.new("L", (160, 12))
+        expected = "0123456789abcdef" * 4
+        changed = expected[:15] + "e" + expected[16:]
+        with patch.object(x11, "ocr", side_effect=[changed, expected]) as read:
+            self.assertFalse(x11.matches_digest(line, expected, {}))
+            read.assert_called_once()
+
+    def test_incomplete_wide_digest_retries_with_all_ink_and_no_blank_margin(self):
+        line = Image.new("L", (240, 31))
+        line.paste(255, (8, 9, 210, 22))
+        expected = "0123456789abcdef" * 4
+        for incomplete in (expected[:-1], expected + "0"):
+            with self.subTest(length=len(incomplete)), \
+                    patch.object(x11, "ocr", side_effect=[incomplete, expected]) as read:
+                self.assertTrue(x11.matches_digest(line, expected, {}))
+                self.assertEqual([call.args[0].size for call in read.call_args_list],
+                                 [(480, 62), (606, 39)])
+
+    def test_tightly_framed_shell_digest_keeps_the_complete_field(self):
+        line = Image.new("L", (240, 20))
+        line.paste(255, (5, 5, 210, 16))
+        expected = "0123456789abcdef" * 4
+        with patch.object(x11, "ocr", side_effect=[expected + "0", expected]) as read:
+            self.assertTrue(x11.matches_digest(line, expected, {}))
+            self.assertEqual([call.args[0].size for call in read.call_args_list],
+                             [(720, 60), (960, 80)])
+
     def test_wide_review_uses_only_the_fingerprint_field(self):
         image = Image.new("L", (860, 660), 255)
         expected = "0123456789abcdef" * 4

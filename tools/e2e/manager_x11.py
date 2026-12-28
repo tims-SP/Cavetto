@@ -309,7 +309,7 @@ def matches_digest(row, expected, env, *, wrapped=False):
     """Read a full SHA-256 from a captured field. Never accept a partial match."""
     require(re.fullmatch("[0-9a-f]{64}", expected), "Expected a full lowercase SHA-256")
 
-    def matches(reading):
+    def digits(reading):
         # Rune's small 1x text can turn 6 into G and 5 into S in OCR.
         # Only normalize non-hex glyphs. A wrong hex digit fails the check.
         aliases = str.maketrans("ilo|gs", "110165")
@@ -317,19 +317,32 @@ def matches_digest(row, expected, env, *, wrapped=False):
                  if line.strip()]
         if wrapped:
             # At 320 px each row contains whole groups of eight hex digits.
-            return (len(lines) >= 2 and all(len(line) % 8 == 0 for line in lines)
-                    and "".join(lines) == expected)
-        return lines == [expected]
+            if len(lines) < 2 or any(len(line) % 8 for line in lines):
+                return ""
+        elif len(lines) != 1:
+            return ""
+        return "".join(lines)
 
     line = ImageOps.autocontrast(ImageOps.invert(row.convert("L")))
+    views = [(line, 3), (line, 2), (line, 4)]
+    if not wrapped:
+        # The review has more padding than ink. Keep the whole line first,
+        # then trim only blank margins. Tightly framed Shell text needs more zoom.
+        ink = ImageOps.invert(line).getbbox()
+        if ink and 2 * (ink[3] - ink[1]) < line.height:
+            views = [(line, 2), (line.crop(ink), 3), (line, 3), (line, 4)]
+        else:
+            views = [(line, 3), (line, 4), (line, 2)]
     # Binarizing before enlargement can separate narrow neighboring digits.
     binary = line.point(lambda value: 255 if value > 141 else 0)
-    for source, scale in ((line, 3), (line, 2), (line, 4), (binary, 2), (binary, 3)):
-        enlarged = source.resize((line.width * scale, line.height * scale), Image.Resampling.LANCZOS)
+    for source, scale in (*views, (binary, 2), (binary, 3)):
+        enlarged = source.resize((source.width * scale, source.height * scale), Image.Resampling.LANCZOS)
         result = ocr(enlarged, env, 6 if wrapped else 7,
                      options=("-c", "tessedit_char_whitelist=0123456789abcdefILOilo|GS"))
-        if matches(result):
-            return True
+        # The reference must not select among conflicting full readings.
+        value = digits(result)
+        if re.fullmatch("[0-9a-f]{64}", value):
+            return value == expected
     return False
 
 
