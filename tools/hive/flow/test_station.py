@@ -27,6 +27,61 @@ class ServiceTest(unittest.TestCase):
         return p
     def build(self,p):
         return self.flow(p.name,[Spec('start','run'),Spec('end','run',after=('start',))]),None
+    def test_paired_timing_reports_relative_events_in_initial_order_only(self):
+        self.reg.put(self.plan('private-source'))
+        self.reg.put(self.plan('blocked-review',after=('private-source',)))
+        clock=[184.0]
+        def load(p):
+            clock[0] += 1.25
+            return self.build(p)
+        class Controller(Station):
+            def accept(self,*args,**kwargs):
+                clock[0] += .125
+                super().accept(*args,**kwargs)
+        names=['blocked-review','private-source']
+        with patch('station.monotonic',create=True,side_effect=lambda:clock[0]):
+            result=Controller(self.reg,load).run(names,paired_preflight={'names':names})
+        self.assertTrue(result['finished'],result)
+        self.assertIn('paired_timing',result)
+        self.assertEqual(result['paired_timing'],[
+            dict(unblocked=1.375,warmup=None,checkout=dict(submitted=1.375,started=1.375,ended=2.625,
+                                                        attached=2.75,state='attached')),
+            dict(unblocked=0,warmup=None,checkout=dict(submitted=0,started=0,ended=1.25,
+                                                    attached=1.375,state='attached'))])
+
+    def test_paired_timing_separates_queue_cutoff_from_preparation(self):
+        self.reg.put(self.plan('late-source'))
+        expired=[]
+        station=Station(self.reg,lambda p:self.fail('must not start'))
+        submit=ThreadPoolExecutor.submit
+        def dispatch(pool,op,*args,**kwargs):
+            if args and args[0]==station.prepare:expired.append(True)
+            return submit(pool,op,*args,**kwargs)
+        with patch.object(ThreadPoolExecutor,'submit',dispatch),patch('station.time') as wall:
+            wall.time.side_effect=lambda:time.time()+(60 if expired else 0)
+            result=station.run(['late-source'],seconds=30,paired_preflight={'names':['late-source']})
+        self.assertTrue(result['timed_out'])
+        item=result['paired_timing'][0]['checkout']
+        self.assertIsNotNone(item['submitted'])
+        self.assertEqual(item['state'],'not_started')
+        for key in ('started','ended','attached'):self.assertIsNone(item[key])
+
+    def test_paired_timing_distinguishes_rejected_checkout(self):
+        names=['private-one','private-two']
+        for name in names:self.reg.put(self.plan(name))
+        class Controller(Station):
+            def accept(self,name,*args,**kwargs):
+                if name==names[0]:raise Halt('private-diagnostic')
+                super().accept(name,*args,**kwargs)
+        result=Controller(self.reg,self.build).run(names,paired_preflight={'names':names})
+        self.assertEqual(result['errors'],{'private-one':'Halt'})
+        timing=result['paired_timing']
+        self.assertNotIn('private',json.dumps(timing))
+        self.assertEqual(timing[0]['checkout']['state'],'rejected')
+        self.assertIsNotNone(timing[0]['checkout']['ended'])
+        self.assertIsNone(timing[0]['checkout']['attached'])
+        self.assertEqual(timing[1]['checkout']['state'],'attached')
+
     def test_prioritize_only_immediately_releasing_aggregate(self):
         from graph import unlock_count
         self.actions['aggregate']=Action(lambda _:Result({'failed':[],'skipped':[]}))

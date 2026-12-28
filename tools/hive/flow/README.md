@@ -143,6 +143,10 @@ export CAVETTO_HIVE_PROVIDER=codex
 
 结束行 `warmup choice` 单独记录复核预热的选择。若比较两组后向准备线程提交了任务，`candidates` 按原复核名的字典序列出两组的测项总数、未完成数与最高风险。`batch` 和 `submitted` 都用首轮 `auto.batches` 从 1 开始的序号，后者表示提交的组。只有 `reordered` 为真才表示调序。`null` 表示没有提交可比较的选择。旧日志缺行时无法判定。提交后仍可能超时、退回或失败，预热结果另查 `prepared`。
 
+启用 `--paired-preflight` 时，结束行 `paired timing` 按首批 `auto.names` 顺序输出匿名数组，不含后续补位和额外前置组。各时刻是从本次前台调度开始计的单调时钟相对秒。`unblocked` 表示首次观察到依赖未阻塞。`checkout` 记录正式准备，`warmup` 单独记录预热。两者都有提交、开始和结束时刻 `submitted`、`started`、`ended`，仅正式准备记录成功接入的 `attached`。准备耗时包含检出、锁等待和适用的预检，接入后仍可能等待租约。
+
+阶段为 `null` 表示未提交，时刻为 `null` 表示未观察到该事件，旧记录缺行时无法判定。`state` 区分已提交未启动 `not_started`、函数已返回 `returned`、预热退回 `deferred`、准备失败 `failed`、接入被拒 `rejected` 和已接入 `attached`。准备返回后可能已过时限，只有 `attached` 表示接入。计时不判定回归或复核通过。
+
 重复运行只接续完整落在本次范围内的同版自动拆分。已手动登记、已暂停或已结束的主题仍保留在 `routed`。建议与反证不能执行模型提供的命令、登记新脚本或解锁下游。`unregistered` 仍列出所有缺回归的主题，直到仓库正式登记入口。
 
 主控可用 `./hive flow decisions --major` 查看当前提交的产品取舍与复核请求。完整的同版架构预检按原始待审行去重，只输出分类和计数。它不批准变更。用 `./hive flow decisions` 查看失败、暂停、环境缺口和等待情况，`--history` 另含历史批次。这些视图不改变任务状态。

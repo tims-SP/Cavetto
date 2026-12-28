@@ -7,6 +7,7 @@ can add children from its declared actions, subject to the shared writer leases.
 from tree_paths import has_workspace
 import json,re,time,os,subprocess as sp
 from collections import Counter
+from time import monotonic
 from dataclasses import dataclass,asdict
 from concurrent.futures import ThreadPoolExecutor,wait,FIRST_COMPLETED
 from pathlib import Path
@@ -358,6 +359,12 @@ class Station:
         if router is None and self.loader is build:router=Routing()
         if not discover and not self.checks and not requested:raise Halt('no work specified')
         end=None if seconds is None else time.time()+seconds
+        # Initial request order only. Never emit names, absolute times or results.
+        timing={k:dict(unblocked=None,checkout=None,warmup=None) for k in requested} if paired_preflight else {}
+        unseen=set(timing)
+        origin=monotonic() if timing else None
+        def elapsed():
+            return round(monotonic()-origin,6)
         from model_session import provider
         import prepare_ahead
         local_only=self.loader is build and provider.locked()
@@ -389,18 +396,36 @@ class Station:
             nonlocal timed_out
             if expired():timed_out=True
             return timed_out
-        def start(operation,*args,**kwargs):
+        def start(operation,*args,_timing=None,**kwargs):
             # A queued preparation may outlive its slot in the foreground.
-            if not expired():return operation(*args,**kwargs)
+            if expired():return
+            if _timing is None:return operation(*args,**kwargs)
+            _timing['started']=elapsed()
+            try:
+                result=operation(*args,**kwargs)
+            except Exception:
+                _timing['state']='failed'
+                raise
+            finally:
+                _timing['ended']=elapsed()
+            _timing['state']='deferred' if type(result) is str and result=='deferred' else 'returned'
+            return result
+        def submit(key,phase,operation,*args,**kwargs):
+            if key in timing:
+                step=dict(submitted=elapsed(),started=None,ended=None,state='not_started')
+                if phase=='checkout':step['attached']=None
+                timing[key][phase]=step
+                kwargs['_timing']=step
+            return preparation.submit(start,operation,*args,**kwargs)
         def checkout(name,*,paired=False):
             nonlocal paired_busy
             if paired:
                 if loading or warming:raise Halt('both preparation threads must be available')
                 paired_busy=name
-                future=preparation.submit(start,self.prepare,name,paired=preparation)
+                future=submit(name,'checkout',self.prepare,name,paired=preparation)
                 reservations.append(name)
             else:
-                future=preparation.submit(start,self.prepare,name)
+                future=submit(name,'checkout',self.prepare,name)
             loading[name]=future
             future.add_done_callback(lambda _:self.fleet.signal.set())
         def available(blocked):
@@ -421,11 +446,15 @@ class Station:
                 del loading[name]
                 if paired_busy==name:paired_busy=None
                 explicit=name in explicit_names
+                step=timing[name]['checkout'] if name in timing else None
                 try:
                     self.accept(name,future.result(),resume=explicit and resume,retry=explicit and retry)
                 except Exception as exc:
                     if explicit and not discover and len(requested)==1:raise
                     self.errors[name]=type(exc).__name__
+                    if step and step['state']=='returned':step['state']='rejected'
+                else:
+                    if step:step.update(state='attached',attached=elapsed())
             if route and route.done():
                 if expired():return
                 try:
@@ -437,6 +466,10 @@ class Station:
                     self.errors['*routing']=type(exc).__name__
                 route=None
             blocked=self.registry.blocked()
+            for key in tuple(unseen):
+                if key not in blocked:
+                    timing[key]['unblocked']=elapsed()
+                    unseen.remove(key)
             for key,job in list(warming.items()):
                 if not job.done():continue
                 if expired():return
@@ -512,7 +545,7 @@ class Station:
                     checkout(held)
                 for key,parent in ahead[:1]:
                     if stop_admission():return
-                    job=preparation.submit(start,prepare_ahead.prepare,self.registry,key,parent)
+                    job=submit(key,'warmup',prepare_ahead.prepare,self.registry,key,parent)
                     warming[key]=job
                     if comparison:
                         choices=[dict(batch=batch_index[k],**row) for k,row in comparison.items()]
@@ -574,4 +607,5 @@ class Station:
         return dict(finished=bool(ok and not self.errors and not barriers and not timed_out),
                     **completion(output,self.errors,barriers,requested,timed_out),
                     batches=output,errors=self.errors,waiting=barriers,timed_out=timed_out,prepared=warmed,
-                    **(dict(paired_reservations=reservations,warmup_choice=warmup_choice) if paired_preflight else {}))
+                    **(dict(paired_reservations=reservations,warmup_choice=warmup_choice,
+                            paired_timing=list(timing.values())) if paired_preflight else {}))

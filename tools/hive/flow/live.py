@@ -213,6 +213,7 @@ def main(argv=None):
         if args.paired_preflight:
             print('paired reservations',json.dumps(result.get('paired_reservations',[])))
             if 'warmup_choice' in result:print('warmup choice',json.dumps(result['warmup_choice']))
+            if 'paired_timing' in result:print('paired timing',json.dumps(result['paired_timing']))
         if result['waiting']:print('waiting',json.dumps(result['waiting']))
         if args.discover and names:print('requested_finished',result['requested_finished'])
         if result['timed_out']:print('time budget reached')

@@ -220,6 +220,13 @@ class PairedPreflight(unittest.TestCase):
         offers,out = self.observer_gap()
         self.assertTrue(out['finished'],out)
         self.assertEqual(offers[0],('second','secondary',True))
+        rows = out['paired_timing']
+        review,proposal,triage = rows[3:]
+        self.assertLessEqual(triage['checkout']['attached'],review['warmup']['submitted'])
+        self.assertLessEqual(review['warmup']['submitted'],proposal['checkout']['ended'])
+        self.assertLessEqual(review['warmup']['ended'],review['checkout']['submitted'])
+        self.assertEqual(review['warmup']['state'],'returned')
+        self.assertNotIn('attached',review['warmup'])
         self.assertEqual(out['warmup_choice'],dict(reordered=True,submitted=2,candidates=[
             dict(batch=1,total=2,pending=2,risk=1),dict(batch=2,total=4,pending=1,risk=1)]))
         self.assertCountEqual(self.built,['large','small','first','second'])
@@ -279,6 +286,7 @@ class PairedPreflight(unittest.TestCase):
         first,out = self.first_warmup(enabled=False)
         self.assertEqual(first,('first','primary'))
         self.assertNotIn('warmup_choice',out)
+        self.assertNotIn('paired_timing',out)
 
     def test_resuming_selection_keeps_the_original_warmup_order(self):
         first,out = self.first_warmup(resumed=True)
@@ -290,6 +298,8 @@ class PairedPreflight(unittest.TestCase):
         self.assertEqual(first,('second','secondary'))
         self.assertEqual(out['prepared']['second'],{'deferred':'Halt'})
         self.assertEqual(out['warmup_choice']['submitted'],2)
+        self.assertEqual(out['paired_timing'][3]['warmup']['state'],'failed')
+        self.assertEqual(out['paired_timing'][3]['checkout']['state'],'attached')
 
     def test_rejected_warmup_submission_still_aborts_the_run(self):
         started = threading.Event()
@@ -321,6 +331,10 @@ class PairedPreflight(unittest.TestCase):
         self.assertEqual(out['paired_reservations'],['large'])
         self.assertFalse(out['finished'])
         self.assertEqual(out['errors'],{'large':'Halt'})
+        failed = out['paired_timing'][4]['checkout']
+        self.assertEqual(failed['state'],'failed')
+        self.assertIsNotNone(failed['ended'])
+        self.assertIsNone(failed['attached'])
 
     def test_superseded_proposal_releases_the_triage_preference(self):
         order,out = self.exercise(after_proposal=lambda: transition(self.db,'large','supersede'))
@@ -339,6 +353,11 @@ class PairedPreflight(unittest.TestCase):
         order,out = self.exercise(expire=True)
         self.assertEqual(order,[])
         self.assertTrue(out['timed_out'])
+        proposal,triage = out['paired_timing'][4:]
+        self.assertEqual(proposal['checkout']['state'],'returned')
+        self.assertIsNone(proposal['checkout']['attached'])
+        self.assertIsNone(triage['checkout'])
+        self.assertIsNone(out['paired_timing'][1]['unblocked'])
         self.assertFalse(out['finished'])
 
     def changed(self, *, refill):
@@ -380,6 +399,7 @@ class PairedPreflight(unittest.TestCase):
         self.assertTrue(out['finished'],out)
         self.assertEqual(out['paired_reservations'],[])
         self.assertCountEqual(self.built,s['names']+(['extra'] if refill else []))
+        self.assertEqual(len(out['paired_timing']),len(s['names']))
 
     def test_refill_releases_preference(self):
         self.changed(refill=True)
@@ -445,12 +465,14 @@ class PairedPreflight(unittest.TestCase):
             self.assertIs(kwargs['paired_preflight'],selected)
             self.assertNotIn('initial',kwargs)
             self.assertFalse(any(c.args[0]=='warmup choice' for c in emit.call_args_list))
+            self.assertFalse(any(c.args[0]=='paired timing' for c in emit.call_args_list))
 
     def test_cli_keeps_previous_summaries_and_reports_comparisons_only_when_enabled(self):
         args = ['--auto','4','--auto-workers','--auto-width','--propose','--triage']
         selection = self.selection()
         prior = dict(finished=True,batches={},errors={},waiting={},timed_out=False,
-                     prepared={'second':{'seconds':2,'prepared_at':7}},paired_reservations=[])
+                     prepared={'second':{'seconds':2,'prepared_at':7}},paired_reservations=[],
+                     paired_timing=[dict(unblocked=0.2,warmup=None,checkout=None)])
         with patch('live.session.unlock'),patch('live.session.close'),patch('builtins.print') as emit, \
                 patch('engine.probe_provider'),patch('live.Station') as station, \
                 patch('frontier.autonomous',return_value=selection):
@@ -463,3 +485,5 @@ class PairedPreflight(unittest.TestCase):
                 if enabled:emit.assert_any_call('paired reservations','[]')
                 lines = [c.args[1] for c in emit.call_args_list if c.args[0]=='warmup choice']
                 self.assertEqual(lines,[json.dumps(choice)] if enabled else [])
+                timing = [c.args[1] for c in emit.call_args_list if c.args[0]=='paired timing']
+                self.assertEqual(timing,[json.dumps(prior['paired_timing'])] if enabled else [])
