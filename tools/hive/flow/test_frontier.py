@@ -143,12 +143,12 @@ class Frontier(unittest.TestCase):
             rows[0]['ready']='dependencies'
             self.assertEqual(choose(rows,{},cases=cases,local_ready=True),choose(rows,{},cases=cases))
 
-    def layout(self,*,width='auto',groups=4,space=None,cargo=False,owners=None):
+    def layout(self,*,width='auto',groups=4,space=None,cargo=False,owners=None,**options):
         topics=[('M0-'+str(i),size) for i,size in enumerate((23,31,23,22,2,6))]
         if cargo:topics.insert(1,('M2-SESSIONS',3))
         rows=[dict(self.rows[0],id=t,downstream=-i) for i,(t,_) in enumerate(topics)]
         cases={(t,i):(t,'python','test.py') for t,n in topics for i in range(n)}
-        return choose(rows,owners or {},cases=cases,width=width,groups=groups,available_mib=space)
+        return choose(rows,owners or {},cases=cases,width=width,groups=groups,available_mib=space,**options)
 
     def test_auto_width_balances_whole_topics_without_more_groups(self):
         from frontier import CHECKOUT_MIB
@@ -180,6 +180,38 @@ class Frontier(unittest.TestCase):
                 plan=self.layout(space=amount,cargo=True)
                 self.assertEqual([b['cases'] for b in plan['batches']],counts)
                 self.assertEqual(plan['batches'][counts.index(3)]['topics'],['M2-SESSIONS'])
+
+    def test_cargo_first_only_changes_an_affordable_group_that_would_lose_its_budget(self):
+        from frontier import HEADROOM_MIB
+        for free in (2578,3007,3008,3172,3520,4032):
+            with self.subTest(free=free):
+                opts=dict(space=free-HEADROOM_MIB,cargo=True,groups=1)
+                normal=self.layout(**opts)
+                chosen=self.layout(**opts,cargo_first=True)
+                self.assertIn('M2-SESSIONS',normal['remaining'])
+                if free in (3008,3172):
+                    self.assertEqual(chosen['batches'],[dict(topics=['M2-SESSIONS'],cases=3,linux=False,cargo_first=True)])
+                    self.assertEqual(chosen['remaining'],['M0-'+str(i) for i in range(6)])
+                else:self.assertEqual(chosen,normal)
+        for opts in (dict(cargo=True),dict(space=2048),dict(space=2048,cargo=True,owners={'M2-SESSIONS':['old']}),
+                     dict(space=2048,cargo=True,topics=['M0-1']),dict(space=2048,cargo=True,topics=['M2-SESSIONS'])):
+            self.assertEqual(self.layout(**opts,cargo_first=True),self.layout(**opts))
+
+    def test_cargo_first_preserves_fitting_prefix_and_both_internal_priority_orders(self):
+        from frontier import checkout_mib, CHECKOUT_MIB
+        ids=['M1-CI','M1-SAVE','M5-OWNERSHIP','M1-REMOUNT','M2-SESSIONS']
+        rows=[dict(self.rows[0],id=t,downstream=-i) for i,t in enumerate(ids)]
+        cold=checkout_mib(ids)
+        plan=choose(rows,{},width=1,groups=2,available_mib=cold+CHECKOUT_MIB,cargo_first=True)
+        first,second=plan['batches']
+        self.assertEqual(first['topics'],ids[:1])
+        self.assertNotIn('cargo_first',first)
+        self.assertEqual(second['topics'],ids[2:3])
+        self.assertTrue(second['cargo_first'])
+        self.assertEqual(plan['remaining'],[ids[1],*ids[3:]])
+        plan=choose(rows,{},width='auto',groups=1,available_mib=cold,cargo_first=True)
+        self.assertEqual(plan['batches'][0]['topics'],[ids[2],ids[4]])
+        self.assertEqual(plan['remaining'],[ids[0],ids[1],ids[3]])
 
     def test_atomic_conflict(self):
         plans=self.groups()

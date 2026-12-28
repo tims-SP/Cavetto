@@ -90,6 +90,8 @@ def main(argv=None):
         p.error('--throughput requires --auto')
     if args.local_ready and not args.auto:
         p.error('--local-ready requires --auto')
+    if args.cargo_first and not args.auto:
+        p.error('--cargo-first requires --auto')
     if args.auto_workers and not args.auto:
         p.error('--auto-workers requires --auto')
     if args.propose and not args.auto:
@@ -182,7 +184,7 @@ def main(argv=None):
             pipeline=Pipeline(router or Routing(),args.refill,args.width or 25,args.topic,
                               plan if args.auto else selected,workers=options['workers'] if args.auto else args.workers,
                               automatic=bool(args.auto),triage=args.triage,propose=args.propose,
-                              local_ready=args.local_ready)
+                              local_ready=args.local_ready,cargo_first=args.cargo_first)
         active=pipeline or router
         if args.retire_settled:
             from dependency_cache import Foreground

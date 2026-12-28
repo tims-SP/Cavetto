@@ -327,6 +327,79 @@ class LocalBatchTests(TestCase):
             with patch.object(frontier, 'installed', return_value=True):
                 self.assertEqual(len(self.auto()['names']), 3)
 
+    def test_cargo_first_previews_only_admitted_proposals_and_rechecks_under_lock(self):
+        self.rows.append(dict(self.rows[0],id='M2-SESSIONS'))
+        self.rows.append(dict(self.rows[0],id='M3-PICKER'))
+        self.enterContext(patch('proposals.catalog',return_value=self.rows))
+        self.enterContext(patch('proposals.architecture_base',return_value='a'*40))
+        topics=['M1-SAVE','M2-SESSIONS','M3-PICKER']
+        flags=['--auto-width','--cargo-first','--local-ready','--propose','--groups','2']
+        with patch('sys.platform','linux'),patch('cli.display') as out,\
+                patch.object(frontier,'workspace_space',return_value=3008*frontier.MIB) as free:
+            cli.main(['frontier','--auto',*flags,*(x for t in topics for x in ('--topic',t))])
+            preview=out.call_args.args[0]
+            self.assertFalse(self.registry.pending())
+            self.assertTrue(preview['batches'][0]['cargo_first'])
+            self.assertEqual(preview['proposals']['topics'],['M2-SESSIONS'])
+            self.assertEqual(preview['remaining'],['M1-SAVE'])
+            self.assertEqual(preview['deferred_tools'][0]['topic'],'M3-PICKER')
+            opts=dict(groups=2,width='auto',topics=topics,cargo_first=True,local_ready=True,propose=True)
+            self.assertEqual(frontier.autonomous(**opts),preview)
+            reserve=frontier.reserve
+            def shrink(*args,**kwargs):
+                free.return_value-=1
+                return reserve(*args,**kwargs)
+            with patch.object(frontier,'reserve',side_effect=shrink):
+                run=frontier.autonomous(**opts,apply=True)
+            self.assertEqual(run['remaining'],['M2-SESSIONS'])
+            self.assertEqual(run['proposals']['topics'],['M1-SAVE'])
+            self.assertEqual(run['batches'][0]['topics'],['M1-SAVE'])
+            self.assertNotIn('cargo_first',run['batches'][0])
+            self.assertFalse(set(preview['names']) & set(run['added']))
+
+    def test_cargo_first_resumes_a_pair_then_refills_cargo_and_plain_without_duplicates(self):
+        from capacity import ProviderWindow
+        from refill import Pipeline
+        from routing import Routing
+        original=self.pick()
+        self.rows.append(dict(self.rows[0],id='M2-SESSIONS'))
+        with patch.object(frontier,'workspace_space',return_value=3520*frontier.MIB) as free,\
+                patch('refill.git',side_effect=self.git):
+            first=self.auto(1,cargo_first=True,apply=True)
+            self.assertEqual(first['resuming'],original['fields'])
+            self.assertFalse(first['batches'] or first['added'])
+            self.assertEqual(first['remaining'],self.auto(1)['remaining'])
+            names=list(first['names'])
+            pipeline=Pipeline(Routing(),2,'auto',[],first,workers=LIMIT,automatic=True,cargo_first=True)
+            def tick():
+                return pipeline.run(self.registry,names,self.registry.blocked(),discover=False,local_only=False)
+            def start(field):
+                flow=Flow(self.db,field,self.rev,frontier.BASE,{'measure':Action(lambda _:Result({}))},
+                          window=ProviderWindow(self.db.parent))
+                flow.add([Spec('first','measure'),Spec('last','measure')])
+                flow.finish(flow.claim(),Result({}))
+                return flow
+            prior=start(first['fields'][0])
+            (cold,review),errors=tick()
+            self.assertFalse(errors)
+            self.assertTrue(pipeline.reports[-1]['cargo_first'])
+            self.assertEqual(self.registry.load(cold).topics,['M2-SESSIONS'])
+            names.extend([cold,review])
+            current=start(cold)
+            self.assertEqual(tick(),((),{}))
+            self.assertEqual(pipeline.status,'storage')
+            self.assertEqual(pipeline.remaining,1)
+            for flow in (prior,current):flow.finish(flow.claim(),Result({}))
+            free.return_value=2578*frontier.MIB
+            with patch.object(frontier,'installed',return_value=True):
+                (plain,check),errors=tick()
+            self.assertFalse(errors)
+            self.assertNotIn('cargo_first',pipeline.reports[-1])
+            self.assertEqual(self.registry.load(plain).topics,['M1-INSTALL','M1-SAVE'])
+            self.assertEqual(self.registry.blocked()[check],{plain:'pending'})
+            self.assertEqual(pipeline.remaining,0)
+            self.assertEqual(len(set([*names,plain,check])),6)
+
     def test_auto_passes_a_cold_rust_group_only_while_short_of_space(self):
         self.rows.append(dict(self.rows[0], id='M5-CATALOG', unlocks=['next']))
         plain = frontier.CHECKOUT_MIB

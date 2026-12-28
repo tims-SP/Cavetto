@@ -21,13 +21,15 @@ def frontier_options(parser):
                          help='仅与 --auto 配合。按本机可用 CPU 数设置每组本地回归的并发上限')
     parser.add_argument('--local-ready',action='store_true',
                         help='仅与 --auto 配合。新建回归时，缺少已知必需工具的主题整体延期，目前检查 Xcode')
+    parser.add_argument('--cargo-first',action='store_true',
+                        help='仅与 --auto 配合。在普通组将挤占首个 Rust 组预算时优先登记该 Rust 组')
 
 def automatic_options(args,groups):
     """Pin one local worker count for selection, admission and all refills."""
     from frontier import effective_workers
     return dict(groups=groups,topics=tuple(args.topic),width=args.width if args.width is not None else 25,
                 workers=effective_workers() if args.auto_workers else args.workers,
-                triage=args.triage,propose=args.propose,local_ready=args.local_ready)
+                triage=args.triage,propose=args.propose,local_ready=args.local_ready,cargo_first=args.cargo_first)
 
 def parser():
     p=argparse.ArgumentParser(prog='hive flow',description='Cavetto 本地调度与验收，前台按需运行')
@@ -185,6 +187,7 @@ def main(args=None):
         if a.width=='auto' and not a.auto:raise Halt('--auto-width requires --auto')
         if a.auto_workers and not a.auto:raise Halt('--auto-workers requires --auto')
         if a.local_ready and not a.auto:raise Halt('--local-ready requires --auto')
+        if a.cargo_first and not a.auto:raise Halt('--cargo-first requires --auto')
         if a.propose and not a.auto:
             raise Halt('--propose requires --auto')
         if a.triage and not a.auto:

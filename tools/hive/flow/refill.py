@@ -62,7 +62,7 @@ def admission_state(c,revision,attached,blocked,budget):
 
 class Pipeline:
     def __init__(self,router,count,width,topics,selection=None,*,workers=None,automatic=False,triage=False,propose=False,
-                 local_ready=False):
+                 local_ready=False,cargo_first=False):
         if type(count)!=int or not 1<=count<=3:raise ValueError('one to three additional groups')
         if workers is not None and (type(workers)!=int or not 1<=workers<=LIMIT):
             raise ValueError('invalid worker count')
@@ -73,6 +73,7 @@ class Pipeline:
         self.topics=tuple(topics)
         self.automatic=automatic
         self.local_ready=local_ready
+        self.cargo_first=cargo_first
         self.triage=triage
         self.propose=propose
         self.revision=None
@@ -148,6 +149,7 @@ class Pipeline:
             options=dict(revision=self.revision,apply=not reconnect,width=self.width,topics=self.topics,groups=1,workers=self.workers)
             if self.automatic:
                 if self.local_ready:options['local_ready']=True
+                if self.cargo_first:options['cargo_first']=True
                 result=autonomous(**options,attached=attached,triage=self.triage and not reconnect,
                                   propose=self.propose and not reconnect)
                 selected=result['names']
@@ -169,6 +171,7 @@ class Pipeline:
                 added=result['added'],names=selected,
                 cases=sum(t['cases'] for t in result['batches']),remaining=len(result['remaining']),
                 capacity=result.get('capacity')))
+            if any(b.get('cargo_first') for b in result['batches']):self.reports[-1]['cargo_first']=True
             for key in ('auto_width','field_workers','proposals_oversize','deferred_tools'):
                 if result.get(key):self.reports[-1][key]=result[key]
             if not selected:
