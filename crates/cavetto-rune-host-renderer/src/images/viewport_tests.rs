@@ -193,6 +193,36 @@ fn a_new_leading_row_never_displaces_a_visible_trailing_row() {
 }
 
 #[test]
+fn a_saturated_view_reclaims_hidden_images_even_when_nothing_is_missing() {
+    let first = 3;
+    let next = first + MAX_IMAGES as u64;
+    let scene = gallery(MAX_IMAGES + 1, 2);
+    for visible in [4, 0] {
+        let mut images = Images::new(Arc::new(|| {}));
+        images.wake = Arc::new(|| panic!("a cache hit must not request another frame"));
+        for id in first..next {
+            assert!(images.get(&scene, scene.node(id).unwrap()).is_some());
+        }
+        images.settle_offscreen();
+        assert!(images.completed());
+        assert!(images.get(&scene, scene.node(next).unwrap()).is_none());
+
+        // The missed row was outside the final clip. Only hits, or no
+        // images at all, remain in the completed layout.
+        images.drawn(&scene, first..first + visible);
+        let ids: Vec<_> = images.entries.borrow().keys().copied().collect();
+        assert_eq!(ids, (first..first + visible).collect::<Vec<_>>());
+        assert!(images.priority.borrow().is_empty());
+        assert!(!images.completed());
+
+        // Once the pressure clears, a new overscan row can be reused.
+        assert!(images.get(&scene, scene.node(next).unwrap()).is_some());
+        images.drawn(&scene, first..first + visible);
+        assert!(images.entries.borrow().contains_key(&next));
+    }
+}
+
+#[test]
 fn invalid_sources_cannot_exhaust_the_raster_slots() {
     let mut scene = gallery(MAX_IMAGES + 1, 2);
     let next = 3 + MAX_IMAGES as u64;

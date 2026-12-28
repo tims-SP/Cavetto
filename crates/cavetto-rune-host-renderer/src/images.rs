@@ -189,7 +189,14 @@ impl Images {
             }
         }
         let mut priority = self.priority.borrow_mut();
+        let can_release = entries.len() != keep.len();
+        if can_release {
+            entries.retain(|id, _| keep.contains(id));
+        }
         if missing.is_empty() {
+            // A clipped miss can put the view under pressure without
+            // leaving a visible hole. Reclaim once, then allow prefetch.
+            self.constrained.set(false);
             priority.clear();
             self.retry.set(false);
             return;
@@ -197,11 +204,9 @@ impl Images {
         // A frame at the hard limit must settle, even if its visible images
         // alone exceed that limit. Retry after releasing actual residents or
         // changing the batch of missing rows on a fast scroll reversal.
-        let can_release = entries.len() != keep.len();
         if !can_release && (priority.is_empty() || *priority == missing) {
             return;
         }
-        entries.retain(|id, _| keep.contains(id));
         *priority = missing;
         drop(entries);
         drop(priority);
