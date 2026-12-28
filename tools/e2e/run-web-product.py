@@ -159,7 +159,7 @@ def check_page(page, report, out, storage, offline):
         click("reader-source-menu", "reader-open-feed")
         click("reader-open-feed", "reader-feed-status", "Local feed saved",
               files={"name":"private.xml", "mimeType":"application/xml", "buffer":RSS})
-        click("reader-open-feed", "reader-feed-status", "cancelled", files=[])
+        click("reader-open-feed", "reader-feed-status", "Selection cancelled.", files=[])
         click("reader-open-feed", "reader-feed-status", "Could not load",
               files={"name":"invalid.xml", "mimeType":"application/xml", "buffer":b"<rss/>"})
         click("reader-source-menu", "article-title", "Spring")

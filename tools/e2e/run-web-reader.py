@@ -41,6 +41,14 @@ def drive(options, browser, *, host, cli, boots, **_):
         click("nav-reader", "article-title")
         click("reader-source-menu", "reader-feed-source")
 
+    def session_without(control):
+        # Canvas.read also returns None for an unpainted or ambiguous query.
+        _, revision = node("reader-feed-source", "Session feed")
+        result = cli("query", "--id", control)
+        assert result["boundsConsistent"] is True and (
+            result["sceneRevision"] == result["renderedSceneRevision"] == revision), control
+        assert result["truncated"] is False and result["totalMatches"] == 0 and result["matches"] == [], control
+
     def choose(name, data, status, *, parsed=False):
         files = [] if name is None else {"name": name, "buffer": data, "mimeType": "application/xml"}
         before = len(calls)
@@ -96,7 +104,7 @@ def drive(options, browser, *, host, cli, boots, **_):
         original = saved()
         assert original == [hashlib.sha256(b"Rain\n\nThunder\n").hexdigest()]
         canvas.snapshot("rss")
-        choose(None, None, "cancelled")
+        choose(None, None, "Selection cancelled.")
         choose("wrong.txt", RSS, "Could not load")
         choose("large.xml", b"x" * (2 * 1024 * 1024 + 1), "2 MiB")
         choose("invalid.xml", b"\xff", "Could not load")
@@ -120,8 +128,8 @@ def drive(options, browser, *, host, cli, boots, **_):
     options.default_feed = False
     with host():
         source()
-        node("reader-feed-source", "Session feed")
-        assert not canvas.read("reader-open-feed") and saved() == expected
+        session_without("reader-open-feed")
+        assert saved() == expected
         canvas.snapshot("override")
 
     # Share the second article to expose checkpoint reads, then page through
@@ -134,8 +142,7 @@ def drive(options, browser, *, host, cli, boots, **_):
         canvas.report["inputs"]["session.xml"] = hashlib.sha256(session).hexdigest()
         with host():
             source()
-            node("reader-feed-source", "Session feed")
-            assert not canvas.read("article-resume")
+            session_without("article-resume")
             click("reader-source-menu", "article-page", "1 / 2")
             click("article-page", "article-body", "临时第二页")
             node("article-page", "2 / 2")

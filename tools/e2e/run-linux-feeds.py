@@ -190,7 +190,10 @@ class Reader:
                        absent=("Review access", "Allow sharing"))
             self.click("return", "Reader", "Canvas")
             self.click("resume", "Continue reading", WELCOME)
-            self.frame("same-position", SECOND, "Add to board", absent=("Article sharing is off",))
+            # A blocked Reader also paints “Add to board”. Exercise the renewed grant.
+            self.click("same-position", "Add to board", SECOND, "Add to board",
+                       absent=("Article sharing is off", "Board storage access is unavailable"))
+            self.frame("shared-after-upgrade", "Staging board", SECOND, "Save as")
         with self.launch("enabled"):
             self.click("version-kept", "Source", WELCOME)
             self.frame("new-permissions", "Open feed", "Welcome feed", absent=("Enable local feeds",))
@@ -260,7 +263,8 @@ class Reader:
             self.click("reader", "Source", WELCOME)
             self.pick("source", None, "Welcome feed")
             self.pick("cancel", source, WELCOME, "Selection cancelled")
-            self.pick("import", bad, "Local feed", TITLE, BODY, "private copy is saved")
+            self.pick("import", None, "Local feed", TITLE, BODY, "private copy is saved")
+            self.pick("cancel-local", bad, "Selection cancelled", "Local feed", TITLE, BODY)
             self.pick("invalid", oversize, "valid UTF", TITLE, BODY)
             self.click("oversized", "Close", "no larger than", TITLE, BODY)
             self.click("read", "Add to board", TITLE, BODY, "Source", absent=("Open feed",))

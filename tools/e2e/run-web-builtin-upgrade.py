@@ -81,10 +81,34 @@ with tempfile.TemporaryDirectory(prefix='builtin-deployment-') as deployment,tem
    click('nav-apps','provider-save-status','Not allowed');changed=audit()
    assert changed['active']!=old['active'];assert changed['policy']==old['policy'],'release update rewrote authority without review'
    assert changed['text']==old['text'] and changed['intent']==old['intent'];report['afterUpdateBeforeReview']=changed
-   click('nav-board','board-title','Save a story');_,xy=point('save-as');page.mouse.click(*xy)
+   click('nav-board','board-title','Save a story');before,xy=point('save-as');page.mouse.click(*xy)
    page.evaluate('()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
-   absent=page.evaluate("snapshot=>{const stack=[JSON.parse(snapshot(true)).gcp?.root];while(stack.length){const n=stack.pop();if(!n)continue;if(n.id==='picker-title')return false;stack.push(...(n.children||[]));}return true;}",snapshot)
-   assert absent and audit()['intent']==old['intent'];page.screenshot(path=a.out/'changed-pair-unavailable.png')
+   # A disabled control need not commit a new frame. Require a painted denial
+   # on the same Board, not just the absence of a picker on an empty page.
+   blocked=page.evaluate("""snapshot => {
+     const {sceneRevision:revision, frameSeq:frame, gcp} = JSON.parse(snapshot(true));
+     const pending = [gcp?.root], nodes = [];
+     while (pending.length) {
+       const node = pending.pop();
+       if (!node) return null;
+       nodes.push(node);
+       pending.push(...(node.children || []));
+     }
+     const visible = id => {
+       const hits = nodes.filter(node => node.id === id);
+       const bounds = hits[0]?.bounds;
+       return hits.length === 1 && bounds?.width > 0 && bounds.height > 0 ? hits[0] : null;
+     };
+     const picker = ["picker-title", "save-documents", "save-archive", "save-cancel"];
+     return {revision, frame, title:visible("board-title")?.name === "Save a story for later",
+       disabled:visible("save-as")?.states?.enabled === false,
+       explained:visible("save-blocked")?.name?.includes("Reader to Board and Board to Files"),
+       absent:!nodes.some(node => picker.includes(node.id))};
+   }""",snapshot)
+   assert blocked and blocked['revision']>=before['revision'] and blocked['frame']>=before['frame']
+   assert all(blocked.get(k) is True for k in ('title','disabled','explained','absent'))
+   report['blockedSave']=blocked
+   assert audit()['intent']==old['intent'];page.screenshot(path=a.out/'changed-pair-unavailable.png')
    click('nav-apps','provider-save-status','Not allowed');click('provider-save-allow','provider-save-confirm');click('provider-save-confirm','provider-save-status','Allowed')
    rebound=audit();assert rebound['policy']['rules']['save']['grant']['caller']['digest']==rebound['active']['staging-board'];assert rebound['policy']['rules']['save']['grant']['provider']['digest']==rebound['active']['file-manager']
    assert rebound['policy']['rules']['save']['generation']>old['policy']['rules']['save']['generation']
