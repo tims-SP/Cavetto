@@ -102,7 +102,9 @@ start<BoardState>({ items: [] }, (incoming, request) => {
   };
   const total=()=>state().view?.total ?? state().items.length;
   const [titles, setTitles] = createSignal(false);
-  const [excerptHistory, setExcerptHistory] = createSignal<{id:string; offsets:number[]}>();
+  // A drain may coalesce clicks, and a failed read leaves the current part in
+  // place. Remember boundaries supplied by the provider, not the click count.
+  let excerptHistory: {id: string; previous: Map<number, number>} | undefined;
   const [selection, setSelection] = createSignal<{ first?: string; id: string; paged?:boolean } | undefined>(previous => {
     const { items, unavailable, view } = state();
     if (unavailable) return previous;
@@ -208,25 +210,23 @@ start<BoardState>({ items: [] }, (incoming, request) => {
     if (!binding || entry?.id !== binding.id || entry.kind !== "excerpt" || !entry.canRead) return;
     const current = state().excerpt;
     let offset = 0;
-    let offsets: number[] = [];
     if (part === "first") {
       if (current?.id === binding.id) return;
     } else {
       if (current?.id !== binding.id || shown?.id !== binding.id ||
           shown.offset !== current.offset || shown.next !== current.next) return;
-      const history = excerptHistory();
-      const prior = history?.id === binding.id ? history.offsets : [];
       if (part === "prev") {
         if (current.offset === 0) return;
-        offset = prior.at(-1) ?? 0;
-        offsets = prior.slice(0, -1);
+        if (excerptHistory?.id === binding.id) offset = excerptHistory.previous.get(current.offset) ?? 0;
       } else {
-        if (current.next >= current.total) return;
+        if (current.next <= current.offset || current.next >= current.total) return;
+        if (excerptHistory?.id !== binding.id || current.offset === 0) {
+          excerptHistory = {id: binding.id, previous: new Map()};
+        }
         offset = current.next;
-        offsets = [...prior, current.offset];
+        excerptHistory.previous.set(offset, current.offset);
       }
     }
-    setExcerptHistory({id: binding.id, offsets});
     boundRequest("board_read_excerpt", {id: binding.id, offset}, binding.cursor);
   }
   // A disconnected Reader can leave the same references on Board with no
@@ -433,7 +433,7 @@ start<BoardState>({ items: [] }, (incoming, request) => {
                     <label id="board-excerpt-range" color={theme().muted}>Showing part of the saved excerpt. Continue to read the complete text.</label>
                   </Show>
                   <row gap={8} flexWrap={true}>
-                    <Show when={(excerptHistory()?.id === item()?.id ? excerptHistory()?.offsets.length : 0) || (state().excerpt?.offset ?? 0) > 0}>
+                    <Show when={(state().excerpt?.offset ?? 0) > 0}>
                       <Action id="board-excerpt-prev" onClick={() => readExcerpt(key, "prev")}>Previous part</Action>
                     </Show>
                     <Show when={(state().excerpt?.next ?? 0) < (state().excerpt?.total ?? 0)}>

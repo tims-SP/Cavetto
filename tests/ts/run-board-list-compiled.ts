@@ -5,9 +5,16 @@ import {debugBundle} from "./foundation-bundle.js";
 import {boardByteLength, changeBoardDocument, readBoardDocument} from "../../apps/foundation/board-document.ts";
 import type {BoardDocument} from "../../apps/foundation/board-document.ts";
 import type {BoardListProjection} from "../../apps/foundation/board-list.ts";
+interface BoardEvent {
+  publicId: string;
+  eventType: "click" | "input";
+  value?: string;
+  inputEpoch?: number;
+  targetNodeId?: number;
+}
 interface App {
   __cavettoReceive?:(message:{type:string;value?:unknown})=>string;
-  __cavettoDispatchEvent?:(event:{publicId:string;eventType:"click" | "input";value?:string;inputEpoch?:number;targetNodeId?:number})=>void;
+  __cavettoDispatchEvent?: (event: BoardEvent | BoardEvent[]) => boolean;
   __cavettoTick?:()=>void;
 }
 const operations:unknown[][]=[];
@@ -435,20 +442,24 @@ const secondExcerpt = "excerpt:" + id(21);
 document = {version: 2, entries: [20, 21].map(index => ({
   kind: "excerpt", id: id(index), snapshot: {title: "Book", chapter: "Part", passage: index, revision: id(22), text: passage},
 }))};
+document.entries.push(...allEntries.slice(0, 3));
 publish({kind: "refresh", focus: firstExcerpt});
 const queuePart = (offset?: number) => {
   const excerpt = offset === undefined ? undefined : {id: view.selected?.id, offset,
     next: Math.min(offset + partSize, passage.length), total: passage.length, text: passage.slice(offset, offset + partSize)};
   receive({type: "state", value: {items: view.items, view, excerpt}});
 };
-function requestPart(button: string, offset: number) {
-  const sent = act("board-excerpt-" + button);
+const requestPart = (button: "read" | "prev" | "next", offset: number, twice = false) => {
+  const event: BoardEvent = {publicId: "board-excerpt-" + button, eventType: "click"};
+  assert.equal(dispatch(twice ? [event, event] : event), true);
+  tick();
+  const sent = JSON.parse(receive({type: "drain"})) as ReturnType<typeof act>;
   assert.ok(sent?.boardSequence);
   assert.deepEqual(sent, {action: "board_read_excerpt", id: secondExcerpt, offset,
     boardCursor: view.cursor, boardSequence: sent.boardSequence});
   view = project({kind: "use", cursor: sent.boardCursor, sequence: sent.boardSequence, id: sent.id, action: "read"});
   assert.equal(view.accepted, true);
-}
+};
 const oldRead = ids.get("board-excerpt-read");
 assert.ok(typeof oldRead === "number");
 view = project({kind: "refresh", focus: secondExcerpt});
@@ -457,6 +468,23 @@ assert.equal(act("board-excerpt-read", "click", undefined, oldRead), null, "a qu
 requestPart("read", 0);
 queuePart(0);
 tick();
+// Only the last request survives a drain. A burst must not manufacture
+// another predecessor, even if the host does not advance on the first try.
+const clickPart = (part: "prev" | "next") =>
+  dispatch({publicId: "board-excerpt-" + part, eventType: "click"});
+assert.equal(clickPart("next"), true);
+requestPart("next", partSize);
+queuePart(partSize);
+tick();
+const partPrev = ids.get("board-excerpt-prev");
+assert.ok(typeof partPrev === "number");
+operations.length = 0;
+requestPart("prev", 0);
+queuePart(0);
+tick();
+assert.ok(operations.some(op => op[0] === "remove" && op[2] === partPrev), "first part removes Previous");
+assert.equal(clickPart("prev"), false, "the first fragment has no previous button");
+assert.equal(JSON.parse(receive({type: "drain"})), null);
 const oldNext = ids.get("board-excerpt-next");
 assert.ok(typeof oldNext === "number");
 requestPart("next", partSize);
@@ -465,7 +493,21 @@ assert.equal(act("board-excerpt-next", "click", undefined, oldNext), null, "a qu
 requestPart("next", 2 * partSize);
 queuePart(2 * partSize);
 tick();
+const oldPagePrev = ids.get("board-excerpt-prev");
+assert.ok(typeof oldPagePrev === "number");
+view = project(act("board-list-next")?.intent);
+assert.equal(view.offset, 4);
+assert.equal(view.selected?.id, secondExcerpt);
+queuePart(2 * partSize);
+tick();
+assert.equal(act("board-excerpt-prev", "click", undefined, oldPagePrev), null, "the old page has retired");
 requestPart("prev", partSize);
+// The host still shows the last fragment after a failed read. Repeating
+// Previous twice in this batch must request the same immediate predecessor.
+queuePart(2 * partSize);
+tick();
+requestPart("prev", partSize, true);
+assert.equal(view.offset, 4, "reading the selected excerpt preserves the manual results page");
 queuePart(partSize);
 tick();
 const oldPrev = ids.get("board-excerpt-prev");
