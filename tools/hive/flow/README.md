@@ -68,7 +68,9 @@ export CAVETTO_HIVE_PROVIDER=codex
 
 ### 绘制回归的证据范围
 
-`M1-CPU-BLUR` 的 `effect_pixels` 用已归档的 X11 截图检查动态模糊的通过条件与反例。`M2-BOOT` 的 `web_rendering` 检查提示、浏览器像素密度和控件尺寸，`preview_startup` 单独核对启动资源、限时和首末动作的帧回执。启动提案携带完整的启动脚本和对应测试文件。每个入口各自核对完整的 Python 用例回执，缺少 Playwright 产生的跳过仍按未完成处理。真实窗口、Web Preview 和启动耗时需另按[验收手册](../../../docs/specs/devtools-and-ci-runbook.md)验证。
+`M1-CPU-BLUR` 的 `effect_pixels` 用已归档的 X11 截图检查动态模糊的通过条件与反例。`M2-BOOT` 的 `web_rendering` 检查提示、浏览器像素密度和控件尺寸，`preview_startup` 核对启动资源、限时和首末动作的帧回执，`preview_startup_diagnostics` 单独检查动作失败时的原因脱敏、耗时记录和禁止重放。启动提案携带完整的启动脚本和对应测试文件。每个入口各自核对完整的 Python 用例回执，缺少 Playwright 产生的跳过仍按未完成处理。真实窗口、Web Preview 和启动耗时需另按[验收手册](../../../docs/specs/devtools-and-ci-runbook.md)验证。
+
+`M1-UI-TEXT` 的 `node.inline_text` 分别运行调试和发布构建，检查混排空白、动态百分比、链接身份和禁用点击。它只加入当前回归，历史 Node 矩阵保持不变。实际文字排版、换行、选择和指针命中仍须在宿主验证。
 
 ### 拆分缺少回归入口的工作
 

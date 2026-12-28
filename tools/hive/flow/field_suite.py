@@ -20,6 +20,7 @@ def cases():
     modules = {
         'manager_title': 'M1-CJK', 'dev_credentials': 'M2-SESSIONS', 'foundation_references': 'M1-SAVE',
         'effect_pixels': 'M1-CPU-BLUR', 'web_rendering': 'M2-BOOT', 'preview_startup': 'M2-BOOT',
+        'preview_startup_diagnostics': 'M2-BOOT',
         'project_sources': 'M1-REMOUNT', 'project_sessions': 'M2-SESSIONS',
         'blur_archive': 'M1-CPU-BLUR', 'compositor_scroll': 'M1-SCROLL',
     }

@@ -46,6 +46,14 @@ class FieldWorkers(TestCase):
         self.assertEqual(commands('preview_startup'), [sys.executable, '-B', '-m', 'unittest', path, '-v'])
         self.assertEqual([k for k, p, _ in SCOPES if p == 'tools/e2e/run-preview-startup.py'], ['preview_startup'])
 
+    def test_startup_diagnostics_have_a_separate_field_receipt(self):
+        key = 'preview_startup_diagnostics'
+        path = 'tools/tests/test_preview_startup_diagnostics.py'
+        self.assertEqual(field_suite.select(['M2-BOOT']).get(key), ('M2-BOOT', 'unittest', path))
+        self.assertEqual(commands(key), [sys.executable, '-B', '-m', 'unittest', path, '-v'])
+        self.assertEqual([name for name, row in field_suite.CASES.items() if row[2] == path], [key])
+        self.assertNotIn(key, field_suite.coverage_cases.FILES)
+
     def test_cache_rows_and_hidden_project_updates_use_their_actual_tasks(self):
         from proposal_scopes import SCOPES
         paths = {key: path for key, path, _ in SCOPES}
@@ -165,6 +173,15 @@ class FieldWorkers(TestCase):
                 rc = matrix.run_logged([sys.executable, '-c', 'import sys; sys.stderr.write("test"); sys.exit(3)'],
                                        cwd=tmp, out=out, timeout=15)
             self.assertEqual((rc, path.read_bytes()), (3, b'test'))
+
+    def test_inline_text_is_only_in_the_current_field_matrix(self):
+        name, key = 'inline_text', 'node.inline_text'
+        path = 'tools/tests/test_inline_text.mjs'
+        self.assertEqual(field_suite.select(['M1-UI-TEXT']).get(key), ('M1-UI-TEXT', 'node', path))
+        self.assertEqual(commands(key), ['node', '--test', '--test-reporter=tap', path])
+        self.assertEqual([k for k, row in field_suite.CASES.items() if row[2] == path], [key])
+        self.assertNotIn(name, matrix.CASES)
+        self.assertFalse(any(name in cases.split() for cases in matrix.NODE.values()))
 
     def test_settings_scenes_are_independent_node_cases_for_m4_ux(self):
         suite = field_suite.select(['M4-UX'])

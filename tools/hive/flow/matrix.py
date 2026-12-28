@@ -16,12 +16,12 @@ NODE = {
  "M3-SDK":"sdk_build project_dev", "M2-EDIT":"dev_preview dev_core"
 }
 CASES={name:topic for topic,names in NODE.items() for name in names.split()}
-# initial() replays the original pinned matrix. Only current fields run Settings.
+# initial() replays the original pinned matrix. New fields have a separate list.
 SETTINGS = {
     'settings_solid': {'endpoint', 'environment', 'telemetry', 'autoRetry', 'reset', 'auditPagination', 'attachment'},
     'settings_redux': {'telemetry', 'retries', 'endpoint', 'env'},
 }
-FIELD_CASES = CASES | dict.fromkeys(SETTINGS, 'M4-UX')
+FIELD_CASES = CASES | dict.fromkeys(SETTINGS, 'M4-UX') | {'inline_text': 'M1-UI-TEXT'}
 SLOTS=threading.Semaphore(4)
 
 def source(name):
