@@ -5,7 +5,15 @@ import { debugBundle } from "./foundation-bundle.js";
 
 const { source, file } = debugBundle("books");
 function openBooks() {
-  const app = vm.createContext({ console, setTimeout, clearTimeout, queueMicrotask, cavettoEmit() {} });
+  const nodes = new Map<string, number>();
+  const app = vm.createContext({
+    console, setTimeout, clearTimeout, queueMicrotask,
+    cavettoEmit(batch: string) {
+      for (const [op, node, attr, value] of JSON.parse(batch)) {
+        if (op === "attr" && attr === "id") nodes.set(value, node);
+      }
+    },
+  });
   vm.runInContext(source, app, { filename: file });
   const { __cavettoReceive: receive, __cavettoTick: tick, __cavettoDispatchEvent: dispatch } = app;
   function message(type: string, value?: unknown): unknown {
@@ -13,12 +21,20 @@ function openBooks() {
     tick();
     return result;
   }
-  function click(publicId: string) {
-    dispatch({ publicId, eventType: "click" });
+  function node(id: string) {
+    const target = nodes.get(id);
+    assert.ok(target, id);
+    return target;
+  }
+  function queue(value: object) {
+    receive({ type: "state", value });
+  }
+  function click(publicId: string, targetNodeId?: number) {
+    dispatch({ publicId, eventType: "click", targetNodeId });
     tick();
     return message("drain");
   }
-  return { message, click };
+  return { message, click, node, queue };
 }
 
 // The Web compatibility test imports the real bytes. Here the host projection
@@ -217,3 +233,121 @@ const library = openBooks();
 library.message("state", { shelf: [], current: null, excerpts: [legacy] });
 assert.equal(checkExport(library, legacy), 524_417);
 console.log("PASS Books export selection, pin on source return, reset on append or book switch, same-byte TXT/MD reload, refusal and 524417-byte Markdown");
+
+// Reuse a row number while preserving the public ID. Removing B must not
+// turn a late press on its former row into a selection or removal of C.
+const last = publication("last.txt", "f", "1", "Last");
+const complete = { shelf: [a.shelf, b.shelf, last.shelf], current: a.current };
+for (const queued of [false, true]) {
+  function refresh(app: ReturnType<typeof openBooks>, state: object) {
+    if (queued) app.queue(state);
+    else app.message("state", state);
+  }
+  const shelf = openBooks();
+  shelf.message("state", complete);
+  const oldB = shelf.node("book-pick-1");
+  refresh(shelf, { ...complete, shelf: [a.shelf, last.shelf] });
+  shelf.click("book-pick-1", oldB);
+  assert.equal(shelf.click("book-select"), null);
+  shelf.message("state", complete);
+  assert.equal(shelf.click("book-select"), null);
+  const newB = shelf.node("book-pick-1");
+  assert.notEqual(newB, oldB);
+  shelf.message("state", { ...complete, shelf: complete.shelf.map(entry => ({ ...entry })) });
+  shelf.click("book-pick-1", newB);
+  const openSecond = shelf.node("book-select");
+  shelf.queue({ ...complete, current: { ...a.current } });
+  assert.deepEqual(shelf.click("book-select", openSecond), { action: "books_select", id: b.shelf.id });
+  shelf.message("state", { ...complete, current: b.current });
+  shelf.click("book-remove");
+  assert.deepEqual(shelf.click("book-remove-confirm"), { action: "books_remove", id: b.shelf.id });
+
+  // The raw ID survives reinterpretation of the same bytes as Markdown.
+  const formatChange = openBooks();
+  formatChange.message("state", { ...complete, current: b.current });
+  const txt = formatChange.node("book-pick-0");
+  refresh(formatChange, { shelf: [md.shelf, b.shelf, last.shelf], current: b.current });
+  formatChange.click("book-pick-0", txt);
+  assert.equal(formatChange.click("book-select"), null);
+  formatChange.click("book-pick-0");
+  assert.deepEqual(formatChange.click("book-select"), { action: "books_select", id: md.shelf.id });
+
+  const books = openBooks();
+  books.message("state", complete);
+  books.click("book-pick-1");
+  const openB = books.node("book-select");
+  if (queued) books.queue({ ...complete, shelf: [a.shelf, last.shelf] });
+  else books.click("book-pick-2");
+  assert.equal(books.click("book-select", openB), null);
+  if (queued) books.click("book-pick-1");
+  assert.deepEqual(books.click("book-select"), { action: "books_select", id: last.shelf.id });
+}
+console.log("PASS Books shelf and open button identity");
+
+// The library keeps all excerpts across a book switch. The old C row must
+// not override B's preferred quotation. Fresh clicks still use host indices.
+for (const mismatch of [null, false]) {
+  const app = openBooks();
+  // Equal snapshots may have the same digest but retain distinct host indices.
+  const repeated = { ...last.excerpt, key: "2".repeat(64) };
+  const saved = [first, other, { ...repeated, index: 29 }, { ...repeated, index: 37 }];
+  const state = (current: typeof a.current) => ({
+    ...complete, current, excerpts: saved.map(note => ({
+      ...note, matchesCurrent: note.revision === current.revision ? true : mismatch,
+    })),
+  });
+  app.message("state", state(a.current));
+  const oldC = app.node("excerpt-pick-2");
+  app.message("state", state(b.current));
+  app.click("excerpt-pick-2", oldC);
+  assert.deepEqual(app.click("book-export"), { action: "books_export", index: other.index });
+  const newC = app.node("excerpt-pick-2");
+  app.message("state", state(b.current));
+  app.click("excerpt-pick-2", newC);
+  assert.deepEqual(app.click("book-export"), { action: "books_export", index: 29 });
+  app.click("excerpt-pick-3");
+  assert.deepEqual(app.click("book-export"), { action: "books_export", index: 37 });
+}
+console.log("PASS Books excerpt row publication");
+
+// The picker must stay open when the file named on the pressed row is gone.
+for (const queued of [false, true]) {
+  const picker = openBooks();
+  picker.message("state", { shelf: [], available: ["a.txt", "b.txt", "c.txt"] });
+  picker.click("book-browse");
+  const prior = picker.node("book-source-pick-1");
+  const updated = { shelf: [], available: ["a.txt", "c.txt"] };
+  if (queued) picker.queue(updated);
+  else picker.message("state", updated);
+  picker.click("book-source-pick-1", prior);
+  assert.equal(picker.click("book-import"), null);
+  const live = picker.node("book-source-pick-1");
+  picker.message("state", { ...updated, available: [...updated.available] });
+  picker.click("book-source-pick-1", live);
+  assert.deepEqual(picker.click("book-import"), { action: "books_import", path: "c.txt" });
+}
+console.log("PASS Home source row identity");
+
+// File navigation and a refreshed Home scan can both replace the candidate.
+for (const change of ["next", "withdraw"] as const) {
+  const app = openBooks();
+  app.message("state", { shelf: [], available: ["a.txt", "b.txt"] });
+  const importA = app.node("book-import");
+  if (change === "next") app.click("book-file-next");
+  else app.queue({ shelf: [], available: ["b.txt"] });
+  assert.equal(app.click("book-import", importA), null);
+  const importB = app.node("book-import");
+  app.queue({ shelf: [], available: ["b.txt", "c.txt"] });
+  assert.deepEqual(app.click("book-import", importB), { action: "books_import", path: "b.txt" });
+}
+const busy = openBooks();
+const path = "Imports/a.epub";
+const candidateVersion = "00000000-0000-4000-8000-000000000001";
+const offer = { shelf: [], available: [path], epubVersions: { [path]: candidateVersion } };
+busy.message("state", offer);
+const importButton = busy.node("book-import");
+busy.queue({ ...offer, epubImportBusy: true });
+assert.equal(busy.click("book-import", importButton), null);
+busy.message("state", offer);
+assert.deepEqual(busy.click("book-import"), { action: "books_import", path, candidateVersion });
+console.log("PASS Import follows the displayed path and current availability");

@@ -1,5 +1,5 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
-import { createMemo, createSignal, Show } from "solid-js";
+import { createMemo, createSignal, flush, Show } from "solid-js";
 import { start, Heading, Action, theme } from "./app.tsx";
 import { ReadingSize, WorkList } from "./work-list.tsx";
 import { MediaFeedback, MediaImport, RemoveItem } from "./media-workspace.tsx";
@@ -401,6 +401,21 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     const note = selectedNote();
     if (note) request("books_export", { index: note.index });
   }
+  // The same bytes may be parsed as TXT or Markdown. Keep late shelf events
+  // tied to both the open publication and the row that was actually shown.
+  function shelfKey(entry: BookSummary) {
+    return JSON.stringify([publication(), entry.id, entry.context || entry.name]);
+  }
+  function openTarget() {
+    const entry = book();
+    return entry && shelfKey(entry);
+  }
+  function pickBook(entry: BookSummary, index: number) {
+    const key = shelfKey(entry);
+    flush();
+    const row = state().shelf[index];
+    if (row && shelfKey(row) === key) choose(row);
+  }
   function choose(entry: BookSummary) {
     openingSource = undefined;
     removal().cancel();
@@ -457,10 +472,10 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
             padding={12} radius={12} background={theme().group}>
             <Heading level={3}>Bookshelf</Heading>
             <Show when={shelf.count() > 1}>
-              <WorkList id="book" items={state().shelf} selected={book()}
+              <WorkList id="book" items={state().shelf} selected={book()} itemKey={shelfKey}
                 title={(entry: BookSummary) => entry.title || entry.name}
                 keywords={(entry: BookSummary) => [entry.author, entry.name].filter(part => part)}
-                placeholder="Title, author or filename" onPick={choose} />
+                placeholder="Title, author or filename" onPick={pickBook} />
             </Show>
             <Show when={book()}>
               <Show when={shelf.count() > 1}>
@@ -475,7 +490,14 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
                 <Show when={book()?.author}>
                   <label color={theme().muted} fontSize={14}>{book()?.author}</label>
                 </Show>
-                <Action id="book-select" primary onClick={() => openBook(book())}>Open book</Action>
+                <Show when={openTarget()} keyed>
+                  {target => (
+                    <Action id="book-select" primary onClick={() => {
+                      flush();
+                      if (openTarget() === target) openBook(book());
+                    }}>Open book</Action>
+                  )}
+                </Show>
                 <Show keyed when={book()?.missingCopy && book()?.id}>{id => (
                   <column gap={6}>
                     <label color={theme().muted}>Restore from the original Home file to keep your bookmarks.</label>
@@ -618,6 +640,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
           </label>
           <Show when={excerptCount() > 1 || (excerptCount() === 1 && !selectedNote())}>
             <WorkList id="excerpt" items={excerpts()} selected={selectedNote()}
+              itemKey={note => JSON.stringify([selectionScope()?.scope, note.index, note.key ?? note.revision])}
               title={(note) => note.title + " · " + note.passage}
               keywords={(note) => [note.chapter, note.text]}
               placeholder="Search excerpts" onPick={note => selectNote(note.index)} />

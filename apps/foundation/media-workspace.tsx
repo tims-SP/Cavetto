@@ -1,5 +1,5 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
-import { createMemo, createSignal, Show } from "solid-js";
+import { createMemo, createSignal, flush, Show } from "solid-js";
 import { Action, theme } from "./app.tsx";
 import { WorkList } from "./work-list.tsx";
 import { publicMediaReceipt, receiptText, type createImportCursor, type createRemoval } from "./media-selection.ts";
@@ -30,8 +30,13 @@ export function MediaImport(props: ImportProps) {
   const hint = () => props.available
     ? "All available " + props.id + "s " + (props.id === "video" ? "added." : "imported.")
     : "Open Files to add " + props.id + "s to your library.";
-  function choose(path: string) {
-    if (!choices().includes(path)) return;
+  function importFile(path: string) {
+    flush();
+    if (!browse() && props.candidates.item() === path) props.onImport?.();
+  }
+  function choose(path: string, index: number) {
+    flush();
+    if (choices()[index] !== path) return;
     props.candidates.pin(path);
     setBrowse(undefined);
   }
@@ -65,9 +70,11 @@ export function MediaImport(props: ImportProps) {
           <Action id={props.id + "-file-prev"} compact quiet onClick={() => props.candidates.move(-1)}>Previous file</Action>
           <Action id={props.id + "-file-next"} compact quiet onClick={() => props.candidates.move(1)}>Next file</Action>
         </Show>
-        <Show when={!browse() && props.candidates.item()}>
-          <Action id={props.id + "-import"} primary disabled={!props.onImport}
-            onClick={() => props.onImport?.()}>{title()}</Action>
+        <Show when={!browse() && props.candidates.item()} keyed>
+          {path => (
+            <Action id={props.id + "-import"} primary disabled={!props.onImport}
+              onClick={() => importFile(path)}>{title()}</Action>
+          )}
         </Show>
       </row>
       <Show when={browse()}>
@@ -76,7 +83,7 @@ export function MediaImport(props: ImportProps) {
             {exports().length ? "Choose a saved copy to import." : "No more saved copies to import."}
           </label>
         </Show>
-        <WorkList id={props.id + "-source"} items={choices()}
+        <WorkList id={props.id + "-source"} items={choices()} itemKey={path => path}
           selected={undefined} fullTitles title={path => path} placeholder={"Find " + props.id + " files in Home"}
           onPick={choose} />
       </Show>
