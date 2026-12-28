@@ -378,6 +378,46 @@ class LocalBatchTests(TestCase):
         self.assertEqual(again['names'], preview['names'])
         self.assertFalse(again['added'])
 
+    def test_refill_preserves_a_pending_proposal_while_its_original_field_installs(self):
+        import catalog_routes
+        from refill import Pipeline
+        from routing import Routing
+        self.add_unregistered()
+        self.rows.append(dict(self.rows[0], id='M1-CI'))
+        self.enterContext(patch('proposals.catalog', return_value=self.rows))
+        self.enterContext(patch('proposals.architecture_base', return_value='a'*40))
+        old = self.auto(3, apply=True, propose=True)
+        cold, other = old['fields']
+        self.assertEqual(old['proposals']['field'], cold)
+        proposal = old['proposals']['name']
+        self.registry.put(catalog_routes.plan('manual', self.registry.load(cold), ['M0-ONE']))
+        self.finish_field(other)
+        ready = {other}
+        self.enterContext(patch.object(frontier, 'installed', side_effect=lambda _, name: name in ready))
+        resumed = self.auto(2, apply=True, propose=True)
+        self.assertEqual(resumed['resuming'], [cold])
+        names = resumed['names']
+        manual = self.auto(1, triage=True, topics=['M0-ONE'], attached=names)
+        self.assertFalse(manual['names'])
+        self.assertNotIn('triage_deferred', manual)
+        review, = resumed['pending_reviews']
+        pool = Flow(self.db, review, self.rev, frontier.BASE, {'assess': Action(lambda _: Result({}))})
+        pool.add([Spec('read', 'assess')])
+        pool.run()
+        router = Pipeline(Routing(), 1, 1, [], resumed, workers=LIMIT, automatic=True, propose=True)
+        def tick():
+            return router.run(self.registry, names, self.registry.blocked(), discover=False, local_only=False)
+        with patch('refill.git', side_effect=self.git):
+            self.assertEqual(tick(), ((), {}))
+            self.assertEqual((router.status, router.remaining), ('awaiting', 1))
+            before = router.stamp(self.registry, names, self.registry.blocked())
+            ready.add(cold)
+            self.assertNotEqual(router.stamp(self.registry, names, self.registry.blocked()), before)
+            self.assertEqual(tick(), ((proposal,), {}))
+            self.assertEqual(router.reports[-1]['added'], [])
+            self.assertEqual((router.status, router.remaining), ('limit', 0))
+            self.assertEqual(tick(), ((), {}))
+
     def test_no_triage_on_a_paused_completed_or_partially_requested_route(self):
         self.add_unregistered()
         run = self.auto(2, triage=True, apply=True)

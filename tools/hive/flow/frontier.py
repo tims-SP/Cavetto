@@ -318,12 +318,16 @@ def add_observer(result, registry, kind, wanted, *, workers, apply, attached=())
     pending = set(registry.pending())
     # A refill belongs to the same foreground. It can share the checkout
     # of an already admitted open pair, but must not start a second restore.
+    restoring = {}
     for name in sorted(pending.intersection(attached)):
-        if not name.startswith('field-' + revision[:10] + '-') or not installed(I, name):
+        if not name.startswith('field-' + revision[:10] + '-'):
             continue
         field = registry.load(name)
         if (field.mode, field.revision, field.base) == ('test', revision, BASE):
-            parents[name] = field
+            if installed(I, name):
+                parents[name] = field
+            else:
+                restoring[name] = field
     for name in eligible(registry, SimpleNamespace(revision=revision, base=BASE)):
         if not installed(I, name):
             continue
@@ -342,10 +346,15 @@ def add_observer(result, registry, kind, wanted, *, workers, apply, attached=())
         result[kind + '_deferred'] = 'need an admitted or installed successful field'
         return
 
+    waiting = False
     for prior in known:
-        parent = parents.get(prior.observation)
+        parent = parents.get(prior.observation) or restoring.get(prior.observation)
         if (not parent or prior.name not in pending or not set(prior.topics) <= wanted
                 or prior.name != observer_name(kind, parent, prior.topics)):
+            continue
+        if prior.observation not in parents:
+            # Another installed field cannot replace this observer's pinned source.
+            waiting = True
             continue
         proposal = plan(prior.name, parent, prior.topics)
         if proposal.record() != prior.record():
@@ -356,6 +365,8 @@ def add_observer(result, registry, kind, wanted, *, workers, apply, attached=())
         # Manual declarations, pauses, failed and completed observations all
         # reserve their topics. None of them are proof of product acceptance.
         if not fresh:
+            if waiting:
+                result[kind + '_deferred'] = 'waiting for the original field checkout'
             return
         parent = next(iter(parents.values()))
         proposal = plan(observer_name(kind, parent, fresh), parent, fresh)
