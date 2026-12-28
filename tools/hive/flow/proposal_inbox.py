@@ -17,7 +17,7 @@ def require(ok):
         raise Halt('inconsistent proposal, review or field evidence')
 
 
-def baseline(c, revision, base, root):
+def baseline(c, revision, base, root, *, fields=None):
     """The borrowed checkout need not be the field which actually ran this case."""
     sql = """SELECT f.name, j.result FROM flow_run f JOIN flow_plan p USING(name)
         JOIN flow_node n ON n.run=f.name JOIN job j USING(id)
@@ -26,6 +26,8 @@ def baseline(c, revision, base, root):
     facts = defaultdict(list)
     failed = defaultdict(list)
     for name, raw in c.execute(sql, (revision, base)):
+        if fields is not None and name not in fields:
+            continue
         field = Registry.registered(c, name)
         require((field.revision, field.base) == (revision, base))
         result = json.loads(raw)
@@ -43,6 +45,31 @@ def baseline(c, revision, base, root):
             facts[(key, task, path)].append(dict(field=name, verdict=item['verdict'],
                                                 tests=item['tests'], skips=item['skips']))
     return facts, failed
+
+
+def passed_once(evidence):
+    return len(evidence) == 1 and evidence[0]['verdict'] == 'passed'
+
+
+def reusable_topics(db, revision, base, root, owners):
+    """An older checkout may be gone. Match every scoped case using its receipts."""
+    if not owners:
+        return set()
+    with snapshot(db, detached=True) as c:
+        if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_run'").fetchone():
+            return set()
+        try:
+            facts, failed = baseline(c, revision, base, root, fields=set().union(*owners.values()))
+        except (OSError, ValueError, KeyError, IndexError, TypeError):
+            # Reject historical reuse for this selection. Explicit inspection
+            # still reports the broken record and unrelated fields can run.
+            return set()
+    matches = defaultdict(list)
+    for key, _, _ in SCOPES:
+        task, _, path = CASES[key]
+        if task in owners:
+            matches[task].append(key not in failed and passed_once(facts.get((key, task, path), ())))
+    return {task for task, checks in matches.items() if all(checks)}
 
 
 def checked_answer(row, batch, key, seen, root):
@@ -118,7 +145,7 @@ def next_step(develop, review, evidence):
         return 'await-review'
     if review != 'exercise':
         return review
-    if len(evidence) != 1 or evidence[0]['verdict'] != 'passed':
+    if not passed_once(evidence):
         return 'verify-baseline'
     return 'exercise'
 

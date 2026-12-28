@@ -96,6 +96,40 @@ class ProposalInbox(TestCase):
     def inspect(self, case=None):
         return inbox.inspect_batch('dev', case, root=self.root, db=self.db)
 
+    def test_auto_borrows_a_checkout_only_with_matching_prior_cases(self):
+        import frontier
+        from ledger import snapshot, transition
+        # Use the same receipt fixture without an existing proposal reservation.
+        self.db = self.root / 'auto.db'
+        self.registry = Registry(self.db)
+        self.enterContext(patch.object(frontier, 'I', self.root))
+        self.enterContext(patch.object(frontier, 'git', side_effect=inbox.git))
+        self.enterContext(patch.object(frontier, 'installed', return_value=False))
+        def preview():
+            with snapshot(self.db) as c:
+                owners = frontier.occupied(c, self.revision, self.parent.base)
+            result = dict(revision=self.revision, reserved=owners, resuming=[], names=[],
+                          batches=[dict(topics=['M1-CI'], linux=False)])
+            frontier.add_observer(result, self.registry, 'proposals', {self.topic}, workers=1, apply=False)
+            return result
+        self.field('prior', revision='c'*40)
+        self.field('other', path='tools/tests/other.py')
+        self.assertFalse(preview()['names'])
+        self.field()
+        borrowed = preview()
+        self.assertEqual(borrowed['proposals']['topics'], [self.topic])
+        self.assertEqual(borrowed['proposals']['field'], borrowed['batches'][0]['field'])
+        # Every proposed case in the topic needs a match, not just the first.
+        extended = [*proposals.SCOPES, ('ts.board-document', 'src/other.ts', '文档')]
+        with patch.object(proposals, 'SCOPES', extended), patch.object(inbox, 'SCOPES', extended):
+            self.assertFalse(preview()['names'])
+        self.field('duplicate')
+        self.assertFalse(preview()['names'])
+        transition(self.db, 'duplicate', 'pause')
+        self.assertTrue(preview()['names'])
+        self.field('failed', verdict='failed')
+        self.assertFalse(preview()['names'])
+
     def test_borrowed_tree_does_not_imply_the_case_ran(self):
         self.drafts()
         self.assertEqual(self.inspect()['next_counts'], {'verify-baseline':1})

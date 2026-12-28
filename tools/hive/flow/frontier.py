@@ -328,6 +328,9 @@ def add_observer(result, registry, kind, wanted, *, workers, apply, attached=())
                 parents[name] = field
             else:
                 restoring[name] = field
+    # The checkout supplies source, not coverage. A different admitted field
+    # may be running the matching tests in this same foreground.
+    admitted = {topic for p in (*parents.values(), *restoring.values()) for topic in p.topics}
     for name in eligible(registry, SimpleNamespace(revision=revision, base=BASE)):
         if not installed(I, name):
             continue
@@ -364,6 +367,11 @@ def add_observer(result, registry, kind, wanted, *, workers, apply, attached=())
     else:
         # Manual declarations, pauses, failed and completed observations all
         # reserve their topics. None of them are proof of product acceptance.
+        if kind == 'proposals' and fresh:
+            from proposal_inbox import reusable_topics
+            prior = {t: result['reserved'][t] for t in fresh if t not in admitted and t in result['reserved']}
+            covered = admitted | reusable_topics(registry.db, revision, BASE, I, prior)
+            fresh = [topic for topic in fresh if topic in covered]
         if not fresh:
             if waiting:
                 result[kind + '_deferred'] = 'waiting for the original field checkout'

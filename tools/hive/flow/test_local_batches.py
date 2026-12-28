@@ -475,6 +475,68 @@ class LocalBatchTests(TestCase):
         self.enterContext(patch('catalog_routes.catalog', return_value=self.rows))
         self.enterContext(patch('catalog_routes.architecture_base', return_value='a'*40))
 
+    def test_auto_does_not_reserve_proposals_for_a_deferred_rust_field(self):
+        self.rows[:] = [dict(self.rows[0], id=t) for t in ('M1-SAVE', 'M2-SESSIONS')]
+        self.enterContext(patch('proposals.catalog', return_value=self.rows))
+        self.enterContext(patch('proposals.architecture_base', return_value='a'*40))
+        need = frontier.HEADROOM_MIB + frontier.CHECKOUT_MIB + frontier.checkout_mib(['M2-SESSIONS'])
+        with patch.object(frontier, 'workspace_space', return_value=need*frontier.MIB-1) as free:
+            preview = self.auto(2, propose=True)
+            self.assertEqual(preview['remaining'], ['M2-SESSIONS'])
+            self.assertEqual(preview['proposals']['topics'], ['M1-SAVE'])
+            self.assertFalse(self.registry.pending())
+            first = self.auto(2, propose=True, apply=True)
+            self.assertEqual(first['names'], preview['names'])
+            self.assertEqual(first['added'], first['names'])
+            self.assertFalse(self.auto(2, propose=True, apply=True, attached=first['names'])['names'])
+            free.return_value += 1
+            # A one-group refill admits the field first. A later refill may
+            # observe its active checkout without registering the field again.
+            later = self.auto(1, propose=True, apply=True, attached=first['names'])
+            self.assertEqual(later['batches'][0]['topics'], ['M2-SESSIONS'])
+            self.assertNotIn('proposals', later)
+            attached = first['names'] + later['names']
+            with patch.object(frontier, 'installed', side_effect=lambda _, n: n in later['fields']):
+                draft = self.auto(1, propose=True, apply=True, attached=attached)
+                self.assertEqual(draft['proposals']['topics'], ['M2-SESSIONS'])
+                self.assertEqual(draft['proposals']['field'], later['fields'][0])
+                self.assertEqual(draft['proposed'], {first['proposals']['name']: ['M1-SAVE']})
+                self.assertEqual(draft['added'], [draft['proposals']['name']])
+                self.assertFalse(self.auto(1, propose=True, apply=True, attached=attached+draft['names'])['names'])
+
+    def test_auto_requires_coverage_but_may_borrow_another_admitted_checkout(self):
+        self.rows[:] = [dict(self.rows[0], id=t) for t in ('M1-CI', 'M2-SESSIONS')]
+        self.enterContext(patch('proposals.catalog', return_value=self.rows))
+        self.enterContext(patch('proposals.architecture_base', return_value='a'*40))
+        free = (frontier.HEADROOM_MIB + frontier.CHECKOUT_MIB)*frontier.MIB
+        with patch.object(frontier, 'workspace_space', return_value=free):
+            first = self.auto(2, propose=True)
+            self.assertNotIn('proposals', first)
+            self.assertEqual(first['remaining'], ['M2-SESSIONS'])
+            self.assertEqual(first['names'], first['fields'] + first['reviews'])
+        both = self.auto(3, propose=True, apply=True)
+        self.assertEqual(both['proposals']['field'], first['fields'][0])
+        self.assertEqual(both['proposals']['topics'], ['M2-SESSIONS'])
+        self.assertEqual(self.registry.load(both['fields'][1]).topics, ['M2-SESSIONS'])
+        with patch.object(frontier, 'workspace_space', return_value=free):
+            resumed = self.auto(2, propose=True, apply=True)
+            self.assertEqual(resumed['deferred_space'], [both['fields'][1]])
+            self.assertTrue(resumed['proposals']['resuming'])
+            self.assertEqual(resumed['proposals']['name'], both['proposals']['name'])
+            self.assertFalse(resumed['added'])
+
+    def test_missing_prior_receipts_cannot_reserve_proposals_or_stop_other_fields(self):
+        self.rows[:] = [dict(self.rows[0], id=t) for t in ('M1-CI', 'M1-SAVE')]
+        self.enterContext(patch('proposals.catalog', return_value=self.rows))
+        self.enterContext(patch('proposals.architecture_base', return_value='a'*40))
+        prior = self.auto(1, apply=True, topics=['M1-SAVE'])
+        # The fixture supplies aggregate status only, without any case links.
+        self.finish_field(prior['fields'][0])
+        new = self.auto(2, propose=True, apply=True, attached=prior['names'])
+        self.assertNotIn('proposals', new)
+        self.assertEqual(new['batches'][0]['topics'], ['M1-CI'])
+        self.assertEqual(new['added'], new['fields'] + new['reviews'])
+
     def test_proposals_are_opt_in_and_reuse_the_verified_origin_without_duplicate_drafts(self):
         self.add_unregistered()
         self.enterContext(patch('proposals.catalog', return_value=self.rows))
