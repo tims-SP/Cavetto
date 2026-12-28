@@ -6,6 +6,7 @@ use cavetto_dev_host::{start_host_with_node_selection, BundleSource};
 use cavetto_rune_host_renderer::RuneUiBackend;
 use cavetto_scene_mutation::ui_backend::UiWindowSpec;
 use std::path::PathBuf;
+use std::process::ExitCode;
 use std::sync::Arc;
 
 #[derive(Parser, Clone)]
@@ -51,18 +52,21 @@ struct Args {
     height: f32,
 }
 
-fn main() {
+// Returning lets HostLifetime join the JS worker before SpiderMonkey's exit hook.
+fn main() -> ExitCode {
     let args = Args::parse();
-    let installed = args.installation.as_deref().map(|root| {
+    let installed = if let Some(root) = args.installation.as_deref() {
         let key = args.publisher_key.as_deref().expect("publisher key required");
         match cavetto_install::foundation::Session::begin(root, key) {
-            Ok(session) => std::sync::Arc::new(session),
+            Ok(session) => Some(Arc::new(session)),
             Err(error) => {
                 eprintln!("Cannot launch installation: {error}");
-                std::process::exit(1);
+                return ExitCode::FAILURE;
             }
         }
-    });
+    } else {
+        None
+    };
     let args = if let Some(session) = &installed {
         Args { profile: "release".into(), data_dir: Some(session.data_dir()), ..args }
     } else { args };
@@ -84,21 +88,23 @@ fn main() {
         }
     } else { source };
     let ui_backend = Arc::new(RuneUiBackend::new());
-    let init = start_host_with_node_selection(
+    let init = match start_host_with_node_selection(
         source,
         args.framework.clone(),
         args.profile.clone(),
         &data_dir,
         ui_backend,
         args.node_compat.as_deref(),
-    )
-    .unwrap_or_else(|err| {
-        eprintln!("Cannot start Cavetto: {err}");
-        if installed.as_ref().is_some_and(|s|s.needs_confirmation()) {
-            eprintln!("Trial not confirmed. Relaunch to recover the last active release, or stage a replacement.");
+    ) {
+        Ok(init) => init,
+        Err(err) => {
+            eprintln!("Cannot start Cavetto: {err}");
+            if installed.as_ref().is_some_and(|s| s.needs_confirmation()) {
+                eprintln!("Trial not confirmed. Relaunch to recover the last active release, or stage a replacement.");
+            }
+            return ExitCode::FAILURE;
         }
-        std::process::exit(1)
-    });
+    };
 
     #[cfg(feature = "control-server")]
     let _watch_reader = init.lifetime.watch.as_ref().filter(|_| args.control.enabled()).and_then(|watch| {
@@ -111,10 +117,13 @@ fn main() {
         }
     });
     #[cfg(feature = "control-server")]
-    let _control = args.control.attach(&init, &data_dir).unwrap_or_else(|err| {
-        eprintln!("Cannot attach control server: {err}");
-        std::process::exit(1)
-    });
+    let _control = match args.control.attach(&init, &data_dir) {
+        Ok(control) => control,
+        Err(err) => {
+            eprintln!("Cannot attach control server: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
 
     if let Some(session) = installed.filter(|s| s.needs_confirmation()) {
         let shared = init.shared.clone();
@@ -138,17 +147,21 @@ fn main() {
             }
         });
     }
-    init.ui_backend
-        .run_window(
-            UiWindowSpec {
-                title: "Cavetto".to_string(),
-                width_px: args.width,
-                height_px: args.height,
-                status_bar_dark: true,
-            },
-            init.shared,
-            Arc::new(init.js_tx),
-            init.wake_rx,
-        )
-        .unwrap_or_else(|error| { eprintln!("Cannot open Cavetto window: {error}"); std::process::exit(1) });
+    match init.ui_backend.run_window(
+        UiWindowSpec {
+            title: "Cavetto".to_string(),
+            width_px: args.width,
+            height_px: args.height,
+            status_bar_dark: true,
+        },
+        init.shared,
+        Arc::new(init.js_tx),
+        init.wake_rx,
+    ) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Cannot open Cavetto window: {error}");
+            ExitCode::FAILURE
+        }
+    }
 }
