@@ -225,10 +225,12 @@ impl Images {
             entries.retain(|id, _| keep.contains(id));
         }
         if missing.is_empty() {
-            // A clipped miss can put the view under pressure without
-            // leaving a visible hole. Reclaim once, then allow prefetch.
-            self.constrained.set(false);
-            self.recovery.set(None);
+            // A pending hit can still fail. If a clipped sibling takes its
+            // negative slot, the next layout will request the same decode
+            // again. Only a new visible miss may claim that slot.
+            let visible_only = entries.values().any(|e| e.pending || e.raster.is_none());
+            self.constrained.set(visible_only);
+            self.recovery.set(visible_only.then(Recovery::default));
             priority.clear();
             self.retry.set(false);
             return;

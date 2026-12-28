@@ -342,6 +342,57 @@ fn a_generation_change_drops_the_in_progress_recovery() {
 }
 
 #[test]
+fn clipped_prefetch_cannot_recycle_a_failed_visible_decode() {
+    for (healthy, clipped) in [
+        (MAX_IMAGES - 1, 0),
+        (MAX_IMAGES - 1, 1),
+        (MAX_IMAGES - 2, 2),
+    ] {
+        let bad = 3 + healthy as u64;
+        let last = bad + clipped;
+        let mut scene = gallery((last - 2) as usize, 2);
+        scene
+            .apply_batch(&[json!(["attr", bad, "src", header_only_png(2)])])
+            .unwrap();
+        let mut images = Images::new(Arc::new(|| {}));
+        for initial in [true, false] {
+            // Layout requests every sibling before the viewport clip is known.
+            for id in 3..=last {
+                drop(images.get(&scene, scene.node(id).unwrap()));
+            }
+            images.drawn(&scene, 3..=bad);
+            images.settle_offscreen();
+            assert_eq!(images.completed(), initial);
+            assert!(images.entries.borrow()[&bad].raster.is_none());
+        }
+
+        // The newly visible tail can still use a negative slot. No successful
+        // resident has left the viewport to make room for it.
+        if clipped != 0 {
+            settle_visible(&mut images, &scene, 3..=last);
+            let entries = images.entries.borrow();
+            assert_eq!(entries.len(), MAX_IMAGES);
+            assert!(!entries.contains_key(&bad));
+            assert!(entries
+                .values()
+                .all(|e| e.raster.as_ref().unwrap().0.is_ready()));
+            drop(entries);
+            settle_visible(&mut images, &scene, 3..=bad);
+            assert!(images.entries.borrow()[&bad].raster.is_none());
+        }
+        scene
+            .apply_batch(&[json!(["attr", bad, "src", row_source(17, 3)])])
+            .unwrap();
+        images.sync(&scene, false);
+        settle_visible(&mut images, &scene, 3..=bad);
+        assert_eq!(
+            images.entries.borrow()[&bad].raster.as_ref().unwrap().1,
+            [3, 3]
+        );
+    }
+}
+
+#[test]
 fn exhausted_failures_settle_and_release_the_slot_when_the_view_changes() {
     let (mut scene, mut images, target) = failed_gallery(MAX_IMAGES + 1);
     settle_visible(&mut images, &scene, 3..target);
@@ -568,8 +619,7 @@ fn clipped_siblings_do_not_starve_a_visible_snapshot() {
     assert_eq!(pixel(&pixels), &[234, 18, 0, 255]);
 }
 
-#[test]
-fn snapshot_waits_for_a_visible_replacement_after_a_decode_error() {
+fn failed_snapshot_scene() -> Scene {
     let mut batch = vec![
         json!(["create", 1, "fragment", "", ""]),
         json!(["create", 2, "element", "panel", ""]),
@@ -600,6 +650,32 @@ fn snapshot_waits_for_a_visible_replacement_after_a_decode_error() {
     }
     let mut scene = Scene::default();
     scene.apply_batch(&batch).unwrap();
+    scene
+}
+
+#[test]
+fn snapshot_waits_for_a_visible_replacement_after_a_decode_error() {
+    let scene = failed_snapshot_scene();
+    let png = capture::render(&scene, 160, 112, 1.).unwrap();
+    let (_, _, pixels) =
+        futures_lite::future::block_on(rune::image::decode_rgba_scaled(png, 160, LIMITS)).unwrap();
+    assert_eq!(pixel(&pixels), &[234, 18, 12, 255]);
+}
+
+#[test]
+fn clipped_tail_after_a_visible_decode_failure_allows_capture() {
+    let mut scene = failed_snapshot_scene();
+    let bad = 3 + MAX_IMAGES as u64 - 1;
+    let clipped = bad + 2;
+    scene
+        .apply_batch(&[
+            json!(["remove", 2, bad + 1]),
+            json!(["attr", clipped, "left", 170]),
+            json!(["attr", 3, "left", 0]),
+            json!(["attr", 3, "width", 24]),
+            json!(["attr", 3, "height", 24]),
+        ])
+        .unwrap();
     let png = capture::render(&scene, 160, 112, 1.).unwrap();
     let (_, _, pixels) =
         futures_lite::future::block_on(rune::image::decode_rgba_scaled(png, 160, LIMITS)).unwrap();
