@@ -229,16 +229,15 @@ def _read_catalog(repo,sha):
     tasks.sort(key=lambda v:(v['ready']!='ready',-v['risk'],-len(v['unlocks']),-v['critical'],-v['downstream'],v['id']))
     return tasks,sha,index,raw['features']
 
-def batch_plan(*,ready=False):
+def batch_plan(*,ready=False,since=None):
     """Project a single pinned plan, without changing the catalog rows used by execution."""
     from field_suite import CASES
     tasks,revision,index,features=_read_catalog(N,None)
-    from development import ready_topics, available
-    units,issues=defaultdict(dict),{}
-    if ready_topics(tasks):
-        groups,issues=available(revision,tasks)
-        for unit,(owner,goal,files) in groups.items():
-            units[owner][unit]=dict(goal=goal,paths=files)
+    from development import ready_topics, available, changed
+    units=defaultdict(dict)
+    groups,issues=available(revision,tasks) if ready_topics(tasks) else ({},{})
+    for unit,(owner,goal,files) in changed(groups,revision,tasks,since).items():
+        units[owner][unit]=dict(goal=goal,paths=files)
     by_feature={f['id']:f for f in features}
     topics={t['id'] for t in tasks if not ready or t['ready']=='ready'}
     # Registration is not a result or a platform check. Only advertise a
@@ -274,7 +273,9 @@ def batch_plan(*,ready=False):
         if key in issues:batch['implementation_issues'][key]=issues[key]
         if key in registered:batch['regressions'][key]=registered[key]
         else:batch['missing_regressions'].append(key)
-    return dict(revision=revision,task_count=len(topics),batches=list(groups.values()))
+    result=dict(revision=revision,task_count=len(topics),batches=list(groups.values()))
+    if since is not None:result['since']=since
+    return result
 
 def evidence(c,key):
     item=c.execute("""SELECT n.*,r.revision,r.base,j.result,j.state,j.attempt,j.role,b.attempts
@@ -425,6 +426,7 @@ def unstarted_development(c, run=None):
         if revision is not None and (revision,base,state) != (plan.revision,plan.base,'open'):
             continue
         result[name] = dict(revision=plan.revision, topics=plan.topics)
+        if plan.since is not None:result[name]['since']=plan.since
     return result
 
 

@@ -199,8 +199,11 @@ def implementation(batch, run, pairs, blocked, current, case, *, drafts=False):
         items.sort(key=lambda item: (-item['risk'], item['task'], item['case']))
     if active:
         clean(batch.revision)
-    return dict(name=batch.name, revision=batch.revision, mode=batch.mode, state=run['state'],
-                current=current, next_counts=dict(Counter(r['next'] for r in items)), items=items)
+    result = dict(name=batch.name, revision=batch.revision, mode=batch.mode, state=run['state'],
+                  current=current, next_counts=dict(Counter(r['next'] for r in items)), items=items)
+    if batch.since is not None:
+        result['since'] = batch.since
+    return result
 
 
 def _inspect(c, name, case, root, *, drafts=False):

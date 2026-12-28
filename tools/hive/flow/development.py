@@ -71,22 +71,64 @@ def available(revision, rows, requested=()):
     return {k:v for k,v in groups.items() if v[0] not in issues}, issues
 
 
-def plan(name, revision, topics):
+def changed(groups, revision, rows, since):
+    """Filter work by registered inputs only. Prior results never carry over."""
+    if since is None:
+        return groups
+    if not isinstance(since, str) or not re.fullmatch('[a-f0-9]{40}', since):
+        raise Halt('expected the full implementation comparison commit')
+    try:
+        if git(N, 'merge-base', revision, since) != since:
+            raise Halt('implementation comparison must be an ancestor')
+        paths = set(git(N, 'diff', '--no-ext-diff', '--no-textconv', '--no-renames',
+                        '--name-only', '-z', since, revision, '--').split('\0'))
+    except RuntimeError as exc:
+        raise Halt('cannot read implementation comparison') from exc
+    # Never import a historical registry. If its definitions changed, keep the whole scope.
+    if 'tools/hive/flow/proposal_scopes.py' in paths or not groups:
+        return groups
+    prior = catalog(N, since) if 'docs/product/catalog.json' in paths else rows
+    old = {r['id']: r for r in prior}
+    current = {r['id']: r for r in rows}
+    previous = available(since, prior)[0] if ready_topics(prior) else {}
+    specs = any(path.startswith('docs/specs/') for path in paths)
+    before = linked_contracts(since, groups) if specs else {}
+    after = linked_contracts(revision, groups) if specs else {}
+    neighbors = {k: g for k, g in groups.items() if any(p in paths for p, _ in CALLERS.get(k, ()))}
+    left, right = caller_text(since, neighbors), caller_text(revision, neighbors)
+
+    def affected(key, group):
+        topic, _, files = group
+        if key not in previous or paths.intersection(files) or old[topic] != current[topic]:
+            return True
+        if before.get(key) != after.get(key):
+            return True
+        return any(excerpt(left.get(path, ''), anchor) != excerpt(right.get(path, ''), anchor)
+                   for path, anchor in CALLERS.get(key, ()) if path in paths)
+
+    return {key: group for key, group in groups.items() if affected(key, group)}
+
+
+def plan(name, revision, topics, *, since=None):
     import engine
     import investigate
     import proposals
     snapshot(revision)
-    groups, issues = available(revision, catalog(N, revision), topics)
+    rows = catalog(N, revision)
+    groups, issues = available(revision, rows, topics)
     if not groups:
         raise Halt(next(iter(issues.values())))
+    groups = changed(groups, revision, rows, since)
+    if not groups:
+        raise Halt('no changed implementation inputs')
     scripts = [Path(f).read_text() for f in (__file__, engine.__file__, investigate.__file__, proposals.__file__)]
     callers = {key: CALLERS[key] for key in groups if key in CALLERS}
-    contract = identity([scripts, CONTRACT, groups, callers, architecture_base(revision, BASE)])
-    return Plan(name, revision, 'develop', topics=sorted({g[0] for g in groups.values()}), contract=contract)
+    contract = identity([scripts, CONTRACT, groups, callers, architecture_base(revision, BASE), since])
+    return Plan(name, revision, 'develop', topics=sorted({g[0] for g in groups.values()}), contract=contract, since=since)
 
 
 def resolve(p):
-    if not p.topics or plan(p.name, p.revision, p.topics).record() != p.record():
+    if not p.topics or plan(p.name, p.revision, p.topics, since=p.since).record() != p.record():
         raise Halt('implementation scope or baseline changed')
 
 
@@ -140,7 +182,7 @@ def excerpt(text, anchor):
 def context(p):
     rows = {r['id']: r for r in catalog(N, p.revision)}
     jobs = {}
-    groups = selected(rows.values(), p.topics)
+    groups = changed(selected(rows.values(), p.topics), p.revision, rows.values(), p.since)
     contracts = linked_contracts(p.revision, groups)
     callers = caller_text(p.revision, groups)
     for key, (topic, goal, paths) in groups.items():

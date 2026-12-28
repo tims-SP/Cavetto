@@ -129,6 +129,67 @@ class ImplementationTests(TestCase):
             self.assertNotIn('x' * 100, job[2])
             self.assertEqual(job[-1], self.sources)
 
+    def test_incremental_units_are_frozen_and_never_inherit_previous_results(self):
+        self.groups[:] = [('A','list','列表',('app/list.ts',)), ('A','keep','不变',('app/current.ts',))]
+        path = self.repo/'app/list.ts'
+        path.write_text('const value = 3;\n')
+        self.git('commit','-qam','change only the list')
+        head = self.git('rev-parse','HEAD')
+        batch = dev.plan('delta',head,['A'],since=self.rev)
+        self.registry.put(batch)
+        stored = self.registry.load('delta')
+        self.assertEqual(stored.since, self.rev)
+        dev.resolve(stored)
+        self.assertEqual(list(dev.context(stored)), ['list'])
+        self.assertEqual(set(dev.context(dev.plan('full',head,['A']))), {'list','keep'})
+        self.assertNotIn('since', json.loads(self.batch.record()))
+        with self.assertRaises(Halt):
+            dev.resolve(replace(stored,since=None))
+        with self.assertRaises(ValueError):
+            Plan('regression',head,since=self.rev).record()
+        with patch('field_intake.preflight') as prepare:
+            flow = dev.Development(stored,self.registry).flow
+            self.assertEqual(flow.states(), {'list':'ready'})
+            self.assertEqual(prepare.call_args.args[-1], {'app/list.ts'})
+        report = inspect_batch('delta',db=self.db,root=self.root)
+        self.assertEqual(report['since'], self.rev)
+        self.assertEqual(report['next_counts'], {'await-developer':1})
+        with patch('cli.declare') as declare, patch('cli.N',self.repo):
+            for args in (['queue','new','--since',self.rev], ['plan','--since',self.rev],
+                         ['queue','new','--develop','--since',head]):
+                with self.assertRaises(Halt):
+                    cli.main(args)
+            declare.assert_not_called()
+        for since in ('', 'HEAD', self.rev[:9], 'e'*40, head):
+            with self.subTest(since=since), self.assertRaises(Halt):
+                dev.plan('empty',head,[],since=since)
+        self.git('checkout','-q','--detach',self.rev)
+        with self.assertRaisesRegex(Halt,'ancestor'):
+            dev.plan('reverse',self.rev,[],since=head)
+
+    def test_incremental_comparison_uses_linked_specs_and_pinned_caller_fragments(self):
+        self.groups[:] = [('A','list','列表',('app/list.ts',)), ('A','keep','选中',('app/current.ts',))]
+        self.enterContext(patch.object(dev,'CALLERS',{'list':(('app/other.ts','function read('),)}))
+        def update(path, text):
+            file = self.repo/path
+            file.parent.mkdir(parents=True,exist_ok=True)
+            file.write_text(text)
+            self.git('add',path)
+            self.git('commit','-qm',path)
+            return self.git('rev-parse','HEAD')
+        caller = 'function read() {\n  return 1\n}\n'
+        first = update('app/other.ts',caller)
+        self.assertEqual(list(dev.context(dev.plan('caller',first,[],since=self.rev))),['list'])
+        second = update('app/other.ts',caller+'// unrelated\n')
+        with self.assertRaisesRegex(Halt,'no changed'):
+            dev.plan('skip',second,[],since=first)
+        linked = update('docs/specs/input.md','[选择](../../app/current.ts)\n')
+        self.assertEqual(list(dev.context(dev.plan('spec',linked,[],since=second))),['keep'])
+        removed = update('docs/specs/input.md','[别处](../../app/other.ts)\n')
+        self.assertEqual(list(dev.context(dev.plan('spec2',removed,[],since=linked))),['keep'])
+        registry = update('tools/hive/flow/proposal_scopes.py','raise AssertionError\n')
+        self.assertEqual(set(dev.context(dev.plan('whole',registry,[],since=removed))),{'list','keep'})
+
     def test_selection_waits_for_dependencies_and_respects_source_ownership(self):
         for ready, status in [('dependencies','部分完成'),('environment','部分完成'),
                               ('ready','待验证'),('ready','验收失败'),('ready','待分析')]:

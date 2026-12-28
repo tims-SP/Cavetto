@@ -34,6 +34,9 @@ def automatic_options(args,groups):
                 triage=args.triage,propose=args.propose,local_ready=args.local_ready,cargo_first=args.cargo_first,
                 group_proposals=args.group_proposals)
 
+def comparison(parser):
+    parser.add_argument('--since',metavar='COMMIT',help='按祖先提交的完整编号筛选有输入变化的实施组，保留当前版验收范围')
+
 def parser():
     p=argparse.ArgumentParser(prog='hive flow',description='Cavetto 本地调度与验收，前台按需运行')
     sub=p.add_subparsers(dest='action')
@@ -45,6 +48,7 @@ def parser():
     s.add_argument('--run', action='append', default=[], help='只统计指定的同版批次，可重复指定')
     s.add_argument('--json',action='store_true')
     s=command('plan','按风险、可解除阻塞数以及关键路径查看待办')
+    comparison(s)
     s.add_argument('--batches',action='store_true',help='按功能、风险、工作性质和前置条件汇总交接，不派工')
     s.add_argument('--ready',action='store_true')
     s.add_argument('--json',action='store_true')
@@ -90,6 +94,7 @@ def parser():
             s.add_argument('--topic',action='append',default=[],metavar='M1-SAVE')
             variant=s.add_mutually_exclusive_group()
             if key=='queue':
+                comparison(s)
                 variant.add_argument('--develop',action='store_true',
                     help='按生产模块连续实施。默认选全部已注册就绪范围，可用 --topic 限定；用 live 执行')
             variant.add_argument('--focus',action='store_true',help='只使用本机注册的独立研判任务集')
@@ -141,6 +146,7 @@ def status(a):
 def print_batches(plan):
     labels={'diagnose':'验收排错','verify':'集中验证','analyze':'确认不确定性','implement':'业务实施'}
     print('提交',plan['revision'],'共',len(plan['batches']),'批',plan['task_count'],'项，回归入口不代表验收通过')
+    if 'since' in plan:print('实施范围对照',plan['since'])
     for i,b in enumerate(plan['batches'],1):
         state={'ready':'可启动','dependencies':'待前置','environment':'缺平台'}[b['ready']]
         if b['ready']=='dependencies' and b['environment']:state+='、缺平台'
@@ -190,8 +196,9 @@ def main(args=None):
         else:print(throughput.render(data))
         return 0
     if a.action=='plan':
+        if a.since is not None and not a.batches:raise Halt('--since requires plan --batches')
         if a.batches:
-            batches=batch_plan(ready=a.ready)
+            batches=batch_plan(ready=a.ready,since=a.since)
             if a.json:display(batches)
             else:print_batches(batches)
             return 0
@@ -268,13 +275,16 @@ def main(args=None):
     if getattr(a,'seconds',None) is not None and not 0<a.seconds<=86400:raise Halt('invalid duration')
     names=[]
     if a.action in ('queue','run'):
+        if getattr(a,'since',None) is not None and not a.develop:raise Halt('--since requires queue --develop')
         if getattr(a,'develop',False):
             if a.workers is not None or a.linux or a.after or a.with_focus or a.revision:
-                raise Halt('--develop uses current production sources and optional --topic only')
+                raise Halt('--develop uses current production sources with optional --topic and --since')
             from development import plan
-            p=plan(a.name,git(N,'rev-parse','HEAD'),a.topic)
+            p=plan(a.name,git(N,'rev-parse','HEAD'),a.topic,since=a.since)
             declare(p)
-            display(dict(queued=[p.name],revision=p.revision,topics=p.topics,waiting=Registry().blocked()))
+            result=dict(queued=[p.name],revision=p.revision,topics=p.topics,waiting=Registry().blocked())
+            if p.since is not None:result['since']=p.since
+            display(result)
             return 0
         if a.workers is not None and any((a.contrast,a.focus,a.delivery,a.assess,a.host,a.manager,a.routes)):
             raise Halt('--workers is only available for local regression batches')

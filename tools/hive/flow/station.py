@@ -35,8 +35,11 @@ class Plan:
     contract:str=''
     observation:str=''
     workers:int|None=None
+    since:str|None=None
 
     def record(self):
+        if self.since is not None and (self.mode!='develop' or not isinstance(self.since,str) or not re.fullmatch('[0-9a-f]{40}',self.since)):
+            raise ValueError('expected an implementation comparison commit')
         if self.workers is not None and (self.mode!='test' or type(self.workers) is not int or not 1<=self.workers<=LIMIT):
             raise ValueError(f'expected 1..{LIMIT} local field workers')
         if len(label(self.name))>54:raise ValueError('name too long')
@@ -65,6 +68,7 @@ class Plan:
             raise ValueError('invalid batch dependency')
         value=dict(asdict(self),topics=sorted(set(self.topics)),after=sorted(set(self.after)))
         if self.workers is None:value.pop('workers')
+        if self.since is None:value.pop('since')
         if not value['after']:value.pop('after')
         if not value['contract']:value.pop('contract')
         if not value['observation']:value.pop('observation')
