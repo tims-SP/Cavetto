@@ -2,7 +2,7 @@
 import argparse,sys,subprocess as sp,os,json,sqlite3,time,contextlib
 from collections import Counter
 from graph import I,LIMIT,Halt,label,encode
-from ledger import report,transition,catalog,DB,snapshot
+from ledger import report,transition,catalog,batch_plan,DB,snapshot
 from station import Plan,Registry,Station,declare,inspect_task,audit_proofs
 from agents import git,N
 from investigate import BASE
@@ -45,6 +45,7 @@ def parser():
     s.add_argument('--run', action='append', default=[], help='只统计指定的同版批次，可重复指定')
     s.add_argument('--json',action='store_true')
     s=command('plan','按风险、可解除阻塞数以及关键路径查看待办')
+    s.add_argument('--batches',action='store_true',help='按功能、风险、工作性质和前置条件汇总交接，不派工')
     s.add_argument('--ready',action='store_true')
     s.add_argument('--json',action='store_true')
     command('show','查看单个任务的依据、依赖和尝试记录').add_argument('task')
@@ -129,6 +130,25 @@ def status(a):
         if row.get('supplement'):print('  已由同版补验',row['supplement'])
         if row['review_changes']:print('  分片建议复查',row['review_changes'])
 
+def print_batches(plan):
+    labels={'diagnose':'验收排错','verify':'集中验证','analyze':'确认不确定性','implement':'业务实施'}
+    print('提交',plan['revision'],'共',len(plan['batches']),'批',plan['task_count'],'项，回归入口不代表验收通过')
+    for i,b in enumerate(plan['batches'],1):
+        state={'ready':'可启动','dependencies':'待前置','environment':'缺平台'}[b['ready']]
+        if b['ready']=='dependencies' and b['environment']:state+='、缺平台'
+        print(f"{i}.",state,labels[b['work']],b['domain'],b['feature'],b['title'],'风险',b['risk'])
+        if b['blocked_by']:print('   等待',*b['blocked_by'])
+        if b['contracts']:print('   接口',*b['contracts'])
+        if b['spec_path']:print('   规范',b['spec_path'])
+        for t in b['tasks']:
+            print('  #'+str(t['rank']),t['id'],t['title'],t['priority'],t['status'],t['platforms'],t['source'])
+            print('    价值',t['value'],'要求',t['contract'])
+            print('    验收',t['acceptance'])
+            print('    下一步',t['next'],'限制',t['limits'])
+            print('    关键路径',t['critical'],'下游',t['downstream'],'可解除',*(t['unlocks'] or ['无']))
+        if b['regressions']:print('   回归主题',*(f'{k}（{len(v)}）' for k,v in b['regressions'].items()))
+        if b['missing_regressions']:print('   缺少回归入口',*b['missing_regressions'])
+
 def main(args=None):
     args=sys.argv[1:] if args is None else args
     if args and args[0]=='live':
@@ -160,6 +180,11 @@ def main(args=None):
         else:print(throughput.render(data))
         return 0
     if a.action=='plan':
+        if a.batches:
+            batches=batch_plan(ready=a.ready)
+            if a.json:display(batches)
+            else:print_batches(batches)
+            return 0
         items=[t for t in catalog() if not a.ready or t['ready']=='ready']
         if a.json:display(items)
         else:

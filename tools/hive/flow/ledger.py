@@ -163,6 +163,9 @@ def risk(task):
     return severity
 
 def catalog(repo=N,sha=None):
+    return _read_catalog(repo,sha)[0]
+
+def _read_catalog(repo,sha):
     sha=sha or git(repo,'rev-parse','HEAD')
     if not re.fullmatch('[0-9a-f]{40}',sha):raise ValueError('use a pinned revision')
     raw=json.loads(git(repo,'show',sha+':docs/product/catalog.json'))
@@ -187,7 +190,46 @@ def catalog(repo=N,sha=None):
                     acceptance=meta['acceptance'],scope=meta['feature'],platforms=meta['platforms'],
                     contract=meta['requirement'],decisions=meta.get('decisions',[]))
     tasks.sort(key=lambda v:(v['ready']!='ready',-v['risk'],-len(v['unlocks']),-v['critical'],-v['downstream'],v['id']))
-    return tasks
+    return tasks,sha,index,raw['features']
+
+def batch_plan(*,ready=False):
+    """Project a single pinned plan, without changing the catalog rows used by execution."""
+    from field_suite import CASES
+    tasks,revision,index,features=_read_catalog(N,None)
+    by_feature={f['id']:f for f in features}
+    topics={t['id'] for t in tasks if not ready or t['ready']=='ready'}
+    # Registration is not a result or a platform check. Only advertise a
+    # registered case if the pinned tree actually contains its source.
+    paths=sorted({path for owner,_,path in CASES.values() if owner in topics})
+    tracked=set(git(N,'ls-tree','-r','--name-only',revision,'--',*paths).splitlines()) if paths else set()
+    registered=defaultdict(list)
+    for case,(owner,_,path) in sorted(CASES.items()):
+        if owner in topics and path in tracked:
+            registered[owner].append(case)
+
+    kinds={'验收失败':'diagnose','待验证':'verify','待分析':'analyze'}
+    groups={}
+    # The first ranked member orders the batch. Keep the individual ranks
+    # so an interleaved feature never appears to have gained priority.
+    for order,t in enumerate(tasks,1):
+        key=t['id']
+        if key not in topics:continue
+        f=by_feature[t['feature']]
+        work=kinds.get(t['status'],'implement')
+        environment=t['status']=='已阻塞'
+        group=(t['feature'],work,t['risk'],t['ready'],environment,tuple(t['blocked_by']))
+        if group not in groups:
+            groups[group]=dict(feature=f['id'],title=f['title'],domain=f['domain'],contracts=f['contracts'],
+                               spec_path=f.get('spec_path'),work=work,risk=t['risk'],ready=t['ready'],
+                               environment=environment,blocked_by=t['blocked_by'],
+                               regressions={},missing_regressions=[],tasks=[])
+        batch=groups[group]
+        meta=index[key]
+        batch['tasks'].append(dict(t,rank=order,source=meta['source'],value=meta['value'],limits=meta['limits'],
+                                   dependencies=meta['dependencies']))
+        if key in registered:batch['regressions'][key]=registered[key]
+        else:batch['missing_regressions'].append(key)
+    return dict(revision=revision,task_count=len(topics),batches=list(groups.values()))
 
 def evidence(c,key):
     item=c.execute("""SELECT n.*,r.revision,r.base,j.result,j.state,j.attempt,j.role,b.attempts
