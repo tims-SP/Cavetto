@@ -66,6 +66,7 @@ function browserDecoder(canvas, sink) {
   const video = document.createElement("video");
   const lifetime = new AbortController();
   let url, callback, presented = 0;
+  let missedDuringSeek = false;
   video.disableRemotePlayback = true;
   video.disablePictureInPicture = true;
   video.playsInline = true;
@@ -100,7 +101,10 @@ function browserDecoder(canvas, sink) {
   }
   function draw(_, metadata) {
     callback = null;
-    if (metadata.presentedFrames && !video.paused) paint(metadata.mediaTime);
+    if (metadata.presentedFrames && !video.paused) {
+      missedDuringSeek = video.seeking;
+      if (!missedDuringSeek) paint(metadata.mediaTime);
+    }
     if (!video.paused && !video.ended) observe();
   }
   const listen = (name, fn) => video.addEventListener(name, event => {
@@ -108,10 +112,12 @@ function browserDecoder(canvas, sink) {
   }, {signal:lifetime.signal});
   listen("playing", observe);
   listen("seeked", () => {
-    // No compositor callback is guaranteed for a paused element. seeked
-    // with HAVE_CURRENT_DATA grants a decoded frame to drawImage().
-    if (video.paused && !video.ended) paint(video.currentTime);
-    else observe();
+    // A paused element may not get a callback. During playback the target
+    // callback may arrive before the picture is readable. Use the element's
+    // current frame and clock once seeked, never the skipped metadata.
+    if (!video.ended && (video.paused || missedDuringSeek)) paint(video.currentTime);
+    missedDuringSeek = false;
+    if (!video.paused && !video.ended) observe();
   });
   listen("pause", () => {
     if (video.paused && !video.ended) sink.paused(Math.round(video.currentTime * US));
@@ -131,8 +137,10 @@ function browserDecoder(canvas, sink) {
         });
         video.src = url;
       }
-      await video.play();
+      // The first picture can reach the compositor before play() resolves,
+      // including the picture at a restored position.
       observe();
+      await video.play();
     },
     pause:() => video.pause(),
     seek(seconds) {

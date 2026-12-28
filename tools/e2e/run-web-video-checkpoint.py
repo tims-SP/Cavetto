@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from package_web import MODULES
 
 SETUP = """
-async engine => {
+async ({engine, offset}) => {
   const {createBrowserPlayer} = await import("/platforms/web/cavetto-video.js");
   const {openLibrary} = await import("/platforms/web/cavetto-foundation.js");
   const library = await openLibrary("checkpoint");
@@ -28,14 +28,20 @@ async engine => {
   const bounds = {x:0, y:64, width:320, height:180, coordinateSpace:"window-logical"};
   const slot = {bounds, clip:bounds, surface:7, surfaceId:"video-output", node:7 * 2**32 + 1};
   const media = {
-    supported:true, report() {},
+    supported:true,
+    report({phase, position, presented}) {
+      if (offset === null || phase !== "playing" || window.first) return;
+      const canvas = document.querySelector("canvas[data-cavetto-video]");
+      const [red, green, blue] = canvas.getContext("2d").getImageData(4, 4, 1, 1).data;
+      window.first = {position, presented, rgb:[red, green, blue]};
+    },
     frame:() => ({snapshot:{generation:1, mediaSlots:[slot]}, canvas:{left:0, top:0}}),
   };
   const player = createBrowserPlayer({media, engine, owner:7, wake() {},
     open:item => library.homeBlob(item.path, bytes.byteLength)});
   window.player = player;
   const play = event =>
-    player.start({id:"movie", path}, 0, null, () => event.isTrusted && navigator.userActivation.isActive);
+    player.start({id:"movie", path}, offset ?? 0, null, () => event.isTrusted && navigator.userActivation.isActive);
   document.querySelector("button").onclick = event => {
     if (!player.active) return play(event);
     player.seek(2);
@@ -59,7 +65,7 @@ RACE = """
 """
 
 
-def check(browser, engine, fixture):
+def player_page(browser, engine, fixture, offset=None):
     def serve(route):
         path = route.request.url.removeprefix("http://127.0.0.1:18876/")
         if not path:
@@ -77,7 +83,35 @@ def check(browser, engine, fixture):
     page = browser.new_page()
     page.route("**/*", serve)
     page.goto("http://127.0.0.1:18876/")
-    page.evaluate(SETUP, engine)
+    page.evaluate(SETUP, dict(engine=engine, offset=offset))
+    return page
+
+
+def check_open(browser, engine, fixture):
+    # The next picture is green in both cases. A late observer misses the
+    # red opening picture or the blue one at the saved position.
+    for offset in (0, 10):
+        page = player_page(browser, engine, fixture, offset)
+        page.get_by_role("button").click()
+        presented = 0
+        for target in (offset, 10 - offset, offset):
+            if presented:
+                page.evaluate("target => { window.first = null; player.seek(target); }", target)
+            page.wait_for_function("window.first || !player.active")
+            first = page.evaluate("window.first")
+            print(engine, json.dumps(dict(offset=offset, target=target, first=first)), flush=True)
+            assert first and (first["presented"] > presented if presented else first["presented"] == 1), first
+            # A seeked event can report a running clock just past the frame PTS.
+            assert abs(first["position"] - target) < .35, first
+            channel = 2 if target else 0
+            rgb = first["rgb"]
+            assert rgb[channel] > 200 and sum(rgb) - rgb[channel] < 50, first
+            presented = first["presented"]
+        page.close()
+
+
+def check(browser, engine, fixture):
+    page = player_page(browser, engine, fixture)
     play = page.get_by_role("button")
     play.click()
     page.wait_for_function("player.state.playing")
@@ -114,10 +148,18 @@ def main():
         clip = Path(directory) / "clock.webm"
         subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=20",
                         "-t", "8", "-c:v", "libvpx-vp9", "-speed", "8", str(clip)], check=True)
+        sparse = Path(directory) / "sparse.webm"
+        colors = ("color=c=lime:s=160x90:r=1:d=16,"
+                  "drawbox=c=red:t=fill:enable='eq(n,0)',drawbox=c=blue:t=fill:enable='eq(n,10)'")
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", colors,
+                        "-c:v", "libvpx-vp9", "-speed", "8", str(sparse)], check=True)
         browser = playwright.chromium.launch(executable_path=args.executable)
         check(browser, "browser", clip)
         if args.static:
             check(browser, "static", clip)
+        check_open(browser, "browser", sparse)
+        if args.static:
+            check_open(browser, "static", sparse)
         browser.close()
 
 
