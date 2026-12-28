@@ -25,6 +25,7 @@ def cases():
         'preview_startup_state': 'M2-BOOT', 'project_sdk': 'M1-REMOUNT',
         'project_sources': 'M1-REMOUNT', 'project_sessions': 'M2-SESSIONS',
         'blur_archive': 'M1-CPU-BLUR', 'compositor_scroll': 'M1-SCROLL',
+        'web_nested_scroll': 'M1-SCROLL',
         'books_removal': 'M1-SELECTION',
     }
     out = {key: (topic, 'unittest', f'tools/tests/test_{key}.py') for key, topic in modules.items()}

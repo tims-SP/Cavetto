@@ -21,7 +21,7 @@ class FieldWorkers(TestCase):
     def test_offline_receipt_modules_have_one_local_case_and_no_proposal(self):
         from proposal_scopes import SCOPES
         for topic, key in (('M1-REMOUNT', 'project_sdk'), ('M1-SAVE', 'linux_save_revocation'),
-                           ('M2-BOOT', 'preview_startup_state')):
+                           ('M2-BOOT', 'preview_startup_state'), ('M1-SCROLL', 'web_nested_scroll')):
             with self.subTest(case=key):
                 path = f'tools/tests/test_{key}.py'
                 self.assertEqual(field_suite.select([topic]).get(key), (topic, 'unittest', path))

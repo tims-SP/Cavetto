@@ -146,7 +146,8 @@ class AssessmentTest(unittest.TestCase):
             subset(self.p,dict(result,evidence=self.proof('empty',report)),root=self.root)
 
     def test_partial_review_requires_each_offline_receipt_and_keeps_other_topics(self):
-        owners={'project_sdk':'M1-REMOUNT','linux_save_revocation':'M1-SAVE','preview_startup_state':'M2-BOOT'}
+        owners={'project_sdk':'M1-REMOUNT','linux_save_revocation':'M1-SAVE',
+                'preview_startup_state':'M2-BOOT','web_nested_scroll':'M1-SCROLL'}
         self.p=replace(self.p,name='offline',topics=(*owners.values(),'M8-WINDOWS'))
         self.reg.put(self.p)
         topics,facts=subset(self.p,self.fixture(),root=self.root)
