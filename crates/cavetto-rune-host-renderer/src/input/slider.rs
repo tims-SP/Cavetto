@@ -114,10 +114,18 @@ fn stepped(p: SliderProps, delta: i32) -> f64 {
         let mut anchor = start as i128;
         let point = start / scale;
         if ahead(point) {
-            // Keep the anchor on the starting side unless the value is the
-            // raw representation of this same decimal tick (0.1 + 0.2).
-            let raw = p.min + ((p.value - p.min) / p.step).round() * p.step;
-            if scale == 1. || clean(raw, scale) != point || ahead(raw) {
+            // A computed tick (0.1 + 0.2) can be one float away from its
+            // decimal spelling. Cancellation near a distant origin can
+            // also reproduce off-grid values, so check the exact index.
+            let distance = anchor - min;
+            let index = distance / step;
+            let middle = point.midpoint(p.value);
+            let same_tick = scale != 1.
+                && (middle == point || middle == p.value)
+                && distance % step == 0
+                && index.abs() <= MAX_SAFE_INTEGER as i128
+                && p.min + index as f64 * p.step == p.value;
+            if !same_tick {
                 anchor -= i128::from(delta.signum());
             }
         }
