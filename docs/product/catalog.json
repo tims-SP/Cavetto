@@ -551,12 +551,16 @@
       "aliases": [
         "CI Tools",
         "Catalog Tools",
-        "Rune dependency verification"
+        "Rune dependency verification",
+        "npm run build",
+        "npm run preview:web"
       ],
       "code_refs": [
         "tools/docs_catalog.py::query_trace",
         "tools/verify_package.py::main",
-        "tools/verify_rune_dependencies.py::verify_graph"
+        "tools/verify_rune_dependencies.py::verify_graph",
+        "package.json#/scripts/build",
+        "package.json#/scripts/preview:web"
       ]
     },
     {
@@ -1228,12 +1232,18 @@
       "summary": "SolidJS Shell plus Feed Reader, Staging Board, File Manager, Home, Images, Books and Video orchestrated by Foundation Host with Three-Space persistence and explicit exports.",
       "aliases": [
         "cavetto-foundation-host",
-        "Bundled Apps"
+        "Bundled Apps",
+        "npm start",
+        "npm run dev",
+        "npm run dev:core"
       ],
       "code_refs": [
         "crates/cavetto-foundation-host/src/lib.rs::Sources",
         "crates/cavetto-foundation-host/src/storage.rs::read_feed",
-        "apps/foundation/app.tsx#start"
+        "apps/foundation/app.tsx#start",
+        "package.json#/scripts/start",
+        "package.json#/scripts/dev",
+        "package.json#/scripts/dev:core"
       ]
     },
     {

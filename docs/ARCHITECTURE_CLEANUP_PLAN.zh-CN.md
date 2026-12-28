@@ -24,16 +24,15 @@
 
 ## 3. 清理记录
 
-EX-001/EX-002（#64）、EX-003（#65）、EX-004（#66）、EX-005（#67）、EX-006（#68）均已清理。
+[#90](https://github.com/tims-SP/Cavetto/pull/90) 将桌面宿主从应用目录移至组装层，清理 EX-001/EX-002（#64）。EX-003（#65）、EX-004（#66）、EX-005（#67）、EX-006（#68）亦已清理。
 
 ## 4. 关联待办与未完结任务台账（非 EX 越界）
 
-以下事项来自 PR #63 治理收敛后的遗留工程尾项以及目标架构对照核查，均**尚未闭环**，不得标为完成：
+以下按主题记录 PR #63 之后的迁移与剩余工作。历史验收范围以相应提交为准。
 
-### 4.1 明确过渡：桌面端原生 GPUI 视图退役与 SolidJS 唯一上层 UI 收口
-- **执行状态：阶段 0 已冻结，破坏性清理执行中**。不保留 `cavetto-desktop` 作为长期兼容路径，也不维持 Rust/GPUI 与 SolidJS 双轨运行。
-- **`crates/cavetto-desktop-host`（`cavetto-desktop`）明确为阶段性过渡实现**：当前内部仍保留用 Rust/GPUI 直接编写的原生视图（包括尚未在 TSX 端覆盖的照片查看器、视频播放器、电子书阅读器，以及模块内直连的文件/WebDAV/媒体逻辑）。
-- **冻结规则**：`docs/architecture-policy.json` 的 `retiring_ui` 登记了唯一过渡单元 `cavetto-desktop`。架构校验器禁止新增 Rust/GPUI 上层应用界面；该单元只允许迁移、缺陷修复和删除，删除后必须同步移除冻结记录。
+### 4.1 桌面端原生 GPUI 视图退役与 SolidJS 上层界面
+
+- 提交 [1c0939e0](https://github.com/tims-SP/Cavetto/commit/1c0939e0) 删除了过渡宿主 `crates/cavetto-desktop-host`。[架构策略](architecture-policy.json) 的 `retiring_ui` 现为空。当前应用入口见 [Foundation 工作台](product/features/FTR-ECO-002-foundation-workspace.md)，桌面组装见 [Foundation Host](../crates/cavetto-foundation-host/README.md)。
 - **既定方向与平权原则**：**后续所有上层 UI 只使用 SolidJS（TSX + SpiderMonkey + Scene/Host）编写**，不再新增 Rust/GPUI 直连上层应用视图。基础 App 与普通 App **权限完全一致**（仅在产品设计中承担更多默认角色与生态职责，不享有 Core 私有权限或免授权特权）。
 - **破坏性边界**：不保留旧 `cavetto-desktop` 二进制/CLI、旧 Rust GPUI 应用视图、旧 Python 桌面流程测试及旧私有状态格式的运行时兼容；用户资料库文件原位保留。旧私有状态需要时只提供一次性离线导出/导入，不进入双读路径。
 - **存储接口复用原则**：业务状态（Feed 订阅/阅读状态、Board、Provider DB）由对应 Provider 在 `Core` 管理的 App Sandbox `business/` 内持久化（Host 私有入口 `Core::data_dir` / `business_dir`，Provider 自管 schema、迁移与保留策略）；可再生缓存使用 App Sandbox `cache/` 与 `Core::app_cache_dir` / `CleanupScope`，不得作为业务状态唯一来源；小型 KV 使用现有 `storage.app` capability，凭据走凭据能力，用户文件走 File Manager / `Cavetto Home`，`cavetto-evidence-store` SQLite 仅用于 Development Runtime 证据。**不新增 Feed 专用或通用平行数据库/缓存/平台持久化抽象**；平台差异只存在于既有 Core/AppGateway/Capability Provider 存储实现内部。
@@ -59,7 +58,7 @@ EX-001/EX-002（#64）、EX-003（#65）、EX-004（#66）、EX-005（#67）、E
 - **单行 `export *` 垫片、Solid `props` 细节与基准入口（已完成可离线项）**：`export *` 垫片已显式化（审计批次 P05：`packages/ui-kit` 10 个单行入口、`renderers/solid.js`、`shared/workload.js`、`apps/solid/solid-renderer.js` 均改为具名再导出）；`packages/ui-kit/solid/motion.tsx` 的 `MotionGroup` 已改为响应式 `groupId()` 访问，不再在组件体顶层读取 `props.groupId || props.id`；必要 JS（`apps/settings-redux/store.js`、`packages/cavetto-devtools-redux/index.js`、`shared/scene.js`）维持带 `.d.ts` 检查。
 
 ### 4.4 目标架构与主线未完结任务（Issue #57–#61）
-- **文档与归属历史项**：`crates/*/README.md` 32 个单元就近说明与顶层文档状态头已随 #70（PR #91）补齐；已退役 Hermes 文档保留历史对照口径，不作为现行架构依据。
+- [PR #63](https://github.com/tims-SP/Cavetto/pull/63) 的提交 `6bfdd848` 为当时的 32 个单元补充 README，涵盖 21 个 Rust 包、6 个应用、3 个共享包以及 shared 和 renderers。[PR #91](https://github.com/tims-SP/Cavetto/pull/91) 对应 #70，更新了五份顶层文档的状态说明。现有单元以[架构总览 §3.2](ARCHITECTURE_MAP.zh-CN.md)为准。
 - **Runtime 闭环（#57）**：SpiderMonkey 六端真机实测（iOS 真机 JITless/PBL、Android 真机、独立 Safari）、正式应用内 SM5 断点/栈帧调试与 6 端预编译 `libmozjs` 发布校验链。
 - **应用生态与 Skin 组合（#58）**：独立可安装/可替换第二套 Skin 验收、`Surface` 之外的通用 `Component` 与 `Feature/API` 开放注册、跨根撤权、跨进程任务恢复与三方隔离（`CTR-APP-ECOSYSTEM-ARCH` 从 `draft` 转正）。
 - **Capability 深化**：在现有 `Register`/`Bind`/`Invoke`/`Authorization`/`Lifecycle` 骨架上，补齐通用的 `Subscribe`/`Session` 语义，以及文件/通信/媒体领域契约与第三方服务接入。
