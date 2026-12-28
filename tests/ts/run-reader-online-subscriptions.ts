@@ -139,6 +139,16 @@ function checkResourceReviewResults() {
   const refreshingA = {...reviewA, phase: "refreshing" as const, requestId: "request-a"};
   const refreshingB = {...reviewB, phase: "refreshing" as const, requestId: "request-b"};
   show(pendingA, pendingB, refreshingA, refreshingB);
+  // A malformed peer must not consume a request that the Host still confirms.
+  show(pendingA, {...pendingB, requestId:null}, refreshingA, refreshingB);
+  assert.equal(text("reader-online-article-body"), "A saved");
+  assert.equal(text(prefix + "refresh-state"), "Refreshing…");
+  click("reader-online-south-read-saved");
+  show(a, b, refreshingA, refreshingB);
+  assert.equal(text("reader-online-article-body"), "B saved");
+  assert.equal(text("reader-online-south-refresh-state"), "Refreshing…", "an old idle row cannot retire a live request");
+  click(prefix + "read-saved");
+  assert.equal(text("reader-online-article-body"), "A saved");
 
   const committedA = {
     ...pendingA, refresh: "succeeded" as const, revision: 5,

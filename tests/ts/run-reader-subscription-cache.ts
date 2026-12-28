@@ -135,4 +135,40 @@ for (const state of [restarted, changed]) {
   assert.deepEqual(contents(isolated), [["a", null, []], ["b", 1, ["Source B body"]]]);
 }
 assert.deepEqual([writeAttempts, writes], [4, 3]);
+// An invalid response frame has no commit authority. Only a request still
+// identified by the independent review can settle in a later valid frame.
+const interrupted = active(a, "interrupted");
+const activeReview = reviewRows(interrupted, b);
+const inFlight = merge(restarted, frame(interrupted, b), activeReview);
+const brokenPeer = {...b, revision: -1};
+const malformed = frame(interrupted, brokenPeer);
+const recovered = frame(success(interrupted, 4, "Recovered A"), b);
+for (const reviews of [reviewRows(b), idle, reviewRows(active(a, "new-request"), b),
+  reviewRows(active(replacement, "interrupted"), b)]) {
+  const invalid = merge(inFlight, malformed, reviews);
+  readSubscriptionCache(consent, merge(invalid, recovered), idle, port);
+  assert.deepEqual([writeAttempts, writes], [4, 3], "a missing, changed or inactive review cannot restore a request");
+}
+for (const rejected of [
+  {...interrupted, refresh: "failed" as const}, {...interrupted, refresh: "cancelled" as const},
+  {...success(interrupted, 4, "Conflict"), articles: invalid.articles},
+]) {
+  const gap = merge(inFlight, frame(rejected, brokenPeer), activeReview);
+  readSubscriptionCache(consent, merge(gap, recovered), idle, port);
+  assert.deepEqual([writeAttempts, writes], [4, 3], "a malformed peer must not reopen a rejected result");
+}
+retired.set("a", new Set(["interrupted"]));
+const cancelledFrame = merge(inFlight, malformed, activeReview);
+assert.equal(cancelledFrame.reviewRequests?.size, 0);
+retired.delete("a");
+const interruptedFrame = merge(inFlight, malformed, activeReview);
+readSubscriptionCache(consent, interruptedFrame, idle, port);
+assert.deepEqual([writeAttempts, writes], [4, 3]);
+const completedAfterGap = merge(interruptedFrame, recovered);
+const afterGap = readSubscriptionCache(consent, completedAfterGap, idle, port);
+assert.deepEqual([writeAttempts, writes], [5, 4], "only the confirmed request can commit after the malformed frame");
+assert.equal(afterGap.get("a")?.articles[0]?.pages[0], "Recovered A");
+assert.equal(afterGap.get("b")?.articles[0]?.pages[0], "Source B body");
+readSubscriptionCache(consent, merge(completedAfterGap, recovered), idle, port);
+assert.deepEqual([writeAttempts, writes], [5, 4]);
 console.log("Reader source cache permission projection, request matching and reopen isolation passed (TS data port)");

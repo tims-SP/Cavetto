@@ -141,6 +141,13 @@ function mergeReviewedSubscriptions(
       || (review.phase === "refreshing" && review.requestId !== request.requestId)) return;
     return request;
   }
+  function retainActiveRequest(source: OnlineSubscriptionSource) {
+    const review = currentReview(source);
+    const pending = pendingReview(source, review);
+    if (!pending || review?.phase !== "refreshing" || retired.get(source.sourceId)?.has(pending.requestId)) return false;
+    reviewRequests.set(source.sourceId, pending);
+    return true;
+  }
   const current = readOnlineSubscriptions(input, source => {
     const before = previousSources.get(source.sourceId);
     const pending = pendingReview(source, currentReview(source));
@@ -150,6 +157,14 @@ function mergeReviewedSubscriptions(
     }
   });
   if (previous && (!isRecord(input) || !Array.isArray(input.sources) || input.sources.length !== current.sources.length)) {
+    // Malformed snapshots cannot commit content. Keep only requests that
+    // are still under active review and have no matching rejection.
+    for (const source of previous.sources) retainActiveRequest(source);
+    for (const source of current.sources) {
+      const pending = reviewRequests.get(source.sourceId);
+      if (pending?.url === source.url && pending.requestId === source.requestId &&
+        (source.refresh === "failed" || source.refresh === "cancelled")) reviewRequests.delete(source.sourceId);
+    }
     return { available: false, sources: previous.sources, reviewRequests };
   }
   const sources = current.sources.map(source => {
@@ -167,7 +182,7 @@ function mergeReviewedSubscriptions(
       reviewRequests.set(source.sourceId, review);
       return retainContent(source, before);
     }
-    if (source.refresh === "idle") return retainContent(source, before);
+    if (source.refresh === "idle") return retainActiveRequest(source) ? before : retainContent(source, before);
     const pending = pendingReview(source, review);
     if (pending) {
       if (source.requestId === pending.requestId) {
