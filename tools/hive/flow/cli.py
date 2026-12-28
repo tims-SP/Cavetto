@@ -126,6 +126,9 @@ def status(a):
         next_check=time.strftime('%Y-%m-%d %H:%M:%S %Z',time.localtime(provider['until']))
         print('模型通道',label_text,'恢复探测中' if provider['probing'] else '共享退避中，最早探测时间 '+next_check)
     print('任务目录',len(v['catalog']),dict(Counter(x['ready'] for x in v['catalog'])))
+    for name,plan in v.get('unstarted_development',{}).items():
+        state='实施待启动' if plan['revision']==v['revision'] else '旧版实施未开始'
+        print(f"{name:22} {plan['revision'][:10]}  {state}",*plan['topics'])
     for row in v['groups']:
         text=' '.join(f'{k}={n}' for k,n in row['counts'].items())
         print(f"{row['name']:22} {row['revision'][:10]}  {row['stage']:11} {text} 租约峰值={row['lease_peak']}")

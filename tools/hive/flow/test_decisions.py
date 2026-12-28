@@ -50,6 +50,29 @@ class PendingDecisions(TestCase):
         self.registry.put(Plan('draft', self.field.revision, 'proposals', topics=['M1-SAVE'],
                                observation=self.field.name, base=self.field.base, contract='d'*64))
 
+    def test_preflight_only_implementation_is_visible_without_granting_progress(self):
+        plan = Plan('create', self.field.revision, 'develop', topics=['M1-SAVE'],
+                    base=self.field.base, contract='d'*64)
+        self.registry.put(plan)
+        self.measure(self.field, 'passed')
+        before = self.registry.pending()
+        scoped = self.report(plan.revision, plan.name)
+        self.assertEqual(scoped['groups'], [])
+        self.assertEqual(scoped['counts'], {})
+        self.assertEqual(scoped['unstarted_development'],
+                         {'create':dict(revision=plan.revision,topics=['M1-SAVE'])})
+        row, = inbox(scoped)
+        self.assertEqual((row['stage'],row['current'],row['keys']),('pending',True,['M1-SAVE']))
+        self.assertFalse(self.report(plan.revision, self.field.name)['unstarted_development'])
+        old, = public(dict(self.report('c'*40), catalog=[]))['inbox']
+        self.assertEqual((old['stage'],old['current']),('history',False))
+        self.assertEqual(self.registry.pending(), before)
+        flow = Flow(self.registry.db, plan.name, plan.revision, plan.base,
+                    {'develop': Action(lambda _: Result({}))}, window=ProviderWindow(self.registry.db.parent))
+        self.assertTrue(self.report(plan.revision)['unstarted_development'])
+        flow.add([Spec('save', 'develop')])
+        self.assertFalse(self.report(plan.revision)['unstarted_development'])
+
     def test_unstarted_proposal_is_visible_without_creating_work_or_reporting_failure(self):
         self.measure(self.field, 'passed')
         self.proposal()

@@ -406,6 +406,28 @@ def unstarted_proposals(c):
         result[name] = dict(revision=plan.revision, field=parent.name, topics=plan.topics)
     return result
 
+def unstarted_development(c, run=None):
+    """Preflight may stop between a sealed declaration and the first node."""
+    from station import Registry
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_plan'").fetchone():
+        return {}
+    sql = """SELECT p.name, r.revision, r.base, r.state FROM flow_plan p LEFT JOIN flow_run r USING(name)
+             WHERE NOT EXISTS (SELECT 1 FROM flow_node n WHERE n.run=p.name)
+               AND (? IS NULL OR p.name=?) ORDER BY p.name"""
+    result = {}
+    for name, revision, base, state in c.execute(sql, (run,run)):
+        try:
+            plan = Registry.registered(c, name)
+        except (ValueError, TypeError, KeyError):
+            continue
+        if plan.mode != 'develop' or plan.base != BASE:
+            continue
+        if revision is not None and (revision,base,state) != (plan.revision,plan.base,'open'):
+            continue
+        result[name] = dict(revision=plan.revision, topics=plan.topics)
+    return result
+
+
 def report(db=DB,run=None,*,include_catalog=True):
     from model_session import provider
     with snapshot(db,detached=True) as c:
@@ -413,7 +435,8 @@ def report(db=DB,run=None,*,include_catalog=True):
         active_by_role,remote,expired=lease_activity(c,now)
         target=admission_limit(c,now)
         names=[run] if run else [x[0] for x in c.execute("SELECT name FROM flow_run r WHERE EXISTS (SELECT 1 FROM flow_node n WHERE n.run=r.name) ORDER BY created DESC")]
-        groups=[nodes(c,n) for n in names]
+        development=unstarted_development(c,run)
+        groups=[nodes(c,n) for n in names if n not in development]
         lease_peak,peaks=lease_history(c)
         for group in groups:group['lease_peak']=peaks[group['name']]
         from graph import requirements
@@ -439,7 +462,8 @@ def report(db=DB,run=None,*,include_catalog=True):
     result=dict(now=now,base=BASE,revision=git(N,'rev-parse','HEAD'),limit=target,base_limit=LIMIT,adaptive_max=ADAPTIVE_MAX,active=sum(active_by_role.values()),
                 active_by_role=active_by_role,expired=expired,
                 lease_peak=lease_peak,provider=window,resources=busy,counts=total,groups=groups,barriers=barriers,
-                declarations=declarations,unstarted_proposals=proposals,timing=call_stats(calls))
+                declarations=declarations,unstarted_proposals=proposals,
+                unstarted_development=development,timing=call_stats(calls))
     if include_catalog:result['catalog']=catalog(sha=result['revision'])
     return result
 

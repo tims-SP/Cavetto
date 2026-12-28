@@ -80,6 +80,15 @@ def inbox(data):
                 record('decision','建议复核产品决策','只读研判涉及产品取舍。先核对适用版本与产品待办，再决定是否介入。',source=g,keys=topics)
         if name in waiting and not any(r['batch']==name for r in result):
             record('pending','下游等待前置验收','前置工作完成后会按原范围自动解除阻塞。',source=g)
+    for name,plan in data.get('unstarted_development',{}).items():
+        if name in groups:continue
+        prior=plan['revision']!=head
+        record('history' if prior else 'pending',
+               '旧版实施未开始' if prior else '实施已登记，尚无执行记录',
+               '保留原声明，核对当前版本后再派工。' if prior else
+               '先核对前台和预检进度。若已中断，使用同版 flow live 点名接续。',
+               source=dict(name=name,revision=plan['revision']),keys=plan['topics'],
+               label='旧版实施' if prior else '待启动')
     for name,plan in data.get('unstarted_proposals',{}).items():
         if name in groups or not safe(plan['field']):continue
         prior=plan['revision']!=head
