@@ -498,6 +498,7 @@ def run_suite(args: argparse.Namespace) -> dict:
                     lambda: process_tree_rss_kib((chrome_proc or bridge_proc).pid),
                     archive_motion_trace=args.archive_motion_trace, sources=sources,
                     offset_body=body if args.remount_offset else None,
+                    scroll_during_transition=args.scroll_during_transition,
                 )
                 if sources:
                     check_sources(sources.info, details["cycles"], digest)
@@ -955,11 +956,15 @@ def main() -> int:
                     help="Run N isolated motion and dialog remounts on X11 instead of the full suite")
     ap.add_argument("--remount-sources", action="store_true",
                     help="Verify mounted and retired nodes against the matching UI Kit debug source map")
+    ap.add_argument("--scroll-during-transition", action="store_true",
+                    help="Scroll the parent while the live proxy is active. Requires --remount-offset")
     ap.add_argument("--archive-motion-trace", action="store_true",
                     help="Record a continuous v2 Motion history across bounded trace windows")
     args = ap.parse_args()
     if not __debug__:
         ap.error("UI Kit acceptance requires Python assertions. Run without -O or PYTHONOPTIMIZE.")
+    if args.scroll_during_transition and not args.remount_offset:
+        ap.error("--scroll-during-transition requires --remount-offset")
     if args.remount_offset and not args.remount_sources:
         ap.error("--remount-offset requires --remount-sources")
     if args.remount_sources and args.remount_cycles is None:

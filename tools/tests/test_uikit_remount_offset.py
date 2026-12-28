@@ -1,6 +1,7 @@
 """MotionGroup scroll, clipped X11 trigger and live ownership in the same window."""
 import copy
 from importlib import import_module
+from io import StringIO
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
@@ -99,6 +100,13 @@ class RemountOffsetTest(TestCase):
             run.assert_not_called()
             with patch("sys.platform", "linux"), patch("sys.argv", [
                     "suite", "--remount-cycles", "3", "--remount-sources", "--remount-offset"]):
+                if not __debug__:
+                    with patch("sys.stderr", new_callable=StringIO) as error, self.assertRaises(SystemExit) as stop:
+                        driver.main()
+                    self.assertEqual(stop.exception.code, 2)
+                    self.assertIn("requires Python assertions", error.getvalue())
+                    run.assert_not_called()
+                    return
                 run.side_effect = RuntimeError("stop before startup")
                 with self.assertRaisesRegex(RuntimeError, "stop before startup"):
                     driver.main()

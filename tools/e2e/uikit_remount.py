@@ -209,7 +209,8 @@ def check_action_frames(rows, actions, target):
 
 
 def run_remount(cycles, window, browser, rpc, reject, switch, act, live_draw, capture, directory, rss_kib,
-                *, archive_motion_trace=False, sources=None, offset_body=None):
+                *, archive_motion_trace=False, sources=None, offset_body=None, scroll_during_transition=False):
+    require(not scroll_during_transition or offset_body is not None, "Live scroll requires a shifted parent")
     require(offset_body is None or sources is not None, "A scrolled remount needs source lookups")
 
     def observe(name, *, after=0, width=None, present=True):
@@ -308,6 +309,10 @@ def run_remount(cycles, window, browser, rpc, reject, switch, act, live_draw, ca
             row["live_source"] = sources.live(row["source_lookups"][-1], live_box, live, row["active"])
             if offset_body is not None:
                 sources.check_offset(row["offset"], row["live_source"]["members"], row["hero_click"])
+        if scroll_during_transition:
+            from uikit_remount_scroll import scroll_active
+            row["live_scroll"] = scroll_active(rpc, sources, offset_body, row["live_source"], row["active"],
+                                                live_draw, capture, directory, i + 1, browser is not None)
         switch("tab-overlays-btn", "showcase-overlays-panel")
         gone, _ = observe(BOX, after=live, present=False)
         row["unmounted"] = check_graph(rpc("motion", "graph")["graph"], False)
