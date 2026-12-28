@@ -255,12 +255,13 @@ export function Slider(props: SliderProps) {
   function adjust(direction: 1 | -1) {
     const { min, max, step, scale, value, valid } = range();
     if (!valid) return;
-    if ([min, max, step, value].every(Number.isSafeInteger)) {
-      // Two safe integers can be more than MAX_SAFE_INTEGER apart. Only
-      // the distance within one step needs to come back to Number.
-      const remainder = Number((BigInt(value) - BigInt(min)) % BigInt(step));
+    if ([min, max, step].every(Number.isSafeInteger)) {
+      // Anchor on the starting side of the next integer tick before
+      // subtracting a distant minimum loses the fractional part.
+      const anchor = direction > 0 ? Math.floor(value) : Math.ceil(value);
+      const remainder = Number((BigInt(anchor) - BigInt(min)) % BigInt(step));
       const delta = direction > 0 ? step - remainder : -(remainder || step);
-      commit(Math.min(max, Math.max(min, value + delta)));
+      commit(Math.min(max, Math.max(min, anchor + delta)));
       return;
     }
     // Step to the next grid point in this direction. Keep max reachable

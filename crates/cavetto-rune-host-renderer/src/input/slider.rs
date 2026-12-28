@@ -63,9 +63,16 @@ fn stepped(p: SliderProps, delta: i32) -> f64 {
     if delta == 0 {
         return p.value;
     }
-    if exact_grid(p, p.value) {
+    // A fractional value can fall between integer ticks. Anchor it on the
+    // starting side before subtracting a distant minimum loses that fraction.
+    let anchor = if delta > 0 {
+        p.value.floor()
+    } else {
+        p.value.ceil()
+    };
+    if exact_grid(p, anchor) {
         let (min, max, step) = (p.min as i128, p.max as i128, p.step as i128);
-        let distance = p.value as i128 - min;
+        let distance = anchor as i128 - min;
         let index = distance / step + i128::from(delta < 0 && distance % step != 0);
         return (min + (index + i128::from(delta)) * step).clamp(min, max) as f64;
     }

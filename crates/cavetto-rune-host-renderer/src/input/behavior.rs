@@ -988,6 +988,12 @@ fn slider_assistive_steps_are_directional_but_set_value_uses_the_nearest_tick() 
 fn slider_preserves_wide_integer_ticks_and_the_short_final_interval() {
     for (value, step, command, expected) in [
         (1., 1., Key::Right, 2.),
+        (9.5, 1., Key::Right, 10.),
+        (4.5, 1., Key::Left, 4.),
+        (-1.5, 3., Key::Right, -1.),
+        (-1.5, 3., Key::Left, -4.),
+        (-1.5, 1., Key::PageUp, 8.),
+        (4.5, 1., Key::PageDown, -5.),
         (3., 1., Key::Left, 2.),
         (5., 3., Key::Up, 8.),
         (7., 3., Key::Right, 8.),
