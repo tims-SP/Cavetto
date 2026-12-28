@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
+from compositor_scroll import check_web_position, check_web_scroll_receipt
 from dev_credentials import control_env
 from effect_pixels import EffectSamples, check_effect_pixels, measure_blur_cycle, measure_blur_degradation
 from project_sdk import require, sha256, until
@@ -42,7 +43,10 @@ def frame(page):
         const api = await import('/pkg/cavetto_rune_web_host.js');
         const stats = JSON.parse(api.cavetto_web_render_stats());
         if (!stats.ok || stats.backend !== 'rune' || !stats.drawn_frames || !stats.revision) return null;
-        return {renderer, gpuFallback: Boolean(gpuFallback), firstFrameMs, firstInteractiveMs, stats};
+        const m = s.browserReports.scrollMeasurement;
+        const pageFrameOffset = m?.version === 1 && Number.isSafeInteger(m.frame) && m.frame > 0 &&
+            m.frame === s.browserReports.framesPainted && Number.isSafeInteger(s.frameSeq) ? s.frameSeq - m.frame : null;
+        return {renderer, gpuFallback: Boolean(gpuFallback), firstFrameMs, firstInteractiveMs, stats, pageFrameOffset};
     }""")
 
 
@@ -53,7 +57,8 @@ def rejected_wheel(cli, ready, params, expected):
     data = suite.run_cli(cli, ready, "batch", "--file", str(command), "--stop-on-error")["data"]
     require(len(data["receipts"]) == 1 and data["allOk"] is False, "Expected a single failed action")
     denied = data["receipts"][0]
-    require(denied["ok"] is False and denied["method"] == "host.input"
+    code = "HOST_ACTION_FAILED" if expected == "NODE_NOT_ACTIONABLE" else expected
+    require(denied["ok"] is False and denied["method"] == "host.input" and denied["error"]["code"] == code
             and expected in denied["error"]["message"], f"Expected a rejected wheel with {expected}")
 
 
@@ -78,8 +83,14 @@ def measure_wheel(page, ready, cli, report):
     """Compare a browser wheel, a directed CLI scroll, a point and an inert edge."""
     body = "showcase-scroll-body"
 
+    offset = report["initial"]["pageFrameOffset"]
+    later = report["compositor"]["pageFrameOffset"]
+    require(type(offset) is type(later) is int and offset == later >= 0, "Missing or changed page frame offset")
+    origin = None
+
     def position():
-        return page.evaluate("""async name => {
+        nonlocal origin
+        view = page.evaluate("""async name => {
             const api = await import('/pkg/cavetto_rune_web_host.js');
             const s = JSON.parse(api.cavetto_web_snapshot(true));
             const v = s.scrollViewports?.filter(item => item.publicId === name);
@@ -89,18 +100,15 @@ def measure_wheel(page, ready, cli, report):
             const button = nodes.filter(item => item.id === "showcase-btn-primary");
             if (v.length !== 1 || button.length !== 1 || !button[0].bounds) return null;
             return {node:v[0].node, y:v[0].offset[1], frame:s.frameSeq, generation:s.generation,
+                    origin:performance.timeOrigin, revision:s.sceneRevision,
                     buttonY:button[0].bounds.y, bounds:s.boundsByNode[v[0].node]};
         }""", body)
-
-    def check_frame(before, after):
-        require(after and after["node"] == before["node"] and after["generation"] == before["generation"]
-                and after["frame"] > before["frame"], "Wheel did not draw a newer frame in the same viewport")
-        # The offset alone cannot prove that the content moved. Both readings
-        # are from one draw. Allow at most one physical pixel for rounding.
-        displacement = after["buttonY"] - before["buttonY"]
-        delta = after["y"] - before["y"]
-        require(displacement * delta < 0 and abs(displacement + delta) * before["bounds"]["scaleFactor"] <= 1,
-                "A button in the scroller did not move with the reported wheel offset")
+        if view:
+            opened = view.pop("origin")
+            if origin is None:
+                origin = opened
+            require(opened == origin, "Wheel crossed a page reload")
+        return view
 
     suite.run_cli(cli, ready, "acquire")
     initial = until(position, "drawn showcase viewport", timeout=20)
@@ -111,21 +119,16 @@ def measure_wheel(page, ready, cli, report):
     page.mouse.wheel(0, 195)
     moved = until(lambda: (p if (p := position()) and p["y"] > 0 else None),
                   "browser wheel displacement", timeout=10)
-    check_frame(initial, moved)
+    check_web_position(initial, moved)
     readings = report["wheel"] = {"initial": initial, "browser": moved}
     # A real pointer over the HUD must not redirect the following CLI gesture.
     page.mouse.move(2, 2)
 
     def act(name, before, delta, *target):
         data = suite.run_cli(cli, ready, "act", *target, "--action", "scroll", "--value=" + delta)["data"]
-        receipt = data["outcome"]
-        require(receipt["route"] == "host_input" and receipt["routedNodeId"] == initial["node"]
-                and receipt["routedPublicId"] == body and receipt["eventDispatched"]
-                and receipt["frameChanged"] and not receipt["listenerInvoked"],
-                "Incorrect wheel routing or synthetic listener")
         after = position()
-        check_frame(before, after)
-        readings[name] = {**after, "routed": receipt["routedPublicId"], "frameId": receipt["frameId"]}
+        frame_id = check_web_scroll_receipt(data, before, after, offset, body if name == "up" else None)
+        readings[name] = {**after, "routed": data["outcome"]["routedPublicId"], "frameId": frame_id}
         return after
 
     restored = act("up", moved, "1000", body, "--anchor", "left")
@@ -133,10 +136,10 @@ def measure_wheel(page, ready, cli, report):
     params = {"action": "scroll", "point": [x, y], "scrollDelta": [0, 195]}
     rejected_wheel(cli, ready, params, "NODE_NOT_ACTIONABLE")
     edge = position()
-    require(edge["y"] == 0 and edge["buttonY"] == restored["buttonY"],
-            "A rejected wheel moved a viewport at its top edge")
+    check_web_position(restored, edge, edge=True)
+    readings["edgeView"] = edge
     readings["edge"] = "NODE_NOT_ACTIONABLE"
-    down = act("down", restored, "[0,-195]", "--point", f"{x},{y}")
+    down = act("down", edge, "[0,-195]", "--point", f"{x},{y}")
     require(down["y"] > 0, "Negative Rune delta did not reveal later rows")
 
 

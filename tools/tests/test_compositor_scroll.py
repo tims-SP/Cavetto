@@ -1,13 +1,15 @@
 """Exercise the boundary where the blur leaves and both blend modes enter the viewport."""
 from copy import deepcopy
 from importlib import import_module
+from importlib.util import find_spec
 from io import BytesIO
 import hashlib
 import json
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PIL import Image, ImageDraw
 
@@ -198,3 +200,121 @@ class ScrollFrame(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(AssertionError):
                 with patch.dict(self.end["viewport"], {key: value}):
                     x11.read_scroll_view(query, 5)
+
+
+@unittest.skipUnless(find_spec("playwright"), "Preview acceptance requires Playwright")
+class PreviewWheelTests(unittest.TestCase):
+    """Drive the real measure_wheel verifier with isolated public CLI replies."""
+
+    def setUp(self):
+        e2e = str(Path(__file__).resolve().parents[1] / "e2e")
+        with patch.object(sys, "path", [e2e, *sys.path]):
+            self.runner = import_module("run-web-rendering")
+        self.ready = Path(self.enterContext(TemporaryDirectory())) / "ready.json"
+        self.body = "showcase-scroll-body"
+        self.bounds = box(12, 120, 1220, 800)
+        self.offset = 24
+        self.original = self.view(8, 0)
+        self.browser = self.view(11, 195)
+        self.restored = self.view(14, 0)
+        self.edge = self.view(17, 0)
+        self.down = self.view(20, 150)
+        self.up_action = self.action(13, self.body)
+        self.down_action = self.action(19, None)
+        self.error = dict(code="HOST_ACTION_FAILED", message="NODE_NOT_ACTIONABLE: wheel did not move")
+
+    def view(self, frame, y):
+        return dict(frame=frame, node=7, generation=3, revision=9, origin=1000,
+                    y=y, buttonY=390 - y, bounds=self.bounds.copy())
+
+    def action(self, frame, requested):
+        identity = f"web-frame-{self.offset + frame}"
+        stage = dict(status="complete", scene_revision=9, frame_id=identity)
+        stages = dict(LayoutComplete=stage.copy(), FrameComplete=stage.copy())
+        outcome = dict(route="host_input", requestedTarget=requested, routedPublicId=self.body,
+                       routedNodeId=7, resolvedPoint=[13, 520], listenerInvoked=False, eventDispatched=True,
+                       sceneRevision=9, frameChanged=True, frameId=identity)
+        return dict(frameId=identity, sceneRevision=9, outcome=outcome, receipt=dict(overall_ok=True, stages=stages))
+
+    def measure(self):
+        page = Mock()
+        page.evaluate.side_effect = deepcopy([self.original, self.browser, self.restored, self.edge, self.down])
+        rejected = dict(ok=False, method="host.input", error=self.error)
+        batch = dict(allOk=False, executedSteps=1, receipts=[rejected])
+        replies = [{}, {"data": self.up_action}, {"data": batch}, {"data": self.down_action}]
+        report = dict(initial=dict(pageFrameOffset=self.offset), compositor=dict(pageFrameOffset=self.offset))
+        with patch.object(self.runner.suite, "run_cli", side_effect=replies) as cli:
+            self.runner.measure_wheel(page, self.ready, "cli", report)
+        self.assertEqual(cli.call_count, 4)
+        page.mouse.wheel.assert_called_once_with(0, 195)
+        return report["wheel"]
+
+    def test_clamped_movement_and_stationary_edge_with_and_without_a_new_frame(self):
+        for frame in (14, 17):
+            with self.subTest(frame=frame), patch.dict(self.edge, frame=frame):
+                result = self.measure()
+                self.assertEqual(result["up"]["frameId"], "web-frame-37")
+                self.assertEqual(result["edge"], "NODE_NOT_ACTIONABLE")
+                self.assertEqual(result["down"]["y"], 150)
+                self.assertNotIn("origin", result["initial"])
+
+    def test_the_edge_read_is_the_baseline_for_the_next_command(self):
+        for frame in (16, 17, 21):
+            self.down_action = self.action(frame, None)
+            with self.subTest(frame=frame), self.assertRaises((AssertionError, ValueError)):
+                self.measure()
+
+    def test_edge_cannot_change_page_scene_viewport_or_content(self):
+        for changes in (dict(frame=13), dict(node=9), dict(generation=4), dict(origin=2000),
+                        dict(revision=10), dict(buttonY=395), dict(bounds=dict(self.bounds, x=13))):
+            with self.subTest(changes=changes), patch.dict(self.edge, changes), self.assertRaises(AssertionError):
+                self.measure()
+
+    def test_scroll_receipts_must_prove_the_routed_point_and_both_completed_stages(self):
+        receipt = self.up_action["receipt"]
+        outcome = self.up_action["outcome"]
+        for part, changes in (
+            (self.up_action, dict(frameId="web-frame-36")), (receipt, dict(overall_ok=False)),
+            (receipt["stages"]["LayoutComplete"], dict(frame_id="web-frame-35")),
+            (receipt["stages"]["FrameComplete"], dict(status="pending")),
+            (outcome, dict(resolvedPoint=[2, 2])), (outcome, dict(routedNodeId=9)),
+            (self.down_action["outcome"], dict(requestedTarget=self.body)),
+            (outcome, dict(listenerInvoked=True)), (self.down, dict(revision=10)),
+            (self.error, dict(code="HOST_ACTION_EXPIRED")), (self.error, dict(code="HOST_ACTION_RESULT_UNKNOWN")),
+        ):
+            with self.subTest(changes=changes), patch.dict(part, changes), self.assertRaises((AssertionError, ValueError)):
+                self.measure()
+
+    def test_missing_or_inconsistent_offsets_stop_before_input(self):
+        for first, later in ((None, None), (-1, -1), (True, True), (0, False), (0, 24)):
+            report = dict(initial=dict(pageFrameOffset=first), compositor=dict(pageFrameOffset=later))
+            with self.subTest(first=first, later=later), patch.object(self.runner.suite, "run_cli") as cli:
+                with self.assertRaisesRegex(AssertionError, "frame offset"):
+                    self.runner.measure_wheel(Mock(), self.ready, "cli", report)
+                cli.assert_not_called()
+
+    def test_first_page_wheel_and_one_physical_pixel_tolerance(self):
+        self.offset = 0
+        self.up_action = self.action(13, self.body)
+        self.down_action = self.action(19, None)
+        for view in (self.original, self.browser, self.restored, self.edge, self.down):
+            view["bounds"]["scaleFactor"] = 2
+        self.down["buttonY"] += .5
+        self.assertEqual(self.measure()["down"]["frameId"], "web-frame-19")
+        self.down["buttonY"] += .01
+        with self.assertRaisesRegex(AssertionError, "offset and content"):
+            self.measure()
+
+    def test_missing_layout_and_old_binding_do_not_prove_scroll(self):
+        del self.up_action["receipt"]["stages"]["LayoutComplete"]
+        with self.assertRaisesRegex(AssertionError, "LayoutComplete"):
+            self.measure()
+        code = "UNSUPPORTED_CAPABILITY"
+        error = dict(code=code, message=f"{code}: old binding")
+        denied = dict(ok=False, method="host.input", error=error)
+        reply = dict(data=dict(allOk=False, receipts=[denied]))
+        with patch.object(self.runner.suite, "run_cli", return_value=reply):
+            self.runner.rejected_wheel("cli", self.ready, {}, code)
+            error["code"] = "HOST_ACTION_FAILED"
+            with self.assertRaisesRegex(AssertionError, "rejected wheel"):
+                self.runner.rejected_wheel("cli", self.ready, {}, code)

@@ -1,4 +1,6 @@
-"""Relate X11 UI Kit scroll receipts to the actual painted viewport and pixels."""
+"""Relate X11 and Web UI Kit scroll receipts to their painted viewports."""
+
+import math
 
 from effect_pixels import EffectSamples, check_effect_pixels, validate_effect_stats
 from uikit_viewport import check_bounds, uikit_frame
@@ -31,20 +33,66 @@ def read_scroll_view(query, revision):
     return view
 
 
-def check_scroll_receipt(data, previous, stats):
-    """Bind the single public action to a paint newer than the preceding observation."""
+def _confirmed_frame(data, prefix, revision, before, after):
+    """The viewport read can follow additional paints of the same revision."""
     outcome = data["outcome"]
     receipt = data["receipt"]
     assert receipt["overall_ok"] is True and outcome["eventDispatched"] is True
-    assert outcome["requestedTarget"] == outcome["routedPublicId"] == "showcase-scroll-body"
-    assert outcome["sceneRevision"] == data["sceneRevision"] == stats["revision"]
+    assert type(data["sceneRevision"]) is int and outcome["sceneRevision"] == data["sceneRevision"] == revision
     assert outcome["frameChanged"] is True and outcome["frameId"] == data["frameId"]
     for name in ("LayoutComplete", "FrameComplete"):
-        stage = receipt["stages"][name]
+        stage = receipt["stages"].get(name)
+        assert isinstance(stage, dict), name
         evidence = {field: stage[field] for field in ("status", "scene_revision", "frame_id")}
-        frame = uikit_frame(dict(outcome, frameReceipt=evidence), "frame-", legacy=False)
-        assert previous["drawn_frames"] < frame <= stats["drawn_frames"], "unconfirmed scroll frame"
+        frame = uikit_frame(dict(outcome, frameReceipt=evidence), prefix, legacy=False)
+        assert before < frame <= after, "unconfirmed scroll frame"
     return data["frameId"]
+
+
+def check_scroll_receipt(data, previous, stats):
+    outcome = data["outcome"]
+    assert outcome["requestedTarget"] == outcome["routedPublicId"] == "showcase-scroll-body"
+    return _confirmed_frame(data, "frame-", stats["revision"], previous["drawn_frames"], stats["drawn_frames"])
+
+
+def check_web_position(before, after, *, edge=False):
+    """An inert edge can keep its last paint. It cannot replace the viewport."""
+    if not __debug__:
+        raise RuntimeError("Python optimizations disable the frame assertions")
+    assert after and after["bounds"] == before["bounds"], "Wheel viewport changed"
+    for key in ("node", "generation", "revision", "frame"):
+        assert all(type(view[key]) is int and view[key] > 0 for view in (before, after)), key
+        if key != "frame":
+            assert after[key] == before[key], f"Wheel changed {key}"
+    for view in (before, after):
+        for key in ("buttonY", "y"):
+            assert type(view[key]) in (float, int) and math.isfinite(view[key]), key
+    if edge:
+        assert after["frame"] >= before["frame"] and after["y"] == before["y"] == 0
+        assert after["buttonY"] == before["buttonY"], "A rejected wheel moved content at the top edge"
+        return
+    assert after["frame"] > before["frame"], "Wheel did not draw a newer frame"
+    # Compare content and offset from the same two draws to one physical pixel.
+    displacement = after["buttonY"] - before["buttonY"]
+    delta = after["y"] - before["y"]
+    scale = before["bounds"]["scaleFactor"]
+    assert type(scale) in (int, float) and math.isfinite(scale) and scale > 0
+    assert displacement * delta < 0 and abs(displacement + delta) * scale <= 1, "Wheel offset and content disagree"
+
+
+def check_web_scroll_receipt(data, before, after, offset, requested):
+    """The directed and coordinate gestures both use the outer left gutter."""
+    check_web_position(before, after)
+    outcome = data["outcome"]
+    assert outcome["route"] == "host_input" and outcome["listenerInvoked"] is False
+    assert outcome["requestedTarget"] == requested and outcome["routedPublicId"] == "showcase-scroll-body"
+    assert type(outcome["routedNodeId"]) is int and outcome["routedNodeId"] == before["node"]
+    bounds = before["bounds"]
+    point = [bounds["x"] + 1, bounds["y"] + bounds["height"] / 2]
+    assert outcome["resolvedPoint"] == point, "Wheel missed the outer gutter"
+    assert type(offset) is int and offset >= 0, "Missing page frame offset"
+    return _confirmed_frame(data, "web-frame-", before["revision"],
+                            offset + before["frame"], offset + after["frame"])
 
 
 def _inside(box, viewport):
