@@ -253,7 +253,16 @@ export function Slider(props: SliderProps) {
     props.onValueChange?.(next);
   }
   function adjust(direction: 1 | -1) {
-    const { min, max, step, scale, value } = range();
+    const { min, max, step, scale, value, valid } = range();
+    if (!valid) return;
+    if ([min, max, step, value].every(Number.isSafeInteger)) {
+      // Two safe integers can be more than MAX_SAFE_INTEGER apart. Only
+      // the distance within one step needs to come back to Number.
+      const remainder = Number((BigInt(value) - BigInt(min)) % BigInt(step));
+      const delta = direction > 0 ? step - remainder : -(remainder || step);
+      commit(Math.min(max, Math.max(min, value + delta)));
+      return;
+    }
     // Step to the next grid point in this direction. Keep max reachable
     // even if the last interval is shorter than a full step.
     const quotient = (value - min) / step;

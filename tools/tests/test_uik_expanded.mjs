@@ -62,7 +62,7 @@ function render(control, props, controlled = false, initialOpen = false) {
   };
 }
 
-for (const [min, max, value, button, expected] of [
+for (const [min, max, value, button, expected, step = 0.1] of [
   [1.1, 1.3, 1.2, "+", 1.3],
   [10, 11, 10.1, "+", 10.2],
   [10, 11, 10.3, "−", 10.2],
@@ -71,16 +71,37 @@ for (const [min, max, value, button, expected] of [
   [10, 11, 10.15, "+", 10.2],
   [10, 10.25, 10.2, "+", 10.25],
   [10, 10.25, 10.25, "−", 10.2],
+  [-Number.MAX_SAFE_INTEGER, 10, 1, "+", 2, 1],
+  [-Number.MAX_SAFE_INTEGER, 10, 3, "−", 2, 1],
+  [-Number.MAX_SAFE_INTEGER, 10, 7, "+", 8, 3],
+  [-Number.MAX_SAFE_INTEGER, 10, 7, "−", 5, 3],
+  [-Number.MAX_SAFE_INTEGER, 10, 8, "+", 10, 3],
+  [-Number.MAX_SAFE_INTEGER, 10, 10, "−", 8, 3],
 ]) {
   test(`Slider moves from ${value} to ${expected} with one ${button} click`, () => {
     const changes = [];
     const view = render("Slider", {
-      min, max, value, step: 0.1, onValueChange: next => changes.push(next),
+      min, max, value, step, onValueChange: next => changes.push(next),
     });
+    const before = view.text();
+    assert(before.includes(String(value)), "current value must be visible");
     view.click(button);
     assert.deepEqual(changes, [expected]);
+    assert.equal(view.text(), before, "controlled value waits for the parent");
   });
 }
+
+test("Uncontrolled Slider steps back from its own update across a wide integer range", () => {
+  const changes = [];
+  const view = render("Slider", {
+    min: -Number.MAX_SAFE_INTEGER, max: 100, step: 1, onValueChange: next => changes.push(next),
+  });
+  view.click("+");
+  assert(view.text().includes("51"));
+  view.click("−");
+  assert(view.text().includes("50"));
+  assert.deepEqual(changes, [51, 50]);
+});
 
 function expectOpen(view, label, open) {
   const trigger = view.button(label);
