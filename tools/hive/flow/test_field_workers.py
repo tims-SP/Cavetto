@@ -83,6 +83,16 @@ class FieldWorkers(TestCase):
         self.assertIn('linux_desktop_packages', installation)
         self.assertNotIn(key, installation)
 
+    def test_static_application_exit_is_part_of_the_release_profile(self):
+        from proposals import bindings
+        name = 'node.web_application'
+        path = 'tools/tests/test_web_application.mjs'
+        self.assertEqual(field_suite.select(['M1-PROFILE'])[name], ('M1-PROFILE', 'node', path))
+        self.assertNotIn('web_application', matrix.CASES)
+        self.assertEqual(commands(name), ['node', '--experimental-vm-modules', '--test', '--test-reporter=tap', path])
+        self.assertIn((name, 'platforms/web/site/application.js', path),
+                      [(k, source, row[2]) for k, row, source, _ in bindings(['M1-PROFILE'])])
+
     def test_scroll_receipts_and_clipped_pixels_share_one_regression(self):
         from proposal_scopes import SCOPES
         name = 'compositor_scroll'
@@ -353,11 +363,11 @@ class FieldWorkers(TestCase):
                     self.assertEqual(node_result(bad, 0, name=name)['verdict'], 'failed')
 
     def test_node_receipts_require_tap_with_and_without_vm_modules(self):
-        for case in ("web_file_drop", "web_startup"):
+        for case in ("web_file_drop", "web_startup", "web_application"):
             with self.subTest(case=case):
                 args = commands("node." + case)
                 self.assertIn("--test-reporter=tap", args[:-1])
-                self.assertEqual("--experimental-vm-modules" in args, case == "web_startup")
+                self.assertEqual("--experimental-vm-modules" in args, case in ("web_startup", "web_application"))
                 self.assertEqual(args[-1], "tools/tests/test_" + case + ".mjs")
         tap = "# tests 2\n# pass 2\n# fail 0\n# skipped 0\n# cancelled 0\n# todo 0\n"
         self.assertEqual(node_result(tap, 0), dict(verdict="passed", tests=2, skips=0))

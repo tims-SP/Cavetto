@@ -24,6 +24,7 @@ SETTINGS = {
 FIELD_CASES = CASES | dict.fromkeys(SETTINGS, 'M4-UX') | {
     'inline_text': 'M1-UI-TEXT',
     'web_offline': 'M3-STORAGE',
+    'web_application': 'M1-PROFILE',
     'foundation_access_recovery': 'M1-SHELL',
 }
 SLOTS=threading.Semaphore(4)
@@ -34,7 +35,7 @@ def source(name):
     return 'tools/tests/test_'+name+'.mjs'
 
 def node_command(name):
-    flags=['--experimental-vm-modules'] if name=='web_startup' else []
+    flags=['--experimental-vm-modules'] if name in ('web_startup', 'web_application') else []
     # Node 24 defaults to the spec reporter even when redirected. Both the
     # field suite and standalone matrix read TAP counters from this command.
     return ["node",*flags,"--test","--test-reporter=tap",source(name)]

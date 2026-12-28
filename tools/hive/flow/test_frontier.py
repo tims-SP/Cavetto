@@ -110,19 +110,19 @@ class Frontier(unittest.TestCase):
         for kw in ({'groups':5},{'width':True},{'width':0},{'topics':['M8-NO']}):
             with self.subTest(**kw),self.assertRaises(ValueError):choose(self.rows,{},**kw)
 
-    def test_profile_gets_one_local_field_and_its_paired_review(self):
-        self.assert_local_pair('M1-PROFILE')
+    def test_profile_pairs_desktop_and_static_web_with_one_review(self):
+        self.assert_local_pair('M1-PROFILE', cases=2)
 
     def test_spidermonkey_uses_the_local_worker_proof_and_its_paired_review(self):
         self.assertEqual(CASES.get('web_worker_proof'),
                          ('M2-SM','unittest','tools/tests/test_web_worker_proof.py'))
         self.assert_local_pair('M2-SM')
 
-    def assert_local_pair(self,topic):
+    def assert_local_pair(self,topic,cases=1):
         rows=[dict(self.rows[0],id=topic)]
         selection=choose(rows,{},width='auto',local_ready=True)
         self.assertFalse(selection['unregistered'])
-        self.assertEqual(selection['batches'],[dict(topics=[topic],cases=1,linux=False)])
+        self.assertEqual(selection['batches'],[dict(topics=[topic],cases=cases,linux=False)])
         (field,review),=list(pairs(self.rev,self.base,selection))
         self.assertEqual(tuple(review.topics),(topic,))
         self.assertEqual(tuple(review.after),(field.name,))

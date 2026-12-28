@@ -134,7 +134,8 @@ class AssessmentTest(unittest.TestCase):
         result=self.fixture()
         topics,facts=subset(self.p,result,root=self.root)
         self.assertEqual(topics,['M1-PROFILE'])
-        self.assertEqual(set(facts),{'desktop_release'})
+        self.assertEqual(set(facts),{'desktop_release','node.web_application'})
+        self.assertEqual(facts['node.web_application']['task'],'M1-PROFILE')
         self.assertEqual(facts['desktop_release']['task'],'M1-PROFILE')
         report=json.loads((self.root/result['evidence']['path']).read_text())
         row=report['cases']['desktop_release'][0]
