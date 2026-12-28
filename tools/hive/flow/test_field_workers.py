@@ -21,7 +21,9 @@ class FieldWorkers(TestCase):
     def test_offline_receipt_modules_have_one_local_case_and_no_proposal(self):
         from proposal_scopes import SCOPES
         for topic, key in (('M1-REMOUNT', 'project_sdk'), ('M1-SAVE', 'linux_save_revocation'),
-                           ('M2-BOOT', 'preview_startup_state'), ('M1-SCROLL', 'web_nested_scroll')):
+                           ('M2-BOOT', 'preview_startup_state'), ('M1-SCROLL', 'web_nested_scroll'),
+                           ('M1-SCROLL', 'x11_nested_scroll'), ('M1-REMOUNT', 'uikit_remount_sources'),
+                           ('M1-CANVAS', 'project_calendar')):
             with self.subTest(case=key):
                 path = f'tools/tests/test_{key}.py'
                 self.assertEqual(field_suite.select([topic]).get(key), (topic, 'unittest', path))
@@ -29,6 +31,7 @@ class FieldWorkers(TestCase):
                 self.assertEqual([k for k, row in field_suite.CASES.items() if row[2] == path], [key])
                 self.assertNotIn(key, field_suite.LINUX)
                 self.assertNotIn(key, field_suite.coverage_cases.FILES)
+                self.assertNotIn(key, matrix.FIELD_CASES)
                 self.assertNotIn(key, {case for case, _, _ in SCOPES})
 
     def test_book_removal_is_a_separate_current_selection_case(self):

@@ -147,11 +147,14 @@ class AssessmentTest(unittest.TestCase):
 
     def test_partial_review_requires_each_offline_receipt_and_keeps_other_topics(self):
         owners={'project_sdk':'M1-REMOUNT','linux_save_revocation':'M1-SAVE',
-                'preview_startup_state':'M2-BOOT','web_nested_scroll':'M1-SCROLL'}
-        self.p=replace(self.p,name='offline',topics=(*owners.values(),'M8-WINDOWS'))
+                'preview_startup_state':'M2-BOOT','web_nested_scroll':'M1-SCROLL',
+                'x11_nested_scroll':'M1-SCROLL','uikit_remount_sources':'M1-REMOUNT',
+                'project_calendar':'M1-CANVAS'}
+        scoped=sorted(set(owners.values()))
+        self.p=replace(self.p,name='offline',topics=(*scoped,'M8-WINDOWS'))
         self.reg.put(self.p)
         topics,facts=subset(self.p,self.fixture(),root=self.root)
-        self.assertCountEqual(topics,owners.values())
+        self.assertCountEqual(topics,scoped)
         self.assertEqual({k:r['task'] for k,r in facts.items() if k in owners},owners)
         for key,owner in owners.items():
             with self.subTest(case=key):
