@@ -2,7 +2,7 @@
 from tree_paths import checkout_root
 from pathlib import Path
 import hashlib,os,stat,threading,json
-from graph import I,Halt,label
+from graph import I,Halt,label,identity
 from ledger import snapshot
 
 FOLDERS=('node_modules','tools/node-compat/node_modules')
@@ -39,22 +39,52 @@ def stamp(root):
         if any(total!=seen for total,seen in links.values()):raise Halt('links outside installation')
     return result.hexdigest()
 
+def completed(c,p):
+    rows=list(c.execute("""SELECT n.id,j.role,j.state,j.result FROM flow_run r JOIN flow_node n ON n.run=r.name
+        LEFT JOIN job j USING(id) WHERE r.name=? AND r.revision=? AND r.base=? AND r.state='open'
+        ORDER BY n.id""",(p.name,p.revision,p.base)))
+    if not rows or any(state!='done' or not raw for _,_,state,raw in rows):return ()
+    results=[(node,role,json.loads(raw)) for node,role,_,raw in rows]
+    return results if all(isinstance(data,dict) and data for _,_,data in results) else ()
+
 def eligible(c,p):
-    # An unsuccessful primary suite or an unresolved review keeps its original environment.
-    rows=list(c.execute("""SELECT j.role,j.state,j.result FROM flow_node n JOIN job j USING(id)
-        JOIN flow_run r ON n.run=r.name WHERE r.name=? AND r.revision=? AND r.state='open'""",
-        (p.name,p.revision)))
-    if not rows or any(row[1]!='done' or not row[2] for row in rows):return False
-    if p.mode=='delivery':return sum(row[0]=='handoff' for row in rows)==1
-    if p.mode!='test':return False
-    proof=[json.loads(r[2]) for r in rows if r[0]=='aggregate']
-    if len(proof)!=1 or proof[0].get('failed')!=[] or proof[0].get('skipped')!=[]:return False
-    children=list(c.execute("""SELECT json_extract(t.spec,'$.mode'),u.state,j.state
-       FROM flow_plan t LEFT JOIN flow_run u ON u.name=t.name LEFT JOIN flow_node n ON n.run=t.name
-       LEFT JOIN job j USING(id)
-       WHERE t.name IN (SELECT child FROM flow_edge WHERE source=?)
-          OR json_extract(t.spec,'$.observation')=?""",(p.name,p.name)))
-    return any(row[0]=='assess' for row in children) and all(r[1]=='open' and r[2]=='done' for r in children)
+    """Fingerprint the completed owner and direct consumers for the lock-time recheck."""
+    from station import Registry,OBSERVERS
+    rows=completed(c,p)
+    if not rows:return
+    runs={p.name:identity([p.record(),rows])}
+    # A delivery's successor verifies a different commit in a separate tree.
+    if p.mode=='delivery':return runs if sum(role=='handoff' for _,role,_ in rows)==1 else None
+    if p.mode!='test':return
+    proof=[data for _,role,data in rows if role=='aggregate']
+    if len(proof)!=1 or proof[0].get('failed')!=[] or proof[0].get('skipped')!=[]:return
+    certificate=proof[0].get('evidence')
+    if (not isinstance(certificate,dict) or set(certificate)!={'path','sha256'} or not isinstance(certificate['path'],str)
+            or Path(certificate['path']).parent!=Path('logs')/p.name):return
+    reviewed=False
+    for name, in c.execute("""SELECT child FROM flow_edge WHERE source=?
+             UNION SELECT name FROM flow_plan WHERE json_extract(spec,'$.observation')=?""",(p.name,p.name)):
+        child=Registry.registered(c,name)
+        if (child.revision,child.base)!=(p.revision,p.base):return
+        results=completed(c,child)
+        if not results:return
+        if child.mode=='assess':
+            if set(child.topics)!=set(p.topics) or any(data.get('evidence')!=certificate for _,_,data in results):return
+            reviewed=True
+        if child.mode in ('assess',*OBSERVERS):
+            seen=set()
+            for _,_,data in results:
+                if not isinstance(data.get('receipt'),str):return
+                path=Path(data['receipt'])
+                if (path.parent!=Path('logs/flow-artifacts')/name or path.suffix!='.json'
+                        or path in seen or not data.get('sha256')):return
+                seen.add(path)
+                if child.mode=='proposals':
+                    meta=data.get('meta')
+                    if (not isinstance(meta,dict) or set(meta)!={'path','sha256'}
+                            or meta['path']!=str(path.with_suffix('.meta.json'))):return
+        runs[name]=identity([child.record(),results])
+    if reviewed:return runs
 
 class Foreground:
     def __init__(self,router):
@@ -77,16 +107,15 @@ class Foreground:
         with self.lock:return (state,tuple(sorted(self.owned))) if state is not None else None
     def sweep(self,registry,names):
         from reclaim import reclaim
-        from station import audit_proofs
         with self.lock:pending=dict(self.owned)
         for name,(p,item) in pending.items():
             if name not in names:continue
             try:
                 with snapshot(registry.db) as c:
-                    if not eligible(c,p):continue
-                if registry.load(name).record()!=p.record() or not audit_proofs(name,registry.db)['passed']:
-                    raise Halt('unconfirmed job')
-                reclaim(name,delivered=p.mode=='delivery',expected_stamp=item)
+                    runs=eligible(c,p)
+                if not runs:continue
+                if registry.load(name).record()!=p.record():raise Halt('unconfirmed job')
+                reclaim(name,delivered=p.mode=='delivery',expected_stamp=item,expected_runs=runs)
                 outcome='retired'
             except Exception as exc:
                 outcome='kept-'+type(exc).__name__

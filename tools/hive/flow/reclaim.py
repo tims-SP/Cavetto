@@ -79,7 +79,7 @@ def consumed_lab(c,name,target):
         raise Halt('trial differs from accepted source')
     return dict(name=name,revision=REV)
 
-def reclaim(name,*,delivered=False,expected_stamp=None):
+def reclaim(name,*,delivered=False,expected_stamp=None,expected_runs=None):
     target=checkout_root(I)/label(name)
     with exclusive('definition-'+name),exclusive('checkout-'+name):
         with snapshot() as c:
@@ -126,9 +126,6 @@ def reclaim(name,*,delivered=False,expected_stamp=None):
         folders=('.','tools/node-compat')
         expected=identity([spec['revision'],*[digest((target/q/'package-lock.json').read_bytes()) for q in folders]])
         if (I/'plans'/name/'npm-deps').read_text()!=expected:raise Halt('unknown install')
-        if expected_stamp is not None:
-            from dependency_cache import stamp
-            if stamp(target)!=expected_stamp:raise Halt('private dependencies changed')
         discard=[]
         for q in folders:
             sub=target/q/'node_modules'
@@ -136,6 +133,15 @@ def reclaim(name,*,delivered=False,expected_stamp=None):
             if sub.is_symlink() or sub.resolve()!=sub or git(target,'ls-files','--',str(sub)) or not (sub/'.package-lock.json').is_file():raise Halt('unexpected contents')
             sp.run(['git','check-ignore','-q',str(sub)],cwd=target,check=True)
             discard.append((q,sub))
+        if expected_stamp is not None:
+            from dependency_cache import eligible,stamp
+            from station import Registry,audit_proofs
+            if not expected_runs or not all(audit_proofs(run,DB)['passed'] for run in expected_runs):
+                raise Halt('unconfirmed job evidence')
+            if stamp(target)!=expected_stamp:raise Halt('private dependencies changed')
+            # A review or observer can arrive during the receipt checks.
+            with snapshot() as c:
+                if eligible(c,Registry.registered(c,name))!=expected_runs:raise Halt('consumers changed')
         for q,sub in discard:
             shutil.rmtree(sub)
             print(name,spec['revision'],q,flush=True)
