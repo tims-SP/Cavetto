@@ -146,6 +146,30 @@ groups.load([favorite, a], b.id);
 groups.click("image-remove");
 groups.click("image-remove-confirm", { action: "images_remove", id: a.id });
 
+// Narrowing the library must keep a displayed favorite even before its
+// selection reaches the provider. The tag draft belongs to that same image.
+const narrowed = open();
+const paired = [{...a, favorite: true, preview: "first"}, {...favorite, preview: "second"}];
+narrowed.load(paired, a.id);
+narrowed.click("image-pick-1", { action: "images_select", id: b.id });
+narrowed.click("image-tags");
+narrowed.input("image-tag-input", "River");
+narrowed.click("image-favorites", { action: "images_select", id: b.id });
+narrowed.expectPreview("second");
+narrowed.click("image-tag-add", { action: "images_tag", id: b.id, tag: "River" });
+narrowed.click("image-export", { action: "images_export", id: b.id });
+narrowed.click("image-rotate", { action: "images_edit", id: b.id, edit: "rotate" });
+narrowed.click("image-remove");
+narrowed.click("image-remove-confirm", { action: "images_remove", id: b.id });
+const confirmed = open();
+confirmed.load(paired, b.id);
+confirmed.click("image-remove");
+const retiredConfirm = confirmed.node("image-remove-confirm");
+confirmed.click("image-favorites");
+confirmed.click("image-remove-confirm", null, retiredConfirm);
+confirmed.expectPreview("second");
+confirmed.click("image-export", { action: "images_export", id: b.id });
+
 // Identical names, different metadata. A late snapshot still names the other
 // image and reorders both rows before the user confirms the filtered choice.
 // A third visible item keeps the search controls mounted after removal.

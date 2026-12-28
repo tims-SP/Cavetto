@@ -186,7 +186,12 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     selectImage(entry);
   }
   function switchView(group: View) {
-    const target = state().items.find(entry => matches(entry, group));
+    flush();
+    const current = item();
+    // Narrow to the displayed favorite, including a selection awaiting the
+    // provider. Returning to the full library still starts at its first image.
+    const target = group === "Favorites" && current && matches(current, group)
+      ? current : state().items.find(entry => matches(entry, group));
     removal().cancel();
     setView(group);
     setCollection(undefined);
