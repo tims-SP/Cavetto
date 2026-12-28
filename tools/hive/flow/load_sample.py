@@ -73,6 +73,31 @@ def _available(scope, limit):
 _ERRORS = (OSError, AttributeError, NotImplementedError, ValueError, KeyError, ArithmeticError)
 
 
+def _pressure(scope, prior):
+    # Retain each missing baseline separately. A damaged high row must
+    # neither hide a new OOM nor permit growth from an incomplete sample.
+    try:
+        lines = (scope/'memory.events').read_text().splitlines()
+    except _ERRORS:
+        return prior, False, False
+    keys = ('high', 'oom', 'oom_kill')
+    counts = {}
+    intact = True
+    for line in lines:
+        row = line.split()
+        if len(row) != 2:
+            intact = False
+            continue
+        key, raw = row
+        if key in keys:
+            try:
+                counts[key] = _count(raw)
+            except ValueError:
+                intact = False
+    increased = any(counts[k] > prior[k] for k in counts.keys() & prior.keys())
+    return prior | counts, intact and len(counts) == len(keys), increased
+
+
 def _descriptor_room():
     import resource
     soft, _ = resource.getrlimit(resource.RLIMIT_NOFILE)
@@ -141,6 +166,7 @@ class Sampler:
     def _bounds(self, scopes):
         complete = bool(scopes)
         rooms, memory, limits, events = [], [], [], {}
+        pressured = False
         try:
             rooms.append(_descriptor_room())
         except _ERRORS:
@@ -172,17 +198,12 @@ class Sampler:
                 complete = False
             # Pressure counters are independent of quota and cache data.
             # Keep only baselines for domains still in this hierarchy.
-            try:
-                events[domain] = _stats(scope/'memory.events', 'high', 'oom', 'oom_kill')
-            except _ERRORS:
-                complete = False
-                if domain in self.events:
-                    events[domain] = self.events[domain]
+            events[domain], intact, increased = _pressure(scope, self.events.get(domain, {}))
+            complete = complete and intact
+            pressured = pressured or increased
         self.process_room = min(rooms, default=None)
         self.available = min(memory, default=None)
         self.memory_limit = min((b for _, b in limits if b is not None), default=None)
-        pressured = any(new > old for domain in events.keys() & self.events.keys()
-                        for new, old in zip(events[domain], self.events[domain]))
         self.events = events
         if pressured:
             self.available = 0

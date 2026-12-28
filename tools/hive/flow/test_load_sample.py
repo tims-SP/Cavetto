@@ -181,6 +181,49 @@ class Samples(unittest.TestCase):
         self.assertEqual(self.sample.available, 200)
         self.assertEqual(self.sample.memory_limit, 9000)
 
+    def test_partial_events_keep_confirmed_pressure_and_block_growth(self):
+        for scope in (self.parent, self.leaf):
+            for broken in ('', 'high', 'high broken', 'high 1 0'):
+                with self.subTest(scope=scope, broken=broken):
+                    write(self.parent, memory_max=12000)
+                    for path in (self.parent, self.leaf):
+                        write(path, memory_events='high 0\noom 0\noom_kill 0')
+                    sample = Sampler()
+                    self.assertIsNone(sample.read(0))
+                    self.assertEqual(sample.read(3), (0., 2150))
+                    write(scope, memory_events=broken + '\noom 1\noom_kill 0')
+                    self.assertEqual(sample.read(6), (1., 0))
+                    self.assertEqual(sample.available, 0)
+                    # No repeat from a stale count and no CPU credit for the gap.
+                    self.assertIsNone(sample.read(9))
+                    write(scope, memory_events='high 1\noom 1\noom_kill 0')
+                    self.assertEqual(sample.read(12), (1., 0))
+                    self.assertEqual(sample.read(15), (0., 2150))
+
+    def test_initial_partial_sample_only_compares_previously_seen_counters(self):
+        write(self.leaf, memory_events='oom_kill 3')
+        self.assertIsNone(self.sample.read(0))
+        write(self.leaf, memory_events='oom 2\noom_kill 4')
+        self.assertEqual(self.sample.read(3), (1., 0))
+        write(self.leaf, memory_events='high 7\noom 2\noom_kill 4')
+        self.assertIsNone(self.sample.read(6))
+        self.assertEqual(self.sample.read(9), (0., 2150))
+
+    def test_invalid_dirty_count_discards_cache_credit_under_soft_limit(self):
+        write(self.leaf, memory_high=9000)
+        self.assertIsNone(self.sample.read(0))
+        self.assertEqual(self.sample.read(3), (0., 1150))
+        path = self.leaf/'memory.stat'
+        original = path.read_text()
+        path.write_text(original.replace('file_dirty 100', 'file_dirty broken'))
+        for now in (6, 9):
+            self.assertIsNone(self.sample.read(now))
+            self.assertEqual(self.sample.memory_limit, 9000)
+            self.assertEqual(self.sample.available, 200)
+        path.write_text(original)
+        self.assertIsNone(self.sample.read(12))
+        self.assertEqual(self.sample.read(15), (0., 1150))
+
     def test_events_returning_in_same_domain_retain_baseline(self):
         self.assertIsNone(self.sample.read(0))
         (self.leaf/'memory.events').unlink()
