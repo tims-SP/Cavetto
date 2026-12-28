@@ -4,7 +4,7 @@ from pathlib import Path
 from graph import I,LIMIT,Halt,Flow
 from station import Station,Registry
 from ledger import snapshot
-from cli import publish,frontier_options
+from cli import publish,frontier_options,automatic_options
 from model_session import provider as session
 
 def admission(args):
@@ -77,8 +77,6 @@ def main(argv=None):
                    help='指定交付通过后，按交接版本累计追加至多 N 组回归和相应复核（1 到 4）')
     p.add_argument('--topic',action='append',default=[],help='只考虑指定目录主题，可重复')
     frontier_options(p)
-    p.add_argument('--workers',type=int,metavar='N',
-                   help=f'--frontier 或 --auto 每组本地回归并发上限，范围 1 到 {LIMIT}')
     p.add_argument('--seconds',type=int)
     p.add_argument('--board',action='store_true')
     p.add_argument('--throughput', action='store_true',
@@ -92,6 +90,8 @@ def main(argv=None):
         p.error('--throughput requires --auto')
     if args.local_ready and not args.auto:
         p.error('--local-ready requires --auto')
+    if args.auto_workers and not args.auto:
+        p.error('--auto-workers requires --auto')
     if args.propose and not args.auto:
         p.error('--propose requires --auto')
     if args.triage and not args.auto:
@@ -129,8 +129,7 @@ def main(argv=None):
     review_selection = None
     if args.auto:
         from frontier import autonomous
-        options = dict(groups=args.auto, topics=tuple(args.topic), width=args.width or 25, workers=args.workers,
-                       triage=args.triage, propose=args.propose, local_ready=args.local_ready)
+        options = automatic_options(args,args.auto)
         preview = autonomous(**options)
         if not preview['names']:
             print('no eligible work', json.dumps(preview), flush=True)
@@ -181,7 +180,7 @@ def main(argv=None):
             from refill import Pipeline
             from routing import Routing
             pipeline=Pipeline(router or Routing(),args.refill,args.width or 25,args.topic,
-                              plan if args.auto else selected,workers=args.workers,
+                              plan if args.auto else selected,workers=options['workers'] if args.auto else args.workers,
                               automatic=bool(args.auto),triage=args.triage,propose=args.propose,
                               local_ready=args.local_ready)
         active=pipeline or router

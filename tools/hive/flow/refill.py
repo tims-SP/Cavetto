@@ -169,7 +169,7 @@ class Pipeline:
                 added=result['added'],names=selected,
                 cases=sum(t['cases'] for t in result['batches']),remaining=len(result['remaining']),
                 capacity=result.get('capacity')))
-            for key in ('auto_width','proposals_oversize','deferred_tools'):
+            for key in ('auto_width','field_workers','proposals_oversize','deferred_tools'):
                 if result.get(key):self.reports[-1][key]=result[key]
             if not selected:
                 if result['remaining'] or result.get('deferred_space'):

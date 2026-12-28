@@ -5,7 +5,8 @@ review or operator) prevents a duplicate but never counts as evidence or approva
 The child consumes one exact certificate, subject to the normal dependency gate.
 """
 from tree_paths import checkout_root, has_workspace, workspace_space
-import json,shutil,sys,time
+import json,os,shutil,sys,time
+from pathlib import Path
 from collections import Counter,defaultdict
 from contextlib import ExitStack
 from graph import LIMIT,Halt,identity,I
@@ -42,6 +43,34 @@ MAX_WIDTH=100
 def check_limits(width,groups):
     if (width!='auto' and (type(width)!=int or not 1<=width<=MAX_WIDTH)) or type(groups)!=int or not 1<=groups<=4:
         raise ValueError('width 1..100, groups 1..4')
+
+def effective_workers():
+    """Fit each local suite to available CPUs and visible cgroup v2 ancestors."""
+    try:
+        count=len(os.sched_getaffinity(0))
+    except (AttributeError,NotImplementedError,OSError):
+        count=getattr(os,'process_cpu_count',os.cpu_count)() or 1
+    limit=min(LIMIT,max(1,count))
+    if sys.platform!='linux':return limit
+    try:
+        scopes=[Path('/sys/fs/cgroup')]
+        try:groups=Path('/proc/self/cgroup').read_text().splitlines()
+        except FileNotFoundError:groups=[]
+        for line in groups:
+            if line.startswith('0::'):
+                group=Path(line[3:])
+                if not group.is_absolute() or '..' in group.parts:return 1
+                for part in group.parts[1:]:scopes.append(scopes[-1]/part)
+                break
+        for scope in scopes:
+            try:quota,period=(scope/'cpu.max').read_text().split()
+            except FileNotFoundError:continue
+            period=int(period)
+            if period<=0:return 1
+            if quota!='max':limit=min(limit,max(1,int(quota)//period))
+    except (OSError,ValueError):
+        return 1
+    return limit
 
 def missing_tools(topics,cases=CASES):
     """Mirror test_ios_picker.test_uikit_link's explicit skip gate. Never run a test here."""
@@ -346,6 +375,7 @@ def autonomous(*, groups, width=25, workers=None, topics=(), linux=True, apply=F
         raise Halt('candidate moved during autonomous admission')
     result = local_batches(width=width, groups=groups, workers=workers, topics=topics, linux=linux,
                            apply=apply, review_selection=ready, attached=attached, local_ready=local_ready)
+    if workers is not None:result['field_workers']=workers
     spare = groups - len(result['pending_reviews']) - len(result['fields'])
     if propose and spare > 0:
         import proposals

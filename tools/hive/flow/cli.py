@@ -1,7 +1,7 @@
 """Cavetto local foreground controller. Use hive flow --help."""
 import argparse,sys,subprocess as sp,os,json,sqlite3,time,contextlib
 from collections import Counter
-from graph import I,Halt,label,encode
+from graph import I,LIMIT,Halt,label,encode
 from ledger import report,transition,catalog,DB,snapshot
 from station import Plan,Registry,Station,declare,inspect_task,audit_proofs
 from agents import git,N
@@ -15,8 +15,19 @@ def frontier_options(parser):
     group.add_argument('--width',type=int,metavar='N',help='每组目标用例数，默认 25，同一主题保持完整')
     group.add_argument('--auto-width',dest='width',action='store_const',const='auto',
                        help='仅与 --auto 配合。在相同检出预算和可派范围内平衡新组用例数')
+    workers=parser.add_mutually_exclusive_group()
+    workers.add_argument('--workers',type=int,metavar='N',help=f'每组本地回归并发上限，范围 1 到 {LIMIT}')
+    workers.add_argument('--auto-workers',action='store_true',
+                         help='仅与 --auto 配合。按本机可用 CPU 数设置每组本地回归的并发上限')
     parser.add_argument('--local-ready',action='store_true',
                         help='仅与 --auto 配合。新建回归时，缺少已知必需工具的主题整体延期，目前检查 Xcode')
+
+def automatic_options(args,groups):
+    """Pin one local worker count for selection, admission and all refills."""
+    from frontier import effective_workers
+    return dict(groups=groups,topics=tuple(args.topic),width=args.width if args.width is not None else 25,
+                workers=effective_workers() if args.auto_workers else args.workers,
+                triage=args.triage,propose=args.propose,local_ready=args.local_ready)
 
 def parser():
     p=argparse.ArgumentParser(prog='hive flow',description='Cavetto 本地调度与验收，前台按需运行')
@@ -49,7 +60,6 @@ def parser():
     s.add_argument('--triage', action='store_true', help='仅与 --auto 配合。空余一组可拆分尚无回归入口的就绪主题')
     s.add_argument('--propose', action='store_true', help='仅与 --auto 配合。空余一组可为就绪主题预览源码提案和独立复核')
     action.add_argument('--run-local',action='store_true',help='先接续同版未完成组，再按风险开新组。只执行本地回归，复核留在队列')
-    s.add_argument('--workers',type=int,help='本地回归组的执行上限，保留全局共享容量')
     s.add_argument('--seconds',type=int,help='前台执行时长，到时停止领取新任务')
     s.add_argument('--board',action='store_true',help='执行期间更新离线看板')
     s.add_argument('--topic',action='append',default=[],help='限定可派发的功能，可重复')
@@ -173,6 +183,7 @@ def main(args=None):
         from frontier import frontier, local_batches
         if a.width is None:a.width=25
         if a.width=='auto' and not a.auto:raise Halt('--auto-width requires --auto')
+        if a.auto_workers and not a.auto:raise Halt('--auto-workers requires --auto')
         if a.local_ready and not a.auto:raise Halt('--local-ready requires --auto')
         if a.propose and not a.auto:
             raise Halt('--propose requires --auto')
@@ -182,8 +193,7 @@ def main(args=None):
             from frontier import autonomous
             if a.board or a.seconds is not None or a.no_linux:
                 raise Halt('--auto previews the same scope as live --auto')
-            display(autonomous(topics=a.topic,width=a.width,groups=a.groups,workers=a.workers,
-                               triage=a.triage,propose=a.propose,local_ready=a.local_ready))
+            display(autonomous(**automatic_options(a,a.groups)))
             return 0
         if not a.run_local:
             if a.workers is not None or a.seconds is not None or a.board:

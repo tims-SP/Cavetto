@@ -6,6 +6,39 @@ from dataclasses import replace
 from frontier import occupied,choose,pairs,reserve,Halt,CASES
 from station import Registry,Plan
 from ledger import snapshot
+from unittest.mock import patch
+
+class LocalWorkerLimit(unittest.TestCase):
+    def test_linux_uses_affinity_and_the_tightest_visible_cpu_quota(self):
+        from frontier import effective_workers
+        from graph import LIMIT
+        files={'/proc/self/cgroup':'0::/pool/job\n'}
+        def read(path):
+            if path.as_posix() not in files:raise FileNotFoundError
+            return files[path.as_posix()]
+        with patch('sys.platform','linux'),patch.object(Path,'read_text',read),\
+                patch('os.sched_getaffinity',create=True) as affinity:
+            affinity.return_value=range(64)
+            self.assertEqual(effective_workers(),LIMIT)
+            files['/sys/fs/cgroup/cpu.max']='max 100000'
+            files['/sys/fs/cgroup/pool/cpu.max']='490000 100000'
+            files['/sys/fs/cgroup/pool/job/cpu.max']='700000 100000'
+            self.assertEqual(effective_workers(),4)
+            affinity.return_value=range(2)
+            self.assertEqual(effective_workers(),2)
+            with patch.object(Path,'read_text',side_effect=PermissionError):
+                self.assertEqual(effective_workers(),1)
+            for value in ('50000 100000','400000 0','broken'):
+                files['/sys/fs/cgroup/cpu.max']=value
+                self.assertEqual(effective_workers(),1)
+
+    def test_unavailable_affinity_uses_process_count_then_a_single_worker(self):
+        from frontier import effective_workers
+        with patch('sys.platform','darwin'),patch('os.sched_getaffinity',side_effect=OSError,create=True),\
+                patch('os.process_cpu_count',side_effect=[3,None],create=True),patch.object(Path,'read_text') as read:
+            self.assertEqual(effective_workers(),3)
+            self.assertEqual(effective_workers(),1)
+            read.assert_not_called()
 
 class Frontier(unittest.TestCase):
     def setUp(self):

@@ -141,6 +141,63 @@ class LocalBatchTests(TestCase):
     def auto(self, groups=3, **options):
         return frontier.autonomous(width=1, groups=groups, workers=LIMIT, **options)
 
+    def test_auto_workers_pins_each_field_through_preview_registration_and_refill(self):
+        import live
+        from capacity import ProviderWindow
+        from ledger import snapshot
+        flags=['--auto-workers','--width','1']
+        with patch.object(frontier,'effective_workers',side_effect=[4,4]) as detect,patch('cli.display') as out,\
+                patch('live.session.unlock'),patch('live.session.close'),patch('engine.probe_provider'),\
+                patch('live.Station') as station,patch('builtins.print'),patch('refill.git',side_effect=self.git):
+            self.assertEqual(cli.main(['frontier','--auto','--groups','2',*flags]),0)
+            preview=out.call_args.args[0]
+            self.assertEqual(preview['field_workers'],4)
+            self.assertEqual(preview['names'],frontier.autonomous(groups=2,width=1,workers=4)['names'])
+            self.assertFalse(self.registry.pending())
+            station.return_value.cache=None
+            station.return_value.run.return_value=dict(finished=True,batches={},errors={},waiting={},timed_out=False)
+            self.assertEqual(live.main(['--auto','2','--refill','1',*flags]),0)
+            call=station.return_value.run.call_args
+            self.assertEqual(call.args[0],preview['names'])
+            pipeline=call.kwargs['router']
+            self.assertEqual(len(preview['fields']),2)
+            flow=Flow(self.db,preview['fields'][0],self.rev,frontier.BASE,{'measure':Action(lambda _:Result({}))},
+                      window=ProviderWindow(self.db.parent))
+            flow.add([Spec('first','measure'),Spec('last','measure')])
+            flow.finish(flow.claim(),Result({}))
+            added,errors=pipeline.run(self.registry,preview['names'],self.registry.blocked(),
+                                      discover=False,local_only=False)
+            self.assertFalse(errors)
+            extra,review=added
+            self.assertEqual(pipeline.reports[-1]['field_workers'],4)
+            self.assertEqual(detect.call_count,2)
+        for field in [*preview['fields'],extra]:
+            self.assertEqual(self.registry.load(field).workers,4)
+        with snapshot(self.db) as connection:
+            for name in [*preview['reviews'],review]:
+                self.assertIsNone(self.registry.registered(connection,name).workers)
+
+    def test_auto_selection_preserves_width_and_worker_bounds(self):
+        for flags in (['--auto-workers','--width','0'],['--workers','0'],['--workers',str(LIMIT+1)]):
+            with self.subTest(flags=flags),patch('cli.display'),self.assertRaises(ValueError):
+                cli.main(['frontier','--auto',*flags])
+        self.assertFalse(self.registry.pending())
+
+    def test_auto_workers_resumes_only_matching_fields_but_keeps_due_reviews(self):
+        original=frontier.autonomous(groups=1,topics=['M1-SAVE'],apply=True)
+        field,=original['fields']
+        args=['frontier','--auto','--auto-workers','--auto-width','--topic','M1-SAVE']
+        with patch.object(frontier,'effective_workers',side_effect=[4,5,4]),patch('cli.display') as out:
+            self.assertEqual(cli.main(args),0)
+            self.assertFalse(out.call_args.args[0]['names'])
+            self.assertEqual(out.call_args.args[0]['reserved'],{'M1-SAVE':[field]})
+            self.assertEqual(cli.main(args),0)
+            self.assertEqual(out.call_args.args[0]['resuming'],[field])
+            self.assertIsNone(self.registry.load(field).workers)
+            self.finish_field(field)
+            self.assertEqual(cli.main(args),0)
+            self.assertEqual(out.call_args.args[0]['names'],original['reviews'])
+
     def test_local_ready_only_deferred_is_visible_without_registration_or_provider(self):
         import json,live
         self.rows.append(dict(self.rows[0],id='M3-PICKER'))

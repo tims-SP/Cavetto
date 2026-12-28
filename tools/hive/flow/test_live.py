@@ -3,6 +3,7 @@ from unittest.mock import patch
 from types import SimpleNamespace
 from live import admission,main
 from graph import LIMIT
+from refill import Pipeline
 
 class AdmissionTests(unittest.TestCase):
     def test_codex_preflight_failure_does_not_reserve_or_dispatch(self):
@@ -69,6 +70,37 @@ class LiveWorkersTests(unittest.TestCase):
             close.assert_called_once()
 
 class AutonomousTests(unittest.TestCase):
+    def test_auto_workers_is_exclusive_and_requires_auto_before_unlock(self):
+        import cli
+        from graph import Halt
+        with patch('live.session.unlock') as unlock,patch('sys.stderr'),patch('frontier.autonomous') as choose:
+            for flags in ([],['--frontier','1'],['--pending-reviews','1'],['--auto','1','--workers','5']):
+                with self.assertRaises(SystemExit):main([*flags,'--auto-workers'])
+            for flags in ([],['--run-local'],['--apply']):
+                with self.assertRaises(Halt):cli.main(['frontier',*flags,'--auto-workers'])
+            with self.assertRaises(SystemExit):cli.main(['frontier','--auto','--auto-workers','--workers','5'])
+            unlock.assert_not_called()
+            choose.assert_not_called()
+
+    def test_auto_workers_does_not_request_explicit_full_width_preheating(self):
+        plan=dict(names=['field-a','assess-a'],fields=['field-a'],added=[],pending_reviews=[],
+                  revision='e'*40,remaining=[])
+        with patch('live.session.unlock'),patch('live.session.close'),patch('builtins.print'),\
+                patch('engine.probe_provider'),patch('live.Station') as station,\
+                patch('frontier.effective_workers',return_value=LIMIT) as detect,\
+                patch('frontier.autonomous',return_value=plan) as pick:
+            station.return_value.cache=None
+            station.return_value.run.return_value=dict(finished=True,batches={},errors={},waiting={},timed_out=False)
+            for flags,value in (([],None),(['--workers','2'],2),(['--auto-workers'],LIMIT)):
+                pick.reset_mock()
+                self.assertEqual(main(['--auto','2','--refill','1',*flags]),0)
+                self.assertEqual([c.kwargs['workers'] for c in pick.call_args_list],[value,value])
+                args=station.return_value.run.call_args.kwargs
+                self.assertNotIn('initial',args)
+                self.assertIsInstance(args['router'],Pipeline)
+                self.assertEqual(args['router'].workers,value)
+            detect.assert_called_once_with()
+
     def test_throughput_requires_auto_before_unlock_or_registration(self):
         with patch('live.session.unlock') as unlock, patch('sys.stderr'):
             for flags in ([], ['--frontier', '1'], ['--pending-reviews', '1'], ['manual']):
