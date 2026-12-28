@@ -235,29 +235,34 @@ export function TreeView(props: TreeViewProps) {
       borderWidth={1}
       radius={scales.radius.md}
     >
-      <For each={rows()}>
-        {({ item, depth, hasKids, isExp }) => (
+      {/* Rune keeps focus by numeric node while the button is visible. */}
+      <For each={rows()} keyed={row => row.item.id}>
+        {row => (
           <row
-            id={props.id ? `${props.id}-row-${item.id}` : undefined}
-            padding={[2, 6, 2, 6 + depth * 14]}
+            id={props.id ? `${props.id}-row-${row().item.id}` : undefined}
+            padding={[2, 6, 2, 6 + row().depth * 14]}
             gap={4}
             align="center"
           >
-            <Show when={hasKids}>
+            <Show when={row().hasKids}>
               <button
-                id={props.id ? `${props.id}-toggle-${item.id}` : undefined}
-                onClick={() => props.onToggle?.(item.id)}
+                id={props.id ? `${props.id}-toggle-${row().item.id}` : undefined}
+                name={`${row().isExp ? "Collapse" : "Expand"} ${row().item.label}`}
+                expanded={row().isExp}
+                onClick={() => props.onToggle?.(row().item.id)}
               >
-                {isExp ? "v" : ">"}
+                {row().isExp ? "v" : ">"}
               </button>
             </Show>
             <button
-              id={props.id ? `${props.id}-item-${item.id}` : undefined}
+              id={props.id ? `${props.id}-item-${row().item.id}` : undefined}
               role="treeitem"
-              selected={props.selectedId === item.id}
-              onClick={() => props.onSelect?.(item.id)}
+              name={row().item.label}
+              expanded={row().hasKids ? row().isExp : undefined}
+              selected={props.selectedId === row().item.id}
+              onClick={() => props.onSelect?.(row().item.id)}
             >
-              {item.label}
+              {row().item.label}
             </button>
           </row>
         )}

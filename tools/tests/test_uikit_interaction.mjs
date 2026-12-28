@@ -290,3 +290,57 @@ console.log("UI_KIT_CAROUSEL_DRAG_OK");
   assert.equal(view.node(id).attrs.name, "Slide 1 / 2");
 }
 console.log("UI_KIT_CAROUSEL_REPLACEMENT_OK");
+
+// The host keeps keyboard focus by numeric node, even when the public ID is unchanged.
+{
+  const changes = [];
+  const branch = { id: "src", label: "Source", children: [{ id: "file", label: "File" }] };
+  const other = { id: "docs", label: "Docs" };
+  const view = render("TreeView", {
+    id: "files", items: [branch, other], expandedIds: [], selectedId: "docs",
+    onToggle: id => changes.push(["toggle", id]), onSelect: id => changes.push(["select", id]),
+  });
+  const toggle = view.node("files-toggle-src");
+  const parent = view.node("files-item-src");
+  const sibling = view.node("files-item-docs");
+  view.click("files-toggle-src");
+  assert.deepEqual(changes, [["toggle", "src"]]);
+  assert.equal(view.node("files-item-file"), undefined, "the owner controls expansion");
+  view.update({ expandedIds: ["src"] });
+  assert.equal(view.node("files-toggle-src").id, toggle.id);
+  assert.equal(view.node("files-item-src").id, parent.id);
+  assert.equal(view.node("files-item-docs").id, sibling.id);
+  assert.equal(toggle.attrs.name, "Collapse Source");
+  assert.equal(toggle.attrs.expanded, true);
+  assert.equal(parent.attrs.role, "treeitem");
+  assert.equal(parent.attrs.expanded, true);
+  const child = view.node("files-item-file");
+  assert.equal(child.attrs.expanded, undefined);
+  assert.equal(view.node("files-toggle-file"), undefined);
+  view.click("files-item-file");
+  assert.deepEqual(changes, [["toggle", "src"], ["select", "file"]]);
+  assert.equal(child.attrs.selected, false);
+  assert.equal(sibling.attrs.selected, true);
+  view.update({ selectedId: "file", items: [other, { ...branch, label: "Code" }] });
+  assert.equal(child.attrs.selected, true);
+  assert.equal(sibling.attrs.selected, false);
+  assert.equal(toggle.attrs.name, "Collapse Code");
+  assert.equal(parent.attrs.name, "Code");
+  view.dispatch("files-toggle-src", "click", { targetNodeId: toggle.id });
+  assert.deepEqual(changes.at(-1), ["toggle", "src"]);
+  view.update({ expandedIds: [] });
+  assert.equal(view.node("files-toggle-src").id, toggle.id);
+  assert.equal(toggle.attrs.name, "Expand Code");
+  assert.equal(toggle.attrs.expanded, false);
+  assert.equal(parent.attrs.expanded, false);
+  assert.equal(view.node("files-item-file"), undefined);
+  view.update({ expandedIds: ["src"] });
+  assert.equal(view.dispatch("files-item-file", "click", { targetNodeId: child.id }), false);
+  assert.equal(view.node("files-item-file").attrs.selected, true);
+  view.update({ items: [{ ...branch, children: [] }] });
+  assert.equal(view.node("files-toggle-src"), undefined);
+  assert.equal(view.node("files-item-src").id, parent.id);
+  assert.equal(parent.attrs.expanded, undefined);
+  assert.equal(changes.length, 3);
+}
+console.log("UI_KIT_TREE_VIEW_OK");
