@@ -15,6 +15,43 @@ import rust_cases
 
 
 class RustChecks(TestCase):
+    def test_credentials_use_only_the_offline_gateway_cases(self):
+        from proposals import bindings
+        key, topic = 'rust.credentials', 'M1-SECRETS'
+        path = 'crates/cavetto-capability-gateway/tests/app_gateway.rs'
+        tests = [
+            'historical_credential_grants_and_plaintext_cannot_reenable_an_unavailable_store',
+            'staged_sessions_never_persist_credential_or_grant_files',
+            'signed_launch_preserves_pending_revocation_until_exclusive_reinstall',
+        ]
+        self.assertEqual(field_suite.select([topic]), {key: (topic, 'rust', path)})
+        self.assertFalse(bindings([topic]))
+        self.assertEqual(field_suite.commands(key), [
+            'cargo', 'test', '--locked', '--offline', '--jobs', '2', '--color', 'never',
+            '--package', 'cavetto-capability-gateway', '--test', 'app_gateway',
+            '--', '--format', 'pretty', '--test-threads=1', '--exact', *tests])
+        self.assertEqual(field_suite.measure_resources(Spec(key, 'measure', {'case': key})), ('cargo:field',))
+        body = ''.join(f'test {name} ... ok\n' for name in sorted(tests))
+        log = ('running 3 tests\n' + body +
+               'test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.01s\n')
+        self.assertEqual(rust_cases.result(key, log, 0), dict(verdict='passed', tests=3, skips=0))
+        partial = log.replace(f'test {tests[2]} ... ok\n', '').replace('3 tests', '2 tests').replace('3 passed', '2 passed')
+        for bad in (partial, log.replace(tests[1], tests[0]), log.replace(' ... ok', ' ... ignored', 1),
+                    log.replace(tests[2], 'picker_restore_respects_os_denial_and_retires_old_selections')):
+            self.assertEqual(rust_cases.result(key, bad, 0)['verdict'], 'failed')
+
+    def test_credentials_share_the_cold_checkout_and_paired_review(self):
+        topics = ['M1-SECRETS', 'M1-SPACES']
+        rows = [dict(id=t, ready='ready', risk=4, unlocks=[], critical=0, downstream=1) for t in topics]
+        budget = frontier.checkout_mib(['M1-SPACES'])
+        self.assertEqual(frontier.checkout_mib(['M1-SECRETS']), budget)
+        self.assertEqual(frontier.checkout_mib(topics), budget)
+        selected = frontier.choose(rows, {}, width='auto', groups=1, available_mib=budget)
+        (field, review), = frontier.pairs('e'*40, 'a'*40, selected)
+        self.assertEqual(set(field_suite.select(field.topics)), {'rust.credentials', 'rust.spaces'})
+        self.assertEqual(tuple(review.after), (field.name,))
+        self.assertCountEqual(review.topics, topics)
+
     def test_loopback_suites_share_one_binary_but_no_tests_or_proposals(self):
         from field_intake import sample
         from proposals import bindings

@@ -72,6 +72,11 @@ SUITES = {
         'discovery::tests::shutdown_retires_only_original_unchanged_control_files',
         'discovery::tests::shutdown_does_not_follow_a_record_into_a_replaced_parent',
     )),
+    'rust.credentials': ('M1-SECRETS', 'crates/cavetto-capability-gateway/tests/app_gateway.rs', (
+        'historical_credential_grants_and_plaintext_cannot_reenable_an_unavailable_store',
+        'staged_sessions_never_persist_credential_or_grant_files',
+        'signed_launch_preserves_pending_revocation_until_exclusive_reinstall',
+    )),
 }
 TOPICS = frozenset(topic for topic, _, _ in SUITES.values())
 TARGET_MIB = 1536

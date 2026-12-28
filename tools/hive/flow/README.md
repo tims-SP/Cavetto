@@ -187,6 +187,8 @@ export CAVETTO_HIVE_PROVIDER=codex
 
 `M1-SCOPE` 的存储校验分三层。CLI 用例在解析目标前检查参数，`cavetto-control` 用例核对路径选择的首错顺序，Runtime 用例验证无效请求不会调用宿主。实际导出和清理还要在 Linux 与 Web Preview 分别复测。
 
+`M1-SECRETS` 的 `rust.credentials` 在临时目录运行 `app_gateway` 的三个用例。前两项检查旧授权和明文夹具无法启用不可用的凭据后端，以及临时会话不写入凭据或授权文件。第三项仅检查安装级授权在中断撤销后仍受保护，直到独占重装。此组不连接密钥环。真实服务与 Core 卸载清理、恢复重试仍须按[能力规范](../../../docs/specs/capability-and-platform.md)独立复验。
+
 以下命令适用于已安装依赖的 Linux 工作区，可预览存储和源码映射回归。
 
 ```sh
