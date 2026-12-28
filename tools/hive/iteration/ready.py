@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import concurrent.futures, json, sqlite3, threading, time, uuid, sys, hashlib
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from capacity import LIMIT, ProviderPaused
+from capacity import LIMIT, ProviderPaused, current as admission_limit
 
 def open_queue(path, **options):
     """Retry a short-lived open error only. No SQL or user callback is retried."""
@@ -128,7 +128,7 @@ class Pool:
                     changed.add(j.key)
                 blocked = changed
             busy={r[0] for r in c.execute("SELECT resource FROM writer")}
-            if sum(v=='running' for v in states.values())>=LIMIT:
+            if sum(v=='running' for v in states.values())>=min(LIMIT,admission_limit(c,now)):
                 return
             for row in c.execute("SELECT id,attempt FROM job WHERE state='ready' ORDER BY priority, rowid"):
                 j=self.jobs.get(row['id'])

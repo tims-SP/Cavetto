@@ -30,6 +30,40 @@ class Samples(unittest.TestCase):
         self.scopes = self.enterContext(patch('load_sample.cgroup_scopes', return_value=[self.parent, self.leaf]))
         self.sample = Sampler()
 
+    def test_process_budget_includes_parent_current_count_and_descriptors(self):
+        write(self.parent, pids_max=112, pids_current=48)
+        write(self.leaf, pids_max=160, pids_current=0)
+        self.assertIsNone(self.sample.read(0))
+        self.assertEqual(self.sample.process_room, 2)
+        self.assertEqual(self.sample.available, 2150)
+        write(self.parent, pids_current=97)
+        self.assertIsNotNone(self.sample.read(1))
+        self.assertEqual(self.sample.process_room, 0)
+        write(self.parent, pids_max='max')
+        with patch('resource.getrlimit', return_value=(48, 48)), patch('os.listdir', return_value=['fd']):
+            self.sample.read(2)
+            self.assertEqual(self.sample.process_room, 1)
+        write(self.leaf, pids_max='invalid')
+        self.assertIsNone(self.sample.read(3))
+        self.assertIsNotNone(self.sample.process_room)
+        self.assertEqual(self.sample.available, 2150)
+
+    def test_known_constraints_survive_an_unrelated_missing_metric(self):
+        write(self.leaf, memory_max='max', pids_max=128, pids_current=127)
+        self.assertIsNone(self.sample.read(0))
+        self.assertEqual(self.sample.process_room, 0)
+        write(self.leaf, memory_max=10000, pids_current=0)
+        self.assertIsNone(self.sample.read(1))
+        (self.leaf/'cpu.stat').unlink()
+        with patch('resource.getrlimit', return_value=(48, 48)), patch('os.listdir', return_value=['fd']):
+            self.assertIsNone(self.sample.read(2))
+            self.assertEqual(self.sample.process_room, 1)
+            self.assertEqual(self.sample.available, 2150)
+        (self.leaf/'pids.current').unlink()
+        write(self.leaf, memory_events='high 0\noom 1\noom_kill 0')
+        self.assertEqual(self.sample.read(3), (1., 0))
+        self.assertEqual(self.sample.available, 0)
+
     def test_elapsed_affinity_and_only_clean_file_cache(self):
         self.assertIsNone(self.sample.read(0))
         write(self.leaf, cpu_stat='usage_usec 6002000\nuser_usec 3000000')

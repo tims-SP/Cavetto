@@ -78,7 +78,7 @@ class AutonomousTests(unittest.TestCase):
             unlock.assert_not_called()
             station.assert_not_called()
 
-    def test_capacity_is_distinct_from_local_workers_and_explicitly_enabled(self):
+    def test_automatic_capacity_can_be_disabled_independently_of_local_workers(self):
         plan=dict(names=['field-a','assess-a'],fields=['field-a'],added=[],pending_reviews=[],
                   revision='e'*40,remaining=[])
         with patch('live.session.unlock'), patch('live.session.close'), patch('engine.probe_provider'), \
@@ -87,10 +87,16 @@ class AutonomousTests(unittest.TestCase):
             station.return_value.cache=None
             station.return_value.run.return_value=dict(finished=True,batches={},errors={},waiting={},timed_out=False)
             init.return_value.summary.return_value={'target': LIMIT}
-            self.assertEqual(main(['--auto','2','--auto-workers']),0)
+            self.assertEqual(main(['--auto','2','--auto-workers','--no-auto-capacity']),0)
             init.assert_not_called()
-            self.assertEqual(main(['--auto','2','--auto-capacity']),0)
+            self.assertEqual(main(['--auto','2','--auto-workers']),0)
             init.assert_called_once_with()
+            init.reset_mock()
+            with patch('live.ADAPTIVE_MAX',45):
+                self.assertEqual(main(['--auto','2','--auto-workers']),0)
+                init.assert_not_called()
+                self.assertEqual(main(['--auto','2','--auto-capacity']),0)
+                init.assert_called_once_with()
             self.assertIs(station.return_value.fleet.admission,init.return_value)
             output.assert_any_call('adaptive capacity','{"target": '+str(LIMIT)+'}')
 

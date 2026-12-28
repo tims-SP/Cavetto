@@ -316,7 +316,8 @@ def render(data):
         f"{data['groups']} 组 · {data['nodes']} 个节点 · {states}",
         f"尝试 {data['attempts']} 次，含重试 {data['retries']} 次 · {window['count']} 个事件，跨度 {span}",
         f"{scope}租约峰值 {leases['peak']}，当前 {leases['active']}，基础并发 {leases['shared_limit']}"
-        + (f"，自动扩容上限 {leases['adaptive_max']}" if 'adaptive_max' in leases else ''),
+        + ('，自动模式按剩余资源调节上限' if leases.get('adaptive_max')=='auto' else
+           f"，自动扩容上限 {leases['adaptive_max']}" if 'adaptive_max' in leases else ''),
         f"开发 {roles['development']} 验证 {roles['verification']} 复核 {roles['review']} 其他 {roles['other']}",
         f"回归 {field['scenarios']} 场景 · 通过 {counts['passed']} 跳过 {counts['skipped']} 失败 {counts['failed']}"
         f" · 核对 {field['checks']} 项 · 汇总不符 {field['invalid_groups']} 组",

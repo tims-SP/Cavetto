@@ -11,6 +11,20 @@ class Pickup(unittest.TestCase):
         self.addCleanup(t.cleanup)
         self.db = Path(t.name) / 'jobs.db'
 
+    def test_shared_pressure_blocks_new_leases_but_expired_votes_do_not(self):
+        pool = Pool(self.db, [Job(name, 'review', lambda n: n) for name in 'abc'])
+        with pool.transaction() as c:
+            c.execute('CREATE TABLE flow_capacity(owner TEXT, target INTEGER, expires REAL)')
+            c.execute('INSERT INTO flow_capacity VALUES(?,?,?)', ('controller', 0, time.time()+10))
+        self.assertIsNone(pool.claim())
+        with pool.transaction() as c:
+            c.execute('UPDATE flow_capacity SET target=1')
+        self.assertIsNotNone(pool.claim())
+        self.assertIsNone(pool.claim())
+        with pool.transaction() as c:
+            c.execute('UPDATE flow_capacity SET expires=0')
+        self.assertIsNotNone(pool.claim())
+
     def test_parallel_refill_after_dependency_and_once_only_join(self):
         joined = []
         gate = threading.Barrier(3, timeout=1)

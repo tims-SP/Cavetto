@@ -13,12 +13,14 @@ from unittest.mock import patch
 from graph import Action, Fleet, Flow, Result, Spec, claim_group
 import capacity
 from adaptive import Admission, current
-from capacity import ADAPTIVE_MAX, LIMIT, ProviderWindow
+from capacity import LIMIT, ProviderWindow
+
+JOBS = 72
 
 
 class Feed:
     def __init__(self):
-        self.value = (0.4, 3 << 30)
+        self.value = (0.4, 4 << 30)
         self.now = 0
 
     def read(self, now):
@@ -39,12 +41,12 @@ class DynamicTests(unittest.TestCase):
     def flow(self, name, *, remote=True, run=None, **options):
         job = Action(run or (lambda ctx: Result({'ok': True})), remote)
         p = Flow(self.db, name, 'b'*40, 'a'*40, {'task': job}, window=self.window, **options)
-        p.add([Spec('job'+str(n),'task') for n in range(ADAPTIVE_MAX + 3)])
+        p.add([Spec('job'+str(n),'task') for n in range(JOBS)])
         return p
 
     def claim(self, *pools, step=3, control=None):
         self.feed.now += step
-        claims = claim_group(pools, ADAPTIVE_MAX, admission=control or self.control)
+        claims = claim_group(pools, JOBS, admission=control or self.control)
         self.calls.extend(claims)
         return len(claims)
 
@@ -54,15 +56,123 @@ class DynamicTests(unittest.TestCase):
         self.assertEqual(self.claim(p), 0)
         for _ in range(10):
             self.assertEqual(self.claim(p, step=0), 0)
-        self.assertEqual(self.claim(p), min(4, ADAPTIVE_MAX - LIMIT))
+        self.assertEqual(self.claim(p), LIMIT // 4)
         for _ in range(20):
             self.claim(p)
-        self.assertEqual(len(self.calls), ADAPTIVE_MAX)
+        self.assertEqual(len(self.calls), JOBS)
         self.assertEqual(p.claim_many(1), [])
         with p.transaction() as c:
             self.assertEqual(current(c, 10**12), LIMIT)
-            self.assertEqual(c.execute('SELECT count(*) FROM flow_remote').fetchone()[0], ADAPTIVE_MAX)
-        self.assertEqual(self.control.summary()['peak_target'], ADAPTIVE_MAX)
+            self.assertEqual(c.execute('SELECT count(*) FROM flow_remote').fetchone()[0], JOBS)
+        self.assertGreaterEqual(self.control.summary()['peak_target'], JOBS)
+
+    def test_small_cgroups_can_start_with_a_proportional_reserve(self):
+        self.feed.memory_limit = 768 << 20
+        self.feed.available = 512 << 20
+        self.assertEqual(self.claim(self.flow('small_limit')), 3)
+
+    def test_small_budget_on_first_interval_then_recovery_and_pressure(self):
+        p = self.flow('scarce')
+        self.feed.available = (1024 + 2 * 96) << 20
+        self.assertEqual(self.claim(p), 2)
+        self.assertEqual(p.claim_many(1), [])
+        self.feed.process_room = 3
+        self.assertEqual(self.claim(p), 0)
+        self.assertEqual(self.claim(p), 3)
+        self.feed.value = (1.0, 3 << 30)
+        self.assertEqual(self.claim(p), 0)
+        self.assertLess(self.control.applied, 5)
+        self.assertEqual(len(self.calls), 5)
+        self.feed.value = (1., 0)
+        self.assertEqual(self.claim(p), 0)
+        self.assertEqual(self.control.applied, 0)
+        for pool, job in self.calls:
+            pool._execute(job)
+        self.calls.clear()
+        self.assertFalse(p.claim_many(1))
+        self.feed.value = (0.4, 5 << 30)
+        self.assertEqual(self.claim(p), 1)
+        self.assertEqual(self.claim(p), 0)
+        self.assertEqual(self.claim(p), 3)
+
+    def test_manual_max_survives_plentiful_resources(self):
+        with patch.object(capacity, 'ADAPTIVE_MAX', LIMIT + 2):
+            control = Admission(self.feed, clock=lambda: self.feed.now)
+            p = self.flow('manual')
+            for _ in range(12):
+                self.claim(p, control=control)
+            self.assertEqual(len(self.calls), LIMIT + 2)
+            self.assertEqual(control.applied, LIMIT + 2)
+            with self.assertRaises(ValueError), capacity.model_allowance(LIMIT + 3):
+                self.fail('manually disabled slot')
+
+    def test_sparse_locks_above_previously_supported_width_still_count(self):
+        with patch.object(capacity, 'ROOT', self.home):
+            d = self.home/'iteration'/'locks'
+            d.mkdir(parents=True)
+            with (d/'173.slot').open('a') as high:
+                capacity.fcntl.flock(high, capacity.fcntl.LOCK_EX)
+                self.assertIsNone(capacity._claim_slot(d, 1))
+                with capacity.model_allowance(2), capacity.worker_slot() as k:
+                    self.assertEqual(k, 0)
+            with capacity.model_allowance(JOBS), ExitStack() as stack:
+                ids = {stack.enter_context(capacity.worker_slot()) for _ in range(JOBS)}
+                self.assertEqual(ids, set(range(JOBS)))
+
+    def test_one_provider_probe_can_resume_after_zero_resource_budget(self):
+        p = self.flow('probe')
+        now = time.time()
+        until = self.window.limited(self.window.enter(now), now, 5)
+        self.feed.process_room = 0
+        self.assertEqual(self.claim(p), 0)
+        self.assertEqual(self.control.applied, 0)
+        self.feed.process_room = 16
+        self.feed.value = (.8, 3 << 30)
+        with patch('graph.time.time', return_value=until - 1):
+            self.assertEqual(self.claim(p), 0)
+            self.assertEqual(self.control.applied, 1)
+        with patch('graph.time.time', return_value=until + 1):
+            self.assertEqual(self.claim(p), 1)
+            self.assertEqual(self.claim(p), 0)
+            with p.transaction() as c:
+                self.assertEqual(c.execute("SELECT count(*) FROM flow_probe").fetchone()[0], 1)
+
+    def test_missing_peer_cannot_continue_zero_after_the_owner_exits(self):
+        a, b = self.flow('owner'), self.flow('peer')
+        other = Admission(Feed(), clock=lambda: self.feed.now)
+        other.sampler.value = None
+        self.feed.process_room = 0
+        self.assertEqual(self.claim(a), 0)
+        self.assertEqual(self.claim(b, control=other), 0)
+        self.assertEqual(self.claim(b, control=other), 0)
+        self.control.close(a)
+        self.assertGreater(self.claim(b, control=other), 0)
+        self.assertLessEqual(other.applied, LIMIT)
+
+    def test_no_process_headroom_prevents_replacing_just_finished_work(self):
+        p = self.flow('low_pids')
+        self.claim(p)
+        self.feed.process_room = 0
+        self.assertEqual(self.claim(p), 0)
+        pool, job = self.calls.pop()
+        pool._execute(job)
+        self.assertEqual(self.claim(p, step=0), 0)
+        self.assertIsNone(p.claim())
+        self.feed.process_room = 10
+        self.assertEqual(self.claim(p), 0)
+        self.assertEqual(self.control.applied, 1)
+        self.assertEqual(self.claim(p), 0)
+        self.assertEqual(self.claim(p), 1)
+
+    def test_recheck_the_lease_inside_the_slot_releasing_it_on_error(self):
+        def stale():
+            raise RuntimeError('expired')
+        with patch.object(capacity, 'ROOT', self.home):
+            with capacity.model_allowance(1, stale), self.assertRaisesRegex(RuntimeError, 'expired'):
+                with capacity.worker_slot():
+                    self.fail('expired model lease started')
+            with capacity.worker_slot() as slot:
+                self.assertEqual(slot, 0)
 
     def test_pressure_drains_without_revoking_or_claiming(self):
         for low in [(0.96, 4 << 30), (0.3, 700 << 20), None]:
@@ -74,16 +184,20 @@ class DynamicTests(unittest.TestCase):
                 self.assertGreater(len(self.calls), LIMIT)
                 self.feed.value = low
                 self.assertEqual(self.claim(p), 0)
-                self.assertEqual(self.control.summary()['target'], LIMIT)
+                reduced = self.control.applied
+                self.assertLessEqual(reduced, LIMIT)
+                self.assertGreater(reduced, 0)
                 with p.transaction() as c:
                     self.assertEqual(c.execute("SELECT count(*) FROM job WHERE state='running'").fetchone()[0], len(self.calls))
-                while len(self.calls) >= LIMIT:
+                while len(self.calls) >= reduced:
                     pool, job = self.calls.pop()
                     pool._execute(job)
+                self.feed.value = (0.4, 3 << 30)
                 self.assertEqual(self.claim(p), 1)
                 for pool, job in self.calls:
                     pool._execute(job)
                 self.calls.clear()
+                self.control.close(p)
 
     def test_explicit_pool_limit_and_local_worker_limit_do_not_expand(self):
         for name, options in [('explicit', {'parallel': LIMIT}), ('local', {'remote': False})]:
@@ -122,7 +236,7 @@ class DynamicTests(unittest.TestCase):
         for _ in range(4):
             self.feed.now += 3
             with ThreadPoolExecutor(2) as pool:
-                futures = [pool.submit(claim_group, [p], ADAPTIVE_MAX, admission=a)
+                futures = [pool.submit(claim_group, [p], JOBS, admission=a)
                            for p,a in ((first,self.control),(second,other))]
                 for future in futures:
                     self.calls.extend(future.result())
@@ -134,7 +248,7 @@ class DynamicTests(unittest.TestCase):
         self.assertEqual(self.claim(second, control=other), 0)
         self.assertEqual(self.claim(first), 0)
         with first.transaction() as c:
-            self.assertEqual(current(c, time.time()), LIMIT)
+            self.assertEqual(current(c, time.time()), 0)
         other.close(second)
         self.control.close(first)
         with first.transaction() as c:
@@ -161,7 +275,7 @@ class DynamicTests(unittest.TestCase):
             future.result()
             self.assertEqual(slots, [LIMIT])
             self.assertEqual(pool.submit(capacity._allowance.get).result(), LIMIT)
-        for bad in (False, LIMIT-1, ADAPTIVE_MAX+1, float(LIMIT)):
+        for bad in (False, 0, -1, capacity.executor_size()+1, float(LIMIT)):
             with self.assertRaises(ValueError), capacity.model_allowance(bad):
                 self.fail('out-of-budget allowance was accepted')
 
@@ -224,15 +338,15 @@ with open(sys.argv[1],'a') as f:
         p = self.flow('full')
         for _ in range(18):
             self.claim(p)
-        self.assertEqual(len(self.calls), ADAPTIVE_MAX)
+        self.assertEqual(len(self.calls), JOBS)
         self.feed.value = (1, 0)
         for _ in range(5):
             self.feed.now += 3
             self.assertEqual(claim_group([p],0,admission=self.control),[])
-        self.assertEqual(self.control.summary()['target'], LIMIT)
-        self.assertGreaterEqual(self.control.summary()['reasons']['pressure'],5)
+        self.assertLess(self.control.applied, LIMIT)
+        self.assertGreaterEqual(self.control.summary()['reasons']['pressure'],1)
         with p.transaction() as c:
-            self.assertEqual(c.execute("SELECT count(*) FROM job WHERE state='running'").fetchone()[0],ADAPTIVE_MAX)
+            self.assertEqual(c.execute("SELECT count(*) FROM job WHERE state='running'").fetchone()[0],JOBS)
         # Even when a physical executor is full and SQLite has spare capacity,
         # a clock refresh is not an offer, lease or attempt.
         fresh = self.flow('disjoint')
@@ -304,7 +418,7 @@ with open(sys.argv[1],'a') as f:
         self.assertFalse(other.claim_many(6))
         self.claim(extra)
         self.assertFalse(other.claim_many(6))
-        self.assertEqual(self.claim(extra),4)
+        self.assertEqual(self.claim(extra),LIMIT // 4)
 
     def test_local_prerequisite_retains_one_turn_while_models_are_above_base(self):
         from station import Registry, Plan
@@ -315,7 +429,7 @@ with open(sys.argv[1],'a') as f:
         busy = self.flow('backlog')
         for _ in range(3):
             self.claim(busy)
-        self.assertEqual(len(self.calls),base+4)
+        self.assertEqual(len(self.calls),base+base//4)
         local = Flow(self.db,'measure','b'*40,'a'*40,{
             'measure':Action(lambda _:Result({'verdict':'passed'})),
             'aggregate':Action(lambda _:Result({'failed':[],'skipped':[]}))},window=self.window)

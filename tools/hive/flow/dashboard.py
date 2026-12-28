@@ -26,7 +26,7 @@ TITLES={
 def public(data):
     selected={k:data[k] for k in ('now','base','revision','limit','active','expired','catalog')}
     base,maximum=data.get('base_limit'),data.get('adaptive_max')
-    if type(base) is int and type(maximum) is int and 1<=base<=maximum<=48:
+    if type(base) is int and base>=1 and (maximum=='auto' or type(maximum) is int and maximum>=base):
         selected.update(base_limit=base,adaptive_max=maximum)
     counts=data.get('active_by_role')
     if isinstance(counts,dict) and type(data['active']) is int:

@@ -15,7 +15,7 @@ from typing import Callable
 
 from source_map import I
 from ready import Job, Pool, ProviderPaused
-from capacity import LIMIT, ADAPTIVE_MAX, WINDOW, model_allowance
+from capacity import LIMIT, WINDOW, model_allowance, current as admission_limit
 
 
 class Halt(ValueError):
@@ -389,7 +389,10 @@ class Flow(Pool):
                 # or the queue writer. Do not charge an unstarted attempt.
                 if until is not None and time.time()>=until:
                     return {"unstarted":True}
-                with model_allowance(allowance):
+                def validate():
+                    if not ctx.alive():
+                        raise Halt("stale lease")
+                with model_allowance(allowance, validate):
                     value=handle.work(ctx)
                 if not isinstance(value,Result) or not isinstance(value.data,dict):
                     raise Halt("invalid result")
@@ -552,9 +555,11 @@ def claim_group(pools,amount,*,until=None,admission=None):
         pools[0].expire(c,now)
         active=c.execute("SELECT count(*) FROM job WHERE state='running'").fetchone()[0]
         remote_active=c.execute("SELECT count(*) FROM flow_remote").fetchone()[0]
-        limit=LIMIT
-        if admission is not None:
-            waiting=admission.pending and active>=LIMIT-1 and any(
+        if admission is None:
+            # A fixed foreground may not refill a shared queue above a live lower target.
+            limit=min(LIMIT,admission_limit(c,now))
+        else:
+            waiting=admission.pending and active>=admission.applied-1 and any(
                 p.elastic and c.execute("""SELECT 1 FROM flow_node n JOIN job j USING(id)
                        JOIN flow_run r ON r.name=n.run WHERE n.run=? AND r.state='open'
                        AND j.state='ready' AND n.due<=? LIMIT 1""",(p.run_id,now)).fetchone()
@@ -710,7 +715,7 @@ class Fleet:
         pending=set()
         publish=0
         idle=.025
-        width=self.parallel if self.admission is None else ADAPTIVE_MAX
+        width=self.parallel if self.admission is None else self.admission.width
         with ThreadPoolExecutor(max_workers=width) as workers:
             while True:
                 self.signal.clear()

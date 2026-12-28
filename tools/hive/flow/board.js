@@ -46,7 +46,7 @@ function init(){
   set("generated",new Date(data.now*1000).toLocaleString("zh-CN",{hour12:false}));
   set("active",data.active+" / "+data.limit);
   $("active").title=data.active>data.limit?"当前租约超过调度目标，等待在途任务结束":
-    (data.base_limit?"基础 "+data.base_limit+"，自动扩容最高 "+data.adaptive_max:"当前任务与调度目标");
+    (data.base_limit?"起始 "+data.base_limit+(data.adaptive_max==="auto"?"，自动模式按剩余资源调节上限":"，配置上限 "+data.adaptive_max):"当前任务与调度目标");
   set("peak",data.lease_peak??"—");
   for(let i=0;i<Math.max(data.active,data.limit);i++)$("slots").append(make("span",i<data.active?"on":""));
   const roles = data.active_by_role;

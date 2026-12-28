@@ -2,6 +2,7 @@
 import argparse,sys,json,os,contextlib,sqlite3
 from pathlib import Path
 from graph import I,LIMIT,Halt,Flow
+from capacity import ADAPTIVE_MAX
 from station import Station,Registry
 from ledger import snapshot
 from cli import publish,frontier_options,automatic_options
@@ -81,8 +82,8 @@ def main(argv=None):
     frontier_options(p)
     p.add_argument('--seconds',type=int)
     p.add_argument('--board',action='store_true')
-    p.add_argument('--auto-capacity', action='store_true',
-                   help='随 --auto 按 CPU 和内存余量临时扩展共享模型并发，保留本地工作组宽度及供应商退避')
+    p.add_argument('--auto-capacity', action=argparse.BooleanOptionalAction,
+                   help='随 --auto 按 CPU、内存和系统进程余量调整并发。配置为 auto 时默认启用')
     p.add_argument('--throughput', action='store_true',
                    help='随 --auto 在结束时汇总本轮接入的批次，含回补和配对复核')
     p.add_argument('--retire-settled',action='store_true',
@@ -93,8 +94,10 @@ def main(argv=None):
     if args.paired_preflight and not (args.auto==4 and args.auto_workers and args.width=='auto'
                                     and args.propose and args.triage):
         p.error('--paired-preflight requires --auto 4 --auto-workers --auto-width --propose --triage')
-    if args.auto_capacity and not args.auto:
-        p.error('--auto-capacity requires --auto')
+    if args.auto_capacity is not None and not args.auto:
+        p.error('--[no-]auto-capacity requires --auto')
+    if args.auto_capacity is None:
+        args.auto_capacity = bool(args.auto) and ADAPTIVE_MAX == 'auto'
     if args.throughput and not args.auto:
         p.error('--throughput requires --auto')
     if args.local_ready and not args.auto:

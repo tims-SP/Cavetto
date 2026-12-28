@@ -1,25 +1,13 @@
-"""Measured headroom for opt-in automatic foregrounds sharing one job database."""
+"""Measured headroom for automatic foregrounds sharing one job database."""
 from collections import Counter
 import math
 import time
 import uuid
 
-from capacity import LIMIT, ADAPTIVE_MAX
+from capacity import LIMIT, ADAPTIVE_MAX, INTERVAL, TTL, current, executor_size
 
-INTERVAL = 3
-TTL = 4 * INTERVAL
 RESERVE = 1024 << 20
 PER_SLOT = 96 << 20
-
-
-def current(c, now):
-    """Ignore abandoned controllers. Use the most conservative live target."""
-    if not c.execute("SELECT 1 FROM sqlite_master WHERE name='flow_capacity' AND type='table'").fetchone():
-        return LIMIT
-    row = c.execute("SELECT min(target) FROM flow_capacity WHERE expires>? AND expires<=?",
-                    (now, now + TTL)).fetchone()
-    target = row[0]
-    return target if type(target) is int and LIMIT <= target <= ADAPTIVE_MAX else LIMIT
 
 
 class Admission:
@@ -34,7 +22,9 @@ class Admission:
         self.pending = False
         self.sample = None
         self.stable = 0
-        self.target = self.applied = self.peak = LIMIT
+        self.width = executor_size()
+        self.target = self.applied = LIMIT
+        self.ceiling = self.peak = 0
         self.reasons = Counter()
         self.samples = 0
         self.started = False
@@ -53,25 +43,55 @@ class Admission:
 
     def _next(self, active, models, waiting):
         stable, self.stable = self.stable, 0
-        if self.sample is None:
-            return LIMIT, 'missing'
-        cpu, available = self.sample
-        if not math.isfinite(cpu) or cpu < 0 or type(available) is not int or available < 0:
-            return LIMIT, 'missing'
-        if cpu >= .90 or available < RESERVE:
-            return LIMIT, 'pressure'
-        if active < self.applied - 1 or models < max(1, self.applied - 4):
-            return max(LIMIT, self.applied - 4), 'idle'
-        increase = min(4, (available - RESERVE) // PER_SLOT, ADAPTIVE_MAX - self.applied)
-        if not waiting or cpu > .70 or increase <= 0:
+        # Memory and process room include already occupied slots. Only the
+        # remaining headroom may be spent, even on the first CPU interval.
+        cpu, available = self.sample if self.sample is not None else (
+            None, getattr(self.sampler, 'available', None))
+        bound = getattr(self.sampler, 'memory_limit', None)
+        reserve = RESERVE if bound is None else min(RESERVE, bound // 4)
+        room = getattr(self.sampler, 'process_room', None)
+        ceiling = self.width
+        if room is not None:
+            ceiling = min(ceiling, active + room if room else 0)
+        if type(available) is int and available >= 0:
+            ceiling = min(ceiling, max(0, active + (available - reserve) // PER_SLOT))
+            if available < reserve:
+                # More than one foreground can drain at once. An OOM or
+                # exhausted reserve must never create replacement demand.
+                ceiling = min(ceiling, self.applied * available // reserve)
+        self.ceiling = ceiling
+        if ceiling < self.applied:
+            return ceiling, 'pressure'
+        if self.applied == 0:
+            # Recover a single seat even with a busy CPU. Without this,
+            # a paused provider could never admit its first recovery probe.
+            return (1, 'resume') if ceiling else (0, 'pressure')
+        if (cpu is None or not math.isfinite(cpu) or cpu < 0 or
+                type(available) is not int or available < 0):
+            return min(ceiling, LIMIT), 'missing'
+        if cpu >= .90:
+            # Target 80% when busy. Let existing work drain, never cancel it.
+            return min(self.applied, max(1, int(self.applied * .80 / cpu))), 'pressure'
+        if cpu > .70 or ceiling == self.applied:
             return self.applied, 'hold'
+        if self.applied < LIMIT:
+            # Restore the starting budget as soon as resources recover,
+            # including when there was no room for even one process.
+            candidate = min(LIMIT, ceiling)
+        else:
+            if active < self.applied - 1 or models < max(1, self.applied - 4):
+                return max(LIMIT, self.applied - max(1, self.applied // 4)), 'idle'
+            if not waiting:
+                return self.applied, 'hold'
+            # Grow proportionally, slowing as the CPU approaches its target.
+            step = max(1, int(self.applied * min(.25, .80 - cpu)))
+            candidate = min(self.applied + step, ceiling)
         if self.target > self.applied:
-            # Keep a healthy vote while a second controller completes its own sample pair.
-            return min(self.target, self.applied + increase), 'hold'
+            return min(self.target, candidate), 'hold'
         if not stable:
             self.stable = 1
             return self.applied, 'sampling'
-        return self.applied + increase, 'grow'
+        return candidate, 'grow'
 
     def decide(self, c, now, active, models, windows, waiting):
         # Rate-limit probes and recovery ramps take precedence over spare CPU.
@@ -79,14 +99,20 @@ class Admission:
                      (w.get('recovered_at') and now - w['recovered_at'] < 60)
                      for w in windows)
         expired = self.last is None or not 0 <= self.clock() - self.last < TTL
-        if self.pending or (paused or expired) and self.target != LIMIT:
+        if self.pending or (paused or expired) and self.target > LIMIT:
             # A peer may have finished the same increase since our last transaction.
             self.applied = min(self.target, current(c, now))
-            if paused or expired:
+            if expired or not self.pending:
                 self.stable = 0
-                self.target, reason = LIMIT, 'provider' if paused else 'missing'
+                self.target, reason = min(self.applied, LIMIT), 'missing'
             else:
                 self.target, reason = self._next(active, models, waiting)
+            if paused:
+                # Only the provider gate can admit the recovery probe.
+                # Local jobs must still be able to refill a recovered budget.
+                if self.applied >= LIMIT:
+                    self.stable = 0
+                self.target, reason = min(self.target, LIMIT), 'provider'
             self.pending = False
             self.reasons[reason] += 1
             self.started = True
@@ -107,4 +133,4 @@ class Admission:
 
     def summary(self):
         return dict(base=LIMIT, maximum=ADAPTIVE_MAX, target=self.applied, peak_target=self.peak,
-                    samples=self.samples, decisions=sum(self.reasons.values()), reasons=dict(self.reasons))
+                    resource_limit=self.ceiling, samples=self.samples, decisions=sum(self.reasons.values()), reasons=dict(self.reasons))

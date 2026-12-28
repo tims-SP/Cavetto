@@ -6,49 +6,68 @@ ROOT = Path(__file__).resolve().parent
 settings = json.loads((ROOT / "capacity.json").read_text())
 LIMIT = settings["concurrency"]
 ADAPTIVE_MAX = settings.get("adaptive_max", LIMIT)
-if (type(LIMIT) is not int or type(ADAPTIVE_MAX) is not int
-        or not 1 <= LIMIT <= ADAPTIVE_MAX <= 48):
+if type(LIMIT) is not int or LIMIT < 1 or (
+        ADAPTIVE_MAX != "auto" and (type(ADAPTIVE_MAX) is not int or ADAPTIVE_MAX < LIMIT)):
     raise ValueError("Invalid worker budget")
 
-# An expanded allowance belongs to one admitted call, never an entire process.
+
+def executor_size():
+    """One descriptor per live slot at a minimum. The pool creates threads lazily."""
+    if ADAPTIVE_MAX != "auto":
+        return ADAPTIVE_MAX
+    return max(LIMIT, os.sysconf("SC_OPEN_MAX"))
+
+
+INTERVAL = 3
+TTL = 4 * INTERVAL
+
+
+def current(c, now):
+    """Ignore abandoned controllers. Use the most conservative live target."""
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE name='flow_capacity' AND type='table'").fetchone():
+        return LIMIT
+    row = c.execute("SELECT min(target) FROM flow_capacity WHERE expires>? AND expires<=?",
+                    (now, now + TTL)).fetchone()
+    target = row[0]
+    return target if type(target) is int and 0 <= target <= executor_size() else LIMIT
+
+
+# An allowance belongs to one admitted call, never an entire process.
 _allowance = ContextVar("hive_model_allowance", default=LIMIT)
+_validate = ContextVar("hive_lease_check", default=None)
 
 
 @contextlib.contextmanager
-def model_allowance(limit):
-    if type(limit) is not int or not LIMIT <= limit <= ADAPTIVE_MAX:
+def model_allowance(limit, check=None):
+    if type(limit) is not int or not 1 <= limit <= executor_size():
         raise ValueError("Invalid model allowance")
     token = _allowance.set(limit)
+    guard = _validate.set(check)
     try:
         yield
     finally:
+        _validate.reset(guard)
         _allowance.reset(token)
 
 
 def _claim_slot(directory, limit):
-    """Count still-held high slots on the way down, including other processes."""
+    """Count every still-held lock, even above the new limit, without scanning to a cap."""
     with (directory / 'admission.lock').open('a') as gate:
         fcntl.flock(gate, fcntl.LOCK_EX)
-        held = 0
-        free = None
-        for n in range(ADAPTIVE_MAX):
-            path = directory / f'{n}.slot'
-            if not path.exists():
-                if free is None and n < limit:
-                    free = n
+        held = set()
+        for path in directory.iterdir():
+            if not re.fullmatch(r'(?:0|[1-9][0-9]*)\.slot', path.name):
                 continue
             with path.open('a') as probe:
                 try:
                     fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
-                    held += 1
-                    if held >= limit:
+                    held.add(int(path.stem))
+                    if len(held) >= limit:
                         return None
-                else:
-                    if free is None and n < limit:
-                        free = n
-        if free is None:
-            return None
+        free = 0
+        while free in held:
+            free += 1
         lock = (directory / f'{free}.slot').open('a')
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -62,13 +81,20 @@ def _claim_slot(directory, limit):
 def worker_slot():
     directory = ROOT / 'iteration' / 'locks'
     directory.mkdir(parents=True, exist_ok=True)
+    check = _validate.get()
+    recheck = time.monotonic() + 1
     while True:
         claim = _claim_slot(directory, _allowance.get())
         if claim is not None:
             n, lock = claim
             with lock:
+                if check is not None:
+                    check()
                 yield n
             return
+        if check is not None and time.monotonic() >= recheck:
+            check()
+            recheck = time.monotonic() + 1
         time.sleep(.08)
 
 

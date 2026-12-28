@@ -169,6 +169,9 @@ class ThroughputTest(unittest.TestCase):
             self.assertEqual(report['leases']['above_base_seconds'],3)
             self.assertEqual(report['leases']['model_time']['at_limit_seconds'],5)
             self.assertIn('超出基础并发 3.00 秒',throughput.render(report))
+            self.assertIn('按剩余资源调节上限',throughput.render(report))
+            report['leases']['adaptive_max'] = 64
+            self.assertIn('自动扩容上限 64',throughput.render(report))
             del report['leases']['above_base_seconds']
             del report['leases']['adaptive_max']
             legacy=throughput.render(report)

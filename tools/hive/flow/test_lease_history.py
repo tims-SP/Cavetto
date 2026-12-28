@@ -74,7 +74,9 @@ class LeaseHistoryTest(unittest.TestCase):
         view=public(data)
         self.assertEqual(view['base_limit'],data['base_limit'])
         self.assertEqual(view['adaptive_max'],data['adaptive_max'])
-        for bad in (True, 'private', 0, data['base_limit']-1, 49):
+        self.assertEqual(public(dict(data,adaptive_max=97))['adaptive_max'],97)
+        self.assertEqual(public(dict(data,adaptive_max='auto'))['adaptive_max'],'auto')
+        for bad in (True, 'private', 0, data['base_limit']-1, 55.0):
             self.assertNotIn('adaptive_max',public(dict(data,adaptive_max=bad)))
         del data['adaptive_max']
         del data['base_limit']

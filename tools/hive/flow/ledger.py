@@ -5,8 +5,7 @@ import json,os,sqlite3,time,sys,re,math
 from pathlib import Path
 from graph import I,label,encode,Spec,rank,topo
 from ready import open_queue
-from capacity import WINDOW,LIMIT,ADAPTIVE_MAX
-from adaptive import current as admission_limit
+from capacity import WINDOW,LIMIT,ADAPTIVE_MAX,current as admission_limit
 from agents import N,digest,git
 from investigate import BASE
 

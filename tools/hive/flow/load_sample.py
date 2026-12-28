@@ -60,12 +60,35 @@ def _available(scope, limit):
     return max(0, limit - current + credit)
 
 
-def _snapshot():
-    scopes = cgroup_scopes()
+_ERRORS = (OSError, AttributeError, NotImplementedError, ValueError, KeyError, ArithmeticError)
+
+
+def _descriptor_room():
+    import resource
+    soft, _ = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if soft == resource.RLIM_INFINITY:
+        soft = os.sysconf("SC_OPEN_MAX")
+    return max(0, (soft - len(os.listdir('/proc/self/fd')) - 32) // 8)
+
+
+def _tasks_left(scope, root):
+    try:
+        bound = (scope/'pids.max').read_text().strip()
+    except FileNotFoundError:
+        # An absent controller imposes no additional domain-specific limit.
+        if not root and (scope/'pids.current').exists():
+            raise
+        return None
+    if bound == 'max':
+        return None
+    return _count(bound) - _count((scope/'pids.current').read_text().strip())
+
+
+def _cpu(scopes):
     capacity = len(os.sched_getaffinity(0))
     if not scopes or not capacity:
         raise ValueError('missing resource limits')
-    limits, usage, events, headroom = [], [], {}, []
+    usage = []
     for scope in scopes:
         leaf = scope == scopes[-1]
         # The real hierarchy root can lack controller limit files.
@@ -90,45 +113,80 @@ def _snapshot():
             cores = capacity
         if cores is not None:
             usage.append((cores, _stats(scope/'cpu.stat', 'usage_usec')[0]))
-        bound = _memory_limit(scope, root)
-        domain = scope.stat().st_ino
-        limits.append((domain, cores, bound))
-        if bound is not None:
-            headroom.append(_available(scope, bound))
-        if leaf or bound is not None:
-            events[domain] = _stats(scope/'memory.events', 'high', 'oom', 'oom_kill')
-    if not headroom:
-        raise ValueError('no visible memory limit')
-    return limits, usage, events, min(headroom)
+    return usage
 
 
 class Sampler:
-    """Return a pressure ratio and spare bytes, or None without a comparable interval."""
+    """Preserve each known constraint even if a different resource is unreadable."""
     def __init__(self):
         self.previous = None
+        self.events = {}
+        self.process_room = self.available = self.memory_limit = None
+
+    def _bounds(self, scopes):
+        complete = bool(scopes)
+        rooms, memory, limits, events = [], [], [], {}
+        try:
+            rooms.append(_descriptor_room())
+        except _ERRORS:
+            complete = False
+        for scope in scopes:
+            root = scope == scopes[0] and scope != scopes[-1]
+            try:
+                tasks = _tasks_left(scope, root)
+                if tasks is not None:
+                    rooms.append(max(0, (tasks - 32) // 16))
+            except _ERRORS:
+                complete = False
+            try:
+                domain = scope.stat().st_ino
+                bound = _memory_limit(scope, root)
+                limits.append((domain, bound))
+                if bound is not None:
+                    memory.append(_available(scope, bound))
+                if not root or bound is not None:
+                    events[domain] = _stats(scope/'memory.events', 'high', 'oom', 'oom_kill')
+            except _ERRORS:
+                complete = False
+        self.process_room = min(rooms, default=None)
+        self.available = min(memory, default=None)
+        self.memory_limit = min((b for _, b in limits if b is not None), default=None)
+        pressured = any(new > old for domain in events.keys() & self.events.keys()
+                        for new, old in zip(events[domain], self.events[domain]))
+        self.events = events
+        if pressured:
+            self.available = 0
+        return limits if complete and memory else None, pressured
 
     def read(self, now):
         previous, self.previous = self.previous, None
+        self.process_room = self.available = self.memory_limit = None
         if sys.platform!='linux' or type(now) not in (float,int):
             return None
         try:
             if not math.isfinite(now) or (previous and now<=previous[0]):
                 return None
-            limits, usage, events, available = _snapshot()
-            self.previous = now, limits, usage, events
+            try:
+                scopes = cgroup_scopes()
+            except _ERRORS:
+                scopes = []
+            limits, pressured = self._bounds(scopes)
+            if limits is None:
+                return (1., 0) if pressured else None
+            usage = _cpu(scopes)
+            self.previous = now, limits, usage
+            if pressured:
+                return 1., 0
             if not previous:
                 return None
-            then, old_limits, old_usage, old_events = previous
-            for domain in events.keys() & old_events.keys():
-                if any(new>old for new,old in zip(events[domain],old_events[domain])):
-                    return 1., 0
-            if limits!=old_limits or events!=old_events:
+            then, old_limits, old_usage = previous
+            if limits!=old_limits or [n for n,_ in usage]!=[n for n,_ in old_usage]:
                 return None
             ratios = [(used-old)/(now-then)/1e6/cores
                       for (cores,used),(_,old) in zip(usage,old_usage)]
             if min(ratios)<0 or not math.isfinite(max(ratios)):
                 return None
-            return max(ratios), available
-        except (OSError, AttributeError, NotImplementedError, ValueError, KeyError, ArithmeticError):
+            return max(ratios), self.available
+        except _ERRORS:
             self.previous = None
             return None
