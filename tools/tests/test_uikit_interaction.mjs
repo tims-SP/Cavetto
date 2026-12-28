@@ -29,6 +29,43 @@ for (const component of ["Typography", "Label"]) {
 }
 console.log("UI_KIT_TEXT_AND_LINK_OK");
 
+{
+  const calls = [];
+  const inspect = { id: "inspect", label: "Inspect", active: true };
+  const measure = { id: "measure", label: "Measure", onSelect: () => calls.push("old") };
+  const view = render("Toolbar", { id: "tools", items: [inspect, measure] });
+  const target = view.node("measure");
+  assert.equal(view.click("measure"), true);
+  const current = { ...measure, label: "Ruler", active: true, onSelect: item => calls.push(item) };
+  view.update({ items: [{ ...inspect, active: false }, current] });
+  assert.equal(view.node("measure").id, target.id, "choosing the tool keeps its focus target");
+  assert.equal(target.attrs.selected, true);
+  assert.equal(target.children[0].data, "Ruler");
+  assert.equal(view.node("inspect").attrs.selected, false);
+  view.update({ items: [{ ...current, disabled: true }, inspect] });
+  assert.equal(view.node("measure"), target);
+  assert.equal(target.attrs.disabled, true);
+  assert.equal(view.click("measure"), false);
+  view.update({ items: [current, inspect] });
+  assert.equal(view.click("measure"), true);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0], "old");
+  assert.equal(calls[1], current);
+}
+{
+  const a = { label: "First" };
+  const b = { label: "Second" };
+  const view = render("Toolbar", { id: "tools", items: [a, b] });
+  const buttons = () => view.node("tools").children.filter(node => node.name === "button");
+  const [first, second] = buttons();
+  assert.equal(first.children[0].data, "First");
+  assert.equal(second.children[0].data, "Second");
+  view.update({ items: [b, a] });
+  assert.equal(buttons()[0], second);
+  assert.equal(buttons()[1], first);
+}
+console.log("UI_KIT_TOOLBAR_IDENTITY_OK");
+
 for (const options of [{}, { disabled: true }, { loading: true }, { onContextMenu: undefined }]) {
   const actions = [];
   const view = render("Button", {

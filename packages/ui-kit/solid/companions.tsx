@@ -76,15 +76,18 @@ export function Toolbar(props: ToolbarProps) {
       borderWidth={1}
       align="center"
     >
-      <For each={props.items || []}>
-        {(it: ToolbarItem) => (
+      <For each={props.items || []} keyed={item => item.id ?? item}>
+        {item => (
           <button
-            id={it.id}
-            selected={!!it.active}
-            disabled={!!it.disabled}
-            onClick={() => !it.disabled && it.onSelect?.(it)}
+            id={item().id}
+            selected={!!item().active}
+            disabled={!!item().disabled}
+            onClick={() => {
+              const current = item();
+              if (!current.disabled) current.onSelect?.(current);
+            }}
           >
-            {it.label}
+            {item().label}
           </button>
         )}
       </For>
