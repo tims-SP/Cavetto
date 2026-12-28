@@ -49,6 +49,57 @@ class WebLauncherTests(unittest.TestCase):
                 self.assertEqual(launch(*invalid).returncode, 2)
 
 
+class CoreStageTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.enterContext(chdir(temp.name))
+        self.host = Path("target/debug/cavetto-dev-host")
+        self.host.parent.mkdir(parents=True)
+        for binary in (self.host, self.host.with_name("cavetto-dev")):
+            binary.write_bytes(b"fixture")
+            binary.chmod(0o755)
+        feed = Path("apps/foundation/welcome.xml")
+        feed.parent.mkdir(parents=True)
+        feed.write_bytes(b"<rss/>")
+        Path("dist").mkdir()
+        for app in ("shell", "shell-deck", "feed-reader", "staging-board", "file-manager",
+                    "home", "images", "books", "video", "uikit-showcase"):
+            script = Path(f"dist/{app}.js")
+            script.write_text(app)
+            digest = hashlib.sha256(script.read_bytes()).hexdigest()
+            script.with_suffix(".js.manifest.json").write_text(json.dumps({
+                "artifact_id": f"{app}:release", "build_profile": "release",
+                "framework": app, "artifact_format": "source_js",
+                "artifact_digest": digest, "code_revision": "rev-" + digest[:12],
+            }))
+
+    def test_core_requires_the_release_for_each_launch_slot(self):
+        stage(Path("ok"), "linux")
+        self.assertEqual(Path("ok/dist/shell.js").read_bytes(), b"shell")
+        # A complete, internally consistent bundle can still occupy the wrong slot.
+        for suffix in (".js", ".js.manifest.json"):
+            Path("dist/shell" + suffix).write_bytes(Path("dist/books" + suffix).read_bytes())
+        with self.assertRaisesRegex(ValueError, "shell"):
+            stage(Path("swapped"), "linux")
+
+    def test_core_launchers_cannot_open_node_or_stale_builds(self):
+        manifest = Path("dist/uikit-showcase.js.manifest.json")
+        original = json.loads(manifest.read_bytes())
+        for key, value in (("node_compat", True), ("framework", "books"),
+                           ("code_revision", "rev-outdated"), ("artifact_format", "bytecode"),
+                           ("installation", "sdk"), ("capabilities", [])):
+            with self.subTest(key=key):
+                manifest.write_text(json.dumps({**original, key: value}))
+                with self.assertRaisesRegex(ValueError, "uikit-showcase"):
+                    stage(Path(key), "linux")
+
+    def test_empty_host_cannot_ship(self):
+        self.host.write_bytes(b"")
+        with self.assertRaisesRegex(ValueError, "cavetto-dev-host"):
+            stage(Path("empty"), "linux")
+
+
 class BundleTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

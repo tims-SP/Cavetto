@@ -154,6 +154,48 @@ class InteractivePackageTests(unittest.TestCase):
                 self.assertFalse(partial.exists())
                 missing.write_text(name, encoding="utf-8")
 
+    def test_launchers_reject_a_bundle_that_requires_node_selection(self):
+        path = self.root / "dist/settings-solid.debug.js.manifest.json"
+        manifest = json.loads(path.read_bytes())
+        path.write_text(json.dumps({**manifest, "node_compat": True}))
+        for target in ("linux", "web"):
+            out = self.root / target
+            with self.subTest(target=target):
+                with self.assertRaisesRegex(ValueError, "settings-solid"):
+                    stage(target, out, self.root)
+                self.assertFalse(out.exists())
+
+    def test_debug_map_must_be_nonempty_even_if_its_digest_matches(self):
+        path = self.root / "dist/settings-solid.debug.js.manifest.json"
+        manifest = json.loads(path.read_bytes())
+        (path.parent / manifest["sourcemap_file"]).write_bytes(b"")
+        manifest["sourcemap_digest"] = hashlib.sha256(b"").hexdigest()
+        path.write_text(json.dumps(manifest))
+        out = self.root / "empty-map"
+        with self.assertRaisesRegex(ValueError, "settings-solid"):
+            stage("linux", out, self.root)
+        self.assertFalse(out.exists())
+
+    def test_checked_bytes_are_the_staged_script_manifest_and_map(self):
+        import shutil
+        from unittest.mock import patch
+
+        copy = shutil.copy2
+        for suffix in ("", ".manifest.json", ".map"):
+            filename = "settings-redux.debug.js" + suffix
+            out = self.root / ("package" + suffix)
+
+            def changed_copy(source, dest):
+                saved = Path(copy(source, dest))
+                if saved.name == filename:
+                    saved.write_bytes(b"?" * saved.stat().st_size)
+                return saved
+
+            with self.subTest(filename=filename), patch.object(shutil, "copy2", changed_copy):
+                with self.assertRaisesRegex(ValueError, "settings-redux"):
+                    stage("linux", out, self.root)
+                self.assertFalse(out.exists())
+
     def test_missing_manifest_or_corrupt_assets_never_publish_a_partial_package(self):
         dest = self.root / "package"
         for suffix in (".manifest.json", "", ".map"):
@@ -280,6 +322,17 @@ class InteractivePackageTests(unittest.TestCase):
                     self.assertFalse(out.exists())
                 finally:
                     path.write_bytes(original)
+
+    def test_launcher_owner_needs_execute_permission(self):
+        import os
+        if os.name == "nt":
+            self.skipTest("chmod is not meaningful on Windows")
+        binary = self.root / "target/release/cavetto-dev-host"
+        binary.chmod(0o655)  # Group and other permissions do not apply to the owner.
+        out = self.root / "owner"
+        with self.assertRaisesRegex(ValueError, "executable"):
+            stage("linux", out, self.root)
+        self.assertFalse(out.exists())
 
     def test_rejects_non_executable_cli_and_bridge(self):
         import os

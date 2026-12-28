@@ -2,8 +2,10 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -42,6 +44,52 @@ def verified_bundle(source: Path) -> tuple[Path, dict]:
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise ValueError(f"Cannot read bundle assets for {source}: {exc}") from exc
     return manifest, metadata
+
+
+def standalone_bundle(source: Path) -> tuple[Path, dict]:
+    """Neither the package launchers nor bundled desktops select Node or an SDK project."""
+    manifest, info = verified_bundle(source)
+    if info.get("node_compat", False) is not False:
+        raise ValueError(f"Rebuild {source.name} without Node compatibility")
+    if "installation" in info or "capabilities" in info:
+        raise ValueError(f"Expected standalone application metadata for {source.name}")
+    if "code_revision" in info and info["code_revision"] != "rev-" + info["artifact_digest"][:12]:
+        raise ValueError(f"Stale build revision for {source.name}")
+    return manifest, info
+
+
+def copy_required(source: Path, destination: Path, *, executable: bool = False) -> None:
+    info = source.lstat()
+    if not stat.S_ISREG(info.st_mode) or not info.st_size:
+        raise ValueError(f"Expected a regular non-empty file: {source}")
+    staged = Path(shutil.copy2(source, destination)).stat()
+    if staged.st_size != info.st_size:
+        raise ValueError(f"Incomplete staged file: {source}")
+    if executable and os.name != "nt" and not (staged.st_mode & stat.S_IXUSR):
+        raise ValueError(f"Expected an executable file on Unix: {source}")
+
+
+def stage_bundle(source: Path, dist: Path, app: str, *, debug: bool) -> None:
+    """Stage the exact files selected by the launchers, then check the staged bytes."""
+    profile = "debug" if debug else "release"
+    name = app + (".debug.js" if debug else ".js")
+    dist.mkdir(parents=True, exist_ok=True)
+    try:
+        copy_required(source / name, dist)
+        copy_required(source / (name + ".manifest.json"), dist)
+        if debug:
+            copy_required(source / (name + ".map"), dist)
+    except OSError as error:
+        raise ValueError(f"Cannot stage bundle assets for {name}: {error}") from error
+
+    # The build can replace the script, sidecar and map between copies.
+    _, info = standalone_bundle(dist / name)
+    framework = app.removeprefix("settings-")
+    if (info.get("artifact_id") != f"{app}:{profile}" or info.get("build_profile") != profile
+            or info.get("sourcemap_file") != (name + ".map" if debug else None)
+            or info.get("framework", framework) != framework
+            or info.get("artifact_format", "source_js") != "source_js"):
+        raise ValueError(f"Expected a standalone {profile} bundle for {app}")
 
 
 def launcher(target, motion=False):
@@ -156,24 +204,15 @@ def stage(root, target):
     if target == "web":
         _require_video(Path("pkg"))
 
-    def copy(source, dest=None):
-        path = root / (dest if dest else source)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, path)
-
     extension = ".exe" if target == "windows" else ""
     host = "cavetto-web-bridge" if target == "web" else "cavetto-dev-host"
+    (root / "bin").mkdir(parents=True, exist_ok=True)
     for binary in ("cavetto-dev", host):
-        file = binary + extension
-        copy("target/debug/" + file, "bin/" + file)
-    copy("apps/foundation/welcome.xml")
+        copy_required(Path("target/debug") / (binary + extension), root / "bin", executable=target != "windows")
+    (root / "apps/foundation").mkdir(parents=True, exist_ok=True)
+    copy_required(Path("apps/foundation/welcome.xml"), root / "apps/foundation")
     for app in ("shell", "shell-deck", "feed-reader", "staging-board", "file-manager", "home", "images", "books", "video", "uikit-showcase"):
-        source = Path(f"dist/{app}.js")
-        manifest, metadata = verified_bundle(source)
-        if metadata.get("build_profile") != "release" or metadata.get("sourcemap_file") is not None:
-            raise ValueError(f"Expected release bundle for {app}")
-        copy(source)
-        copy(manifest)
+        stage_bundle(Path("dist"), root / "dist", app, debug=False)
     if target == "web":
         stage_web_assets(Path("."), root)
     for motion in ([False, True] if target in DESKTOP else [False]):
@@ -263,13 +302,13 @@ if __name__ == "__main__":
             from . import desktop_release
         else:
             import desktop_release
-        desktop_release.package(args.target, args.out, verified_bundle, args.universal,
+        desktop_release.package(args.target, args.out, standalone_bundle, args.universal,
                                 args.signed_from, args.signer)
     elif args.release:
         if args.target != "linux":
             parser.error("--release requires a desktop target")
         import linux_desktop
-        linux_desktop.package(args.out, args.deb, verified_bundle)
+        linux_desktop.package(args.out, args.deb, standalone_bundle)
     elif args.deb:
         parser.error("--deb requires linux --release")
     else:

@@ -1,15 +1,12 @@
 """Stage the standard suite's interactive Settings/UI Kit packages from a release build."""
 import argparse
-import os
 from pathlib import Path
-import shutil
-import stat
 import tempfile
 
 if __package__:
-    from .package_core import DESKTOP, WEB_ASSETS, stage_web_assets, verified_bundle, web_bridge_platform
+    from .package_core import DESKTOP, WEB_ASSETS, copy_required, stage_bundle, stage_web_assets, web_bridge_platform
 else:
-    from package_core import DESKTOP, WEB_ASSETS, stage_web_assets, verified_bundle, web_bridge_platform
+    from package_core import DESKTOP, WEB_ASSETS, copy_required, stage_bundle, stage_web_assets, web_bridge_platform
 
 
 # Only these bundles start independently. Foundation components run together
@@ -64,16 +61,6 @@ os.execl("./cavetto-web-bridge", "cavetto-web-bridge", "--web-listen", f"127.0.0
 '''
 
 
-def _required_file(path: Path, executable: bool = False) -> None:
-    info = path.lstat()
-    if not stat.S_ISREG(info.st_mode):
-        raise ValueError(f"Expected a regular non-empty file: {path}")
-    if info.st_size == 0:
-        raise ValueError(f"Expected a non-empty regular file: {path}")
-    if executable and os.name != "nt" and not (info.st_mode & 0o111):
-        raise ValueError(f"Expected an executable file on Unix: {path}")
-
-
 def stage(target: str, dest: Path, source: Path = Path(".")) -> None:
     """Publish the directory only after all required assets have been checked."""
     if dest.exists():
@@ -81,15 +68,8 @@ def stage(target: str, dest: Path, source: Path = Path(".")) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         root = Path(tmp) / "package"
-        (root / "dist").mkdir(parents=True)
         for app in APPS:
-            js = source / "dist" / f"{app}.debug.js"
-            manifest, metadata = verified_bundle(js)
-            if (metadata.get("build_profile") != "debug" or metadata.get("artifact_id") != f"{app}:debug"
-                    or not metadata.get("sourcemap_file")):
-                raise ValueError(f"Expected a debug bundle with a source map for {js}")
-            for asset in (js, manifest, js.with_name(metadata["sourcemap_file"])):
-                shutil.copy2(asset, root / "dist")
+            stage_bundle(source / "dist", root / "dist", app, debug=True)
         if target == "web":
             names = ["cavetto-web-bridge"]
             stage_web_assets(source, root)
@@ -103,8 +83,7 @@ def stage(target: str, dest: Path, source: Path = Path(".")) -> None:
             raise ValueError(f"Unknown target {target}")
         for name in names:
             binary = source / "target/release" / name
-            _required_file(binary, executable=target != "windows")
-            shutil.copy2(binary, root)
+            copy_required(binary, root, executable=target != "windows")
         if target == "web":
             platform = web_bridge_platform(root / "cavetto-web-bridge")
             filename, text = "serve-web.py", WEB.replace("@PLATFORM@", platform)
