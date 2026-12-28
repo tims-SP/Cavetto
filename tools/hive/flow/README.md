@@ -148,6 +148,8 @@ export CAVETTO_HIVE_PROVIDER=codex
 
 `image_gallery` 属于 `M1-IMAGE-CACHE`，回放两端图库的行序和首尾截图。媒体选择仍由 `M1-SELECTION` 下的应用用例验证。`project_sources` 属于 `M1-REMOUNT`，检查 SDK 面板隐藏期间及重新挂载后的映射。上述 Python 结果不代替在目标版本运行双端 SDK 工程。
 
+`M1-SELECTION` 将 `books_removal` 与四项图片选择回归编入同组。该 Python 场景用夹具检查移除第二本书时的确认和取消、原文件保留、重开后的摘录归属及重新导入后的书签状态。缺少或跳过该场景时，四项图片回归通过也不能完成本主题的配对复核。真实输入和持久化仍需在 Linux 和 Web Preview 分别验证。
+
 当前回归把 `desktop_release` 归入 `M1-PROFILE`。它用桌面发行包夹具核对 Cargo 回执和内嵌资源，检查带有 `devtools` 的引擎或开发宿主能否被拒绝。`M1-INSTALL` 保留 `linux_desktop_packages`，历史覆盖套件按原归属回放。真实依赖图、监听状态和调试能力仍须逐端验证。
 
 `M2-SESSIONS` 的 `project_sessions` 检查保留端在对端关闭和重开时的身份、输入与清理条件。实测使用 [SDK 双端脚本](../../e2e/run-project-sessions.py) 和同版独立开发包。`M1-CPU-BLUR` 的 `blur_archive` 离线重放[固定样本](../../../docs/evidence/rune-linux-2026-12-28/cpu-blur/README.md)，仅核验该次采样。自动选题继续服从产品目录的状态和依赖。

@@ -113,6 +113,24 @@ class AssessmentTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'empty test'):
             subset(self.p,dict(result,evidence=self.proof('empty',report)),root=self.root)
 
+    def test_selection_review_requires_books_even_if_all_four_image_checks_pass(self):
+        self.p=replace(self.p,name='selection',topics=('M1-SELECTION','M8-WINDOWS'))
+        self.reg.put(self.p)
+        with self.assertRaisesRegex(Halt,'test scope differs'):
+            subset(self.p,self.fixture(drop=['books_removal']),root=self.root)
+        result=self.fixture()
+        topics,facts=subset(self.p,result,root=self.root)
+        self.assertEqual(topics,['M1-SELECTION'])
+        self.assertEqual(len(facts),5)
+        self.assertEqual(facts['books_removal']['task'],'M1-SELECTION')
+        report=json.loads((self.root/result['evidence']['path']).read_text())
+        report['cases']['books_removal'][0].update(verdict='skipped',skips=1)
+        report['outcomes']['books_removal']='skipped'
+        result.update(evidence=self.proof('incomplete',report),skipped=['books_removal','windows_launcher'],
+                      counts=dict(passed=4,skipped=2))
+        with self.assertRaisesRegex(Halt,'no independently completed topic'):
+            subset(self.p,result,root=self.root)
+
     def prepare_interrupted_sample(self):
         items = {'batches':[dict(topics=list(self.p.topics),linux=True)]}
         self.p, review = next(frontier.pairs(self.p.revision,self.p.base,items))

@@ -23,6 +23,7 @@ def cases():
         'preview_startup_diagnostics': 'M2-BOOT',
         'project_sources': 'M1-REMOUNT', 'project_sessions': 'M2-SESSIONS',
         'blur_archive': 'M1-CPU-BLUR', 'compositor_scroll': 'M1-SCROLL',
+        'books_removal': 'M1-SELECTION',
     }
     out = {key: (topic, 'unittest', f'tools/tests/test_{key}.py') for key, topic in modules.items()}
     for item,(topic,path,_) in rust_cases.SUITES.items():

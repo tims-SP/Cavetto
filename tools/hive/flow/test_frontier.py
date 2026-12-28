@@ -48,6 +48,22 @@ class Frontier(unittest.TestCase):
         self.assertEqual(later['reserved'],{topic:[field.name]})
         self.assertFalse(later['batches'])
 
+    def test_books_and_images_share_one_whole_selection_and_its_review(self):
+        topic='M1-SELECTION'
+        rows=[dict(self.rows[0],id=topic,risk=6),self.rows[0]]
+        plan=choose(rows,{},width=4,groups=1,local_ready=True)
+        self.assertEqual(plan['batches'],[dict(topics=[topic],cases=5,linux=False)])
+        self.assertEqual(plan['remaining'],['M1-CI'])
+        (field,review),=list(pairs(self.rev,self.base,plan))
+        self.assertEqual(tuple(field.topics),(topic,))
+        self.assertEqual(review.topics,field.topics)
+        self.assertEqual(tuple(review.after),(field.name,))
+        self.admit([(field,review)])
+        with snapshot(self.path) as c:
+            later=choose(rows,occupied(c,self.rev,self.base),width='auto')
+        self.assertEqual(later['reserved'],{topic:[field.name]})
+        self.assertEqual(later['batches'][0]['topics'],['M1-CI'])
+
     def test_local_ready_defers_whole_topic_only_when_registered_tool_is_missing(self):
         from unittest.mock import patch
         topic='M3-PICKER'

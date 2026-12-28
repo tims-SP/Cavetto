@@ -18,6 +18,19 @@ from station import Registry, Plan, build
 
 
 class FieldWorkers(TestCase):
+    def test_book_removal_is_a_separate_current_selection_case(self):
+        topic, key, path = 'M1-SELECTION', 'books_removal', 'tools/tests/test_books_removal.py'
+        selected = field_suite.select([topic])
+        self.assertEqual(selected[key], (topic, 'unittest', path))
+        self.assertEqual(commands(key), [sys.executable, '-B', '-m', 'unittest', path, '-v'])
+        self.assertEqual([name for name, row in field_suite.CASES.items() if row[2] == path], [key])
+        self.assertNotIn(key, field_suite.coverage_cases.FILES)
+        self.assertEqual(field_suite.CASES['book_fixture'][0], 'M4-MEDIA')
+        self.assertEqual({name for name, row in selected.items() if row[1] == 'script'}, {
+            'ts.foundation-image-tags', 'ts.foundation-images-search',
+            'ts.foundation-images-selection', 'ts.foundation-tag-feedback',
+        })
+
     def test_desktop_release_checks_the_current_profile_without_rewriting_the_pinned_suite(self):
         path = 'tools/tests/test_desktop_release.py'
         key = 'desktop_release'
