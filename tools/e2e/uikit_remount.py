@@ -209,7 +209,9 @@ def check_action_frames(rows, actions, target):
 
 
 def run_remount(cycles, window, browser, rpc, reject, switch, act, live_draw, capture, directory, rss_kib,
-                *, archive_motion_trace=False, sources=None):
+                *, archive_motion_trace=False, sources=None, offset_body=None):
+    require(offset_body is None or sources is not None, "A scrolled remount needs source lookups")
+
     def observe(name, *, after=0, width=None, present=True):
         deadline = time.monotonic() + 12
         while time.monotonic() < deadline:
@@ -255,8 +257,9 @@ def run_remount(cycles, window, browser, rpc, reject, switch, act, live_draw, ca
         require(len(states) == len(records) and "os.health" in states, "Incomplete permission snapshot")
         return states
 
-    def press(name):
+    def press(name, expected=None):
         _, node = observe(name)
+        require(expected is None or node["bounds"] == expected, "Trigger moved before the press")
         point = press_point(node["bounds"], "trigger")
         click_at(window, point, browser)
         return point
@@ -288,9 +291,11 @@ def run_remount(cycles, window, browser, rpc, reject, switch, act, live_draw, ca
         toggled, wide = observe(BOX, after=before, width=end)
         require(source(BOX, wide, toggled) == row["owner"], "Animating replaced its owner")
         row["widths"] = [item["bounds"]["width"] for item in (box, wide)]
+        if offset_body is not None:
+            row["offset"] = sources.offset(offset_body)
         prior = rpc("render", "stats")
         require(prior["render_path"]["drawn_live_proxies"] == 0, "Unexpected prior proxy")
-        row["hero_click"] = press("showcase-shared-toggle-btn")
+        row["hero_click"] = press("showcase-shared-toggle-btn", row.get("offset", {}).get("visible"))
         live, _ = observe("showcase-shared-toggle-btn", after=toggled)
         row["active"] = check_transition(rpc("clock", "advance", "60"), endpoints, True,
                                          archive=archive, stage="active")
@@ -301,6 +306,8 @@ def run_remount(cycles, window, browser, rpc, reject, switch, act, live_draw, ca
             sampled, live_box = observe(BOX)
             require(sampled == live == painted["revision"], "Source and proxy refer to different Scenes")
             row["live_source"] = sources.live(row["source_lookups"][-1], live_box, live, row["active"])
+            if offset_body is not None:
+                sources.check_offset(row["offset"], row["live_source"]["members"], row["hero_click"])
         switch("tab-overlays-btn", "showcase-overlays-panel")
         gone, _ = observe(BOX, after=live, present=False)
         row["unmounted"] = check_graph(rpc("motion", "graph")["graph"], False)

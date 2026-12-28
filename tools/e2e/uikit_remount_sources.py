@@ -1,13 +1,16 @@
 """Opt-in source checks for the UI Kit demo. See dev-runtime-control-plane.md §1.2."""
 import hashlib
+import math
 from pathlib import Path
 import re
 import sys
 
 if __package__:
+    from .uikit_anchors import press_point
     from .uikit_remount import BOX, DIALOG, ENDPOINTS, GROUP, SHOWCASE_SOURCE, require
     from .uikit_viewport import check_bounds
 else:
+    from uikit_anchors import press_point
     from uikit_remount import BOX, DIALOG, ENDPOINTS, GROUP, SHOWCASE_SOURCE, require
     from uikit_viewport import check_bounds
 
@@ -84,6 +87,84 @@ class SourceChecks:
                 "Stale MotionGroup source mapping")
         return parent
 
+    @staticmethod
+    def members(parent):
+        members = {}
+        for name in (GROUP, BOX, *ENDPOINTS):
+            matches = [v for v in parent["sceneNodes"] if v["publicId"] == name]
+            require(len(matches) == 1, f"Missing or ambiguous MotionGroup member {name}")
+            member = matches[0]
+            check_bounds(name, member["bounds"])
+            members[name] = {"node": member["nodeId"], "bounds": member["bounds"]}
+        ids = [v["node"] for v in members.values()]
+        require(all(type(n) is int and n > 0 for n in ids) and len(set(ids)) == len(ids),
+                "Invalid MotionGroup member")
+        return members
+
+    def offset(self, body):
+        """Move the settled group before starting FLIP, keeping its endpoints fully visible."""
+        button = "showcase-shared-toggle-btn"
+        viewport = body.viewport
+
+        def read(tree):
+            members = self.members(self.group(True))
+            require(tree.get("showcase-scroll-body") == viewport and
+                    all(tree.get(name) == m["bounds"] for name, m in members.items()),
+                    "Painted and mapped MotionGroup bounds disagree")
+            return members
+
+        current = body.read_tree()
+        before = read(current)
+        trigger = current.get(button)
+        check_bounds(button, trigger)
+        # Aim the midpoint at the top edge. Only the lower part may be pressed.
+        amount = round(trigger["y"] + trigger["height"] / 2 - viewport["y"])
+        require(not body.distance and amount > 0, "Unexpected initial scroll position")
+        shifted = body.turn(current, -amount)
+        body.original = (GROUP, before[GROUP]["bounds"]["y"])
+        body.distance = amount
+        visible = shifted.get(button)
+        proof = dict(viewport=viewport, before=before, trigger=trigger, visible=visible, distance=amount)
+        self.check_offset(proof, read(shifted), press_point(visible, "trigger"))
+        return proof
+
+    @staticmethod
+    def check_offset(proof, members, point):
+        before, viewport = proof["before"], proof["viewport"]
+        trigger, visible = proof["trigger"], proof["visible"]
+        delta = before[GROUP]["bounds"]["y"] - members[GROUP]["bounds"]["y"]
+        require(delta > 0 and abs(delta - proof["distance"]) <= .5, "Wrong parent scroll distance")
+        left, top = viewport["x"], viewport["y"]
+
+        def in_body(name, rect):
+            check_bounds(name, rect)
+            require(rect.get("coordinateSpace") == "window-logical" and rect.get("scaleFactor") == 1
+                    and left <= rect["x"] and rect["x"] + rect["width"] <= left + viewport["width"]
+                    and top <= rect["y"] and rect["y"] + rect["height"] <= top + viewport["height"],
+                    f"Unexpected bounds in scroll body: {name}")
+
+        for name in (GROUP, BOX, *ENDPOINTS):
+            old, new = before[name], members[name]
+            rect = new["bounds"]
+            in_body(name, old["bounds"])
+            in_body(name, rect)
+            require(new["node"] == old["node"] and rect == dict(old["bounds"], y=rect["y"])
+                    and abs(old["bounds"]["y"] - rect["y"] - delta) <= .5,
+                    f"MotionGroup member did not follow the parent: {name}")
+        for rect in (viewport, trigger, visible):
+            in_body("scroll input", rect)
+        # On these 1x hosts the scroll body starts on a half pixel, but
+        # Rune clips the interactive rectangle to the first whole row.
+        clip_top = math.ceil(top)
+        remaining = trigger["y"] + trigger["height"] - delta - clip_top
+        require(0 < remaining < trigger["height"] and visible["y"] == clip_top
+                and abs(visible["height"] - remaining) <= .5
+                and visible == dict(trigger, y=clip_top, height=visible["height"])
+                and point == press_point(visible, "trigger")
+                and visible["x"] <= point[0] < visible["x"] + visible["width"]
+                and clip_top <= point[1] < min(trigger["y"], clip_top + visible["height"]),
+                "Press must hit the visible part of the clipped trigger")
+
     def live(self, prior, item, revision, active):
         # Bracket the parent's reverse lookup with matching public and numeric
         # lookups of its animated child at the painted transition revision.
@@ -97,16 +178,9 @@ class SourceChecks:
                    and type(c["source_line"]) is int and c["source_line"] == self.group_line]
         require(len(parents) == 1 and parents == parent["instances"] and parents[0]["instance_id"],
                 "Wrong MotionGroup parent")
-        members = {}
-        for name in (GROUP, BOX, *ENDPOINTS):
-            matches = [v for v in parent["sceneNodes"] if v["publicId"] == name]
-            require(len(matches) == 1, f"Missing or ambiguous MotionGroup member {name}")
-            member = matches[0]
-            check_bounds(name, member["bounds"])
-            members[name] = {"node": member["nodeId"], "bounds": member["bounds"]}
+        members = self.members(parent)
         ids = [v["node"] for v in members.values()]
-        require(all(type(n) is int and n > 0 for n in ids) and len(set(ids)) == len(ids)
-                and self.live_nodes.isdisjoint(ids), "Reused MotionGroup member")
+        require(self.live_nodes.isdisjoint(ids), "Reused MotionGroup member")
         require(members[BOX]["node"] == box["node"] and members[BOX]["bounds"] == item["bounds"] == hit["bounds"],
                 "MotionGroup does not contain the painted box")
         check_live_bounds(members, active)

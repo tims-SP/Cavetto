@@ -291,7 +291,7 @@ def run_suite(args: argparse.Namespace) -> dict:
 
     screenshots_dir = Path(args.screenshots_dir)
     screenshots_dir.mkdir(parents=True, exist_ok=True)
-    display_height = args.native_height if native else 1600
+    display_height = 440 if args.remount_offset else (args.native_height if native else 1600)
 
     with ExitStack() as stack:
         td = stack.enter_context(tempfile.TemporaryDirectory(prefix="cavetto-uikit-cli-", ignore_cleanup_errors=True))
@@ -309,7 +309,7 @@ def run_suite(args: argparse.Namespace) -> dict:
             bridge_bin,
             "--bundle", str(bundle_path),
             "--framework", "uikit",
-            *(["--listen", "127.0.0.1:0", "--width", "1280", "--height", str(args.native_height)]
+            *(["--listen", "127.0.0.1:0", "--width", "1280", "--height", str(display_height)]
               if native else ["--web-root", str(Path.cwd())]),
             "--data-dir", str(data_dir),
             "--ready-file", str(ready_file),
@@ -336,7 +336,7 @@ def run_suite(args: argparse.Namespace) -> dict:
                         "--disable-dev-shm-usage",
                         f"--user-data-dir={user_data}",
                         "--window-position=0,0",
-                        "--window-size=1280,1600",
+                        f"--window-size=1280,{display_height}",
                         f"--app={ready['web_url']}",
                     ],
                     env=env,
@@ -497,6 +497,7 @@ def run_suite(args: argparse.Namespace) -> dict:
                     lambda path: capture_and_verify_png(cli_bin, ready_file, path), screenshots_dir,
                     lambda: process_tree_rss_kib((chrome_proc or bridge_proc).pid),
                     archive_motion_trace=args.archive_motion_trace, sources=sources,
+                    offset_body=body if args.remount_offset else None,
                 )
                 if sources:
                     check_sources(sources.info, details["cycles"], digest)
@@ -941,8 +942,11 @@ def main() -> int:
     ap.add_argument("--cli-bin", default=None)
     ap.add_argument("--bridge-bin", default=None)
     ap.add_argument("--native-host", help="Drive this Rune Dev Host directly instead of Chrome")
-    ap.add_argument("--native-height", type=int, default=1600,
-                    help="Request this logical window height, e.g. 768 to exercise scrolling")
+    height = ap.add_mutually_exclusive_group()
+    height.add_argument("--native-height", type=int, default=1600,
+                        help="Request this logical window height, e.g. 768 to exercise scrolling")
+    height.add_argument("--remount-offset", action="store_true",
+                        help="Scroll Motion before each shared transition in a 1280x440 window. Requires --remount-sources")
     ap.add_argument("--expect-engine", help="Require this engine in the live debug target")
     ap.add_argument("--tls", action="store_true")
     ap.add_argument("--screenshots-dir")
@@ -956,6 +960,8 @@ def main() -> int:
     args = ap.parse_args()
     if not __debug__:
         ap.error("UI Kit acceptance requires Python assertions. Run without -O or PYTHONOPTIMIZE.")
+    if args.remount_offset and not args.remount_sources:
+        ap.error("--remount-offset requires --remount-sources")
     if args.remount_sources and args.remount_cycles is None:
         ap.error("--remount-sources requires --remount-cycles")
     if args.archive_motion_trace and args.remount_cycles is None:
