@@ -1,0 +1,86 @@
+{
+  "schema": "cavetto-standard-suite/v2",
+  "mode": "full",
+  "platform": "linux",
+  "arch": "x86_64",
+  "backend": "rune",
+  "execution_mode": "native-window",
+  "framework": "solid",
+  "db5_backend": "native_sqlite_wal",
+  "lease_epoch": 2,
+  "post_reload_generation": "gen-3",
+  "frame_capture_ok": true,
+  "effects_frame": null,
+  "os_smoke": {
+    "slice2_rune_host_input": {
+      "type_focused_input": true,
+      "double_click_dispatched": true,
+      "covered_overlay_blocked_underneath": true,
+      "framework_invoke_not_required_host": true,
+      "framework_invoke_frame": "frame-18",
+      "framework_invoke_receipt": "complete",
+      "blank_point_not_required": true,
+      "blank_point_frame": "complete"
+    },
+    "xdotool_click": [
+      51,
+      62
+    ],
+    "screenshot": {
+      "sha256": "a8d18ee4e6685724834924de9e93609beb653d02d2a34cde3281acb6281c6e62",
+      "width": 960,
+      "height": 680,
+      "max_stddev": 28.84
+    },
+    "mcp_verified": true,
+    "scope_debug_verified": false
+  },
+  "first_frame_ms": 283.548485,
+  "process_rss_kib": 199296,
+  "sdk_action_rtt_us": {
+    "samples": 4,
+    "min_us": 49889,
+    "p50_us": 70715,
+    "p90_us": 140414,
+    "p95_us": 140414,
+    "p99_us": 140414,
+    "max_us": 140414,
+    "mean_us": 78311.5,
+    "stddev_us": 36751.2
+  },
+  "host_benchmark": {
+    "dropped_or_overwritten": 0,
+    "elapsed_ms": 199.99,
+    "framework": "solid",
+    "matched_op_count": 3160,
+    "max_us": 12670,
+    "mean_us": 7754.7,
+    "mode": "interactive_host_action",
+    "p50_us": 7551,
+    "p95_us": 10491,
+    "p99_us": 12670,
+    "process_rss_kib": 167016,
+    "steps": 20,
+    "t0_to_t1_p50_us": 2766,
+    "t1_to_t2_p50_us": 922,
+    "t2_to_t3_p50_us": 3402,
+    "t4_gpu_present_latency_ms": null
+  },
+  "scenario_replay": {
+    "replays": 20,
+    "total_ms": 3852.95,
+    "events_recorded": 100,
+    "latency_us": {
+      "samples": 20,
+      "min_us": 61113,
+      "p50_us": 67487,
+      "p90_us": 71174,
+      "p95_us": 78406,
+      "p99_us": 82030,
+      "max_us": 82030,
+      "mean_us": 68354.6,
+      "stddev_us": 4551.5
+    }
+  },
+  "t4_gpu_present_latency_ms": null
+}
