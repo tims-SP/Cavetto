@@ -149,7 +149,8 @@ class AssessmentTest(unittest.TestCase):
         owners={'project_sdk':'M1-REMOUNT','linux_save_revocation':'M1-SAVE',
                 'preview_startup_state':'M2-BOOT','web_nested_scroll':'M1-SCROLL',
                 'x11_nested_scroll':'M1-SCROLL','uikit_remount_sources':'M1-REMOUNT',
-                'project_calendar':'M1-CANVAS'}
+                'project_calendar':'M1-CANVAS','project_storage':'M3-STORAGE',
+                'uikit_remount_scroll':'M1-REMOUNT','install_recovery':'M5-SIGN'}
         scoped=sorted(set(owners.values()))
         self.p=replace(self.p,name='offline',topics=(*scoped,'M8-WINDOWS'))
         self.reg.put(self.p)

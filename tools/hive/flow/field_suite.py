@@ -14,12 +14,13 @@ import application_cases as app
 import matrix
 import rust_cases
 
-LINUX=frozenset('linux_audio x11_supervisor linux_desktop_wayland linux_desktop_packages mobile_spidermonkey linux_desktop linux_desktop_isolated linux_manager'.split())
+LINUX=frozenset('linux_audio x11_supervisor linux_desktop_wayland linux_desktop_packages mobile_spidermonkey linux_desktop linux_desktop_isolated linux_manager install_recovery'.split())
 # Centralized registered paths. A model may suggest an investigation, never a shell argument.
 def cases():
     modules = {
         'manager_title': 'M1-CJK', 'dev_credentials': 'M2-SESSIONS', 'foundation_references': 'M1-SAVE',
-        'linux_save_revocation': 'M1-SAVE',
+        'linux_save_revocation': 'M1-SAVE', 'install_recovery': 'M5-SIGN',
+        'project_storage': 'M3-STORAGE', 'uikit_remount_scroll': 'M1-REMOUNT',
         'effect_pixels': 'M1-CPU-BLUR', 'web_rendering': 'M2-BOOT', 'preview_startup': 'M2-BOOT',
         'preview_startup_diagnostics': 'M2-BOOT', 'preview_input_timing': 'M2-BOOT',
         'web_worker_proof': 'M2-SM',

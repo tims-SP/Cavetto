@@ -23,7 +23,8 @@ class FieldWorkers(TestCase):
         for topic, key in (('M1-REMOUNT', 'project_sdk'), ('M1-SAVE', 'linux_save_revocation'),
                            ('M2-BOOT', 'preview_startup_state'), ('M1-SCROLL', 'web_nested_scroll'),
                            ('M1-SCROLL', 'x11_nested_scroll'), ('M1-REMOUNT', 'uikit_remount_sources'),
-                           ('M1-CANVAS', 'project_calendar')):
+                           ('M1-CANVAS', 'project_calendar'), ('M3-STORAGE', 'project_storage'),
+                           ('M1-REMOUNT', 'uikit_remount_scroll')):
             with self.subTest(case=key):
                 path = f'tools/tests/test_{key}.py'
                 self.assertEqual(field_suite.select([topic]).get(key), (topic, 'unittest', path))
@@ -33,6 +34,15 @@ class FieldWorkers(TestCase):
                 self.assertNotIn(key, field_suite.coverage_cases.FILES)
                 self.assertNotIn(key, matrix.FIELD_CASES)
                 self.assertNotIn(key, {case for case, _, _ in SCOPES})
+
+    def test_install_recovery_requires_linux_and_its_own_receipt(self):
+        key = 'install_recovery'
+        path = 'tools/tests/test_install_recovery.py'
+        self.assertEqual(field_suite.select(['M5-SIGN'])[key], ('M5-SIGN', 'unittest', path))
+        self.assertEqual(commands(key), [sys.executable, '-B', '-m', 'unittest', path, '-v'])
+        self.assertEqual([k for k, row in field_suite.CASES.items() if row[2] == path], [key])
+        self.assertIn(key, field_suite.LINUX)
+        self.assertNotIn(key, field_suite.coverage_cases.FILES)
 
     def test_book_removal_is_a_separate_current_selection_case(self):
         topic, key, path = 'M1-SELECTION', 'books_removal', 'tools/tests/test_books_removal.py'
