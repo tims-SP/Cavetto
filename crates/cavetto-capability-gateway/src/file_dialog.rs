@@ -531,6 +531,9 @@ mod platform {
 #[path = "file_dialog_linux.rs"]
 mod platform;
 
+#[cfg(all(target_os = "linux", feature = "linux-file-portal"))]
+pub(crate) use platform::preconnected_wayland;
+
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 #[path = "file_dialog_desktop.rs"]
 mod desktop;

@@ -350,6 +350,9 @@ impl LinuxHostBackend {
     ) -> Result<Self, String> {
         fs::create_dir_all(&app_storage_root)
             .map_err(|e| format!("create app storage root: {e}"))?;
+        // Capture inherited display configuration before the window opens.
+        #[cfg(all(target_os = "linux", feature = "linux-file-portal"))]
+        crate::file_dialog::preconnected_wayland();
         let credentials: Arc<dyn DomainCapabilityProvider> =
             Arc::new(UnavailableCredentials("linux.security.credentials"));
         #[cfg(all(target_os = "linux", feature = "linux-secret-service"))]

@@ -503,6 +503,10 @@ pub(super) fn show(root: PathBuf, package: Option<&Path>, key: Option<&Path>) ->
     let _lease = Lease::acquire(&root.join("app-manager.lock"))
         .context("Close the other application manager for this profile.")?;
     let manager = Manager::new(root, package, key)?;
+    // Capture the inherited display before libwayland consumes WAYLAND_SOCKET.
+    // FileDialog checks the current portal configuration again at use.
+    #[cfg(target_os = "linux")]
+    let _ = FileDialog::system_support();
     let host = UiHostState {
         started_at: Some(Instant::now()),
         ..Default::default()
