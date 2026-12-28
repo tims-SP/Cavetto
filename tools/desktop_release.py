@@ -13,6 +13,7 @@ from pathlib import Path
 import plistlib
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -72,9 +73,18 @@ def check_embedded(exe, assets):
         for marker in (b"cavetto-debugger-inspector.js", b"__cavettoDebugEvalWithPermit"):
             if image.find(marker) != -1:
                 raise ValueError("Unexpected desktop debugger")
+        regions = [(0, len(image))]
+        magic = int.from_bytes(image[:4], "big")
+        if magic in (0xCAFEBABE, 0xCAFEBABF):
+            # A signed universal input skips the per-architecture builds. Search
+            # only inside each verified Mach-O range, never in the other slice.
+            arches = verify_package._macho_slices(stream, len(image))
+            stride, fmt = (20, ">II") if magic == 0xCAFEBABE else (32, ">QQ")
+            regions = [struct.unpack_from(fmt, image, 16 + i * stride) for i in range(len(arches))]
         for path, digest in assets.items():
             contents = path.read_bytes()
-            if hashlib.sha256(contents).hexdigest() != digest or image.find(contents) < 0:
+            if (hashlib.sha256(contents).hexdigest() != digest
+                    or any(image.find(contents, start, start + size) < 0 for start, size in regions)):
                 raise ValueError(f"Missing or changed desktop resource {path.name}")
 
 

@@ -109,6 +109,31 @@ class DesktopReleaseTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Info.plist"):
             verify.verify_desktop_dir(self.app, "macos", ["arm64"])
 
+    def test_universal_resources_must_be_present_in_both_executables(self):
+        from tools import desktop_release as desktop
+
+        asset = self.root / "shell.js"
+        asset.write_bytes(b"current!")
+        assets = {asset: desktop.build_media.digest(asset)}
+        for wide in (False, True):
+            fmt = ">IIQQI4x" if wide else ">5I"
+            header = struct.pack(">II", 0xCAFEBABF if wide else 0xCAFEBABE, 2)
+            start = len(header) + 2 * struct.calcsize(fmt)
+            x86, arm = 0x01000007, 0x0100000C
+            for stale in (None, "x86_64", "arm64", "both"):
+                with self.subTest(wide=wide, stale=stale):
+                    first = macho(x86) + (b"previous" if stale in ("x86_64", "both") else b"current!")
+                    second = macho(arm) + (b"previous" if stale in ("arm64", "both") else b"current!")
+                    self.mac.write_bytes(header + struct.pack(fmt, x86, 0, start, len(first), 3)
+                                         + struct.pack(fmt, arm, 0, start + len(first), len(second), 3)
+                                         + first + second + b"current!")  # also outside the executable slices
+                    verify.verify_desktop_dir(self.app, "macos", ["arm64", "x86_64"])
+                    if stale:
+                        with self.assertRaisesRegex(ValueError, "shell.js"):
+                            desktop.check_embedded(self.mac, assets)
+                    else:
+                        desktop.check_embedded(self.mac, assets)
+
     def test_macos_requires_a_platform_load_command(self):
         uuid_command = struct.pack("<II16x", 0x1B, 24)  # LC_UUID
         self.mac.write_bytes(macho(0x0100000C, uuid_command))
