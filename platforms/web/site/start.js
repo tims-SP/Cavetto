@@ -31,9 +31,9 @@ function warn(message) {
   notice.removeAttribute("hidden");
 }
 
-/** @param {string} message */
-function fail(message) {
-  if (signal.aborted) return;
+/** @param {string} [message] */
+function fail(message = "Could not open Cavetto. Check the connection and available site storage, then try again.") {
+  if (signal.aborted || !retry.hasAttribute("hidden")) return;
   startup.removeAttribute("hidden");
   statusLine.textContent = message;
   retry.removeAttribute("hidden");
@@ -160,16 +160,28 @@ async function start() {
     if (signal.aborted) return;
     const application = await Promise.race([import("./application.js"), hidden]);
     if (!application || signal.aborted) return;
-    // Never release the single-writer lock in the middle of launch.
-    await application.launch(warn, fail, signal);
-    if (signal.aborted) return;
-    // The host can stop after its first frame but before this continuation.
-    if (retry.hasAttribute("hidden")) startup.setAttribute("hidden", "");
-    await hidden;
+    // Offer recovery immediately, but never admit a writer during cleanup.
+    let retiring;
+    try {
+      await application.launch(warn, fail, signal, pending => {
+        retiring = pending.catch(() => {
+          fail("Could not close the workspace. Reopen Cavetto to continue.");
+          return hidden;
+        });
+      });
+      if (signal.aborted) return;
+      // The host can stop after its first frame but before this continuation.
+      if (retry.hasAttribute("hidden")) startup.setAttribute("hidden", "");
+      await hidden;
+    } catch {
+      fail();
+    } finally {
+      await retiring;
+    }
   });
 }
 
 window.addEventListener("pageshow", event => {
   if (event.persisted) location.reload();
 });
-start().catch(() => fail("Could not open Cavetto. Check the connection and available site storage, then try again."));
+start().catch(() => fail());

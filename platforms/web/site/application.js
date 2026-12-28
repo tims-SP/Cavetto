@@ -313,11 +313,12 @@ const resources = {
  * @param {(message:string) => void} warn
  * @param {(message:string) => void} fail
  * @param {AbortSignal} page
+ * @param {(pending:Promise<void>) => void} retain
  */
-export async function launch(warn, fail, page) {
-  const host = WebAssembly.compileStreaming(asset("/pkg/cavetto_rune_web_host_bg.wasm",
-    AbortSignal.any([page, AbortSignal.timeout(60000)])));
-  const [module] = await Promise.all([host, prepareEngine()]);
+export async function launch(warn, fail, page, retain) {
+  const loading = AbortSignal.any([page, AbortSignal.timeout(60000)]);
+  const host = WebAssembly.compileStreaming(asset("/pkg/cavetto_rune_web_host_bg.wasm", loading));
+  const [module] = await Promise.all([host, prepareEngine(loading)]);
   page.throwIfAborted();
   await init({module_or_path:module});
   page.throwIfAborted();
@@ -336,11 +337,14 @@ export async function launch(warn, fail, page) {
     const pending = new Map();
     const lifetime = new AbortController();
     const signal = AbortSignal.any([page, lifetime.signal]);
+    const active = deadline => AbortSignal.any([deadline, signal]);
+    let runtime;
     const timeout = setTimeout(stop, 45000);
     function stop() {
       if (lifetime.signal.aborted) return;
       lifetime.abort();
       clearTimeout(timeout);
+      if (runtime) retain(runtime.closeWorkspace());
       for (const {input} of pending.values()) input.free();
       pending.clear();
       if (!running) reject(new Error("The workspace could not start"));
@@ -353,9 +357,7 @@ export async function launch(warn, fail, page) {
         resolve();
       }
     }
-    // Keep the writer lock through preparation. An abandoned candidate
-    // fails validation below and the command queue closes it before onerror.
-    page.addEventListener("abort", () => { if (ready) stop(); }, {signal:lifetime.signal});
+    page.addEventListener("abort", stop, {signal:lifetime.signal});
     window.addEventListener("runepanic", stop, {signal});
     window.__cavettoWebHostOnFrame = (_seq, revision, visible) => {
       if (signal.aborted) return;
@@ -407,7 +409,6 @@ export async function launch(warn, fail, page) {
         else reject(error);
       });
     });
-    let runtime;
     try {
       cavetto_web_start(innerWidth, innerHeight, 1n);
       if (signal.aborted) return stop();
@@ -428,8 +429,9 @@ export async function launch(warn, fail, page) {
           },
         },
         {...resources,
-          open:deadline => resources.open(AbortSignal.any([deadline, signal])),
-          bundle:(name, deadline) => bundle(name, AbortSignal.any([deadline, signal])),
+          open:deadline => resources.open(active(deadline)),
+          bundle:(name, deadline) => bundle(name, active(deadline)),
+          parseFeed:(text, deadline) => resources.parseFeed(text, active(deadline)),
           bindHomeFileRead:homeFileReadGate(signal),
           createImageShareAdapter, confirmBoardItemShare,
           confirmFilesBoardShare:(offer, publish) => confirmBoardShare({...offer, kind:"file-text"}, publish)},

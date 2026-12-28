@@ -27,13 +27,20 @@ export async function previewRequest(path, options = {}) {
 
 // Start compilation alongside Rune. All application Workers receive the same
 // compiled module and instantiate their own independent runtime and memory.
-export function prepareEngine() {
+export function prepareEngine(signal) {
   engine ??= WebAssembly.compileStreaming(fetch("/pkg/cavetto_spidermonkey.wasm"))
     .catch(error => {
       engine = undefined;
       throw error;
     });
-  return engine;
+  // A page can stop waiting without cancelling another caller's compilation.
+  if (!signal) return engine;
+  return new Promise((resolve, reject) => {
+    const cancel = () => reject(signal.reason);
+    signal.addEventListener("abort", cancel, {once:true});
+    engine.then(resolve, reject).finally(() => signal.removeEventListener("abort", cancel));
+    if (signal.aborted) cancel();
+  });
 }
 
 // Only the embedding page chooses the source of packages and Reader data.
@@ -287,11 +294,27 @@ export class SpiderMonkeyWorker {
   #media;
 
   #resources;
+  #closing;
+  #discard;
 
   constructor(validate, media, resources) {
     this.#resources = resources;
     this.#validate = validate;
     this.#media = media;
+  }
+
+  // Only the static site owns a single workspace for this instance's lifetime.
+  // Disconnect it now so a late provider wake cannot start another poll.
+  // Keep the writer lock until both close and any in-flight turn finish.
+  closeWorkspace() {
+    if (!this.#resources) throw Error("Not a static workspace");
+    if (!this.#closing) {
+      const owner = this.#vm;
+      this.#vm = undefined;
+      this.#closing = Promise.resolve().then(() => owner?.close())
+        .finally(() => this.#queue).then(() => this.#discard);
+    }
+    return this.#closing;
   }
 
   // Host-only admission policy. Lowering the limit never evicts a live app.
@@ -333,7 +356,7 @@ export class SpiderMonkeyWorker {
   }
 
   async #recover(owner, error) {
-    if (!this.#resources || owner !== this.#vm) return false;
+    if (!this.#resources || this.#closing || owner !== this.#vm) return false;
     const turn = await owner.recoverStopped?.(error);
     if (!turn) return false;
     this.#emit(turn);
@@ -353,6 +376,7 @@ export class SpiderMonkeyWorker {
   }
 
   postMessage(command) {
+    if (this.#closing) return;
     if (this.#queued >= 32) {
       this.onmessage({data: {type:"cmd_result", id:command.id, ok:false, error:"Worker queue full"}});
       return;
@@ -370,6 +394,7 @@ export class SpiderMonkeyWorker {
   }
 
   async #handle(command, expires) {
+    if (this.#closing) return;
     const {type, id, sourceUrl} = command;
     if (this.#resources && type !== "dispatch_events" && !(type === "init" && !this.#vm)) {
       throw new Error("UNSUPPORTED_CAPABILITY: this page only accepts application input");
@@ -383,6 +408,7 @@ export class SpiderMonkeyWorker {
     if (type === "init" || type === "hot_reload") {
       if (this.#vm?.saving?.()) throw Error("Save in progress");
       await this.#vm?.checkpoint?.();
+      if (this.#closing) return;
       const next = await prepare(sourceUrl, expires, () => this.#wake(next), this.#validate,
         command.candidate, this.#media, this.#resources, this.#mailboxes);
       try {
@@ -391,8 +417,14 @@ export class SpiderMonkeyWorker {
           throw Error("Application reload preparation timed out");
         }
         await next.activate?.();
+        if (this.#closing) throw Error("Workspace retired");
       } catch (error) {
-        next.close();
+        if (this.#resources) {
+          // Init errors settle the queue via onerror. The writer also needs
+          // the outcome of closing the workspace that never became active.
+          this.#discard = Promise.resolve().then(() => next.close());
+          await this.#discard;
+        } else next.close();
         throw error;
       }
       if (this.#vm) {

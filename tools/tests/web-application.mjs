@@ -1,0 +1,132 @@
+// Drive the static entry, application and real SpiderMonkey command queue.
+// Stand in for generated bindings, browser I/O and the Foundation providers.
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import {setImmediate} from "node:timers/promises";
+import vm from "node:vm";
+
+const web = new URL("../../platforms/web/", import.meta.url);
+const source = path => readFile(new URL(path, web), "utf8");
+const start = await source("site/start.js");
+const application = await source("site/application.js");
+const engine = await source("cavetto-spidermonkey.js");
+
+class Element extends EventTarget {
+  hidden = true;
+  hasAttribute() { return this.hidden; }
+  setAttribute() { this.hidden = true; }
+  removeAttribute() { this.hidden = false; }
+}
+
+export async function open(block) {
+  const window = new EventTarget();
+  const calls = [];
+  const timers = new Set();
+  const elements = new Map();
+  const get = key => {
+    if (!elements.has(key)) elements.set(key, new Element());
+    return elements.get(key);
+  };
+  get("#startup").hidden = false;
+  const delay = Promise.withResolvers();
+  const download = new AbortController();
+  const closing = Promise.withResolvers();
+  let readFeed;
+  const step = name => {
+    calls.push(name);
+    if (name === block) return delay.promise;
+  };
+  const context = vm.createContext({
+    window, self:window, top:window, HTMLElement:Element, document:{querySelector:get},
+    isSecureContext:true, crossOriginIsolated:true, innerWidth:800, innerHeight:600,
+    AbortSignal:{any:AbortSignal.any, timeout:ms => ms === 60000 ? download.signal : AbortSignal.timeout(ms)},
+    AbortController, performance, queueMicrotask, URL, location:{reload:() => step("reload")},
+    setTimeout(fn) { timers.add(fn); return fn; }, clearTimeout(fn) { timers.delete(fn); },
+    navigator:{platform:"Linux", storage:{getDirectory() {}}, locks:{
+      async request(_, options, run) {
+        assert.equal(options.ifAvailable, true);
+        try { await run({}); } finally { calls.push("release"); }
+      },
+    }},
+    WebAssembly:{Module:WebAssembly.Module, compileStreaming:async response => {
+      const {path} = await response;
+      await step(path.includes("rune") ? "compile" : "engine");
+      return path;
+    }},
+    fetch:async path => ({path, ok:true, text:() => "", json:() => ({
+      manifest:JSON.stringify({artifact_id:"shell:release"}), source:"",
+    })}),
+    Worker:class {
+      postMessage({text}) {
+        if (text === "feed") this.parsing = true;
+        else this.onmessage({data:[]});
+      }
+      terminate() { if (this.parsing) step("cancel-feed"); }
+    },
+  });
+  let wake;
+  const turn = {revision:4, instances:8, batches:[[]]};
+  const modules = new Map();
+  function stub(name, exports) {
+    modules.set("./" + name + ".js", new vm.SyntheticModule(Object.keys(exports), function() {
+      for (const [key, value] of Object.entries(exports)) this.setExport(key, value);
+    }, {context}));
+  }
+  stub("apps/releases", {default:{"shell.js":"integrity"}});
+  stub("pkg/cavetto_rune_web_host", {
+    default:() => step("init"), CavettoCaptions:null, parse_local_feed() {},
+    cavetto_web_validate_batches:() => step("validate"), cavetto_web_snapshot:() => "{}",
+    cavetto_web_commit_batch:() => step("commit"),
+    cavetto_web_start() {
+      step("start");
+      if (block === "error") throw Error("invalid viewport");
+    },
+  });
+  stub("files-webdav", {filesWebDAV:null});
+  stub("package-review", {packageReview:null});
+  stub("cavetto-image-sharing", {createImageShareAdapter:null});
+  stub("cavetto-local-file", {fileGesture() {}, trackFileGestures() {}});
+  stub("cavetto-foundation", {async foundation(_boot, _open, notify, _validate, resources) {
+    wake = notify;
+    readFeed = () => resources.parseFeed("feed", AbortSignal.timeout(6500));
+    await step(block === "pending-close" ? block : "prepare");
+    return {
+      initial:turn, mediaFrame:() => step("frame"),
+      close() {
+        step("close");
+        if (block === "close" || block === "pending-close") return closing.promise;
+      },
+      async poll() { step("poll"); return turn; },
+      async dispatch() { await step("action"); return turn; },
+    };
+  }});
+  const load = name => {
+    const module = modules.get(name);
+    assert.ok(module, name);
+    return module;
+  };
+  const options = {context, initializeImportMeta(meta) { meta.url = web.href; },
+    importModuleDynamically:async name => load(name)};
+  modules.set("./cavetto-spidermonkey.js", new vm.SourceTextModule(engine, options));
+  modules.set("./application.js", new vm.SourceTextModule(application, options));
+  for (const module of modules.values()) {
+    if (module.status === "unlinked") await module.link(load);
+    await module.evaluate();
+  }
+  const entry = new vm.SourceTextModule(start, options);
+  await entry.link(load);
+  await entry.evaluate();
+  await setImmediate();
+  return {get, calls, timers, window, resume:delay.resolve,
+    wake:() => wake(), readFeed:() => readFeed(),
+    engine:load("./cavetto-spidermonkey.js").namespace.prepareEngine,
+    timeout:() => download.abort(), finish:closing.resolve, failClose:closing.reject,
+    count:name => calls.filter(value => value === name).length,
+    fire:name => window.dispatchEvent(new Event(name)),
+    frame:(revision = 4) => window.__cavettoWebHostOnFrame(1n, revision, true),
+    click:() => window.__cavettoWebHostOnEvents("[]", {
+      resolve() { step("resolve"); return '[{"scene_revision":4}]'; },
+      free() { step("free"); },
+    }),
+  };
+}
