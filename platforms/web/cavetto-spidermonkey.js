@@ -133,7 +133,10 @@ async function openVM(boot, deadline, mailboxes, provider = false, wake) {
     if (lifetime.signal.aborted) return;
     lifetime.abort(reason);
     try {
-      worker?.terminate();
+      if (worker) {
+        worker.onmessage = worker.onerror = null;
+        worker.terminate();
+      }
     } finally {
       mailboxes.reservedBytes -= mailbox.byteLength;
       // Stopped providers retain their identity, but no reference to stdin.
@@ -178,7 +181,11 @@ async function openVM(boot, deadline, mailboxes, provider = false, wake) {
       };
       const timer = setTimeout(() => fail("SpiderMonkey execution deadline exceeded"), timeout);
       worker.onerror = e => fail(e.message);
+      const invalidResponse = () => fail("Invalid SpiderMonkey Worker response");
+      worker.addEventListener("messageerror", invalidResponse, {signal:lifetime.signal});
       worker.onmessage = async ({data}) => {
+        if (lifetime.signal.aborted) return;
+        if (!data) return invalidResponse();
         if (data.capability) {
           // The same Worker thread is blocked in WASI stdin. Only a complete
           // reply wakes it. Leave the original turn deadline in force.
@@ -193,6 +200,7 @@ async function openVM(boot, deadline, mailboxes, provider = false, wake) {
           return;
         }
         clearTimeout(timer);
+        worker.removeEventListener("messageerror", invalidResponse);
         if (data.error) fail(data.error);
         else if (data.dev_error) reject(Error(data.dev_error));
         else if (!Array.isArray(data.batches) || !data.batches.every(Array.isArray)) {
