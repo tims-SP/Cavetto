@@ -3,7 +3,7 @@ from pathlib import Path
 from collections import Counter
 import json,os,tempfile,sys
 from graph import I,encode
-from ledger import LEASE_ROLES,lease_state,report,allowed_path
+from ledger import LEASE_ROLES,lease_state,report,proof_listing
 from workshop import exclusive
 
 from decisions import LINKS,inbox
@@ -41,6 +41,7 @@ def public(data):
     selected['groups']=[]
     by_name={g['name']:g for g in data['groups']}
     total=Counter()
+    visible=proof_listing()
     for g in data['groups']:
         row={k:g[k] for k in ('name','revision','base','stage','review_changes','outcome','created')}
         row['lease_peak']=g.get('lease_peak')
@@ -50,7 +51,7 @@ def public(data):
         row['nodes']=[]
         for item in g['nodes']:
             brief={k:item.get(k) for k in ('id','role','state','risk','parent','attempt','attempts','unlocks','path','wait','after','requires','topic','goal','scope','platform','decision','tests','verdict','pending','commit','resources')}
-            brief['proofs']=[v for v in item['proofs'] if allowed_path(v)]
+            brief['proofs']=[v for v in item['proofs'] if visible(v)]
             if item['state']=='running':
                 brief['state']=lease_state(item.get('until_time'),data['now'])
             if item['state']=='blocked':

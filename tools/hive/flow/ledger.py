@@ -30,10 +30,24 @@ def snapshot(db=DB,*,detached=False):
     finally:c.close()
 
 def allowed_path(rel):
+    return _allowed_path(rel, I.resolve())
+
+def _allowed_path(rel, root):
     if not isinstance(rel,str) or not re.fullmatch('[a-zA-Z0-9_.-]+(/[a-zA-Z0-9_.-]+)+',rel):return None
     p=I/rel
-    if not p.resolve().is_relative_to(I.resolve()) or p.is_symlink():return None
+    if not p.resolve().is_relative_to(root) or p.is_symlink():return None
     return p
+
+def proof_listing():
+    # Only share work within one read-only projection. Publication takes a
+    # fresh view and verification always checks the file at the point of use.
+    root=I.resolve()
+    seen={}
+    def visible(rel):
+        if not isinstance(rel,str):return False
+        if rel not in seen:seen[rel]=_allowed_path(rel,root) is not None
+        return seen[rel]
+    return visible
 
 def links(obj):
     if isinstance(obj,dict):
@@ -249,6 +263,7 @@ def nodes(c,run):
               FROM flow_node n JOIN job j USING(id) JOIN budget b USING(id) WHERE n.run=? ORDER BY n.rowid""",(run,))]
     by_id={x['id']:x for x in rows}
     edges={}
+    visible=proof_listing()
     for x in rows:
         desc=json.loads(x.pop('definition'))
         params=desc.pop('params')
@@ -275,7 +290,7 @@ def nodes(c,run):
         x['decision']=opinion.get('decision',opinion.get('verdict',answer.get('verdict',''))) if isinstance(opinion,dict) else ''
         x['goal']=answer.get('goal',answer.get('task',x['topic']))
         x['notes']=str(answer.get('stop',answer.get('reason','')))[:210]
-        x['proofs']=list(dict.fromkeys(d['path'] for d in links(answer) if allowed_path(d['path'])))
+        x['proofs']=list(dict.fromkeys(d['path'] for d in links(answer) if visible(d['path'])))
         if x['state']=='blocked':
             event=c.execute("SELECT note FROM event WHERE id=? AND state='blocked' ORDER BY rowid DESC LIMIT 1",(x['id'],)).fetchone()
             if event and (not x['notes'] or 'blocked prerequisite' in event[0]):

@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import threading,time,subprocess as sp,unittest,json
 from unittest.mock import patch
 from graph import Action,Flow,Spec,Result,Halt,requirements
-from station import Registry,Station,Plan
+from station import Registry,Station,Plan,publish_and_reschedule
 from ledger import snapshot
 from capacity import ProviderWindow
 from rescue import promote
@@ -59,6 +59,26 @@ class AutonomyTests(unittest.TestCase):
         station.attach('fast')
         self.assertTrue(station.run(publish=report)['finished'])
         self.assertTrue(observed and all(observed))
+
+    def test_slow_export_coalesces_intermediate_events_and_flushes_final_state(self):
+        self.reg.put(self.plan('view'))
+        station=Station(self.reg,self.build)
+        station.attach('view')
+        states=[]
+        def publish():
+            with snapshot(self.db) as c:
+                states.append(c.execute("SELECT state FROM job").fetchone()[0])
+        with patch('station.monotonic',return_value=1),patch(
+                'station.publish_and_reschedule',side_effect=lambda fn: (fn(),11)[1]):
+            result=station.run(publish=publish)
+        self.assertTrue(result['finished'])
+        self.assertEqual(len(states),2)
+        self.assertEqual(states[-1],'done')
+
+    def test_export_delay_scales_with_cost_and_is_bounded(self):
+        for cost,delay in ((0,0),(.25,1),(12,10)):
+            with patch('station.monotonic',side_effect=[80,80+cost]):
+                self.assertEqual(publish_and_reschedule(lambda: None),80+cost+delay)
 
     def test_durable_fan_in_and_no_duplicate_preparation(self):
         a,b,c,d=[self.plan('a'),self.plan('b','a'),self.plan('c','a'),self.plan('d','c','b','c')]

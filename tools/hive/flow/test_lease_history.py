@@ -29,6 +29,27 @@ class LeaseHistoryTest(unittest.TestCase):
         with patch.multiple(ledger,I=self.root,WINDOW=self.window),patch.object(ledger,'git',return_value='a'*40):
             return ledger.report(self.db,run,include_catalog=False)
 
+    def test_dashboard_rechecks_receipts_on_each_export(self):
+        self.flow('proofs',2)
+        data=dict(self.report(),catalog=[])
+        receipt='logs/one'
+        for item in data['groups'][0]['nodes']:
+            item['proofs']=[receipt,None,[],42]
+        path=self.root/receipt
+        path.parent.mkdir()
+        path.write_text('first')
+        with patch.object(ledger,'I',self.root):
+            with patch.object(ledger,'_allowed_path',wraps=ledger._allowed_path) as check:
+                rows=public(data)['groups'][0]['nodes']
+                self.assertEqual([r['proofs'] for r in rows],[[receipt],[receipt]])
+                self.assertEqual(check.call_count,1)
+            path.unlink()
+            path.symlink_to(self.db)
+            rows=public(data)['groups'][0]['nodes']
+            self.assertEqual([r['proofs'] for r in rows],[[],[]])
+            self.assertEqual(ledger.check_links([{'path':receipt,'sha256':'0'*64}]),
+                             {'(invalid path)':'invalid'})
+
     def test_role_counts_include_shared_leases_but_never_expired_or_queued_work(self):
         with patch('ready.time.time',return_value=1000):
             roles=('develop','candidate','measure','linux','assess','refute','challenge','assign','aggregate')

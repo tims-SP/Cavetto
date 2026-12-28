@@ -318,6 +318,15 @@ def inspect_task(name,db=DB):
         events=[dict(r) for r in c.execute('SELECT at,state,attempt FROM event WHERE id=? ORDER BY rowid',(name,))]
         return dict(run=run,base=data['base'],revision=data['revision'],item=item,events=events)
 
+def publish_and_reschedule(publish):
+    # Coalesce intervening events. The reporter should yield to the work it
+    # observes, including on a large history or during a native build.
+    start = monotonic()
+    publish()
+    end = monotonic()
+    return end + min(10, 4 * (end - start))
+
+
 class Station:
     def __init__(self,registry=None,loader=build):
         self.registry=registry or Registry()
@@ -390,6 +399,7 @@ class Station:
         warming={}
         warmed={}
         last=view=route=cursor=None
+        next_view=0
         timed_out=False
         def expired():
             return end is not None and time.time()>=end
@@ -440,7 +450,7 @@ class Station:
             unattached=set(requested).difference(self.checks,self.errors,blocked)
             return bool(unattached or available(blocked))
         def refresh(fleet):
-            nonlocal last,view,route,cursor,observers,paired_busy,observer_trees,review_trees,warmup_choice
+            nonlocal last,view,next_view,route,cursor,observers,paired_busy,observer_trees,review_trees,warmup_choice
             for name,future in list(loading.items()):
                 if not future.done():continue
                 if expired():return
@@ -565,13 +575,15 @@ class Station:
                     job.add_done_callback(lambda _:fleet.signal.set())
             if view and view.done():
                 if view.exception():self.errors['*view']=type(view.exception()).__name__
-                else:self.errors.pop('*view',None)
+                else:
+                    next_view=view.result()
+                    self.errors.pop('*view',None)
                 view=None
-            if publish and not view:
+            if publish and not view and monotonic()>=next_view:
                 with snapshot(self.registry.db) as c:
                     stamp=(c.execute('SELECT max(rowid) FROM event').fetchone()[0],tuple(sorted(self.checks)))
                 if stamp!=last:
-                    view=reporting.submit(publish)
+                    view=reporting.submit(publish_and_reschedule,publish)
                     last=stamp
         with ThreadPoolExecutor(max_workers=2) as preparation, ThreadPoolExecutor(max_workers=1) as reporting, ThreadPoolExecutor(max_workers=1) as decisions:
             while True:
