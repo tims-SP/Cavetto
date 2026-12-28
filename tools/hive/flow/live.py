@@ -4,7 +4,7 @@ from pathlib import Path
 from graph import I,LIMIT,Halt,Flow
 from station import Station,Registry
 from ledger import snapshot
-from cli import publish
+from cli import publish,width_options
 from model_session import provider as session
 
 def admission(args):
@@ -64,7 +64,7 @@ def main(argv=None):
     p.add_argument('--after-delivery',type=int,choices=range(1,5),metavar='N',
                    help='指定交付通过后，按交接版本累计追加至多 N 组回归和相应复核（1 到 4）')
     p.add_argument('--topic',action='append',default=[],help='只考虑指定目录主题，可重复')
-    p.add_argument('--width',type=int,metavar='N',help='每组目标用例数，默认 25，同一主题保持完整')
+    width_options(p)
     p.add_argument('--workers',type=int,metavar='N',
                    help=f'--frontier 或 --auto 每组本地回归并发上限，范围 1 到 {LIMIT}')
     p.add_argument('--seconds',type=int)
@@ -92,7 +92,9 @@ def main(argv=None):
     if args.seconds is not None and not 0<args.seconds<=86400:p.error('invalid --seconds')
     if not (args.frontier or args.auto or args.after_delivery or args.pending_reviews) and (args.topic or args.width is not None):
         p.error('use --topic and --width with --frontier, --auto or --after-delivery')
-    if args.width is not None and not 1<=args.width<=100:p.error('invalid --width')
+    if args.width=='auto':
+        if not args.auto:p.error('--auto-width requires --auto')
+    elif args.width is not None and not 1<=args.width<=100:p.error('invalid --width')
     router=None
     if args.from_verify and (args.feed or args.settings or args.discover or args.frontier or not args.names):
         p.error('--from-verify requires only an ordered delivery list')

@@ -471,6 +471,96 @@ class LocalBatchTests(TestCase):
         self.assertEqual(self.registry.pending(), [])
         station.assert_not_called()
 
+    def width_fixture(self):
+        cases={(t,i):(t,'python','test.py') for t,n in
+               [('M1-CI',54),('M1-INSTALL',47),('M1-SAVE',6)] for i in range(n)}
+        choose=frontier.choose
+        self.enterContext(patch.object(frontier,'choose',side_effect=lambda *a,**kw:choose(*a,**kw,cases=cases)))
+        self.enterContext(patch('proposals.catalog',return_value=self.rows))
+        self.enterContext(patch('proposals.architecture_base',return_value='a'*40))
+        free=(frontier.HEADROOM_MIB+2*frontier.CHECKOUT_MIB)*frontier.MIB
+        return self.enterContext(patch.object(frontier,'workspace_space',return_value=free))
+
+    def test_auto_width_preview_matches_registration_without_extra_checkouts(self):
+        self.width_fixture()
+        argv=['frontier','--auto','--auto-width','--propose','--groups','3','--workers',str(LIMIT)]
+        with patch('cli.display') as out,patch.object(frontier,'reserve') as reserve,patch('cli.Station') as station,\
+             patch.object(frontier,'make',wraps=frontier.make) as plan,patch.object(frontier,'exclusive') as lock:
+            manual=frontier.autonomous(width=54,groups=3,workers=LIMIT,propose=True)
+            checks=plan.call_args_list
+            plan.reset_mock()
+            self.blobs.reset_mock()
+            self.assertEqual(cli.main(argv),0)
+            preview=out.call_args.args[0]
+            reserve.assert_not_called()
+            station.assert_not_called()
+            lock.assert_not_called()
+            self.assertEqual(preview['names'],manual['names'])
+            self.assertEqual(plan.call_args_list,checks)
+        self.assertEqual(self.registry.pending(),[])
+        self.assertEqual(preview['auto_width'],dict(target=54,groups=2))
+        self.assertEqual(preview['proposals']['topics'],['M1-SAVE'])
+        self.assertEqual(self.blobs.call_count,1)
+        opts=dict(width='auto',groups=3,workers=LIMIT,propose=True)
+        run=frontier.autonomous(**opts,apply=True)
+        self.assertEqual(run['names'],preview['names'])
+        self.assertEqual(run['auto_width'],preview['auto_width'])
+        self.assertEqual(self.blobs.call_count,2)
+        # A later selection retains the two declared pairs and their observer.
+        again=frontier.autonomous(**opts,apply=True)
+        self.assertEqual(again['names'],run['names'])
+        self.assertFalse(again['added'])
+        self.assertEqual(again['auto_width'],dict(target=None,groups=0))
+        self.assertEqual(again['proposals']['field'],run['proposals']['field'])
+        self.assertEqual(len(self.registry.blocked()),2)
+
+    def test_auto_width_rechecks_space_and_recomputes_the_one_group_refill(self):
+        from capacity import ProviderWindow
+        from refill import Pipeline
+        from routing import Routing
+        space=self.width_fixture()
+        reserve=frontier.reserve
+        def lose_space(*args,**kw):
+            space.return_value-=1
+            return reserve(*args,**kw)
+        opts=dict(width='auto',groups=3,workers=LIMIT,propose=True)
+        with patch.object(frontier,'reserve',side_effect=lose_space):
+            first=frontier.autonomous(**opts,apply=True)
+        self.assertEqual(first['auto_width'],dict(target=54,groups=1))
+        self.assertNotIn('proposals',first)
+        def progress(name):
+            pool=Flow(self.db,name,self.rev,frontier.BASE,{'measure':Action(lambda _:Result({}))},
+                      window=ProviderWindow(self.db.parent))
+            pool.add([Spec('first','measure'),Spec('last','measure')])
+            pool.finish(pool.claim(),Result({}))
+        field,=first['fields']
+        progress(field)
+        names=list(first['names'])
+        pipeline=Pipeline(Routing(),2,'auto',[],first,workers=LIMIT,automatic=True,propose=True)
+        def tick():
+            return pipeline.run(self.registry,names,self.registry.blocked(),discover=False,local_only=False)
+        with patch('refill.git',side_effect=self.git):
+            self.assertEqual(tick(),((),{}))
+            self.assertEqual(pipeline.status,'storage')
+            space.return_value+=1
+            (other,review),errors=tick()
+            self.assertFalse(errors)
+            self.assertEqual(pipeline.reports[-1]['auto_width'],dict(target=100,groups=1))
+            self.assertEqual(self.registry.load(other).topics,['M1-INSTALL','M1-SAVE'])
+            self.assertEqual(self.registry.blocked()[review],{other:'pending'})
+            names.extend((other,review))
+            progress(other)
+            with patch.object(frontier,'installed',side_effect=lambda _,name:name==other):
+                (proposal,),errors=tick()
+                self.assertFalse(errors)
+                self.assertEqual(self.registry.load(proposal).observation,other)
+            with patch.object(frontier,'installed',side_effect=lambda _,name:name==field):
+                waiting=frontier.autonomous(**opts,attached=names)
+                self.assertIn('proposals_deferred',waiting)
+                self.assertFalse(waiting['names'])
+            self.assertEqual(self.registry.blocked()[review],{other:'pending'})
+            self.assertEqual(tick(),((),{}))
+
     def add_unregistered(self):
         self.rows[:] = [self.rows[0], dict(self.rows[0], id='M0-ONE'),
                         dict(self.rows[0], id='M0-TWO'),

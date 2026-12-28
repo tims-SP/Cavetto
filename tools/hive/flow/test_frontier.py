@@ -32,6 +32,45 @@ class Frontier(unittest.TestCase):
     def test_invalid_limits_or_unknown_topic(self):
         for kw in ({'groups':5},{'width':True},{'width':0},{'topics':['M8-NO']}):
             with self.subTest(**kw),self.assertRaises(ValueError):choose(self.rows,{},**kw)
+
+    def layout(self,*,width='auto',groups=4,space=None,cargo=False,owners=None):
+        topics=[('M0-'+str(i),size) for i,size in enumerate((23,31,23,22,2,6))]
+        if cargo:topics.insert(1,('M2-SESSIONS',3))
+        rows=[dict(self.rows[0],id=t,downstream=-i) for i,(t,_) in enumerate(topics)]
+        cases={(t,i):(t,'python','test.py') for t,n in topics for i in range(n)}
+        return choose(rows,owners or {},cases=cases,width=width,groups=groups,available_mib=space)
+
+    def test_auto_width_balances_whole_topics_without_more_groups(self):
+        from frontier import CHECKOUT_MIB
+        plan=self.layout(space=2*CHECKOUT_MIB)
+        self.assertEqual(plan['auto_width'],dict(target=54,groups=2))
+        self.assertEqual([b['cases'] for b in plan['batches']],[54,53])
+        self.assertEqual(plan['batches'],self.layout(width=54)['batches'])
+        self.assertEqual([b['cases'] for b in self.layout(width=100)['batches']],[101,6])
+        self.assertNotIn('auto_width',self.layout(width=25))
+        # A previously reserved topic can remove the need for a second tree.
+        partial=self.layout(owners={'M0-0':['old']})
+        self.assertEqual([b['cases'] for b in partial['batches']],[84])
+        self.assertEqual(partial['reserved'],{'M0-0':['old']})
+
+    def test_auto_width_keeps_the_largest_legal_scope_if_only_one_group_fits(self):
+        from frontier import CHECKOUT_MIB
+        for options in (dict(groups=1),dict(space=2*CHECKOUT_MIB-1)):
+            plan=self.layout(**options)
+            self.assertEqual(plan['auto_width']['target'],100)
+            self.assertEqual(plan['batches'],self.layout(width=100,**options)['batches'])
+            self.assertEqual(plan['batches'][0]['cases'],101)
+
+    def test_auto_width_preserves_cargo_order_and_budget_before_balancing(self):
+        from frontier import CHECKOUT_MIB,checkout_mib
+        plain=CHECKOUT_MIB
+        cargo=checkout_mib(['M2-SESSIONS'])
+        for amount,counts in ((2*plain,[54,53,3]),(cargo+2*plain-1,[101,3,6]),(cargo+2*plain,[54,3,53])):
+            with self.subTest(amount=amount):
+                plan=self.layout(space=amount,cargo=True)
+                self.assertEqual([b['cases'] for b in plan['batches']],counts)
+                self.assertEqual(plan['batches'][counts.index(3)]['topics'],['M2-SESSIONS'])
+
     def test_atomic_conflict(self):
         plans=self.groups()
         self.registry.put(Plan(plans[-1][1].name,self.rev,'focus',base=self.base))

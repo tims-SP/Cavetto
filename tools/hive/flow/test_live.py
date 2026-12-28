@@ -69,6 +69,30 @@ class LiveWorkersTests(unittest.TestCase):
             close.assert_called_once()
 
 class AutonomousTests(unittest.TestCase):
+    def test_auto_width_is_opt_in_and_exclusive_even_with_explicit_default(self):
+        import cli
+        from graph import Halt
+        with patch('live.session.unlock') as unlock,patch('sys.stderr'):
+            for flags in (['--frontier','1'],['--auto','1','--width','25'],['--pending-reviews','1']):
+                with self.assertRaises(SystemExit):main([*flags,'--auto-width'])
+            with self.assertRaises(Halt):cli.main(['frontier','--apply','--auto-width'])
+            with self.assertRaises(SystemExit):cli.main(['frontier','--auto','--auto-width','--width','25'])
+        unlock.assert_not_called()
+
+    def test_auto_width_is_reselected_for_live_and_passed_to_refill(self):
+        plan=dict(names=['field-a','assess-a'],fields=['field-a'],added=[],pending_reviews=[],
+                  revision='e'*40,remaining=['later'],auto_width=dict(target=54,groups=1))
+        with patch('live.session.unlock'),patch('live.session.close'),patch('builtins.print'),\
+                patch('engine.probe_provider'),patch('live.Station') as station,\
+                patch('frontier.autonomous',return_value=plan) as pick:
+            station.return_value.cache=None
+            station.return_value.run.return_value=dict(finished=True,batches={},errors={},waiting={},timed_out=False)
+            for args,width in (([],25),(['--width','100'],100),(['--auto-width'],'auto')):
+                pick.reset_mock()
+                self.assertEqual(main(['--auto','2','--refill','1',*args]),0)
+                self.assertEqual([call.kwargs['width'] for call in pick.call_args_list],[width,width])
+                self.assertEqual(station.return_value.run.call_args.kwargs['router'].width,width)
+
     def test_does_not_mix_explicit_work_or_unbounded_selection(self):
         with patch('live.session.unlock') as unlock, patch('sys.stderr'):
             for flags in [['--resume'],['--discover'],['manual'],['--frontier','1'],['--pending-reviews','1'],

@@ -37,9 +37,14 @@ def occupied(c,revision,base):
             owners[t].append(plan.name)
     return dict(owners)
 
-def choose(rows,owners,*,width=25,groups=1,topics=(),linux=True,cases=CASES,available_mib=None):
-    if type(width)!=int or not 1<=width<=100 or type(groups)!=int or not 1<=groups<=4:
+MAX_WIDTH=100
+
+def check_limits(width,groups):
+    if (width!='auto' and (type(width)!=int or not 1<=width<=MAX_WIDTH)) or type(groups)!=int or not 1<=groups<=4:
         raise ValueError('width 1..100, groups 1..4')
+
+def choose(rows,owners,*,width=25,groups=1,topics=(),linux=True,cases=CASES,available_mib=None):
+    check_limits(width,groups)
     allowed=set(topics)
     if allowed-{r['id'] for r in rows}:raise ValueError('unknown catalog topic')
     sizes=Counter(r[0] for r in cases.values())
@@ -51,6 +56,15 @@ def choose(rows,owners,*,width=25,groups=1,topics=(),linux=True,cases=CASES,avai
         elif k in owners:covered[k]=owners[k]
         elif not sizes[k]:unregistered.append(k)
         else:pending.append(k)
+    automatic=width=='auto'
+    if automatic:width=balanced_width(pending,sizes,groups,available_mib)
+    batches,remaining=partition(pending,sizes,width,groups,available_mib)
+    for b in batches:b['linux']=bool(linux and linux_needed(b['topics'],cases))
+    result=dict(batches=batches,remaining=remaining,reserved=covered,unregistered=unregistered,held=held)
+    if automatic:result['auto_width']=dict(target=width if batches else None,groups=len(batches))
+    return result
+
+def partition(pending,sizes,width,groups,available_mib):
     batches=[]
     # The width is a target number of cases. Never split a topic or weaken its gate.
     while pending and len(batches)<groups:
@@ -69,9 +83,36 @@ def choose(rows,owners,*,width=25,groups=1,topics=(),linux=True,cases=CASES,avai
             take.append(topic);count+=sizes[topic]
         pending=[topic for topic in pending if topic not in take]
         if available_mib is not None:available_mib-=checkout_mib(take)
-        use_linux=linux and linux_needed(take,cases)
-        batches.append(dict(topics=take,cases=count,linux=bool(use_linux)))
-    return dict(batches=batches,remaining=pending,reserved=covered,unregistered=unregistered,held=held)
+        batches.append(dict(topics=take,cases=count))
+    return batches,pending
+
+def fitting(available,costs):
+    selected=[]
+    for i,need in enumerate(costs):
+        if available is not None:
+            if need>available:continue
+            available-=need
+        selected.append(i)
+    return selected
+
+def balanced_width(pending,sizes,groups,available):
+    """Keep the widest plan's admitted topics and checkout order, then balance case counts."""
+    def profile(target):
+        batches,_=partition(pending,sizes,target,groups,available)
+        costs=tuple(checkout_mib(b['topics']) for b in batches)
+        selected=fitting(available,costs)
+        scope=frozenset(t for i in selected for t in batches[i]['topics'])
+        load=sorted((batches[i]['cases'] for i in selected),reverse=True)
+        return (costs,scope),load
+    width=MAX_WIDTH
+    shape,best=profile(width)
+    if len(best)<2:return width
+    # Only rank in-memory partitions. No new declarations, checkouts or preflights.
+    for target in range(MAX_WIDTH-1,0,-1):
+        candidate,load=profile(target)
+        if candidate==shape and load<best:
+            width,best=target,load
+    return width
 
 def pairs(revision,base,selection,*,workers=None):
     for b in selection['batches']:
@@ -134,12 +175,7 @@ def disk_budget(c, wanted, root=I, *, reconnect=(), restoring=(), batches=()):
     for name, mib in missing.items():
         available -= mib
         if available<0:deferred.add(name)
-    selected = []
-    for i in range(wanted):
-        need = checkout_mib(batches[i] if batches else ())
-        if need <= available:
-            available -= need
-            selected.append(i)
+    selected = fitting(available,(checkout_mib(batches[i] if batches else ()) for i in range(wanted)))
     result = dict(free_mib=free, headroom_mib=HEADROOM_MIB, checkout_mib=CHECKOUT_MIB,
                   reserved=len(missing), reserved_mib=sum(missing.values()), requested=wanted,
                   admitted=len(selected), selected=selected)
@@ -171,6 +207,7 @@ def trim(summary, capacity):
     batches=summary['batches']
     summary['remaining'][:0]=[t for i,b in enumerate(batches) if i not in capacity['selected'] for t in b['topics']]
     summary['batches']=[batches[i] for i in capacity['selected']]
+    if 'auto_width' in summary:summary['auto_width']['groups']=len(summary['batches'])
 
 def frontier(*,apply=False,width=25,groups=1,linux=True,topics=(),revision=None,workers=None,restoring=(),budget=None):
     registry=Registry()
@@ -201,8 +238,8 @@ def local_batches(*, width, groups, workers, topics, linux, apply=True, review_s
     """Reconnect matching open pairs first. Leave assessments to independent review."""
     if workers is not None and (type(workers) is not int or not 1 <= workers <= LIMIT):
         raise ValueError(f'expected 1..{LIMIT} local workers')
-    if type(groups)!=int or type(width)!=int or not 1 <= groups <= 4 or not 1 <= width <= 100:
-        raise ValueError('width 1..100, groups 1..4')
+    check_limits(width,groups)
+    if width=='auto' and not review_selection:raise ValueError('automatic width requires --auto')
     registry = Registry()
     revision = git(N, 'rev-parse', 'HEAD')
     if git(N, 'status', '--porcelain'):
@@ -253,6 +290,7 @@ def local_batches(*, width, groups, workers, topics, linux, apply=True, review_s
     if not room:
         result['remaining'][:0] = [t for b in result['batches'] for t in b['topics']]
         result['batches'] = []
+        if width=='auto':result['auto_width']=dict(target=None,groups=0)
     elif not apply:
         with snapshot(registry.db) as c:
             groups_to_check = [b['topics'] for b in result['batches']]

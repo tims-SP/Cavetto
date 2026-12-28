@@ -10,6 +10,12 @@ from investigate import BASE
 def display(value):
     print(json.dumps(value,ensure_ascii=False,indent=2,allow_nan=False))
 
+def width_options(parser):
+    group=parser.add_mutually_exclusive_group()
+    group.add_argument('--width',type=int,metavar='N',help='每组目标用例数，默认 25，同一主题保持完整')
+    group.add_argument('--auto-width',dest='width',action='store_const',const='auto',
+                       help='仅与 --auto 配合。在相同检出预算和可派范围内平衡新组用例数')
+
 def parser():
     p=argparse.ArgumentParser(prog='hive flow',description='Cavetto 本地调度与验收，前台按需运行')
     sub=p.add_subparsers(dest='action')
@@ -45,7 +51,7 @@ def parser():
     s.add_argument('--seconds',type=int,help='前台执行时长，到时停止领取新任务')
     s.add_argument('--board',action='store_true',help='执行期间更新离线看板')
     s.add_argument('--topic',action='append',default=[],help='限定可派发的功能，可重复')
-    s.add_argument('--width',type=int,default=25,help='每组目标用例数，功能保持完整')
+    width_options(s)
     s.add_argument('--groups',type=int,default=1,help='一次登记 1 到 4 组')
     s.add_argument('--no-linux',action='store_true',help='不启用 Linux 补验')
     command('test','执行调度器离线回归')
@@ -163,6 +169,8 @@ def main(args=None):
         return 0
     if a.action=='frontier':
         from frontier import frontier, local_batches
+        if a.width is None:a.width=25
+        if a.width=='auto' and not a.auto:raise Halt('--auto-width requires --auto')
         if a.propose and not a.auto:
             raise Halt('--propose requires --auto')
         if a.triage and not a.auto:
