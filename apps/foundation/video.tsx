@@ -45,6 +45,12 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
   const current = () => state().playlist.find(video => video.id === state().current);
   // A host-driven switch can leave the same candidate highlighted.
   const currentId = createMemo(() => state().current);
+  // Bind Select to both IDs. A position tick can replace every playlist object.
+  const candidateId = createMemo(() => candidate()?.id);
+  const selectTarget = createMemo(() => {
+    const id = candidateId();
+    return id && id !== currentId() ? { id } : undefined;
+  });
   // Process a queued storage denial or switch before dispatching a click from the last frame.
   const request: typeof send = (action, data) => {
     const active = currentId();
@@ -106,7 +112,9 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
     if (step === 1) request("video_next");
     else request("video_previous");
   }
-  function choose(entry: VideoItem) {
+  function choose(entry: VideoItem, index: number) {
+    flush();
+    if (state().playlist[index]?.id !== entry.id) return;
     removal().cancel();
     playlist()?.pin(entry);
   }
@@ -196,18 +204,23 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
             <Heading level={3}>Playlist</Heading>
             <Show when={state().playlist.length > 1}>
               <WorkList id="video" items={state().playlist} selected={candidate()}
-                title={(entry: VideoItem) => entry.name} placeholder="Search videos" onPick={choose} />
+                itemKey={entry => entry.id} title={(entry: VideoItem) => entry.name}
+                placeholder="Search videos" onPick={choose} />
               <row flexWrap={true} gap={6}>
                 <Action id="video-prev" compact onClick={() => move(-1)}>Previous item</Action>
                 <Action id="video-next" compact onClick={() => move(1)}>Next item</Action>
               </row>
             </Show>
             <label id="video-title" color={theme().muted} fontSize={14}>{"In playlist · " + candidate()?.name}</label>
-            <Show when={candidate()?.id !== state().current}>
-              <Action id="video-select" primary onClick={() => {
-                removal().cancel();
-                request("video_select", { id: candidate()?.id });
-              }}>Select video</Action>
+            <Show when={selectTarget()} keyed>
+              {target => (
+                <Action id="video-select" primary onClick={() => {
+                  flush();
+                  if (selectTarget() !== target) return;
+                  removal().cancel();
+                  request("video_select", { id: target.id });
+                }}>Select video</Action>
+              )}
             </Show>
             <RemoveItem id="video" removal={removal()} label="Remove from playlist"
               warning={"Remove " + candidate()?.name + " from the playlist? This clears its saved position and subtitles. The file in Home stays."} />
@@ -263,8 +276,8 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
                   </Show>
                   <Show when={captions.count() > 1}>
                     <WorkList id="caption" items={state().subtitle_files ?? []} selected={candidateFile()}
-                      title={(file: string) => file} fullTitles={true} placeholder="Search subtitles"
-                      onPick={pick} />
+                      itemKey={file => file} title={(file: string) => file} fullTitles={true}
+                      placeholder="Search subtitles" onPick={pick} />
                   </Show>
                   <Show when={captions.count() > 0 || state().subtitle_loaded}>
                     <row flexWrap={true} gap={8}>

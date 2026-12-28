@@ -28,12 +28,14 @@ for (const shell of ["shell", "shell-deck"]) {
   const { __cavettoReceive: receive, __cavettoDispatchEvent: dispatch, __cavettoTick: tick } = context;
   assert.ok(receive && dispatch && tick);
   let revision = 0;
-  const project = (theme: Theme, prefsError = false) => {
+  const project = (theme: Theme, prefsError = false, files?: { running: boolean; disabled?: boolean }) => {
     ops.length = 0;
     receive({ type: "state", value: {
       selected: "home", skin: shell === "shell" ? "columns" : "deck", rail: false,
+      disabled: files?.disabled ? ["files"] : [],
       workspace: { section: "settings", platform: "web", theme, prefsError,
-        revision: ++revision, apps: [], installed: [], tasks: [], managerAvailable: false },
+        revision: ++revision, apps: files ? [{ name: "files", running: files.running, visible: false }] : [],
+        installed: [], tasks: [], managerAvailable: false },
     } });
     tick();
     assert.equal(receive({ type: "drain" }), "null");
@@ -66,6 +68,24 @@ for (const shell of ["shell", "shell-deck"]) {
   choose("dark", true); // Explicit retry after a read error, even on the fallback theme.
   project("dark");
   choose("dark", false);
+  // A stopped Files VM can still be listed in the current workspace.
+  const openFiles = (enabled: boolean) => {
+    const accepted = dispatch({ publicId: "settings-files", eventType: "click" });
+    tick();
+    assert.deepEqual(JSON.parse(receive({ type: "drain" })), enabled ? { action: "files" } : null, shell);
+    assert.equal(accepted, enabled);
+    assert.equal(receive({ type: "drain" }), "null");
+  };
+  project("dark", false, { running: true });
+  openFiles(true);
+  project("dark", false, { running: false });
+  openFiles(false);
+  project("dark", false, { running: true, disabled: true });
+  openFiles(false);
+  project("dark", false, { running: true });
+  openFiles(true);
+  project("dark");
+  openFiles(false);
   assert.deepEqual(warnings, []);
   console.log(shell + " Settings appearance passed");
 }

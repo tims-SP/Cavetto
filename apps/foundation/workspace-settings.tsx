@@ -342,7 +342,8 @@ export function Settings(props: SettingsProps) {
         <Box title="Storage & data">
           <label width="full" fontSize={13} color={theme().muted}>Browse Cavetto Home and check file and app storage.</label>
           <row flexWrap={true} gap={8}>
-            <Action id="settings-files" onClick={() => props.request("files")}>Open Files</Action>
+            <Action id="settings-files" disabled={!canOpenApplication(props.state, "files")}
+              onClick={() => props.request("files")}>Open Files</Action>
             <Action id="settings-history" onClick={() => props.request("workspace", { section: "activity" })}>
               Save history
             </Action>

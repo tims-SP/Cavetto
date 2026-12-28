@@ -19,7 +19,8 @@ export function imageTitles(items: readonly { id: string; name: string; meta: st
   const reserved = new Set<string>();
   const collisions = new Set<string>();
   for (const { id, name, meta } of items) {
-    const search = duplicateNames.has(name) && meta ? meta + " · " + name : name;
+    const context = duplicateNames.has(name) && meta?.trim();
+    const search = context ? context + " · " + name : name;
     const row = compactListTitle(search);
     if (reserved.has(row)) collisions.add(row);
     reserved.add(row);

@@ -102,6 +102,28 @@ for (const same of [false, true]) {
   view.click("image-export", { action: "images_export", id: "b" });
 }
 
+// Persisted metadata may be empty or whitespace. Keep the same identity after reordering and filtering.
+{
+  const first = { ...a, id: "a000000000000001", meta: "" };
+  const second = { ...b, id: "b000000000000002", meta: " \t\u00a0 " };
+  const third = { ...a, id: "c000000000000003", meta: " 120  bytes " };
+  const selected = { ...a, id: "d000000000000004", name: "forest.png" };
+  const view = open();
+  view.load([second, first, third, selected], selected.id);
+  assert.equal(view.pickName(0), "#2 · lake.png");
+  assert.equal(view.pickName(1), "#1 · lake.png");
+  assert.equal(view.pickName(2), "120  bytes · lake.png");
+  view.load([first, second, third, selected], selected.id);
+  assert.equal(view.pickName(0), "#1 · lake.png");
+  assert.equal(view.pickName(1), "#2 · lake.png");
+  view.search("winter", 1);
+  assert.equal(view.pickName(1), "#2 · lake.png");
+  view.click("image-pick-1", { action: "images_select", id: second.id });
+  view.click("image-remove");
+  assert.ok(view.rendered.some(batch => batch.includes("Remove edits and library copy of #2 · lake.png?")));
+  view.click("image-remove-cancel");
+}
+
 const paged = open();
 const names = [a, { ...a, id: "b" }, { ...a, id: "c", name: "#1 · 120 bytes · lake.png" },
   { ...a, id: "d", name: "forest.png" }, { ...a, id: "e" }];

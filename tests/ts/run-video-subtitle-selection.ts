@@ -165,3 +165,95 @@ for (const id of ["video-play", "video-pause", "video-forward", "video-playlist-
   late.click(id, null, target);
 }
 console.log("VIDEO_QUEUED_DENIAL_OK");
+
+// The public action is shared. A click belongs to the playing video and
+// highlighted row shown when its Scene node was mounted.
+const playingA = { playlist: [a, c, b], available: [a.name, b.name, c.name], playing: true };
+function highlightB() {
+  const player = open();
+  player.show(a.id, playingA);
+  player.click("video-pick-2");
+  return player;
+}
+const select = (id: string) => ({ action: "video_select", id });
+const changed = highlightB();
+const forB = changed.node("video-select");
+changed.click("video-pick-1");
+changed.click("video-select", null, forB);
+const forC = changed.node("video-select");
+assert.notEqual(forB, forC);
+changed.click("video-select", select(c.id), forC);
+
+// An unrelated stale click must not cancel a confirmation for C.
+const pending = highlightB();
+const staleSelect = pending.node("video-select");
+pending.click("video-pick-1");
+pending.click("video-remove");
+pending.click("video-select", null, staleSelect);
+pending.click("video-remove-confirm", { action: "video_remove", id: c.id });
+
+// Selection survives new objects, a tick and a reordered list with the same IDs.
+const tick = highlightB();
+const onTick = tick.node("video-select");
+tick.queue(a.id, { ...playingA, position: 4, playlist: [{ ...b }, { ...c }, { ...a }] });
+tick.click("video-select", select(b.id), onTick);
+assert.equal(tick.node("video-select"), onTick);
+
+// Removing B can be queued while its button is still mounted.
+const missing = highlightB();
+const beforeRemoval = missing.node("video-select");
+missing.queue(a.id, { ...playingA, playlist: [a, c] });
+missing.click("video-select", null, beforeRemoval);
+missing.click("video-pick-1");
+missing.show(a.id, playingA);
+missing.click("video-pick-2");
+missing.click("video-select", null, beforeRemoval);
+missing.click("video-select", select(b.id));
+
+// A host switch and removal of A can both leave B highlighted.
+for (const update of ["show", "queue"] as const) {
+  for (const playlist of [playingA.playlist, [c, b]]) {
+    const switched = highlightB();
+    const before = switched.node("video-select");
+    switched[update](c.id, { ...playingA, playlist, playing: false });
+    switched.click("video-select", null, before);
+    switched.click("video-select", select(b.id));
+  }
+}
+console.log("VIDEO_SELECT_TARGET_OK");
+
+// Without a saved track the list may fall back. Loading it needs a new click.
+const captions = open();
+captions.show(a.id);
+captions.click("caption-pick-1");
+const beforeRefresh = captions.node("video-subtitle");
+captions.queue(a.id, { subtitle_files: ["a.srt"] });
+captions.click("video-subtitle", null, beforeRefresh);
+captions.click("video-subtitle", load("a.srt"));
+console.log("VIDEO_SUBTITLE_REFRESH_OK");
+
+// A filename or playlist row can change owners while keeping its public index.
+for (const update of ["show", "queue"] as const) {
+  const rows = open();
+  rows.show(a.id, playingA);
+  const oldC = rows.node("video-pick-1");
+  rows[update](a.id, { ...playingA, playlist: [a, b] });
+  rows.click("video-pick-1", null, oldC);
+  rows.click("video-select");
+  rows.show(a.id, playingA);
+  rows.click("video-select"); // No hidden pin for C after its return.
+  const latestC = rows.node("video-pick-1");
+  rows.show(a.id, { ...playingA, position: 4, playlist: playingA.playlist.map(entry => ({ ...entry })) });
+  rows.click("video-pick-1", null, latestC);
+  rows.click("video-select", select(c.id));
+
+  const tracks = open();
+  tracks.show(a.id, { subtitle_files: ["a.srt", "b.vtt", "c.vtt"] });
+  const oldB = tracks.node("caption-pick-1");
+  tracks[update](a.id, { subtitle_files: ["a.srt", "c.vtt"] });
+  tracks.click("caption-pick-1", null, oldB);
+  tracks.click("video-subtitle", load("a.srt"));
+  tracks.click("caption-pick-1");
+  tracks.click("video-subtitle", load("c.vtt"));
+}
+console.log("VIDEO_ROW_TARGET_OK");
