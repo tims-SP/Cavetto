@@ -203,6 +203,10 @@ python3 tools/e2e/run-preview-startup.py --kit "$CAVETTO_DEV_HOME" \
 
 脚本核对摘要后，在临时预览根目录的 `dist` 下装入示例，原套件保持不变。已有示例的套件可省略 `--bundle`。冷启动与同页重载各执行五次相同输入，确认集合面板修订和新帧。浏览器继续执行原 1,200 毫秒绘制等待上限。`cliMs` 记录命令往返，`frameConfirmMs` 包含后续回执检查与必要的轮询。两者都不等于屏幕呈现耗时。
 
+读取状态失败时，先看 `failure` 的阶段和错误类型，再看 `cold` 或 `warm` 下的 `stateRead`。每次读取的窗口上限是 10 秒，启动轮询还受导航前设定的 120 秒总截止时间约束。`attempt` 是该阶段第几次读取，`timeoutMs` 是本次交给页面的窗口，`elapsedMs` 是验收器测得的整次调用耗时，`deadlineReached` 表示返回时是否已到截止时间。即使 `outcome` 为 `state`，迟到的响应仍会失败。
+
+页面有计时证据时，`pagePhase` 区分等待响应头（`headers`）、读取正文（`body`）、收集输入标记（`marks`）、HTTP 错误（`http`）和完成（`complete`）。`pageMs` 覆盖页面内的读取过程，其中 `headersMs` 只计到收到响应头。缺失的计时保持空缺。页面内外耗时之差无法单独归因到桥接服务或浏览器调度。
+
 启动脚本在验收页启用 User Timing，每页请求五次采样。页面只接受正安全整数，最多采样八次。对照第五次输入 `tab-collections-btn` 时，先核对页面、代次、修订和帧回执，再读该次输入的 `browserTiming`。
 
 | 字段 | 同一页面时钟上的测量范围 |

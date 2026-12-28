@@ -17,6 +17,7 @@ from playwright.sync_api import sync_playwright
 
 from dev_credentials import control_env
 from preview_input_timing import input_timings, page_offset
+from preview_startup_state import STATE_TIMEOUT, read_startup_state
 from project_sdk import require, sha256, until
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -26,46 +27,17 @@ from rune_web_assets import FONTS, HOST
 suite = importlib.import_module("run-uikit-cli-suite")
 running = importlib.import_module("run-foundation-cli").running
 INPUTS = ("showcase-slider-inc", "showcase-input", "showcase-checkbox", "showcase-switch", "tab-collections-btn")
-STATE_TIMEOUT = 10  # Same request limit as Preview's own initial /bridge/state read.
 BOOT_TIMES = ("connectMs", "modulesMs", "hostAndAppsMs", "storageCheckMs", "workerBootMs", "waitForPaintMs")
 
 
 def measure(page, ready, cli, previous, report, deadline):
-    def snapshot(end):
-        # The polling loop cannot interrupt a pending fetch or a stalled response body.
-        now = time.monotonic()
-        cutoff = min(end, now + STATE_TIMEOUT)
-        if now >= cutoff:
-            raise TimeoutError("Timed out reading startup state")
-        state = page.evaluate("""async timeoutMs => {
-          const signal = AbortSignal.timeout(timeoutMs);
-          try {
-            const response = await fetch('/bridge/state', {cache:'no-store', signal});
-            if (!response.ok) return {fetchFailure:"http", status:response.status};
-            const state = await response.json();
-            if (state?.browserReports) {
-              state.inputMarks = performance.getEntriesByName("cavetto.preview.input", "mark").map(m => m.detail);
-            }
-            return state;
-          } catch {
-            return {fetchFailure:signal.aborted ? "timeout" : "unavailable"};
-          }
-        }""", math.ceil((cutoff - now) * 1000))
-        if time.monotonic() >= cutoff or (isinstance(state, dict) and state.get("fetchFailure") == "timeout"):
-            raise TimeoutError("Timed out reading startup state")
-        require(isinstance(state, dict), "Malformed startup state")
-        if state.get("fetchFailure"):
-            if type(state.get("status")) is int:
-                report["httpStatus"] = state["status"]
-            raise RuntimeError("Preview startup state unavailable")
-        if state["hostErrors"]:
-            report["hostErrorCount"] = len(state["hostErrors"])
-            raise AssertionError("Host error during startup")
-        return state
+    attempts = 0
 
     def started():
+        nonlocal attempts
+        attempts += 1
         report["stage"] = "startup state"
-        state = snapshot(deadline)
+        state = read_startup_state(page, deadline, report, attempts)
         data = state.get("browserReports") or {}
         worker = data.get("workerBooted")
         if worker is None or worker is False:
@@ -164,7 +136,7 @@ def measure(page, ready, cli, previous, report, deadline):
     panel = suite.wait_bounds(cli, ready, "showcase-collections-panel")
     require(panel["observedRevision"] == event["sceneRevision"], "Wrong collection revision")
     report["stage"] = "final state"
-    last = snapshot(time.monotonic() + STATE_TIMEOUT)
+    last = read_startup_state(page, time.monotonic() + STATE_TIMEOUT, report)
     final = last.get("browserReports") or {}
     require(final.get("pageBootId") == data["pageBootId"] and final.get("workerBooted") is True,
             "Page changed during startup inputs")
@@ -220,7 +192,8 @@ def provenance(web, demo, cli, bridge):
     inputs.update({p.relative_to(web).as_posix(): sha256(p) for p in sorted((pkg / "snippets").rglob("*.js"))})
     runner = Path(__file__).resolve()
     scripts = (runner, runner.with_name("run-uikit-cli-suite.py"), runner.with_name("uikit_viewport.py"),
-               runner.with_name("project_sdk.py"), runner.with_name("preview_input_timing.py"))
+               runner.with_name("project_sdk.py"), runner.with_name("preview_input_timing.py"),
+               runner.with_name("preview_startup_state.py"))
     return {"inputs": inputs, "scripts": {p.name: sha256(p) for p in scripts}}
 
 
