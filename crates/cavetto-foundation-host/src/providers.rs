@@ -1443,7 +1443,7 @@ impl VideosState {
         }
         let mut next = self.draft();
         next.positions.insert(record.id, position);
-        next.status = format!("Seek {position:.1}s");
+        next.status = "Seek target set".into();
         self.commit(business, next)
     }
 
@@ -2351,6 +2351,11 @@ mod tests {
         assert!(state.play(&business, &root).is_err());
         assert!(!state.has_player());
         assert_eq!(state.payload(&root)["playing"], false);
+        let target = 16.15 - 10.0;
+        state.seek(&business, &root, target).unwrap();
+        let payload = state.payload(&root);
+        assert_eq!(payload["status"], "Seek target set");
+        assert_eq!(payload["position"], target);
         state.seek(&business, &root, 12.5).unwrap();
         assert!(state.seek(&business, &root, f64::NAN).is_err());
         state.pause(&business, &root).unwrap();

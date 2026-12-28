@@ -2,7 +2,9 @@
 // Drive the real controller and decoders with explicitly ordered platform
 // callbacks. run-web-video-checkpoint.py checks decoded pixels in Chromium.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
+import vm from "node:vm";
 import { createBrowserPlayer } from "../../platforms/web/cavetto-video.js";
 
 const us = 1_000_000;
@@ -93,6 +95,40 @@ function setup(t, engine, audio) {
     post(message) { worker.onmessage({data:{epoch:1, ...message}}); },
   };
 }
+
+test("an inactive seek sets a target without publishing a competing clock", async t => {
+  const h = setup(t, "browser");
+  const source = readFileSync(new URL("../../platforms/web/cavetto-foundation.js", import.meta.url), "utf8");
+  function section(name, next) {
+    const start = source.indexOf("  async function " + name + "(");
+    const end = source.indexOf("  async function " + next + "(", start);
+    assert.ok(start >= 0 && end > start, name);
+    return source.slice(start, end);
+  }
+  const writes = [];
+  const apply = vm.runInNewContext(section("persistMedia", "updateMedia") +
+    section("applyVideos", "dispatch") + "\napplyVideos", {
+    player:h.player, indexes:{images:"images.json"}, MEDIA_LIMITS:{},
+    library:{store(key, state) {
+      writes.push([key, state.positions.a]);
+      if (writes.length > 1) throw Error("out of space");
+    }},
+  });
+  const before = {playlist:[{id:"a"}], current:"a", positions:{a:16.15}, subtitles:{}};
+  const position = 16.15 - 10;
+  const next = await apply(before, {action:"video_seek", position});
+  assert.equal(next.status, "Seek target set");
+  assert.equal(next.positions.a, position);
+  assert.equal(before.positions.a, 16.15);
+  const rejected = await apply(next, {action:"video_seek", position:1});
+  assert.match(rejected.status, /Could not save/);
+  assert.equal(rejected.positions.a, position);
+  await h.play();
+  h.video.deliver(0);
+  assert.equal(await apply(next, {action:"video_seek", position:4}), next);
+  assert.equal(h.player.state.seeking, true);
+  assert.deepEqual(writes, [["videos.json", position], ["videos.json", 1]]);
+});
 
 for (const delivery of ["before", "after"]) {
   test("a pre-seek frame delivered " + delivery + " seeked cannot confirm the target", async t => {
