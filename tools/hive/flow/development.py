@@ -167,16 +167,27 @@ def caller_text(revision, groups):
 
 
 def excerpt(text, anchor):
-    """An empty anchor quotes the file. Otherwise use a unique opening line and aligned close."""
+    """Quote the file, one anchored function, or a pair of exact markup lines."""
     if not anchor:
         return text
     lines = text.splitlines(keepends=True)
-    hits = [i for i, line in enumerate(lines) if anchor in line]
+    if isinstance(anchor, tuple):
+        opening, closing = anchor
+        hits = [i for i, line in enumerate(lines) if line.strip() == opening]
+    else:
+        closing = None
+        hits = [i for i, line in enumerate(lines) if anchor in line]
     if len(hits) != 1:
         return ''
     start = hits[0]
     indent = re.match(r'[ \t]*', lines[start])[0]
     for i in range(start + 1, len(lines)):
+        if closing is not None:
+            # A missing close cannot borrow a sibling's closing tag.
+            line = lines[i].rstrip()
+            if not line or line.startswith((indent + ' ', indent + '\t')):
+                continue
+            return ''.join(lines[start:i+1]) if line == indent + closing else ''
         if lines[i].rstrip() in (indent + '}', indent + '};'):
             return ''.join(lines[start:i+1])
     return ''

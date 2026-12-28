@@ -208,7 +208,21 @@ INPUT_PATH = (SCENE+'lib.rs', 'fn input_path(')
 REFRESH = (VIEW, 'fn refresh(')
 FOCUS = (VIEW, 'fn refresh_with_focus(')
 PUBLISH = (FRAME, 'fn publish_ui_host_state(')
+APP_START = (APP+'app.tsx', 'export function start<T>(')
+BOARD = APP+'staging-board.tsx'
+EDITOR = APP+'board-article-editor.tsx'
+VIDEO_HOST = ((FOUNDATION, 'async function applyVideos('), (FOUNDATION, 'async function consumePlayback('),
+              (FOUNDATION, 'async function videoPayload('))
+PLAYER = (WEB+'cavetto-video.js', 'export function createBrowserPlayer(')
+VIDEO_INPUT = ((APP+'video.tsx', 'function togglePlayback('), (APP+'video.tsx', 'function seek('))
 CALLERS = {
+    'board.articles': (APP_START, (BOARD, 'const articleEdit = () => {'), (BOARD, 'const editKey = () => {'),
+                       (BOARD, ('<Show when={editKey()} keyed>', '</Show>')), (BOARD, 'function beforeBoardAction('),
+                       (BOARD, 'function currentBinding('), (BOARD, 'function selectedAction(')),
+    'board.workspace': (APP_START, (EDITOR, 'function open()'), (EDITOR, 'function save()'), (EDITOR, 'function close()')),
+    'video.controls': (*VIDEO_HOST, PLAYER),
+    'video.browser': (*VIDEO_HOST, *VIDEO_INPUT),
+    'video.static': (PLAYER, *VIDEO_HOST, *VIDEO_INPUT),
     'ui.context': ((RUNE+'input.rs', 'fn context_action('), INPUT_PATH),
     'ui.motion': ((SCENE+'motion.rs', ''), (RUNE+'motion.rs', 'fn ingest(')),
     'context.input': (INPUT_PATH, (RUNE+'renderer.rs', 'fn pointer(')),

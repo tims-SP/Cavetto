@@ -192,6 +192,35 @@ class ImplementationTests(TestCase):
         registry = update('tools/hive/flow/proposal_scopes.py','raise AssertionError\n')
         self.assertEqual(set(dev.context(dev.plan('whole',registry,[],since=removed))),{'list','keep'})
 
+    def test_markup_caller_requires_the_full_aligned_block_and_tracks_only_its_body(self):
+        path = 'app/other.ts'
+        marks = ('<Show when={choice()} keyed>', '</Show>')
+        self.enterContext(patch.object(dev, 'CALLERS', {'list': ((path, marks),)}))
+
+        def update(text):
+            (self.repo / path).write_text(text)
+            self.git('add', path)
+            self.git('commit', '-qm', 'update view')
+            return self.git('rev-parse', 'HEAD')
+
+        block = '  <Show when={choice()} keyed>\n    <Show when={nested()}>\n      {view()}\n    </Show>\n  </Show>\n'
+        first = update('before\n' + block + 'after\n')
+        job = dev.context(dev.plan('first', first, [], since=self.rev))['list']
+        self.assertIn(block, job[2])
+        self.assertNotIn(path, job[-1])
+        next_rev = update(block + '<Other />\n')
+        with self.assertRaisesRegex(Halt, 'no changed'):
+            dev.plan('outside', next_rev, [], since=first)
+        changed = block.replace('view()', 'edit()')
+        current = update(changed)
+        fresh = dev.context(dev.plan('changed', current, [], since=next_rev))
+        self.assertEqual(list(fresh), ['list'])
+        self.assertIn(changed, fresh['list'][2])
+        for incomplete in (block + block, block.removesuffix('  </Show>\n'),
+                           block.removesuffix('  </Show>\n') + '  <Other />\n  </Show>\n',
+                           block.replace('  <Show when={choice()}', '  // <Show when={choice()}')):
+            self.assertEqual(dev.excerpt(incomplete, marks), '')
+
     def test_incremental_selection_tracks_full_task_records_without_reassigning_neighbors(self):
         from ledger import catalog
         self.groups[:] = [('A','list','列表',('app/list.ts',)), ('B','keep','不变',('app/current.ts',))]
