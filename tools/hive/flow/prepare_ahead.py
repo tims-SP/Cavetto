@@ -41,7 +41,7 @@ def independent_pair(registry,initial,requested):
     other,=fields-{observer.observation}
     return observer.name,fields,(reviews[other],other)
 
-def paired_preflight(registry, initial, requested):
+def paired_preflight(registry, initial, requested, *, attached=()):
     """Find a full proposal wave and a small triage on two distinct new sources."""
     if not isinstance(initial,dict) or len(requested)!=6 or len(set(requested))!=6:return
     if not requested==initial.get('names')==initial.get('added'):return
@@ -50,8 +50,12 @@ def paired_preflight(registry, initial, requested):
     try:
         with snapshot(registry.db) as c:
             plans=[registry.registered(c,key) for key in requested]
+            # Admission and each reservation can be separated by a long checkout.
+            # Only the runs already attached here may have started, and must remain open.
+            runs={}
             if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_run'").fetchone():
-                if c.execute('SELECT 1 FROM flow_run WHERE name IN (?,?,?,?,?,?)',requested).fetchone():return
+                runs=dict(c.execute('SELECT name,state FROM flow_run WHERE name IN (?,?,?,?,?,?)',requested))
+            if runs!=dict.fromkeys(attached,'open'):return
         a,first,b,second,large,small=plans
         if any(p.revision!=initial['revision'] or p.base!=initial['base'] for p in plans):return
         for batch,field,review in zip(initial['batches'],(a,b),(first,second)):

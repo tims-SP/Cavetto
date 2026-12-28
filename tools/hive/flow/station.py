@@ -450,8 +450,14 @@ class Station:
                 if stop_admission():return
                 if observers and name in observers:
                     # Wait for the other field without occupying the idle thread.
-                    if not loading and not warming:checkout(name,paired=True)
-                    break
+                    if loading or warming:break
+                    current=prepare_ahead.paired_preflight(self.registry,paired_preflight,requested,
+                                                           attached=self.checks)
+                    if stop_admission():return
+                    if current==observers:
+                        checkout(name,paired=True)
+                        break
+                    observers=None
                 # All four checkouts need the same source lock. Leave only the
                 # new triage unsubmitted until the paired warmup gets one turn.
                 if name==defer and len(requested)==len(explicit_names) and not self.errors:

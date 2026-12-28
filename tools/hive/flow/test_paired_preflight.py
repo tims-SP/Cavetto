@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from field_intake import make, preflight
 from graph import Action, Halt, LIMIT, Result
+from ledger import transition
 from live import main
 from station import Plan, Station
 import prepare_ahead
@@ -66,7 +67,7 @@ class PairedPreflight(unittest.TestCase):
         self.build(self.reg.load('primary'))
         self.assertIsNone(self.hint(s))
 
-    def exercise(self, *, enabled=True, fail=False, expire=False):
+    def exercise(self, *, enabled=True, fail=False, expire=False, after_proposal=None):
         s = self.selection()
         finished, release, expired = (threading.Event() for _ in range(3))
         order = []
@@ -77,7 +78,7 @@ class PairedPreflight(unittest.TestCase):
         self.actions['aggregate'] = Action(aggregate)
         def load(p, *, paired=None, cache=None):
             if p.mode in ("proposals","routes"):
-                self.assertEqual(paired is not None, enabled and (p.mode=="proposals" or not fail))
+                self.assertEqual(paired is not None, enabled and (p.mode=="proposals" or not (fail or after_proposal)))
                 if paired:
                     self.assertTrue(paired.submit(lambda:True).result(timeout=3))
             if p.mode=='proposals':
@@ -97,7 +98,12 @@ class PairedPreflight(unittest.TestCase):
                 patch('proposals.bindings',return_value=range(LIMIT)), patch('prepare_ahead.exclusive'), \
                 patch('assessment_gate.prepare'), patch('station.time') as clock:
             clock.time.side_effect = lambda:time.time()+(120 if expired.is_set() else 0)
-            station = Station(self.reg,load)
+            class Controller(Station):
+                def accept(self, name, prepared, **options):
+                    super().accept(name, prepared, **options)
+                    if name == 'large' and after_proposal:
+                        after_proposal()
+            station = Controller(self.reg,load)
             out = station.run(s['names'],paired_preflight=s if enabled else None,seconds=60)
         return order,out
 
@@ -120,6 +126,19 @@ class PairedPreflight(unittest.TestCase):
         self.assertEqual(out['paired_reservations'],['large'])
         self.assertFalse(out['finished'])
         self.assertEqual(out['errors'],{'large':'Halt'})
+
+    def test_superseded_proposal_releases_the_triage_preference(self):
+        order,out = self.exercise(after_proposal=lambda: transition(self.db,'large','supersede'))
+        self.assertEqual(out['paired_reservations'],['large'])
+        self.assertEqual(order,[('small',True,True)])
+        self.assertEqual(out['batches']['large']['stage'],'stale')
+        self.assertFalse(out['finished'])
+
+    def test_triage_started_elsewhere_keeps_ordinary_preparation(self):
+        order,out = self.exercise(after_proposal=lambda: self.build(self.reg.load('small')))
+        self.assertEqual(out['paired_reservations'],['large'])
+        self.assertEqual(order,[('small',True,True)])
+        self.assertTrue(out['finished'],out)
 
     def test_expiry_does_not_launch_deferred_work(self):
         order,out = self.exercise(expire=True)
