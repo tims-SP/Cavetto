@@ -79,6 +79,20 @@ class FieldWorkers(TestCase):
         self.assertEqual([name for name, row in field_suite.CASES.items() if row[2] == path], [key])
         self.assertNotIn(key, field_suite.coverage_cases.FILES)
 
+    def test_input_timing_adds_a_field_receipt_without_widening_startup_proposals(self):
+        from proposals import bindings
+        key = 'preview_input_timing'
+        path = 'tools/tests/test_preview_input_timing.py'
+        selected = field_suite.select(['M2-BOOT'])
+        self.assertEqual(selected[key], ('M2-BOOT', 'unittest', path))
+        self.assertEqual(commands(key), [sys.executable, '-B', '-m', 'unittest', path, '-v'])
+        self.assertEqual([name for name, row in field_suite.CASES.items() if row[2] == path], [key])
+        self.assertNotIn(key, field_suite.coverage_cases.FILES)
+        self.assertCountEqual([(name, source, row[2]) for name, row, source, _ in bindings(['M2-BOOT'])], [
+            ('preview_startup', 'tools/e2e/run-preview-startup.py', 'tools/tests/test_preview_startup.py'),
+            ('node.web_startup', 'platforms/web/site/start.js', 'tools/tests/test_web_startup.mjs'),
+        ])
+
     def test_cache_rows_and_hidden_project_updates_use_their_actual_tasks(self):
         from proposal_scopes import SCOPES
         paths = {key: path for key, path, _ in SCOPES}

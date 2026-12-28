@@ -1,6 +1,7 @@
 """Isolated acceptance cases for receipt intake, platform barriers and loading."""
 import unittest,tempfile,json,hashlib,subprocess
 import frontier
+from collections import Counter
 from pathlib import Path
 from dataclasses import replace
 from unittest.mock import patch
@@ -29,19 +30,50 @@ class AssessmentTest(unittest.TestCase):
         t.write_bytes(raw)
         return {'path':str(t.relative_to(self.root)),'sha256':hashlib.sha256(raw).hexdigest()}
 
-    def fixture(self,*,drop=(),mismatch=False):
+    def fixture(self,*,drop=(),mismatch=False,skip=()):
         cases={}
         outcomes={}
         for key,(topic,kind,path) in select(self.p.topics).items():
             if key in drop:continue
-            skipped=topic=='M8-WINDOWS'
+            skipped=topic=='M8-WINDOWS' or key in skip
             verdict='skipped' if skipped else 'passed'
             outcomes[key]=verdict
             cases[key]=[dict(path='renamed' if mismatch else path,task=topic,case=key,platform='local',tests=1,
                          exit=0,skips=int(skipped),verdict=verdict,evidence=self.proof(key,verdict))]
         ref=self.proof('summary',dict(cases=cases,outcomes=outcomes,revision=self.p.revision,base=self.p.base))
-        payload=dict(evidence=ref,failed=[],skipped=['windows_launcher'],counts=dict(skipped=1,passed=len(cases)-1))
+        payload=dict(evidence=ref,failed=[],skipped=sorted(k for k,v in outcomes.items() if v=='skipped'),
+                     counts=dict(Counter(outcomes.values())))
         return payload
+
+    def test_boot_assessment_requires_both_input_timing_and_startup_receipts(self):
+        from field_intake import evidence
+        for module in ('field_intake','delivery','workshop'):
+            self.enterContext(patch(module+'.I',self.root))
+        self.enterContext(patch('field_intake.architecture_base',return_value=self.p.base))
+        timing='preview_input_timing'
+        for name,options,error in (
+                ('missing',dict(drop=[timing]),'wrong scope'),
+                ('timing',dict(skip=[timing]),'no completed positive control'),
+                ('startup',dict(skip=['preview_startup']),'no completed positive control'),
+                ('complete',{},None)):
+            with self.subTest(name=name):
+                self.p=replace(self.p,name='boot-'+name,topics=('M2-BOOT',))
+                review=make('review-'+name,self.p)
+                self.reg.put(self.p)
+                self.reg.put(review)
+                result=self.fixture(**options)
+                flow=Flow(self.reg.db,self.p.name,self.p.revision,self.p.base,
+                          {'aggregate':Action(lambda _:Result(result))})
+                flow.add([Spec('summary','aggregate')])
+                flow.run()
+                if error:
+                    with self.assertRaisesRegex(Halt,error):evidence(self.p,self.reg)
+                    if result['skipped']:
+                        self.assertEqual(self.reg.blocked()[review.name],{self.p.name:'incomplete'})
+                else:
+                    _,facts=evidence(source(review,self.reg),self.reg)
+                    self.assertEqual(set(facts),set(select(self.p.topics)))
+                    self.assertEqual(facts[timing]['task'],'M2-BOOT')
 
     def test_pinned_scope_cannot_be_expanded_or_swapped(self):
         p=make('proof',self.p)
