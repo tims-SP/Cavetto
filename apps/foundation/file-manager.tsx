@@ -282,7 +282,9 @@ start<FileState>({ files: [] }, (state, request) => {
   const hasDetails = () => !!verifiedDigest() || !!receiptPath();
   const expanded = () => hasDetails() && receiptDetails() === receiptKey();
   const listed = () => !!receiptPath() && state().files.includes(receiptPath() ?? "");
-  function locate() {
+  function locate(key: string) {
+    flush();
+    if (!expanded() || receiptKey() !== key) return;
     const path = receiptPath();
     if (!path || !listed() || state().listError) return;
     setScope("All");
@@ -429,7 +431,7 @@ start<FileState>({ files: [] }, (state, request) => {
                   <label role="status" color={theme().warn} fontSize={13}>This path is no longer listed in Home.</label>
                 }>
                   <row gap={8} flexWrap={true}>
-                    <Action id="file-receipt-locate" compact onClick={locate}>Find in Home</Action>
+                    <Action id="file-receipt-locate" compact onClick={() => locate(key)}>Find in Home</Action>
                   </row>
                   <Show when={receipt()?.status === "conflict" || receiptPath()?.includes("/article-") || receiptPath()?.includes("/excerpt-")}>
                     <label color={theme().muted} fontSize={13}>
