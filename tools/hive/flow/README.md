@@ -76,6 +76,8 @@ export CAVETTO_HIVE_PROVIDER=codex
 
 `M1-UI-TEXT` 的 `node.inline_text` 分别运行调试和发布构建，检查混排空白、动态百分比、链接身份和禁用点击。它只加入当前回归，历史 Node 矩阵保持不变。实际文字排版、换行、选择和指针命中仍须在宿主验证。
 
+`M1-SHELL` 的 `node.foundation_access_recovery` 用发布配置构建应用，检查授权确认、重授后的原页恢复及旧操作失效。它在 Node 内接收应用状态。空闲宿主能否主动唤醒另看 [Linux 的宿主测试回执](../../../docs/evidence/rune-linux-2026-12-28/storage-control/access.json)。
+
 ### 拆分缺少回归入口的工作
 
 给 `--auto` 加 `--triage`，可在复核、接续和新增回归之后，用一组余量拆分已就绪但没有登记脚本的主题。先预览，再以相同范围运行。

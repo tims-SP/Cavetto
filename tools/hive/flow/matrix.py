@@ -21,7 +21,10 @@ SETTINGS = {
     'settings_solid': {'endpoint', 'environment', 'telemetry', 'autoRetry', 'reset', 'auditPagination', 'attachment'},
     'settings_redux': {'telemetry', 'retries', 'endpoint', 'env'},
 }
-FIELD_CASES = CASES | dict.fromkeys(SETTINGS, 'M4-UX') | {'inline_text': 'M1-UI-TEXT'}
+FIELD_CASES = CASES | dict.fromkeys(SETTINGS, 'M4-UX') | {
+    'inline_text': 'M1-UI-TEXT',
+    'foundation_access_recovery': 'M1-SHELL',
+}
 SLOTS=threading.Semaphore(4)
 
 def source(name):

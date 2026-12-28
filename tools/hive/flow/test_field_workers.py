@@ -183,6 +183,18 @@ class FieldWorkers(TestCase):
         self.assertNotIn(name, matrix.CASES)
         self.assertFalse(any(name in cases.split() for cases in matrix.NODE.values()))
 
+    def test_mounted_access_recovery_does_not_replace_the_existing_host_suite(self):
+        name = 'foundation_access_recovery'
+        key, path = 'node.' + name, 'tools/tests/test_' + name + '.mjs'
+        shell = field_suite.select(['M1-SHELL'])
+        recovery = field_suite.select(['M1-RECOVERY'])
+        self.assertEqual(shell.get(key), ('M1-SHELL', 'node', path))
+        self.assertEqual(commands(key), ['node', '--test', '--test-reporter=tap', path])
+        self.assertNotIn(key, recovery)
+        self.assertEqual(recovery['foundation_access'][2], 'tools/tests/test_foundation_access.py')
+        self.assertEqual([k for k, row in field_suite.CASES.items() if row[2] == path], [key])
+        self.assertNotIn(name, matrix.CASES)
+
     def test_settings_scenes_are_independent_node_cases_for_m4_ux(self):
         suite = field_suite.select(['M4-UX'])
         for name in ('settings_solid', 'settings_redux'):
