@@ -137,6 +137,49 @@ class DynamicTests(unittest.TestCase):
             with p.transaction() as c:
                 self.assertEqual(c.execute("SELECT count(*) FROM flow_probe").fetchone()[0], 1)
 
+    def test_peer_hold_does_not_copy_a_departing_low_vote(self):
+        p = self.flow('low_peer')
+        self.feed.process_room = 2
+        self.assertEqual(self.claim(p), 2)
+        other = Admission(Feed(), clock=lambda: self.feed.now)
+        other.sampler.value = (.80, 4 << 30)
+        for _ in range(3):
+            self.assertEqual(self.claim(p, control=other), 0)
+            self.assertEqual(other.applied, 2)
+        self.control.close(p)
+        self.assertEqual(self.claim(p, control=other), LIMIT - 2)
+        self.assertEqual(len(self.calls), LIMIT)
+
+    def test_peer_hold_remains_bounded_by_own_room(self):
+        p = self.flow('low_room')
+        self.feed.process_room = 2
+        self.assertEqual(self.claim(p), 2)
+        other = Admission(Feed(), clock=lambda: self.feed.now)
+        other.sampler.value = (.80, 4 << 30)
+        other.sampler.process_room = 3
+        for _ in range(2):
+            self.assertEqual(self.claim(p, control=other), 0)
+        self.control.close(p)
+        self.assertEqual(self.claim(p, control=other), 3)
+        self.assertEqual(len(self.calls), 5)
+
+    def test_small_vote_can_grow_again_while_a_peer_holds_baseline(self):
+        p = self.flow('small_vote')
+        peer = Admission(Feed(), clock=lambda: self.feed.now)
+        self.assertEqual(self.claim(p), LIMIT)
+        self.assertEqual(self.claim(p, control=peer), 0)
+        self.feed.process_room = 1
+        for _ in range(2):
+            self.assertEqual(self.claim(p), 0)
+        self.assertEqual(self.control.target, LIMIT + 1)
+        self.feed.process_room = 32
+        self.assertEqual(self.claim(p), 0)
+        self.assertEqual(self.control.target, LIMIT + 1)
+        self.assertEqual(self.claim(p), 0)
+        self.assertEqual(self.control.applied, LIMIT)
+        peer.close(p)
+        self.assertEqual(self.claim(p, step=0), LIMIT // 4)
+
     def test_missing_peer_cannot_continue_zero_after_the_owner_exits(self):
         a, b = self.flow('owner'), self.flow('peer')
         other = Admission(Feed(), clock=lambda: self.feed.now)

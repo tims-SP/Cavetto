@@ -49,15 +49,19 @@ def _memory_limit(scope, root):
 
 def _available(scope, limit):
     current = _count((scope/'memory.current').read_text().strip())
-    file, shared, dirty, writing, idle, active = _stats(
-        scope/'memory.stat', 'file', 'shmem', 'file_dirty', 'file_writeback',
-        'inactive_file', 'active_file')
+    try:
+        file, shared, dirty, writing, idle, active = _stats(
+            scope/'memory.stat', 'file', 'shmem', 'file_dirty', 'file_writeback',
+            'inactive_file', 'active_file')
+    except _ERRORS:
+        # No cache credit on incomplete statistics. Keep the hard bound.
+        return max(0, limit - current), False
     # The file LRUs already exclude tmpfs. Cap their sum separately rather
     # than subtracting shmem twice. Keep half of active pages and all slab.
     cache = max(0, min(file, current) - shared)
     idle = min(idle, cache)
     credit = max(0, idle + min(active, cache-idle)//2 - dirty - writing)
-    return max(0, limit - current + credit)
+    return max(0, limit - current + credit), True
 
 
 _ERRORS = (OSError, AttributeError, NotImplementedError, ValueError, KeyError, ArithmeticError)
@@ -145,14 +149,28 @@ class Sampler:
                 complete = False
             try:
                 domain = scope.stat().st_ino
+            except _ERRORS:
+                complete = False
+                continue
+            try:
                 bound = _memory_limit(scope, root)
                 limits.append((domain, bound))
                 if bound is not None:
-                    memory.append(_available(scope, bound))
-                if not root or bound is not None:
-                    events[domain] = _stats(scope/'memory.events', 'high', 'oom', 'oom_kill')
+                    free, measured = _available(scope, bound)
+                    memory.append(free)
+                    complete = complete and measured
+                elif root:
+                    continue
             except _ERRORS:
                 complete = False
+            # Pressure counters are independent of quota and cache data.
+            # Keep only baselines for domains still in this hierarchy.
+            try:
+                events[domain] = _stats(scope/'memory.events', 'high', 'oom', 'oom_kill')
+            except _ERRORS:
+                complete = False
+                if domain in self.events:
+                    events[domain] = self.events[domain]
         self.process_room = min(rooms, default=None)
         self.available = min(memory, default=None)
         self.memory_limit = min((b for _, b in limits if b is not None), default=None)
@@ -178,7 +196,10 @@ class Sampler:
             limits, pressured = self._bounds(scopes)
             if limits is None:
                 return (1., 0) if pressured else None
-            usage = _cpu(scopes)
+            try:
+                usage = _cpu(scopes)
+            except _ERRORS:
+                return (1., 0) if pressured else None
             self.previous = now, limits, usage
             if pressured:
                 return 1., 0

@@ -136,6 +136,39 @@ class Samples(unittest.TestCase):
             self.assertEqual(self.sample.read(i), (1., 0))
         self.assertEqual(self.sample.read(5), (0., 2150))
 
+    def test_partial_resources_do_not_hide_new_oom_events(self):
+        for key in ('memory.stat', 'memory.current', 'memory.max', 'cpu.stat'):
+            with self.subTest(key=key):
+                sample = Sampler()
+                self.assertIsNone(sample.read(0))
+                self.assertEqual(sample.read(3), (0., 2150))
+                path = self.leaf/key
+                previous = path.read_text()
+                path.unlink()
+                write(self.leaf, memory_events='high 0\noom 1\noom_kill 0')
+                try:
+                    self.assertEqual(sample.read(6), (1., 0))
+                    self.assertEqual(sample.available, 0)
+                finally:
+                    path.write_text(previous)
+                    write(self.leaf, memory_events='high 0\noom 0\noom_kill 0')
+
+    def test_missing_page_statistics_do_not_credit_unverified_cache(self):
+        self.assertIsNone(self.sample.read(0))
+        (self.leaf/'memory.stat').unlink()
+        write(self.leaf, memory_max=9000)
+        self.assertIsNone(self.sample.read(3))
+        self.assertEqual(self.sample.available, 200)
+        self.assertEqual(self.sample.memory_limit, 9000)
+
+    def test_events_returning_in_same_domain_retain_baseline(self):
+        self.assertIsNone(self.sample.read(0))
+        (self.leaf/'memory.events').unlink()
+        self.assertIsNone(self.sample.read(3))
+        write(self.leaf, memory_events='high 0\noom 1\noom_kill 0')
+        self.assertEqual(self.sample.read(6), (1., 0))
+        self.assertEqual(self.sample.read(9), (0., 2150))
+
     def test_pressure_survives_a_quota_change_without_reusing_stale_cpu(self):
         self.assertIsNone(self.sample.read(0))
         write(self.leaf, memory_events='high 1\noom 0\noom_kill 0', cpu_max='100000 100000')

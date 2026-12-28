@@ -73,7 +73,10 @@ class Admission:
             # Target 80% when busy. Let existing work drain, never cancel it.
             return min(self.applied, max(1, int(self.applied * .80 / cpu))), 'pressure'
         if cpu > .70 or ceiling == self.applied:
-            return self.applied, 'hold'
+            # A peer's lower vote still gates all claims. Don't turn it
+            # into our own permanent cut while the CPU is in the hold band.
+            keep = min(self.target, max(LIMIT, self.applied))
+            return min(keep, ceiling), 'hold'
         if self.applied < LIMIT:
             # Restore the starting budget as soon as resources recover,
             # including when there was no room for even one process.
@@ -86,11 +89,13 @@ class Admission:
             # Grow proportionally, slowing as the CPU approaches its target.
             step = max(1, int(self.applied * min(.25, .80 - cpu)))
             candidate = min(self.applied + step, ceiling)
-        if self.target > self.applied:
-            return min(self.target, candidate), 'hold'
+        # Compare our vote to the proposed step. A smaller rise voted
+        # earlier must not reset the two-sample window indefinitely.
+        if self.target >= candidate:
+            return candidate, 'hold'
         if not stable:
             self.stable = 1
-            return self.applied, 'sampling'
+            return self.target, 'sampling'
         return candidate, 'grow'
 
     def decide(self, c, now, active, models, windows, waiting):
