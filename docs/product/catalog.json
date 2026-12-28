@@ -18210,7 +18210,7 @@
           "media-0442 · Web Preview 与安装版同一 video.js、影片和 960×680 内容区。两端实际点按、暂停画面保持和恢复出帧。开发宿主另验字幕、进度恢复和十次单击。",
           "c4098d0e · Linux 安装版 960×680 退出重开后仍停在 10 秒。点击播放见目标画面和字幕，ALSA 采集到非零 PCM。Web Preview 另验暂停与继续。见 docs/evidence/rune-linux-2026-12-28/media-selection/video-c409.json。"
         ],
-        "limits": "安装版只验画面和 ALSA FIFO，时间读数来自开发宿主与预览。未证明物理输出或其他四端运行。",
+        "limits": "Linux 安装版已核对单片的保存位置、重开后的暂停读数、续播画面与 ALSA FIFO。未证明首帧逐帧精度、物理音频输出或其他四端运行。",
         "next": "核对物理音频、多 DPI、长时播放、Web 单帧静音文件及其余宿主。",
         "decisions": [
           "video"
