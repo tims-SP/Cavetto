@@ -42,7 +42,11 @@ def independent_pair(registry,initial,requested):
     return observer.name,fields,(reviews[other],other)
 
 def paired_preflight(registry, initial, requested, *, attached=()):
-    """Find a full proposal wave and a small triage on two distinct new sources."""
+    hints=paired_hints(registry,initial,requested,attached=attached)
+    return hints and hints[0]
+
+def paired_hints(registry, initial, requested, *, attached=()):
+    """Only a full proposal wave may reserve both threads. Warmups use one."""
     if not isinstance(initial,dict) or len(requested)!=6 or len(set(requested))!=6:return
     if not requested==initial.get('names')==initial.get('added'):return
     if initial.get('resuming') or initial.get('pending_reviews'):return
@@ -71,7 +75,8 @@ def paired_preflight(registry, initial, requested, *, attached=()):
     except (Halt,KeyError,ValueError,TypeError,sqlite3.Error):
         return
     from proposals import bindings
-    if len(bindings(large.topics))>=LIMIT:return large.name,small.name
+    observers=(large.name,small.name) if len(bindings(large.topics))>=LIMIT else None
+    return observers,{(first.name,a.name),(second.name,b.name)}
 
 def terminal_gap(c, source):
     # A skipped local measure can still recover through Linux. Once it has
@@ -79,7 +84,18 @@ def terminal_gap(c, source):
     return c.execute("""SELECT 1 FROM flow_node n JOIN job j USING(id)
         WHERE n.run=? AND j.role IN ('device','outcome') LIMIT 1""", (source,)).fetchone()
 
-def select(registry,requested,attached,blocked,attempted,discover=False):
+def prefer_second(c,first,second):
+    """Swap only when a larger review has fewer measures left, at no lower risk."""
+    counts={r['name']:r for r in c.execute("""
+        SELECT u.name,u.revision,u.base,count(*) AS total,sum(j.state!='done') AS pending,max(n.risk) AS risk
+        FROM flow_run u JOIN flow_node n ON n.run=u.name JOIN job j USING(id)
+        WHERE u.name IN (?,?) AND j.role='measure' GROUP BY u.name""",(first,second))}
+    if len(counts)!=2:return False
+    a,b=counts[first],counts[second]
+    return (a['revision']==b['revision'] and a['base']==b['base'] and b['risk']>=a['risk']
+            and b['total']>a['total'] and 0<b['pending']<a['pending'])
+
+def select(registry,requested,attached,blocked,attempted,discover=False,*,fresh=None):
     candidates={k:next(iter(v)) for k,v in blocked.items() if k not in attempted and (discover or k in requested)
                 and len(v)==1 and 'pending' in v.values() and next(iter(v)) in attached}
     if not candidates:return []
@@ -93,8 +109,12 @@ def select(registry,requested,attached,blocked,attempted,discover=False):
                     WHERE n.run=u.name AND j.state='blocked')
              AND EXISTS (SELECT 1 FROM flow_node n JOIN job j USING(id)
                     WHERE n.run=u.name AND j.state IN ('ready','waiting','running'))""")}
-        return [(k,candidates[k]) for k in sorted(options.intersection(candidates))
-                if not terminal_gap(c,candidates[k])]
+        choices=[(k,candidates[k]) for k in sorted(options.intersection(candidates))
+                 if not terminal_gap(c,candidates[k])]
+        if (len(choices)==2 and not discover and fresh==set(choices)
+                and prefer_second(c,choices[0][1],choices[1][1])):
+            choices.reverse()
+        return choices
 
 def prepare(registry,name,parent_name):
     from field_intake import make

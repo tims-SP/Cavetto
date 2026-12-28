@@ -222,6 +222,57 @@ class SharedPreparation(unittest.TestCase):
         self.assertTrue(out['timed_out'],out)
         self.assertNotIn('second',self.built)
 
+class WarmOrder(unittest.TestCase):
+    setUp=fixture.AutonomyTests.setUp
+
+    def pair(self,name,total,done=0,*,risk=3,revision='a'*40,base='b'*40):
+        source=Plan(name,revision,topics=('M1-RUNE',),base=base)
+        review=make(name+'-review',source)
+        self.reg.put(source)
+        self.reg.put(review)
+        pool=Flow(self.db,name,revision,base,{'measure':Action(lambda _:Result({}))},window=self.window)
+        pool.add([Spec('case'+str(j),'measure',risk=risk) for j in range(total)])
+        for _ in range(done):
+            pool.finish(pool.claim(),Result({}))
+        return review.name,name
+
+    def pick(self,*pairs,discover=False,fresh=None):
+        return ahead.select(self.reg,[k for k,_ in pairs],[v for _,v in pairs],
+                            self.reg.blocked(),set(),discover=discover,
+                            fresh=set(pairs) if fresh is None else fresh)
+
+    def test_only_advantage_changes_order_regardless_of_input_order(self):
+        small=self.pair('a',2)
+        large=self.pair('z',4,3)
+        self.assertEqual(self.pick(small,large),[large,small])
+        self.assertEqual(self.pick(large,small),[large,small])
+        self.assertEqual(self.pick(small,large,discover=True),[small,large])
+        self.assertEqual(self.pick(small,large,fresh={(small[0],'other'),large}),[small,large])
+        self.assertEqual(self.pick(large),[large])
+        third=self.pair('c',2)
+        self.assertEqual(self.pick(small,large,third),[small,third,large])
+
+    def test_no_swap_across_versions_priorities_or_without_both_advantages(self):
+        small=self.pair('a',3,risk=4)
+        for other in (self.pair('b',4,3,revision='c'*40,risk=4),
+                      self.pair('c',4,3,base='d'*40,risk=4),
+                      self.pair('d',4,3,risk=3),
+                      self.pair('e',3,2,risk=4),
+                      self.pair('f',5,2,risk=4),
+                      self.pair('g',5,1,risk=4)):
+            with self.subTest(other=other):
+                self.assertEqual(self.pick(other,small),[small,other])
+
+    def test_ineligible_or_started_reviews_do_not_enter_the_tie(self):
+        small=self.pair('a',2)
+        failed=self.pair('b',4,3)
+        started=self.pair('c',4,3)
+        with self.reg.pool.transaction() as c:
+            c.execute("UPDATE job SET state='blocked' WHERE id='b:case3'")
+        Flow(self.db,started[0],'a'*40,'b'*40,self.actions,window=self.window)
+        self.assertEqual(self.pick(small,failed),[small])
+        self.assertEqual(self.pick(small,started),[small])
+
 class Ahead(unittest.TestCase):
     def setUp(self):
         tmp=TemporaryDirectory()

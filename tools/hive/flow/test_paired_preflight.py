@@ -107,6 +107,56 @@ class PairedPreflight(unittest.TestCase):
             out = station.run(s['names'],paired_preflight=s if enabled else None,seconds=60)
         return order,out
 
+    def first_warmup(self, *, enabled=True, resumed=False, fail=False):
+        # The first observer wave is too small to reserve two threads. Keep
+        # both sources pending until Station chooses its single warmup.
+        from graph import Flow, Spec
+        selection = self.selection()
+        if resumed:
+            selection['resuming'] = ['primary']
+        started = threading.Event()
+        order = []
+        def measure(ctx):
+            if not started.wait(5):
+                raise Halt('no warmup attempted')
+            return Result({})
+        def load(p):
+            if p.mode != 'test':
+                return self.build(p)
+            pool = Flow(self.db,p.name,p.revision,p.base,{'measure':Action(measure)},window=self.window)
+            count, done = (2,0) if p.name == 'primary' else (4,3)
+            pool.add([Spec('case'+str(j),'measure') for j in range(count)])
+            for _ in range(done):
+                pool.finish(pool.claim(),Result({}))
+            return pool, None
+        def warm(p,parent):
+            order.append((p.name,parent.name))
+            started.set()
+            if fail:
+                raise Halt('unavailable preflight')
+        with patch('station.build',load), patch('model_session.provider.locked',return_value=False), \
+                patch('proposals.bindings',return_value=range(LIMIT-1)), patch('prepare_ahead.exclusive'), \
+                patch('assessment_gate.prepare',side_effect=warm):
+            out = Station(self.reg,load).run(selection['names'],paired_preflight=selection if enabled else None,seconds=30)
+        self.assertTrue(out['finished'],out)
+        self.assertFalse(out.get('paired_reservations'))
+        self.assertCountEqual(self.built,['large','small','first','second'])
+        return order[0],out['prepared']
+
+    def test_small_proposal_wave_prefers_the_larger_nearly_ready_review(self):
+        self.assertEqual(self.first_warmup()[0],('second','secondary'))
+
+    def test_default_keeps_the_original_warmup_order(self):
+        self.assertEqual(self.first_warmup(enabled=False)[0],('first','primary'))
+
+    def test_resuming_selection_keeps_the_original_warmup_order(self):
+        self.assertEqual(self.first_warmup(resumed=True)[0],('first','primary'))
+
+    def test_preferred_warmup_failure_keeps_both_normal_checkouts(self):
+        first,prepared = self.first_warmup(fail=True)
+        self.assertEqual(first,('second','secondary'))
+        self.assertEqual(prepared['second'],{'deferred':'Halt'})
+
     def test_triage_starts_when_proposal_attaches_without_waiting_for_field_completion(self):
         order,out = self.exercise()
         self.assertEqual(order,[('small',True,True)])

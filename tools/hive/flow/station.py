@@ -353,13 +353,14 @@ class Station:
         from model_session import provider
         import prepare_ahead
         local_only=self.loader is build and provider.locked()
-        defer=independent=observers=paired_busy=None
+        defer=independent=observers=paired_busy=fresh=None
         reservations=[]
         if self.loader is build and not (local_only or discover or retry or resume or self.checks):
             defer=prepare_ahead.shared_triage(initial,requested)
             independent=prepare_ahead.independent_pair(self.registry,initial,requested)
             if paired_preflight and not initial:
-                observers=prepare_ahead.paired_preflight(self.registry,paired_preflight,requested)
+                hints=prepare_ahead.paired_hints(self.registry,paired_preflight,requested)
+                if hints:observers,fresh=hints
                 if observers:
                     pending={b['assessment']:{b['field']:'pending'} for b in paired_preflight['batches']}
         # Neither checkout nor reporting occupies the dispatch loop or an agent lease.
@@ -473,7 +474,8 @@ class Station:
                     overlap=pair
             if self.loader is build and not local_only and not warming and (not loading or overlap):
                 ahead=prepare_ahead.select(self.registry,requested,self.checks,blocked,
-                           set(warmed)|set(loading)|set(self.errors)|set(self.checks),discover=discover)
+                           set(warmed)|set(loading)|set(self.errors)|set(self.checks),discover=discover,
+                           fresh=fresh if not self.errors and len(requested)==len(explicit_names) else None)
                 if overlap:ahead=[pair for pair in ahead if pair==overlap]
                 if held and not ahead:
                     if stop_admission():return
