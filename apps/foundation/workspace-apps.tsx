@@ -16,6 +16,17 @@ function sameRelease(selected: Installed, current: Installed) {
     && selected.publisher === current.publisher && selected.digest === current.digest;
 }
 
+// A queued press can reach the old control just before a catalog or filter update.
+// Let the keyed release and the action's visibility decide whether it survived.
+function InstalledAction(props: Parameters<typeof Action>[0] & { onClick: () => void }) {
+  let mounted = true;
+  onCleanup(() => { mounted = false; });
+  return <Action {...props} onClick={() => {
+    flush();
+    if (mounted) props.onClick();
+  }} />;
+}
+
 function InstalledApps(props: PaneProps & { initialQuery?: string }) {
   const [query, setQuery] = createSignal(untrack(() => props.initialQuery ?? ""));
   // Keep the inspected release while the native manager changes the live catalog.
@@ -113,10 +124,10 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
                     <label color={theme().muted} fontSize={13}>{app()?.id + " · v" + app()?.version}</label>
                   </column>
                   <Show when={!focused() || changed()}>
-                    <Action id={"apps-info-" + index} compact onClick={() =>
+                    <InstalledAction id={"apps-info-" + index} compact onClick={() =>
                       expanded() ? setDetails(undefined) : setDetails({ app: owner, focused: !!focused() })}>
                       {changed() ? "Review changes" : expanded() ? "Close" : "Details"}
-                    </Action>
+                    </InstalledAction>
                   </Show>
                   <Show when={canLaunch()} fallback={
                     <label id={"apps-status-" + index} role="status" color={app()?.running ? theme().ink : theme().warn}>
@@ -126,8 +137,8 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
                         : !app()?.enabled ? "Disabled" : !app()?.publisher ? "Publisher unverified" : "Package unverified"}
                     </label>
                   }>
-                    <Action id={"apps-launch-" + index} compact primary onClick={() =>
-                      props.request("launch_installed", { id: owner.id })}>Open</Action>
+                    <InstalledAction id={"apps-launch-" + index} compact primary onClick={() =>
+                      props.request("launch_installed", { id: owner.id })}>Open</InstalledAction>
                   </Show>
                 </row>
                 <Show when={expanded()}>
@@ -135,8 +146,8 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
                     background={theme().group}>
                     <Show when={!focused() && props.state.workspace?.managerAvailable && app()?.publisher && app()?.digest}>
                       <row>
-                        <Action id={"apps-focus-" + index} compact onClick={() =>
-                          setDetails({ app: owner, focused: true })}>Focus on this app</Action>
+                        <InstalledAction id={"apps-focus-" + index} compact onClick={() =>
+                          setDetails({ app: owner, focused: true })}>Focus on this app</InstalledAction>
                       </row>
                     </Show>
                     <Heading level={3}>Declared capabilities</Heading>
@@ -322,7 +333,7 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
           let decided = false;
           function decide() {
             // A second press in this review must not replace the queued decision.
-            if (collect || links().filter(row => row.capability === "save").length <= 1) return true;
+            if (!choice) return true;
             if (decided) return false;
             decided = true;
             return true;

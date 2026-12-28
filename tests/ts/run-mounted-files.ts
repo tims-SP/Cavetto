@@ -66,7 +66,15 @@ for (const bundle of ["shell", "shell-deck"]) {
   click("provider-save-allow", request({ select: second }));
   publish(second, "cd654321", true);
   click("provider-save-confirm", null, oldConfirm);
+  // A single mounted choice has the same one-decision review as multiple offers.
+  scene.__cavettoDispatchEvent({ publicId: "provider-save-cancel", eventType: "click" });
+  scene.__cavettoDispatchEvent({ publicId: "provider-save-confirm", eventType: "click" });
+  drain({ action: "dismiss_provider_access" });
+  publish(second, "cd654321");
+  click("provider-save-allow", request({ select: second }));
+  publish(second, "cd654321", true);
   click("provider-save-confirm", request("confirm"));
+  click("provider-save-confirm", null);
   publish(second, "cd654321", false, true, false);
   assert.ok(text.includes("Allow the source application to share with Board before saving."));
   click("provider-save-board");

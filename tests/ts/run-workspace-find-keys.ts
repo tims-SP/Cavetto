@@ -34,8 +34,11 @@ for (const bundle of ["shell", "shell-deck"] as const) {
   const active = () => live().filter(attrs => attrs.selected === true && String(attrs.id).startsWith("find-"))
     .map(attrs => attrs.id);
   const drain = () => JSON.parse(app.__cavettoReceive({ type: "drain" }));
-  const step = (publicId: string, eventType: string, detail: Record<string, unknown> = {}, expected: unknown = null) => {
+  const send = (publicId: string, eventType: string, detail: Record<string, unknown>) => {
     assert.equal(app.__cavettoDispatchEvent({ publicId, eventType, ...detail }), true, `${bundle}: ${publicId} ${eventType}`);
+  };
+  const step = (publicId: string, eventType: string, detail: Record<string, unknown> = {}, expected: unknown = null) => {
+    send(publicId, eventType, detail);
     app.__cavettoTick();
     assert.deepEqual(drain(), expected);
     assert.equal(drain(), null);
@@ -147,6 +150,34 @@ for (const bundle of ["shell", "shell-deck"] as const) {
   key("down");
   assert.deepEqual(active(), ["find-books"]);
   key("enter", { action: "books" });
+
+  // Queue edits and commands without a tick between them. The same input owns the sequence.
+  const edit = (value: string) => send("find-input", "input", { value, inputEpoch: ++inputEpoch });
+  requestFind(16);
+  edit("reader");
+  key("enter", { action: "reader" });
+  requestFind(17);
+  type("r");
+  const editor = byId("find-input");
+  send("find-input", "command", { key: "down" });
+  key("down");
+  assert.deepEqual(active(), ["find-board"]);
+  assert.equal(byId("find-input"), editor);
+  send("find-input", "command", { key: "escape" });
+  key("enter");
+  assert.equal(byId("workspace-search"), undefined);
+  requestFind(18);
+  edit("reader");
+  type("");
+  assert.deepEqual(active(), ["find-home"]);
+  type("reader");
+  edit("board");
+  step("find-reader", "click");
+  assert.deepEqual(active(), ["find-board"]);
+  edit("");
+  step("find-installed", "click");
+  assert.equal(byId("find-input")?.value, "");
+  key("enter", { action: "workspace", section: "home" });
 }
 
 console.log("WORKSPACE_FIND_KEYS_OK: shell and shell-deck");

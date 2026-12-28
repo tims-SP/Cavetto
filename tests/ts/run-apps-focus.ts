@@ -20,11 +20,14 @@ for (const bundle of ["shell", "shell-deck"]) {
   const item = (id: string, label: string) => ({ id, label, enabled: true, version: 1,
     publisher: "f".repeat(64), digest: "c".repeat(64), capabilities: ["storage.app"] });
   const installed = [item("org.example.notes", "Notes"), item("org.example.calendar", "Calendar")];
-  const state = (section: string, entries = installed) => {
+  const receive = (section: string, entries = installed, catalogLoading = false) => {
     app.__cavettoReceive({ type: "state", value: { selected: "home",
       skin: bundle === "shell" ? "columns" : "deck", workspace: {
-        section, platform: "linux", managerAvailable: true, installed: entries, apps: [],
+        section, platform: "linux", managerAvailable: true, installed: entries, apps: [], catalogLoading,
       } } });
+  };
+  const state = (section: string, entries = installed) => {
+    receive(section, entries);
     app.__cavettoTick();
   };
   const drain = () => JSON.parse(app.__cavettoReceive({ type: "drain" }));
@@ -93,6 +96,31 @@ for (const bundle of ["shell", "shell-deck"]) {
   const [notes, calendar] = installed;
   assert.ok(notes && calendar);
   const search = button("apps-search");
+
+  // A queued press can still reach the old listener before the next tick.
+  const launchNotes = { action: "launch_installed", id: notes.id };
+  for (const entries of [[calendar], [{ ...notes, version: 2 }], [{ ...notes, enabled: false }],
+                         [{ ...notes, running: true }]]) {
+    const open = button("apps-launch-0");
+    receive("apps", entries);
+    press(open, null);
+    state("apps");
+  }
+  receive("apps", installed, true);
+  press(button("apps-launch-0"), null);
+  state("apps");
+  receive("apps", installed.map(entry => ({ ...entry })));
+  press(button("apps-launch-0"), launchNotes);
+  const open = button("apps-launch-0");
+  assert.ok(app.__cavettoDispatchEvent({ ...search, eventType: "input", value: "calendar", inputEpoch: ++epoch }));
+  press(open, null);
+  assert.deepEqual(button("apps-search"), search);
+  input("apps-search", "", search.targetNodeId);
+  const info = button("apps-info-0");
+  receive("apps", [calendar, notes]);
+  press(info, null);
+  assert.equal(ids.has("apps-details-1"), false, "a retired slot cannot expand the moved row");
+  state("apps");
   press(button("apps-info-0"), null);
   const original = row();
   state("apps", installed.map(entry => ({ ...entry })));
@@ -123,5 +151,10 @@ for (const bundle of ["shell", "shell-deck"]) {
   press(restored.open, launchCalendar);
   press(restored.focus, null);
   press(button("apps-back"), null);
+  press(button("apps-info-0"), null);
+  const focus = button("apps-focus-0");
+  receive("apps", [notes]);
+  press(focus, null);
+  assert.equal(ids.has("apps-missing"), false, "a queued press cannot focus a removed installation");
   console.log("APPS_REPEAT_SELECTION_OK", bundle);
 }

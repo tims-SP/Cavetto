@@ -1,5 +1,5 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
-import { createEffect, createMemo, createSignal, For, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, flush, For, Show, untrack } from "solid-js";
 import { Button, Dialog } from "../../packages/ui-kit/solid/index.js";
 import { resolveTheme } from "../../packages/ui-kit/tokens.js";
 import { Action, applications, searchKey, theme } from "./app.tsx";
@@ -45,6 +45,8 @@ export function WorkspaceFind(props: PaneProps & { onInstalledSearch: (term: str
       untrack(() => change(true));
     }
   });
+  // Edits, navigation and dismissal may arrive before the next tick. Resolve
+  // each command against the preceding input without replacing the editor.
   const visit = (item: (typeof destinations)[number]) => {
     if (!open() || !results().includes(item)) return;
     change(false);
@@ -52,6 +54,7 @@ export function WorkspaceFind(props: PaneProps & { onInstalledSearch: (term: str
     else props.request(item.id);
   };
   function command(event: { key?: string }) {
+    flush();
     if (!open()) return;
     if (event.key === "escape") {
       change(false);
@@ -70,6 +73,7 @@ export function WorkspaceFind(props: PaneProps & { onInstalledSearch: (term: str
   }
   const managerAvailable = () => props.state.workspace?.managerAvailable === true;
   const searchInstalled = () => {
+    flush();
     if (!open() || !managerAvailable()) return;
     const term = query().trim();
     if (term.length === 0) return;
@@ -90,6 +94,8 @@ export function WorkspaceFind(props: PaneProps & { onInstalledSearch: (term: str
           name="Find a page or app" value={query()}
           placeholder={managerAvailable() ? "Page or app" : "Page or built-in app"}
           onCommand={command} onInput={(event: { value?: string; text?: string }) => {
+            flush();
+            if (!open()) return;
             const value = event.value ?? event.text ?? "";
             if (value === query()) return;
             // Solid batches this input turn. The memo still reflects the old query.
@@ -110,7 +116,7 @@ export function WorkspaceFind(props: PaneProps & { onInstalledSearch: (term: str
               <column width={120} minWidth={0}>
                 <Button id={"find-" + item.id} role="option" theme={theme().name} name={item.label}
                   selected={active() === item} variant={active() === item ? "default" : "secondary"}
-                  onClick={() => visit(item)}>{item.label}</Button>
+                  onClick={() => { flush(); visit(item); }}>{item.label}</Button>
               </column>
             )}
           </For>
