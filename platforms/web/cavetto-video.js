@@ -66,7 +66,7 @@ function browserDecoder(canvas, sink) {
   const video = document.createElement("video");
   const lifetime = new AbortController();
   let url, callback, presented = 0;
-  let missedDuringSeek = false;
+  let awaitingSeek = false;
   video.disableRemotePlayback = true;
   video.disablePictureInPicture = true;
   video.playsInline = true;
@@ -76,9 +76,24 @@ function browserDecoder(canvas, sink) {
   canvas.parentElement.appendChild(video);
 
   function observe() {
-    if (callback == null && !lifetime.signal.aborted) {
-      callback = video.requestVideoFrameCallback(draw);
-    }
+    if (callback != null || awaitingSeek || lifetime.signal.aborted) return;
+    const handle = video.requestVideoFrameCallback((_, metadata) => {
+      // A queued notification can outlive cancellation and its media time.
+      if (callback !== handle) return;
+      callback = null;
+      if (metadata.presentedFrames && !video.paused) paint(metadata.mediaTime);
+      if (!video.paused && !video.ended) observe();
+    });
+    callback = handle;
+  }
+  function unobserve() {
+    if (callback != null) video.cancelVideoFrameCallback(callback);
+    callback = null;
+  }
+  function seekTo(target) {
+    unobserve();
+    awaitingSeek = true;
+    video.currentTime = target;
   }
   function paint(time) {
     if (lifetime.signal.aborted) return;
@@ -99,24 +114,16 @@ function browserDecoder(canvas, sink) {
       }
     }
   }
-  function draw(_, metadata) {
-    callback = null;
-    if (metadata.presentedFrames && !video.paused) {
-      missedDuringSeek = video.seeking;
-      if (!missedDuringSeek) paint(metadata.mediaTime);
-    }
-    if (!video.paused && !video.ended) observe();
-  }
   const listen = (name, fn) => video.addEventListener(name, event => {
     if (event.isTrusted) fn();
   }, {signal:lifetime.signal});
   listen("playing", observe);
   listen("seeked", () => {
-    // A paused element may not get a callback. During playback the target
-    // callback may arrive before the picture is readable. Use the element's
-    // current frame and clock once seeked, never the skipped metadata.
-    if (!video.ended && (video.paused || missedDuringSeek)) paint(video.currentTime);
-    missedDuringSeek = false;
+    // The target callback may precede readable pixels or never arrive when
+    // paused. Sample the readable frame and clock together after the seek.
+    if (video.seeking) return;
+    awaitingSeek = false;
+    if (!video.ended) paint(video.currentTime);
     if (!video.paused && !video.ended) observe();
   });
   listen("pause", () => {
@@ -132,7 +139,7 @@ function browserDecoder(canvas, sink) {
           if (!video.videoWidth || !video.videoHeight || !Number.isFinite(video.duration) || video.duration <= 0) {
             sink.failed(failed);
           } else if (offset > 0 && offset < video.duration) {
-            video.currentTime = offset;
+            seekTo(offset);
           }
         });
         video.src = url;
@@ -142,17 +149,20 @@ function browserDecoder(canvas, sink) {
       observe();
       await video.play();
     },
-    pause:() => video.pause(),
+    pause() {
+      unobserve();
+      video.pause();
+    },
     seek(seconds) {
       if (seconds >= video.duration) sink.ended();
-      else video.currentTime = seconds;
+      else seekTo(seconds);
     },
     position:() => video.currentTime,
     stats:() => ({presented, decoded:video.getVideoPlaybackQuality?.().totalVideoFrames,
       decodedAudio:video.webkitAudioDecodedByteCount}),
     close() {
       lifetime.abort();
-      if (callback != null) video.cancelVideoFrameCallback(callback);
+      unobserve();
       video.pause();
       video.removeAttribute("src");
       video.load();
@@ -187,7 +197,7 @@ export function createBrowserPlayer({media, engine, owner, wake, open}) {
     const now = performance.now();
     if (save) s.saved = now;
     s.published = now;
-    pending = {id:s.id, status, position:s.position, save:save || !!pending?.save};
+    pending = {id:s.id, status, position:s.position, save:save || Boolean(pending?.save && pending.id === s.id)};
     media.report({engine, phase:s === session ? s.phase : "closed", position:s.position, ...s.decoder.stats()});
     wake();
   }
@@ -218,23 +228,28 @@ export function createBrowserPlayer({media, engine, owner, wake, open}) {
     }
   }
   function sinkFor(s) {
-    return {
-      frame(pts) {
-        if (session !== s || !Number.isSafeInteger(pts) || !seconds(pts / US)) return;
-        displayCaption(s, pts);
-        if (s.phase === "pausing") return;
-        // A successful play(), file-open or seek never counts as a frame.
-        // Both decoders reach this point only after writing canvas pixels.
-        const opening = s.phase === "opening";
-        const seeking = s.seeking;
-        if (!opening && !seeking && (s.phase !== "playing" || performance.now() - s.published < 1000)) return;
+    function sample(pts, painted) {
+      if (session !== s || !Number.isSafeInteger(pts) || !seconds(pts / US)) return;
+      const opening = s.phase === "opening";
+      const seeking = s.seeking;
+      // Advancing within a held picture updates timed text and the clock.
+      // Only new canvas pixels can confirm an opening or seek.
+      if (!painted && (!s.confirmed || seeking || s.phase !== "playing")) return;
+      displayCaption(s, pts);
+      if (s.phase === "pausing") return;
+      if (!opening && !seeking && (s.phase !== "playing" || performance.now() - s.published < 1000)) return;
+      if (opening || seeking) {
         clearTimeout(s.timer);
         s.confirmed = true;
         s.seeking = false;
-        s.position = pts / US;
         if (opening) s.phase = "playing";
-        publish(s, s.phase === "playing" ? "Playing" : "Paused", seeking || performance.now() - s.saved >= 5000);
-      },
+      }
+      s.position = pts / US;
+      publish(s, s.phase === "playing" ? "Playing" : "Paused", seeking || performance.now() - s.saved >= 5000);
+    }
+    return {
+      frame:pts => sample(pts, true),
+      progress:pts => sample(pts, false),
       paused(pts) {
         if (session !== s || !s.confirmed || s.seeking) return;
         clearTimeout(s.timer);

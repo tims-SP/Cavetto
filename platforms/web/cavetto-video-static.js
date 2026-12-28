@@ -43,7 +43,7 @@ export function staticDecoder(canvas, sink) {
     Math.max(cursor, Math.round(anchor.pts + (clock() - anchor.at) * US));
 
   function pull() {
-    if (reading || closed || done || !received || (paused && !pendingFrame) ||
+    if (reading || closed || done || !received || (paused && (!pendingFrame || frames.length)) ||
         frames.length >= 8 || bytes >= QUEUE_LIMIT ||
         (audio && anchor && soundUntil - audio.currentTime > 1)) return;
     reading = true;
@@ -154,9 +154,10 @@ export function staticDecoder(canvas, sink) {
           meter.getFloatTimeDomainData(levels);
           for (const level of levels) peak = Math.max(peak, Math.abs(level));
         }
-        // The final video PTS marks the start of its display interval. Hold
-        // it through the reported duration, bounded as in the native sink.
-        const end = duration > 0 ? Math.min(duration, lastVideo + US) : lastVideo;
+        // A silent final frame can hold for the entire remaining duration.
+        // When audio may outlast the picture, keep the existing tail bound.
+        const end = duration <= 0 ? lastVideo : hasAudio ? Math.min(duration, lastVideo + US) : duration;
+        if (!next && (frames.length || (done && !hasAudio && now < end))) sink.progress(now);
         if (done && !frames.length && !scheduled.size && now >= end) {
           sink.ended();
           return;
@@ -191,7 +192,9 @@ export function staticDecoder(canvas, sink) {
     } else throw Error(failure);
   }
   function receive({data}) {
-    if (closed || data.epoch !== epoch) return;
+    // A failed pull retires this Worker, even if a seek is already queued.
+    // Discard stale packets and never refill the queue behind a held frame.
+    if (closed || (data.type !== "error" && (data.epoch !== epoch || (paused && !pendingFrame)))) return;
     reading = false;
     try {
       if (data.type === "ready") {
@@ -235,7 +238,6 @@ export function staticDecoder(canvas, sink) {
   }
   return {
     async play(blob, offset) {
-      paused = false;
       if (audio && audio.state !== "running") {
         let timer;
         try {
@@ -246,7 +248,9 @@ export function staticDecoder(canvas, sink) {
           clearTimeout(timer);
         }
       }
-      if (!closed) request(offset, blob);
+      if (closed) return;
+      paused = false;
+      request(offset, blob);
     },
     pause() {
       const time = mediaTime();
