@@ -210,7 +210,9 @@ def main(argv=None):
         print(json.dumps({name:(item['stage'],item['counts']) for name,item in result['batches'].items()}))
         if result['errors']:print('attachment errors',result['errors'])
         if result.get('prepared'):print('prepared',json.dumps(result['prepared']))
-        if args.paired_preflight:print('paired reservations',json.dumps(result.get('paired_reservations',[])))
+        if args.paired_preflight:
+            print('paired reservations',json.dumps(result.get('paired_reservations',[])))
+            if 'warmup_choice' in result:print('warmup choice',json.dumps(result['warmup_choice']))
         if result['waiting']:print('waiting',json.dumps(result['waiting']))
         if args.discover and names:print('requested_finished',result['requested_finished'])
         if result['timed_out']:print('time budget reached')

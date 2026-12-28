@@ -84,7 +84,7 @@ def terminal_gap(c, source):
     return c.execute("""SELECT 1 FROM flow_node n JOIN job j USING(id)
         WHERE n.run=? AND j.role IN ('device','outcome') LIMIT 1""", (source,)).fetchone()
 
-def prefer_second(c,first,second):
+def prefer_second(c,first,second,comparison=None):
     """Swap only when a larger review has fewer measures left, at no lower risk."""
     counts={r['name']:r for r in c.execute("""
         SELECT u.name,u.revision,u.base,count(*) AS total,sum(j.state!='done') AS pending,max(n.risk) AS risk
@@ -92,10 +92,14 @@ def prefer_second(c,first,second):
         WHERE u.name IN (?,?) AND j.role='measure' GROUP BY u.name""",(first,second))}
     if len(counts)!=2:return False
     a,b=counts[first],counts[second]
-    return (a['revision']==b['revision'] and a['base']==b['base'] and b['risk']>=a['risk']
-            and b['total']>a['total'] and 0<b['pending']<a['pending'])
+    if a['revision']!=b['revision'] or a['base']!=b['base']:return False
+    if comparison is not None:
+        # Keep the original review-name order, independent of SQL and declaration order.
+        for row in (a,b):
+            comparison[row['name']]={k:row[k] for k in ('total','pending','risk')}
+    return b['risk']>=a['risk'] and b['total']>a['total'] and 0<b['pending']<a['pending']
 
-def select(registry,requested,attached,blocked,attempted,discover=False,*,fresh=None):
+def select(registry,requested,attached,blocked,attempted,discover=False,*,fresh=None,comparison=None):
     candidates={k:next(iter(v)) for k,v in blocked.items() if k not in attempted and (discover or k in requested)
                 and len(v)==1 and 'pending' in v.values() and next(iter(v)) in attached}
     if not candidates:return []
@@ -112,7 +116,7 @@ def select(registry,requested,attached,blocked,attempted,discover=False,*,fresh=
         choices=[(k,candidates[k]) for k in sorted(options.intersection(candidates))
                  if not terminal_gap(c,candidates[k])]
         if (len(choices)==2 and not discover and fresh==set(choices)
-                and prefer_second(c,choices[0][1],choices[1][1])):
+                and prefer_second(c,choices[0][1],choices[1][1],comparison)):
             choices.reverse()
         return choices
 

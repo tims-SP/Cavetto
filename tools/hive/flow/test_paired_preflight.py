@@ -1,5 +1,6 @@
 """Opt-in ordering can only defer a small, independent, newly admitted observer."""
 from concurrent.futures import ThreadPoolExecutor
+import json
 import threading
 import time
 import unittest
@@ -107,14 +108,19 @@ class PairedPreflight(unittest.TestCase):
             out = station.run(s['names'],paired_preflight=s if enabled else None,seconds=60)
         return order,out
 
-    def first_warmup(self, *, enabled=True, resumed=False, fail=False):
+    def first_warmup(self, *, enabled=True, resumed=False, fail=False, keep=False, started=None):
         # The first observer wave is too small to reserve two threads. Keep
         # both sources pending until Station chooses its single warmup.
         from graph import Flow, Spec
         selection = self.selection()
         if resumed:
             selection['resuming'] = ['primary']
-        started = threading.Event()
+        if keep:
+            # Declaration order differs from the old review-name order.
+            selection['batches'].reverse()
+            names = selection['names']
+            selection['names'] = selection['added'] = names[2:4]+names[:2]+names[4:]
+        started = started or threading.Event()
         order = []
         def measure(ctx):
             if not started.wait(5):
@@ -124,7 +130,8 @@ class PairedPreflight(unittest.TestCase):
             if p.mode != 'test':
                 return self.build(p)
             pool = Flow(self.db,p.name,p.revision,p.base,{'measure':Action(measure)},window=self.window)
-            count, done = (2,0) if p.name == 'primary' else (4,3)
+            larger = 'primary' if keep else 'secondary'
+            count, done = (4,3) if p.name == larger else (2,0)
             pool.add([Spec('case'+str(j),'measure') for j in range(count)])
             for _ in range(done):
                 pool.finish(pool.claim(),Result({}))
@@ -141,21 +148,46 @@ class PairedPreflight(unittest.TestCase):
         self.assertTrue(out['finished'],out)
         self.assertFalse(out.get('paired_reservations'))
         self.assertCountEqual(self.built,['large','small','first','second'])
-        return order[0],out['prepared']
+        return order[0],out
 
     def test_small_proposal_wave_prefers_the_larger_nearly_ready_review(self):
-        self.assertEqual(self.first_warmup()[0],('second','secondary'))
+        first,out = self.first_warmup()
+        self.assertEqual(first,('second','secondary'))
+        self.assertEqual(out['warmup_choice'],dict(reordered=True,submitted=2,candidates=[
+            dict(batch=1,total=2,pending=2,risk=1),dict(batch=2,total=4,pending=1,risk=1)]))
+
+    def test_first_by_name_is_not_reported_as_a_swap_even_if_declared_second(self):
+        first,out = self.first_warmup(keep=True)
+        self.assertEqual(first,('first','primary'))
+        self.assertEqual(out['warmup_choice'],dict(reordered=False,submitted=2,candidates=[
+            dict(batch=2,total=4,pending=1,risk=1),dict(batch=1,total=2,pending=2,risk=1)]))
 
     def test_default_keeps_the_original_warmup_order(self):
-        self.assertEqual(self.first_warmup(enabled=False)[0],('first','primary'))
+        first,out = self.first_warmup(enabled=False)
+        self.assertEqual(first,('first','primary'))
+        self.assertNotIn('warmup_choice',out)
 
     def test_resuming_selection_keeps_the_original_warmup_order(self):
-        self.assertEqual(self.first_warmup(resumed=True)[0],('first','primary'))
+        first,out = self.first_warmup(resumed=True)
+        self.assertEqual(first,('first','primary'))
+        self.assertIsNone(out['warmup_choice'])
 
     def test_preferred_warmup_failure_keeps_both_normal_checkouts(self):
-        first,prepared = self.first_warmup(fail=True)
+        first,out = self.first_warmup(fail=True)
         self.assertEqual(first,('second','secondary'))
-        self.assertEqual(prepared['second'],{'deferred':'Halt'})
+        self.assertEqual(out['prepared']['second'],{'deferred':'Halt'})
+        self.assertEqual(out['warmup_choice']['submitted'],2)
+
+    def test_rejected_warmup_submission_still_aborts_the_run(self):
+        started = threading.Event()
+        submit = ThreadPoolExecutor.submit
+        def reject(pool,fn,*args,**kwargs):
+            if args and args[0] is prepare_ahead.prepare:
+                started.set()
+                raise RuntimeError('rejected warmup')
+            return submit(pool,fn,*args,**kwargs)
+        with patch.object(ThreadPoolExecutor,'submit',reject), self.assertRaisesRegex(RuntimeError,'rejected warmup'):
+            self.first_warmup(started=started)
 
     def test_triage_starts_when_proposal_attaches_without_waiting_for_field_completion(self):
         order,out = self.exercise()
@@ -290,7 +322,7 @@ class PairedPreflight(unittest.TestCase):
                     main(['--paired-preflight',*flags])
             unlock.assert_not_called()
         selected = self.selection()
-        with patch('live.session.unlock'), patch('live.session.close'), patch('builtins.print'), \
+        with patch('live.session.unlock'), patch('live.session.close'), patch('builtins.print') as emit, \
                 patch('engine.probe_provider'), patch('live.Station') as station, \
                 patch('frontier.autonomous',side_effect=[dict(selected),selected]):
             station.return_value.cache = None
@@ -299,3 +331,22 @@ class PairedPreflight(unittest.TestCase):
             kwargs = station.return_value.run.call_args.kwargs
             self.assertIs(kwargs['paired_preflight'],selected)
             self.assertNotIn('initial',kwargs)
+            self.assertFalse(any(c.args[0]=='warmup choice' for c in emit.call_args_list))
+
+    def test_cli_keeps_previous_summaries_and_reports_comparisons_only_when_enabled(self):
+        args = ['--auto','4','--auto-workers','--auto-width','--propose','--triage']
+        selection = self.selection()
+        prior = dict(finished=True,batches={},errors={},waiting={},timed_out=False,
+                     prepared={'second':{'seconds':2,'prepared_at':7}},paired_reservations=[])
+        with patch('live.session.unlock'),patch('live.session.close'),patch('builtins.print') as emit, \
+                patch('engine.probe_provider'),patch('live.Station') as station, \
+                patch('frontier.autonomous',return_value=selection):
+            station.return_value.cache = None
+            for enabled,choice in ((True,{'submitted':2}),(True,None),(False,None)):
+                emit.reset_mock()
+                station.return_value.run.return_value = dict(prior,warmup_choice=choice)
+                self.assertEqual(main(args+(['--paired-preflight'] if enabled else [])),0)
+                emit.assert_any_call('prepared',json.dumps(prior['prepared']))
+                if enabled:emit.assert_any_call('paired reservations','[]')
+                lines = [c.args[1] for c in emit.call_args_list if c.args[0]=='warmup choice']
+                self.assertEqual(lines,[json.dumps(choice)] if enabled else [])

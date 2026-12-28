@@ -236,10 +236,10 @@ class WarmOrder(unittest.TestCase):
             pool.finish(pool.claim(),Result({}))
         return review.name,name
 
-    def pick(self,*pairs,discover=False,fresh=None):
+    def pick(self,*pairs,discover=False,fresh=None,comparison=None):
         return ahead.select(self.reg,[k for k,_ in pairs],[v for _,v in pairs],
                             self.reg.blocked(),set(),discover=discover,
-                            fresh=set(pairs) if fresh is None else fresh)
+                            fresh=set(pairs) if fresh is None else fresh,comparison=comparison)
 
     def test_only_advantage_changes_order_regardless_of_input_order(self):
         small=self.pair('a',2)
@@ -262,6 +262,17 @@ class WarmOrder(unittest.TestCase):
                       self.pair('g',5,1,risk=4)):
             with self.subTest(other=other):
                 self.assertEqual(self.pick(other,small),[small,other])
+
+    def test_cross_version_or_missing_measures_are_not_a_comparison(self):
+        first=self.pair('a',2)
+        for other in (self.pair('b',4,3,revision='c'*40),self.pair('c',4,3,base='d'*40)):
+            comparison={}
+            self.assertEqual(self.pick(first,other,comparison=comparison),[first,other])
+            self.assertEqual(comparison,{})
+        with snapshot(self.db) as c:
+            comparison={}
+            self.assertFalse(ahead.prefer_second(c,'a','absent',comparison))
+            self.assertEqual(comparison,{})
 
     def test_ineligible_or_started_reviews_do_not_enter_the_tie(self):
         small=self.pair('a',2)
