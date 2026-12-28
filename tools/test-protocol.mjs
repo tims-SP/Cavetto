@@ -164,14 +164,23 @@ for(const kind of ["input","textarea"]){
   const click={target_node_id:action.id,public_id:"again",event_type:"click"};
   assert(dispatchHostEvent(click));
   for(let i=1;i<=4;i++){
+    const shown = root.children;
+    assert.equal(root.children, shown, "an unchanged tree reuses its child snapshot");
     detach(panel);
     assert.deepEqual(flush(),[["remove",root.id,panel.id]]);
+    // Check before another read of children can silently rebuild the cache.
+    assert.ok(!root._children?.includes(panel), "the parent still retains the detached subtree");
+    assert.ok(shown.includes(panel), "detaching must not edit a previously returned snapshot");
+    const hidden = root.children;
+    assert.ok(!hidden.includes(panel));
     for(const node of [panel,action,caption])assert.equal(findByNumericId(node.id),null);
     assert.equal(dispatchHostEvent(click),false);
     changeText(caption,"Hidden edit "+i);
     setAttr(action,"label","Read "+i);
     assert.deepEqual(flush(),[],"hidden updates referenced disposed nodes");
     attach(root,panel);
+    assert.ok(root.children.includes(panel));
+    assert.ok(!hidden.includes(panel), "reattaching must not edit the hidden snapshot");
     assert.deepEqual(flush(),[
       ["create",panel.id,"element","column",""],
       ["create",action.id,"element","button",""],

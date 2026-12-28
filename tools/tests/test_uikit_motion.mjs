@@ -32,16 +32,24 @@ function mount() {
   function motion(kind) {
     return ops.filter(([op,, command]) => op === "motion" && command.op === kind);
   }
+  const owners = () => JSON.parse(context.__cavettoReadDevOwnership());
+  const cachedNodes = new Set(["cache", "panel", "track", "detail"].map(node));
   function remount(...changes) {
+    const mounted = owners();
+    const hidden = mounted.filter(owner => !owner.node_ids.some(id => cachedNodes.has(id)));
+    assert.ok(hidden.length < mounted.length);
     click("toggle");
     assert.ok(ops.some(([op,, child]) => op === "remove" && child === cache));
+    assert.deepEqual(owners(), hidden, "cached controls must leave the live source map");
     for (const change of changes) {
       if (change === undefined) continue;
       click(change);
       assert.ok(!ops.some(([op]) => op === "motion"));
+      assert.deepEqual(owners(), hidden, "hidden edits cannot republish owners");
     }
     click("toggle");
     assert.equal(node("cache"), cache);
+    assert.deepEqual(owners(), mounted, "remount restores the same source owners and locations");
   }
   const cache = node("cache");
   assert.ok(cache);

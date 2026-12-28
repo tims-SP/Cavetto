@@ -49,15 +49,15 @@ class SceneNode{
     this._prev=null;
     this._next=null;
     this._children=null;
-    this._dirty=false;
     this._virtual=isVirtual;
   }
+  // Drop our reference on structural edits without mutating a snapshot
+  // already held by a caller. Detached children may own large subtrees.
   get children(){
-    if(!this._dirty&&this._children)return this._children;
+    if(this._children)return this._children;
     const arr=[];
     for(let c=this._first;c;c=c._next)arr.push(c);
     this._children=arr;
-    this._dirty=false;
     return arr;
   }
 }
@@ -425,7 +425,7 @@ export function attach(parent,node,before=null){
     if(prev)prev._next=node;else parent._first=node;
     before._prev=node;
   }
-  parent._dirty=true;
+  parent._children=null;
   if(published(parent)){
     publishSubtree(node);
     record(["insert",parent.id,node.id,before?.id??null]);
@@ -438,7 +438,7 @@ export function detach(node){
   if(prev)prev._next=next;else p._first=next;
   if(next)next._prev=prev;else p._last=prev;
   node._prev=null;node._next=null;node.parent=null;
-  p._dirty=true;
+  p._children=null;
   if(published(p)){
     record(["remove",p.id,node.id]);
     detachedCandidates.push(node);
