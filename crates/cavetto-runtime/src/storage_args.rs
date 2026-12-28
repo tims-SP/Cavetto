@@ -1,9 +1,9 @@
 //! Spec: docs/specs/dev-runtime-control-plane.md.
 //! Check the entire selection before forwarding a privileged storage operation.
 
+use cavetto_control::{validate_home_export_paths, validate_storage_app};
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::HashSet;
 
 type Invalid = (&'static str, String, bool);
 
@@ -33,21 +33,6 @@ pub(super) fn no_options(params: &Value, lease_epoch: Option<u64>) -> Result<(),
     Err(invalid("this storage operation takes no options"))
 }
 
-// Match cavetto-core's package::validate_app, including bundled IDs.
-fn app_id(app: &str) -> Result<(), Invalid> {
-    const MAX_APP_BYTES: usize = 128;
-    if app.is_empty()
-        || app.len() > MAX_APP_BYTES
-        || !app.as_bytes()[0].is_ascii_alphanumeric()
-        || !app
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
-    {
-        return Err(invalid("invalid app id"));
-    }
-    Ok(())
-}
-
 fn all_caches() -> &'static str {
     "all_caches"
 }
@@ -63,7 +48,7 @@ pub(super) struct Cleanup<'a> {
 pub(super) fn cleanup(params: &Value) -> Result<Cleanup<'_>, Invalid> {
     let options: Cleanup<'_> = parse(params)?;
     if let Some(app) = options.app {
-        app_id(app)?;
+        validate_storage_app(app).map_err(invalid)?;
     }
     match options.scope {
         "system_caches" | "system" | "all_caches" | "caches" if options.app.is_some() => Err(
@@ -98,33 +83,9 @@ pub(super) fn export(params: &Value) -> Result<Export<'_>, Invalid> {
         return Err(invalid("expected a nonempty destination without NUL"));
     }
     if let Some(paths) = &options.paths {
-        // Home exports publish one file at a time. Reject aliases before
-        // trimming or Path::components could collapse them onto another file.
-        let mut seen = HashSet::new();
-        for path in paths {
-            if !valid_home_path(path) {
-                return Err(invalid("expected a relative Cavetto Home file path"));
-            }
-            if !seen.insert(path) {
-                return Err(invalid("duplicate Cavetto Home file path"));
-            }
-        }
+        validate_home_export_paths(paths).map_err(invalid)?;
     }
     Ok(options)
-}
-
-fn valid_home_path(path: &str) -> bool {
-    // Keep the depth bound of cavetto-core::storage::validate_relative_home_path.
-    const MAX_HOME_DEPTH: usize = 6;
-    path == path.trim()
-        && !path.contains('\\')
-        && !path.chars().any(char::is_control)
-        && path.split('/').enumerate().all(|(i, part)| {
-            i < MAX_HOME_DEPTH
-                && !part.trim().is_empty()
-                && !part.starts_with('.')
-                && !matches!(part.as_bytes(), [b'a'..=b'z' | b'A'..=b'Z', b':', ..])
-        })
 }
 
 fn retain() -> &'static str {
@@ -141,7 +102,7 @@ pub(super) struct Uninstall<'a> {
 
 pub(super) fn uninstall(params: &Value) -> Result<Uninstall<'_>, Invalid> {
     let options: Uninstall<'_> = parse(params)?;
-    app_id(options.app)?;
+    validate_storage_app(options.app).map_err(invalid)?;
     match options.level {
         "retain" | "retain_app_data" | "retain-app-data" | "delete_app_data"
         | "delete-app-data" | "delete" => Ok(options),

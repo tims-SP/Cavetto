@@ -97,6 +97,7 @@ fn storage_selection_is_validated_before_any_host_call() {
         "a/./b",
         "..",
         "a/../b",
+        "../outside",
         ".hidden",
         "a/.private/b",
         "a\\b",

@@ -23,6 +23,13 @@ FILES = {
 }
 
 
+def reject_export(cli, ready, dest, args, code, reason):
+    result = subprocess.run(
+        [cli, "--ready-file", ready, "storage", "export", "--dest", dest, *args],
+        capture_output=True, text=True, timeout=10, env=control_env())
+    assert result.returncode == code and not result.stdout and reason in result.stderr, args
+
+
 def invalid_options(cli, root):
     # A missing descriptor distinguishes argument errors from an attempted RPC.
     for args, code, reason in [
@@ -32,15 +39,14 @@ def invalid_options(cli, root):
         (["--path", ""], 1, "valid paths"),
         (["--path", LITERAL, "--path", "  "], 1, "valid paths"),
         (["--paths", "file,"], 1, "valid paths"),
+        (["--paths", "one,one"], 1, "duplicate Cavetto Home file path"),
+        (["--path", LITERAL, "--path", "../outside"], 1, "expected a relative Cavetto Home file path"),
     ]:
-        result = subprocess.run(
-            [cli, "--ready-file", root / "missing", "storage", "export", "--dest", root, *args],
-            capture_output=True, text=True, timeout=10, env=control_env())
-        assert result.returncode == code and not result.stdout and reason in result.stderr, args
+        reject_export(cli, root / "missing", root, args, code, reason)
     print("PASS rejected invalid selections before RPC", flush=True)
 
 
-def exercise(root, *, host, cli, storage, **_):
+def exercise(root, executable, ready, *, host, cli, storage, **_):
     def check(label, args, expected):
         dest = root / label
         dest.mkdir()
@@ -67,15 +73,12 @@ def exercise(root, *, host, cli, storage, **_):
         check("all", [], sorted(FILES))
         dest = root / "invalid"
         dest.mkdir()
-        try:
-            cli("storage", "export", "--dest", dest, "--path", LITERAL, "--path", "../outside")
-        except RuntimeError as error:
-            assert "INVALID_ARGUMENT" in str(error), error
-        else:
-            raise AssertionError("Host accepted traversal")
+        assert ready.is_file()
+        reject_export(executable, ready, dest, ["--path", LITERAL, "--path", "../outside"],
+                      1, "expected a relative Cavetto Home file path")
         assert not list(dest.iterdir())
         assert all((storage / name).read_bytes() == data for name, data in FILES.items())
-        print("PASS runtime rejected traversal without partial export")
+        print("PASS CLI rejected mixed selection without partial export")
 
 
 def main():
@@ -93,7 +96,9 @@ def main():
         root = Path(temp)
         invalid_options(args.cli, root)
         env = dict(os.environ, XDG_RUNTIME_DIR=str(root))
-        foundation.verify(args, env, root / "profile", driver=partial(exercise, root))
+        profile = root / "profile"
+        driver = partial(exercise, root, args.cli, profile / "ready.json")
+        foundation.verify(args, env, profile, driver=driver)
 
 
 if __name__ == "__main__":

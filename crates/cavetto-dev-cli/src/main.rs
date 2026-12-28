@@ -14,7 +14,8 @@ mod watch;
 use base64::Engine as _;
 use cavetto_control::{
     allow_loopback_certificate, default_ready_dir, discover_ready_targets, load_ready_file,
-    mcp_url, rpc_url, RuntimeReadyDescriptor, RuntimeRequest,
+    mcp_url, rpc_url, validate_home_export_paths, validate_storage_app, RuntimeReadyDescriptor,
+    RuntimeRequest,
 };
 use clap::{Parser, Subcommand, ValueEnum};
 use sha2::{Digest, Sha256};
@@ -563,6 +564,7 @@ impl StorageAction {
                     if !valid(id) || !matches!(scope.as_str(), "app_caches" | "apps" | "retained_app_sandbox" | "retained") {
                         return Err("--app requires a non-empty ID and --scope app_caches or retained_app_sandbox".into());
                     }
+                    validate_storage_app(id).map_err(|reason| format!("--app: {reason}"))?;
                 } else if matches!(scope.as_str(), "retained_app_sandbox" | "retained") {
                     return Err("retained_app_sandbox requires --app".into());
                 }
@@ -570,8 +572,12 @@ impl StorageAction {
             }
             Self::Export { dest, paths, path } => {
                 let paths = path.as_ref().or(paths.as_ref());
-                if !valid(dest) || paths.is_some_and(|paths| paths.iter().any(|path| !valid(path))) {
+                if !valid(dest) {
                     return Err("storage export requires a non-empty destination and valid paths".into());
+                }
+                if let Some(paths) = paths {
+                    validate_home_export_paths(paths)
+                        .map_err(|reason| format!("storage export requires valid paths: {reason}"))?;
                 }
                 Ok(("storage.export", json!({"destDir":dest, "paths":paths})))
             }
@@ -579,6 +585,7 @@ impl StorageAction {
                 if !valid(app) {
                     return Err("storage uninstall requires a non-empty --app".into());
                 }
+                validate_storage_app(app).map_err(|reason| format!("--app: {reason}"))?;
                 Ok(("storage.uninstall", json!({"app":app, "level":level})))
             }
         }
@@ -2089,6 +2096,67 @@ mod tests {
             None
         );
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn storage_rejects_invalid_selections_before_resolving_a_target() {
+        let check = |args: &[&str]| {
+            let cli =
+                Cli::try_parse_from(["cli", "storage"].into_iter().chain(args.iter().copied()))
+                    .unwrap();
+            let Cmd::Storage { action } = cli.cmd else {
+                panic!("expected a storage command");
+            };
+            action.request()
+        };
+        for args in [
+            &["cleanup", "--scope", "apps", "--app", "bad id"][..],
+            &["cleanup", "--scope", "retained", "--app", "app "],
+            &["uninstall", "--app", "bad id"],
+            &["export", "--dest", "out", "--paths", "one,one"],
+            &["export", "--dest", "out", "--paths", "one,two/"],
+            &["export", "--dest", "out", "--path", "one", "--path", "one"],
+            &[
+                "export",
+                "--dest",
+                "out",
+                "--path",
+                "one",
+                "--path",
+                "../outside",
+            ],
+        ] {
+            assert!(check(args).is_err(), "{args:?}");
+        }
+
+        let longest = "A1._-".to_owned() + &"b".repeat(123);
+        let too_long = longest.clone() + "c";
+        assert!(check(&["uninstall", "--app", &too_long]).is_err());
+        assert_eq!(
+            check(&["uninstall", "--app", &longest]).unwrap(),
+            (
+                "storage.uninstall",
+                json!({"app":longest, "level":"retain"})
+            )
+        );
+        assert_eq!(
+            check(&["cleanup"]).unwrap(),
+            ("storage.cleanup", json!({"scope":"all_caches", "app":null}))
+        );
+        assert_eq!(
+            check(&["export", "--dest", "out", "--paths", "a,b"]).unwrap(),
+            (
+                "storage.export",
+                json!({"destDir":"out", "paths":["a","b"]})
+            )
+        );
+        assert_eq!(
+            check(&["export", "--dest", "out", "--path", "a,b", "--path", "文 件"]).unwrap(),
+            (
+                "storage.export",
+                json!({"destDir":"out", "paths":["a,b","文 件"]})
+            )
+        );
     }
 
     #[test]
