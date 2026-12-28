@@ -31,9 +31,9 @@ for (const input of [
   "{",
 ]) {
   const binding={generation:"compiled-1",transaction:++transaction,now:0};
-  const send=(value:Record<string,unknown>)=>JSON.parse(receive({type:"board_document",value:{...binding,...value}}));
+  const send=(value:Record<string,unknown>):unknown=>JSON.parse(receive({type:"board_document",value:{...binding,...value}}));
   send({op:"begin",bytes:boardByteLength(input),snapshot:id(99)});
-  assert.equal(send({op:"chunk",offset:0,text:input}).next,boardByteLength(input));
+  assert.deepEqual(send({op:"chunk",offset:0,text:input}),{next:boardByteLength(input)});
   assert.equal(send({op:"finish"}),null,"invalid stored collection must be rejected");
   assert.equal(send({op:"abort"}),null);
 }
