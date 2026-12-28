@@ -18230,7 +18230,8 @@
         "evidence": [
           "e6243e1 · docs/evidence/rune-linux-2026-12-19/workspace/shortcut/。320×568 真实 Ctrl+K 查找、过滤、重复按键、Esc、焦点返回及进入设置。授权确认期间快捷键不触发操作。c1015c2 修正测试中缺少真实按键后的绘制回合。",
           "d214cb14、735081c9 · 320 × 568 下的 OPFS 和 IndexedDB 各四次。键盘搜索、空结果、Escape、关闭、Tab 和 Enter 进入设置均通过。并发首败和修订序号见 docs/evidence/rune-linux-2026-12-28/workspace-recovery/retry.md。",
-          "a1a8a520 · docs/evidence/rune-linux-2026-12-28/workspace-recovery/interactions.json。Linux 原生键盘在 960 × 680 和 320 × 568 查找、追加输入、取消回到首页导航，再用 Tab 和回车访问设置及首页。Web Preview 窄屏两种存储均覆盖空结果、取消、关闭和键盘进入设置。"
+          "a1a8a520 · docs/evidence/rune-linux-2026-12-28/workspace-recovery/interactions.json。Linux 原生键盘在 960 × 680 和 320 × 568 查找、追加输入、取消回到首页导航，再用 Tab 和回车访问设置及首页。Web Preview 窄屏两种存储均覆盖空结果、取消、关闭和键盘进入设置。",
+          "a4e11d1d · docs/evidence/rune-linux-2026-12-28/workspace-recovery/interactions.json 的 recheck。实窗重复键盘主流程。独立加载发行配置的两个 Shell 包，空结果后先有 Board 再换为 Books，回车不跳转，重新选择后打开 Books。"
         ],
         "limits": "使用 XTEST 和浏览器输入。列表更新时移除高亮项只做了组装应用回归，未在真实窗口内热切换目标。",
         "next": "复测升级和输入法候选窗口、其他桌面平台。",
@@ -19454,7 +19455,8 @@
         "requirement": "复用 UI Kit，聚焦主题、空态、禁用、错误、动效、语义和触摸",
         "acceptance": "真实 Host 多尺寸、键盘指针、辅助功能及视觉回归",
         "evidence": [
-          "a1a8a520 · docs/evidence/rune-linux-2026-12-28/workspace-recovery/interactions.json。工作台复用 UI Kit。Linux X11 与 Chromium Web Preview 验证窄屏、主题、查找和键盘切页。目标失效时禁用操作，查找保留失效提示，按下期间不改投替代目标。后几项由应用逻辑和组装用例核对。"
+          "a1a8a520 · docs/evidence/rune-linux-2026-12-28/workspace-recovery/interactions.json。工作台复用 UI Kit。Linux X11 与 Chromium Web Preview 验证窄屏、主题、查找和键盘切页。目标失效时禁用操作，查找保留失效提示，按下期间不改投替代目标。后几项由应用逻辑和组装用例核对。",
+          "a4e11d1d · docs/evidence/rune-linux-2026-12-28/workspace-recovery/interactions.json 的 recheck。独立加载 Home 发行配置包复现退出再编辑丢失选择，修复后保留 News，撤权或重置后恢复默认选择，旧节点点击无效。Linux 两种窗口和 Web Preview 两种存储主流程复验，撤权边界用应用状态事件验证。"
         ],
         "limits": "覆盖工作台部分路径。尚缺物理触摸、系统读屏、持续动效与跨设备视觉回归。",
         "next": "在真实宿主核对目标变动时的焦点、错误提示和辅助功能，再扩展至其余主要流程和平台。",

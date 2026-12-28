@@ -278,5 +278,147 @@
         "repaired": "de82403a983c294d8ad01d08bfcd42faf82705e00b4147ebed5ca87d7c41d886"
       }
     }
+  },
+  "recheck": {
+    "app_and_driver": "a4e11d1dd8cfce9895c9564b76a50d2e194374c0",
+    "host_source": "90ab762247c4db20a98223c317644c412cf88ec1",
+    "scope": "Same drivers, release hosts and target matrix. All nine app digests rechecked. Only the bundles listed here changed. Report and image hashes identify the later runs separately.",
+    "changed_bundle_sha256": {
+      "shell.js": "35305eb71be84f8ec5793f815ef0968c0bb71bb4921bd263bd3981ee633d3a30",
+      "home.js": "5701ba7f396050b5b9a1e5220f699374fd5b57de3870586ee065439fccb357cf",
+      "shell-deck.js": "14bf4c8c904d9cef23cd7228499eeedc8f9fe29ab6835cc58ae563b079234445"
+    },
+    "runs": {
+      "linux-window": {
+        "start": "2026-12-28T17:59:36+00:00",
+        "end": "2026-12-28T18:00:00+00:00",
+        "report_sha256": "cebdac4532a608945bf8f5efabb5184c4ea61243ff3c10ef5cd2650fa7818f8a",
+        "png_count": 20,
+        "clicks": 21,
+        "exits": [
+          0,
+          0
+        ],
+        "selected_png_sha256": {
+          "home": "cf53a9f16c5c778d1b0d2e6c66c0f5fa28447ef8dc9f0b845fb315508a3507a4",
+          "activity": "e73c7ddd49803c889fe80c457014007000e99b99be47202e51b80bbd38dec83f",
+          "shortcut": "c5651b8664d8112aff67fe0f881ddb2ecc08ffd4cdfb1af083f968354b636a0b"
+        }
+      },
+      "linux-narrow": {
+        "start": "2026-12-28T17:59:36+00:00",
+        "end": "2026-12-28T18:00:00+00:00",
+        "report_sha256": "742eabd7600b9ab5b01ad3e73021be5778a44ad7fbe0f1f16cb13b931d15853c",
+        "png_count": 20,
+        "clicks": 21,
+        "exits": [
+          0,
+          0
+        ],
+        "selected_png_sha256": {
+          "home": "120afe636365d4f7419b2086b54bad6c8ab767d75d2c52df1a8bcebcf14d5978",
+          "activity": "d5955a89b62fb1033048d4a0ba3da60654d6e0cfe4241b706c468ab5a5cc6f23",
+          "shortcut": "00cccf3027f7f8e4dca67b8f19b55cd24336dc91afbd1fc87861e3f2ec488d34"
+        }
+      },
+      "web-opfs": {
+        "start": "2026-12-28T17:59:36+00:00",
+        "end": "2026-12-28T18:00:50+00:00",
+        "report_sha256": "9228846c253cd0f450bff88ed5eabc10464dd2d92e7a7aba0216d1b195c0453b",
+        "png_count": 26,
+        "clicks": 77,
+        "boots": 3,
+        "canvas_readbacks": 3,
+        "selected_png_sha256": {
+          "frame-1-canvas": "a3c01e07563c25181685238a5b66a0e772aeea11dd59cc7227c3732fe6b1b395",
+          "find-empty": "63ea171634b6e6e27a8ab6abf6f11f7b7212bd4060a7ef509c2f20fc0ed50aa6",
+          "find-filtered": "c89982db9aee99c6754fab16feef4764d09962ecae4104526891b5849f8de228",
+          "find-opened": "cdc1ee699b2c713b2c303e0e6eac98d18af7ab7314cc31d9da569737dfbfc0cc",
+          "restored": "727aabcbcbb0edec7a32ad8549251ff891191ced5f96d3870bd0c3a62691d77a",
+          "repaired": "d7669a5aebbbccf7a7ecc5b9a78d3bc3a0f99d996efd194eef1eb65be0191b34"
+        }
+      },
+      "web-idb": {
+        "start": "2026-12-28T17:59:37+00:00",
+        "end": "2026-12-28T18:00:51+00:00",
+        "report_sha256": "92baf084be3cfcc48d69245df9e7dc49ef8a5d30081021162dc81639bc2a86f8",
+        "png_count": 27,
+        "clicks": 80,
+        "boots": 3,
+        "canvas_readbacks": 3,
+        "selected_png_sha256": {
+          "frame-1-canvas": "a3c01e07563c25181685238a5b66a0e772aeea11dd59cc7227c3732fe6b1b395",
+          "find-empty": "cb1b7f4605630d5029cf3eafce4ae3f6f64df20b327996d6b81f0751f51a37fc",
+          "find-filtered": "c55f4598792ceb99a5cea9280d719e01f6aef39193fba38a0b95db709bac2129",
+          "find-opened": "cdc1ee699b2c713b2c303e0e6eac98d18af7ab7314cc31d9da569737dfbfc0cc",
+          "restored": "663ced5ab1a8f76d822a1a45d37874a859e0291a21becff12c1559625d1ba808",
+          "repaired": "d7669a5aebbbccf7a7ecc5b9a78d3bc3a0f99d996efd194eef1eb65be0191b34"
+        }
+      }
+    },
+    "independent_check": {
+      "scope": "Node loading the release Home, Shell and Shell Deck bundles. Injected state changes, no physical touch or GUI input during replacement.",
+      "reproduction": "Choose News, close and reopen Edit canvas. Selection reset to Files on a1a8a520. Query b from an empty list, then publish Board and replace it with Books. Enter used to open Books without a new selection.",
+      "receipt_sha256": "b744a21fc5e1fdd679fe54ee8dfd64c3e3853abf278dd0e3236b2d7be8128ed6",
+      "home": [
+        {
+          "mode": "done",
+          "oldRemoveIgnored": true,
+          "newRemove": 2
+        },
+        {
+          "mode": "denied-empty",
+          "oldRemoveIgnored": true,
+          "newRemove": 1
+        },
+        {
+          "mode": "denied-retained",
+          "oldRemoveIgnored": true,
+          "newRemove": 1
+        },
+        {
+          "mode": "done-denied",
+          "oldRemoveIgnored": true,
+          "newRemove": 1
+        },
+        {
+          "mode": "reset",
+          "oldRemoveIgnored": true,
+          "newRemove": 1
+        }
+      ],
+      "find": [
+        {
+          "bundle": "shell",
+          "results": [
+            [],
+            [
+              "board"
+            ],
+            [
+              "books"
+            ]
+          ],
+          "sameInput": true,
+          "autoSelection": false,
+          "explicitChoice": "books"
+        },
+        {
+          "bundle": "shell-deck",
+          "results": [
+            [],
+            [
+              "board"
+            ],
+            [
+              "books"
+            ]
+          ],
+          "sameInput": true,
+          "autoSelection": false,
+          "explicitChoice": "books"
+        }
+      ]
+    }
   }
 }
