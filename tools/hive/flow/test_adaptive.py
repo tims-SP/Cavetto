@@ -137,6 +137,43 @@ class DynamicTests(unittest.TestCase):
             with p.transaction() as c:
                 self.assertEqual(c.execute("SELECT count(*) FROM flow_probe").fetchone()[0], 1)
 
+    def test_steady_build_load_allows_incremental_model_recovery(self):
+        p = self.flow('compile')
+        self.feed.process_room = 1
+        self.assertEqual(self.claim(p), 1)
+        self.feed.process_room = 30
+        self.feed.value = (.772, 4 << 30)
+        self.assertEqual(self.claim(p), 0)
+        self.assertEqual(self.claim(p), 1)
+        self.assertEqual(self.control.applied, 2)
+        self.assertEqual(self.claim(p), 0)
+        self.feed.value = (.80, 4 << 30)
+        self.assertEqual(self.claim(p), 0)
+        self.feed.value = (.773, 4 << 30)
+        self.assertEqual(self.claim(p), 0)
+        self.assertEqual(self.claim(p), 1)
+        self.feed.process_room = 0
+        self.assertEqual(self.claim(p), 0)
+        self.assertEqual(self.control.applied, 0)
+
+    def test_slow_recovery_never_expands_local_or_uncapped_hold_band(self):
+        local = self.flow('work', remote=False)
+        self.feed.process_room = 1
+        self.assertEqual(self.claim(local), 1)
+        self.feed.process_room = 30
+        self.feed.value = (.75, 4 << 30)
+        p = self.flow('more')
+        for _ in range(3):
+            self.assertEqual(self.claim(local, p), 0)
+        self.assertEqual(self.control.applied, 1)
+        self.feed.value = (.40, 4 << 30)
+        self.assertEqual(self.claim(local, p), 0)
+        self.assertEqual(self.claim(local, p), LIMIT - 1)
+        self.feed.value = (.75, 4 << 30)
+        for _ in range(3):
+            self.assertEqual(self.claim(p), 0)
+        self.assertEqual(self.control.applied, LIMIT)
+
     def test_peer_hold_does_not_copy_a_departing_low_vote(self):
         p = self.flow('low_peer')
         self.feed.process_room = 2

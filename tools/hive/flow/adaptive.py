@@ -84,12 +84,18 @@ class Admission:
         if cpu >= .90:
             # Target 80% when busy. Let existing work drain, never cancel it.
             return min(self.applied, max(1, int(self.applied * .80 / cpu))), 'pressure'
-        if cpu > .70 or ceiling == self.applied:
+        # Three busy compiler cores on a four-core host can hold CPU near
+        # 75% long after a burst. Recover a single model seat at a time,
+        # only below the load target and only if all existing seats are busy.
+        if (.70 < cpu < .80 and waiting and active == models == self.applied
+                and self.applied == self.target < LIMIT and ceiling > self.applied):
+            candidate = self.applied + 1
+        elif cpu > .70 or ceiling == self.applied:
             # A peer's lower vote still gates all claims. Don't turn it
             # into our own permanent cut while the CPU is in the hold band.
             keep = min(self.target, max(LIMIT, self.applied))
             return min(keep, ceiling), 'hold'
-        if self.applied < LIMIT:
+        elif self.applied < LIMIT:
             # Restore the starting budget as soon as resources recover,
             # including when there was no room for even one process.
             candidate = min(LIMIT, ceiling)
@@ -127,7 +133,7 @@ class Admission:
                     self._headroom(active, models)
                 self.target, reason = min(self.applied, LIMIT, self.ceiling), 'missing'
             else:
-                self.target, reason = self._next(active, models, waiting)
+                self.target, reason = self._next(active, models, waiting and not paused)
             if paused:
                 # Only the provider gate can admit the recovery probe.
                 # Local jobs must still be able to refill a recovered budget.
