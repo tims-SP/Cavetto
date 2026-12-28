@@ -129,6 +129,38 @@ assert.deepEqual(document,original,"view operations never mutate durable documen
   decline(id(8));
 }
 
+// An external reorder can temporarily bring the selection onto a manual page.
+{
+  const browse = new BoardList();
+  let doc: BoardDocument = {version: 2, entries: document.entries.slice(0, 12)};
+  const show = (intent: BoardListIntent, readable = true) => {
+    const articles = readable ? doc.entries.map(entry => ({id: entry.id, title: entry.id})) : [];
+    return browse.project(doc, {context: {...context, articles}, intent}, "browse");
+  };
+  let page = show({kind: "refresh", focus: id(3)});
+  page = show({kind: "page", cursor: page.cursor, sequence: 1, delta: 1});
+  const before = page.cursor;
+  assert.equal(page.offset, 4);
+  doc = readBoardDocument(changeBoardDocument(writeBoardDocument(doc), {type: "collect", entry: {kind: "article", id: id(8)}}));
+  page = show({kind: "refresh"});
+  assert.equal(page.items[0]?.id, id(3));
+  assert.equal(show({kind: "select", id: id(4), cursor: before, sequence: 2}).stale, true);
+  assert.equal(show({kind: "use", id: id(3), action: "read", cursor: page.cursor, sequence: 3}).accepted, true);
+  assert.deepEqual(show({kind: "refresh"}, false).items, []);
+  assert.equal(show({kind: "refresh"}).items[0]?.id, id(3));
+  doc = readBoardDocument(changeBoardDocument(writeBoardDocument(doc), {type: "remove", key: "article:" + id(0)}));
+  page = show({kind: "refresh"});
+  assert.equal(page.selected?.id, id(3));
+  assert.equal(page.offset, 4, "seeing the selection during a refresh does not cancel manual paging");
+  assert.deepEqual(page.items.map(row => row.id), [4, 5, 6, 7].map(id));
+  page = show({kind: "select", cursor: page.cursor, sequence: 4, id: id(4)});
+  assert.equal(page.accepted, true);
+  doc = readBoardDocument(changeBoardDocument(writeBoardDocument(doc), {type: "remove", key: "article:" + id(1)}));
+  page = show({kind: "refresh"});
+  assert.equal(page.offset, 0, "explicit selection resumes following the article");
+  assert.equal(page.items[3]?.id, id(4));
+}
+
 // A second writer can remove an earlier row before Board publishes its own removal.
 {
   const filtered = new BoardList();
