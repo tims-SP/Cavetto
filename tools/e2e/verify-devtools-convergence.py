@@ -9,6 +9,7 @@ diagnostics, budgets, and 6-platform matrix reporting.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import platform
@@ -21,6 +22,8 @@ import time
 from pathlib import Path
 
 from dev_credentials import control_env
+
+CAPTURE_SIZE = (320, 160)
 
 
 def free_port() -> int:
@@ -55,6 +58,35 @@ def run_cli(cli_bin: str, ready_file: Path, args: list[str], env: dict[str, str]
     if payload.get("ok") is not True:
         raise RuntimeError(f"CLI step returned ok!=true for {' '.join(args)}: {payload}")
     return payload
+
+
+def verify_overlay_diff(visual: Path, scene: dict, overlay: dict, result: dict) -> None:
+    """Require a real, strict mismatch without changing either input artifact."""
+    width, height = CAPTURE_SIZE
+    for capture in (scene, overlay):
+        if (capture["captureSource"], capture["width"], capture["height"]) != ("offscreen_scene", width, height):
+            raise ValueError("expected an offscreen Rune capture at the requested size")
+    if (overlay["captureClass"] != "annotated_debug_overlay" or overlay["goldenModified"] is not False
+            or type(overlay["boundsCount"]) is not int or overlay["boundsCount"] <= 0):
+        raise ValueError("missing independent debug overlay")
+    diff = result["diffArtifact"]
+    if result["captureSource"] != "provided_png" or diff["kind"] != "golden_diff_png":
+        raise ValueError("Golden did not compare the supplied PNGs")
+    for name, artifact in (("offscreen", scene["artifact"]), ("annotated", overlay["artifact"]), ("diff", diff)):
+        content = (visual / (name + ".png")).read_bytes()
+        if not content.startswith(b"\x89PNG\r\n\x1a\n") or hashlib.sha256(content).hexdigest() != artifact["sha256"]:
+            raise ValueError(f"{name} PNG does not match the CLI artifact")
+    outcome = result["outcome"]
+    count, peak, ratio = outcome["mismatched_pixels"], outcome["max_channel_delta"], outcome["mismatch_ratio"]
+    total = width * height
+    if (scene["artifact"]["sha256"] == overlay["artifact"]["sha256"] or outcome["matched"] is not False
+            or (outcome["width"], outcome["height"]) != (width, height)
+            or (outcome["expected_width"], outcome["expected_height"]) != (width, height)
+            or outcome["max_channel_diff_allowed"] != 0 or outcome["max_mismatch_ratio_allowed"] != 0
+            or type(peak) is not int or not 0 < peak <= 255 or outcome["total_pixels"] != total
+            or type(count) is not int or not 0 < count <= total
+            or type(ratio) not in (float, int) or not abs(ratio - count / total) < 1e-9):
+        raise ValueError("expected the overlay to change pixels under zero tolerance")
 
 
 def assert_t4_null(obj: object, trail: str = "perf") -> None:
@@ -143,6 +175,12 @@ def main() -> int:
     keep_evidence = False
 
     try:
+        # Only the private copies are accessible to the Host's Golden fixture reader.
+        visual = (tmp_dir / "visual").resolve()
+        visual.mkdir(mode=0o700)
+        reference = Path("tests/visual/settings/golden") / os_golden_dir() / "button-card.png"
+        golden_btn = visual / reference.name
+        shutil.copyfile(reference, golden_btn)
         with host_log.open("w", encoding="utf-8") as log_f:
             host_proc = subprocess.Popen(
                 [
@@ -164,7 +202,7 @@ def main() -> int:
                 stdout=log_f,
                 stderr=subprocess.STDOUT,
                 text=True,
-                env=env,
+                env={**env, "CAVETTO_DEV_GOLDEN_DIR": str(visual)},
             )
 
             wait_for_ready(ready_file, host_proc, host_log)
@@ -232,28 +270,25 @@ def main() -> int:
             run_cli(cli_bin, ready_file, ["hit-test", "40", "40"], env)
             steps.append("hit-test")
 
-            cap_png = tmp_dir / "offscreen.png"
-            run_cli(
+            geometry = ["--width", str(CAPTURE_SIZE[0]), "--height", str(CAPTURE_SIZE[1])]
+            cap_png = visual / "offscreen.png"
+            scene = run_cli(
                 cli_bin,
                 ready_file,
-                ["capture", "--mode", "offscreen", "--width", "320", "--height", "160", "--out", str(cap_png)],
+                ["capture", "--mode", "offscreen", *geometry, "--out", str(cap_png)],
                 env,
             )
-            assert cap_png.exists() and cap_png.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n", "invalid offscreen PNG"
             steps.append("capture:offscreen")
 
-            ann_png = tmp_dir / "annotated.png"
-            run_cli(
+            ann_png = visual / "annotated.png"
+            overlay = run_cli(
                 cli_bin,
                 ready_file,
-                ["capture", "--mode", "annotated", "--width", "320", "--height", "160", "--out", str(ann_png)],
+                ["capture", "--mode", "annotated", *geometry, "--out", str(ann_png)],
                 env,
             )
-            assert ann_png.exists() and ann_png.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n", "invalid annotated PNG"
             steps.append("capture:annotated")
 
-            golden_btn = Path("tests/visual/settings/golden") / os_golden_dir() / "button-card.png"
-            assert golden_btn.exists(), f"missing golden baseline {golden_btn}"
             gdiff = run_cli(
                 cli_bin,
                 ready_file,
@@ -271,8 +306,18 @@ def main() -> int:
                 ],
                 env,
             )
-            assert gdiff.get("data", {}).get("outcome", {}).get("matched") is True, gdiff
+            if gdiff["data"]["outcome"]["matched"] is not True or golden_btn.read_bytes() != reference.read_bytes():
+                raise ValueError("per-OS Golden self-comparison failed")
             steps.append("golden:diff")
+
+            changed = run_cli(
+                cli_bin, ready_file,
+                ["golden", "diff", "--expected", str(cap_png), "--actual", str(ann_png),
+                 "--max-channel-diff", "0", "--max-mismatch-ratio", "0", "--out-diff", str(visual / "diff.png")],
+                env,
+            )
+            verify_overlay_diff(visual, scene["data"], overlay["data"], changed["data"])
+            steps.append("golden:overlay-mismatch")
 
             perf = run_cli(cli_bin, ready_file, ["perf", "snapshot"], env)
             assert_t4_null(perf)
