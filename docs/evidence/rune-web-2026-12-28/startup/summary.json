@@ -1,0 +1,581 @@
+{
+  "kit": "6530d4f0b003496f1365882004f645cc2c158a74",
+  "kitSHA256": "4089d175178790d1e0a66830850ab44a42bc1af02b2f21286fe59b58efa3949c",
+  "cores": 4,
+  "renderer": "cpu",
+  "profile": "debug",
+  "order": [
+    "showcase-slider-inc",
+    "showcase-input",
+    "showcase-checkbox",
+    "showcase-switch",
+    "tab-collections-btn"
+  ],
+  "columns": [
+    "revision",
+    "hostFrame",
+    "firstDrawn",
+    "acknowledged",
+    "returned",
+    "inFlight",
+    "dispatchAndWaitMs",
+    "commitCallMs",
+    "commitToDrawMs",
+    "inputToDrawMs"
+  ],
+  "drivers": [
+    {
+      "commit": "6530d4f0b003496f1365882004f645cc2c158a74",
+      "workers": 25,
+      "trials": [
+        {
+          "label": "load1",
+          "report": "bc9af346e99049a62e7028eb29e348af79d393592e74eb7bccd92ece3448fcb2",
+          "elapsedMs": 30506.429,
+          "cpuMicros": 122139506,
+          "leases": {
+            "allPeak": 25,
+            "fieldPeak": 25,
+            "allSeconds": 433.062,
+            "fieldSeconds": 433.062
+          },
+          "failure": {
+            "phase": "cold",
+            "stage": "startup state",
+            "type": "TimeoutError"
+          }
+        },
+        {
+          "label": "load2",
+          "report": "a609767c335f1e85d0cac219003cf7d1b198a3eb7261e9968f7af5a20c9a57a5",
+          "elapsedMs": 35621.061,
+          "cpuMicros": 142390212,
+          "leases": {
+            "allPeak": 3,
+            "fieldPeak": 3,
+            "allSeconds": 71.971,
+            "fieldSeconds": 71.971
+          },
+          "cold": {
+            "firstFrameMs": 9173.63,
+            "interactiveMs": 9366.85,
+            "workerBootMs": 4837.11,
+            "firstFrame": 3,
+            "pageOffset": 0,
+            "actions": [
+              [2, 15, 15, 15, 15, [], 210.605, 1.805, 91.0, 303.355],
+              [3, 18, 18, 18, 18, [], 408.865, 0.555, 31.315, 440.855],
+              [4, 21, 21, 21, 21, [], 164.485, 0.445, 49.385, 215.66],
+              [5, 23, 23, 23, 23, [], 36.715, 0.165, 17.815, 56.175],
+              [6, 25, 25, 25, 25, [], 597.54, 9.075, 366.015, 959.895]
+            ]
+          },
+          "warm": {
+            "firstFrameMs": 3516.275,
+            "interactiveMs": 3520.335,
+            "workerBootMs": 1353.515,
+            "firstFrame": 3,
+            "pageOffset": 25,
+            "actions": [
+              [2, 43, 18, 18, 18, [], 95.4, 0.485, 7.705, 103.73],
+              [3, 50, 25, 25, 25, [], 249.46, 0.36, 15.305, 262.6],
+              [4, 52, 27, 27, 27, [], 79.31, 0.4, 30.53, 111.49],
+              [5, 54, 29, 29, 29, [], 34.015, 0.18, 6.535, 43.565],
+              [6, 56, 31, 31, 31, [], 436.13, 31.015, 105.975, 535.94]
+            ]
+          }
+        },
+        {
+          "label": "load3",
+          "report": "097e31a549464bf0af0cca20aa5aaeede4476dda3263b0cc12f0a6566d2eeaae",
+          "elapsedMs": 45537.274,
+          "cpuMicros": 182075825,
+          "leases": {
+            "allPeak": 25,
+            "fieldPeak": 2,
+            "allSeconds": 1107.783,
+            "fieldSeconds": 86.574
+          },
+          "cold": {
+            "firstFrameMs": 14907.27,
+            "interactiveMs": 14997.235,
+            "workerBootMs": 9115.245,
+            "firstFrame": 3,
+            "pageOffset": 0,
+            "actions": [
+              [2, 13, 13, 13, 13, [], 354.575, 2.985, 52.16, 406.39],
+              [3, 16, 16, 16, 16, [], 724.885, 0.185, 68.31, 794.24],
+              [4, 19, 19, 19, 19, [], 169.725, 1.145, 70.0, 240.215],
+              [5, 21, 21, 21, 21, [], 48.54, 0.145, 35.71, 84.85],
+              [6, 23, 23, 23, 23, [], 646.11, 35.095, 400.885, 1044.215]
+            ]
+          },
+          "warm": {
+            "firstFrameMs": 3242.82,
+            "interactiveMs": 3247.72,
+            "workerBootMs": 1284.09,
+            "firstFrame": 3,
+            "pageOffset": 23,
+            "actions": [
+              [2, 38, 15, 15, 16, [16],
+                173.475,
+                4.365,
+                33.825,
+                206.49
+              ],
+              [3, 42, 19, 19, 19, [], 194.48, 0.145, 22.11, 219.125],
+              [4, 44, 21, 21, 21, [], 233.98, 0.345, 29.73, 274.14],
+              [5, 46, 23, 23, 23, [], 56.275, 0.135, 17.875, 79.39],
+              [6, 48, 25, 25, 25, [], 695.19, 7.39, 102.585, 797.395]
+            ]
+          }
+        },
+        {
+          "label": "quiet1",
+          "report": "eebd342adc28b86d649a682b98cffb9017eea48bdb75f2da52c424d5594629b4",
+          "elapsedMs": 15970.892,
+          "cpuMicros": 36724410,
+          "leases": {
+            "allPeak": 20,
+            "fieldPeak": 0,
+            "allSeconds": 319.418,
+            "fieldSeconds": 0.0
+          },
+          "cold": {
+            "firstFrameMs": 3396.08,
+            "interactiveMs": 3424.14,
+            "workerBootMs": 1236.075,
+            "firstFrame": 3,
+            "pageOffset": 0,
+            "actions": [
+              [2, 17, 16, 16, 17, [17],
+                89.98,
+                1.15,
+                38.775,
+                129.06
+              ],
+              [3, 25, 25, 25, 25, [], 205.0, 0.21, 42.05, 247.48],
+              [4, 28, 28, 28, 28, [], 54.42, 0.36, 7.645, 64.525],
+              [5, 30, 30, 30, 30, [], 13.02, 0.225, 12.25, 26.24],
+              [6, 32, 32, 32, 32, [], 314.01, 16.07, 210.63, 513.06]
+            ]
+          },
+          "warm": {
+            "firstFrameMs": 1701.545,
+            "interactiveMs": 1703.38,
+            "workerBootMs": 737.305,
+            "firstFrame": 3,
+            "pageOffset": 32,
+            "actions": [
+              [2, 46, 14, 14, 14, [], 52.47, 0.61, 8.665, 61.665],
+              [3, 56, 24, 24, 24, [], 218.12, 0.28, 9.16, 229.135],
+              [4, 64, 32, 32, 32, [], 47.625, 0.545, 8.51, 56.4],
+              [5, 70, 38, 38, 38, [], 67.755, 4.185, 17.8, 85.725],
+              [6, 75, 43, 43, 43, [], 212.47, 3.925, 58.005, 269.855]
+            ]
+          }
+        },
+        {
+          "label": "quiet2",
+          "report": "f5174a88c41cb7c158e622f61eeff36804029aa9fa07bf12c21ba6eb58c715fe",
+          "elapsedMs": 16769.118,
+          "cpuMicros": 49172889,
+          "leases": {
+            "allPeak": 20,
+            "fieldPeak": 0,
+            "allSeconds": 192.462,
+            "fieldSeconds": 0.0
+          },
+          "cold": {
+            "firstFrameMs": 3560.305,
+            "interactiveMs": 3581.19,
+            "workerBootMs": 1773.695,
+            "firstFrame": 3,
+            "pageOffset": 0,
+            "actions": [
+              [2, 14, 14, 14, 14, [], 104.5, 1.765, 82.225, 186.665],
+              [3, 23, 23, 23, 23, [], 292.7, 0.505, 31.295, 323.83],
+              [4, 26, 26, 26, 26, [], 101.64, 0.22, 32.325, 127.83],
+              [5, 28, 28, 28, 28, [], 19.11, 0.135, 9.4, 29.675],
+              [6, 30, 30, 30, 30, [], 310.85, 12.335, 186.825, 490.93]
+            ]
+          },
+          "warm": {
+            "firstFrameMs": 1468.03,
+            "interactiveMs": 1469.805,
+            "workerBootMs": 579.575,
+            "firstFrame": 3,
+            "pageOffset": 30,
+            "actions": [
+              [2, 45, 15, 15, 15, [], 72.55, 0.575, 16.49, 90.735],
+              [3, 55, 25, 25, 26, [26],
+                289.695,
+                8.18,
+                74.345,
+                355.415
+              ],
+              [4, 62, 32, 32, 32, [], 75.93, 0.14, 6.485, 82.7],
+              [5, 67, 37, 37, 37, [], 59.465, 0.22, 11.115, 71.305],
+              [6, 69, 39, 39, 39, [], 298.98, 5.265, 70.08, 368.91]
+            ]
+          }
+        },
+        {
+          "label": "quiet3",
+          "report": "7fa498ffc7738e0a7105863ece7c5a5070a80c5140b0bb021b0076491988b6c6",
+          "elapsedMs": 17774.519,
+          "cpuMicros": 47097387,
+          "leases": {
+            "allPeak": 0,
+            "fieldPeak": 0,
+            "allSeconds": 0,
+            "fieldSeconds": 0
+          },
+          "cold": {
+            "firstFrameMs": 3688.915,
+            "interactiveMs": 3711.8,
+            "workerBootMs": 1527.815,
+            "firstFrame": 3,
+            "pageOffset": 0,
+            "actions": [
+              [2, 19, 18, 18, 19, [19],
+                141.805,
+                1.73,
+                54.455,
+                196.05
+              ],
+              [3, 29, 29, 29, 29, [], 271.215, 0.56, 19.925, 292.795],
+              [4, 31, 31, 31, 31, [], 64.88, 0.245, 12.965, 79.635],
+              [5, 33, 33, 33, 33, [], 29.32, 0.77, 9.005, 38.73],
+              [6, 35, 35, 35, 35, [], 546.695, 6.225, 135.62, 677.74]
+            ]
+          },
+          "warm": {
+            "firstFrameMs": 2310.895,
+            "interactiveMs": 2314.63,
+            "workerBootMs": 750.23,
+            "firstFrame": 3,
+            "pageOffset": 35,
+            "actions": [
+              [2, 50, 15, 15, 15, [], 74.73, 0.72, 12.71, 88.055],
+              [3, 56, 21, 21, 21, [], 83.76, 0.215, 14.595, 99.865],
+              [4, 63, 28, 28, 28, [], 48.52, 0.235, 11.165, 61.255],
+              [5, 65, 30, 30, 30, [], 14.9, 0.095, 6.465, 22.005],
+              [6, 67, 32, 32, 32, [], 264.66, 5.52, 69.535, 333.19]
+            ]
+          }
+        }
+      ],
+      "scripts": {
+        "run-preview-startup.py": "97c4a1279c90d86bd0c5f329219d5907f34c92aa9ab579ec4b7b1fe8a18ed7f7",
+        "run-uikit-cli-suite.py": "abf82111e7ee45bbb072142b0242164978a24cbd8aa751cf01e3de487d5a7d8f",
+        "uikit_viewport.py": "49f5b2aed7257378d6d001609eecb732423164b987f721bc327536038e5dba02",
+        "project_sdk.py": "1cfb40271aafff2077c34e0eebfc11eb1d91b164240ce4e1c0e03caf146d96f9",
+        "preview_input_timing.py": "7c0269528129c5cf7fcf6dc504a9fcb10d86ef57995460a9e1cd339acb54b3da"
+      }
+    },
+    {
+      "commit": "60b25980e71361a1c6e48ff85df71c946da9a424",
+      "workers": 4,
+      "trials": [
+        {
+          "label": "load1",
+          "report": "ba766ff7828927488e52db46fd1d7006e2e5834cc0f9fda61b9fa6b0d5a25281",
+          "elapsedMs": 55075.583,
+          "cpuMicros": 219997515,
+          "leases": {
+            "allPeak": 8,
+            "fieldPeak": 8,
+            "allSeconds": 311.572,
+            "fieldSeconds": 311.572
+          },
+          "cold": {
+            "firstFrameMs": 11345.93,
+            "interactiveMs": 11361.125,
+            "workerBootMs": 6412.59,
+            "firstFrame": 3,
+            "pageOffset": 0,
+            "actions": [
+              [2, 13, 13, 13, 13, [], 434.79, 7.835, 166.475, 605.09],
+              [3, 16, 16, 16, 16, [], 520.77, 1.88, 85.47, 604.175],
+              [4, 19, 19, 19, 19, [], 170.36, 2.25, 15.675, 185.585],
+              [5, 21, 21, 21, 21, [], 72.47, 0.17, 22.32, 96.12],
+              [6, 23, 23, 23, 23, [], 1401.545, 75.38, 592.825, 1966.23]
+            ]
+          },
+          "warm": {
+            "firstFrameMs": 5625.645,
+            "interactiveMs": 5628.125,
+            "workerBootMs": 2033.675,
+            "firstFrame": 3,
+            "pageOffset": 23,
+            "actions": [
+              [2, 39, 16, 16, 16, [], 330.5, 0.945, 72.53, 374.62],
+              [3, 42, 19, 19, 19, [], 381.87, 0.235, 46.79, 429.85],
+              [4, 45, 22, 22, 22, [], 332.42, 0.45, 49.705, 387.895],
+              [5, 47, 24, 24, 24, [], 59.74, 0.175, 13.4, 74.05],
+              [6, 49, 26, 26, 26, [], 784.575, 14.365, 202.6, 982.475]
+            ]
+          }
+        },
+        {
+          "label": "load2",
+          "report": "b63920ed6b8551b41a2f4f3413e6cbe61e8295274679c4d7c075543bc52aad18",
+          "elapsedMs": 58653.661,
+          "cpuMicros": 234133749,
+          "leases": {
+            "allPeak": 8,
+            "fieldPeak": 8,
+            "allSeconds": 336.323,
+            "fieldSeconds": 336.323
+          },
+          "cold": {
+            "firstFrameMs": 16215.35,
+            "interactiveMs": 16281.87,
+            "workerBootMs": 8922.75,
+            "firstFrame": 3,
+            "pageOffset": 0,
+            "actions": [
+              [2, 11, 11, 11, 11, [], 461.86, 2.335, 119.475, 592.035],
+              [3, 13, 13, 13, 13, [], 221.15, 0.155, 37.925, 259.9],
+              [4, 15, 15, 15, 15, [], 340.555, 0.55, 106.01, 452.435],
+              [5, 17, 17, 17, 17, [], 150.37, 0.24, 108.27, 260.055],
+              [6, 19, 19, 19, 19, [], 1008.425, 59.91, 876.89, 1803.29]
+            ]
+          },
+          "warm": {
+            "firstFrameMs": 5877.025,
+            "interactiveMs": 5886.63,
+            "workerBootMs": 1459.385,
+            "firstFrame": 3,
+            "pageOffset": 19,
+            "actions": [
+              [2, 32, 13, 13, 13, [], 205.895, 2.245, 73.195, 283.3],
+              [3, 35, 16, 16, 16, [], 508.83, 0.195, 41.19, 556.97],
+              [4, 38, 19, 19, 19, [], 135.555, 0.28, 31.245, 167.8],
+              [5, 40, 21, 21, 21, [], 72.02, 0.135, 20.49, 98.15],
+              [6, 42, 23, 23, 23, [], 1125.455, 31.785, 141.535, 1265.56]
+            ]
+          }
+        },
+        {
+          "label": "load3",
+          "report": "74286b1406649848c83a02c902b43daa57c7af1c5c23bcfbe5ca79b07e85e11f",
+          "elapsedMs": 32658.756,
+          "cpuMicros": 130317013,
+          "leases": {
+            "allPeak": 25,
+            "fieldPeak": 2,
+            "allSeconds": 814.154,
+            "fieldSeconds": 42.718
+          },
+          "cold": {
+            "firstFrameMs": 8839.99,
+            "interactiveMs": 8942.69,
+            "workerBootMs": 4693.04,
+            "firstFrame": 3,
+            "pageOffset": 0,
+            "actions": [
+              [2, 15, 15, 15, 15, [], 158.52, 1.885, 171.18, 329.93],
+              [3, 17, 17, 17, 17, [], 142.535, 0.215, 35.68, 179.27],
+              [4, 19, 19, 19, 19, [], 266.345, 0.955, 64.42, 331.495],
+              [5, 21, 21, 21, 21, [], 42.635, 0.185, 36.45, 79.905],
+              [6, 23, 23, 23, 23, [], 833.72, 85.32, 342.98, 1174.075]
+            ]
+          },
+          "warm": {
+            "firstFrameMs": 3227.53,
+            "interactiveMs": 3231.725,
+            "workerBootMs": 1355.485,
+            "firstFrame": 3,
+            "pageOffset": 23,
+            "actions": [
+              [2, 41, 18, 18, 18, [], 108.455, 0.525, 24.085, 133.14],
+              [3, 43, 20, 20, 20, [], 131.235, 0.415, 11.535, 143.325],
+              [4, 45, 22, 22, 22, [], 98.77, 0.535, 14.425, 113.98],
+              [5, 47, 24, 24, 24, [], 60.615, 0.165, 24.745, 86.655],
+              [6, 49, 26, 26, 26, [], 316.125, 12.255, 96.55, 412.48]
+            ]
+          }
+        },
+        {
+          "label": "quiet1",
+          "report": "34f1e536fb3210d7d2c4dc85be91309cf5f0305f8bcbc8bd1ff1dbadaab6077c",
+          "elapsedMs": 21021.841,
+          "cpuMicros": 64120356,
+          "leases": {
+            "allPeak": 25,
+            "fieldPeak": 0,
+            "allSeconds": 440.558,
+            "fieldSeconds": 0.0
+          },
+          "cold": {
+            "firstFrameMs": 4609.445,
+            "interactiveMs": 4619.785,
+            "workerBootMs": 1835.29,
+            "firstFrame": 3,
+            "pageOffset": 0,
+            "actions": [
+              [2, 18, 18, 18, 18, [], 132.245, 1.705, 36.78, 168.725],
+              [3, 26, 26, 26, 26, [], 116.39, 0.235, 22.285, 139.055],
+              [4, 28, 28, 28, 28, [], 99.52, 7.195, 33.21, 132.165],
+              [5, 30, 30, 30, 30, [], 14.705, 0.44, 8.77, 23.675],
+              [6, 32, 32, 32, 32, [], 230.185, 7.435, 150.395, 376.62]
+            ]
+          },
+          "warm": {
+            "firstFrameMs": 1773.29,
+            "interactiveMs": 1775.125,
+            "workerBootMs": 699.885,
+            "firstFrame": 3,
+            "pageOffset": 32,
+            "actions": [
+              [2, 46, 14, 14, 14, [], 47.22, 0.475, 10.53, 58.31],
+              [3, 56, 24, 24, 24, [], 123.205, 0.295, 30.505, 154.055],
+              [4, 62, 30, 30, 30, [], 50.64, 0.15, 8.095, 59.04],
+              [5, 68, 36, 36, 36, [], 42.75, 0.11, 6.44, 50.46],
+              [6, 79, 47, 47, 47, [], 271.545, 4.35, 72.645, 343.86]
+            ]
+          }
+        },
+        {
+          "label": "quiet2",
+          "report": "486cf02d27699f3ab5c6fc3e9fad0cc7520e2a926e479a273d5cea85cbecd524",
+          "elapsedMs": 16006.59,
+          "cpuMicros": 38866517,
+          "leases": {
+            "allPeak": 20,
+            "fieldPeak": 0,
+            "allSeconds": 320.132,
+            "fieldSeconds": 0.0
+          },
+          "cold": {
+            "firstFrameMs": 3948.515,
+            "interactiveMs": 3978.85,
+            "workerBootMs": 1858.2,
+            "firstFrame": 3,
+            "pageOffset": 0,
+            "actions": [
+              [2, 15, 15, 15, 15, [], 106.59, 2.75, 28.255, 134.405],
+              [3, 24, 24, 24, 24, [], 167.89, 0.185, 5.325, 173.77],
+              [4, 27, 27, 27, 27, [], 35.87, 0.11, 5.385, 41.73],
+              [5, 29, 29, 29, 29, [], 28.505, 0.44, 8.33, 38.935],
+              [6, 31, 31, 31, 31, [], 211.675, 11.725, 227.795, 433.41]
+            ]
+          },
+          "warm": {
+            "firstFrameMs": 1809.165,
+            "interactiveMs": 1810.755,
+            "workerBootMs": 536.38,
+            "firstFrame": 3,
+            "pageOffset": 31,
+            "actions": [
+              [2, 47, 16, 16, 16, [], 50.935, 0.335, 9.345, 61.505],
+              [3, 57, 26, 26, 27, [27],
+                135.77,
+                0.11,
+                14.075,
+                150.17
+              ],
+              [4, 64, 33, 33, 33, [], 48.545, 0.2, 5.235, 54.175],
+              [5, 71, 40, 40, 40, [], 46.51, 0.58, 21.605, 68.725],
+              [6, 74, 43, 43, 43, [], 181.135, 4.04, 65.54, 246.525]
+            ]
+          }
+        },
+        {
+          "label": "quiet3",
+          "report": "b977a3a24ec62969b69f6ad1be4c37066128661a608b767f04a2bd29e3994e30",
+          "elapsedMs": 16188.807,
+          "cpuMicros": 42012004,
+          "leases": {
+            "allPeak": 0,
+            "fieldPeak": 0,
+            "allSeconds": 0,
+            "fieldSeconds": 0
+          },
+          "cold": {
+            "firstFrameMs": 3790.695,
+            "interactiveMs": 3820.48,
+            "workerBootMs": 1772.9,
+            "firstFrame": 3,
+            "pageOffset": 0,
+            "actions": [
+              [2, 16, 16, 16, 16, [], 83.675, 1.625, 37.68, 121.6],
+              [3, 26, 26, 26, 26, [], 150.35, 0.135, 6.715, 157.365],
+              [4, 28, 28, 28, 28, [], 38.03, 0.14, 5.98, 44.57],
+              [5, 30, 30, 30, 30, [], 13.065, 0.115, 8.775, 22.635],
+              [6, 32, 32, 32, 32, [], 216.915, 5.735, 146.455, 358.175]
+            ]
+          },
+          "warm": {
+            "firstFrameMs": 1568.51,
+            "interactiveMs": 1570.03,
+            "workerBootMs": 556.325,
+            "firstFrame": 3,
+            "pageOffset": 32,
+            "actions": [
+              [2, 48, 15, 15, 16, [16],
+                48.27,
+                0.34,
+                9.935,
+                58.745
+              ],
+              [3, 55, 23, 23, 23, [], 117.04, 0.23, 17.145, 135.19],
+              [4, 62, 30, 30, 30, [], 50.825, 0.835, 7.98, 59.16],
+              [5, 68, 36, 36, 36, [], 43.94, 0.13, 4.915, 49.68],
+              [6, 75, 43, 43, 43, [], 235.685, 5.225, 58.805, 293.85]
+            ]
+          }
+        }
+      ],
+      "scripts": {
+        "run-preview-startup.py": "7377bc5077317b1e7d34d8ef1ccebdc5ae4d5c029dc3357e0acd750d44843d38",
+        "run-uikit-cli-suite.py": "55e64bbd5c613b0d2d78818163c4d69c5c032f950a657df192777a6e90a8a924",
+        "uikit_viewport.py": "4a12237bb52bd37712ce826bd5c7e926902235f475119c46a41a488bf818f271",
+        "project_sdk.py": "1cfb40271aafff2077c34e0eebfc11eb1d91b164240ce4e1c0e03caf146d96f9",
+        "preview_input_timing.py": "465f5005021d30a8a2a6c8a3235c57370002a27098c6068b9aaddb3a4ce36d4f"
+      }
+    }
+  ],
+  "inputs": {
+    "cavetto-dev": "6667609d78aac61b2624a7e5145e77f74c7eadf4cccf4ed18658a483d879bd8f",
+    "cavetto-web-bridge": "f66768043f020373ec0f73c39085cfca067829fd0a733f554858ac9f10af8713",
+    "uikit-showcase.debug.js": "0f51becdc0b287afd4ffc84ff2878f1180e39c9dc33782a76747d2ebb8320046",
+    "uikit-showcase.debug.js.manifest.json": "d6219eb905b3e9444c97385a5e3e4716614f31c4e278c1f5e30a365f3ee73289",
+    "uikit-showcase.debug.js.map": "e81bc4801125b41f7909d3951d5d97e405c94b09656ff3ac7f0f1be75d26f42c",
+    "cavetto_rune_web_host.js": "d85254e70950ea01ed95d76f267a98b44de8223591f3bdbcd48e8c89ffdc5678",
+    "cavetto_rune_web_host_bg.wasm": "a13fb125e394fcc2594eb5c53d7c1fb67fdeddd0d4c75e1f455f010318c7f7d1",
+    "cavetto_spidermonkey.wasm": "e8d5a16f11a63d8384ee96c5e452c14a82456e7b0d7d88497b74f61f312730ba",
+    "cavetto-board-item-intake.js": "700a41a75b1f1adcf9bdbaf361239dc98cee320d3d3abe7c59638809e8f32608",
+    "cavetto-builtin-access.js": "6730234e7170412a575d17bb3c439df532660253f14bd3f81202a07490466cc0",
+    "cavetto-foundation.js": "3f1de7eb70c91d8d9732f30281d7e2dc70ec6ccafbcb9247b0b8d0c02be18965",
+    "cavetto-local-file.js": "fb6ba70f6577e72c404efe257ac48275bb5966eea7b74bdcce9cb4c4f5bd5a56",
+    "cavetto-spidermonkey.js": "45620c05d3854bde0cd797e2bef9cf401e97f6e5afcec66ba666586c720e13bc",
+    "cavetto-spidermonkey-worker.js": "cc1294d259032e0029397d4f5f44dc6f3aa12af1b850a7d948c12554cd25f061",
+    "cavetto-wasi.js": "85ef91a857897a272c9540096be586a47444a5995994b56349f6b3b27a39d2f4",
+    "cavetto-video.js": "9fbc929a4d63e111213e62b35ea82c3fc0378f737e8f4f80464146e390bc0a02",
+    "cavetto-video-static.js": "a89d6be2297cd51858026da6581c6c427b1d3ffb1331dff1c511cacae99073a0",
+    "cavetto-video-worker.js": "49e7d4adc515db36ce41f75d64ac1303d6798af92ec9d81cf95d276d8f2cfbe5",
+    "cavetto-web-runtime.html": "56c2a272fd6e3f3ab6d12a6e45122690f0f0873c4a2ce81649361a8c312c836c",
+    "cavetto-web-runtime.js": "122c8df7bcb73e9ab4bf1315182b23dc0110dfb4e549ffe7ad6f3a7442436456",
+    "Inter-Regular.ttf": "f9c9b86861308df65b1b245a3680dbfcb26fd5f8d6453e57c8c6f270aa31ceda",
+    "Inter-Medium.ttf": "8c9adf259af2fc4de93fe23f94ff0c131c5a9df2b02cd679f53a789373d8de06",
+    "Inter-SemiBold.ttf": "74721935ac7ddcb741df061737cd319cc9354cec7ed244a3c8fcf4574cd0ec9f",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/bridge.js": "80d2cfde1703143a06abfde2c766dcf37baf9997e2792ee8c4adeffb8230eb95",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas.js": "c10391b933d8edf4530d032f1396087ec720658d849dc7b35dcb4606fa0f3ec3",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas_gl.js": "703771062bae43de01928df0dab83a10c8e41ff062e9bfcfb36d3be3c0d4e738",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/health.js": "dd30341f2c3e253b0c33a09076ea38d8f4f30d391f63bd0715b65a0783cca5e1",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/islands/js_bridge.js": "556c9bbe06a76e70ea0051cf981574b7f3a4b41276a6fc1e59b086c3a1f99341",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/pipelines.js": "e6b6d1e95a21e518702c55f4032074dbfed5261dbb630f0531e3213b3d3aa5db",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/platform.js": "53acf113436cd265c1bdd7a9fbd7fbb805117323d1c24666eea6b6ffbf0c37eb",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/service_worker.js": "cc996eb5f3fd4f7bc5d99c868745e60452e6098a8b86758c0393c1e00258f53f",
+    "pkg/snippets/rune-gpu-4303e599f0048915/src/webgpu/hot.js": "8fe393b5ac46635d8f80b0d4cbbd139264a2bf47cbb00c83a6446d2d9c260dd9",
+    "pkg/snippets/rune-image-290a1f3643548f35/src/from_url.js": "7f764d4c10c3fa0e6e3eda7c4768228c6f0e891f66bb28f011043cb3d0ef93da",
+    "pkg/snippets/rune-text-3b942e9dab7e9790/src/segmenter/web.js": "3f68fdaf656f1a3f4e79cab36ba38bc3d9d78dfddf2a7fb32d2bfb03030873b4",
+    "pkg/snippets/rune-text-fonts-c55f22749241df22/src/fonts/platform_text.js": "c396511bff9301055a3ec4917d5b90c8d1ac9b4748575f5403dbb1a2b225c4b3",
+    "pkg/snippets/rune-text-raster-d0ea3afe13fe1fbc/src/raster/browser_platform.js": "09ab5fef2338b9446b014934129ec6f5aae40efc9f3d669766b97f15e0a9a6f9",
+    "pkg/snippets/rune-window-24441365a5c360a3/inline0.js": "228d96a15a35e3a2a0a4e46ff0db2caf782d507b6649f0026bd1874d4372a4e2"
+  },
+  "browser": "156.0.8078.79"
+}

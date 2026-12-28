@@ -1,0 +1,43 @@
+{
+  "commit": "60b25980e71361a1c6e48ff85df71c946da9a424",
+  "system": "Linux x86_64",
+  "feature": "cavetto-capability-gateway/linux-notifications",
+  "sources": {
+    "Cargo.lock": "78a1ba8088d5fa78a4c78d88905eb752fa8826d2bc878bc8e42974721c6ee219",
+    "crates/cavetto-dev-cli/tests/registry.rs": "be194af68d77b81a824342017e83518d6d108e09976c542e220f1d7a8d3c3b2a"
+  },
+  "binaries": {
+    "registry": "318f7ec7474b0fcdef5add1b64cc9200dcb1a20854f1689f643e78e6f7518bc3",
+    "cli": "1a954351ef5d6a31f8bdc13fab85a21568bbdda33c1994954174ad9a84ab12ec",
+    "dunst": "f6a15fe40a99f00473ca90eccec264920a986a67e524415988787755965a8963"
+  },
+  "isolated": {
+    "tests": [
+      "signed_update_consent"
+    ],
+    "outcome": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 2.08s",
+    "sha256": "6224ade2abb9cd9932b2b415b6198de0ccf53498416fa10bc66f2843537bcd94"
+  },
+  "combined": {
+    "tests": [
+      "desktop_invitation_never_overwrites_or_leaks_into_the_store",
+      "discovery_never_displays_explicit_direction_overrides_or_blank_application_names",
+      "failed_redirected_or_substituted_downloads_do_not_touch_user_state",
+      "interrupted_responses_identify_the_operation_without_printing_remote_content",
+      "invitation_is_private_read_only_and_bound_to_one_listener",
+      "publish_conflict_preserves_the_signed_release_across_restart",
+      "publish_rejections_discard_private_response_details",
+      "publish_retry_after_directory_sync_failure_recovers_one_signed_object",
+      "server_authenticates_bytes_and_never_replaces_an_immutable_version",
+      "service_rejects_readable_secrets_and_preserves_foreign_ready_files",
+      "service_requires_local_separate_credentials_and_rejects_incomplete_uploads",
+      "shutdown_preserves_byte_identical_replacements_of_both_publications",
+      "shutdown_preserves_recreated_publication_and_retires_only_its_peer",
+      "signed_update_consent",
+      "signed_update_consent_with_synthetic_support",
+      "trusted_publish_discover_download_install_and_recover_across_service_restart"
+    ],
+    "outcome": "test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.75s",
+    "sha256": "382aa79db66491b7b3125924eeec996368b7acd95cc49b6bdda80555de0d4944"
+  }
+}
