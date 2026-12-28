@@ -140,33 +140,89 @@ class StartupReportTests(unittest.TestCase):
         self.assertIsNone(last["browserTiming"])
         self.assertEqual([a["browserTiming"]["pageFrameOffset"] for a in report["actions"][:-1]], [24] * 4)
 
-    def check_five_commands(self, offset, before, frames, *, in_flight=None):
+    def command_series(self, offset, before, frames, *, in_flight=None, start=1):
         startup = preview.startup
         initial = dict(preview.StartupEvidenceTests.state(scrollMeasurement=dict(version=1, frame=3), framesPainted=3),
-                       inputMarks=[1], generation=1, frameSeq=offset + 3)
+                       inputMarks=[1], generation=1, frameSeq=offset + 3, sceneRevision=start)
         assets = [dict(path=path, start=1, end=3, bytes=1) for path in (
             "/bridge/source", "/pkg/cavetto_rune_web_host_bg.wasm", "/pkg/cavetto_spidermonkey.wasm")]
-        final = dict(initial, inputMarks=[1], frameSeq=offset + frames[-1], sceneRevision=6,
+        final = dict(initial, inputMarks=[1], frameSeq=offset + frames[-1], sceneRevision=start + 5,
                      browserReports=dict(initial["browserReports"], scrollMeasurement=dict(version=1, frame=frames[-1]),
                                          framesPainted=frames[-1]))
         replies = [None]
         for i, name in enumerate(startup.INPUTS):
             stamp = 100 * (i + 1)
+            revision = start + i + 1
             final["inputMarks"].append(dict(
-                pageBootId="new", generation=1, beforeFrame=before[i], beforeRevision=i + 1,
+                pageBootId="new", generation=1, beforeFrame=before[i], beforeRevision=revision - 1,
                 received=stamp, dispatch=stamp + 1, dispatched=stamp + 9,
-                commit=dict(start=stamp + 2, end=stamp + 6, draw=stamp + 17, revision=i + 2, frame=frames[i]),
-                revision=i + 2, observedFrame=frames[i], acknowledgedFrame=frames[i], frame=frames[i],
+                commit=dict(start=stamp + 2, end=stamp + 6, draw=stamp + 17, revision=revision, frame=frames[i]),
+                revision=revision, observedFrame=frames[i], acknowledgedFrame=frames[i], frame=frames[i],
             ))
             receipt_frame = frames[i]
             if i == 0 and in_flight is not None:
                 receipt_frame = final["inputMarks"][-1]["frame"] = in_flight
-                final["inputMarks"].append(dict(forInput=1, pageBootId="new", generation=1, revision=2, frame=in_flight))
+                final["inputMarks"].append(dict(forInput=1, pageBootId="new", generation=1, revision=revision, frame=in_flight))
             outcome = dict(route="host_input", eventDispatched=True, listenerInvoked=True, routedPublicId=name,
-                           sceneRevision=i + 2, frameId=f"web-frame-{offset + receipt_frame}", frameChanged=True)
-            proof = dict(status="complete", scene_revision=i + 2, frame_id=outcome["frameId"])
+                           sceneRevision=revision, frameId=f"web-frame-{offset + receipt_frame}", frameChanged=True)
+            proof = dict(status="complete", scene_revision=revision, frame_id=outcome["frameId"])
             replies.append(dict(data=dict(outcome=outcome, receipt=dict(stages=dict(
                 LayoutComplete=proof, FrameComplete=proof)))))
+        return initial, assets, final, replies
+
+    def test_slider_must_advance_beyond_the_interactive_scene(self):
+        for timed, pending in ((False, False), (True, False), (True, True)):
+            for stale in (True, False):
+                with self.subTest(timed=timed, pending=pending, stale=stale):
+                    self.check_slider(timed, pending, stale)
+
+    def check_slider(self, timed, pending, stale):
+        startup = preview.startup
+        initial, assets, final, replies = self.command_series(
+            24, [3, 5, 6, 7, 8], [4, 6, 7, 8, 9], start=1 if stale else 2)
+        # The first content was revision 1. By the time input is possible it is 2.
+        initial["sceneRevision"] = 2
+        sample = final["inputMarks"][1]
+        sample["beforeRevision"] = 2
+        if stale or pending:
+            del sample["commit"]
+        if pending:
+            sample.update(observedFrame=3, acknowledgedFrame=3, frame=3)
+            action = replies[1]["data"]
+            action["outcome"].update(frameChanged=False, frameId="web-frame-27")
+            for stage in action["receipt"]["stages"].values():
+                stage.update(status="pending", frame_id=None)
+            paint = dict(backend="rune", generation=1, revision=sample["revision"], drawn_frames=5)
+            replies.insert(2, dict(data=paint))
+        if not timed:
+            for state in (initial, final):
+                state["inputMarks"] = []
+                del state["browserReports"]["scrollMeasurement"]
+        page, report = unittest.mock.Mock(), {}
+        page.evaluate.side_effect = [initial, assets, final]
+        panel = {"observedRevision": final["sceneRevision"]}
+        with patch.object(startup.suite, "run_cli", side_effect=replies) as cli, \
+                patch.object(startup.suite, "wait_bounds", return_value=panel), \
+                patch.object(startup.suite, "query_node", return_value={"value": 70}):
+            if stale:
+                with self.assertRaisesRegex(AssertionError, "showcase-slider-inc"):
+                    startup.measure(page, None, None, "old", report, float("inf"))
+                self.assertEqual(report["stage"], "showcase-slider-inc")
+                self.assertEqual(len(report["actions"]), 1)
+                self.assertEqual(cli.call_count, 3 if pending else 2)
+            else:
+                startup.measure(page, None, None, "old", report, float("inf"))
+                self.assertEqual(len(report["actions"]), 5)
+                self.assertEqual("browserTiming" in report["actions"][0], timed)
+        event = report["actions"][0]
+        self.assertEqual(event["frameReceipt"]["scene_revision"], sample["revision"])
+        if pending:
+            self.assertEqual(event["frameReceipt"]["status"], "pending")
+            self.assertEqual(event["paint"], paint)
+
+    def check_five_commands(self, offset, before, frames, *, in_flight=None):
+        startup = preview.startup
+        initial, assets, final, replies = self.command_series(offset, before, frames, in_flight=in_flight)
         for old in (True, False):
             final["inputMarks"][-1]["pageBootId"] = "private-old-page" if old else "new"
             page, report = unittest.mock.Mock(), {}

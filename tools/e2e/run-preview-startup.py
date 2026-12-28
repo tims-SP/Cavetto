@@ -71,6 +71,12 @@ def measure(page, ready, cli, previous, report, deadline):
     report["firstContentFrame"] = {k: first[k] for k in ("frameSeq", "revision")}
     if first.get("renderer") in ("cpu", "webgpu"):
         report["firstContentFrame"]["renderer"] = first["renderer"]
+    # Startup may advance after the page-local first content frame.
+    # The interactive state and CLI both use the cumulative bridge counter.
+    offset = page_offset(initial)
+    frame, revision = initial["frameSeq"], initial["sceneRevision"]
+    require(type(frame) is int and frame >= first["frameSeq"] + offset
+            and type(revision) is int and revision >= first["revision"], "Invalid first interactive frame or revision")
     timings = {k: v for k, v in data["spiderMonkeyBoot"].items() if k in BOOT_TIMES}
     require(all(type(ms) in (int, float) and math.isfinite(ms) and ms >= 0 for ms in timings.values()),
             "Invalid Worker startup timing")
@@ -94,8 +100,6 @@ def measure(page, ready, cli, previous, report, deadline):
     suite.wait_bounds(cli, ready, "uikit-showcase-root")
     suite.run_cli(cli, ready, "acquire", "--role", "controller")
     report["actions"] = []
-    offset = page_offset(initial)
-    frame, revision = first["frameSeq"] + offset, first["revision"]
     for name in INPUTS:
         report["stage"] = name
         suite.wait_bounds(cli, ready, name)

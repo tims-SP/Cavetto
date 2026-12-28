@@ -161,6 +161,17 @@ class StartupEvidenceTests(unittest.TestCase):
                     startup.measure(page, None, None, "old", {}, float("inf"))
                 page.evaluate.assert_called_once()
 
+    def test_interactive_frame_and_revision_must_be_integers_at_least_as_new_as_content(self):
+        for frame, revision in ((3, 1), (3, 2.0), (3, True), (3, "2"), (1, 2), (2.0, 2)):
+            page, report = Mock(), {}
+            state = self.state(firstContentFrame={"frameSeq": 2, "revision": 2})
+            page.evaluate.side_effect = [dict(state, frameSeq=frame, sceneRevision=revision), []]
+            with self.subTest(frame=frame, revision=revision):
+                with self.assertRaisesRegex(AssertionError, "interactive"):
+                    startup.measure(page, None, None, None, report, float("inf"))
+                self.assertEqual(report["stage"], "first interactive frame")
+                page.evaluate.assert_called_once()
+
     def test_state_request_cannot_outlive_boot_deadline(self):
         clock = SimpleNamespace(now=119.5)
         page, report = Mock(), {}
@@ -202,14 +213,17 @@ class StartupEvidenceTests(unittest.TestCase):
     def test_slider_and_panel_each_require_a_new_confirmed_frame_and_revision(self):
         assets = [dict(path=path, start=1, end=3, bytes=1) for path in (
             "/bridge/source", "/pkg/cavetto_rune_web_host_bg.wasm", "/pkg/cavetto_spidermonkey.wasm")]
-        for index, stale in ((0, "frame"), (0, "revision"), (4, "frame"), (4, "revision"),
-                             (2, "revision"), (4, "pending")):
+        for index, stale in ((0, "frame"), (0, "reload"), (0, "revision"), (4, "frame"),
+                             (4, "revision"), (2, "revision"), (4, "pending")):
             page, report = Mock(), {}
-            page.evaluate.side_effect = [self.state(), assets, self.state()]
+            offset = 24 if stale == "reload" else 0
+            boot = self.state()
+            boot["frameSeq"] += offset
+            page.evaluate.side_effect = [boot, assets, self.state()]
             calls = [None]  # Acquire the controller before sending input.
             for i, name in enumerate(startup.INPUTS):
                 pending = i == index and stale == "pending"
-                frame = i + 3 - int(i == index and stale in ("frame", "pending"))
+                frame = offset + i + 4 - int(i == index and stale in ("frame", "reload", "pending"))
                 revision = i + 2 - int(i == index and stale == "revision")
                 outcome = dict(route="host_input", eventDispatched=True, listenerInvoked=True,
                                routedPublicId=name, sceneRevision=revision, frameId=f"web-frame-{frame}",
@@ -219,7 +233,7 @@ class StartupEvidenceTests(unittest.TestCase):
                 stages = dict(LayoutComplete=receipt, FrameComplete=receipt)
                 calls.append(dict(data=dict(outcome=outcome, receipt=dict(stages=stages))))
                 if pending:
-                    calls.append(dict(data=dict(backend="rune", generation=1, revision=revision, drawn_frames=7)))
+                    calls.append(dict(data=dict(backend="rune", generation=1, revision=revision, drawn_frames=8)))
             with self.subTest(index=index, stale=stale), \
                     patch.object(startup.suite, "wait_bounds", return_value={"observedRevision": revision}), \
                     patch.object(startup.suite, "query_node", return_value={"value": 70}), \
@@ -241,10 +255,10 @@ class StartupEvidenceTests(unittest.TestCase):
             page.evaluate.side_effect = [self.state("old"), boot, assets, self.state(last)]
             suite.run_cli.side_effect = [None] + [
                 dict(data=dict(outcome=dict(route="host_input", eventDispatched=True, listenerInvoked=True,
-                                            routedPublicId=name, sceneRevision=i, frameId=f"web-frame-{i}",
+                                            routedPublicId=name, sceneRevision=i, frameId=f"web-frame-{i + 1}",
                                             frameChanged=True), receipt=dict(stages=[])))
                 for i, name in enumerate(startup.INPUTS, 3)]
-            suite.uikit_frame.side_effect = range(3, 8)
+            suite.uikit_frame.side_effect = range(4, 9)
             suite.query_node.return_value = {"value": 70}
             suite.wait_bounds.return_value = {"observedRevision": 7}
             with self.subTest(last=last), patch.object(startup, "suite", suite):
