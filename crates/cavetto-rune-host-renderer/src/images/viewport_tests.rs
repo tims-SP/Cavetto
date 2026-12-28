@@ -238,6 +238,145 @@ fn invalid_sources_cannot_exhaust_the_raster_slots() {
     assert!(images.entries.borrow().len() <= MAX_IMAGES);
 }
 
+fn header_only_png(side: u32) -> String {
+    // The PNG signature and complete IHDR satisfy Rune's bounds probe.
+    // There is no IDAT, so the actual decoder must report an error.
+    let png = decode_uri(&row_source(0, side)).unwrap().encoded;
+    let src = format!("data:image/png;base64,{}", STANDARD.encode(&png[..33]));
+    assert_eq!(decode_uri(&src).unwrap().size, [side, side]);
+    src
+}
+
+fn failed_gallery(count: usize) -> (Scene, Images, u64) {
+    let first_bad = 3 + MAX_IMAGES as u64 - 1;
+    let target = first_bad + count as u64;
+    let mut scene = gallery(MAX_IMAGES + count + 1, 2);
+    let invalid = header_only_png(2);
+    let changes = (first_bad..target)
+        .map(|id| json!(["attr", id, "src", invalid]))
+        .collect::<Vec<_>>();
+    scene.apply_batch(&changes).unwrap();
+    let mut images = Images::new(Arc::new(|| {}));
+    for id in 3..first_bad {
+        assert!(images.get(&scene, scene.node(id).unwrap()).is_some());
+    }
+    images.settle_offscreen();
+    assert!(images.completed());
+    let (bad, _) = images.get(&scene, scene.node(first_bad).unwrap()).unwrap();
+    for id in first_bad + 1..=target {
+        assert!(images.get(&scene, scene.node(id).unwrap()).is_none());
+    }
+    images.drawn(&scene, 3..=target);
+    assert!(bad.wait().is_err());
+    assert!(images.completed());
+    (scene, images, target)
+}
+
+fn settle_visible(images: &mut Images, scene: &Scene, ids: impl Iterator<Item = u64> + Clone) {
+    for _ in 0..=2 * ids.clone().count() + 2 {
+        for id in ids.clone() {
+            drop(images.get(scene, scene.node(id).unwrap()));
+        }
+        images.drawn(scene, ids.clone());
+        images.settle_offscreen();
+        let entries = images.entries.borrow();
+        assert!(entries.len() <= MAX_IMAGES);
+        assert!(entries.values().map(|e| e.bytes).sum::<usize>() <= MAX_BYTES * 2);
+        assert!(entries.values().map(|e| e.pixels).sum::<u64>() <= MAX_PIXELS * 2);
+        assert!(images.priority.borrow().len() <= MAX_IMAGES);
+        drop(entries);
+        if !images.completed() {
+            return;
+        }
+    }
+    panic!("visible decoder failures kept the cache awake");
+}
+
+#[test]
+fn delayed_decode_failures_cannot_starve_a_visible_raster() {
+    for count in [2, MAX_IMAGES + 1] {
+        let (scene, mut images, target) = failed_gallery(count);
+        settle_visible(&mut images, &scene, 3..=target);
+        let entries = images.entries.borrow();
+        assert_eq!(entries.len(), MAX_IMAGES);
+        assert!(entries[&target].raster.as_ref().unwrap().0.is_ready());
+        assert!((3..3 + MAX_IMAGES as u64 - 1).all(|id| entries.contains_key(&id)));
+        drop(entries);
+        images.drawn(&scene, 3..=target);
+        assert!(!images.completed(), "a full successful layout must settle");
+    }
+}
+
+#[test]
+fn a_rejected_decode_releases_its_pixel_budget_for_the_following_row() {
+    let resident = row_source(7, 512);
+    let first_bad = 3 + MAX_PIXELS * 2 / (512 * 512) - 1;
+    let target = first_bad + 2;
+    let mut scene = gallery((target - 2) as usize, 2);
+    let mut changes = (3..first_bad)
+        .map(|id| json!(["attr", id, "src", resident]))
+        .collect::<Vec<_>>();
+    changes.extend([
+        json!(["attr", first_bad, "src", header_only_png(512)]),
+        json!(["attr", first_bad + 1, "src", header_only_png(511)]),
+        // The second header leaves only 1023 pixels until its decode fails.
+        json!(["attr", target, "src", row_source(9, 32)]),
+    ]);
+    scene.apply_batch(&changes).unwrap();
+    let mut images = Images::new(Arc::new(|| {}));
+    settle_visible(&mut images, &scene, 3..=target);
+    assert_eq!(
+        images.entries.borrow()[&target].raster.as_ref().unwrap().1,
+        [32, 32]
+    );
+}
+
+#[test]
+fn a_generation_change_drops_the_in_progress_recovery() {
+    let (scene, mut images, target) = failed_gallery(2);
+    images.drawn(&scene, 3..=target);
+    images.sync(&scene, true);
+    assert!(images.priority.borrow().is_empty());
+    assert!(!images.completed());
+    assert!(images.get(&scene, scene.node(target).unwrap()).is_some());
+}
+
+#[test]
+fn exhausted_failures_settle_and_release_the_slot_when_the_view_changes() {
+    let (mut scene, mut images, target) = failed_gallery(MAX_IMAGES + 1);
+    settle_visible(&mut images, &scene, 3..target);
+    // An unrelated repaint of the same failures must not restart the pass.
+    for id in 3..target {
+        drop(images.get(&scene, scene.node(id).unwrap()));
+    }
+    images.drawn(&scene, 3..target);
+    images.settle_offscreen();
+    assert!(!images.completed());
+    // No successful resident leaves. A new leading row can still claim the slot.
+    settle_visible(
+        &mut images,
+        &scene,
+        std::iter::once(target).chain(3..target),
+    );
+    assert!(images.entries.borrow()[&target].raster.is_some());
+    settle_visible(&mut images, &scene, 3..target);
+    assert!(!images.entries.borrow().contains_key(&target));
+    let fixed = 3 + MAX_IMAGES as u64 - 1;
+    scene
+        .apply_batch(&[json!(["attr", fixed, "src", row_source(11, 3)])])
+        .unwrap();
+    images.sync(&scene, false);
+    settle_visible(&mut images, &scene, 3..target);
+    assert_eq!(
+        images.entries.borrow()[&fixed].raster.as_ref().unwrap().1,
+        [3, 3]
+    );
+    images.sync(&scene, true);
+    assert!(images.entries.borrow().is_empty());
+    assert!(images.priority.borrow().is_empty());
+    assert!(images.get(&scene, scene.node(target).unwrap()).is_some());
+}
+
 #[test]
 fn a_full_batch_of_bad_visible_sources_cannot_block_a_later_raster() {
     let first = 3;
@@ -427,6 +566,44 @@ fn clipped_siblings_do_not_starve_a_visible_snapshot() {
     let (_, _, pixels) =
         futures_lite::future::block_on(rune::image::decode_rgba_scaled(png, 160, LIMITS)).unwrap();
     assert_eq!(pixel(&pixels), &[234, 18, 0, 255]);
+}
+
+#[test]
+fn snapshot_waits_for_a_visible_replacement_after_a_decode_error() {
+    let mut batch = vec![
+        json!(["create", 1, "fragment", "", ""]),
+        json!(["create", 2, "element", "panel", ""]),
+        json!(["attr", 2, "width", 160]),
+        json!(["attr", 2, "height", 112]),
+        json!(["insert", 1, 2, null]),
+    ];
+    let good = row_source(12, 2);
+    let bad = header_only_png(2);
+    for i in 0..=MAX_IMAGES + 1 {
+        let id = i + 3;
+        let last = i == MAX_IMAGES + 1;
+        let src = if i < MAX_IMAGES - 1 || last {
+            &good
+        } else {
+            &bad
+        };
+        batch.extend([
+            json!(["create", id, "element", "image", ""]),
+            json!(["attr", id, "src", src]),
+            json!(["attr", id, "position", "absolute"]),
+            json!(["attr", id, "top", if last { 0 } else { i / 32 * 4 }]),
+            json!(["attr", id, "left", if last { 0 } else { 32 + i % 32 * 4 }]),
+            json!(["attr", id, "height", if last { 24 } else { 4 }]),
+            json!(["attr", id, "width", if last { 24 } else { 4 }]),
+            json!(["insert", 2, id, null]),
+        ]);
+    }
+    let mut scene = Scene::default();
+    scene.apply_batch(&batch).unwrap();
+    let png = capture::render(&scene, 160, 112, 1.).unwrap();
+    let (_, _, pixels) =
+        futures_lite::future::block_on(rune::image::decode_rgba_scaled(png, 160, LIMITS)).unwrap();
+    assert_eq!(pixel(&pixels), &[234, 18, 12, 255]);
 }
 
 #[test]

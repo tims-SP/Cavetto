@@ -10,7 +10,8 @@ use rune::{
 };
 use std::{
     cell::{Cell, RefCell},
-    collections::{BTreeMap, BTreeSet},
+    collections::{hash_map::DefaultHasher, BTreeMap, BTreeSet},
+    hash::{Hash, Hasher},
     sync::Arc,
 };
 
@@ -28,6 +29,12 @@ const LIMITS: ImageLimits = ImageLimits::new()
 struct Raster {
     encoded: Vec<u8>,
     size: [u32; 2],
+}
+
+impl Raster {
+    fn pixels(&self) -> u64 {
+        u64::from(self.size[0]) * u64::from(self.size[1])
+    }
 }
 
 fn decode_uri(uri: &str) -> Option<Raster> {
@@ -81,6 +88,14 @@ struct Entry {
     pending: bool,
 }
 
+// After an asynchronous failure the next raster can displace its negative
+// entry. Remember how far this layout got, not an unbounded list of failures.
+#[derive(Clone, Copy, Default)]
+struct Recovery {
+    layout: u64,
+    next: usize,
+}
+
 /// Only retain sources encountered while rendering, never scan a virtual
 /// list for unopened images. Reserve aggregate space before enqueuing work.
 pub(super) struct Images {
@@ -88,6 +103,7 @@ pub(super) struct Images {
     wake: Waker,
     constrained: Cell<bool>,
     priority: RefCell<BTreeSet<u64>>,
+    recovery: Cell<Option<Recovery>>,
     retry: Cell<bool>,
     entries: RefCell<BTreeMap<u64, Entry>>,
 }
@@ -99,6 +115,7 @@ impl Images {
             wake,
             constrained: Cell::new(false),
             priority: RefCell::default(),
+            recovery: Cell::new(None),
             retry: Cell::new(false),
             entries: RefCell::default(),
         }
@@ -107,6 +124,7 @@ impl Images {
     pub fn sync(&mut self, scene: &Scene, reset: bool) {
         if reset {
             self.constrained.set(false);
+            self.recovery.set(None);
         }
         // A row can unmount between layout and the requested repaint.
         // Do not block returning rows on a reservation nobody can claim.
@@ -141,6 +159,10 @@ impl Images {
                     entry.raster = None;
                     entry.bytes = 0;
                     entry.pixels = 0;
+                    if self.constrained.get() && self.recovery.get().is_none() {
+                        self.recovery.set(Some(Recovery::default()));
+                        self.priority.get_mut().clear();
+                    }
                 } else if !image.is_ready() {
                     continue;
                 }
@@ -206,6 +228,7 @@ impl Images {
             // A clipped miss can put the view under pressure without
             // leaving a visible hole. Reclaim once, then allow prefetch.
             self.constrained.set(false);
+            self.recovery.set(None);
             priority.clear();
             self.retry.set(false);
             return;
@@ -213,43 +236,72 @@ impl Images {
         // A frame at the hard limit must settle, even if its visible images
         // alone exceed that limit. Retry after releasing actual residents or
         // changing the batch of missing rows on a fast scroll reversal.
-        if !can_release && priority.is_empty() {
+        let mut recovery = self.recovery.get();
+        if let Some(scan) = &mut recovery {
+            // A scroll can change just the missing rows. A source replacement
+            // can keep the same ID but changes the immutable Scene node.
+            let mut layout = DefaultHasher::new();
+            for id in visible.clone().filter(|&id| is_image(scene, id)) {
+                id.hash(&mut layout);
+                Arc::as_ptr(&scene.nodes()[&id]).hash(&mut layout);
+            }
+            let layout = layout.finish();
+            if scan.layout != layout {
+                *scan = Recovery { layout, next: 0 };
+                self.recovery.set(recovery);
+                priority.clear();
+            } else if !priority.is_subset(&keep) {
+                // The reserved repaint hasn't consumed its candidates yet.
+                return;
+            }
+            // Don't skip a row that would fit once a pending decode fails.
+            if entries.values().any(|entry| entry.pending) {
+                return;
+            }
+        } else if !can_release && priority.is_empty() {
             return;
         }
         // Count all visible residents before probing overflow.
         // Negative entries can yield their slots to valid visible images.
         let slots = MAX_IMAGES - entries.values().filter(|e| e.raster.is_some()).count();
         if slots == 0 {
+            self.recovery.set(None);
             priority.clear();
             self.retry.set(false);
             return;
         }
-        if missing.len() == MAX_IMAGES {
+        if missing.len() == MAX_IMAGES || recovery.is_some() {
             // The bounded prefix can consist entirely of oversized sources.
             // Revisit only this layout, stopping as soon as its budget is full.
             let mut bytes = MAX_BYTES * 2 - entries.values().map(|e| e.bytes).sum::<usize>();
             let mut pixels = MAX_PIXELS * 2 - entries.values().map(|e| e.pixels).sum::<u64>();
             missing.clear();
-            for id in visible {
+            let mut next = recovery.map_or(0, |scan| scan.next);
+            for id in visible.filter(|&id| is_image(scene, id)).skip(next) {
                 if missing.len() == slots || bytes == 0 || pixels == 0 {
                     break;
                 }
-                if keep.contains(&id) || missing.contains(&id) || !is_image(scene, id) {
+                if keep.contains(&id) || missing.contains(&id) {
+                    next += 1;
                     continue;
                 }
-                let Some(raster) = scene
+                if let Some(raster) = scene
                     .node(id)
                     .and_then(|node| decode_with_budget(source(node), bytes))
-                else {
-                    continue;
-                };
-                let [w, h] = raster.size;
-                let cost = u64::from(w) * u64::from(h);
-                if cost <= pixels {
+                    .filter(|r| r.pixels() <= pixels)
+                {
                     missing.insert(id);
                     bytes -= raster.encoded.len();
-                    pixels -= cost;
+                    pixels -= raster.pixels();
+                } else if recovery.is_some() && !missing.is_empty() {
+                    // The preceding reservations may still fail. Recheck
+                    // this candidate with their final byte and pixel cost.
+                    break;
                 }
+                next += 1;
+            }
+            if let Some(scan) = recovery {
+                self.recovery.set(Some(Recovery { next, ..scan }));
             }
             if missing.is_empty() {
                 priority.clear();
@@ -274,7 +326,7 @@ impl Images {
             return entry.raster.clone();
         }
         let priority = self.priority.borrow();
-        if !priority.is_empty() && !priority.contains(&node.id) {
+        if (self.recovery.get().is_some() || !priority.is_empty()) && !priority.contains(&node.id) {
             return None;
         }
         // Invalid sources also cache a negative result to avoid re-parsing
@@ -298,9 +350,9 @@ impl Images {
             raster: None,
             pending: false,
         };
-        if let Some(Raster { encoded, size }) = decode_uri(source(node)) {
-            let bytes = encoded.len();
-            let pixels = u64::from(size[0]) * u64::from(size[1]);
+        if let Some(raster) = decode_uri(source(node)) {
+            let bytes = raster.encoded.len();
+            let pixels = raster.pixels();
             if entries.values().map(|e| e.bytes).sum::<usize>() + bytes > MAX_BYTES * 2
                 || entries.values().map(|e| e.pixels).sum::<u64>() + pixels > MAX_PIXELS * 2
             {
@@ -309,7 +361,10 @@ impl Images {
             }
             entry.bytes = bytes;
             entry.pixels = pixels;
-            entry.raster = Some((self.cache.load_with_limits(encoded, LIMITS), size));
+            entry.raster = Some((
+                self.cache.load_with_limits(raster.encoded, LIMITS),
+                raster.size,
+            ));
             entry.pending = true;
         }
         if let Some(id) = replace {
