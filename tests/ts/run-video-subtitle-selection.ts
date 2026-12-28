@@ -294,3 +294,30 @@ for (const update of ["show", "queue"] as const) {
   tracks.click("video-subtitle", load("c.vtt"));
 }
 console.log("VIDEO_ROW_TARGET_OK");
+
+// Returning to the same movie restores the file preference, not the retired
+// buttons. Exercise the actual numeric listener path used by the host.
+for (const playing of [false, true]) {
+  const player = open();
+  player.show(a.id);
+  player.click("caption-pick-1");
+  const state = { ...loaded, playing, playback: "browser" };
+  const toggle = playing ? "video-pause" : "video-play";
+  player.show(a.id, state);
+  const retired = [toggle, "video-back", "video-forward", "video-subtitle",
+    "video-clear-subtitle", "video-caption-next", "caption-pick-0"]
+    .map(id => [id, player.node(id)] as const);
+  player.show(b.id, state);
+  player.show(a.id, state);
+  for (const [id, node] of retired) {
+    assert.notEqual(player.node(id), node, id);
+    player.click(id, null, node);
+  }
+  player.click("video-subtitle", load("b.vtt"));
+  player.click(toggle, { action: playing ? "video_pause" : "video_play" });
+  const back = player.node("video-back");
+  player.queue(a.id, { ...state, position: 12, playlist: [{ ...a }, { ...b }] });
+  player.click("video-back", { action: "video_seek", position: 2 }, back);
+  assert.equal(player.node("video-back"), back);
+}
+console.log("VIDEO_RETURN_TARGET_OK");
