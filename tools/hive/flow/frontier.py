@@ -5,7 +5,7 @@ review or operator) prevents a duplicate but never counts as evidence or approva
 The child consumes one exact certificate, subject to the normal dependency gate.
 """
 from tree_paths import checkout_root, has_workspace, workspace_space
-import json
+import json,time
 from collections import Counter,defaultdict
 from contextlib import ExitStack
 from graph import LIMIT,Halt,identity,I
@@ -14,7 +14,7 @@ from field_intake import make
 from field_suite import CASES
 import rust_cases
 from platform_choice import linux_needed
-from ledger import catalog,snapshot
+from ledger import catalog,lease_state,snapshot
 from agents import git,N
 from investigate import BASE
 from workshop import exclusive
@@ -432,6 +432,20 @@ def interrupted_samples(registry, revision, requested, pending, attached=()):
             raise Halt('changed advisory at platform gap')
         yield name, dict(field=source, name=child, topics=sample.topics)
 
+def fully_leased(c, revision):
+    """A running review still has work to share if a sibling is ready or a lease lapsed."""
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_run'").fetchone():
+        return set()
+    now = time.time()
+    leases = defaultdict(list)
+    for name, until in c.execute("""SELECT n.run,j.until_time FROM job j JOIN flow_node n USING(id)
+            JOIN flow_run r ON r.name=n.run
+            WHERE j.state='running' AND r.state='open' AND r.revision=? AND r.base=?
+            AND NOT EXISTS (SELECT 1 FROM flow_node x JOIN job y USING(id)
+                            WHERE x.run=n.run AND y.state='ready')""", (revision, BASE)):
+        leases[name].append(lease_state(until, now) == 'running')
+    return {name for name, active in leases.items() if all(active)}
+
 def pending_reviews(*, groups, topics=(), include_samples=False, attached=()):
     """Select complete pairs first. Only --auto may also request read-only samples."""
     if type(groups) is not int or not 1 <= groups <= 4:
@@ -455,6 +469,11 @@ def pending_reviews(*, groups, topics=(), include_samples=False, attached=()):
             restoring.append(plan.observation)
     with snapshot(registry.db) as c:
         slots = disk_budget(c, groups, restoring=restoring)['admitted']
+        if include_samples and len(pending) > 1:
+            # Keep creation order within each tier. A busy pair is still a
+            # fallback when no other complete review fits this foreground.
+            busy = fully_leased(c, revision)
+            pending.sort(key=lambda name: name in busy)
     ready, deferred = [], []
     for name in pending:
         if len(ready) == groups:

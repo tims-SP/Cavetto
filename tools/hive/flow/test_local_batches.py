@@ -295,6 +295,94 @@ class LocalBatchTests(TestCase):
                 self.assertTrue(selected['remaining'])
                 self.assertEqual(selected['capacity']['reserved'], 1)
 
+    def test_auto_refill_uses_last_group_for_ready_review_before_fully_leased_peer(self):
+        from capacity import ProviderWindow
+        from field_suite import select
+        from refill import Pipeline
+        from routing import Routing
+        self.rows[:] = [dict(self.rows[0], id=k) for k in ('M1-CJK', 'M1-IMAGE-CACHE', 'M1-INSTALL')]
+        start = self.auto(1, topics=['M1-INSTALL'], apply=True)
+        self.finish_field(start['fields'][0])
+        initial = self.auto(1, propose=True, apply=True)
+        pairs = self.auto(2, attached=initial['names'], apply=True)
+        for field in pairs['fields']:
+            self.finish_field(field)
+        first, second = pairs['reviews']
+        warm = set(pairs['fields'])
+        self.enterContext(patch.object(frontier, 'installed', side_effect=lambda _, name: name in warm))
+        window = ProviderWindow(self.db.parent)
+        def review(name):
+            actions = {'assess': Action(lambda _: Result({}), children=('refute',)),
+                       'refute': Action(lambda _: Result({}))}
+            flow = Flow(self.db, name, self.rev, frontier.BASE, actions, window=window)
+            flow.add([Spec(k, 'assess', {'case': k}) for k in select(self.registry.load(name).topics)])
+            return flow
+        review(initial['names'][0]).run()
+        owner, ready = review(first), review(second)
+        before = self.registry.pending()
+        self.assertEqual(before, [first, second])
+        lease = owner.claim()
+        self.assertEqual(set(owner.states().values()), {'running'})
+        self.assertEqual(set(ready.states().values()), {'ready'})
+        self.assertEqual(frontier.pending_reviews(groups=1)['reviews'], [first])
+        self.assertEqual(self.auto(1, topics=['M1-CJK'])['names'], [first])
+        self.assertEqual(self.auto(1, attached=[second])['names'], [first])
+        self.assertEqual(self.auto(1, propose=True)['names'], [second])
+        warm.remove(pairs['fields'][1])
+        with patch.object(frontier, 'workspace_space', return_value=0):
+            cold = self.auto(1)
+            self.assertEqual(cold['names'], [first])
+            self.assertEqual(cold['deferred_space'], [second])
+        warm.add(pairs['fields'][1])
+        # The first review becomes actionable again when it asks for a challenge.
+        self.assertTrue(owner.finish(lease, Result({}, children=[Spec('check', 'refute')])))
+        self.assertEqual(self.auto(1)['names'], [first])
+        challenge = owner.claim()
+        self.assertEqual(set(owner.states().values()), {'waiting', 'running'})
+        router = Pipeline(Routing(), 1, 1, [], initial, workers=LIMIT, automatic=True, propose=True)
+        with patch('refill.git', side_effect=self.git):
+            def tick():
+                return router.run(self.registry, initial['names'], {}, discover=False, local_only=False)
+            self.assertEqual(tick(), ((second,), {}))
+            self.assertEqual(tick(), ((), {}))
+        self.assertEqual((router.status, router.remaining), ('limit', 0))
+        self.assertEqual(router.reports[0]['added'], [])
+        self.assertEqual(self.registry.pending(), before)
+        self.assertTrue(owner.current(challenge[0].key, challenge[-1]))
+        # Selection grants no leases. The existing group still owns its slot.
+        busy = Flow(self.db, 'other', self.rev, frontier.BASE,
+                    {'busy': Action(lambda _: Result({}))}, window=window)
+        busy.add([Spec(f'work-{i}', 'busy') for i in range(LIMIT)])
+        held = busy.claim_many(LIMIT)
+        self.assertEqual(len(held), LIMIT-1)
+        self.assertIsNone(ready.claim())
+        self.assertTrue(busy.finish(held[0], Result({})))
+        ready.run()
+        self.assertEqual(self.auto(1)['names'], [first])
+
+    def test_auto_keeps_order_for_partial_or_expired_review_leases(self):
+        from capacity import ProviderWindow
+        from field_suite import select
+        pairs = self.auto(2, apply=True)
+        for field in pairs['fields']:
+            self.finish_field(field)
+        first, second = pairs['reviews']
+        pool = Flow(self.db, first, self.rev, frontier.BASE,
+                    {'assess': Action(lambda _: Result({}))}, window=ProviderWindow(self.db.parent))
+        cases = select(self.registry.load(first).topics)
+        pool.add([Spec(k, 'assess', {'case': k}) for k in cases])
+        lease = pool.claim()
+        self.assertEqual(set(pool.states().values()), {'ready', 'running'})
+        self.assertEqual(self.auto(1)['names'], [first])
+        pool.claim_many(LIMIT)
+        self.assertEqual(set(pool.states().values()), {'running'})
+        self.assertEqual(self.auto(2)['names'], [second, first])
+        for until in (0, None):
+            with pool.transaction() as c:
+                c.execute('UPDATE job SET until_time=? WHERE id=?', (until, lease[0].key))
+            self.assertEqual(self.auto(2)['names'], [first, second])
+            self.assertEqual(set(pool.states().values()), {'running'})
+
     def test_large_detached_review_can_reconnect_without_opening_another_group(self):
         from capacity import ProviderWindow
         from field_suite import select
