@@ -36,11 +36,18 @@ export function staticDecoder(canvas, sink) {
   const frames = [], sound = [], scheduled = new Set();
   let epoch = 0, received = false, done = false, reading = false, closed = false;
   let paused = false, pendingFrame = false, anchor, cursor = 0, duration = -1, raf, bufferingAt;
-  let bytes = 0, soundBytes = 0, soundUntil = 0, hasAudio = false, lastVideo = -1;
+  let bytes = 0, soundBytes = 0, soundUntil = 0, hasAudio = false, frameEnd;
   let decoded = 0, presented = 0, dropped = 0, samples = 0, peak = 0;
   const clock = () => audio?.currentTime ?? performance.now() / 1000;
   const mediaTime = () => !anchor || paused ? cursor :
     Math.max(cursor, Math.round(anchor.pts + (clock() - anchor.at) * US));
+
+  function confirmedTime() {
+    // The audio clock can outlive the picture. A resume must still land
+    // inside a decoded frame. Older reactors only give us the next PTS.
+    const end = frameEnd ?? frames[0]?.pts ?? (done && !hasAudio ? duration : cursor);
+    return Math.max(cursor, Math.min(mediaTime(), end - 1, duration > 0 ? duration - 1 : Infinity));
+  }
 
   function pull() {
     if (reading || closed || done || !received || (paused && (!pendingFrame || frames.length)) ||
@@ -65,7 +72,7 @@ export function staticDecoder(canvas, sink) {
     anchor = null;
     bufferingAt = null;
     frames.length = sound.length = 0;
-    lastVideo = -1;
+    frameEnd = undefined;
     bytes = soundBytes = 0;
     done = reading = false;
     pendingFrame = true;
@@ -108,7 +115,7 @@ export function staticDecoder(canvas, sink) {
     }
     ctx.putImageData(new ImageData(new Uint8ClampedArray(frame.bytes), width, height), 0, 0);
     cursor = pts;
-    lastVideo = pts;
+    frameEnd = frame.end;
     pendingFrame = false;
     presented++;
     sink.frame(pts);
@@ -154,10 +161,15 @@ export function staticDecoder(canvas, sink) {
           meter.getFloatTimeDomainData(levels);
           for (const level of levels) peak = Math.max(peak, Math.abs(level));
         }
-        // A silent final frame can hold for the entire remaining duration.
-        // When audio may outlast the picture, keep the existing tail bound.
-        const end = duration <= 0 ? lastVideo : hasAudio ? Math.min(duration, lastVideo + US) : duration;
-        if (!next && (frames.length || (done && !hasAudio && now < end))) sink.progress(now);
+        // Keep the old one-second tail bound only when an audio track
+        // could outlast the picture and its end is unavailable.
+        const videoEnd = frameEnd > cursor ? frameEnd : cursor + US;
+        const end = duration <= 0 ? frameEnd ?? cursor :
+          hasAudio ? Math.min(duration, videoEnd) : duration;
+        const sounding = audio && audio.currentTime < soundUntil;
+        if (!next && (frames.length || sounding || now < frameEnd || (done && !hasAudio && now < end))) {
+          sink.progress(now);
+        }
         if (done && !frames.length && !scheduled.size && now >= end) {
           sink.ended();
           return;
@@ -253,7 +265,7 @@ export function staticDecoder(canvas, sink) {
       request(offset, blob);
     },
     pause() {
-      const time = mediaTime();
+      const time = confirmedTime();
       paused = true;
       reset();
       pendingFrame = false;
@@ -261,7 +273,7 @@ export function staticDecoder(canvas, sink) {
       sink.paused(cursor);
     },
     seek(offset) { request(offset); },
-    position() { return mediaTime() / US; },
+    position() { return confirmedTime() / US; },
     get audioMissing() { return hasAudio && !audio; },
     stats() { return {decoded, presented, dropped, samples, peak, hasAudio, audioMissing:this.audioMissing}; },
     close() {

@@ -32,6 +32,10 @@ function setup(t, engine, audio) {
       videoWidth:1, videoHeight:1, readyState:2, duration:20, currentTime:0,
       addEventListener(name, fn) { listeners.set(name, fn); },
       fire(name) { listeners.get(name)({isTrusted:true}); },
+      time(time) {
+        this.currentTime = time;
+        listeners.get("timeupdate")?.({isTrusted:true});
+      },
       requestVideoFrameCallback(fn) {
         const presentedFrames = ++serial;
         this.deliver = mediaTime => fn(0, {presentedFrames, mediaTime});
@@ -83,6 +87,7 @@ function setup(t, engine, audio) {
       player.start({id, path:id + ".webm"}, offset, "track", () => true);
       await Promise.resolve();
     },
+    elapse(time) { now = time; },
     tick(time) { now = time; raf(); },
     post(message) { worker.onmessage({data:{epoch:1, ...message}}); },
   };
@@ -120,6 +125,109 @@ for (const delivery of ["before", "after"]) {
   });
 }
 
+test("a held browser picture advances cues and saves, but time alone cannot confirm a seek", async t => {
+  const h = setup(t, "browser");
+  await h.play();
+  const {player, video} = h;
+  video.time(.1);
+  assert.equal(player.state.opening, true);
+  video.time(0);
+  video.deliver(0);
+  player.take();
+  h.elapse(5.25);
+  video.time(5.25);
+  assert.deepEqual(player.take(), {id:"a", status:"Playing", position:5.25, save:true});
+  assert.equal(h.caption, String(5.25 * us));
+  assert.deepEqual(h.paints, [0]);
+  player.seek(9);
+  h.elapse(6.5);
+  video.time(9);
+  assert.equal(player.state.seeking, true);
+  assert.equal(player.take(), null);
+  assert.equal(h.caption, String(5.25 * us));
+  video.fire("seeked");
+  assert.equal(player.take().position, 9);
+  player.pause();
+  video.fire("pause");
+  assert.equal(player.take().position, 9);
+  h.elapse(12);
+  video.time(10);
+  assert.equal(player.take(), null);
+  assert.equal(h.caption, String(9 * us));
+});
+
+test("resume on a held native picture confirms readable pixels without a new frame event", async t => {
+  const h = setup(t, "browser");
+  await h.play();
+  const {player, video} = h;
+  video.deliver(0);
+  video.currentTime = 2;
+  player.pause();
+  video.fire("pause");
+  assert.equal(player.take().status, "Paused");
+  await h.play();
+  assert.equal(player.state.playing, true);
+  assert.deepEqual(h.paints, [0, 2]);
+  assert.equal(player.take().position, 2);
+  player.pause();
+  video.fire("pause");
+  const gate = Promise.withResolvers();
+  video.play = () => { video.paused = false; return gate.promise; };
+  await h.play();
+  player.stop();
+  assert.equal(player.take().position, 2);
+  await h.play("b");
+  h.video.deliver(0);
+  gate.resolve();
+  await gate.promise;
+  assert.equal(player.take().id, "b");
+  assert.deepEqual(h.paints, [0, 2, 0]);
+});
+
+for (const delivery of ["while seeking", "before seeked", "after seeked"]) {
+  test("cold restore needs both a fresh frame and seeked, frame " + delivery, async t => {
+    const h = setup(t, "browser");
+    await h.play("a", 10);
+    const {video, player} = h;
+    video.deliver(0);
+    video.time(0);
+    assert.deepEqual(h.paints, []);
+    assert.equal(player.state.opening, true);
+    assert.equal(player.take().position, 10);
+    video.fire("loadedmetadata");
+    video.seeking = true;
+    video.readyState = 1;
+    // Even the new callback can see the old zero frame during a seek.
+    video.deliver(0);
+    if (delivery === "while seeking") video.deliver(10);
+    video.seeking = false;
+    video.readyState = 4;
+    if (delivery === "before seeked") video.deliver(10);
+    if (delivery === "after seeked") video.fire("seeked");
+    video.time(10);
+    assert.deepEqual(h.paints, []);
+    assert.equal(player.state.opening, true);
+    assert.equal(player.take(), null);
+    if (delivery === "after seeked") video.deliver(10);
+    else video.fire("seeked");
+    assert.equal(player.state.playing, true);
+    assert.equal(player.take().position, 10);
+    assert.deepEqual(h.paints, [10]);
+    assert.equal(h.reports.at(-1).presented, 1);
+  });
+}
+
+test("an obsolete saved offset accepts the early frame only after metadata", async t => {
+  const h = setup(t, "browser");
+  await h.play("a", 20);
+  h.video.deliver(0);
+  assert.deepEqual(h.paints, []);
+  h.video.fire("loadedmetadata");
+  assert.equal(h.player.state.playing, true);
+  assert.equal(h.player.take().position, 0);
+  assert.deepEqual(h.paints, [0]);
+});
+
 test("restoring an offset retires the initial observer and stop retires its movie", async t => {
   const h = setup(t, "browser");
   await h.play("a", 4);
@@ -129,6 +237,9 @@ test("restoring an offset retires the initial observer and stop retires its movi
   late(0);
   assert.equal(player.state.opening, true);
   video.fire("seeked");
+  assert.equal(player.state.opening, true);
+  video.deliver(4);
+  assert.equal(player.state.playing, true);
   assert.equal(player.take().position, 4);
   const stale = video.deliver;
   player.stop();
@@ -164,6 +275,105 @@ test("a silent still keeps its clock and cues until the movie ends", async t => 
   assert.deepEqual(h.player.take(), {id:"a", status:"Playing", position:3, save:true});
   h.tick(4);
   assert.equal(h.player.take().status, "Video finished");
+});
+
+for (const [end, stored] of [[6 * us, 5.2], [us, .999999], [undefined, 0]]) {
+  test("scheduled audio advances cues but saves within the picture ending at " + (end ?? "unknown"), async t => {
+    const device = {
+      state:"running", currentTime:0, async close() {},
+      createAnalyser:() => ({connect() {}, disconnect() {}, getFloatTimeDomainData() {}}),
+      createBuffer:(_, length, rate) => ({duration:length / rate, getChannelData:() => new Float32Array(length)}),
+      createBufferSource:() => ({connect() {}, disconnect() {}, start() {}, stop() {}}),
+    };
+    const h = setup(t, "static", device);
+    await h.play();
+    h.post({type:"ready", duration:6 * us, audio:true});
+    const sound = [0, 2, 4].map(time => ({
+      type:"audio", pts:time * us, bytes:new Float32Array(2 * 48000 * 2).buffer,
+    }));
+    h.post({type:"batch", packets:[{...picture(0, 42), end}, ...sound], done:true});
+    h.tick(0);
+    assert.equal(h.player.take().position, 0);
+    device.currentTime = 5.25;
+    h.tick(5.25);
+    assert.deepEqual(h.player.take(), {id:"a", status:"Playing", position:stored, save:true});
+    assert.equal(h.caption, String(5.2 * us));
+    assert.deepEqual(h.paints, [42]);
+    h.player.checkpoint();
+    assert.equal(h.player.take().position, stored);
+    h.player.pause();
+    assert.equal(h.player.take().position, stored);
+    device.currentTime = 6;
+    h.player.checkpoint();
+    assert.equal(h.player.take().position, stored);
+    await h.play();
+    assert.equal(h.commands.at(-1).type, "seek");
+    assert.equal(h.commands.at(-1).target, Math.round(stored * us));
+  });
+}
+
+test("a long picture still plays to its end without an audio device", async t => {
+  const h = setup(t, "static");
+  await h.play();
+  h.post({type:"ready", duration:9 * us, audio:true});
+  h.post({type:"batch", packets:[{...picture(0, 17), end:6 * us}], done:true});
+  h.tick(0);
+  assert.equal(h.player.state.audio_missing, true);
+  h.tick(5.25);
+  assert.deepEqual(h.player.take(), {id:"a", status:"Playing", position:5.25, save:true});
+  assert.equal(h.caption, String(5.25 * us));
+  assert.deepEqual(h.paints, [17]);
+  h.tick(6);
+  assert.deepEqual(h.player.take(), {id:"a", status:"Video finished", position:0, save:true});
+});
+
+test("an unknown picture duration keeps the muted tail bound without inventing a checkpoint", async t => {
+  const h = setup(t, "static");
+  await h.play();
+  h.post({type:"ready", duration:9 * us, audio:true});
+  h.post({type:"batch", packets:[{...picture(0, 18), end:0}], done:true});
+  h.tick(0);
+  assert.equal(h.player.state.playing, true);
+  h.elapse(.5);
+  h.player.checkpoint();
+  assert.equal(h.player.take().position, 0);
+  h.tick(1);
+  assert.equal(h.player.take().status, "Video finished");
+});
+
+test("a navigation checkpoint cannot run past a frame before the next draw", async t => {
+  const h = setup(t, "static");
+  await h.play();
+  h.post({type:"ready", duration:9 * us, audio:true});
+  h.post({type:"batch", packets:[{...picture(0, 23), end:us}, picture(us, 31)]});
+  h.tick(0);
+  h.elapse(2);
+  h.player.stop();
+  assert.deepEqual(h.player.take(), {id:"a", status:"Paused", position:.999999, save:true});
+  assert.deepEqual(h.paints, [23]);
+});
+
+test("a failed seek and in-flight checkpoint keep the last published position", async t => {
+  const h = setup(t, "static");
+  await h.play();
+  h.post({type:"ready", duration:4 * us, audio:true});
+  h.post({type:"batch", packets:[{...picture(0, 16), end:1.5 * us}, {...picture(1.5 * us, 32), end:2 * us}]});
+  h.tick(0);
+  h.tick(1.5);
+  const before = h.player.take();
+  assert.equal(before.position, 1.5);
+  h.tick(1.9);
+  assert.deepEqual(h.paints, [16, 32]);
+  assert.equal(h.player.take(), null);
+  h.player.seek(3);
+  h.player.checkpoint();
+  assert.equal(h.player.take().position, before.position);
+  h.post({type:"batch", epoch:2, packets:[], done:true});
+  h.tick(2);
+  const failed = h.player.take();
+  assert.match(failed.status, /No playable video frame/);
+  assert.equal(failed.position, before.position);
+  assert.equal(failed.save, true);
 });
 
 test("a paused decoder rejects outstanding packets and pulls only the requested still", async t => {
@@ -233,6 +443,9 @@ test("cancelling a pending audio resume closes the decoder before any open", asy
   });
   await h.play();
   assert.equal(h.player.state.opening, true);
+  assert.throws(() => h.player.pause(), /No video/);
+  assert.throws(() => h.player.seek(4), /Wait/);
+  assert.deepEqual(h.commands, []);
   h.player.revoke();
   gate.resolve();
   await gate.promise;

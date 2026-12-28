@@ -66,7 +66,7 @@ function browserDecoder(canvas, sink) {
   const video = document.createElement("video");
   const lifetime = new AbortController();
   let url, callback, presented = 0;
-  let awaitingSeek = false;
+  let awaitingSeek = false, restoring = false, frameSeen = false;
   video.disableRemotePlayback = true;
   video.disablePictureInPicture = true;
   video.playsInline = true;
@@ -76,12 +76,18 @@ function browserDecoder(canvas, sink) {
   canvas.parentElement.appendChild(video);
 
   function observe() {
-    if (callback != null || awaitingSeek || lifetime.signal.aborted) return;
+    if (callback != null || (awaitingSeek && presented) || lifetime.signal.aborted) return;
     const handle = video.requestVideoFrameCallback((_, metadata) => {
       // A queued notification can outlive cancellation and its media time.
       if (callback !== handle) return;
       callback = null;
-      if (metadata.presentedFrames && !video.paused) paint(metadata.mediaTime);
+      // The compositor can present the target while seeking is still true.
+      // Remember only an exact match then. The old frame can arrive here too.
+      const target = awaitingSeek && metadata.mediaTime === video.currentTime;
+      if (metadata.presentedFrames && !video.paused && (!video.seeking || target)) {
+        frameSeen = true;
+        paint(presented ? metadata.mediaTime : video.currentTime);
+      }
       if (!video.paused && !video.ended) observe();
     });
     callback = handle;
@@ -94,9 +100,17 @@ function browserDecoder(canvas, sink) {
     unobserve();
     awaitingSeek = true;
     video.currentTime = target;
+    // On cold restore, seeked and even HAVE_ENOUGH_DATA can precede
+    // the first drawable picture. Observe this seek from the start.
+    if (!presented) {
+      frameSeen = false;
+      observe();
+    }
   }
   function paint(time) {
-    if (lifetime.signal.aborted) return;
+    // A zero frame can arrive before loadedmetadata tells us whether
+    // the saved offset is playable. Never expose it as a restored frame.
+    if (lifetime.signal.aborted || restoring || awaitingSeek || !frameSeen) return;
     const width = video.videoWidth, height = video.videoHeight;
     if (!video.seeking && video.readyState >= 2 && width && height && Number.isFinite(time)) {
       try {
@@ -118,6 +132,12 @@ function browserDecoder(canvas, sink) {
     if (event.isTrusted) fn();
   }, {signal:lifetime.signal});
   listen("playing", observe);
+  listen("timeupdate", () => {
+    // A held picture may span many cues and checkpoints without another frame callback.
+    if (!awaitingSeek && !video.seeking && !video.paused && !video.ended) {
+      sink.progress(Math.round(video.currentTime * US));
+    }
+  });
   listen("seeked", () => {
     // The target callback may precede readable pixels or never arrive when
     // paused. Sample the readable frame and clock together after the seek.
@@ -135,19 +155,26 @@ function browserDecoder(canvas, sink) {
     async play(blob, offset) {
       if (blob) {
         url = URL.createObjectURL(blob);
+        restoring = offset > 0;
         listen("loadedmetadata", () => {
           if (!video.videoWidth || !video.videoHeight || !Number.isFinite(video.duration) || video.duration <= 0) {
             sink.failed(failed);
-          } else if (offset > 0 && offset < video.duration) {
-            seekTo(offset);
+          } else if (restoring) {
+            restoring = false;
+            if (offset < video.duration) seekTo(offset);
+            else if (!video.paused && !video.ended) paint(video.currentTime);
           }
         });
         video.src = url;
       }
       // The first picture can reach the compositor before play() resolves,
       // including the picture at a restored position.
+      const before = presented;
       observe();
       await video.play();
+      // Resuming a held picture need not present a new decoded frame. Only
+      // confirm playback if we can actually repaint this movie's pixels.
+      if (!blob && before === presented && !video.paused && !video.ended) paint(video.currentTime);
     },
     pause() {
       unobserve();
@@ -244,7 +271,8 @@ export function createBrowserPlayer({media, engine, owner, wake, open}) {
         s.seeking = false;
         if (opening) s.phase = "playing";
       }
-      s.position = pts / US;
+      // Timed text can follow audio past the final seekable picture.
+      s.position = painted ? pts / US : position(s);
       publish(s, s.phase === "playing" ? "Playing" : "Paused", seeking || performance.now() - s.saved >= 5000);
     }
     return {
