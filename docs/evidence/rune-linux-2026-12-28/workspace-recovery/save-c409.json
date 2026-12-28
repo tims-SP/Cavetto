@@ -1,0 +1,318 @@
+{
+  "revision": "c4098d0eefb5244c779bb1063ee56f0faee6502d",
+  "linuxDesktop": {
+    "desktop": "95129f46f0ba5f0a838720e2a754b5bc15ee51de8d8d2aff754e4879ccc8ebad",
+    "noContact": [
+      "cancel",
+      "confirm-local",
+      "local-conflict"
+    ],
+    "authorizedWebDAV": "not exercised: no remote grant or destination",
+    "ungrantedEndpointPassed": true,
+    "driver": "tools/e2e/run-linux-webdav-save.py"
+  },
+  "linuxDevHost": {
+    "sha256": "6e664232683ac2f837abc41ffe903537bb6849021fb9a43125725b0a27895d02",
+    "cliSHA256": "4a016ebf2213c5f594ffa208c4c2cb67634490b4854afb611e6c61c316d84865",
+    "retry": {
+      "input": "X11 XTEST",
+      "display": "Xvfb",
+      "receipts": {
+        "destination": {
+          "status": "failed",
+          "reason": "Destination unavailable"
+        },
+        "writer": {
+          "status": "failed",
+          "reason": "I/O failure"
+        },
+        "cancelled": {
+          "status": "cancelled"
+        },
+        "retry": {
+          "status": "saved",
+          "file": "Documents/article-568220dc3deb9ba8.txt",
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        },
+        "reopened": {
+          "status": "saved",
+          "file": "Documents/article-568220dc3deb9ba8.txt",
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        }
+      },
+      "exits": [
+        0,
+        0
+      ],
+      "blockedActions": [],
+      "reportSHA256": "94c1965117f919df249e736c93fee7cfd41a10ca91b23c52c5d8f7b9f71e17aa"
+    },
+    "revoke": {
+      "input": "X11 XTEST",
+      "display": "Xvfb",
+      "receipts": {
+        "first": {
+          "status": "saved",
+          "file": "Documents/article-568220dc3deb9ba8.txt",
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        },
+        "cancelled": {
+          "status": "cancelled"
+        },
+        "first-reopened": {
+          "status": "saved",
+          "file": "Documents/article-568220dc3deb9ba8.txt",
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        },
+        "retry": {
+          "status": "saved",
+          "file": "Archive/article-26d96f136a194e48.txt",
+          "bytes": 206,
+          "sha256": "26d96f136a194e48bad960befeb8f36f4950f78b2080ad0cc1c61a2b50ad4327"
+        },
+        "retry-reopened": {
+          "status": "saved",
+          "file": "Archive/article-26d96f136a194e48.txt",
+          "bytes": 206,
+          "sha256": "26d96f136a194e48bad960befeb8f36f4950f78b2080ad0cc1c61a2b50ad4327"
+        }
+      },
+      "exits": [
+        0,
+        0,
+        0
+      ],
+      "blockedActions": [
+        "save-as",
+        "save-as"
+      ],
+      "reportSHA256": "cb1f5572fef6370d4f34f5f37ae5858ea446d629f8f97f6d7bc180fde425e5ed"
+    },
+    "bundled-control": {
+      "receipt": {
+        "status": "saved",
+        "file": "Documents/article-568220dc3deb9ba8.txt",
+        "bytes": 193,
+        "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+      },
+      "recipient": "Save v1 · file-manager",
+      "exits": [
+        0,
+        0,
+        0
+      ],
+      "mode": "bundled-control",
+      "blocked": [
+        "save-as",
+        "save-as"
+      ],
+      "reportSHA256": "6291d35c247a6663c89edcb0333725e51a25bf2991078091ec14fc15b5752565"
+    },
+    "selected-files-fixture": {
+      "receipt": {
+        "status": "saved",
+        "file": "Documents/article-568220dc3deb9ba8.txt",
+        "bytes": 193,
+        "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+      },
+      "recipient": "Save v1 · file-manager",
+      "exits": [
+        0,
+        0,
+        0
+      ],
+      "mode": "selected-files-fixture",
+      "blocked": [
+        "save-as",
+        "save-as"
+      ],
+      "reportSHA256": "288cf4e264fb682e10c59ab2b7d606a16f17089848b92ea695d7fbb6368a99e9",
+      "testOnly": true,
+      "patchSHA256": "01eecafd4940b5ef5a59ffe83fdaf92110629036a0ed684a620d323d40969d94",
+      "binarySHA256": "fc81a2a3e77ef338343b4ea6a83725f6b4010f050a41c64ae074595608893f79"
+    }
+  },
+  "releasePair": {
+    "inputs": {
+      "shell": "35305eb71be84f8ec5793f815ef0968c0bb71bb4921bd263bd3981ee633d3a30",
+      "shell-deck": "14bf4c8c904d9cef23cd7228499eeedc8f9fe29ab6835cc58ae563b079234445",
+      "feed-reader": "7879c3e39e44b1e47c5b4b13b3e075d4533929a2fe114d75f8a3541c0971bba7",
+      "staging-board": "5e9fa31f152226de2832766ca1daad00224ca664a80af015387100f0d478da49",
+      "file-manager": "5c622004af669ece61f8b89cb7eb89e75e21494d13b0f975865ca3ea3d22d9fd",
+      "home": "5701ba7f396050b5b9a1e5220f699374fd5b57de3870586ee065439fccb357cf",
+      "images": "94c93b0ad2a6379e8910d73136104c8f1437524db81c01b4c476f3cbed1ca2e8",
+      "books": "deed371b98dc47e9045aabc6684326de0346242869b0fe978124282e3def56f9",
+      "video": "243a0b061618c161f43aaa45e354fc93308d0795139de37967896e3684f4a566",
+      "offline": "c0d3c8b2dca0c9dabeed8de88c480ac9b5b39b0be524e7fac2e6c1d3f04446e9",
+      "bridge": "f00c48597779a041b9b9c8b7f3fe8276aaa75f2d2bfea75728b01b435c53dab2",
+      "cli": "4a016ebf2213c5f594ffa208c4c2cb67634490b4854afb611e6c61c316d84865"
+    },
+    "web": {
+      "saved": {
+        "bytes": 29,
+        "sha256": "fa8671d572d8eaa3a7b6b8e2b3c91ade94b2bb79fb22cc71850724aea1419023"
+      },
+      "reopened": {
+        "bytes": 29,
+        "sha256": "fa8671d572d8eaa3a7b6b8e2b3c91ade94b2bb79fb22cc71850724aea1419023"
+      },
+      "receipt": {
+        "status": "conflict",
+        "file": "Documents/article-fa8671d572d8eaa3.txt"
+      },
+      "afterConflict": {
+        "bytes": 29,
+        "sha256": "fa8671d572d8eaa3a7b6b8e2b3c91ade94b2bb79fb22cc71850724aea1419023"
+      },
+      "offline": true,
+      "bridgeRequests": 0
+    },
+    "preview": {
+      "saved": {
+        "bytes": 29,
+        "sha256": "fa8671d572d8eaa3a7b6b8e2b3c91ade94b2bb79fb22cc71850724aea1419023"
+      },
+      "reopened": {
+        "bytes": 29,
+        "sha256": "fa8671d572d8eaa3a7b6b8e2b3c91ade94b2bb79fb22cc71850724aea1419023"
+      },
+      "receipt": {
+        "status": "conflict",
+        "file": "Documents/article-fa8671d572d8eaa3.txt"
+      },
+      "afterConflict": {
+        "bytes": 29,
+        "sha256": "fa8671d572d8eaa3a7b6b8e2b3c91ade94b2bb79fb22cc71850724aea1419023"
+      },
+      "bridgeStarts": 2
+    },
+    "matched": true
+  },
+  "recovery": {
+    "OPFS": {
+      "browser": "156.0.8078.79",
+      "storage": "OPFS",
+      "hostSHA256": "32437a20a20ba973bc8342f3a1957f93a79a2a079800d705b096f4bd04f69ab5",
+      "receipt": {
+        "fault": "unknown",
+        "reopened": "recovered",
+        "conflict": "conflict",
+        "interrupted": "recovered",
+        "cancelled": "cancelled",
+        "failed": "failed",
+        "malformed": "unknown",
+        "wrong-size": "unknown",
+        "edited": "unknown",
+        "deleted": "unknown"
+      },
+      "reportSHA256": "5ad0b3912f746c353553bc2f4b31d6457763a4d96bf077ea42d9e1166de84a7e"
+    },
+    "IndexedDB": {
+      "browser": "156.0.8078.79",
+      "storage": "IndexedDB",
+      "hostSHA256": "32437a20a20ba973bc8342f3a1957f93a79a2a079800d705b096f4bd04f69ab5",
+      "receipt": {
+        "fault": "unknown",
+        "reopened": "recovered",
+        "conflict": "conflict",
+        "interrupted": "recovered",
+        "cancelled": "cancelled",
+        "failed": "failed",
+        "malformed": "unknown",
+        "wrong-size": "unknown",
+        "edited": "unknown",
+        "deleted": "unknown"
+      },
+      "reportSHA256": "c97749a3ec0d7d160332f61b360929a609842f9fd2ae463926fb61233f8cc7e9"
+    }
+  },
+  "webDAVLoopback": {
+    "201": {
+      "browser": "156.0.8078.79",
+      "calls": [
+        {
+          "method": "PUT",
+          "conditional": true,
+          "status": 201,
+          "bytes": 29
+        },
+        {
+          "method": "GET",
+          "conditional": false,
+          "status": 200,
+          "bytes": 29
+        }
+      ],
+      "receipt": {
+        "status": "saved",
+        "bytes": 29,
+        "sha256": "fa8671d572d8eaa3a7b6b8e2b3c91ade94b2bb79fb22cc71850724aea1419023"
+      }
+    },
+    "409": {
+      "browser": "156.0.8078.79",
+      "calls": [
+        {
+          "method": "PUT",
+          "conditional": true,
+          "status": 409,
+          "bytes": 29
+        }
+      ],
+      "receipt": {
+        "status": "conflict"
+      }
+    },
+    "412": {
+      "browser": "156.0.8078.79",
+      "calls": [
+        {
+          "method": "PUT",
+          "conditional": true,
+          "status": 412,
+          "bytes": 29
+        }
+      ],
+      "receipt": {
+        "status": "conflict"
+      }
+    },
+    "cancel": {
+      "browser": "156.0.8078.79",
+      "calls": [],
+      "receipt": {
+        "status": "cancelled"
+      }
+    },
+    "drop": {
+      "browser": "156.0.8078.79",
+      "calls": [
+        {
+          "method": "PUT",
+          "conditional": true,
+          "status": "drop",
+          "bytes": 29
+        },
+        {
+          "method": "GET",
+          "conditional": false,
+          "status": 200,
+          "bytes": 29
+        }
+      ],
+      "receipt": {
+        "status": "unknown"
+      },
+      "rechecked": {
+        "status": "recovered",
+        "bytes": 29,
+        "sha256": "fa8671d572d8eaa3a7b6b8e2b3c91ade94b2bb79fb22cc71850724aea1419023"
+      }
+    }
+  },
+  "davWorkerSHA256": "5325199284bd874cc23c6e48dc9464eeda2cc44ee5baf38fb944a247cc58c721"
+}

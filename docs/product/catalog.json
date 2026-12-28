@@ -18207,10 +18207,11 @@
           "a24f04e · 0342 开发宿主 63 次媒体操作，25 次字幕压力操作和 16 次音频故障操作通过。6 包 289 项常规测试和另跑 5 项媒体测试通过。docs/evidence/rune-linux-2026-12-19/media-0342/README.md",
           "576c8c7e · 0342 宿主加强验收。字幕和暂停按钮场景修订一致，覆盖单行、三行和空档，10 次单击均生效。参见 media-0342/pause/consistent.json。",
           "d5b0d93b · 960×680 播放后暂停按钮越界。调换共享控件与画面顺序，保持时钟、字幕与输入校验契约。Linux 开发窗口与 Chromium 同一 video.js。",
-          "media-0442 · Web Preview 与安装版同一 video.js、影片和 960×680 内容区。两端实际点按、暂停画面保持和恢复出帧。开发宿主另验字幕、进度恢复和十次单击。"
+          "media-0442 · Web Preview 与安装版同一 video.js、影片和 960×680 内容区。两端实际点按、暂停画面保持和恢复出帧。开发宿主另验字幕、进度恢复和十次单击。",
+          "c4098d0e · Linux 安装版 960×680 退出重开后仍停在 10 秒。点击播放见目标画面和字幕，ALSA 采集到非零 PCM。Web Preview 另验暂停与继续。见 docs/evidence/rune-linux-2026-12-28/media-selection/video-c409.json。"
         ],
         "limits": "安装版只验画面和 ALSA FIFO，时间读数来自开发宿主与预览。未证明物理输出或其他四端运行。",
-        "next": "补安装版精确续播时间和默认窗口字幕可见性、物理音频和多 DPI、长播放及其他宿主。",
+        "next": "核对物理音频、多 DPI、长时播放、Web 单帧静音文件及其余宿主。",
         "decisions": [
           "video"
         ]
@@ -18585,7 +18586,8 @@
         "acceptance": "实际 Linux 与 Worker 调试，热替换可定位到源码，发布端无调试后门，其他平台逐一验收。",
         "evidence": [
           "4108b5b9 / e0c43094 · 核对两个 Cargo.lock 的本地适配器、mozjs 和 mozjs_sys。SDK 0426 同源日历实测 Linux 原生与 Chromium Preview 的 Rune、JavaScript-C153.9.0、调试包与源码映射。",
-          "dda6c9c9、19d9f7a9 · docs/evidence/rune-linux-2026-12-28/standard-pair/README.md。Chromium 全部三组校验运行后端、Rune 与 Worker，Solid 和 Redux 热加载达到 gen-3，Solid 校验 DB5 重载保持和 fetch 网关。保留其他平台、源码映射和发行裁剪边界。"
+          "dda6c9c9、19d9f7a9 · docs/evidence/rune-linux-2026-12-28/standard-pair/README.md。Chromium 全部三组校验运行后端、Rune 与 Worker，Solid 和 Redux 热加载达到 gen-3，Solid 校验 DB5 重载保持和 fetch 网关。保留其他平台、源码映射和发行裁剪边界。",
+          "371ea1f1 · Linux Chromium 实测静态 Worker 和重载夹具的消息队列，二进制输入取自 c4098d0e。见 docs/evidence/rune-linux-2026-12-28/workspace-recovery/web-371ea1f1.json 的 mailboxes。"
         ],
         "limits": "部分真机不可用。",
         "next": "复验移动端、Windows、macOS 调试器和正式包隔离。Web Preview 仅验 Worker 与源码映射，未验 WASI 暂停栈。",
@@ -19079,10 +19081,12 @@
           "85106fcb 驱动、6530d4f0 套件 · docs/evidence/rune-linux-2026-12-28/save/revocation/README.md。Linux 开发窗口两轮实测在写入排队时撤权。写锁释放前自动取消，重开保留第一篇回执，禁用操作不产生任务。重新授权并再次选址后才保存第二篇。",
           "d62cb2e7 · docs/evidence/rune-linux-2026-12-28/save/theme/README.md。Linux 便携包中深色保存成功和冲突状态的对比度均由 1.10∶1 提至 15.57∶1。保留误点同名入口的首次失败和原期限。",
           "19d9f7a9 · docs/evidence/rune-linux-2026-12-28/workspace-recovery/README.md。Linux 等待锁、重接、取消和重试均通过，取消时写入 0 字节，重试完成 79 字节。Web 作独立对照。保留同发行包授权和远端存储缺口。",
-          "2b82b012、735081c9 · 过期定位先有五项失败，修复后 12 项通过。Linux 两次启动、30 次点击，重试和重开命中同一回执。87eaa234 静态 Web 的文章和摘录中断恢复及 OPFS、IndexedDB 的正常定位另作对照，见 docs/evidence/rune-linux-2026-12-28/workspace-recovery/retry.md。"
+          "2b82b012、735081c9 · 过期定位先有五项失败，修复后 12 项通过。Linux 两次启动、30 次点击，重试和重开命中同一回执。87eaa234 静态 Web 的文章和摘录中断恢复及 OPFS、IndexedDB 的正常定位另作对照，见 docs/evidence/rune-linux-2026-12-28/workspace-recovery/retry.md。",
+          "c4098d0e · Linux 桌面版仅配置 WebDAV 地址未发出请求。开发宿主另验失败、取消和重试。静态 Web 与 Preview 核对保存、冲突和离线重开，见 docs/evidence/rune-linux-2026-12-28/workspace-recovery/save-c409.json。",
+          "371ea1f1 的发行脚本沿用 c4098d0e 的四个二进制输入。回环 WebDAV 写入后丢失响应，取消核对保留未知结果，同页重查恢复 29 字节且未重传。读回时撤去目标未报成功。见 docs/evidence/rune-linux-2026-12-28/workspace-recovery/web-371ea1f1.json。"
         ],
         "limits": "Linux 已在开发套件上测排队中撤权，在便携包上测完整回执和深色状态。尚未用同一发行包验完全部权限场景。静态 Web 的恢复和定位仅作跨端对照。",
-        "next": "使用同一发行包补验撤权、拒绝后的取消与重启，并复核远程存储冲突和重试。",
+        "next": "在同一发行版本复验撤权、拒绝后取消和重启，补已授权的 Linux 远程保存及外部提供方冲突、重试。",
         "decisions": [
           "workspace",
           "storage",

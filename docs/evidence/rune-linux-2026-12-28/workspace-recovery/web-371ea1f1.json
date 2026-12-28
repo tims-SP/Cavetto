@@ -1,0 +1,198 @@
+{
+  "revision": "371ea1f1a41f621f6cdf2a3f7014eb5ae81d44de",
+  "reusedWasmRevision": "c4098d0eefb5244c779bb1063ee56f0faee6502d",
+  "scope": "Linux Chromium, loopback only. Fresh release JS and release metadata, unchanged binary inputs. No external provider or physical device.",
+  "workerSHA256": "5ef8fc90ab440097c21a107cb845c3c72022c2e3a32beabcda8b1fcc57e11c71",
+  "davWorkerSHA256": "d073e91c263e47c23fadb11d971cf54524260349875cdbb0604c0c91dc4018c1",
+  "binaries": {
+    "cavetto_rune_web_host_bg.wasm": "c522c370be7798510f8d016d6984caffbbe18b05dc96af5e0a3d12a4db70bab2",
+    "cavetto_spidermonkey.wasm": "a4447985e61671036d11d2d763a61ae5a71a1d55b68fc69f92107a5c5e7f4e32",
+    "cavetto_video.wasm": "0c13f96f2d0184f51122edd7c64e325a72380e2c380ab631bac5904d44c6d17c",
+    "cavetto_web_verify_app.wasm": "570651dc840d508e115e04e41d01ecf6aebf74933f8e3bb757443ac4a8e4a10c"
+  },
+  "storage": {
+    "OPFS": {
+      "browser": "156.0.8078.79",
+      "online": {
+        "status": "saved",
+        "file": "Documents/article-fa8671d572d8eaa3.txt",
+        "bytes": 29,
+        "sha256": "fa8671d572d8eaa3a7b6b8e2b3c91ade94b2bb79fb22cc71850724aea1419023"
+      },
+      "offline": {
+        "status": "saved",
+        "file": "Documents/article-fa8671d572d8eaa3.txt",
+        "bytes": 29,
+        "sha256": "fa8671d572d8eaa3a7b6b8e2b3c91ade94b2bb79fb22cc71850724aea1419023"
+      },
+      "conflict": {
+        "status": "conflict",
+        "file": "Documents/article-fa8671d572d8eaa3.txt"
+      },
+      "secondTabBlocked": true,
+      "screens": {
+        "online-home": "53a7af1bf22609792445be3dc18b2d203d10a053eac0266e75da648fc1399256",
+        "online-receipt": "5e076c5166f4d64d4191530dc2e3f02d1d3e1bede336cdc119b4657596656028",
+        "offline-home": "01939db5b6a8be1c245db370ae8ec611c95f85cb839377ec009c3b72294e8864",
+        "offline-receipt": "8f7e8d0fe1f508d8baeb5022c6caed1e2aa8efc89d013ed36149c643bbabf46f"
+      },
+      "paintedInteractions": 31,
+      "mediaReceiptReportSHA256": "1dbcc509d39314198989d49da8c2eb6392230ef19c6152a7338c8104d2148171",
+      "mediaReceiptsPassed": true
+    },
+    "IndexedDB": {
+      "browser": "156.0.8078.79",
+      "online": {
+        "status": "saved",
+        "file": "Documents/article-fa8671d572d8eaa3.txt",
+        "bytes": 29,
+        "sha256": "fa8671d572d8eaa3a7b6b8e2b3c91ade94b2bb79fb22cc71850724aea1419023"
+      },
+      "offline": {
+        "status": "saved",
+        "file": "Documents/article-fa8671d572d8eaa3.txt",
+        "bytes": 29,
+        "sha256": "fa8671d572d8eaa3a7b6b8e2b3c91ade94b2bb79fb22cc71850724aea1419023"
+      },
+      "conflict": {
+        "status": "conflict",
+        "file": "Documents/article-fa8671d572d8eaa3.txt"
+      },
+      "secondTabBlocked": true,
+      "screens": {
+        "online-home": "53a7af1bf22609792445be3dc18b2d203d10a053eac0266e75da648fc1399256",
+        "online-receipt": "1debd22af59f85c448ada682e33c93c338828de65333d9989a56eba14b701178",
+        "offline-home": "01939db5b6a8be1c245db370ae8ec611c95f85cb839377ec009c3b72294e8864",
+        "offline-receipt": "b1c5806515db9c30a6edf85ecbf5357553e30ec561348895e1c3238f8917f2eb"
+      },
+      "paintedInteractions": 31,
+      "mediaReceiptReportSHA256": "179c6c0cffd363ca0d9a2bab007a13fd88ba81ea5b283a7fe1708730e383f221",
+      "mediaReceiptsPassed": true
+    }
+  },
+  "webDAV": {
+    "drop": {
+      "receipt": {
+        "status": "unknown"
+      },
+      "rechecked": {
+        "status": "recovered",
+        "bytes": 29,
+        "sha256": "fa8671d572d8eaa3a7b6b8e2b3c91ade94b2bb79fb22cc71850724aea1419023"
+      },
+      "cancelledRecheck": {
+        "status": "unknown"
+      },
+      "calls": [
+        {
+          "method": "PUT",
+          "conditional": true,
+          "status": "drop",
+          "bytes": 29
+        },
+        {
+          "method": "GET",
+          "conditional": false,
+          "status": 200,
+          "bytes": 29
+        }
+      ]
+    },
+    "drop-detached": {
+      "receipt": {
+        "status": "unknown"
+      },
+      "rechecked": {
+        "status": "unknown"
+      },
+      "cancelledRecheck": {
+        "status": "unknown"
+      },
+      "calls": [
+        {
+          "method": "PUT",
+          "conditional": true,
+          "status": "drop",
+          "bytes": 29
+        },
+        {
+          "method": "GET",
+          "conditional": false,
+          "status": 200,
+          "bytes": 29
+        }
+      ],
+      "detached": true
+    },
+    "201-detached": {
+      "receipt": {
+        "status": "unknown"
+      },
+      "calls": [
+        {
+          "method": "PUT",
+          "conditional": true,
+          "status": 201,
+          "bytes": 29
+        },
+        {
+          "method": "GET",
+          "conditional": false,
+          "status": 200,
+          "bytes": 29
+        }
+      ],
+      "detached": true
+    },
+    "201": {
+      "receipt": {
+        "status": "saved",
+        "bytes": 29,
+        "sha256": "fa8671d572d8eaa3a7b6b8e2b3c91ade94b2bb79fb22cc71850724aea1419023"
+      },
+      "calls": [
+        {
+          "method": "PUT",
+          "conditional": true,
+          "status": 201,
+          "bytes": 29
+        },
+        {
+          "method": "GET",
+          "conditional": false,
+          "status": 200,
+          "bytes": 29
+        }
+      ]
+    }
+  },
+  "offlineUpdate": {
+    "steps": [
+      "A installed",
+      "mismatched repair refused",
+      "pinned repair",
+      "index-only loss and recovery",
+      "module-only loss and recovery",
+      "incomplete update rejected",
+      "A reopened offline",
+      "A reopened after closing Chromium during install",
+      "refresh keeps A while B waits",
+      "B reopened with server closed",
+      "cold offline recovery without start.js"
+    ],
+    "browser": "156.0.8078.79",
+    "passed": true
+  },
+  "mailboxes": {
+    "static": {
+      "mode": "static",
+      "passed": true,
+      "reportSHA256": "8e4d1a377fec6bfe20084ca61ccf5054ee390161b409b87511784c2ac62b3200"
+    },
+    "reload-fixture": {
+      "mode": "reload-fixture",
+      "passed": true,
+      "reportSHA256": "8c3a00e798a805a74c9e0f524e6ed3e0f9c655bc4f05c530d1a15301184da743"
+    }
+  }
+}
