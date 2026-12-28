@@ -60,7 +60,7 @@ IMPLEMENTATION = (
      (APP+'file-manager.tsx',)),
     ('M1-SAVE', 'files.remote', '远程文件与文章写回的冲突、短读、失败恢复和重试，不能误报保存成功',
      (WEB+'site/files-webdav.js', WEB+'site/article-webdav.js', WEB+'site/save-location.js',)),
-    ('M1-SAVE', 'board.intake', '文件与文章送入收藏时保留来源和目标，取消或迟到回执不得改变下次操作',
+    ('M1-SAVE', 'board.intake', '图片与历史文本送入收藏时保留来源和目标，取消或迟到回执不得改变下次操作',
      (WEB+'cavetto-board-item-intake.js', WEB+'cavetto-board-item-intake.d.ts',)),
     ('M4-SOURCE', 'reader.update', '本地来源增删和资源审核，异常、撤权与迟到刷新不得替换当前条目或丢失有效刷新',
      (APP+'reader-online-subscriptions.ts', APP+'reader-registered-resources.ts', APP+'reader-resource-review.ts', APP+'reader-subscription-cache.ts', APP+'reader-subscriptions.ts', APP+'source-excerpt.ts',)),
@@ -215,7 +215,28 @@ VIDEO_HOST = ((FOUNDATION, 'async function applyVideos('), (FOUNDATION, 'async f
               (FOUNDATION, 'async function videoPayload('))
 PLAYER = (WEB+'cavetto-video.js', 'export function createBrowserPlayer(')
 VIDEO_INPUT = ((APP+'video.tsx', 'function togglePlayback('), (APP+'video.tsx', 'function seek('))
+BUNDLED_APP = BUNDLED+'lib.rs'
+HOST = DESKTOP+'sm_host.rs'
+INPUT_ROUTES = ((BUNDLED_APP, 'fn route_input('), (BUNDLED_APP, 'fn dispatch_on('))
+VIDEO_TICK = ((HOST, 'fn publish_scene('), (HOST, 'let transport = if native'),
+              (HOST, 'if let Some(event) = transport {'), (SCENE+'ui_backend/media.rs', 'fn same_display('))
+ITEM_INTAKE = (FOUNDATION, 'if (boardRecipient && typeof resources.confirmBoardItemShare')
+IMAGE_BINDING = ((FOUNDATION, 'function attachImageSharing('), (FOUNDATION, 'if (imageSharing) {'))
+FILES_SHARE = ((FOUNDATION, 'function startFilesShare('), (FOUNDATION, 'function setFilesSharePolicy('),
+               (FOUNDATION, 'if (action?.action === "share_home_export"'))
 CALLERS = {
+    'video.desktop': (*VIDEO_TICK, (BUNDLED_APP, 'fn bind_video_output('),
+                      (BUNDLED_APP, 'fn poll_video('), *INPUT_ROUTES),
+    'board.delivery': (*FILES_SHARE, (FOUNDATION, 'function boardDocumentOperation('),
+                       (WEB+'site/application.js', 'function boardShareConfirmation(')),
+    'board.intake': (ITEM_INTAKE, *IMAGE_BINDING, (WEB+'site/application.js', 'function boardShareConfirmation('),
+                     (FOUNDATION, 'function liveBoardRecipient('), (FOUNDATION, 'function boardItemBlob(')),
+    'gallery.transfer': (*IMAGE_BINDING, ITEM_INTAKE, (FOUNDATION, 'function applyImages('),
+                         (APP+'image-item-sender.ts', 'function createImageItemSender(')),
+    'media.share': (*IMAGE_BINDING, ITEM_INTAKE, (WEB+'cavetto-image-sharing.ts', 'function createImageShareAdapter(')),
+    'library.reading': ((BUNDLED_APP, 'fn read_progress('), (SHELL, 'fn publish_reader(')),
+    'recovery.transfer': ((BUNDLED_APP, 'fn saving('), (BUNDLED_APP, 'fn poll_save('),
+                          (SHELL, 'fn open_section('), ('crates/cavetto-core/src/tasks.rs', 'fn resume_watch(')),
     'board.articles': (APP_START, (BOARD, 'const articleEdit = () => {'), (BOARD, 'const editKey = () => {'),
                        (BOARD, ('<Show when={editKey()} keyed>', '</Show>')), (BOARD, 'function beforeBoardAction('),
                        (BOARD, 'function currentBinding('), (BOARD, 'function selectedAction(')),
@@ -248,11 +269,12 @@ CALLERS = {
     'workspace.desktop': ((SHELL, 'fn set_desktop_context('),),
     'access.desktop': ((SHELL, 'fn installed_access_visible('), (DESK, 'fn refresh(')),
     'recovery.review': ((DESK, 'fn finish_resource_action('), (DESK, 'fn pending_resource_review('),
-                        (SHELL, 'fn bind_mounted_http_read('), (SHELL, 'fn try_take_mounted_http_read(')),
-    'recovery.activation': ((BUNDLED+'lib.rs', 'pub fn dispatch('), (BUNDLED+'lib.rs', 'fn active_bindings('),
+                        (SHELL, 'fn bind_mounted_http_read('), (SHELL, 'fn try_take_mounted_http_read('),
+                        (BUNDLED+'feed/resources/delivery.rs', 'fn retire_resource('), (DESK, 'impl ResourceReads {')),
+    'recovery.activation': (*INPUT_ROUTES, (BUNDLED_APP, 'pub fn dispatch('), (BUNDLED+'lib.rs', 'fn active_bindings('),
                             (DESKTOP+'sm_host/lifecycle.rs', 'fn window_focus_changed(')),
     'recovery.storage': ((BUNDLED+'lib.rs', 'fn cleanup_storage('), (BUNDLED+'lib.rs', 'pub fn close(')),
-    'lifecycle.desktop': ((BUNDLED+'paused.rs', 'fn pause_provider('), (BUNDLED+'lib.rs', 'pub fn dispatch(')),
+    'lifecycle.desktop': (*INPUT_ROUTES, (BUNDLED+'paused.rs', 'fn pause_provider('), (BUNDLED_APP, 'pub fn dispatch(')),
     'storage.grants': ((FOUNDATION, 'if (action?.action === "provider_access"'), (FOUNDATION, 'function editingSource(')),
     'board.native': ((BUNDLED+'lib.rs', 'fn board_provider_payload('),),
     'files.manager': ((FOUNDATION, 'function startFilesPreview('), (FOUNDATION, 'function bindFilesRead(')),
