@@ -77,8 +77,9 @@ export function chooseLocalFile(gesture, extensions = FEED_EXTENSIONS) {
     }, {once:true});
     try {
       document.body.appendChild(input);
-      if (input.showPicker) input.showPicker();
-      else input.click();
+      // WebKit can consume user activation in showPicker without delivering
+      // a file chooser. Use the native input action once, never retry a gesture.
+      input.click();
     } catch {
       finish({code:"DENIED"});
     }

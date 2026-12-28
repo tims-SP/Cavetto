@@ -34,6 +34,51 @@ test("A local feed needs a gesture and a single bounded UTF-8 document", async (
   }), {ok:false, code:"TOO_LARGE"});
 });
 
+test("File choice opens once when showPicker silently consumes the gesture", async t => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "document");
+  const opened = [];
+  const inputs = [];
+  let removed = 0;
+  class FileInput extends EventTarget {
+    showPicker() { this.consumed = true; }
+    click() { if (!this.consumed) opened.push(this); }
+    remove() { removed++; }
+  }
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "document", original);
+    else delete globalThis.document;
+  });
+  globalThis.document = {
+    createElement: () => new FileInput(),
+    body: {appendChild(input) { inputs.push(input); }},
+  };
+  assert.deepEqual(await chooseLocalFile(() => false).result, {code:"DENIED"});
+  assert.equal(inputs.length, 0);
+  const first = chooseLocalFile(() => true);
+  t.after(first.cancel);
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0], inputs[0]);
+  assert.equal(opened[0].accept, ".xml,.rss,.atom");
+  assert.deepEqual(await chooseLocalFile(() => true).result, {code:"BUSY"});
+  assert.equal(inputs.length, 1);
+  const file = new File(["<rss/>"], "test.xml");
+  opened[0].files = [file];
+  opened[0].dispatchEvent(new Event("change"));
+  assert.equal((await first.result).file, file);
+  const next = chooseLocalFile(() => true, ["opml"]);
+  t.after(next.cancel);
+  assert.equal(opened.length, 2);
+  assert.equal(opened[1].accept, ".opml");
+  opened[0].dispatchEvent(new Event("cancel"));
+  assert.equal(removed, 1);
+  opened[1].dispatchEvent(new Event("cancel"));
+  assert.deepEqual(await next.result, {code:"CANCELLED"});
+  assert.equal(removed, 2);
+  FileInput.prototype.click = () => { throw new DOMException("Blocked", "NotAllowedError"); };
+  assert.deepEqual(await chooseLocalFile(() => true).result, {code:"DENIED"});
+  assert.equal(removed, 3);
+});
+
 test("Project choices cannot be replayed or delivered into a later generation", async () => {
   const controller = new AbortController();
   const calls = [];
