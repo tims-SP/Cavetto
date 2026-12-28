@@ -18,6 +18,15 @@ from station import Registry, Plan, build
 
 
 class FieldWorkers(TestCase):
+    def test_scroll_receipts_and_clipped_pixels_share_one_regression(self):
+        from proposal_scopes import SCOPES
+        name = 'compositor_scroll'
+        regression = 'tools/tests/test_compositor_scroll.py'
+        self.assertEqual(field_suite.select(['M1-SCROLL']).get(name), ('M1-SCROLL', 'unittest', regression))
+        self.assertEqual(commands(name), [sys.executable, '-B', '-m', 'unittest', regression, '-v'])
+        self.assertEqual([k for k, v in field_suite.CASES.items() if v[2] == regression], [name])
+        self.assertEqual([p for k, p, _ in SCOPES if k == name], ['tools/e2e/compositor_scroll.py'])
+
     def test_session_reopen_and_blur_archive_have_explicit_regressions(self):
         from proposal_scopes import SCOPES
         for key, owner in (('project_sessions', 'M2-SESSIONS'), ('blur_archive', 'M1-CPU-BLUR')):

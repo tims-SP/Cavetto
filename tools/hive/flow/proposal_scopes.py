@@ -6,6 +6,7 @@ SCOPES = (
     ("uikit_remount_trace", "tools/e2e/uikit_remount_trace.py", "动画环形轨迹绕回时的首尾、错误序列及跨代残留"),
     ("uikit_anchors", "tools/e2e/uikit_anchors.py", "重挂载前后锚点换代与重复同名目标"),
     ("effect_pixels", "tools/e2e/effect_pixels.py", "动态模糊变化、像素对照缺失与错误帧的拒绝"),
+    ("compositor_scroll", "tools/e2e/compositor_scroll.py", "滚动回执、裁剪边界、混合层像素与回程绘制的同帧核验"),
     ("preview_startup", "tools/e2e/run-preview-startup.py", "真实首帧和输入确认之间的时序、旧回执与冷暖样本归属"),
     ("node.web_startup", "platforms/web/site/start.js", "异步初始化中途失败后重试和迟到结果归属"),
     ("node.carousel_drag", "packages/ui-kit/solid/carousel-drag.ts", "拖动取消、指针切换和边缘松手时的选中项"),
