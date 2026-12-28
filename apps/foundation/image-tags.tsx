@@ -1,5 +1,5 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, flush, For, onCleanup, Show } from "solid-js";
 import { Action, theme } from "./app.tsx";
 import { Input } from "../../packages/ui-kit/solid/index.js";
 
@@ -34,20 +34,29 @@ export function ImageTags(props: { tags: readonly string[]; toggle: (tag: string
   const edit = (draft?: string) => setEditor(previous => ({ ...previous, draft }));
   const tag = () => draft().trim();
   const error = createMemo(() => tagError(tag(), props.tags));
-  const picked = () => props.tags.includes("picked");
+  const picked = createMemo(() => props.tags.includes("picked"));
+  let mounted = true;
+  onCleanup(() => { mounted = false; });
   const canAdd = () => !busy() && !!tag() && !error();
-  function toggle(name: string, fromDraft = false) {
-    if (busy()) return;
-    setEditor({ draft: editor().draft, pending: { tag: name, fromDraft } });
+  // The host toggles membership. An old add must never turn into a removal.
+  function toggle(name: string, intent: "add" | "remove" | "draft") {
+    flush();
+    if (!mounted || busy() || props.tags.includes(name) !== (intent === "remove")) return;
+    if (intent === "draft" && (!canAdd() || tag() !== name)) return;
+    if (intent === "add" && props.tags.length >= 16) return;
+    setEditor({ draft: editor().draft, pending: { tag: name, fromDraft: intent === "draft" } });
     props.toggle(name);
   }
   return (
     <column gap={6} minWidth={0}>
       <row gap={6} flexWrap={true}>
-        <Action id="image-tag" compact disabled={busy() || (!picked() && props.tags.length >= 16)}
-          onClick={() => toggle("picked")}>
-          {picked() ? "Remove picked tag" : "Tag as picked"}
-        </Action>
+        <Show when={picked()} fallback={
+          <Action id="image-tag" compact disabled={busy() || props.tags.length >= 16}
+            onClick={() => toggle("picked", "add")}>Tag as picked</Action>
+        }>
+          <Action id="image-tag" compact disabled={busy()}
+            onClick={() => toggle("picked", "remove")}>Remove picked tag</Action>
+        </Show>
         <Show when={!editing()}>
           <Action id="image-tags" compact onClick={() => edit("")}>Edit tags</Action>
         </Show>
@@ -60,13 +69,13 @@ export function ImageTags(props: { tags: readonly string[]; toggle: (tag: string
         </Show>
         <row gap={6} flexWrap={true}>
           <Action id="image-tag-add" compact primary disabled={!canAdd()}
-            onClick={() => canAdd() && toggle(tag(), true)}>Add tag</Action>
+            onClick={() => toggle(tag(), "draft")}>Add tag</Action>
           <Action id="image-tag-cancel" compact quiet onClick={() => edit()}>Cancel</Action>
         </row>
         <For each={props.tags}>
           {(name, index) => (
             <Action id={"image-tag-remove-" + index()} compact quiet fullWidth disabled={busy()}
-              onClick={() => props.tags.includes(name) && toggle(name)}>
+              onClick={() => toggle(name, "remove")}>
               {"Remove · " + name}
             </Action>
           )}

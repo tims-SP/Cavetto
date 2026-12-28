@@ -16,7 +16,10 @@ function section(start: string, end: string) {
 const key = "images.json";
 const initial = {
   selected: "a", status: "", receipt: null,
-  items: [{ id: "a", name: "a.png", tags: ["old"], edits: {} }],
+  items: [
+    { id: "b", name: "b.png", tags: ["keep"], edits: {} },
+    { id: "a", name: "a.png", tags: ["old"], edits: {} },
+  ],
 };
 type ImageIndex = typeof initial & { indexRevision?: string };
 const snapshots = new Map<string, ImageIndex>([[key, structuredClone(initial)]]);
@@ -49,7 +52,8 @@ assert.equal(failed.status, "Could not save tags. Your draft is kept. Retry when
 assert.equal(failed.receipt, null);
 assert.equal(failed.imageSharing, undefined);
 assert.equal(failed.selected, "a");
-assert.deepEqual([...failed.items[0].tags], ["old"]);
+assert.deepEqual(structuredClone(failed.items.map((item: ImageIndex["items"][number]) => item.tags)),
+  [["keep"], ["old"]]);
 assert.deepEqual(snapshots.get(key), initial);
 assert.deepEqual(attempts, [{ name: key, previous: initial, limit: 4096 }]);
 assert.equal(writes.length, 0);
@@ -61,8 +65,11 @@ assert.deepEqual(attempts[1], { name: key, previous: initial, limit: 4096 });
 assert.equal(writes.length, 1);
 assert.ok(writes[0].indexRevision);
 assert.deepEqual(structuredClone(snapshots.get(key)), writes[0]);
-assert.deepEqual(writes[0].items[0].tags, ["old", "lake"]);
-assert.deepEqual([...retried.items[0].tags], ["old", "lake"]);
+assert.equal(retried.selected, "a");
+assert.deepEqual(writes[0].items[0], initial.items[0]);
+assert.deepEqual(writes[0].items[1].tags, ["old", "lake"]);
+assert.deepEqual([...retried.items[0].tags], ["keep"]);
+assert.deepEqual([...retried.items[1].tags], ["old", "lake"]);
 
 denied = true;
 const invalid = await dispatch({ ...request, tag: " " });

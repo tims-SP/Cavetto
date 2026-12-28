@@ -23,11 +23,15 @@ function check(expected: unknown = null) {
 }
 
 // Each host publication replaces the entire snapshot, including unchanged tags.
-function publish(tags: string[], selected = "a", status = "") {
+function queue(tags: string[], selected = "a", status = "") {
   const items = ["a", "b"].map(id => ({
     id, name: id + ".jpg", edits: {}, tags: id === "a" ? [...tags] : [],
   }));
   scene.__cavettoReceive({ type: "state", value: { items, selected, status } });
+}
+
+function publish(tags: string[], selected = "a", status = "") {
+  queue(tags, selected, status);
   check();
 }
 
@@ -121,5 +125,21 @@ click(add, { ...save, id: "b", tag: "sand" });
 publish(["lake"], "a");
 click("image-tags");
 click(add);
+for (const update of [queue, publish]) {
+  publish([]);
+  const attach = targets.get("image-tag");
+  update(["picked"]);
+  click("image-tag", null, attach);
+  const detach = targets.get("image-tag");
+  assert.notEqual(detach, attach);
+  update([]);
+  click("image-tag", null, detach);
+  const forA = targets.get("image-tag");
+  update([], "b");
+  click("image-tag", null, forA);
+  const forB = targets.get("image-tag");
+  update([], "b", "Library refreshed");
+  click("image-tag", { ...picked, id: "b" }, forB);
+}
 assert.deepEqual(warnings, []);
 console.log("IMAGE_TAG_RETRY_OK");
