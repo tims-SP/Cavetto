@@ -963,6 +963,12 @@ fn shutdown_preserves_byte_identical_replacements_of_both_publications() {
     let root = work.path();
     setup(root);
     let mut server = Server::start(root, &["--desktop-access", "desktop.access"]);
+    // The ready file is visible before its final identity check. A catalog
+    // response confirms both publications passed their startup checks.
+    assert_eq!(
+        data(server.call("list", READ, &[]))["applications"],
+        json!([])
+    );
     let replacements = ["ready.json", "desktop.access"].map(|name| {
         let path = root.join(name);
         let different = root.join("owned-by-another-process");
@@ -997,6 +1003,11 @@ fn shutdown_preserves_recreated_publication_and_retires_only_its_peer() {
             let root = work.path();
             setup(root);
             let mut server = Server::start(root, &["--desktop-access", "desktop.access"]);
+            // Wait for the listener to validate both files before unlinking either.
+            assert_eq!(
+                data(server.call("list", READ, &[]))["applications"],
+                json!([])
+            );
             let path = root.join(recreated);
             let mut bytes = fs::read(&path).unwrap();
             if !identical {
