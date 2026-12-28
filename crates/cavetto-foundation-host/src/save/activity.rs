@@ -5,7 +5,7 @@
 use super::{
     read_record, reconcile,
     storage::{self, Receipt},
-    SaveError, Status, TaskId, MAX_RECORD_BYTES,
+    LastSave, SaveError, Status, TaskId, MAX_RECORD_BYTES,
 };
 use crate::{
     workspace::{ActivityWatch, Section},
@@ -47,7 +47,6 @@ impl Workspace {
     }
 
     pub(crate) fn restore_activity_row(&mut self) {
-        self.recheck_activity_receipt();
         self.dashboard.activity = ActivityWatch::default();
         match self.take_activity_completion() {
             Ok(result) => self.dashboard.activity.updated = result.is_some(),
@@ -84,113 +83,98 @@ impl Workspace {
             .core
             .data_dir(provider)
             .ok()
-            .and_then(|dir| read_record(&dir).ok().flatten());
-        let valid = current.is_some_and(|record| {
-            if record.file != *file
-                || record.sha256 != *sha256
-                || !self.root.symlink_metadata().is_ok_and(|m| m.is_dir())
-            {
-                return false;
+            .and_then(|dir| read_record(&dir).ok().flatten())
+            .filter(|record| record.file == *file && record.sha256 == *sha256);
+        let valid = match current {
+            // The selected history row can disappear or change independently
+            // of the latest Files result. Recheck the original publication
+            // before looking at the selection, even if its cursor is invalid.
+            Some(record) if recovered && record.binding.is_some() => {
+                record.bytes == Some(*bytes) && self.verified_recovery(record).is_some()
             }
-            // A bound recovery also requires a live grant and the original
-            // task. Only reconcile_followed_save can perform that read.
-            if recovered && record.binding.is_some() {
-                return true;
+            Some(record) if self.root.symlink_metadata().is_ok_and(|m| m.is_dir()) => {
+                // Legacy Workspace::start has its own explicit library root.
+                let authorized = record.binding.is_none()
+                    || matches!(
+                        record.bound_status(&mut self.core, &self.root, provider),
+                        Some(Status::Succeeded(_))
+                    );
+                authorized
+                    && match reconcile(&self.root, record) {
+                        Receipt::Saved { bytes: n, .. } => !recovered && n == *bytes,
+                        Receipt::Recovered { bytes: n, .. } => recovered && n == *bytes,
+                        _ => false,
+                    }
             }
-            // Legacy Workspace::start uses its explicit library root. For
-            // bound records, bound_status checks the canonical root and both
-            // installation identities against the exact signed-off journal.
-            if record.binding.is_some()
-                && !matches!(
-                    record.bound_status(&mut self.core, &self.root, provider),
-                    Some(Status::Succeeded(_))
-                )
-            {
-                return false;
-            }
-            match reconcile(&self.root, record) {
-                Receipt::Saved { bytes: n, .. } => !recovered && n == *bytes,
-                Receipt::Recovered { bytes: n, .. } => recovered && n == *bytes,
-                _ => false,
-            }
-        });
+            _ => false,
+        };
         if !valid {
             self.receipt = Some(Receipt::Unknown);
             self.status = "Save result unknown. Check Files.".into();
         }
     }
 
-    // Only recheck the private local library already owned by this Files
-    // provider. A picker decision, a task cursor or a Save grant alone is
-    // never a read capability for an arbitrary destination.
+    // Only a current selection of the original task can initiate recovery.
     fn reconcile_followed_save(&mut self, row: &Snapshot, index: &Path) {
         if self.saving()
-            || !matches!(
-                self.receipt,
-                Some(Receipt::Unknown | Receipt::Recovered { .. })
-            )
+            || !matches!(self.receipt, Some(Receipt::Unknown))
+            || !matches!(row.status, Status::Failed(SaveError::UnknownOutcome))
         {
             return;
         }
         let Some(dir) = index.parent() else { return };
         let Ok(Some(record)) = read_record(dir) else {
-            self.receipt = Some(Receipt::Unknown);
             return;
         };
-        let Some(binding) = &record.binding else {
-            return;
-        };
-        // History selection and the latest Files result are independent.
-        // Another row cannot initiate recovery. It may only preserve the
-        // same previously verified receipt after all checks below pass again.
-        let followed = row.id == binding.task
-            && matches!(row.status, Status::Failed(SaveError::UnknownOutcome));
-        let rechecking = matches!(
-            &self.receipt,
-            Some(Receipt::Recovered { file, sha256, bytes })
-                if file == &record.file && sha256 == &record.sha256 && Some(*bytes) == record.bytes
-        );
-        self.receipt = Some(Receipt::Unknown);
-        if !(followed || rechecking)
-            || self.root != self.core.home_root()
+        if record.binding.as_ref().is_some_and(|b| b.task == row.id) {
+            if let Some(receipt) = self.verified_recovery(record) {
+                self.receipt = Some(receipt);
+            }
+        }
+    }
+
+    // Reading the local copy requires both the original binding and the
+    // live decision. A history cursor or picker result cannot grant access.
+    fn verified_recovery(&mut self, record: LastSave) -> Option<Receipt> {
+        if self.root != self.core.home_root()
             || !self.root.symlink_metadata().is_ok_and(|m| m.is_dir())
         {
-            return;
+            return None;
         }
         let provider = &self.apps[&FILES].subject;
         if !matches!(
             record.bound_status(&mut self.core, &self.root, provider),
             Some(Status::Failed(SaveError::UnknownOutcome))
         ) {
-            return;
+            return None;
         }
-        let Some(expected) = binding.access.clone() else {
-            return;
-        };
-        if self.save_recovery_access().as_ref() != Some(&expected) {
-            return;
+        let expected = record.binding.as_ref()?.access.as_ref()?;
+        let access = self.save_recovery_access()?;
+        if &access != expected {
+            return None;
         }
-        let verified = reconcile(&self.root, record);
-        if let Receipt::Saved {
+        let Receipt::Saved {
             file,
             sha256,
             bytes,
-        } = verified
-        {
-            if self.save_recovery_access().as_ref() == Some(&expected) {
-                #[cfg(test)]
-                AFTER_BOUND_VERIFICATION.with(|hook| {
-                    if let Some(exit) = hook.take() {
-                        exit();
-                    }
-                });
-                self.receipt = Some(Receipt::Recovered {
-                    file,
-                    sha256,
-                    bytes,
-                });
-            }
+        } = reconcile(&self.root, record)
+        else {
+            return None;
+        };
+        if self.save_recovery_access()? != access {
+            return None;
         }
+        #[cfg(test)]
+        AFTER_BOUND_VERIFICATION.with(|hook| {
+            if let Some(exit) = hook.take() {
+                exit();
+            }
+        });
+        Some(Receipt::Recovered {
+            file,
+            sha256,
+            bytes,
+        })
     }
 
     fn activity_index(&self) -> Result<PathBuf, String> {
@@ -266,6 +250,7 @@ impl Workspace {
     /// # Errors
     /// Unavailable storage, a stale selection or an inactive Activity view.
     pub fn take_activity_completion(&mut self) -> Result<Option<String>, String> {
+        self.recheck_activity_receipt();
         let path = self.activity_index()?;
         let Some(data) = storage::read_index(&path, MAX_RECORD_BYTES).map_err(|_| UNAVAILABLE)?
         else {

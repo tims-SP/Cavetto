@@ -930,6 +930,86 @@ fn release_files_shows_verified_content_without_claiming_a_successful_save() -> 
 }
 
 #[test]
+fn a_missing_selection_cannot_preserve_changed_content_or_start_a_recovery() -> Result<(), String> {
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path();
+    child(root, "bound", EXIT);
+    let mut runtime = Runtime::new(root.join("vm"), WAIT)?;
+    let mut app = Workspace::start_with_spaces(
+        &mut runtime,
+        dashboard_sources(),
+        StorageSpaces::unified(root),
+    )?;
+    let files = app.apps[&FILES].subject.clone();
+    let state = app.core.data_dir(&files)?;
+    let journal = state.join(LAST_SAVE);
+    let original = fs::read(&journal).unwrap();
+    let record = read_record(&state).unwrap().unwrap();
+    let file = app.core.home_root().join(&record.file);
+    let index = state.join("activity-save.json");
+    let row = open_activity(&mut app, &mut runtime)?;
+    assert_eq!(row["phase"], "unknown");
+    let selected = fs::read(&index).unwrap();
+    let recovered = json!({"status":"recovered","bytes":ARTICLE.len()});
+    assert_eq!(app.workspace_state(&runtime)["latestSave"], recovered);
+
+    fs::remove_file(&index).unwrap();
+    app.restore_activity_row();
+    assert_eq!(app.workspace_state(&runtime)["latestSave"], recovered);
+    assert!(!index.exists());
+    fs::write(&file, changed_article()).unwrap();
+    app.restore_activity_row();
+    assert!(matches!(app.receipt, Some(Receipt::Unknown)));
+    assert_eq!(fs::read(&file).unwrap(), changed_article());
+
+    // Restoring just the bytes cannot recover an unfollowed result.
+    fs::write(&file, ARTICLE).unwrap();
+    app.restore_activity_row();
+    assert!(matches!(app.receipt, Some(Receipt::Unknown)));
+    fs::write(&index, selected).unwrap();
+    app.restore_activity_row();
+    let state = app.workspace_state(&runtime);
+    assert_eq!(state["latestSave"], recovered);
+    assert_eq!(state["activityWatch"]["updated"], false);
+    assert_eq!(fs::read(&journal).unwrap(), original);
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
+fn a_damaged_selection_cannot_hide_revocation_of_a_recovered_save() -> Result<(), String> {
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path();
+    child(root, "bound", EXIT);
+    let mut runtime = Runtime::new(root.join("vm"), WAIT)?;
+    let mut app = Workspace::start_with_spaces(
+        &mut runtime,
+        dashboard_sources(),
+        StorageSpaces::unified(root),
+    )?;
+    let files = app.apps[&FILES].subject.clone();
+    let index = app.core.data_dir(&files)?.join("activity-save.json");
+    open_activity(&mut app, &mut runtime)?;
+    assert!(matches!(app.receipt, Some(Receipt::Recovered { .. })));
+    fs::write(&index, b"{").unwrap();
+    app.restore_activity_row();
+    assert!(app.dashboard.activity.error);
+    assert!(matches!(app.receipt, Some(Receipt::Recovered { .. })));
+
+    let board = app.apps[&BOARD].subject.clone();
+    app.core
+        .exchange()
+        .revoke(&board, &files, crate::Operation::Save, 1);
+    app.restore_activity_row();
+    assert!(app.dashboard.activity.error);
+    assert!(matches!(app.receipt, Some(Receipt::Unknown)));
+    assert_eq!(fs::read(&index).unwrap(), b"{");
+    assert_eq!(app.core.tasks().history(&files)?.len(), 1);
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
 fn activity_recovers_only_the_followed_publication_with_live_authority() -> Result<(), String> {
     let profile = tempfile::tempdir().unwrap();
     let root = profile.path();
