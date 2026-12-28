@@ -1,0 +1,503 @@
+# Cavetto WASM、原生能力与统一开发调试选型研究
+**日期：2026-12-29（UTC+8）｜研究与证据记录（非现行契约）**
+
+> 已认可的后续选型方向登记于[交付目录](../product/feature-catalog.md#六端选型与验收)。现行 [Runtime & Core](../specs/runtime-and-core.md)、[Capability & Platform](../specs/capability-and-platform.md)、[DevTools 控制面](../specs/dev-runtime-control-plane.md) 和[架构总览](../ARCHITECTURE_MAP.zh-CN.md) 继续生效。SpiderMonkey 仍是现行引擎；本研究不授权启用侵入式第三方补丁、替换生产后端、扩大权限或绕过验收。历次实验修改仅限隔离验证，不是可直接合入的产品实现。
+
+本文件汇总 2026-12-26 至 29 的原生能力/WASM 模块、动态依赖与资源控制、JS/WASM、运行时适配、C/Rust 与 Web 性能、Foxglove/Tracy/cavetto-dev 四轮独立实验及关联渲染/存储研究。记录已认可的方向、推荐技术栈、实验边界与尚未解决的产品问题。不是已经合并的实现或六端发行验收报告。所述实验均在隔离目录完成；本次归档只记录研究与决策，不包含产品实现或新的测试运行。
+
+基准：tims-SP/Cavetto main `06c683d5b2e7e628d6582427ea515df46adc8e38`（最近实验固定快照，非本轮实时仓库核验）；真实宿主 CI 制品构建于 `967a90322246d42e68f1006b31271a87ba77dd33`，实验核对其与当时 HEAD 的运行时代码一致。
+
+## 1. 决策摘要
+
+| 领域 | 决策 | 成熟度 |
+|---|---|---|
+| 应用与宿主 | 单一 Cavetto ABI、能力契约、场景协议、应用包；按产品 profile 选择执行后端 | 认可方向 |
+| 桌面/高性能 | Wasmtime 原生嵌入，类型化调用；Hermes HBC 作为通用 JS guest 候选 | 独立实验支持；待真实宿主迁移验收 |
+| 嵌入式 | WAMR AOT + QuickJS-ng；解释器为必要时备用 | 独立实验支持；无真实 MCU/ARM 量产证据 |
+| Web | 浏览器原生 WASM；可信 JS 直接执行，需能力隔离的 JS 使用受控 guest 或独立隔离源 | Chromium 实验支持；Web 现有 SpiderMonkey guest 不立即替换 |
+| C/Rust | 可移植 wasm32，计算密集模块优先 SIMD、批量传输 | 独立实验支持 |
+| TS/npm | 复用 esbuild；兼容优先，纯计算热点可选择 C/Rust 或经过验证的静态编译 | 实验支持 |
+| 运行时适配 | 窄 Cavetto runtime contract；热路径绕开通用动态 Value 抽象 | 实验支持 |
+| 原生库及能力模块 | 可移植核心/能力逻辑编译为 WASM，真实 OS/硬件 API 由既有 native provider 提供 | 模块链接原型通过；模拟 provider，真实六端能力未验收 |
+| 动态依赖/资源 | 共享可编译 Module、独立实例状态；按 App 聚合资源、按需加载 | 共享与限制独立实测；完整 loader 未验收 |
+| 无 JIT / XIP | Wasmi/WAMR 解释器与目标专用 AOT；仅采用合法、实测可用 profile | Linux 及交叉编译证据；iOS/MCU 实际未验收 |
+| 字节码控制 | 局部或开发期插桩；release 不默认全量 Asyncify | 原型通过部分控制；性能不达目标 |
+| 图形后端 | Rune 图层体系、软件补足、可选 PocketJS 呈现 | 独立像素实验通过；真机尚未验收 |
+| 版本化存储 | 现有 provider + 原版 RocksDB 快路径、Unstorage 远端不可变备份候选、Web 有序事务 DB | 独立实验支持；在线并发等未验收 |
+| 开发入口 | 扩展现有 cavetto-dev CLI，Agent 只需一个入口 | 认可；Round 4 真实 Linux/Web 验证 |
+| 控制权 | 现有 Runtime Control、ControlTarget、HostDriver、InspectorRegistry | 认可；保留 |
+| Foxglove | 可选只读观测/人类可视化适配；不建第二控制面 | SDK 真实数据订阅验证 |
+| Tracy | 可选性能采样；先 CLI RPC，后按需真实宿主热路径 | CLI 真实 capture 已验证，宿主内部未插桩 |
+| 正式发行 | 调试模块按构建 feature 选择性移除；内测可保留；不以默认启用替代授权 | 原型/CLI 裁剪通过，六端产品未完成 |
+| NightMonkey MIR / Static Hermes | 保留实验检查点和专项优化，不作为通用默认方案 | 存在编译/体积/兼容性权衡 |
+
+**现状保护：** 真实 Cavetto 宿主当前已有 SpiderMonkey 原生执行及 Web SpiderMonkey WASI Worker。上述 Wasmtime/Hermes/QuickJS-ng 是后续目标 profile，而非已切换的生产实现。先在统一契约旁开展可选后端验证；未经真实应用与平台验收，不删除现有可工作的路径。
+
+## 2. 单一 WASM、多个运行时：究竟统一什么
+
+统一开发、分发和应用对宿主的访问方式，不强求六端相同的底层 VM。
+
+```text
+Cavetto App（JS/TS bundle、可选版本化 HBC，C/Rust wasm32）
+                         |
+          Cavetto ABI / capability / scene / events
+                         |
+             窄 Host Runtime Adapter
+             /            |             \
+     高性能 profile    Web profile     低资源 profile
+     Wasmtime         Browser WASM     WAMR AOT/interp
+     Hermes HBC*      可信 JS 原生*    QuickJS-ng*
+                         |
+     共享现有渲染 / 存储 / 网络 / Worker / 生命周期契约
+
+* JS 引擎或直接 JS 是按信任等级、兼容性、资源预算选择的路径，
+  不等于所有 App 都需要 JS 引擎，也不等于 JS 引擎就是 WASM runtime。
+```
+
+- JS/TS 的标准源产物仍为 esbuild bundle；HBC 是按引擎版本约束的可选派生产物，保留可用回退路径，而非唯一通用格式。
+- C/Rust 的主分发产物为规范 wasm32；WAMR AOT 与 Wasmtime 预编译制品按目标 CPU、OS、运行时版本等派生，不把机器码当作跨端 WASM。
+- 默认每种产品 profile 只携带必要后端；不要为了抽象统一而让所有设备安装三套 VM。
+- 统一能力发现、生命周期、事件顺序、内存/资源配额、场景消息、host import/export 语义；不要抹平真实平台能力差异。明确区分 trap、宿主拒绝、unsupported。
+- Web 同源 Worker 可以隔离执行线程，但不能单独视为权限安全边界；可信/不可信 App 路线必须区别。iOS 非 JIT 和发行审核路径需单独验证；不承诺审核通过。AOT 只采用经过目标验证的构建、授权生成及分发流程。
+- 尽量复用现有接口，避免新增平行渲染、文件系统、网络或调试协议。
+
+### 2.1 原生能力 WASM 化：统一的是模块，而不是操作系统
+
+上一版缺少从应用、原生库到系统能力的分层编译方案。结合 E11 统一模块加载器、现有 Cavetto capability 源码和基础编译工具链，建议按以下四类分别处理：
+
+| 层 | 应包含的内容 | 交付形式 | 能否跨端共享 |
+|---|---|---|---|
+| App | JS/TS 应用、UI 状态、业务逻辑 | esbuild bundle / 选配 HBC / WASM | 尽量统一 |
+| Portable native library | 原 C/C++、Rust 等原生库中的可移植核心，如算法、解析、压缩、图像与音频处理 | Core WASM library；可信热点可有 native build | 同源、常可共享 WASM |
+| Platform capability module | 将能力协议、状态机、数据转换、业务策略、输入验证、事件整理编译为 WASM，并声明所需 host imports | Common WASM 或按平台/feature 选择的 WASM provider | 接口统一；可有不同实现 |
+| Host native provider | 实际 OS SDK、驱动、权限弹窗、UI 线程、窗口、GPU device、文件/网络句柄、硬件采集 | 随 Cavetto 对目标 OS/CPU 编译的原生模块；Web 为浏览器 API bridge | 保持平台差异 |
+
+**可以让原生能力模块本身成为一个 WASM 库**，由其他 WASM、有 JS runtime 的应用、宿主 CLI 等使用，不要求只有 JS 能访问它。原生能力库可拥有公共 WASM + 平台选配 WASM + 极薄 native provider。若两平台都能使用同一个逻辑实现，不应为了“每个平台一个模块”复制代码。整个 Win32、Cocoa、Android framework、系统动态库或设备驱动，不能仅凭换编译 target 就变成独立、跨端可执行 WASM；真实调用仍由该目标的宿主在授权范围内完成。原生组件源代码和已有目标机器码 DLL/SO/dylib/ABI 不同，后者不能直接作为 WASM 当作通用库加载。
+
+```text
+应用（JS/TS，Rust，C/C++，其他已验证语言）
+                  |
+     统一 Cavetto App / library capability ABI
+                  |
+  公共 WASM 库 -> 依赖解析和按平台选择 capability module
+                  |
+        能力模块 common.wasm / target-provider.wasm
+                  |
+  host imports -> 已有 Capability Gateway / Platform Core
+                  |
+    Windows | Linux | macOS | Android | iOS | Web
+    原生系统 API / 浏览器 API / 设备驱动（由宿主持有）
+```
+
+不要求所有能力都经过额外一层 WASM：已有成熟 native provider 可直接实现同一 ABI；如果额外 WASM 只做代理、没有可复用逻辑或隔离价值，保留直通适配。对于高频音视频、GPU 提交等，WASM 主要负责策略、命令生成和便携算法，native backend 可保留直达资源的能力。
+
+### 2.2 平台原生能力分配和实际例子
+
+下表是实现目标/候选系统入口，不是宣称现有各端都接入了所列 API。
+
+| 平台 | 可从同一源代码编译到 WASM 的部分 | 需随该端宿主编译/适配的实际能力 |
+|---|---|---|
+| Windows x86_64/ARM64 | C/Rust 公共库、业务处理、能力 adapter 的可移植部分 | Win32/WinRT/COM、原生窗口与文件选择、D3D/设备资源、系统凭据/通知/硬件 |
+| Linux x86_64/ARM64 | 同上 | Wayland/X11、DRM/KMS、DBus/portal、ALSA/PipeWire、系统文件/设备接口 |
+| macOS | 同上 | AppKit/Foundation、Metal、AVFoundation、Keychain、OS 授权和生命周期 |
+| Android | 同上（不是把整个 APK 转成 WASM） | Android Framework/Java/Kotlin/JNI/NDK、Activity、系统权限、SAF、设备传感器/媒体/GPU |
+| iOS | 同上，解释器或符合实际发行约束的路径另行确认 | UIKit/Foundation、Metal、CoreMotion、AVFoundation、Keychain、系统沙箱及权限 |
+| Web | 通用 WASM 算法/模块，可加必要浏览器适配 | 浏览器 JS Web API、Canvas/WebGPU/WebGL（按能力）、OPFS/IndexedDB、Fetch、Web Worker、设备权限 |
+| 嵌入式（额外 profile） | 轻量通用算法、状态机、无 std/no-std 子集；WAMR WASM/AOT 变体 | BSP/HAL、RTOS/裸机任务、DMA/显示/音频/I2C/SPI 及板级驱动；按实际硬件注册 |
+
+常见职责切分（并非强制新增能力清单）：
+
+| 能力 | WASM 侧 | 宿主原生侧 |
+|---|---|---|
+| 文件与存储 | 路径逻辑、索引、版本/哈希、格式及冲突逻辑 | 沙箱目录、OS 文件选择/文件句柄、OPFS、远端 transport |
+| 网络 | 协议数据、请求意图、数据解析 | 授权、DNS/TLS/连接、超时取消、目标地址策略，以及 Web 的跨源限制 |
+| 渲染 | 场景、布局/可移植图形算法、命令、滤镜计算 | Rune/GPUI 对应现有后端、GPU/纹理/显示设备、合成与呈现 |
+| 音视频 | 解码/编码、DSP、重采样等可移植库 | 系统采集/播放、硬件 codec、相机/麦克风、系统会话 |
+| 传感器/系统 | 采样融合、状态、事件格式及算法 | 位置、加速度、陀螺仪、蓝牙等真实硬件、授权与系统生命周期 |
+| UI/系统服务 | 应用 UI 状态/请求、输入数据与流程 | 原生权限/选择窗口、通知、凭据、剪贴板与显示 |
+| Worker | 任务、消息协议、协作检查点和便携算法 | 平台线程/Worker 调度、生命周期、阻塞 I/O 取消 |
+
+例如：同一个二维码识别 WASM 库在 Windows、Android、Web 可处理相同格式图像；实际相机帧需要由对应 host provider 获取，得到明确授权后使用句柄/批量缓冲传递。不能因此让模块获得任意摄像头/系统句柄。硬件加速用相同语义的 native provider，软件 fallback 需证明结果和可接受性能。能力不可用时明确返回 unsupported/unavailable，不以假数据模拟真实硬件支持。
+
+### 2.3 复用 Cavetto 已有平台能力系统
+
+固定快照 E10 的实际源码可查：
+
+- `crates/cavetto-platform-core/src/lib.rs` 已导出 ProviderRegistry、ProviderDescriptor、ProviderRuntimeReport、ResolutionPolicy、EnvironmentService、OsPermissionProvider、SupportState、AvailabilityState、AuthorizationState、DeploymentReadiness 等。已有明确的支持性、当前可用性、授权、部署就绪四维状态，还含采样来源/版本/时间与 freshness。
+- `crates/cavetto-capability-gateway/src/providers.rs` 的 DomainCapabilityProvider 已有 descriptor、capability_id、probe、invoke；ComposedHostBackend 联合 ProviderRegistry、EnvironmentService、OsPermissionProvider、DynamicPermissionEngine，不另造权限库。native_hosts、linux_host、network、file_dialog 等模块已存在。源文件存在不等于每项真机能力通过。
+- `cavetto-capability-gateway/src/lib.rs` 已有 CapabilityBackend、LinuxHostBackend、WindowsHostBackend、MacosHostBackend、TargetProfileHostBackend、NetworkGateway 和 ResourceHandleEntry 等。WASM capability adapter 应调用现有 gateway 并保留原授权、数据和执行上下文，而不是新建系统 API 直通面。
+- 按 E10 中对应版本的规范注释，相关权威入口是 `docs/specs/capability-and-platform.md`；实际后续实现须按当时仓库最新规范校对。已有 Provider 的选择政策出现冲突时显式处理，不靠任意优先级或从模块名猜测真实支持性。
+
+**本次建议** 把 WASM module 实现作为 Provider 的一种实现形态，或者由已有 Provider 调用可移植 WASM 库。统一 SDK 定义的逻辑能力 ID、参数、结果、资源句柄和版本。保持 App / System / Home 等既有授权归属、权限撤销、生命周期、资源 owner 和批量事件。可移植模块不得绕过 OS 权限；模块选择与授权不是同一件事。一个实际设备有多个实现时仍用已有 ResolutionPolicy 决定；专用硬件不可用可尝试经过验收的 portable fallback，并报告实际选择的 provider。
+
+### 2.4 编译、ABI 和分发链路
+
+| 输入 | 推荐编译路径 | 适用边界 |
+|---|---|---|
+| Rust 可移植算法/库 | rustc/Cargo wasm32-unknown-unknown（最小 host ABI）或 wasm32-wasip1（需相应 WASI） | 根据 SDK 实际 imports 选择；不能把 std 文件/线程默认为跨端支持 |
+| C/C++ 可移植库 | Clang/LLVM + LLD 或 wasi-sdk；浏览器依赖较重时评估 Emscripten | C 库的 OS 调用、线程、输出需 port 且用对应宿主能力；Emscripten glue 不是任意 WASI runtime 通用产物 |
+| JS/TS | esbuild；通用语义交给选定 JS 引擎；可验证热点才静态转 WASM | 避免不完整编译器作为整个 npm 默认路线 |
+| Java/Kotlin/Swift/ObjC/C# 等 | 能独立编译的纯逻辑按实际工具链评估；系统框架代码保留本端 native bridge | 不承诺 Android SDK、Apple Framework 或 .NET 原生依赖直接 WASM 化 |
+| 平台专用能力 | 公共逻辑/适配部分用 WASM；平台 SDK 薄层按目标 native 编译 | 包内可选 capability 实现，但不能把本地原生二进制当 WASM |
+| Runtime 部署 | Wasmtime / WAMR / 浏览器 WebAssembly；Wasmi 作为可选解释器研究 | 编译目标 feature、ABI、WASI 和 runtime 必须匹配，AOT 机器码不能跨目标复用 |
+
+优先 core WASM + 当前 Cavetto 现有 ABI，保持跨后端最小公共功能集。WASI 是可选择使用的一组 host 接口，并非整个系统 SDK；它也不能替代 Cavetto 的业务授权。WIT/Component Model 可作为中长期接口描述、类型化绑定生成候选，不把 Component Model 支持强制设为 WAMR/嵌入式/浏览器初期硬条件。不同 WASI 版本和组件适配不得无声混用。
+
+构建链与交付建议：源 App/库 -> 统一 schema 生成必要的 SDK ABI 绑定 -> portable wasm32 + 应用 bundle -> 声明式依赖图、ABI version、能力需求、目标 profile、固定资源摘要 -> 按 profile 验证 imports、exports、WASM feature 及执行后端 -> 经现有安装与权限机制加载。WASM 字节码为可移植主制品；release AOT、平台专用 native provider 和可选 HBC 为版本化派生物。只从可信的构建/发布流程接收 AOT 机器码；安装、升级、卸载、编译缓存本身不替代实例权限。正式发行时按模块选择优化/调试符号、来源映射及工具；支持开发构建与精简构建共用同一 ABI。新增 manifest 字段先核对已有 Cavetto 包格式，避免重复 schema。
+
+### 2.5 原生能力库与 WASM 模块的实际链接研究（E11、E12、E13）
+
+此前 Wasmi 统一加载器原型已按逻辑名递归解析 import/export、探测循环、缓存编译 Module、在需要时读取并加载 8 MiB 外部库。相同 common 模块选择不同 provider 得到 scale=2/3，optional 从未加载变成加载并得到预期结果 11。独立 C GUI WASM 接收实际 App mutation 批次并 import Rust common -> selected platform；3 个真实 App 的原 JS bundle/场景输出对应 Linux 与 Chromium Worker 的旧 golden trace（不是完整 GUI 渲染）。C、Rust、JS/TS 经显式检查点恢复也已验证。
+
+但 **platform provider 是模拟值，不调用真实 Windows/Android/Apple API 或硬件**。Linux Native、Web Worker 做过实际原型运行；Windows x86_64、macOS aarch64、Android aarch64、iOS aarch64 的 Wasmi loader rlib 和 Cortex-M4 no_std rlib 交叉编译成功，**未链接对应完整产品、未在真实设备运行**。不能将跨编译成果记为六端原生能力 WASM 化已完成。
+
+E12 的 WAMR 混合构建同时载入 AOT 和 Fast bytecode、同格式库依赖互调成功；默认依赖加载会检查格式，AOT 模块不能简单将 bytecode 改名当同格式库互调。宿主桥接/统一 resolver 另需验证。E13 独立 C caller 与 calc.wasm 的直接 import 在浏览器与 Wasmtime 可运行；未建立完整动态卸载、签名、权限、版本解析或跨模块通用 debugger。设计上优先现有 SDK/安装器接入模块依赖，规则逐步以真实库验收。
+
+### 2.6 iOS、Web 及非 JIT profile 的边界
+
+iOS 技术可行性与 App Store 审核是两个不同问题。此前讨论 a-Shell、Code App 作为相关案例线索，未取得苹果对 Cavetto 的认可，未做 iPhone 真机验证。可在隔离实验验证 Wasmi 或 WAMR 解释器及其他受支持无 JIT 运行时；不能假定运行时解释 WASM、现场编译、签名或不执行 JIT 自然允许线上动态下发 App 功能或开放 native API。App Review Guidelines 2.5.2 与 4.7/4.7.2 对下载内容及非内嵌软件接入 native API 有专门要求，需要结合实际分发形态单独确认。Native provider 由受控宿主实施不等于已解决审核问题。
+
+Web 同源 Worker 能保持线程和模块状态隔离，但不构成独立权限边界；使用 browser 原生 WASM 时仍须受限 imports 和宿主管理。可信 App 可以直接浏览器 JS/JS glue；不可信 JS 若要能力隔离，由现有 SpiderMonkey guest 或其他实际验收的 guest/独立隔离源执行。对 nested WASM 运行时可作为特定控制、移植、调试 fallback 检查，而不是在高性能 profile 默认二次解释。
+
+工具链官方依据（本次查阅；技术文档而非本项目实测）：
+- Rust targets: https://doc.rust-lang.org/stable/rustc/platform-support/wasm32-unknown-unknown.html 、https://doc.rust-lang.org/stable/rustc/platform-support/wasm32-wasip1.html
+- Emscripten API 限制: https://emscripten.org/docs/porting/guidelines/api_limitations.html
+- WIT world: https://component-model.bytecodealliance.org/design/worlds.html
+- Apple App Review Guidelines: https://developer.apple.com/app-store/review/guidelines/ ；4.7.2 变更说明 https://developer.apple.com/news/?id=ey6d8onl
+
+
+## 3. JS 引擎选型与实测
+
+### 3.1 计算与应用脚本的性能
+
+以下有多个不同批次。只在同一行、同一组输入和测量口径内作比较。单位为 ms，均不是六端真实 GPU 帧时间。
+
+| 测量组 | QuickJS-ng | Hermes HBC | Static Hermes |
+|---|---:|---:|---:|
+| 历史 WAMR AOT O3，逐 case CPU 中位求和 | 2352.434 | 1517.862 | 1107.657 |
+| 新交错批次 WAMR，CPU 中位求和 | 3110.61 | 1895.63 | — |
+| 同新交错批次 Wasmtime | 2230.15 | 1419.06 | — |
+| Chromium：JS 嵌套 WASM，init+run 汇总 | 3318.53 | 1897.23 | 2039.59 |
+| 原生引擎批次（含启动退出） | 1525.38 | 779.91 | — |
+
+同原生组 Node 为 704.91 ms；同 Chromium 组直接浏览器 JS 为 457.64 ms。新 host 交错批次 112/112（28 校验、84 计时），Chromium 168/168（28 校验、140 计时），原生 126 个有效记录。历史批次与新批次环境/调度不同，不能横向混算加速率。
+
+历史 WAMR O3 结束时 guest 线性内存 QuickJS-ng 3.5–5.9375 MiB、HBC 配置 20 MiB、Static Hermes 约 17.5 MiB；三个 App 已存 AOT 计划体积分别约 3.28/6.04/48.20 MiB，属于对应实验产物，不是完整产品安装包。新批次 WAMR CLI 进程 RSS 约 NG 49–51/HBC 68 MiB；Wasmtime CLI 约 NG 19–22/HBC 30 MiB，构建与宿主不同，不能替代嵌入式实际 RAM。Wasmtime 预编译 NG 1.138 s、HBC 1.436 s（两个并发编译测量）。
+
+判断：Hermes HBC 性能方向明确，QuickJS-ng 低内存方向明确；Static Hermes 虽在历史 WAMR 批次较快，但专用 AOT 体积明显上升，且不能把编译器生成代码当作通用 JS 解释器的生态保证。选择两个用途不同的候选 profile，而不是强制全平台共享某一引擎。精简 HBC guest 为实验修改过的宿主适配及单线程对象构建，不能等同完整原生 Hermes；缺失 eval/new Function/Intl 等能力需要纳入真实应用验收。
+
+应用测试：Foundation 阅读器、暂存板、文件管理器保留真实业务 JS/响应式/事件和场景批次，校验原始轨迹，但跑分宿主不真正完成 GPU 绘制或普通文件/网络 I/O。浏览器 WASI shim 0.4.2 使用内存文件；fresh Worker，每次测量不含 Worker 创建及网络下载。Chromium Headless 159.0.8154.112/Linux x86_64，不代表 Safari、Firefox、Android、iOS 或低端硬件。
+
+### 3.2 npm 与语言兼容性
+
+- 固定版本、单个功能用例的 17 个 npm 依赖：QuickJS-ng 和 Hermes HBC 在对应实验组均 17/17；需要宿主提供微任务等接口。历史 Wasmtime Static Hermes 17/17、NightMonkey 16/17。
+- ScriptC 0.6.0 直接 TS、关闭 Node islands 为 5/17；先 esbuild IIFE 再编译为 3/17；默认策略 7/17，多配置并集 8/17。不是通用 npm 执行路径的合理默认值。
+- 历史 NightMonkey/Static Hermes 语言/API 探针为 19/25、18/25；NightMonkey Unicode 不完整但部分 Web API 更好；Static Hermes Unicode 较好而 Web API 较少。历史测试中的 Zod 遇到 V8 单函数体积限制，不应据此宣称所有 npm 均兼容。
+- 17/17 只意味着固定用例行为符合预期，不保证整个 npm 包、动态代码生成、模块加载、DOM、Web API、多线程、Unicode 或其他入口。
+- 维持 esbuild 为项目 npm 打包入口，宿主 API 由 Cavetto 实现。仅对确认收益的热点使用静态 JS/TS 编译或 C/Rust，不另造完整 npm 工具链。
+
+### 3.3 为什么暂不选择 NightMonkey MIR
+
+**修正早先中断时的状态：** 本次重新翻阅保存的最新 v4 检查点后，确认 NightMonkey 阅读器与暂存板已在后续恢复中运行成功；只有文件管理器仍无可用 AOT 产物。不可沿用“三个 App 均未完成”的早期描述。
+
+同 v4 交错批次 CPU 中位数（每个已完成 case 五次计时），AOT 与线性内存见检查点：
+
+| App/计算 | NightMonkey MIR WAMR O3 (ms) | Static Hermes LTO WAMR O3 (ms) |
+|---|---:|---:|
+| 阅读器 | 288.087 | 161.920 |
+| 暂存板 | 207.514 | 115.691 |
+| 文件管理器 | 未完成 | 851.206 |
+| 整数 | 164.248 | 721.680 |
+| 浮点 | 83.922 | 45.984 |
+| 单次接口基准 | 65.096 | 33.547 |
+| 数组接口基准 | 68.845 | 35.492 |
+
+NightMonkey 阅读器 AOT 62.73 MiB、暂存板 57.97 MiB；Static Hermes 对应 16.58、15.98 MiB。NightMonkey 文件管理器两次编译 SIGKILL/137，复试编译器 RSS 约 7.92 GiB，无制品；强烈指向资源限制，内核 OOM 日志不可读，不能断言其精确原因。两次已完成 App 编译约 1755/1450 秒；文件管理器尝试约 2556/2483 秒。两者整数/浮点和接口负载各有差异，不能只依据单个计算用例选引擎。
+
+因此 NightMonkey 仍值得保存为静态编译专项研究，尤其是整数计算和 Wasmtime 方向；但实际通用 App 完整性、编译周期及体积目前不足以成为默认产品链路。Static Hermes 也保留为专项选项，不需要立即删除现有成果或继续投入无条件优化。
+
+## 4. Rust/C 与 WASM 的可达性能
+
+六个类型化等价算子实验共 396 个 host + 168 个 browser 记录通过 checksum。示例：向量计算，ms（不含初始化）。
+
+| 类型/后端 | scalar | SIMD |
+|---|---:|---:|
+| C 原生优化向量基准 | — | 25.67 |
+| C WAMR AOT | 101.70 | 27.94 |
+| C Wasmtime | 72.21 | 28.44 |
+| C 浏览器原生 WASM | 73.15 | 26.24 |
+| Rust WAMR AOT | 107.70 | 62.65 |
+| Rust Wasmtime | 74.15 | 32.01 |
+| Rust 浏览器原生 WASM | 71.58 | 27.88 |
+
+C 优化向量原生与 WASM SIMD 在本次该核接近；不代表所有算子。原生 GCC 14.2 与 WASI Clang 23.1.6 的编译器不同，Rust 1.101 O3 fat LTO；访问模式、内存布局、自动向量化、编译器版本、CPU 都会改变结果。类型化计算不实现同等动态 JS 对象语义。
+
+浏览器直接模块：C 789 B、Rust 777 B（最小 raw wasm 函数，不含运行时/标准库/完整 ABI）；观测线性内存 64 KiB。117 个有效 warm browser 记录。一百万次 host 循环中 JS→WASM 约 17.6/17.8 ms，WASM→JS 约 22.5/21.1 ms；批量 recurrence 约 0.17 ms。这些含载荷和优化差异，不是纯 FFI 延迟。特定整数负载直接 JS 62.26 ms、C/Rust WASM 6.92/6.78 ms；浮点直接 JS 约 17.5 ms、WASM 17.4/17.1 ms。
+
+**工程结论：** 不追求把所有 JS 改成 WASM。把计算密集的稳定热点下沉到 C/Rust、SIMD 与连续缓冲区；UI 控制、事件、动态生态留在已有合适的 JS 层。性能瓶颈更可能来自过于频繁的 host 边界调用及数据搬运，不仅是 VM 运算速度。真实 GPU、冷加载、移动端、P95 帧时间和端到端业务仍要实际验证。
+
+## 5. WASM Runtime Adapter：抽象层不应拖慢热路径
+
+固定 1072 B C/WASM guest、相同校验 oracle，6 种执行路径：Wasmtime direct、wasm_runtime_layer、WAMR AOT/解释器、browser direct、js_wasm_runtime_layer（实验补丁）。每 case 七轮。三份历史真实 App 各 803 batches 重播并计算 FNV-1a，不等于真实 App 渲染。
+
+| 后端 | 10万 host→guest (ms) | 10万 guest→host (ms) | 文件管理器轨迹回放 (ms) |
+|---|---:|---:|---:|
+| Wasmtime typed direct | 3.082 | 0.377 | 25.139 |
+| Wasmtime generic layer | 41.256 | 19.706 | 24.196 |
+| WAMR AOT | 7.753 | 3.160 | 31.416 |
+| WAMR interpreter | 11.861 | 4.471 | 83.700 |
+| Browser direct | 2.370 | 2.700 | 21.535 |
+| Browser generic layer（本地修补） | 30.820 | 25.665 | 31.570 |
+
+10 万次逐调用通用层比直接调用明显慢；大量单次数据处理的差异并非同等倍数。WAMR AOT 样例运行库 516160 B、桥接 17368 B，Linux x86_64 共享库，不是 MCU 实际占用。实验 wasm_runtime_layer 0.7.0 / Wasmtime 51.0.2 / WAMR 2.4.6；浏览器 stock layer 发生 current_pages panic、host 拒绝被错误返回 Ok(0)，本地补丁纠正页数、边界和错误传播。此环境中 guest OOB 测试导致浏览器 renderer 崩溃，browser guest OOB 标为未验证，不能宣称六路边界安全已全部通过。
+
+推荐：热路径 Wasmtime typed function、浏览器原生 WebAssembly、WAMR 原生 API，控制低频可复用通用层；按场景批处理，不给每个 widget 建动态 Value 调用。WAMR 目前仅固定 2 imports / 9 exports 原型，不是通用 WasmEngine 实现。实验 browser patch 未获上游批准。线程、安全资源生命周期、完整动态导入、实际 Cavetto guest、各平台产品仍需验收。
+
+### 5.1 动态模块、依赖共享和内存预算（E11、E14）
+
+不是每个 App 都静态内嵌 FFmpeg、图形、数据库等完整公共库；可按实际依赖加载共同的 WASM Module 并复用已编译代码，实例/state/memory 默认按应用或明确资源 owner 隔离。大库不使用时不实例化（需要时再加载）；保留必要的实例生命周期和依赖引用，卸载须检查仍在调用和引用的对象。共享一份下载/编译制品不等于共享一块可写 data/linear memory；不得为节约 RAM 而破坏不可信 App 之间的隔离。
+
+E14 synthetic Node/V8 lazy 编译实验：同编译 module 的独立实例，基线是 caller module 已编译但未实例化。单位 MiB，调用后增量 RSS 中位数：
+
+| 合成依赖 | 1 实例 | 8 实例 |
+|---|---:|---:|
+| tiny | 0.32 | 0.37 |
+| 8 MiB code（4096 未调用函数） | 10.45 | 21.30 |
+| 8 MiB reserve（大部分未触碰） | 0.33 | 0.41 |
+| 8 MiB active-data | 16.33 | 72.39 |
+| reserve 全页主动写后 | 8.34 | 64.39 |
+
+Wasmtime 52.0.1 CLI 相应 tiny/code8/zero8/data8 峰值 RSS 分别 20.27/75.70/20.51/44.28 MiB，含编译临时内存，不和 Node 增量 RSS 直接比较。不是实际 FFmpeg、真实手机或 MCU 的数据，不保证每个运行时相同计账。E11 实测独立 Store 状态不串，释放 A 后 B 可运行；Web 两个 Worker 可独立终止。no_std Cortex-M4 仅 rlib，曾验证 Linux 模块线性内存 cap 2 MiB 时 Reader/Board 80 次通过、Files 失败，4 MiB 三个通过；800 次 Files 线性内存合计 7405568 B。不是整应用真实 RAM。
+
+设计建议：公共只读代码/不可变资源与每 App 数据分开计费；无依赖不加载、可共享编译缓存、禁默认共享可写内存；记录线性内存 declared initial/max、已增长页、运行时栈/heap、编译缓存、host handles、I/O、GPU 等，确保汇总到同一应用配额；内存预算不能只数 WASM 页。
+
+### 5.2 CPU、暂停、内存、线程和资源控制（E15、E16）
+
+各 VM 的控制原语不同，统一 Runtime Control 能力语义，不将不同 Fuel 单位或线程 CPU 案例直接等同于百分比配额。
+
+| 能力 | Wasmtime 原生/Pulley | Wasmi | WAMR 2.4.6 |
+|---|---|---|---|
+| 纯 guest 指令预算 | Fuel 可计量/耗尽；epoch 可针对纯 guest 执行产生超时 | Fuel 可计量，用可恢复调用分段执行 | Classic/Fast 支持实验 instruction count（每次调用）；AOT 忽略该设置 |
+| 暂停/恢复 | 在对应可恢复执行机制/安全点验证；epoch trap 不等于恢复 | 可恢复 fuel continuation 通过 | 经典解释器能暂停；Fast/AOT 的原生暂停能力有明显限制 |
+| 内存限制 | 独立 Store/per-memory cap；累计及 shared memory 要另外限制 | 独立 Store/per-memory cap；累计要处理 | 每实例线性页限制；低于初始内存会被实验 API 向上调整 |
+| Native host 阻塞 | 不可由普通 guest 预算立即抢占 | 同样需要宿主 I/O 取消 | 50 ms 预算下阻塞 import 约 500 ms 才结束/报告 |
+| 线程/栈 | stack 限制、pooling 实验有效；WASI threads 容量未完成 | value stack 限制、线程模块支持需另验 | WASI threads 限 1/2/4/8 workers 成功；AOT 的 operand stack cap 不等于 native stack cap |
+
+E15 WAMR：不同 16/64 pages 限额实例独立；AOT 非共享普通死循环超过外层 watchdog（不能依赖通用 AOT deadline），启用 shared 配置的 AOT 在特定试验约 50 ms终止；Classic 的内部 suspend 占空实验期望 100/50/25%，实际约 98/50/25%，Fast/AOT 没有对应效果。内部 Thread Manager 不是稳定公共 API，不直接采用作通用产品调度。128 KiB 全局 pool 未限制 guest mmap 增长到 4 MiB，说明 allocator pool 不是应用总 RAM cap。
+
+E16 Wasmi/Wasmtime：同一 1M finite increments 可分片恢复；纯 loop Wasmtime epoch 50ms trap、第二 Store 仍可执行。独立 Store 16/64 pages 验证通过；同 Store 里两个 memory 各可达 16 pages，因此每 memory 限制不是整 App 汇总；Wasmtime 一次 shared memory 容量试验绕过原 per-store 限制，需要单独验证/约束。减少未来 growth cap 不会自动释放旧页。不能以 trap/reset 冒充事务回滚。
+
+正式设计：提供应用级聚合预算、合适的 runtime-specific 计量或切片、事件循环协作、可取消的宿主 I/O、明确超时语义。对尚无可靠抢占的 AOT 路径，不承诺与 Wasmtime Fuel/Epoch 相同的可控性；是否采用进程等额外隔离由目标平台和信任模型决定。资源限制是验收能力，不是单独的安全审计证明。
+
+### 5.3 WASM 字节码级控制与统一调试的取舍（E17、E12、E13）
+
+历史共有两条不同的思路。一条是修改 WASM bytecode 做跨运行时控制（计量、检查点和可恢复切片），另一条是工程层 Runtime Control + 各引擎调试功能 + Foxglove/Tracy。两者不应混为一种机制。
+
+E17：6 个执行模式的微型计算均输出 49995007、spent 170013、35 slices；5 个模式独立模块跨调用输出 49995018（WAMR AOT cross 未测）；两个 TS->C/WASM 小算例 browser/Wasmi 的 50/184 slices 与输出匹配，32 MiB 通过、4 MiB 失败。实验依赖单 memory、已知布局和额外 64 KiB 页，非通用可安全处理任意输入的 binary transformer；其他 WASI host 路径的 spent 有差异。全量计量+Asyncify 的浏览器性能为 baseline 8.54×/6.59×耗时，未达到发布性能目标，AOT O3 编译还发生 120s timeout。
+
+E12/E13：C/Rust 开发期合并成一个 WASM 时，真实 LLDB source breakpoint 命中 Rust calc.rs line 9，输入 20/倍增 40/结果 47、返回 C caller 结果 48。独立 C/Rust 模块时，WAMR 和 Wasmtime guest debug 组合未绑定库断点，不能靠工具声明直接认定跨模块调试已完成。Chromium 独立 C WASM 的受限 DWARF/CDP 原型读到正确变量且验证修改后的结果；Wasmtime 单模块暂停读值通过，原生表达式修改未成功，linked module debugger 未完成。上述为小型自有程序测试，不是生产跨语言任意变量编辑能力。开发期可选合并/保留符号作为辅助，但发布时仍应维持清晰的模块 ABI 与独立分发。不要因为 debugger 目前不能跨模块，就让生产架构强制单体化。
+
+**结论：** 通用全量 AOP 式 bytecode instrumentation 不作为 release 默认机制。开发者可以按需开启、保留必要调试映射、检查点；优先已有 VM 支持与应用层可移植 debug providers；确实需要时才在局部或开发产物使用 bytecode instrumentation，移除后仍保持 ABI 和业务语义。后续 Tracy/Foxglove/CLI 采用统一调试上层，不能用 profiler 替代源码调试。
+
+### 5.4 XIP、AOT、嵌入式与低资源实际边界（E11、E15、E16）
+
+WAMR --xip x86_64 AOT 456 B 小计算执行通过；Cortex-M4 756 B AOT 与 no_std loader 仅交叉编译，未在 Flash 上真实 XIP。E15 的 Linux 直接 file-backed RX mapping 失败；不能把实验中其他映射方式的诊断当作生产可执行内存布局方案。E16 Wasmtime native/Pulley 的可信内部序列化产物从文件映射执行，观察到 clean mapping（native r-xp、Pulley r--p），这是 OS page cache/file mapping，不是 MCU Flash XIP，也不等于零物理 RAM。目标架构重定位、Flash/PSRAM、权限、带宽、资源配置均要硬件验证。
+
+嵌入式 profile 优先 WAMR AOT + 低资源 QuickJS-ng、可移植 C/Rust 模块；Classic/Fast interpreter 或 Wasmi 作为需要无 JIT/更明确资源控制时的候选，不强行带上所有引擎。每个硬件目标单独验收 RAM 峰值、栈、外部内存与 IO、真实 display/DMA、能源/启动和载入，未测量的硬件不填入通过矩阵。
+
+### 5.5 Web 运行时隔离与双层解释（E18、E12）
+
+E18 40 次测量在 Chromium、Wasmi 和 WAMR classic/fast nested WASM 路径上运行相同 TS→C→WASM 产物；Worker 独立 state、拒绝缺失 import、逐实例 host capability 决策与撤销、memory maximum、终止一个 Worker 后另一个继续的原型通过，位置数据是模拟值，不是传感器。初期 WAMR Web 释放时报 munmap 错，后续 E12 修正移植后 66 次双轮记录无该错误，其中主配对 36/36 正确；仍未验证长期复用实例增长与安全性。测试浏览器关闭 OS sandbox，仅用于本地实验，因此本结果不能作生产安全认证。此前 Wasmi + QuickJS 双层解释明显慢于直接原生 JS，未成为默认高性能方案。Web 默认浏览器原生 WASM 的理由就是避免不必要的第二层解释；遇到特殊隔离、资源计量、调试需求才评估额外 guest VM 的收益。
+
+
+## 6. 统一开发调试架构
+
+### 6.1 设计目标
+
+用户要的是软件架构本身提供统一开发调试能力：六端可以使用同一开发入口观察实际参数、状态、事件、运行位置，进行受控修改、协作暂停和恢复，并服务 Agent；而非要求开发者掌握每个平台 OS debugger。开发体验优先；正式发行是否保留诊断能力由开发者和产品场景决定。
+
+```text
+开发者 / Agent -> 唯一 cavetto-dev CLI
+                         |
+                  Runtime Control
+      ControlTarget / HostDriver / InspectorRegistry
+                         |
+       渲染        存储        网络        Worker / VM
+                         |
+       可选 Foxglove（只读观测） / Tracy（性能时间线）
+```
+
+Foxglove 与 Tracy 互补，不替代已有控制契约。实际 Round 4 两个适配器运行在 CLI 侧，未改宿主；将来如有模块内部观测需求，应在既有 Provider 和性能测点扩展，仍只经 Runtime Control 控制状态。
+
+- Foxglove：结构化通道、状态/事件、可视化。当前 CLI 实装只读、loopback、六类选定指标；人类若使用 GUI 可另开 viewer，Agent 无须接入 Foxglove CLI 或协议。
+- Tracy：时间线、区间、性能分析。当前实装是真实 CLI RPC 往返，不是宿主内部函数、GPU 或 WASM 内部栈；需要时在已确定的真实热路径增加可选 hooks。
+- 模块状态：复用 InspectorRegistry、Provider schema 和现有 state.list/read/edit。仅注册明确可见、可编辑的类型化字段，确保线程 owner、revision、生命周期及校验；不把能力声明当作真实已注册 Provider。
+- 断点：原生 VM 源码级 debugger 与跨语言协作 checkpoint 是两种能力。后者可以在明确安全边界挂起/继续/单步一项工作，不能冒充任意源码行断点。Web Worker 不阻塞 Web 主事件循环或控制通道。
+- 内测：现有 authenticated Runtime Control / cavetto-dev-mcp 已有身份、角色、租约契约。限定授权的测试设备、正式的身份与最小权限、短会话、审计和敏感字段处理；默认远程只读，未经批准不修改参数。Foxglove/Tracy 不开独立公开控制端口。当前未部署或验证真实 WAN 连接。
+
+### 6.2 四次实验及真实证据
+
+| 轮次 | 实际结果 | 边界 |
+|---|---|---|
+| R1：SDK 原型 | Foxglove 0.34.0、Tracy 0.15.1；最终 20/20；Rust/C++/浏览器 JS/真实 C/WASM checkpoint；实际按钮控制；受控 loopback WSS | 404 行原型/fixture；未测真实宿主或公网；非任意源码断点 |
+| R2：现有控制契约 | 原 cavetto-control 9/9；3 套×3 后端×803 = 7227 guest 帧哈希；63/63 控制 fixture；296 host-call zones | 真实 WASM guest，但并非真实 HostDriver/App；可编辑参数来自 fixture |
+| R3：真实宿主 | Linux native + Web 8 SpiderMonkey WASI Workers，Reader→Board→Files，实际 Rune CPU、磁盘/OPFS、Web 本地网络回声 | 原生暂停/单步是真实；Web 暂停不支持；线上未验证 |
+| R4：CLI 统一 | 31/31 真实宿主预期检查；双宿主各 8/8 module observation、14/14 业务批次，Foxglove 60 实际消息，Tracy 真实 capture，SDK on/off 单测 | 含预期负向用例；未修改宿主；不代表全部调试能力已经支持 |
+
+R3/R4 使用相同真实 CI 宿主。R4 独立核验真实磁盘及 OPFS 单条 193 bytes，SHA-256：
+`568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b`。
+R3 Web 页面错误 0，刷新后 8 个 Worker 重建、文件仍存。R3 实际 Web 本地回声与 gateway 策略检查通过；Linux 实际网络请求、跨公网调试、外部网络性能未验证。
+
+| 真实能力 | Linux | Web |
+|---|---|---|
+| 真实 Reader/Board/Files 场景运行 | 通过 | 通过 |
+| Rune CPU 绘制及输入 | 通过 | 通过 |
+| 本地磁盘 / OPFS 实际内容校验 | 通过 | 通过 |
+| 实际网络请求 | 未验证 | R3 本地回声通过 |
+| Worker 生命周期 | 未专项验证 | 8 Workers，刷新后重建 |
+| Inspector catalog | 1 个 runtime_host 元数据模块 | 0 模块 |
+| 真实业务 Provider 可编辑 | state.list 为空，未通过验收 | 同左 |
+| 原生源码暂停 / 单步 / 继续 | bootstrap.js line 12→13→continue 通过 | unsupported |
+| 任意源码断点设置 | 未实际验证 | 不支持当前源级调试 |
+| 接入 Foxglove 观测 | 6 topics / 30 消息 | 同左 |
+| Tracy CLI 往返 capture | 11.667 ms zone | 201.220 ms zone |
+| 真实宿主函数/GPU/guest 内部 profiling | 未验证 | 未验证 |
+| 线上内测调试 | 未验证 | 未验证 |
+
+R4 的真实业务批次 host elapsed 单次 Linux 696.463 ms、Web 1809.659 ms；只说明流程执行完成，不能比较引擎速度。R3 代理 Tracy 37 个实际 RPC zones 平均 54.009 ms，范围 0.516–288.382 ms，包含 UI settling，不是插桩开销。
+
+### 6.3 Agent 单一 CLI 的落地
+
+直接扩充 L5 cavetto-dev-cli，保留原有 batch/test/debug/inspect/state/trace/perf 等命令体系，不重写已经存在的功能。R4 所有 Agent 控制使用重建真实 CLI；独立浏览器与文件检查只用作验真。
+
+已试验命令（授权开发目标 ready file 设定后）：
+
+```sh
+cavetto-dev --ready-file <ready> acquire --ttl-secs 120
+cavetto-dev --ready-file <ready> batch --file batch-business.json
+cavetto-dev --ready-file <ready> inspect stream --foxglove-port 8765 --samples 5
+cavetto-dev --ready-file <ready> perf capture --file batch-modules.json --out capture.tracy --seconds 4
+cavetto-dev --ready-file <ready> debug pause
+```
+
+串联测试用现有 operation.batch，保留每项结构化 receipt、顺序、fail-fast 或 continue 语义。修复原 CLI 顶层 ok=true 但 data.allOk=false 时仍返回 0 的问题；失败批次和 unsupported 返回 2，成功 0，本地执行错误 1，json/compact 将本地执行错误结构化（stderr 仍保留）。Clap 参数解析错误尚未结构化，不将错误吞掉或仅凭进程启动成功验收。
+
+Tracy CLI 在内部调用固定同目录配套 capture/export 工具；Agent 无须直接接触它们。生成 .tracy、CSV 和 JSON，原 host batch 提供逐步 receipt；未打包完整开发者 OS 配套二进制。Foxglove 不绕路代理 Agent 的直接控制请求，仅输出选定只读指标；不传原始 App 内容、凭证、文件路径。
+
+### 6.4 实现代码量与合并边界
+
+Round 4 实际 patch：`cavetto-dev-integrations.patch` 已对固定上游快照验证可应用。
+
+| 文件 | 新增 | 删除 |
+|---|---:|---:|
+| integrations.rs（含两项测试） | 318 | 0 |
+| main.rs（含两项测试） | 64 | 10 |
+| Cargo.toml | 8 | 0 |
+| 源码/配置合计 | 390 | 10 |
+| README（另计） | 18 | 0 |
+
+净增源码/配置 380 行，宿主改动 0 行。29/29 SDK enabled 单元测试，27/27 disabled 单元测试，六项本地负向/feature check 通过。默认 feature 空，optional Foxglove 0.34.0、tracy-client 0.19.1、CSV 在禁用时不出现在依赖树。真实 SDK 二进制由隔离源码工作区构建（111 个源文件 Git blob 验证），不是 shell mock。Tracy Rust SDK 内嵌 0.15.0，与测试 capture/export 0.15.1 配套。
+
+仍缺主仓库完整 Cargo.lock 解析/更新、完整 architecture audit（环境缺 tree_sitter）、全部开发者 OS 工具制品打包。隔离工作区缩减 member，因 TLS 失败排除未启用的 Linux Secret Service Git 依赖；这些隔离修补不是主仓库接入内容，不应合并。不要将本 patch 误当作完整宿主调试改造，也不要将 380 行当作剩余全平台工作量。
+
+## 7. 开发、内测与正式发行
+
+开发时优先易用性：可接受额外观测成本，但界面仍应可用、观测有界、长会话不无限累积完整快照。R2 原 InspectorRegistry 10000 次 module 更新、history 256 个记录、旧 generation/teardown handle 被拒绝，属于原注册器实验，不是主产品 RSS 保证。
+
+建议明确构建策略而非强制一刀切：
+
+| 能力 | 开发构建 | 内测可选构建 | 正式发行按需求 |
+|---|---|---|---|
+| 基础产品错误诊断 | 保留 | 保留 | 按产品需求保留 |
+| Runtime 开发控制 | 开启 | 显式授权可选 | 可编译期裁剪 |
+| Foxglove | 可选 | 可选只读 | CLI 工具侧可独立存在，产品默认不新增依赖 |
+| Tracy | 按需 | 性能测试按需 | 可编译期裁剪 |
+| Provider、检查点和源码暂停 | 按能力 | 限定权限 | 不需要时裁剪 |
+| 线上连接 | 授权开发目标 | 限定内测范围 | 不默认开启 |
+
+运行时开关与编译期移除不同。关闭 listener 不自动删掉 SDK、控制代码、符号、调用点；开发版 `--release` 优化不等于生产产品。R1 standalone 同优化构建与 Web fixtures 已验证裁剪；R4 CLI feature off 已验证可选依赖不进入依赖树；R3 实际 Linux bundled product `--check` 成功、实际窗口与截图、无自身 TCP listening socket，指定 debug 标记未见，但 state.edit 仍存在一个字符串。原生 dev 288963040 B / bundled product 108568976 B 为不同构建集合，不能把体积差归因于调试。Web 开发 bridge 还含调试层；其 release benchmark 不是打包产品。Web 开关 listener 三次中位分别 on 1910.33/off 2248.97 ms，分布重叠，不能据此宣称调试零开销或开启提速。
+
+**六端实际发行状态（仅针对本轮）**
+
+| 端 | 本次真实运行/调试 | 完全裁剪/真实 release |
+|---|---|---|
+| Linux | 已完成真实宿主 R3/R4 关键流程 | 真实 bundled product 启动与部分 marker 核验，非完全证明 |
+| Web | Chromium 实际宿主、WASI Worker 及 OPFS | 开发桥验证；正常 release 产品未验收 |
+| Windows | 未运行真实宿主 | 仅 PE benchmark 静态扫描；产品 CI 失败 |
+| macOS | 未验证 | 相应 CI 失败 |
+| Android | 未验证 | 相应 CI 失败 |
+| iOS | 未验证 | 相应 CI 失败 |
+| 嵌入式附加 profile | Linux x86_64 WAMR guest 实验 | 真实硬件未验证 |
+
+正式验收看实际打包产品、依赖树和产物（符号/调用点/JS bundle/服务是否存在）、关闭后正常业务行为，以及同构建条件的 frame time、CPU、RSS、大小 A/B。区分用户明确需要保留的基础诊断；不要求任何正式产品永远禁止调试。
+
+## 8. 后续实现范围和验收顺序
+
+以下是将已认可方向落地所需的缺口，不新增与当前目标无关的功能。
+
+1. **先收敛 CLI patch。** 以原 Round 4 实验补丁为输入，在完整固定源码工作区构建 enabled/disabled、更新真实 lockfile、执行正常架构 gate，再合并。复用原测试和实际宿主批次；稳定退出码、JSON、可选依赖。禁止将实验 isolation diffs 合入主仓库。先完成这一独立、低风险、已有真实证据的部分。
+2. **实际宿主模块调试。** 扩展现有 InspectorRegistry/Provider，在渲染、存储、网络、Worker 中注册必要的明确状态、参数和安全检查点；在真实 HostDriver 验证修改后业务结果与暂停/继续。Web 协作暂停不能冒充原生任意源码断点；新增引擎可声明能力但必须实际验证。跨语言仅共享调试语义，不保证每种 VM 可读任意源码作用域。
+3. **运行时 profile 接入。** 用已有 Cavetto ABI/host API 执行实际 Reader/Board/Files，而不是再次只重放 C 轨迹。高性能 Wasmtime/Hermes HBC，低资源 WAMR/QuickJS-ng，Web 原生 WASM 分别验证；现有 SpiderMonkey 保留直至迁移有收益。同步按实际模块接入需要的可移植原生库 WASM 化及既有 Platform Core/Capability Gateway Provider，通过真实平台 API（不使用 dummy provider）验证授权、异常、取消、性能、依赖装载和资源聚合计量，而不是另造通用平台能力层。真实 I/O、数据、事件、渲染输出须符合原路径语义，同时比较帧时间、启动、RSS、包体和兼容性。对实际平台不支持的 JIT/SIMD/AOT 选择适用路径，保留行为一致性要求。
+4. **实际六端发行验证。** Windows/macOS/Linux/Android/iOS/Web 分别跑完整产品的 Build、Run、Render、存储与网络、Worker/任务生命周期和同配置 release A/B。嵌入式作为额外目标单列。仅对明确授权的线上内测环境验证远程会话，公网未测不计为远程通过。
+
+退出标准：统一入口能准确报告模块能力、成功/失败及真实证据；各已发布 profile 达到对应目标的功能、兼容性和资源要求；开发/内测/精简发行三种需求按开发者配置成立。未通过项单独列明，不为统一而维护重复协议或无限做微基准。
+
+## 9. 其他关联技术选型（本次已重新读取两份独立实验）
+
+### 9.1 Rune × PocketJS 图形后端、低端设备与显示一致性（E19）
+
+原生渲染 backend 不应为了 WASM 化而重复实现。保持 Rune 负责布局、字形、绘制顺序与图层、Cavetto Motion 负责动画时间线；优先现有 CPU/GPU renderer，当底层缺失能力时在宿主做完整图层软件合成，PocketJS 仅作为可选呈现/backend 适配。Rune GPU device/queue 并不可以原样换成任意 PocketJS 图形设备，真正跨后端资源共享和零复制未验证。抽象边界应在现有绘制记录/图层/资源，不在底层硬件指令的假等价。
+
+独立 Rune Runtime（**不是完整 Cavetto App**）真实像素实验：16 个静态场景+两组 31 帧动画，共 78 帧、1,397,760 像素。Rune CPU 强制降级相对于软件 Vulkan 参考 285265 超差像素（8-bit 通道差 >2），软件补足变换、离屏与模糊后为 0，最大差 2；Pocket CPU、GLES2、wgpu 各自输出相同 RGBA8 整帧逐字节一致。RGB565 量化回 8 bit 124534 超差像素、最大差 7；不同颜色精度、硬件色域与刷新不能保证完全一致。测试合成分辨率 160×112，GPU 为软件 Vulkan/GLES；动画内容正确不代表达到 60fps。软件 Raster、EGL GLES2、桌面软件 wgpu 实际回读通过；DRM/fbdev 内存输出、HPM6880/ArtInChip 模拟执行器、SiFli 记录器和 ESP32-P4 回退分别仅相应级别验证，PSP/Vita/3DS 为源码评估。完整 GPU、MCU、实体显示、输入命中、Cavetto Motion 和端到端性能仍需要真实宿主验收。
+
+工程建议：保留原始变换矩阵和滤镜参数，GPU 及软件路径共用 scene 语义、截图/窗口复用同一图层处理，像素/颜色差、正确背景与边界、低端帧预算均验收。硬件驱动必须原生实现，WASM 可以负责便携合成算法而非直接控制原生 GPU。GPUI/其他呈现后端的跨设备接口继续作为独立架构研究，不能在此宣称已替换上游。
+
+### 9.2 Hyperdrive × Unstorage × Cavetto 存储（E20）
+
+- 独立实验已复用 Cavetto 原始 Local/Rust、WebDAV provider 或 Unstorage S3 接入测试服务；原版 Hyperdrive/Hypercore 无源码改动。Chromium 通过实际 OPFS 和强制 IndexedDB fallback、重载后版本/hash、Native↔Web Noise/签名二进制复制。没有完整六端 App Gateway 接入、没有 Hyperswarm/DHT 端到端验证。
+- 113 行 JournalDB 提供 KV、有序范围、快照与原子批次日志，依赖 hypercore-storage 私有状态；删除中间日志可静默恢复到旧前缀，不能作为生产内核。保留本地原版 RocksDB 快路径；Unstorage 仅用来复用 Cavetto 远端存储 Provider 做不可变备份/对象传输。Web 采用有序事务型 DB，统一业务对象、版本语义和存储契约，而非把整个 RocksDB 和本机文件系统强塞进浏览器 WASM。
+- 冷备份对关闭后的数据库分片与 manifest，Local/WebDAV/S3 三种路径恢复到原版 RocksDB 后历史校验通过；并非正在运行时备份、远端并发一致性或生产跨设备写入。S3rver/Garage 没有落实测试中的条件写，两次竞争 PUT 均成功，precheck 不能代替 CAS/锁；作为生产在线写路径确有阻塞，不标为通过。条件写/原子提交、可信 head、密钥、回收、故障恢复与生命周期另验。
+- 8 MiB 随机文件单字节变更：默认整文件新增 8 MiB；固定 64 KiB 去重在同位置改动新增约 65 KiB，头插导致错位又新增约 8 MiB；Rabin+dedup 示例两种改变各约 678 KiB。具体文件类型与分块决定结果。并非真实云端性能/所有二进制格式的版本化效率。
+- R3/R4 通过的 Linux 磁盘/Web OPFS 真实业务一致性，和 E20 独立分布式存储测试分开计证据。仍复用既有能力网关和 System/App/Home 权限边界，不因库支持 provider 便绕开 Cavetto。
+
+
+## 10. 证据与复现索引
+
+下列文件为已有独立实验档案（原始文件名、SHA-256 及档案内证据）。实验 ZIP 与二进制未上传到公开仓库；复现者需要从原实验档案或相应 CI 制品取得文件。SHA-256 用于核对该实验保存版本，不代表当前六端构建。
+
+| 编号 | 实验档案 | ZIP SHA-256 | 主要证据/用途 |
+|---|---|---|---|
+| E1 | Cavetto-JS-WASM-Matrix-20261227.zip | `c9fa47924cfcfd0e6aae700cea7d0c171249fd149f0ada089138361ab4a3f6bc` | 历史 JS runtime matrix |
+| E2 | Cavetto-ScriptC-npm-QuickJS-Hermes-WASM-20261227.zip | `381316ec2be3e58740dafe27ce301f3c55bcc48bc1b46872a259c2e37f9346d7` | eco/README.md、npm/matrix.csv、hermes/quick 结果 |
+| E3 | Cavetto-MIR-LTO-WAMR-AOT-O3-20261228-checkpoint.zip | `d5d735e064a9f4c7f0a047d054b8ed121b49e2281d136cb22fe57b6cf9b6e6a4` | study/o3/results/status.json、v4-interleaved-available-summary.txt/.jsonl、recovery-partial-summary.txt |
+| E4 | Cavetto-Hermes-QuickJS-ng-WAMR-O3-20261228.zip | `8967d2d24c271686c70f8cc023b2a6934ffb3b3b4569a8e620797f56aa840404` | 原输入、轨迹、WAMR O3、npm fixture |
+| E5 | Cavetto-Runtime-Selection-WASM-C-Rust-Web-20261228.zip | `cc5634783153aef0eedc7440d69647babb886ffb65799ddc87086c9332850882` | ceiling/DECISION.md、REPRODUCE.md、results/*summary.csv、summary.py |
+| E6 | Cavetto-Runtime-Adapter-Lab-20261228.zip | `454e86d7e13d9f83674691eacd874606603fc905937fd0cbac168353963b7562` | runtime-layer-lab/REPRODUCE.md、results/summary.json、verification.log、browser OOB 日志 |
+| E7 | Cavetto-Foxglove-Tracy-Debug-Lab-20261228.zip | `b51d07bf59f153d46fa6205d4af953f618c44a298bb053cd73c251f3cdb307e9` | R1 REPORT.md、results/test.json、ui-test.json、真实 Tracy trace、裁剪结果 |
+| E8 | Cavetto-Control-Adapter-Round2-20261228.zip | `79ad1b38d340e33f71bae2ed4143be6eba16488c85b1198f57e5ed5f731ed20d` | R2 REPORT.md、results/tests-*.json、full-trace.json、source-manifest.json |
+| E9 | Cavetto-Real-Host-Debug-Round3-20261228.zip | `53c7ec6c4dc6c814fc0a5819438090ec6467dae49fbb870623ecaf3340d7d6fe` | R3 REPORT.md、actual-cases.json、native-cases.json、actual-network-result.json、release-marker-scan.json、production-linux-result.json |
+| E10 | Cavetto-CLI-Unified-Debug-Round4-20261229.zip | `c50605ea5f5472aaf448cd27a9db141cce7e98c2cd0f794e92f3ad90149764ef` | R4 REPORT.md、REPRODUCE.md、cavetto-dev-integrations.patch、host_test.py、results/final-real-test.log、code-stat.json、scene/批次 receipts、.tracy/CSV |
+| E11 | Cavetto-Wasmi-Unified-Module-Lab-20261226.zip | `9aa8ef100640a4b2be8b0ff605513714ccad76ee8fbdab983a09a990cbd35f1b` | wasmi-lab/README.md；模块 graph、native/Web trace、交叉编译、独立 Store 和 debug |
+| E12 | Cavetto-WASM-Dev-Release-Comparison-20261227.zip | `ba7302ca28e697173c0290048b155a74a59b91bbec254213168793c5545b9f71` | README.md；dynamic.log、modules.log、combined.log、paired.csv |
+| E13 | Cavetto-WASM-Dynamic-Module-DevTools-Probe-20261226.zip | `b796dbc13475c53294ef7857bd2e96065de73423bbbb5c88b844dd68297948a5` | README.md、chrome.log、chrome-edit.log、lldb-linked 日志 |
+| E14 | Cavetto-WASM-Dependency-Memory-Probe-20261226.zip | `651439cc629f1ce167de1f947ff73c60a8768a6e143f0a81078dad059c699917` | README.md、results.json、wasmtime-result.json |
+| E15 | Cavetto-WAMR-Resource-Control-XIP-Lab-20261227.zip | `e5db25aa7ed148ad981fccfe1cf90581c8b542659fdbd46efb1ebc944bd76fa8` | wamr-resource-lab/README.md、memory_usage.md、xip.md、各实际日志 |
+| E16 | Cavetto-Wasmi-Wasmtime-Resource-Comparison-20261227.zip | `03418002a0f144b6fb65cfa3a23ee56239015b90acfd1e20aa4b6c5f53cbd54b` | runtime-control-compare/README.md、pool、fuel、epoch、xip 对照 |
+| E17 | Cavetto-Unified-WASM-Bytecode-Control-20261227.zip | `5254c6a0358e5995bd205381d8f9b866d91998475b123cf85264e6e9c4091e1d` | README.md；6 后端计量/恢复/栈/跨模块实验及负结果 |
+| E18 | Cavetto-Web-WASM-Runtime-Isolation-20261227.zip | `86075f832e638eaf76e937bb8bd797fd45eca75093e568111e5eef3a8ed8d221` | web-runtime-compare/README.md、isolate/fuel 与四模式测量 N=40 |
+| E19 | Cavetto-Rune-PocketJS-Render-Lab-20261227.zip | `b3baffad974729447c6d2ac2cd2d6801bf85954f213dc0a241b04c9d618cac65` | REPORT.md、data/results.csv、audit/verified.txt、frames.html |
+| E20 | Cavetto-Hyperdrive-Unstorage-Lab-20261226.zip | `c36f05b09a0481a49d47ef520bb01cacd1052a3020a6498ec14c899343a84263` | README.md、evidence/、native-results.json、source-verification.log |
+
+关联可视化文件：Rune-PocketJS-Frames.html。E11–E20 的归档报告本次已重新阅读（未重执行测试）。其他编译器/GC/Porffor 相关独立历史研究仍建议在需要专项复核时从原实验档案中检索，不将未阅读实验数据冒充已确认。
+
+真实宿主 CI 可核查来源（此前实验已记录；CI 制品可能过期）：
+- Core target checks: https://github.com/tims-SP/Cavetto/actions/runs/50926256661
+- Standard runtime gate: https://github.com/tims-SP/Cavetto/actions/runs/50926256537
+- Release perf suite: https://github.com/tims-SP/Cavetto/actions/runs/50926256570
+- CI 制品 ID：17491113383 Linux dev、17492576398 Web dev、17492843788 Linux bundled product、17492731498 Linux/Web benchmark、17493097163 Windows benchmark。
+- R3/R4 的 ci-provenance.json、artifact SHA256 文件保存制品来源。R4 patch 校验固定上游版本；完整 workspace 审计仍未完成。
+- 上游技术背景（原实验记录）：https://github.com/bytecodealliance/wasm-micro-runtime 、https://docs.wasmtime.dev/stability-platform-support.html 、https://developer.mozilla.org/en-US/docs/WebAssembly/Guides/Using_the_JavaScript_API 、https://github.com/foxglove/foxglove-sdk 、https://github.com/wolfpld/tracy/releases/tag/v0.15.1 。
+
+### 总结
+
+统一的是应用分发、Cavetto ABI、真实行为、开发控制协议和 Agent 的 CLI；多样化的是有充分理由的 VM/平台后端。主控制面不新增平行架构。高性能和低资源都以真实业务约束来选，而不是仅看计算跑分。先复用成熟 CLI、控制和宿主能力，缺失部分按实际验收闭环补齐；调试发行策略按开发者选择确定。当前 Linux/Web 证据足以推进最小接入，但不足以宣布六端全部完成。

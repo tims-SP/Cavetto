@@ -37,18 +37,18 @@ video.playback@1 统一授权字节读取、解复用、解码、微秒时间戳
 
 ### Rune 窗口、合成与绘制
 
-共享 Scene、UiBackendHost、绘制回执和命中坐标。使用锁定的 Rune 公开 API。画面与交互按同一修订提交，缺失能力显式报告。 aspectRatio 表达有限正宽高比，布局、命中与裁剪使用同一份逻辑坐标，动画绘制按实际表面原点投影。
+共享 Scene、UiBackendHost、绘制回执和命中坐标。使用锁定的 Rune 公开 API。画面与交互按同一修订提交，缺失能力显式报告。 aspectRatio 表达有限正宽高比，布局、命中与裁剪使用同一份逻辑坐标，动画绘制按实际表面原点投影。 后续可选软件合成与 PocketJS 呈现候选：保留 Rune 的图层、布局、命中和现有场景语义，Cavetto Motion 持有时间线；缺失效果用复用的完整图层合成逻辑补足，底层呈现与 GPU 资源仍由对应宿主管理。只使用上游公开 API。软件 Vulkan 像素实验不是实体 GPU、零复制或六端产品验收。
 
 关联任务 `M1-RUNE`、`M2-BOOT`、`M1-REMOUNT`、`M1-CJK`、`M1-UI-TEXT`、`M1-SCROLL`、`M1-PAINT`、`M1-IMAGE-CACHE`、`M1-RUNE-MOTION-RFC`、`M1-CANVAS`、`M1-CPU-BLUR`、`M1-RECOVERY`、`M1-DESKTOP`、`M1-DISPLAY`、`M1-STARTUP`、`M1-ORDERLY`、`M1-SCHED`、`M1-WARM`、`M8-PORTS`、`M2-RELOAD`、`M4-UX`、`M6-E2E`、`M7-RELEASE`、`M8-WINDOWS`、`M8-MACOS`、`M8-ANDROID`、`M8-IOS`、`M8-WEB`、`M9-FINAL`
 
 | 平台 | 落地路径 | 宿主适配 | 现有证据 | 未验证项 |
 | --- | --- | --- | --- | --- |
-| Windows | 使用 Rune 原生窗口 | Win32 消息循环和 Rune 图形设备，按显示器更新物理像素比例 | 待验证 | 窗口、混合 DPI、设备丢失、远程桌面和实际绘制、混合 DPI 的宽高比和动画原点 |
-| macOS | 使用 Rune 原生窗口 | AppKit 主线程、Metal 和屏幕比例变化 | 待验证 | Retina、外接屏、窗口合成和恢复、Retina 下视频槽和动效定位 |
-| Linux | 使用 Rune 桌面宿主 | X11、Wayland 和现有 CPU 或 GPU 绘制路径 | Linux 验证 · Xvfb 和嵌套 Sway 实窗输入、软件合成与恢复 [记录 1](../../docs/evidence/rune-linux-2026-12-19/effects/cpu.json) [记录 2](../../docs/evidence/rune-linux-2026-12-19/wayland-inherited/summary.json) [记录 3](../../docs/evidence/rune-linux-2026-12-19/installation-0344/isolation.json) | 物理多显示器、驱动切换、退化与长稳、多 DPI 动态变宽媒体槽与动效定位 |
-| Android | 复用 Scene 和原生视图生命周期 | Activity、原生窗口、前后台 Surface 重建 | 待验证 | 真机窗口重建、横竖屏、低内存和帧时间、旋转后媒体尺寸与动画落点 |
-| iOS | 复用同一场景提交和回执 | UIKit 场景、Metal 图层、主线程刷新 | 待验证 | 安全区、多窗口、挂起和恢复、安全区变化后的比例和动画定位 |
-| Web | WASM 公开绘制接口接浏览器页面 | Canvas、设备像素比、Worker 提交和浏览器帧回调 | Web Preview 验证 · Chromium 绘制、特效与滚动 [记录 1](../../docs/evidence/rune-web-2026-12-19/effects-final.json) [记录 2](../../docs/evidence/rune-web-2026-12-19/effects-scroll.json) [记录 3](../../docs/evidence/rune-web-2026-12-19/video-responsive/report.json) | 正式静态产品、丢失上下文、Safari 和 Firefox、重载和滚动时动效原点 |
+| Windows | 使用 Rune 原生窗口 | Win32 消息循环和 Rune 图形设备，按显示器更新物理像素比例 | 待验证 | 窗口、混合 DPI、设备丢失、远程桌面和实际绘制、混合 DPI 的宽高比和动画原点；同一图层/输入语义下软件补足、真实输出像素/颜色预算、物理设备帧时间；可选呈现路径另验 |
+| macOS | 使用 Rune 原生窗口 | AppKit 主线程、Metal 和屏幕比例变化 | 待验证 | Retina、外接屏、窗口合成和恢复、Retina 下视频槽和动效定位；同一图层/输入语义下软件补足、真实输出像素/颜色预算、物理设备帧时间；可选呈现路径另验 |
+| Linux | 使用 Rune 桌面宿主 | X11、Wayland 和现有 CPU 或 GPU 绘制路径 | Linux 验证 · Xvfb 和嵌套 Sway 实窗输入、软件合成与恢复 [记录 1](../../docs/evidence/rune-linux-2026-12-19/effects/cpu.json) [记录 2](../../docs/evidence/rune-linux-2026-12-19/wayland-inherited/summary.json) [记录 3](../../docs/evidence/rune-linux-2026-12-19/installation-0344/isolation.json) | 物理多显示器、驱动切换、退化与长稳、多 DPI 动态变宽媒体槽与动效定位；同一图层/输入语义下软件补足、真实输出像素/颜色预算、物理设备帧时间；可选呈现路径另验 |
+| Android | 复用 Scene 和原生视图生命周期 | Activity、原生窗口、前后台 Surface 重建 | 待验证 | 真机窗口重建、横竖屏、低内存和帧时间、旋转后媒体尺寸与动画落点；同一图层/输入语义下软件补足、真实输出像素/颜色预算、物理设备帧时间；可选呈现路径另验 |
+| iOS | 复用同一场景提交和回执 | UIKit 场景、Metal 图层、主线程刷新 | 待验证 | 安全区、多窗口、挂起和恢复、安全区变化后的比例和动画定位；同一图层/输入语义下软件补足、真实输出像素/颜色预算、物理设备帧时间；可选呈现路径另验 |
+| Web | WASM 公开绘制接口接浏览器页面 | Canvas、设备像素比、Worker 提交和浏览器帧回调 | Web Preview 验证 · Chromium 绘制、特效与滚动 [记录 1](../../docs/evidence/rune-web-2026-12-19/effects-final.json) [记录 2](../../docs/evidence/rune-web-2026-12-19/effects-scroll.json) [记录 3](../../docs/evidence/rune-web-2026-12-19/video-responsive/report.json) | 正式静态产品、丢失上下文、Safari 和 Firefox、重载和滚动时动效原点；同一图层/输入语义下软件补足、真实输出像素/颜色预算、物理设备帧时间；可选呈现路径另验 |
 
 ### 文本、焦点、输入与无障碍
 
@@ -82,33 +82,33 @@ Cavetto Motion 维护时钟、过渡、目标身份与演示场景。换代和�
 
 ### 应用运行时、权限与调度
 
-Core 分配应用身份和代次，SpiderMonkey 在受限执行环境中运行同一应用。网关在调用和异步结果交付时核对主体、权限与生命周期。
+Core 分配应用身份和代次，SpiderMonkey 在受限执行环境中运行同一应用。网关在调用和异步结果交付时核对主体、权限与生命周期。 后续选型方向（未切换现行 SpiderMonkey）：统一应用包、现有 Cavetto ABI、模块资源及执行语义，按产品 profile 选必要运行时；高性能优先评估 Wasmtime 与通用 JS 的 Hermes HBC guest，低资源额外 profile 优先 WAMR AOT + QuickJS-ng，Web 优先浏览器原生 WASM 与按信任边界选择 JS 路径。可移植 C/Rust 核心使用 wasm32、批量/类型化调用与 SIMD；WASI/特性按目标验证，AOT 只作目标专用可信派生物。保留已工作路径直到真实业务和产品验收；共用已编译代码但实例状态隔离，计量按 App 聚合 CPU、内存、宿主资源。普通 AOT 的可靠抢占不能从解释器验证推得。详见[选型及实验依据](../research/WASM_RUNTIME_AND_DEVTOOLS_SELECTION.zh-CN.md)。
 
 关联任务 `M1-RUNE`、`M2-WORKER`、`M2-BOOT`、`M1-REMOUNT`、`M1-EVENTS`、`M1-DEBUG`、`M1-PROFILE`、`M2-SM`、`M1-STARTUP`、`M1-SCHED`、`M3-NODE`、`M1-WARM`、`M8-PORTS`、`M1-CFG`、`M2-SESSIONS`、`M2-EDIT`、`M2-RELOAD`、`M2-MAPS`、`M6-E2E`、`M7-RELEASE`、`M8-WINDOWS`、`M8-MACOS`、`M8-ANDROID`、`M8-IOS`、`M8-WEB`、`M9-FINAL`
 
 | 平台 | 落地路径 | 宿主适配 | 现有证据 | 未验证项 |
 | --- | --- | --- | --- | --- |
-| Windows | 复用原生引擎和 Core | Windows 目标库、工作线程与消息队列 | 待验证 | 目标构建、超时、并发与退出 |
-| macOS | 复用原生引擎和 Core | Apple 目标库、签名约束和主线程调度 | 待验证 | 执行权限、热更新和休眠恢复 |
-| Linux | 使用原生 SpiderMonkey | 受控工作线程、唤醒队列和资源租约 | Linux 验证 · 开发宿主断连恢复、代次更换和关闭 [记录 1](../../docs/evidence/rune-linux-2026-12-19/debugger/summary.json) | 资源不足、多应用长稳、退出竞态 |
-| Android | 通过现有 Android 宿主接入 | NDK、JNI 和 Activity 前后台调度 | 待验证 | 各 ABI、暂停、系统回收和隔离 |
-| iOS | 通过现有 iOS 宿主接入 | 静态库、受限执行策略和应用场景 | 待验证 | 真机可执行内存限制、审核约束和任务恢复 |
-| Web | 复用应用包和授权语义 | SpiderMonkey WASI Worker、结构化消息和代次核对 | Web Preview 验证 · Worker 启动与重载后拒绝旧选择请求 [记录 1](../../docs/evidence/rune-linux-2026-12-19/picker/picker.json) | 静态产品、浏览器限额与崩溃恢复 |
+| Windows | 复用原生引擎和 Core；Windows x86_64/ARM64 的 Wasmtime/Hermes HBC 候选，仍保留现行原生引擎 | Windows 目标库、工作线程与消息队列；经公开 API 用窄 runtime adapter 和批量 ABI，保持 Scene、生命周期及网关契约 | 待验证 | 目标构建、超时、并发与退出；真实三 App、启动/帧时间、兼容性、编译制品和资源预算 |
+| macOS | 复用原生引擎和 Core；Apple 目标 Wasmtime/Hermes HBC 候选，符合签名与执行策略后才接入 | Apple 目标库、签名约束和主线程调度；经公开 API 用窄 runtime adapter 和批量 ABI，保持 Scene、生命周期及网关契约 | 待验证 | 执行权限、热更新和休眠恢复；真实三 App、启动/帧时间、兼容性、编译制品和资源预算 |
+| Linux | 使用原生 SpiderMonkey；先在真实宿主对照验证 Wasmtime/Hermes HBC profile，保留现有原生引擎 | 受控工作线程、唤醒队列和资源租约；经公开 API 用窄 runtime adapter 和批量 ABI，保持 Scene、生命周期及网关契约 | Linux 验证 · 开发宿主断连恢复、代次更换和关闭 [记录 1](../../docs/evidence/rune-linux-2026-12-19/debugger/summary.json) | 资源不足、多应用长稳、退出竞态；真实三 App、启动/帧时间、兼容性、编译制品和资源预算 |
+| Android | 通过现有 Android 宿主接入；按真机资源与执行政策评估 Wasmtime/Hermes HBC 或 WAMR/QuickJS-ng，暂不替换现行引擎 | NDK、JNI 和 Activity 前后台调度；目标 ABI、生命周期和实际授权 Provider | 待验证 | 各 ABI、暂停、系统回收和隔离；实际设备 wasm32/AOT、热路径及低内存配额验收 |
+| iOS | 通过现有 iOS 宿主接入；先评估无 JIT 的 Wasmi/WAMR 解释器或其他经审核允许的路径；现行引擎保留 | 静态库、受限执行策略和应用场景；经过签名的目标设备、宿主 Provider 与执行策略 | 待验证 | 真机可执行内存限制、审核约束和任务恢复；真机无 JIT、模块下发及原生 API 暴露的审核边界独立确认 |
+| Web | 复用应用包和授权语义；后续优先浏览器原生 WASM；可信 JS 可原生执行，受限 JS 保留已工作的 guest 或验证合适隔离源 | SpiderMonkey WASI Worker、结构化消息和代次核对；浏览器能力桥与 Worker，区分同源线程隔离和权限边界 | Web Preview 验证 · Worker 启动与重载后拒绝旧选择请求 [记录 1](../../docs/evidence/rune-linux-2026-12-19/picker/picker.json) | 静态产品、浏览器限额与崩溃恢复；Safari/Firefox、真实 App、启动/帧时间、Worker 恢复、资源隔离与正式构建 |
 
 ### 开发控制与正式宿主隔离
 
-开发引擎、本地调试与控制传输分别启用。观察、租约、断点、重放和源码映射绑定同一目标代次。正式包不隐式开放开发控制。
+开发引擎、本地调试与控制传输分别启用。观察、租约、断点、重放和源码映射绑定同一目标代次。正式包不隐式开放开发控制。 后续统一开发入口：仅扩展现有 cavetto-dev CLI，Runtime Control 仍是唯一控制权威，复用 batch/test/inspect/state/trace/debug/perf 与既有授权/租约。选择 Foxglove SDK 为可选只读本地观测、Tracy 为可选性能采样，不建立第二控制面；Agent 不需独立接 SDK 命令。本次实验只验证 Linux/Web 的 CLI 观测与往返采样，未验证宿主函数级 profiling、真实业务 Provider 修改、Web 源码暂停或线上 WAN。协作检查点不等于任意源码断点。开发、授权内测、精简发行按构建 feature 选配；仅运行时关闭监听不保证代码移除。
 
 关联任务 `M2-WORKER`、`M1-DEBUG`、`M1-PROFILE`、`M8-PORTS`、`M1-SCOPE`、`M2-SESSIONS`、`M2-EDIT`、`M2-RELOAD`、`M2-MAPS`、`M3-TOOLS`、`M6-E2E`、`M7-RELEASE`、`M8-WINDOWS`、`M8-MACOS`、`M8-ANDROID`、`M8-IOS`、`M8-WEB`、`M9-FINAL`
 
 | 平台 | 落地路径 | 宿主适配 | 现有证据 | 未验证项 |
 | --- | --- | --- | --- | --- |
-| Windows | 在桌面开发套件中启用调试 | 环回会话与用户专属就绪文件，发布时关调试 | 待验证 | ACL、重连和发布二进制 |
-| macOS | 在开发应用启用调试 | 用户目录、签名和沙箱限制 | 待验证 | 签名后调试、重启与发布边界 |
-| Linux | 区分本地调试、监听和打包三种构建 | Cargo 特性、受限会话目录和发布依赖核查 | Linux 验证 · 五秒租约失效后重绘，热重载和暂停中退出 [记录 1](../../docs/evidence/rune-linux-2026-12-19/debugger/summary.json) | 最小发行包、长表达式回归与高负载 |
-| Android | 开发包附着受信目标 | 调试构建和设备端口转发，退出撤销凭据 | 待验证 | 真机断连、应用切换与生产包禁用 |
-| iOS | 只在开发签名目标附着 | 设备或模拟器调试通道与场景隔离 | 待验证 | 真机暂停、退后台断开和发布包 |
-| Web | 预览提供调试桥，静态产品独立 | 页面凭据、Worker 调试消息、Source Map 与重载 | Web Preview 验证 · 同源改动重载、源码定位和诊断 [记录 1](../../docs/evidence/rune-linux-2026-12-19/ecosystem-verified/summary.json) [记录 2](../../docs/evidence/rune-linux-2026-12-19/sources/lookup.json) | 生产产物剔除测试通道、浏览器异常恢复 |
+| Windows | 在桌面开发套件中启用调试；扩展统一 cavetto-dev 控制入口，观测/采样 SDK 按需启用 | 环回会话与用户专属就绪文件，发布时关调试 | 待验证 | ACL、重连和发布二进制；实际 Provider 读写与安全检查点，CLI 批处理/结构化错误，以及发布 A/B |
+| macOS | 在开发应用启用调试；扩展统一 cavetto-dev 控制入口，观测/采样 SDK 按需启用 | 用户目录、签名和沙箱限制 | 待验证 | 签名后调试、重启与发布边界；实际 Provider 读写与安全检查点，CLI 批处理/结构化错误，以及发布 A/B |
+| Linux | 区分本地调试、监听和打包三种构建；扩展统一 cavetto-dev 控制入口，观测/采样 SDK 按需启用 | Cargo 特性、受限会话目录和发布依赖核查 | Linux 验证 · 五秒租约失效后重绘，热重载和暂停中退出 [记录 1](../../docs/evidence/rune-linux-2026-12-19/debugger/summary.json) | 最小发行包、长表达式回归与高负载；实际 Provider 读写与安全检查点，CLI 批处理/结构化错误，以及发布 A/B |
+| Android | 开发包附着受信目标；扩展统一 cavetto-dev 控制入口，观测/采样 SDK 按需启用 | 调试构建和设备端口转发，退出撤销凭据 | 待验证 | 真机断连、应用切换与生产包禁用；实际 Provider 读写与安全检查点，CLI 批处理/结构化错误，以及发布 A/B |
+| iOS | 只在开发签名目标附着；扩展统一 cavetto-dev 控制入口，观测/采样 SDK 按需启用 | 设备或模拟器调试通道与场景隔离 | 待验证 | 真机暂停、退后台断开和发布包；实际 Provider 读写与安全检查点，CLI 批处理/结构化错误，以及发布 A/B |
+| Web | 预览提供调试桥，静态产品独立；扩展统一 cavetto-dev 控制入口，观测/采样 SDK 按需启用 | 页面凭据、Worker 调试消息、Source Map 与重载 | Web Preview 验证 · 同源改动重载、源码定位和诊断 [记录 1](../../docs/evidence/rune-linux-2026-12-19/ecosystem-verified/summary.json) [记录 2](../../docs/evidence/rune-linux-2026-12-19/sources/lookup.json) | 生产产物剔除测试通道、浏览器异常恢复；实际 Provider 读写与安全检查点，CLI 批处理/结构化错误，以及发布 A/B；Worker 协作暂停和继续单独验收，不声称原生 VM 栈或任意源码断点 |
 
 ### Shell、Surface 和内置应用协作
 
@@ -127,18 +127,18 @@ Core 分配应用身份和代次，SpiderMonkey 在受限执行环境中运行�
 
 ### 三空间、私有数据和原子恢复
 
-按主体隔离系统、业务和用户文件。保存后读回，拒绝越界、旧代次和无权写入。卸载保留或显式清理，其他应用的数据不得改变。
+按主体隔离系统、业务和用户文件。保存后读回，拒绝越界、旧代次和无权写入。卸载保留或显式清理，其他应用的数据不得改变。 版本化存储独立候选：保留原版 RocksDB 原生快路径，复用已有 Provider，Hyperdrive/Unstorage 优先评估受控远端不可变备份与对象传输；Web 采用有序事务型数据库与相同版本语义。私有接口 JournalDB 原型、非并发安全条件写 precheck 均非生产方案；跨设备写入、可信 head、事务/回收、故障恢复和权限另验。
 
 关联任务 `M1-INSTALL`、`M5-TRIAL`、`M8-PORTS`、`M1-SPACES`、`M1-SCOPE`、`M1-SAVE`、`M1-SELECTION`、`M3-STORAGE`、`M4-MEDIA`、`M4-APPS`、`M4-SOURCE`、`M5-REVIEW`、`M5-CATALOG`、`M5-REPAIR`、`M5-OWNERSHIP`、`M6-E2E`、`M7-RELEASE`、`M8-WINDOWS`、`M8-MACOS`、`M8-ANDROID`、`M8-IOS`、`M8-WEB`、`M9-FINAL`
 
 | 平台 | 落地路径 | 宿主适配 | 现有证据 | 未验证项 |
 | --- | --- | --- | --- | --- |
-| Windows | 在每用户应用目录实现空间边界 | Known Folders、文件标识、原子替换和受控共享模式 | 待验证 | 重解析点、占用文件、断电与升级回退 |
-| macOS | 工作区落在用户容器 | Application Support、文档授权与原子写入 | 待验证 | 受保护文档、iCloud、断电与卸载 |
-| Linux | 沿用原生空间与文件租约 | XDG 数据目录、只读文件、原子替换和目录同步 | Linux 验证 · 更新、回退、保留重装和主动清理 [记录 1](../../docs/evidence/rune-linux-2026-12-19/release-manager/standard/summary.json) | 空间不足、跨文件系统、持久写入和并发升级 |
-| Android | 应用私有目录为默认边界 | Context 目录、Storage Access Framework 持久引用和撤权 | 待验证 | 清缓存、备份恢复与进程被杀 |
-| iOS | 使用应用容器隔离 | Application Support、Documents 与文件协调 | 待验证 | 设备锁定、低存储、备份和权限变化 |
-| Web | 使用站点私有存储 | OPFS 或 IndexedDB 事务、配额与导出 | Web Preview 验证 · OPFS 和 IndexedDB 独立重启恢复 [记录 1](../../docs/evidence/rune-web-2026-12-19/foundation-opfs.json) [记录 2](../../docs/evidence/rune-web-2026-12-19/foundation-indexeddb.json) | 正式 Web 离线、多标签页写入、驱逐与恢复 |
+| Windows | 在每用户应用目录实现空间边界 | Known Folders、文件标识、原子替换和受控共享模式 | 待验证 | 重解析点、占用文件、断电与升级回退；如采用版本化路径，验证事务、并发、权限、恢复及与现有三空间一致性 |
+| macOS | 工作区落在用户容器 | Application Support、文档授权与原子写入 | 待验证 | 受保护文档、iCloud、断电与卸载；如采用版本化路径，验证事务、并发、权限、恢复及与现有三空间一致性 |
+| Linux | 沿用原生空间与文件租约 | XDG 数据目录、只读文件、原子替换和目录同步 | Linux 验证 · 更新、回退、保留重装和主动清理 [记录 1](../../docs/evidence/rune-linux-2026-12-19/release-manager/standard/summary.json) | 空间不足、跨文件系统、持久写入和并发升级；如采用版本化路径，验证事务、并发、权限、恢复及与现有三空间一致性 |
+| Android | 应用私有目录为默认边界 | Context 目录、Storage Access Framework 持久引用和撤权 | 待验证 | 清缓存、备份恢复与进程被杀；如采用版本化路径，验证事务、并发、权限、恢复及与现有三空间一致性 |
+| iOS | 使用应用容器隔离 | Application Support、Documents 与文件协调 | 待验证 | 设备锁定、低存储、备份和权限变化；如采用版本化路径，验证事务、并发、权限、恢复及与现有三空间一致性 |
+| Web | 使用站点私有存储 | OPFS 或 IndexedDB 事务、配额与导出 | Web Preview 验证 · OPFS 和 IndexedDB 独立重启恢复 [记录 1](../../docs/evidence/rune-web-2026-12-19/foundation-opfs.json) [记录 2](../../docs/evidence/rune-web-2026-12-19/foundation-indexeddb.json) | 正式 Web 离线、多标签页写入、驱逐与恢复；如采用版本化路径，验证事务、并发、权限、恢复及与现有三空间一致性 |
 
 ### 本地文件选择、导入与导出
 
@@ -172,18 +172,18 @@ file.picker 要求声明、有效授权和本次真实用户动作。只给当�
 
 ### 系统能力、网络和凭据
 
-网关将宿主支持、用户授权和应用声明分开。探测不可用时说明原因。网络范围按主体检查，凭据不得随诊断、子进程或页面泄露。
+网关将宿主支持、用户授权和应用声明分开。探测不可用时说明原因。网络范围按主体检查，凭据不得随诊断、子进程或页面泄露。 后续原生能力模块化方向：C/Rust 原生库的可移植核心、能力状态机及数据转换可编译为 WASM 库，通过现有 import/export 和 Provider 契约复用；实际 OS API、驱动、权限及句柄保留目标宿主原生 Provider。复用 Platform Core、Capability Gateway、ProviderRegistry 与现有动态权限；代码可共享、应用状态及授权仍隔离。平台能力依赖解析、真实 API、撤权和聚合配额待产品验收；模拟 Provider 与 rlib 交叉编译不计为真实六端能力。
 
 关联任务 `M8-PORTS`、`M5-SERVER`、`M1-SCOPE`、`M1-SAVE`、`M1-SECRETS`、`M2-SESSIONS`、`M3-STORAGE`、`M3-PICKER`、`M4-APPS`、`M4-SOURCE`、`M5-SIGN`、`M5-REVIEW`、`M5-CATALOG`、`M5-OWNERSHIP`、`M5-MANAGER`、`M6-E2E`、`M7-RELEASE`、`M8-WINDOWS`、`M8-MACOS`、`M8-ANDROID`、`M8-IOS`、`M8-WEB`、`M9-FINAL`
 
 | 平台 | 落地路径 | 宿主适配 | 现有证据 | 未验证项 |
 | --- | --- | --- | --- | --- |
-| Windows | 原生网关接系统后端 | 凭据管理器、系统代理与证书库 | 待验证 | 无账户、受管策略、断网与权限撤销 |
-| macOS | 原生网关接系统后端 | Keychain、用户授权、系统证书库和沙箱权限 | 待验证 | 钥匙串锁定、签名身份变化与网络约束 |
-| Linux | 沿用网关和服务探测 | Secret Service、D-Bus、系统信任库与显式网络范围 | 待验证 | 无桌面服务、凭据解锁、代理和断网 |
-| Android | 绑定应用生命周期 | Android Keystore、运行时授权与网络安全配置 | 待验证 | 设备锁定、后台限制与密钥失效 |
-| iOS | 按签名和应用容器隔离 | Keychain、ATS 和系统授权 | 待验证 | 数据保护、签名变化和离线队列 |
-| Web | 运行在浏览器沙箱 | 同源、CORS、权限策略与明确不可用的系统密钥能力 | 待验证 | 跨域、撤权、隐私模式和静态产品 |
+| Windows | 原生网关接系统后端；同源可移植能力模块按需编为 WASM；平台 SDK 保持既有宿主实现 | 凭据管理器、系统代理与证书库 | 待验证 | 无账户、受管策略、断网与权限撤销；实际 WASM 能力模块链接、授权与撤销、取消及 Provider 选择验证 |
+| macOS | 原生网关接系统后端；同源可移植能力模块按需编为 WASM；平台 SDK 保持既有宿主实现 | Keychain、用户授权、系统证书库和沙箱权限 | 待验证 | 钥匙串锁定、签名身份变化与网络约束；实际 WASM 能力模块链接、授权与撤销、取消及 Provider 选择验证 |
+| Linux | 沿用网关和服务探测；同源可移植能力模块按需编为 WASM；平台 SDK 保持既有宿主实现 | Secret Service、D-Bus、系统信任库与显式网络范围 | 待验证 | 无桌面服务、凭据解锁、代理和断网；实际 WASM 能力模块链接、授权与撤销、取消及 Provider 选择验证 |
+| Android | 绑定应用生命周期；同源可移植能力模块按需编为 WASM；平台 SDK 保持既有宿主实现 | Android Keystore、运行时授权与网络安全配置 | 待验证 | 设备锁定、后台限制与密钥失效；实际 WASM 能力模块链接、授权与撤销、取消及 Provider 选择验证 |
+| iOS | 按签名和应用容器隔离；同源可移植能力模块按需编为 WASM；平台 SDK 保持既有宿主实现 | Keychain、ATS 和系统授权 | 待验证 | 数据保护、签名变化和离线队列；实际 WASM 能力模块链接、授权与撤销、取消及 Provider 选择验证 |
+| Web | 运行在浏览器沙箱；同源可移植能力模块按需编为 WASM；平台 SDK 保持既有宿主实现 | 同源、CORS、权限策略与明确不可用的系统密钥能力 | 待验证 | 跨域、撤权、隐私模式和静态产品；实际 WASM 能力模块链接、授权与撤销、取消及 Provider 选择验证 |
 
 ### 应用签名、版本选择与安装恢复
 
@@ -217,18 +217,18 @@ file.picker 要求声明、有效授权和本次真实用户动作。只给当�
 
 ### 公开 SDK、UI Kit、构建与调试映射
 
-同一 Solid 和 TypeScript 工程、公开 SDK、命令行、构建清单和调试映射。应用调用能力前检查支持范围，平台差异由宿主报告。
+同一 Solid 和 TypeScript 工程、公开 SDK、命令行、构建清单和调试映射。应用调用能力前检查支持范围，平台差异由宿主报告。 后续保留 esbuild 为 JS/TS/npm 打包入口；可移植 C/Rust WASM 库及能力模块共用 SDK ABI、依赖和授权契约；版本化 HBC/AOT 只是可选派生物。仅经实际收益与兼容性验证后采用静态 JS/TS 编译和其他专用编译器。
 
 关联任务 `M2-BOOT`、`M1-BEHAVIOR`、`M1-CONTEXT`、`M8-PORTS`、`M2-EDIT`、`M2-RELOAD`、`M2-MAPS`、`M3-SDK`、`M3-TOOLS`、`M3-STORAGE`、`M3-PICKER`、`M6-E2E`、`M7-RELEASE`、`M8-WINDOWS`、`M8-MACOS`、`M8-ANDROID`、`M8-IOS`、`M8-WEB`、`M9-FINAL`
 
 | 平台 | 落地路径 | 宿主适配 | 现有证据 | 未验证项 |
 | --- | --- | --- | --- | --- |
-| Windows | 提供桌面开发套件 | Windows 命令行、Unicode 路径、文件监视和调试会话 | 待验证 | 无源码环境从零创建、更新、构建与调试 |
-| macOS | 提供桌面开发套件 | 原生工具、文件监视和签名约束 | 待验证 | 大小写不敏感卷、arm64 安装与调试 |
-| Linux | 从独立 npm 包和 CLI 开发 | 本地套件、独立工程、原生窗口和同源预览 | Linux 验证 · 新建应用、改动、调试和签名交付到两份独立用户目录 [记录 1](../../docs/evidence/rune-linux-2026-12-19/ecosystem-verified/summary.json) | 干净开发机、脱机更新与发布工具分发 |
-| Android | 开发机编译后通过开发包调试 | 设备连接、资源推送与映射回传 | 待验证 | 真机重载、断线重接及签名构建 |
-| iOS | 开发机编译后经目标工程装载 | 模拟器或开发签名真机和源码映射 | 待验证 | 签名真机、断点和热更新限制 |
-| Web | 用同源工程进入预览和正式 Web | 开发服务器、页面 Worker 和可部署的静态构建 | Web Preview 验证 · 与 Linux 核对同一源码、清单和调试包 [记录 1](../../docs/evidence/rune-linux-2026-12-19/picker/picker.json) | 无开发服务的产品、离线开发和跨浏览器调试 |
+| Windows | 提供桌面开发套件 | Windows 命令行、Unicode 路径、文件监视和调试会话 | 待验证 | 无源码环境从零创建、更新、构建与调试；模块 ABI 与依赖解析、实际 SDK 安装及跨语言调用 |
+| macOS | 提供桌面开发套件 | 原生工具、文件监视和签名约束 | 待验证 | 大小写不敏感卷、arm64 安装与调试；模块 ABI 与依赖解析、实际 SDK 安装及跨语言调用 |
+| Linux | 从独立 npm 包和 CLI 开发 | 本地套件、独立工程、原生窗口和同源预览 | Linux 验证 · 新建应用、改动、调试和签名交付到两份独立用户目录 [记录 1](../../docs/evidence/rune-linux-2026-12-19/ecosystem-verified/summary.json) | 干净开发机、脱机更新与发布工具分发；模块 ABI 与依赖解析、实际 SDK 安装及跨语言调用 |
+| Android | 开发机编译后通过开发包调试 | 设备连接、资源推送与映射回传 | 待验证 | 真机重载、断线重接及签名构建；模块 ABI 与依赖解析、实际 SDK 安装及跨语言调用 |
+| iOS | 开发机编译后经目标工程装载 | 模拟器或开发签名真机和源码映射 | 待验证 | 签名真机、断点和热更新限制；模块 ABI 与依赖解析、实际 SDK 安装及跨语言调用 |
+| Web | 用同源工程进入预览和正式 Web | 开发服务器、页面 Worker 和可部署的静态构建 | Web Preview 验证 · 与 Linux 核对同一源码、清单和调试包 [记录 1](../../docs/evidence/rune-linux-2026-12-19/picker/picker.json) | 无开发服务的产品、离线开发和跨浏览器调试；模块 ABI 与依赖解析、实际 SDK 安装及跨语言调用 |
 
 ### 可选 Node 兼容能力
 
@@ -247,18 +247,18 @@ file.picker 要求声明、有效授权和本次真实用户动作。只给当�
 
 ### 平台构建、分发与验收
 
-按目标分别核对源码、锁文件、工具链、依赖特性、安装入口、产物身份、性能和恢复。开发模式、模拟和其他端的报告均不能替代目标产品。
+按目标分别核对源码、锁文件、工具链、依赖特性、安装入口、产物身份、性能和恢复。开发模式、模拟和其他端的报告均不能替代目标产品。 调试和性能观测按开发者场景在构建时选配；运行时开关不等于编译期裁剪。生产无隐式控制通道；逐端实际产物、依赖图、功能、性能和包体同条件 A/B 验证，区分辅助 CLI 移除与宿主调试裁剪。
 
 关联任务 `M0-AUDIT`、`M0-QUEUE`、`M0-BASE`、`M1-RUNE`、`M1-CI`、`M1-PROFILE`、`M1-DESKTOP`、`M1-INSTALL`、`M1-DISPLAY`、`M1-STARTUP`、`M1-ORDERLY`、`M1-SCHED`、`M8-PORTS`、`M0-MAP`、`M1-CFG`、`M7-RELEASE`、`M8-WINDOWS`、`M8-MACOS`、`M8-ANDROID`、`M8-IOS`、`M8-WEB`、`M9-FINAL`
 
 | 平台 | 落地路径 | 宿主适配 | 现有证据 | 未验证项 |
 | --- | --- | --- | --- | --- |
-| Windows | 构建 Windows 安装包 | 原生可执行文件、快捷方式、升级和卸载入口 | 待验证 | 受支持 Windows 实机安装、签名、性能和恢复 |
-| macOS | 构建应用包与安装介质 | 应用资源、签名、公证和 Finder 启动 | 待验证 | 签名机、隔离启动、升级和性能 |
-| Linux | 发行二进制与桌面安装包 | 用户级便携安装和 Debian 包、桌面条目、X11 与 Wayland | Linux 验证 · 冻结构建 0115 的便携安装、普通用户启动和签名应用管理 [记录 1](../../docs/evidence/rune-linux-2026-12-19/release-manager/standard/summary.json) | 最新最小依赖发行包、多发行版和真实 GPU 长稳 |
-| Android | 按 ABI 生成移动安装包 | Gradle、NDK、清单和渠道签名 | 待验证 | 目标设备安装升级、功耗、数据和崩溃恢复 |
-| iOS | 经目标工程生成签名产物 | Xcode、签名配置和受控分发渠道 | 待验证 | 设备、签名、安装升级、性能和数据恢复 |
-| Web | 构建独立静态产品 | 站点资源、WASM 类型、缓存策略和离线恢复 | 待验证 | 脱离预览服务、版本升级、多浏览器和性能 |
+| Windows | 构建 Windows 安装包 | 原生可执行文件、快捷方式、升级和卸载入口 | 待验证 | 受支持 Windows 实机安装、签名、性能和恢复；正常生产包与按需调试版对比，依赖/服务/帧时间/CPU/RSS/包体 |
+| macOS | 构建应用包与安装介质 | 应用资源、签名、公证和 Finder 启动 | 待验证 | 签名机、隔离启动、升级和性能；正常生产包与按需调试版对比，依赖/服务/帧时间/CPU/RSS/包体 |
+| Linux | 发行二进制与桌面安装包 | 用户级便携安装和 Debian 包、桌面条目、X11 与 Wayland | Linux 验证 · 冻结构建 0115 的便携安装、普通用户启动和签名应用管理 [记录 1](../../docs/evidence/rune-linux-2026-12-19/release-manager/standard/summary.json) | 最新最小依赖发行包、多发行版和真实 GPU 长稳；正常生产包与按需调试版对比，依赖/服务/帧时间/CPU/RSS/包体 |
+| Android | 按 ABI 生成移动安装包 | Gradle、NDK、清单和渠道签名 | 待验证 | 目标设备安装升级、功耗、数据和崩溃恢复；正常生产包与按需调试版对比，依赖/服务/帧时间/CPU/RSS/包体 |
+| iOS | 经目标工程生成签名产物 | Xcode、签名配置和受控分发渠道 | 待验证 | 设备、签名、安装升级、性能和数据恢复；正常生产包与按需调试版对比，依赖/服务/帧时间/CPU/RSS/包体 |
+| Web | 构建独立静态产品 | 站点资源、WASM 类型、缓存策略和离线恢复 | 待验证 | 脱离预览服务、版本升级、多浏览器和性能；正常生产包与按需调试版对比，依赖/服务/帧时间/CPU/RSS/包体 |
 
 ## Domains & Features
 
