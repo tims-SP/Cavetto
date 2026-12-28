@@ -104,3 +104,33 @@ class StaticWebTests(unittest.TestCase):
         (self.apps / "index.html").write_text("new")
         package_web.write_offline_worker(self.apps)
         self.assertNotEqual(worker.read_text().splitlines()[0], previous[0])
+
+    def test_offline_worker_entries_carry_their_own_imports_and_are_pinned(self):
+        # WebKit may load an imported worker module directly from the network,
+        # even when the service worker supplies the top-level script.
+        site = self.apps
+        entries = ("cavetto-spidermonkey-worker.js", "cavetto-video-worker.js",
+                   "reader.js", "verify-app.js")
+        dependency = site / "dependency.js"
+        dependency.write_text('export const version = "offline-fixture-v1";')
+        source = 'import {version} from "./dependency.js"; self.postMessage([version, "%s"]);'
+        for name in entries:
+            (site / name).write_text(source % name)
+        package_web.bundle_workers(site)
+        package_web.write_offline_worker(site)
+        pins = (site / "offline.js").read_text().splitlines()[1]
+        assets = json.loads(pins.removeprefix("const ASSETS = ").removesuffix(";"))
+        for name in entries:
+            with self.subTest(name=name):
+                output = (site / name).read_bytes()
+                self.assertIn(b"offline-fixture-v1", output)
+                self.assertIn(name.encode(), output)
+                self.assertNotIn(b'from "./dependency.js"', output)
+                self.assertNotIn(str(self.root).encode(), output)
+                self.assertEqual(assets["/" + name], package_web.integrity(output))
+                self.assertNotEqual(assets["/" + name], package_web.integrity((source % name).encode()))
+
+    def test_missing_worker_input_cannot_publish_partial_site(self):
+        with self.assertRaisesRegex(ValueError, "invalid Web resource"):
+            package_web.bundle_workers(self.apps)
+        self.assertFalse((self.apps / "offline.js").exists())

@@ -133,28 +133,42 @@ def stage(pkg: Path, site: Path, *, webdav: bool = False) -> None:
     for module in MODULES:
         name = f"cavetto-{module}.js"
         (site / name).write_bytes(read_asset(WEB / name))
-    stage_image_sharing(site)
+    (site / "cavetto-image-sharing.js").write_bytes(bundle_module(WEB / "cavetto-image-sharing.ts"))
     icon = ROOT / "assets/brand/cavetto/app-icons/cavetto-app-icon-dark-1024.svg"
     (site / "cavetto.svg").write_bytes(read_asset(icon))
     (site / "welcome.xml").write_bytes(read_asset(ROOT / "apps/foundation/welcome.xml"))
     stage_applications(ROOT / "dist", site / "apps", pkg.parent / "web_verify_app.wasm")
+    bundle_workers(site)
     write_offline_worker(site)
 
 
-def stage_image_sharing(site: Path) -> None:
-    source = WEB / "cavetto-image-sharing.ts"
+def bundle_module(source: Path) -> bytes:
     read_asset(source)
     pipeline = (
         'import {build} from "esbuild";'
-        'const result = await build({entryPoints:[process.argv[1]], bundle:true, write:false,'
+        'import {dirname} from "node:path";'
+        'const result = await build({entryPoints:[process.argv[1]], absWorkingDir:dirname(process.argv[1]),'
+        'bundle:true, write:false, metafile:true,'
         'format:"esm", platform:"browser", target:"es2022"});'
+        'const outputs = Object.values(result.metafile.outputs);'
+        'if (outputs.length !== 1 || outputs[0].imports.length) throw Error("Incomplete Web module");'
         'process.stdout.write(result.outputFiles[0].contents);'
     )
-    bundled = subprocess.run(["node", "--input-type=module", "-e", pipeline, str(source)],
+    bundled = subprocess.run(["node", "--input-type=module", "-e", pipeline, str(source.absolute())],
                              cwd=ROOT, stdout=subprocess.PIPE, check=True).stdout
     if not bundled:
-        raise ValueError("Missing generated Web image share adapter")
-    (site / "cavetto-image-sharing.js").write_bytes(bundled)
+        raise ValueError(f"Missing generated Web module: {source.name}")
+    return bundled
+
+
+def bundle_workers(site: Path) -> None:
+    # Nested module fetches from dedicated workers can bypass the service
+    # worker on WebKit. Bundle staged JS only, after generating the release
+    # pins and bindings and before hashing the final bytes for offline use.
+    for name in ("cavetto-spidermonkey-worker.js", "cavetto-video-worker.js",
+                 "reader.js", "verify-app.js"):
+        path = site / name
+        path.write_bytes(bundle_module(path))
 
 
 def build(pkg: Path) -> None:
