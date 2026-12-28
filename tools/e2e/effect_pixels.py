@@ -42,10 +42,8 @@ class EffectSamples:
         return round(sum(b - a for a, b in zip(left, right)) / 3, 2)
 
 
-def check_effect_pixels(path: Path | BinaryIO, bounds: dict) -> dict:
+def _blur_edges(pixels: EffectSamples) -> tuple[float, dict]:
     """Compare a sharp edge with its filtered copies from this same frame."""
-    pixels = EffectSamples(path, bounds)
-    frame = pixels.frame
     sample = pixels.sample
     contrast = pixels.contrast
 
@@ -66,6 +64,15 @@ def check_effect_pixels(path: Path | BinaryIO, bounds: dict) -> dict:
             reference = sample("crisp-sibling", side * 28)
             assert max(abs(a - b) for a, b in zip(field, reference)) <= 12, (name, "field", side, field, reference)
         edges[name] = {"near": near, "far": far}
+    return sharp, edges
+
+
+def check_effect_pixels(path: Path | BinaryIO, bounds: dict) -> dict:
+    """Verify independent blur, group opacity and transform controls in a single frame."""
+    pixels = EffectSamples(path, bounds)
+    frame = pixels.frame
+    sample = pixels.sample
+    sharp, edges = _blur_edges(pixels)
 
     # The overlap of a correctly isolated group shows the same blue as the
     # blue-only region. Per-child opacity would leak red into the overlap.
@@ -126,6 +133,8 @@ def measure_blur_cycle(baseline: Path, bounds: dict, stats: dict, capture) -> li
     """Apply each input once, including a source change while the filter is live."""
     validate_effect_stats(stats, "cpu")
     control = EffectSamples(baseline, bounds)
+    # A matching sequence alone cannot distinguish an always-sharp panel.
+    _blur_edges(control)
     enabled, swapped = True, False
     steps = []
     for action in ("toggle-blur", "toggle-blur", "swap-colors") * 2:

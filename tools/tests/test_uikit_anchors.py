@@ -1,17 +1,18 @@
 """Verify that the physical overlay checks reject false close receipts."""
 import copy
 import importlib
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import hashlib
 import io
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 import zipfile
 
 from PIL import Image, ImageDraw
 
-from tools.e2e.uikit_anchors import PANELS, verify_press
+from tools.e2e.uikit_anchors import PANELS, run_anchors, verify_press
 from tools.verify_core_targets import check_uikit, verify_anchor_frames
 
 
@@ -43,6 +44,47 @@ def proof(kind):
 
 
 class AnchorTest(unittest.TestCase):
+    @staticmethod
+    def observation(revision, *boxes, painted=True):
+        return dict(sceneRevision=revision, renderedSceneRevision=revision if painted else revision - 1,
+                    boundsConsistent=painted, totalMatches=len(boxes), matches=[dict(bounds=b) for b in boxes])
+
+    def test_trigger_and_overlay_are_ordered_by_their_last_painted_reads(self):
+        data = proof("tooltip")
+        button, panel = data["trigger"], data["panel"]
+        old_button = dict(button, x=80)
+        observe = self.observation
+        reads = [
+            observe(2), observe(1, old_button), observe(31, old_button, button, painted=False),
+            observe(5, button), observe(4, panel), observe(5, panel), observe(6, panel), observe(7),
+            observe(4), observe(7), observe(7, button), observe(8, panel), observe(9),
+            observe(9), observe(9, button), observe(10, panel), observe(11),
+        ]
+        window, query = Mock(), Mock(side_effect=reads)
+
+        def capture(path):
+            path.write_bytes(frame("tooltip", open_panel=path.name.endswith("-open.png")).read())
+            return path.name
+
+        with TemporaryDirectory() as folder, patch("tools.e2e.uikit_anchors.PANELS", ("tooltip",)), \
+                patch("tools.e2e.uikit_anchors.time.sleep"):
+            report = run_anchors(window, query, capture, Path(folder))["tooltip"]
+        self.assertEqual([v["opened"] for v in report["gestures"]], [6, 8, 10])
+        self.assertEqual(report["trigger"], button)
+        self.assertEqual(query.call_count, len(reads))
+        self.assertEqual(window.click.call_count, 5)
+        window.key.assert_called_once_with("Escape")
+
+    def test_painted_duplicate_trigger_fails_before_any_input(self):
+        button = proof("tooltip")["trigger"]
+        window = Mock()
+        query = Mock(side_effect=[self.observation(7), self.observation(7, button, button),
+                                  self.observation(8, button)])
+        with TemporaryDirectory() as folder, self.assertRaisesRegex(AssertionError, "Duplicate painted"):
+            run_anchors(window, query, Mock(), Path(folder))
+        window.click.assert_not_called()
+        self.assertEqual(query.call_count, 2)
+
     def test_archive_requires_original_controls_frames_reload_and_capture_identity(self):
         root = Path(__file__).resolve().parents[2] / "docs/evidence/rune-linux-2026-12-19/anchors/linux"
         prefix = "uikit-cli-screenshots/"

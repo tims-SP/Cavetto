@@ -86,16 +86,23 @@ def click_at(window, point, browser):
 
 def run_anchors(window, query, capture, directory, *, browser=None):
     """Send only real input. Public CLI reads observe each resulting rendered revision."""
+    latest = 0
+
     def observe(name, present, after=0):
+        nonlocal latest
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             data = query(name)
             rev = data["sceneRevision"]
-            if (data["boundsConsistent"] and rev == data["renderedSceneRevision"] and rev > after
-                    and data["totalMatches"] == int(present) and len(data["matches"]) == int(present)):
-                bounds = data["matches"][0].get("bounds") if present else None
-                if not present or bounds:
-                    return rev, bounds
+            if (data["boundsConsistent"] is True and type(rev) is int and rev >= latest
+                    and rev == data["renderedSceneRevision"] and rev > after):
+                if data["totalMatches"] > 1 or len(data["matches"]) > 1:
+                    raise AssertionError(f"Duplicate painted {name} at revision {rev}")
+                if data["totalMatches"] == len(data["matches"]) == int(present):
+                    bounds = data["matches"][0].get("bounds") if present else None
+                    if not present or bounds:
+                        latest = rev
+                        return rev, bounds
             time.sleep(.08)
         raise AssertionError(f"Missing painted {name} present={present} after revision {after}")
 
@@ -108,10 +115,10 @@ def run_anchors(window, query, capture, directory, *, browser=None):
         entry = {"gestures": gestures, "captures": {}}
         for action in DISMISSALS:
             before, _ = observe(overlay, False)
-            _, button = observe(trigger, True)
+            trigger_revision, button = observe(trigger, True)
             point = press_point(button, "trigger")
             click_at(window, point, browser)
-            active, panel = observe(overlay, True, before)
+            active, panel = observe(overlay, True, trigger_revision)
             if action == "trigger":
                 entry.update(trigger=button, panel=panel)
                 entry["captures"]["open"] = capture(paths["open"])

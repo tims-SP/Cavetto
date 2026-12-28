@@ -170,6 +170,33 @@ class TraceRecordTest(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 self.archive.save(Path(d), 8)
 
+    def test_rolling_window_keeps_exact_checkpoint_across_saved_cycles(self):
+        history = []
+        with TemporaryDirectory() as d:
+            for cycle in range(1, 5):
+                for stage in STAGES:
+                    if stage in ("active", "evicted"):
+                        history.append(dict(seq=len(history) + 1, frame_index=cycle,
+                                            element_id=self.endpoints[0],
+                                            kind="session_started" if stage == "active" else "session_evicted"))
+                    lost = max(0, len(history) - 3)
+                    self.trace = make_response(len(history), 3, lost)
+                    self.trace["events"] = history[-3:]
+                    view = dict(frame_index=cycle, trace_dropped_events=lost)
+                    if cycle > 1 and stage == "active":
+                        checkpoint = self.trace["events"][-2]
+                        self.trace["events"][-2] = dict(checkpoint, element_id=self.endpoints[1])
+                        with self.assertRaisesRegex(AssertionError, "checkpoint"):
+                            self.archive.record(stage, view, self.endpoints)
+                        self.trace["events"][-2] = checkpoint
+                    self.archive.record(stage, view, self.endpoints)
+                meta = self.archive.save(Path(d), cycle)
+                self.assertEqual(meta["total_emitted"], 2 * cycle)
+                self.assertEqual(meta["dropped_events"], max(0, 2 * cycle - 3))
+                segments = json.loads((Path(d) / f"cycle-{cycle}-trace.json").read_bytes())
+                self.assertEqual([s["stage"] for s in segments], list(STAGES))
+                self.assertEqual([s["events"] for s in segments], [[history[-2]], [history[-1]], [], []])
+
     def test_changed_overlap_wrong_owner_reset_and_missing_checkpoint(self):
         self.archive.record("active", self.view, self.endpoints)
         self.evict("stranger")

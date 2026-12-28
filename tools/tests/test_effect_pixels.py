@@ -2,11 +2,13 @@
 from io import BytesIO
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import Mock
 
 from PIL import Image
 
-from tools.e2e.effect_pixels import EffectSamples, check_blur_step
+from tools.e2e.effect_pixels import EffectSamples, check_blur_step, measure_blur_cycle
 
 
 class BlurCycle(unittest.TestCase):
@@ -55,6 +57,54 @@ class BlurCycle(unittest.TestCase):
                 _, stats = self.capture(enabled, swapped)
                 with self.assertRaisesRegex(AssertionError, "content-blur-auto"):
                     self.check(self.control.frame, stats, enabled, swapped)
+
+    def test_cycle_checks_its_own_blur_control_before_input(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "sharp.png"
+            unfiltered, _ = self.capture(False, False)
+            unfiltered.save(path)
+            capture = Mock(side_effect=RuntimeError("input before validating the control"))
+            with self.assertRaisesRegex(AssertionError, "content-blur-auto"):
+                measure_blur_cycle(path, self.control.bounds, self.previous, capture)
+            capture.assert_not_called()
+
+    def test_cycle_toggles_twice_for_each_color_order_and_stops_at_stale_frame(self):
+        order = [(False, False), (True, False), (True, True), (False, True), (True, True), (True, False)]
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "control.png"
+            self.control.frame.save(path)
+            bounds = {k: v for k, v in self.control.bounds.items() if k != "transform-stage"}
+            calls = []
+            def capture(target, label, index):
+                calls.append((target, label, index))
+                image, stats = self.capture(*order[index - 1])
+                stats["revision"] += index - 1
+                stats["drawn_frames"] += index - 1
+                target_path = path.with_name(f"step-{index}.png")
+                image.save(target_path)
+                return target_path, stats
+
+            steps = measure_blur_cycle(path, bounds, self.previous, capture)
+            self.assertEqual([entry[2] for entry in calls], list(range(1, 7)))
+            self.assertEqual([entry[0] for entry in calls],
+                             ["compositor-toggle-blur", "compositor-toggle-blur", "compositor-swap-colors"] * 2)
+            self.assertEqual([entry[1] for entry in calls], [
+                "Sharp · Dark first", "Blur 6 · Dark first", "Blur 6 · Light first",
+                "Sharp · Light first", "Blur 6 · Light first", "Blur 6 · Dark first"])
+            self.assertEqual(len({step["file"] for step in steps}), 6)
+            self.assertEqual(steps[-1]["samples"], steps[1]["samples"])
+            self.assertNotEqual(steps[0]["samples"], steps[1]["samples"])
+
+            def stale(target, label, index):
+                image, stats = capture(target, label, index)
+                if index == 3:
+                    stats["drawn_frames"] -= 1
+                return image, stats
+
+            calls.clear()
+            with self.assertRaisesRegex(AssertionError, "drawn_frames"):
+                measure_blur_cycle(path, bounds, self.previous, stale)
+            self.assertEqual(len(calls), 3)
 
     def test_a_wider_filter_and_polluted_neighbors_are_rejected(self):
         for name in ("crisp-sibling", "content-blur-auto", "backdrop-stage", "opacity-group"):
