@@ -34,6 +34,11 @@ def read_reference_ids(raw, expected, stage):
     return actual
 
 
+def check_file_list(listing, expected):
+    # Files joins paths with LF. Preserve whitespace, empty rows and duplicates.
+    require(sorted(listing["name"].split("\n")) == sorted(expected), "Wrong Files list")
+
+
 def drive(options, env, *, host, cli, storage, read_file, **_):
     title, link = "Project log", "https://example.org/issue"
     bodies = ("First entry. Original text.", "First entry. Revised text.")
@@ -66,7 +71,8 @@ def drive(options, env, *, host, cli, storage, read_file, **_):
         view.report.setdefault("receipts", []).append(receipt)
         require(receipt == {"file": files[i], "bytes": len(contents[i]),
                             "status": "saved", "sha256": ids[i]}, f"Wrong receipt {receipt}")
-        view.node("file-list", files[i])
+        listing, _ = view.node("file-list", files[i])
+        check_file_list(listing, files[:i + 1])
 
     def read(i):
         article = view.click("board-read", "article-body")
@@ -124,7 +130,7 @@ def drive(options, env, *, host, cli, storage, read_file, **_):
             check("restart", ids[:1], 2)
             view.snapshot("original")
             listing = view.click("nav-files", "file-list", files[0])
-            require(sorted(listing["name"].splitlines()) == sorted(files), "Wrong Files list")
+            check_file_list(listing, files)
     except Exception:
         (options.out / "failure.json").write_text(json.dumps(view.report, indent=2) + "\n")
         raise

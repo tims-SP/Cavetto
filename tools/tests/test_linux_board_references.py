@@ -11,6 +11,23 @@ with patch.object(sys, "path", [str(E2E), *sys.path]):
     references = importlib.import_module("run-linux-board-references")
 
 
+class FileListTest(unittest.TestCase):
+    A = "Documents/article-0123456789abcdef.txt"
+    B = "Documents/article-fedcba9876543210.txt"
+
+    def test_matches_each_export_in_any_order(self):
+        references.check_file_list({"name": self.A}, [self.A])
+        for other in (self.B, "Documents/读书 笔记.txt"):
+            references.check_file_list({"name": f"{other}\n{self.A}"}, [self.A, other])
+
+    def test_rejects_missing_repeated_extra_or_inexact_paths(self):
+        a, b = self.A, self.B
+        for name in (b, f"{b}\n{b}", f"{a}\n{b}\n{b}", f"{a}\n{b}\nDocuments/其他.txt",
+                     f"{a}\n{b}.bak", f" {a}\n{b}", f"{a}\n\n{b}", f"{a}\n{b}\n", f"{a}\u2028{b}"):
+            with self.subTest(name=name), self.assertRaises(AssertionError):
+                references.check_file_list({"name": name}, [a, b])
+
+
 class BoardReferenceIndexTest(unittest.TestCase):
     A = "a" * 64
     B = "b" * 64

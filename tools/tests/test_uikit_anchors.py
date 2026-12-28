@@ -75,6 +75,33 @@ class AnchorTest(unittest.TestCase):
         self.assertEqual(window.click.call_count, 5)
         window.key.assert_called_once_with("Escape")
 
+    def test_each_open_checks_its_anchor_before_dismissal(self):
+        observe = self.observation
+        for kind in PANELS:
+            data = proof(kind)
+            button, panel = data["trigger"], data["panel"]
+
+            def capture(path):
+                path.write_bytes(frame(kind, open_panel=path.name.endswith("-open.png")).read())
+                return path.name
+
+            cases = ((button, dict(panel, width=0)), (button, dict(panel, x=panel["x"] + 35)),
+                     (dict(button, y=button["y"] + 2), panel))
+            for index, gesture in enumerate(data["gestures"]):
+                for bad in cases:
+                    with self.subTest(kind=kind, action=gesture["dismiss"], bad=bad), TemporaryDirectory() as folder, \
+                            patch("tools.e2e.uikit_anchors.PANELS", (kind,)):
+                        reads = []
+                        for i, row in enumerate(data["gestures"]):
+                            trigger, overlay = bad if i == index else (button, panel)
+                            reads.extend([observe(row["before"]), observe(row["before"], trigger),
+                                          observe(row["opened"], overlay), observe(row["closed"])])
+                        window = Mock()
+                        with self.assertRaisesRegex(AssertionError, "Collapsed|not anchored"):
+                            run_anchors(window, Mock(side_effect=reads), capture, Path(folder))
+                        self.assertEqual(window.click.call_count, 2 * index + 1)
+                        window.key.assert_not_called()
+
     def test_painted_duplicate_trigger_fails_before_any_input(self):
         button = proof("tooltip")["trigger"]
         window = Mock()

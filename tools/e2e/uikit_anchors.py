@@ -49,15 +49,19 @@ def ink(kind, panel, opened, closed):
     return len(cols)
 
 
-def verify_press(kind, proof, opened, closed):
-    """Reject stale revisions, wrong or overlapping hit boxes and unchanged frames."""
-    button, panel = proof["trigger"], proof["panel"]
+def _check_anchor(kind, button, panel):
     check_bounds(kind, panel)
     check_bounds("trigger", button)
     gap = (button["y"] - panel["y"] - panel["height"] if kind == "tooltip"
            else panel["y"] - button["y"] - button["height"])
     if abs(gap - 4) > 1 or abs(button["x"] - panel["x"]) > 1:
         raise AssertionError(f"{kind} is not anchored to the observed button")
+
+
+def verify_press(kind, proof, opened, closed):
+    """Reject stale revisions, wrong or overlapping hit boxes and unchanged frames."""
+    button, panel = proof["trigger"], proof["panel"]
+    _check_anchor(kind, button, panel)
     rows = proof["gestures"]
     if tuple(row["dismiss"] for row in rows) != DISMISSALS:
         raise AssertionError(f"Missing physical {kind} dismissal")
@@ -122,6 +126,7 @@ def run_anchors(window, query, capture, directory, *, browser=None):
             if action == "trigger":
                 entry.update(trigger=button, panel=panel)
                 entry["captures"]["open"] = capture(paths["open"])
+            _check_anchor(kind, button, panel)
             release = press_point(button, action)
             if release is None:
                 window.key("Escape")
