@@ -71,6 +71,11 @@ def _descriptor_room():
     return max(0, (soft - len(os.listdir('/proc/self/fd')) - 32) // 8)
 
 
+# pids.current includes threads. Observed up to 35 in a CLI child;
+# budget additional tasks for supervision and brief startup bursts.
+TASKS_PER_SLOT = 48
+
+
 def _tasks_left(scope, root):
     try:
         bound = (scope/'pids.max').read_text().strip()
@@ -135,7 +140,7 @@ class Sampler:
             try:
                 tasks = _tasks_left(scope, root)
                 if tasks is not None:
-                    rooms.append(max(0, (tasks - 32) // 16))
+                    rooms.append(max(0, (tasks - 32) // TASKS_PER_SLOT))
             except _ERRORS:
                 complete = False
             try:

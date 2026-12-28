@@ -390,6 +390,39 @@ with open(sys.argv[1],'a') as f:
             self.claim(p)
         self.assertEqual(self.control.summary()['peak_target'],LIMIT)
 
+    def test_waiting_for_a_sibling_or_writer_does_not_trigger_growth(self):
+        def resources(spec):
+            return ('shared',) if spec.name in ('n0', 'writer') else ()
+        action = Action(lambda _:Result({}), True, resources)
+        p = Flow(self.db, 'dependencies', 'b'*40, 'a'*40, {'task':action}, window=self.window)
+        p.add([Spec('n'+str(i),'task',risk=5) for i in range(LIMIT)] +
+              [Spec('writer','task'), Spec('wait','task',after=('n0',))])
+        self.assertEqual(self.claim(p), LIMIT)
+        for _ in range(4):
+            self.assertEqual(self.claim(p), 0)
+        self.assertEqual(self.control.summary()['peak_target'], LIMIT)
+        p.add([Spec('independent','task')])
+        self.assertEqual(self.claim(p), 0)
+        self.assertEqual(self.claim(p), 1)
+        self.assertGreater(self.control.applied, LIMIT)
+
+    def test_blocked_batch_and_cooldown_are_not_runnable_demand(self):
+        p = Flow(self.db,'current','b'*40,'a'*40,{'task':Action(lambda _:Result({}),True)},window=self.window)
+        p.add([Spec('n'+str(i),'task') for i in range(LIMIT)])
+        self.assertEqual(self.claim(p), LIMIT)
+        later = self.flow('later')
+        cooling = self.flow('cooling')
+        cooling.cooldown = time.time() + 120
+        with p.transaction() as c:
+            c.execute('INSERT INTO flow_edge(child,source) VALUES(?,?)', ('later','current'))
+        for _ in range(4):
+            self.assertEqual(self.claim(p, later, cooling), 0)
+        self.assertEqual(self.control.summary()['peak_target'], LIMIT)
+        cooling.cooldown = 0
+        self.assertEqual(self.claim(p, later, cooling), 0)
+        self.assertGreater(self.claim(p, later, cooling), 0)
+        self.assertIs(self.calls[-1][0], cooling)
+
     def test_failure_on_first_transaction_keeps_the_original_error(self):
         p = self.flow('bad')
         fleet = Fleet([p])

@@ -537,6 +537,31 @@ def progress_head(ready,rows,edges,now,releases):
     age=max(0,int((now-rows[k]['created'])/180))
     return k,(min(pr[0],-5-age),pr[1]-releases,pr[2]-1,pr[3])
 
+def _runnable(c, pools, windows, now, busy):
+    """Share a single eligibility snapshot between sizing and dispatch."""
+    for p in pools:
+        c.execute('DELETE FROM flow_offer WHERE id IN (SELECT id FROM flow_node WHERE run=?)',(p.run_id,))
+        if p._run(c)['state']!='open' or requirements(c,p.run_id):
+            continue
+        rows,edges,order=p._graph(c)
+        p._advance(c,rows,edges,order)
+        running=sum(r['state']=='running' for r in rows.values())
+        if not p.elastic and running>=p.parallel:
+            continue
+        gate=max(p.cooldown,windows[id(p.window)]['until'])
+        ready=[]
+        for key,row in rows.items():
+            if row['state']!='ready' or row['due']>now or not all(rows[n]['state']=='done' for n in edges[key]):
+                continue
+            remote=p.actions[row['role']].remote
+            if remote and now<gate:continue
+            resources=json.loads(row['resources'])
+            if busy.isdisjoint(resources):
+                ready.append((key,resources,remote))
+        if ready:
+            yield p,rows,edges,order,running,ready
+
+
 def claim_group(pools,amount,*,until=None,admission=None):
     """One snapshot for all projects, then reserve disjoint workers in urgency order."""
     if not pools or (amount<=0 and admission is None):return []
@@ -555,15 +580,16 @@ def claim_group(pools,amount,*,until=None,admission=None):
         pools[0].expire(c,now)
         active=c.execute("SELECT count(*) FROM job WHERE state='running'").fetchone()[0]
         remote_active=c.execute("SELECT count(*) FROM flow_remote").fetchone()[0]
+        batches=[]
+        if amount>0:
+            c.execute('DELETE FROM flow_offer WHERE expires<=?',(now,))
+            busy={r[0] for r in c.execute("SELECT resource FROM writer")}
+            batches=list(_runnable(c,pools,windows,now,busy))
         if admission is None:
             # A fixed foreground may not refill a shared queue above a live lower target.
             limit=min(LIMIT,admission_limit(c,now))
         else:
-            waiting=admission.pending and active>=admission.applied-1 and any(
-                p.elastic and c.execute("""SELECT 1 FROM flow_node n JOIN job j USING(id)
-                       JOIN flow_run r ON r.name=n.run WHERE n.run=? AND r.state='open'
-                       AND j.state='ready' AND n.due<=? LIMIT 1""",(p.run_id,now)).fetchone()
-                for p in pools)
+            waiting=any(p.elastic for p,*_ in batches)
             limit=admission.decide(c,now,active,remote_active,windows.values(),waiting)
         if amount<=0:return []
         room=limit-active
@@ -581,33 +607,18 @@ def claim_group(pools,amount,*,until=None,admission=None):
                 return min(limit,initial_active+int(trial[p] not in held))
             return remote_limit(windows[id(p.window)],now,limit)
         initial_active=remote_active
-        c.execute('DELETE FROM flow_offer WHERE expires<=?',(now,))
-        busy={r[0] for r in c.execute("SELECT resource FROM writer")}
         choices=[]
         priority_local=set()
         quota={}
-        for p in pools:
-            c.execute('DELETE FROM flow_offer WHERE id IN (SELECT id FROM flow_node WHERE run=?)',(p.run_id,))
-            state=p._run(c)['state']
-            if state!='open' or requirements(c,p.run_id):continue
-            rows,edges,order=p._graph(c)
-            p._advance(c,rows,edges,order)
-            quota[p]=(limit if p.elastic else p.parallel)-sum(r['state']=='running' for r in rows.values())
+        for p,rows,edges,order,running,ready in batches:
+            quota[p]=(limit if p.elastic else p.parallel)-running
             if quota[p]<=0:continue
-            gate=max(p.cooldown,windows[id(p.window)]['until'])
-            priority=None
             start=len(choices)
-            for k,r in rows.items():
-                if r['state']!='ready' or r['due']>now or not all(rows[n]['state']=='done' for n in edges[k]):
-                    continue
-                if p.actions[r['role']].remote and now<gate:continue
-                resources=json.loads(r['resources'])
-                if not busy.isdisjoint(resources):continue
-                if priority is None:
-                    releases=unlock_count(c,p.run_id)
-                    priority=rank(rows,edges,order,now,releases)
-                choices.append((priority(k),k,p,resources,rows,edges,p.actions[r['role']].remote))
-            if priority is not None and room<=1 and remote_active>=limit-1:
+            releases=unlock_count(c,p.run_id)
+            priority=rank(rows,edges,order,now,releases)
+            for k,resources,remote in ready:
+                choices.append((priority(k),k,p,resources,rows,edges,remote))
+            if room<=1 and remote_active>=limit-1:
                 head=progress_head([(r[0],r[1],r[6]) for r in choices[start:]],rows,edges,now,releases)
                 if head:
                     priority_local.add(head[0])

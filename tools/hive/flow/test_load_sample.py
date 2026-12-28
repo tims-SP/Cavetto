@@ -31,12 +31,12 @@ class Samples(unittest.TestCase):
         self.sample = Sampler()
 
     def test_process_budget_includes_parent_current_count_and_descriptors(self):
-        write(self.parent, pids_max=112, pids_current=48)
+        write(self.parent, pids_max=176, pids_current=48)
         write(self.leaf, pids_max=160, pids_current=0)
         self.assertIsNone(self.sample.read(0))
         self.assertEqual(self.sample.process_room, 2)
         self.assertEqual(self.sample.available, 2150)
-        write(self.parent, pids_current=97)
+        write(self.parent, pids_current=160)
         self.assertIsNotNone(self.sample.read(1))
         self.assertEqual(self.sample.process_room, 0)
         write(self.parent, pids_max='max')
@@ -47,6 +47,16 @@ class Samples(unittest.TestCase):
         self.assertIsNone(self.sample.read(3))
         self.assertIsNotNone(self.sample.process_room)
         self.assertEqual(self.sample.available, 2150)
+
+    def test_task_budget_counts_cli_threads_and_leaves_shared_headroom(self):
+        write(self.parent, pids_max=256, pids_current=0)
+        # 32 tasks stay free even during a burst. A model child alone can
+        # start 35 threads before counting the supervising worker.
+        for room, expected in [(32, 0), (67, 0), (79, 0), (80, 1), (127, 1), (128, 2)]:
+            with self.subTest(room=room):
+                write(self.leaf, pids_max=256, pids_current=256-room)
+                self.sample.read(room)
+                self.assertEqual(self.sample.process_room, expected)
 
     def test_known_constraints_survive_an_unrelated_missing_metric(self):
         write(self.leaf, memory_max='max', pids_max=128, pids_current=127)
