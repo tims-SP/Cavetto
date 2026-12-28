@@ -906,7 +906,13 @@ function verifyHome() {
   act("home-earlier", null);
   act("home-later", { action: "home_edit", edit: "later", id: 6 });
   act("home-next", null);
+  const beforeDone = target("home-remove");
+  act("home-edit", null);
+  update({ primary: true, placements });
+  act("home-edit", null);
+  update({ primary: true, placements });
   const secondRemove = target("home-remove");
+  act("home-remove", null, beforeDone);
   act("home-remove", null, firstRemove);
   act("home-hide", { action: "home_edit", edit: "hide", id: 8 });
   update({ primary: true, placements: [entry] });

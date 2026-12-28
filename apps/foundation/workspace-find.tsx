@@ -1,5 +1,5 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show, untrack } from "solid-js";
 import { Button, Dialog } from "../../packages/ui-kit/solid/index.js";
 import { resolveTheme } from "../../packages/ui-kit/tokens.js";
 import { Action, applications, searchKey, theme } from "./app.tsx";
@@ -42,7 +42,7 @@ export function WorkspaceFind(props: PaneProps & { onInstalledSearch: (term: str
   createEffect(() => props.state.workspace, command => {
     if (command?.findRequest === true && command.revision > lastFind) {
       lastFind = command.revision;
-      change(true);
+      untrack(() => change(true));
     }
   });
   const visit = (item: (typeof destinations)[number]) => {

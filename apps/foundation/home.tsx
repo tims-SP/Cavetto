@@ -60,8 +60,9 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, send) => {
   // Reordering the host projection must not silently change the edit target.
   const [selection, setSelection] = createSignal<number | undefined>(previous => {
     const items = state().placements;
-    if (!editing() || state().storageDenied) return undefined;
-    return items.some(item => item.id === previous) ? previous : items[0]?.id;
+    if (state().storageDenied) return undefined;
+    if (items.some(item => item.id === previous)) return previous;
+    return editing() ? items[0]?.id : undefined;
   });
   createEffect(() => state().storageDenied, denied => {
     if (denied) {
