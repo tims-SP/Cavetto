@@ -49,6 +49,16 @@ def chart_bars(project, image, total):
     return heights
 
 
+def point_selected(project, index, value):
+    """The Chart's point buttons are separate from the painted canvas."""
+    point = project.query(f"daily-pages-point-{index}") or {}
+    states = point.get("states", {})
+    expected = f"Point {index}: {value}"
+    return (states.get("selected") is True and states.get("checked") is True
+            and point.get("name") == expected
+            and (project.query("daily-pages-selection") or {}).get("name") == expected)
+
+
 def exercise(project, click, key, capture):
     # NativeNotes.start checks the boot control during startup.
     if project.target == "web":
@@ -63,15 +73,23 @@ def exercise(project, click, key, capture):
         until(lambda: expected in ((project.query(name) or {}).get("name") or ""),
               f"{name} should display {expected}")
 
-    def bars(total):
-        image = project.output / f"{project.target}-{total}.png"
+    def point(index, value, *, activate=False):
+        if activate:
+            control = f"daily-pages-point-{index}"
+            project.expect_state(control, "selected", False)
+            click(control)
+        until(lambda: point_selected(project, index, value), f"Chart point {index} should show {value}")
+        project.record("chart-point", index=index, value=value, clicked=activate)
+
+    def bars(total, stage=None):
+        image = project.output / f"{project.target}-{stage or total}.png"
 
         def updated():
             capture(image)
             return chart_bars(project, image, total)
 
         heights = until(updated, f"Chart for {total} pages", timeout=30)
-        project.record("chart", total=total, heights=heights, pixels_sha256=sha256(image))
+        project.record("chart", total=total, heights=heights, capture=image.name, pixels_sha256=sha256(image))
 
     def arrow(direction):
         key(direction if project.target == "native" else "Arrow" + direction)
@@ -102,6 +120,9 @@ def exercise(project, click, key, capture):
     date("choose-date", "2024-02-29")
     bars(116)
     project.record("leap-day", skipped_disabled=True, keyboard=True)
+    point(1, 23, activate=True)
+    point(3, 70, activate=True)
+    project.expect_state("daily-pages-point-1", "selected", False)
     click("choose-date")
     focus("choose-date-calendar-day-29")
     click("choose-date-calendar-next")
@@ -109,6 +130,8 @@ def exercise(project, click, key, capture):
     click("choose-date-cancel")
     focus("choose-date")
     date("choose-date", "2024-02-29")
+    bars(116, "cancel")
+    point(3, 70)
     click("choose-date")
     focus("choose-date-calendar-day-29")
     click("choose-date-calendar-next")
@@ -118,11 +141,14 @@ def exercise(project, click, key, capture):
     focus("choose-date")
     date("choose-date", "2024-03-01")
     project.expect_state("reading-month-day-1", "selected", True)
+    bars(4)
+    point(3, 2)
     for first in ("2024-02-01", "2024-01-01", "2023-12-01"):
         click("reading-month-prev")
         date("reading-month-day-1", first)
     date("choose-date", "2024-03-01")
-    capture(project.output / f"{project.target}-december.png")
+    bars(4, "december")
+    point(3, 2)
     project.record("dates-passed", cancellation=True, focus_restored=True, year_boundary=True)
 
 
