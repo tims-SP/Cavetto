@@ -1,5 +1,5 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
-import { createMemo, createSignal, flush, For, Show } from "solid-js";
+import { createMemo, createSignal, flush, For, onCleanup, Show } from "solid-js";
 import { start, Heading, Action, theme } from "./app.tsx";
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { WorkList } from "./work-list.tsx";
@@ -145,6 +145,21 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     if (state().imageSharing) request("images_select", { id: id ?? null, selectionGeneration: generation });
     else if (legacy) request("images_select", { id });
   }
+  // Key only the controls, so switching images keeps the list filter and page.
+  function ImageAction(props: Parameters<typeof Action>[0] & { onClick: () => void }) {
+    return (
+      <Show when={displayedId()} keyed>
+        {id => {
+          let mounted = true;
+          onCleanup(() => { mounted = false; });
+          return <Action {...props} onClick={() => {
+            flush();
+            if (mounted && displayedId() === id) props.onClick();
+          }} />;
+        }}
+      </Show>
+    );
+  }
   function dispatchImageShare(key: string, requestId?: string) {
     flush();
     const selected = shareSelection();
@@ -171,7 +186,9 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     images.follow();
     request("images_import", { path });
   }
-  function choose(entry: ImageItem) {
+  function choose(entry: ImageItem, index: number) {
+    flush();
+    if (visible()[index]?.id !== entry.id) return;
     removal().cancel();
     selectImage(entry);
   }
@@ -182,6 +199,12 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     setCollection(undefined);
     setBrowseCollections(false);
     selectImage(target, !!target && target.id !== state().selected);
+  }
+  function chooseCollection(name: string, index: number) {
+    flush();
+    if (browseCollections() && state().canOrganizeCollections && collectionNames()[index] === name) {
+      selectCollection(name);
+    }
   }
   function selectCollection(name?: string) {
     if (name !== undefined && !collectionNames().includes(name)) return;
@@ -255,7 +278,7 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
         </row>
         <Show when={browseCollections()}>
           <WorkList id="image-collection-list" items={collectionNames()} selected={collection()}
-            title={name => name} placeholder="Find a collection" onPick={selectCollection} />
+            itemKey={name => name} title={name => name} placeholder="Find a collection" onPick={chooseCollection} />
         </Show>
       </Show>
       <MediaImport id="image" candidates={files} available={!!state().available?.length} onImport={importImage} />
@@ -269,7 +292,7 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
           <column width={388} flexGrow={4} flexShrink={1} minWidth={236} gap={12}>
             <row width="full" minWidth={0} justify="between" align="center" flexWrap={true} gap={8}>
               <label id="image-name" fontWeight="semibold" fontSize={19} color={theme().ink}>{description()}</label>
-              <Action id="image-export" primary onClick={() => request("images_export", { id: item()?.id })}>Export PNG</Action>
+              <ImageAction id="image-export" primary onClick={() => request("images_export", { id: item()?.id })}>Export PNG</ImageAction>
               <Show when={shareKey()} keyed>{key => (
                 <Show when={shareSelection()?.requestId} keyed fallback={
                   <Action id={"image-share-board-" + key} compact
@@ -280,26 +303,26 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
                 )}</Show>
               )}</Show>
               <Show when={state().receipt?.status === "conflict" && state().receipt?.copyFor === item()?.id}>
-                <Action id="image-export-copy" compact onClick={() => request("images_export", { id: item()?.id, copy: true })}>
+                <ImageAction id="image-export-copy" compact onClick={() => request("images_export", { id: item()?.id, copy: true })}>
                   Save a copy
-                </Action>
+                </ImageAction>
               </Show>
             </row>
             <column background="#08080A" radius={12} minWidth={0} width="full" minHeight={248}
               align="center" justify="center" overflow="hidden">
               <Show when={item()?.preview} fallback={
-                <Action id="image-select" onClick={() => selectImage(item())}>Load preview</Action>
+                <ImageAction id="image-select" onClick={() => selectImage(item())}>Load preview</ImageAction>
               }>
                 <image id="image-preview" src={item()?.preview} alt={item()?.name} width="full" height={264} fit="contain" />
               </Show>
             </column>
             <row align="center" justify="between" flexWrap={true} gap={6}>
               <Show when={images.count() > 1}>
-                <Action id="image-prev" compact onClick={() => move(-1)}>Previous image</Action>
+                <ImageAction id="image-prev" compact onClick={() => move(-1)}>Previous image</ImageAction>
               </Show>
               <label id="image-meta" fontSize={13} color={theme().muted}>{item()?.meta}</label>
               <Show when={images.count() > 1}>
-                <Action id="image-next" compact onClick={() => move(1)}>Next image</Action>
+                <ImageAction id="image-next" compact onClick={() => move(1)}>Next image</ImageAction>
               </Show>
             </row>
             <Show when={item()?.labels}>
@@ -314,22 +337,22 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
                 {"Brightness · " + (item()?.edits.brightness ?? 0)}
               </label>
               <Show when={(item()?.edits.brightness ?? 0) > -90}>
-                <Action id="image-darker" compact onClick={() => edit("brightness_down")}>Darker</Action>
+                <ImageAction id="image-darker" compact onClick={() => edit("brightness_down")}>Darker</ImageAction>
               </Show>
               <Show when={(item()?.edits.brightness ?? 0) < 90}>
-                <Action id="image-brighter" compact onClick={() => edit("brightness_up")}>Brighter</Action>
+                <ImageAction id="image-brighter" compact onClick={() => edit("brightness_up")}>Brighter</ImageAction>
               </Show>
             </row>
             <row flexWrap={true} gap={6}>
-              <Action id="image-rotate" onClick={() => edit("rotate")}>Rotate</Action>
-              <Action id="image-mirror" onClick={() => edit("mirror")}>{item()?.edits.mirror ? "Undo mirror" : "Mirror"}</Action>
-              <Action id="image-mono" onClick={() => edit("monochrome")}>{item()?.edits.monochrome ? "Color" : "Mono"}</Action>
-              <Action id="image-square" onClick={() => edit("square")}>{item()?.edits.square ? "Full image" : "Square"}</Action>
+              <ImageAction id="image-rotate" onClick={() => edit("rotate")}>Rotate</ImageAction>
+              <ImageAction id="image-mirror" onClick={() => edit("mirror")}>{item()?.edits.mirror ? "Undo mirror" : "Mirror"}</ImageAction>
+              <ImageAction id="image-mono" onClick={() => edit("monochrome")}>{item()?.edits.monochrome ? "Color" : "Mono"}</ImageAction>
+              <ImageAction id="image-square" onClick={() => edit("square")}>{item()?.edits.square ? "Full image" : "Square"}</ImageAction>
             </row>
             <panel height={1} width="full" background={theme().line} />
             <row flexWrap={true} gap={6}>
-              <Action id="image-favorite" compact onClick={() => edit("favorite")}>{item()?.favorite ? "Unfavorite" : "Favorite"}</Action>
-              <Action id="image-hidden" compact onClick={() => edit("hidden")}>{item()?.hidden ? "Unhide" : "Hide"}</Action>
+              <ImageAction id="image-favorite" compact onClick={() => edit("favorite")}>{item()?.favorite ? "Unfavorite" : "Favorite"}</ImageAction>
+              <ImageAction id="image-hidden" compact onClick={() => edit("hidden")}>{item()?.hidden ? "Unhide" : "Hide"}</ImageAction>
             </row>
             <Show when={!removal().pending() && item()?.id} keyed>
               {id => (

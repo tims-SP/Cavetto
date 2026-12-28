@@ -36,11 +36,14 @@ function open() {
     scene.__cavettoTick();
     assert.deepEqual(JSON.parse(scene.__cavettoReceive({ type: "drain" })), expected);
   }
-  function load(items: typeof a[], selected: string, generation?: number) {
+  function queue(items: typeof a[], selected: string, generation?: number) {
     const imageSharing = generation === undefined ? undefined : {
       selection: { id: selected, selectionId: "token-" + selected, selectionGeneration: generation },
     };
     scene.__cavettoReceive({ type: "state", value: { items, selected, canOrganizeCollections: true, imageSharing } });
+  }
+  function load(items: typeof a[], selected: string, generation?: number) {
+    queue(items, selected, generation);
     check();
   }
   function node(id: string) {
@@ -75,7 +78,7 @@ function open() {
       ([op, , kind, , text]: unknown[]) => op === "create" && kind === "text" && text === name)));
     return name;
   }
-  return { load, node, click, input, search, expectMatches, expectPreview, rendered, pickName };
+  return { load, queue, node, click, input, search, expectMatches, expectPreview, rendered, pickName };
 }
 
 // A common directory or identical metadata must not make two buttons look the same.
@@ -122,6 +125,71 @@ for (const same of [false, true]) {
   view.click("image-remove");
   assert.ok(view.rendered.some(batch => batch.includes("Remove edits and library copy of #2 · lake.png?")));
   view.click("image-remove-cancel");
+}
+
+// A queued projection may arrive between hit testing and dispatch. An action
+// already in flight has a listener, while a detached numeric target must not.
+{
+  const c = { ...a, id: "c", name: "third.png", collections: ["Zoo"] };
+  const items = [a, b, c];
+  const controls = ["image-select", "image-export", "image-rotate", "image-brighter", "image-darker",
+    "image-square", "image-mirror", "image-mono", "image-favorite", "image-hidden", "image-prev", "image-next"];
+  const view = open();
+  view.load(items, "a");
+  const targets = controls.map(id => view.node(id));
+  view.click("image-next", { action: "images_select", id: "b" });
+  view.click("image-next", { action: "images_select", id: "c" });
+  for (const [i, id] of controls.entries()) view.click(id, null, targets[i]);
+  view.click("image-export", { action: "images_export", id: "c" });
+  view.click("image-rotate", { action: "images_edit", id: "c", edit: "rotate" });
+  view.click("image-select", { action: "images_select", id: "c" });
+
+  for (const id of controls) {
+    const pending = open();
+    pending.load(items, "a");
+    pending.queue([b, c], "b");
+    pending.click(id);
+    pending.click("image-export", { action: "images_export", id: "b" });
+  }
+  // The same ID can become ready just before the old fallback button fires.
+  const loaded = open();
+  loaded.load(items, "a");
+  const previewed = { ...a, preview: "ready-a" };
+  loaded.queue([previewed, b, c], "a");
+  loaded.click("image-select");
+  loaded.expectPreview(previewed.preview);
+
+  const stable = open();
+  stable.load(items, "b");
+  const original = stable.node("image-export");
+  stable.load([c, { ...b, meta: "new size" }, a], "b");
+  assert.equal(stable.node("image-export"), original);
+  stable.click("image-export", { action: "images_export", id: "b" });
+
+  for (const queued of [false, true]) {
+    const list = open();
+    list.load([a, b], "a");
+    list.click("image-collections");
+    const id = "image-collection-list-pick-1";
+    const winter = list.node(id);
+    if (queued) {
+      list.queue([a, c], "a");
+      list.click(id);
+    } else {
+      list.load([a, c], "a");
+      list.click(id, null, winter);
+    }
+    list.click("image-export", { action: "images_export", id: "a" });
+    list.click(id, { action: "images_select", id: "c" });
+    list.click("image-export", { action: "images_export", id: "c" });
+  }
+
+  const rows = open();
+  rows.load(items, "a");
+  rows.queue([a, c], "a");
+  rows.click("image-pick-1");
+  rows.load(items, "a");
+  rows.click("image-export", { action: "images_export", id: "a" });
 }
 
 const paged = open();
