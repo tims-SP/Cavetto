@@ -460,17 +460,16 @@ def idle_source(registry, pending, alternatives, revision):
             SELECT source FROM flow_edge WHERE child IN (SELECT name FROM active)
             UNION SELECT json_extract(spec,'$.observation') FROM flow_plan WHERE name IN (SELECT name FROM active)""",
             (json.dumps(sorted(pending)),))}
-    name=min(alternatives-busy,default=None)
-    if not name:return
-    try:
-        target=checkout_root(I)/name
-        check_tree(target,revision)
-        marker=I/'plans'/name/'npm-deps'
-        if (installed(I,name) and marker.resolve()==marker and marker.is_file()
-                and marker.read_text()==install_fingerprint(target,revision)):
-            return name
-    except (Halt,OSError,RuntimeError,UnicodeError):
-        return
+    for name in sorted(alternatives-busy):
+        try:
+            target=checkout_root(I)/name
+            check_tree(target,revision)
+            marker=I/'plans'/name/'npm-deps'
+            if (installed(I,name) and marker.resolve()==marker and marker.is_file()
+                    and marker.read_text()==install_fingerprint(target,revision)):
+                return name
+        except (Halt,OSError,RuntimeError,UnicodeError):
+            continue
 
 
 def add_observer(result, registry, kind, wanted, *, workers, apply, attached=(), warming=None):

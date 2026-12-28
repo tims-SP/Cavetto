@@ -1,6 +1,7 @@
 """Prepare a bounded next suite while the current independent work is still running."""
 import time
 from graph import I,LIMIT,Halt,label
+from capacity import current
 from ledger import snapshot
 from frontier import frontier,autonomous,checkout_mib,disk_budget,installed
 from agents import git,N
@@ -18,13 +19,16 @@ def demand(c,revision,field,*peers,automatic=False):
     if not rows:return 'preparing'
     active=[(count,finished) for status,rev,count,finished in rows if status=='open' and rev==revision]
     if not active:return 'hold'
-    if not any(done and (done*2>=count or count-done<=max(1,LIMIT//3)) for count,done in active):
+    # Keep the look-ahead window proportional to the shared, live vote.
+    # Selection does not claim jobs or change the local checkout budget.
+    slots=current(c,time.time()) if automatic else LIMIT
+    if not any(done and (done*2>=count or count-done<=max(1,slots//3)) for count,done in active):
         return 'testing'
     backlog=c.execute("""SELECT count(*) FROM flow_node n JOIN job j USING(id)
         JOIN flow_run r ON n.run=r.name WHERE r.state='open' AND r.revision=?
         AND j.role IN ('assess','refute','design','assign','challenge','develop','review')
         AND j.state IN ('ready','running')""",(revision,)).fetchone()[0]
-    if backlog>LIMIT+max(1,LIMIT//2):return 'enough'
+    if backlog>slots+max(1,slots//2):return 'enough'
     # Automatic selection accounts for each cold checkout at reservation.
     # An installed assessment or observer may need no extra checkout at all.
     return 'admit' if automatic or disk_budget(c,1)['admitted'] else 'storage'
@@ -109,6 +113,9 @@ class Pipeline:
         if stamp is None or not self.remaining or not self.targets:return stamp
         with snapshot(registry.db) as c:
             budget=disk_budget(c,1)
+            if self.automatic:
+                # Capacity can change without any job completion.
+                stamp=(stamp,current(c,time.time()))
             space=budget['free_mib']>=self.deferred[0] if self.deferred else bool(budget['admitted'])
             state=admission_state(c,self.revision,names,blocked,budget) if self.automatic and (
                 self.deferred or self.status=='awaiting') else None

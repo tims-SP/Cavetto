@@ -74,6 +74,40 @@ class RefillTests(unittest.TestCase):
         self.budget.return_value={'admitted':1}
         self.tick('field-a')
         self.assertEqual(self.frontier.call_count,1)
+    def test_automatic_refill_tracks_the_live_budget_instead_of_a_fixed_backlog(self):
+        import time
+        from capacity import TTL
+        self.auto()
+        self.budget.return_value={'admitted':1,'free_mib':8000}
+        self.finish(30)
+        self.c.execute('CREATE TABLE flow_capacity(owner PRIMARY KEY,target,expires)')
+        self.c.execute("INSERT INTO flow_run VALUES('assess-a','open',?)",(REV,))
+        for i in range(50):
+            self.c.execute("INSERT INTO flow_node VALUES('assess-a',?)",(50+i,))
+            self.c.execute("INSERT INTO job VALUES(?,'assess','ready')",(50+i,))
+        def automatic():
+            return demand(self.c,REV,'field-a',automatic=True)
+        def vote(owner,limit,expires):
+            self.c.execute('INSERT OR REPLACE INTO flow_capacity VALUES(?,?,?)',(owner,limit,expires))
+        now=time.time()
+        with patch('refill.time.time',return_value=now):
+            self.assertEqual(automatic(),'enough')
+            attached=['field-a','assess-a']
+            before=self.pipeline.stamp(self.reg,attached,{})
+            vote('first',2*LIMIT,now+TTL)
+            self.assertEqual(automatic(),'admit')
+            self.assertEqual(demand(self.c,REV,'field-a'),'enough')
+            self.assertNotEqual(self.pipeline.stamp(self.reg,attached,{}),before)
+            vote('peer',8,now+TTL)
+            self.c.execute("UPDATE job SET state='done' WHERE id>=66")
+            self.assertEqual(automatic(),'enough')
+            self.assertEqual(demand(self.c,REV,'field-a'),'admit')
+            vote('peer',8,now)
+            self.assertEqual(automatic(),'admit')
+            self.c.execute("UPDATE job SET state='ready' WHERE id>=66")
+            vote('first',2*LIMIT,now)
+            self.assertEqual(automatic(),'enough')
+
     def test_primary_does_not_inherit_from_unrelated_sources(self):
         self.finish()
         self.tick('unrelated')

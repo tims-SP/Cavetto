@@ -1150,6 +1150,30 @@ class LocalBatchTests(TestCase):
         self.assertEqual(self.registry.load(proposal).observation,field)
         self.tree.assert_not_called()
 
+    def test_stale_idle_source_does_not_hide_a_valid_peer(self):
+        from shutil import copytree
+        old, _ = self.proposal_refill()
+        earlier = 'field-000'
+        self.assertLess(earlier, old)
+        self.warm.add(earlier)
+        tree = self.old_tree.parent / earlier
+        copytree(self.old_tree, tree)
+        marker = self.marker.parent.parent / earlier / 'npm-deps'
+        marker.parent.mkdir(parents=True)
+        marker.write_text('stale')
+        candidates = {old, earlier}
+        self.assertEqual(frontier.idle_source(self.registry, (), candidates, self.rev), old)
+        self.assertEqual(marker.read_text(), 'stale')
+        marker.write_text(self.marker.read_text())
+        self.assertEqual(frontier.idle_source(self.registry, (), candidates, self.rev), earlier)
+        def checked(path, revision):
+            if path == tree:
+                raise Halt('changed')
+        self.tree.side_effect = checked
+        self.assertEqual(frontier.idle_source(self.registry, (), candidates, self.rev), old)
+        self.tree.side_effect = Halt('changed')
+        self.assertIsNone(frontier.idle_source(self.registry, (), candidates, self.rev))
+
     def test_paired_refill_rejects_a_stale_install_marker(self):
         _, field = self.proposal_refill()
         self.marker.write_text('stale')
