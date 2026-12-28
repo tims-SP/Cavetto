@@ -20,6 +20,7 @@ def cases():
     modules = {
         'manager_title': 'M1-CJK', 'dev_credentials': 'M2-SESSIONS', 'foundation_references': 'M1-SAVE',
         'effect_pixels': 'M1-CPU-BLUR', 'web_rendering': 'M2-BOOT',
+        'project_sources': 'M1-REMOUNT',
     }
     out = {key: (topic, 'unittest', f'tools/tests/test_{key}.py') for key, topic in modules.items()}
     for item,(topic,path,_) in rust_cases.SUITES.items():
@@ -27,7 +28,9 @@ def cases():
     for item,path in coverage_cases.FILES.items():
         if item=='ts.live-intervention-and-replay-e2e':continue # requires a complete controlled window
         role='script' if item.startswith('ts.') else 'unittest'
-        out[item]=(coverage_cases.OWNER[item],role,path)
+        # The original coverage run is pinned to its historical catalog.
+        topic = 'M1-IMAGE-CACHE' if item == 'image_gallery' else coverage_cases.OWNER[item]
+        out[item]=(topic,role,path)
     for item in app.APP_TESTS:
         topic='M4-MEDIA' if item.startswith(('book','video','web-book')) else 'M4-SOURCE' if item.startswith('reader') else 'M1-SAVE'
         if item=='clipboard':topic='M1-INPUT'

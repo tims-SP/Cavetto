@@ -18,6 +18,20 @@ from station import Registry, Plan, build
 
 
 class FieldWorkers(TestCase):
+    def test_cache_rows_and_hidden_project_updates_use_their_actual_tasks(self):
+        from proposal_scopes import SCOPES
+        paths = {key: path for key, path, _ in SCOPES}
+        for key, owner, runner in (('image_gallery', 'M1-IMAGE-CACHE', 'run-image-gallery'),
+                                   ('project_sources', 'M1-REMOUNT', 'run-project-sources')):
+            with self.subTest(case=key):
+                path = f'tools/tests/test_{key}.py'
+                self.assertEqual(field_suite.select([owner]).get(key), (owner, 'unittest', path))
+                self.assertEqual(commands(key), [sys.executable, '-B', '-m', 'unittest', path, '-v'])
+                self.assertEqual(paths.get(key), f'tools/e2e/{runner}.py')
+        selection = field_suite.select(['M1-SELECTION'])
+        self.assertNotIn('image_gallery', selection)
+        self.assertIn('ts.foundation-images-selection', selection)
+
     def test_registered_cpu_pixels_and_preview_scale_have_separate_owners(self):
         for topic, key in (('M1-CPU-BLUR', 'effect_pixels'), ('M2-BOOT', 'web_rendering')):
             with self.subTest(topic=topic):
