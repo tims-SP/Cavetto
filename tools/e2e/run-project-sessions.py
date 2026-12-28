@@ -111,6 +111,8 @@ def exercise(survivor, peer, build=None):
                 for project in (survivor, peer):
                     require(project.check_map("save-note", reverse=True) == build["revision"],
                             "hosts are running different builds")
+                    if project.target == "web":
+                        project.check_boundaries()
                 live.check()
                 other.edit(f"{peer.target} {attempt} fresh")
                 live.edit(f"{survivor.target} {attempt} paired")

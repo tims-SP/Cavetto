@@ -1,6 +1,6 @@
 """Negative checks for SDK session continuity. No graphical hosts are started here."""
 
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 from importlib import import_module
 from io import StringIO
 from pathlib import Path
@@ -63,6 +63,29 @@ class SessionContinuity(unittest.TestCase):
         self.input["value"] = "sent to the other host"
         with self.assertRaises(AssertionError):
             session.check()
+
+
+class OverlappingHosts(unittest.TestCase):
+    def test_a_boundary_failure_on_the_last_reopen_stops_before_input(self):
+        build = {"revision": "rev-a"}
+        for survivor in ("native", "web"):
+            native, web = Mock(target="native"), Mock(target="web")
+            for host in (native, web):
+                host.check_map.return_value = build["revision"]
+                host.ready.exists.return_value = False
+            web.check_boundaries.side_effect = [None, None, AssertionError("unexpected access")]
+            live = Mock()
+            peers = [Mock(original=(attempt,)) for attempt in range(3)]
+            hosts = (native, web) if survivor == "native" else (web, native)
+            opened = [nullcontext(host) for host in [live, *peers]]
+            with (self.subTest(survivor=survivor), patch.object(sessions, "opened", side_effect=opened),
+                  patch.object(sessions, "project_artifact", return_value=build)):
+                with self.assertRaisesRegex(AssertionError, "unexpected access"):
+                    sessions.exercise(*hosts, build=build)
+                self.assertEqual(web.check_boundaries.call_count, 3)
+                native.check_boundaries.assert_not_called()
+                self.assertEqual(live.edit.call_count, 4)
+                peers[-1].edit.assert_not_called()
 
 
 class PreviewLifecycle(unittest.TestCase):
