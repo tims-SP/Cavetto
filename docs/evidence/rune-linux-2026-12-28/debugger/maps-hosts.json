@@ -1,0 +1,196 @@
+{
+  "debugger": {
+    "scope": {
+      "script": "settings-solid:debug",
+      "line": 8370,
+      "stepped": "step_over",
+      "suppressed_revision": 2,
+      "dispatch_seq": 2,
+      "restored_revision": 3
+    },
+    "lease_s": 5,
+    "observed_s": 5.311,
+    "changed_pixels": 647552,
+    "before": 3,
+    "after": 4,
+    "old_generation": "gen-1",
+    "new_generation": "gen-2",
+    "exit": 0,
+    "paused_close_ms": 40.5,
+    "inputs": {
+      "cavetto-dev-host": "6e664232683ac2f837abc41ffe903537bb6849021fb9a43125725b0a27895d02",
+      "cavetto-dev": "4a016ebf2213c5f594ffa208c4c2cb67634490b4854afb611e6c61c316d84865",
+      "settings-solid.debug.js": "a36dbed4424f2eb84d061d65170945cae4fee1ebf353f128f0b2daa9a6bf937d",
+      "settings-solid.debug.js.manifest.json": "821c3737b05e22af02ba8c47fea83b65f9f68635e5910028b2dca14cca9a0608",
+      "settings-solid.debug.js.map": "e307de4f606ccf0d128eaaf448ab946104f89b7907adcbaf03eb5593e051b12f"
+    },
+    "display": "Xvfb + xfwm4",
+    "input": "XTEST",
+    "frames": {
+      "before.png": "ce1fdee55d6d368d194e748c15bcb4622e511c620843837582bc12d9322b4408",
+      "after.png": "a8d18ee4e6685724834924de9e93609beb653d02d2a34cde3281acb6281c6e62"
+    }
+  },
+  "watch": {
+    "Alpha": [
+      {
+        "event": "source",
+        "id": "save-note",
+        "revision": "rev-e4f964ee9e94",
+        "file": "../src/main.tsx",
+        "line": 34,
+        "reverse": true
+      },
+      {
+        "event": "initial",
+        "revision": "rev-e4f964ee9e94",
+        "generation": 1
+      },
+      {
+        "event": "project-watch",
+        "active_code_revision": "rev-e4f964ee9e94",
+        "connected": true,
+        "outcome": "idle",
+        "sequence": 0
+      },
+      {
+        "event": "project-watch",
+        "active_code_revision": "rev-e4f964ee9e94",
+        "connected": true,
+        "outcome": "build_failed",
+        "sequence": 1
+      },
+      {
+        "event": "rejected",
+        "stage": "build",
+        "revision": "rev-e4f964ee9e94",
+        "line": 34
+      },
+      {
+        "event": "project-watch",
+        "active_code_revision": "rev-e4f964ee9e94",
+        "connected": true,
+        "outcome": "reload_failed",
+        "sequence": 2
+      },
+      {
+        "event": "rejected",
+        "stage": "reload",
+        "revision": "rev-e4f964ee9e94",
+        "line": 34
+      },
+      {
+        "event": "project-watch",
+        "active_code_revision": "rev-74855f3b2b33",
+        "connected": true,
+        "outcome": "reloaded",
+        "sequence": 3
+      },
+      {
+        "event": "source",
+        "id": "save-note",
+        "revision": "rev-74855f3b2b33",
+        "file": "../src/main.tsx",
+        "line": 34,
+        "reverse": true
+      },
+      {
+        "event": "repaired",
+        "revision": "rev-74855f3b2b33",
+        "generation": 2
+      },
+      {
+        "event": "isolated",
+        "foreign_cursor": "WATCH_STALE_CURSOR"
+      }
+    ],
+    "Beta": [
+      {
+        "event": "source",
+        "id": "save-note",
+        "revision": "rev-911704fdd27d",
+        "file": "../src/main.tsx",
+        "line": 37,
+        "reverse": true
+      },
+      {
+        "event": "initial",
+        "revision": "rev-911704fdd27d",
+        "generation": 1
+      },
+      {
+        "event": "project-watch",
+        "active_code_revision": "rev-911704fdd27d",
+        "connected": true,
+        "outcome": "idle",
+        "sequence": 0
+      },
+      {
+        "event": "project-watch",
+        "active_code_revision": "rev-911704fdd27d",
+        "connected": true,
+        "outcome": "idle",
+        "sequence": 0
+      },
+      {
+        "event": "project-watch",
+        "active_code_revision": "rev-911704fdd27d",
+        "connected": true,
+        "outcome": "build_failed",
+        "sequence": 1
+      },
+      {
+        "event": "rejected",
+        "stage": "build",
+        "revision": "rev-911704fdd27d",
+        "line": 37
+      },
+      {
+        "event": "project-watch",
+        "active_code_revision": "rev-f4d2f0f9660e",
+        "connected": true,
+        "outcome": "reloaded",
+        "sequence": 2
+      },
+      {
+        "event": "source",
+        "id": "save-note",
+        "revision": "rev-f4d2f0f9660e",
+        "file": "../src/main.tsx",
+        "line": 37,
+        "reverse": true
+      },
+      {
+        "event": "repaired",
+        "revision": "rev-f4d2f0f9660e",
+        "generation": 2
+      }
+    ]
+  },
+  "watch_sdk": "c6c458dabe2e51cf5182372adcb4817532ad9678037c67e51ae07cb8e4659d0a",
+  "drivers": {
+    "tools/e2e/run-project-maps.py": "2be54c956c0e67e93e6e516400c5fc6bad6f8c84621c4f09fe96a6701a7a67ad",
+    "tools/e2e/run-linux-debugger.py": "718597aef41206c0d49a2f77c03c82250eb865fdc3b6791d908fd8171bb7363c",
+    "tools/e2e/run-preview-watch-projects.py": "27d4b33cb9270c0788edecacc85beb37b3560e42d4749b862e0b9ea6bc5ae5d8",
+    "crates/cavetto-runtime/src/lib.rs": "a46a428b1b85e4c3e15d2b8f13329b00089cb80e71685ee45c9a88c4a56885e7",
+    "crates/cavetto-runtime/src/sourcemap.rs": "8cbb09c19eb1667d638800e2c877d5629b905ff146bd2c95dfdb9e2234416a31",
+    "Cargo.lock": "78a1ba8088d5fa78a4c78d88905eb752fa8826d2bc878bc8e42974721c6ee219"
+  },
+  "runtime_tests": [
+    "sourcemap::project::tests::accepts_relative_source_files",
+    "sourcemap::project::tests::rejects_unsafe_segments_and_prefixes",
+    "sourcemap::project::tests::rejects_urls_extensions_controls_and_long_paths",
+    "sourcemap::tests::basename_query_keeps_all_full_source_candidates",
+    "sourcemap::tests::detached_parent_cannot_link_a_live_node_to_an_unrelated_ancestor",
+    "sourcemap::tests::does_not_invent_locations_before_or_between_mappings",
+    "sourcemap::tests::nested_source_lookup_keeps_direct_order_and_filters_other_surfaces",
+    "sourcemap::tests::ownership_limits_cycles_ambiguous_links_and_depth_in_both_directions",
+    "sourcemap::tests::rejected_maps_preserve_the_live_mapping_and_its_owner_at_the_byte_limit",
+    "sourcemap::tests::rejects_invalid_references_trailing_fields_and_excessive_expansion",
+    "sourcemap::tests::source_path_matching_keeps_literal_slashes_urls_case_and_parent_segments",
+    "sourcemap::tests::source_query_matches_complete_path_segments_not_partial_suffixes",
+    "sourcemap::tests::sourcemap_vlq_decode_and_bidirectional_lookup",
+    "sourcemap::tests::supplied_ownership_only_resolves_mounted_instances_after_a_remount",
+    "tests::slice6_tier3_r2_eval_hooks_fakes_reload_and_sourcemap"
+  ]
+}

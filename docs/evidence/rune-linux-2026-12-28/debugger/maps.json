@@ -1,0 +1,395 @@
+{
+  "display": "Xvfb",
+  "input": "X11 XTEST",
+  "ime": null,
+  "target": "ecosystem",
+  "events": [
+    {
+      "event": "created",
+      "target": "native",
+      "release_sha256": "3f3aaa2ac299dfc584f2aadb09c6288541c9bcf397605a89410ae89f81cad731"
+    },
+    {
+      "event": "started",
+      "target": "native",
+      "stage": "native",
+      "scale": 1,
+      "generation": 1,
+      "backend": "rune",
+      "execution_mode": "native-window",
+      "engine": "JavaScript-C153.9.0",
+      "launch_to_capture_s": 2.03,
+      "bundle_sha256": "5331ce8c1d6daee83d30e2afe080ee82d73b4ae0397667acfcb2430741c53a2c"
+    },
+    {
+      "event": "source",
+      "target": "native",
+      "id": "note-input",
+      "revision": "rev-5331ce8c1d6d",
+      "file": "../src/main.tsx",
+      "line": 31,
+      "reverse": true
+    },
+    {
+      "event": "source",
+      "target": "native",
+      "id": "save-note",
+      "revision": "rev-5331ce8c1d6d",
+      "file": "../src/main.tsx",
+      "line": 33,
+      "reverse": true
+    },
+    {
+      "event": "edition",
+      "target": "native",
+      "edition": "A",
+      "source_sha256": "2e4e9cc3971613cc6cf8061973511ace6a5661cf639483f4438aee95043c8dc2",
+      "config_sha256": "ed404ed22e632c0b65a367780d80a3e3f55cc10a619d8899affebdd1c2dcc838",
+      "bundle_sha256": "5331ce8c1d6daee83d30e2afe080ee82d73b4ae0397667acfcb2430741c53a2c",
+      "revision": "rev-5331ce8c1d6d",
+      "line": 33,
+      "map_sha256": "e1bba005dc41743dca74ed3cd352463d562e36f47fa9185871863508feffd03c"
+    },
+    {
+      "event": "map-checked",
+      "target": "native",
+      "stage": "automatic",
+      "revision": "rev-5331ce8c1d6d",
+      "line": 33,
+      "depth": 2,
+      "old_line": null
+    },
+    {
+      "event": "map-loaded",
+      "target": "native",
+      "revision": "rev-5331ce8c1d6d",
+      "mapped_lines": 9638
+    },
+    {
+      "event": "map-checked",
+      "target": "native",
+      "stage": "loaded",
+      "revision": "rev-5331ce8c1d6d",
+      "line": 33,
+      "depth": 2,
+      "old_line": null
+    },
+    {
+      "event": "edition",
+      "target": "native",
+      "edition": "B",
+      "source_sha256": "388efb3185ad3460559b22f8bd77f82ba79f13425989e481acd8492cfa464834",
+      "config_sha256": "ed404ed22e632c0b65a367780d80a3e3f55cc10a619d8899affebdd1c2dcc838",
+      "bundle_sha256": "2ce0f5b5fce7524a9674f908f43b837829bc3eafbb20d00b4c2026f38c753ca4",
+      "revision": "rev-2ce0f5b5fce7",
+      "line": 66,
+      "map_sha256": "219073a133d7325337eca9447b0f131df256a130dbed0463f58151b9fa861697"
+    },
+    {
+      "event": "reloaded",
+      "target": "native",
+      "generation": 2,
+      "backend": "rune",
+      "execution_mode": "native-window",
+      "engine": "JavaScript-C153.9.0"
+    },
+    {
+      "event": "map-checked",
+      "target": "native",
+      "stage": "automatic",
+      "revision": "rev-2ce0f5b5fce7",
+      "line": 66,
+      "depth": 2,
+      "old_line": 33
+    },
+    {
+      "event": "map-loaded",
+      "target": "native",
+      "revision": "rev-2ce0f5b5fce7",
+      "mapped_lines": 9638
+    },
+    {
+      "event": "map-checked",
+      "target": "native",
+      "stage": "loaded",
+      "revision": "rev-2ce0f5b5fce7",
+      "line": 66,
+      "depth": 2,
+      "old_line": 33
+    },
+    {
+      "event": "map-refused",
+      "target": "native",
+      "edition": "A",
+      "code": "STALE_SOURCE_MAP"
+    },
+    {
+      "event": "map-checked",
+      "target": "native",
+      "stage": "after-stale",
+      "revision": "rev-2ce0f5b5fce7",
+      "line": 66,
+      "depth": 2,
+      "old_line": 33
+    },
+    {
+      "event": "map-refused",
+      "target": "native",
+      "edition": "B",
+      "code": "PERMISSION_DENIED"
+    },
+    {
+      "event": "map-checked",
+      "target": "native",
+      "stage": "after-observer",
+      "revision": "rev-2ce0f5b5fce7",
+      "line": 66,
+      "depth": 2,
+      "old_line": 33
+    },
+    {
+      "event": "session-input",
+      "target": "native",
+      "before": "",
+      "value": "native edition b",
+      "screenshot": "native-edition-b.png",
+      "same_host": true
+    },
+    {
+      "event": "map-checked",
+      "target": "native",
+      "stage": "after-save",
+      "revision": "rev-2ce0f5b5fce7",
+      "line": 66,
+      "depth": 2,
+      "old_line": 33
+    },
+    {
+      "event": "saved",
+      "target": "native",
+      "revision": "rev-2ce0f5b5fce7",
+      "screenshot_sha256": "07c5431a4a9bc6d3fb3e90f9c7e1dd2cde80ecbb7328e2941ea62e375d816e1e"
+    },
+    {
+      "event": "closed",
+      "target": "native",
+      "stage": "native"
+    },
+    {
+      "event": "started",
+      "target": "web",
+      "stage": "web",
+      "watch": false,
+      "backend": "rune",
+      "proof": {
+        "engine": "JavaScript-C153.9.0",
+        "instances": 1,
+        "nodes": 13,
+        "revision": 1
+      },
+      "renderer": "cpu",
+      "generation": 1,
+      "frame": 3
+    },
+    {
+      "event": "edition",
+      "target": "web",
+      "edition": "A",
+      "source_sha256": "2e4e9cc3971613cc6cf8061973511ace6a5661cf639483f4438aee95043c8dc2",
+      "config_sha256": "ed404ed22e632c0b65a367780d80a3e3f55cc10a619d8899affebdd1c2dcc838",
+      "bundle_sha256": "5331ce8c1d6daee83d30e2afe080ee82d73b4ae0397667acfcb2430741c53a2c",
+      "revision": "rev-5331ce8c1d6d",
+      "line": 33,
+      "map_sha256": "e1bba005dc41743dca74ed3cd352463d562e36f47fa9185871863508feffd03c"
+    },
+    {
+      "event": "map-checked",
+      "target": "web",
+      "stage": "automatic",
+      "revision": "rev-5331ce8c1d6d",
+      "line": 33,
+      "depth": 2,
+      "old_line": null
+    },
+    {
+      "event": "map-loaded",
+      "target": "web",
+      "revision": "rev-5331ce8c1d6d",
+      "mapped_lines": 9638
+    },
+    {
+      "event": "map-checked",
+      "target": "web",
+      "stage": "loaded",
+      "revision": "rev-5331ce8c1d6d",
+      "line": 33,
+      "depth": 2,
+      "old_line": null
+    },
+    {
+      "event": "edition",
+      "target": "web",
+      "edition": "B",
+      "source_sha256": "388efb3185ad3460559b22f8bd77f82ba79f13425989e481acd8492cfa464834",
+      "config_sha256": "ed404ed22e632c0b65a367780d80a3e3f55cc10a619d8899affebdd1c2dcc838",
+      "bundle_sha256": "2ce0f5b5fce7524a9674f908f43b837829bc3eafbb20d00b4c2026f38c753ca4",
+      "revision": "rev-2ce0f5b5fce7",
+      "line": 66,
+      "map_sha256": "219073a133d7325337eca9447b0f131df256a130dbed0463f58151b9fa861697"
+    },
+    {
+      "event": "source",
+      "target": "web",
+      "id": "save-note",
+      "revision": "rev-2ce0f5b5fce7",
+      "file": "../src/main.tsx",
+      "line": 66,
+      "reverse": false
+    },
+    {
+      "event": "reloaded",
+      "target": "web",
+      "worker_replaced": true,
+      "backend": "rune",
+      "proof": {
+        "engine": "JavaScript-C153.9.0",
+        "instances": 1,
+        "nodes": 13,
+        "revision": 1
+      },
+      "renderer": "cpu",
+      "generation": 2,
+      "frame": 4
+    },
+    {
+      "event": "map-checked",
+      "target": "web",
+      "stage": "automatic",
+      "revision": "rev-2ce0f5b5fce7",
+      "line": 66,
+      "depth": 2,
+      "old_line": 33
+    },
+    {
+      "event": "map-loaded",
+      "target": "web",
+      "revision": "rev-2ce0f5b5fce7",
+      "mapped_lines": 9638
+    },
+    {
+      "event": "map-checked",
+      "target": "web",
+      "stage": "loaded",
+      "revision": "rev-2ce0f5b5fce7",
+      "line": 66,
+      "depth": 2,
+      "old_line": 33
+    },
+    {
+      "event": "map-refused",
+      "target": "web",
+      "edition": "A",
+      "code": "STALE_SOURCE_MAP"
+    },
+    {
+      "event": "map-checked",
+      "target": "web",
+      "stage": "after-stale",
+      "revision": "rev-2ce0f5b5fce7",
+      "line": 66,
+      "depth": 2,
+      "old_line": 33
+    },
+    {
+      "event": "map-refused",
+      "target": "web",
+      "edition": "B",
+      "code": "PERMISSION_DENIED"
+    },
+    {
+      "event": "map-checked",
+      "target": "web",
+      "stage": "after-observer",
+      "revision": "rev-2ce0f5b5fce7",
+      "line": 66,
+      "depth": 2,
+      "old_line": 33
+    },
+    {
+      "event": "session-input",
+      "target": "web",
+      "before": "",
+      "value": "web edition b",
+      "screenshot": "web-edition-b.png",
+      "same_host": true
+    },
+    {
+      "event": "map-checked",
+      "target": "web",
+      "stage": "after-save",
+      "revision": "rev-2ce0f5b5fce7",
+      "line": 66,
+      "depth": 2,
+      "old_line": 33
+    },
+    {
+      "event": "saved",
+      "target": "web",
+      "revision": "rev-2ce0f5b5fce7",
+      "screenshot_sha256": "92f94be5364e47683fde4d2d70678618148d7d2f56e1ab171fa950bc8f700c94"
+    },
+    {
+      "event": "closed",
+      "target": "web",
+      "stage": "web"
+    },
+    {
+      "event": "maps-passed",
+      "target": "native",
+      "engine": "JavaScript-C153.9.0"
+    }
+  ],
+  "versions": {
+    "bin/cavetto-dev-host": "6e664232683ac2f837abc41ffe903537bb6849021fb9a43125725b0a27895d02",
+    "bin/cavetto-dev": "4a016ebf2213c5f594ffa208c4c2cb67634490b4854afb611e6c61c316d84865",
+    "cavetto-sdk-0.1.0.tgz": "48e3728d36bd14970c16527c7e62577b869a68d60a03d604ca76c8acb341a0f8",
+    "bin/cavetto-web-bridge": "f00c48597779a041b9b9c8b7f3fe8276aaa75f2d2bfea75728b01b435c53dab2",
+    "pkg/cavetto_spidermonkey.wasm": "12247f92d79b98f1c6fee5920614e9db7889f8eb76817ee2cddf85c3487d7655",
+    "pkg/cavetto_rune_web_host_bg.wasm": "a13fb125e394fcc2594eb5c53d7c1fb67fdeddd0d4c75e1f455f010318c7f7d1",
+    "pkg/cavetto_rune_web_host.js": "d85254e70950ea01ed95d76f267a98b44de8223591f3bdbcd48e8c89ffdc5678",
+    "pkg/Inter-Regular.ttf": "f9c9b86861308df65b1b245a3680dbfcb26fd5f8d6453e57c8c6f270aa31ceda",
+    "pkg/Inter-Medium.ttf": "8c9adf259af2fc4de93fe23f94ff0c131c5a9df2b02cd679f53a789373d8de06",
+    "pkg/Inter-SemiBold.ttf": "74721935ac7ddcb741df061737cd319cc9354cec7ed244a3c8fcf4574cd0ec9f",
+    "pkg/Inter-LICENSE.txt": "262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a",
+    "pkg/cavetto_video.wasm": "0c13f96f2d0184f51122edd7c64e325a72380e2c380ab631bac5904d44c6d17c",
+    "pkg/cavetto_video.LICENSE.txt": "246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30",
+    "pkg/cavetto_video.RELINK.txt": "3d3ea94bd94b7c7efecec0d7d59e1a200049c27880dbf640bac8227ed6d2ad6b",
+    "platforms/web/cavetto-foundation.js": "3f1de7eb70c91d8d9732f30281d7e2dc70ec6ccafbcb9247b0b8d0c02be18965",
+    "platforms/web/cavetto-video.js": "9fbc929a4d63e111213e62b35ea82c3fc0378f737e8f4f80464146e390bc0a02",
+    "platforms/web/cavetto-board-item-intake.js": "700a41a75b1f1adcf9bdbaf361239dc98cee320d3d3abe7c59638809e8f32608",
+    "platforms/web/cavetto-builtin-access.js": "6730234e7170412a575d17bb3c439df532660253f14bd3f81202a07490466cc0",
+    "platforms/web/cavetto-video-static.js": "a89d6be2297cd51858026da6581c6c427b1d3ffb1331dff1c511cacae99073a0",
+    "platforms/web/cavetto-video-worker.js": "49e7d4adc515db36ce41f75d64ac1303d6798af92ec9d81cf95d276d8f2cfbe5",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/bridge.js": "80d2cfde1703143a06abfde2c766dcf37baf9997e2792ee8c4adeffb8230eb95",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas.js": "c10391b933d8edf4530d032f1396087ec720658d849dc7b35dcb4606fa0f3ec3",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/cpu_canvas_gl.js": "703771062bae43de01928df0dab83a10c8e41ff062e9bfcfb36d3be3c0d4e738",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/health.js": "dd30341f2c3e253b0c33a09076ea38d8f4f30d391f63bd0715b65a0783cca5e1",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/islands/js_bridge.js": "556c9bbe06a76e70ea0051cf981574b7f3a4b41276a6fc1e59b086c3a1f99341",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/pipelines.js": "e6b6d1e95a21e518702c55f4032074dbfed5261dbb630f0531e3213b3d3aa5db",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/platform.js": "53acf113436cd265c1bdd7a9fbd7fbb805117323d1c24666eea6b6ffbf0c37eb",
+    "pkg/snippets/rune-bcdf3621eaa7cec8/src/platform/web/service_worker.js": "cc996eb5f3fd4f7bc5d99c868745e60452e6098a8b86758c0393c1e00258f53f",
+    "pkg/snippets/rune-gpu-4303e599f0048915/src/webgpu/hot.js": "8fe393b5ac46635d8f80b0d4cbbd139264a2bf47cbb00c83a6446d2d9c260dd9",
+    "pkg/snippets/rune-image-290a1f3643548f35/src/from_url.js": "7f764d4c10c3fa0e6e3eda7c4768228c6f0e891f66bb28f011043cb3d0ef93da",
+    "pkg/snippets/rune-text-3b942e9dab7e9790/src/segmenter/web.js": "3f68fdaf656f1a3f4e79cab36ba38bc3d9d78dfddf2a7fb32d2bfb03030873b4",
+    "pkg/snippets/rune-text-fonts-c55f22749241df22/src/fonts/platform_text.js": "c396511bff9301055a3ec4917d5b90c8d1ac9b4748575f5403dbb1a2b225c4b3",
+    "pkg/snippets/rune-text-raster-d0ea3afe13fe1fbc/src/raster/browser_platform.js": "09ab5fef2338b9446b014934129ec6f5aae40efc9f3d669766b97f15e0a9a6f9",
+    "pkg/snippets/rune-window-24441365a5c360a3/inline0.js": "228d96a15a35e3a2a0a4e46ff0db2caf782d507b6649f0026bd1874d4372a4e2",
+    "platforms/web/cavetto-web-runtime.html": "56c2a272fd6e3f3ab6d12a6e45122690f0f0873c4a2ce81649361a8c312c836c",
+    "platforms/web/cavetto-web-runtime.js": "122c8df7bcb73e9ab4bf1315182b23dc0110dfb4e549ffe7ad6f3a7442436456",
+    "platforms/web/cavetto-local-file.js": "fb6ba70f6577e72c404efe257ac48275bb5966eea7b74bdcce9cb4c4f5bd5a56",
+    "platforms/web/cavetto-wasi.js": "da367999121393abfddac4969654d1f70352198c5ba0656cc901a34963544bd8",
+    "platforms/web/cavetto-spidermonkey.js": "45620c05d3854bde0cd797e2bef9cf401e97f6e5afcec66ba666586c720e13bc",
+    "platforms/web/cavetto-spidermonkey-worker.js": "cc1294d259032e0029397d4f5f44dc6f3aa12af1b850a7d948c12554cd25f061"
+  },
+  "browser": "156.0.8078.79"
+}
