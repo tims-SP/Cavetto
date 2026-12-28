@@ -64,10 +64,13 @@ export async function appStorage(store, record, info, signal) {
       (candidate && candidate.slot === active?.slot)) throw Error("Invalid storage binding");
   let retired = false, pending;
   const permitted = release.storage === "granted" && info.capabilities.includes("storage.app");
+  // A snapshot may be current when read, yet the caller can be retired
+  // before its continuation runs. Check lifetime after each await.
+  const stopped = () => retired || signal.aborted;
   async function current() {
-    if (retired || signal.aborted) return false;
+    if (stopped()) return false;
     const row = await store.read(id);
-    return !signal.aborted && !retired && row?.schema === 1 && row.id === id &&
+    return row?.schema === 1 && row.id === id &&
       row.publisher === publisher && row.installation === installation &&
       (row.enabled === undefined || row.enabled === true) &&
       JSON.stringify(row.retained) === JSON.stringify(record.retained) &&
@@ -76,9 +79,9 @@ export async function appStorage(store, record, info, signal) {
       row.state === (candidate ? "activating" : "stable") &&
       sameRelease(row.active, active) && sameRelease(row.candidate, candidate);
   }
-  if (!await current()) throw Error("Stale installation");
+  if (!await current() || stopped()) throw Error("Stale installation");
   const values = await readValues(store, record);
-  if (!await current()) throw Error("Retired installation");
+  if (!await current() || stopped()) throw Error("Retired installation");
   const save = data => store.writeBusiness(id, installation, release.slot, data, maxBusiness);
   const snapshot = identity(record, release);
 
@@ -87,7 +90,7 @@ export async function appStorage(store, record, info, signal) {
    * @param {AbortSignal} worker
    */
   async function invoke(request, worker) {
-    if (pending || retired || !permitted || request?.id !== "storage.app" || worker.aborted ||
+    if (pending || stopped() || !permitted || request?.id !== "storage.app" || worker.aborted ||
         !["get", "set"].includes(request.action)) return denied();
     let done;
     pending = new Promise(resolve => { done = resolve; });
@@ -95,14 +98,14 @@ export async function appStorage(store, record, info, signal) {
       const {action, args} = request;
       if (!object(args) || !validKey(args.key) || bytes(args) > 65536 ||
           (action === "set" && !Object.hasOwn(args, "value")) ||
-          !await current() || worker.aborted) return denied();
+          !await current() || stopped() || worker.aborted) return denied();
       const key = args.key;
       if (action === "get") return {key, value:structuredClone(values[key] ?? null)};
       const next = {...values, [key]:structuredClone(args.value)};
       const data = {...snapshot, values:next};
       if (bytes(data) > maxBusiness) return {status:"error"};
       if (!candidate) await save(data);
-      if (!await current() || worker.aborted) return denied();
+      if (!await current() || stopped() || worker.aborted) return denied();
       values[key] = next[key];
       return {key, ok:true};
     } catch { return {status:"error"}; }
@@ -119,7 +122,7 @@ export async function appStorage(store, record, info, signal) {
       await pending;
     },
     async stage() {
-      if (!candidate || !await current() || pending || retired) throw Error("Trial storage retired");
+      if (!candidate || !await current() || pending || stopped()) throw Error("Trial storage retired");
       retired = true;
       await save({...snapshot, values});
       signal.throwIfAborted();

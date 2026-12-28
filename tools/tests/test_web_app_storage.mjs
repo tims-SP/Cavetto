@@ -150,6 +150,53 @@ test("a failed publication never acknowledges a stable write or replaces A", asy
   assert.equal(host.business.get("a").values.note, "A");
 });
 
+test("retirement after the host read cancels the pending reply and a not-yet-started write", async t => {
+  for (const operation of ["get", "set"]) {
+    for (const stop of ["close", "abort"]) {
+      await t.test(operation + " then " + stop, async () => {
+        const host = workspace();
+        await seed(host);
+        const controller = new AbortController();
+        const stable = await host.start(controller);
+        const reply = operation === "get" ? get(stable) : set(stable, "late");
+        // The store has returned its snapshot. The caller hasn't resumed yet.
+        await Promise.resolve();
+        if (stop === "close") await stable.close();
+        else controller.abort();
+        assert.deepEqual(await reply, denied);
+        assert.equal(host.business.get("a").values.note, "A");
+        assert.deepEqual(await get(await host.start()), {key:"note", value:"A"});
+      });
+    }
+  }
+});
+
+test("close waits for an already started publication and retires its reply", async () => {
+  const host = workspace();
+  await seed(host);
+  const stable = await host.start();
+  const started = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const write = host.store.writeBusiness;
+  host.store.writeBusiness = async (...args) => {
+    started.resolve();
+    await finish.promise;
+    return write(...args);
+  };
+  const reply = set(stable, "B");
+  await started.promise;
+  let closed = false;
+  const draining = stable.close().then(() => { closed = true; });
+  assert.deepEqual(await get(stable), denied);
+  assert.equal(closed, false);
+  assert.equal(host.business.get("a").values.note, "A");
+  finish.resolve();
+  assert.deepEqual(await reply, denied);
+  await draining;
+  assert.equal(closed, true);
+  assert.deepEqual(await get(await host.start()), {key:"note", value:"B"});
+});
+
 test("late read, overlapping write and retired reply cannot commit over the next lease", async () => {
   const host = workspace();
   await seed(host);
