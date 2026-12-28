@@ -264,3 +264,29 @@ for (const disabled of [false, true]) {
   assert.equal(clicked, 1);
 }
 console.log("UI_KIT_CAROUSEL_DRAG_OK");
+
+// Rune cancels a held primary drag before a replacement press. A delayed
+// terminal sample must neither commit the old gesture nor clear the new one.
+{
+  const changes = [];
+  const view = render("Carousel", {
+    id: "photos", index: 0, items: ["first", "second"], onIndexChange: index => changes.push(index),
+  });
+  const id = "photos-content";
+  const preview = () => view.node(id).children[0].attrs?.transform2d?.translateX;
+  capturedDrag(view, id, "start");
+  capturedDrag(view, id, "move", -70);
+  assert.equal(preview(), -70);
+  capturedDrag(view, id, "cancel");
+  assert.equal(preview(), undefined);
+  capturedDrag(view, id, "start", 0, { gesture: "two" });
+  capturedDrag(view, id, "move", -40, { gesture: "two" });
+  capturedDrag(view, id, "end", -90);
+  assert.equal(preview(), -40);
+  assert.deepEqual(changes, []);
+  capturedDrag(view, id, "end", -40, { gesture: "two", velocity: [-650, 0] });
+  assert.equal(preview(), undefined);
+  assert.deepEqual(changes, [1]);
+  assert.equal(view.node(id).attrs.name, "Slide 1 / 2");
+}
+console.log("UI_KIT_CAROUSEL_REPLACEMENT_OK");
