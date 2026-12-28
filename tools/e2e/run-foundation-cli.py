@@ -64,6 +64,29 @@ def reveal_cleanup(cli, query, before_y):
     return {"before_y": before_y, "after_y": bounds["y"]}
 
 
+def verify_storage_rejections(cli, read_file, *, preview, document, archive):
+    """Check the runtime's refusal and both saved files after each request."""
+    commands = {"sync-status": ("sync-status",)}
+    if preview:
+        # These scopes can delete retained data on a native host.
+        for scope in ("retained", "retained_app_sandbox"):
+            commands[scope] = ("cleanup", "--scope", scope, "--app", "images")
+    checked = {}
+    for name, command in commands.items():
+        try:
+            cli("storage", *command)
+        except RuntimeError as error:
+            if getattr(error, "storage_unsupported", False) is not True:
+                raise
+        else:
+            raise AssertionError(f"Expected UNSUPPORTED_CAPABILITY for storage {name}")
+        for folder, (path, expected) in (("Documents", document), ("Archive", archive)):
+            if read_file(path) != expected:
+                raise AssertionError(f"{folder} article changed after storage {name}")
+        checked[name] = "UNSUPPORTED_CAPABILITY"
+    return checked
+
+
 def verify(args, env, root, browser=None, *, driver=None):
     env = control_env(base=env)
     web_listen = "127.0.0.1:0"
@@ -116,14 +139,18 @@ def verify(args, env, root, browser=None, *, driver=None):
     boots = []
     indicators = {}
     blank_frames = {}
+    storage_rejections = None
 
     def cli(*command):
         options = (["--endpoint", endpoint] if device
                    else ["--ready-file", ready])
         if epoch:
             options.extend(["--lease-epoch", str(epoch)])
+        timeout = 45 if command == ("app", "reload") else 30
+        if command == ("storage", "sync-status"):
+            timeout = 15
         proc = subprocess.run([args.cli, *options, *command], text=True,
-                              capture_output=True, timeout=45 if command == ("app", "reload") else 30,
+                              capture_output=True, timeout=timeout,
                               env=control_env(device.token, base=env) if device else env)
         if proc.returncode:
             raise control_failure(command[0], proc)
@@ -783,6 +810,12 @@ def verify(args, env, root, browser=None, *, driver=None):
                     cache_cleanup = "cli"
                 assert read_file(file) == preserved
                 assert read_file(storage / archive["file"]) == contents
+            if browser or sys.platform.startswith("linux"):
+                storage_rejections = verify_storage_rejections(
+                    cli, read_file, preview=bool(browser), document=(file, preserved),
+                    archive=(storage / archive["file"], contents),
+                )
+            else:
                 sync_proc = subprocess.run(
                     [args.cli, "--ready-file", ready, "storage", "sync-status"],
                     text=True, capture_output=True, timeout=15, env=env,
@@ -808,6 +841,8 @@ def verify(args, env, root, browser=None, *, driver=None):
                   reader_pixels=ink)
     if selected:
         report["node_selection"] = selected[0].split(",")
+    if storage_rejections is not None:
+        report["storage_rejections"] = storage_rejections
     if not device and not browser:
         report["cache_cleanup"] = cache_cleanup
         if cache_scroll:

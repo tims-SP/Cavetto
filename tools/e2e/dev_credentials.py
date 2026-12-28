@@ -32,6 +32,7 @@ def control_failure(command: str, result: subprocess.CompletedProcess) -> Runtim
         envelope = None
     details = [f"exit {result.returncode}"]
     action_details = {}
+    storage_unsupported = False
     if isinstance(envelope, dict):
         status = envelope.get("httpStatus")
         if type(status) is int and 100 <= status <= 599:
@@ -40,6 +41,10 @@ def control_failure(command: str, result: subprocess.CompletedProcess) -> Runtim
         code = error.get("code") if isinstance(error, dict) else None
         if isinstance(code, str) and re.fullmatch(r"[A-Z][A-Z0-9_]{1,63}", code):
             details.append(code)
+        # The CLI also exits 2 for HTTP errors, adding httpStatus to the envelope.
+        if command == "storage":
+            storage_unsupported = (result.returncode == 2 and envelope.get("ok") is False
+                                   and "httpStatus" not in envelope and code == "UNSUPPORTED_CAPABILITY")
         # A report may retain only known action outcomes, even if a different
         # code is syntactically valid for the CLI diagnostic.
         if code in ("HOST_ACTION_FAILED", "HOST_ACTION_EXPIRED", "HOST_ACTION_RESULT_UNKNOWN"):
@@ -95,6 +100,8 @@ def control_failure(command: str, result: subprocess.CompletedProcess) -> Runtim
     failure = RuntimeError(f"cavetto-dev {command} failed ({', '.join(details)})")
     if command == "act":
         failure.action_details = action_details
+    if storage_unsupported:
+        failure.storage_unsupported = True
     return failure
 
 
