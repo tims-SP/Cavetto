@@ -164,7 +164,7 @@ def description(row, goal):
 
 
 class Proposals:
-    def __init__(self, p, registry):
+    def __init__(self, p, registry, *, paired=None):
         from certify import checkout
         from field_intake import preflight
         from workshop import exclusive
@@ -181,7 +181,7 @@ class Proposals:
                 self.jobs[key] = topic, brief, context
                 specs.append(Spec(key, 'develop', {'case': key}, risk=row['risk']))
             paths = {path for _, _, sources in self.jobs.values() for path in sources}
-            preflight(p.name, self.repo, p.revision, architecture_base(p.revision, p.base), paths)
+            preflight(p.name, self.repo, p.revision, architecture_base(p.revision, p.base), paths, paired=paired)
         version = identity([p.contract, self.jobs])
         actions = {'develop': Action(self.work, True, children=('review',), version=version),
                    'review': Action(self.work, True, version=version)}

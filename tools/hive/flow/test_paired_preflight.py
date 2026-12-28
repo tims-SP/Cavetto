@@ -1,0 +1,232 @@
+"""Opt-in ordering can only defer a small, independent, newly admitted observer."""
+from concurrent.futures import ThreadPoolExecutor
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+from field_intake import make, preflight
+from graph import Action, Halt, LIMIT, Result
+from live import main
+from station import Plan, Station
+import prepare_ahead
+import test_autonomy as fixture
+
+
+class PairedPreflight(unittest.TestCase):
+    setUp = fixture.AutonomyTests.setUp
+    build = fixture.AutonomyTests.build
+
+    def selection(self, *, same=False, topics=2, workers=4):
+        base, revision = 'a'*40, 'e'*40
+        def field(name, topic):
+            return Plan(name, revision, topics=[topic], base=base, workers=workers)
+        a, b = field('primary','M1-SHELL'), field('secondary','M1-RUNE')
+        large = Plan('large', revision, 'proposals', topics=a.topics, observation=a.name, base=base, contract='b'*64)
+        small = Plan('small', revision, 'routes', topics=['M2-'+str(i) for i in range(topics)],
+                     observation=a.name if same else b.name, base=base, contract='c'*64)
+        plans = (a, make('first',a), b, make('second',b), large, small)
+        for p in plans:
+            self.reg.put(p)
+        names = [p.name for p in plans]
+        def row(p):
+            return dict(name=p.name,field=p.observation,topics=p.topics,resuming=False)
+        return dict(names=names, added=names, field_workers=workers, revision=revision, base=base,
+                    batches=[dict(field=a.name,assessment='first'),dict(field=b.name,assessment='second')],
+                    proposals=row(large), triage=row(small))
+
+    def hint(self, initial, count=LIMIT):
+        with patch('proposals.bindings',return_value=range(count)):
+            return prepare_ahead.paired_preflight(self.reg,initial,initial['names'])
+
+    def test_exact_fresh_selection_and_registered_plans(self):
+        s = self.selection(topics=LIMIT//4)
+        self.assertEqual(self.hint(s), ('large','small'))
+        self.assertIsNone(self.hint(s,LIMIT-1))
+        for bad in (dict(s,added=s['names'][:-1]),dict(s,base='d'*40),dict(s,revision='f'*40),
+                    dict(s,batches=s['batches'][::-1]),dict(s,batches=1),dict(s,field_workers=1),
+                    dict(s,resuming=['secondary']),dict(s,pending_reviews=['first']),
+                    dict(s,proposals=dict(s['proposals'],resuming=True)),
+                    dict(s,triage=dict(s['triage'],field='primary')),
+                    dict(s,triage=dict(s['triage'],topics=[])),dict(s,proposals=None)):
+            with self.subTest(selection=bad):
+                self.assertIsNone(self.hint(bad))
+        with self.reg.pool.transaction() as c:
+            c.execute("UPDATE flow_plan SET stamp='' WHERE name='first'")
+        self.assertIsNone(self.hint(s))
+
+    def test_no_pair_on_shared_checkout(self):
+        self.assertIsNone(self.hint(self.selection(same=True)))
+
+    def test_small_including_challenges_must_fit_half_a_wave(self):
+        self.assertIsNone(self.hint(self.selection(topics=LIMIT//4+1)))
+
+    def test_an_existing_run_is_not_fresh(self):
+        s = self.selection()
+        self.build(self.reg.load('primary'))
+        self.assertIsNone(self.hint(s))
+
+    def exercise(self, *, enabled=True, fail=False, expire=False):
+        s = self.selection()
+        finished, release, expired = (threading.Event() for _ in range(3))
+        order = []
+        def aggregate(ctx):
+            if not release.wait(5):
+                raise Halt('triage did not start')
+            return Result(dict(skipped=[],failed=[]))
+        self.actions['aggregate'] = Action(aggregate)
+        def load(p, *, paired=None, cache=None):
+            if p.mode in ("proposals","routes"):
+                self.assertEqual(paired is not None, enabled and (p.mode=="proposals" or not fail))
+                if paired:
+                    self.assertTrue(paired.submit(lambda:True).result(timeout=3))
+            if p.mode=='proposals':
+                if not enabled and not release.wait(4):
+                    raise Halt('expected overlapping observer')
+                if expire:
+                    expired.set()
+                    release.set()
+                finished.set()
+                if fail:
+                    raise Halt('failed preflight')
+            if p.mode=='routes':
+                order.append(('small',finished.is_set(),'large' in station.checks))
+                release.set()
+            return self.build(p,'aggregate' if p.mode=='test' else 'run')
+        with patch('station.build',load), patch('model_session.provider.locked',return_value=False), \
+                patch('proposals.bindings',return_value=range(LIMIT)), patch('prepare_ahead.exclusive'), \
+                patch('assessment_gate.prepare'), patch('station.time') as clock:
+            clock.time.side_effect = lambda:time.time()+(120 if expired.is_set() else 0)
+            station = Station(self.reg,load)
+            out = station.run(s['names'],paired_preflight=s if enabled else None,seconds=60)
+        return order,out
+
+    def test_triage_starts_when_proposal_attaches_without_waiting_for_field_completion(self):
+        order,out = self.exercise()
+        self.assertEqual(order,[('small',True,True)])
+        self.assertEqual(out['paired_reservations'],['large','small'])
+        self.assertTrue(out['finished'],out)
+        self.assertCountEqual(self.built,['primary','secondary','large','small','first','second'])
+
+    def test_default_can_prepare_both_observers_together(self):
+        order,out = self.exercise(enabled=False)
+        self.assertEqual(order,[('small',False,False)])
+        self.assertNotIn('paired_reservations',out)
+        self.assertTrue(out['finished'],out)
+
+    def test_failed_preflight_releases_triage_and_preserves_failure(self):
+        order,out = self.exercise(fail=True)
+        self.assertEqual(order,[('small',True,False)])
+        self.assertEqual(out['paired_reservations'],['large'])
+        self.assertFalse(out['finished'])
+        self.assertEqual(out['errors'],{'large':'Halt'})
+
+    def test_expiry_does_not_launch_deferred_work(self):
+        order,out = self.exercise(expire=True)
+        self.assertEqual(order,[])
+        self.assertTrue(out['timed_out'])
+        self.assertFalse(out['finished'])
+
+    def changed(self, *, refill):
+        s = self.selection()
+        admitted, release = threading.Event(), threading.Event()
+        registry = self.reg
+        class Router:
+            def stamp(self, reg, names, blocked):
+                if not refill:
+                    return
+                if 'extra' in names:
+                    admitted.set()
+                return 'once'
+
+            def run(self, reg, names, blocked, **kw):
+                return ['extra'],{}
+
+        def aggregate(ctx):
+            if not release.wait(5):
+                raise Halt('expected small checkout')
+            return Result(dict(skipped=[],failed=[]))
+        self.actions['aggregate'] = Action(aggregate)
+        if refill:
+            registry.put(Plan('extra',s['revision'],base=s['base']))
+        def load(p):
+            if refill and p.mode=='test':
+                self.assertTrue(admitted.wait(4))
+            if not refill and p.name=='secondary':
+                pool, summary = self.build(p,'aggregate')
+                pool.finish(pool.claim(),Result(dict(skipped=[],failed=[])))
+                return pool,summary
+            if p.mode=='routes':
+                release.set()
+            return self.build(p,'aggregate' if p.mode=='test' else 'run')
+        with patch('station.build',load), patch('model_session.provider.locked',return_value=False), \
+                patch('proposals.bindings',return_value=range(LIMIT)), patch('prepare_ahead.exclusive'), \
+                patch('assessment_gate.prepare'):
+            out = Station(registry,load).run(s['names'],paired_preflight=s,router=Router(),seconds=30)
+        self.assertTrue(out['finished'],out)
+        self.assertEqual(out['paired_reservations'],[])
+        self.assertCountEqual(self.built,s['names']+(['extra'] if refill else []))
+
+    def test_refill_releases_preference(self):
+        self.changed(refill=True)
+
+    def test_ready_assessment_keeps_checkout_priority(self):
+        self.changed(refill=False)
+
+    def check_pair(self, error=None):
+        arrived = threading.Barrier(2)
+        calls, completed = [], []
+        def check(target,repo,key,paths):
+            calls.append((target.revision,target.base,key,paths))
+            arrived.wait(4)
+            if key==error:
+                raise Halt(key)
+            completed.append(key)
+        def run(pool):
+            preflight('large',self.root,'e'*40,'a'*40,{'b','a'},paired=pool)
+        with patch('field_intake.git',side_effect=['e'*40,'']), \
+                patch('assessment_gate.prepare_one',side_effect=check), ThreadPoolExecutor(max_workers=2) as pool:
+            job = pool.submit(run,pool)
+            if error:
+                with self.assertRaisesRegex(Halt,error):
+                    job.result(timeout=6)
+            else:
+                job.result(timeout=6)
+            self.assertCountEqual(completed,[n for n in ('large-master','large-worker') if n!=error])
+        self.assertCountEqual(calls, [('e'*40,'a'*40,name,['a','b','docs/product/catalog.json'])
+                                     for name in ('large-master','large-worker')])
+
+    def test_preflight_uses_both_independent_outputs_before_releasing_the_source(self):
+        self.check_pair()
+        self.check_pair('large-worker')
+        self.check_pair('large-master')
+
+    def test_ordinary_preflight_keeps_existing_order_and_clean_tree_gate(self):
+        with patch('field_intake.git',side_effect=['e'*40,'dirty','e'*40,'']), \
+                patch('assessment_gate.prepare_one') as check:
+            with self.assertRaises(Halt):
+                preflight('large',self.root,'e'*40,'a'*40,{'a'})
+            check.assert_not_called()
+            preflight('large',self.root,'e'*40,'a'*40,{'a'})
+            self.assertEqual([c.args[2] for c in check.call_args_list],['large-master','large-worker'])
+
+    def test_cli_validates_before_unlock_and_only_forwards_the_applied_plan(self):
+        args = ['--auto','4','--auto-workers','--auto-width','--propose','--triage']
+        with patch('live.session.unlock') as unlock, patch('sys.stderr'):
+            for missing in args[2:]:
+                with self.assertRaises(SystemExit):
+                    main(['--paired-preflight',*(a for a in args if a!=missing)])
+            for flags in ([],['manual'],['--frontier','1'],['--auto','3',*args[2:]]):
+                with self.assertRaises(SystemExit):
+                    main(['--paired-preflight',*flags])
+            unlock.assert_not_called()
+        selected = self.selection()
+        with patch('live.session.unlock'), patch('live.session.close'), patch('builtins.print'), \
+                patch('engine.probe_provider'), patch('live.Station') as station, \
+                patch('frontier.autonomous',side_effect=[dict(selected),selected]):
+            station.return_value.cache = None
+            station.return_value.run.return_value = dict(finished=True,batches={},errors={},waiting={},timed_out=False)
+            self.assertEqual(main([*args,'--paired-preflight']),0)
+            kwargs = station.return_value.run.call_args.kwargs
+            self.assertIs(kwargs['paired_preflight'],selected)
+            self.assertNotIn('initial',kwargs)

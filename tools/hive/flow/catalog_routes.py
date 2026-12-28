@@ -43,7 +43,7 @@ def extract(raw,key):
     return {i+1:text[i][:360] for i in sorted(set(indices)) if len(text[i].strip())>6}
 
 class Routes:
-    def __init__(self,p,reg):
+    def __init__(self,p,reg,*,paired=None):
         from assessment_gate import complete
         from field_intake import preflight
         from certify import checkout
@@ -60,7 +60,7 @@ class Routes:
                 path=features[row['scope']].get('spec_path','')
                 if path and re.fullmatch(r'docs/[\w./-]+\.md',path) and '..' not in path and (repo/path).is_file():paths.add(path)
             target = replace(p, base=architecture_base(p.revision, p.base))
-            preflight(p.name,repo,p.revision,target.base,paths)
+            preflight(p.name,repo,p.revision,target.base,paths,paired=paired)
             if not all(complete(I/'plans'/(p.name+'-'+k),target) for k in ('master','worker')):raise Halt('planning prerequisites failed')
         self.scopes={k:extract(body,k) for k in self.tasks}
         self.name=p.name

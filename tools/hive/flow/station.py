@@ -230,7 +230,7 @@ def replayable(p,db=DB):
     return (sum(r[3]=='aggregate' for r in rows)==1 and
         all(tuple(r[:3])==('open',p.revision,p.base) and r[4]=='done' and r[5] for r in rows))
 
-def build(p,*,cache=None):
+def build(p,*,cache=None,paired=None):
     scoped(p)
     with exclusive('definition-'+p.name):
         observe=cache and cache.fresh(p)
@@ -248,10 +248,10 @@ def build(p,*,cache=None):
                 return Sample(p,Registry()).flow,None
             if p.mode=='routes':
                 from catalog_routes import Routes
-                return Routes(p,Registry()).flow,None
+                return Routes(p,Registry(),paired=paired).flow,None
             if p.mode=='proposals':
                 from proposals import Proposals
-                return Proposals(p,Registry()).flow,None
+                return Proposals(p,Registry(),paired=paired).flow,None
             if p.mode=='assess':
                 from field_intake import Assessment,source
                 from assessment_gate import prepare
@@ -318,9 +318,12 @@ class Station:
         self.errors={}
         self.cache=None
 
-    def prepare(self,name):
+    def prepare(self,name,*,paired=None):
         plan=self.registry.load(name)
-        pool,summary=(build(plan,cache=self.cache) if self.cache and self.loader is build else self.loader(plan))
+        if self.loader is build and paired is not None:
+            pool,summary=build(plan,cache=self.cache,paired=paired)
+        else:
+            pool,summary=(build(plan,cache=self.cache) if self.cache and self.loader is build else self.loader(plan))
         if pool.db!=self.registry.db or (pool.run_id,pool.revision,pool.base)!=(plan.name,plan.revision,plan.base):
             raise Halt('handler does not match registered contract')
         return pool,summary
@@ -339,7 +342,8 @@ class Station:
     def attach(self,name,*,resume=False,retry=False):
         if name not in self.checks:self.accept(name,self.prepare(name),resume=resume,retry=retry)
 
-    def run(self,names=(),*,discover=False,retry=False,resume=False,seconds=None,publish=None,router=None,initial=None):
+    def run(self,names=(),*,discover=False,retry=False,resume=False,seconds=None,publish=None,router=None,initial=None,
+            paired_preflight=None):
         if seconds is not None and (not isinstance(seconds,int) or not 0<seconds<=86400):raise ValueError('invalid duration')
         requested=list(dict.fromkeys(names))
         explicit_names=frozenset(requested)
@@ -349,10 +353,15 @@ class Station:
         from model_session import provider
         import prepare_ahead
         local_only=self.loader is build and provider.locked()
-        defer=independent=None
+        defer=independent=observers=paired_busy=None
+        reservations=[]
         if self.loader is build and not (local_only or discover or retry or resume or self.checks):
             defer=prepare_ahead.shared_triage(initial,requested)
             independent=prepare_ahead.independent_pair(self.registry,initial,requested)
+            if paired_preflight and not initial:
+                observers=prepare_ahead.paired_preflight(self.registry,paired_preflight,requested)
+                if observers:
+                    pending={b['assessment']:{b['field']:'pending'} for b in paired_preflight['batches']}
         # Neither checkout nor reporting occupies the dispatch loop or an agent lease.
         loading={}
         warming={}
@@ -368,8 +377,15 @@ class Station:
         def start(operation,*args,**kwargs):
             # A queued preparation may outlive its slot in the foreground.
             if not expired():return operation(*args,**kwargs)
-        def checkout(name):
-            future=preparation.submit(start,self.prepare,name)
+        def checkout(name,*,paired=False):
+            nonlocal paired_busy
+            if paired:
+                if loading or warming:raise Halt('both preparation threads must be available')
+                paired_busy=name
+                future=preparation.submit(start,self.prepare,name,paired=preparation)
+                reservations.append(name)
+            else:
+                future=preparation.submit(start,self.prepare,name)
             loading[name]=future
             future.add_done_callback(lambda _:self.fleet.signal.set())
         def available(blocked):
@@ -383,11 +399,12 @@ class Station:
             unattached=set(requested).difference(self.checks,self.errors,blocked)
             return bool(unattached or available(blocked))
         def refresh(fleet):
-            nonlocal last,view,route,cursor
+            nonlocal last,view,route,cursor,observers,paired_busy
             for name,future in list(loading.items()):
                 if not future.done():continue
                 if expired():return
                 del loading[name]
+                if paired_busy==name:paired_busy=None
                 explicit=name in explicit_names
                 try:
                     self.accept(name,future.result(),resume=explicit and resume,retry=explicit and retry)
@@ -420,12 +437,21 @@ class Station:
                                            discover=discover,local_only=local_only)
                     route.add_done_callback(lambda _:fleet.signal.set())
             other=available(blocked)
+            # A ready assessment, added prerequisite, refill or failure cancels
+            # any outstanding preference. Never preempt a checkout in progress.
+            if observers and (self.errors or len(requested)!=len(explicit_names) or set(other)-explicit_names
+                              or any(blocked.get(k)!=v for k,v in pending.items())):
+                observers=None
             candidates=(*[k for k in requested if k not in blocked],*other)
             held=None
             for name in candidates:
                 if name in self.checks or name in self.errors or name in loading or name in warming:continue
-                if len(loading)+len(warming)>=2:break
+                if paired_busy or len(loading)+len(warming)>=2:break
                 if stop_admission():return
+                if observers and name in observers:
+                    # Wait for the other field without occupying the idle thread.
+                    if not loading and not warming:checkout(name,paired=True)
+                    break
                 # All four checkouts need the same source lock. Leave only the
                 # new triage unsubmitted until the paired warmup gets one turn.
                 if name==defer and len(requested)==len(explicit_names) and not self.errors:
@@ -505,4 +531,5 @@ class Station:
         if any(n not in output for n in requested):ok=False
         return dict(finished=bool(ok and not self.errors and not barriers and not timed_out),
                     **completion(output,self.errors,barriers,requested,timed_out),
-                    batches=output,errors=self.errors,waiting=barriers,timed_out=timed_out,prepared=warmed)
+                    batches=output,errors=self.errors,waiting=barriers,timed_out=timed_out,prepared=warmed,
+                    **({'paired_reservations':reservations} if paired_preflight else {}))

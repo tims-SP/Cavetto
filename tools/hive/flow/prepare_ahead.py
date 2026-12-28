@@ -41,6 +41,34 @@ def independent_pair(registry,initial,requested):
     other,=fields-{observer.observation}
     return observer.name,fields,(reviews[other],other)
 
+def paired_preflight(registry, initial, requested):
+    """Find a full proposal wave and a small triage on two distinct new sources."""
+    if not isinstance(initial,dict) or len(requested)!=6 or len(set(requested))!=6:return
+    if not requested==initial.get('names')==initial.get('added'):return
+    if initial.get('resuming') or initial.get('pending_reviews'):return
+    if not isinstance(initial.get('batches'),(tuple,list)) or len(initial['batches'])!=2:return
+    try:
+        with snapshot(registry.db) as c:
+            plans=[registry.registered(c,key) for key in requested]
+            if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_run'").fetchone():
+                if c.execute('SELECT 1 FROM flow_run WHERE name IN (?,?,?,?,?,?)',requested).fetchone():return
+        a,first,b,second,large,small=plans
+        if any(p.revision!=initial['revision'] or p.base!=initial['base'] for p in plans):return
+        for batch,field,review in zip(initial['batches'],(a,b),(first,second)):
+            if field.mode!='test' or field.after or not field.workers or field.workers!=initial['field_workers']:return
+            if review.mode!='assess' or tuple(review.after)!=(field.name,):return
+            if (batch['field'],batch['assessment'])!=(field.name,review.name):return
+        if {large.observation,small.observation}!={a.name,b.name}:return
+        if large.mode!='proposals' or small.mode!='routes' or not 0<2*len(small.topics)<=LIMIT//2:return
+        for key,p in (('proposals',large),('triage',small)):
+            row=initial[key]
+            if row['resuming'] is not False or row['name']!=p.name or row['field']!=p.observation:return
+            if sorted(row['topics'])!=list(p.topics):return
+    except (Halt,KeyError,ValueError,TypeError,sqlite3.Error):
+        return
+    from proposals import bindings
+    if len(bindings(large.topics))>=LIMIT:return large.name,small.name
+
 def terminal_gap(c, source):
     # A skipped local measure can still recover through Linux. Once it has
     # spawned a device or failure record, only an advisory may be possible.

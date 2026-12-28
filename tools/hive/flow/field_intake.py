@@ -87,12 +87,25 @@ def sample(lines,limit=52,*,case=None):
     if not selected:selected.update(range(1,min(limit,len(lines))+1))
     return {n:lines[n-1][:138] for n in sorted(selected)}
 
-def preflight(name,repo,revision,base,paths):
+def preflight(name,repo,revision,base,paths,*,paired=None):
     from assessment_gate import prepare_one
     if git(repo,'rev-parse','HEAD')!=revision or git(repo,'status','--porcelain'):raise Halt('need clean source snapshot')
     target = SimpleNamespace(revision=revision, base=base)
-    for kind in ('master','worker'):
+    def check(kind):
         prepare_one(target, repo, name+'-'+kind, [*sorted(paths),'docs/product/catalog.json'])
+    if paired is None:
+        check('master')
+        check('worker')
+        return
+    # Station reserved both preparation threads for this checkout. Keep the
+    # caller's source lock until both independent reports have stopped writing.
+    from concurrent.futures import wait
+    worker=paired.submit(check,'worker')
+    try:
+        check('master')
+    finally:
+        wait((worker,))
+    worker.result()
 
 class Assessment:
     def __init__(self,p,reg):

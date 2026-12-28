@@ -69,6 +69,8 @@ def main(argv=None):
     p.add_argument('--auto',type=int,choices=range(1,5),metavar='N',
                    help='优先接续同版待复核和未完成组，再按风险补足至多 N 组（1 到 4）')
     p.add_argument('--propose', action='store_true', help='仅与 --auto 配合。用一组余量生成只读源码提案并独立复核')
+    p.add_argument('--paired-preflight',action='store_true',
+                   help='实验。两组新回归分开承载大提案和小拆分时，对同组的两份预检并行执行')
     p.add_argument('--triage', action='store_true',
                    help='仅与 --auto 配合。用一组余量只读拆分尚无回归入口的就绪主题')
     p.add_argument('--pending-reviews',type=int,choices=range(1,5),metavar='N',
@@ -86,6 +88,9 @@ def main(argv=None):
     p.add_argument('--refill',type=int,choices=range(1,4),metavar='N',
                    help='按本轮进度、待处理量和磁盘余量分次再接入最多 N 组，限 1 到 3。支持 --auto')
     args=p.parse_args(argv)
+    if args.paired_preflight and not (args.auto==4 and args.auto_workers and args.width=='auto'
+                                    and args.propose and args.triage):
+        p.error('--paired-preflight requires --auto 4 --auto-workers --auto-width --propose --triage')
     if args.throughput and not args.auto:
         p.error('--throughput requires --auto')
     if args.local_ready and not args.auto:
@@ -194,7 +199,8 @@ def main(argv=None):
             active=station.cache=Foreground(active or Routing())
         result=station.run(names,discover=args.discover,resume=args.resume,router=active,
                            seconds=args.seconds,publish=publish if args.board else None,
-                           **({'initial':plan} if args.auto and args.workers==LIMIT else {}))
+                           **({'initial':plan} if args.auto and args.workers==LIMIT else {}),
+                           **({'paired_preflight':plan} if args.paired_preflight else {}))
         if station.cache:print('dependency caches',json.dumps(station.cache.results))
         if pipeline:print('refill',pipeline.status,json.dumps(pipeline.reports))
         if router and router.after:print('after-delivery',json.dumps(router.after.reports))
@@ -204,6 +210,7 @@ def main(argv=None):
         print(json.dumps({name:(item['stage'],item['counts']) for name,item in result['batches'].items()}))
         if result['errors']:print('attachment errors',result['errors'])
         if result.get('prepared'):print('prepared',json.dumps(result['prepared']))
+        if args.paired_preflight:print('paired reservations',json.dumps(result.get('paired_reservations',[])))
         if result['waiting']:print('waiting',json.dumps(result['waiting']))
         if args.discover and names:print('requested_finished',result['requested_finished'])
         if result['timed_out']:print('time budget reached')
