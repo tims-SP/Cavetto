@@ -61,6 +61,68 @@ assert.ok(firstFragment);
 assert.equal(firstFragment.text, "Heading");
 console.log("PASS Books parsed-context binding rejects same-byte TXT/Markdown substitution");
 
+// Exercise the actual UTF-8 cuts, including a turn boundary in the same passage.
+function readTurn(state: ReturnType<typeof begin>, passages: string[]) {
+  const body = bookReadChunk({id, context:revision, passages}, id, revision, state.next, state.within);
+  const next = acceptBookChunk(state, {...body, id, revision, query:state.query, token:state.token});
+  assert.ok(next && !next.error);
+  return next;
+}
+
+// İ becomes i + dot above. A later dot below sorts before that dot in NFD.
+const split = ["x".repeat(4094) + "İ\u0323z"];
+assert.deepEqual(readTurn(begin("ị"), split).matches, [0]);
+assert.deepEqual(readTurn(begin("İ"), split).matches, []);
+const turns = ["İ", "🙂" + "\u0301".repeat(8186), "goal", "İ\u0323z"];
+const pending = readTurn(begin("İ"), turns);
+assert.equal(pending.next, 3);
+assert.equal(pending.within, 2);
+assert.deepEqual(pending.matches, [0]);
+const late = {...bookReadChunk({id, context:revision, passages:turns}, id, revision, pending.next, pending.within),
+  id, revision, query:pending.query, token:pending.token};
+assert.equal(acceptBookChunk(beginBookSearch(id, revision, 2, pending.query), late), undefined);
+const stopped = acceptBookChunk(pending, {id, revision, token:1, query:pending.query, error:"permission lost"});
+assert.ok(stopped?.error);
+assert.deepEqual(stopped.pendingMarks, []);
+assert.deepEqual(stopped.matches, [0]);
+assert.equal(acceptBookChunk(stopped, late), undefined);
+assert.deepEqual(readTurn(pending, turns).matches, [0]);
+assert.deepEqual(readTurn(readTurn(begin("goal ị"), turns), turns).matches, [2]);
+
+// A single cluster can outlive many fragments. Check both ends and its interior.
+const cluster = ["İ" + "\u0301".repeat(10000) + "\u0323", "fin"];
+for (const term of ["ị", "\u0301\u0301", "\u0301 fin"]) {
+  const intermediate = readTurn(begin(term), cluster);
+  assert.equal(intermediate.within, 16 * 1024);
+  const width = intermediate.query.normalize("NFD").length - 1;
+  assert.equal(intermediate.pendingMarks.length, 1);
+  for (const run of intermediate.pendingMarks) {
+    assert.ok(run.prefix.length <= width && (run.suffix?.length ?? 0) <= width);
+  }
+  const result = readTurn(intermediate, cluster);
+  assert.deepEqual(result.pendingMarks, []);
+  assert.equal(result.complete, true);
+  assert.deepEqual(result.matches, [0]);
+}
+
+// The omitted middle is not adjacency. A combining grapheme joiner blocks reordering.
+const separated = ["İ" + "\u0301".repeat(10000) + "\u0300"];
+assert.deepEqual(readTurn(readTurn(begin("\u0307\u0300"), separated), separated).matches, []);
+assert.deepEqual(readTurn(begin("İ"), ["x".repeat(4094) + "İ\u034f\u0323"]).matches, [0]);
+
+// A UTF-8 cut after Σ can look like a word ending. Fold only for matching,
+// leaving the original search key in the transport and stale-response checks.
+const sigma = ["x".repeat(4092) + "ΟΣΑ", "ΟΣ", "οσ", "ος", "Ο\u0301Σ", "Ο\u03F9Α"];
+assert.deepEqual(readTurn(begin("ΟΣΑ"), sigma).matches, [0]);
+const finalSigma = begin("ΟΣ");
+assert.equal(finalSigma.query, "ος");
+assert.equal(acceptBookChunk(finalSigma, chunk("οσ", 0, 1, ["ΟΣ"])), undefined);
+for (const term of ["ΟΣ", "ος", "οσ"]) {
+  assert.deepEqual(readTurn(begin(term), sigma).matches, [0, 1, 2, 3]);
+}
+assert.deepEqual(readTurn(begin("όσ"), sigma).matches, [4]);
+assert.deepEqual(readTurn(begin("ΟΣΒ"), sigma).matches, []);
+
 const contextFixture = JSON.parse(readFileSync("tests/fixtures/book-context.json", "utf8")) as {
   name:string; source:string; expectedRawRevision:string; expectedContext:string;
   projection:{title:string; author:string; chapters:Array<[number,string]>; passages:string[]};
