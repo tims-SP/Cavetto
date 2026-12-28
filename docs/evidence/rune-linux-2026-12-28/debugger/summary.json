@@ -1,0 +1,98 @@
+[
+  {
+    "scope": {
+      "script": "settings-solid:debug",
+      "line": 8370,
+      "stepped": "step_over",
+      "suppressed_revision": 2,
+      "dispatch_seq": 2,
+      "restored_revision": 3
+    },
+    "lease_s": 5,
+    "observed_s": 5.498,
+    "changed_pixels": 647552,
+    "before": 3,
+    "after": 4,
+    "old_generation": "gen-1",
+    "new_generation": "gen-2",
+    "exit": 0,
+    "paused_close_ms": 45.8,
+    "inputs": {
+      "cavetto-dev-host": "6e664232683ac2f837abc41ffe903537bb6849021fb9a43125725b0a27895d02",
+      "cavetto-dev": "4a016ebf2213c5f594ffa208c4c2cb67634490b4854afb611e6c61c316d84865",
+      "settings-solid.debug.js": "a36dbed4424f2eb84d061d65170945cae4fee1ebf353f128f0b2daa9a6bf937d",
+      "settings-solid.debug.js.manifest.json": "821c3737b05e22af02ba8c47fea83b65f9f68635e5910028b2dca14cca9a0608",
+      "settings-solid.debug.js.map": "e307de4f606ccf0d128eaaf448ab946104f89b7907adcbaf03eb5593e051b12f"
+    },
+    "display": "Xvfb + xfwm4",
+    "input": "XTEST",
+    "frames": {
+      "before.png": "ce1fdee55d6d368d194e748c15bcb4622e511c620843837582bc12d9322b4408",
+      "after.png": "a8d18ee4e6685724834924de9e93609beb653d02d2a34cde3281acb6281c6e62"
+    }
+  },
+  {
+    "scope": {
+      "script": "settings-solid:debug",
+      "line": 8370,
+      "stepped": "step_over",
+      "suppressed_revision": 2,
+      "dispatch_seq": 2,
+      "restored_revision": 3
+    },
+    "lease_s": 5,
+    "observed_s": 5.507,
+    "changed_pixels": 647552,
+    "before": 3,
+    "after": 4,
+    "old_generation": "gen-1",
+    "new_generation": "gen-2",
+    "exit": 0,
+    "paused_close_ms": 44.3,
+    "inputs": {
+      "cavetto-dev-host": "6e664232683ac2f837abc41ffe903537bb6849021fb9a43125725b0a27895d02",
+      "cavetto-dev": "4a016ebf2213c5f594ffa208c4c2cb67634490b4854afb611e6c61c316d84865",
+      "settings-solid.debug.js": "a36dbed4424f2eb84d061d65170945cae4fee1ebf353f128f0b2daa9a6bf937d",
+      "settings-solid.debug.js.manifest.json": "821c3737b05e22af02ba8c47fea83b65f9f68635e5910028b2dca14cca9a0608",
+      "settings-solid.debug.js.map": "e307de4f606ccf0d128eaaf448ab946104f89b7907adcbaf03eb5593e051b12f"
+    },
+    "display": "Xvfb + xfwm4",
+    "input": "XTEST",
+    "frames": {
+      "before.png": "ce1fdee55d6d368d194e748c15bcb4622e511c620843837582bc12d9322b4408",
+      "after.png": "a8d18ee4e6685724834924de9e93609beb653d02d2a34cde3281acb6281c6e62"
+    }
+  },
+  {
+    "scope": {
+      "script": "settings-solid:debug",
+      "line": 8370,
+      "stepped": "step_over",
+      "suppressed_revision": 2,
+      "dispatch_seq": 2,
+      "restored_revision": 3
+    },
+    "lease_s": 5,
+    "observed_s": 5.333,
+    "changed_pixels": 647552,
+    "before": 3,
+    "after": 4,
+    "old_generation": "gen-1",
+    "new_generation": "gen-2",
+    "exit": 0,
+    "paused_close_ms": 73.4,
+    "inputs": {
+      "cavetto-dev-host": "6e664232683ac2f837abc41ffe903537bb6849021fb9a43125725b0a27895d02",
+      "cavetto-dev": "4a016ebf2213c5f594ffa208c4c2cb67634490b4854afb611e6c61c316d84865",
+      "settings-solid.debug.js": "a36dbed4424f2eb84d061d65170945cae4fee1ebf353f128f0b2daa9a6bf937d",
+      "settings-solid.debug.js.manifest.json": "821c3737b05e22af02ba8c47fea83b65f9f68635e5910028b2dca14cca9a0608",
+      "settings-solid.debug.js.map": "e307de4f606ccf0d128eaaf448ab946104f89b7907adcbaf03eb5593e051b12f"
+    },
+    "display": "Xvfb + xfwm4",
+    "input": "XTEST",
+    "frames": {
+      "before.png": "ce1fdee55d6d368d194e748c15bcb4622e511c620843837582bc12d9322b4408",
+      "after.png": "a8d18ee4e6685724834924de9e93609beb653d02d2a34cde3281acb6281c6e62"
+    }
+  }
+]
