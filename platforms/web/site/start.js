@@ -12,17 +12,26 @@ const startup = element("#startup");
 const statusLine = element("#status");
 const retry = element("#retry");
 const notice = element("#notice");
-retry.addEventListener("click", () => location.reload());
+// A launch or application callback may settle after this page has left.
+const lifetime = new AbortController();
+const {signal} = lifetime;
+const hidden = new Promise(resolve => window.addEventListener("pagehide", () => {
+  lifetime.abort();
+  resolve(undefined);
+}, {once:true}));
+retry.addEventListener("click", () => location.reload(), {once:true, signal});
 element("#notice button").addEventListener("click", () => notice.setAttribute("hidden", ""));
 
 /** @param {string} message */
 function warn(message) {
+  if (signal.aborted) return;
   element("#notice span").textContent = message;
   notice.removeAttribute("hidden");
 }
 
 /** @param {string} message */
 function fail(message) {
+  if (signal.aborted) return;
   startup.removeAttribute("hidden");
   statusLine.textContent = message;
   retry.removeAttribute("hidden");
@@ -120,14 +129,6 @@ async function start() {
     fail("This browser needs Web Locks and private site storage. Allow site data and try again.");
     return;
   }
-  // A page can enter the back/forward cache while waiting for the lock,
-  // offline setup or the module. Remember that event before starting any work.
-  const lifetime = new AbortController();
-  const {signal} = lifetime;
-  const hidden = new Promise(resolve => window.addEventListener("pagehide", () => {
-    lifetime.abort();
-    resolve(undefined);
-  }, {once:true}));
   // Foundation coordinates individual file saves. Keep its in-memory indexes
   // single-writer too, including while a tab is hidden or in the background.
   await navigator.locks.request("cavetto-web-workspace", {ifAvailable:true}, async lock => {

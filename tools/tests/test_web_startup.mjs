@@ -37,7 +37,11 @@ async function boot(options={}) {
     clearTimeout(id){timers.delete(id);}
   });
   const application=new vm.SyntheticModule(["launch"],function(){
-    this.setExport("launch",async()=>{events.push("launch");await options.launch;});
+    this.setExport("launch", async (warn, fail) => {
+      events.push("launch");
+      options.onLaunch?.({warn, fail});
+      await options.launch;
+    });
   },{context});
   await application.link(()=>{});await application.evaluate();
   const entry=new vm.SourceTextModule(source,{context,identifier:"start.js",
@@ -98,6 +102,61 @@ test("stalled registration also has a bounded fallback",async()=>{
   assert.deepEqual(state.events,["register"]);assert.equal(state.timers.size,1);
   await state.expire();assert.deepEqual(state.events,["register","launch"]);
 });
+
+test("workspace callbacks report only to the live page", async () => {
+  const callbacks = {};
+  const state = await boot({active: new Worker("activated"), onLaunch: value => Object.assign(callbacks, value)});
+  callbacks.warn("live notice");
+  assert.equal(state.elements.get("#notice span").textContent, "live notice");
+  state.window.dispatchEvent(new Event("pagehide"));
+  await settle();
+  callbacks.warn("late notice");
+  callbacks.fail("late failure");
+  assert.equal(state.elements.get("#notice span").textContent, "live notice");
+  assert.equal(state.elements.get("#status").textContent, "");
+  assert.ok(state.elements.get("#retry").attrs.has("hidden"));
+});
+
+for (const phase of ["import", "launch"]) {
+  const loading = pending => boot({
+    active: new Worker("activated"), [phase === "import" ? "load" : "launch"]: pending.promise,
+  });
+  const expected = phase === "launch" ? ["register", "launch"] : ["register"];
+  test(`workspace ${phase} failure offers one retry and a fresh launch`, async () => {
+    const pending = Promise.withResolvers();
+    const state = await loading(pending);
+    assert.deepEqual(state.events, expected);
+    pending.reject(Error("unavailable resource"));
+    await settle();
+    assert.equal(state.released, true);
+    assert.match(state.elements.get("#status").textContent, /Could not open Cavetto/);
+    const retry = state.elements.get("#retry");
+    assert.equal(retry.attrs.has("hidden"), false);
+    retry.dispatchEvent(new Event("click"));
+    retry.dispatchEvent(new Event("click"));
+    assert.deepEqual(state.events, [...expected, "reload"]);
+    const fresh = await boot({active: new Worker("activated")});
+    assert.deepEqual(fresh.events, ["register", "launch"]);
+    assert.ok(fresh.elements.get("#retry").attrs.has("hidden"));
+  });
+
+  test(`a late workspace ${phase} rejection leaves the departed page untouched`, async () => {
+    const pending = Promise.withResolvers();
+    const state = await loading(pending);
+    state.window.dispatchEvent(new Event("pagehide"));
+    await settle();
+    assert.equal(state.released, phase === "import", "only a running launch must keep the writer lock");
+    pending.reject(Error("late failure"));
+    await settle();
+    assert.ok(state.released);
+    assert.equal(state.timers.size, 0);
+    assert.equal(state.elements.get("#status").textContent, "");
+    const retry = state.elements.get("#retry");
+    assert.ok(retry.attrs.has("hidden"));
+    retry.dispatchEvent(new Event("click"));
+    assert.deepEqual(state.events, expected);
+  });
+}
 
 for (const phase of ["registration", "activation", "import", "launch"]) {
   test(`pagehide during ${phase} retires the workspace and releases its lock`,async()=>{
