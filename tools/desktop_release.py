@@ -3,7 +3,7 @@
 The release entry point has no control server. Verify the executable from the
 archive, outside the checkout, before making either the archive or checksum visible.
 """
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import gzip
 import hashlib
 import json
@@ -123,9 +123,14 @@ def cargo_binary(output, binary):
     return binary
 
 
-def build(system, arch, assets):
+def build_target():
+    return (ROOT / os.getenv("CARGO_TARGET_DIR", "target") / "desktop-v1").resolve()
+
+
+def build(system, arch, assets, *, target=None):
     triple = TRIPLES[system][arch]
-    target = (ROOT / os.getenv("CARGO_TARGET_DIR", "target") / "desktop-v1").resolve()
+    if target is None:
+        target = build_target()
     env = dict(os.environ, CARGO_TARGET_DIR=str(target), PYTHON=sys.executable)
     manifest = mozjs.load_manifest()
     key = next((name for name, value in mozjs.TARGET_TRIPLES.items() if value == triple), None)
@@ -328,7 +333,7 @@ def signed_tree(source, root, system, version):
 
 
 @contextmanager
-def output_lock(out):
+def output_lock(out, purpose="output"):
     """Serialize cooperating packagers targeting the same existing directory."""
     directory = out.resolve(strict=True)
     identity = directory.stat()
@@ -344,7 +349,7 @@ def output_lock(out):
                 import fcntl
                 fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as error:
-            raise OSError(f"Cannot lock desktop output directory: {out}") from error
+            raise OSError(f"Cannot lock desktop {purpose} directory: {out}") from error
         yield
 
 
@@ -365,16 +370,21 @@ def package(system, out, verified_bundle, universal=False, signed_from=None, sig
             raise ValueError("Universal acceptance requires an Apple Silicon build host with Rosetta")
         arches.append("x86_64")
     version = tomllib.loads((ROOT / "crates/cavetto-dev-host/Cargo.toml").read_text("utf-8"))["package"]["version"]
-    subprocess.run(["node", "tools/build.mjs", "--foundation"], cwd=ROOT, check=True)
-    assets = release_assets(verified_bundle)
-    binaries = [build(system, arch, assets) for arch in arches] if signed_from is None else []
+    target = build_target() if signed_from is None else None
+    if target is not None:
+        target.mkdir(parents=True, exist_ok=True)
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as temp, tempfile.TemporaryDirectory() as work:
         root = Path(temp) / ("Cavetto.app" if system == "macos" else "Cavetto")
-        if signed_from is None:
-            stage(root, system, binaries, version)
-        else:
-            signed_tree(signed_from, root, system, version)
+        # Cargo releases its own lock before copyfile or lipo reads the checked binaries.
+        with output_lock(target, "build") if target is not None else nullcontext():
+            subprocess.run(["node", "tools/build.mjs", "--foundation"], cwd=ROOT, check=True)
+            assets = release_assets(verified_bundle)
+            if target is not None:
+                binaries = [build(system, arch, assets, target=target) for arch in arches]
+                stage(root, system, binaries, version)
+            else:
+                signed_tree(signed_from, root, system, version)
         info = verify_package.verify_desktop_dir(root, system, arches)
         if info.get("version", version) != version:
             raise ValueError("Unexpected app version")
@@ -400,15 +410,19 @@ def package(system, out, verified_bundle, universal=False, signed_from=None, sig
             delivered = archive.rename(out / archive.name)
             try:
                 (result / "SHA256SUMS").rename(out / "SHA256SUMS")
-            except OSError:
+            except OSError as error:
                 # Leave an unexpectedly replaced or changed file alone.
                 try:
                     current = delivered.lstat()
                     if (os.path.samestat(staged, current)
                             and current.st_size == staged.st_size
-                            and current.st_mtime_ns == staged.st_mtime_ns):
+                            and current.st_mtime_ns == staged.st_mtime_ns
+                            and build_media.digest(delivered) == digest
+                            and os.path.samestat(staged, delivered.lstat())):
                         delivered.unlink()
                 except FileNotFoundError:
                     pass
+                except OSError as cleanup:
+                    error.add_note(f"Could not remove the incomplete desktop archive: {cleanup}")
                 raise
         print(out / archive.name, digest)

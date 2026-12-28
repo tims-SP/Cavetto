@@ -154,9 +154,14 @@ class DesktopReleaseTest(unittest.TestCase):
 
 class DesktopBuildTest(unittest.TestCase):
     def setUp(self):
+        from unittest.mock import patch
+
         temp = tempfile.TemporaryDirectory(prefix="Cavetto 桌面 ")
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
+        self.target = self.root / "cargo" / "desktop-v1"
+        self.target.parent.mkdir()
+        self.enterContext(patch.dict(os.environ, CARGO_TARGET_DIR=str(self.target.parent)))
 
     def test_cargo_receipt_rejects_devtools_or_missing_static_media(self):
         from tools import desktop_release as desktop
@@ -296,6 +301,82 @@ class DesktopBuildTest(unittest.TestCase):
                 self.assertFalse(fresh.exists())
             launch.assert_not_called()
 
+    def test_desktop_build_owns_all_slices_until_staging_finishes(self):
+        from tools import desktop_release as desktop
+        from unittest.mock import patch
+
+        class AtStage(Exception):
+            pass
+
+        manifest = self.root / "crates/cavetto-dev-host/Cargo.toml"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text('[package]\nversion = "1.2.3"\n', encoding="utf-8")
+        other = self.root / "other"
+        for system, arch, both in (("windows", "x86_64", False), ("macos", "arm64", False),
+                                   ("macos", "arm64", True)):
+            reached, release = Event(), Event()
+
+            def pause_owner():
+                reached.set()
+                if not release.wait(10):
+                    raise AssertionError("Desktop build did not resume")
+
+            def build(platform, cpu, assets, target=None):
+                owner = current_thread().name.startswith("desktop-builder")
+                if owner and both and cpu != arch:
+                    pause_owner()  # First slice already checked, second not built.
+                cache = target or Path(os.environ["CARGO_TARGET_DIR"]) / "desktop-v1"
+                name = "cavetto.exe" if platform == "windows" else "cavetto"
+                binary = cache / desktop.TRIPLES[platform][cpu] / "release" / name
+                binary.parent.mkdir(parents=True, exist_ok=True)
+                binary.write_text(("owner-" if owner else "other-") + cpu, encoding="ascii")
+                return binary
+
+            def stage(root, platform, binaries, version):
+                if not both and current_thread().name.startswith("desktop-builder"):
+                    pause_owner()  # Single executable checked, copy not started.
+                raise AtStage([path.read_text("ascii") for path in binaries])
+
+            with (self.subTest(system=system, universal=both),
+                  patch.object(desktop, "ROOT", self.root),
+                  patch.dict(desktop.HOSTS, {system: sys.platform}),
+                  patch.object(desktop.subprocess, "check_output",
+                               return_value=f"host: {desktop.TRIPLES[system][arch]}\n"),
+                  patch.object(desktop.subprocess, "run") as prepare,
+                  patch.object(desktop, "release_assets", return_value={}),
+                  patch.object(desktop, "build", build), patch.object(desktop, "stage", stage),
+                  ThreadPoolExecutor(1, thread_name_prefix="desktop-builder") as worker):
+                owner = worker.submit(desktop.package, system, self.root / "out", None, both)
+                try:
+                    self.assertTrue(reached.wait(10))
+                    alias = self.root / "crates" / ".." / "cargo"
+                    with patch.dict(os.environ, CARGO_TARGET_DIR=str(alias)):
+                        with self.assertRaises((OSError, AtStage)) as rival:
+                            desktop.package(system, other, None)
+                    prepare_count = prepare.call_count
+                    with patch.dict(os.environ, CARGO_TARGET_DIR=str(self.root / "parallel")):
+                        with self.assertRaises(AtStage):
+                            desktop.package(system, other, None)
+                    with patch.object(desktop, "signed_tree", side_effect=AtStage) as signed:
+                        with self.assertRaises(AtStage):
+                            desktop.package(system, other, None, signed_from=self.root, signer="test")
+                        signed.assert_called_once()
+                finally:
+                    release.set()
+                with self.assertRaises(AtStage) as staged:
+                    owner.result(timeout=10)
+                expected = ["owner-" + arch] + (["owner-x86_64"] if both else [])
+                self.assertEqual(staged.exception.args[0], expected)
+                self.assertEqual(prepare_count, 1)  # A contender must not rebuild shared assets.
+                self.assertIsInstance(rival.exception, OSError)
+                self.assertRegex(str(rival.exception), "Cannot lock desktop build directory")
+                self.assertFalse(other.exists())
+                with patch.object(desktop, "build", side_effect=OSError("build failed")):
+                    with self.assertRaisesRegex(OSError, "build failed"):
+                        desktop.package(system, other, None)
+                with self.assertRaises(AtStage):
+                    desktop.package(system, other, None)  # Both errors released the lock.
+
     def test_failed_output_move_keeps_desktop_archive_retryable(self):
         from tools import desktop_release as desktop
         from unittest.mock import patch
@@ -354,6 +435,38 @@ class DesktopBuildTest(unittest.TestCase):
                     self.assertEqual(archive.read_bytes(), b"another writer's archive")
                     self.assertFalse(sums.exists())
                     archive.unlink()
+
+                    def overwrite_then_fail(source, destination):
+                        if destination == sums:
+                            before = archive.stat()
+                            with archive.open("r+b") as stream:
+                                stream.write(b"edit")
+                            os.utime(archive, ns=(before.st_atime_ns, before.st_mtime_ns))
+                        return fail_output_move(source, destination)
+
+                    with patch.object(Path, "rename", overwrite_then_fail):
+                        with self.assertRaisesRegex(OSError, "injected desktop output move failure"):
+                            desktop.package(system, out, None)
+                    self.assertEqual(archive.read_bytes()[:4], b"edit")
+                    self.assertFalse(sums.exists())
+                    archive.unlink()
+
+                    for action in ("lstat", "open", "unlink"):
+                        original = getattr(Path, action)
+
+                        def deny_cleanup(path, *args, **kwargs):
+                            if path == archive:
+                                raise PermissionError("rollback denied")
+                            return original(path, *args, **kwargs)
+
+                        with (self.subTest(cleanup=action), patch.object(Path, "rename", fail_output_move),
+                              patch.object(Path, action, deny_cleanup)):
+                            with self.assertRaisesRegex(OSError, "injected desktop output move failure") as error:
+                                desktop.package(system, out, None)
+                            self.assertIn("rollback denied", " ".join(error.exception.__notes__))
+                        self.assertTrue(archive.is_file())
+                        self.assertFalse(sums.exists())
+                        archive.unlink()
 
                     reached_move, allow_move = Event(), Event()
 
