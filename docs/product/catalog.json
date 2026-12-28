@@ -18044,10 +18044,11 @@
           "1ac9aeeb · docs/evidence/rune-linux-2026-12-20/remount/observations.json。Linux 与 Chromium CPU 同包各 3 轮，视口相差 40 px，过渡区域相对位置与 RGB 字节一致。重验 18 幅图，旧 Web 错位样本未通过。可拒绝跨轮帧回退、输入帧与绘制倒置、节点复用及替换截图。新检查下同包双端各三轮通过。本机未复现 #174 残留，原失败图状态不明。",
           "7e1a258e · Linux X11 和 Chromium Web Preview 在相同 UI Kit 应用包上各完成 3 轮重挂载，分别留存 9 张画面。在线和离线检查均通过，配对复核了应用摘要和轮次。见 docs/evidence/rune-linux-2026-12-20/worker-startup/remount.json。",
           "088a2794 · docs/evidence/rune-linux-2026-12-20/select/dual-host.json。相同调试包双端各三轮，分别核对 9 张画面，重挂载在线、离线与摘要配对均通过。",
-          "d382c7c5 · docs/evidence/rune-linux-2026-12-20/uikit-v4/summary.json。两端各 3 轮、9 张图，双端完整套件与重挂载包摘要相同，在线和离线核验通过。单端归档也要求完整套件和重挂载摘要一致。"
+          "d382c7c5 · docs/evidence/rune-linux-2026-12-20/uikit-v4/summary.json。两端各 3 轮、9 张图，双端完整套件与重挂载包摘要相同，在线和离线核验通过。单端归档也要求完整套件和重挂载摘要一致。",
+          "docs/evidence/rune-linux-2026-12-28/remount/README.md · Linux 与 Web Preview 各完成 60 轮。两端八个采样点的节点、边界和监听数稳定。另有四组 Linux 对照，显式主回收后引擎计费堆回落，宿主 RSS 首末十轮中位数仍相差 8,514 KiB。"
         ],
-        "limits": "已覆盖两个新工程的相同操作，任意长会话和内存增长待复核。",
-        "next": "保留原 CI 首败，复核直接卸载活动轨道、动态父容器偏移、长会话内存和相同提交的双端结果。",
+        "limits": "窗口内的组件源码归属查询不可用。两端运行和内存诊断使用不同制品，有限对照不足以判断长期增长或归因。",
+        "next": "保留原 CI 首败，复核直接卸载活动轨道、动态父容器偏移和相同提交的双端源码归属。区分引擎堆、原生分配与宿主驻留内存。",
         "decisions": [
           "render",
           "motion",

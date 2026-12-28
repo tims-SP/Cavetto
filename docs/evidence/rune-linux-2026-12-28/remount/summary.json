@@ -1,0 +1,522 @@
+{
+  "bundle_sha256": "0f51becdc0b287afd4ffc84ff2878f1180e39c9dc33782a76747d2ebb8320046",
+  "each_run": {
+    "button_dismissals": 30,
+    "cycles": 60,
+    "distinct_numeric_owners": 120,
+    "escape_dismissals": 30,
+    "events_after_bootstrap": 5040,
+    "motion_ring_capacity": 4096,
+    "png_captures": 180,
+    "rejected_detached_actions": 120,
+    "reload_generation": 2,
+    "routed_actions": 180,
+    "unavailable_component_sources": 120
+  },
+  "intervention": {
+    "analyzer_sha256": "dcd1b6f4b3ff3896e2371fa6a88fd1081649765d3537a1a82454002ba4be84e5",
+    "build": "0fed881de6814437f09d5cf00cb59b8fd53ead37",
+    "cli_sha256": "ced7358e29d2c3ee55de2c9d95e4a7a46e34b8543abd61305b07dec788d19000",
+    "host_sha256": "98f0f65aca823275b49991fbef7cb8172f0fbe409059bf7fa4d99ac6b1a27c96",
+    "inputs_sha256": "f773de0f826d34c9fc151f6bfb8f80c5ec6a0bc39ddb6430bdeb2a5313c72518",
+    "observer_sha256": "238a3ae4fc4b1acb03e77389fa7fec969f1c65ad2ab98795fc324e2f99477d76",
+    "pair_summary_sha256": "9136b11a7dba71ca20b7eddf6017f80037fe2e53b8bb3b39fde90d415dd11e0b",
+    "patch_sha256": "214fce9ae91af215991ecdef5e019247fec92857fdc75814977dd4650157318f",
+    "runs": {
+      "collect": {
+        "before_first": [
+          1839104,
+          3,
+          0,
+          3
+        ],
+        "bytes": 12302773,
+        "cuts": [
+          {
+            "after": [
+              1703936,
+              10,
+              1,
+              10
+            ],
+            "before": [
+              4042752,
+              9,
+              0,
+              9
+            ],
+            "elapsed_ns": 19926534,
+            "observed_bytes": 1708032,
+            "revision": 91
+          },
+          {
+            "after": [
+              1650688,
+              14,
+              2,
+              14
+            ],
+            "before": [
+              2535424,
+              13,
+              1,
+              13
+            ],
+            "elapsed_ns": 42065085,
+            "observed_bytes": 1654784,
+            "revision": 181
+          },
+          {
+            "after": [
+              1699840,
+              18,
+              3,
+              18
+            ],
+            "before": [
+              2519040,
+              17,
+              2,
+              17
+            ],
+            "elapsed_ns": 19669374,
+            "observed_bytes": 1703936,
+            "revision": 271
+          },
+          {
+            "after": [
+              1662976,
+              21,
+              4,
+              21
+            ],
+            "before": [
+              2289664,
+              20,
+              3,
+              20
+            ],
+            "elapsed_ns": 18252700,
+            "observed_bytes": 1667072,
+            "revision": 361
+          }
+        ],
+        "files": 432,
+        "report_sha256": "094a560222478637c04d1a4a8fcff56eefd1aa299948dccd3d8f4bf5776705eb",
+        "rss_sha256": "d79d3feb476f7d0c77b14d58f58d19bda4869c58182eadae41580fd3e6fec98b",
+        "sidecar_summary_sha256": "a50e0bce98b2f599a064ce35ce74820317f17b3a017eb302adfb60a25cef37f7",
+        "tree_sha256": "1187eb6a43a9ae8fdaa31567cf8d05eaac7280d3544c2081f819ffb5f64cfd61",
+        "vm_rows": [
+          361,
+          1
+        ]
+      },
+      "sham": {
+        "before_first": [
+          1839104,
+          3,
+          0,
+          3
+        ],
+        "bytes": 12298119,
+        "cuts": [
+          {
+            "after": [
+              3805184,
+              8,
+              0,
+              8
+            ],
+            "before": [
+              3805184,
+              8,
+              0,
+              8
+            ],
+            "elapsed_ns": 2026,
+            "observed_bytes": 3805184,
+            "revision": 91
+          },
+          {
+            "after": [
+              5263360,
+              11,
+              0,
+              11
+            ],
+            "before": [
+              5263360,
+              11,
+              0,
+              11
+            ],
+            "elapsed_ns": 2461,
+            "observed_bytes": 5263360,
+            "revision": 181
+          },
+          {
+            "after": [
+              6942720,
+              15,
+              0,
+              15
+            ],
+            "before": [
+              6942720,
+              15,
+              0,
+              15
+            ],
+            "elapsed_ns": 2875,
+            "observed_bytes": 6942720,
+            "revision": 271
+          },
+          {
+            "after": [
+              9539584,
+              24,
+              0,
+              24
+            ],
+            "before": [
+              9539584,
+              24,
+              0,
+              24
+            ],
+            "elapsed_ns": 2455,
+            "observed_bytes": 9539584,
+            "revision": 361
+          }
+        ],
+        "files": 432,
+        "report_sha256": "caba384f03086fcdeed7716b8211ad1ce9ecba9ac697f99cb9ad3148dcd27d55",
+        "rss_sha256": "f73cd4f3bce74bf94a00394144fb986da8b1f687546d1201055d633774725314",
+        "sidecar_summary_sha256": "47758bf318080f73b9d17e2e6ef510d9b1f20079ae6cf35237540c27ed5a4fdc",
+        "tree_sha256": "cdfdbde59b50404603d2cc35ea4854da9d913dde49862e40995ff4dfd81ca8d1",
+        "vm_rows": [
+          361,
+          1
+        ]
+      }
+    }
+  },
+  "median_windows": [
+    [
+      1,
+      10
+    ],
+    [
+      31,
+      40
+    ],
+    [
+      51,
+      60
+    ]
+  ],
+  "paired_windows": {
+    "archive_members": 30,
+    "artifacts_sha256": {
+      "bridge": "1930a918196c1c30b5c11ddb3e2ce4a6cc15f60de91b79d9139c9b8c2b421cfc",
+      "bundle": "0f51becdc0b287afd4ffc84ff2878f1180e39c9dc33782a76747d2ebb8320046",
+      "cli": "8585270a587dbafa32921418fbd08b155e09d216ffa16718201fbae14b9e9fba",
+      "engine_wasm": "fba1d9fad47f12602087ac2fbb06e0890e58b64aa11eccde2cda6fefd524bed9",
+      "host": "bfa92fac90da577a381c26a15337702155f842f8b5bd39b9ac89dd8cf9c3b173",
+      "renderer_wasm": "911b4385b019f9d822cd7608391fa0d6112f9b080c8b0c17103fff1c0731f144",
+      "video_wasm": "0c13f96f2d0184f51122edd7c64e325a72380e2c380ab631bac5904d44c6d17c"
+    },
+    "build": "755197d6a0c42ac55efc9e23ae13782ab0fceb49",
+    "compact_sha256": "8514a760afbbb993584aa4a841d7ad5407dff1281ab631be19dfde0d2924e5c0",
+    "exact_rgb_pairs": {
+      "dialog": 60,
+      "hero": 60
+    },
+    "frozen_at": "b4dfbafb8293372fc63db700b1910af6e5540668",
+    "inputs_sha256": "56af9251d0851df0c157e00907d610ba68be6ce0d05d7b19af7de291065617de",
+    "linux": {
+      "end_head": "955d65886399886a37d89ee0b353dbcad637006a",
+      "raw_archive_sha256": "0e854faa3a390925d427a0dc2963982cda4b1e04fb0523bb33395be420a34f1d",
+      "report_sha256": "8cdec4e7736c43fb10ea840d4ca769929eed57779e0403c0e78eb710c82bcdce",
+      "sidecar_sha256": "c598b07c685925026f4685ab2e323a6c334eb183b3b7c93c1f517be5dd7a2652",
+      "start_head": "b4dfbafb8293372fc63db700b1910af6e5540668"
+    },
+    "motion_comparison": {
+      "events_compared": 5040,
+      "events_matching_nonclock": 4800,
+      "field_differences": {
+        "value": 60,
+        "velocity": 240
+      },
+      "max_float32_steps": {
+        "value": 1,
+        "velocity": 2
+      }
+    },
+    "perf_cycles": [
+      1,
+      2,
+      19,
+      20,
+      39,
+      40,
+      59,
+      60
+    ],
+    "preview": {
+      "end_head": "955d65886399886a37d89ee0b353dbcad637006a",
+      "raw_archive_sha256": "a9d22f9b36d99562815c1eb714ca5a9c1cc97b02bcc10205b1f2e6a6a8fbc25c",
+      "report_sha256": "4a06f93cbcef1b41982dff1dfdf409c3ec2410f3f1a172c12711e2943b3f0831",
+      "sidecar_sha256": "c0220c2db1bf229e858d130addef67a2be2522f835665224a0d289d740f52145",
+      "start_head": "955d65886399886a37d89ee0b353dbcad637006a"
+    },
+    "shifted_checks_rejected": 240,
+    "synthetic_node": {
+      "phase_values": {
+        "closed": [
+          41,
+          96,
+          103,
+          17
+        ],
+        "dialog": [
+          46,
+          104,
+          110,
+          19
+        ],
+        "mount": [
+          37,
+          103,
+          110,
+          16
+        ],
+        "toggle": [
+          37,
+          100,
+          110,
+          16
+        ],
+        "transition": [
+          37,
+          98,
+          110,
+          16
+        ],
+        "unmount": [
+          41,
+          97,
+          103,
+          17
+        ]
+      },
+      "rejected": 120,
+      "version": "v24.22.3"
+    },
+    "validator_commit": "fa7bf89f10e8950025a5698335e310ffd4573e16",
+    "verified_inputs": 247
+  },
+  "passive": {
+    "build": "0fed881de6814437f09d5cf00cb59b8fd53ead37",
+    "cli_sha256": "ced7358e29d2c3ee55de2c9d95e4a7a46e34b8543abd61305b07dec788d19000",
+    "host_sha256": "73b845745480096aaba25e1b6acce97552864e006ef1cd7d3d64dc01f19bfe7a",
+    "inputs_sha256": "eb6c65e4891f5b076736efc4b38d72ac7c1f04d966d98fc0e6267d688347b163",
+    "observer_sha256": "f43944d90ee4c2dc445d54038dcc1a6eda12c61f3503c0fa201b86a565d381a9",
+    "patch_sha256": "2e67431be6bf12e1344d4cd6aeb9433e586f9fbf110f92e9f6c5a00f099b300a",
+    "runs": {
+      "control": {
+        "bytes": 12305300,
+        "files": 429,
+        "report_sha256": "af58f4dd869e81995b56a6e86d6c245dda49983ba7bbe8094b54d4b1e115df05",
+        "rss_sha256": "c5b6ce67ebc20c65c83407cb25b3106cc04007be8a1c6fe05cc49cc3169d8d37",
+        "sidecar_summary_sha256": "30a316efbcf8f4809fa9c7ea3d2109ddc70040d009b8a2c2251910bab2f220ff",
+        "tree_sha256": "ab5a29b6ed0903b750a8ce74586ab8cc6f6195503556f6021e9d6a0d4fb75f47"
+      },
+      "sample": {
+        "before_first": [
+          1839104,
+          3,
+          0,
+          3
+        ],
+        "bytes": 12313454,
+        "files": 431,
+        "report_sha256": "d3bfd76157456eb99d7fdf7e35597d57283bc2a2da14a58825e510f293a4d003",
+        "rss_sha256": "fd824247fa0514a68a45da91a133b673fa21de24a6398a0e5081a54ff7a1ad0d",
+        "sidecar_summary_sha256": "f037e832582faccbcaa490837cf19107e146b180a76dcdc5c858329bd32804c5",
+        "tree_sha256": "5e9a3c4d07029bcaf003a07073c7502aef875fb2fa2c9f6aee6cdfb42f536ae9",
+        "vm_rows": [
+          361,
+          1
+        ]
+      }
+    }
+  },
+  "runs": {
+    "collect": {
+      "closed_first": [
+        1904640,
+        3,
+        0,
+        3
+      ],
+      "closed_last": [
+        1667072,
+        21,
+        4,
+        21
+      ],
+      "first_eviction_cycle": 48,
+      "medians": {
+        "gc_bytes": [
+          2516992.0,
+          1771520.0,
+          1914880.0
+        ],
+        "host_kib": [
+          177778.0,
+          184988.0,
+          186292.0
+        ],
+        "tree_kib": [
+          177778.0,
+          184988.0,
+          186292.0
+        ]
+      },
+      "motion_events": 5156,
+      "ring_evictions": 1060
+    },
+    "control": {
+      "first_eviction_cycle": 48,
+      "medians": {
+        "host_kib": [
+          179682.0,
+          190996.0,
+          196778.0
+        ],
+        "tree_kib": [
+          179682.0,
+          190996.0,
+          196778.0
+        ]
+      },
+      "motion_events": 5184,
+      "ring_evictions": 1088
+    },
+    "linux": {
+      "first_eviction_cycle": 48,
+      "medians": {
+        "anon_kib": [
+          54250.0,
+          66346.0,
+          72246.0
+        ],
+        "host_kib": [
+          178814.0,
+          190622.0,
+          196522.0
+        ],
+        "tree_kib": [
+          178814.0,
+          190622.0,
+          196522.0
+        ]
+      },
+      "motion_events": 5164,
+      "ring_evictions": 1068
+    },
+    "preview": {
+      "first_eviction_cycle": 49,
+      "medians": {
+        "anon_kib": [
+          20002.0,
+          22496.0,
+          22780.0
+        ],
+        "host_kib": [
+          49022.0,
+          51516.0,
+          51800.0
+        ],
+        "tree_kib": [
+          915104.0,
+          949858.0,
+          954090.0
+        ]
+      },
+      "motion_events": 5080,
+      "ring_evictions": 984
+    },
+    "sample": {
+      "closed_first": [
+        1904640,
+        3,
+        0,
+        3
+      ],
+      "closed_last": [
+        8159232,
+        16,
+        0,
+        16
+      ],
+      "first_eviction_cycle": 48,
+      "medians": {
+        "gc_bytes": [
+          2379776.0,
+          5558272.0,
+          7825408.0
+        ],
+        "host_kib": [
+          177834.0,
+          192096.0,
+          195972.0
+        ],
+        "tree_kib": [
+          177834.0,
+          192096.0,
+          195972.0
+        ]
+      },
+      "motion_events": 5147,
+      "ring_evictions": 1051
+    },
+    "sham": {
+      "closed_first": [
+        1904640,
+        3,
+        0,
+        3
+      ],
+      "closed_last": [
+        9539584,
+        24,
+        0,
+        24
+      ],
+      "first_eviction_cycle": 48,
+      "medians": {
+        "gc_bytes": [
+          2514944.0,
+          6033408.0,
+          8855552.0
+        ],
+        "host_kib": [
+          180974.0,
+          189590.0,
+          192590.0
+        ],
+        "tree_kib": [
+          180974.0,
+          189590.0,
+          192590.0
+        ]
+      },
+      "motion_events": 5143,
+      "ring_evictions": 1047
+    }
+  },
+  "schema": "cavetto-remount-diagnostic/v1",
+  "series_sha256": "19a123ab4eef28f55b027e9271f2a56306baccc1485352f24badd2ab0aeedca4"
+}
