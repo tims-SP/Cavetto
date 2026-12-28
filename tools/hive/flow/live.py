@@ -70,7 +70,7 @@ def main(argv=None):
                    help='优先接续同版待复核和未完成组，再按风险补足至多 N 组（1 到 4）')
     p.add_argument('--propose', action='store_true', help='仅与 --auto 配合。用一组余量生成只读源码提案并独立复核')
     p.add_argument('--paired-preflight',action='store_true',
-                   help='实验。两组新回归分开承载大提案和小拆分时，对同组的两份预检并行执行')
+                   help='实验。两组新回归分开承载大提案和小拆分时，并行执行同组两份预检。补位新提案同分时优先空闲的已装来源')
     p.add_argument('--triage', action='store_true',
                    help='仅与 --auto 配合。用一组余量只读拆分尚无回归入口的就绪主题')
     p.add_argument('--pending-reviews',type=int,choices=range(1,5),metavar='N',
@@ -191,7 +191,7 @@ def main(argv=None):
             pipeline=Pipeline(router or Routing(),args.refill,args.width or 25,args.topic,
                               plan if args.auto else selected,workers=options['workers'] if args.auto else args.workers,
                               automatic=bool(args.auto),triage=args.triage,propose=args.propose,
-                              local_ready=args.local_ready,cargo_first=args.cargo_first)
+                              local_ready=args.local_ready,cargo_first=args.cargo_first,paired_preflight=args.paired_preflight)
         active=pipeline or router
         if args.retire_settled:
             from dependency_cache import Foreground

@@ -70,6 +70,10 @@ def check_tree(target, revision):
         raise Halt('unexpected checkout owner')
 
 
+def install_fingerprint(target,revision):
+    return identity([revision,*[digest((target/p/'package-lock.json').read_bytes()) for p in ('.','tools/node-compat')]])
+
+
 def checkout(name,revision):
     target=ensure_root(I)/label(name)
     if not re.fullmatch('[0-9a-f]{40}',revision):raise Halt('expected full revision')
@@ -82,7 +86,7 @@ def checkout(name,revision):
         check_tree(target,revision)
         marker=I/'plans'/name/'npm-deps'
         marker.parent.mkdir(exist_ok=True)
-        fingerprint=identity([revision,*[digest((target/p/'package-lock.json').read_bytes()) for p in ('.','tools/node-compat')]])
+        fingerprint=install_fingerprint(target,revision)
         if not marker.exists() or marker.read_text()!=fingerprint or not all((target/p/'node_modules').is_dir() for p in ('.','tools/node-compat')):
             with (I/'logs'/(name+'-dependencies.log')).open('ab') as out:
                 for sub in (target,target/'tools/node-compat'):

@@ -62,7 +62,7 @@ def admission_state(c,revision,attached,blocked,budget):
 
 class Pipeline:
     def __init__(self,router,count,width,topics,selection=None,*,workers=None,automatic=False,triage=False,propose=False,
-                 local_ready=False,cargo_first=False):
+                 local_ready=False,cargo_first=False,paired_preflight=False):
         if type(count)!=int or not 1<=count<=3:raise ValueError('one to three additional groups')
         if workers is not None and (type(workers)!=int or not 1<=workers<=LIMIT):
             raise ValueError('invalid worker count')
@@ -74,6 +74,8 @@ class Pipeline:
         self.automatic=automatic
         self.local_ready=local_ready
         self.cargo_first=cargo_first
+        self.paired_preflight=paired_preflight
+        self.fresh_pair=()
         self.triage=triage
         self.propose=propose
         self.revision=None
@@ -85,6 +87,7 @@ class Pipeline:
         if selection:self.seed(selection)
 
     def seed(self,selection):
+        self.fresh_pair=()
         self.deferred=None
         if self.automatic:
             self.targets=progress_sources(selection)
@@ -150,6 +153,10 @@ class Pipeline:
             if self.automatic:
                 if self.local_ready:options['local_ready']=True
                 if self.cargo_first:options['cargo_first']=True
+                if self.fresh_pair and not reconnect:
+                    field,review=self.fresh_pair
+                    if field in eligible and review in attached and blocked.get(review)=={field:'pending'}:
+                        options['warming']=field
                 result=autonomous(**options,attached=attached,triage=self.triage and not reconnect,
                                   propose=self.propose and not reconnect)
                 selected=result['names']
@@ -172,7 +179,7 @@ class Pipeline:
                 cases=sum(t['cases'] for t in result['batches']),remaining=len(result['remaining']),
                 capacity=result.get('capacity')))
             if any(b.get('cargo_first') for b in result['batches']):self.reports[-1]['cargo_first']=True
-            for key in ('auto_width','field_workers','proposals_oversize','deferred_tools'):
+            for key in ('auto_width','field_workers','proposals_oversize','deferred_tools','proposal_alternate_source'):
                 if result.get(key):self.reports[-1][key]=result[key]
             if not selected:
                 if result['remaining'] or result.get('deferred_space'):
@@ -194,6 +201,10 @@ class Pipeline:
                 return children,errors
             self.remaining-=1
             self.seed(result)
+            # Only the immediately preceding fresh refill can have a pending warmup.
+            if (self.paired_preflight and self.automatic and self.propose and len(result['batches'])==1
+                    and len(selected)==2 and selected==result['added']):
+                self.fresh_pair=tuple(selected)
             if not self.remaining and self.status!='covered':self.status='limit'
             return (*children,*selected),errors
         except Exception as exc:

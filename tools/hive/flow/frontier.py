@@ -428,7 +428,8 @@ def local_batches(*, width, groups, workers, topics, linux, apply=True, review_s
     return result
 
 def autonomous(*, groups, width=25, workers=None, topics=(), linux=True, apply=False, revision=None,
-               triage=False, propose=False, attached=(), local_ready=False, cargo_first=False, group_proposals=False):
+               triage=False, propose=False, attached=(), local_ready=False, cargo_first=False, group_proposals=False,
+               warming=None):
     """One finite allowance covers ready assessments, interrupted pairs and new suites."""
     if group_proposals and (not propose or width!='auto'):
         raise ValueError('--group-proposals requires --auto-width and --propose')
@@ -445,7 +446,8 @@ def autonomous(*, groups, width=25, workers=None, topics=(), linux=True, apply=F
         import proposals
         wanted = proposals.ready(catalog(N, result['revision']), topics)
         if wanted:
-            add_observer(result, Registry(), 'proposals', wanted, workers=workers, apply=apply, attached=attached)
+            add_observer(result, Registry(), 'proposals', wanted, workers=workers, apply=apply,
+                         attached=attached, warming=warming)
             spare -= int('proposals' in result)
     if triage and result['unregistered'] and spare > 0:
         add_observer(result, Registry(), 'triage', set(result['unregistered']),
@@ -456,7 +458,29 @@ def observer_name(kind, parent, topics):
     token = identity([parent.record(), sorted(topics)])
     return kind + '-' + parent.revision[:10] + '-' + token[:12]
 
-def add_observer(result, registry, kind, wanted, *, workers, apply, attached=()):
+def idle_source(registry, pending, alternatives, revision):
+    """Tie-break only. Never create, restore or replace a checkout here."""
+    if not alternatives:return
+    from certify import check_tree, install_fingerprint
+    with snapshot(registry.db) as c:
+        busy={row[0] for row in c.execute("""WITH active(name) AS (SELECT value FROM json_each(?))
+            SELECT source FROM flow_edge WHERE child IN (SELECT name FROM active)
+            UNION SELECT json_extract(spec,'$.observation') FROM flow_plan WHERE name IN (SELECT name FROM active)""",
+            (json.dumps(sorted(pending)),))}
+    name=min(alternatives-busy,default=None)
+    if not name:return
+    try:
+        target=checkout_root(I)/name
+        check_tree(target,revision)
+        marker=I/'plans'/name/'npm-deps'
+        if (installed(I,name) and marker.resolve()==marker and marker.is_file()
+                and marker.read_text()==install_fingerprint(target,revision)):
+            return name
+    except (Halt,OSError,RuntimeError,UnicodeError):
+        return
+
+
+def add_observer(result, registry, kind, wanted, *, workers, apply, attached=(), warming=None):
     """One observer can share an admitted checkout, never open another cold field."""
     from route_context import eligible
     from types import SimpleNamespace
@@ -495,7 +519,8 @@ def add_observer(result, registry, kind, wanted, *, workers, apply, attached=())
     # The checkout supplies source, not coverage. A different admitted field
     # may be running the matching tests in this same foreground.
     admitted = {topic for p in (*parents.values(), *restoring.values()) for topic in p.topics}
-    for name in eligible(registry, SimpleNamespace(revision=revision, base=BASE)):
+    passed = eligible(registry, SimpleNamespace(revision=revision, base=BASE))
+    for name in passed:
         if not installed(I, name):
             continue
         field = registry.load(name)
@@ -505,10 +530,10 @@ def add_observer(result, registry, kind, wanted, *, workers, apply, attached=())
     if known:
         result[reserved] = {p.name: sorted(wanted.intersection(p.topics)) for p in known
                             if wanted.intersection(p.topics)}
-    pending.difference_update(attached)
+    unattached = pending.difference(attached)
     deferred = {issue['topic'] for issue in result.get('deferred_tools', ())}
     fresh = sorted(wanted.difference(deferred, *(p.topics for p in known)))
-    if not fresh and not any(p.name in pending and set(p.topics) <= wanted for p in known):
+    if not fresh and not any(p.name in unattached and set(p.topics) <= wanted for p in known):
         return
     if not parents:
         result[kind + '_deferred'] = 'need an admitted or installed successful field'
@@ -517,7 +542,7 @@ def add_observer(result, registry, kind, wanted, *, workers, apply, attached=())
     waiting = False
     for prior in known:
         parent = parents.get(prior.observation) or restoring.get(prior.observation)
-        if (not parent or prior.name not in pending or not set(prior.topics) <= wanted
+        if (not parent or prior.name not in unattached or not set(prior.topics) <= wanted
                 or prior.name != observer_name(kind, parent, prior.topics)):
             continue
         if prior.observation not in parents:
@@ -549,6 +574,15 @@ def add_observer(result, registry, kind, wanted, *, workers, apply, attached=())
         # Observers hold the source's definition lock throughout preflight.
         # Spread new ones across admitted sources, preferring warm trees on ties.
         parent = min(parents.values(), key=lambda p: (observers[p.name], not installed(I, p.name)))
+        # A warming assessment takes its own field's definition lock. An installed
+        # successful peer can supply source without changing which cases are covered.
+        if (kind=='proposals' and parent.name==warming and warming in pending and warming in attached
+                and not observers[warming] and installed(I,warming)):
+            options={n for n in passed if n in attached and n in parents and not observers[n] and n!=warming}
+            alternative=idle_source(registry,pending,options,revision)
+            if alternative:
+                parent=parents[alternative]
+                result['proposal_alternate_source']=True
         proposal = plan(observer_name(kind, parent, fresh), parent, fresh)
         resumed = False
 

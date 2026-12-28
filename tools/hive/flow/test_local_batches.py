@@ -1001,6 +1001,180 @@ class LocalBatchTests(TestCase):
         self.assertEqual(resumed['names'], run['names'])
         self.assertFalse(resumed['added'])
 
+    def proposal_refill(self, *, paired=True, completed=True):
+        from capacity import ProviderWindow
+        from live import main
+        from agents import digest
+        self.rows[:] = [dict(self.rows[0], id=k) for k in ('M1-CI', 'M1-FIND', 'M1-IMAGE-CACHE')]
+        self.enterContext(patch('proposals.catalog', return_value=self.rows))
+        self.enterContext(patch('proposals.architecture_base', return_value='a'*40))
+        self.enterContext(patch('refill.git', side_effect=self.git))
+        self.tree = self.enterContext(patch('certify.check_tree'))
+        self.enterContext(patch.object(frontier, 'I', self.db.parent))
+        first = self.auto(1, topics=['M1-CI'], apply=True)
+        old, review = first['names']
+        self.old_tree = frontier.checkout_root(frontier.I)/old
+        for sub in ('.','tools/node-compat'):
+            (self.old_tree/sub/'node_modules').mkdir(parents=True)
+            (self.old_tree/sub/'package-lock.json').write_bytes(b'{}')
+        self.marker = frontier.I/'plans'/old/'npm-deps'
+        self.marker.parent.mkdir(parents=True)
+        self.marker.write_text(frontier.identity([self.rev,digest(b'{}'),digest(b'{}')]))
+        initial = Flow(self.db, old, self.rev, frontier.BASE, {
+            'measure':Action(lambda _:Result({})), 'aggregate':Action(lambda _:Result(dict(skipped=[],failed=[])))})
+        initial.add([Spec('test','measure'),Spec('summary','aggregate',after=('test',))])
+        initial.run()
+        if completed:
+            pool = Flow(self.db, review, self.rev, frontier.BASE, {'assess':Action(lambda _:Result({}))})
+            pool.add([Spec('item','assess')])
+            pool.run()
+        args = ['--auto','4','--auto-workers','--auto-width','--propose','--triage','--refill','2']
+        with patch('live.session.unlock'), patch('live.session.close'), patch('engine.probe_provider'), \
+                patch('frontier.autonomous',return_value=first) as initial_pick, patch('frontier.effective_workers',return_value=LIMIT), \
+                patch('live.Station') as station, patch('builtins.print'):
+            station.return_value.cache = None
+            station.return_value.run.return_value = dict(finished=True,batches={},errors={},waiting={},timed_out=False)
+            self.assertEqual(main(args + (['--paired-preflight'] if paired else [])),0)
+            self.assertTrue(all('warming' not in c.kwargs for c in initial_pick.call_args_list))
+            self.pipeline = station.return_value.run.call_args.kwargs['router']
+        self.warm = {old}
+        self.enterContext(patch.object(frontier,'installed',side_effect=lambda _,n:n in self.warm))
+        self.attached = list(first['names'])
+        field, check = self.tick_refill()
+        self.attached.extend([field,check])
+        self.warm.add(field)
+        self.assertEqual(self.registry.load(field).topics,['M1-FIND','M1-IMAGE-CACHE'])
+        pool = Flow(self.db, field, self.rev, frontier.BASE, {'measure':Action(lambda _:Result({}))},
+                    window=ProviderWindow(self.db.parent))
+        pool.add([Spec('one','measure'),Spec('two','measure')])
+        pool.finish(pool.claim(), Result({}))
+        self.assertEqual(self.registry.blocked()[check],{field:'pending'})
+        self.assertEqual(self.pipeline.remaining,1)
+        return old, field
+
+    def tick_refill(self):
+        added, errors = self.pipeline.run(self.registry, self.attached, self.registry.blocked(),
+                                          discover=False, local_only=False)
+        self.assertFalse(errors)
+        return added
+
+    def test_paired_refill_uses_a_settled_tree_only_for_the_new_proposal(self):
+        old, field = self.proposal_refill()
+        frontier.workspace_space.return_value = 1
+        proposal, = self.tick_refill()
+        plan = self.registry.load(proposal)
+        self.assertEqual(plan.observation,old)
+        self.assertEqual(plan.topics,['M1-FIND','M1-IMAGE-CACHE'])
+        self.assertEqual(self.pipeline.remaining,0)
+        self.assertEqual(self.pipeline.reports[-1]['added'],[proposal])
+        self.assertTrue(self.pipeline.reports[-1]['proposal_alternate_source'])
+        self.assertFalse(self.tick_refill())
+        self.warm.clear()
+        again = self.auto(1,propose=True,attached=self.attached)
+        self.assertIn('proposals_deferred',again)
+        self.assertFalse(again['names'])
+        self.warm.add(field)
+        only_current = self.auto(1,propose=True,attached=self.attached,apply=True)
+        self.assertEqual(only_current['proposed'],{proposal:plan.topics})
+        self.assertFalse(only_current['added'] or only_current['names'])
+        self.warm.add(old)
+        self.assertEqual(self.auto(1,propose=True,attached=self.attached)['names'],[proposal])
+        self.assertNotEqual(self.registry.load(proposal).observation,field)
+
+    def test_unpaired_refill_preserves_the_existing_source_choice(self):
+        _, field = self.proposal_refill(paired=False)
+        proposal, = self.tick_refill()
+        self.assertNotIn('proposal_alternate_source',self.pipeline.reports[-1])
+        self.assertEqual(self.registry.load(proposal).observation,field)
+        self.tree.assert_not_called()
+
+    def test_paired_refill_skips_a_retired_source(self):
+        old, field = self.proposal_refill()
+        self.warm.remove(old)
+        proposal, = self.tick_refill()
+        self.assertEqual(self.registry.load(proposal).observation,field)
+        self.tree.assert_not_called()
+
+    def test_paired_refill_skips_a_changed_checkout(self):
+        old, field = self.proposal_refill()
+        self.tree.side_effect = Halt('changed detached tree')
+        proposal, = self.tick_refill()
+        self.tree.assert_called_once_with(frontier.checkout_root(frontier.I)/old,self.rev)
+        self.assertEqual(self.registry.load(proposal).observation,field)
+
+    def test_paired_refill_preserves_observer_load_priority(self):
+        old, field = self.proposal_refill()
+        self.registry.put(Plan('busy',self.rev,'routes',topics=['M0-ONE'],observation=old,contract='f'*64))
+        self.attached.append('busy')
+        proposal, = self.tick_refill()
+        self.assertEqual(self.registry.load(proposal).observation,field)
+        self.tree.assert_not_called()
+
+    def test_paired_refill_avoids_an_outstanding_assessment(self):
+        old, field = self.proposal_refill(completed=False)
+        proposal, = self.tick_refill()
+        self.assertEqual(self.registry.load(proposal).observation,field)
+        self.tree.assert_not_called()
+
+    def test_paired_refill_never_rebinds_an_existing_proposal(self):
+        old, field = self.proposal_refill()
+        pinned = self.auto(1,propose=True,attached=self.attached,apply=True)['proposals']
+        self.assertEqual(pinned['field'],field)
+        self.assertEqual(self.tick_refill(),(pinned['name'],))
+        self.assertEqual(self.registry.load(pinned['name']).observation,field)
+        self.assertFalse(self.pipeline.reports[-1]['added'])
+        self.tree.assert_not_called()
+
+    def test_paired_refill_skips_a_source_with_a_pending_external_observer(self):
+        old, field = self.proposal_refill()
+        self.registry.put(Plan('outside',self.rev,'routes',topics=['M0-ONE'],observation=old,contract='f'*64))
+        proposal, = self.tick_refill()
+        self.assertEqual(self.registry.load(proposal).observation,field)
+        self.tree.assert_not_called()
+
+    def test_paired_refill_does_not_prefer_a_paused_field(self):
+        from ledger import transition
+        old, field = self.proposal_refill()
+        transition(self.db,old,'pause')
+        proposal, = self.tick_refill()
+        self.assertEqual(self.registry.load(proposal).observation,field)
+        self.tree.assert_not_called()
+
+    def test_paired_refill_does_not_reuse_a_warming_hint_after_reconnect(self):
+        old, field = self.proposal_refill()
+        replay = self.auto(1,attached=self.attached[:2],apply=True)
+        self.assertEqual(replay['resuming'],[field])
+        self.assertFalse(replay['added'])
+        self.pipeline.seed(replay)
+        proposal, = self.tick_refill()
+        self.assertEqual(self.registry.load(proposal).observation,field)
+        self.tree.assert_not_called()
+
+    def test_paired_refill_rejects_a_stale_install_marker(self):
+        _, field = self.proposal_refill()
+        self.marker.write_text('stale')
+        proposal, = self.tick_refill()
+        self.assertEqual(self.registry.load(proposal).observation,field)
+        self.assertEqual(self.marker.read_text(),'stale')
+
+    def test_paired_refill_does_not_reinstall_a_missing_lockfile(self):
+        _, field = self.proposal_refill()
+        lock = self.old_tree/'tools/node-compat/package-lock.json'
+        lock.unlink()
+        proposal, = self.tick_refill()
+        self.assertEqual(self.registry.load(proposal).observation,field)
+        self.assertFalse(lock.exists())
+
+    def test_paired_refill_uses_original_source_on_marker_read_failure(self):
+        _, field = self.proposal_refill()
+        read = Path.read_text
+        def checked(path, *args, **kwargs):
+            if path==self.marker:raise PermissionError('fixture')
+            return read(path,*args,**kwargs)
+        with patch.object(Path,'read_text',checked):
+            proposal, = self.tick_refill()
+        self.assertEqual(self.registry.load(proposal).observation,field)
+
     def test_refill_avoids_the_attached_proposal_source_if_another_is_installed(self):
         from capacity import ProviderWindow
         from refill import Pipeline
