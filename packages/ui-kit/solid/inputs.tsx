@@ -257,11 +257,17 @@ export function Slider(props: SliderProps) {
     // even if the last interval is shorter than a full step.
     const quotient = (value - min) / step;
     const rounded = Math.round(quotient);
-    const index = Math.abs(quotient - rounded) <= Number.EPSILON * Math.max(1, Math.abs(quotient)) * 2
-      ? rounded : direction > 0 ? Math.floor(quotient) : Math.ceil(quotient);
-    let next = min + (index + direction) * step;
-    if (scale && Math.abs(next * scale) <= Number.MAX_SAFE_INTEGER) next = Math.round(next * scale) / scale;
-    commit(Math.min(max, Math.max(min, next)));
+    function gridPoint(index: number) {
+      const point = min + index * step;
+      return scale && Math.abs(point * scale) <= Number.MAX_SAFE_INTEGER
+        ? Math.round(point * scale) / scale : point;
+    }
+    // Subtracting a nonzero minimum can lose more than an ulp of the
+    // quotient. Recognize the exact decimal value emitted by this control.
+    const onGrid = gridPoint(rounded) === value
+      || Math.abs(quotient - rounded) <= Number.EPSILON * Math.max(1, Math.abs(quotient)) * 2;
+    const index = onGrid ? rounded : direction > 0 ? Math.floor(quotient) : Math.ceil(quotient);
+    commit(Math.min(max, Math.max(min, gridPoint(index + direction))));
   }
   return (
     <Show when={range().valid} fallback={

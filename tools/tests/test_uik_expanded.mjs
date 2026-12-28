@@ -62,6 +62,26 @@ function render(control, props, controlled = false, initialOpen = false) {
   };
 }
 
+for (const [min, max, value, button, expected] of [
+  [1.1, 1.3, 1.2, "+", 1.3],
+  [10, 11, 10.1, "+", 10.2],
+  [10, 11, 10.3, "−", 10.2],
+  [-10.2, -10, -10.1, "+", -10],
+  [10, 11, 10.15, "−", 10.1],
+  [10, 11, 10.15, "+", 10.2],
+  [10, 10.25, 10.2, "+", 10.25],
+  [10, 10.25, 10.25, "−", 10.2],
+]) {
+  test(`Slider moves from ${value} to ${expected} with one ${button} click`, () => {
+    const changes = [];
+    const view = render("Slider", {
+      min, max, value, step: 0.1, onValueChange: next => changes.push(next),
+    });
+    view.click(button);
+    assert.deepEqual(changes, [expected]);
+  });
+}
+
 function expectOpen(view, label, open) {
   const trigger = view.button(label);
   assert.equal(trigger.name, "button");
