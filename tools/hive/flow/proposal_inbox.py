@@ -77,11 +77,20 @@ def checked_answer(row, batch, key, seen, root):
     if not row['result']:
         require(row['state'] in ('ready', 'running', 'blocked', 'stale'))
         return None
+    result = json.loads(row['result'])
+    if batch.mode == 'develop' and row['state'] != 'done':
+        # Retrying keeps the last scheduler failure, including while a new
+        # lease is running. These records contain no usable model reply.
+        state = row['state']
+        require(role == 'develop' and state in ('ready', 'running', 'blocked', 'stale'))
+        require(isinstance(result, dict) and all(isinstance(v, str) for v in result.values()))
+        require(set(result) == {'type', 'reason'} or (state == 'blocked' and set(result) == {'stop'})
+                or (state == 'stale' and not result))
+        return None
     # A completed developer waits for its child and retains the original receipt.
     require(row['state'] == 'done' or
-            (batch.mode == 'proposals' and role == 'develop' and row['state'] in ('waiting', 'blocked', 'stale')))
-    result = json.loads(row['result'])
-    require(result['case'] == key and result['task'] in batch.topics)
+            (role == 'develop' and row['state'] in ('waiting', 'blocked', 'stale')))
+    require(isinstance(result, dict) and result.get('case') == key and result.get('task') in batch.topics)
     out = root / result['receipt']
     require(out.parent == root / 'logs' / 'flow-artifacts' / batch.name
             and re.fullmatch('[a-f0-9]{32}[.]json', out.name) and out not in seen)

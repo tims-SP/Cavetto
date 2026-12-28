@@ -304,7 +304,8 @@ def exact_replacements(originals, items):
         f, old, new = [item.get(k) for k in ("file", "old", "new")]
         if not all(isinstance(s, str) and s for s in (f, old, new)) or f not in originals:
             raise Invalid("out of scope")
-        if changed[f].count(old) != 1:
+        first = changed[f].find(old)
+        if first < 0 or first != changed[f].rfind(old):
             raise Invalid("old must match exactly once in " + f + ": " + repr(old[:90]))
         if len(old) + len(new) > 4500 or "\0" in new:
             raise Invalid("oversized edit")

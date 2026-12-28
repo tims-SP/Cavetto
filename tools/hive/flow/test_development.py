@@ -103,13 +103,42 @@ class ImplementationTests(TestCase):
                 dev.validate(dict(self.answer,**change),self.sources)
 
     def inspect(self, key=None):
-        return inspect_batch('series',key,db=self.db,root=self.root)
+        return inspect_batch(self.batch.name,key,db=self.db,root=self.root)
+
+    def test_overlapping_anchor_and_total_response_budget(self):
+        anchor = dict(file='demo',old='aa',new='b')
+        with self.assertRaises(Invalid):
+            dev.validate(dict(self.answer,edits=[anchor]),{'demo':'aaa'})
+        edits = [dict(file='demo',old=k*1850,new=k*1849) for k in ('x','y')]
+        material = {'demo': ''.join(e['old'] for e in edits)}
+        with self.assertRaises(Invalid):
+            dev.validate(dict(self.answer,edits=edits),material)
+        body = dev.prompt(dev.context(self.batch)['list'])
+        self.assertIn(str(dev.DRAFT_LIMIT),body)
+
+    def test_mixed_results_never_hide_valid_receipts_or_publish_scheduler_errors(self):
+        from proposal_inbox import checked_answer
+        for state, value in [('ready',dict(type='Exception',reason='private')),
+                             ('running',dict(type='RuntimeError',reason='Invalid')),
+                             ('blocked',dict(stop='private')), ('stale',{})]:
+            row = dict(role='develop',state=state,result=json.dumps(value))
+            self.assertIsNone(checked_answer(row,self.batch,'list',set(),self.root))
+            with self.assertRaises(Halt):
+                checked_answer(dict(row,state='done'),self.batch,'list',set(),self.root)
+            with self.assertRaises(Halt):
+                checked_answer(dict(row,result='{"receipt":"fake"}'),self.batch,'list',set(),self.root)
 
     def test_real_queue_round_trip_reuses_one_preflight_and_never_executes_an_edit(self):
+        self.groups[:] = [('A','list','列表',('app/list.ts',)), ('A','late','其他',('app/current.ts',))]
+        self.batch = dev.plan('mixed',self.rev,['A'])
+        self.registry.put(self.batch)
+        self.answer['edits'] = self.answer['edits'][:1]
+
         def answer(repo, text, path, role):
             self.assertEqual(role, 'develop')
-            for raw in self.sources.values():
-                self.assertIn(raw, text)
+            if self.sources['app/current.ts'] in text:
+                raise Halt('private error')
+            self.assertIn(self.sources['app/list.ts'], text)
             path.write_text(json.dumps(self.answer))
             path.with_suffix('.meta.json').write_text(json.dumps(dict(role=role,exit=0,
                 prompt_sha256=digest(text.encode()))))
@@ -123,22 +152,23 @@ class ImplementationTests(TestCase):
             self.assertEqual(flow.max_depth, 0)
             flow.run()
             flow.run()
-            self.assertEqual(flow.states(), {'list':'done'})
-            self.assertEqual(ask.call_count, 1)
-            prepare.assert_called_once_with('series',self.repo,self.rev,'a'*40,set(self.sources))
+            self.assertEqual(flow.states(), {'list':'done','late':'blocked'})
+            self.assertEqual(ask.call_count, 2)
+            prepare.assert_called_once_with('mixed',self.repo,self.rev,'a'*40,set(self.sources))
         for name, text in self.sources.items():
             self.assertEqual((self.repo/name).read_text(), text)
         public = self.inspect()
-        self.assertEqual(public['next_counts'], {'assemble':1})
+        self.assertEqual(public['next_counts'], {'assemble':1,'blocked':1})
+        self.assertNotIn('untrusted_drafts',self.inspect('late')['items'][0])
         self.assertNotIn('private',json.dumps(public))
         self.assertEqual(self.inspect('list')['items'][0]['untrusted_drafts']['develop'],self.answer)
         source = self.repo / 'app/list.ts'
         source.write_bytes(b'changed')
-        self.assertEqual(self.inspect()['next_counts'],{'inactive':1})
+        self.assertEqual(self.inspect()['next_counts'],{'inactive':2})
         with self.assertRaises(Halt):
             self.inspect('list')
         source.write_bytes(self.sources['app/list.ts'].encode())
-        path = next((self.root/'logs/flow-artifacts/series').glob('*.meta.json'))
+        path = next((self.root/'logs/flow-artifacts/mixed').glob('*.meta.json'))
         path.write_bytes(path.read_bytes()+b' ')
         with self.assertRaises(Halt):
             self.inspect()
