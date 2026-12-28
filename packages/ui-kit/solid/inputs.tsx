@@ -242,7 +242,7 @@ export function Slider(props: SliderProps) {
       && min < max && step > 0 && min + step > min && max - step < max;
     const digits = Math.max(decimalPlaces(min), decimalPlaces(step));
     const scale = digits <= 15 ? 10 ** digits : 0;
-    return { min, max, step, valid, scale, value: Math.max(min, Math.min(max, value)) };
+    return { min, max, step, valid, digits, scale, value: Math.max(min, Math.min(max, value)) };
   });
   const disabled = () => !!props.disabled || (props.value !== undefined && !props.onValueChange);
   function commit(next: unknown) {
@@ -253,7 +253,7 @@ export function Slider(props: SliderProps) {
     props.onValueChange?.(next);
   }
   function adjust(direction: 1 | -1) {
-    const { min, max, step, scale, value, valid } = range();
+    const { min, max, step, digits, scale, value, valid } = range();
     if (!valid) return;
     function clean(point: number) {
       return scale && Math.abs(point * scale) <= Number.MAX_SAFE_INTEGER
@@ -262,12 +262,19 @@ export function Slider(props: SliderProps) {
     function ahead(point: number) {
       return direction > 0 ? point > value : point < value;
     }
-    // Keep the integer grid exact even across distant endpoints. Short
-    // decimal ticks use the same arithmetic when the scale round-trips.
     function units(n: number) {
+      if (!scale || Math.abs(n) > Number.MAX_SAFE_INTEGER) return;
       const scaled = Math.round(n * scale);
-      return scale && Number.isSafeInteger(scaled) && scaled / scale === n
-        ? BigInt(scaled) : undefined;
+      if (Number.isSafeInteger(scaled)) return scaled / scale === n ? BigInt(scaled) : undefined;
+      // Scaling can erase the grid's last digits. At this magnitude and
+      // at most 15 decimal places, the shortest spelling has no exponent.
+      const [whole, fraction = ""] = String(n).split(".");
+      return BigInt(whole + fraction.padEnd(digits, "0"));
+    }
+    function tick(units: bigint) {
+      const scaled = Number(units);
+      // Outside the safe range, round once after applying the exponent.
+      return Number.isSafeInteger(scaled) ? scaled / scale : Number(`${units}e-${digits}`);
     }
     const origin = units(min);
     const spacing = units(step);
@@ -283,9 +290,9 @@ export function Slider(props: SliderProps) {
       }
       const remainder = (anchor - origin) % spacing;
       const delta = direction > 0 ? spacing - remainder : -(remainder || spacing);
-      let next = Number(anchor + delta) / scale;
+      let next = tick(anchor + delta);
       // Two adjacent decimal ticks can round to the same number.
-      if (next === value) next = Number(anchor + delta + BigInt(direction) * spacing) / scale;
+      if (next === value) next = tick(anchor + delta + BigInt(direction) * spacing);
       commit(Math.min(max, Math.max(min, next)));
       return;
     }

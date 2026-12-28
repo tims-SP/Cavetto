@@ -73,6 +73,15 @@ for (const [min, max, value, button, expected, step = 0.1] of [
   [0, 2 ** 50 + 2, 2 ** 50 + 0.25, "−", 2 ** 50, 0.5],
   [0, 2 ** 50 + 2, 2 ** 50 + 0.5, "+", 2 ** 50 + 1, 0.5],
   [-(2 ** 51), 100, 0.25, "−", 0, 0.5],
+  [-(2 ** 51), 100, 0, "−", -0.2, 0.3],
+  [-(2 ** 51), 100, 0, "+", 0.1, 0.3],
+  [-(2 ** 51), 100, 0.1, "−", -0.2, 0.3],
+  [-(2 ** 51), 100, 0.1, "+", 0.4, 0.3],
+  [-(2 ** 50) - 0.2, 100, 0, "−", -0.3, 0.3],
+  [-(2 ** 51), 100, 0, "+", 0.4, 2 ** 50 + 0.2],
+  [-0.1, 2 ** 51, 0, "+", 2 ** 50 - 0.1, 2 ** 50],
+  [-(2 ** 51), 0.25, 0.1, "+", 0.25, 0.3],
+  [-(2 ** 51), 0.25, 0.25, "−", 0.1, 0.3],
   [-(2 ** 52), 100, 1, "+", 1.5, 0.5],
   [-(2 ** 52), 100, 1, "−", 0.5, 0.5],
   [-450_359_962_737_049.6, 100, -3, "−", -3.7, 0.7],
@@ -124,6 +133,18 @@ test("Uncontrolled Slider steps back from its own update across a wide integer r
   view.click("−");
   assert(view.text().includes("50"));
   assert.deepEqual(changes, [51, 50]);
+});
+
+test("Uncontrolled Slider keeps the decimal grid anchored to a distant minimum", () => {
+  const changes = [];
+  const view = render("Slider", {
+    min: -(2 ** 51), max: 100, step: 0.3, onValueChange: next => changes.push(next),
+  });
+  view.click("+");
+  assert(view.text().includes("50.2"));
+  view.click("−");
+  assert(view.text().includes("49.9"));
+  assert.deepEqual(changes, [50.2, 49.9]);
 });
 
 function expectOpen(view, label, open) {
