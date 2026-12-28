@@ -563,9 +563,15 @@ function startSave(library, folder, record, id, wake, remote, transfer, authorit
     if (authority) {
       try {
         requireScopeGuard(authority.scopeGuard);
-        const policy=await library.read(authority.key,undefined,authority.limit);
-        requireScopeGuard(()=>authority.condition(policy));requireScopeGuard(authority.scopeGuard);
-      } catch {return {status:"failed",reason:"Save access expired or revoked"};}
+        const policy = await library.read(authority.key, undefined, authority.limit);
+        // Files can accept Stop while the policy read holds the save lock.
+        // Never replace that decision with a new preparing phase.
+        if (cancelled()) return {status:"cancelled"};
+        requireScopeGuard(() => authority.condition(policy));
+        requireScopeGuard(authority.scopeGuard);
+      } catch {
+        return cancelled() ? {status:"cancelled"} : {status:"failed", reason:"Save access expired or revoked"};
+      }
     }
     update("preparing");
     const verify = transfer?.verify;
@@ -579,7 +585,9 @@ function startSave(library, folder, record, id, wake, remote, transfer, authorit
     // Check the current durable version under the same lock as local saves.
     // A read-only check never overwrites a newer journal or admits a PUT.
     if (verify) {
-      if (!remote.matches(await library.read(LAST_SAVE, null), verify)) return {status:"unknown"};
+      const current = await library.read(LAST_SAVE, null);
+      if (cancelled()) return {status:"cancelled"};
+      if (!remote.matches(current, verify)) return {status:"unknown"};
     } else {
       await library.store(LAST_SAVE, intent);
       if (transfer) remote.restore(intent);

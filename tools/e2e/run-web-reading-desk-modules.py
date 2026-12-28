@@ -156,6 +156,10 @@ async ({pins, records, reboot, shellLayout, backend}) => {
 
   async function save(button) {
     await click(3, button);
+    return settled();
+  }
+
+  async function settled() {
     const deadline = performance.now() + 10000;
     while (host.saving()) {
       check(performance.now() < deadline, "save did not settle");
@@ -163,6 +167,43 @@ async ({pins, records, reboot, shellLayout, backend}) => {
       turn = await host.poll() ?? turn;
     }
     return state(3)?.receipt;
+  }
+
+  async function cancelDuringAccessRead() {
+    // Pause only the policy read inside the active save. All storage, VM
+    // and stop requests still use the application's normal paths.
+    const {BUILTIN_ACCESS_KEY} = await import("/cavetto-builtin-access.js");
+    const dir = FileSystemDirectoryHandle.prototype;
+    const originalRead = dir.getFileHandle;
+    const before = JSON.stringify(await journal());
+    let blocked = false, resume;
+    const gate = new Promise(resolve => { resume = resolve; });
+    dir.getFileHandle = async function(name, ...args) {
+      if (!blocked && name === BUILTIN_ACCESS_KEY &&
+          (await navigator.locks.query()).held.some(lock => lock.name === library.lock)) {
+        blocked = true;
+        await gate;
+      }
+      return originalRead.call(this, name, ...args);
+    };
+    try {
+      await click(3, "save-documents");
+      const deadline = performance.now() + 5000;
+      while (!blocked && host.saving()) {
+        check(performance.now() < deadline, "save never reached its access read");
+        await new Promise(requestAnimationFrame);
+      }
+      check(blocked && state(3)?.task?.phase === "waiting", "missing cancellable access read");
+      await click(3, "save-stop");
+      check(state(3)?.task?.phase === "cancelling", "stop not accepted");
+    } finally {
+      dir.getFileHandle = originalRead;
+      resume();
+    }
+    const pending = await settled();
+    check(pending?.status === "cancelled", "stopped save returned " + pending?.status);
+    check(JSON.stringify(await journal()) === before, "stopped save changed the journal");
+    check(!(await library.list()).includes(original), "stopped save created a copy");
   }
 
   const article = records[1];
@@ -306,6 +347,12 @@ async ({pins, records, reboot, shellLayout, backend}) => {
       await click(1, "collect");
       selected();
       await click(2, "save-as");
+      if (backend === "OPFS") {
+        check(typeof navigator.locks?.query === "function", "Web Locks unavailable for the cancellation check");
+        await cancelDuringAccessRead();
+        await openBoard();
+        await click(2, "save-as");
+      }
       result = await verifySaved(await save("save-documents"), original);
 
       await editOriginal();
