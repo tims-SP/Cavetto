@@ -45,7 +45,7 @@ python3 tools/docs_catalog.py --impact CMP-FOUNDATION-APPS
 | [capability-and-platform.md](specs/capability-and-platform.md) | Capability Registry、动态权限、Network Gateway、Environment 与 Android 适配 |
 | [dev-runtime-control-plane.md](specs/dev-runtime-control-plane.md) | DevTools 控制面、Session/Lease、实时介入、热更新与远程调试 |
 | [evidence-replay-and-testing.md](specs/evidence-replay-and-testing.md) | SQLite Evidence Store、事件目录、确定性回放、覆盖账本与 Debug-First 测试标准 |
-| [devtools-and-ci-runbook.md](specs/devtools-and-ci-runbook.md) | 最短调试回路、SSH Runner 调试与六端 G1–G5 验收门禁 |
+| [devtools-and-ci-runbook.md](specs/devtools-and-ci-runbook.md) | 开发流程与验证批次、最短调试回路、SSH Runner 调试与六端 G1–G5 验收门禁 |
 | [node-compat.md](specs/node-compat.md) / [node-api-ledger.md](specs/node-api-ledger.md) | Node.js API 兼容策略（Linux 优先 / 六端对齐）与全量模块台账 |
 
 ## 3. 产品目录、视觉与非规范目录
