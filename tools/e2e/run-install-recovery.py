@@ -3,7 +3,7 @@
 
 Use --dev-home KIT --ecosystem RUN --out NEW. RUN must be a complete
 run-ecosystem.py result. No app executes. SIGXFSZ tests process interruption
-during archive writes, not storage durability after hardware power loss.
+during archive and selection record writes, not storage durability after hardware power loss.
 """
 import argparse
 from importlib import import_module
@@ -49,6 +49,96 @@ def check_selected(profile, state, version, publisher, digest):
             "selected archive differs from signed download")
 
 
+def check_record_cut(result, profile, record, old, limit):
+    """The selected record must still be the old one at the interruption."""
+    require(result.returncode == -signal.SIGXFSZ and not result.stdout, "expected interrupted selection")
+    staged = record.with_name(".pending")
+    require(list(profile.rglob(".pending")) == [staged] and staged.is_file() and not staged.is_symlink(),
+            "missing or ambiguous unfinished record")
+    prefix = staged.read_bytes()
+    require(0 < limit < len(old) and len(prefix) == limit and prefix != old[:limit]
+            and record.is_file() and not record.is_symlink() and record.read_bytes() == old,
+            "selection changed or write did not reach a distinct record")
+    return prefix
+
+
+def check_retry(prefix, record):
+    require(0 < len(prefix) < len(record) and record.startswith(prefix),
+            "unfinished selection did not match the committed retry")
+
+
+def invoke(cli, root, env, profile, *options, cut=None):
+    def limit_child():
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (cut, cut))
+        signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
+
+    # Only the single-threaded runner's installer child is limited.
+    return subprocess.run([cli, "package", "install", *options, "--data-dir", profile],
+                          cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                          timeout=90, preexec_fn=limit_child if cut is not None else None)
+
+
+def record_update(cli, root, env, events):
+    """A tiny signed update fits the file limit. Its selection record does not."""
+    root.mkdir()
+    dist = root / "dist"
+    dist.mkdir()
+    profile = root / "profile"
+    public, secret = root / "publisher.pub", root / "publisher.pk8"
+    archives = {}
+
+    def run(operation, *options):
+        return package(cli, root, env, operation, *options)
+
+    def inputs(version):
+        return "--package", archives[version], "--public", public
+
+    def status():
+        return run("status", "--id", registry.APP, "--data-dir", profile)
+
+    run("keygen", "--public", public, "--secret", secret)
+    # Mirror the CLI package test's source-only release. Never run the app.
+    for version in (1, 2):
+        script = dist / "app.js"
+        script.write_text(f"globalThis.version={version}")
+        digest = sha256(script)
+        manifest = dict(artifact_id=registry.APP, name="Notes", version=version, capabilities=["storage.app"],
+                        artifact_digest=digest, code_revision="rev-" + digest[:12], framework="solid",
+                        build_profile="release", artifact_format="source_js", sourcemap_file=None,
+                        sourcemap_digest=None, modules=[])
+        (dist / "app.js.manifest.json").write_text(json.dumps(manifest))
+        archives[version] = root / f"v{version}.cavetto"
+        run("pack", "--dist", dist, "--secret", secret, "--out", archives[version])
+    run("install", *inputs(1), "--data-dir", profile)
+    prior = status()
+    publisher = sha256(public)
+    check_selected(profile, prior, 1, publisher, sha256(archives[1]))
+    record, = profile.rglob("record.json")
+    old = record.read_bytes()
+    limit = len(old) - 1
+    size = archives[2].stat().st_size
+    require(0 < size < limit, "small release must fit before the interrupted record")
+    result = invoke(cli, root, env, profile, *inputs(2), cut=limit)
+    prefix = check_record_cut(result, profile, record, old, limit)
+    previous = record.with_name("release-1.bin")
+    update = record.with_name("release-2.bin")
+    require(sha256(previous) == sha256(archives[1]) and sha256(update) == sha256(archives[2]),
+            "both complete releases must be present before reopen")
+    events.append(dict(event="record-interrupted", exit=result.returncode, version=2,
+                       signed_bytes=size, prefix_bytes=limit, old_bytes=len(old)))
+    require(status() == prior and record.read_bytes() == old and not update.exists()
+            and not any(profile.rglob(".pending")), "reopen failed to discard unpublished update")
+    check_selected(profile, prior, 1, publisher, sha256(archives[1]))
+    events.append(dict(event="record-reopened", selected=1, pending=False, unpublished=False))
+    run("install", *inputs(2), "--data-dir", profile)
+    check_selected(profile, status(), 2, publisher, sha256(archives[2]))
+    committed = record.read_bytes()
+    check_retry(prefix, committed)
+    require(not previous.exists() and not any(profile.rglob(".pending")), "incomplete cleanup after retry")
+    events.append(dict(event="record-retry", selected=2, record_bytes=len(committed), prefix_matched=True))
+
+
 def exercise(args, root, events):
     profile = root / "profile"
     env = dict(HOME=str(root), TMPDIR=str(root), LANG="C.UTF-8", PATH=os.defpath)
@@ -73,15 +163,7 @@ def exercise(args, root, events):
         return "--package", archives[version], "--public", args.public
 
     def attempt(version, *, cut=None):
-        def limit_child():
-            resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-            resource.setrlimit(resource.RLIMIT_FSIZE, (cut, cut))
-            signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
-
-        # This standalone runner is single-threaded. Never limit the verifier or a retry.
-        return subprocess.run([args.cli, "package", "install", *inputs(version), "--data-dir", profile],
-                              cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True,
-                              timeout=90, preexec_fn=limit_child if cut is not None else None)
+        return invoke(args.cli, root, env, profile, *inputs(version), cut=cut)
 
     prior = None
     for version in (1, 3):
@@ -117,6 +199,7 @@ def exercise(args, root, events):
     events.append(dict(event="downgrade-rejected", version=2, selected=3, exit=denied.returncode))
     require(sha256(args.public) == publisher and all(sha256(archives[v]) == h for v, h in digests.items()),
             "signed inputs changed during recovery")
+    record_update(args.cli, root / "record-update", env, events)
 
 
 def main():

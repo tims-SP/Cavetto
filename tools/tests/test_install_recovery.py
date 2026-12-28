@@ -58,6 +58,45 @@ class RecoveryChecks(unittest.TestCase):
         with self.assertRaises(AssertionError):
             self.cut()
 
+    def test_interrupted_record_requires_old_selection_and_new_prefix(self):
+        record = self.profile / "record.json"
+        old, new = b"abcefg", b"abcdgh"
+        record.write_bytes(old)
+        result = SimpleNamespace(returncode=-signal.SIGXFSZ, stdout=b"")
+
+        def check():
+            prefix = recovery.check_record_cut(result, self.profile, record, old, 4)
+            recovery.check_retry(prefix, new)
+
+        check()
+        for content in (old[:4], new[:3], new[:5], b"abcdgh"):
+            self.partial.write_bytes(content)
+            with self.subTest(content=content), self.assertRaises(AssertionError):
+                check()
+        self.partial.write_bytes(new[:4])
+        record.write_bytes(new)
+        with self.assertRaises(AssertionError):
+            check()
+        record.write_bytes(old)
+        self.partial.rename(self.root / "other")
+        self.partial.symlink_to(self.root / "other")
+        with self.assertRaises(AssertionError):
+            check()
+
+    def test_cut_before_the_first_changed_byte_is_inconclusive(self):
+        record = self.profile / "record.json"
+        old = b"abcdef"
+        record.write_bytes(old)
+        result = SimpleNamespace(returncode=-signal.SIGXFSZ, stdout=b"")
+        with self.assertRaises(AssertionError):
+            recovery.check_record_cut(result, self.profile, record, old, 4)
+
+    def test_record_retry_requires_an_exact_proper_prefix(self):
+        recovery.check_retry(b"abc", b"abcd")
+        for prefix in (b"", b"acd", b"abcd", b"abcde"):
+            with self.subTest(prefix=prefix), self.assertRaises(AssertionError):
+                recovery.check_retry(prefix, b"abcd")
+
     def test_selection_must_be_unlaunched_and_match_the_original_bytes(self):
         self.release.write_bytes(self.src.read_bytes())
         digest = recovery.sha256(self.src)
