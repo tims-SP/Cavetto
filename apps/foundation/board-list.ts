@@ -15,7 +15,7 @@ export interface BoardListContext {
   readableExcerpts:"all" | readonly string[];
 }
 export type BoardListIntent = {kind:"refresh"; focus?:string} | {
-  kind:"query" | "page" | "select" | "move" | "move_readable" | "use";
+  kind:"query" | "page" | "select" | "return_previous" | "move" | "move_readable" | "use";
   cursor:BoardCursor; sequence:number; query?:string; delta?:number; id?:string; action?:"save" | "read" | "remove";
 };
 export interface BoardListProjection {
@@ -106,7 +106,7 @@ export class BoardList {
     const references=new Set(this.references(document).articles);
     if(display.articles.some(article=>!references.has(article.id)))throw new Error("Uncollected Reader title in Board view");
     const intent=request.intent;
-    if (!intent || !["refresh","query","page","select","move","move_readable","use"].includes(intent.kind)) throw new Error("Invalid Board view intent");
+    if (!intent || !["refresh","query","page","select","return_previous","move","move_readable","use"].includes(intent.kind)) throw new Error("Invalid Board view intent");
     const ids=document.entries.map(publicId);
     const signature=JSON.stringify([document,display]);
     if (signature !== this.signature) {
@@ -158,7 +158,7 @@ export class BoardList {
       const ordered=natural(intent.sequence) && intent.sequence>this.sequence;
       const bound=token && token.generation===generation && token.data===this.data &&
         (intent.kind === "query" || token.view===this.view);
-      const needsTitles = intent.kind === "query" || intent.kind === "page" || intent.kind === "select";
+      const needsTitles = intent.kind === "query" || intent.kind === "page" || intent.kind === "select" || intent.kind === "return_previous";
       if (!ordered || !bound || (!hasReadable && needsTitles)) {stale=true;accepted=false;}
       else {
         this.sequence=intent.sequence;
@@ -183,6 +183,18 @@ export class BoardList {
           const matched=matching(this.query).findIndex(row=>row.id===this.selected);
           this.offset=Math.max(0,Math.floor(matched/BOARD_PAGE_SIZE))*BOARD_PAGE_SIZE;
           this.advance("view");
+        } else if (intent.kind === "return_previous") {
+          // Only the last save request may cross pages within the current search.
+          const index = matching(this.query).findIndex(row => row.id === this.previous &&
+            row.id !== this.selected && row.kind === "article" && row.canRead && row.canSave);
+          if (index < 0 || intent.id !== this.previous) {
+            stale = true;
+            accepted = false;
+          } else {
+            this.selected = this.previous;
+            this.offset = Math.floor(index / BOARD_PAGE_SIZE) * BOARD_PAGE_SIZE;
+            this.advance("view");
+          }
         } else if (intent.kind === "select") {
           const candidates=matching(this.query);
           if (!candidates.slice(this.offset,this.offset+BOARD_PAGE_SIZE).some(row=>row.id===intent.id)) throw new Error("Board row is no longer on this page");
@@ -210,7 +222,7 @@ export class BoardList {
     const result:BoardListProjection={cursor:{generation,data:this.data,view:this.view},sequence:this.sequence,total:rows.length,matched:matches.length,
       offset,pages,query:this.query,hasReadable,...(selected ? {selected} : {}),position,
       items:matches.slice(offset,offset+BOARD_PAGE_SIZE),accepted,stale};
-    const previous=rows.find(row=>row.id===this.previous && row.id!==this.selected);
+    const previous=matches.find(row=>row.id===this.previous && row.id!==this.selected);
     if (previous) result.previous=previous;
     if (boardByteLength(JSON.stringify(result))>VIEW_BYTES) throw new Error("Board page exceeds its projection limit");
     return result;

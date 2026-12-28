@@ -74,12 +74,44 @@ view = project({kind: "refresh", focus: id(0)});
 receive({type: "state", value: {items: view.items, view}});
 assert.equal(act("board-pick-" + id(1), "click", undefined, oldPick), null,
   "a queued replacement projection retires the previous page's row");
+const firstSave = act("save-as");
+assert.equal(firstSave?.id, id(0));
+view = project({kind: "use", cursor: firstSave.boardCursor, sequence: firstSave.boardSequence, id: firstSave.id, action: "save"});
+assert.equal(view.accepted, true);
+update();
 let action=act("board-list-next");assert.equal(action?.action,"board_window");view=project(action?.intent);update();assert.equal(view.offset,4);assert.equal(view.selected?.id,id(0));assert.equal(ids.get("board-list-next"),nextButton,"paging preserves the actual compiled navigation node for focus");
 action=act("board-pick-"+id(5));assert.equal(action?.action,"board_window");view=project(action?.intent);update();assert.equal(view.selected?.id,id(5));
+// Return to the last save request, even when its row is on another page.
+// Only a subsequent explicit click may ask Files to save it again.
+const heldReturn = ids.get("board-last-request");
+assert.ok(typeof heldReturn === "number");
+action = act("board-last-request", "click", undefined, heldReturn);
+assert.equal(action?.action, "board_window");
+assert.equal(action.intent?.id, id(0));
+assert.deepEqual(action.intent.cursor, view.cursor);
+view = project(action.intent);
+update();
+assert.equal(action.intent.kind, "return_previous");
+assert.equal(view.accepted, true);
+assert.equal(view.selected?.id, id(0));
+assert.equal(view.offset, 0);
+assert.equal(act("board-last-request", "click", undefined, heldReturn), null);
+const secondSave = act("save-as");
+assert.equal(secondSave?.action, "save_as");
+assert.equal(secondSave.id, id(0));
+view = project({kind: "use", cursor: secondSave.boardCursor, sequence: secondSave.boardSequence, id: secondSave.id, action: "save"});
+assert.equal(view.accepted, true);
+update();
+view = project(act("board-list-next")?.intent);
+update();
+view = project(act("board-pick-" + id(5))?.intent);
+update();
+assert.equal(view.selected?.id, id(5));
 action=act("board-remove");assert.equal(action?.id,id(5));assert.deepEqual(action?.boardCursor,view.cursor);assert.ok(action?.boardSequence);
 const old=structuredClone(action);document={version:2,entries:document.entries.filter(entry=>entry.id!==id(5))};view=project({kind:"refresh"});update();assert.equal(view.selected?.id,id(6));
 const declined=project({kind:"use",cursor:old?.boardCursor,sequence:old?.boardSequence,id:old?.id,action:"remove"});assert.equal(declined.accepted,false,"old compiled removal request cannot retarget the replacement selection");
 action=act("board-search","input","Needle");assert.equal(action?.action,"board_window");view=project(action?.intent);update();assert.equal(view.matched,1);assert.equal(view.items[0]?.id,id(10));assert.equal(view.selected?.id,id(6),"global filtering does not open the matching entry");
+assert.equal(act("board-last-request"), null, "a filtered-out reference has no active return button");
 action=act("board-pick-"+id(10));view=project(action?.intent);update();assert.equal(view.selected?.id,id(10));
 assert.deepEqual(JSON.parse(receive({type:"board_list_protocol"})),{version:1});
 // A late older projection cannot change the live selected subject or mint a new action for it.

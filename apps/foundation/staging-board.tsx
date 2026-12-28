@@ -213,7 +213,6 @@ start<BoardState>({ items: [] }, (incoming, request) => {
     }
   });
   const choose = (entry: BoardItem) => {
-    if(state().view){windowRequest({kind:"select",id:entry.id});return;}
     const first = state().items[0];
     if (first) setSelection({ first: first.id, id: entry.id });
   };
@@ -443,9 +442,11 @@ start<BoardState>({ items: [] }, (incoming, request) => {
                 {requestedId => (
                   <row flexWrap={true}>
                     <Action id="board-last-request" compact onClick={() => {
-                      if (!currentBinding(key)) return;
+                      const binding = currentBinding(key);
                       const entry = previousRequest();
-                      if (entry?.id === requestedId) choose(entry);
+                      if (!binding || entry?.id !== requestedId) return;
+                      if (binding.cursor) windowRequest({kind: "return_previous", id: requestedId}, binding.cursor);
+                      else choose(entry);
                     }}>Return to last save request</Action>
                   </row>
                 )}

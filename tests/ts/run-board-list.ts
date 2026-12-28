@@ -55,6 +55,77 @@ assert.throws(()=>project(removed,{kind:"refresh"},{...context,articles:[{id:id(
 assert.throws(()=>model.project(document,{context,intent:{kind:"refresh"}},"vm-2"));
 assert.deepEqual(document,original,"view operations never mutate durable documents");
 
+// Returning to the last save request is distinct from clicking a visible row.
+{
+  const saved = new BoardList();
+  const articles = Array.from({length: 12}, (_, index) => ({
+    id: id(index), title: index % 2 ? "Memo" : "Report",
+  }));
+  let doc: BoardDocument = {version: 2, entries: articles.map(({id}) => ({kind: "article", id}))};
+  const display = {...context, articles};
+  const show = (intent: BoardListIntent) => saved.project(doc, {context: display, intent}, "saved");
+  let result = show({kind: "refresh", focus: id(10)});
+  let sequence = 0;
+  function decline(target = id(10), cursor = result.cursor, order = ++sequence) {
+    const before = result;
+    result = show({kind: "return_previous", id: target, cursor, sequence: order});
+    assert.equal(result.accepted, false);
+    assert.equal(result.stale, true);
+    assert.deepEqual(result.cursor, before.cursor);
+    assert.equal(result.selected?.id, before.selected?.id);
+    assert.equal(result.offset, before.offset);
+  }
+  result = show({kind: "use", action: "save", id: id(10), cursor: result.cursor, sequence: ++sequence});
+  const oldCursor = result.cursor;
+  result = show({kind: "query", query: "Report", cursor: result.cursor, sequence: ++sequence});
+  result = show({kind: "select", id: id(0), cursor: result.cursor, sequence: ++sequence});
+  assert.throws(() => show({kind: "select", id: id(10), cursor: result.cursor, sequence: ++sequence}), /no longer on this page/);
+  decline(id(8));
+  const beforeStale = result.sequence;
+  decline(id(10), oldCursor);
+  assert.equal(result.sequence, beforeStale, "an expired cursor cannot consume a new sequence");
+  decline(id(10), result.cursor, result.sequence);
+  result = show({kind: "query", query: "Memo", cursor: result.cursor, sequence: ++sequence});
+  assert.equal(result.previous, undefined);
+  decline();
+  result = show({kind: "query", query: "Report", cursor: result.cursor, sequence: ++sequence});
+  display.canSave = false;
+  result = show({kind: "refresh"});
+  decline();
+  display.canSave = true;
+  result = show({kind: "refresh"});
+  result = show({kind: "query", query: "", cursor: result.cursor, sequence: ++sequence});
+  display.articles = articles.filter(article => article.id !== id(10));
+  result = show({kind: "refresh"});
+  decline();
+  display.articles = articles;
+  result = show({kind: "refresh"});
+  result = show({kind: "query", query: "Report", cursor: result.cursor, sequence: ++sequence});
+  result = show({kind: "return_previous", id: id(10), cursor: result.cursor, sequence: ++sequence});
+  assert.equal(result.accepted, true);
+  assert.equal(result.query, "Report");
+  assert.equal(result.offset, 4, "locate in filtered matches, not the unfiltered collection");
+  assert.deepEqual(result.items.map(row => row.id), [id(8), id(10)]);
+  assert.equal(result.selected?.id, id(10));
+  decline();
+  result = show({kind: "select", id: id(8), cursor: result.cursor, sequence: ++sequence});
+  result = show({kind: "use", action: "save", id: id(8), cursor: result.cursor, sequence: ++sequence});
+  result = show({kind: "select", id: id(10), cursor: result.cursor, sequence: ++sequence});
+  result = show({kind: "page", delta: -1, cursor: result.cursor, sequence: ++sequence});
+  result = show({kind: "select", id: id(0), cursor: result.cursor, sequence: ++sequence});
+  assert.equal(result.previous?.id, id(8));
+  decline(id(10));
+  const complete = doc;
+  doc = {version: 2, entries: doc.entries.filter(entry => entry.id !== id(8))};
+  display.articles = articles.filter(article => article.id !== id(8));
+  result = show({kind: "refresh"});
+  decline(id(8));
+  doc = complete;
+  display.articles = articles;
+  result = show({kind: "refresh"});
+  decline(id(8));
+}
+
 // A second writer can remove an earlier row before Board publishes its own removal.
 {
   const filtered = new BoardList();
@@ -112,6 +183,16 @@ assert.equal(page.selected?.kind,"excerpt","same digest namespaces remain indepe
 const before=page.cursor;
 page=list.project(mixed,{context:{...display,canSave:false,readableExcerpts:[]},intent:{kind:"use",cursor:before,sequence:3,id:"excerpt:"+id(0),action:"save"}},"mix");
 assert.equal(page.accepted,false);assert.equal(page.selected?.canRead,false);assert.equal(page.matched,0,"withdrawn source titles do not leak through match counts");
+// The article return shortcut never accepts an excerpt, even with the same digest.
+page = list.project(mixed, {context: display, intent: {kind: "refresh"}}, "mix");
+page = list.project(mixed, {context: display, intent: {kind: "use", id: "excerpt:" + id(0),
+  cursor: page.cursor, sequence: 4, action: "save"}}, "mix");
+assert.equal(page.accepted, true);
+page = list.project(mixed, {context: display, intent: {kind: "refresh", focus: id(0)}}, "mix");
+page = list.project(mixed, {context: display, intent: {kind: "return_previous",
+  id: "excerpt:" + id(0), cursor: page.cursor, sequence: 5}}, "mix");
+assert.equal(page.accepted, false);
+assert.equal(page.selected?.kind, "article");
 console.log("PASS Board application list: legal >120KiB metadata, bounded global filtering/pages, stable zero digest, mixed IDs, removal fallback, stale view/data/VM requests and unchanged storage");
 const {BoardDocumentTransport}=await import("../../apps/foundation/board-document-transport.ts");
 const transport=new BoardDocumentTransport(new BoardList());
