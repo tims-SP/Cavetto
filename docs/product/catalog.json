@@ -17114,11 +17114,12 @@
             "verification": {
               "scope": "Linux",
               "level": "runtime",
-              "result": "Xvfb 和嵌套 Sway 实窗输入、软件合成与恢复",
+              "result": "Xvfb 和嵌套 Sway 实窗输入、软件合成与恢复，X11 内容模糊切换和超限降级",
               "evidence": [
                 "docs/evidence/rune-linux-2026-12-19/effects/cpu.json",
                 "docs/evidence/rune-linux-2026-12-19/wayland-inherited/summary.json",
-                "docs/evidence/rune-linux-2026-12-19/installation-0344/isolation.json"
+                "docs/evidence/rune-linux-2026-12-19/installation-0344/isolation.json",
+                "docs/evidence/rune-linux-2026-12-28/cpu-blur/summary.json"
               ]
             }
           },
@@ -17139,11 +17140,12 @@
             "verification": {
               "scope": "Web Preview",
               "level": "runtime",
-              "result": "Chromium 绘制、特效与滚动",
+              "result": "Chromium 绘制、特效与滚动，Chromium、Firefox 和 WebKit 的 CPU 内容模糊切换、降级提示与恢复",
               "evidence": [
                 "docs/evidence/rune-web-2026-12-19/effects-final.json",
                 "docs/evidence/rune-web-2026-12-19/effects-scroll.json",
-                "docs/evidence/rune-web-2026-12-19/video-responsive/report.json"
+                "docs/evidence/rune-web-2026-12-19/video-responsive/report.json",
+                "docs/evidence/rune-linux-2026-12-28/cpu-blur/summary.json"
               ]
             }
           }
@@ -18469,15 +18471,16 @@
         "platforms": "Linux, Web Preview",
         "priority": "P0",
         "dependencies": [],
-        "status": "部分完成",
+        "status": "已验证",
         "requirement": "只用 Rune 公开合成接口处理隔离图层，统计以实际路径为准",
         "acceptance": "同一区域像素与对照组不同，兄弟背景不受影响，动态切换不重复模糊。无法支持时明确降级，不计为效果通过",
         "evidence": [
           "9ae25ded、81c78a82 Chromium CPU · content=0、omitted=1、backdrop=1、group=3。上游 CPU 未实现一般图层模糊。",
-          "2685fd8、11427a6 · CPU 隔离层含半径与像素预算。Chromium 390beef4 和 X11 92867ac7 实测内容模糊近 78.67、远 224，背板近 94.33、远 223。修复继承计数 5→3，重跑 Chromium。L4 直连 57 项通过。"
+          "2685fd8、11427a6 · CPU 隔离层含半径与像素预算。Chromium 390beef4 和 X11 92867ac7 实测内容模糊近 78.67、远 224，背板近 94.33、远 223。修复继承计数 5→3，重跑 Chromium。L4 直连 57 项通过。",
+          "09b4e11c · docs/evidence/rune-linux-2026-12-28/cpu-blur/summary.json。Linux X11 与 Web Preview 的 Chromium、Firefox、WebKit 同版 36 帧及 6 张提示图。两轮开关、换色后样本和三个对照区逐像素一致。半径 65 明示遗漏一层，恢复到 6 后遗漏归零，超限帧只计降级。"
         ],
         "limits": "仅支持可附加隔离层的非滚动容器等节点。离屏、编辑器或超预算会明确报告未完成。软件 Vulkan 不代表物理 GPU。",
-        "next": "补重复显示、嵌套透明、GPU 切换、超预算、异常尺寸和多设备窗口测试。",
+        "next": "继续跟踪多层像素总预算、嵌套透明、异常尺寸、物理 GPU 切换和多设备窗口。",
         "decisions": [
           "render",
           "motion"

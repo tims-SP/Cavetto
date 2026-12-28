@@ -45,10 +45,10 @@ video.playback@1 统一授权字节读取、解复用、解码、微秒时间戳
 | --- | --- | --- | --- | --- |
 | Windows | 使用 Rune 原生窗口 | Win32 消息循环和 Rune 图形设备，按显示器更新物理像素比例 | 待验证 | 窗口、混合 DPI、设备丢失、远程桌面和实际绘制、混合 DPI 的宽高比和动画原点 |
 | macOS | 使用 Rune 原生窗口 | AppKit 主线程、Metal 和屏幕比例变化 | 待验证 | Retina、外接屏、窗口合成和恢复、Retina 下视频槽和动效定位 |
-| Linux | 使用 Rune 桌面宿主 | X11、Wayland 和现有 CPU 或 GPU 绘制路径 | Linux 验证 · Xvfb 和嵌套 Sway 实窗输入、软件合成与恢复 [记录 1](../../docs/evidence/rune-linux-2026-12-19/effects/cpu.json) [记录 2](../../docs/evidence/rune-linux-2026-12-19/wayland-inherited/summary.json) [记录 3](../../docs/evidence/rune-linux-2026-12-19/installation-0344/isolation.json) | 物理多显示器、驱动切换、退化与长稳、多 DPI 动态变宽媒体槽与动效定位 |
+| Linux | 使用 Rune 桌面宿主 | X11、Wayland 和现有 CPU 或 GPU 绘制路径 | Linux 验证 · Xvfb 和嵌套 Sway 实窗输入、软件合成与恢复，X11 内容模糊切换和超限降级 [记录 1](../../docs/evidence/rune-linux-2026-12-19/effects/cpu.json) [记录 2](../../docs/evidence/rune-linux-2026-12-19/wayland-inherited/summary.json) [记录 3](../../docs/evidence/rune-linux-2026-12-19/installation-0344/isolation.json) [记录 4](../../docs/evidence/rune-linux-2026-12-28/cpu-blur/summary.json) | 物理多显示器、驱动切换、退化与长稳、多 DPI 动态变宽媒体槽与动效定位 |
 | Android | 复用 Scene 和原生视图生命周期 | Activity、原生窗口、前后台 Surface 重建 | 待验证 | 真机窗口重建、横竖屏、低内存和帧时间、旋转后媒体尺寸与动画落点 |
 | iOS | 复用同一场景提交和回执 | UIKit 场景、Metal 图层、主线程刷新 | 待验证 | 安全区、多窗口、挂起和恢复、安全区变化后的比例和动画定位 |
-| Web | WASM 公开绘制接口接浏览器页面 | Canvas、设备像素比、Worker 提交和浏览器帧回调 | Web Preview 验证 · Chromium 绘制、特效与滚动 [记录 1](../../docs/evidence/rune-web-2026-12-19/effects-final.json) [记录 2](../../docs/evidence/rune-web-2026-12-19/effects-scroll.json) [记录 3](../../docs/evidence/rune-web-2026-12-19/video-responsive/report.json) | 正式静态产品、丢失上下文、Safari 和 Firefox、重载和滚动时动效原点 |
+| Web | WASM 公开绘制接口接浏览器页面 | Canvas、设备像素比、Worker 提交和浏览器帧回调 | Web Preview 验证 · Chromium 绘制、特效与滚动，Chromium、Firefox 和 WebKit 的 CPU 内容模糊切换、降级提示与恢复 [记录 1](../../docs/evidence/rune-web-2026-12-19/effects-final.json) [记录 2](../../docs/evidence/rune-web-2026-12-19/effects-scroll.json) [记录 3](../../docs/evidence/rune-web-2026-12-19/video-responsive/report.json) [记录 4](../../docs/evidence/rune-linux-2026-12-28/cpu-blur/summary.json) | 正式静态产品、丢失上下文、Safari 和 Firefox、重载和滚动时动效原点 |
 
 ### 文本、焦点、输入与无障碍
 
