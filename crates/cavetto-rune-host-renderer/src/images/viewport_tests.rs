@@ -282,6 +282,80 @@ fn a_full_batch_of_bad_visible_sources_cannot_block_a_later_raster() {
 }
 
 #[test]
+fn overflow_skips_images_that_cannot_fit_the_released_pixel_budget() {
+    let side = 512;
+    let first = 3;
+    let large = first + (MAX_PIXELS * 2) / (side * side);
+    let target = large + MAX_IMAGES as u64;
+    let mut scene = gallery((target - first + 1) as usize, 2);
+    let resident = row_source(0, side as u32);
+    let oversized = row_source(1, side as u32 + 1);
+    let changes = (first..target)
+        .map(|id| {
+            let uri = if id < large { &resident } else { &oversized };
+            json!(["attr", id, "src", uri])
+        })
+        .collect::<Vec<_>>();
+    scene.apply_batch(&changes).unwrap();
+    let row = |id| scene.node(id).unwrap();
+    let mut images = Images::new(Arc::new(|| {}));
+    for id in first..large {
+        assert!(images.get(&scene, row(id)).is_some());
+    }
+    images.settle_offscreen();
+    assert!(images.completed());
+    assert!(images.get(&scene, row(target)).is_none());
+    images.drawn(&scene, first + 1..=target);
+    assert!(images.completed());
+    assert!(images.get(&scene, row(large)).is_none());
+    let (image, _) = images
+        .get(&scene, row(target))
+        .expect("small visible image fits");
+    assert_eq!(image.wait().unwrap(), [2, 2]);
+    assert!(images.completed());
+    images.drawn(&scene, first + 1..=target);
+    assert!(!images.completed());
+    assert_eq!(
+        images
+            .entries
+            .borrow()
+            .values()
+            .map(|e| e.pixels)
+            .sum::<u64>(),
+        MAX_PIXELS * 2 - side * side + 4
+    );
+}
+
+#[test]
+fn a_full_visible_cache_does_not_reserve_another_overflow_batch() {
+    let first = 3;
+    let next = first + MAX_IMAGES as u64;
+    let scene = gallery(2 * MAX_IMAGES + 2, 2);
+    let row = |id| scene.node(id).unwrap();
+    let mut images = Images::new(Arc::new(|| {}));
+    for id in first..next {
+        assert!(images.get(&scene, row(id)).is_some());
+    }
+    images.settle_offscreen();
+    assert!(images.completed());
+    assert!(images.get(&scene, row(next)).is_none());
+    images.drawn(&scene, first + 1..=next);
+    assert!(images.completed());
+    assert!(images.get(&scene, row(next)).is_some());
+    images.settle_offscreen();
+    assert!(images.completed());
+    assert!(!images.priority.borrow().is_empty());
+
+    // All the misses precede the residents in the layout iteration.
+    let visible = (next + 1..=next + MAX_IMAGES as u64 + 1).chain(first + 1..=next);
+    for _ in 0..2 {
+        images.drawn(&scene, visible.clone());
+        assert!(!images.completed(), "all resident slots are still visible");
+        assert!(images.priority.borrow().is_empty());
+    }
+}
+
+#[test]
 fn pixel_pressure_reclaims_only_the_hidden_reservation() {
     let side = 512;
     let count = (MAX_PIXELS * 2) / (u64::from(side) * u64::from(side));

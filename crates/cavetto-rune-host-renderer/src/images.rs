@@ -31,8 +31,13 @@ struct Raster {
 }
 
 fn decode_uri(uri: &str) -> Option<Raster> {
+    decode_with_budget(uri, MAX_BYTES)
+}
+
+fn decode_with_budget(uri: &str, bytes: usize) -> Option<Raster> {
     let (meta, body) = uri.trim().strip_prefix("data:image/")?.split_once(',')?;
-    if body.len() > MAX_BYTES.div_ceil(3) * 4 {
+    let limit = MAX_BYTES.min(bytes);
+    if body.len() > limit.div_ceil(3) * 4 {
         return None;
     }
     let expected = match meta {
@@ -45,6 +50,9 @@ fn decode_uri(uri: &str) -> Option<Raster> {
         _ => return None,
     };
     let encoded = STANDARD.decode(body).ok()?;
+    if encoded.len() > limit {
+        return None;
+    }
     let (info, format) = probe_raster_with_format(&encoded, LIMITS).ok()?;
     (format == expected).then_some(Raster {
         encoded,
@@ -163,9 +171,10 @@ impl Images {
         }
         let prefix = format!("cvt-{}-", rt.state.generation);
         let viewport = rt.viewport();
-        let ids = rt.elements().into_iter().filter_map(|el| {
-            super::painted_rect(&el, viewport)?;
-            super::scene_id(&el, &prefix)
+        let elements = rt.elements();
+        let ids = elements.iter().filter_map(|el| {
+            super::painted_rect(el, viewport)?;
+            super::scene_id(el, &prefix)
         });
         images.drawn(&rt.state.scene, ids);
         images.retry.take()
@@ -174,37 +183,17 @@ impl Images {
     /// Use the completed layout, so arriving rows never displace a later
     /// sibling that is still in the viewport. Only overloaded views pay for
     /// this scan, and only actual image IDs may reserve a slot.
-    pub(super) fn drawn(&self, scene: &Scene, visible: impl Iterator<Item = u64>) {
+    pub(super) fn drawn(&self, scene: &Scene, visible: impl Iterator<Item = u64> + Clone) {
         if !self.constrained.get() {
             return;
         }
         let mut entries = self.entries.borrow_mut();
         let mut keep = BTreeSet::new();
         let mut missing = BTreeSet::new();
-        let mut overflow = false;
-        let can_load = |&id: &u64| {
-            scene
-                .node(id)
-                .is_some_and(|n| decode_uri(source(n)).is_some())
-        };
-        for id in visible {
+        for id in visible.clone() {
             if entries.contains_key(&id) {
                 keep.insert(id);
-                continue;
-            }
-            if overflow && missing.len() == MAX_IMAGES || !is_image(scene, id) {
-                continue;
-            }
-            if missing.len() == MAX_IMAGES && !missing.contains(&id) {
-                if keep.len() == entries.len() && self.priority.borrow().is_empty() {
-                    return;
-                }
-                // Only an overflowing visible batch needs header probes.
-                // A negative entry must never reserve the last raster slot.
-                missing.retain(can_load);
-                overflow = true;
-            }
-            if missing.len() < MAX_IMAGES && (!overflow || can_load(&id)) {
+            } else if missing.len() < MAX_IMAGES && is_image(scene, id) {
                 missing.insert(id);
             }
         }
@@ -224,7 +213,51 @@ impl Images {
         // A frame at the hard limit must settle, even if its visible images
         // alone exceed that limit. Retry after releasing actual residents or
         // changing the batch of missing rows on a fast scroll reversal.
-        if !can_release && (priority.is_empty() || *priority == missing) {
+        if !can_release && priority.is_empty() {
+            return;
+        }
+        // Count all visible residents before probing overflow.
+        // Negative entries can yield their slots to valid visible images.
+        let slots = MAX_IMAGES - entries.values().filter(|e| e.raster.is_some()).count();
+        if slots == 0 {
+            priority.clear();
+            self.retry.set(false);
+            return;
+        }
+        if missing.len() == MAX_IMAGES {
+            // The bounded prefix can consist entirely of oversized sources.
+            // Revisit only this layout, stopping as soon as its budget is full.
+            let mut bytes = MAX_BYTES * 2 - entries.values().map(|e| e.bytes).sum::<usize>();
+            let mut pixels = MAX_PIXELS * 2 - entries.values().map(|e| e.pixels).sum::<u64>();
+            missing.clear();
+            for id in visible {
+                if missing.len() == slots || bytes == 0 || pixels == 0 {
+                    break;
+                }
+                if keep.contains(&id) || missing.contains(&id) || !is_image(scene, id) {
+                    continue;
+                }
+                let Some(raster) = scene
+                    .node(id)
+                    .and_then(|node| decode_with_budget(source(node), bytes))
+                else {
+                    continue;
+                };
+                let [w, h] = raster.size;
+                let cost = u64::from(w) * u64::from(h);
+                if cost <= pixels {
+                    missing.insert(id);
+                    bytes -= raster.encoded.len();
+                    pixels -= cost;
+                }
+            }
+            if missing.is_empty() {
+                priority.clear();
+                self.retry.set(false);
+                return;
+            }
+        }
+        if !can_release && *priority == missing {
             return;
         }
         *priority = missing;
