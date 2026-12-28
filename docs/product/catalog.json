@@ -17959,7 +17959,7 @@
         "platforms": "Web Preview",
         "priority": "P0",
         "dependencies": [],
-        "status": "部分完成",
+        "status": "已验证",
         "requirement": "原子替换 Shell，保护 Provider 及权限，拒绝未知清理范围",
         "acceptance": "OPFS/IndexedDB、切换重启、错误和撤权场景实测",
         "evidence": [
@@ -17971,10 +17971,11 @@
           "e0c43094 · sdk-0426/web.json，Chromium 实测刷新和 5 次热更新，等待旧 Worker 退出并核对唯一新对象及代次。",
           "6023c3d4 的运行时源码 · Chromium 156.0.8078.79 执行 crates/cavetto-spidermonkey/tests/browser.py chromium。Solid 与 Redux 的独立 Worker 均从 Light Mode 切到 Dark Mode，修订 1→2。该测试不含 Rune 画面与 OS 输入。",
           "docs/evidence/rune-linux-2026-12-20/ime/web/summary.json · 与原生共用 SDK、CLI 和 rev-291ccaa84ccb。Chromium 156、Fcitx5 GTK 3 候选窗口、提交、取消、撤销重做、保存及 HUD 重载后恢复通过。截图未确认预编辑拼音可见。Chromium 的 XIM 前端在纯 HTML 对照也出现夹杂字母。",
-          "7e1a258e · Chromium 156、Firefox 153、WebKit 26.5 实跑 Settings，Solid 和 Redux 都从浅色切换到深色。改动源码后保持原清单，三浏览器均以预期诊断退出，无场景输出。WebKit 最初缺运行库，在隔离目录补齐后复测。实际 Web Worker 的 4 个构建也分别在 Node 拒绝错源。见 docs/evidence/rune-linux-2026-12-20/worker-startup/settings-browsers.json。"
+          "7e1a258e · Chromium 156、Firefox 153、WebKit 26.5 实跑 Settings，Solid 和 Redux 都从浅色切换到深色。改动源码后保持原清单，三浏览器均以预期诊断退出，无场景输出。WebKit 最初缺运行库，在隔离目录补齐后复测。实际 Web Worker 的 4 个构建也分别在 Node 拒绝错源。见 docs/evidence/rune-linux-2026-12-20/worker-startup/settings-browsers.json。",
+          "19d9f7a9 · docs/evidence/rune-linux-2026-12-28/worker/README.md 和 docs/evidence/rune-linux-2026-12-28/workspace-recovery/README.md。Chromium 预览实测分配前拒绝、候选启动后写冲突回滚、原八个 Worker 留存及重试，三次布局替换均保留七个原对象。OPFS 和 IndexedDB 各三次启动、共 157 次真实点击。错误清理范围被拒绝。Chromium 和 Firefox 的存储与撤权回归通过。"
         ],
-        "limits": "仅限 Chromium CPU 路径。硬件图形、WebKit 与发布环境仍待验。",
-        "next": "核对预编辑文字、独立应用、浏览器 GPU 和设备恢复。",
+        "limits": "仅计本机 Chromium CPU 的 Web Preview 主流程及浏览器适配器的双存储检查。Firefox 仅测适配器。当前 WebKit 无 OPFS，正式套件未通过。未覆盖跨切换持续按压、硬件 GPU、设备恢复或全部 Provider 身份。",
+        "next": "复查高负载键盘时序、预编辑文本、独立应用、设备恢复和可用 OPFS 的 WebKit。",
         "decisions": [
           "runtime",
           "debug"
@@ -18089,7 +18090,8 @@
           "136f1d37 · 088a2794 的 506 项 Python 测试中 X11 会话测试读到了空的 PID 文件。延迟写入复现后改为原子替换，同样的延迟探针通过，4 项进程管理测试连续 3 轮通过。",
           "d382c7c5 · 当前完整验收用 v4。独立反例检查拒绝交换前后图、单像素噪声、菜单残留、错误截图宿主、类型、尺寸及包摘要不一致。v2 和 v3 仅限历史复核。",
           "7d4e5723 · Web 预览和静态包会在装配时校验 Worker 的 WebAssembly 模块以及 _start 函数与 memory 导出。截断、空模块或错误导出会被拒绝，离线回归保留不带 Worker 的原有入口。",
-          "90ab7622 · docs/evidence/rune-linux-2026-12-28/dual-release/README.md。Linux 和 Web Preview 的同版交互包各自解包、启动并完成设置应用真实点击。保留早先失败，同版全平台干净 CI 待验。"
+          "90ab7622 · docs/evidence/rune-linux-2026-12-28/dual-release/README.md。Linux 和 Web Preview 的同版交互包各自解包、启动并完成设置应用真实点击。保留早先失败，同版全平台干净 CI 待验。",
+          "78540bd4、19d9f7a9 · docs/evidence/rune-linux-2026-12-28/standard-pair/README.md。安装实际测试 SDK 后，Linux 和 Chromium 各三种标准测项，100 个动作无丢弃，81 组件契约与 37 个反例通过。来源缺失时 CI 模式正确拒绝；没有同一提交的正式运行号，保留验收失败。"
         ],
         "limits": "本地复测仅归属实际运行的入口。需要相同修订的干净 CI 与双端归档，仍需独立产品验收。",
         "next": "保留主机输出分组，补发行环境、跨平台与性能验收。",
@@ -18147,10 +18149,11 @@
           "3d03900 · 同源排序保持文章，重复 ID 或正文变化阻止误收藏。开发宿主撤销私有存储后隐藏内容，等待写入时取消并保留前次回执。",
           "9edd07ab · 审查复现 [a,b,a] 时打开首篇无效。读取、恢复、翻页和标题列表共用唯一标识序列，全部歧义显示空态。重新构建的 TS 场景及类型检查通过，未打入 0344。",
           "0fed881d · docs/evidence/rune-linux-2026-12-28/storage-control/access.json。Linux 6 项宿主测试通过，含显式启用的两项发布配置场景。storage.app 重授能唤醒空闲队列，Reader 和 Board 恢复原页及独立选择。已退役的唤醒器不能通知新队列。",
-          "b561921a · 同一报告记录 3 项发布配置 Solid 应用回归。Apps 等待宿主确认，Reader 与 Board 原位恢复，Home 恢复后旧重置确认失效。"
+          "b561921a · 同一报告记录 3 项发布配置 Solid 应用回归。Apps 等待宿主确认，Reader 与 Board 原位恢复，Home 恢复后旧重置确认失效。",
+          "c11ae840 · docs/evidence/rune-linux-2026-12-28/workspace-recovery/README.md。实际 Web 点击切换五个工作台入口，恢复第二篇文章与原书签。损坏旧收藏和无效摘录不再终止应用，放回有效索引后可重试。Linux XTEST 两组 56 次点击覆盖断开、恢复与选中位置。"
         ],
         "limits": "PR 原型与单元测试均不能代替集成。",
-        "next": "在真实 Linux 与 Web 窗口联验 Reader 升级、多应用切换和重启后的授权恢复。",
+        "next": "在同一发行包上补测 Reader 升级后授权、独立业务页和多应用切换。复查压力下搜索键盘操作及其余四端。",
         "decisions": [
           "workspace"
         ]
@@ -18527,7 +18530,8 @@
           "f7988db · 签名应用升级、回退、保留数据重装均未恢复已撤授权。RPC 代点被拒，XTEST 逐项确认后保存。",
           "fabf6ef · 5 个 Linux 窗口核对真实手势、RPC 拒绝、二次确认、升级与撤权。",
           "ce2afa1 · 终止所拥有的 Wayland 合成器后出现明确诊断，重启读回文件内容与摘要。",
-          "38534cf7 · docs/evidence/rune-linux-2026-12-28/portable-upgrade/release.json 的 wayland 记录。安装后的应用在合成器断开时给出窗口异常诊断并退出，重启后独立读回 193 字节，摘要与断开前相同。"
+          "38534cf7 · docs/evidence/rune-linux-2026-12-28/portable-upgrade/release.json 的 wayland 记录。安装后的应用在合成器断开时给出窗口异常诊断并退出，重启后独立读回 193 字节，摘要与断开前相同。",
+          "19d9f7a9 · docs/evidence/rune-linux-2026-12-28/workspace-recovery/README.md。此前同套 Linux 和 Web Preview 发行应用的签名试用失败回滚与重装通过。首帧版本 1、1、2、1、2，重装后授权代次更新，故障保存回执依次为 recovered、unknown 和 conflict。移动升级仍待实测。"
         ],
         "limits": "Linux 使用隔离合成器，未核验物理显示及移动端升级。",
         "next": "在 Android 和 iOS 分别验收升级隔离、撤权与重启恢复。",
@@ -18549,7 +18553,8 @@
         "requirement": "调试、帧观测、录制回放、平台源及发布校验。",
         "acceptance": "实际 Linux 与 Worker 调试，热替换可定位到源码，发布端无调试后门，其他平台逐一验收。",
         "evidence": [
-          "4108b5b9 / e0c43094 · 核对两个 Cargo.lock 的本地适配器、mozjs 和 mozjs_sys。SDK 0426 同源日历实测 Linux 原生与 Chromium Preview 的 Rune、JavaScript-C153.9.0、调试包与源码映射。"
+          "4108b5b9 / e0c43094 · 核对两个 Cargo.lock 的本地适配器、mozjs 和 mozjs_sys。SDK 0426 同源日历实测 Linux 原生与 Chromium Preview 的 Rune、JavaScript-C153.9.0、调试包与源码映射。",
+          "dda6c9c9、19d9f7a9 · docs/evidence/rune-linux-2026-12-28/standard-pair/README.md。Chromium 全部三组校验运行后端、Rune 与 Worker，Solid 和 Redux 热加载达到 gen-3，Solid 校验 DB5 重载保持和 fetch 网关。保留其他平台、源码映射和发行裁剪边界。"
         ],
         "limits": "部分真机不可用。",
         "next": "复验移动端、Windows、macOS 调试器和正式包隔离。Web Preview 仅验 Worker 与源码映射，未验 WASI 暂停栈。",
@@ -19039,7 +19044,8 @@
           "38534cf7 · docs/evidence/rune-linux-2026-12-28/save/README.md。Linux 便携包安装后取消排队保存，重启无残留文件，重新保存并独立读回。等长改写、移出、同名冲突及恢复后，Files 显示当前核验状态，Activity 保留原任务结果。",
           "37e72e4a · docs/evidence/rune-web-2026-12-28/receipt-theme/comparison.json。Chromium 组合站点实测深色明细文字对比度从 1.10∶1 提升到 15.57∶1，深浅主题的回执字段位置和读回内容一致。",
           "85106fcb 驱动、6530d4f0 套件 · docs/evidence/rune-linux-2026-12-28/save/revocation/README.md。Linux 开发窗口两轮实测在写入排队时撤权。写锁释放前自动取消，重开保留第一篇回执，禁用操作不产生任务。重新授权并再次选址后才保存第二篇。",
-          "d62cb2e7 · docs/evidence/rune-linux-2026-12-28/save/theme/README.md。Linux 便携包中深色保存成功和冲突状态的对比度均由 1.10∶1 提至 15.57∶1。保留误点同名入口的首次失败和原期限。"
+          "d62cb2e7 · docs/evidence/rune-linux-2026-12-28/save/theme/README.md。Linux 便携包中深色保存成功和冲突状态的对比度均由 1.10∶1 提至 15.57∶1。保留误点同名入口的首次失败和原期限。",
+          "19d9f7a9 · docs/evidence/rune-linux-2026-12-28/workspace-recovery/README.md。Linux 等待锁、重接、取消和重试均通过，取消时写入 0 字节，重试完成 79 字节。Web 作独立对照。保留同发行包授权和远端存储缺口。"
         ],
         "limits": "Linux 已在开发套件上测排队中撤权，在便携包上测完整回执和深色状态。尚未用同一发行包验完全部权限场景。Web 对照仅覆盖呈现。",
         "next": "使用同一发行包补验撤权、拒绝后的取消与重启，并复核远程存储冲突和重试。",
@@ -19221,7 +19227,7 @@
         "platforms": "Linux, Web Preview",
         "priority": "P1",
         "dependencies": [],
-        "status": "部分完成",
+        "status": "已验证",
         "requirement": "同一 Solid 编译器、公开导出、声明、内容摘要、source map",
         "acceptance": "空目录安装打包 SDK，初始化、类型检查、构建，失败不覆盖项目",
         "evidence": [
@@ -19235,10 +19241,11 @@
           "8afb7b7d · 0404 解包后 40 项内容校验通过，38 个运行与 SDK 文件与实测一致。6e788f46、5a626632 拒绝缺默认初始化、错误 URL 和未知导入。Linux 与 Chromium 的新笔记工程均通过，中文摘录项目同目录原生和 Web 操作与双构建摘要通过。见 docs/evidence/rune-linux-2026-12-19.md。",
           "0411 开发包 · 复用已验证的 Linux 工具及 V14 WASM，在仓库根目录重新打包 SDK 和平台脚本。解包校验、同一工程的中文摘录操作、Chromium 项目完整回归通过。参见 docs/evidence/rune-linux-2026-12-19/sdk-0411。无缓存依赖安装未验。",
           "本地 Linux 开发套件解包核对 41 项。公开 SDK 阅读计划示例在仓库外同一工程的 Linux Xvfb 和 Chromium Web Preview 运行，调试包 bdbb3def24e1、引擎 JavaScript-C153.9.0。三处源码双向映射、选择跨年、闰日与四张图表像素复核通过。见 docs/evidence/rune-linux-2026-12-20/calendar。使用 npm 缓存，未计入正式安装分发。",
-          "8a5c5514 · 原计划新增独立启动文件使旧开发包预检失败，已撤回该文件依赖。新生成的 0.1.0 SDK 搭配旧版开发包通过 Chromium 输入、保存、重载及读回。"
+          "8a5c5514 · 原计划新增独立启动文件使旧开发包预检失败，已撤回该文件依赖。新生成的 0.1.0 SDK 搭配旧版开发包通过 Chromium 输入、保存、重载及读回。",
+          "e01109dc · docs/evidence/rune-linux-2026-12-28/sdk-init/README.md。用 0.1.0 包在两个仓库外空目录完成安装、初始化、严格类型检查和两种构建，核对 37 个包文件。八个失败输入保护原项目与构建输出，保留首次缓存未命中及补齐后的复测。结合此前同一项目的 Linux 窗口和 Chromium 预览记录。"
         ],
-        "limits": "发布到外部 npm 未授权",
-        "next": "同一发布提交重建双宿主，复测无缓存首次安装、调试会话切换、签名安装授权和受控分发。",
+        "limits": "打包和空目录安装在 Linux x64 使用离线依赖缓存。Web Preview 宿主实测沿用已登记的公开项目样本。尚未从公网冷缓存复跑，未向外部 npm 发布。",
+        "next": "新发布提交重新执行无缓存安装与双端项目启动，复核调试会话切换和签名安装授权。",
         "decisions": [
           "sdk"
         ]
@@ -19252,15 +19259,16 @@
         "platforms": "Linux, Web Preview",
         "priority": "P2",
         "dependencies": [],
-        "status": "部分完成",
+        "status": "已验证",
         "requirement": "补声明和测试公开组件索引，验证能力报告、回放和调试",
         "acceptance": "已安装 SDK 通过类型、控制、观察和错误回执测试",
         "evidence": [
           "d3570cc · 测试客户端 12 个原型方法缺少公开声明，UI Kit 正则检查误报。",
-          "67d302a · CLI 18 项与 Clippy 通过。真实二进制 c65f6bfc 向关闭管道退出 0，写入 /dev/full 报错退出 1，目标不存在回报原因。doctor 已移除旧后端目录检查。"
+          "67d302a · CLI 18 项与 Clippy 通过。真实二进制 c65f6bfc 向关闭管道退出 0，写入 /dev/full 报错退出 1，目标不存在回报原因。doctor 已移除旧后端目录检查。",
+          "786a52ad、c0122519 · docs/evidence/rune-linux-2026-12-28/test-sdk/README.md。已安装 SDK 通过声明、控制、观察和错误回执检查，Linux 两轮各 20 次进程重启。Linux 与 Chromium 各自的 SDK、CLI 和 MCP 同会话对照 27 项，复跑一致，另有两端共 24 项输出冲突、无效入参与重试。Windows 等其他宿主无新增结论。"
         ],
-        "limits": "暂停、源码级调试与离线回放需单独证明",
-        "next": "对齐 Capture、Golden 和 MCP、公开 SDK 的输出失败与来源。",
+        "limits": "只计安装后的公开 SDK 验收。Linux 窗口截图和 Web 画布读回来源分列。重启回放、暂停调试、源码调试、独立 VM 离线回放分别取证。跨接口 Golden 仍需补齐。",
+        "next": "保留历史调试与离线回放决策。在相同样本上继续核对 Golden、CLI、MCP 和已安装 SDK 的来源和输出拒绝。",
         "decisions": [
           "debug",
           "sdk"
