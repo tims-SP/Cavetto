@@ -58,6 +58,13 @@ function ImageCollections(props: {
   const [draft, setDraft] = createSignal("");
   const name = () => draft().trim();
   const canAdd = () => !!name() && !props.names.includes(name()) && props.names.length < 16;
+  let mounted = true;
+  onCleanup(() => { mounted = false; });
+  function change(collection: string, member: boolean) {
+    flush();
+    if (!mounted || (member ? !canAdd() || name() !== collection : !props.names.includes(collection))) return;
+    props.change(collection, member);
+  }
   return (
     <column gap={6} minWidth={0}>
       <Action id="image-collection-edit" compact onClick={() => setOpen(value => !value)}>
@@ -67,13 +74,13 @@ function ImageCollections(props: {
         <Input id="image-collection-name" name="Collection name" theme={theme().name} placeholder="Collection name"
           value={draft()} onInput={value => setDraft(value)} />
         <Action id="image-collection-add" compact disabled={!canAdd()}
-          onClick={() => { if (canAdd()) props.change(name(), true); }}>
+          onClick={() => change(name(), true)}>
           Add to collection
         </Action>
         <For each={props.names}>
           {(name, index) => (
             <Action id={"image-collection-remove-" + index()} compact quiet fullWidth
-              onClick={() => { if (props.names.includes(name)) props.change(name, false); }}>
+              onClick={() => change(name, false)}>
               {"Remove from " + name}
             </Action>
           )}
@@ -220,13 +227,18 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     const target = images.move(step);
     if (target) selectImage(target);
   }
+  // Keep edits on this member even when its collection filter clears.
+  function editTarget(id = displayedId()) {
+    const image = item();
+    if (!image || image.id !== id) return;
+    images.pin(image);
+    return image;
+  }
   function edit(operation: keyof Omit<ImageItem["edits"], "rotation" | "brightness"> |
     "rotate" | "brightness_up" | "brightness_down" | "hidden" | "favorite") {
-    const image = item();
+    const image = editTarget();
     if (!image) return;
     removal().cancel();
-    // Editing the remaining member supersedes a selection outside this collection.
-    images.pin(image);
     request("images_edit", { id: image.id, edit: operation });
   }
   return (
@@ -355,15 +367,14 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
             <Show when={item()?.id} keyed>
               {id => (
                 <ImageTags tags={item()?.tags ?? []} removing={removal().pending()}
-                  toggle={tag => item()?.id === id && request("images_tag", { id, tag })} />
+                  toggle={tag => editTarget(id) && request("images_tag", { id, tag })} />
               )}
             </Show>
             <Show when={state().canOrganizeCollections && item()?.id} keyed>
               {id => (
                 <ImageCollections names={item()?.collections ?? []}
-                  change={(collection, member) => {
-                    if (item()?.id === id) request("images_collection", { id, collection, member });
-                  }} />
+                  change={(collection, member) => editTarget(id)
+                    && request("images_collection", { id, collection, member })} />
               )}
             </Show>
             <RemoveItem id="image" removal={removal} label="Remove image"
