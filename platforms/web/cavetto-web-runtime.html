@@ -522,9 +522,11 @@ function showFailure(error) {
   if (retired || failureShown) return;
   failureShown = true;
   console.error("cavetto-web-runtime fatal error:", error);
+  const hud = document.getElementById("cavetto-preview-hud");
+  const title = hud.inert ? "Preview could not start" : "Preview stopped";
+  hud.inert = true;
+  document.getElementById("cavetto-startup-title").textContent = title;
   panel.hidden = false;
-  document.getElementById("cavetto-preview-hud").inert = true;
-  document.getElementById("cavetto-startup-title").textContent = "Preview could not start";
   document.getElementById("cavetto-startup-status").textContent = error?.message || String(error);
   retry.textContent = "Try again";
 }

@@ -312,6 +312,9 @@ async function openPreview({load, launch} = {}) {
     return elements.get(id);
   }
   const panel = element("cavetto-startup"), retry = new Element();
+  const hud = element("cavetto-preview-hud");
+  hud.inert = true;
+  panel.hidden = false;
   panel.querySelector = selector => { assert.equal(selector, "a"); return retry; };
   const context = vm.createContext({
     window, document: { getElementById: element }, console: { error(...args) { errors.push(args); } },
@@ -332,7 +335,8 @@ async function openPreview({load, launch} = {}) {
   await entry.evaluate();
   await settle();
   return {
-    window, events, timers, errors, retry, status: element("cavetto-startup-status"),
+    window, events, timers, errors, retry, panel, hud,
+    title: element("cavetto-startup-title"), status: element("cavetto-startup-status"),
     click() {
       // An uncancelled click follows the entry's native reload link.
       if (retry.dispatchEvent(new Event("click", {cancelable: true}))) events.push("reload");
@@ -395,6 +399,7 @@ for (const phase of ["missing", "timeout", "launch"]) {
     await settle();
     assert.equal(page.timers.size, 0);
     assert.equal(page.errors.length, 1);
+    assert.equal(page.title.textContent, "Preview could not start");
     assert.match(page.status.textContent, phase === "launch" ? /open runtime/ : /JavaScript modules/);
     assert.equal(page.retry.textContent, "Try again");
     page.click();
@@ -403,6 +408,26 @@ for (const phase of ["missing", "timeout", "launch"]) {
     const fresh = await openPreview();
     assert.deepEqual(fresh.events, ["start"]);
     assert.equal(fresh.errors.length, 0);
+  });
+}
+
+for (const interactive of [false, true]) {
+  test(`Preview disconnect after painting, interactive=${interactive}, offers one retry`, async () => {
+    const pending = Promise.withResolvers();
+    const page = await openPreview({launch: fail => pending.promise.catch(error => { fail(error); throw error; })});
+    page.panel.hidden = true;
+    page.hud.inert = !interactive;
+    pending.reject(Error("Preview controller closed"));
+    await settle();
+    assert.equal(page.title.textContent, interactive ? "Preview stopped" : "Preview could not start");
+    assert.equal(page.status.textContent, "Preview controller closed");
+    assert.equal(page.panel.hidden, false);
+    assert.equal(page.hud.inert, true);
+    assert.equal(page.errors.length, 1);
+    assert.equal(page.retry.textContent, "Try again");
+    page.click();
+    page.click();
+    assert.deepEqual(page.events, ["start", "reload"]);
   });
 }
 
