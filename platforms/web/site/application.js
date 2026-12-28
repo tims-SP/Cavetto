@@ -312,12 +312,16 @@ const resources = {
  * The only application input is Rune's live, revision-bound DOM event.
  * @param {(message:string) => void} warn
  * @param {(message:string) => void} fail
+ * @param {AbortSignal} page
  */
-export async function launch(warn, fail) {
+export async function launch(warn, fail, page) {
   const host = WebAssembly.compileStreaming(asset("/pkg/cavetto_rune_web_host_bg.wasm",
-    AbortSignal.timeout(60000)));
-  [hostModule] = await Promise.all([host, prepareEngine()]);
-  await init({module_or_path:hostModule});
+    AbortSignal.any([page, AbortSignal.timeout(60000)])));
+  const [module] = await Promise.all([host, prepareEngine()]);
+  page.throwIfAborted();
+  await init({module_or_path:module});
+  page.throwIfAborted();
+  hostModule = module;
   if (typeof parse_local_feed !== "function") throw new Error("Static Web Host required");
   if (navigator.platform.startsWith("Linux") && navigator.vendor === "Apple Computer, Inc.") {
     globalThis.RUNE_CPU_GL ??= false;
@@ -329,37 +333,42 @@ export async function launch(warn, fail) {
     let painted = 0;
     let ready = 0;
     let running = false;
-    let stopped = false;
+    const pending = new Map();
     const lifetime = new AbortController();
-    const timeout = setTimeout(() => stop(), 45000);
+    const signal = AbortSignal.any([page, lifetime.signal]);
+    const timeout = setTimeout(stop, 45000);
     function stop() {
-      if (stopped) return;
-      stopped = true;
+      if (lifetime.signal.aborted) return;
       lifetime.abort();
       clearTimeout(timeout);
-      if (running) fail("Cavetto stopped. Reopen the workspace to recover your saved changes.");
-      else reject(new Error("The workspace could not start"));
-      running = false;
+      for (const {input} of pending.values()) input.free();
+      pending.clear();
+      if (!running) reject(new Error("The workspace could not start"));
+      else if (!page.aborted) fail("Cavetto stopped. Reopen the workspace to recover your saved changes.");
     }
     function checkFrame() {
-      if (!stopped && !running && ready > 0 && painted >= ready) {
+      if (!signal.aborted && !running && ready > 0 && painted >= ready) {
         running = true;
         clearTimeout(timeout);
         resolve();
       }
     }
-    window.addEventListener("runepanic", stop);
+    // Keep the writer lock through preparation. An abandoned candidate
+    // fails validation below and the command queue closes it before onerror.
+    page.addEventListener("abort", () => { if (ready) stop(); }, {signal:lifetime.signal});
+    window.addEventListener("runepanic", stop, {signal});
     window.__cavettoWebHostOnFrame = (_seq, revision, visible) => {
+      if (signal.aborted) return;
       if (visible) painted = Number(revision);
       queueMicrotask(() => {
+        if (signal.aborted) return;
         runtime.mediaFrame();
         checkFrame();
       });
     };
-    const pending = new Map();
     let sequence = 0;
     window.__cavettoWebHostOnEvents = (json, input) => {
-      if (!running) {
+      if (!running || signal.aborted) {
         input.free();
         return;
       }
@@ -370,6 +379,7 @@ export async function launch(warn, fail) {
       runtime.postMessage({
         type:"dispatch_events", id, gesture, expiresAt:performance.now() + 10000,
         resolveInput() {
+          signal.throwIfAborted();
           // Only a rejection at the local Scene boundary proves that the
           // application never received this input. Never replay an old hit.
           try {
@@ -381,8 +391,7 @@ export async function launch(warn, fail) {
         },
       });
     };
-    cavetto_web_start(innerWidth, innerHeight, 1n);
-    const confirmBoardShare = boardShareConfirmation(lifetime.signal);
+    const confirmBoardShare = boardShareConfirmation(signal);
     const confirmBoardItemShare = offer => new Promise((resolve, reject) => {
       const hold = signal => new Promise(release => {
         const finish = () => {
@@ -398,25 +407,37 @@ export async function launch(warn, fail) {
         else reject(error);
       });
     });
-    const runtime = new SpiderMonkeyWorker(
-      (batches, reset) => cavetto_web_validate_batches(JSON.stringify(batches), reset),
-      {
-        supported:Array.isArray(frame().mediaSlots),
-        captions:CavettoCaptions,
-        frame:() => ({snapshot:frame(), canvas:canvas()?.getBoundingClientRect()}),
-        report({phase}) {
-          if (navigator.mediaSession) {
-            navigator.mediaSession.playbackState = phase === "playing" ? "playing" :
-              phase === "paused" ? "paused" : "none";
-          }
+    let runtime;
+    try {
+      cavetto_web_start(innerWidth, innerHeight, 1n);
+      if (signal.aborted) return stop();
+      runtime = new SpiderMonkeyWorker(
+        (batches, reset) => {
+          signal.throwIfAborted();
+          return cavetto_web_validate_batches(JSON.stringify(batches), reset);
         },
-      },
-      {...resources, bindHomeFileRead:homeFileReadGate(lifetime.signal),
-        createImageShareAdapter, confirmBoardItemShare,
-        confirmFilesBoardShare:(offer, publish) => confirmBoardShare({...offer, kind:"file-text"}, publish)},
-    );
+        {
+          supported:Array.isArray(frame().mediaSlots),
+          captions:CavettoCaptions,
+          frame:() => signal.aborted ? {} : ({snapshot:frame(), canvas:canvas()?.getBoundingClientRect()}),
+          report({phase}) {
+            if (!signal.aborted && navigator.mediaSession) {
+              navigator.mediaSession.playbackState = phase === "playing" ? "playing" :
+                phase === "paused" ? "paused" : "none";
+            }
+          },
+        },
+        {...resources,
+          open:deadline => resources.open(AbortSignal.any([deadline, signal])),
+          bundle:(name, deadline) => bundle(name, AbortSignal.any([deadline, signal])),
+          bindHomeFileRead:homeFileReadGate(signal),
+          createImageShareAdapter, confirmBoardItemShare,
+          confirmFilesBoardShare:(offer, publish) => confirmBoardShare({...offer, kind:"file-text"}, publish)},
+      );
+    } catch { return stop(); }
     runtime.onerror = stop;
     runtime.onmessage = ({data}) => {
+      if (signal.aborted) return stop();
       if (data.type === "emit") {
         cavetto_web_commit_batch(JSON.stringify(data.batchJson));
       } else if (data.type === "ready") {

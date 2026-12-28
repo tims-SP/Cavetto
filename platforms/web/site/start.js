@@ -161,7 +161,7 @@ async function start() {
     const application = await Promise.race([import("./application.js"), hidden]);
     if (!application || signal.aborted) return;
     // Never release the single-writer lock in the middle of launch.
-    await application.launch(warn, fail);
+    await application.launch(warn, fail, signal);
     if (signal.aborted) return;
     // The host can stop after its first frame but before this continuation.
     if (retry.hasAttribute("hidden")) startup.setAttribute("hidden", "");
