@@ -1,9 +1,10 @@
 // Spec: docs/product/features/FTR-ECO-003-article-save.md. Synthetic model/transport coverage, not GUI evidence.
 import assert from "node:assert/strict";
+import { checkFilteredRemoval, checkManualPaging } from "./board-list-pages.js";
 import { checkBoardLabels } from "./board-list-labels.js";
 import {BoardList,BOARD_PAGE_SIZE} from "../../apps/foundation/board-list.ts";
 import type {BoardListIntent} from "../../apps/foundation/board-list.ts";
-import {boardByteLength,changeBoardDocument,readBoardDocument,writeBoardDocument} from "../../apps/foundation/board-document.ts";
+import {boardByteLength,readBoardDocument,writeBoardDocument} from "../../apps/foundation/board-document.ts";
 import type {BoardDocument} from "../../apps/foundation/board-document.ts";
 const id=(index:number)=>index.toString(16).padStart(64,"0");
 const document:BoardDocument={version:2,entries:Array.from({length:4096},(_,index)=>({kind:"article",id:id(index)}))};
@@ -129,81 +130,8 @@ assert.deepEqual(document,original,"view operations never mutate durable documen
   decline(id(8));
 }
 
-// An external reorder can temporarily bring the selection onto a manual page.
-{
-  const browse = new BoardList();
-  let doc: BoardDocument = {version: 2, entries: document.entries.slice(0, 12)};
-  const show = (intent: BoardListIntent, readable = true) => {
-    const articles = readable ? doc.entries.map(entry => ({id: entry.id, title: entry.id})) : [];
-    return browse.project(doc, {context: {...context, articles}, intent}, "browse");
-  };
-  let page = show({kind: "refresh", focus: id(3)});
-  page = show({kind: "page", cursor: page.cursor, sequence: 1, delta: 1});
-  const before = page.cursor;
-  assert.equal(page.offset, 4);
-  doc = readBoardDocument(changeBoardDocument(writeBoardDocument(doc), {type: "collect", entry: {kind: "article", id: id(8)}}));
-  page = show({kind: "refresh"});
-  assert.equal(page.items[0]?.id, id(3));
-  assert.equal(show({kind: "select", id: id(4), cursor: before, sequence: 2}).stale, true);
-  assert.equal(show({kind: "use", id: id(3), action: "read", cursor: page.cursor, sequence: 3}).accepted, true);
-  assert.deepEqual(show({kind: "refresh"}, false).items, []);
-  assert.equal(show({kind: "refresh"}).items[0]?.id, id(3));
-  doc = readBoardDocument(changeBoardDocument(writeBoardDocument(doc), {type: "remove", key: "article:" + id(0)}));
-  page = show({kind: "refresh"});
-  assert.equal(page.selected?.id, id(3));
-  assert.equal(page.offset, 4, "seeing the selection during a refresh does not cancel manual paging");
-  assert.deepEqual(page.items.map(row => row.id), [4, 5, 6, 7].map(id));
-  page = show({kind: "select", cursor: page.cursor, sequence: 4, id: id(4)});
-  assert.equal(page.accepted, true);
-  doc = readBoardDocument(changeBoardDocument(writeBoardDocument(doc), {type: "remove", key: "article:" + id(1)}));
-  page = show({kind: "refresh"});
-  assert.equal(page.offset, 0, "explicit selection resumes following the article");
-  assert.equal(page.items[3]?.id, id(4));
-}
-
-// A second writer can remove an earlier row before Board publishes its own removal.
-{
-  const filtered = new BoardList();
-  const articles = Array.from({length: 11}, (_, index) => ({
-    id: id(index), title: (index < 10 && index % 2 === 0 ? "Report " : "Note ") + index,
-  }));
-  let doc: BoardDocument = {version: 2, entries: articles.map(({id}) => ({kind: "article", id}))};
-  function show(intent: BoardListIntent) {
-    const visible = articles.filter(item => doc.entries.some(entry => entry.id === item.id));
-    return filtered.project(doc, {context: {...context, articles: visible}, intent}, "filtered");
-  }
-  let result = show({kind: "refresh"});
-  result = show({kind: "query", cursor: result.cursor, sequence: 1, query: "Report"});
-  result = show({kind: "page", cursor: result.cursor, sequence: 2, delta: 1});
-  assert.deepEqual(result.items.map(item => item.id), [id(8)]);
-  result = show({kind: "select", cursor: result.cursor, sequence: 3, id: id(8)});
-  const beforeRemoval = result.cursor;
-  assert.equal(show({kind: "use", cursor: beforeRemoval, sequence: 4, id: id(8), action: "remove"}).accepted, true);
-  const latest = changeBoardDocument(writeBoardDocument(doc), {type: "remove", key: "article:" + id(1)});
-  doc = readBoardDocument(changeBoardDocument(latest, {type: "remove", key: "article:" + id(8)}));
-  result = show({kind: "refresh"});
-  assert.equal(result.selected?.id, id(9), "removal keeps the nearest surviving successor even outside the filter");
-  assert.equal(result.position, 7);
-  assert.equal(result.query, "Report");
-  assert.equal(result.offset, 0);
-  assert.equal(result.pages, 1);
-  assert.deepEqual(result.items.map(item => item.id), [0, 2, 4, 6].map(id));
-  result = show({kind: "use", cursor: beforeRemoval, sequence: 5, id: id(9), action: "remove"});
-  assert.equal(result.accepted, false);
-  assert.equal(result.stale, true);
-  result = show({kind: "query", cursor: result.cursor, sequence: 6, query: ""});
-  assert.equal(result.matched, 9);
-  assert.equal(result.selected?.id, id(9));
-  result = show({kind: "move", cursor: result.cursor, sequence: 7, delta: 1});
-  assert.equal(result.selected?.id, id(10));
-  doc = readBoardDocument(changeBoardDocument(writeBoardDocument(doc), {type: "remove", key: "article:" + id(10)}));
-  result = show({kind: "refresh"});
-  assert.equal(result.selected?.id, id(9), "removing the last entry still selects the preceding one");
-  doc = {version: 2, entries: []};
-  result = show({kind: "refresh"});
-  assert.equal(result.selected, undefined);
-  assert.deepEqual(result.items, []);
-}
+checkManualPaging(id, document, context);
+checkFilteredRemoval(id, context);
 
 const mixed:BoardDocument={version:2,entries:[{kind:"article",id:id(0)},{kind:"excerpt",id:id(0),snapshot:{title:"甲".repeat(700)+"hidden-tail-needle",chapter:"😀".repeat(300),text:"complete source",revision:id(9),passage:1}}]};
 const list=new BoardList();
