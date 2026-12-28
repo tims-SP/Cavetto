@@ -510,11 +510,13 @@ async function lastSave(library, remote) {
     if (!Object.values(FOLDERS).includes(folder) || typeof sha256 !== "string" ||
         !/^[0-9a-f]{64}$/.test(sha256) || !Number.isInteger(bytes) ||
         bytes <= 0 || bytes > 256 * 1024) return {status:"unknown"};
-    // A confirmed Books excerpt uses its own canonical digest-based name.
-    // Accept only that exact journal path; successful recovery still reads
-    // the current bytes and checks both size and digest below.
+    // Older completed excerpts identify themselves only by their exact
+    // result path. A new excerpt must keep that target even with no result.
+    if (record.kind !== undefined && record.kind !== "excerpt") return {status:"unknown"};
     const excerpt = folder + "/excerpt-" + sha256.slice(0, 16) + ".txt";
-    const file = result?.file === excerpt ? excerpt : folder + "/article-" + sha256.slice(0, 16) + ".txt";
+    const file = record.kind === "excerpt" || result?.file === excerpt
+      ? excerpt : folder + "/article-" + sha256.slice(0, 16) + ".txt";
+    if (result?.file !== undefined && result.file !== file) return {status:"unknown"};
     if (result?.status === "conflict" && result.file === file) return {status:"conflict", file};
     if (result?.status === "cancelled") return {status:"cancelled"};
     if (result?.status === "failed") return {status:"failed"};
@@ -573,6 +575,7 @@ function startSave(library, folder, record, id, wake, remote, transfer, authorit
     if (cancelled()) return {status:"cancelled"};
     if (transfer && !transfer.live()) return {status:verify ? "unknown" : "failed"};
     const intent = {...(transfer ? {webdav:1} : {folder}), sha256:data.sha256, bytes:totalBytes, result:null};
+    if (!transfer && record.kind === "excerpt") intent.kind = "excerpt";
     // Check the current durable version under the same lock as local saves.
     // A read-only check never overwrites a newer journal or admits a PUT.
     if (verify) {
