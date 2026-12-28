@@ -6,10 +6,11 @@ isolated X11 server, Chromium, the SDK archive and a packaged development kit.
 """
 import http.client
 import json
+import math
 import re
 from pathlib import Path
 
-from project_sdk import require, run_guide, sha256
+from project_sdk import require, run_guide, sha256, until
 
 
 def jsx_line(source, name):
@@ -43,6 +44,18 @@ def check_pair(public_id, line, revision, direct, reverse, visible):
     return {**result, "node_id": node["nodeId"], "components": [
         [entry["component_name"], entry["source_file"], entry["source_line"]] for entry in chain
     ]}
+
+
+def check_preview_update(control, before, hidden_zoom, restored):
+    require(before["source"] == restored["source"], "Cached panel or source mapping changed")
+    values = (before["zoom"], hidden_zoom, restored["zoom"], before["height"], restored["height"])
+    require(all(type(v) in (int, float) and math.isfinite(v) and v > 0 for v in values),
+            "Invalid preview zoom or height")
+    direction = {"zoom-inc": 1, "zoom-dec": -1}[control]
+    require((hidden_zoom - before["zoom"]) * direction > 0 and restored["zoom"] == hidden_zoom,
+            "Hidden zoom change did not survive remount")
+    require((restored["height"] - before["height"]) * direction > 0,
+            "Remounted preview did not reflect the hidden zoom change")
 
 
 def observer(project):
@@ -103,16 +116,19 @@ def exercise(project, click, key, capture):
                     and data["components"][source["ownerIndex"]][2] == line, "wrong application owner")
             data["projectSource"] = source
         project.record("lookup", **data)
-        return data.get("node_id")
+        return data
 
-    project.node("preview")
-    cached = lookup("preview", "section")
+    def preview():
+        height = project.node("preview")["bounds"]["height"]
+        return {"height": height, "zoom": project.node("zoom")["value"], "source": lookup("preview", "section")}
+
+    cached = preview()
     previous = None
-    for cycle in (1, 2):
+    for cycle, control in enumerate(("zoom-inc", "zoom-dec"), 1):
         click("picker-trigger")
         project.expect_state("picker-trigger", "expanded", True)
         project.node("picker-option-page")
-        current = lookup("picker-option-page", "picker")
+        current = lookup("picker-option-page", "picker")["node_id"]
         require(previous != current, "Expected a fresh node on reopen")
         previous = current
         if cycle == 1:
@@ -123,10 +139,27 @@ def exercise(project, click, key, capture):
         click("section-notes")
         project.expect_state("section-notes", "selected", True)
         lookup("preview", "section", False)
+        # The slider stays mounted while its cached preview is detached.
+        click(control)
+
+        def changed_zoom():
+            value = (project.query("zoom") or {}).get("value")
+            return value if value != cached["zoom"] else None
+
+        hidden_zoom = until(changed_zoom, f"{control} while preview is hidden")
+        project.expect_state("section-notes", "selected", True)
+        lookup("preview", "section", False)
+        capture(project.output / f"{project.target}-hidden-{cycle}.png")
         click("section-preview")
         project.expect_state("section-preview", "selected", True)
-        project.node("preview")
-        require(lookup("preview", "section") == cached, "Cached panel was replaced")
+        restored = preview()
+        check_preview_update(control, cached, hidden_zoom, restored)
+        project.record("hidden-preview", cycle=cycle, control=control, node_id=restored["source"]["node_id"],
+                       zoom=[cached["zoom"], hidden_zoom, restored["zoom"]],
+                       heights=[cached["height"], restored["height"]])
+        if cycle == 1:
+            capture(project.output / f"{project.target}-zoomed.png")
+        cached = restored
     capture(project.output / f"{project.target}-restored.png")
 
     # Exercise real host input with the controller after a read-only client is refused.
