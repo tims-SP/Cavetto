@@ -971,6 +971,21 @@ fn a_missing_selection_cannot_preserve_changed_content_or_start_a_recovery() -> 
     let state = app.workspace_state(&runtime);
     assert_eq!(state["latestSave"], recovered);
     assert_eq!(state["activityWatch"]["updated"], false);
+
+    // A stale click cannot replace the observer. Its failure cannot leave
+    // an obsolete receipt on display once the underlying file changes.
+    let selection = fs::read(&index).unwrap();
+    let label = row["id"].as_str().unwrap();
+    let stale = row["revision"].as_u64().unwrap() + 1;
+    assert!(app.follow_activity_task(label, stale).is_err());
+    assert_eq!(app.workspace_state(&runtime)["latestSave"], recovered);
+    fs::write(&file, changed_article()).unwrap();
+    assert!(app.follow_activity_task(label, stale).is_err());
+    assert!(matches!(app.receipt, Some(Receipt::Unknown)));
+    fs::write(&file, ARTICLE).unwrap();
+    assert!(app.follow_activity_task(label, stale).is_err());
+    assert!(matches!(app.receipt, Some(Receipt::Unknown)));
+    assert_eq!(fs::read(index).unwrap(), selection);
     assert_eq!(fs::read(&journal).unwrap(), original);
     app.close(&mut runtime);
     Ok(())

@@ -154,6 +154,9 @@ impl Workspace {
         let index = self.selected_edit_index().ok_or(provider_storage::DENIED)?;
         let edit = self.article_edit.as_mut().filter(|edit| edit.id == id && edit.grant == grant)
             .ok_or(provider_storage::DENIED)?;
+        // The grant still permits a retry, but the previous session ends
+        // before any fallible read of the replacement snapshot.
+        edit.document = None;
         let path = self.core.data_dir(&edit.board)?.join(format!("article-edit-{}.json", edit.id));
         let (raw, copy) = load_copy(&path)?;
         edit.document = Some(Document {
@@ -326,10 +329,26 @@ mod tests {
         assert_eq!(reopened["text"], "Restored copy");
         assert!(reopened.get("result").is_none());
 
+        // A stale open cannot dismiss the current editor. A genuine reopen
+        // retires its session even if the new private snapshot is unusable.
+        assert!(app.open_article_edit(&b.id, grant).is_err());
+        assert!(app.open_article_edit(&a.id, "stale").is_err());
+        assert_eq!(app.article_edit_payload().unwrap()["document"], reopened);
+        storage::write_private(&path, b"{").unwrap();
+        assert!(app.open_article_edit(&a.id, grant).is_err());
+        assert!(app.article_edit_payload().unwrap().get("document").is_none());
+        storage::write_private(&path, &external).unwrap();
+        assert!(app.save_article_edit(&a.id, grant, text(&reopened, "session"), Some(&other_revision), 1, "Late".into()).is_err());
+        assert_eq!(fs::read(&path).unwrap(), external);
+        app.open_article_edit(&a.id, grant)?;
+        let restored = app.article_edit_payload().unwrap()["document"].clone();
+        assert_ne!(restored["session"], reopened["session"]);
+        assert_eq!(restored["text"], "Restored copy");
+
         let _ = select(&mut app, &b.id);
         let next = select(&mut app, &a.id);
         assert_ne!(next["grant"], grant);
-        assert!(app.save_article_edit(&a.id, grant, text(&reopened, "session"), Some(&other_revision), 1, "Old A".into()).is_err());
+        assert!(app.save_article_edit(&a.id, grant, text(&restored, "session"), Some(&other_revision), 1, "Old A".into()).is_err());
         let grant = text(&next, "grant");
         app.open_article_edit(&a.id, grant)?;
         let old = app.article_edit_payload().unwrap()["document"].clone();

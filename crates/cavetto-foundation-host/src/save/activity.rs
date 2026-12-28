@@ -78,21 +78,19 @@ impl Workspace {
         if self.saving() {
             return;
         }
-        let provider = &self.apps[&FILES].subject;
-        let current = self
-            .core
-            .data_dir(provider)
-            .ok()
-            .and_then(|dir| read_record(&dir).ok().flatten())
-            .filter(|record| record.file == *file && record.sha256 == *sha256);
+        let current = self.apps.get(&FILES).and_then(|files| {
+            let dir = self.core.data_dir(&files.subject).ok()?;
+            let record = read_record(&dir).ok()??;
+            (record.file == *file && record.sha256 == *sha256).then_some((&files.subject, record))
+        });
         let valid = match current {
             // The selected history row can disappear or change independently
             // of the latest Files result. Recheck the original publication
             // before looking at the selection, even if its cursor is invalid.
-            Some(record) if recovered && record.binding.is_some() => {
+            Some((_, record)) if recovered && record.binding.is_some() => {
                 record.bytes == Some(*bytes) && self.verified_recovery(record).is_some()
             }
-            Some(record) if self.root.symlink_metadata().is_ok_and(|m| m.is_dir()) => {
+            Some((provider, record)) if self.root.symlink_metadata().is_ok_and(|m| m.is_dir()) => {
                 // Legacy Workspace::start has its own explicit library root.
                 let authorized = record.binding.is_none()
                     || matches!(
@@ -220,6 +218,7 @@ impl Workspace {
     /// # Errors
     /// The view or task changed, or the private checkpoint cannot be saved.
     pub fn follow_activity_task(&mut self, label: &str, revision: u64) -> Result<(), String> {
+        self.recheck_activity_receipt();
         let path = self.activity_index()?;
         let row = self.activity_row(label)?;
         let mut watch = self
@@ -233,7 +232,6 @@ impl Workspace {
         }
         storage::check_index(&path, MAX_RECORD_BYTES).map_err(|_| UNAVAILABLE)?;
         save(&path, row.id.clone(), &watch)?;
-        self.recheck_activity_receipt();
         self.reconcile_followed_save(&row, &path);
         self.dashboard.activity = ActivityWatch {
             selected: Some(label.to_owned()),
