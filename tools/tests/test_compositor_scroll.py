@@ -99,6 +99,19 @@ class ScrollFrame(unittest.TestCase):
                 with patch.dict(self.end, {name: self.start[name] if self.end[name] is None else None}):
                     self.leg()
 
+    def test_missing_blend_bounds_require_a_fully_clipped_start(self):
+        # After a 115px scroll the blend stage is at y=550. Its original
+        # top therefore touches a viewport ending at y=665.
+        for view in (self.start, self.end):
+            view["viewport"]["height"] = 533.5
+        self.assertEqual(self.leg()["translation_y"], -115)
+        # Only the viewport changes. All final bounds and pixels still fit,
+        # but half a logical pixel of the initial layer is now visible.
+        for view in (self.start, self.end):
+            view["viewport"]["height"] += 0.5
+        with self.assertRaises(AssertionError):
+            self.leg()
+
     def test_rejects_stale_frames_renderer_mismatch_and_dropped_effects(self):
         baseline = stats(17, 0)
         for field, value in (("revision", 6), ("generation", 2), ("drawn_frames", 15),

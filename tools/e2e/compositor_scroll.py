@@ -99,6 +99,9 @@ def check_scroll_frame(start, view, previous, stats, requested, image, *, return
             assert box["y"] + box["height"] + dy <= viewport["y"] and view[name] is None, name
         _inside(view[BLEND], viewport)
         assert (view[BLEND]["width"], view[BLEND]["height"]) == (220, 62), view[BLEND]
+        # Undo the common translation. A missing initial box is consistent
+        # only if the entire blend layer started below the viewport.
+        assert view[BLEND]["y"] - dy >= viewport["y"] + viewport["height"], BLEND
         # The CPU path processes the attached blur even outside the viewport.
         # Only GPU culling changes the draw count. CPU has no blend guarantee.
         clipped = renderer == "gpu"
