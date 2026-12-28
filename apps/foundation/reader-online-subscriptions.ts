@@ -155,6 +155,13 @@ function mergeReviewedSubscriptions(
     }
     return result;
   }
+  function rejection(source: OnlineSubscriptionSource): OnlineSubscriptionSource | undefined {
+    const before = previousSources.get(source.sourceId);
+    if ((source.refresh === "failed" || source.refresh === "cancelled")
+      && before?.url === source.url && before.refresh === "refreshing" && before.requestId === source.requestId) {
+      return { ...before, refresh: source.refresh };
+    }
+  }
   function currentReview(source: OnlineSubscriptionSource) {
     const review = reviews?.get(source.sourceId);
     return review?.url === source.url ? review : undefined;
@@ -184,11 +191,8 @@ function mergeReviewedSubscriptions(
     // Keep the previous content and registration. A matching rejection must
     // settle the row too, or replayed progress can rebind the same request.
     for (const source of current.sources) {
-      if (source.refresh !== "failed" && source.refresh !== "cancelled") continue;
-      const before = previousSources.get(source.sourceId);
-      if (before?.url === source.url && before.refresh === "refreshing" && before.requestId === source.requestId) {
-        previousSources.set(source.sourceId, { ...before, refresh: source.refresh });
-      }
+      const ended = rejection(source);
+      if (ended) previousSources.set(source.sourceId, ended);
     }
     const sources = [...previousSources.values()];
     for (const source of sources) {
@@ -208,7 +212,10 @@ function mergeReviewedSubscriptions(
     const retiredIds = retired.get(source.sourceId);
     if (review?.phase === "refreshing") {
       if (retiredIds?.has(review.requestId) || lastSettled(source) === review.requestId) {
-        // Replaying both old rows must not replace or cancel a live retry.
+        // A stale review can accompany the retry's own terminal result.
+        // Only a replay of the older progress should leave the retry active.
+        const ended = rejection(source);
+        if (ended) return ended;
         const active = previous?.reviewRequests?.get(source.sourceId);
         if (active?.url === source.url && active.requestId !== review.requestId && !retiredIds?.has(active.requestId)) {
           reviewRequests.set(source.sourceId, active);

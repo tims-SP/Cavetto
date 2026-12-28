@@ -187,6 +187,19 @@ for (const rejected of [
     // Old progress and review can arrive together after a retry has started.
     for (const prior of [gap, reset]) {
       const retrying = merge(prior, frame(next, b), reviewRows(next, b));
+      // The review can lag behind progress. A terminal failure of this retry
+      // still counts, even when another source made the batch unreadable.
+      for (const refresh of ["cancelled", "failed"] as const) {
+        for (const peer of [b, brokenPeer]) {
+          const ended = merge(retrying, frame({...next, refresh}, peer), activeReview);
+          const lateRetry = merge(ended, frame(success(next, 4, "Late retry"), b));
+          readSubscriptionCache(consent, lateRetry, idle, port);
+          assert.deepEqual([writeAttempts, writes], [4, 3], "an old review cannot revive a failed retry");
+          assert.equal(ended.sources[0]?.refresh, refresh);
+          assert.equal(ended.reviewRequests?.has("a"), false);
+          assert.equal(lateRetry.committedSources?.size, 0);
+        }
+      }
       const stale = merge(retrying, frame(interrupted, b), activeReview);
       const ignored = merge(stale, recovered);
       const stored = readSubscriptionCache(consent, ignored, idle, port);
