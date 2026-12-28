@@ -96,6 +96,7 @@ class ScrollFrame(unittest.TestCase):
 
     def test_a_return_needs_the_actual_effects_and_a_fresh_frame(self):
         root = Path(__file__).resolve().parents[2] / "docs/evidence/rune-linux-2026-12-19/effects"
+        outbound = self.end["blend-stage"]
         self.start.update(json.loads((root / "gpu.json").read_text())["boxes"])
         self.end = deepcopy(self.start)
         with self.assertRaises(AssertionError):
@@ -106,6 +107,10 @@ class ScrollFrame(unittest.TestCase):
         for invalid in (stats(17, 3), stats(19, 0)):
             with self.assertRaises(AssertionError):
                 self.leg(stats(17, 0), invalid, returning=True)
+        # The sibling effects alone cannot prove the last card left the viewport.
+        self.end["blend-stage"] = outbound
+        with self.assertRaises(AssertionError):
+            self.leg(stats(17, 0), stats(19, 3), returning=True)
 
     def test_receipt_must_name_the_viewport_and_a_new_frame_confirmed_by_both_stages(self):
         outcome = dict(frameId="frame-16", sceneRevision=5, frameChanged=True, eventDispatched=True,

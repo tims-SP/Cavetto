@@ -88,6 +88,7 @@ def check_scroll_frame(start, view, previous, stats, requested, image, *, return
     clipped = False
     if returning:
         assert abs(dy) < 1, dy
+        assert view[BLEND] is None and start[BLEND] is None, BLEND
         for name in (BLUR, REFERENCE):
             assert view[name] == dict(start[name], y=start[name]["y"] + dy), name
         samples = check_effect_pixels(image, view)
