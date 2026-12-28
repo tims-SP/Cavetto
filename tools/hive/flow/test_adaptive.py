@@ -512,6 +512,77 @@ with open(sys.argv[1],'a') as f:
         self.assertFalse(other.claim_many(6))
         self.assertEqual(self.claim(extra),LIMIT // 4)
 
+    def test_aged_build_and_completed_field_do_not_wait_for_model_backlog(self):
+        from graph import requirements
+        busy = self.flow('backlog')
+        for _ in range(3):
+            self.claim(busy)
+        peak = len(self.calls)
+        self.assertGreater(peak, LIMIT)
+        local = Flow(self.db, 'field', 'b'*40, 'a'*40, {
+            'bundle': Action(lambda _: Result({})),
+            'measure': Action(lambda _: Result({'verdict': 'passed'})),
+            'aggregate': Action(lambda _: Result({'failed': [], 'skipped': []})),
+        }, window=self.window, parallel=1)
+        local.add([Spec('build', 'bundle'), Spec('one', 'measure', after=('build',)),
+                   Spec('summary', 'aggregate', after=('one',))])
+        with local.transaction() as c:
+            c.execute("INSERT INTO flow_edge VALUES ('assess','field')")
+            c.execute("UPDATE flow_node SET created=created-60 WHERE run='field' AND id!='field:summary'")
+        # Preserve the total even at saturation. Two simultaneous completions
+        # should leave one seat to this local chain and refill the other.
+        self.assertFalse(self.claim(busy, local, step=0))
+        for _ in range(2):
+            pool, task = self.calls.pop()
+            pool._execute(task)
+        for stage in ('build', 'one', 'summary'):
+            self.claim(busy, local, step=0)
+            self.assertEqual(len(self.calls), peak)
+            chain = [(p, t) for p, t in self.calls if p is local]
+            self.assertEqual([t[0].key for _, t in chain], ['field:'+stage])
+            with local.transaction() as c:
+                self.assertEqual(requirements(c, 'assess'), {'field':'pending'})
+            self.calls.remove(chain[0])
+            local._execute(chain[0][1])
+        with local.transaction() as c:
+            self.assertFalse(requirements(c, 'assess'))
+
+    def test_finishing_local_work_cannot_multiply_measured_model_room(self):
+        from adaptive import PER_SLOT, RESERVE
+        local = self.flow('local', remote=False, parallel=4)
+        busy = self.flow('models')
+        self.assertEqual(self.claim(local), 4)
+        self.feed.value = (.4, RESERVE + PER_SLOT)
+        self.assertEqual(self.claim(busy), 1)
+        for _ in range(4):
+            pool, task = self.calls.pop(0)
+            pool._execute(task)
+        self.assertFalse(self.claim(busy, step=0))
+        self.assertFalse(busy.claim_many(4))
+        self.assertEqual(self.claim(local, step=0), 4)
+        self.feed.process_room = 1
+        self.feed.value = (.4, 5 << 30)
+        # At the next sample, process headroom replaces the memory bottleneck.
+        self.assertFalse(self.claim(busy))
+        for _ in range(4):
+            pool, task = self.calls.pop()
+            pool._execute(task)
+        self.assertEqual(self.claim(busy, step=0), 1)
+        self.assertFalse(busy.claim_many(4))
+        self.control.close(busy)
+        self.assertEqual(len(busy.claim_many(4)), 4)
+
+    def test_add_model_vote_without_discarding_existing_limits(self):
+        import sqlite3
+        with sqlite3.connect(self.db) as c:
+            c.execute('CREATE TABLE flow_capacity(owner TEXT PRIMARY KEY, target INTEGER, expires REAL)')
+            c.execute('INSERT INTO flow_capacity VALUES (?,?,?)', ('older', 2, time.time()+10))
+        pool = self.flow('upgrade')
+        self.assertEqual(self.claim(pool), 2)
+        with pool.transaction() as c:
+            self.assertEqual(tuple(c.execute("SELECT target,model_target FROM flow_capacity WHERE owner='older'").fetchone()),
+                             (2, None))
+
     def test_local_prerequisite_retains_one_turn_while_models_are_above_base(self):
         from station import Registry, Plan
         from graph import LIMIT as base

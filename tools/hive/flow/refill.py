@@ -22,6 +22,7 @@ def demand(c,revision,field,*peers,automatic=False):
     # Keep the look-ahead window proportional to the shared, live vote.
     # Selection does not claim jobs or change the local checkout budget.
     slots=current(c,time.time()) if automatic else LIMIT
+    if slots==0:return 'hold'
     if not any(done and (done*2>=count or count-done<=max(1,slots//3)) for count,done in active):
         return 'testing'
     backlog=c.execute("""SELECT count(*) FROM flow_node n JOIN job j USING(id)

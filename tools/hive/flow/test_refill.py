@@ -108,6 +108,19 @@ class RefillTests(unittest.TestCase):
             vote('first',2*LIMIT,now)
             self.assertEqual(automatic(),'enough')
 
+    def test_zero_budget_defers_next_automatic_checkout_even_when_the_queue_is_empty(self):
+        import time
+        from capacity import TTL
+        choose=self.auto()
+        self.finish(30)
+        self.c.execute('CREATE TABLE flow_capacity(owner PRIMARY KEY,target,expires)')
+        self.c.execute('INSERT INTO flow_capacity VALUES(?,?,?)', ('peer', 0, time.time()+TTL))
+        self.assertEqual(demand(self.c,REV,'field-a',automatic=True),'hold')
+        self.tick('field-a')
+        choose.assert_not_called()
+        self.c.execute("UPDATE flow_capacity SET target=1")
+        self.assertEqual(demand(self.c,REV,'field-a',automatic=True),'admit')
+
     def test_primary_does_not_inherit_from_unrelated_sources(self):
         self.finish()
         self.tick('unrelated')

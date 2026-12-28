@@ -24,7 +24,7 @@ class Admission:
         self.stable = 0
         self.width = executor_size()
         self.target = self.applied = LIMIT
-        self.ceiling = self.peak = 0
+        self.ceiling = self.model_ceiling = self.peak = 0
         self.reasons = Counter()
         self.samples = 0
         self.started = False
@@ -41,7 +41,7 @@ class Admission:
         self.samples += 1
         self.sample = None if stale else sample
 
-    def _headroom(self, active):
+    def _headroom(self, active, models):
         # Memory and process room include already occupied slots. Only the
         # remaining headroom may be spent, even on the first CPU interval.
         cpu, available = self.sample if self.sample is not None else (
@@ -50,20 +50,27 @@ class Admission:
         reserve = RESERVE if bound is None else min(RESERVE, bound // 4)
         room = getattr(self.sampler, 'process_room', None)
         ceiling = self.width
+        # Pin the model budget to the same sample as the total. A completed
+        # local task cannot be exchanged for an unsampled model slot.
+        model_ceiling = self.width
         if room is not None:
             ceiling = min(ceiling, active + room if room else 0)
+            model_ceiling = min(model_ceiling, models + room)
         if type(available) is int and available >= 0:
-            ceiling = min(ceiling, max(0, active + (available - reserve) // PER_SLOT))
+            free = (available - reserve) // PER_SLOT
+            ceiling = min(ceiling, max(0, active + free))
+            model_ceiling = min(model_ceiling, models + max(0, free))
             if available < reserve:
                 # More than one foreground can drain at once. An OOM or
                 # exhausted reserve must never create replacement demand.
                 ceiling = min(ceiling, self.applied * available // reserve)
         self.ceiling = ceiling
+        self.model_ceiling = model_ceiling
         return cpu, available
 
     def _next(self, active, models, waiting):
         stable, self.stable = self.stable, 0
-        cpu, available = self._headroom(active)
+        cpu, available = self._headroom(active, models)
         ceiling = self.ceiling
         if ceiling < self.applied:
             return ceiling, 'pressure'
@@ -117,7 +124,7 @@ class Admission:
                 # A delayed transaction loses its growth signal, never a
                 # known memory or process constraint from the pending poll.
                 if self.pending:
-                    self._headroom(active)
+                    self._headroom(active, models)
                 self.target, reason = min(self.applied, LIMIT, self.ceiling), 'missing'
             else:
                 self.target, reason = self._next(active, models, waiting)
@@ -131,7 +138,8 @@ class Admission:
             self.reasons[reason] += 1
             self.started = True
             c.execute("DELETE FROM flow_capacity WHERE expires<=? OR expires>?", (now, now + TTL))
-            c.execute("INSERT OR REPLACE INTO flow_capacity VALUES(?,?,?)", (self.owner, self.target, now + TTL))
+            c.execute("""INSERT OR REPLACE INTO flow_capacity(owner,target,expires,model_target)
+                         VALUES(?,?,?,?)""", (self.owner, self.target, now + TTL, self.model_ceiling))
         self.applied = min(self.target, current(c, now))
         self.peak = max(self.peak, self.applied)
         return self.applied

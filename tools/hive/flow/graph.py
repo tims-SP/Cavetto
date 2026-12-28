@@ -15,7 +15,7 @@ from typing import Callable
 
 from source_map import I
 from ready import Job, Pool, ProviderPaused
-from capacity import LIMIT, WINDOW, model_allowance, current as admission_limit
+from capacity import LIMIT, TTL, WINDOW, model_allowance, current as admission_limit
 
 
 class Halt(ValueError):
@@ -211,7 +211,11 @@ class Flow(Pool):
                          id TEXT PRIMARY KEY, priority TEXT, remote INTEGER, expires REAL)""")
             c.execute("CREATE TABLE IF NOT EXISTS flow_remote(id TEXT PRIMARY KEY)")
             c.execute("""CREATE TABLE IF NOT EXISTS flow_capacity(
-                         owner TEXT PRIMARY KEY, target INTEGER NOT NULL, expires REAL NOT NULL)""")
+                         owner TEXT PRIMARY KEY, target INTEGER NOT NULL, expires REAL NOT NULL,
+                         model_target INTEGER)""")
+            # Legacy votes still bound total occupancy until their original expiry.
+            if not any(r[1]=='model_target' for r in c.execute("PRAGMA table_info(flow_capacity)")):
+                c.execute("ALTER TABLE flow_capacity ADD COLUMN model_target INTEGER")
             c.execute("""CREATE TABLE IF NOT EXISTS flow_lease_kind(
                          event_row INTEGER, at REAL, remote INTEGER NOT NULL CHECK(remote IN (0,1)),
                          PRIMARY KEY(event_row,at)) WITHOUT ROWID""")
@@ -519,7 +523,9 @@ def progress_head(ready,rows,edges,now,releases):
     candidates=set(direct)
     for k in direct:
         if rows[k]['role']!='measure':continue
-        if rows[k]['state'] not in ('done','waiting'):continue
+        if rows[k]['state'] not in ('done','waiting'):
+            candidates.update(dep for dep in edges.get(k,()) if rows[dep]['role']=='bundle')
+            continue
         data=json.loads(rows[k].get('result') or '{}')
         if data.get('verdict')=='passed' and not data.get('skips'):continue
         linux=[a for a in edges[k] if rows[a].get('parent')==k and rows[a]['role']=='linux']
@@ -530,8 +536,15 @@ def progress_head(ready,rows,edges,now,releases):
             result=json.loads(child.get('result') or '{}')
             if (child['state']!='done' or result.get('case')!=data.get('case')
                 or result.get('verdict')!='passed' or result.get('skips')):return None
+    # A real fan-in with a waiting consumer has already earned its rank.
+    # It can run immediately, without another 30 s behind long model calls.
+    closing=[(pr,k) for pr,k,remote in ready if not remote and rows[k]['role']=='aggregate'
+             and edges.get(k) and all(rows[dep]['state']=='done' for dep in edges[k])]
+    if closing:
+        pr,k=min(closing)
+        return k,pr
     eligible=[(pr,k) for pr,k,remote in ready if not remote and k in candidates
-              and rows[k]['role'] in ('measure','linux') and now-rows[k]['created']>=30]
+              and rows[k]['role'] in ('bundle','measure','linux') and now-rows[k]['created']>=30]
     if not eligible:return None
     pr,k=min(eligible)
     age=max(0,int((now-rows[k]['created'])/180))
@@ -602,10 +615,15 @@ def claim_group(pools,amount,*,until=None,admission=None):
             w=windows[id(p.window)]
             if w.get('failures') and w['until']<=now:
                 trial[p]=(str(p.window.directory.resolve()),w['epoch'])
+        # A local completion releases a lease, not necessarily the memory
+        # and thread budget of a model. Observe every foreground's vote.
+        voted=c.execute("""SELECT min(model_target) FROM flow_capacity
+                           WHERE expires>? AND expires<=?""",(now,now+TTL)).fetchone()[0]
+        model_limit=limit if voted is None else min(limit,voted)
         def ceiling(p):
             if p in trial:
-                return min(limit,initial_active+int(trial[p] not in held))
-            return remote_limit(windows[id(p.window)],now,limit)
+                return min(model_limit,initial_active+int(trial[p] not in held))
+            return remote_limit(windows[id(p.window)],now,model_limit)
         initial_active=remote_active
         choices=[]
         priority_local=set()
@@ -618,7 +636,7 @@ def claim_group(pools,amount,*,until=None,admission=None):
             priority=rank(rows,edges,order,now,releases)
             for k,resources,remote in ready:
                 choices.append((priority(k),k,p,resources,rows,edges,remote))
-            if room<=1 and remote_active>=limit-1:
+            if (room<=1 and remote_active>=limit-1) or (limit>LIMIT and active>=LIMIT and room>0):
                 head=progress_head([(r[0],r[1],r[6]) for r in choices[start:]],rows,edges,now,releases)
                 if head:
                     priority_local.add(head[0])
@@ -658,7 +676,9 @@ def claim_group(pools,amount,*,until=None,admission=None):
             # cannot claim them, even if it keeps publishing higher priority work.
             # Preserve one base slot for a stalled prerequisite even if
             # previously admitted model calls already fill the base seats.
-            if room<=limit-LIMIT and key not in priority_local and (p is None or not p.elastic):continue
+            if room<=limit-LIMIT and (p is None or not p.elastic):
+                if key not in priority_local or limit-room-remote_active>=LIMIT:continue
+                priority_local.clear()
             if remote:
                 if remote_active>=ceiling(p or pools[0]):continue
                 remote_active+=1
