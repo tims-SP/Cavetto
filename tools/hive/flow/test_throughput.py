@@ -39,6 +39,70 @@ class ThroughputTest(unittest.TestCase):
         self.assertNotIn(PRIVATE, output.getvalue())
         return output.getvalue()
 
+    def test_live_auto_reads_the_reserved_groups_and_actual_refill(self):
+        import live
+        for name in ('field', 'review', 'later', 'unrelated'):
+            self.group(name, 'assess')
+        self.group('old', 'assess', revision=OTHER)
+        expected = self.read('field', 'review', 'later')
+        preview = dict(revision=REV, names=['unrelated'])
+        reserved = dict(revision=REV, names=['field', 'review'])
+        batches = {name: dict(stage='running', counts={'ready': 1})
+                   for name in ('review', 'field', 'later')}
+        with patch('live.session.unlock'), patch('live.session.close') as close, patch('engine.probe_provider'), \
+                patch('frontier.autonomous', side_effect=[preview, reserved]), patch('live.Station') as station, \
+                patch('refill.Pipeline') as refill, patch('throughput.git', side_effect=AssertionError):
+            refill.return_value.reports = [dict(names=['later'])]
+            station.return_value.registry.db = self.db
+            station.return_value.cache = None
+            station.return_value.run.return_value = dict(finished=False, batches=batches, errors={},
+                                                         waiting={}, timed_out=True)
+            out = StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(live.main(['--auto', '2', '--refill', '1', '--throughput']), 1)
+            close.assert_called_once()
+        lines = [line for line in out.getvalue().splitlines() if line.startswith('throughput ')]
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(json.loads(lines[0].split(' ', 1)[1]), expected)
+        self.assertIsNone(expected['leases']['observed'])
+        self.assertNotIn('later', lines[0])
+
+    def test_live_summary_never_falls_back_to_the_whole_revision(self):
+        import live
+        self.group('field', 'measure')
+        self.group('other', 'measure', revision=OTHER)
+        for scheduled, attached in ((['field'], []), (['field', 'missing'], ['field']),
+                                    (['field'], ['field', 'other']), (['other'], ['other'])):
+            with self.subTest(scheduled=scheduled, attached=attached):
+                plan = dict(revision=REV, names=scheduled)
+                with self.assertRaises(live.Halt):
+                    live.auto_throughput(self.db, plan, None, dict.fromkeys(attached))
+
+    def test_live_summary_rejects_a_missing_refill_and_sanitizes_queue_errors(self):
+        import live
+        from types import SimpleNamespace
+        plan = dict(revision=REV, names=['field'])
+        extra = SimpleNamespace(reports=[dict(names=['later'])])
+        self.group('field', 'measure')
+        with self.assertRaises(live.Halt):
+            live.auto_throughput(self.db, plan, extra, {'field': {}})
+        with patch('live.session.unlock'), patch('live.session.close') as close, patch('engine.probe_provider'), \
+                patch('frontier.autonomous', return_value=plan), patch('live.Station') as station, \
+                patch('throughput.report', side_effect=OSError(PRIVATE)) as report:
+            station.return_value.registry.db = self.db
+            station.return_value.cache = None
+            station.return_value.run.return_value = dict(
+                finished=True, batches={'field': dict(stage='done', counts={'done': 1})},
+                errors={}, waiting={}, timed_out=False)
+            out = StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(live.main(['--auto', '1']), 0)
+                report.assert_not_called()
+                self.assertEqual(live.main(['--auto', '1', '--throughput']), 1)
+            self.assertEqual(close.call_count, 2)
+        self.assertIn('throughput unavailable', out.getvalue())
+        self.assertNotIn(PRIVATE, out.getvalue())
+
     def read(self, *runs):
         args = [arg for run in runs for arg in ('--run', run)]
         return json.loads(self.run_cli('--revision', REV, '--json', *args))

@@ -90,6 +90,8 @@ codex login --device-auth
 
 恢复多组工作时，可先运行 `./hive flow frontier --auto --groups 4 --workers 25` 预览，再用 `./hive flow live --auto 4 --workers 25 --board` [接续当前候选](flow/README.md#自主接续当前候选)。已就绪的配对复核、未完成回归和新增批次共用本轮组数和全局并发额度。
 
+需要本轮汇总时，在 `live --auto` 命令加上 `--throughput`。退出前的 `throughput` 行按[执行效率](flow/README.md#查同一提交的执行效率)的 JSON 格式统计正式接入的所有批次，包含回补和配对复核。续跑时统计这些批次在队列中已有的全部记录。若实际接入与正式选择不符或无法读取指定范围，命令输出 `throughput unavailable` 并返回非零状态，不会扩大到同一提交的其他批次。汇总不会重跑任务或改产品状态。
+
 子代理在临时空目录通过 `codex exec` 读取标准输入，使用只读沙箱和临时会话，关闭命令执行、插件和在线搜索。仅最终答复进入原有 JSON 校验。子代理不运行验收或写入产品工作树。结束后用 `unset CAVETTO_HIVE_PROVIDER CAVETTO_CODEX_MODEL` 恢复默认通道。
 
 ## 暂停、存档与恢复

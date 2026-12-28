@@ -69,6 +69,13 @@ class LiveWorkersTests(unittest.TestCase):
             close.assert_called_once()
 
 class AutonomousTests(unittest.TestCase):
+    def test_throughput_requires_auto_before_unlock_or_registration(self):
+        with patch('live.session.unlock') as unlock, patch('sys.stderr'):
+            for flags in ([], ['--frontier', '1'], ['--pending-reviews', '1'], ['manual']):
+                with self.assertRaises(SystemExit):
+                    main([*flags, '--throughput'])
+        unlock.assert_not_called()
+
     def test_local_ready_requires_auto_and_propagates_through_both_selections_and_refill(self):
         import cli
         from graph import Halt

@@ -1,5 +1,5 @@
 """Run the named foreground station with a temporary interactive model session."""
-import argparse,sys,json,os,contextlib
+import argparse,sys,json,os,contextlib,sqlite3
 from pathlib import Path
 from graph import I,LIMIT,Halt,Flow
 from station import Station,Registry
@@ -43,6 +43,18 @@ def connect_settings(station,resume):
     job=Delivery(settings,'settings-q1',settings.REV,local=True)
     connect_delivery(station,job.flow,resume)
 
+def auto_throughput(db, plan, pipeline, batches):
+    """Report the applied selection and refills, never another run at this revision."""
+    from throughput import report
+    selected = set(plan['names'])
+    if pipeline:
+        for refill in pipeline.reports:
+            selected.update(refill['names'])
+    # An empty run filter would widen the query to the entire revision.
+    if not selected or selected != set(batches):
+        raise Halt('incomplete automatic selection')
+    return report(db, plan['revision'], runs=tuple(batches))
+
 def main(argv=None):
     p=argparse.ArgumentParser()
     p.add_argument('names',nargs='*')
@@ -69,11 +81,15 @@ def main(argv=None):
                    help=f'--frontier 或 --auto 每组本地回归并发上限，范围 1 到 {LIMIT}')
     p.add_argument('--seconds',type=int)
     p.add_argument('--board',action='store_true')
+    p.add_argument('--throughput', action='store_true',
+                   help='随 --auto 在结束时汇总本轮接入的批次，含回补和配对复核')
     p.add_argument('--retire-settled',action='store_true',
                    help='仅回收本次前台新建、内容未变并已完成交接或回归与复核的私有 npm 依赖')
     p.add_argument('--refill',type=int,choices=range(1,4),metavar='N',
                    help='按本轮进度、待处理量和磁盘余量分次再接入最多 N 组，限 1 到 3。支持 --auto')
     args=p.parse_args(argv)
+    if args.throughput and not args.auto:
+        p.error('--throughput requires --auto')
     if args.local_ready and not args.auto:
         p.error('--local-ready requires --auto')
     if args.propose and not args.auto:
@@ -188,6 +204,13 @@ def main(argv=None):
         if result['waiting']:print('waiting',json.dumps(result['waiting']))
         if args.discover and names:print('requested_finished',result['requested_finished'])
         if result['timed_out']:print('time budget reached')
+        if args.throughput:
+            try:
+                summary = auto_throughput(station.registry.db, plan, pipeline, result['batches'])
+            except (Halt, OSError, sqlite3.Error, ValueError) as exc:
+                print('throughput unavailable', type(exc).__name__)
+                return 1
+            print('throughput', json.dumps(summary))
         return int(not result['finished'])
     finally:session.close()
 
