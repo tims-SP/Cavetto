@@ -20,10 +20,10 @@ for (const bundle of ["shell", "shell-deck"]) {
   const item = (id: string, label: string) => ({ id, label, enabled: true, version: 1,
     publisher: "f".repeat(64), digest: "c".repeat(64), capabilities: ["storage.app"] });
   const installed = [item("org.example.notes", "Notes"), item("org.example.calendar", "Calendar")];
-  const state = (section: string) => {
+  const state = (section: string, entries = installed) => {
     app.__cavettoReceive({ type: "state", value: { selected: "home",
       skin: bundle === "shell" ? "columns" : "deck", workspace: {
-        section, platform: "linux", managerAvailable: true, installed, apps: [],
+        section, platform: "linux", managerAvailable: true, installed: entries, apps: [],
       } } });
     app.__cavettoTick();
   };
@@ -68,5 +68,60 @@ for (const bundle of ["shell", "shell-deck"]) {
   assert.equal(values.get(ids.get("apps-search")!), "");
   click("apps-launch-0", { action: "launch_installed", id: installed[0]!.id });
   click("apps-launch-1", { action: "launch_installed", id: installed[1]!.id });
+
+  // Both the public slot and its current numeric listener identify a click.
+  const button = (publicId: string) => {
+    const targetNodeId = ids.get(publicId);
+    assert.ok(targetNodeId, publicId);
+    return { publicId, targetNodeId };
+  };
+  const press = (target: ReturnType<typeof button>, expected: object | null, active = true) => {
+    const handled = app.__cavettoDispatchEvent({ ...target, eventType: "click", phase: "target" });
+    app.__cavettoTick();
+    assert.deepEqual(drain(), expected, target.publicId);
+    assert.equal(handled, active, target.publicId);
+  };
+  const row = () => ({
+    open: button("apps-launch-0"), info: button("apps-info-0"), focus: button("apps-focus-0"),
+  });
+  const retired = (prior: ReturnType<typeof row>) => {
+    for (const target of Object.values(prior)) {
+      press(target, null, false);
+      assert.notEqual(button(target.publicId).targetNodeId, target.targetNodeId, target.publicId);
+    }
+  };
+  const [notes, calendar] = installed;
+  assert.ok(notes && calendar);
+  const search = button("apps-search");
+  press(button("apps-info-0"), null);
+  const original = row();
+  state("apps", installed.map(entry => ({ ...entry })));
+  assert.deepEqual(row(), original);
+  press(original.open, { action: "launch_installed", id: notes.id });
+
+  const launchCalendar = { action: "launch_installed", id: calendar.id };
+  const moved = { ...calendar, label: notes.label };
+  const upgraded = { ...moved, version: 2 };
+  const repacked = { ...upgraded, digest: "a".repeat(64) };
+  const replacement = { ...repacked, publisher: "b".repeat(64) };
+  let prior = original;
+  for (const current of [moved, upgraded, repacked, replacement]) {
+    state("apps", [current, notes]);
+    press(button("apps-info-0"), null);
+    retired(prior);
+    prior = row();
+    press(prior.open, launchCalendar);
+  }
+
+  // A sibling occupies the slot during removal. Returning the same release
+  // restores its details without restoring its old listeners.
+  state("apps", [notes]);
+  state("apps", [replacement, notes]);
+  retired(prior);
+  assert.deepEqual(button("apps-search"), search);
+  const restored = row();
+  press(restored.open, launchCalendar);
+  press(restored.focus, null);
+  press(button("apps-back"), null);
   console.log("APPS_REPEAT_SELECTION_OK", bundle);
 }

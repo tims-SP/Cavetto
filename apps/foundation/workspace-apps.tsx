@@ -93,19 +93,19 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
         <For each={matching()}>
           {(index: number) => {
             const app = () => installed()[index];
+            // Keep the public slot, but retire its listeners when a different release takes it.
+            const release = createMemo(app, {
+              equals: (before, current) => before === current || !!(before && current && sameRelease(before, current)),
+            });
             const expanded = () => {
               const current = app();
               const selected = details()?.app;
               return !!(current && selected && sameRelease(selected, current));
             };
             const changed = () => !!focused() && !expanded();
-            function inspect(focus: boolean) {
-              const current = app();
-              if (current) setDetails({ app: current, focused: focus });
-            }
             const canLaunch = () => !changed() && !props.state.workspace?.catalogLoading && !app()?.running
               && app()?.enabled && !!app()?.publisher && !!app()?.digest;
-            return (
+            const row = (owner: Installed) => (
               <column minWidth={0} gap={8}>
                 <row gap={8} align="center" flexWrap={true}>
                   <column flexGrow={1} flexShrink={1} width={225} minWidth={0} gap={4}>
@@ -114,7 +114,7 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
                   </column>
                   <Show when={!focused() || changed()}>
                     <Action id={"apps-info-" + index} compact onClick={() =>
-                      expanded() ? setDetails(undefined) : inspect(!!focused())}>
+                      expanded() ? setDetails(undefined) : setDetails({ app: owner, focused: !!focused() })}>
                       {changed() ? "Review changes" : expanded() ? "Close" : "Details"}
                     </Action>
                   </Show>
@@ -127,7 +127,7 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
                     </label>
                   }>
                     <Action id={"apps-launch-" + index} compact primary onClick={() =>
-                      props.request("launch_installed", { id: app()?.id })}>Open</Action>
+                      props.request("launch_installed", { id: owner.id })}>Open</Action>
                   </Show>
                 </row>
                 <Show when={expanded()}>
@@ -135,7 +135,8 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
                     background={theme().group}>
                     <Show when={!focused() && props.state.workspace?.managerAvailable && app()?.publisher && app()?.digest}>
                       <row>
-                        <Action id={"apps-focus-" + index} compact onClick={() => inspect(true)}>Focus on this app</Action>
+                        <Action id={"apps-focus-" + index} compact onClick={() =>
+                          setDetails({ app: owner, focused: true })}>Focus on this app</Action>
                       </row>
                     </Show>
                     <Heading level={3}>Declared capabilities</Heading>
@@ -173,6 +174,7 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
                 </Show>
               </column>
             );
+            return <Show when={release()} keyed>{row}</Show>;
           }}
         </For>
       </Show>
