@@ -4238,6 +4238,9 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       if (!videos.current) throw Error("select a video first");
       if (typeof position !== "number" || !Number.isFinite(position) || position < 0 || position > 86400) throw Error("seek position must be a finite non-negative number");
       if (player.seek(position)) return previous;
+      // Playback can end while the app Worker handles this seek. Save its final
+      // checkpoint first so it cannot overwrite the target or get lost on rollback.
+      if (player.pending) previous = await consumePlayback(previous);
       videos.positions[videos.current] = position; videos.status = "Seek target set";
     } else if (["video_next","video_previous"].includes(action)) {
       if (!videos.current) throw Error("select a video first");

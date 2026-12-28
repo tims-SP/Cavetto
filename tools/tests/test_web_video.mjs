@@ -96,8 +96,7 @@ function setup(t, engine, audio) {
   };
 }
 
-test("an inactive seek sets a target without publishing a competing clock", async t => {
-  const h = setup(t, "browser");
+function videoActions(player, store) {
   const source = readFileSync(new URL("../../platforms/web/cavetto-foundation.js", import.meta.url), "utf8");
   function section(name, next) {
     const start = source.indexOf("  async function " + name + "(");
@@ -105,14 +104,19 @@ test("an inactive seek sets a target without publishing a competing clock", asyn
     assert.ok(start >= 0 && end > start, name);
     return source.slice(start, end);
   }
+  return vm.runInNewContext(section("persistMedia", "updateMedia") +
+    section("consumePlayback", "checkpointVideo") + section("applyVideos", "dispatch") +
+    "\n({applyVideos, consumePlayback})", {
+    player, indexes:{images:"images.json", video:"videos.json"}, MEDIA_LIMITS:{}, library:{store},
+  });
+}
+
+test("an inactive seek sets a target without publishing a competing clock", async t => {
+  const h = setup(t, "browser");
   const writes = [];
-  const apply = vm.runInNewContext(section("persistMedia", "updateMedia") +
-    section("applyVideos", "dispatch") + "\napplyVideos", {
-    player:h.player, indexes:{images:"images.json"}, MEDIA_LIMITS:{},
-    library:{store(key, state) {
-      writes.push([key, state.positions.a]);
-      if (writes.length > 1) throw Error("out of space");
-    }},
+  const {applyVideos:apply} = videoActions(h.player, (key, state) => {
+    writes.push([key, state.positions.a]);
+    if (writes.length > 1) throw Error("out of space");
   });
   const before = {playlist:[{id:"a"}], current:"a", positions:{a:16.15}, subtitles:{}};
   const position = 16.15 - 10;
@@ -391,6 +395,69 @@ test("restoring an offset retires the initial observer and stop retires its movi
 const picture = (pts, color) => ({
   type:"video", pts, width:1, height:1, bytes:new Uint8Array([color, 0, 0, 255]).buffer,
 });
+
+for (const engine of ["browser", "static"]) {
+  for (const event of ["playing", "ended", "error", "write failure"]) {
+    test(engine + " keeps the last accepted target across a playlist switch after " + event, async t => {
+      const h = setup(t, engine);
+      const writes = [];
+      const {applyVideos, consumePlayback} = videoActions(h.player, (key, state) => {
+        assert.equal(key, "videos.json");
+        if (event === "write failure" && state.positions.a === 4) throw Error("out of space");
+        writes.push([state.current, state.positions.a, state.positions.b]);
+      });
+      await h.play();
+      if (engine === "browser") {
+        h.video.duration = 15;
+        h.video.deliver(0);
+        h.elapse(14);
+        h.video.time(14);
+      } else {
+        h.post({type:"ready", duration:15 * us, audio:false});
+        h.post({type:"batch", packets:[{...picture(0, 7), end:15 * us}], done:true});
+        h.tick(0);
+        h.tick(14);
+      }
+      let state = await consumePlayback({
+        current:"a", playlist:[{id:"a"}, {id:"b"}], positions:{a:0, b:1}, subtitles:{},
+      });
+      assert.equal(state.positions.a, 14);
+      if (engine === "browser") h.video.time(14.6);
+      else h.elapse(14.6);
+
+      // The media callback can finish while the Worker handles Back 10s.
+      // Its queued poll runs only after the current application turn.
+      const final = event === "ended" ? 0 : 14.6;
+      if (event !== "playing") {
+        if (engine === "browser") h.video.fire(event === "ended" ? "ended" : "error");
+        else if (event === "ended") h.tick(15);
+        else h.post({type:"error", phase:"decode"});
+        assert.equal(h.player.active, false);
+        assert.equal(h.player.pending, true);
+        await assert.rejects(applyVideos(state, {action:"video_seek", position:NaN}), /seek position/);
+        assert.equal(h.player.pending, true);
+        state = await applyVideos(state, {action:"video_seek", position:4});
+        if (event === "write failure") {
+          assert.match(state.status, /Could not save/);
+          assert.equal(state.positions.a, final);
+        } else assert.equal(state.positions.a, 4);
+        if (event === "ended") state = await consumePlayback(state);
+      }
+      state = await applyVideos(state, {action:"video_next"});
+      const accepted = event === "ended" || event === "error";
+      const expected = accepted ? 4 : final;
+      assert.equal(state.current, "b");
+      assert.equal(state.positions.a, expected);
+      assert.equal(h.player.pending, false);
+      assert.deepEqual(writes, [
+        ["a", 14, 1], ["a", final, 1], ...(accepted ? [["a", 4, 1]] : []), ["b", expected, 1],
+      ]);
+      const back = await applyVideos(state, {action:"video_previous"});
+      assert.equal(back.current, "a");
+      assert.equal(back.positions.a, expected);
+    });
+  }
+}
 
 test("a silent still keeps its clock and cues until the movie ends", async t => {
   const h = setup(t, "static");
