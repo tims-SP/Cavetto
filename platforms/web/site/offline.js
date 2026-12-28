@@ -46,16 +46,16 @@ self.addEventListener("activate", event => {
   })());
 });
 
-/** @param {Cache} cache @param {string} path */
+/** @param {Cache | undefined} cache @param {string} path */
 async function asset(cache, path) {
-  const hit = await cache.match(path);
+  const hit = await cache?.match(path).catch(() => undefined);
   if (hit) return hit;
   // A different release on the server must never fill a gap in this one.
   const response = await fetch(path, {
     integrity:ASSETS[path], cache:"no-store", credentials:"omit", redirect:"error",
   });
   if (!response.ok) throw Error("Release asset unavailable");
-  await cache.put(path, response.clone()).catch(() => undefined);
+  await cache?.put(path, response.clone()).catch(() => undefined);
   return response;
 }
 
@@ -84,7 +84,13 @@ self.addEventListener("fetch", event => {
   event.respondWith((async () => {
     const opening = request.mode === "navigate" && path === "/index.html";
     try {
-      const cache = await caches.open(CACHE);
+      // Access to CacheStorage itself can be denied after installation.
+      let cache;
+      try {
+        cache = await caches.open(CACHE);
+      } catch {
+        // Only the release-pinned download in asset() may fill a cache miss.
+      }
       // start.js owns the normal error and retry UI. Do not hand the browser
       // an inert loading screen when that very module has been evicted.
       if (opening) await asset(cache, "/start.js");
