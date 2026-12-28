@@ -695,6 +695,39 @@ pub(super) fn shows(manager: &Manager, expected: &str) -> Result<bool> {
         .any(|text| text.contains(expected)))
 }
 
+#[test]
+fn font_guidance_depends_on_the_verified_app_name() -> Result<()> {
+    let work = profile();
+    let root = work.join("profile");
+    let key = work.join("publisher.pub");
+    cavetto_install::foundation::generate_key(&work.join("secret"), &key)
+        .map_err(anyhow::Error::msg)?;
+    signed(&work, 1)?;
+    let manifest = work.join("app.js.manifest.json");
+    let mut data: serde_json::Value = serde_json::from_slice(&fs::read(&manifest)?)?;
+    data["name"] = json!("Cavetto 笔记");
+    fs::write(manifest, data.to_string())?;
+    app::pack(&work, &work.join("secret"), &work.join("notes.cavetto"))?;
+
+    let hint = "If you can't read the full app name";
+    for (file, name, expected) in [
+        ("v1.cavetto", "Journal", false),
+        ("notes.cavetto", "Cavetto 笔记", cfg!(target_os = "linux")),
+    ] {
+        let mut manager = Manager::new(root.clone(), Some(&work.join(file)), Some(&key))?;
+        assert!(!shows(&manager, hint)?);
+        choose(&mut manager, "Verify package")?;
+        assert!(shows(&manager, name)?);
+        assert_eq!(shows(&manager, hint)?, expected);
+        assert!(shows(&manager, "Check the full fingerprint")?);
+        assert!(shows(&manager, "Trust and install")?);
+        choose(&mut manager, "Cancel")?;
+        assert!(Core::open_apps(&root)?.review_installation(APP)?.is_none());
+    }
+    fs::remove_dir_all(work)?;
+    Ok(())
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn clipboard_requires_explicit_consent_and_records_only_decisions() -> Result<()> {

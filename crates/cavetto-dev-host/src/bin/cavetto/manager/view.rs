@@ -442,6 +442,14 @@ impl Tree {
                 SUCCESS,
             );
             self.identity(card, review.app());
+            if cfg!(target_os = "linux") && !review.app().name.is_ascii() {
+                self.text(
+                    card,
+                    "If you can't read the full app name, cancel, install a font for its language, and reopen Cavetto.",
+                    14,
+                    DIM,
+                );
+            }
             if let Some(origin) = draft.origin() {
                 self.text(card, &format!("Downloaded from http://{origin}"), 14, DIM);
             }
