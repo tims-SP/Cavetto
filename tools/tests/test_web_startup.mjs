@@ -18,11 +18,15 @@ class Element extends EventTarget {
 async function settle() { for(let i=0;i<4;i++) await setImmediate(); }
 async function boot(options={}) {
   const events=[], timers=new Map(), elements=new Map();
+  const startup = new Element();
+  startup.removeAttribute("hidden");
+  elements.set("#startup", startup);
   const registration = new EventTarget();
   Object.assign(registration, {active:options.active ?? null, installing:options.installing ?? null, waiting:options.waiting ?? null});
   const window = new EventTarget();
   let timerId=0, released=false;
   const navigator={locks:{request:async(_name,_options,run)=>{try {await run({});} finally {released=true;}}},storage:{getDirectory(){}}};
+  Object.assign(navigator, options.navigator);
   if(!options.missingServiceWorker) navigator.serviceWorker={
     controller:null,
     async register() {events.push("register"); if(options.registrationFails) throw Error("offline install failed"); if(options.registrationNever) return new Promise(()=>{}); return registration;}
@@ -30,7 +34,7 @@ async function boot(options={}) {
   const identity={};
   const context=vm.createContext({
     console, HTMLElement:Element, navigator, window, AbortController, self:identity, top:identity,
-    isSecureContext:true,crossOriginIsolated:true,SharedArrayBuffer,
+    isSecureContext:true, crossOriginIsolated:options.isolated ?? true, SharedArrayBuffer, indexedDB:options.indexedDB,
     WebAssembly:{compileStreaming(){}},location:{reload(){events.push("reload");}},
     document:{querySelector(selector){if(!elements.has(selector))elements.set(selector,new Element());return elements.get(selector);}},
     setTimeout(run,_delay){const id=++timerId;timers.set(id,run);return id;},
@@ -53,6 +57,41 @@ async function boot(options={}) {
     worker.change(state);await settle();
   },async expire(){for(const [id,run] of [...timers]){timers.delete(id);run();}await settle();}};
 }
+for (const [backend, storage, indexedDB] of [
+  ["OPFS alone", {getDirectory() {}}, undefined],
+  ["IndexedDB without OPFS", {}, {}],
+  ["IndexedDB without StorageManager", undefined, {}],
+]) {
+  test(`workspace accepts ${backend} and holds its writer lock until pagehide`, async () => {
+    const state = await boot({active: new Worker("activated"), navigator: {storage}, indexedDB});
+    assert.deepEqual(state.events, ["register", "launch"]);
+    assert.ok(state.elements.get("#startup").attrs.has("hidden"));
+    assert.ok(state.elements.get("#retry").attrs.has("hidden"));
+    assert.equal(state.released, false);
+    state.window.dispatchEvent(new Event("pagehide"));
+    await settle();
+    assert.ok(state.released);
+  });
+}
+
+for (const [missing, options] of [
+  ["both storage backends", {navigator: {storage: {}}}],
+  ["StorageManager and IndexedDB", {navigator: {storage: undefined}}],
+  ["Web Locks with OPFS", {navigator: {locks: undefined}}],
+  ["Web Locks with IndexedDB", {navigator: {storage: undefined, locks: undefined}, indexedDB: {}}],
+  ["isolation with IndexedDB", {navigator: {storage: undefined}, indexedDB: {}, isolated: false}],
+]) {
+  test(`workspace rejects missing ${missing} before registration`, async () => {
+    const state = await boot({...options, active: new Worker("activated")});
+    assert.deepEqual(state.events, []);
+    assert.equal(state.elements.get("#startup").attrs.has("hidden"), false);
+    assert.match(state.elements.get("#status").textContent, options.isolated === false
+      ? /browser isolation/ : /Web Locks and private site storage/);
+    assert.equal(state.elements.get("#retry").attrs.has("hidden"), false);
+    assert.equal(state.timers.size, 0);
+  });
+}
+
 test("first install activates before starting workspace workers",async()=>{
   const worker=new Worker("installing"),state=await boot({installing:worker});
   assert.deepEqual(state.events,["register"]);
