@@ -106,6 +106,57 @@ class StartupInputsTests(unittest.TestCase):
 
 
 @unittest.skipUnless(HAS_PLAYWRIGHT, "Web acceptance requires Playwright")
+class StartupEvidenceTests(unittest.TestCase):
+    @staticmethod
+    def state(boot="new", **values):
+        browser = {
+            "pageBootId": boot, "workerBooted": True, "renderer": "cpu", "backend": "rune",
+            "firstContentFrame": {"frameSeq": 2, "revision": 1},
+            "spiderMonkeyProof": {"engine": "JavaScript-C-test", "instances": 1, "nodes": 8},
+            "spiderMonkeyBoot": {"waitForPaintMs": 5}, "firstFrameMs": 14.5, "firstInteractiveMs": 15,
+            **values,
+        }
+        return dict(browserReports=browser, hostErrors=[], frameSeq=3, sceneRevision=1, nodeCount=8)
+
+    def test_malformed_or_reversed_clock_and_empty_boot_id_stop_before_input(self):
+        for bad in (dict(boot=None), dict(boot=""), dict(boot=" "), dict(boot=1),
+                    dict(firstFrameMs=-0.5), dict(firstFrameMs=16), dict(firstFrameMs=False),
+                    dict(firstFrameMs=0), dict(workerBooted=1), dict(workerBooted="true"),
+                    dict(firstInteractiveMs=float("inf")), dict(firstInteractiveMs=float("nan"))):
+            page = Mock()
+            page.evaluate.side_effect = [self.state(**bad)]
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(AssertionError, "startup"):
+                    startup.measure(page, None, None, "old", {}, float("inf"))
+                page.evaluate.assert_called_once()
+
+    def test_warm_boot_and_five_actions_must_belong_to_one_page(self):
+        assets = [dict(path=path, start=1, end=3, bytes=1) for path in (
+            "/bridge/source", "/pkg/cavetto_rune_web_host_bg.wasm", "/pkg/cavetto_spidermonkey.wasm")]
+        for last in ("new", "another"):
+            page, suite, report = Mock(), Mock(), {}
+            page.evaluate.side_effect = [self.state("old"), self.state(), assets, self.state(last)]
+            suite.run_cli.side_effect = [None] + [
+                dict(data=dict(outcome=dict(route="host_input", eventDispatched=True, listenerInvoked=True,
+                                            routedPublicId=name, sceneRevision=i, frameId=f"web-frame-{i}",
+                                            frameChanged=True), receipt=dict(stages=[])))
+                for i, name in enumerate(startup.INPUTS, 3)]
+            suite.uikit_frame.side_effect = range(3, 8)
+            suite.query_node.return_value = {"value": 70}
+            suite.wait_bounds.return_value = {"observedRevision": 7}
+            with self.subTest(last=last), patch.object(startup, "suite", suite):
+                if last == "another":
+                    with self.assertRaisesRegex(AssertionError, "startup"):
+                        startup.measure(page, None, None, "old", report, float("inf"))
+                else:
+                    self.assertEqual(startup.measure(page, None, None, "old", report, float("inf")), "new")
+                self.assertEqual(report["pageBootId"], "new")
+                self.assertEqual([v["target"] for v in report["actions"]], list(startup.INPUTS))
+                self.assertTrue(all(v["frameConfirmMs"] >= 0 for v in report["actions"]))
+                self.assertEqual(suite.run_cli.call_count, 6)
+
+
+@unittest.skipUnless(HAS_PLAYWRIGHT, "Web acceptance requires Playwright")
 class PreviewScaleTests(unittest.TestCase):
     def test_only_firefox_with_explicit_scale_gets_a_profile_preference(self):
         for engine in ("chromium", "firefox", "webkit"):

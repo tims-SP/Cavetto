@@ -4,6 +4,7 @@ import argparse
 from contextlib import ExitStack
 import importlib
 import json
+import math
 from pathlib import Path
 import shutil
 import subprocess
@@ -25,23 +26,36 @@ INPUTS = ("showcase-slider-inc", "showcase-input", "showcase-checkbox", "showcas
 
 
 def measure(page, ready, cli, previous, report, deadline):
-    def started():
-        state = page.evaluate("async () => (await fetch('/bridge/state')).json()")
+    def snapshot():
+        state = page.evaluate("async () => (await fetch('/bridge/state', {cache:'no-store'})).json()")
         require(not state["hostErrors"], "Host error during startup")
+        return state
+
+    def started():
+        state = snapshot()
         data = state.get("browserReports") or {}
-        if data.get("pageBootId") == previous or not data.get("workerBooted"):
+        worker = data.get("workerBooted")
+        if worker is None or worker is False:
             return
-        if state["nodeCount"] and state["frameSeq"] and state["sceneRevision"] and data.get("firstInteractiveMs"):
+        require(worker is True, "Invalid startup Worker state")
+        boot = data.get("pageBootId")
+        require(isinstance(boot, str) and boot.strip(), "Missing startup page identity")
+        if boot == previous:
+            return
+        if state["nodeCount"] and state["frameSeq"] and state["sceneRevision"] and data.get("firstInteractiveMs") is not None:
             return data
 
     data = until(started, "first interactive Rune content", timeout=deadline - time.monotonic())
+    times = data.get("firstFrameMs"), data.get("firstInteractiveMs")
+    require(all(type(ms) in (int, float) and math.isfinite(ms) for ms in times)
+            and 0 < times[0] <= times[1], "Invalid startup clock or interactive frame before paint")
     first = data["firstContentFrame"]
     proof = data["spiderMonkeyProof"]
     require(first["frameSeq"] > 0 and first["revision"] > 0 and data["backend"] == "rune"
             and proof["engine"].startswith("JavaScript-C") and proof["nodes"] > 0
             and proof["instances"] == 1 and data["renderer"] in ("cpu", "webgpu"),
             "Missing first content or Worker proof")
-    report.update({k: data[k] for k in ("renderer", "firstFrameMs", "firstContentFrame",
+    report.update({k: data[k] for k in ("pageBootId", "renderer", "firstFrameMs", "firstContentFrame",
                                         "firstInteractiveMs", "spiderMonkeyBoot")})
     # Fetch and streaming compilation overlap. Do not add the two durations.
     assets = report["resources"] = page.evaluate("""() => performance.getEntriesByType("resource")
@@ -83,6 +97,9 @@ def measure(page, ready, cli, previous, report, deadline):
             require(float(suite.query_node(cli, ready, "showcase-slider")["value"]) == 70, "Slider did not move")
     panel = suite.wait_bounds(cli, ready, "showcase-collections-panel")
     require(panel["observedRevision"] == event["sceneRevision"], "Wrong collection revision")
+    final = snapshot().get("browserReports") or {}
+    require(final.get("pageBootId") == data["pageBootId"] and final.get("workerBooted") is True,
+            "Page changed during startup inputs")
     return data["pageBootId"]
 
 
