@@ -2,6 +2,7 @@
 from copy import deepcopy
 from importlib import import_module
 from io import BytesIO
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -22,6 +23,29 @@ def stats(frame, content):
     return dict(backend="rune", revision=5, generation=1, drawn_frames=frame,
                 drawn_content_blur_nodes=content, drawn_backdrop_blur_nodes=1, drawn_group_opacity_nodes=3,
                 render_path=dict(renderer="gpu", tier="software_gpu", omitted_content_blurs=0, cpu_content_blurs=0))
+
+
+class RecordedScroll(unittest.TestCase):
+    def test_software_gpu_roundtrip(self):
+        root = Path(__file__).resolve().parents[2] / "docs/evidence/rune-linux-2026-12-28/scroll"
+        report = json.loads((root / "trials.json").read_text(encoding="utf-8"))
+        sample = report["sample"]
+        hashes = report["pngSha256"]["gpu"]
+        initial = root / "initial.png"
+        self.assertEqual(hashlib.sha256(initial.read_bytes()).hexdigest(), hashes["compositor.png"])
+        self.assertEqual(hashes["returned.png"], hashes["compositor.png"])
+        previous = sample["stats"]
+        self.assertEqual(len(sample["legs"]), 2)
+        for leg, image, returning in zip(sample["legs"], (root / "scrolled.png", initial), (False, True)):
+            expected = "returned.png" if returning else "scrolled.png"
+            self.assertEqual(hashlib.sha256(image.read_bytes()).hexdigest(), hashes[expected])
+            self.assertEqual(leg["stats"]["render_path"]["tier"], "SoftwareGpu")
+            proof = x11.check_scroll_frame(sample["view"], leg["view"], previous, leg["stats"],
+                                           "gpu", image, returning=returning)
+            self.assertIs(proof["gpu_blur_culled"], not returning)
+            self.assertEqual(proof["translation_y"], 0 if returning else -115)
+            self.assertEqual(json.loads(json.dumps(proof["samples"])), leg["samples"])
+            previous = leg["stats"]
 
 
 class ScrollFrame(unittest.TestCase):

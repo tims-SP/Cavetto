@@ -32,6 +32,8 @@ Cavetto Motion 持有唯一的时间线和通道求值。已应用的修订不�
 
 Rune 自动选择绘制路径，启动及设备切换期也会重新评估。CPU 光栅器上，适配器保留平移、等比缩放和直角旋转，省略不支持的一般仿射变换，使命中和绘制使用同一几何。GPU 就绪后从原始 Scene 恢复请求，使用 Rune 的图层模糊。软件 Vulkan 和物理 GPU 分别记载。
 
+Linux 窗口在 Rune 报告 `SoftwareGpu` 且当前绘制路径为 GPU 时，对自身没有变换的 Multiply 和 Screen 图层显式指定 `LayerFilter::Nearest`。这些图层未启用图层缓存，沿用原来的整像素取样，可避免首次露出时编译通用混合着色器。变换图层、硬件 GPU、CPU 和尚未判定的设备保留 Rune 的默认选择。调整图层缓存或采样规则时，须重新对照混合颜色、嵌套变换和裁剪边界。
+
 Linux WebKit 的 WebGL2 上传可能让窗口停在上一帧。仅在该环境的 [Web Preview](../../platforms/web/cavetto-web-runtime.js) 中，CPU 帧默认通过 Canvas 2D 呈现。宿主显式指定的 `globalThis.RUNE_CPU_GL` 优先，WebGPU 的选择不变。用[浏览器渲染验收](../../tools/e2e/run-web-rendering.py)的 `--browser` 分别选择 `chromium`、`firefox` 或 `webkit`。滑块操作前后均先截页面，再读回 Rune 帧，逐像素核对轨道和数值区域，并确认两处分别发生变化。
 
 原生及浏览器窗口通过 [同一合成器](../../crates/cavetto-rune-host-renderer/src/compositor.rs) 处理 CPU 内容模糊。容器、行、列、按钮及画布在子树绘完后只采样各自隔离层的预乘色和透明度，以三次可分离均值滤波近似高斯，较小的亚像素半径用三点核。边界外补透明像素。应用已有的组透明度保持原值。普通图层通过低于 1 的相邻浮点透明度触发隔离，8 位颜色覆盖率保持不变，此适配不会写入 Motion 的透明度快照。
@@ -78,7 +80,7 @@ python3 tools/docs_catalog.py --check
 
 Linux 验证 X11 与 Wayland、中文字体和输入法、滚动与虚拟列表、缩放、黑白主题切换、点击和动画中命中。Web 分别验证可用及不可用 WebGPU 的实际图形路径。Android 的 Vulkan 可用性、iOS 的输入与生命周期、Windows 和 macOS 的桌面集成需各自实测。模拟器和物理设备分开留档。缺少设备或无法确认覆盖时保留阻塞，不合入主线。
 
-[X11 合成页滚动验收](../../tools/e2e/compositor_scroll.py)在同一代场景逐次核对目标、布局和绘制回执、子节点位移和实际窗口像素。首次滚动时，只有视口固定、参照与模糊样本完全移出上边界、节点仍可查但无绘制范围，且背板和透明组按同一距离移动，才接受 GPU 对该模糊层的零次绘制。还要核对新露出的 Multiply、Screen 和两侧底色，禁止把省略滤镜计作裁剪。CPU 仍须报告已处理的模糊。回程重新采样模糊、透明组和旋转控件。保留原 5 秒输入期限，结果未知时不重放输入。
+[X11 合成页滚动验收](../../tools/e2e/compositor_scroll.py)在同一代场景逐次核对目标、布局和绘制回执、子节点位移和实际窗口像素。首次滚动时，只有视口固定、参照与模糊样本完全移出上边界、节点仍可查但无绘制范围，且背板和透明组按同一距离移动，才接受 GPU 对该模糊层的零次绘制。还要核对新露出的 Multiply、Screen 和两侧底色，禁止把省略滤镜计作裁剪。CPU 仍须报告已处理的模糊。回程重新采样模糊、透明组和旋转控件，并确认混合卡片再次没有绘制范围。保留原 5 秒输入期限，结果未知时不重放输入。实测和复跑方法见[软件 Vulkan 首次滚动对照](../evidence/rune-linux-2026-12-28/scroll/README.md)。
 
 [虚拟图片列表验收](../../tools/e2e/run-image-gallery.py)在一个独立 SDK 工程里验证原生窗口和 Web Preview。先将 Linux 开发套件解压到 `CAVETTO_DEV_HOME`，将 `CAVETTO_SDK_TGZ` 指向开发套件对应的 SDK 压缩包，并指定一个尚不存在的输出目录 `EVIDENCE_DIR`。需要 Xvfb、xfwm4、xdotool、ImageMagick、Pillow、Playwright 和 Chromium。以下命令强制 Linux 原生窗口使用软件光栅，浏览器按实际绘制路径记录。首次联网安装依赖时去掉 `--offline`。
 

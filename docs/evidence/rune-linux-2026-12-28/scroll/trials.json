@@ -1,0 +1,632 @@
+{
+  "build": {
+    "hostBase": "50888a8802c26e8d784fd340de58427f0e09c3df",
+    "change": "09428fdc82da8e7d2ecb4b2ad50113d00e66ada3",
+    "productionPatchSha256": "ec5834430d836bce807834d88fee97818b755153b454e5a6e4538a1833ba937e",
+    "runner": "386b6cf065905b12dbf81335fcbc94784c57087c",
+    "cliAndDemo": "09b4e11c45f10ec618de9fdeb5ddd4aba7219e2c",
+    "cliSha256": "39031c2e4abd25acae9cf8f2ab3e5dd01a34bf1f9e402c76540479c8eaa43d12",
+    "hostSha256": {
+      "control": "4734c9042d36ef4b5f93e4106c2d27f0374108e67b73c0425f40f5caa3e10525",
+      "filtered": "4024e301b8616869c396a73d25c7c00789eca74ab0f3f21db7b5a5ee14d13548"
+    },
+    "runnerSha256": "0697f4ee37191bb3f7e7e4f667f6deecb9d6a239a395b96d4156e282044d765e",
+    "scrollCheckSha256": "eaffc0c8cdc7503dcbf5b0b629dc604f7be61fda6fd8e3a3e7b3e7c0035c6ce5",
+    "pixelCheckSha256": "9c9312f4ac37c7ce7083c408bf5dd694157d266ee3b9b4e89d7457b520fe4a7a",
+    "bundleSha256": "3fdc353b91a8f1b701ad0dcfe2460d10352bfcc991e181fd94be5cc8838846a2",
+    "lvpSha256": "0004262f4dc95585492d55925face67a79a7c869ad8760b42ae01bd0bdb807a2"
+  },
+  "trials": [
+    {
+      "series": "parallel",
+      "order": 1,
+      "host": "control",
+      "firstMs": 5110.05,
+      "cgroupCpuSeconds": 127.075,
+      "sessionSeconds": 31.767,
+      "result": "HOST_ACTION_RESULT_UNKNOWN",
+      "initialSha256": "dcc0b88c4a4d4101416d1e2761c40c1b433b53afc060cedb279f0f9621ff81e7"
+    },
+    {
+      "series": "parallel",
+      "order": 2,
+      "host": "filtered",
+      "firstMs": 1784.48,
+      "cgroupCpuSeconds": 174.383,
+      "sessionSeconds": 42.989,
+      "result": "pass",
+      "returnMs": 404.74,
+      "frames": [
+        "frame-13",
+        "frame-15"
+      ],
+      "renderers": [
+        "gpu",
+        "gpu"
+      ],
+      "pngSet": "gpu"
+    },
+    {
+      "series": "parallel",
+      "order": 3,
+      "host": "filtered",
+      "firstMs": 883.55,
+      "cgroupCpuSeconds": 98.428,
+      "sessionSeconds": 27.186,
+      "result": "pass",
+      "returnMs": 141.4,
+      "frames": [
+        "frame-15",
+        "frame-17"
+      ],
+      "renderers": [
+        "gpu",
+        "gpu"
+      ],
+      "pngSet": "gpu"
+    },
+    {
+      "series": "parallel",
+      "order": 4,
+      "host": "control",
+      "firstMs": 4000.97,
+      "cgroupCpuSeconds": 51.458,
+      "sessionSeconds": 24.014,
+      "result": "pass",
+      "returnMs": 76.54,
+      "frames": [
+        "frame-16",
+        "frame-18"
+      ],
+      "renderers": [
+        "gpu",
+        "gpu"
+      ],
+      "pngSet": "gpu"
+    },
+    {
+      "series": "parallel",
+      "order": 5,
+      "host": "control",
+      "firstMs": 5106.29,
+      "cgroupCpuSeconds": 57.763,
+      "sessionSeconds": 18.594,
+      "result": "HOST_ACTION_RESULT_UNKNOWN",
+      "initialSha256": "dcc0b88c4a4d4101416d1e2761c40c1b433b53afc060cedb279f0f9621ff81e7"
+    },
+    {
+      "series": "parallel",
+      "order": 6,
+      "host": "filtered",
+      "firstMs": 918.04,
+      "cgroupCpuSeconds": 79.999,
+      "sessionSeconds": 22.745,
+      "result": "pass",
+      "returnMs": 105.5,
+      "frames": [
+        "frame-14",
+        "frame-16"
+      ],
+      "renderers": [
+        "gpu",
+        "gpu"
+      ],
+      "pngSet": "gpu"
+    },
+    {
+      "series": "quiet",
+      "order": 1,
+      "host": "filtered",
+      "firstMs": 587.11,
+      "cgroupCpuSeconds": 24.783,
+      "sessionSeconds": 17.331,
+      "result": "pass",
+      "returnMs": 137.11,
+      "frames": [
+        "frame-17",
+        "frame-19"
+      ],
+      "renderers": [
+        "gpu",
+        "gpu"
+      ],
+      "pngSet": "gpu"
+    },
+    {
+      "series": "quiet",
+      "order": 2,
+      "host": "control",
+      "firstMs": 4060.28,
+      "cgroupCpuSeconds": 29.722,
+      "sessionSeconds": 20.661,
+      "result": "pass",
+      "returnMs": 66.66,
+      "frames": [
+        "frame-17",
+        "frame-19"
+      ],
+      "renderers": [
+        "gpu",
+        "gpu"
+      ],
+      "pngSet": "gpu"
+    },
+    {
+      "series": "quiet",
+      "order": 3,
+      "host": "control",
+      "firstMs": 3838.56,
+      "cgroupCpuSeconds": 24.741,
+      "sessionSeconds": 19.024,
+      "result": "pass",
+      "returnMs": 66.4,
+      "frames": [
+        "frame-16",
+        "frame-18"
+      ],
+      "renderers": [
+        "gpu",
+        "gpu"
+      ],
+      "pngSet": "gpu"
+    },
+    {
+      "series": "quiet",
+      "order": 4,
+      "host": "filtered",
+      "firstMs": 777.05,
+      "cgroupCpuSeconds": 22.904,
+      "sessionSeconds": 16.506,
+      "result": "pass",
+      "returnMs": 103.1,
+      "frames": [
+        "frame-15",
+        "frame-17"
+      ],
+      "renderers": [
+        "gpu",
+        "gpu"
+      ],
+      "pngSet": "gpu"
+    },
+    {
+      "series": "quiet",
+      "order": 5,
+      "host": "filtered",
+      "firstMs": 765.24,
+      "cgroupCpuSeconds": 21.184,
+      "sessionSeconds": 15.246,
+      "result": "pass",
+      "returnMs": 61.93,
+      "frames": [
+        "frame-19",
+        "frame-21"
+      ],
+      "renderers": [
+        "gpu",
+        "gpu"
+      ],
+      "pngSet": "gpu"
+    },
+    {
+      "series": "quiet",
+      "order": 6,
+      "host": "control",
+      "firstMs": 3421.98,
+      "cgroupCpuSeconds": 22.157,
+      "sessionSeconds": 17.244,
+      "result": "pass",
+      "returnMs": 68.73,
+      "frames": [
+        "frame-19",
+        "frame-21"
+      ],
+      "renderers": [
+        "gpu",
+        "gpu"
+      ],
+      "pngSet": "gpu"
+    },
+    {
+      "series": "cpu",
+      "order": 1,
+      "host": "control",
+      "firstMs": 130.73,
+      "cgroupCpuSeconds": 43.325,
+      "sessionSeconds": 14.489,
+      "result": "pass",
+      "returnMs": 146.76,
+      "frames": [
+        "frame-41",
+        "frame-43"
+      ],
+      "renderers": [
+        "cpu",
+        "cpu"
+      ],
+      "pngSet": "cpu"
+    },
+    {
+      "series": "cpu",
+      "order": 2,
+      "host": "filtered",
+      "firstMs": 83.43,
+      "cgroupCpuSeconds": 34.535,
+      "sessionSeconds": 14.449,
+      "result": "pass",
+      "returnMs": 147.12,
+      "frames": [
+        "frame-38",
+        "frame-40"
+      ],
+      "renderers": [
+        "cpu",
+        "cpu"
+      ],
+      "pngSet": "cpu"
+    },
+    {
+      "series": "auto",
+      "order": 1,
+      "host": "control",
+      "firstMs": 76.1,
+      "cgroupCpuSeconds": 13.087,
+      "sessionSeconds": 8.663,
+      "result": "pass",
+      "returnMs": 98.01,
+      "frames": [
+        "frame-20",
+        "frame-22"
+      ],
+      "renderers": [
+        "cpu",
+        "cpu"
+      ],
+      "pngSet": "auto"
+    },
+    {
+      "series": "auto",
+      "order": 2,
+      "host": "filtered",
+      "firstMs": 132.92,
+      "cgroupCpuSeconds": 23.422,
+      "sessionSeconds": 9.752,
+      "result": "pass",
+      "returnMs": 94.0,
+      "frames": [
+        "frame-22",
+        "frame-24"
+      ],
+      "renderers": [
+        "cpu",
+        "cpu"
+      ],
+      "pngSet": "auto"
+    }
+  ],
+  "sample": {
+    "series": "quiet",
+    "order": 1,
+    "view": {
+      "viewport": {
+        "coordinateSpace": "window-logical",
+        "height": 496.5,
+        "scaleFactor": 1,
+        "width": 932,
+        "x": 14,
+        "y": 131.5
+      },
+      "content-blur-auto": {
+        "coordinateSpace": "window-logical",
+        "height": 48,
+        "scaleFactor": 1,
+        "width": 112,
+        "x": 158,
+        "y": 198.5
+      },
+      "crisp-sibling": {
+        "coordinateSpace": "window-logical",
+        "height": 48,
+        "scaleFactor": 1,
+        "width": 112,
+        "x": 30,
+        "y": 198.5
+      },
+      "blend-stage": null,
+      "transform-stage": {
+        "coordinateSpace": "window-logical",
+        "height": 136,
+        "scaleFactor": 1,
+        "width": 240,
+        "x": 30,
+        "y": 459
+      },
+      "backdrop-stage": {
+        "coordinateSpace": "window-logical",
+        "height": 48,
+        "scaleFactor": 1,
+        "width": 112,
+        "x": 30,
+        "y": 277.5
+      },
+      "opacity-group": {
+        "coordinateSpace": "window-logical",
+        "height": 48,
+        "scaleFactor": 1,
+        "width": 112,
+        "x": 158,
+        "y": 277.5
+      }
+    },
+    "stats": {
+      "backend": "rune",
+      "drawn_backdrop_blur_nodes": 1,
+      "drawn_content_blur_nodes": 3,
+      "drawn_frames": 16,
+      "drawn_group_opacity_nodes": 3,
+      "drawn_nodes": 78,
+      "first_frame_ms": 3692.85448,
+      "generation": 1,
+      "last_paint_gap_us": 92658,
+      "motion_gaps": 0,
+      "render_path": {
+        "adapted_transforms": 0,
+        "cpu_content_blurs": 0,
+        "drawn_live_proxies": 0,
+        "omitted_content_blurs": 0,
+        "renderer": "gpu",
+        "tier": "SoftwareGpu"
+      },
+      "revision": 5,
+      "virtual_lists": [],
+      "visible_scene_nodes": 69
+    },
+    "legs": [
+      {
+        "frame": "frame-17",
+        "view": {
+          "viewport": {
+            "coordinateSpace": "window-logical",
+            "height": 496.5,
+            "scaleFactor": 1,
+            "width": 932,
+            "x": 14,
+            "y": 131.5
+          },
+          "content-blur-auto": null,
+          "crisp-sibling": null,
+          "blend-stage": {
+            "coordinateSpace": "window-logical",
+            "height": 62,
+            "scaleFactor": 1,
+            "width": 220,
+            "x": 30,
+            "y": 550
+          },
+          "transform-stage": {
+            "coordinateSpace": "window-logical",
+            "height": 136,
+            "scaleFactor": 1,
+            "width": 240,
+            "x": 30,
+            "y": 344
+          },
+          "backdrop-stage": {
+            "coordinateSpace": "window-logical",
+            "height": 48,
+            "scaleFactor": 1,
+            "width": 112,
+            "x": 30,
+            "y": 162.5
+          },
+          "opacity-group": {
+            "coordinateSpace": "window-logical",
+            "height": 48,
+            "scaleFactor": 1,
+            "width": 112,
+            "x": 158,
+            "y": 162.5
+          }
+        },
+        "stats": {
+          "backend": "rune",
+          "drawn_backdrop_blur_nodes": 1,
+          "drawn_content_blur_nodes": 0,
+          "drawn_frames": 18,
+          "drawn_group_opacity_nodes": 3,
+          "drawn_nodes": 74,
+          "first_frame_ms": 3692.85448,
+          "generation": 1,
+          "last_paint_gap_us": 51951,
+          "motion_gaps": 0,
+          "render_path": {
+            "adapted_transforms": 0,
+            "cpu_content_blurs": 0,
+            "drawn_live_proxies": 0,
+            "omitted_content_blurs": 0,
+            "renderer": "gpu",
+            "tier": "SoftwareGpu"
+          },
+          "revision": 5,
+          "virtual_lists": [],
+          "visible_scene_nodes": 65
+        },
+        "samples": {
+          "green": [
+            128,
+            255,
+            0
+          ],
+          "multiply": [
+            64,
+            128,
+            0
+          ],
+          "purple": [
+            128,
+            0,
+            128
+          ],
+          "screen": [
+            192,
+            128,
+            128
+          ]
+        },
+        "translation_y": -115,
+        "gpu_blur_culled": true
+      },
+      {
+        "frame": "frame-19",
+        "view": {
+          "viewport": {
+            "coordinateSpace": "window-logical",
+            "height": 496.5,
+            "scaleFactor": 1,
+            "width": 932,
+            "x": 14,
+            "y": 131.5
+          },
+          "content-blur-auto": {
+            "coordinateSpace": "window-logical",
+            "height": 48,
+            "scaleFactor": 1,
+            "width": 112,
+            "x": 158,
+            "y": 198.5
+          },
+          "crisp-sibling": {
+            "coordinateSpace": "window-logical",
+            "height": 48,
+            "scaleFactor": 1,
+            "width": 112,
+            "x": 30,
+            "y": 198.5
+          },
+          "blend-stage": null,
+          "transform-stage": {
+            "coordinateSpace": "window-logical",
+            "height": 136,
+            "scaleFactor": 1,
+            "width": 240,
+            "x": 30,
+            "y": 459
+          },
+          "backdrop-stage": {
+            "coordinateSpace": "window-logical",
+            "height": 48,
+            "scaleFactor": 1,
+            "width": 112,
+            "x": 30,
+            "y": 277.5
+          },
+          "opacity-group": {
+            "coordinateSpace": "window-logical",
+            "height": 48,
+            "scaleFactor": 1,
+            "width": 112,
+            "x": 158,
+            "y": 277.5
+          }
+        },
+        "stats": {
+          "backend": "rune",
+          "drawn_backdrop_blur_nodes": 1,
+          "drawn_content_blur_nodes": 3,
+          "drawn_frames": 20,
+          "drawn_group_opacity_nodes": 3,
+          "drawn_nodes": 78,
+          "first_frame_ms": 3692.85448,
+          "generation": 1,
+          "last_paint_gap_us": 40707,
+          "motion_gaps": 0,
+          "render_path": {
+            "adapted_transforms": 0,
+            "cpu_content_blurs": 0,
+            "drawn_live_proxies": 0,
+            "omitted_content_blurs": 0,
+            "renderer": "gpu",
+            "tier": "SoftwareGpu"
+          },
+          "revision": 5,
+          "virtual_lists": [],
+          "visible_scene_nodes": 69
+        },
+        "samples": {
+          "reference_edge": 224,
+          "filtered_edges": {
+            "content-blur-auto": {
+              "near": 84.34,
+              "far": 224
+            },
+            "backdrop-stage": {
+              "near": 94.67,
+              "far": 224
+            }
+          },
+          "rotation": {
+            "background": [
+              27,
+              28,
+              26
+            ],
+            "original": [
+              27,
+              28,
+              26
+            ],
+            "transformed": [
+              130,
+              157,
+              137
+            ]
+          },
+          "group_opacity": {
+            "red": [
+              147,
+              20,
+              19
+            ],
+            "overlap": [
+              19,
+              20,
+              147
+            ],
+            "blue": [
+              19,
+              20,
+              147
+            ]
+          }
+        },
+        "translation_y": 0,
+        "gpu_blur_culled": false
+      }
+    ]
+  },
+  "pngSha256": {
+    "gpu": {
+      "compositor.png": "dcc0b88c4a4d4101416d1e2761c40c1b433b53afc060cedb279f0f9621ff81e7",
+      "returned.png": "dcc0b88c4a4d4101416d1e2761c40c1b433b53afc060cedb279f0f9621ff81e7",
+      "scrolled.png": "a4e80a6857783ec2f4e943a7deeb70b9f03989f0609076d1500650ca5deda670"
+    },
+    "cpu": {
+      "blur-2.png": "9d117476a05752e737c61ba1a9e1f1fc983fbb86738041c83bbe28017164b4bc",
+      "compositor.png": "b210725a1990af6c28a6047d6c49c5f7fb9bde4c67f92d95facfa0e2a3fc623f",
+      "blur-omitted.png": "266e532a90e4881400a7a9b28df84fd6d385e7b8af919943f3a10e7cb196ca2c",
+      "returned.png": "b210725a1990af6c28a6047d6c49c5f7fb9bde4c67f92d95facfa0e2a3fc623f",
+      "scrolled.png": "5c2430c7c6f9f5ebd13b5e7b13afb844ddd5ea9c9268f668bccb4ba1271d06b3",
+      "blur-6.png": "7af7e75b2266c65b19dd14ac259ff1b32776844c58424250c02fcf024322bfd4",
+      "blur-5.png": "154f557cd38fbf735d46d2534bf85029b1570eff848d904539af280ae7624e4e",
+      "blur-3.png": "6fb9cb729fb4118da80699ed480f29b5631430cf82e66006100ab3a8f5a4ea97",
+      "blur-1.png": "40e64509c232fa304d742a4e19f9a58413b078274858edc421a5e636b4d9a56b",
+      "blur-restored.png": "b210725a1990af6c28a6047d6c49c5f7fb9bde4c67f92d95facfa0e2a3fc623f",
+      "blur-4.png": "9f8770f4d234050c2996e886a234a6f4992980df05bf160118bf6718c838f5d7"
+    },
+    "auto": {
+      "compositor.png": "b210725a1990af6c28a6047d6c49c5f7fb9bde4c67f92d95facfa0e2a3fc623f",
+      "returned.png": "b210725a1990af6c28a6047d6c49c5f7fb9bde4c67f92d95facfa0e2a3fc623f",
+      "scrolled.png": "5c2430c7c6f9f5ebd13b5e7b13afb844ddd5ea9c9268f668bccb4ba1271d06b3"
+    }
+  }
+}

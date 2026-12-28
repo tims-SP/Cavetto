@@ -60,6 +60,8 @@
 - `file_dialog.support` 标识该目标是否接入交互适配器。`select_file` 和 `open_folder` 分别报告当前能否发起请求。Linux 的 `available` 只说明已配置图形会话与候选处理器，系统门户可能在调用时拒绝或无响应。缺少会话或处理器时返回 `temporarily_unavailable`。非交互查询不能证明部署就绪，`deployment` 为 `unknown`。
 - [运行时](../../crates/cavetto-runtime/src/lib.rs)的 `capability.invoke` 要求有效控制租约。它拒绝直调 `file.picker`，也拒绝由调用者在参数顶层或 `args` 直接提供 `picked_path`。只有宿主能把用户的实际选择交给 Provider。拒绝发生在权限裁决和录制参数之前，错误消息不包含路径。普通业务对象的嵌套字段仍原样传递。`capability.grant` 拒绝调用者提供的 `user_picked_path` 授权范围，无法解析的范围也会被拒绝。
 
+Linux 进程如果只继承了预连接的 Wayland 套接字，宿主和安装管理器须在 libwayland 使用 `WAYLAND_SOCKET` 前记录此配置。只保留布尔值，窗口仍独占连接。每次判断可用性都要检查当前会话总线。此模式仅允许通过系统门户选择文件，不启动外部选择器，也不提供打开目录。详见[安装版实测](../evidence/rune-linux-2026-12-28/display/README.md)。
+
 | 目标 | 交互式文件选择与目录打开 | 验收边界 |
 |---|---|---|
 | Linux | 桌面启用 `linux-file-portal`，系统选择器和打开文件夹分别探测 | X11 与 GTK 门户的实窗证据只适用于相应构建与会话 |

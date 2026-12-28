@@ -1,0 +1,227 @@
+{
+  "revision": "1061e7741a29b5ea150b2e8e7a45453fdd63843b",
+  "elfSha256": "abab209acb17b5a124b01fbf7f6830e4a477ecdf37e23ea1eceefd25fc4333d2",
+  "packages": {
+    "Cavetto-0.1.0-linux-x86_64.tar.gz": "500b584ef45ddddb229b66bf34152bf3610e78265d07c3a7eafa4f221f06fd71",
+    "cavetto_0.1.0+local1798423613.500b584ef4_amd64.deb": "c748c2491c009f32e35db9dc2fe98b42d4fc43832b733aa9bae79e22a17cb69e"
+  },
+  "x11": {
+    "launches": [
+      {
+        "entry": "gio-launch",
+        "vulkan_driver_files": "/dev/null",
+        "cpu_first": "only",
+        "exit_status": 0
+      },
+      {
+        "entry": "portable-restart",
+        "vulkan_driver_files": "/dev/null",
+        "cpu_first": "default",
+        "exit_status": 0
+      },
+      {
+        "entry": "dpkg-private-root",
+        "vulkan_driver_files": "/dev/null",
+        "cpu_first": "default",
+        "exit_status": 0
+      },
+      {
+        "entry": "dpkg-x11-fallback",
+        "vulkan_driver_files": "/dev/null",
+        "cpu_first": "default",
+        "exit_status": 0
+      }
+    ],
+    "frames": 11,
+    "reportSha256": "707f9d68b7b8140466bbf82e18331574228fb348bbd7e5e55a65b7cabf51ec18",
+    "retained": [
+      {
+        "after": "portable uninstall",
+        "file": "article-568220dc3deb9ba8.txt",
+        "bytes": 193,
+        "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+      },
+      {
+        "after": "dpkg remove",
+        "file": "article-568220dc3deb9ba8.txt",
+        "bytes": 193,
+        "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+      }
+    ]
+  },
+  "wayland": {
+    "sway": "sway version 1.10.1",
+    "input": "Sway seat0 cursor",
+    "display": "nested Sway with Xvfb and Pixman",
+    "frames": 13,
+    "reportSha256": "0e688dfb59c8cdfdb42fb9d53df8d202ca319b7119c464b155ba34cff923d027",
+    "launches": [
+      {
+        "stage": "save",
+        "shell": "xdg_shell",
+        "exit": 0
+      },
+      {
+        "stage": "disconnect",
+        "shell": "xdg_shell",
+        "exit": 1
+      },
+      {
+        "stage": "reopen",
+        "shell": "xdg_shell",
+        "exit": 0
+      },
+      {
+        "stage": "mixed",
+        "shell": "xdg_shell",
+        "exit": 0
+      },
+      {
+        "stage": "inherited",
+        "shell": "xdg_shell",
+        "exit": 0
+      }
+    ]
+  },
+  "displayChecks": {
+    "columns": [
+      "headless-check",
+      "absent",
+      "empty",
+      "x11",
+      "wayland",
+      "both",
+      "normal",
+      "disconnect",
+      "reopen"
+    ],
+    "exits": [
+      [
+        0,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        1,
+        0
+      ],
+      [
+        0,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        1,
+        0
+      ],
+      [
+        0,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        1,
+        0
+      ],
+      [
+        0,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        1,
+        0
+      ],
+      [
+        0,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        1,
+        0
+      ]
+    ],
+    "normalOrInterruptedOrReopenedWindows": 15,
+    "homeSha256": "51d9422abe7fe93f8dd33c331536c47e05bf1850caa7d5e9fcb3f5e8d1e43f90",
+    "panicCount": 0,
+    "remainingWindows": 0,
+    "remainingChildren": 0,
+    "reportSha256": "6b01c1788270b2826bcae9da8102b0138e1294ad8942a2d7714df3b00a14b05c"
+  },
+  "portal": {
+    "negative": {
+      "revision": "a6000003b2e3a9d94801763748c989111d76b376",
+      "elfSha256": "b0e13a3332fe1021d19bba35686b9a694588828000ebe747a03787b77f5ccf08",
+      "connection": "socket only",
+      "chooser": false,
+      "folder": false,
+      "responses": [],
+      "reportSha256": "fa1da5761a197b4f9b12d35e1a27599550166a48fbbd373d42d876db7a0621af"
+    },
+    "named": {
+      "revision": "a6000003b2e3a9d94801763748c989111d76b376",
+      "elfSha256": "b0e13a3332fe1021d19bba35686b9a694588828000ebe747a03787b77f5ccf08",
+      "connection": "named",
+      "chooser": true,
+      "folder": true,
+      "responses": [
+        {
+          "response": 1,
+          "uriCount": 0
+        },
+        {
+          "response": 0,
+          "uriCount": 1
+        }
+      ],
+      "reportSha256": "405c7e41eb2d5e2c6d1fa724848670996a2df60f053b6f2d78708f31265b88ad",
+      "imported": {
+        "bytes": 33,
+        "sha256": "d5a2130138f9f19c9393720683a8b9f81f289a9f9757ea00cfe767855037e84b",
+        "copy_is_independent": true,
+        "original_retained": true
+      }
+    },
+    "fixed": {
+      "revision": "1061e7741a29b5ea150b2e8e7a45453fdd63843b",
+      "elfSha256": "abab209acb17b5a124b01fbf7f6830e4a477ecdf37e23ea1eceefd25fc4333d2",
+      "connection": "socket only",
+      "chooser": true,
+      "folder": false,
+      "responses": [
+        {
+          "response": 1,
+          "uriCount": 0
+        },
+        {
+          "response": 0,
+          "uriCount": 1
+        }
+      ],
+      "reportSha256": "97542eedc539501c4acae558093f064ca1dcb2fcf65300250f238466a374aff3",
+      "imported": {
+        "bytes": 33,
+        "sha256": "d5a2130138f9f19c9393720683a8b9f81f289a9f9757ea00cfe767855037e84b",
+        "copy_is_independent": true,
+        "original_retained": true
+      }
+    }
+  },
+  "screenshots": {
+    "before.png": "1e077c0e8320cfe967fcac02310075f9ab4bba61ffe44282d2adbd81f73ffc78",
+    "cancelled.png": "09ee0205c82b8ec08352067a1391f2a45570e219e6816eec5f0dadf91037db26",
+    "files.png": "d7df1d997edac1f5902d53c3294c2400b97193209ccf458e9c79fb15688ff045",
+    "imported.png": "1dc1e48ce63cd3084039057e8d446d11f438faab459fd144875186afda16d4d9"
+  }
+}
