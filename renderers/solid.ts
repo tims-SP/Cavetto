@@ -143,13 +143,30 @@ const _renderer=createRenderer({
 // supplied it has returned (e.g. opening a Select). Capture only the public
 // child getter and render callback. No owner internals or extra effects.
 function readChild<T>(owner: DevOwner, read: () => T): T {
-  if (_devCompStack.length) return read();
+  // A lazy provider may be read after it returns, but still inside an
+  // outer Show. Restore the missing suffix of that chain only. An active
+  // descendant or unrelated caller remains the immediate owner.
+  const active = _devCompStack[_devCompStack.length - 1];
+  if (active) {
+    let parent = owner.parent;
+    while (parent && parent !== active) parent = parent.parent;
+    if (!parent) return read();
+  }
   _devCompStack.push(owner);
   try { return read(); } finally { _devCompStack.pop(); }
 }
 
+// Solid 2 Context<T> is itself a provider. Inspect its two public fields
+// without reading user-defined getters on arbitrary components.
+function isContextProvider(component: unknown) {
+  return typeof component === "function"
+    && typeof Object.getOwnPropertyDescriptor(component, "id")?.value === "symbol"
+    && Object.hasOwn(component, "defaultValue");
+}
+
 function scopedChildren(component: unknown, props: unknown, owner: DevOwner) {
-  if ((component !== Show && component !== For && component !== Match && component !== Repeat)
+  if ((component !== Show && component !== For && component !== Match && component !== Repeat
+       && !isContextProvider(component))
       || !props || typeof props !== "object") return props;
   const child = Object.getOwnPropertyDescriptor(props, "children");
   // A Proxy must return the exact value of a frozen data property.

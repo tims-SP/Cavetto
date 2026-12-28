@@ -195,16 +195,23 @@ test("intrinsic JSX keeps its precise source without changing component owners o
   const vm = await import("node:vm");
   const { dist } = await project(t);
   const entry = path.join(path.dirname(dist), "guide.tsx");
+  await fs.symlink(path.resolve("node_modules"), path.join(path.dirname(dist), "node_modules"), "junction");
   const source = [
+    'import { createContext, Show, useContext } from "solid-js";',
     'import { mount } from ' + JSON.stringify(path.resolve("packages/cavetto-sdk/src/index.ts")) + ';',
     'import { createElement as manual } from ' + JSON.stringify(path.resolve("renderers/solid.ts")) + ';',
     'function Nested() { return <label id="nested">Component</label>; }',
+    'Object.defineProperty(Nested, "id", { get() { throw Error("do not read component getters"); } });',
+    'const Theme = createContext();',
+    'function Leaf() { return <label id={useContext(Theme)}>Context</label>; }',
+    'function Group() { return <Theme value="leaf"><panel id="group"><Leaf /></panel></Theme>; }',
     'function Root() {',
     '  const props = { id: "spread" };',
     '  const count = 7;',
     '  const plain = manual("label", {id: "manual"});',
     '  return <column id="root">',
     '    <Nested />',
+    '    <panel><Show when={true}><column id="outer"><Group /></column></Show></panel>',
     '    <label id="single">Before {count} after</label><label {...props}>Spread</label>',
     '    {plain}',
     '  </column>;',
@@ -252,6 +259,7 @@ test("intrinsic JSX keeps its precise source without changing component owners o
     ["single", "label", '<label id="single"'],
     ["spread", "label", "<label {...props}"],
     ["nested", "Nested", "<Nested />"],
+    ["leaf", "Leaf", "<Leaf />"],
   ]) {
     const item = dev.owner(id);
     assert(item, "missing owner " + id);
@@ -262,6 +270,14 @@ test("intrinsic JSX keeps its precise source without changing component owners o
     assert(line.includes(tag), "incorrect JSX line for " + id + ": " + line);
     assert.equal(loc.originalColumn, line.indexOf(tag) + 1, id);
   }
+  // The lazy provider runs after Group returns, while Show is still reading.
+  const parent = item => dev.own.instances[item.parent_instance_id];
+  const provider = dev.owner("group");
+  assert.equal(parent(dev.owner("leaf")), provider);
+  assert.ok(parent(provider), "the outer Show must not swallow the provider's parent");
+  assert.equal(parent(provider).component_name, "Group");
+  assert.equal(parent(parent(provider)), dev.owner("outer"));
+  assert.equal(dev.owner("outer").component_name, "Show");
   assert.equal(dev.owner("single").node_ids.length, 1, "anonymous fragments must not gain an owner");
   assert.equal(dev.owner("manual"), undefined);
   assert.equal(execute(outputs.debug, false).owner("single"), undefined, "do not guess without a stack");

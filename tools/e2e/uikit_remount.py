@@ -297,6 +297,10 @@ def run_remount(cycles, window, browser, rpc, reject, switch, act, live_draw, ca
         painted = live_draw(prior)
         require(painted["revision"] >= live, "A different revision painted the proxy")
         check_proxy_pixels(row["active"], image("hero"))
+        if sources:
+            sampled, live_box = observe(BOX)
+            require(sampled == live == painted["revision"], "Source and proxy refer to different Scenes")
+            row["live_source"] = sources.live(row["source_lookups"][-1], live_box, live, row["active"])
         switch("tab-overlays-btn", "showcase-overlays-panel")
         gone, _ = observe(BOX, after=live, present=False)
         row["unmounted"] = check_graph(rpc("motion", "graph")["graph"], False)

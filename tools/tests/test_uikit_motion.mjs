@@ -36,7 +36,18 @@ function mount() {
   const cachedNodes = new Set(["cache", "panel", "track", "detail"].map(node));
   function remount(...changes) {
     const mounted = owners();
-    const hidden = mounted.filter(owner => !owner.node_ids.some(id => cachedNodes.has(id)));
+    // Providers and groups can be ancestors with no direct Scene nodes.
+    // Keep only the chains rooted at nodes outside the cached subtree.
+    const byId = new Map(mounted.map(owner => [owner.instance_id, owner]));
+    const live = new Set();
+    for (const owner of mounted) {
+      if (!owner.node_ids.some(id => !cachedNodes.has(id))) continue;
+      for (let cursor = owner; cursor; cursor = byId.get(cursor.parent_instance_id)) {
+        if (live.has(cursor)) break;
+        live.add(cursor);
+      }
+    }
+    const hidden = mounted.filter(owner => live.has(owner));
     assert.ok(hidden.length < mounted.length);
     click("toggle");
     assert.ok(ops.some(([op,, child]) => op === "remove" && child === cache));
@@ -53,8 +64,25 @@ function mount() {
   }
   const cache = node("cache");
   assert.ok(cache);
-  return { click, node, motion, remount, ops };
+  return { click, node, motion, remount, ops, owners };
 }
+
+test("the cached group owns its panel and both descendants across hidden edits", () => {
+  const { node, owners, remount } = mount();
+  const mounted = owners();
+  const groups = mounted.filter(owner => owner.component_name === "MotionGroup");
+  assert.equal(groups.length, 1);
+  const [group] = groups;
+  assert.ok(group.generated_line > 0);
+  for (const name of ["panel", "track", "detail"]) {
+    const owner = mounted.find(entry => entry.node_ids.includes(node(name)));
+    const parent = entry => mounted.find(candidate => candidate.instance_id === entry.parent_instance_id);
+    const provider = name === "panel" ? owner : parent(owner);
+    assert.equal(parent(provider), group, name);
+  }
+  remount("fade", "rename");
+  remount("auto");
+});
 
 test("renaming a Solid motion group updates its registered owner and cached declaration", () => {
   const { click, node, motion, remount } = mount();

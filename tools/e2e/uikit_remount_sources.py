@@ -5,15 +5,39 @@ import re
 import sys
 
 if __package__:
-    from .uikit_remount import BOX, DIALOG, SHOWCASE_SOURCE, require
+    from .uikit_remount import BOX, DIALOG, ENDPOINTS, GROUP, SHOWCASE_SOURCE, require
+    from .uikit_viewport import check_bounds
 else:
-    from uikit_remount import BOX, DIALOG, SHOWCASE_SOURCE, require
+    from uikit_remount import BOX, DIALOG, ENDPOINTS, GROUP, SHOWCASE_SOURCE, require
+    from uikit_viewport import check_bounds
 
 
 def declaration(jsx, name, tag):
     matches = list(re.finditer(r'<' + tag + r'\s+id="' + re.escape(name) + '"', jsx))
     require(len(matches) == 1, f"Expected a unique {tag} declaration for {name}")
     return jsx.count("\n", 0, matches[0].start()) + 1
+
+
+def check_live_bounds(members, active):
+    """Compare the sampled proxy's pixel edges to the two mapped, window-relative endpoints."""
+    names = (active["source_element_id"], active["target_element_id"])
+    require(names in (ENDPOINTS, ENDPOINTS[::-1]), "Unknown shared transition direction")
+    start, end = (members[name]["bounds"] for name in names)
+    progress = active["progress"]
+    require(type(progress) in (int, float) and 0 < progress < 1, "Missing in-flight progress")
+    for name, bounds in zip(names, (start, end)):
+        check_bounds(name, bounds)
+        require(bounds.get("coordinateSpace") == "window-logical", "Unexpected endpoint coordinates")
+
+    def edges(box):
+        return (round(box["x"]), round(box["y"]), round(box["x"] + box["width"]),
+                round(box["y"] + box["height"]))
+
+    # Each remount starts from rest with no prior live session. The four
+    # dimensions follow the same spring between the current layout endpoints.
+    predicted = {k: start[k] + (end[k] - start[k]) * progress for k in ("x", "y", "width", "height")}
+    check_bounds("live proxy", active["proxy_bounds"])
+    require(edges(predicted) == edges(active["proxy_bounds"]), "Proxy disagrees with its mapped endpoints")
 
 
 class SourceChecks:
@@ -39,6 +63,8 @@ class SourceChecks:
         self.rpc = rpc
         jsx = source.decode()
         self.lines = {BOX: declaration(jsx, BOX, "Animated"), DIALOG: declaration(jsx, DIALOG, "Dialog")}
+        self.group_line = declaration(jsx, GROUP, "MotionGroup")
+        self.live_nodes = set()
         # A standalone --bundle session can have a generation revision without an SDK artifact.
         self.revision = rpc("app", "update-status")["active_code_revision"]
         loaded = rpc("source", "--load-map", str(bundle.with_name(manifest["sourcemap_file"])))
@@ -48,6 +74,44 @@ class SourceChecks:
                      and self.revision == manifest["code_revision"])), "Wrong active UI Kit source map")
         self.info = {"bundle_sha256": digest, "file": SHOWCASE_SOURCE, "lines": self.lines, "app_sha256": app_hash,
                      "map_sha256": manifest["sourcemap_digest"], "revision": self.revision}
+
+    def group(self, mounted):
+        parent = self.rpc("source", "--file", SHOWCASE_SOURCE, "--line", str(self.group_line))
+        require(parent["sourceQuery"] == SHOWCASE_SOURCE and type(parent["line"]) is int
+                and parent["line"] == self.group_line and parent["activeCodeRevision"] == self.revision
+                and parent["stale"] is False and parent["status"] == ("resolved" if mounted else "unavailable")
+                and (mounted or parent["instances"] == parent["sceneNodes"] == []),
+                "Stale MotionGroup source mapping")
+        return parent
+
+    def live(self, prior, item, revision, active):
+        # Bracket the parent's reverse lookup with matching public and numeric
+        # lookups of its animated child at the painted transition revision.
+        direct = self.rpc("source", "--id", BOX)
+        parent = self.group(True)
+        box = self.check(BOX, direct, prior["node"], revision, item)
+        require(item["id"] == BOX and box == dict(prior, scene=revision),
+                "Live transition replaced its animated owner")
+        hit, = direct["matches"]
+        parents = [c for c in hit["components"][1:] if c["source_file"] == "../" + SHOWCASE_SOURCE
+                   and type(c["source_line"]) is int and c["source_line"] == self.group_line]
+        require(len(parents) == 1 and parents == parent["instances"] and parents[0]["instance_id"],
+                "Wrong MotionGroup parent")
+        members = {}
+        for name in (GROUP, BOX, *ENDPOINTS):
+            matches = [v for v in parent["sceneNodes"] if v["publicId"] == name]
+            require(len(matches) == 1, f"Missing or ambiguous MotionGroup member {name}")
+            member = matches[0]
+            check_bounds(name, member["bounds"])
+            members[name] = {"node": member["nodeId"], "bounds": member["bounds"]}
+        ids = [v["node"] for v in members.values()]
+        require(all(type(n) is int and n > 0 for n in ids) and len(set(ids)) == len(ids)
+                and self.live_nodes.isdisjoint(ids), "Reused MotionGroup member")
+        require(members[BOX]["node"] == box["node"] and members[BOX]["bounds"] == item["bounds"] == hit["bounds"],
+                "MotionGroup does not contain the painted box")
+        check_live_bounds(members, active)
+        self.live_nodes.update(ids)
+        return {"box": box, "group_line": self.group_line, "members": members}
 
     def check(self, name, direct, node, revision, item):
         line = self.lines[name]
@@ -80,6 +144,8 @@ class SourceChecks:
                             for child, parent in zip(chain, chain[1:])), f"Wrong component mapping for {name}")
         else:
             # NODE_NOT_FOUND carries no Scene revision. Bracket the reads with the same painted absence.
+            if name == BOX:
+                self.group(False)
             again = self.rpc("query", "--id", name)
             require(direct["status"] == "unavailable" and direct["reason"] == "NODE_NOT_FOUND"
                     and direct["matches"] == [] and again["sceneRevision"] == again["renderedSceneRevision"] == revision
