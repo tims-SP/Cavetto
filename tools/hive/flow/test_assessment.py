@@ -145,6 +145,21 @@ class AssessmentTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'empty test'):
             subset(self.p,dict(result,evidence=self.proof('empty',report)),root=self.root)
 
+    def test_partial_review_requires_each_offline_receipt_and_keeps_other_topics(self):
+        owners={'project_sdk':'M1-REMOUNT','linux_save_revocation':'M1-SAVE','preview_startup_state':'M2-BOOT'}
+        self.p=replace(self.p,name='offline',topics=(*owners.values(),'M8-WINDOWS'))
+        self.reg.put(self.p)
+        topics,facts=subset(self.p,self.fixture(),root=self.root)
+        self.assertCountEqual(topics,owners.values())
+        self.assertEqual({k:r['task'] for k,r in facts.items() if k in owners},owners)
+        for key,owner in owners.items():
+            with self.subTest(case=key):
+                with self.assertRaisesRegex(Halt,'test scope differs'):
+                    subset(self.p,self.fixture(drop=[key]),root=self.root)
+                topics,facts=subset(self.p,self.fixture(skip=[key]),root=self.root)
+                self.assertCountEqual(topics,set(owners.values())-{owner})
+                self.assertEqual(set(facts),set(select(topics)))
+
     def test_selection_review_requires_books_even_if_all_four_image_checks_pass(self):
         self.p=replace(self.p,name='selection',topics=('M1-SELECTION','M8-WINDOWS'))
         self.reg.put(self.p)

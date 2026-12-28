@@ -19,8 +19,10 @@ LINUX=frozenset('linux_audio x11_supervisor linux_desktop_wayland linux_desktop_
 def cases():
     modules = {
         'manager_title': 'M1-CJK', 'dev_credentials': 'M2-SESSIONS', 'foundation_references': 'M1-SAVE',
+        'linux_save_revocation': 'M1-SAVE',
         'effect_pixels': 'M1-CPU-BLUR', 'web_rendering': 'M2-BOOT', 'preview_startup': 'M2-BOOT',
         'preview_startup_diagnostics': 'M2-BOOT', 'preview_input_timing': 'M2-BOOT',
+        'preview_startup_state': 'M2-BOOT', 'project_sdk': 'M1-REMOUNT',
         'project_sources': 'M1-REMOUNT', 'project_sessions': 'M2-SESSIONS',
         'blur_archive': 'M1-CPU-BLUR', 'compositor_scroll': 'M1-SCROLL',
         'books_removal': 'M1-SELECTION',

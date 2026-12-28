@@ -101,12 +101,12 @@ class Frontier(unittest.TestCase):
         topic='M2-BOOT'
         rows=[dict(self.rows[0],id=topic,risk=6),self.rows[0]]
         selection=choose(rows,{},width=7,groups=1,local_ready=True)
-        self.assertEqual(selection['batches'],[dict(topics=[topic],cases=8,linux=False)])
+        self.assertEqual(selection['batches'],[dict(topics=[topic],cases=9,linux=False)])
         self.assertEqual(selection['remaining'],['M1-CI'])
         (field,review),=list(pairs(self.rev,self.base,selection))
         self.assertEqual(tuple(review.after),(field.name,))
         self.assertEqual({key for key,row in CASES.items() if row[0] in review.topics},{
-            'web_rendering','preview_startup','preview_startup_diagnostics','preview_input_timing',
+            'web_rendering','preview_startup','preview_startup_diagnostics','preview_input_timing','preview_startup_state',
             'browser_metrics','panel_cost','node.preview_preparation','node.web_startup'})
 
     def test_local_ready_defers_whole_topic_only_when_registered_tool_is_missing(self):

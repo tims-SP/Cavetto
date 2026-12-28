@@ -156,7 +156,9 @@ export CAVETTO_HIVE_PROVIDER=codex
 
 蜂群按登记模块执行详细模式的 unittest。只有测试名称和模块一致、用例没有重复、汇总顺序与实际数量吻合且退出码为零时，才能计入通过。跳过的用例保留平台缺口。控制会话诊断登记在 `M2-SESSIONS`，失效文章回执和清理控件登记在 `M1-SAVE`。这些回归只检查工具与断言，实际窗口和多会话联验单独执行。
 
-`image_gallery` 属于 `M1-IMAGE-CACHE`，回放两端图库的行序和首尾截图。媒体选择仍由 `M1-SELECTION` 下的应用用例验证。`project_sources` 属于 `M1-REMOUNT`，检查 SDK 面板隐藏期间及重新挂载后的映射。上述 Python 结果不代替在目标版本运行双端 SDK 工程。
+`image_gallery` 属于 `M1-IMAGE-CACHE`，回放两端图库的行序和首尾截图。媒体选择仍由 `M1-SELECTION` 下的应用用例验证。`M1-REMOUNT` 的 `project_sources` 检查 SDK 面板隐藏期间及重新挂载后的映射，`project_sdk` 逐个核对挂载节点的项目源码归属和反查。上述 Python 结果不代替在目标版本运行双端 SDK 工程。
+
+`M1-SAVE` 的 `linux_save_revocation` 依赖 Pillow，用临时文件检查排队撤权后的取消回执、原文件保留和重新确认。`M2-BOOT` 的 `preview_startup_state` 需要 Playwright 的 Python 包和 Node，用模拟时钟检查启动状态读取的超时阶段和首败记录。两项均为离线测试，不能证明实际窗口撤权成功或浏览器启动达标。
 
 `M1-SELECTION` 将 `books_removal` 与四项图片选择回归编入同组。该 Python 场景用夹具检查移除第二本书时的确认和取消、原文件保留、重开后的摘录归属及重新导入后的书签状态。缺少或跳过该场景时，四项图片回归通过也不能完成本主题的配对复核。真实输入和持久化仍需在 Linux 和 Web Preview 分别验证。
 
