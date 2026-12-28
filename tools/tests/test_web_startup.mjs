@@ -12,6 +12,7 @@ class Worker extends EventTarget {
 class Element extends EventTarget {
   textContent = "";
   attrs = new Set(["hidden"]);
+  hasAttribute(name) { return this.attrs.has(name); }
   setAttribute(name) { this.attrs.add(name); }
   removeAttribute(name) { this.attrs.delete(name); }
 }
@@ -198,6 +199,30 @@ test("workspace callbacks report only to the live page", async () => {
   assert.equal(state.elements.get("#notice span").textContent, "live notice");
   assert.equal(state.elements.get("#status").textContent, "");
   assert.ok(state.elements.get("#retry").attrs.has("hidden"));
+});
+
+test("a stop after the first frame keeps recovery visible while launch settles", async () => {
+  const frame = Promise.withResolvers(), callbacks = {};
+  const state = await boot({
+    active: new Worker("activated"), launch: frame.promise,
+    onLaunch: value => Object.assign(callbacks, value),
+  });
+  // The host can stop once the frame is ready, before start() resumes.
+  const message = "Cavetto stopped. Reopen the workspace to recover your saved changes.";
+  frame.resolve();
+  callbacks.fail(message);
+  await settle();
+  const retry = state.elements.get("#retry");
+  assert.equal(state.elements.get("#startup").attrs.has("hidden"), false);
+  assert.equal(state.elements.get("#status").textContent, message);
+  assert.equal(retry.attrs.has("hidden"), false);
+  assert.equal(state.released, false);
+  retry.dispatchEvent(new Event("click"));
+  retry.dispatchEvent(new Event("click"));
+  assert.deepEqual(state.events, ["register", "launch", "reload"]);
+  state.window.dispatchEvent(new Event("pagehide"));
+  await settle();
+  assert.equal(state.released, true);
 });
 
 for (const phase of ["import", "launch"]) {

@@ -163,7 +163,8 @@ async function start() {
     // Never release the single-writer lock in the middle of launch.
     await application.launch(warn, fail);
     if (signal.aborted) return;
-    startup.setAttribute("hidden", "");
+    // The host can stop after its first frame but before this continuation.
+    if (retry.hasAttribute("hidden")) startup.setAttribute("hidden", "");
     await hidden;
   });
 }
