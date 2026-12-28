@@ -18,6 +18,13 @@ SUITES = {
         'storage_spaces_rejects_overlapping_roots_and_enforces_three_space_isolation',
         'tiered_uninstall_retain_delete_and_retained_purge_preserve_cavetto_home',
     )),
+    'rust.storage-cli': ('M1-SCOPE', 'crates/cavetto-dev-cli/src/main.rs', (
+        'tests::reject_unclear_storage_changes_before_rpc',
+        'tests::storage_rejects_invalid_selections_before_resolving_a_target',
+    )),
+    'rust.storage-wire': ('M1-SCOPE', 'crates/cavetto-control/src/storage.rs', (
+        'storage::tests::export_paths_report_the_first_error_in_selection_order',
+    )),
     'rust.storage-args': ('M1-SCOPE', 'crates/cavetto-runtime/src/storage_args.rs', (
         'storage_args::tests::only_absent_options_use_defaults_and_an_empty_list_stays_empty',
     )),

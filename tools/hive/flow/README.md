@@ -142,6 +142,8 @@ export CAVETTO_HIVE_PROVIDER=codex
 
 `M2-SESSIONS` 通过 `cavetto-control` 的发现测试核对开发会话的登记与清理。`M5-OWNERSHIP` 通过 `cavetto-dev` 二进制目标检查发布文件、父目录和回收期间的归属，再用 `registry` 集成测试核对目录服务退出时保留被替换的就绪文件与访问文件。旧批次的宿主发现测试只证明其实际执行范围。两组均有 Unix 专用用例，Linux 结果不覆盖 Windows 句柄行为。
 
+`M1-SCOPE` 的存储校验分三层。CLI 用例在解析目标前检查参数，`cavetto-control` 用例核对路径选择的首错顺序，Runtime 用例验证无效请求不会调用宿主。实际导出和清理还要在 Linux 与 Web Preview 分别复测。
+
 以下命令适用于已安装依赖的 Linux 工作区，可预览存储和源码映射回归。
 
 ```sh

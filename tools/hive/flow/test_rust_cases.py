@@ -48,6 +48,25 @@ class RustChecks(TestCase):
         self.assertEqual(sources, {key: 'crates/cavetto-dev-cli/src/registry/server.rs'})
         self.assertEqual(selected[key][2], 'crates/cavetto-dev-cli/src/registry/publication.rs')
 
+    def test_storage_cli_wire_and_runtime_keep_their_own_test_targets(self):
+        cases = field_suite.select(['M1-SCOPE'])
+        self.assertEqual(set(cases), {'rust.storage-cli', 'rust.storage-wire',
+                                      'rust.storage-args', 'rust.storage-admission'})
+        for key, target, tests in [
+            ('rust.storage-cli', ['cavetto-dev-cli', '--bin', 'cavetto-dev'], [
+                'tests::reject_unclear_storage_changes_before_rpc',
+                'tests::storage_rejects_invalid_selections_before_resolving_a_target',
+            ]),
+            ('rust.storage-wire', ['cavetto-control', '--lib'], [
+                'storage::tests::export_paths_report_the_first_error_in_selection_order',
+            ]),
+        ]:
+            with self.subTest(case=key):
+                cmd = field_suite.commands(key)
+                self.assertEqual(cmd[cmd.index('--package')+1:cmd.index('--')], target)
+                self.assertEqual(cmd[cmd.index('--exact')+1:], tests)
+                self.assertNotIn(key, field_suite.select(['M5-OWNERSHIP', 'M2-SESSIONS']))
+
     def test_only_registered_names_are_run_offline_in_the_correct_target(self):
         repo = Path(__file__).resolve().parents[3]
         for key, (topic, path, tests) in rust_cases.SUITES.items():
@@ -56,7 +75,7 @@ class RustChecks(TestCase):
                 command = field_suite.commands(key)
                 self.assertEqual(command[:4], ['cargo', 'test', '--locked', '--offline'])
                 self.assertEqual(command[command.index('--package')+1], Path(path).parts[1])
-                if key == 'rust.registry-publication':
+                if key in ('rust.registry-publication', 'rust.storage-cli'):
                     self.assertEqual(command[command.index('--bin')+1], 'cavetto-dev')
                 elif '/src/' in path:
                     self.assertIn('--lib', command)
