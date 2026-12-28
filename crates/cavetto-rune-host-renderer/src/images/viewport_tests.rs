@@ -239,6 +239,49 @@ fn invalid_sources_cannot_exhaust_the_raster_slots() {
 }
 
 #[test]
+fn a_full_batch_of_bad_visible_sources_cannot_block_a_later_raster() {
+    let first = 3;
+    let broken = first + MAX_IMAGES as u64;
+    let target = broken + MAX_IMAGES as u64 + 1;
+    let mut scene = gallery(MAX_IMAGES * 2 + 2, 2);
+    let changes = (broken..target)
+        .map(|id| json!(["attr", id, "src", "data:image/png;base64,AA=="]))
+        .collect::<Vec<_>>();
+    scene.apply_batch(&changes).unwrap();
+    let row = |id| scene.node(id).unwrap();
+    let mut images = Images::new(Arc::new(|| {}));
+    for id in first..broken {
+        assert!(images.get(&scene, row(id)).is_some());
+    }
+    images.settle_offscreen();
+    assert!(images.completed());
+
+    // A single resident leaves. The next visible rows are all invalid
+    // until the final image, which must fit on the reserved repaint.
+    for id in broken..=target {
+        assert!(images.get(&scene, row(id)).is_none());
+    }
+    images.drawn(&scene, first + 1..=target);
+    assert!(images.completed());
+    assert!(images.priority.borrow().len() <= MAX_IMAGES);
+    for id in broken..target {
+        assert!(images.get(&scene, row(id)).is_none());
+    }
+    let (image, _) = images.get(&scene, row(target)).expect("visible raster");
+    assert_eq!(image.wait().unwrap(), [2, 2]);
+    assert!(images.completed());
+    images.drawn(&scene, first + 1..=target);
+    assert!(
+        !images.completed(),
+        "invalid rows must not keep waking the view"
+    );
+    let entries = images.entries.borrow();
+    assert_eq!(entries.len(), MAX_IMAGES);
+    assert!((first + 1..broken).all(|id| entries.contains_key(&id)));
+    assert!(entries.contains_key(&target));
+}
+
+#[test]
 fn pixel_pressure_reclaims_only_the_hidden_reservation() {
     let side = 512;
     let count = (MAX_PIXELS * 2) / (u64::from(side) * u64::from(side));

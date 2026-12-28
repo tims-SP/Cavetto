@@ -181,10 +181,30 @@ impl Images {
         let mut entries = self.entries.borrow_mut();
         let mut keep = BTreeSet::new();
         let mut missing = BTreeSet::new();
+        let mut overflow = false;
+        let can_load = |&id: &u64| {
+            scene
+                .node(id)
+                .is_some_and(|n| decode_uri(source(n)).is_some())
+        };
         for id in visible {
             if entries.contains_key(&id) {
                 keep.insert(id);
-            } else if missing.len() < MAX_IMAGES && is_image(scene, id) {
+                continue;
+            }
+            if overflow && missing.len() == MAX_IMAGES || !is_image(scene, id) {
+                continue;
+            }
+            if missing.len() == MAX_IMAGES && !missing.contains(&id) {
+                if keep.len() == entries.len() && self.priority.borrow().is_empty() {
+                    return;
+                }
+                // Only an overflowing visible batch needs header probes.
+                // A negative entry must never reserve the last raster slot.
+                missing.retain(can_load);
+                overflow = true;
+            }
+            if missing.len() < MAX_IMAGES && (!overflow || can_load(&id)) {
                 missing.insert(id);
             }
         }
