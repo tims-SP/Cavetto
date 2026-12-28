@@ -85,6 +85,10 @@ MIB=1024*1024
 CHECKOUT_MIB=512
 HEADROOM_MIB=960
 
+def checkout_mib(topics):
+    """Space for one new group, excluding headroom and existing reservations."""
+    return CHECKOUT_MIB + (rust_cases.TARGET_MIB if rust_cases.TOPICS.intersection(topics) else 0)
+
 def installed(root, name):
     tree = checkout_root(root) / name
     return ((root/'plans'/name/'npm-deps').is_file() and
@@ -126,8 +130,7 @@ def disk_budget(c, wanted, root=I, *, reconnect=(), restoring=(), batches=()):
         if available<0:deferred.add(name)
     selected = []
     for i in range(wanted):
-        need = CHECKOUT_MIB
-        if batches and rust_cases.TOPICS.intersection(batches[i]):need += rust_cases.TARGET_MIB
+        need = checkout_mib(batches[i] if batches else ())
         if need <= available:
             available -= need
             selected.append(i)

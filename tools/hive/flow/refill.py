@@ -1,7 +1,7 @@
 """Prepare a bounded next suite while the current independent work is still running."""
-from graph import LIMIT,Halt,label
+from graph import I,LIMIT,Halt,label
 from ledger import snapshot
-from frontier import frontier,autonomous,disk_budget
+from frontier import frontier,autonomous,checkout_mib,disk_budget,installed
 from agents import git,N
 
 def demand(c,revision,field,*peers,automatic=False):
@@ -37,6 +37,18 @@ def progress_sources(selection):
     if selection.get('proposals'):sources.append(selection['proposals']['name'])
     return tuple(sources)
 
+def admission_state(c,revision,attached,blocked,budget):
+    """Observe changes that can make a group runnable without a new checkout."""
+    plans=c.execute("SELECT max(rowid) FROM flow_plan").fetchone()[0]
+    rows=c.execute("""SELECT r.name,r.state,EXISTS(
+        SELECT 1 FROM flow_node n JOIN job j USING(id) WHERE n.run=r.name
+        AND j.state IN ('ready','waiting','running'))
+        FROM flow_run r WHERE r.revision=? ORDER BY r.name""",(revision,))
+    runs=tuple((name,state,pending,name.startswith('field-') and installed(I,name))
+               for name,state,pending in rows)
+    gates=tuple(sorted((name,tuple(sorted(deps.items()))) for name,deps in blocked.items()))
+    return plans,runs,frozenset(attached),gates,budget.get('reserved_mib')
+
 class Pipeline:
     def __init__(self,router,count,width,topics,selection=None,*,workers=None,automatic=False,triage=False,propose=False):
         if type(count)!=int or not 1<=count<=3:raise ValueError('one to three additional groups')
@@ -54,10 +66,12 @@ class Pipeline:
         self.targets=()
         self.reports=[]
         self.status='awaiting'
+        self.deferred=None
         self.consumed=0
         if selection:self.seed(selection)
 
     def seed(self,selection):
+        self.deferred=None
         if self.automatic:
             self.targets=progress_sources(selection)
             if not self.targets:raise Halt('missing automatic selection')
@@ -77,8 +91,11 @@ class Pipeline:
         stamp=self.router.stamp(registry,names,blocked)
         if stamp is None or not self.remaining or not self.targets:return stamp
         with snapshot(registry.db) as c:
-            space=bool(disk_budget(c,1)['admitted'])
-        return (stamp,self.targets,space)
+            budget=disk_budget(c,1)
+            space=budget['free_mib']>=self.deferred[0] if self.deferred else bool(budget['admitted'])
+            state=admission_state(c,self.revision,names,blocked,budget) if self.automatic and (
+                self.deferred or self.status=='awaiting') else None
+        return (stamp,self.targets,space,state) if state is not None else (stamp,self.targets,space)
 
     def run(self,registry,names,blocked,*,discover,local_only):
         children,errors=self.router.run(registry,names,blocked,discover=discover,local_only=local_only)
@@ -89,17 +106,33 @@ class Pipeline:
                 for report in pending:self.seed(report)
                 self.consumed+=len(pending)
             eligible=[n for n in self.targets if n in names and n not in blocked]
-            if not self.remaining or not eligible:return children,errors
+            if not self.remaining or not eligible:
+                self.deferred=None
+                return children,errors
+            attached=frozenset((*names,*children))
+            waiting=False
             with snapshot(registry.db) as c:
                 self.status=demand(c,self.revision,*eligible,automatic=self.automatic)
-            if self.status!='admit':return children,errors
+                if self.status!='admit':
+                    self.deferred=None
+                    return children,errors
+                if self.automatic:
+                    budget=disk_budget(c,0)
+                    state=admission_state(c,self.revision,attached,blocked,budget)
+                    # Route every event above. Avoid another full selection when
+                    # only individual jobs advanced and the same group cannot fit.
+                    waiting=(self.deferred is not None and self.deferred[1]==state and
+                             budget['free_mib']<self.deferred[0])
             if git(N,'rev-parse','HEAD')!=self.revision or git(N,'status','--porcelain'):
                 self.status='moved'
                 self.remaining=0
                 return children,errors
+            if waiting:
+                self.status='storage'
+                return children,errors
+            self.deferred=None
             options=dict(revision=self.revision,apply=True,width=self.width,topics=self.topics,groups=1,workers=self.workers)
             if self.automatic:
-                attached=frozenset((*names,*children))
                 result=autonomous(**options,attached=attached,triage=self.triage,propose=self.propose)
                 selected=result['names']
                 if (result['revision']!=self.revision or attached.intersection(selected)
@@ -113,8 +146,18 @@ class Pipeline:
                 cases=sum(t['cases'] for t in result['batches']),remaining=len(result['remaining']),
                 capacity=result.get('capacity')))
             if not selected:
-                if result['remaining'] or result.get('deferred_space'):self.status='storage'
-                elif result.get('triage_deferred'):self.status='awaiting'
+                if result['remaining'] or result.get('deferred_space'):
+                    self.status='storage'
+                    capacity=result.get('capacity') or {}
+                    # A refill asks for one group. trim() puts declined topics
+                    # first, and choose() never mixes Rust and plain checkouts.
+                    if (self.automatic and result['remaining'] and not result.get('deferred_space')
+                            and capacity.get('requested')==1 and capacity.get('admitted')==0):
+                        # The actual reservation includes cold parents of
+                        # already attached reviews, even after their field ran.
+                        need=capacity['headroom_mib']+capacity['reserved_mib']+checkout_mib(result['remaining'][:1])
+                        self.deferred=(need,state)
+                elif result.get('triage_deferred') or result.get('proposals_deferred'):self.status='awaiting'
                 else:self.status='covered'
                 if self.status=='covered':self.remaining=0
                 return children,errors
