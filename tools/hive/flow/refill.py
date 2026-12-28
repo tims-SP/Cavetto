@@ -1,4 +1,5 @@
 """Prepare a bounded next suite while the current independent work is still running."""
+import time
 from graph import I,LIMIT,Halt,label
 from ledger import snapshot
 from frontier import frontier,autonomous,checkout_mib,disk_budget,installed
@@ -27,6 +28,16 @@ def demand(c,revision,field,*peers,automatic=False):
     # Automatic selection accounts for each cold checkout at reservation.
     # An installed assessment or observer may need no extra checkout at all.
     return 'admit' if automatic or disk_budget(c,1)['admitted'] else 'storage'
+
+def unserved_review(c,revision,attached):
+    """A single detached review can be the entire backlog that blocks its return."""
+    if c.execute("SELECT 1 FROM job WHERE state='running' LIMIT 1").fetchone():return
+    if c.execute("SELECT 1 FROM flow_offer WHERE expires>? LIMIT 1",(time.time(),)).fetchone():return
+    ready=[name for name, in c.execute("""SELECT DISTINCT n.run FROM flow_node n JOIN job j USING(id)
+        JOIN flow_run r ON r.name=n.run WHERE r.state='open' AND r.revision=?
+        AND j.state='ready' LIMIT 2""",(revision,))]
+    if len(ready)==1 and ready[0] not in attached and ready[0].startswith('assess-'+revision[:10]+'-'):
+        return ready[0]
 
 def progress_sources(selection):
     """Track runnable owners, including a local sample behind a blocked review."""
@@ -113,10 +124,11 @@ class Pipeline:
             waiting=False
             with snapshot(registry.db) as c:
                 self.status=demand(c,self.revision,*eligible,automatic=self.automatic)
-                if self.status!='admit':
+                reconnect=unserved_review(c,self.revision,attached) if self.automatic and self.status=='enough' else None
+                if self.status!='admit' and not reconnect:
                     self.deferred=None
                     return children,errors
-                if self.automatic:
+                if self.automatic and not reconnect:
                     budget=disk_budget(c,0)
                     state=admission_state(c,self.revision,attached,blocked,budget)
                     # Route every event above. Avoid another full selection when
@@ -131,13 +143,22 @@ class Pipeline:
                 self.status='storage'
                 return children,errors
             self.deferred=None
-            options=dict(revision=self.revision,apply=True,width=self.width,topics=self.topics,groups=1,workers=self.workers)
+            options=dict(revision=self.revision,apply=not reconnect,width=self.width,topics=self.topics,groups=1,workers=self.workers)
             if self.automatic:
-                result=autonomous(**options,attached=attached,triage=self.triage,propose=self.propose)
+                result=autonomous(**options,attached=attached,triage=self.triage and not reconnect,
+                                  propose=self.propose and not reconnect)
                 selected=result['names']
                 if (result['revision']!=self.revision or attached.intersection(selected)
                         or len(progress_sources(result))!=int(bool(selected))):
                     raise Halt('unexpected automatic refill')
+                if reconnect:
+                    # Under pressure the selector is preview-only. Accept just
+                    # the original eligible pair, rechecking competing work.
+                    if (selected!=[reconnect] or result['pending_reviews']!=selected
+                            or result['added'] or result.get('advisory')):
+                        return children,errors
+                    with snapshot(registry.db) as c:
+                        if unserved_review(c,self.revision,attached)!=reconnect:return children,errors
             else:
                 result=frontier(**options)
                 selected=result['added']

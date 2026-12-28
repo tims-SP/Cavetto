@@ -295,6 +295,70 @@ class LocalBatchTests(TestCase):
                 self.assertTrue(selected['remaining'])
                 self.assertEqual(selected['capacity']['reserved'], 1)
 
+    def test_large_detached_review_can_reconnect_without_opening_another_group(self):
+        from capacity import ProviderWindow
+        from field_suite import select
+        from refill import Pipeline
+        from routing import Routing
+        from time import time
+        subjects = ['M1-SAVE', 'M4-SOURCE', 'M2-BOOT', 'M1-CFG', 'M1-RUNE']
+        scope = ['M1-CJK', 'M1-CI', *subjects]
+        self.rows[:] = [dict(self.rows[0], id=key) for key in scope]
+        start = self.auto(1, apply=True, topics=['M1-CJK'])
+        queued = frontier.autonomous(groups=1, width=100, workers=LIMIT, topics=subjects, apply=True)
+        for batch in (start, queued):
+            self.finish_field(batch['fields'][0])
+        initial = self.auto(1, apply=True, topics=scope)
+        current, = initial['pending_reviews']
+        review, = queued['reviews']
+        window = ProviderWindow(self.db.parent)
+        def pool(name, cases):
+            actions = {'assess': Action(lambda _: Result({}))}
+            flow = Flow(self.db, name, self.rev, frontier.BASE, actions, window=window)
+            flow.add([Spec(key, 'assess', {'case': key}) for key in cases])
+            return flow
+        pool(current, select(['M1-CJK'])).run()
+        cases = select(subjects)
+        self.assertGreater(len(cases), LIMIT + LIMIT//2)
+        pending = pool(review, cases)
+        def pipeline(topics):
+            return Pipeline(Routing(), 1, 1, topics, initial, workers=LIMIT, automatic=True, propose=True)
+        router = pipeline(scope)
+        def tick(active=router):
+            return active.run(self.registry, [current], {}, discover=False, local_only=False)
+        self.enterContext(patch('refill.git', side_effect=self.git))
+        before = self.registry.pending()
+        # A missing topic excludes this whole review. The unrelated M1-CI
+        # must not be created in its place while the model queue is full.
+        self.assertEqual(tick(pipeline(scope[:-1])), ((), {}))
+        self.assertEqual(self.registry.pending(), before)
+        with patch.object(frontier, 'workspace_space', return_value=0):
+            self.assertEqual(tick(), ((), {}))
+        other = pool('other', ['active'])
+        self.assertEqual(tick(), ((), {}))
+        lease = other.claim()
+        self.assertEqual(tick(), ((), {}))
+        self.assertTrue(other.current(lease[0].key, lease[-1]))
+        other.finish(lease, Result({}))
+        def competing_offer(**options):
+            self.assertFalse(options['apply'])
+            result = frontier.autonomous(**options)
+            with pending.transaction() as c:
+                c.execute("INSERT INTO flow_offer SELECT id,'[]',1,? FROM flow_node WHERE run=? LIMIT 1",
+                          (time()+60, review))
+            return result
+        with patch('refill.autonomous', side_effect=competing_offer):
+            self.assertEqual(tick(), ((), {}))
+        self.assertEqual(tick(), ((), {}))
+        self.assertEqual((router.status, router.remaining), ('enough', 1))
+        with pending.transaction() as c:
+            c.execute('UPDATE flow_offer SET expires=0')
+        self.assertEqual(tick(), ((review,), {}))
+        self.assertEqual((router.status, router.remaining), ('limit', 0))
+        self.assertEqual(router.reports[-1]['added'], [])
+        self.assertEqual(self.registry.pending(), before)
+        self.assertEqual(tick(), ((), {}))
+
     def test_auto_rechecks_revision_and_does_not_expand_topic_or_resume_a_pause(self):
         first = self.pick()
         field = first['fields'][0]
