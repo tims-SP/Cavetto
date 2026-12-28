@@ -250,7 +250,13 @@ export function mergeOnlineSubscriptions(
           || (sameRequest && before.refresh !== "refreshing") ? before : retainContent(source, before);
       }
       if (!sameRequest || (before.refresh !== "refreshing" && before.refresh !== source.refresh)) return before;
-      if (source.refresh !== "succeeded") return retainContent(source, before);
+      if (source.refresh !== "succeeded") {
+        // An earlier grant echoed by a failure cannot undo a newer revocation.
+        if (source.authorization === "authorized" && before.authorization !== "authorized") {
+          return { ...before, refresh: source.refresh };
+        }
+        return retainContent(source, before);
+      }
       if (!current.available || retiredRequest || source.authorization !== "authorized"
         || before.authorization !== "authorized" || source.revision === null
         || (before.revision !== null && source.revision < before.revision)) return before;

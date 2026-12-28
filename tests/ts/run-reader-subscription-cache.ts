@@ -171,4 +171,23 @@ assert.equal(afterGap.get("a")?.articles[0]?.pages[0], "Recovered A");
 assert.equal(afterGap.get("b")?.articles[0]?.pages[0], "Source B body");
 readSubscriptionCache(consent, merge(completedAfterGap, recovered), idle, port);
 assert.deepEqual([writeAttempts, writes], [5, 4]);
+
+// In the legacy projection a revocation may arrive with another request's
+// status. A late failure can settle the refresh, never grant access again.
+const legacy = (before: OnlineSubscriptionState | undefined, source: OnlineSubscriptionSource) =>
+  mergeOnlineSubscriptions(before, {available: true, sources: [source]}, retired);
+const legacyRequest: OnlineSubscriptionSource = {...active(aDone, "legacy"), authorization: "authorized"};
+const live = legacy(undefined, legacyRequest);
+const withdrawn = legacy(live, {...legacyRequest, requestId: "other", refresh: "cancelled", authorization: "unauthorized"});
+assert.equal(withdrawn.sources[0]?.authorization, "unauthorized");
+for (const refresh of ["failed", "cancelled"] as const) {
+  const terminal = {...success(legacyRequest, 2, "Uncommitted"), refresh};
+  const late = legacy(withdrawn, terminal);
+  assert.equal(late.sources[0]?.authorization, "unauthorized");
+  assert.equal(late.sources[0]?.refresh, refresh);
+  assert.deepEqual(contents(late), contents(live));
+  assert.equal(legacy(live, terminal).sources[0]?.authorization, "authorized");
+  const review = legacy(late, {...a, authorization: "reviewing", reviewId: "review-again"});
+  assert.equal(legacy(review, {...a, authorization: "authorized"}).sources[0]?.authorization, "authorized");
+}
 console.log("Reader source cache permission projection, request matching and reopen isolation passed (TS data port)");
