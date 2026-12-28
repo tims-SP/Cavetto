@@ -68,3 +68,30 @@ class ReaderPixelTest(unittest.TestCase):
                 shot.save(path)
                 with self.assertRaisesRegex(ValueError, "indicator"):
                     reader_pixels(path, bounds)
+
+    def test_registered_text_may_touch_but_not_cross_capture_edges(self):
+        bounds = {
+            "indicator-reader": {"x":10, "y":25, "width":34, "height":3},
+            "article-title": {"x":0, "y":0, "width":140, "height":18},
+            "article-body": {"x":0, "y":50, "width":140, "height":18},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "reader.png"
+            shot = Image.new("RGB", (140, 68), "white")
+            draw = ImageDraw.Draw(shot)
+            draw.rectangle((10, 25, 43, 27), fill="#b7b7ba")
+            draw.text((5, 0), "Title", fill="#18181b")
+            draw.text((5, 50), "Body", fill="#18181b")
+            shot.save(path)
+            proof = reader_pixels(path, bounds)
+            self.assertEqual(proof["article-body"]["area"], [0, 50, 140, 68])
+            for x, y in ((-1, 0), (1, 0), (0, -1), (100, 0)):
+                # The last crop is blank, but PIL's black padding can make
+                # its remaining white background look like light text.
+                with self.subTest(x=x, y=y), self.assertRaisesRegex(ValueError, "article-title"):
+                    title = dict(bounds["article-title"], x=x, y=y)
+                    reader_pixels(path, {**bounds, "article-title":title})
+            # Enough ink remains on screen to pass a pixel count alone.
+            shot.crop((0, 0, 140, 58)).save(path)
+            with self.assertRaisesRegex(ValueError, "article-body"):
+                reader_pixels(path, bounds)
