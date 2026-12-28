@@ -267,6 +267,57 @@ test("intrinsic JSX keeps its precise source without changing component owners o
   assert.equal(execute(outputs.debug, false).owner("single"), undefined, "do not guess without a stack");
 });
 
+test("a loading button restores its interpolated children and keeps responding", async t => {
+  const vm = await import("node:vm");
+  const { dist } = await project(t);
+  const dir = path.dirname(dist);
+  const entry = path.join(dir, "progress.tsx");
+  // The external fixture must use the same Solid instance as the renderer.
+  await fs.symlink(path.resolve("node_modules"), path.join(dir, "node_modules"), "junction");
+  await fs.writeFile(entry, [
+    'import { createSignal } from "solid-js";',
+    'import { mount } from ' + JSON.stringify(path.resolve("packages/cavetto-sdk/src/index.ts")) + ';',
+    'import { Button } from ' + JSON.stringify(path.resolve("packages/ui-kit/solid/base.tsx")) + ';',
+    'import { getRoot, getText } from ' + JSON.stringify(path.resolve("shared/scene.js")) + ';',
+    'mount(() => {',
+    '  const [value, setValue] = createSignal(65);',
+    '  const [busy, setBusy] = createSignal(false);',
+    '  Object.assign(globalThis, { setValue, finish: () => setBusy(false),',
+    '    button: () => getRoot().children[0], text: () => getText(getRoot()) });',
+    '  return <Button id="save" name="保存进度" loading={busy()} loadingLabel="保存中"',
+    '    onClick={() => setBusy(true)}>保存{" "}{value()}%</Button>;',
+    '});',
+  ].join("\n"));
+  for (const profile of ["debug", "release"]) {
+    const output = path.join(dist, profile + ".js");
+    await buildApplication({ entry, output, artifactId: "progress", framework: "solid", profile });
+    const host = vm.createContext({ console, queueMicrotask, performance, setTimeout, clearTimeout });
+    vm.runInContext(await fs.readFile(output, "utf8"), host);
+    host.__cavettoTick();
+    const button = host.button();
+    const click = () => host.__cavettoDispatchEvent({ publicId: "save", targetNodeId: button.id, eventType: "click" });
+    assert.equal(host.text(), "保存 65%");
+    for (const value of [75, 0]) {
+      assert.equal(click(), true);
+      host.__cavettoTick();
+      assert.equal(button.attrs.disabled, true);
+      assert.equal(click(), false);
+      host.setValue(value);
+      host.__cavettoTick();
+      assert.equal(host.text(), "保存中");
+      host.finish();
+      host.__cavettoTick();
+      assert.equal(host.button(), button);
+      assert.equal(button.attrs.disabled, false);
+      assert.equal(button.attrs.name, "保存进度");
+      assert.equal(host.text(), "保存 " + value + "%");
+    }
+    host.setValue(100);
+    host.__cavettoTick();
+    assert.equal(host.text(), "保存 100%");
+  }
+});
+
 test("Scene interventions are debug-only while both profiles can save and retry", async t => {
   const vm = await import("node:vm");
   const { dist } = await project(t);

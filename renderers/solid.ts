@@ -207,72 +207,8 @@ export function render(code: () => import("solid-js").Element, root: SceneNode):
 }
 export {effect,memo,createElement,createTextNode,
   insertNode,spread,setProp,mergeProps,applyRef,ref};
-const INNER_OWNED={};
 export function insert(parent: SceneNode, accessor: unknown, marker?: unknown, initial?: unknown, options?: unknown): unknown {
   const read = accessor as (() => unknown) | undefined;
-  if(marker===undefined&&typeof accessor==="function"&&initial===undefined&&!options){
-    let textNode: SceneNode | null = null;
-    let prevValue: unknown = undefined;
-    let isText = false;
-    return effect(() => {
-      const v = read ? read() : undefined;
-      const t=typeof v;
-      if((t==="string"&&v!=="")||t==="number"){
-        return t==="string"?v:""+v;
-      }
-      if((v===null||v===undefined)||t==="boolean"||v===""){
-        return null;
-      }
-      if(t==="function"){
-        if(textNode!==null&&textNode.parent===parent){
-          detach(textNode);
-        }
-        textNode=null;
-        isText=false;
-        prevValue=undefined;
-        _renderer.insert(parent, v as never, undefined, undefined, undefined);
-        return INNER_OWNED;
-      }
-      return v;
-    },(value)=>{
-      if(value===INNER_OWNED)return;
-      if(value===null){
-        if(textNode!==null&&textNode.parent===parent){
-          detach(textNode);
-        }else if(!isText&&prevValue!==undefined){
-          _renderer.insert(parent, null, undefined, prevValue as never, undefined);
-        }
-        textNode=null;
-        isText=false;
-        prevValue=null;
-        return;
-      }
-      const tv=typeof value;
-      if(tv==="string"){
-        if(isText&&value===prevValue&&textNode!==null&&textNode.parent===parent)return;
-        if(isText&&textNode!==null&&textNode.parent===parent){
-          changeText(textNode,value);
-        }else{
-          if(!isText&&prevValue!==undefined){
-            while(parent._first!==null)detach(parent._first);
-          }
-          textNode=makeNode("text","",value);
-          attach(parent,textNode);
-        }
-        isText=true;
-        prevValue=value;
-        return;
-      }
-      if(isText&&textNode!==null&&textNode.parent===parent){
-        detach(textNode);
-        textNode=null;
-        prevValue=undefined;
-      }
-      isText=false;
-      _renderer.insert(parent, value as never, undefined, prevValue as never, undefined);
-      prevValue=value;
-    });
-  }
   if(marker!==undefined&&typeof accessor==="function"&&initial===undefined){
     let textNode: SceneNode | null = null;
     return _renderer.insert(parent, () => {
@@ -290,6 +226,8 @@ export function insert(parent: SceneNode, accessor: unknown, marker?: unknown, i
       return v;
     }, marker as never, initial as never, options as never);
   }
+  // Let Solid own the whole expression. A string fallback can switch back to
+  // reactive children, which cannot be mounted inside another effect's callback.
   return _renderer.insert(parent, accessor as never, marker as never, initial as never, options as never);
 }
 export {For,Repeat,Show,Switch,Match,flush,onSettled} from "solid-js";
