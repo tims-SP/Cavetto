@@ -36,7 +36,7 @@ def cases():
         topic='M4-MEDIA' if item.startswith(('book','video','web-book')) else 'M4-SOURCE' if item.startswith('reader') else 'M1-SAVE'
         if item=='clipboard':topic='M1-INPUT'
         out['ts.'+item]=(topic,'script',app.app_source(item))
-    for item,topic in matrix.CASES.items():
+    for item,topic in matrix.FIELD_CASES.items():
         out['node.'+item]=(topic,'node',matrix.source(item))
     return out
 
@@ -93,8 +93,8 @@ def python_result(text, exit_code, path):
         return failure
     return dict(verdict='skipped' if skips else 'passed', tests=len(rows), skips=skips)
 
-def node_result(text,exit):
-    ok,values=matrix.tap_result(text,exit)
+def node_result(text,exit,*,name=None):
+    ok,values=matrix.tap_result(text,exit,name=name)
     return dict(verdict='passed' if ok else 'failed',tests=values.get('tests',0),skips=values.get('skipped',0))
 
 # Both suites run many independent builds or whole-repository validations.
@@ -249,7 +249,7 @@ class Field:
         body=logpath.read_text(errors='replace')
         if kind=='unittest':res=python_result(body,rc,p)
         elif kind=='rust':res=rust_cases.result(item,body,rc)
-        elif kind=='node':res=node_result(body,rc)
+        elif kind=='node':res=node_result(body,rc,name=item.removeprefix('node.'))
         else:res=script_result(item,body,rc)
         extra=[]
         # Re-run exactly the one Cargo fixture under the installed offline toolchain.

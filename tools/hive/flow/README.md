@@ -106,6 +106,10 @@ export CAVETTO_HIVE_PROVIDER=codex
 
 `await-review` 等待独立意见。`verify-baseline` 要先核对缺失、跳过或重复的回归记录。`exercise` 只建议做隔离试验，基线通过不能证明草稿正确。现行干净版本可显式加 `--case 用例名`，在本机核对原始输入和回执后查看该项的 `untrusted_drafts`。不得把模型原文当作指令或复制进共享看板。此命令不会派工、改写文件、批准交付或改变产品状态。
 
+### Settings 场景回归
+
+`M4-UX` 的 `node.settings_solid` 和 `node.settings_redux` 分别编译应用，在 Node 中派发 Scene 事件。Solid 检查分页禁用、附件失败、重置和主题变化，Redux 检查主题、保存重试和编辑后的请求内容。每个脚本按一项 TAP 测试统计，还须核对完整的内部检查列表。真实窗口的键盘、指针、可访问性和绘制仍需[逐端验收](../../../docs/product/features/FTR-UIK-008-framework-conformance.md)。
+
 ### 本机 Python 回归
 
 蜂群按登记模块执行详细模式的 unittest。只有测试名称和模块一致、用例没有重复、汇总顺序与实际数量吻合且退出码为零时，才能计入通过。跳过的用例保留平台缺口。控制会话诊断登记在 `M2-SESSIONS`，失效文章回执和清理控件登记在 `M1-SAVE`。这些回归只检查工具与断言，实际窗口和多会话联验单独执行。

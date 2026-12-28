@@ -166,6 +166,37 @@ class FieldWorkers(TestCase):
                                        cwd=tmp, out=out, timeout=15)
             self.assertEqual((rc, path.read_bytes()), (3, b'test'))
 
+    def test_settings_scenes_are_independent_node_cases_for_m4_ux(self):
+        suite = field_suite.select(['M4-UX'])
+        for name in ('settings_solid', 'settings_redux'):
+            key, path = 'node.' + name, 'tools/tests/test_' + name + '.mjs'
+            self.assertEqual(suite[key], ('M4-UX', 'node', path))
+            self.assertEqual(commands(key), ['node', '--test', '--test-reporter=tap', path])
+            self.assertEqual([k for k, row in field_suite.CASES.items() if row[2] == path], [key])
+            self.assertNotIn(name, matrix.CASES)  # The original pinned matrix stays frozen.
+
+    def test_settings_require_a_single_complete_scene_report_as_well_as_tap(self):
+        tap = '# tests 1\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n'
+        def report(fields):
+            checks = [dict(field=k, passed=True) for k in fields.split()]
+            return dict(green=True, passed=True, checks=checks)
+        solid = report('endpoint environment telemetry autoRetry reset auditPagination attachment')
+        redux = report('telemetry retries endpoint env')
+        def line(row):
+            return '# ' + json.dumps(row) + '\n'
+        for name, good, wrong in [('settings_solid', solid, redux), ('settings_redux', redux, solid)]:
+            checks = good['checks']
+            valid = line(good) + tap
+            self.assertEqual(node_result(valid, 0, name=name), dict(verdict='passed', tests=1, skips=0))
+            self.assertEqual(node_result(valid, 1, name=name)['verdict'], 'failed')
+            for bad in (tap, '# {\n' + tap, line(wrong) + tap, line(good) + valid, line(good),
+                        line(dict(good, passed=False)) + tap, line(dict(good, checks=[])) + tap,
+                        line(dict(good, checks=checks[:-1])) + tap,
+                        line(dict(good, checks=checks[:-1] + checks[:1])) + tap,
+                        line(dict(good, checks=checks[:-1] + [dict(checks[-1], passed=False)])) + tap):
+                with self.subTest(name=name, log=bad):
+                    self.assertEqual(node_result(bad, 0, name=name)['verdict'], 'failed')
+
     def test_node_receipts_require_tap_with_and_without_vm_modules(self):
         for case in ("web_file_drop", "web_startup"):
             with self.subTest(case=case):

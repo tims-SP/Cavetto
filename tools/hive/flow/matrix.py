@@ -3,7 +3,7 @@ from source_map import I
 from agents import git, digest, save, task, Invalid, ProviderPaused
 from ready import Job, Pool
 from pathlib import Path
-import os,re,signal,sys,time,subprocess as sp,threading
+import json,os,re,signal,sys,time,subprocess as sp,threading
 
 NODE = {
  "M1-BEHAVIOR":"uikit_interaction uik_expanded uik_input_otp uikit_parity uikit_calendar",
@@ -16,10 +16,16 @@ NODE = {
  "M3-SDK":"sdk_build project_dev", "M2-EDIT":"dev_preview dev_core"
 }
 CASES={name:topic for topic,names in NODE.items() for name in names.split()}
+# initial() replays the original pinned matrix. Only current fields run Settings.
+SETTINGS = {
+    'settings_solid': {'endpoint', 'environment', 'telemetry', 'autoRetry', 'reset', 'auditPagination', 'attachment'},
+    'settings_redux': {'telemetry', 'retries', 'endpoint', 'env'},
+}
+FIELD_CASES = CASES | dict.fromkeys(SETTINGS, 'M4-UX')
 SLOTS=threading.Semaphore(4)
 
 def source(name):
-    if name not in CASES:
+    if name not in FIELD_CASES:
         raise ValueError("unknown case")
     return 'tools/tests/test_'+name+'.mjs'
 
@@ -29,7 +35,22 @@ def node_command(name):
     # field suite and standalone matrix read TAP counters from this command.
     return ["node",*flags,"--test","--test-reporter=tap",source(name)]
 
-def tap_result(text, exit_code):
+def settings_passed(name, text):
+    """Node reports one passing file even for an empty standalone script."""
+    reports = [line[2:] for line in text.splitlines() if line.startswith('# {')]
+    if len(reports) != 1:
+        return False
+    try:
+        report = json.loads(reports[0])
+        checks = report['checks']
+        return (report['green'] is True and report['passed'] is True and isinstance(checks, list)
+                and len(checks) == len(SETTINGS[name])
+                and {row['field'] for row in checks} == SETTINGS[name]
+                and all(row['passed'] is True for row in checks))
+    except (KeyError, TypeError, ValueError):
+        return False
+
+def tap_result(text, exit_code, *, name=None):
     """One invocation must supply exactly one complete set of Node TAP totals."""
     counters = re.findall(r"(?m)^# (tests|pass|fail|skipped|cancelled|todo) (\d+)\r?$", text)
     totals = {key: int(value) for key, value in counters}
@@ -37,6 +58,8 @@ def tap_result(text, exit_code):
     ok = (exit_code == 0 and complete and totals['tests'] > 0
           and totals['pass'] == totals['tests']
           and not any(totals[k] for k in ('fail','skipped','cancelled','todo')))
+    if ok and name in SETTINGS:
+        ok = totals['tests'] == 1 and settings_passed(name, text)
     return ok, totals
 
 
@@ -65,7 +88,7 @@ def run_node(repo,name,log):
         with log.open("xb") as out:
             exit_code=run_logged(node_command(name),cwd=repo,out=out,timeout=110)
         text=log.read_text(errors='replace')
-        valid,totals=tap_result(text,exit_code)
+        valid,totals=tap_result(text,exit_code,name=name)
         return dict(ok=valid,exit=exit_code,totals=totals,sha256=digest(log.read_bytes()),duration=round(time.time()-start,2))
 
 def assertions(repo,name):
