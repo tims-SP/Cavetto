@@ -319,15 +319,18 @@ def add_observer(result, registry, kind, wanted, *, workers, apply, attached=())
     # A refill belongs to the same foreground. It can share the checkout
     # of an already admitted open pair, but must not start a second restore.
     restoring = {}
+    observers = Counter(result[k]['field'] for k in ('proposals', 'triage') if k in result)
     for name in sorted(pending.intersection(attached)):
-        if not name.startswith('field-' + revision[:10] + '-'):
+        active = registry.load(name)
+        if (active.revision, active.base) != (revision, BASE):
             continue
-        field = registry.load(name)
-        if (field.mode, field.revision, field.base) == ('test', revision, BASE):
+        if active.mode in ('proposals', 'routes'):
+            observers[active.observation] += 1
+        elif active.mode == 'test' and name.startswith('field-' + revision[:10] + '-'):
             if installed(I, name):
-                parents[name] = field
+                parents[name] = active
             else:
-                restoring[name] = field
+                restoring[name] = active
     # The checkout supplies source, not coverage. A different admitted field
     # may be running the matching tests in this same foreground.
     admitted = {topic for p in (*parents.values(), *restoring.values()) for topic in p.topics}
@@ -376,7 +379,9 @@ def add_observer(result, registry, kind, wanted, *, workers, apply, attached=())
             if waiting:
                 result[kind + '_deferred'] = 'waiting for the original field checkout'
             return
-        parent = next(iter(parents.values()))
+        # Observers hold the source's definition lock throughout preflight.
+        # Spread new ones across admitted sources, preferring warm trees on ties.
+        parent = min(parents.values(), key=lambda p: (observers[p.name], not installed(I, p.name)))
         proposal = plan(observer_name(kind, parent, fresh), parent, fresh)
         resumed = False
 

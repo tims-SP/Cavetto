@@ -532,10 +532,72 @@ class LocalBatchTests(TestCase):
         prior = self.auto(1, apply=True, topics=['M1-SAVE'])
         # The fixture supplies aggregate status only, without any case links.
         self.finish_field(prior['fields'][0])
-        new = self.auto(2, propose=True, apply=True, attached=prior['names'])
+        with patch.object(frontier, 'installed', side_effect=lambda _, n: n in prior['fields']):
+            new = self.auto(2, propose=True, apply=True, attached=prior['names'])
         self.assertNotIn('proposals', new)
         self.assertEqual(new['batches'][0]['topics'], ['M1-CI'])
         self.assertEqual(new['added'], new['fields'] + new['reviews'])
+
+    def test_auto_spreads_new_observers_over_installed_successes_without_widening_scope(self):
+        previous = self.auto(2, topics=['M1-CI', 'M1-INSTALL'], apply=True)
+        for name in previous['fields']:
+            self.finish_field(name)
+        self.registry.put(Plan('a-failed', self.rev, topics=['M1-SHELL']))
+        self.finish_field('a-failed', failed=True)
+        self.add_unregistered()
+        self.rows.append(dict(self.rows[0], id='M2-SESSIONS'))
+        self.enterContext(patch('proposals.catalog', return_value=self.rows))
+        self.enterContext(patch('proposals.architecture_base', return_value='a'*40))
+        warm = set(previous['fields'])
+        self.enterContext(patch.object(frontier, 'installed', side_effect=lambda _, n: n in warm or n == 'a-failed'))
+        free = (frontier.HEADROOM_MIB + frontier.CHECKOUT_MIB)*frontier.MIB
+        self.enterContext(patch.object(frontier, 'workspace_space', return_value=free))
+        opts = dict(propose=True, triage=True, topics=['M1-SAVE', 'M2-SESSIONS', 'M0-ONE'])
+        before = self.registry.pending()
+        preview = self.auto(3, **opts)
+        self.assertEqual(self.registry.pending(), before)
+        run = self.auto(3, apply=True, **opts)
+        self.assertEqual(run['names'], preview['names'])
+        self.assertEqual(len(run['fields']), 1)
+        self.assertEqual(run['remaining'], ['M2-SESSIONS'])
+        self.assertEqual(run['proposals']['topics'], ['M1-SAVE'])
+        self.assertEqual(run['triage']['topics'], ['M0-ONE'])
+        self.assertEqual({run[k]['field'] for k in ('proposals', 'triage')}, warm)
+        # Once the new checkout is ready the existing declarations stay pinned.
+        warm.update(run['fields'])
+        resumed = self.auto(3, apply=True, **opts)
+        self.assertEqual(resumed['names'], run['names'])
+        self.assertFalse(resumed['added'])
+
+    def test_refill_avoids_the_attached_proposal_source_if_another_is_installed(self):
+        from capacity import ProviderWindow
+        from refill import Pipeline
+        from routing import Routing
+        other, = self.auto(1, topics=['M1-CI'], apply=True)['fields']
+        self.finish_field(other)
+        field, = self.auto(1, topics=['M1-SAVE'], apply=True)['fields']
+        self.add_unregistered()
+        self.enterContext(patch('proposals.catalog', return_value=self.rows))
+        self.enterContext(patch('proposals.architecture_base', return_value='a'*40))
+        self.enterContext(patch.object(frontier, 'installed', return_value=True))
+        topics = ['M1-SAVE', 'M0-ONE']
+        initial = self.auto(2, topics=topics, apply=True, propose=True, triage=True)
+        self.assertEqual(initial['proposals']['field'], field)
+        pool = Flow(self.db, field, self.rev, frontier.BASE,
+                    {'measure': Action(lambda _: Result({}))}, window=ProviderWindow(self.db.parent))
+        pool.add([Spec('one', 'measure'), Spec('two', 'measure')])
+        pool.finish(pool.claim(), Result({}))
+        router = Pipeline(Routing(), 1, 1, topics, initial, workers=LIMIT, automatic=True,
+                          propose=True, triage=True)
+        with patch('refill.git', side_effect=self.git):
+            children, errors = router.run(self.registry, initial['names'], self.registry.blocked(),
+                                          discover=False, local_only=False)
+        self.assertFalse(errors)
+        self.assertEqual((router.status, router.remaining), ('limit', 0))
+        child, = children
+        route = self.registry.load(child)
+        self.assertEqual((route.mode, route.observation, route.topics), ('routes', other, ['M0-ONE']))
+        self.assertEqual(router.reports[-1]['added'], [child])
 
     def test_proposals_are_opt_in_and_reuse_the_verified_origin_without_duplicate_drafts(self):
         self.add_unregistered()
@@ -553,6 +615,7 @@ class LocalBatchTests(TestCase):
         name = run['proposals']['name']
         self.assertEqual(name, preview['proposals']['name'])
         self.assertEqual(self.registry.load(name).observation, run['fields'][0])
+        self.assertEqual(run['triage']['field'], run['proposals']['field'])
         self.assertEqual(self.registry.load(name).mode, 'proposals')
         self.assertNotEqual(name, run['triage']['name'])
         self.assertFalse(self.auto(3, **options, apply=True)['added'])
