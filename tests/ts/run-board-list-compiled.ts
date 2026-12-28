@@ -215,17 +215,45 @@ const emitted={
 };
 const collectionBeforeEdit=JSON.stringify(document);
 
+// Flush the queued projection from inside the old click, before the next tick.
+// Reusing a session string isolates the article and grant checks in this VM fixture.
+for (const next of [{id: id(6), grant: "other"}, {...editAccess, grant: "renewed"}]) {
+  editState(editAccess);
+  const open = ids.get("board-edit");
+  assert.ok(typeof open === "number");
+  view = project({kind: "refresh", focus: next.id});
+  assert.equal(view.selected?.id, next.id);
+  receive({type: "state", value: {items: view.items, view, articleEdit: next}});
+  assert.equal(act("board-edit", "click", undefined, open), null, "an old click cannot open a replacement offer");
+  const fresh = act("board-edit");
+  assert.deepEqual(fresh, {action: "board_open_edit", ...next, boardCursor: view.cursor, boardSequence: fresh?.boardSequence});
+
+  editState({...next, document: granted});
+  assert.equal(act("board-edit-text", "input", "Discarded private draft"), null);
+  const save = ids.get("board-edit-save");
+  assert.ok(typeof save === "number");
+  view = project({kind: "refresh", focus: selectedId});
+  assert.equal(view.selected?.id, selectedId);
+  receive({type: "state", value: {items: view.items, view, articleEdit: {...editAccess, document: granted}}});
+  assert.equal(act("board-edit-save", "click", undefined, save), null, "the replacement cannot inherit a draft");
+  assert.equal(act("board-edit-save"), null);
+  assert.equal(act("board-edit-text", "input", changedText), null);
+  const current = act("board-edit-save");
+  assert.deepEqual(current, {action: "board_save_edit", ...emitted, request: 1,
+    boardCursor: view.cursor, boardSequence: current?.boardSequence});
+}
+
 // Two actions can target the same mounted editor before the next render.
 // The first action owns the draft until the editor closes or the write settles.
 {
-  const pair = (first: "close" | "save") => {
-    const event = (name: string): BoardEvent => {
-      const publicId = "board-edit-" + name;
+  const pair = (first: "close" | "save", second = first === "close" ? "board-edit-save" : "board-edit-close") => {
+    const event = (publicId: string): BoardEvent => {
       const targetNodeId = ids.get(publicId);
       assert.ok(typeof targetNodeId === "number");
+      if (publicId === "board-search") return {publicId, targetNodeId, eventType: "input", value: "late", inputEpoch: ++inputEpoch};
       return {publicId, targetNodeId, eventType: "click"};
     };
-    assert.equal(dispatch([event(first), event(first === "close" ? "save" : "close")]), true);
+    assert.equal(dispatch([event("board-edit-" + first), event(second)]), true);
     tick();
     return JSON.parse(receive({type: "drain"})) as ReturnType<typeof act>;
   };
@@ -245,6 +273,22 @@ const collectionBeforeEdit=JSON.stringify(document);
   const retry = act("board-edit-save");
   assert.deepEqual(retry, {action: "board_save_edit", ...emitted, session: saving.session, request: 2,
     boardCursor: view.cursor, boardSequence: retry?.boardSequence});
+
+  // Only one request reaches the provider per drain. Losing the write here
+  // would leave a read-only draft waiting for a receipt that can never arrive.
+  for (const second of ["board-read", "save-as", "board-remove", "board-next", "board-search", "board-titles"]) {
+    const draft = {...granted, session: "save-before-" + second};
+    editState({...editAccess, document: draft});
+    assert.equal(act("board-edit-text", "input", changedText), null);
+    const queued = pair("save", second);
+    assert.deepEqual(queued, {action: "board_save_edit", ...emitted, session: draft.session, request: 1,
+      boardCursor: view.cursor, boardSequence: queued?.boardSequence}, second);
+    assert.equal(act("board-read")?.action, "read_collected", "drain releases the next Board action");
+    editState({...editAccess, document: {...draft, result: {request: 1, status: "failed"}}});
+    assert.ok(textShown("Could not save the article copy."));
+    assert.equal(act("board-edit-close"), null);
+    assert.equal(act("board-edit")?.action, "board_open_edit");
+  }
 }
 editState({id:id(6),grant:"wrong"});
 assert.equal(act("board-edit"),null,"an offer for another selected ID cannot open an editor");

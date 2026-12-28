@@ -45,7 +45,13 @@ interface BoardState {
 const documents = new BoardDocumentTransport(new BoardList());
 let windowSequence=0;
 
-start<BoardState>({ items: [] }, (incoming, request) => {
+start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
+  function beforeBoardAction() {
+    flush();
+    // The editor already expects a receipt. A later event in this batch
+    // must not overwrite the write before the host drains it.
+    return !hasPending("board_save_edit");
+  }
   const [state]=createSignal<BoardState>(previous=>{
     const next=incoming();
     // A storage denial takes precedence over any cached list and its cursor.
@@ -120,8 +126,7 @@ start<BoardState>({ items: [] }, (incoming, request) => {
   });
   const canRetry = () => state().unavailable && !state().storageDenied && !state().displayError;
   function retryBoard() {
-    flush();
-    if (!canRetry()) return;
+    if (!beforeBoardAction() || !canRetry()) return;
     // A restored collection may have a different head. Match by digest once,
     // then follow new collections to the front as usual.
     setSelection(previous => previous && { id: previous.id });
@@ -187,7 +192,7 @@ start<BoardState>({ items: [] }, (incoming, request) => {
   });
   // A host projection can arrive between the rendered click target and the next frame.
   function currentBinding(key: string | undefined) {
-    flush();
+    if (!beforeBoardAction()) return;
     const binding = selectedBinding();
     if (!state().unavailable && binding?.key === key) return binding;
   }
@@ -272,7 +277,7 @@ start<BoardState>({ items: [] }, (incoming, request) => {
   function search(value: string) {
     // A previous keystroke may advance the view within the same collection.
     const before = state().view?.cursor;
-    flush();
+    if (!beforeBoardAction()) return;
     const {view, unavailable} = state();
     if (!before || !view || unavailable || !view.hasReadable || view.total < 2 || !titles() ||
       before.generation !== view.cursor.generation || before.data !== view.cursor.data) return;
@@ -280,8 +285,7 @@ start<BoardState>({ items: [] }, (incoming, request) => {
     windowRequest({kind: "query", query: value}, view.cursor);
   }
   function beforePickTitle() {
-    flush();
-    return !state().unavailable && !state().view && titles() && hasTitles() && total() > 1;
+    return beforeBoardAction() && !state().unavailable && !state().view && titles() && hasTitles() && total() > 1;
   }
   function pickResult(id: string, key: string | undefined) {
     const binding = currentBinding(key);
@@ -332,7 +336,7 @@ start<BoardState>({ items: [] }, (incoming, request) => {
               <For each={group.ids}>{(id, index) => (
                 <Action id={`board-snapshot-${group.kind}-${id}`} compact
                   onClick={() => {
-                    flush();
+                    if (!beforeBoardAction()) return;
                     const offers = group.kind === "image-item" ? state().boardImages : state().boardHistory;
                     if (offers?.includes(id)) request("board_open_snapshot", {kind: group.kind, id});
                   }}>
@@ -356,7 +360,7 @@ start<BoardState>({ items: [] }, (incoming, request) => {
             </>
           )}
           <Action id="board-close-snapshot" quiet onClick={() => {
-            flush();
+            if (!beforeBoardAction()) return;
             const current = state().boardSnapshot;
             if (current?.kind === snapshot.kind && current.snapshotId === snapshot.snapshotId) request("board_close_snapshot");
           }}>Close shared item</Action>
