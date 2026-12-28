@@ -132,7 +132,26 @@ export function RecentSaves(props: PaneProps) {
   );
 }
 
-function Activity(props: PaneProps) {
+// Only the two page numbers and the filter survive a change of section.
+// The visible history, selected task and actions always come from the host.
+export function createActivityPages() {
+  const [allPage, setAllPage] = createSignal(0);
+  const [issuesPage, setIssuesPage] = createSignal(0);
+  const [issues, setIssues] = createSignal(false);
+  return {
+    issues,
+    toggle: () => setIssues(!issues()),
+    current: () => issues() ? issuesPage() : allPage(),
+    select(next: number) {
+      if (issues()) setIssuesPage(next);
+      else setAllPage(next);
+    },
+  };
+}
+
+interface ActivityProps { activity: ReturnType<typeof createActivityPages>; }
+
+function Activity(props: PaneProps & ActivityProps) {
   const tasks = () => props.state.workspace?.tasks;
   const latest = () => props.state.workspace?.latestSave;
   const filesAvailable = () => canOpenApplication(props.state, "files");
@@ -149,16 +168,12 @@ function Activity(props: PaneProps) {
       && filesAvailable() && canOpenApplication(props.state, "board")
       && JSON.stringify([task.id, task.revision, task.phase]);
   };
-  const [allPage, setAllPage] = createSignal(0);
-  const [issuesPage, setIssuesPage] = createSignal(0);
-  const [issues, setIssues] = createSignal(false);
+  const issues = () => props.activity.issues();
   const filtered = () => (tasks() || []).filter(task => !issues() || warning(task.phase));
   const pages = () => Math.ceil(filtered().length / pageSize);
-  const page = () => Math.min(issues() ? issuesPage() : allPage(), Math.max(0, pages() - 1));
+  const page = () => Math.min(props.activity.current(), Math.max(0, pages() - 1));
   const turn = (delta: number) => {
-    const next = Math.max(0, Math.min(page() + delta, pages() - 1));
-    if (issues()) setIssuesPage(next);
-    else setAllPage(next);
+    props.activity.select(Math.max(0, Math.min(page() + delta, pages() - 1)));
   };
   return (
     <column gap={14} minWidth={0} flexShrink={0}>
@@ -224,7 +239,7 @@ function Activity(props: PaneProps) {
           </label>
         }>
           <row gap={8} align="center" flexWrap={true}>
-            <Action id="activity-filter" compact primary={issues()} onClick={() => setIssues(!issues())}>
+            <Action id="activity-filter" compact primary={issues()} onClick={props.activity.toggle}>
               {issues() ? "Show all saves" : "Show issues"}
             </Action>
             <label id="activity-count" fontSize={13} color={theme().muted}>
@@ -310,7 +325,7 @@ function Control(props: PaneProps) {
   );
 }
 
-export function WorkspaceSection(props: AppsProps) {
+export function WorkspaceSection(props: AppsProps & ActivityProps) {
   const [review, setReview] = createSignal<ReviewCapability | null>(previous => {
     const session = props.state.workspace;
     return session?.section === "apps" && session.managerAvailable && !props.installedSearch ? previous ?? null : null;
@@ -351,7 +366,9 @@ export function WorkspaceSection(props: AppsProps) {
               )}
             </Show>
           </Show>
-          <Show when={section === "activity"}><Activity state={props.state} request={props.request} /></Show>
+          <Show when={section === "activity"}>
+            <Activity state={props.state} request={props.request} activity={props.activity} />
+          </Show>
           <Show when={section === "control"}><Control state={props.state} request={props.request} /></Show>
           <Show when={section === "settings"}>
             <Settings state={props.state} request={props.request} review={reviewAccess} />

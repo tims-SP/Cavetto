@@ -745,6 +745,41 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   assert.ok(contains("3 / 3") && contains("Save · item-16"));
   act("activity-filter", null);
   assert.ok(contains("2 / 2") && !contains("Save · item-1"), "Issues keep their own page");
+  // Opening Files replaces Activity with the home canvas. The host owns the
+  // followed task, while this Shell owns just the filter and the two pages.
+  const selection = { selected: "a0000017", updated: false, error: false };
+  const watchedRows = history.map((task, index) => ({
+    ...task, id: "a" + String(index).padStart(7, "0"), revision: index + 1,
+  }));
+  const revisited = { tasks: watchedRows, activityWatch: selection };
+  const unfollowed = { tasks: watchedRows, activityWatch: { ...selection, selected: null } };
+  enter("activity", unfollowed);
+  const oldFollow = target("activity-follow-a0000017");
+  act("activity-follow-a0000017", { action: "follow_activity_task", id: "a0000017", revision: 18 });
+  enter("activity", revisited);
+  act("activity-open-files", { action: "files" });
+  update({ selected: "files", skin: bundle === "shell" ? "columns" : "deck",
+    workspace: { ...workspace, section: "home", tasks: [] } });
+  act("nav-activity", { action: "workspace", section: "activity" });
+  enter("activity", revisited);
+  assert.ok(contains("2 / 2") && contains("Save · a0000017") && contains("Selected · a0000017 · Failed"),
+    "returning from Files keeps the issues page and shows the host selection");
+  assert.ok(created("activity-follow-a0000017") && !created("activity-follow-a0000001"));
+  act("activity-follow-a0000017", null);
+  act("activity-filter", null);
+  assert.ok(contains("3 / 3") && contains("Save · a0000016"));
+  navigate("control");
+  act("nav-activity", { action: "workspace", section: "activity" });
+  enter("activity", revisited);
+  assert.ok(contains("3 / 3") && contains("Save · a0000016"));
+  act("activity-filter", null);
+  assert.ok(contains("2 / 2") && contains("Show all saves"));
+  // The same row can remain mounted on both pages, so check its live
+  // listener instead of requiring a redundant text mutation.
+  enter("activity", unfollowed);
+  act("activity-follow-a0000017", null, oldFollow);
+  act("activity-follow-a0000016", null);
+  act("activity-follow-a0000017", { action: "follow_activity_task", id: "a0000017", revision: 18 });
   enter("activity", { tasks });
   assert.ok(contains("1 task") && contains("Save · save-8"), "Shrink to the last available page");
   enter("activity", { latestSave: { status: "saved", bytes: 1234 } });

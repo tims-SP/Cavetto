@@ -3,7 +3,7 @@ import { createSignal, For, Show } from "solid-js";
 import { Animated } from "../../packages/ui-kit/solid/motion.jsx";
 import { Action, applications, DestinationAction, interaction, start, theme } from "./app.tsx";
 import { WorkspaceFind } from "./workspace-find.tsx";
-import { RecentSaves, WorkspaceSection } from "./workspace-sections.tsx";
+import { createActivityPages, RecentSaves, WorkspaceSection } from "./workspace-sections.tsx";
 import { Box, runningSummary, runtimeLabel, sections, type PaneProps, type ShellState } from "./workspace-ui.tsx";
 
 interface ShellProps extends PaneProps {
@@ -169,6 +169,7 @@ function Footer(props: ShellProps & { onInstalledSearch: (term: string) => void 
 
 export function startWorkspace(deck: boolean) {
   start<ShellState>({ rail: false, skin: deck ? "deck" : "columns", selected: "home" }, (state, send) => {
+    const activity = createActivityPages();
     // Keep the term local to Shell. Only the existing Apps navigation
     // request crosses to the Host, which owns catalog visibility and launch.
     const [search, setSearch] = createSignal<{ term: string } | null>(previous => {
@@ -194,7 +195,7 @@ export function startWorkspace(deck: boolean) {
         </Show>
         <column id={deck ? "shell-deck" : "workspace"} flex={1} minWidth={0} minHeight={0} gap={8}>
           <Show when={!state().workspace || state().workspace?.section === "home"}
-            fallback={<WorkspaceSection state={state()} request={request}
+            fallback={<WorkspaceSection state={state()} request={request} activity={activity}
               installedSearch={search()} clearSearch={() => setSearch(null)} />}>
             <Canvas deck={deck} state={state()} request={request} />
           </Show>
