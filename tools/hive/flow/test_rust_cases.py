@@ -13,6 +13,41 @@ import rust_cases
 
 
 class RustChecks(TestCase):
+    def test_catalog_publications_and_development_sessions_have_distinct_owners(self):
+        registry = field_suite.select(['M5-OWNERSHIP'])
+        sessions = field_suite.select(['M2-SESSIONS'])
+        self.assertNotIn('rust.ownership', registry)
+        self.assertEqual(sessions['rust.ownership'],
+                         ('M2-SESSIONS', 'rust', 'crates/cavetto-control/src/discovery/tests.rs'))
+        self.assertNotIn('rust.registry-ownership', sessions)
+        self.assertEqual(registry['rust.registry-ownership'],
+                         ('M5-OWNERSHIP', 'rust', 'crates/cavetto-dev-cli/tests/registry.rs'))
+        cmd = field_suite.commands('rust.registry-ownership')
+        self.assertEqual(cmd[cmd.index('--package')+1:cmd.index('--')],
+                         ['cavetto-dev-cli', '--test', 'registry'])
+        self.assertEqual(cmd[cmd.index('--exact')+1:], [
+            'shutdown_preserves_byte_identical_replacements_of_both_publications',
+            'shutdown_preserves_recreated_publication_and_retires_only_its_peer',
+        ])
+
+    def test_registry_bin_and_integration_prove_separate_file_lifecycles(self):
+        import proposals
+        key = 'rust.registry-publication'
+        selected = field_suite.select(['M5-OWNERSHIP'])
+        self.assertIn(key, selected)
+        self.assertNotIn(key, field_suite.select(['M2-SESSIONS']))
+        cmd = field_suite.commands(key)
+        self.assertEqual(cmd[cmd.index('--package')+1:cmd.index('--')],
+                         ['cavetto-dev-cli', '--bin', 'cavetto-dev'])
+        self.assertEqual(cmd[cmd.index('--exact')+1:], [
+            'registry::publication::tests::only_the_exact_unchanged_file_is_retired',
+            'registry::publication::tests::the_same_file_under_a_replaced_directory_is_no_longer_ours',
+            'registry::publication::tests::an_unrelated_file_in_transit_is_never_deleted_or_restored_over_a_new_lease',
+        ])
+        sources = {k: path for k, path, _ in proposals.SCOPES if k in selected}
+        self.assertEqual(sources, {key: 'crates/cavetto-dev-cli/src/registry/server.rs'})
+        self.assertEqual(selected[key][2], 'crates/cavetto-dev-cli/src/registry/publication.rs')
+
     def test_only_registered_names_are_run_offline_in_the_correct_target(self):
         repo = Path(__file__).resolve().parents[3]
         for key, (topic, path, tests) in rust_cases.SUITES.items():
@@ -21,7 +56,9 @@ class RustChecks(TestCase):
                 command = field_suite.commands(key)
                 self.assertEqual(command[:4], ['cargo', 'test', '--locked', '--offline'])
                 self.assertEqual(command[command.index('--package')+1], Path(path).parts[1])
-                if '/src/' in path:
+                if key == 'rust.registry-publication':
+                    self.assertEqual(command[command.index('--bin')+1], 'cavetto-dev')
+                elif '/src/' in path:
                     self.assertIn('--lib', command)
                 else:
                     self.assertEqual(command[command.index('--test')+1], Path(path).stem)

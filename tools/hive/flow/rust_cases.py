@@ -37,7 +37,16 @@ SUITES = {
         'sourcemap::tests::rejects_invalid_references_trailing_fields_and_excessive_expansion',
         'sourcemap::tests::sourcemap_vlq_decode_and_bidirectional_lookup',
     )),
-    'rust.ownership': ('M5-OWNERSHIP', 'crates/cavetto-control/src/discovery/tests.rs', (
+    'rust.registry-publication': ('M5-OWNERSHIP', 'crates/cavetto-dev-cli/src/registry/publication.rs', (
+        'registry::publication::tests::only_the_exact_unchanged_file_is_retired',
+        'registry::publication::tests::the_same_file_under_a_replaced_directory_is_no_longer_ours',
+        'registry::publication::tests::an_unrelated_file_in_transit_is_never_deleted_or_restored_over_a_new_lease',
+    )),
+    'rust.registry-ownership': ('M5-OWNERSHIP', 'crates/cavetto-dev-cli/tests/registry.rs', (
+        'shutdown_preserves_byte_identical_replacements_of_both_publications',
+        'shutdown_preserves_recreated_publication_and_retires_only_its_peer',
+    )),
+    'rust.ownership': ('M2-SESSIONS', 'crates/cavetto-control/src/discovery/tests.rs', (
         'discovery::tests::first_publication_creates_missing_parents_before_opening_records',
         'discovery::tests::only_an_exact_private_registration_can_authorize_a_local_client',
         'discovery::tests::unrelated_or_invalid_launcher_files_survive_registration_and_pruning',
@@ -56,7 +65,12 @@ TARGET_MIB = 1536
 def command(key):
     _, path, tests = SUITES[key]
     source = Path(path)
-    target = ['--lib'] if source.parts[2] == 'src' else ['--test', source.stem]
+    if source.parts[2] == 'tests':
+        target = ['--test', source.stem]
+    elif source.parts[1] == 'cavetto-dev-cli':
+        target = ['--bin', 'cavetto-dev']
+    else:
+        target = ['--lib']
     return ['cargo', 'test', '--locked', '--offline', '--jobs', '2', '--color', 'never',
             '--package', source.parts[1], *target, '--', '--format', 'pretty',
             '--test-threads=1', '--exact', *tests]

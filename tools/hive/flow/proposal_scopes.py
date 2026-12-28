@@ -27,5 +27,6 @@ SCOPES = (
     ("linux_audio", "tools/e2e/run-linux-audio.py", "音频丢失、恢复与左右声道的对照"),
     ("linux_debugger", "tools/e2e/run-linux-debugger.py", "打开、关闭与重复打开调试视图的窗口归属"),
     ("x11_supervisor", "tools/e2e/x11_supervisor.py", "启动中断和异常返回后按所有权回收子进程"),
-    ("rust.ownership", "crates/cavetto-control/src/discovery.rs", "多个本地应用实例同时关闭与重开时的归属一致性"),
+    ("rust.ownership", "crates/cavetto-control/src/discovery.rs", "多个开发会话同时关闭与重开时的登记和清理"),
+    ("rust.registry-publication", "crates/cavetto-dev-cli/src/registry/server.rs", "目录服务退出时仅回收本次发布且仍未替换的文件"),
 )

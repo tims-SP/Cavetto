@@ -90,7 +90,9 @@ export CAVETTO_HIVE_PROVIDER=codex
 
 已登记的 Rust 主题单独成组，复用同一私有工作树内的编译产物。先在本机备齐锁文件指定的依赖和目标平台原生工具链。每项运行固定的 `cargo test --locked --offline` 命令，只接受指定测试二进制内的完整用例清单。空筛选、跳过、失败、重复和不完整的输出均不能通过。复核摘录只取实际执行的测试函数，并保留源文件行号。
 
-临时控制文件清理组包含 Unix 专用用例，Linux 的结果不覆盖 Windows 句柄行为。以下命令适用于已安装依赖的 Linux 工作区，可预览存储和源码映射回归。
+`M2-SESSIONS` 通过 `cavetto-control` 的发现测试核对开发会话的登记与清理。`M5-OWNERSHIP` 通过 `cavetto-dev` 二进制目标检查发布文件、父目录和回收期间的归属，再用 `registry` 集成测试核对目录服务退出时保留被替换的就绪文件与访问文件。旧批次的宿主发现测试只证明其实际执行范围。两组均有 Unix 专用用例，Linux 结果不覆盖 Windows 句柄行为。
+
+以下命令适用于已安装依赖的 Linux 工作区，可预览存储和源码映射回归。
 
 ```sh
 ./hive flow frontier --auto --groups 1 --topic M1-SCOPE --topic M2-MAPS --workers 25
