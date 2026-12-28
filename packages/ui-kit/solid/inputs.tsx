@@ -240,7 +240,7 @@ export function Slider(props: SliderProps) {
     const value = numeric(props.value ?? local());
     const valid = [min, max, step, value, max - min].every(Number.isFinite)
       && min < max && step > 0 && min + step > min && max - step < max;
-    const digits = Math.max(decimalPlaces(min), decimalPlaces(max), decimalPlaces(step));
+    const digits = Math.max(decimalPlaces(min), decimalPlaces(step));
     const scale = digits <= 15 ? 10 ** digits : 0;
     return { min, max, step, valid, scale, value: Math.max(min, Math.min(max, value)) };
   });
@@ -255,30 +255,47 @@ export function Slider(props: SliderProps) {
   function adjust(direction: 1 | -1) {
     const { min, max, step, scale, value, valid } = range();
     if (!valid) return;
-    // Only min and step define the grid. Anchor before subtracting a
-    // distant minimum, then clamp to the (possibly fractional) endpoint.
-    const anchor = direction > 0 ? Math.floor(value) : Math.ceil(value);
-    if ([min, step, anchor].every(Number.isSafeInteger)) {
-      const remainder = Number((BigInt(anchor) - BigInt(min)) % BigInt(step));
-      const delta = direction > 0 ? step - remainder : -(remainder || step);
-      commit(Math.min(max, Math.max(min, anchor + delta)));
-      return;
-    }
-    // Step to the next grid point in this direction. Keep max reachable
-    // even if the last interval is shorter than a full step.
-    const quotient = (value - min) / step;
-    const rounded = Math.round(quotient);
-    function gridPoint(index: number) {
-      const point = min + index * step;
+    function clean(point: number) {
       return scale && Math.abs(point * scale) <= Number.MAX_SAFE_INTEGER
         ? Math.round(point * scale) / scale : point;
     }
-    // Subtracting a nonzero minimum can lose more than an ulp of the
-    // quotient. Recognize the exact decimal value emitted by this control.
-    const onGrid = gridPoint(rounded) === value
-      || Math.abs(quotient - rounded) <= Number.EPSILON * Math.max(1, Math.abs(quotient)) * 2;
-    const index = onGrid ? rounded : direction > 0 ? Math.floor(quotient) : Math.ceil(quotient);
-    commit(Math.min(max, Math.max(min, gridPoint(index + direction))));
+    function ahead(point: number) {
+      return direction > 0 ? point > value : point < value;
+    }
+    // Keep the integer grid exact even across distant endpoints. Short
+    // decimal ticks use the same arithmetic when the scale round-trips.
+    function units(n: number) {
+      const scaled = Math.round(n * scale);
+      return scale && Number.isSafeInteger(scaled) && scaled / scale === n
+        ? BigInt(scaled) : undefined;
+    }
+    const origin = units(min);
+    const spacing = units(step);
+    const start = Math.round(value * scale);
+    if (origin !== undefined && spacing !== undefined && Number.isSafeInteger(start)) {
+      let anchor = BigInt(start);
+      const point = start / scale;
+      if (ahead(point)) {
+        // Anchor on the starting side, except for the raw representation
+        // of this same decimal tick (for example, 0.1 + 0.2).
+        const raw = min + Math.round((value - min) / step) * step;
+        if (scale === 1 || clean(raw) !== point || ahead(raw)) anchor -= BigInt(direction);
+      }
+      const remainder = (anchor - origin) % spacing;
+      const delta = direction > 0 ? spacing - remainder : -(remainder || spacing);
+      let next = Number(anchor + delta) / scale;
+      // Two adjacent decimal ticks can round to the same number.
+      if (next === value) next = Number(anchor + delta + BigInt(direction) * spacing) / scale;
+      commit(Math.min(max, Math.max(min, next)));
+      return;
+    }
+    // A distant origin can lose even a whole tick in (value - min) / step.
+    // Compare local remainders outside the exact decimal range.
+    const phase = (value % step - min % step) % step;
+    const raw = value + (Math.round(phase / step) * step - phase);
+    const point = clean(raw);
+    const next = ahead(raw) && ahead(point) ? point : clean(raw + direction * step);
+    commit(Math.min(max, Math.max(min, next)));
   }
   return (
     <Show when={range().valid} fallback={

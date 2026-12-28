@@ -29,25 +29,31 @@ pub(super) fn enabled(node: &SceneNode) -> bool {
 // JS and Rune use IEEE-754 numbers. Round away arithmetic residue only if
 // the endpoints and step have short decimal representations and the result
 // can still be expressed as a safe integer at that decimal scale.
-fn clean(props: SliderProps, raw: f64) -> f64 {
-    let digits = [props.min, props.max, props.step]
+fn decimal_scale(values: &[f64]) -> f64 {
+    let digits = values
+        .iter()
         .map(|v| {
+            if v.fract() == 0. {
+                return 0;
+            }
             v.to_string()
                 .split_once('.')
                 .map_or(0, |(_, tail)| tail.len())
         })
-        .into_iter()
         .max()
         .unwrap_or(0);
     if digits > 15 {
-        return raw;
+        return 0.;
     }
-    let scale = 10_f64.powi(digits as i32);
+    10_f64.powi(digits as i32)
+}
+
+fn clean(raw: f64, scale: f64) -> f64 {
     let scaled = raw * scale;
-    if scaled.abs() > MAX_SAFE_INTEGER {
+    if scale == 0. || scaled.abs() > MAX_SAFE_INTEGER {
         return raw;
     }
-    (scaled.round() / scale).clamp(props.min, props.max)
+    scaled.round() / scale
 }
 
 // Only the origin and spacing define the grid. The final interval can
@@ -65,35 +71,54 @@ fn stepped(p: SliderProps, delta: i32) -> f64 {
     if delta == 0 {
         return p.value;
     }
-    // A fractional value can fall between integer ticks. Anchor it on the
-    // starting side before subtracting a distant minimum loses that fraction.
-    let anchor = if delta > 0 {
-        p.value.floor()
-    } else {
-        p.value.ceil()
+    // Match UI Kit: integer ticks and short decimal ticks share an exact
+    // grid when the origin and step round-trip at the same scale.
+    let scale = decimal_scale(&[p.min, p.step]);
+    let ahead = |point| {
+        if delta > 0 {
+            point > p.value
+        } else {
+            point < p.value
+        }
     };
-    if exact_grid(p, anchor) {
-        let (min, step) = (p.min as i128, p.step as i128);
-        let distance = anchor as i128 - min;
+    let units = |n: f64| {
+        let scaled = (n * scale).round();
+        (scale != 0. && scaled.abs() <= MAX_SAFE_INTEGER && scaled / scale == n)
+            .then_some(scaled as i128)
+    };
+    let start = (p.value * scale).round();
+    if let (Some(min), Some(step), true) =
+        (units(p.min), units(p.step), start.abs() <= MAX_SAFE_INTEGER)
+    {
+        let mut anchor = start as i128;
+        let point = start / scale;
+        if ahead(point) {
+            // Keep the anchor on the starting side unless the value is the
+            // raw representation of this same decimal tick (0.1 + 0.2).
+            let raw = p.min + ((p.value - p.min) / p.step).round() * p.step;
+            if scale == 1. || clean(raw, scale) != point || ahead(raw) {
+                anchor -= i128::from(delta.signum());
+            }
+        }
+        let distance = anchor - min;
         let index = distance / step + i128::from(delta < 0 && distance % step != 0);
-        return ((min + (index + i128::from(delta)) * step) as f64).clamp(p.min, p.max);
+        let mut next = min + (index + i128::from(delta)) * step;
+        // Adjacent decimal ticks can have the same f64 representation.
+        if next as f64 / scale == p.value {
+            next += i128::from(delta.signum()) * step;
+        }
+        return (next as f64 / scale).clamp(p.min, p.max);
     }
-    let quotient = (p.value - p.min) / p.step;
-    let rounded = quotient.round();
-    // Match UI Kit's decimal grid even when subtracting min introduces noise.
-    let on_grid = clean(p, p.min + rounded * p.step) == p.value
-        || (quotient - rounded).abs() <= f64::EPSILON * quotient.abs().max(1.) * 2.;
-    let index = if on_grid {
-        rounded
-    } else if delta > 0 {
-        quotient.floor()
+    // Compare local remainders outside the exact decimal range. A distant
+    // origin can lose even a whole tick in (value - min) / step.
+    let phase = (p.value % p.step - p.min % p.step) % p.step;
+    let raw = p.value + ((phase / p.step).round() * p.step - phase);
+    let steps = if ahead(raw) && ahead(clean(raw, scale)) {
+        delta - delta.signum()
     } else {
-        quotient.ceil()
+        delta
     };
-    clean(
-        p,
-        (p.min + (index + f64::from(delta)) * p.step).clamp(p.min, p.max),
-    )
+    clean(raw + f64::from(steps) * p.step, scale).clamp(p.min, p.max)
 }
 
 // Preserve the last, possibly shorter interval. The two ends must remain
@@ -118,7 +143,8 @@ fn snap(p: SliderProps, value: f64) -> f64 {
         }
     } else {
         let ticks = ((value - p.min) / p.step).round();
-        clean(p, (p.min + ticks * p.step).clamp(p.min, p.max))
+        let raw = (p.min + ticks * p.step).clamp(p.min, p.max);
+        clean(raw, decimal_scale(&[p.min, p.max, p.step])).clamp(p.min, p.max)
     };
     if (p.max - value) < (nearest - value).abs() {
         p.max

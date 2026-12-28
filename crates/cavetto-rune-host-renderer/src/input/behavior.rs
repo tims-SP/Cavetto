@@ -985,6 +985,45 @@ fn slider_assistive_steps_are_directional_but_set_value_uses_the_nearest_tick() 
 }
 
 #[test]
+fn slider_steps_to_the_adjacent_fractional_tick_even_at_large_indices() {
+    let base = 1_125_899_906_842_624.;
+    for (value, command, expected) in [
+        (base + 0.25, Key::Right, base + 0.5),
+        (base + 0.25, Key::Left, base),
+        (base + 0.5, Key::Up, base + 1.),
+        (base + 0.25, Key::PageUp, base + 5.),
+        (base + 0.25, Key::PageDown, base - 4.5),
+        (600_000_000_000_000.125, Key::Down, 600_000_000_000_000.),
+    ] {
+        let (mut rt, sink) = slider_in_range(0., base + 6., value, 0.5, false);
+        key(&mut rt, Key::Tab);
+        key(&mut rt, command);
+        changed_number(&sink, expected);
+    }
+    for (min, value, step, command, expected) in [
+        (-2. * base, 0.25, 0.5, Key::Left, 0.),
+        (-4. * base, 1., 0.5, Key::Right, 1.5),
+        (-4. * base, 1., 0.5, Key::Left, 0.5),
+        (-450_359_962_737_049.6, -3., 0.7, Key::Left, -3.7),
+        (-450_359_962_737_049.6, -3.05, 0.7, Key::Right, -3.),
+        (-450_359_962_737_049.6, -2.95, 0.7, Key::Left, -3.),
+    ] {
+        let (mut rt, sink) = slider_in_range(min, 100.0001, value, step, false);
+        key(&mut rt, Key::Tab);
+        key(&mut rt, command);
+        changed_number(&sink, expected);
+    }
+    for value in [0.3, 0.1 + 0.2] {
+        for (command, expected) in [(Key::Left, 0.2), (Key::Right, 0.4)] {
+            let (mut rt, sink) = slider_in_range(0., 1., value, 0.1, false);
+            key(&mut rt, Key::Tab);
+            key(&mut rt, command);
+            changed_number(&sink, expected);
+        }
+    }
+}
+
+#[test]
 fn slider_preserves_wide_integer_ticks_and_the_short_final_interval() {
     for (value, step, command, expected) in [
         (1., 1., Key::Right, 2.),
