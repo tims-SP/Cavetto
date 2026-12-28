@@ -130,6 +130,29 @@ class AutonomousTests(unittest.TestCase):
                 self.assertEqual([c.kwargs[key] for c in pick.call_args_list],[True,True])
                 self.assertTrue(getattr(station.return_value.run.call_args.kwargs['router'],key))
 
+    def test_group_proposals_is_explicit_at_preview_and_initial_registration(self):
+        import cli
+        from graph import Halt
+        flag='--group-proposals'
+        with patch('live.session.unlock') as unlock,patch('sys.stderr'):
+            for flags in ([],['--auto-width'],['--propose'],['--propose','--width','25']):
+                with self.assertRaises(SystemExit):main(['--auto','2',flag,*flags])
+                with self.assertRaises(Halt):cli.main(['frontier','--auto',flag,*flags])
+            with self.assertRaises(Halt):cli.main(['frontier',flag])
+            with self.assertRaises(SystemExit):main(['manual',flag])
+            unlock.assert_not_called()
+        plan=dict(names=['field-a','assess-a'],fields=['field-a'],added=[],pending_reviews=[],
+                  revision='e'*40,remaining=[])
+        flags=[flag,'--auto-width','--propose']
+        with patch('live.session.unlock'),patch('live.session.close'),patch('builtins.print'),\
+                patch('engine.probe_provider'),patch('live.Station') as station,\
+                patch('frontier.autonomous',return_value=plan) as pick:
+            station.return_value.cache=None
+            station.return_value.run.return_value=dict(finished=True,batches={},errors={},waiting={},timed_out=False)
+            self.assertEqual(cli.main(['frontier','--auto','--groups','2',*flags]),0)
+            self.assertEqual(main(['--auto','2',*flags]),0)
+            self.assertEqual([c.kwargs['group_proposals'] for c in pick.call_args_list],[True]*3)
+
     def test_auto_width_is_opt_in_and_exclusive_even_with_explicit_default(self):
         import cli
         from graph import Halt

@@ -79,14 +79,17 @@ def missing_tools(topics,cases=CASES):
         return [dict(topic=picker[0],case='ios_picker',reason='test_uikit_link requires macOS and Xcode (xcrun)')]
     return []
 
+def priority(row):
+    return -row['risk'],-len(row['unlocks']),-row['critical'],-row['downstream']
+
 def choose(rows,owners,*,width=25,groups=1,topics=(),linux=True,cases=CASES,available_mib=None,
-           local_ready=False,cargo_first=False):
+           local_ready=False,cargo_first=False,proposal_revision=None):
     check_limits(width,groups)
     allowed=set(topics)
     if allowed-{r['id'] for r in rows}:raise ValueError('unknown catalog topic')
     sizes=Counter(r[0] for r in cases.values())
     pending=[];held={};unregistered=[];covered={}
-    for t in sorted(rows,key=lambda x:(-x['risk'],-len(x['unlocks']),-x['critical'],-x['downstream'],x['id'])):
+    for t in sorted(rows,key=lambda x:(priority(x),x['id'])):
         k=t['id']
         if allowed and k not in allowed:continue
         if t['ready']!='ready':held[k]=t['ready']
@@ -100,8 +103,13 @@ def choose(rows,owners,*,width=25,groups=1,topics=(),linux=True,cases=CASES,avai
     automatic=width=='auto'
     if automatic:width=balanced_width(pending,sizes,groups,available_mib,cargo_first=cargo_first)
     batches,remaining=partition(pending,sizes,width,groups,available_mib,cargo_first=cargo_first)
+    order=None
+    if (proposal_revision and automatic and not (owners or topics or remaining) and groups>1):
+        batches,order=group_tied_proposals(rows,pending,sizes,batches,width,groups,available_mib,
+                                          cargo_first,linux,cases,proposal_revision)
     for b in batches:b['linux']=bool(linux and linux_needed(b['topics'],cases))
     result=dict(batches=batches,remaining=remaining,reserved=covered,unregistered=unregistered,held=held)
+    if order:result['proposal_order']=order
     if deferred:result['deferred_tools']=deferred
     if automatic:result['auto_width']=dict(target=width if batches else None,groups=len(batches))
     return result
@@ -162,6 +170,43 @@ def balanced_width(pending,sizes,groups,available,*,cargo_first=False):
         if candidate==shape and load<best:
             width,best=target,load
     return width
+
+def group_tied_proposals(rows,pending,sizes,batches,width,groups,available,cargo_first,linux,cases,revision):
+    """Try one tied boundary only when it eliminates an entire later proposal group."""
+    import proposals
+    unchanged=batches,None
+    selected=fitting(available,[checkout_mib(b['topics']) for b in batches])
+    if not selected or len(selected)>=groups or len(selected)==len(batches):return unchanged
+    def admitted(plan):
+        return {t for i in selected for t in plan[i]['topics']}
+    wanted=proposals.ready(rows,()) & set(pending)
+    before=admitted(batches)
+    missing=wanted-before
+    if not missing or not wanted & before:return unchanged
+
+    # Swap the name tie-break only within one priority and one build class.
+    ranks={row['id']:priority(row) for row in rows}
+    def bucket(t):return ranks[t],t in rust_cases.TOPICS
+    boundary={bucket(t) for t in missing}
+    if len(boundary)!=1:return unchanged
+    tied={t for t in pending if bucket(t) in boundary}
+    if not tied & before:return unchanged
+    # A whole topic may cross the soft width. Place shorter eligible topics first.
+    ordered=iter(sorted(tied,key=lambda t:(t not in wanted,sizes[t] if t in wanted else 0,t)))
+    trial=[next(ordered) if t in tied else t for t in pending]
+    alternative,left=partition(trial,sizes,width,groups,available,cargo_first=cargo_first)
+    if left or len(alternative)!=len(batches):return unchanged
+    def shape(b):
+        topics=b['topics']
+        return (checkout_mib(topics),linux and linux_needed(topics,cases),b.get('cargo_first'),
+                [t for t in topics if t not in tied])
+    if any(shape(a)!=shape(b) for a,b in zip(batches,alternative)):return unchanged
+    after=admitted(alternative)
+    # A smaller pair must not push a larger proposal back across the same boundary.
+    if not wanted<=after or after-before!=missing or not before-after:return unchanged
+    if balanced_width(trial,sizes,groups,available,cargo_first=cargo_first)!=width:return unchanged
+    if proposals.oversize(revision,wanted):return unchanged
+    return alternative,dict(earlier=sorted(missing),later=sorted(before-after))
 
 def pairs(revision,base,selection,*,workers=None):
     for b in selection['batches']:
@@ -262,21 +307,27 @@ def trim(summary, capacity):
     batches=summary['batches']
     summary['remaining'][:0]=[t for i,b in enumerate(batches) if i not in capacity['selected'] for t in b['topics']]
     summary['batches']=[batches[i] for i in capacity['selected']]
+    order=summary.get('proposal_order')
+    if order:
+        included={t for b in summary['batches'] for t in b['topics']}
+        if not set(order['earlier'])<=included or included.intersection(order['later']):
+            del summary['proposal_order']
     if 'auto_width' in summary:summary['auto_width']['groups']=len(summary['batches'])
 
 def frontier(*,apply=False,width=25,groups=1,linux=True,topics=(),revision=None,workers=None,restoring=(),budget=None,
-             local_ready=False,cargo_first=False):
+             local_ready=False,cargo_first=False,group_proposals=False):
     registry=Registry()
     rev=revision or git(N,'rev-parse','HEAD')
     rows=catalog(sha=rev)
     with snapshot(registry.db) as c:
         owners=occupied(c,rev,BASE)
+        fresh=group_proposals and not owners and not any(declarations(c,rev,BASE,'proposals'))
         if budget is None:budget=disk_budget(c,0,restoring=restoring)
     # This estimate only orders candidates. reserve() checks space again under the write lock.
     available=budget['free_mib']-budget['headroom_mib']-budget['reserved_mib']
     for retry in (False,True):
         summary=choose(rows,owners,width=width,groups=groups,linux=linux,topics=topics,available_mib=available,
-                       local_ready=local_ready,cargo_first=cargo_first)
+                       local_ready=local_ready,cargo_first=cargo_first,proposal_revision=rev if fresh else None)
         plans=list(pairs(rev,BASE,summary,workers=workers))
         summary.update(revision=rev,base=BASE,added=[])
         if not apply or not plans:return summary
@@ -298,7 +349,7 @@ def frontier(*,apply=False,width=25,groups=1,linux=True,topics=(),revision=None,
 
 
 def local_batches(*, width, groups, workers, topics, linux, apply=True, review_selection=None, attached=(),
-                  local_ready=False, cargo_first=False):
+                  local_ready=False, cargo_first=False, group_proposals=False):
     """Reconnect matching open pairs first. Leave assessments to independent review."""
     if workers is not None and (type(workers) is not int or not 1 <= workers <= LIMIT):
         raise ValueError(f'expected 1..{LIMIT} local workers')
@@ -353,7 +404,8 @@ def local_batches(*, width, groups, workers, topics, linux, apply=True, review_s
     room = groups - len(pending) - len(due)
     result = frontier(apply=apply and bool(room), width=width, groups=room or 1, workers=workers,
                       topics=topics, linux=linux, revision=revision, restoring=restoring, budget=budget,
-                      local_ready=local_ready,cargo_first=cargo_first and bool(room))
+                      local_ready=local_ready,cargo_first=cargo_first and bool(room),
+                      group_proposals=group_proposals and room==groups and not (attached or restoring or deferred))
     if not room:
         result['remaining'][:0] = [t for b in result['batches'] for t in b['topics']]
         result['batches'] = []
@@ -376,15 +428,17 @@ def local_batches(*, width, groups, workers, topics, linux, apply=True, review_s
     return result
 
 def autonomous(*, groups, width=25, workers=None, topics=(), linux=True, apply=False, revision=None,
-               triage=False, propose=False, attached=(), local_ready=False, cargo_first=False):
+               triage=False, propose=False, attached=(), local_ready=False, cargo_first=False, group_proposals=False):
     """One finite allowance covers ready assessments, interrupted pairs and new suites."""
+    if group_proposals and (not propose or width!='auto'):
+        raise ValueError('--group-proposals requires --auto-width and --propose')
     attached = frozenset(attached)
     ready = pending_reviews(groups=groups, topics=topics, include_samples=True, attached=attached)
     if revision is not None and ready['revision'] != revision:
         raise Halt('candidate moved during autonomous admission')
     result = local_batches(width=width, groups=groups, workers=workers, topics=topics, linux=linux,
                            apply=apply, review_selection=ready, attached=attached, local_ready=local_ready,
-                           cargo_first=cargo_first)
+                           cargo_first=cargo_first,group_proposals=group_proposals)
     if workers is not None:result['field_workers']=workers
     spare = groups - len(result['pending_reviews']) - len(result['fields'])
     if propose and spare > 0:

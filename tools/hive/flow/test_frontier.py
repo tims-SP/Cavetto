@@ -40,6 +40,50 @@ class LocalWorkerLimit(unittest.TestCase):
             self.assertEqual(effective_workers(),1)
             read.assert_not_called()
 
+class ProposalBoundary(unittest.TestCase):
+    def setUp(self):
+        self.rows=[dict(id=t,risk=4,unlocks=[],critical=1,downstream=1,ready='ready') for t in 'ABC']
+        self.cases={t+str(i):(t,'test','unused') for t,n in zip('ABC',(4,2,2)) for i in range(n)}
+        self.enterContext(patch('frontier.MAX_WIDTH',4))
+        self.enterContext(patch('proposals.oversize',return_value=[]))
+        self.ready=self.enterContext(patch('proposals.ready',return_value=set('ABC')))
+
+    def select(self,**options):
+        from frontier import CHECKOUT_MIB
+        return choose(self.rows,{},cases=self.cases,width='auto',groups=2,available_mib=CHECKOUT_MIB,**options)
+
+    def test_replacing_a_large_proposal_with_two_small_ones_still_leaves_a_tail(self):
+        original=self.select()
+        self.assertEqual([b['topics'] for b in original['batches']],[['A'],['B','C']])
+        self.assertEqual(self.select(proposal_revision='a'*40),original)
+
+    def shared_proposal(self):
+        self.rows.append(dict(self.rows[0],id='D',risk=5))
+        self.cases['D0']=('D','test','unused')
+        self.ready.return_value=set('BCD')
+
+    def test_regrouping_cannot_change_linux_requirements(self):
+        self.shared_proposal()
+        with patch('platform_choice.LINUX',{'A0'}):
+            normal=self.select()
+            self.assertEqual([b['linux'] for b in normal['batches']],[True,False])
+            self.assertEqual(self.select(proposal_revision='a'*40),normal)
+            disabled=self.select(proposal_revision='a'*40,linux=False)
+            self.assertEqual(disabled['proposal_order'],dict(earlier=['B','C'],later=['A']))
+            self.assertFalse(any(b['linux'] for b in disabled['batches']))
+
+    def test_report_only_advances_with_an_actual_boundary_after_space_recheck(self):
+        from frontier import trim
+        self.shared_proposal()
+        for selected in ([],[0],[0,1]):
+            with self.subTest(selected=selected):
+                result=self.select(proposal_revision='a'*40)
+                self.assertIn('proposal_order',result)
+                trim(result,dict(selected=selected))
+                self.assertEqual('proposal_order' in result,selected==[0])
+                actual=[t for b in result['batches'] for t in b['topics']]
+                self.assertCountEqual(actual+result['remaining'],'ABCD')
+
 class Frontier(unittest.TestCase):
     def setUp(self):
         root=tempfile.TemporaryDirectory()

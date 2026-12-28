@@ -887,6 +887,55 @@ class LocalBatchTests(TestCase):
                 self.assertEqual(draft['added'], [draft['proposals']['name']])
                 self.assertFalse(self.auto(1, propose=True, apply=True, attached=attached+draft['names'])['names'])
 
+    def proposal_boundary(self):
+        self.rows[:] = [dict(self.rows[0], id=k, risk=5 if k=='M1-SAVE' else 4)
+                        for k in ('M1-SAVE','M1-CONTEXT','M1-FIND','M1-IMAGE-CACHE','M4-UX')]
+        self.enterContext(patch('proposals.catalog', return_value=self.rows))
+        self.enterContext(patch('proposals.architecture_base', return_value='a'*40))
+        # A single affordable field ends with the first equally ranked topic.
+        width=sum(case[0] in ('M1-SAVE','M1-CONTEXT') for case in frontier.CASES.values())
+        self.enterContext(patch.object(frontier,'MAX_WIDTH',width))
+        frontier.workspace_space.return_value=(frontier.HEADROOM_MIB+frontier.CHECKOUT_MIB)*frontier.MIB
+        return dict(groups=2,width='auto',propose=True)
+
+    def test_group_proposals_eliminates_a_tail_observer_without_spending_another_slot(self):
+        options=self.proposal_boundary()
+        regular=frontier.autonomous(**options)
+        self.assertEqual(regular['proposals']['topics'],['M1-SAVE'])
+        self.assertNotIn('proposal_order',regular)
+        preview=frontier.autonomous(**options,group_proposals=True)
+        self.assertFalse(preview['added'])
+        self.assertEqual(preview['auto_width'],regular['auto_width'])
+        self.assertEqual(preview['capacity'],regular['capacity'])
+        self.assertEqual(preview['proposals']['topics'],['M1-FIND','M1-IMAGE-CACHE','M1-SAVE'])
+        self.assertEqual(preview['batches'][0]['topics'],['M1-SAVE','M1-IMAGE-CACHE','M1-FIND'])
+        self.assertEqual(preview['remaining'],['M1-CONTEXT','M4-UX'])
+        self.assertEqual(preview['proposal_order'],dict(earlier=['M1-FIND','M1-IMAGE-CACHE'],later=['M1-CONTEXT']))
+        result=frontier.autonomous(**options,group_proposals=True,apply=True)
+        self.assertEqual(result['names'],preview['names'])
+        self.assertEqual(result['added'],preview['names'])
+        self.assertEqual(self.registry.load(result['fields'][0]).topics,result['proposals']['topics'])
+        self.assertEqual(self.registry.load(result['proposals']['name']).observation,result['fields'][0])
+        resumed=frontier.autonomous(**options,group_proposals=True,apply=True)
+        self.assertNotIn('proposal_order',resumed)
+        self.assertEqual(resumed['names'],result['names'])
+        self.assertFalse(resumed['added'])
+
+    def test_group_proposals_keeps_original_when_there_is_no_safe_saving(self):
+        options=self.proposal_boundary()
+        for delta in (dict(groups=1),dict(topics=[r['id'] for r in self.rows]),dict(attached=['existing'])):
+            with self.subTest(delta=delta):
+                args=options|delta
+                self.assertEqual(frontier.autonomous(**args),frontier.autonomous(**args,group_proposals=True))
+        for key,value in [('risk',3),('critical',1),('unlocks',['other']),('downstream',2)]:
+            with self.subTest(priority=key),patch.dict(self.rows[1],{key:value}):
+                self.assertEqual(frontier.autonomous(**options),frontier.autonomous(**options,group_proposals=True))
+        with patch('proposals.oversize',side_effect=lambda rev,topics:
+                   [dict(topic='M1-FIND')] if 'M1-FIND' in topics else []):
+            self.assertEqual(frontier.autonomous(**options),frontier.autonomous(**options,group_proposals=True))
+        frontier.workspace_space.return_value*=3
+        self.assertEqual(frontier.autonomous(**options),frontier.autonomous(**options,group_proposals=True))
+
     def test_auto_requires_coverage_but_may_borrow_another_admitted_checkout(self):
         self.rows[:] = [dict(self.rows[0], id=t) for t in ('M1-CI', 'M2-SESSIONS')]
         self.enterContext(patch('proposals.catalog', return_value=self.rows))

@@ -92,6 +92,8 @@ def main(argv=None):
         p.error('--local-ready requires --auto')
     if args.cargo_first and not args.auto:
         p.error('--cargo-first requires --auto')
+    if args.group_proposals and not (args.auto and args.width=='auto' and args.propose):
+        p.error('--group-proposals requires --auto --auto-width --propose')
     if args.auto_workers and not args.auto:
         p.error('--auto-workers requires --auto')
     if args.propose and not args.auto:
