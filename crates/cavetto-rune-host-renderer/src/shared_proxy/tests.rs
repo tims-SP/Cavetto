@@ -297,6 +297,109 @@ fn a_shared_container_cannot_repaint_a_private_mount() {
 }
 
 #[test]
+fn remounting_unregistered_children_retires_only_their_layout() {
+    let (mut rt, _) = build();
+    draw(&mut rt, 60., &[transition("thumb", "detail")]);
+    let motion = rt.state.motion();
+    let count = motion.lock().layout_snapshots.len();
+    let original = motion.lock().sessions["move"].clone();
+    assert!(motion.lock().layout_snapshots.contains_key("node-5"));
+    for id in 6..30 {
+        draw(
+            &mut rt,
+            0.,
+            &[
+                json!(["remove", 3, id - 1]),
+                json!(["create", id, "element", "panel", ""]),
+                json!(["insert", 3, id, null]),
+                json!(["attr", id, "width", 14]),
+                json!(["attr", id, "height", 12]),
+            ],
+        );
+        let domain = motion.lock();
+        assert_eq!(domain.layout_snapshots.len(), count);
+        assert!(domain.layout_snapshots.contains_key(&format!("node-{id}")));
+        assert!(!domain
+            .layout_snapshots
+            .contains_key(&format!("node-{}", id - 1)));
+        let session = &domain.sessions["move"];
+        assert_eq!(session.status, SessionStatus::Active);
+        assert_eq!(session.source_snapshot, original.source_snapshot);
+        assert_eq!(session.target_snapshot, original.target_snapshot);
+        assert_eq!(rt.state.drawn_live_proxies(), 1);
+    }
+}
+
+#[test]
+fn partial_and_empty_layouts_keep_only_still_mounted_owners_in_each_view() {
+    let (mut rt, clicks) = build();
+    let mut other = Runtime::new(
+        RuneView::new(rt.state.shared.clone(), clicks),
+        crate::view,
+        (320., 100.),
+        Env::new(false, 1.),
+    );
+    other.set_renderer_kind(RendererKind::Cpu);
+    other.frame(0.);
+    crate::frame_drawn(&other);
+    let motion = rt.state.motion();
+    let thumb = motion.lock().layout_snapshots["thumb"].clone();
+    draw(&mut rt, 0., &[json!(["attr", 3, "hidden", true])]);
+    assert!(!rt
+        .state
+        .shared
+        .0
+        .lock()
+        .local_bounds_by_node
+        .contains_key(&3));
+    assert_eq!(motion.lock().layout_snapshots["thumb"], thumb);
+    draw(&mut rt, 0., &[json!(["attr", 3, "id", "renamed"])]);
+    assert!(!motion.lock().layout_snapshots.contains_key("thumb"));
+    assert!(!motion.lock().layout_snapshots.contains_key("renamed"));
+    draw(&mut rt, 0., &[json!(["remove", 1, 2])]);
+    assert!(motion.lock().layout_snapshots.is_empty());
+    assert_eq!(other.state.motion().lock().layout_snapshots["thumb"], thumb);
+    draw(&mut other, 0., &[]);
+    assert!(other.state.motion().lock().layout_snapshots.is_empty());
+}
+
+#[test]
+fn replacing_a_provider_card_cannot_reuse_its_layout_or_retire_the_shell_card() {
+    let (mut rt, _) = build();
+    let mut shell = rt.state.scene.clone();
+    shell
+        .apply_batch(&[json!(["attr", 5, "id", "slot"])])
+        .unwrap();
+    let mut provider = scene();
+    let compose =
+        |provider: &Scene, rev| shell.mount_surfaces(&[("slot", provider, 7)], rev).unwrap();
+    publish_ui_host_state(&rt.state.shared, &compose(&provider, 3), 3, |_| {});
+    draw(&mut rt, 0., &[]);
+    let motion = rt.state.motion();
+    let shell_card = motion.lock().layout_snapshots["thumb"].clone();
+    assert!(motion
+        .lock()
+        .layout_snapshots
+        .contains_key("@surface/7/thumb"));
+    provider
+        .apply_batch(&[
+            json!(["remove", 2, 3]),
+            json!(["create", 6, "element", "panel", ""]),
+            json!(["attr", 6, "id", "thumb"]),
+            json!(["attr", 6, "hidden", true]),
+            json!(["insert", 2, 6, null]),
+        ])
+        .unwrap();
+    publish_ui_host_state(&rt.state.shared, &compose(&provider, 4), 3, |_| {});
+    draw(&mut rt, 0., &[]);
+    let domain = motion.lock();
+    assert!(!domain.layout_snapshots.contains_key("@surface/7/thumb"));
+    assert!(!domain.layout_snapshots.contains_key("@surface/7/node-5"));
+    assert!(domain.layout_snapshots.contains_key("@surface/7/detail"));
+    assert_eq!(domain.layout_snapshots["thumb"], shell_card);
+}
+
+#[test]
 fn removing_the_source_evicts_the_visible_layer_without_a_late_repaint() {
     let (mut rt, _) = build();
     draw(&mut rt, 60., &[transition("thumb", "detail")]);

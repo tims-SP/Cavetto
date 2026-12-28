@@ -8,6 +8,7 @@ use cavetto_scene_mutation::contract::{
 };
 use cavetto_scene_mutation::{MotionGap, Scene, SceneNode, SceneProducer};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use web_time::Instant;
 
 struct ProviderMotion {
@@ -76,6 +77,26 @@ impl Stream {
                 || (scene.revision() == self.last_scene_revision && !root.owns(scene))
         })
     }
+
+    // Draws can omit mounted nodes, and ordinary layout nodes have no Motion
+    // eviction command. Retire their cached geometry at Scene handoff, before
+    // a new transition can capture it. Sessions own their captures separately.
+    pub(super) fn retire_layouts(&self, domain: &mut MotionDomain, old: &Scene, scene: &Scene) {
+        if domain.layout_snapshots.is_empty() || self.stale_publication(scene) {
+            return;
+        }
+        for (&id, previous) in old.nodes() {
+            let current = scene.nodes().get(&id);
+            if current.is_some_and(|node| Arc::ptr_eq(previous, node)) {
+                continue;
+            }
+            let key = old.motion_element_id(id, previous);
+            if current.is_none_or(|node| scene.motion_element_id(id, node) != key) {
+                domain.layout_snapshots.remove(&key);
+            }
+        }
+    }
+
     fn ingest(&mut self, domain: &mut MotionDomain, scene: &Scene, epoch: Instant) {
         // Composed revisions are ordered within the Host generation, but an
         // individual shell VM starts its Motion sequence at zero. A delayed

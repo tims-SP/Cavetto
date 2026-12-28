@@ -240,6 +240,7 @@ impl RuneView {
         }
         if changed {
             let reset = self.generation != generation || !self.scene.producer().owns(&scene);
+            self.stream.retire_layouts(&mut domain, &self.scene, &scene);
             self.images.sync(&scene, reset);
             self.inputs.sync(&scene, generation);
             self.lists.sync(&scene, generation);
