@@ -50,40 +50,65 @@ fn clean(props: SliderProps, raw: f64) -> f64 {
     (scaled.round() / scale).clamp(props.min, props.max)
 }
 
+fn exact_grid(p: SliderProps, value: f64) -> bool {
+    [p.min, p.max, p.step, value]
+        .into_iter()
+        .all(|n| n.abs() <= MAX_SAFE_INTEGER && n.fract() == 0.)
+}
+
+// Move from the controlled value to the next tick in the requested direction.
+// The absolute target alone loses this information when an arrow and End
+// both land at the same clamped endpoint. Page keys move ten ticks.
+fn stepped(p: SliderProps, delta: i32) -> f64 {
+    if delta == 0 {
+        return p.value;
+    }
+    if exact_grid(p, p.value) {
+        let (min, max, step) = (p.min as i128, p.max as i128, p.step as i128);
+        let distance = p.value as i128 - min;
+        let index = distance / step + i128::from(delta < 0 && distance % step != 0);
+        return (min + (index + i128::from(delta)) * step).clamp(min, max) as f64;
+    }
+    let quotient = (p.value - p.min) / p.step;
+    let rounded = quotient.round();
+    // Match UI Kit's decimal grid even when subtracting min introduces noise.
+    let on_grid = clean(p, p.min + rounded * p.step) == p.value
+        || (quotient - rounded).abs() <= f64::EPSILON * quotient.abs().max(1.) * 2.;
+    let index = if on_grid {
+        rounded
+    } else if delta > 0 {
+        quotient.floor()
+    } else {
+        quotient.ceil()
+    };
+    clean(
+        p,
+        (p.min + (index + f64::from(delta)) * p.step).clamp(p.min, p.max),
+    )
+}
+
 // Preserve the last, possibly shorter interval. The two ends must remain
 // reachable even when the span is not an integer multiple of the step.
-fn snap(p: SliderProps, value: f64, dragging: bool) -> f64 {
+fn snap(p: SliderProps, value: f64) -> f64 {
     if value <= p.min {
         return p.min;
     }
     if value >= p.max {
         return p.max;
     }
-    let from_max = !dragging && p.value == p.max && value == p.max - p.step;
-    let nearest = if [p.min, p.max, p.step, value]
-        .into_iter()
-        .all(|n| n.abs() <= MAX_SAFE_INTEGER && n.fract() == 0.)
-    {
+    let nearest = if exact_grid(p, value) {
         // A difference of safe integers can lose a tick in f64. Even twice
         // the largest such step fits in i64, including a short final step.
         let step = p.step as i64;
         let remainder = (value as i64 - p.min as i64) % step;
         let lower = value as i64 - remainder;
-        if remainder * 2 >= step || (from_max && remainder != 0) {
+        if remainder * 2 >= step {
             (lower + step).min(p.max as i64) as f64
         } else {
             lower as f64
         }
     } else {
-        let mut ticks = ((value - p.min) / p.step).round();
-        if from_max {
-            let last = ((p.max - p.min) / p.step).floor();
-            let aligned = clean(p, p.min + last * p.step);
-            if aligned < p.max {
-                return aligned;
-            }
-            ticks = last - 1.;
-        }
+        let ticks = ((value - p.min) / p.step).round();
         clean(p, (p.min + ticks * p.step).clamp(p.min, p.max))
     };
     if (p.max - value) < (nearest - value).abs() {
@@ -134,7 +159,14 @@ pub(super) fn control(view: &RuneView, node: &SceneNode, elm: El) -> El {
         .map_or_else(|| ring_color(node), |c| Color::srgba(c.to_u32_argb()));
     let writable = enabled(node) && view.scene.input_path(id, id);
     let origin = view.scene.clone();
-    Slider::new_f64(node_key(generation, id), value)
+    let step_origin = origin.clone();
+    let commit = move |view: &mut RuneView, next| {
+        view.inputs.slider_preview.remove(&id);
+        if next != props.value {
+            view.emit(id, "change", |event| event.value = Some(Value::from(next)));
+        }
+    };
+    let control = Slider::new_f64(node_key(generation, id), value)
         .content(appearance(elm, fraction, ink))
         .range_f64(props.min..=props.max)
         .keyboard_step_f64(props.step)
@@ -146,21 +178,24 @@ pub(super) fn control(view: &RuneView, node: &SceneNode, elm: El) -> El {
             }
             match phase {
                 SliderChangePhase::Live => {
-                    view.inputs
-                        .slider_preview
-                        .insert(id, snap(props, value, true));
+                    view.inputs.slider_preview.insert(id, snap(props, value));
                 }
                 SliderChangePhase::Cancel => {
                     view.inputs.slider_preview.remove(&id);
                 }
-                SliderChangePhase::Commit => {
-                    let dragging = view.inputs.slider_preview.remove(&id).is_some();
-                    let next = snap(props, value, dragging);
-                    if next != props.value {
-                        view.emit(id, "change", |event| event.value = Some(Value::from(next)));
-                    }
-                }
+                SliderChangePhase::Commit => commit(view, snap(props, value)),
             }
         })
-        .build()
+        .build();
+    if !writable {
+        return control;
+    }
+    // Override only relative steps. Rune still owns focus, dragging,
+    // cancellation, absolute assistive values and Home/End.
+    control.on_step(move |view: &mut RuneView, delta, _| {
+        if view.generation != generation || !view.scene.same_snapshot(&step_origin) {
+            return;
+        }
+        commit(view, stepped(props, delta));
+    })
 }

@@ -934,6 +934,8 @@ fn slider_uses_decimal_steps_and_includes_the_short_final_interval() {
         (-0.1, Key::Up, 0.),
         (0.4, Key::Right, 0.45),
         (0.45, Key::Left, 0.4),
+        (0.39, Key::Up, 0.4),
+        (-0.19, Key::Down, -0.2),
         (0.1, Key::Home, -0.3),
         (-0.2, Key::End, 0.45),
     ] {
@@ -950,11 +952,48 @@ fn slider_uses_decimal_steps_and_includes_the_short_final_interval() {
 }
 
 #[test]
+fn slider_steps_from_controlled_values_without_skipping_nearby_ticks() {
+    for (value, command, expected) in [
+        (5., Key::Right, 6.),
+        (4., Key::Left, 3.),
+        (5., Key::PageUp, 33.),
+        (34., Key::PageDown, 6.),
+        (7., Key::End, 40.),
+        (4., Key::Home, 0.),
+    ] {
+        let (mut rt, sink) = slider_in_range(0., 40., value, 3., false);
+        key(&mut rt, Key::Tab);
+        key(&mut rt, command);
+        changed_number(&sink, expected);
+    }
+}
+
+#[test]
+fn slider_assistive_steps_are_directional_but_set_value_uses_the_nearest_tick() {
+    use rune::a11y::{Action, ActionData};
+    for (value, action, data, expected) in [
+        (7., Action::Increment, None, 9.),
+        (4., Action::Decrement, None, 3.),
+        (4., Action::SetValue, Some(ActionData::NumericValue(8.)), 9.),
+        (10., Action::Decrement, None, 9.),
+    ] {
+        let (mut rt, sink) = slider_in_range(0., 10., value, 3., false);
+        assert!(rt.accessibility_action(&node_key(1, 4), action, data));
+        rt.frame(1. / 60.);
+        changed_number(&sink, expected);
+    }
+}
+
+#[test]
 fn slider_preserves_wide_integer_ticks_and_the_short_final_interval() {
     for (value, step, command, expected) in [
         (1., 1., Key::Right, 2.),
         (3., 1., Key::Left, 2.),
         (5., 3., Key::Up, 8.),
+        (7., 3., Key::Right, 8.),
+        (7., 3., Key::Left, 5.),
+        (4., 3., Key::Right, 5.),
+        (7., 3., Key::End, 10.),
         (8., 3., Key::Right, 10.),
         (10., 3., Key::Down, 8.),
         (10., 4., Key::Left, 9.),
