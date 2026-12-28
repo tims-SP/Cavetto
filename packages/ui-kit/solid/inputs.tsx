@@ -263,13 +263,15 @@ export function Slider(props: SliderProps) {
       return direction > 0 ? point > value : point < value;
     }
     function units(n: number) {
-      if (!scale || Math.abs(n) > Number.MAX_SAFE_INTEGER) return;
+      // Match the renderer's bounded decimal grid. Large integer inputs are
+      // already exact binary integers, even when their product is rounded.
+      if (!scale || Math.abs(n) >= 1e21) return;
       const scaled = Math.round(n * scale);
       if (Number.isSafeInteger(scaled)) return scaled / scale === n ? BigInt(scaled) : undefined;
-      // Scaling can erase the grid's last digits. At this magnitude and
-      // at most 15 decimal places, the shortest spelling has no exponent.
+      if (Number.isInteger(n)) return BigInt(n) * BigInt(scale);
+      // Scaling can erase the last digits of the shortest decimal spelling.
       const [whole, fraction = ""] = String(n).split(".");
-      return BigInt(whole + fraction.padEnd(digits, "0"));
+      if (fraction.length <= digits) return BigInt(whole + fraction.padEnd(digits, "0"));
     }
     function tick(units: bigint) {
       const scaled = Number(units);
@@ -279,9 +281,9 @@ export function Slider(props: SliderProps) {
     const origin = units(min);
     const spacing = units(step);
     const start = Math.round(value * scale);
-    if (origin !== undefined && spacing !== undefined && Number.isSafeInteger(start)) {
-      let anchor = BigInt(start);
-      const point = start / scale;
+    let anchor = Number.isSafeInteger(start) ? BigInt(start) : units(value);
+    if (origin !== undefined && spacing !== undefined && anchor !== undefined) {
+      const point = tick(anchor);
       if (ahead(point)) {
         // Only accept the raw value of this exact tick (such as 0.1 + 0.2).
         // For adjacent floats the midpoint rounds back to one of them.

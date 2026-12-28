@@ -63,6 +63,17 @@ function render(control, props, controlled = false, initialOpen = false) {
 }
 
 for (const [min, max, value, button, expected, step = 0.1] of [
+  [0, 1e15 + 4, 1e15, "+", 1e15 + 0.2, 0.3],
+  [0, 1e15 + 4, 1e15, "−", 1e15 - 0.1, 0.3],
+  [0, 1e15 + 4, 1e15 + 0.2, "+", 1e15 + 0.5, 0.3],
+  [0, 1e15 + 4, 1e15 + 0.2, "−", 1e15 - 0.1, 0.3],
+  [-1e15 - 2, 0, -1e15, "−", -1e15 - 0.2, 0.3],
+  [-1e15 - 2, 0, -1e15 - 0.2, "−", -1e15 - 0.5, 0.3],
+  [-1e15 - 2, 0, -1e15 - 0.2, "+", -1e15 + 0.1, 0.3],
+  [0, 1.5e15 + 4, 1.5e15 + 0.2, "+", 1.5e15 + 0.6, 0.3],
+  [0, 2 ** 51 + 4, 2 ** 51, "+", 2 ** 51 + 0.5, 0.3],
+  [-1e16, 1e16, 0, "−", -1, 3],
+  [-1e16, 1e16, 0, "+", 2, 3],
   [0, 1, 0.3, "+", 0.4],
   [0, 1, 0.3, "−", 0.2],
   [0, 1, 0.1 + 0.2, "+", 0.4],
@@ -139,6 +150,15 @@ test("Uncontrolled Slider steps back from its own update across a wide integer r
   view.click("−");
   assert(view.text().includes("50"));
   assert.deepEqual(changes, [51, 50]);
+});
+
+test("Uncontrolled Slider advances past the scaled integer limit and back from a short end", () => {
+  const changes = [];
+  const view = render("Slider", {
+    min: 1e15 - 0.1, max: 1e15 + 0.6, step: 0.3, onValueChange: next => changes.push(next),
+  });
+  for (const button of ["+", "+", "+", "−", "−", "−"]) view.click(button);
+  assert.deepEqual(changes, [1e15 + 0.2, 1e15 + 0.5, 1e15 + 0.6, 1e15 + 0.5, 1e15 + 0.2, 1e15 - 0.1]);
 });
 
 test("Uncontrolled Slider keeps the decimal grid anchored to a distant minimum", () => {

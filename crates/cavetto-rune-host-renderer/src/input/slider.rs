@@ -56,19 +56,18 @@ fn clean(raw: f64, scale: f64) -> f64 {
     scaled.round() / scale
 }
 
-// A representable origin can lose its remainder when scaled in f64.
-// Use the decimal spelling of short ticks even across distant endpoints.
-fn grid(p: SliderProps, scale: f64) -> Option<(i128, i128)> {
+// Origin, spacing, whole position and remaining fraction of one decimal unit.
+// Below JS's exponent cutoff (10^21), 15 fractional digits and ten steps
+// fit in i128. A rounded f64 product can still lose the last decimal units.
+fn grid(p: SliderProps, scale: f64, value: f64) -> Option<(i128, i128, i128, f64)> {
     let units = |n: f64| {
-        if scale == 0. || n.abs() > MAX_SAFE_INTEGER {
+        if scale == 0. || n.abs() >= 1e21 {
             return None;
         }
         let scaled = (n * scale).round();
         if scaled.abs() <= MAX_SAFE_INTEGER {
             return (scaled / scale == n).then_some(scaled as i128);
         }
-        // Each value has at most 15 fractional digits and an integer part
-        // within 2^53. Keeping 10^15 units per whole fits comfortably in i128.
         if n.fract() == 0. {
             return Some(n as i128 * scale as i128);
         }
@@ -78,12 +77,19 @@ fn grid(p: SliderProps, scale: f64) -> Option<(i128, i128)> {
         let factor = scale as i128 / 10_i128.checked_pow(tail.len() as u32)?;
         (factor != 0).then_some(text.replace('.', "").parse::<i128>().ok()? * factor)
     };
-    Some((units(p.min)?, units(p.step)?))
+    let (min, step) = (units(p.min)?, units(p.step)?);
+    let scaled = value * scale;
+    if scaled.abs() <= MAX_SAFE_INTEGER {
+        let base = scaled.floor();
+        Some((min, step, base as i128, scaled - base))
+    } else {
+        Some((min, step, units(value)?, 0.))
+    }
 }
 
 fn tick_value(units: i128, scale: f64) -> f64 {
     let value = units as f64 / scale;
-    if scale == 1. || units.abs() <= MAX_SAFE_INTEGER as i128 {
+    if scale == 1. || units.unsigned_abs() <= MAX_SAFE_INTEGER as u128 {
         return value;
     }
     // Converting a large tick count to f64 before division rounds twice.
@@ -109,10 +115,9 @@ fn stepped(p: SliderProps, delta: i32) -> f64 {
             point < p.value
         }
     };
-    let start = (p.value * scale).round();
-    if let (Some((min, step)), true) = (grid(p, scale), start.abs() <= MAX_SAFE_INTEGER) {
-        let mut anchor = start as i128;
-        let point = start / scale;
+    if let Some((min, step, base, fraction)) = grid(p, scale, p.value) {
+        let mut anchor = base + i128::from(fraction >= 0.5);
+        let point = tick_value(anchor, scale);
         if ahead(point) {
             // A computed tick (0.1 + 0.2) can be one float away from its
             // decimal spelling. Cancellation near a distant origin can
@@ -130,15 +135,22 @@ fn stepped(p: SliderProps, delta: i32) -> f64 {
             }
         }
         let distance = anchor - min;
-        let index = distance / step + i128::from(delta < 0 && distance % step != 0);
-        let mut next = min + (index + i128::from(delta)) * step;
-        // Adjacent decimal ticks can have the same f64 representation.
-        let mut value = tick_value(next, scale);
-        if value == p.value {
-            next += i128::from(delta.signum()) * step;
-            value = tick_value(next, scale);
+        let between = distance % step != 0;
+        let index = distance / step + i128::from(delta < 0 && between);
+        let direction = i128::from(delta.signum());
+        let mut next = min + (index + direction) * step;
+        // An arrow skips a tick rounded back to the current value. A Page
+        // uses the exact tick as its origin whenever there is one.
+        if (between || delta.unsigned_abs() == 1) && tick_value(next, scale) == p.value {
+            next += direction * step;
         }
-        return value.clamp(p.min, p.max);
+        let remaining = i128::from(delta) - direction;
+        if let Some(target) = remaining
+            .checked_mul(step)
+            .and_then(|n| next.checked_add(n))
+        {
+            return tick_value(target, scale).clamp(p.min, p.max);
+        }
     }
     // Compare local remainders outside the exact decimal range. A distant
     // origin can lose even a whole tick in (value - min) / step.
@@ -162,21 +174,17 @@ fn snap(p: SliderProps, value: f64) -> f64 {
         return p.max;
     }
     let scale = decimal_scale(&[p.min, p.step]);
-    let scaled = value * scale;
-    let nearest =
-        if let (Some((min, step)), true) = (grid(p, scale), scaled.abs() <= MAX_SAFE_INTEGER) {
-            // Keep the fraction for drag positions between two decimal units.
-            let base = scaled.floor();
-            let remainder = (base as i128 - min).rem_euclid(step);
-            let lower = base as i128 - remainder;
-            let above_half = remainder as f64 + (scaled - base) >= step as f64 / 2.;
-            let tick = if above_half { lower + step } else { lower };
-            tick_value(tick, scale).min(p.max)
-        } else {
-            let ticks = ((value - p.min) / p.step).round();
-            let raw = (p.min + ticks * p.step).clamp(p.min, p.max);
-            clean(raw, decimal_scale(&[p.min, p.max, p.step])).clamp(p.min, p.max)
-        };
+    let nearest = if let Some((min, step, base, fraction)) = grid(p, scale, value) {
+        let remainder = (base - min).rem_euclid(step);
+        let lower = base - remainder;
+        let above_half = 2 * remainder + i128::from(fraction >= 0.5) >= step;
+        let tick = if above_half { lower + step } else { lower };
+        tick_value(tick, scale).min(p.max)
+    } else {
+        let ticks = ((value - p.min) / p.step).round();
+        let raw = (p.min + ticks * p.step).clamp(p.min, p.max);
+        clean(raw, decimal_scale(&[p.min, p.max, p.step])).clamp(p.min, p.max)
+    };
     if (p.max - value) < (nearest - value).abs() {
         p.max
     } else {

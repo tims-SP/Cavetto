@@ -1041,10 +1041,86 @@ fn slider_steps_to_the_adjacent_fractional_tick_even_at_large_indices() {
 }
 
 #[test]
+fn slider_steps_beyond_the_scaled_integer_limit_and_keeps_page_distance() {
+    for (min, max, value, command, expected) in [
+        (0., 1e15 + 4., 1e15, Key::Right, 1e15 + 0.2),
+        (0., 1e15 + 4., 1e15, Key::Left, 1e15 - 0.1),
+        (0., 1e15 + 4., 1e15 + 0.2, Key::Right, 1e15 + 0.5),
+        (0., 1e15 + 4., 1e15 + 0.2, Key::Left, 1e15 - 0.1),
+        (0., 1e15 + 4., 1e15, Key::PageUp, 1e15 + 2.9),
+        (0., 1e15 + 4., 1e15, Key::PageDown, 1e15 - 2.8),
+        (0., 1e15 + 4., 1e15 + 0.2, Key::PageUp, 1e15 + 3.2),
+        (0., 1e15 + 0.6, 1e15 + 0.5, Key::Right, 1e15 + 0.6),
+        (0., 1e15 + 0.6, 1e15 + 0.6, Key::Left, 1e15 + 0.5),
+        (-1e15 - 2., 0., -1e15, Key::Left, -1e15 - 0.2),
+        (-1e15 - 2., 0., -1e15 - 0.2, Key::Left, -1e15 - 0.5),
+        (-1e15 - 2., 0., -1e15 - 0.2, Key::Right, -1e15 + 0.1),
+        (0., 1.5e15 + 4., 1.5e15 + 0.2, Key::Right, 1.5e15 + 0.6),
+        (0., 1.5e15 + 4., 1.5e15 + 0.2, Key::PageUp, 1.5e15 + 3.3),
+    ] {
+        let (mut rt, sink) = slider_in_range(min, max, value, 0.3, false);
+        key(&mut rt, Key::Tab);
+        key(&mut rt, command);
+        changed_number(&sink, expected);
+    }
+    // Two ticks round to this value. A Page still spans exactly ten ticks
+    // from its decimal spelling even when an arrow has to skip one.
+    for (command, expected) in [
+        (Key::Left, 999_999_999_999_998.6),
+        (Key::PageDown, 999_999_999_999_998.),
+        (Key::PageUp, 999_999_999_999_999.6),
+    ] {
+        let (mut rt, sink) = slider_in_range(0., 1e15 + 4., 999_999_999_999_998.8, 0.08, false);
+        key(&mut rt, Key::Tab);
+        key(&mut rt, command);
+        changed_number(&sink, expected);
+    }
+}
+
+#[test]
+fn slider_drag_snaps_relative_to_a_large_integer_origin() {
+    for cancel in [true, false] {
+        let (mut rt, sink) = slider_in_range(-1e16, 1e16, 2., 3., false);
+        let (x, y) = rt.find(&node_key(1, 4)).unwrap();
+        // Start outside the thumb so the pointer selects an absolute position.
+        rt.pointer_down(x - 60., y);
+        rt.pointer_move(x, y);
+        rt.frame(1. / 60.);
+        assert_eq!(rt.state.inputs.slider_preview.get(&4), Some(&-1.));
+        assert!(sink.0.lock().is_empty());
+        if cancel {
+            key(&mut rt, Key::Escape);
+        }
+        rt.pointer_up(x, y);
+        rt.frame(1. / 60.);
+        assert!(rt.state.inputs.slider_preview.is_empty());
+        if cancel {
+            assert!(sink.0.lock().is_empty());
+        } else {
+            changed_number(&sink, -1.);
+        }
+    }
+    for (command, expected) in [(Key::Left, -1.), (Key::Right, 2.), (Key::PageUp, 29.)] {
+        let (mut rt, sink) = slider_in_range(-1e16, 1e16, 0., 3., false);
+        key(&mut rt, Key::Tab);
+        key(&mut rt, command);
+        changed_number(&sink, expected);
+    }
+}
+
+#[test]
 fn slider_assistive_values_keep_the_decimal_origin_across_a_wide_range() {
     use rune::a11y::{Action, ActionData};
-    for (input, expected) in [(0., 0.1), (-0.06, -0.2), (0.24, 0.1), (0.26, 0.4)] {
-        let (mut rt, sink) = slider_in_range(-2_251_799_813_685_248., 100., 1., 0.3, false);
+    let origin = -2_251_799_813_685_248.;
+    for (min, max, input, expected) in [
+        (origin, 100., 0., 0.1),
+        (origin, 100., -0.06, -0.2),
+        (origin, 100., 0.24, 0.1),
+        (origin, 100., 0.26, 0.4),
+        (0., 1e15 + 4., 1e15, 1e15 - 0.1),
+        (0., 1e15 + 4., 1e15 + 0.2, 1e15 + 0.2),
+    ] {
+        let (mut rt, sink) = slider_in_range(min, max, 1., 0.3, false);
         assert!(rt.accessibility_action(
             &node_key(1, 4),
             Action::SetValue,
