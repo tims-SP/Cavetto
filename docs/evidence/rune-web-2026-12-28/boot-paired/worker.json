@@ -1,0 +1,186 @@
+{
+  "report": "1f2045267acebb49eecbf63adf26f57df031af5250bba85c420308975ddcf169",
+  "blocked": [
+    {
+      "path": "platforms/web/cavetto-spidermonkey-worker.js",
+      "method": "GET",
+      "type": "script"
+    }
+  ],
+  "first": [
+    [
+      "bridge/source",
+      200
+    ],
+    [
+      "pkg/cavetto_rune_web_host_bg.wasm",
+      200
+    ],
+    [
+      "pkg/cavetto_spidermonkey.wasm",
+      200
+    ],
+    [
+      "platforms/web/cavetto-spidermonkey-worker.js",
+      "failed"
+    ],
+    [
+      "platforms/web/cavetto-spidermonkey.js",
+      200
+    ],
+    [
+      "platforms/web/cavetto-web-runtime.js",
+      200
+    ]
+  ],
+  "retry": [
+    [
+      "bridge/source",
+      200
+    ],
+    [
+      "pkg/cavetto_rune_web_host_bg.wasm",
+      200
+    ],
+    [
+      "pkg/cavetto_spidermonkey.wasm",
+      200
+    ],
+    [
+      "platforms/web/cavetto-spidermonkey-worker.js",
+      200
+    ],
+    [
+      "platforms/web/cavetto-spidermonkey.js",
+      200
+    ],
+    [
+      "platforms/web/cavetto-wasi.js",
+      200
+    ],
+    [
+      "platforms/web/cavetto-web-runtime.js",
+      200
+    ]
+  ],
+  "failed": {
+    "startupTitle": true,
+    "workerHint": true,
+    "retryVisible": true,
+    "hudInert": true,
+    "hudVisible": false,
+    "responseCount": 6,
+    "visibleWorkers": 0,
+    "createdWorkerEvents": 0,
+    "nodeCount": 0,
+    "revision": 0,
+    "frame": 0,
+    "workerBooted": false,
+    "interactive": false,
+    "contentFrame": false,
+    "errors": 1,
+    "errorSources": [
+      "startup"
+    ],
+    "errorMatches": [
+      true
+    ],
+    "split": 6
+  },
+  "addressUnchanged": [
+    true,
+    true
+  ],
+  "failurePng": "cb8d6180465287843f0379fa29fe56a795bc8ddb1a9c552a8ab64372e00556ec",
+  "consoleErrors": 1,
+  "pageErrors": 0,
+  "external": 0,
+  "files": [
+    {
+      "observation": "9bd8479d6e53c69a57fa4f6f39d3a90ef874b52f7c4ead07fcc807dc827cef60",
+      "driver": "06be9277b3b96ffd82ada93dd281ab562f15b628af1e2807eeb77126577c3dac"
+    },
+    {
+      "observation": "9c08cc10bfb59246ce4d9dda74f66f1b327856cb99a74e61d937cc98c34c8d3e",
+      "driver": "3f34a095d4cda07bdb7b55ae5aaf0786562467a9d66a83afc5190e93f42d993a"
+    }
+  ],
+  "inputs": "995f61bd24858f3ce822778b88aebcfa6d139f56237ec84fda11476acd8e5bad",
+  "ready": {
+    "frame": 5,
+    "generation": 1,
+    "revision": 1,
+    "workers": 1,
+    "hudInert": false,
+    "overlayHidden": true,
+    "nodeCount": 184,
+    "renderer": "cpu",
+    "backend": "rune",
+    "workerBooted": true,
+    "firstFrameMs": 3639.655,
+    "firstInteractiveMs": 3659.215,
+    "firstContentFrame": 3,
+    "newPage": true,
+    "instances": 1,
+    "sameLedger": true,
+    "workerEvents": 1
+  },
+  "action": {
+    "sceneRevision": 2,
+    "frameChanged": true,
+    "route": "host_input",
+    "eventDispatched": true,
+    "listenerInvoked": true,
+    "routedPublicId": "showcase-slider-inc",
+    "target": "showcase-slider-inc",
+    "cliMs": 304.43,
+    "beforeHostFrame": 18,
+    "afterHostFrame": 26,
+    "beforeRevision": 1,
+    "browserTiming": {
+      "generation": 1,
+      "firstDrawnFrame": 26,
+      "pageFrameOffset": 0,
+      "acknowledgedPageFrame": 26,
+      "returnedPageFrame": 26,
+      "dispatchAndWaitMs": 96.305,
+      "commitCallMs": 1.215,
+      "commitToDrawMs": 29.55,
+      "inputToDrawMs": 125.64
+    },
+    "beforeValue": 65,
+    "afterValue": 70,
+    "receipt": "complete"
+  },
+  "after": {
+    "frame": 26,
+    "generation": 1,
+    "revision": 2,
+    "workers": 1,
+    "hudInert": false,
+    "overlayHidden": true,
+    "nodeCount": 184,
+    "renderer": "cpu",
+    "backend": "rune",
+    "workerBooted": true
+  },
+  "hud": {
+    "opened": true,
+    "closedByEscape": true,
+    "revision": 2,
+    "pageFrame": 26
+  },
+  "pixels": {
+    "crop": [
+      0,
+      80,
+      1280,
+      1600
+    ],
+    "changedLumaPixels": 4211,
+    "uniqueRGB": [
+      1486,
+      1467
+    ]
+  }
+}

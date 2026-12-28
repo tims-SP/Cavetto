@@ -74,6 +74,12 @@
 
 重复上述两轮停服流程。预览控件启用前，连接被拒绝仍显示 [Preview could not start](startup-disconnected.png)，截图与原包相同。可操作后终止服务，标题改为 [Preview stopped](preview-stopped.png)，正文仍为 `Preview controller closed`。两种故障下 HUD 都已禁用，页面分别列出零个和一个 Worker。四次点击 `Try again` 后均只有一个新 Worker，20 次输入获得完整绘制回执，输入到绘制最长 617.640 毫秒。这些试验未配对负载，不据此推断时延改善或原包长尾消失。
 
+### 单独中断 Worker 脚本
+
+沿用本地 HTML 组的 37 项输入，HTML 取自 `d92789f9`。每轮在 Linux Chromium 首次导航前设置规则，只在该页拦截一次 `cavetto-spidermonkey-worker.js`。主模块、应用源和两份 WASM 均返回 200。页面显示 `Preview could not start` 和 `Could not start the SpiderMonkey Worker`，HUD 隐藏且禁用，桥端无应用节点或帧。两次故障图的摘要相同。
+
+首轮驱动从 HTTP 状态读取仅存在于页面的计时标记，首击后解包失败。第二轮独立启动，从页面读取标记。[快照](worker.json)中的完成数据仅取第二轮。服务持续运行，点击 `Try again` 在原地址重载，Worker 脚本返回 200，出现一个新 Worker。桥端保留同一条启动错误，没有新增错误。滑块从 65 变为 70，修订 1→2，桥帧 18→26，输入到绘制 125.640 毫秒。HUD 可打开并用 Escape 关闭。本次仅覆盖脚本获取失败，未模拟运行中 Worker 崩溃。
+
 ## 离线复核
 
 在本目录运行 `python3 -IB verify.py --self-test`，仅用 Python 3.11 以上标准库。脚本核验[快照](summary.json) SHA-256、两批输入与历史比较、负载、首败、逐步修订、桥端回执和 Notes 恢复记录。动作与列分别按 `order` 和 `columns` 排列。CPU 占比为 `100 × cpuUs / (elapsedUs × quotaCores)`。快照保留必要数值和摘要，未附原始日志、会话或用户输入。
@@ -84,3 +90,4 @@
 - [重试快照](retry.json)复用原来的动作和列顺序。默认校验三次观测、两组五步回执及附图散列。像素差异为现场记录，离线脚本不解码 PNG。加 `--retry-reports 重试原件根目录` 可从三次原报告、观测文件、驱动和截图逐一复核。
 - 运行 `python3 -IB restart.py --self-test` 核对[停服快照](restart.json)、两张断线原图和四次恢复的逐步计时。附加 `--reports 停服原件根目录` 可复查两轮原始结果、驱动与截图摘要。
 - 同一脚本也核对本地替换组。可加 `--local-reports 本地替换原件根目录` 复核第二组原件，和 `--reports` 一起使用时还检查八份页面互不重复。加 `--html 替换文件` 可核对本次实测的 HTML 字节。
+- 运行 `python3 -IB worker.py --self-test` 核对 Worker 故障与恢复，附加 `--reports 原件根目录` 可从两轮观测、输入清单、驱动和截图重算快照。
