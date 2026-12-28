@@ -61,6 +61,15 @@ class BlurCycle(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError, "content-blur-auto"):
                     self.check(self.control.frame, stats, enabled, swapped)
 
+    def test_single_step_cannot_confirm_a_matching_but_unfiltered_control(self):
+        sharp, _ = self.capture(False, False)
+        _, stats = self.capture(True, False)
+        with BytesIO() as png:
+            sharp.save(png, format="PNG")
+            control = EffectSamples(png, self.control.bounds)
+            with self.assertRaisesRegex(AssertionError, "content-blur-auto"):
+                check_blur_step(control, self.previous, stats, png, True, False)
+
     def test_cycle_checks_its_own_blur_control_before_input(self):
         with TemporaryDirectory() as folder:
             path = Path(folder) / "sharp.png"

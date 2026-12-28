@@ -102,6 +102,7 @@ def check_effect_pixels(path: Path | BinaryIO, bounds: dict) -> dict:
 def check_blur_step(control: EffectSamples, previous: dict, stats: dict, image: Path | BinaryIO,
                     enabled: bool, swapped: bool) -> dict:
     """Check a fresh CPU frame against the original, independently of its label."""
+    _blur_edges(control)
     return _check_blur_frame(control, previous, stats, image, filtered=enabled, swapped=swapped, omitted=False)
 
 
