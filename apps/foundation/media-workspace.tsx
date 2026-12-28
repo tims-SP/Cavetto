@@ -100,18 +100,22 @@ interface RemovalProps {
 
 export function RemoveItem(props: RemovalProps) {
   return (
-    <Show when={props.removal.pending()} fallback={
-      <row>
-        <Action id={props.id + "-remove"} danger onClick={props.removal.ask}>{props.label}</Action>
-      </row>
-    }>
-      <column gap={8} padding={10} radius={9} background={theme().surface} minWidth={0}>
-        <label id={props.id + "-warning"} color={theme().ink} fontSize={14}>{props.warning}</label>
-        <row flexWrap={true} gap={8}>
-          <Action id={props.id + "-remove-cancel"} onClick={props.removal.cancel}>Cancel</Action>
-          <Action id={props.id + "-remove-confirm"} danger onClick={props.removal.confirm}>Confirm removal</Action>
-        </row>
-      </column>
+    <Show when={props.removal()} keyed>
+      {control => (
+        <Show when={control.pending()} fallback={
+          <row>
+            <Action id={props.id + "-remove"} danger onClick={control.ask}>{props.label}</Action>
+          </row>
+        }>
+          <column gap={8} padding={10} radius={9} background={theme().surface} minWidth={0}>
+            <label id={props.id + "-warning"} color={theme().ink} fontSize={14}>{props.warning}</label>
+            <row flexWrap={true} gap={8}>
+              <Action id={props.id + "-remove-cancel"} onClick={control.cancel}>Cancel</Action>
+              <Action id={props.id + "-remove-confirm"} danger onClick={control.confirm}>Confirm removal</Action>
+            </row>
+          </column>
+        </Show>
+      )}
     </Show>
   );
 }

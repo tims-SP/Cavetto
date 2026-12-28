@@ -346,6 +346,26 @@ async function verifyBooks() {
   const b = { id: "b".repeat(16), context:"b".repeat(64), name: "b.txt", title: "Book B", passages: 10 };
   const c = { id: "c".repeat(16), context:"c".repeat(64), revision:"c".repeat(64), name: "c.txt", title: "Book C", passages: 2 };
   const current = { ...b, revision: "b".repeat(64), position: 0, passages: 2, chapter: "Start", text: "Chapter one" };
+  // B can leave the shelf while C stays open. A reimport is a new decision,
+  // even if the shelf row has the same ID and filename as before.
+  const choice = open("books");
+  const reading = { ...current, ...c };
+  const refresh = (shelf: unknown[]) => choice.load({ shelf, current: reading, available: [] });
+  await refresh([a, b, c]);
+  await choice.click("book-pick-1");
+  for (const moved of [[a, c], [a, { ...b, context: "e".repeat(64) }, c]]) {
+    await choice.click("book-remove");
+    const old = choice.handle("book-remove-confirm");
+    await refresh(moved);
+    await refresh([a, b, c]);
+    await choice.click("book-remove-confirm", null, old);
+    await choice.click("book-remove-confirm");
+  }
+  await choice.click("book-remove");
+  const forB = choice.handle("book-remove-confirm");
+  await refresh([{ ...b }, a, c]);
+  await choice.click("book-remove-confirm", { action: "books_remove", id: b.id }, forB);
+  choice.clean();
   await books.click("book-select");
   await books.load({ shelf: [a], available });
   await books.click("book-import", { action: "books_import", path: b.name });

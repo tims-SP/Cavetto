@@ -57,16 +57,7 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
     flush();
     if (currentId() === active && hasPlaylist()) send(action, data);
   };
-  const importPath = createMemo(files.item);
-  const removal = createMemo(() => {
-    const path = importPath();
-    const active = currentId();
-    const selection = playlist();
-    return createRemoval(
-      () => playlist() === selection && importPath() === path && currentId() === active ? selection?.item() : undefined,
-      id => request("video_remove", { id }),
-    );
-  });
+  const removal = createRemoval(candidate, id => request("video_remove", { id }), files.item, currentId);
   const canPlay = () => state().playback === "local" || state().playback === "browser";
   // Remember only an in-session candidate. The host persists caption text, not
   // its source filename. Removing an entry must also dispose its choice.
@@ -106,11 +97,40 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
     removal().cancel();
     playlist()?.move(step);
   }
-  function switchVideo(step: -1 | 1) {
-    removal().cancel();
-    playlist()?.pin();
-    if (step === 1) request("video_next");
-    else request("video_previous");
+  function togglePlayback(id: string, play: boolean) {
+    flush();
+    if (id !== currentId() || !canPlay() || transition() || state().playing === play) return;
+    request(play ? "video_play" : "video_pause");
+  }
+  function seek(id: string, delta: -10 | 10) {
+    flush();
+    if (id !== currentId() || transition()) return;
+    const position = Math.max(0, Math.min(86400, state().position + delta));
+    if (position !== state().position) request("video_seek", { position });
+  }
+  function PlaylistStep(props: { step: -1 | 1 }) {
+    // A refresh can reorder the neighbors without changing the playing item.
+    const target = createMemo(() => {
+      const { playlist, current } = state();
+      if (playlist.length < 2) return;
+      const index = playlist.findIndex(entry => entry.id === current);
+      if (index < 0) return;
+      const neighbor = playlist[(index + props.step + playlist.length) % playlist.length];
+      return neighbor && JSON.stringify([current, neighbor.id]);
+    });
+    function change(key: string) {
+      flush();
+      if (key !== target()) return;
+      removal().cancel();
+      playlist()?.pin();
+      request(props.step === 1 ? "video_next" : "video_previous");
+    }
+    return (
+      <Show when={target()} keyed>
+        {key => <Action id={props.step === 1 ? "video-playlist-next" : "video-playlist-previous"}
+          onClick={() => change(key)}>{props.step === 1 ? "Next video" : "Previous video"}</Action>}
+      </Show>
+    );
   }
   function choose(entry: VideoItem, index: number) {
     flush();
@@ -132,24 +152,26 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
               <Show when={canPlay() && transition()}>
                 <label width={78} color={theme().muted}>{transition()}</label>
               </Show>
-              <Show when={canPlay() && !transition() && !state().playing}>
-                <Action id="video-play" primary onClick={() => request("video_play")}>Play</Action>
+              <Show when={currentId()} keyed>
+                {id => (
+                  <>
+                    <Show when={canPlay() && !transition() && !state().playing}>
+                      <Action id="video-play" primary onClick={() => togglePlayback(id, true)}>Play</Action>
+                    </Show>
+                    <Show when={canPlay() && !transition() && state().playing}>
+                      <Action id="video-pause" primary onClick={() => togglePlayback(id, false)}>Pause</Action>
+                    </Show>
+                    <Show when={state().position > 0}>
+                      <Action id="video-back" disabled={!!transition()} onClick={() => seek(id, -10)}>Back 10s</Action>
+                    </Show>
+                    <Show when={state().position < 86400}>
+                      <Action id="video-forward" disabled={!!transition()} onClick={() => seek(id, 10)}>Forward 10s</Action>
+                    </Show>
+                  </>
+                )}
               </Show>
-              <Show when={canPlay() && !transition() && state().playing}>
-                <Action id="video-pause" primary onClick={() => request("video_pause")}>Pause</Action>
-              </Show>
-              <Show when={state().position > 0}>
-                <Action id="video-back" disabled={!!transition()}
-                  onClick={() => request("video_seek", { position: Math.max(0, state().position - 10) })}>Back 10s</Action>
-              </Show>
-              <Show when={state().position < 86400}>
-                <Action id="video-forward" disabled={!!transition()}
-                  onClick={() => request("video_seek", { position: Math.min(86400, state().position + 10) })}>Forward 10s</Action>
-              </Show>
-              <Show when={state().playlist.length > 1}>
-                <Action id="video-playlist-previous" onClick={() => switchVideo(-1)}>Previous video</Action>
-                <Action id="video-playlist-next" onClick={() => switchVideo(1)}>Next video</Action>
-              </Show>
+              <PlaylistStep step={-1} />
+              <PlaylistStep step={1} />
             </row>
             {/* Keep the clock beside multiline cues when space permits. Both
                 remain direct children for the host’s painted input check. */}
@@ -222,7 +244,7 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
                 }}>Select video</Action>
               )}
             </Show>
-            <RemoveItem id="video" removal={removal()} label="Remove from playlist"
+            <RemoveItem id="video" removal={removal} label="Remove from playlist"
               warning={"Remove " + candidate()?.name + " from the playlist? This clears its saved position and subtitles. The file in Home stays."} />
           </Show>
           <Show when={subtitleTarget()} keyed>
@@ -234,6 +256,13 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
                 if (state().subtitle_loaded && target.path() !== file) return;
                 return file;
               }
+              const path = createMemo(candidateFile);
+              const loaded = createMemo(() => !!state().subtitle_loaded);
+              // Replacing a restored track needs a new press, even for the same path.
+              const loadTarget = createMemo(() => {
+                const file = path();
+                return file ? { file, replace: loaded() } : undefined;
+              });
               function active() {
                 flush();
                 return subtitleTarget() === target;
@@ -249,10 +278,10 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
                 captions.follow();
                 if (file) target.choose(file);
               }
-              function load(path: string) {
-                if (!active() || candidateFile() !== path) return;
-                target.choose(path);
-                request("video_subtitle_file", { path });
+              function load(choice: NonNullable<ReturnType<typeof loadTarget>>) {
+                if (!active() || loadTarget() !== choice) return;
+                target.choose(choice.file);
+                request("video_subtitle_file", { path: choice.file });
               }
               function clear() {
                 if (active() && state().subtitle_loaded) request("video_subtitle_clear");
@@ -285,10 +314,10 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
                         <Action id="video-caption-prev" compact onClick={() => step(-1)}>Previous subtitle</Action>
                         <Action id="video-caption-next" compact onClick={() => step(1)}>Next subtitle</Action>
                       </Show>
-                      <Show when={candidateFile()} keyed>
-                        {path => (
-                          <Action id="video-subtitle" onClick={() => load(path)}>
-                            {state().subtitle_loaded ? "Replace subtitles" : "Load subtitles"}
+                      <Show when={loadTarget()} keyed>
+                        {choice => (
+                          <Action id="video-subtitle" onClick={() => load(choice)}>
+                            {choice.replace ? "Replace subtitles" : "Load subtitles"}
                           </Action>
                         )}
                       </Show>

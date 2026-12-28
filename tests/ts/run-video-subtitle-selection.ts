@@ -222,6 +222,43 @@ for (const update of ["show", "queue"] as const) {
 }
 console.log("VIDEO_SELECT_TARGET_OK");
 
+for (const update of ["show", "queue"] as const) {
+  for (const id of ["video-play", "video-pause", "video-forward", "video-back",
+    "video-playlist-next", "video-playlist-previous"]) {
+    const transport = open();
+    const state = { ...playingA, playing: id === "video-pause" };
+    transport.show(a.id, state);
+    const beforeSwitch = transport.node(id);
+    transport[update](b.id, state);
+    transport.click(id, null, beforeSwitch);
+  }
+  const next = open();
+  next.show(a.id, playingA);
+  const oldStep = next.node("video-playlist-next");
+  next[update](a.id, { ...playingA, playlist: [a, b, c] });
+  next.click("video-playlist-next", null, oldStep);
+  const newStep = next.node("video-playlist-next");
+  next.queue(a.id, { ...playingA, playlist: [a, b, c], position: 3 });
+  next.click("video-playlist-next", { action: "video_next" }, newStep);
+  const track = open();
+  track.show(a.id);
+  track.click("caption-pick-1");
+  const loadPress = track.node("video-subtitle");
+  track[update](a.id, loaded);
+  track.click("video-subtitle", null, loadPress);
+  track.click("video-subtitle", load("b.vtt"));
+
+  const removed = highlightB();
+  removed.click("video-remove");
+  const confirm = removed.node("video-remove-confirm");
+  removed[update](a.id, { ...playingA, playlist: [a, c], available: [a.name, c.name] });
+  if (update === "queue") removed.click("video-remove-confirm", null, confirm);
+  removed.show(a.id, playingA);
+  removed.click("video-remove-confirm");
+  removed.click("video-remove");
+  removed.click("video-remove-confirm", { action: "video_remove", id: b.id });
+}
+
 // Without a saved track the list may fall back. Loading it needs a new click.
 const captions = open();
 captions.show(a.id);

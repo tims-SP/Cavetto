@@ -179,16 +179,9 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     const item = shelf.item();
     return !choice || choice.picked() === item?.id ? item : undefined;
   }
-  // A missing reading copy can return with the same shelf ID. Retire
-  // the prompt on loss of the open book, but keep it on ordinary refresh.
-  const candidate = createMemo(files.item);
-  const readingId = createMemo(() => state().current?.id);
-  const removal = createMemo(() => {
-    const path = candidate();
-    const current = readingId();
-    return createRemoval(() => candidate() === path && readingId() === current ? book() : undefined,
-      id => request("books_remove", { id }));
-  });
+  // A reimport can reuse the shelf ID with a different reading context.
+  const removal = createRemoval(book, id => request("books_remove", { id }),
+    files.item, publication, () => book()?.context);
   const excerpts = () => state().excerpts ?? [];
   const recoveredExport = createMemo(() => {
     const receipt = state().receipt;
@@ -510,7 +503,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
                   </column>
                 )}</Show>
               </Show>
-              <RemoveItem id="book" removal={removal()} label="Remove from shelf"
+              <RemoveItem id="book" removal={removal} label="Remove from shelf"
                 warning={"Remove " + book()?.name + " and its bookmarks? Saved excerpts and the original in Home stay."} />
             </Show>
           </column>

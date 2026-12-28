@@ -168,14 +168,7 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     if (requestId === undefined) request("images_share_item", { selectionId, selectionGeneration });
     else request("images_cancel_share", { selectionId, selectionGeneration, requestId });
   }
-  const candidate = createMemo(files.item);
-  const removal = createMemo(() => {
-    const id = displayedId(), path = candidate();
-    return createRemoval(
-      () => displayedId() === id && candidate() === path ? item() : undefined,
-      target => request("images_remove", { id: target }),
-    );
-  });
+  const removal = createRemoval(item, id => request("images_remove", { id }), files.item);
   function importImage() {
     const path = files.item();
     if (!path) return;
@@ -368,12 +361,8 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
                   }} />
               )}
             </Show>
-            <Show when={removal()} keyed>
-              {current => (
-                <RemoveItem id="image" removal={current} label="Remove image"
-                  warning={"Remove edits and library copy of " + description() + "? The original in Home stays."} />
-              )}
-            </Show>
+            <RemoveItem id="image" removal={removal} label="Remove image"
+              warning={"Remove edits and library copy of " + description() + "? The original in Home stays."} />
             <Show when={images.count() > 1}>
               <WorkList id="image" items={visible()} selected={item()} itemKey={entry => entry.id}
                 title={(entry: ImageItem) => titles().get(entry.id)?.search ?? entry.name}

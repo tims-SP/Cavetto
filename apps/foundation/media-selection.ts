@@ -1,5 +1,5 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
-import { createMemo, createSignal, type Accessor } from "solid-js";
+import { createMemo, createSignal, flush, type Accessor } from "solid-js";
 
 interface Cursor<T> {
   item: Accessor<T | undefined>;
@@ -99,22 +99,36 @@ interface Removal {
   confirm: () => void;
 }
 
-/** A confirmation is valid only while the same item is displayed. */
+/** A confirmation belongs to one uninterrupted display of the same item.
+ * Reordering the library or repainting a thumbnail does not change the target. */
 export function createRemoval(
-  displayed: Accessor<{ id: string } | undefined>,
+  displayed: Accessor<{ id: string; name: string } | undefined>,
   remove: (id: string) => void,
-): Removal {
-  const [target, setTarget] = createSignal<string | undefined>(undefined);
-  const pending = () => target() !== undefined && target() === displayed()?.id;
-  const cancel = () => setTarget(undefined);
-  return {
-    pending,
-    cancel,
-    ask: () => setTarget(displayed()?.id),
-    confirm() {
-      const id = target();
-      cancel();
-      if (id !== undefined && id === displayed()?.id) remove(id);
-    },
-  };
+  ...context: Accessor<string | null | undefined>[]
+): Accessor<Removal> {
+  const target = createMemo(() => {
+    const item = displayed();
+    return item && JSON.stringify([item.id, item.name, ...context.map(read => read())]);
+  });
+  const active: Accessor<Removal> = createMemo(() => {
+    const key = target();
+    const [pending, setPending] = createSignal(false);
+    const control: Removal = {
+      pending,
+      cancel: () => setPending(false),
+      ask() {
+        flush();
+        if (key && active() === control) setPending(true);
+      },
+      confirm() {
+        flush();
+        if (active() !== control || !pending()) return;
+        const item = displayed();
+        setPending(false);
+        if (item) remove(item.id);
+      },
+    };
+    return control;
+  });
+  return active;
 }
