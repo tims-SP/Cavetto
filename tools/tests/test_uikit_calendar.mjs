@@ -60,6 +60,66 @@ class LocalClock extends Date {
   assert.equal(node("date").attrs.label, "2024-02-27");
   assert(!node("date-dialog"));
 }
+// A day-only parent may retain its value while handling a choice in another month.
+{
+  const days = [];
+  const { node, click, update } = render("Calendar", {
+    selectedDay: 15, onSelectDay: day => days.push(day),
+  }, LocalClock);
+  click("date-next");
+  const march = node("date-day-20");
+  click("date-day-20");
+  assert.deepEqual(days, [20]);
+  assert(!node("date-day-15").attrs.selected, "the parent kept February 15");
+  assert(!march.attrs.selected);
+  update({ theme: "dark", selectedDay: 15 });
+  update({ selectedDay: 20 });
+  assert(node("date-day-20") === march, "same-month updates must keep the focused cell");
+  assert(march.attrs.selected, "a delayed acceptance selects March 20");
+  update({ weekStartsOn: 1 });
+  assert(node("date-grid").children[0].children[4] === node("date-day-1"), "March starts on Friday");
+  click("date-next");
+  click("date-day-20");
+  assert(node("date-day-20").attrs.selected, "choosing the same day number changes months");
+  assert.deepEqual(days, [20, 20]);
+}
+{
+  const { node, click, update } = render("DatePicker", {
+    value: 15, onChange: day => update({ value: day }),
+  }, LocalClock);
+  click("date");
+  click("date-calendar-next");
+  click("date-calendar-day-20");
+  assert.equal(node("date").attrs.label, "2024-03-20");
+}
+{
+  const dates = [];
+  const { node, click, update } = render("DatePicker", {
+    value: 31, defaultDate: { year: 2024, month: 1, day: 31 },
+    onDateChange: date => dates.push(date),
+  });
+  click("date");
+  click("date-calendar-next");
+  click("date-calendar-day-29");
+  assert.equal(JSON.stringify(dates), JSON.stringify([{ year: 2024, month: 2, day: 29 }]));
+  assert.equal(node("date").attrs.label, "2024-01-31");
+  click("date");
+  assert(node("date-calendar-day-31").attrs.selected);
+  click("date-cancel");
+  update({ value: 29 });
+  assert.equal(node("date").attrs.label, "2024-02-29");
+  update({ value: 28 });
+  assert.equal(node("date").attrs.label, "2024-02-28");
+}
+{
+  const { node, click, update } = render("DatePicker", { value: 15, onChange() {} }, LocalClock);
+  click("date");
+  click("date-calendar-next");
+  click("date-calendar-day-20");
+  update({ value: 16 });
+  update({ value: 20 });
+  assert.equal(node("date").attrs.label, "2024-02-20", "an intervening selection retires the request");
+}
 {
   const { node, click } = render("DatePicker", { defaultDate: { year: 9999, month: 12, day: 31 } });
   click("date");

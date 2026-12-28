@@ -160,9 +160,17 @@ function calendarState(props: DateProps, dayValue: () => number | null | undefin
   const rangeOrigin = monthOf(untrack(() => selectedRange()?.start));
   const origin = () => rangeMode() ? rangeOrigin : singleOrigin;
   const [cursor, setCursor] = createSignal<Month>(untrack(origin));
-  const [legacyPage, setLegacyPage] = createSignal<Month>(singleOrigin);
   const [local, setLocal] = createSignal(single);
   const controlledPage = () => props.year !== undefined || props.month !== undefined;
+  // A day-only callback can be accepted later. Keep the old month until
+  // that day arrives, and retire the request on any other selection.
+  const legacyDay = createMemo(() =>
+    rangeMode() || props.date !== undefined || controlledPage() ? undefined : dayValue());
+  const [legacy, setLegacy] = createSignal<{ month: Month; requested?: CivilDate }>(previous => {
+    const day = legacyDay();
+    const requested = previous?.requested;
+    return { month: requested && day === requested.day ? monthOf(requested) : previous?.month ?? singleOrigin };
+  });
   // A parent may echo a newly allocated month after each selection. Keeping
   // the current rows preserves the active cell, focus ring and pending input.
   const page = createMemo(() => controlledPage() ? checkedMonth(props.year, props.month) : cursor(),
@@ -173,7 +181,7 @@ function calendarState(props: DateProps, dayValue: () => number | null | undefin
     const day = dayValue();
     if (day === undefined) return local();
     // Paging (including a cancelled DatePicker) must never select that day in a new month.
-    const month = controlledPage() ? page() : legacyPage();
+    const month = controlledPage() ? page() : legacy().month;
     return day && Number.isInteger(day) && day > 0 && day <= daysIn(month) ? { ...month, day } : null;
   });
   const disabled = () => {
@@ -213,8 +221,11 @@ function calendarState(props: DateProps, dayValue: () => number | null | undefin
     if (!sameMonth(date, page()) || blocked(date)) return false;
     if (rangeMode()) return chooseRange(date);
     if (props.date === undefined) {
-      if (dayValue() === undefined) setLocal({ ...date });
-      else if (!controlledPage()) setLegacyPage({ year: date.year, month: date.month });
+      const day = dayValue();
+      if (day === undefined) setLocal({ ...date });
+      else if (!controlledPage()) {
+        setLegacy(day === date.day ? { month: monthOf(date) } : { month: legacy().month, requested: { ...date } });
+      }
     }
     props.onDateChange?.({ ...date });
     onDay()?.(date.day);
@@ -271,7 +282,7 @@ function MonthGrid(props: GridProps) {
   const state = props.state;
   const colors = () => resolveTheme(options.theme);
   const zh = () => options.locale === "zh-CN";
-  const start = () => options.weekStartsOn ?? (zh() ? 1 : 0);
+  const start = createMemo(() => options.weekStartsOn ?? (zh() ? 1 : 0));
   const headers = createMemo(() => {
     const first = start();
     if (!Number.isInteger(first) || first < 0 || first > 6) throw new RangeError("Invalid weekStartsOn");
