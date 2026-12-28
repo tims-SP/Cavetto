@@ -48,7 +48,7 @@ function app(name: "staging-board" | "file-manager") {
   };
   const context: Record<string, unknown> & {
     __cavettoReceive?: (message: {type: string; value?: unknown}) => string;
-    __cavettoDispatchEvent?: (event: {publicId: string; eventType: string; value?: string; inputEpoch?: number}) => void;
+    __cavettoDispatchEvent?: (event: {publicId: string; eventType: string; value?: string; inputEpoch?: number; targetNodeId?: number}) => void;
     __cavettoTick?: () => void;
   } = {console, setTimeout, clearTimeout, queueMicrotask,
     cavettoEmit(batch: string) { observe(JSON.parse(batch)); }};
@@ -66,14 +66,15 @@ function app(name: "staging-board" | "file-manager") {
     assert.ok(value);
     return value.text + value.children.map(text).join("");
   };
+  const queue = (value: Record<string, unknown>) => receive({type: "state", value: structuredClone(value)});
   return {
-    node, text, has: (id: number) => nodes.has(id),
+    node, text, queue, has: (id: number) => nodes.has(id),
     async load(value: Record<string, unknown>) {
-      receive({type: "state", value: structuredClone(value)});
+      queue(value);
       await tick();
     },
-    async click(publicId: string, expected: unknown = null) {
-      dispatch({publicId, eventType: "click"});
+    async click(publicId: string, expected: unknown = null, targetNodeId?: number) {
+      dispatch({publicId, eventType: "click", ...(targetNodeId === undefined ? {} : {targetNodeId})});
       await tick();
       assert.deepEqual(JSON.parse(receive({type: "drain"})), expected, publicId);
     },
@@ -115,6 +116,49 @@ assert.equal(board.text(restoredTitle), second.slice(0, 16) + " · " + title);
 await board.load({items: [entries[0], {...entries[1], canRead: false}]});
 assert.equal(board.node("board-title")[1].attrs.get("selectable"), false);
 console.log("Board title ownership, namesake reference switch and read availability passed (compiled App)");
+
+// Legacy hosts identify title controls by slot. A delayed click must not
+// pick the namesake now occupying that slot or follow the original elsewhere.
+const third = {id: "c".repeat(64), title, canRead: true, canSave: true};
+for (const queued of [false, true]) {
+  const picker = app("staging-board");
+  await picker.load({items: [...entries, third]});
+  await picker.click("board-titles");
+  const oldRow = picker.node("board-pick-1")[0];
+  const reordered = {items: [entries[0], third, entries[1]]};
+  if (queued) picker.queue(reordered);
+  else await picker.load(reordered);
+  await picker.click("board-pick-1", null, oldRow);
+  assert.equal(picker.text(picker.node("board-title")[0]), first.slice(0, 16) + " · " + title);
+  await picker.click("save-as", {action: "save_as", id: first});
+  const currentRow = picker.node("board-pick-1")[0];
+  assert.notEqual(currentRow, oldRow);
+  picker.queue(reordered);
+  await picker.click("board-pick-1", null, currentRow);
+  await picker.click("save-as", {action: "save_as", id: third.id});
+}
+
+const pending = app("staging-board");
+await pending.load({items: entries});
+const reader = pending.node("board-read")[0];
+const save = pending.node("save-as")[0];
+pending.queue({items: entries.map(entry => ({...entry, canSave: false}))});
+await pending.click("save-as", null, save);
+await pending.click("board-read", {action: "read_collected", id: first}, reader);
+pending.queue({items: entries});
+await pending.click("save-as", null, save);
+await pending.click("save-as", {action: "save_as", id: first});
+await pending.click("board-next");
+const retry = pending.node("board-last-request")[0];
+pending.queue({items: [{...entries[0], canSave: false}, entries[1]]});
+await pending.click("board-last-request", null, retry);
+await pending.click("board-read", {action: "read_collected", id: second});
+await pending.load({items: entries});
+await pending.click("board-last-request");
+await pending.click("board-read", {action: "read_collected", id: first});
+const restoredSave = pending.node("save-as")[0];
+pending.queue({items: entries, storageDenied: true});
+await pending.click("save-as", null, restoredSave);
 
 // An article and an excerpt enter Files through Host state fixtures.
 // The App test covers receipt and list rendering; actual saves use the Web runner.

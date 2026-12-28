@@ -8,7 +8,7 @@ import { BoardArticleEditor, type BoardArticleEdit } from "./board-article-edito
 import { BoardDocumentTransport } from "./board-document-transport.ts";
 import { receiveFilesTextSnapshot, type FilesTextSnapshot } from "./board-files-share-receiver.ts";
 import type {HistoryTextSnapshot} from "./history-item-sender.ts";
-import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, flush } from "solid-js";
 
 interface BoardItem {
   id: string;
@@ -160,7 +160,7 @@ start<BoardState>({ items: [] }, (incoming, request) => {
     const edit = articleEdit();
     return edit ? JSON.stringify([edit.id, edit.grant]) : undefined;
   };
-  const rowBindings=createMemo(()=>state().items.map(entry=>({entry,cursor:state().view?.cursor})));
+  const rowBindings = createMemo(() => state().items.map(entry => ({entry, key: selectedBinding()?.key})));
   // Use the same digest prefix as the exported filename. Extend it only
   // when two different references would still be indistinguishable.
   function referenceTitle(entry: BoardItem | undefined) {
@@ -182,11 +182,22 @@ start<BoardState>({ items: [] }, (incoming, request) => {
     if (!id || id === item()?.id || state().unavailable) return;
     return state().items.find(entry => entry.id === id && entry.canRead === true && saveAllowed(entry));
   });
-  function saveAs(id: string, cursor?: BoardCursor) {
+  // A host projection can arrive between the rendered click target and the next frame.
+  function currentBinding(key: string | undefined) {
+    flush();
+    const binding = selectedBinding();
+    if (!state().unavailable && binding?.key === key) return binding;
+  }
+  function selectedAction(action: "save_as" | "read_collected" | "remove", key: string) {
+    const binding = currentBinding(key);
     const entry = item();
-    if (!entry || entry.id !== id || state().unavailable || !saveAllowed(entry)) return;
-    setLastRequest(entry.canRead === true ? entry.id : undefined);
-    boundRequest("save_as", { id: entry.id },cursor);
+    if (!binding || !entry || entry.id !== binding.id) return;
+    if (action === "read_collected" && entry.canRead !== true) return;
+    if (action === "save_as") {
+      if (!saveAllowed(entry)) return;
+      setLastRequest(entry.canRead === true ? entry.id : undefined);
+    }
+    boundRequest(action, {id: entry.id}, binding.cursor);
   }
   // A disconnected Reader can leave the same references on Board with no
   // readable titles. Unmount the search field, but keep the selected ID.
@@ -214,11 +225,14 @@ start<BoardState>({ items: [] }, (incoming, request) => {
     const entry = items[next];
     if (entry) choose(entry);
   };
-  const readCollected = (id: string, cursor?: BoardCursor) => {
-    const entry = item();
-    if (!entry || entry.id !== id || entry.canRead !== true || state().unavailable) return;
-    boundRequest("read_collected", { id: entry.id },cursor);
-  };
+  function beforePickTitle() {
+    flush();
+    return !state().unavailable && !state().view && titles() && hasTitles() && total() > 1;
+  }
+  function pickResult(id: string, key: string | undefined) {
+    const binding = currentBinding(key);
+    if (titles() && binding?.cursor) windowRequest({kind: "select", id}, binding.cursor);
+  }
   return (
     <column id="board" gap={12} width="full" minWidth={0} flexShrink={0}>
       <row align="center" justify="between" gap={8} flexWrap={true}>
@@ -325,7 +339,8 @@ start<BoardState>({ items: [] }, (incoming, request) => {
                 <Show when={titles() && hasTitles()}>
                   <Show when={state().view} fallback={
                     <WorkList id="board" items={state().items} selected={item()}
-                      title={referenceTitle} placeholder="Search collected titles" onPick={choose} />
+                      itemKey={entry => entry.id} title={referenceTitle} placeholder="Search collected titles"
+                      beforePick={beforePickTitle} onPick={choose} />
                   }>
                     <Input id="board-search" name="Search collected titles" theme={theme().name}
                       placeholder="Search collected titles" value={query()}
@@ -337,16 +352,16 @@ start<BoardState>({ items: [] }, (incoming, request) => {
                       <Action id="board-list-prev" compact disabled={(state().view?.offset ?? 0)===0} onClick={()=>windowRequest({kind:"page",delta:-1})}>Previous results</Action>
                       <Action id="board-list-next" compact disabled={(state().view?.offset ?? 0)+4>=(state().view?.matched ?? 0)} onClick={()=>windowRequest({kind:"page",delta:1})}>Next results</Action>
                     </row>
-                    <For each={rowBindings()}>{({entry,cursor})=>(
+                    <For each={rowBindings()}>{({entry, key})=>(
                       <Show when={entry.id===item()?.id} fallback={
-                        <Action id={"board-pick-"+entry.id} fullWidth quiet onClick={()=>windowRequest({kind:"select",id:entry.id},cursor)}>{rowTitle(entry)}</Action>
+                        <Action id={"board-pick-"+entry.id} fullWidth quiet onClick={() => pickResult(entry.id, key)}>{rowTitle(entry)}</Action>
                       }><label id="board-selected" color={theme().ink}>{rowTitle(entry)}</label></Show>
                     )}</For>
                   </Show>
                 </Show>
               </column>
             </Show>
-            <Show when={selectedBinding()} keyed>{({id: selectedId, cursor}) => (
+            <Show when={selectedBinding()} keyed>{({id: selectedId, cursor, key}) => (
             <column width={368} flexGrow={3} flexShrink={1} minWidth={236} gap={12} padding={2}>
               <label id="board-title" selectable={item()?.canRead === true}
                 width="full" color={theme().ink} fontWeight="bold" fontSize={24}>
@@ -361,18 +376,18 @@ start<BoardState>({ items: [] }, (incoming, request) => {
                     <Show when={item()?.canRead === true ? "ready" : "blocked"} keyed>
                       {access => (
                         <Action id="board-read" disabled={access === "blocked"}
-                          onClick={() => readCollected(selectedId, cursor)}>Open in Reader</Action>
+                          onClick={() => selectedAction("read_collected", key)}>Open in Reader</Action>
                       )}
                     </Show>
                     </Show>
                     <Show when={!saveAllowed(item()) ? "blocked" : "ready"} keyed>
                       {access => (
                         <row restoreFocus={true}>
-                          <Action id="save-as" primary disabled={access === "blocked"} onClick={()=>saveAs(selectedId, cursor)}>Save as…</Action>
+                          <Action id="save-as" primary disabled={access === "blocked"} onClick={() => selectedAction("save_as", key)}>Save as…</Action>
                         </row>
                       )}
                     </Show>
-                    <Action id="board-remove" danger onClick={() => boundRequest("remove", { id:selectedId },cursor)}>Remove from board</Action>
+                    <Action id="board-remove" danger onClick={() => selectedAction("remove", key)}>Remove from board</Action>
                   </row>
                 )}
               </Show>
@@ -424,13 +439,16 @@ start<BoardState>({ items: [] }, (incoming, request) => {
                   : "Saving requires both connections. Review Reader to Board and Board to Files in Apps."}</label>
               </Show>
               <panel height={1} width="full" background={theme().line} />
-              <Show when={previousRequest()}>
-                <row flexWrap={true}>
-                  <Action id="board-last-request" compact onClick={() => {
-                    const entry = previousRequest();
-                    if (entry) choose(entry);
-                  }}>Return to last save request</Action>
-                </row>
+              <Show when={previousRequest()?.id} keyed>
+                {requestedId => (
+                  <row flexWrap={true}>
+                    <Action id="board-last-request" compact onClick={() => {
+                      if (!currentBinding(key)) return;
+                      const entry = previousRequest();
+                      if (entry?.id === requestedId) choose(entry);
+                    }}>Return to last save request</Action>
+                  </row>
+                )}
               </Show>
               <label width="full" color={theme().muted}>Save a text copy to Documents or Archive. The original feed stays unchanged.</label>
               <label color={theme().muted} fontSize={13}>Removing a reference keeps all saved copies.</label>

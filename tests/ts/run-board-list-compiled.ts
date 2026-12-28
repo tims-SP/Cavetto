@@ -68,6 +68,12 @@ const act=(publicId:string,eventType:"click" | "input"="click",value?:string,tar
   return JSON.parse(receive({type:"drain"})) as {action:string;intent?:Record<string,unknown>;boardCursor?:unknown;boardSequence?:number;id?:string} | null;
 };
 update();assert.equal(view.selected?.id,id(0));act("board-titles");const compact=Array.from(display.articles[1]?.title ?? "").slice(0,37).join("")+"…";assert.ok(operations.some(op=>(op[0]==="text"&&op[2]===compact)||(op[0]==="create"&&op[2]==="text"&&op[4]===compact)),"result rows remain compact while business search retains complete titles");assert.ok(ids.has("board-list-next"));const nextButton=ids.get("board-list-next");
+const oldPick = ids.get("board-pick-" + id(1));
+assert.ok(typeof oldPick === "number");
+view = project({kind: "refresh", focus: id(0)});
+receive({type: "state", value: {items: view.items, view}});
+assert.equal(act("board-pick-" + id(1), "click", undefined, oldPick), null,
+  "a queued replacement projection retires the previous page's row");
 let action=act("board-list-next");assert.equal(action?.action,"board_window");view=project(action?.intent);update();assert.equal(view.offset,4);assert.equal(view.selected?.id,id(0));assert.equal(ids.get("board-list-next"),nextButton,"paging preserves the actual compiled navigation node for focus");
 action=act("board-pick-"+id(5));assert.equal(action?.action,"board_window");view=project(action?.intent);update();assert.equal(view.selected?.id,id(5));
 action=act("board-remove");assert.equal(action?.id,id(5));assert.deepEqual(action?.boardCursor,view.cursor);assert.ok(action?.boardSequence);
@@ -79,6 +85,24 @@ assert.deepEqual(JSON.parse(receive({type:"board_list_protocol"})),{version:1});
 // A late older projection cannot change the live selected subject or mint a new action for it.
 receive({type:"state",value:{items:initialView.items,view:initialView}});tick();
 action=act("save-as");assert.equal(action?.id,id(10));assert.deepEqual(action?.boardCursor,view.cursor);
+// State can reach the VM before the next frame. Even the same article
+// must not issue a request with the cursor captured by a retired button.
+for (const button of ["save-as", "board-read", "board-remove"]) {
+  const held = ids.get(button);
+  assert.ok(typeof held === "number");
+  const previous = view.cursor;
+  view = project({kind: "refresh", focus: id(10)});
+  assert.notDeepEqual(view.cursor, previous);
+  assert.equal(view.selected?.id, id(10));
+  receive({type: "state", value: {items: view.items, view}});
+  assert.equal(act(button, "click", undefined, held), null, button);
+}
+const currentSave = ids.get("save-as");
+assert.ok(typeof currentSave === "number");
+receive({type: "state", value: structuredClone({items: view.items, view})});
+action = act("save-as", "click", undefined, currentSave);
+assert.deepEqual(action, {action: "save_as", id: id(10), boardCursor: view.cursor, boardSequence: action?.boardSequence});
+assert.equal(project({kind:"use",cursor:action?.boardCursor,sequence:action?.boardSequence,id:action?.id,action:"save"}).accepted,true);
 // A query awaiting an older data generation must not stay displayed as an applied filter.
 action=act("board-search","input","queued old query");assert.equal(action?.action,"board_window");
 document={version:2,entries:document.entries.filter(entry=>entry.id!==id(11))};view=project({kind:"refresh"});update();
