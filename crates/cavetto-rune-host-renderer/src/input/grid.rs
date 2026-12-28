@@ -52,7 +52,10 @@ impl Grid {
                             })
                         }) =>
                     {
-                        cells.push(focusable(cell).then_some(cell_id))
+                        // An unavailable row still occupies its columns. Never
+                        // send Rune to a button omitted by a hidden ancestor.
+                        let available = focusable(cell) && scene.input_path(cell_id, grid.id);
+                        cells.push(available.then_some(cell_id))
                     }
                     _ => return None,
                 }

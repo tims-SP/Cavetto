@@ -1115,8 +1115,7 @@ fn slider_pointer_uses_the_painted_track_after_translation_scale_and_rotation() 
     }
 }
 
-#[test]
-fn calendar_grid_is_one_tab_stop_and_arrows_do_not_commit() {
+fn calendar_grid() -> (Runtime<RuneView>, Arc<Events>) {
     let (mut rt, sink) = runtime();
     rt.update(|view, _| {
         let mut ops = vec![
@@ -1159,6 +1158,56 @@ fn calendar_grid_is_one_tab_stop_and_arrows_do_not_commit() {
         assert!(view.refresh(false));
     });
     rt.frame(1. / 60.);
+    (rt, sink)
+}
+
+#[test]
+fn grid_navigation_skips_hidden_rows_and_cells_until_they_return() {
+    for (name, value) in [("hidden", json!(true)), ("display", json!("none"))] {
+        let (mut rt, sink) = calendar_grid();
+        for k in [Key::Tab, Key::Tab, Key::Tab, Key::Right] {
+            key(&mut rt, k);
+        }
+        assert_eq!(rt.state.inputs.focused, Some(12));
+        let update = |rt: &mut Runtime<RuneView>, hidden: serde_json::Value| {
+            rt.update(|view, _| {
+                view.shared
+                    .0
+                    .lock()
+                    .scene
+                    .apply_batch(&[
+                        json!(["attr", 6, name, hidden]),
+                        json!(["attr", 16, name, hidden]),
+                    ])
+                    .unwrap();
+                assert!(view.refresh(false));
+            });
+            rt.frame(1. / 60.);
+        };
+        update(&mut rt, value);
+        for (k, expected) in [
+            (Key::Down, 18),
+            (Key::Up, 12),
+            (Key::Right, 17),
+            (Key::End, 18),
+            (Key::Home, 17),
+            (Key::Left, 12),
+        ] {
+            key(&mut rt, k);
+            assert_eq!(rt.state.inputs.focused, Some(expected));
+        }
+        update(&mut rt, json!(null));
+        for (k, expected) in [(Key::Down, 15), (Key::Down, 18), (Key::Home, 16)] {
+            key(&mut rt, k);
+            assert_eq!(rt.state.inputs.focused, Some(expected));
+        }
+        assert!(sink.0.lock().is_empty());
+    }
+}
+
+#[test]
+fn calendar_grid_is_one_tab_stop_and_arrows_do_not_commit() {
+    let (mut rt, sink) = calendar_grid();
     for (k, expected) in [
         (Key::Tab, 2),
         (Key::Tab, 3),
