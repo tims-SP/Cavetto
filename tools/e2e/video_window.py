@@ -12,11 +12,14 @@ from PIL import Image, ImageChops
 from project_sdk import require, sha256
 
 
-def make_clip(clip):
+def make_clip(clip, *, checkpoint=False):
+    # The restart probe can see blue and hear the tone only in the saved segment.
+    blue = "between(t,10,20)" if checkpoint else "gte(mod(t,4),2)"
+    audio = ["-af", f"volume=0:enable='not({blue})'"] if checkpoint else []
     subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-filter_threads", "1",
                     "-f", "lavfi", "-i", "color=red:s=160x90:r=15",
                     "-f", "lavfi", "-i", "sine=frequency=440", "-t", "60",
-                    "-vf", "drawbox=color=blue:t=fill:enable='gte(mod(t,4),2)'",
+                    "-vf", f"drawbox=color=blue:t=fill:enable='{blue}'", *audio,
                     "-threads", "1", "-c:v", "mpeg4", "-c:a", "aac", clip], check=True, timeout=90)
 
 
