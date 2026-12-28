@@ -86,7 +86,7 @@ RUNE_CPU_FIRST=1 VK_DRIVER_FILES=/dev/null \
     --sdk "$CAVETTO_SDK_TGZ" --out "$EVIDENCE_DIR" --executable /usr/bin/chromium --offline
 ```
 
-滚动前后以 `render.stats.virtual_lists` 获取已经绘制的范围，再核对每次滚动后同一列的 192 个实际像素。必须依次显示 160 张不同的 PNG、返回开头，并在调整窗口大小后点中仅显示一半的按钮。缺少测量字段的旧版 WebAssembly 无法通过这项检查。只运行桌面时可加 `--native-only`，此时没有浏览器验收结果。
+滚动前后以 `render.stats.virtual_lists` 获取已经绘制的范围。每次滚动均核对缩略图区域 48 × 192 个实际像素。沿用原采样列的 RGB 摘要定位行序与偏移，再核对纯色图片的其余列。历史摘要只能证明原采样列。必须依次显示 160 张不同的 PNG、返回开头，并在调整窗口大小后点中仅显示一半的按钮。缺少测量字段的旧版 WebAssembly 无法通过这项检查。只运行桌面时可加 `--native-only`，此时没有浏览器验收结果。
 
 [2026-12-20 的 Xvfb 与 Chromium 记录](../evidence/rune-linux-2026-12-19/images/summary.json)使用同一个调试包。Linux 和浏览器均为 CPU 绘制，每端各采 63 次。两份 `wheel.json` 保留可见行、实际图像序号、像素偏移、RGB 摘要和绘制序号，起点、终点、回程及调整窗口后的原图留在同目录。[修前对照](../evidence/rune-linux-2026-12-19/images/before.json)分别记录了 X11 的范围误报与隔离 CPU 帧中的图片失败。该次运行有并发编译负载，不能用于判定发布版性能、硬件 GPU、Wayland 或移动端。
 

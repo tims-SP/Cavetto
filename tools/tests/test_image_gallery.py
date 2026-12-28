@@ -38,6 +38,25 @@ class GallerySamples(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 gallery.measured_rows(bad, self.rows[:192])
 
+    def test_one_correct_column_cannot_hide_a_missing_or_partial_thumbnail(self):
+        from PIL import Image
+
+        x, y = 7, 40
+        for skip in (0, 7, 24):
+            colors = self.rows[skip:skip + 192]
+            frame = Image.new("RGB", (120, 240), "white")
+            for row, color in enumerate(colors):
+                frame.paste(color, (x, y + row, x + 48, y + row + 1))
+            self.assertEqual(gallery.measured_frame(self.range, frame, x, y),
+                             gallery.measured_rows(self.range, colors))
+            for dx, dy in ((0, 0), (47, 191), (11, 23), (13, 24), (40, 96)):
+                with self.subTest(skip=skip, pixel=(dx, dy)):
+                    bad = frame.copy()
+                    bad.putpixel((x + dx, y + dy), (234, 18, 0))
+                    self.assertIsNone(gallery.measured_frame(self.range, bad, x, y))
+            with self.assertRaises(AssertionError):
+                gallery.measured_frame(self.range, frame, x, 49)
+
     def test_recorded_landmarks_and_ordered_measurements(self):
         from PIL import Image
 
@@ -74,6 +93,12 @@ class GallerySamples(unittest.TestCase):
                 sample = trace[index]
                 self.assertEqual(gallery.measured_rows(sample, line),
                                  {k: v for k, v in sample.items() if k not in ("wheel", "seq")})
+                self.assertEqual(gallery.measured_frame(sample, rgb, 0, y),
+                                 {k: v for k, v in sample.items() if k not in ("wheel", "seq")})
+                expected = [(234, 18, (sample["start"] + (sample["offset"] + j) // 24))
+                            for j in range(192)]
+                for column in range(48):
+                    self.assertEqual([rgb.getpixel((column, j)) for j in range(y, y + 192)], expected)
             resized = event(target, "resized")
             self.assertTrue(resized["clicked"])
             self.assertEqual(resized["bounds"]["width"], 60)
