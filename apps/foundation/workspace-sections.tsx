@@ -27,8 +27,13 @@ function warning(phase: string) {
   return ["failed", "unknown", "conflict"].includes(phase);
 }
 
-function resultLabel(result: { status: string; bytes?: number }) {
-  return (phases[result.status] || result.status)
+function phaseLabel(phase: string, filesAvailable: boolean) {
+  if (phase === "unknown" && !filesAvailable) return "Unverified";
+  return phases[phase] || phase;
+}
+
+function resultLabel(result: { status: string; bytes?: number }, filesAvailable: boolean) {
+  return phaseLabel(result.status, filesAvailable)
     + (result.bytes === undefined ? "" : " · " + result.bytes + " bytes");
 }
 
@@ -36,7 +41,13 @@ function pending(phase: string) {
   return ["waiting", "preparing", "committing", "verifying", "cancelling"].includes(phase);
 }
 
-function SaveRow(props: { task: Task; id?: string; follow?: (() => void) | undefined; selected?: boolean }) {
+function SaveRow(props: {
+  task: Task;
+  filesAvailable: boolean;
+  id?: string;
+  follow?: (() => void) | undefined;
+  selected?: boolean;
+}) {
   const size = () => {
     const { prepared, phase, bytes } = props.task;
     if (bytes === undefined) return "";
@@ -49,7 +60,7 @@ function SaveRow(props: { task: Task; id?: string; follow?: (() => void) | undef
         <column width={7} height={7} radius={4} flexShrink={0}
           background={warning(props.task.phase) ? theme().warn : theme().muted} />
         <label color={warning(props.task.phase) ? theme().warn : theme().ink} fontSize={14} flexShrink={1}>
-          {phases[props.task.phase] || props.task.phase}
+          {phaseLabel(props.task.phase, props.filesAvailable)}
         </label>
       </row>
       <Show when={!props.id}>
@@ -72,6 +83,8 @@ function SaveRow(props: { task: Task; id?: string; follow?: (() => void) | undef
 export function RecentSaves(props: PaneProps) {
   const tasks = () => props.state.workspace?.tasks;
   const limited = () => props.state.workspace?.saveHistoryLimited;
+  const filesAvailable = () => canOpenApplication(props.state, "files");
+  const readerAvailable = () => canOpenApplication(props.state, "reader");
   return (
     <column id="home-saves" width="full" minWidth={0} flexShrink={0} padding={14} gap={12} radius={14}
       background={theme().surface} borderColor={theme().line} borderWidth={1}>
@@ -86,7 +99,8 @@ export function RecentSaves(props: PaneProps) {
           <Show when={tasks() && limited()}>
             <label color={theme().ink} width="full" fontSize={14}>Check Activity for the latest result.</label>
             <label color={theme().muted} width="full" fontSize={13}>
-              Some saves are only visible in Activity and Files.
+              {filesAvailable() ? "Some saves are only visible in Activity and Files."
+                : "Some saves are only visible in Activity."}
             </label>
           </Show>
           <Show when={!tasks()}>
@@ -95,20 +109,24 @@ export function RecentSaves(props: PaneProps) {
           <Show when={tasks() && !limited()}>
             <label color={theme().ink} fontSize={14}>No saves yet.</label>
             <label color={theme().muted} width="full" fontSize={13}>
-              Add an article from Reader to your board, then choose Save as.
+              {readerAvailable() && filesAvailable() && canOpenApplication(props.state, "board")
+                ? "Add an article from Reader to your board, then choose Save as."
+                : "Saving an article requires Reader, Board and Files. Check their status in Apps."}
             </label>
           </Show>
         </column>
       }>
         <For each={tasks()?.slice(0, 3)}>
-          {(task, index) => <SaveRow id={"home-save-" + index()} task={task} />}
+          {(task, index) => <SaveRow id={"home-save-" + index()} task={task} filesAvailable={filesAvailable()} />}
         </For>
       </Show>
       <row gap={8} flexWrap={true}>
         <Show when={tasks()?.length === 0 && !limited()}>
-          <Action id="home-save-reader" compact onClick={() => props.request("reader")}>Open Reader</Action>
+          <Action id="home-save-reader" compact disabled={!readerAvailable()}
+            onClick={() => props.request("reader")}>Open Reader</Action>
         </Show>
-        <Action id="home-save-files" compact onClick={() => props.request("files")}>Open Files</Action>
+        <Action id="home-save-files" compact disabled={!filesAvailable()}
+          onClick={() => props.request("files")}>Open Files</Action>
       </row>
     </column>
   );
@@ -117,17 +135,19 @@ export function RecentSaves(props: PaneProps) {
 function Activity(props: PaneProps) {
   const tasks = () => props.state.workspace?.tasks;
   const latest = () => props.state.workspace?.latestSave;
+  const filesAvailable = () => canOpenApplication(props.state, "files");
   const watch = () => props.state.workspace?.activityWatch;
   const selected = () => tasks()?.find(task => task.id === watch()?.selected);
   // History has no delegation or destination. Only offer navigation.
   // Board must obtain a new Save as request, and Files owns confirmation.
-  const canReview = () => {
+  const reviewTarget = () => {
     const task = selected();
     const rows = tasks();
     return task && rows && !watch()?.error && task.id === rows[0]?.id
       && (task.phase === "conflict" || task.phase === "failed")
       && latest()?.status === task.phase && !rows.some(row => pending(row.phase))
-      && canOpenApplication(props.state, "board");
+      && filesAvailable() && canOpenApplication(props.state, "board")
+      && JSON.stringify([task.id, task.revision, task.phase]);
   };
   const [allPage, setAllPage] = createSignal(0);
   const [issuesPage, setIssuesPage] = createSignal(0);
@@ -145,20 +165,29 @@ function Activity(props: PaneProps) {
       <Box title="Latest result">
         <Show when={latest()} fallback={
           <label id="activity-result-empty" color={theme().muted}>
-            Open Files to see the latest receipt or cancel a pending save.
+            {filesAvailable() ? "Open Files to see the latest receipt or cancel a pending save."
+              : "No recent result is available."}
           </label>
         }>
           {result => (
             <column gap={6} minWidth={0}>
               <label id="activity-result" role="status" color={warning(result().status) ? theme().warn : theme().ink}>
-                {resultLabel(result())}
+                {resultLabel(result(), filesAvailable())}
               </label>
-              <label id="activity-tip" color={theme().muted} width="full">{tips[result().status]}</label>
+              <label id="activity-tip" color={theme().muted} width="full">
+                {!filesAvailable() && result().status === "saved" ? "The save completed." : tips[result().status]}
+              </label>
             </column>
           )}
         </Show>
-        <row>
-          <Action id="activity-open-files" onClick={() => props.request("files")}>Open Files</Action>
+        <row gap={8} flexWrap={true} align="center">
+          <Action id="activity-open-files" disabled={!filesAvailable()}
+            onClick={() => props.request("files")}>Open Files</Action>
+          <Show when={!filesAvailable()}>
+            <label id="activity-files-unavailable" role="status" color={theme().muted} width="full">
+              Files is unavailable. Check its status in Apps.
+            </label>
+          </Show>
         </row>
       </Box>
       <Box title="Save history">
@@ -172,19 +201,21 @@ function Activity(props: PaneProps) {
             <label id={watch()?.updated ? "activity-watch-update" : "activity-watch-selected"}
               color={warning(task().phase) ? theme().warn : theme().ink} role="status" width="full">
               {(watch()?.updated ? "Save updated" : pending(task().phase) ? "Following" : "Selected")
-                + " · " + task().id + " · " + (phases[task().phase] || task().phase)}
+                + " · " + task().id + " · " + phaseLabel(task().phase, filesAvailable())}
             </label>
           )}
         </Show>
-        <Show when={canReview()}>
-          <row gap={10} flexWrap={true} align="center">
-            <Action id="activity-review-board" compact onClick={() => props.request("board")}>
-              Review on Board
-            </Action>
-            <label minWidth={180} flex={1} color={theme().muted} fontSize={13}>
-              To try again, choose an article, use Save as… and confirm a destination in Files.
-            </label>
-          </row>
+        <Show when={reviewTarget()} keyed>
+          {target => (
+            <row gap={10} flexWrap={true} align="center">
+              <Action id="activity-review-board" compact onClick={() => {
+                if (reviewTarget() === target) props.request("board");
+              }}>Review on Board</Action>
+              <label minWidth={180} flex={1} color={theme().muted} fontSize={13}>
+                To try again, choose an article, use Save as… and confirm a destination in Files.
+              </label>
+            </row>
+          )}
         </Show>
         <Show when={tasks()?.length} fallback={
           <label id="activity-empty" color={theme().muted}>
@@ -205,7 +236,7 @@ function Activity(props: PaneProps) {
           </Show>
           <For each={filtered().slice(page() * pageSize, (page() + 1) * pageSize)}>
             {task => (
-              <SaveRow task={task} selected={watch()?.selected === task.id}
+              <SaveRow task={task} filesAvailable={filesAvailable()} selected={watch()?.selected === task.id}
                 follow={watch() && task.revision !== undefined
                   ? () => props.request("follow_activity_task", { id: task.id, revision: task.revision })
                   : undefined} />

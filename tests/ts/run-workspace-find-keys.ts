@@ -43,11 +43,11 @@ for (const bundle of ["shell", "shell-deck"] as const) {
   const key = (key: string, expected?: unknown) => step("find-input", "command", { key }, expected);
   let inputEpoch = 0;
   const type = (value: string) => step("find-input", "input", { value, inputEpoch: ++inputEpoch });
-  const requestFind = (revision: number, findRequest = true) => {
+  const requestFind = (revision: number, findRequest = true, board = true) => {
     app.__cavettoReceive({ type: "state", value: {
       selected: "home", skin: bundle === "shell" ? "columns" : "deck",
       workspace: { section: "home", platform: "linux", theme: "dark", managerAvailable: true, revision,
-        findRequest, apps: [{ name: "reader", running: true }, { name: "board", running: true }] },
+        findRequest, apps: [{ name: "reader", running: true }, { name: "board", running: board }] },
     } });
     app.__cavettoTick();
     assert.equal(drain(), null);
@@ -103,6 +103,33 @@ for (const bundle of ["shell", "shell-deck"] as const) {
   requestFind(6);
   step("workspace-search", "dismiss");
   assert.equal(byId("workspace-search"), undefined);
+
+  requestFind(7);
+  type("r");
+  key("up");
+  assert.deepEqual(active(), ["find-board"]);
+  requestFind(8, false, false);
+  assert.deepEqual(active(), [], "a disappeared choice must not become Control");
+  assert.equal(byId("find-unavailable")?.role, "status");
+  key("enter");
+  assert.ok(byId("find-input"));
+  requestFind(9, false);
+  assert.equal(byId("find-unavailable"), undefined);
+  assert.deepEqual(active(), ["find-board"]);
+  requestFind(10, false, false);
+  key("down");
+  assert.deepEqual(active(), ["find-control"]);
+  key("enter", { action: "workspace", section: "control" });
+
+  requestFind(11);
+  type("ar");
+  assert.deepEqual(active(), ["find-board"]);
+  requestFind(12, false, false);
+  key("enter");
+  assert.ok(byId("find-input"));
+  type("a");
+  assert.deepEqual(active(), ["find-apps"]);
+  key("escape");
 }
 
 console.log("WORKSPACE_FIND_KEYS_OK: shell and shell-deck");

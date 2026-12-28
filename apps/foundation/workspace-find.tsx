@@ -17,12 +17,15 @@ export function WorkspaceFind(props: PaneProps & { onInstalledSearch: (term: str
   const [query, setQuery] = createSignal("");
   const [current, setCurrent] = createSignal<(typeof destinations)[number]>();
   const inputTheme = () => resolveTheme(theme().name);
-  const results = createMemo(() => {
-    const text = searchKey(query().trim());
+  const matches = (value: string) => {
+    const text = searchKey(value.trim());
     return destinations.filter(({ id, label, page }) =>
       searchKey(label).includes(text) && (page || canOpenApplication(props.state, id)));
-  });
-  const active = createMemo(() => results().find(item => item === current()) ?? results()[0]);
+  };
+  const results = createMemo(() => matches(query()));
+  // Keep the user's choice through a refresh. If it is no longer available,
+  // Enter must not open the result that took its place.
+  const active = createMemo(() => current() ? results().find(item => item === current()) : results()[0]);
   const change = (value: boolean) => {
     setOpen(value);
     if (!value) {
@@ -52,13 +55,14 @@ export function WorkspaceFind(props: PaneProps & { onInstalledSearch: (term: str
       return;
     }
     const item = active();
-    if (!item) return;
     if (event.key === "enter") {
-      visit(item);
+      if (item) visit(item);
     } else if (event.key === "up" || event.key === "down") {
       const items = results();
+      if (!items.length) return;
       const step = event.key === "up" ? -1 : 1;
-      setCurrent(items[(items.indexOf(item) + step + items.length) % items.length]);
+      const index = item ? items.indexOf(item) : step > 0 ? -1 : 0;
+      setCurrent(items[(index + step + items.length) % items.length]);
     }
   }
   const managerAvailable = () => props.state.workspace?.managerAvailable === true;
@@ -83,9 +87,17 @@ export function WorkspaceFind(props: PaneProps & { onInstalledSearch: (term: str
           name="Find a page or app" value={query()}
           placeholder={managerAvailable() ? "Page or app" : "Page or built-in app"}
           onCommand={command} onInput={(event: { value?: string; text?: string }) => {
-            setQuery(event.value ?? event.text ?? "");
-            setCurrent(undefined);
+            const value = event.value ?? event.text ?? "";
+            if (value === query()) return;
+            // Solid batches this input turn. The memo still reflects the old query.
+            setQuery(value);
+            setCurrent(matches(value)[0]);
           }} />
+        <Show when={current() && !active() && results().length}>
+          <label id="find-unavailable" role="status" width="full" color={theme().muted}>
+            This app is unavailable. Choose another result.
+          </label>
+        </Show>
         <row id="find-results" role={results().length ? "listbox" : undefined}
           name="Matching pages and apps" flexWrap={true} gap={6} minWidth={0}>
           <For each={results()} fallback={

@@ -49,6 +49,11 @@ function provider(bundle: "shell" | "shell-deck" | "feed-reader" | "staging-boar
   };
   const created = (id: string) => operations.some(op =>
     op[0] === "attr" && op[2] === "id" && op[3] === id);
+  const target = (id: string) => {
+    const node = operations.find(op => op[0] === "attr" && op[2] === "id" && op[3] === id)?.[1];
+    assert.ok(typeof node === "number", id);
+    return node;
+  };
   const input = (publicId: string, value: string, inputEpoch: number) => {
     operations.length = 0;
     dispatch({ publicId, eventType: "input", value, inputEpoch });
@@ -59,11 +64,11 @@ function provider(bundle: "shell" | "shell-deck" | "feed-reader" | "staging-boar
     (op[0] === "text" && op[2] === text)
     || (op[0] === "create" && op[2] === "text" && op[4] === text)
   ));
-  return { operations, warnings, update, act, created, input, contains };
+  return { operations, warnings, update, act, created, input, contains, target };
 }
 
 function verify(shell: "shell" | "shell-deck") {
-  const { operations, warnings, update, act } = provider(shell);
+  const { operations, warnings, update, act, contains, target } = provider(shell);
   const workspace = operations.find(op => op[0] === "attr" && op[2] === "id" && op[3] === "shell-workspace")?.[1];
   assert.ok(workspace);
   const load = (selected: string, extra: Record<string, unknown> = {}) =>
@@ -71,18 +76,33 @@ function verify(shell: "shell" | "shell-deck") {
   const click = (name: string, expected: Record<string, string>) => act("nav-" + name, expected);
 
   load("reader");
+  const original = target("nav-images");
   click("images", { action: "images" });
   load("reader", { unavailable: ["images", "video"], disabled: ["books"] });
   for (const text of ["Install Images", "Install Video", "Enable Books"]) {
-    assert.ok(operations.some(op => op[0] === "text" && op[2] === text), text);
+    assert.ok(contains(text), text);
   }
   assert.ok(!operations.some(op => op[0] === "motion"), "availability must not restart navigation");
+  const install = target("nav-images");
+  const enable = target("nav-books");
+  assert.notEqual(original, install);
+  act("nav-images", null, original);
+  // Unrelated refreshes keep the same button, including a pending press.
+  load("reader", { unavailable: ["images", "video"], disabled: ["books"], status: "Ready" });
+  act("nav-images", { action: "install_bundled", app: "images" }, install);
   click("images", { action: "install_bundled", app: "images" });
   click("video", { action: "install_bundled", app: "video" });
   click("books", { action: "enable_bundled", app: "books" });
   load("reader", { failed: ["video"] });
-  assert.ok(operations.some(op => op[0] === "text" && op[2] === "Retry Video"));
+  assert.ok(contains("Retry Video"));
+  const retry = target("nav-video");
+  act("nav-images", null, original);
+  act("nav-images", null, install);
+  act("nav-books", null, enable);
   click("video", { action: "retry_bundled", app: "video" });
+  load("reader");
+  act("nav-video", null, retry);
+  click("video", { action: "video" });
 
   const deck = shell === "shell-deck";
   const width = deck ? 18 : 34;
@@ -367,7 +387,7 @@ function verifyBoard() {
 }
 
 function verifyWorkspace(bundle: "shell" | "shell-deck") {
-  const { update, act, input, warnings, created, contains, operations } = provider(bundle);
+  const { update, act, input, warnings, created, contains, operations, target } = provider(bundle);
   const a = { id: "org.example.notes", label: "Notes", version: 1, publisher: "f".repeat(64),
     digest: "c".repeat(64), capabilities: ["storage.app"], enabled: true };
   const b = { ...a, id: "org.example.calendar", label: "Calendar Café" };
@@ -421,6 +441,13 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   }
   enter("home", { tasks: null, saveHistoryLimited: true });
   assert.ok(contains("Task history is unavailable.") && !contains("No saves yet."));
+  const stopped = workspace.apps.map(app => ({ ...app, running: app.name === "board" }));
+  enter("home", { tasks: [], apps: stopped });
+  act("home-save-reader", null);
+  act("home-save-files", null);
+  enter("activity", { apps: stopped, latestSave: { status: "unknown" } });
+  assert.ok(created("activity-files-unavailable") && contains("Unverified") && !contains("Check Files"));
+  act("activity-open-files", null);
   enter("home", { blockedConnection: "save" });
   assert.ok(created("shell-connections") && contains("Review saving access"));
   act("shell-connections", { action: "workspace", section: "apps" });
@@ -740,7 +767,15 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   const review = { tasks: [failed], latestSave: { status: "failed" },
     activityWatch: { ...activityWatch, selected: failed.id } };
   enter("activity", review);
+  const firstReview = target("activity-review-board");
+  enter("activity", { ...review, tasks: [{ ...failed }] });
+  act("activity-review-board", { action: "board" }, firstReview);
+  enter("activity", { ...review, tasks: [{ ...failed, revision: 133 }] });
+  act("activity-review-board", null, firstReview);
   act("activity-review-board", { action: "board" });
+  enter("activity", { ...review, apps: stopped });
+  act("activity-review-board", null);
+  act("activity-open-files", null);
   for (const change of [
     { tasks: [failed, { ...watched, id: "cafebabe" }] },
     { tasks: [{ ...failed, id: "cafebabe" }, failed] },
@@ -848,7 +883,7 @@ function verifyBrand() {
 }
 
 function verifyHome() {
-  const { update, act, warnings, created } = provider("home");
+  const { update, act, warnings, created, target } = provider("home");
   const entry = { id: 6, provider: "News", contract: 1, size: "Wide", hidden: false };
   const placements = [entry, { ...entry, id: 8, provider: "Files", hidden: true }];
   update({ primary: true, placements });
@@ -862,11 +897,22 @@ function verifyHome() {
   assert.ok(!created("home-recent-images") && !created("home-recent-unknown"));
   act("home-recent-board", { action: "open_workspace_app", app: "board" });
   act("home-edit", null);
+  const firstRemove = target("home-remove");
   act("home-recent-board", null);
+  update({ primary: true, placements: [...placements].reverse() });
+  act("home-resize", { action: "home_edit", edit: "resize", id: 6 });
+  update({ primary: true, placements });
+  act("home-remove", { action: "home_edit", edit: "remove", id: 6 }, firstRemove);
   act("home-earlier", null);
   act("home-later", { action: "home_edit", edit: "later", id: 6 });
   act("home-next", null);
+  const secondRemove = target("home-remove");
+  act("home-remove", null, firstRemove);
   act("home-hide", { action: "home_edit", edit: "hide", id: 8 });
+  update({ primary: true, placements: [entry] });
+  act("home-remove", null, secondRemove);
+  act("home-remove", null, firstRemove);
+  act("home-duplicate", { action: "home_edit", edit: "duplicate", id: 6 });
   act("home-add-files", { action: "home_add", provider: "files" });
   act("home-reset", null);
   act("home-reset-cancel", null);

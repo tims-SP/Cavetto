@@ -56,7 +56,13 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, send) => {
     setPendingReset(false);
     send(...args);
   };
-  const [selection, setSelection] = createSignal<number>();
+  // The first widget becomes an actual selection when editing starts.
+  // Reordering the host projection must not silently change the edit target.
+  const [selection, setSelection] = createSignal<number | undefined>(previous => {
+    const items = state().placements;
+    if (!editing() || state().storageDenied) return undefined;
+    return items.some(item => item.id === previous) ? previous : items[0]?.id;
+  });
   createEffect(() => state().storageDenied, denied => {
     if (denied) {
       setPendingReset(false);
@@ -76,11 +82,8 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, send) => {
     const next = state().placements[(position() + step + count()) % count()];
     if (next) setSelection(next.id);
   };
-  const edit = (edit: string) => {
-    const id = selected()?.id;
-    if (id === undefined) return;
-    setSelection(id);
-    request("home_edit", { edit, id });
+  const edit = (id: number, edit: string) => {
+    if (selection() === id && editing() && !state().storageDenied) request("home_edit", { edit, id });
   };
   const open = (app: string | undefined) => {
     if (app && primary()) request("open_workspace_app", { app });
@@ -190,12 +193,16 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, send) => {
             <row gap={6} flexWrap={true}>
               <Action id="home-prev" compact disabled={count() < 2} onClick={() => move(-1)}>Previous</Action>
               <Action id="home-next" compact disabled={count() < 2} onClick={() => move(1)}>Next</Action>
-              <Action id="home-earlier" compact disabled={position() === 0} onClick={() => edit("earlier")}>Earlier</Action>
-              <Action id="home-later" compact disabled={position() === count() - 1} onClick={() => edit("later")}>Later</Action>
-              <Action id="home-resize" compact onClick={() => edit("resize")}>Resize</Action>
-              <Action id="home-hide" compact onClick={() => edit("hide")}>{selected()?.hidden ? "Show" : "Hide"}</Action>
-              <Action id="home-duplicate" compact disabled={full()} onClick={() => edit("duplicate")}>Duplicate</Action>
-              <Action id="home-remove" compact danger onClick={() => edit("remove")}>Remove</Action>
+              <Show when={selection()} keyed>
+                {id => <>
+                  <Action id="home-earlier" compact disabled={position() === 0} onClick={() => edit(id, "earlier")}>Earlier</Action>
+                  <Action id="home-later" compact disabled={position() === count() - 1} onClick={() => edit(id, "later")}>Later</Action>
+                  <Action id="home-resize" compact onClick={() => edit(id, "resize")}>Resize</Action>
+                  <Action id="home-hide" compact onClick={() => edit(id, "hide")}>{selected()?.hidden ? "Show" : "Hide"}</Action>
+                  <Action id="home-duplicate" compact disabled={full()} onClick={() => edit(id, "duplicate")}>Duplicate</Action>
+                  <Action id="home-remove" compact danger onClick={() => edit(id, "remove")}>Remove</Action>
+                </>}
+              </Show>
             </row>
           </Show>
           <row gap={6} flexWrap={true}>

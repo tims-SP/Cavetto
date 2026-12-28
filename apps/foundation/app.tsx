@@ -1,5 +1,5 @@
 // Spec: docs/product/features/FTR-ECO-003-article-save.md, docs/specs/runtime-and-core.md (CON-FOUNDATION-SLICE, CTR-APP-ECOSYSTEM-ARCH)
-import { createSignal } from "solid-js";
+import { createSignal, Show } from "solid-js";
 import { render, flush as solidFlush } from "../../renderers/solid.js";
 import { resetScene, flush } from "../../shared/scene.js";
 
@@ -166,25 +166,27 @@ export function DestinationAction(props: DestinationProps) {
     if (props.state.unavailable?.includes(props.name)) return "install_bundled";
     if (props.state.disabled?.includes(props.name)) return "enable_bundled";
     if (props.state.failed?.includes(props.name)) return "retry_bundled";
-    return undefined;
+    return "open";
   };
-  const label = () => {
-    switch (operation()) {
-      case "install_bundled": return `Install ${props.label}`;
-      case "enable_bundled": return `Enable ${props.label}`;
-      case "retry_bundled": return `Retry ${props.label}`;
-      default: return props.label;
-    }
-  };
-  const activate = () => {
-    const method = operation();
-    if (method) props.request(method, { app: props.name });
-    else props.request(props.name);
-  };
+  // Keep the surrounding navigation and indicator mounted. A press belongs
+  // to the operation shown when it began, even if the same app changes state.
   return (
-    <Action id={`nav-${props.name}`} primary={props.state.selected === props.name}
-      rail={!!props.rail} fullWidth={!!props.rail} onClick={activate}>
-      {label()}
-    </Action>
+    <Show when={operation()} keyed>
+      {method => {
+        const activate = () => {
+          if (method !== operation()) return;
+          if (method === "open") props.request(props.name);
+          else props.request(method, { app: props.name });
+        };
+        const prefix = method === "install_bundled" ? "Install " : method === "enable_bundled" ? "Enable "
+          : method === "retry_bundled" ? "Retry " : "";
+        return (
+          <Action id={`nav-${props.name}`} primary={props.state.selected === props.name}
+            rail={!!props.rail} fullWidth={!!props.rail} onClick={activate}>
+            {prefix + props.label}
+          </Action>
+        );
+      }}
+    </Show>
   );
 }
