@@ -41,8 +41,7 @@ class Admission:
         self.samples += 1
         self.sample = None if stale else sample
 
-    def _next(self, active, models, waiting):
-        stable, self.stable = self.stable, 0
+    def _headroom(self, active):
         # Memory and process room include already occupied slots. Only the
         # remaining headroom may be spent, even on the first CPU interval.
         cpu, available = self.sample if self.sample is not None else (
@@ -60,6 +59,12 @@ class Admission:
                 # exhausted reserve must never create replacement demand.
                 ceiling = min(ceiling, self.applied * available // reserve)
         self.ceiling = ceiling
+        return cpu, available
+
+    def _next(self, active, models, waiting):
+        stable, self.stable = self.stable, 0
+        cpu, available = self._headroom(active)
+        ceiling = self.ceiling
         if ceiling < self.applied:
             return ceiling, 'pressure'
         if self.applied == 0:
@@ -109,7 +114,11 @@ class Admission:
             self.applied = min(self.target, current(c, now))
             if expired or not self.pending:
                 self.stable = 0
-                self.target, reason = min(self.applied, LIMIT), 'missing'
+                # A delayed transaction loses its growth signal, never a
+                # known memory or process constraint from the pending poll.
+                if self.pending:
+                    self._headroom(active)
+                self.target, reason = min(self.applied, LIMIT, self.ceiling), 'missing'
             else:
                 self.target, reason = self._next(active, models, waiting)
             if paused:

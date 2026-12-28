@@ -36,15 +36,21 @@ def _stats(path, *keys):
 
 def _memory_limit(scope, root):
     bounds = []
+    missing = 0
+    complete = True
     for key in ('memory.high', 'memory.max'):
         try:
-            bounds.append((scope/key).read_text().strip())
+            raw = (scope/key).read_text().strip()
+            if raw != 'max':
+                bounds.append(_count(raw))
         except FileNotFoundError:
-            if not root:
-                raise
-    if len(bounds)==1:
-        raise ValueError('incomplete memory limits')
-    return min((_count(n) for n in bounds if n!='max'), default=None)
+            missing += 1
+        except _ERRORS:
+            complete = False
+    # A hierarchy root may omit the entire controller. A single valid
+    # bound still constrains admission even when we cannot infer spare CPU.
+    intact = complete and (not missing or (root and missing == 2))
+    return min(bounds, default=None), intact
 
 
 def _available(scope, limit):
@@ -153,13 +159,14 @@ class Sampler:
                 complete = False
                 continue
             try:
-                bound = _memory_limit(scope, root)
+                bound, intact = _memory_limit(scope, root)
+                complete = complete and intact
                 limits.append((domain, bound))
                 if bound is not None:
                     free, measured = _available(scope, bound)
                     memory.append(free)
                     complete = complete and measured
-                elif root:
+                elif root and intact:
                     continue
             except _ERRORS:
                 complete = False

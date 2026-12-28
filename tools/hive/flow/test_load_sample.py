@@ -103,6 +103,26 @@ class Samples(unittest.TestCase):
         self.assertIsNone(self.sample.read(6))
         self.assertIsNone(self.sample.read(9))
 
+    def test_partial_memory_limits_retain_the_other_bound_without_growth(self):
+        for scope in (self.parent, self.leaf):
+            for key in ('memory.high', 'memory.max'):
+                for bad in (None, 'broken'):
+                    with self.subTest(scope=scope, key=key, bad=bad):
+                        for path in (self.parent, self.leaf):
+                            write(path, memory_high=20000, memory_max=20000)
+                        write(scope, memory_high=9900, memory_max=9900)
+                        sample = Sampler()
+                        self.assertIsNone(sample.read(0))
+                        self.assertEqual(sample.read(3), (0., 2050))
+                        if bad is None:
+                            (scope/key).unlink()
+                        else:
+                            (scope/key).write_text(bad)
+                        for now in (6, 9):
+                            self.assertIsNone(sample.read(now))
+                            self.assertEqual(sample.memory_limit, 9900)
+                            self.assertEqual(sample.available, 2050)
+
     def test_unrestricted_hierarchy_root_can_lack_both_controllers(self):
         for key in ('cpu.max','memory.max','memory.high'):
             (self.parent/key).unlink()

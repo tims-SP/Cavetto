@@ -357,6 +357,22 @@ with open(sys.argv[1],'a') as f:
         self.assertEqual(self.claim(p,step=0),0)
         self.assertEqual(self.control.summary()['target'],LIMIT)
 
+    def test_poll_expiring_before_claim_keeps_known_resource_limits(self):
+        for index, (room, free, expected) in enumerate([
+            (0, 4096, 0), (18, 0, 0), (2, 4096, 2), (18, 1120, 1), (48, 4096, LIMIT),
+        ]):
+            with self.subTest(room=room, free=free):
+                self.db = self.home / f'delayed-{index}'
+                p = self.flow('delayed')
+                # Simulate contention between polling and the write transaction.
+                clock = iter([0, capacity.TTL])
+                control = Admission(self.feed, clock=lambda: next(clock))
+                self.feed.process_room = room
+                self.feed.available = free << 20
+                self.assertEqual(self.claim(p, control=control), expected)
+                self.assertEqual(control.applied, expected)
+                self.assertEqual(p.claim_many(1), [])
+
     def test_aged_sample_and_unavailable_pressure_do_not_expand(self):
         p = self.flow('pause')
         self.claim(p)
