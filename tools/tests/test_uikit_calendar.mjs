@@ -155,6 +155,72 @@ class LocalClock extends Date {
   assert.equal(node("date").attrs.disabled, true);
 }
 
+// Single and range selections have independent defaults and local commits.
+{
+  const defaultRange = { start: { year: 2023, month: 12, day: 31 }, end: { year: 2024, month: 1, day: 2 } };
+  for (const defaultDate of [undefined, { year: 2024, month: 2, day: 29 }]) {
+    const dates = [];
+    const { node, click, update } = render("DatePicker", {
+      mode: "range", defaultRange, defaultDate, onDateChange: date => dates.push(date),
+    }, LocalClock);
+    assert.equal(node("date").attrs.label, "2023-12-31 – 2024-01-02");
+    update({ mode: "single" });
+    assert.equal(node("date").attrs.label, defaultDate ? "2024-02-29" : "Pick a date");
+    click("date");
+    assert.equal(node("date-calendar-day-29").attrs.name, "2024-02-29");
+    assert.equal(node("date-calendar-day-29").attrs.selected, !!defaultDate);
+    click("date-calendar-day-27");
+    update({ mode: "range" });
+    assert.equal(node("date").attrs.label, "2023-12-31 – 2024-01-02");
+    update({ mode: "single" });
+    assert.equal(node("date").attrs.label, "2024-02-27");
+    assert.equal(JSON.stringify(dates), JSON.stringify([{ year: 2024, month: 2, day: 27 }]));
+  }
+}
+{
+  const day = day => ({ year: 2024, month: 2, day });
+  const { node, click, update } = render("Calendar", {
+    defaultDate: day(29), defaultRange: { start: day(20), end: day(22) },
+  }, LocalClock);
+  update({ mode: "range" });
+  assert(node("date-day-21").attrs.selected);
+  assert(!node("date-day-29").attrs.selected);
+  click("date-day-26");
+  click("date-day-27");
+  update({ mode: "single" });
+  assert(node("date-day-29").attrs.selected);
+  update({ mode: "range" });
+  assert(node("date-day-26").attrs.selected && node("date-day-27").attrs.selected);
+  assert(!node("date-day-21").attrs.selected);
+}
+for (const dismiss of [false, true]) {
+  const dates = [];
+  const { node, click, dispatch } = render("DatePicker", { onDateChange: date => dates.push(date) }, LocalClock);
+  click("date");
+  click("date-calendar-next");
+  assert.equal(node("date-calendar-day-1").attrs.name, "2024-03-01");
+  if (dismiss) assert(dispatch("date-dialog", "dismiss"));
+  else click("date-cancel");
+  assert(!node("date-dialog"));
+  click("date");
+  assert.equal(node("date-calendar-day-1").attrs.name, "2024-02-01");
+  assert.equal(node("date").attrs.label, "Pick a date");
+  assert.deepEqual(dates, []);
+}
+{
+  const pages = [];
+  const { node, click, update } = render("DatePicker", {
+    year: 2024, month: 12, onMonthChange: (year, month) => pages.push([year, month]),
+  }, LocalClock);
+  click("date");
+  click("date-calendar-next");
+  update({ year: 2025, month: 1 });
+  click("date-cancel");
+  click("date");
+  assert.equal(node("date-calendar-day-1").attrs.name, "2025-01-01");
+  assert.deepEqual(pages, [[2025, 1]], "reopening must respect the parent's page without a second change");
+}
+
 // Mount the SDK component with a real Solid owner that can replace its controlled
 // range while the date dialog is open.
 {

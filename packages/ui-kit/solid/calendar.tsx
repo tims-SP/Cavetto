@@ -135,7 +135,8 @@ function calendarState(props: DateProps, dayValue: () => number | null | undefin
   onDay: () => ((day: number) => void) | undefined) {
   const now = new Date();
   const rangeMode = () => props.mode === "range";
-  const localRangeStart = untrack(() => rangeMode() && props.range === undefined && props.defaultRange
+  // A mode change can reveal either local value without remounting the control.
+  const localRangeStart = untrack(() => props.range === undefined && props.defaultRange
     ? checkedRange(props.defaultRange) : null);
   const [localRange, setLocalRange] = createSignal(localRangeStart);
   const [anchor, setAnchor] = createSignal<CivilDate | null>(null);
@@ -145,20 +146,22 @@ function calendarState(props: DateProps, dayValue: () => number | null | undefin
     if (props.range === undefined) return localRange();
     return props.range ? checkedRange(props.range) : null;
   }, { equals: sameRange });
-  const initial = untrack(() => rangeMode() ? selectedRange()?.start
-    : props.date === undefined ? props.defaultDate : props.date);
-  const first = initial ? checkedDate(initial) : null;
+  const initial = untrack(() => props.date === undefined ? props.defaultDate : props.date);
+  const single = initial ? checkedDate(initial) : null;
   function clearDraft() {
     setAnchor(null);
     setRangeBlocked(false);
   }
   createEffect(() => [rangeMode(), selectedRange()] as const, clearDraft);
-  const origin = first
-    ? { year: first.year, month: first.month }
+  const monthOf = (date: CivilDate | null | undefined): Month => date
+    ? { year: date.year, month: date.month }
     : { year: now.getFullYear(), month: now.getMonth() + 1 };
-  const [cursor, setCursor] = createSignal<Month>(origin);
-  const [legacyPage, setLegacyPage] = createSignal<Month>(origin);
-  const [local, setLocal] = createSignal(first);
+  const singleOrigin = monthOf(single);
+  const rangeOrigin = monthOf(untrack(() => selectedRange()?.start));
+  const origin = () => rangeMode() ? rangeOrigin : singleOrigin;
+  const [cursor, setCursor] = createSignal<Month>(untrack(origin));
+  const [legacyPage, setLegacyPage] = createSignal<Month>(singleOrigin);
+  const [local, setLocal] = createSignal(single);
   const controlledPage = () => props.year !== undefined || props.month !== undefined;
   // A parent may echo a newly allocated month after each selection. Keeping
   // the current rows preserves the active cell, focus ring and pending input.
@@ -226,8 +229,7 @@ function calendarState(props: DateProps, dayValue: () => number | null | undefin
   function restore() {
     clearDraft();
     const date = selected();
-    if (date && !controlledPage()) setCursor({ year: date.year, month: date.month });
-    else if (rangeMode() && !controlledPage()) setCursor(origin);
+    if (!controlledPage()) setCursor(date ? monthOf(date) : origin());
   }
   return { page, selected, selectedRange, isSelected, disabled, blocked, canPage, move, choose, restore,
     clearDraft, rangeBlocked };
