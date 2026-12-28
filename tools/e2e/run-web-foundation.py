@@ -123,9 +123,30 @@ def drive(options, browser, *, host, cli, boots, **_):
             until(lambda: abs(node("cavetto-shell")[0]["bounds"]["width"] - size["width"]) <= 1,
                   "Rune Shell resize", timeout=20)
 
-        def absent(name, minimum=0):
+        def absent_at(name):
             data = canvas.cli("query", "--id", name)
-            return (data["boundsConsistent"] and data["sceneRevision"] >= minimum and not data["matches"])
+            if data["boundsConsistent"] and not data["matches"]:
+                return data["sceneRevision"]
+            return None
+
+        def focused(name, minimum=0):
+            result = canvas.read(name, minimum)
+            if result and result[0].get("bounds") and result[0]["states"].get("focused"):
+                return result
+            return None
+
+        def filtered(value, visible, hidden, label):
+            # The local editor can paint ahead of the application. Even a
+            # prefix can yield the expected results. Use one committed revision.
+            field = focused("find-input")
+            if not field or field[0].get("value") != value:
+                return None
+            revision = field[1]
+            item = canvas.read(visible, revision)
+            if (item and item[1] == revision and label in item[0].get("name", "")
+                    and absent_at(hidden) == revision):
+                return revision
+            return None
 
         resize({"width": 320, "height": 568})
         canvas.snapshot("narrow")
@@ -134,30 +155,35 @@ def drive(options, browser, *, host, cli, boots, **_):
         node("find-board")
         node("find-reader")
         page.keyboard.type("zzz", delay=45)
-        _, empty = node("find-empty", "No matching")
-        assert not canvas.read("find-reader")
+        empty = until(lambda: filtered("zzz", "find-empty", "find-reader", "No matching"),
+                      "complete query with no matches", timeout=20)
         canvas.snapshot("find-empty")
         page.keyboard.press("Escape")
-        until(lambda: absent("find-input", empty + 1), "Escape dismisses search", timeout=20)
-        node("home", minimum=empty + 1)
+        until(lambda: (absent_at("find-input") or 0) > empty, "Escape dismisses search", timeout=20)
+        _, dismissed = node("home", minimum=empty + 1)
         click("workspace-find", "find-reader")
         click("find-close", "home")
         assert not canvas.read("find-input")
         click("workspace-find", "find-input")
         page.keyboard.type("Sett", delay=45)
-        until(lambda: canvas.read("find-settings") and absent("find-board"),
-              "Settings search", timeout=20)
+        deadline = time.monotonic() + 20
+        settings = until(lambda: filtered("Sett", "find-settings", "find-board", "Settings"),
+                         "complete Settings search", timeout=20)
         canvas.snapshot("find-filtered")
         page.keyboard.press("Tab")
+        _, selected = until(lambda: focused("find-settings", settings), "Settings result focus",
+                            timeout=deadline - time.monotonic())
         page.keyboard.press("Enter")
-        node("workspace-settings")
+        _, opened = node("workspace-settings", minimum=selected + 1)
         assert not canvas.read("find-input") and not canvas.read("home")
         canvas.snapshot("find-opened")
         resize(original)
         click("nav-home", "home")
         assert not canvas.read("home-recent")
         canvas.report["find"] = {"viewport": [320, 568], "empty": True, "escape": True,
-                                 "close": True, "keyboard": ["Tab", "Enter"], "opened": "settings"}
+                                 "close": True, "keyboard": ["Tab", "Enter"], "opened": "settings",
+                                 "revisions": {"empty": empty, "dismissed": dismissed, "filtered": settings,
+                                               "focused": selected, "opened": opened}}
 
     def settings_routes():
         click("settings-open-services", "settings-view-services")
@@ -184,7 +210,11 @@ def drive(options, browser, *, host, cli, boots, **_):
         check_boot()
         started = time.monotonic()
         canvas.snapshot("home")
-        find_at_narrow_width()
+        try:
+            find_at_narrow_width()
+        except TimeoutError:
+            canvas.snapshot("find-timeout")
+            raise
         for name in ("apps", "activity", "control", "settings"):
             click("nav-" + name, "workspace-" + name)
             for hidden in ("home", "board", "app-surface", "aux-surface"):
