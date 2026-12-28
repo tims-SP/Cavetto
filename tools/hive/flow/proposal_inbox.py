@@ -159,7 +159,7 @@ def next_step(develop, review, evidence):
     return 'exercise'
 
 
-def implementation(batch, run, pairs, blocked, current, case):
+def implementation(batch, run, pairs, blocked, current, case, *, drafts=False):
     """Recheck the same source and receipt without manufacturing a review or a field."""
     from development import context, prompt as brief, resolve, snapshot as clean, validate as check
     active = current and run['state'] == 'open'
@@ -188,29 +188,37 @@ def implementation(batch, run, pairs, blocked, current, case):
         if key in blocked:
             step = 'blocked'
         item = dict(case=key, task=topic, develop=decision, next=step if active else 'inactive')
-        if case and record:
+        if drafts:
+            # Derive review priority and ownership from the pinned catalog and
+            # scope. A model's proposed edits never set or expand either one.
+            item.update(risk=job[1], paths=sorted(job[-1]))
+        if (case or drafts) and record:
             item['untrusted_drafts'] = {'develop':record['proposal']}
         items.append(item)
+    if drafts:
+        items.sort(key=lambda item: (-item['risk'], item['task'], item['case']))
     if active:
         clean(batch.revision)
     return dict(name=batch.name, revision=batch.revision, mode=batch.mode, state=run['state'],
                 current=current, next_counts=dict(Counter(r['next'] for r in items)), items=items)
 
 
-def _inspect(c, name, case, root):
+def _inspect(c, name, case, root, *, drafts=False):
     batch = Registry.registered(c, name)
+    if drafts and (case is not None or batch.mode != 'develop'):
+        raise Halt('expected one implementation batch without a case filter')
     require(batch.mode in ('develop','proposals'))
     run = c.execute("SELECT revision,base,state FROM flow_run WHERE name=?", (name,)).fetchone()
     require(run and tuple(run[:2]) == (batch.revision, batch.base))
     current = git(N, 'rev-parse', 'HEAD') == batch.revision and not git(N, 'status', '--porcelain')
     active = current and run['state'] == 'open'
-    if case and not active:
+    if (case or drafts) and not active:
         raise Halt('private text requires an active batch at the clean current revision')
     pairs, blocked = nodes(c, batch, root)
     if case and label(case) not in pairs:
         raise Halt('unknown proposal case')
     if batch.mode == 'develop':
-        return implementation(batch, run, pairs, blocked, current, case)
+        return implementation(batch, run, pairs, blocked, current, case, drafts=drafts)
     field = Registry.registered(c, batch.observation)
     require((field.mode, field.revision, field.base) == ('test', batch.revision, batch.base))
     if active:
@@ -249,10 +257,10 @@ def _inspect(c, name, case, root):
                 current=current, next_counts=dict(Counter(r['next'] for r in items)), items=items)
 
 
-def inspect_batch(name, case=None, *, db=DB, root=I):
+def inspect_batch(name, case=None, *, drafts=False, db=DB, root=I):
     try:
         with snapshot(db, detached=True) as c:
-            return _inspect(c, name, case, root)
+            return _inspect(c, name, case, root, drafts=drafts)
     except Halt:
         raise
     except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:

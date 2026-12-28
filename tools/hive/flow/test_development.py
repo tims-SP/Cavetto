@@ -102,8 +102,8 @@ class ImplementationTests(TestCase):
             with self.subTest(change=change), self.assertRaises(Invalid):
                 dev.validate(dict(self.answer,**change),self.sources)
 
-    def inspect(self, key=None):
-        return inspect_batch(self.batch.name,key,db=self.db,root=self.root)
+    def inspect(self, key=None, *, drafts=False):
+        return inspect_batch(self.batch.name,key,drafts=drafts,db=self.db,root=self.root)
 
     def test_overlapping_anchor_and_total_response_budget(self):
         anchor = dict(file='demo',old='aa',new='b')
@@ -162,18 +162,33 @@ class ImplementationTests(TestCase):
         self.assertNotIn('untrusted_drafts',self.inspect('late')['items'][0])
         self.assertNotIn('private',json.dumps(public))
         self.assertEqual(self.inspect('list')['items'][0]['untrusted_drafts']['develop'],self.answer)
+        with patch('development.context', wraps=dev.context) as load:
+            grouped = self.inspect(drafts=True)
+            load.assert_called_once_with(self.batch)
+        self.assertEqual(grouped['next_counts'], public['next_counts'])
+        late, ready = grouped['items']
+        self.assertNotIn('untrusted_drafts',late)
+        self.assertEqual((ready['risk'],ready['paths']), (4,['app/list.ts']))
+        self.assertEqual(ready['untrusted_drafts']['develop'], self.answer)
+        with self.assertRaises(Halt):
+            self.inspect('list',drafts=True)
         source = self.repo / 'app/list.ts'
         source.write_bytes(b'changed')
         self.assertEqual(self.inspect()['next_counts'],{'inactive':2})
         with self.assertRaises(Halt):
             self.inspect('list')
+        with self.assertRaises(Halt):
+            self.inspect(drafts=True)
         source.write_bytes(self.sources['app/list.ts'].encode())
         path = next((self.root/'logs/flow-artifacts/mixed').glob('*.meta.json'))
         path.write_bytes(path.read_bytes()+b' ')
         with self.assertRaises(Halt):
             self.inspect()
+        with self.assertRaises(Halt):
+            self.inspect(drafts=True)
 
     def test_cli_rejects_mixed_work_and_uses_named_adaptive_budget(self):
+        self.assertTrue(cli.parser().parse_args(['proposals','series','--drafts']).drafts)
         with patch('cli.declare') as declare:
             for flag in (['--linux'],['--after','parent'],['--with-focus','other'],
                          ['--revision',self.rev],['--workers','2']):

@@ -240,9 +240,15 @@ class ProposalInbox(TestCase):
             c.execute("UPDATE job SET state='blocked', result=NULL WHERE role='review'")
         self.assertEqual(self.inspect()['next_counts'], {'blocked':1})
 
+    def test_drafts_do_not_expand_a_paired_review(self):
+        self.drafts()
+        with self.assertRaises(Halt):
+            inbox.inspect_batch('dev',drafts=True,root=self.root,db=self.db)
+
     def test_cli_single_case_is_explicit(self):
         import cli
         options = cli.parser().parse_args(['proposals','dev'])
         self.assertIsNone(options.case)
+        self.assertFalse(options.drafts)
         options = cli.parser().parse_args(['proposals','dev','--case',self.key])
         self.assertEqual((options.name, options.case), ('dev', self.key))

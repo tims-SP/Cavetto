@@ -51,7 +51,9 @@ def parser():
     command('show','查看单个任务的依据、依赖和尝试记录').add_argument('task')
     s=command('proposals','只读核对实施草稿或提案、复核和同版回归，默认隐藏模型原文')
     s.add_argument('name',help='提案批次名')
-    s.add_argument('--case',help='显式查看当前干净提交的单项本机草稿，内容未经执行')
+    detail=s.add_mutually_exclusive_group()
+    detail.add_argument('--case',help='显式查看当前干净提交的单项本机草稿，内容未经执行')
+    detail.add_argument('--drafts',action='store_true',help='仅限当前实施批次，按风险一次读取已核对来源的本机草稿，不执行改动')
     command('verify','重新计算回执文件摘要，不代表产品验收通过').add_argument('name',nargs='?')
     command('board','原子更新离线看板')
     s=command('decisions','只列当前异常、旧版复核和待补平台，不显示模型原文')
@@ -202,7 +204,7 @@ def main(args=None):
     if a.action=='show':display(inspect_task(a.task));return 0
     if a.action=='proposals':
         from proposal_inbox import inspect_batch
-        display(inspect_batch(a.name,a.case))
+        display(inspect_batch(a.name,a.case,drafts=a.drafts))
         return 0
     if a.action=='decisions':
         from decisions import inbox,preflight_reviews
