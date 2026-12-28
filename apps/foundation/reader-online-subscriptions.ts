@@ -129,6 +129,13 @@ function previousSettlement(state: OnlineSubscriptionState | undefined, prior: O
   return state?.settledBeforeIdle?.get(prior.sourceId);
 }
 
+function rejection(before: OnlineSubscriptionSource | undefined, source: OnlineSubscriptionSource): OnlineSubscriptionSource | undefined {
+  if ((source.refresh === "failed" || source.refresh === "cancelled")
+    && before?.url === source.url && before.refresh === "refreshing" && before.requestId === source.requestId) {
+    return { ...before, refresh: source.refresh };
+  }
+}
+
 function mergeReviewedSubscriptions(
   previous: OnlineSubscriptionState | undefined,
   input: unknown,
@@ -154,13 +161,6 @@ function mergeReviewedSubscriptions(
       if (settled) result.set(source.sourceId, settled);
     }
     return result;
-  }
-  function rejection(source: OnlineSubscriptionSource): OnlineSubscriptionSource | undefined {
-    const before = previousSources.get(source.sourceId);
-    if ((source.refresh === "failed" || source.refresh === "cancelled")
-      && before?.url === source.url && before.refresh === "refreshing" && before.requestId === source.requestId) {
-      return { ...before, refresh: source.refresh };
-    }
   }
   function currentReview(source: OnlineSubscriptionSource) {
     const review = reviews?.get(source.sourceId);
@@ -191,7 +191,7 @@ function mergeReviewedSubscriptions(
     // Keep the previous content and registration. A matching rejection must
     // settle the row too, or replayed progress can rebind the same request.
     for (const source of current.sources) {
-      const ended = rejection(source);
+      const ended = rejection(previousSources.get(source.sourceId), source);
       if (ended) previousSources.set(source.sourceId, ended);
     }
     const sources = [...previousSources.values()];
@@ -214,7 +214,7 @@ function mergeReviewedSubscriptions(
       if (retiredIds?.has(review.requestId) || lastSettled(source) === review.requestId) {
         // A stale review can accompany the retry's own terminal result.
         // Only a replay of the older progress should leave the retry active.
-        const ended = rejection(source);
+        const ended = rejection(previousSources.get(source.sourceId), source);
         if (ended) return ended;
         const active = previous?.reviewRequests?.get(source.sourceId);
         if (active?.url === source.url && active.requestId !== review.requestId && !retiredIds?.has(active.requestId)) {
@@ -274,14 +274,17 @@ export function mergeOnlineSubscriptions(
   });
   if (!previous) return current;
   if (!isRecord(input) || !Array.isArray(input.sources) || input.sources.length !== current.sources.length) {
-    // A broken peer cannot grant access or supply content. An unambiguous
-    // withdrawal for the same registration still ends its pending request.
+    // A broken peer cannot grant access or supply content. A matching
+    // terminal failure still settles the request, independently of revocation.
     const settledBeforeIdle = new Map(previous.settledBeforeIdle);
     for (const source of current.sources) {
       const before = sources.get(source.sourceId);
-      if (source.authorization !== "unauthorized" || before?.url !== source.url) continue;
-      sources.set(source.sourceId, { ...before, authorization: "unauthorized", reviewId: null });
-      if (before.requestId) settledBeforeIdle.set(source.sourceId, before.requestId);
+      if (before?.url !== source.url) continue;
+      const ended = rejection(before, source);
+      if (source.authorization === "unauthorized") {
+        sources.set(source.sourceId, { ...(ended ?? before), authorization: "unauthorized", reviewId: null });
+        if (before.requestId) settledBeforeIdle.set(source.sourceId, before.requestId);
+      } else if (ended) sources.set(source.sourceId, ended);
     }
     return { available: false, sources: [...sources.values()], settledBeforeIdle };
   }

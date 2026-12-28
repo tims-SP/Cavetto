@@ -284,6 +284,22 @@ for (const denied of [withdrawn, legacy(live, a), legacyGap(a)]) {
 }
 for (const refresh of ["failed", "cancelled"] as const) {
   const terminal = {...success(legacyRequest, 2, "Uncommitted"), refresh};
+  const ended = legacyGap(terminal);
+  assert.equal(ended.available, false);
+  assert.equal(ended.sources[0]?.refresh, refresh);
+  assert.deepEqual(contents(ended), contents(live));
+  const replayed = legacy(legacy(ended, legacyRequest), success(legacyRequest, 3, "Late bytes"));
+  assert.equal(replayed.sources[0]?.refresh, refresh);
+  assert.deepEqual(contents(replayed), contents(live));
+  const retry = active(legacyRequest, "retry-after-gap");
+  const settled = legacy(legacy(replayed, retry), success(retry, 3, "New response"));
+  assert.equal(settled.sources[0]?.articles[0]?.pages[0], "New response");
+  const revoked = legacyGap({...terminal, authorization: "unauthorized"});
+  assert.equal(revoked.sources[0]?.authorization, "unauthorized");
+  assert.equal(revoked.sources[0]?.refresh, refresh);
+  for (const foreign of [{...terminal, url: replacement.url}, {...terminal, requestId: "other"}]) {
+    assert.deepEqual(legacyGap(foreign).sources, live.sources);
+  }
   const late = legacy(withdrawn, terminal);
   assert.equal(late.sources[0]?.authorization, "unauthorized");
   assert.equal(late.sources[0]?.refresh, refresh);

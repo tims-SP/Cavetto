@@ -11,6 +11,18 @@ type ArticleId = (index: number) => string;
 export function checkManualPaging(id: ArticleId, document: BoardDocument, context: BoardListContext) {
   const browse = new BoardList();
   let doc: BoardDocument = {version: 2, entries: document.entries.slice(0, 12)};
+  const traversal = new BoardList();
+  const step = (intent: BoardListIntent) => traversal.project(doc, {
+    context: {...context, articles: [0, 3, 9].map(index => ({id: id(index), title: id(index)}))}, intent,
+  }, "readable");
+  const first = step({kind: "refresh", focus: id(0)});
+  const last = step({kind: "move_readable", cursor: first.cursor, sequence: 1, delta: -1});
+  assert.equal(last.selected?.id, id(9), "backward wraps past unreadable entries");
+  assert.equal(last.offset, 8);
+  const middle = step({kind: "move_readable", cursor: last.cursor, sequence: 2, delta: -1});
+  assert.equal(middle.selected?.id, id(3));
+  assert.equal(middle.offset, 0);
+  assert.equal(step({kind: "move_readable", cursor: middle.cursor, sequence: 3, delta: 1}).selected?.id, id(9));
   const show = (intent: BoardListIntent, readable = true) => {
     const articles = readable ? doc.entries.map(entry => ({id: entry.id, title: entry.id})) : [];
     return browse.project(doc, {context: {...context, articles}, intent}, "browse");

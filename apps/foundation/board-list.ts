@@ -186,7 +186,7 @@ export class BoardList {
           const position=Math.max(0,ids.indexOf(this.selected ?? ""));
           if (intent.kind === "move_readable") {
             for (let step=1;step<rows.length;step++) {
-              const candidate=rows[(position+step+rows.length)%rows.length];
+              const candidate=rows[(position+intent.delta*step+rows.length)%rows.length];
               if (candidate?.canRead) {this.selected=candidate.id;break;}
             }
           } else this.selected=ids.length ? ids[(position+intent.delta+ids.length)%ids.length] : undefined;
