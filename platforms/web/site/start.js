@@ -28,21 +28,25 @@ function fail(message) {
   retry.removeAttribute("hidden");
 }
 
-async function cacheApplication() {
+/** @param {AbortSignal} signal */
+async function cacheApplication(signal) {
   if (!navigator.serviceWorker) throw new Error("Offline storage unavailable");
   // Registration can stall independently of activation. Neither phase may
   // permanently hold the online workspace behind offline setup.
   /** @type {ServiceWorkerRegistration} */
   const registration = await new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error("Offline registration timed out")), 8000);
-    navigator.serviceWorker.register("/offline.js", {updateViaCache:"none"}).then(value => {
+    const cancel = () => {
       clearTimeout(timeout);
-      resolve(value);
-    }, error => {
+      reject(signal.reason);
+    };
+    signal.addEventListener("abort", cancel, {once:true});
+    navigator.serviceWorker.register("/offline.js", {updateViaCache:"none"}).then(resolve, reject).finally(() => {
       clearTimeout(timeout);
-      reject(error);
+      signal.removeEventListener("abort", cancel);
     });
   });
+  signal.throwIfAborted();
   // An update can start after register() resolves, or already be waiting
   // after a refresh. Keep the current generation until the last tab closes.
   /** @type {ServiceWorker | undefined} */
@@ -52,6 +56,10 @@ async function cacheApplication() {
     if (!worker || worker === watched) return;
     watched = worker;
     const changed = () => {
+      if (worker !== watched) {
+        worker.removeEventListener("statechange", changed);
+        return;
+      }
       if (worker.state === "installed") {
         if (registration.active) warn("Update ready. Close all Cavetto tabs and reopen to use it.");
       } else if (worker.state === "redundant") {
@@ -60,10 +68,10 @@ async function cacheApplication() {
       } else return;
       worker.removeEventListener("statechange", changed);
     };
-    worker.addEventListener("statechange", changed);
+    worker.addEventListener("statechange", changed, {signal});
     changed();
   }
-  registration.addEventListener("updatefound", watch);
+  registration.addEventListener("updatefound", watch, {signal});
   watch();
   // A first-load Firefox worker must finish activation before the workspace
   // starts dedicated workers that can block in Atomics.wait. An activated
@@ -72,12 +80,14 @@ async function cacheApplication() {
     /** @type {ServiceWorker | undefined} */
     let current;
     let finished = false;
+    const cancel = () => finish();
     const timeout = setTimeout(() => finish(new Error("Offline activation timed out")), 8000);
     /** @param {Error=} error */
     function finish(error) {
       if (finished) return;
       finished = true;
       clearTimeout(timeout);
+      signal.removeEventListener("abort", cancel);
       current?.removeEventListener("statechange", changed);
       registration.removeEventListener("updatefound", changed);
       if (error) reject(error);
@@ -94,6 +104,7 @@ async function cacheApplication() {
       else if (current.state === "activated") finish();
       else if (current.state === "redundant") finish(new Error("Offline activation failed"));
     }
+    signal.addEventListener("abort", cancel, {once:true});
     registration.addEventListener("updatefound", changed);
     changed();
   });
@@ -109,20 +120,33 @@ async function start() {
     fail("This browser needs Web Locks and private site storage. Allow site data and try again.");
     return;
   }
+  // A page can enter the back/forward cache while waiting for the lock,
+  // offline setup or the module. Remember that event before starting any work.
+  const lifetime = new AbortController();
+  const {signal} = lifetime;
+  const hidden = new Promise(resolve => window.addEventListener("pagehide", () => {
+    lifetime.abort();
+    resolve(undefined);
+  }, {once:true}));
   // Foundation coordinates individual file saves. Keep its in-memory indexes
   // single-writer too, including while a tab is hidden or in the background.
   await navigator.locks.request("cavetto-web-workspace", {ifAvailable:true}, async lock => {
+    if (signal.aborted) return;
     if (!lock) {
       fail("Cavetto is open in another tab. Close that tab before opening this workspace here.");
       return;
     }
-    await cacheApplication().catch(() => warn("Offline use is unavailable. Stay online to reopen Cavetto."));
-    const {launch} = await import("./application.js");
-    await launch(warn, fail);
+    await cacheApplication(signal).catch(() => {
+      if (!signal.aborted) warn("Offline use is unavailable. Stay online to reopen Cavetto.");
+    });
+    if (signal.aborted) return;
+    const application = await Promise.race([import("./application.js"), hidden]);
+    if (!application || signal.aborted) return;
+    // Never release the single-writer lock in the middle of launch.
+    await application.launch(warn, fail);
+    if (signal.aborted) return;
     startup.setAttribute("hidden", "");
-    // The browser drops this lock when it destroys the document. A restored
-    // back/forward-cache page must never resume from stale private indexes.
-    await new Promise(resolve => window.addEventListener("pagehide", resolve, {once:true}));
+    await hidden;
   });
 }
 

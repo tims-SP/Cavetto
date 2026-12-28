@@ -421,13 +421,13 @@ function hasPendingTelemetry() {
 }
 
 function flushTelemetrySoon() {
-  if (telemetryTimer) return;
+  if (!controllerId || telemetryTimer) return;
   telemetryTimer = setTimeout(async () => {
     telemetryTimer = null;
     try {
       await pushTelemetryNow();
     } catch (error) {
-      showHostErrorBanner("Web Preview could not synchronize with the host. " + error.message);
+      if (controllerId) showHostErrorBanner("Web Preview could not synchronize with the host. " + error.message);
     }
   }, Math.max(30, retryDelay));
 }
@@ -1165,13 +1165,14 @@ async function refreshPreviewInspector() {
   }
 }
 
-async function populateDynamicBundles() {
+async function populateDynamicBundles(signal) {
   const sel = document.getElementById("cavetto-hud-bundle");
   if (!sel) return;
   try {
-    const r = await fetch("/bridge/bundles");
+    const r = await fetch("/bridge/bundles", {signal});
     if (!r.ok) return;
     const info = await r.json();
+    if (signal.aborted) return;
     const list = info.bundles || [];
     sel.innerHTML = "";
     for (const item of list) {
@@ -1193,7 +1194,7 @@ async function populateDynamicBundles() {
       return listed;
     }
   } catch (err) {
-    console.warn("populateDynamicBundles failed:", err);
+    if (!signal.aborted) console.warn("populateDynamicBundles failed:", err);
   }
 }
 
@@ -1502,7 +1503,7 @@ function handleCapabilityCallFromWorker(reqJson) {
     });
 }
 
-function bootWorker(bundleUrl, candidate, deadline) {
+function bootWorker(bundleUrl, candidate, deadline, signal) {
   if (!window.crossOriginIsolated || typeof SharedArrayBuffer !== "function") {
     const msg = "CrossOriginIsolated + SharedArrayBuffer required (COOP/COEP headers missing)";
     showHostErrorBanner(msg);
@@ -1513,6 +1514,7 @@ function bootWorker(bundleUrl, candidate, deadline) {
   ctrlI32 = new Int32Array(sharedBuffer, 0, 8);
   sharedU8 = new Uint8Array(sharedBuffer);
   runtimeWorker = new SpiderMonkeyWorker((batches, reset) => {
+    signal.throwIfAborted();
     if (!workerReady && deadline != null && performance.now() > deadline) {
       throw new Error("Preview initialization timed out");
     }
@@ -1521,6 +1523,7 @@ function bootWorker(bundleUrl, candidate, deadline) {
     supported:Array.isArray(frameSnapshot().mediaSlots),
     captions:runeHost.CavettoCaptions,
     report(info) {
+      if (signal.aborted) return;
       latestBrowserReports.videoPlayback = info;
       dirtyBrowserReports = true;
     },
@@ -1529,7 +1532,12 @@ function bootWorker(bundleUrl, candidate, deadline) {
 
   return new Promise((resolveReady, rejectReady) => {
     let settledReady = false;
+    signal.addEventListener("abort", () => {
+      workerReady = false;
+      rejectReady(signal.reason);
+    }, {once:true});
     runtimeWorker.onerror = (err) => {
+      if (signal.aborted) return;
       const msg = settledReady
         ? err?.message || "Runtime Worker crashed"
         : "Could not start the SpiderMonkey Worker. Check the local preview host and application bundle." +
@@ -1542,6 +1550,7 @@ function bootWorker(bundleUrl, candidate, deadline) {
     };
 
     runtimeWorker.onmessage = (ev) => {
+      if (signal.aborted) return;
       const msg = ev.data || {};
       if (msg.type === "ready") {
         workerReady = true;
@@ -1759,10 +1768,19 @@ async function runGatewayAndCapabilityChecks(payload = {}) {
   return report;
 }
 
-function waitForPaintedFrame(minFrameSeq, requireBounds = true, timeoutMs = 1500, minRev = 0, generation, accept) {
+function waitForPaintedFrame(minFrameSeq, requireBounds = true, timeoutMs = 1500, minRev = 0, generation, accept, signal) {
   const deadline = performance.now() + timeoutMs;
   return new Promise((resolve, reject) => {
     let reason = "no new frame";
+    function clear() {
+      clearTimeout(timer);
+      frameWaiters.delete(inspect);
+      signal?.removeEventListener("abort", cancel);
+    }
+    function cancel() {
+      clear();
+      reject(signal.reason);
+    }
     function inspect() {
       if (latestFrameSeq <= minFrameSeq) return;
       if (latestPaintedRev < minRev) {
@@ -1792,17 +1810,17 @@ function waitForPaintedFrame(minFrameSeq, requireBounds = true, timeoutMs = 1500
       } catch (error) {
         reject(error);
       }
-      clearTimeout(timer);
-      frameWaiters.delete(inspect);
+      clear();
     }
     const timer = setTimeout(() => {
-      frameWaiters.delete(inspect);
+      clear();
       const unchanged = accept && (reason === "no new frame" || reason === "viewport offset unchanged");
       reject(Error((unchanged ? "NODE_NOT_ACTIONABLE: wheel did not move a visible viewport. " : "") +
         "Timed out waiting for Rune to paint revision " + minRev +
         " (" + reason + ", budget " + timeoutMs + "ms, last painted " + latestPaintedRev +
         ", frame " + latestFrameSeq + ", previous " + minFrameSeq + ")"));
     }, timeoutMs);
+    signal?.addEventListener("abort", cancel, {once:true});
     frameWaiters.add(inspect);
     // The draw can precede the Worker response that supplies its revision.
     inspect();
@@ -2372,7 +2390,7 @@ async function handleBridgeCommand(cmd) {
   }
 }
 
-function startMemoryReporting() {
+function startMemoryReporting(signal) {
   // Requires cross-origin isolation (COOP/COEP), which the Web Preview always sets.
   if (typeof performance.measureUserAgentSpecificMemory !== "function") {
     latestBrowserReports.uaMemoryUnavailable = "measureUserAgentSpecificMemory_unavailable";
@@ -2400,6 +2418,7 @@ function startMemoryReporting() {
       performance
         .measureUserAgentSpecificMemory()
         .then((m) => {
+          if (signal.aborted) return;
           latestBrowserReports.uaMemoryBytes = m.bytes;
           latestBrowserReports.uaMemoryBreakdown = (m.breakdown || []).map((b) => ({
             types: b.types,
@@ -2411,6 +2430,7 @@ function startMemoryReporting() {
           flushTelemetrySoon();
         })
         .catch((e) => {
+          if (signal.aborted) return;
           latestBrowserReports.uaMemoryUnavailable = String((e && e.message) || e);
           dirtyBrowserReports = true;
           flushTelemetrySoon();
@@ -2424,15 +2444,16 @@ function startMemoryReporting() {
     }
   };
   sample();
-  setInterval(sample, 2000);
+  const timer = setInterval(sample, 2000);
+  signal.addEventListener("abort", () => clearInterval(timer), {once:true});
 }
 
 // An SDK source read stages a generation. Only overlap the read for an
 // ordinary debug bundle explicitly listed by this Preview host.
-async function preloadDebugSource(preparing, signal) {
+async function preloadDebugSource(preparing, signal, lifetime) {
   // The optional menu must not hold up a ready engine.
-  const listed = await Promise.race([populateDynamicBundles(), preparing.then(() => false)]);
-  if (!listed) return;
+  const listed = await Promise.race([populateDynamicBundles(lifetime), preparing.then(() => false)]);
+  if (!listed || signal.aborted) return;
   try {
     const response = await previewRequest(sourceUrl(bundleUrl), {cache:"no-store", signal});
     const candidate = await response.json();
@@ -2443,12 +2464,13 @@ async function preloadDebugSource(preparing, signal) {
   }
 }
 
-async function main() {
+async function main(lifetime = new AbortController().signal) {
   const connecting = performance.now();
   startupStatus.textContent = "Connecting to the local preview host…";
   const initialState = await (await previewRequest("/bridge/state", {
-    cache:"no-store", signal:AbortSignal.timeout(10000),
+    cache:"no-store", signal:AbortSignal.any([lifetime, AbortSignal.timeout(10000)]),
   })).json();
+  lifetime.throwIfAborted();
   bridgeEngine = initialState.engine;
   if (bridgeEngine !== "spidermonkey-worker") throw Error(`Unsupported Web runtime: ${bridgeEngine}`);
   window.__CAVETTO_PREVIEW_GEN__ = "gen-" + initialState.generation;
@@ -2477,31 +2499,33 @@ async function main() {
   // 30 s initialization budget.
   const preparationDeadline = started + 30000;
   const preload = new AbortController();
-  let preparationTimer;
-  const preparationTimeout = new Promise((_, reject) => {
-    preparationTimer = setTimeout(() => {
-      reject(Error("Preparing Web Preview timed out. Check the local preview host and try again."));
-      preload.abort();
-    }, Math.max(0, preparationDeadline - performance.now()));
+  const preparationSignal = AbortSignal.any([lifetime, preload.signal]);
+  const preparationTimer = setTimeout(() => {
+    preload.abort(Error("Preparing Web Preview timed out. Check the local preview host and try again."));
+  }, Math.max(0, preparationDeadline - performance.now()));
+  // Module compilation and the storage probe cannot themselves be aborted.
+  const canceled = new Promise((_, reject) => {
+    preparationSignal.addEventListener("abort", () => reject(preparationSignal.reason), {once:true});
   });
   const [[modulesReady, storage], candidate] = await Promise.race([
-    Promise.all([preparing, preloadDebugSource(preparing, preload.signal)]),
-    preparationTimeout,
+    Promise.all([preparing, preloadDebugSource(preparing, preparationSignal, lifetime)]),
+    canceled,
   ]).finally(() => {
     clearTimeout(preparationTimer);
     preload.abort();
   });
+  lifetime.throwIfAborted();
   latestBrowserReports.db5Probe = storage.probe;
   document.addEventListener("runegpufallback", ({detail}) => {
     latestBrowserReports.gpuFallback = {stage:detail?.stage, reason:detail?.reason};
     updateRenderInfo();
     dirtyBrowserReports = true;
     flushTelemetrySoon();
-  });
+  }, {signal:lifetime});
   window.addEventListener("runepanic", ({detail}) => {
     const message = "Rune failed during " + (detail?.phase || "render") + ". " + (detail?.message || "");
     recordHostError({source:"rune", message, timestampMs:Date.now()});
-  });
+  }, {signal:lifetime});
   // Linux WebKit can present the previous CPU frame after a WebGL2 upload.
   // Its user agent can claim macOS. Keep Rune's 2D uploader on this platform
   // unless the host selected an uploader explicitly. WebGPU is independent.
@@ -2515,7 +2539,8 @@ async function main() {
   startupStatus.textContent = "Opening application workers…";
   const opening = performance.now();
   const deadline = candidate && Math.max(modulesReady, storage.ready) + 30000;
-  const readyMsg = await bootWorker(bundleUrl, candidate, deadline);
+  const readyMsg = await bootWorker(bundleUrl, candidate, deadline, lifetime);
+  lifetime.throwIfAborted();
   const workersReady = performance.now();
   latestBrowserReports.spiderMonkeyProof = readyMsg.proof || null;
   latestBrowserReports.debuggerSupported = Boolean(readyMsg.debuggerSupported);
@@ -2528,30 +2553,33 @@ async function main() {
   };
 
   startupStatus.textContent = "Drawing the first frame…";
-  await waitForPaintedFrame(0, true, 10000, readyMsg.proof.revision);
+  await waitForPaintedFrame(0, true, 10000, readyMsg.proof.revision, undefined, undefined, lifetime);
+  lifetime.throwIfAborted();
   latestBrowserReports.spiderMonkeyBoot.waitForPaintMs = performance.now() - workersReady;
   previewHud.inert = false;
   latestBrowserReports.workerBooted = true;
   latestBrowserReports.firstInteractiveMs = Math.round(performance.now() * 1000) / 1000;
-  startMemoryReporting();
+  startMemoryReporting(lifetime);
   dirtyBrowserReports = true;
   updatePreviewHud();
   try {
     await pushTelemetryNow();
   } catch (error) {
     // The pending delivery owns a retry. Keep polling and surface the fault.
+    if (lifetime.aborted) return;
     showHostErrorBanner("Initial frame was not acknowledged. " + error.message);
   }
 
   // Non-blocking poll loop: debug commands (pause, stack, step, continue) arrive
   // and settle even while another Worker command is blocked at a breakpoint.
   let pollFailures = 0;
-  while (controllerId) {
+  while (controllerId && !lifetime.aborted) {
     try {
-      const r = await controllerRequest("/bridge/poll", {signal:AbortSignal.timeout(5000)});
+      const r = await controllerRequest("/bridge/poll", {signal:AbortSignal.any([lifetime, AbortSignal.timeout(5000)])});
       pollFailures = 0;
       if (r.ok) {
         const msg = await r.json();
+        if (lifetime.aborted) return;
         expectedRecordingCaptureId = msg.recordingCaptureId ?? null;
         if (recordingCapture && recordingCapture.id !== expectedRecordingCaptureId) {
           failRecordingCapture(recordingCapture, "recording_capture_revoked");
@@ -2562,6 +2590,7 @@ async function main() {
         }
       }
     } catch (error) {
+      if (lifetime.aborted) return;
       pollFailures++;
       expectedRecordingCaptureId = null;
       failRecordingCapture(recordingCapture, "recording_host_disconnected");
@@ -2572,10 +2601,11 @@ async function main() {
   }
 }
 
-async function launchPreview(onFailure) {
+async function launchPreview(onFailure, lifetime) {
   try {
-    await main();
+    await main(lifetime);
   } catch (error) {
+    if (lifetime?.aborted) return;
     const detail = String(error?.message || error).slice(0, 1024);
     const message = latestBrowserReports.pageBootId
       ? detail
@@ -2610,6 +2640,7 @@ async function launchPreview(onFailure) {
 
 const BUSY_MESSAGE = "Web Preview is already active in another tab. Close it and refresh this page.";
 let controllerId;
+let previewActive = false;
 
 function controllerRequest(path, options) {
   if (!controllerId) throw Error("Preview controller closed");
@@ -2633,9 +2664,8 @@ async function ownPreview(onFailure) {
     if (leaving && (networkError || error.name === "AbortError")) return;
     throw error;
   }
-  window.addEventListener("pagehide", release, {once:true});
-  const connecting = setTimeout(() => lifetime.abort(), 10000);
-  try {
+  async function connect() {
+    const connecting = setTimeout(() => lifetime.abort(), 10000);
     const response = await previewRequest("/bridge/controller", {
       cache:"no-store", signal:lifetime.signal,
     }).catch(controllerFailure).catch(error => {
@@ -2650,9 +2680,27 @@ async function ownPreview(onFailure) {
       () => { throw Error("Preview controller closed"); },
       controllerFailure,
     );
-    await Promise.race([launchPreview(onFailure), disconnected]);
+    try {
+      await Promise.race([launchPreview(onFailure, lifetime.signal), disconnected]);
+    } finally {
+      // Retire this controller before the Web Lock callback returns. The
+      // browser can take another turn to finish releasing the lock.
+      controllerId = undefined;
+      clearTimeout(telemetryTimer);
+      telemetryTimer = null;
+      lifetime.abort();
+    }
+  }
+  // A delayed Web Lock grant must not start a page that has already left.
+  window.addEventListener("pagehide", release, {once:true});
+  try {
+    if (!navigator.locks) return await connect();
+    await navigator.locks.request("cavetto-preview-page", {ifAvailable:true}, lock => {
+      if (leaving) return;
+      if (!lock) throw Error(BUSY_MESSAGE);
+      return connect();
+    });
   } finally {
-    controllerId = undefined;
     window.removeEventListener("pagehide", release);
     lifetime.abort();
   }
@@ -2661,6 +2709,8 @@ async function ownPreview(onFailure) {
 // Web Locks also catch contention before connecting. The bridge arbitrates
 // across browser profiles and on browsers without Web Locks.
 export async function startPreview(onFailure) {
+  // Reject reentry before touching the current owner's callbacks or state.
+  if (previewActive) throw Error(BUSY_MESSAGE);
   // Other hosts can import the drop adapter without replacing their input sink.
   window.cavettoWebFetch = cavettoWebFetch;
   window.__cavettoCapabilityCall = previewCapabilityCall;
@@ -2675,14 +2725,13 @@ export async function startPreview(onFailure) {
   window.addEventListener("pageshow", event => {
     if (event.persisted) location.reload();
   });
+  previewActive = true;
   try {
-    if (!navigator.locks) return await ownPreview(onFailure);
-    await navigator.locks.request("cavetto-preview-page", {ifAvailable:true}, lock => {
-      if (!lock) throw Error(BUSY_MESSAGE);
-      return ownPreview(onFailure);
-    });
+    await ownPreview(onFailure);
   } catch (error) {
     startupFailed = true;
     throw error;
+  } finally {
+    previewActive = false;
   }
 }

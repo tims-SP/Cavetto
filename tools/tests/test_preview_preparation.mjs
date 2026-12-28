@@ -95,3 +95,186 @@ for (const alreadyRecorded of [true, false]) {
     assert.deepEqual(events, ["retry", "send", "release"]);
   });
 }
+
+// Keep the controller, Worker callbacks and frame waiter real. The browser can
+// still deliver a queued reply after aborting the fetch or leaving the page.
+const entry = runtime.indexOf("export async function startPreview(", launchEnd);
+assert.ok(entry > launchEnd);
+function section(first, next) {
+  const from = runtime.indexOf(first);
+  const to = runtime.indexOf(next, from);
+  assert.ok(from >= 0 && to > from, first);
+  return runtime.slice(from, to);
+}
+const owner = new vm.Script([
+  section("function recordHostError(", "function escapeHtml("),
+  section("function flushTelemetrySoon(", "function prepareTelemetry("),
+  section("function bootWorker(", "async function runGatewayAndCapabilityChecks("),
+  section("function waitForPaintedFrame(", "function checkedInputScene("),
+  runtime.slice(start, entry), runtime.slice(entry + "export ".length),
+].join("\n"), { filename: "cavetto-web-runtime.js" });
+
+async function openPreview(pause, locks) {
+  const connection = Promise.withResolvers();
+  const pending = Promise.withResolvers();
+  const events = [], timers = new Set(), reports = [];
+  const noop = () => {};
+  const window = Object.assign(new EventTarget(), { crossOriginIsolated: true });
+  const frameWaiters = new Set();
+  const ready = () => context.runtimeWorker.onmessage({ data: { type: "ready", proof: { revision: 1 } } });
+  const paint = () => {
+    context.latestFrameSeq = context.latestPaintedRev = 1;
+    for (const inspect of frameWaiters) inspect();
+  };
+  const response = (phase, value) => ({
+    ok: true, json() { events.push(phase); return phase === pause ? pending.promise.then(() => value) : value; },
+  });
+  const context = {
+    window, document: new EventTarget(), navigator: { platform: "Linux", locks }, AbortController, AbortSignal, Headers,
+    cavettoWebFetch: noop, previewCapabilityCall: noop, trackFileGestures: noop,
+    previewHostOnEvents: noop, previewHostOnCapture: noop, previewHostOnFrame: noop,
+    performance: { now: () => 0 }, crypto: { randomUUID: () => "page" },
+    startupStatus: {}, previewHud: { inert: true }, startupFailed: false,
+    latestBrowserReports: { crossOriginIsolated: true, sharedArrayBuffer: true },
+    latestFrameSeq: 0, latestPaintedRev: 0, latestFrameAt: 0, frameWaiters, telemetrySequence: 0,
+    workerReady: false, runeHost: {}, recordingCapture: null, bundleUrl: "bundle.js", sourceUrl: path => path,
+    setTimeout(fn) { timers.add(fn); return fn; }, clearTimeout(fn) { timers.delete(fn); },
+    async previewRequest(url, options) {
+      if (url === "/bridge/controller") {
+        if (context.connected) throw Object.assign(Error("Already active"), { status: 409 });
+        context.connected = true;
+        options.signal.addEventListener("abort", () => connection.reject(options.signal.reason), { once: true });
+        return { headers: new Headers({ "X-Cavetto-Controller": "owner" }), text: () => connection.promise };
+      }
+      if (url === "/bridge/state") return response("state", { engine: "spidermonkey-worker", generation: 1 });
+      if (url === "bundle.js") {
+        context.sourceSignal = options.signal;
+        return response("source", { source: "bundle" });
+      }
+      assert.equal(options.headers.get("X-Cavetto-Controller"), "owner");
+      if (url === "/bridge/poll") return response("poll", { watchFailure: "stale" });
+      assert.equal(url, "/bridge/telemetry");
+      reports.push(JSON.parse(options.body));
+    },
+    initWasm: () => pause === "module" ? pending.promise : Promise.resolve(),
+    prepareEngine: async () => {}, probeDb5Storage: async () => {}, populateDynamicBundles: async () => true,
+    cavetto_web_start() { events.push("host"); }, initPreviewHud: noop,
+    frameSnapshot: () => ({ frameSeq: 1, sceneRevision: 1, boundsByNode: { root: {} } }),
+    SpiderMonkeyWorker: class {
+      postMessage() {
+        events.push("worker");
+        if (pause !== "worker") ready();
+        if (pause === "poll") paint();
+      }
+    },
+    showHostErrorBanner: noop, allHostErrors: [], pendingHostErrors: [], telemetryTimer: null, retryDelay: 0,
+    startMemoryReporting() { events.push("interactive"); },
+    updatePreviewHud: noop, pushTelemetryNow: noop, updateWatchFeedback() { events.push("feedback"); },
+    sleep: () => new Promise(() => {}),
+  };
+  owner.runInNewContext(context);
+  const running = context.startPreview(() => events.push("retry"));
+  await turn();
+  return { context, pending, connection, running, events, timers, reports, ready, paint };
+}
+
+for (const phase of ["state", "source", "worker", "paint", "poll"]) {
+  test(`Preview drops late ${phase} results after its controller closes`, async () => {
+    const { context, pending, connection, running, events, timers, ready, paint } = await openPreview(phase);
+    if (phase === "paint") assert.equal(context.frameWaiters.size, 1);
+    else assert.equal(events.at(-1), phase);
+    const before = events.slice();
+    connection.resolve();
+    await assert.rejects(running, /Preview controller closed/);
+    if (phase === "worker") {
+      ready();
+      context.runtimeWorker.onerror(new Error("late failure"));
+    }
+    if (phase === "paint") paint();
+    pending.resolve();
+    await turn();
+    assert.deepEqual(events, before);
+    assert.deepEqual(context.pendingHostErrors, []);
+    assert.equal(timers.size, 0);
+    assert.equal(context.frameWaiters.size, 0);
+    if (phase === "worker") assert.equal(context.workerReady, false);
+    if (phase === "source") assert.equal(context.sourceSignal.aborted, true);
+    if (phase !== "poll") assert.equal(context.previewHud.inert, true);
+  });
+}
+
+test("pagehide cancels source preparation without offering retry for a late failure", async () => {
+  const { context, pending, running, events, timers, reports } = await openPreview("source");
+  context.window.dispatchEvent(new Event("pagehide"));
+  await running;
+  pending.reject(new Error("late source failure"));
+  await turn();
+  assert.deepEqual(events, ["state", "source"]);
+  assert.deepEqual(reports, []);
+  assert.equal(context.sourceSignal.aborted, true);
+  assert.equal(timers.size, 0);
+});
+
+test("a live module failure reports once under its controller and aborts preparation", async () => {
+  const { context, pending, running, events, timers, reports } = await openPreview("module");
+  pending.reject(new Error("broken module"));
+  await assert.rejects(running, /Could not initialize Rune WebAssembly/);
+  assert.deepEqual(events, ["state", "source", "retry"]);
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].hostErrors.length, 1);
+  assert.match(reports[0].hostErrors[0].message, /Could not initialize Rune WebAssembly/);
+  assert.equal(context.sourceSignal.aborted, true);
+  assert.equal(timers.size, 0);
+});
+
+test("a reported startup error cannot queue telemetry retries after releasing the controller", async () => {
+  const { context, running, reports, timers } = await openPreview("worker");
+  context.runtimeWorker.onerror(new Error("worker failed"));
+  assert.equal(timers.size, 1);
+  await assert.rejects(running, /worker failed/);
+  assert.equal(reports.length, 1);
+  assert.match(reports[0].hostErrors[0].message, /worker failed/);
+  assert.equal(timers.size, 0);
+  context.flushTelemetrySoon();
+  assert.equal(timers.size, 0);
+});
+
+test("a second Preview start cannot retire the current controller", async () => {
+  const { context, pending, running, events, reports } = await openPreview("module");
+  await assert.rejects(context.startPreview(), /already active/i);
+  assert.equal(context.startupFailed, false);
+  pending.reject(new Error("broken module"));
+  await assert.rejects(running, /Could not initialize Rune WebAssembly/);
+  assert.deepEqual(events, ["state", "source", "retry"]);
+  assert.equal(reports.length, 1);
+});
+
+test("a late Web Lock grant cannot open a departed Preview", async () => {
+  const grant = Promise.withResolvers();
+  const { context, running, events } = await openPreview("lock", {
+    async request(_key, _options, run) { await grant.promise; return run({}); },
+  });
+  context.window.dispatchEvent(new Event("pagehide"));
+  grant.resolve();
+  await turn();
+  assert.deepEqual(events, []);
+  assert.ok(!context.connected);
+  await running;
+});
+
+test("controller loss cancels preparation before the browser finishes releasing its lock", async () => {
+  const release = Promise.withResolvers();
+  const { connection, pending, running, events } = await openPreview("source", {
+    async request(_key, _options, run) {
+      try { return await run({}); }
+      finally { await release.promise; }
+    },
+  });
+  connection.resolve();
+  await turn();
+  pending.resolve();
+  await turn();
+  release.resolve();
+  await assert.rejects(running, /Preview controller closed/);
+  assert.deepEqual(events, ["state", "source"]);
+});

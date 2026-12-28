@@ -21,15 +21,15 @@ async function boot(options={}) {
   const registration = new EventTarget();
   Object.assign(registration, {active:options.active ?? null, installing:options.installing ?? null, waiting:options.waiting ?? null});
   const window = new EventTarget();
-  let timerId=0;
-  const navigator={locks:{request:async(_name,_options,run)=>run({})},storage:{getDirectory(){}}};
+  let timerId=0, released=false;
+  const navigator={locks:{request:async(_name,_options,run)=>{try {await run({});} finally {released=true;}}},storage:{getDirectory(){}}};
   if(!options.missingServiceWorker) navigator.serviceWorker={
     controller:null,
     async register() {events.push("register"); if(options.registrationFails) throw Error("offline install failed"); if(options.registrationNever) return new Promise(()=>{}); return registration;}
   };
   const identity={};
   const context=vm.createContext({
-    console, HTMLElement:Element, navigator, window, self:identity, top:identity,
+    console, HTMLElement:Element, navigator, window, AbortController, self:identity, top:identity,
     isSecureContext:true,crossOriginIsolated:true,SharedArrayBuffer,
     WebAssembly:{compileStreaming(){}},location:{reload(){events.push("reload");}},
     document:{querySelector(selector){if(!elements.has(selector))elements.set(selector,new Element());return elements.get(selector);}},
@@ -37,13 +37,13 @@ async function boot(options={}) {
     clearTimeout(id){timers.delete(id);}
   });
   const application=new vm.SyntheticModule(["launch"],function(){
-    this.setExport("launch",async()=>{events.push("launch");});
+    this.setExport("launch",async()=>{events.push("launch");await options.launch;});
   },{context});
   await application.link(()=>{});await application.evaluate();
   const entry=new vm.SourceTextModule(source,{context,identifier:"start.js",
-    importModuleDynamically:async specifier=>{assert.equal(specifier,"./application.js");return application;}});
+    importModuleDynamically:async specifier=>{assert.equal(specifier,"./application.js");await options.load;return application;}});
   await entry.link(()=>{throw Error("unexpected static dependency");});await entry.evaluate();await settle();
-  return {events,timers,elements,registration,async advance(worker,state){
+  return {events,timers,elements,registration,window,get released(){return released;},async advance(worker,state){
     if(state==="activating"||state==="activated")registration.active=worker;
     if(state==="activated")registration.installing=null;
     worker.change(state);await settle();
@@ -97,4 +97,39 @@ test("stalled registration also has a bounded fallback",async()=>{
   const state=await boot({registrationNever:true});
   assert.deepEqual(state.events,["register"]);assert.equal(state.timers.size,1);
   await state.expire();assert.deepEqual(state.events,["register","launch"]);
+});
+
+for (const phase of ["registration", "activation", "import", "launch"]) {
+  test(`pagehide during ${phase} retires the workspace and releases its lock`,async()=>{
+    const pending=Promise.withResolvers(), worker=new Worker("installing");
+    const state=await boot({
+      registrationNever:phase==="registration", installing:worker,
+      active:phase==="activation"?null:new Worker("activated"),
+      load:phase==="import"?pending.promise:undefined, launch:phase==="launch"?pending.promise:undefined,
+    });
+    const before=phase==="launch"?["register","launch"]:["register"];
+    assert.deepEqual(state.events,before);
+    assert.equal(state.released,false);
+    state.window.dispatchEvent(new Event("pagehide"));
+    await settle();
+    // Do not admit another writer until an in-flight launch has settled.
+    if(phase==="launch") assert.equal(state.released,false);
+    pending.resolve();
+    if(phase==="activation") await state.advance(worker,"activated");
+    await settle();
+    assert.deepEqual(state.events,before);
+    assert.equal(state.released,true);
+    assert.equal(state.timers.size,0);
+  });
+}
+
+test("a superseded installation cannot overwrite a newer update notice",async()=>{
+  const old=new Worker("installing"), current=new Worker("installing");
+  const state=await boot({active:new Worker("activated"),installing:old});
+  state.registration.installing=current;
+  state.registration.dispatchEvent(new Event("updatefound"));
+  current.change("installed");
+  assert.match(state.elements.get("#notice span").textContent,/Update ready/);
+  old.change("redundant");
+  assert.match(state.elements.get("#notice span").textContent,/Update ready/);
 });
