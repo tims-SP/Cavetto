@@ -41,18 +41,31 @@ class Revision:
 class LeaseWindow:
     """Integrate the recorded holder count, without reconstructing deadlines."""
     def __init__(self):
-        self.first = self.last = None
+        self.start = self.first = self.last = None
+        self.count = 0
         self.gaps = self.area = 0
+        self.model_area = self.other_area = self.model_peak = self.other_peak = 0
+        self.classified = True
         self.ordered = True
         self.attempts = {}
 
-    def observe(self, key, attempt, state, at, held):
+    def observe(self, key, attempt, state, at, held, models=None):
+        if not self.count:
+            self.start = at
+        self.count += 1
         if not valid_time(at) or (self.last is not None and at < self.last):
             self.ordered = False
             return
         if self.first is not None:
             elapsed = at - self.last
             self.area += elapsed * held
+            if models is None:
+                self.classified = False
+            else:
+                self.model_area += elapsed * models
+                self.other_area += elapsed * (held - models)
+                self.model_peak = max(self.model_peak, models)
+                self.other_peak = max(self.other_peak, held - models)
             if not held:
                 self.gaps += elapsed
         if state == 'running' and type(attempt) is int and attempt > 0:
@@ -73,6 +86,13 @@ class LeaseWindow:
                       nodes_per_minute=nodes * 60 / seconds)
         if all(map(valid_time, values.values())):
             return {k: round(v, 2) for k, v in values.items()}
+
+    def by_kind(self):
+        if not self.classified:
+            return None
+        seconds = self.last - self.first
+        return dict(model=dict(peak=self.model_peak, mean_active=round(self.model_area / seconds, 2)),
+                    non_model=dict(peak=self.other_peak, mean_active=round(self.other_area / seconds, 2)))
 
 
 def field(rows):
@@ -132,7 +152,8 @@ def report(db, revision=None, *, runs=()):
     checks = dict(counts=dict(passed=0, skipped=0, failed=0), scenarios=0, checks=0,
                   groups=0, invalid_groups=0, scenarios_per_minute=None)
     leases = dict(active=0, active_by_role=dict.fromkeys((*LEASE_ROLES, 'other'), 0),
-                  expired=0, peak=0, shared_limit=LIMIT, observed=None)
+                  active_by_kind=dict(model=0, non_model=0), expired=0, peak=0, shared_limit=LIMIT,
+                  observed=None, observed_by_kind=None)
     events = dict(count=0, seconds=None)
     data = dict(revision=revision, queue='missing', groups=0, nodes=0, counts=states,
                 attempts=0, retries=0, events=events, leases=leases, regression=checks,
@@ -144,7 +165,9 @@ def report(db, revision=None, *, runs=()):
     groups, unfinished = defaultdict(list), set()
     with snapshot(db, detached=True) as conn:
         data['queue'] = 'empty'
-        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_run'").fetchone():
+        tables = {name for name, in conn.execute("""SELECT name FROM sqlite_master WHERE type='table'
+                                                    AND name IN ('flow_run','flow_lease_kind')""")}
+        if 'flow_run' not in tables:
             if runs:
                 raise Halt(UNKNOWN)
             return data
@@ -182,19 +205,22 @@ def report(db, revision=None, *, runs=()):
                 opinions[role] += 1
         if not groups:
             return data
-        roles, _, expired = lease_activity(scope, now)
+        roles, remote, expired = lease_activity(scope, now)
+        active = sum(roles.values())
         window = LeaseWindow()
-        leases.update(active=sum(roles.values()), active_by_role=roles, expired=expired,
-                      peak=lease_history(scope, observe=window.observe)[0])
-        count, start, end = scope.execute('SELECT count(*), min(at), max(at) FROM event').fetchone()
-        events['count'] = count
-        if window.ordered and valid_time(start) and valid_time(end) and valid_time(end-start):
-            events['seconds'] = end-start
+        leases.update(active=active, active_by_role=roles, expired=expired,
+                      active_by_kind=dict(model=remote, non_model=active-remote),
+                      peak=lease_history(scope, observe=window.observe, tagged='flow_lease_kind' in tables)[0])
+        events['count'] = window.count
+        if window.ordered and window.count and valid_time(window.last - window.start):
+            events['seconds'] = window.last - window.start
 
     data.update(queue='observed', groups=len(groups), nodes=sum(states.values()))
     complete = not unfinished and (not runs or len(groups) == len(runs))
     if complete:
         leases['observed'] = window.result(data['nodes'])
+        if leases['observed']:
+            leases['observed_by_kind'] = window.by_kind()
     data['opinions'].update(total=sum(opinions.values()), independent=sum(opinions[k] for k in INDEPENDENT))
     for run, rows in groups.items():
         if run in unfinished or not {'measure', 'aggregate'} <= {role for role, _ in rows}:
@@ -240,7 +266,16 @@ def render(data):
     if sample:
         lines.append(f"首次领取至末事件 {sample['seconds']:.2f} 秒 · 无租约空档 {sample['gap_seconds']:.2f} 秒"
                      f" · 平均占槽 {sample['mean_active']:.2f} · 每分钟 {sample['nodes_per_minute']} 个节点")
+        split = leases.get('observed_by_kind')
+        if split:
+            lines.append(f"模型租约峰值 {split['model']['peak']}，平均占槽 {split['model']['mean_active']:.2f}"
+                         f" · 非模型租约峰值 {split['non_model']['peak']}，平均占槽 {split['non_model']['mean_active']:.2f}")
+        else:
+            lines.append("领取分类记录不完整，无法拆分历史租约。")
         lines.append("以上仅反映队列记录，无法推算主机空闲时间、CPU 利用率或人时。")
+    current = leases.get('active_by_kind')
+    if current:
+        lines.append(f"当前有效租约 · 模型 {current['model']} · 非模型 {current['non_model']}")
     lines.extend([
         f"{data['groups']} 组 · {data['nodes']} 个节点 · {states}",
         f"尝试 {data['attempts']} 次，含重试 {data['retries']} 次 · {window['count']} 个事件，跨度 {span}",

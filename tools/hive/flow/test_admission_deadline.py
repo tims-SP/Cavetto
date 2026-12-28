@@ -49,6 +49,7 @@ class AdmissionDeadlineTests(unittest.TestCase):
                              {('ready', 0, None)})
             self.assertEqual(c.execute("SELECT count(*) FROM event WHERE state='running'").fetchone()[0],
                              claims)
+            self.assertEqual(c.execute('SELECT count(*) FROM flow_lease_kind').fetchone()[0], claims)
             for table in ['writer', 'flow_deadline', 'flow_probe', 'flow_remote']:
                 self.assertFalse(c.execute('SELECT * FROM ' + table).fetchall(), table)
             self.assertFalse(c.execute('SELECT * FROM flow_offer WHERE expires>?', (self.end,)).fetchall())

@@ -107,6 +107,59 @@ class ThroughputTest(unittest.TestCase):
         args = [arg for run in runs for arg in ('--run', run)]
         return json.loads(self.run_cli('--revision', REV, '--json', *args))
 
+    def test_identical_roles_split_by_actual_claim_and_share_one_window(self):
+        model = self.group(PRIVATE, 'review', 'review')
+        local = Flow(self.db, 'local', REV, OTHER, {'review': Action(lambda _: Result({}))}, window=self.window)
+        local.add([Spec('x', 'review'), Spec('y', 'review')])
+        first, second = model.claim_many(2)
+        self.clock.return_value = 102
+        x = local.claim()
+        self.assertEqual(self.read()['leases']['active_by_kind'], dict(model=2, non_model=1))
+        self.clock.return_value = 103
+        model.finish(first, Result({}))
+        self.clock.return_value = 104
+        y = local.claim()
+        self.clock.return_value = 105
+        model.finish(second, Result({}))
+        self.clock.return_value = 108
+        for claim in (x, y):
+            local.finish(claim, Result({}))
+        with model.transaction() as c:
+            self.assertEqual(c.execute('SELECT count(*) FROM flow_remote').fetchone()[0], 0)
+            self.assertEqual({note for note, in c.execute("SELECT note FROM event WHERE state='running'")}, {'review'})
+        leases = self.read(PRIVATE, 'local', PRIVATE)['leases']
+        self.assertEqual((leases['peak'], leases['observed']['mean_active']), (3, 2.25))
+        self.assertEqual(leases['observed_by_kind'], dict(model=dict(peak=2, mean_active=1),
+                                                         non_model=dict(peak=2, mean_active=1.25)))
+        self.assertEqual(self.read(PRIVATE)['leases']['observed_by_kind']['model'], dict(peak=2, mean_active=1.6))
+        self.assertEqual(self.read('local')['leases']['observed_by_kind']['model'], dict(peak=0, mean_active=0))
+        text = self.run_cli('--revision', REV)
+        self.assertIn('模型租约峰值 2', text)
+        self.assertIn('非模型租约峰值 2', text)
+
+    def test_legacy_or_misaligned_marker_never_infers_history_from_roles(self):
+        old = self.group('old', 'review')
+        claim = old.claim()
+        self.clock.return_value = 102
+        old.finish(claim, Result({}))
+        with old.transaction() as c:
+            c.execute('DROP TABLE IF EXISTS flow_lease_kind')
+        before = self.db.read_bytes()
+        legacy = self.read()['leases']
+        self.assertIsNone(legacy['observed_by_kind'])
+        self.assertEqual(legacy['observed']['mean_active'], 1)
+        self.assertEqual(self.db.read_bytes(), before)
+        new = self.group('new', 'develop')
+        claim = new.claim()
+        self.clock.return_value = 105
+        new.finish(claim, Result({}))
+        self.assertIsNone(self.read()['leases']['observed_by_kind'])
+        self.assertEqual(self.read('new')['leases']['observed_by_kind']['model']['peak'], 1)
+        with new.transaction() as c:
+            c.execute('UPDATE flow_lease_kind SET at=at+1')
+        self.assertIsNone(self.read('new')['leases']['observed_by_kind'])
+        self.assertEqual(self.read('new')['leases']['observed']['mean_active'], 1)
+
     def test_exact_selection_scopes_every_counter_and_hides_names(self):
         self.field()
         one = self.group(PRIVATE, 'review')
@@ -133,6 +186,8 @@ class ThroughputTest(unittest.TestCase):
         self.assertEqual((data['leases']['peak'], data['leases']['active']), (2, 0))
         self.assertEqual(data['leases']['observed'],
                          dict(seconds=9, gap_seconds=5, mean_active=0.67, nodes_per_minute=40))
+        self.assertEqual(data['leases']['observed_by_kind'], dict(model=dict(peak=2, mean_active=0.67),
+                                                                 non_model=dict(peak=1, mean_active=0)))
         self.assertIn('空档', self.run_cli('--revision', REV, '--run', PRIVATE))
         self.assertEqual(self.db.read_bytes(), before)
 
@@ -199,6 +254,7 @@ class ThroughputTest(unittest.TestCase):
         self.assertEqual((report['leases']['peak'], report['retries']), (1, 1))
         self.assertEqual(report['leases']['observed'],
                          dict(seconds=10, gap_seconds=3, mean_active=0.7, nodes_per_minute=6))
+        self.assertEqual(report['leases']['observed_by_kind']['model'], dict(peak=1, mean_active=0.7))
 
     def test_unordered_missing_or_incomplete_events_have_no_window(self):
         self.field()
@@ -212,10 +268,12 @@ class ThroughputTest(unittest.TestCase):
                     c.execute("UPDATE event SET at=? WHERE id='last:n0' AND state='running'", (value,))
                 data = self.read()
                 self.assertIsNone(data['leases']['observed'])
+                self.assertIsNone(data['leases']['observed_by_kind'])
                 self.assertIsNone(data['regression']['scenarios_per_minute'])
         with group.transaction() as c:
             c.execute("DELETE FROM event WHERE id='last:n0' AND state='running'")
         self.assertIsNone(self.read()['leases']['observed'])
+        self.assertIsNone(self.read()['leases']['observed_by_kind'])
 
     def test_no_database_no_creation_and_no_git_expressions(self):
         with patch.object(throughput, 'git', return_value=REV) as git:
@@ -256,6 +314,8 @@ class ThroughputTest(unittest.TestCase):
         data = self.read()
         self.assertEqual(data['counts'], dict(expired=2, running=1))
         self.assertEqual((data['leases']['active'], data['leases']['expired']), (1, 2))
+        self.assertEqual(data['leases']['active_by_kind'], dict(model=1, non_model=0))
+        self.assertIsNone(data['leases']['observed_by_kind'])
         self.assertIsNone(self.read('one')['leases']['observed'])
         self.assertEqual(self.db.read_bytes(), before)
         self.assertNotIn(first[-1], json.dumps(data))
@@ -343,11 +403,19 @@ class ThroughputTest(unittest.TestCase):
 
     def test_released_unstarted_claim_does_not_consume_a_retry_or_create_two_opinions(self):
         flow = self.group('deferred', 'review')
-        self.assertTrue(flow.defer(flow.claim(), ProviderPaused(100, shared=True)))
+        first = flow.claim()
+        self.clock.return_value = 101
+        self.assertTrue(flow.defer(first, ProviderPaused(100, shared=True)))
+        self.clock.return_value = 103
         claim = flow.claim()
         self.assertEqual(self.read()['opinions']['total'], 0)
+        self.clock.return_value = 105
         self.assertTrue(flow.finish(claim, Result(dict(opinion=dict(decision='exercise', finding=PRIVATE)))))
         data = self.read()
         self.assertEqual((data['attempts'], data['retries'], data['leases']['peak']), (1, 0, 1))
+        self.assertEqual(data['leases']['observed_by_kind']['model'], dict(peak=1, mean_active=0.6))
+        with flow.transaction() as c:
+            self.assertEqual([tuple(row) for row in c.execute("""SELECT e.attempt,k.remote FROM event e
+                    JOIN flow_lease_kind k ON e.rowid=k.event_row AND e.at=k.at""")], [(1,1),(1,1)])
         self.assertEqual((data['opinions']['total'], data['opinions']['independent']), (1, 1))
         self.assertIsNone(data['regression']['scenarios_per_minute'])

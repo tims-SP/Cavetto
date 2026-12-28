@@ -199,6 +199,9 @@ class Flow(Pool):
             c.execute("""CREATE TABLE IF NOT EXISTS flow_offer(
                          id TEXT PRIMARY KEY, priority TEXT, remote INTEGER, expires REAL)""")
             c.execute("CREATE TABLE IF NOT EXISTS flow_remote(id TEXT PRIMARY KEY)")
+            c.execute("""CREATE TABLE IF NOT EXISTS flow_lease_kind(
+                         event_row INTEGER, at REAL, remote INTEGER NOT NULL CHECK(remote IN (0,1)),
+                         PRIMARY KEY(event_row,at)) WITHOUT ROWID""")
             c.execute("""CREATE TABLE IF NOT EXISTS flow_probe(
                          id TEXT PRIMARY KEY, window TEXT, epoch INTEGER, UNIQUE(window,epoch))""")
             c.execute("""CREATE TRIGGER IF NOT EXISTS release_probe AFTER UPDATE OF state ON job
@@ -392,6 +395,12 @@ class Flow(Pool):
         end=now+handle.limit(row['spec'])
         c.execute("INSERT INTO flow_deadline VALUES(?,?,?)",(token,key,end))
         if handle.remote:c.execute("INSERT INTO flow_remote VALUES(?)",(key,))
+        # reserve just appended this event. A deferred claim can reuse the same
+        # attempt number. Keep its actual registration before release_remote runs.
+        c.execute("""INSERT INTO flow_lease_kind(event_row,at,remote)
+                     SELECT e.rowid,e.at,r.id IS NOT NULL FROM event e LEFT JOIN flow_remote r USING(id)
+                     WHERE e.id=? AND e.attempt=? AND e.state='running' ORDER BY e.rowid DESC LIMIT 1""",
+                  (key,claim[1]))
         c.execute("UPDATE job SET until_time=min(until_time,?) WHERE id=?",(end,key))
         return claim
 

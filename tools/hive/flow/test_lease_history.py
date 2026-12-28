@@ -173,6 +173,34 @@ class LeaseHistoryTest(unittest.TestCase):
         self.assertEqual(ledger.lease_history(db),(2,{'batch':1}))
         self.assertEqual(len(queries),1)
 
+    def test_tagged_replay_is_one_query_and_does_not_read_notes(self):
+        work=self.flow('batch',6)
+        for ticket in work.claim_many(6):work.finish(ticket,Result({}))
+        queries=[]
+        intervals=[]
+        with ledger.snapshot(self.db) as db:
+            db.set_trace_callback(queries.append)
+            def count(key,attempt,state,at,held,models):
+                intervals.append((held,models))
+            self.assertEqual(ledger.lease_history(db,observe=count,tagged=True),(6,{'batch':6}))
+        self.assertEqual(max(intervals),(6,0))
+        self.assertEqual(len(queries),1)
+        self.assertNotIn('note',queries[0])
+
+    def test_marker_failure_rolls_back_the_entire_claim(self):
+        group=Flow(self.db,'batch','a'*40,'b'*40,{'task':Action(lambda _:Result({}),remote=True)},
+                   window=self.window)
+        group.add([Spec('one','task')])
+        with group.transaction() as db:
+            db.execute("""CREATE TRIGGER stop BEFORE INSERT ON flow_lease_kind
+                          BEGIN SELECT RAISE(ABORT,'marker write failed'); END""")
+        with self.assertRaises(sqlite3.IntegrityError):group.claim()
+        with ledger.snapshot(self.db) as db:
+            self.assertEqual(tuple(db.execute('SELECT state,attempt FROM job').fetchone()),('ready',0))
+            for table in ('flow_remote','flow_lease_kind','flow_deadline'):
+                self.assertIsNone(db.execute('SELECT 1 FROM '+table).fetchone())
+            self.assertIsNone(db.execute("SELECT 1 FROM event WHERE state='running'").fetchone())
+
     def test_public_snapshot_separates_model_intervals_and_accepts_old_reports(self):
         self.flow('queued')
         rows=[dict(model=m,begin=1,end=2,slot=i) for i,m in enumerate([provider.MODEL,'elsewhere'])]

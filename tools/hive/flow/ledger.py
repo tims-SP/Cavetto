@@ -120,20 +120,31 @@ def lease_activity(c,now):
         remote+=model
     return counts,remote,expired
 
-def lease_history(c,*,observe=None):
+def lease_history(c,*,observe=None,tagged=False):
     """Replay committed transitions once, including non-flow jobs in the shared peak."""
     active={}
     counts,peaks=Counter(),Counter()
     peak=0
+    models=set() if tagged else None
+    marker='k.remote' if tagged else 'NULL'
+    join='LEFT JOIN flow_lease_kind k ON k.event_row=e.rowid AND k.at=e.at' if tagged else ''
     # Events in one transaction can share a timestamp. A paused run keeps its
     # leases until finish or expiry, which the queue records as job transitions.
-    for key,run,attempt,state,at in c.execute("""
-            SELECT e.id,n.run,e.attempt,e.state,e.at FROM event e
-            LEFT JOIN flow_node n USING(id) ORDER BY e.rowid"""):
+    for key,run,attempt,state,at,remote in c.execute(f"""
+            SELECT e.id,n.run,e.attempt,e.state,e.at,{marker} FROM event e
+            LEFT JOIN flow_node n USING(id) {join} ORDER BY e.rowid"""):
         # The holders before this transition occupied the preceding interval.
-        if observe is not None:observe(key,attempt,state,at,len(active))
+        if observe is not None:
+            args=key,attempt,state,at,len(active)
+            if tagged:args+=(len(models) if models is not None else None,)
+            observe(*args)
         if state=='running':
             held=key in active
+            if models is not None and (not held or active[key]!=attempt):
+                # An unmarked claim invalidates only the split, never the total.
+                if remote not in (0,1):models=None
+                elif remote:models.add(key)
+                else:models.discard(key)
             active[key]=attempt
             if held:continue
             peak=max(peak,len(active))
@@ -142,6 +153,7 @@ def lease_history(c,*,observe=None):
                 peaks[run]=max(peaks[run],counts[run])
         elif key in active and active[key]==attempt:
             del active[key]
+            if models is not None:models.discard(key)
             if run is not None:counts[run]-=1
     return peak,peaks
 
