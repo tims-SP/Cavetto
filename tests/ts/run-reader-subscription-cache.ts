@@ -151,11 +151,37 @@ for (const reviews of [reviewRows(b), idle, reviewRows(active(a, "new-request"),
 }
 for (const rejected of [
   {...interrupted, refresh: "failed" as const}, {...interrupted, refresh: "cancelled" as const},
+  {...success(interrupted, 4, "Rejected"), refresh: "failed" as const, title: "Changed", authorization: "authorized" as const},
   {...success(interrupted, 4, "Conflict"), articles: invalid.articles},
 ]) {
-  const gap = merge(inFlight, frame(rejected, brokenPeer), activeReview);
-  readSubscriptionCache(consent, merge(gap, recovered), idle, port);
-  assert.deepEqual([writeAttempts, writes], [4, 3], "a malformed peer must not reopen a rejected result");
+  for (const reviews of [activeReview, idle]) {
+    const gap = merge(inFlight, frame(rejected, brokenPeer), reviews);
+    readSubscriptionCache(consent, merge(gap, recovered), idle, port);
+    assert.deepEqual([writeAttempts, writes], [4, 3], "a malformed peer must not reopen a rejected result");
+    const replay = merge(gap, frame(interrupted, b), activeReview);
+    const late = merge(replay, recovered);
+    const kept = readSubscriptionCache(consent, late, idle, port);
+    assert.deepEqual([writeAttempts, writes], [4, 3], "replaying a rejected request must not overwrite the cache");
+    assert.equal(kept.get("a")?.revision, 3);
+    assert.equal(kept.get("a")?.articles[0]?.pages[0], "Fresh A");
+    assert.equal(replay.reviewRequests?.has("a"), false);
+    const status = rejected.refresh === "cancelled" ? "cancelled" : "failed";
+    assert.deepEqual(gap.sources[0], {...interrupted, refresh: status}, "only the rejection may cross the gap");
+    assert.equal(late.sources[0]?.refresh, status);
+    assert.deepEqual(contents(late), contents(inFlight));
+
+    const next = active(a, "new-request");
+    const started = merge(late, frame(next, b), reviewRows(next, b));
+    const done = merge(started, frame(success(next, 4, "New request"), b));
+    assert.equal(done.committedSources?.size, 1);
+    assert.equal(done.sources[0]?.articles[0]?.pages[0], "New request");
+  }
+}
+for (const foreign of [{...interrupted, requestId: "foreign"}, {...interrupted, url: b.url}]) {
+  const gap = merge(inFlight, frame({...foreign, refresh: "failed"}, brokenPeer), activeReview);
+  const retried = merge(gap, frame(interrupted, b), activeReview);
+  assert.equal(gap.reviewRequests?.get("a")?.requestId, interrupted.requestId);
+  assert.equal(merge(retried, recovered).committedSources?.size, 1, "a foreign result must not reject a live request");
 }
 retired.set("a", new Set(["interrupted"]));
 const cancelledFrame = merge(inFlight, malformed, activeReview);

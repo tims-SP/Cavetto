@@ -157,15 +157,20 @@ function mergeReviewedSubscriptions(
     }
   });
   if (previous && (!isRecord(input) || !Array.isArray(input.sources) || input.sources.length !== current.sources.length)) {
-    // Malformed snapshots cannot commit content. Keep only requests that
-    // are still under active review and have no matching rejection.
-    for (const source of previous.sources) retainActiveRequest(source);
+    // Keep the previous content and registration. A matching rejection must
+    // settle the row too, or replayed progress can rebind the same request.
     for (const source of current.sources) {
-      const pending = reviewRequests.get(source.sourceId);
-      if (pending?.url === source.url && pending.requestId === source.requestId &&
-        (source.refresh === "failed" || source.refresh === "cancelled")) reviewRequests.delete(source.sourceId);
+      if (source.refresh !== "failed" && source.refresh !== "cancelled") continue;
+      const before = previousSources.get(source.sourceId);
+      if (before?.url === source.url && before.refresh === "refreshing" && before.requestId === source.requestId) {
+        previousSources.set(source.sourceId, { ...before, refresh: source.refresh });
+      }
     }
-    return { available: false, sources: previous.sources, reviewRequests };
+    const sources = [...previousSources.values()];
+    for (const source of sources) {
+      if (source.refresh === "refreshing") retainActiveRequest(source);
+    }
+    return { available: false, sources, reviewRequests };
   }
   const sources = current.sources.map(source => {
     const prior = previousSources.get(source.sourceId);
