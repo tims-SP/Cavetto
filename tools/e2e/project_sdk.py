@@ -126,14 +126,12 @@ def reverse_source_ids(public_id, line, revision, reverse):
             and type(reverse.get("line")) is int and reverse["line"] == line,
             "Unexpected reverse lookup revision, file or line")
     rows = reverse["sceneNodes"]
-    linked = [node.get("nodeId") for node in rows if node.get("publicId") == public_id]
-    require(all(_scene_id(node_id) for node_id in linked), "Invalid reverse node ID")
-    # Other descendants can share a JSX line, including nodes with no public ID.
-    ids = set(linked)
-    require(len(ids) == len(linked) and all(row.get("publicId") == public_id for row in rows
-                                           if row.get("nodeId") in ids),
-            "Conflicting reverse mapping for the same node")
-    return linked
+    # A line can own several descendants. The runtime emits each mounted node
+    # only once, even when several matching components reach that node.
+    ids = [node.get("nodeId") for node in rows]
+    require(all(_scene_id(value) for value in ids), "Invalid reverse node ID")
+    require(len(set(ids)) == len(ids), "Conflicting reverse mapping for the same node")
+    return [node["nodeId"] for node in rows if node.get("publicId") == public_id]
 
 
 class NotesProject:

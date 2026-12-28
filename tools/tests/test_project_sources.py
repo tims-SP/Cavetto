@@ -118,6 +118,33 @@ class PreviewOwnershipTest(unittest.TestCase):
             with self.subTest(name=name), self.assertRaisesRegex(AssertionError, "Detached"):
                 sources.check_pair("preview", 26, "rev-a", direct, leaked, False, detached_id=7)
 
+    def test_hidden_lookup_rejects_invalid_or_duplicate_siblings(self):
+        direct = {"status": "unavailable", "reason": "NODE_NOT_FOUND", "matches": []}
+        reverse = {"status": "resolved", "activeCodeRevision": "rev-a", "line": 26}
+        for invalid in (2, None, False, 3.0, -1, 2**64):
+            rows = [{"publicId": "section", "nodeId": 2}, {"nodeId": invalid}]
+            with self.subTest(invalid=invalid), self.assertRaises(AssertionError):
+                sources.check_pair("preview", 26, "rev-a", direct, dict(reverse, sceneNodes=rows),
+                                   False, detached_id=7)
+
+    def test_preview_siblings_are_stable_within_each_visibility_state(self):
+        section = {"nodeId": 2, "publicId": "section", "tag": "column"}
+        preview = {"nodeId": 7, "publicId": "preview", "tag": "label"}
+        text = {"nodeId": 8, "tag": ""}
+        states = {}
+        visible = [section, preview, text]
+        hidden = [section, dict(text, nodeId=9)]
+        for cycle in range(2):
+            sources.section_members(states, True, visible)
+            sources.section_members(states, False, hidden)
+            sources.section_members(states, False, [dict(text, nodeId=10), section])
+            sources.section_members(states, True, list(reversed(visible)))
+        for showing, rows in ((True, visible), (False, hidden)):
+            for bad in (rows + [dict(text, nodeId=11)], rows[:-1], [*rows[:-1], dict(text, tag="row")],
+                        [dict(section, publicId="other"), *rows[1:]]):
+                with self.subTest(showing=showing, rows=bad), self.assertRaises(AssertionError):
+                    sources.section_members(states, showing, bad)
+
     def test_hidden_edits_survive_two_restorations_with_the_same_source(self):
         source = {"node_id": 7, "projectSource": {"path": "src/main.tsx", "line": 26}}
         small = {"source": source, "zoom": 1, "height": 19.5}

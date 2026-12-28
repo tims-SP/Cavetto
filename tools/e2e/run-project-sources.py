@@ -8,6 +8,7 @@ import http.client
 import json
 import math
 import re
+from collections import Counter
 from pathlib import Path
 
 from project_sdk import require, reverse_source_ids, run_guide, sha256, source_callers, until
@@ -42,6 +43,15 @@ def check_pair(public_id, line, revision, direct, reverse, visible, *, detached_
     return {**result, "node_id": node["nodeId"], "projectSource": source, "components": [
         [entry["component_name"], entry["source_file"], entry["source_line"]] for entry in chain
     ]}
+
+
+def section_members(states, visible, rows):
+    # The two panels in this guide have different children. Zoom changes only
+    # layout, so neither state should accumulate or lose same-line descendants.
+    members = sorted([node["nodeId"], node.get("publicId"), node["tag"]] for node in rows)
+    counts = Counter((name, tag) for _, name, tag in members)
+    require(states.setdefault(visible, counts) == counts, "Section source membership changed")
+    return members
 
 
 def check_preview_update(control, before, hidden_zoom, restored):
@@ -98,6 +108,7 @@ def exercise(project, click, key, capture):
     jsx = project.source.read_text()
     for name in ("picker", "section"):
         project.check_map(name, reverse=True)
+    sections = {}
 
     def lookup(public_id, owner, *, detached_id=None):
         visible = detached_id is None
@@ -110,7 +121,11 @@ def exercise(project, click, key, capture):
         data = check_pair(public_id, line, revision, direct, reverse, visible, detached_id=detached_id)
         if visible:
             require(inspected["data"]["source"] == direct, "first MCP inspection differs from CLI")
-        project.record("lookup", **data)
+        if owner == "section":
+            members = section_members(sections, visible, reverse["sceneNodes"])
+            project.record("lookup", **data, section_nodes=members)
+        else:
+            project.record("lookup", **data)
         return data
 
     def preview():
