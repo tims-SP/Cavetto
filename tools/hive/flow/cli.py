@@ -16,6 +16,9 @@ def parser():
     def command(word,h):return sub.add_parser(word,help=h,description=h)
     s=command('status','按版本展示调度状态与验收结果')
     s.add_argument('--run');s.add_argument('--json',action='store_true')
+    s=command('throughput','只读汇总同版节点、回归效率与独立意见')
+    s.add_argument('--revision',help='完整的 40 位小写提交号，省略时读取当前 HEAD')
+    s.add_argument('--json',action='store_true')
     s=command('plan','按风险、可解除阻塞数以及关键路径查看待办')
     s.add_argument('--ready',action='store_true')
     s.add_argument('--json',action='store_true')
@@ -126,6 +129,12 @@ def main(args=None):
         print(provider.PROVIDER, provider.MODEL, 'ready')
         return 0
     if not a.action or a.action=='status':status(a);return 0
+    if a.action=='throughput':
+        import throughput
+        data=throughput.report(DB,a.revision)
+        if a.json:display(data)
+        else:print(throughput.render(data))
+        return 0
     if a.action=='plan':
         items=[t for t in catalog() if not a.ready or t['ready']=='ready']
         if a.json:display(items)
