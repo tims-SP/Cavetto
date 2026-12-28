@@ -16,7 +16,8 @@ class PreviewOwnershipTest(unittest.TestCase):
         node = {"publicId": "preview", "nodeId": 7}
         owner = {"component_name": "Tabs", "source_file": "src/main.tsx", "source_line": 26}
         direct = {"status": "resolved", "activeCodeRevision": "rev-a", "sourcemapRevision": "rev-a",
-                  "matches": [dict(node, components=[owner])]}
+                  "matches": [dict(node, components=[owner],
+                                   projectSource={"ownerIndex": 0, "path": "src/main.tsx", "line": 26})]}
         reverse = {"status": "resolved", "activeCodeRevision": "rev-a", "line": 26, "sceneNodes": [node]}
         linked = sources.check_pair("preview", 26, "rev-a", direct, reverse, True)
         self.assertEqual(linked["node_id"], 7)
@@ -27,11 +28,51 @@ class PreviewOwnershipTest(unittest.TestCase):
             with self.subTest(forward=forward, back=back), self.assertRaises(AssertionError):
                 sources.check_pair("preview", 26, "rev-a", forward, back, True)
 
+    def test_project_owner_must_select_the_guide_not_a_same_line_framework_site(self):
+        node = {"publicId": "picker-option-page", "nodeId": 7}
+        framework = {"component_name": "Button", "source_file": "../node_modules/ui/src/main.tsx",
+                     "source_line": 21, "parent_instance_id": 2}
+        guide = {"component_name": "Select", "source_file": "../src/main.tsx", "source_line": 21,
+                 "instance_id": 2}
+        owner = {"path": "src/main.tsx", "line": 21, "ownerIndex": 1}
+        reverse = {"status": "resolved", "activeCodeRevision": "rev-a", "line": 21, "sceneNodes": [node]}
+
+        def observe(source, caller=guide):
+            direct = {"status": "resolved", "activeCodeRevision": "rev-a", "sourcemapRevision": "rev-a",
+                      "matches": [dict(node, components=[framework, caller], projectSource=source)]}
+            return sources.check_pair(node["publicId"], 21, "rev-a", direct, reverse, True)
+
+        for bad in (-1, False, True, 0, 1.0, "1", 2, None):
+            with self.subTest(index=bad), self.assertRaisesRegex(AssertionError, "owner"):
+                observe(dict(owner, ownerIndex=bad))
+        for bad in (None, {}, dict(owner, path="src/other.tsx"), dict(owner, line=21.0), dict(owner, line=22)):
+            with self.subTest(source=bad), self.assertRaisesRegex(AssertionError, "owner"):
+                observe(bad)
+        for bad in (dict(guide, source_file="../../src/main.tsx"), dict(guide, source_file="src/other.tsx"),
+                    dict(guide, source_line=20), dict(guide, source_line=21.0)):
+            with self.subTest(caller=bad), self.assertRaisesRegex(AssertionError, "owner"):
+                observe(owner, bad)
+        self.assertEqual(observe(owner)["projectSource"], owner)
+
+    def test_nested_guide_components_use_the_nearest_owner(self):
+        target = {"publicId": "preview", "nodeId": 7}
+        owner = {"component_name": "Tabs", "source_file": "src/main.tsx", "source_line": 26}
+        chain = [dict(owner, parent_instance_id=8), dict(owner, instance_id=8)]
+        source = {"ownerIndex": 0, "path": "src/main.tsx", "line": 26}
+        direct = {"status": "resolved", "activeCodeRevision": "rev-a", "sourcemapRevision": "rev-a",
+                  "matches": [dict(target, components=chain, projectSource=source)]}
+        reverse = {"status": "resolved", "activeCodeRevision": "rev-a", "line": 26, "sceneNodes": [target]}
+        sources.check_pair("preview", 26, "rev-a", direct, reverse, True)
+        source["ownerIndex"] = 1
+        with self.assertRaisesRegex(AssertionError, "owner"):
+            sources.check_pair("preview", 26, "rev-a", direct, reverse, True)
+
     def test_same_line_siblings_are_legal_but_cannot_claim_the_preview_node(self):
         preview = {"publicId": "preview", "nodeId": 7}
         owner = {"component_name": "Tabs", "source_file": "src/main.tsx", "source_line": 26}
         direct = {"status": "resolved", "activeCodeRevision": "rev-a", "sourcemapRevision": "rev-a",
-                  "matches": [dict(preview, components=[owner])]}
+                  "matches": [dict(preview, components=[owner],
+                                   projectSource={"ownerIndex": 0, "path": "src/main.tsx", "line": 26})]}
         reverse = {"status": "resolved", "activeCodeRevision": "rev-a", "line": 26}
         for sibling in ({"publicId": "section"}, {"publicId": ""}, {"publicId": None}, {}):
             with self.subTest(sibling=sibling):

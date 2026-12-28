@@ -42,12 +42,20 @@ def check_pair(public_id, line, revision, direct, reverse, visible, *, detached_
     require([row.get("publicId") for row in reverse["sceneNodes"] if row.get("nodeId") == node["nodeId"]]
             == [public_id], "Conflicting reverse mapping for the same node")
     chain = node["components"]
-    require(chain and any((owner.get("source_file") or "").endswith("src/main.tsx")
-                          and owner.get("source_line") == line for owner in chain),
-            f"No application JSX owner for {public_id} at line {line}")
+    # The guide has one source module. Its map can be relative to dist/.
+    # A library can have the same basename and line number as the caller.
+    source = node.get("projectSource")
+    index = source.get("ownerIndex") if isinstance(source, dict) else None
+    nearest = next(((i, owner["source_line"]) for i, owner in enumerate(chain)
+                    if owner.get("source_file") in ("src/main.tsx", "../src/main.tsx")
+                    and type(owner.get("source_line")) is int and owner["source_line"] > 0), None)
+    require(type(index) is int and nearest == (index, line)
+            and source.get("path") == "src/main.tsx"
+            and type(source.get("line")) is int and source["line"] == line,
+            f"Invalid project owner for {public_id}")
     require(all(child["parent_instance_id"] == parent["instance_id"]
                 for child, parent in zip(chain, chain[1:])), "Disconnected component chain")
-    return {**result, "node_id": node["nodeId"], "components": [
+    return {**result, "node_id": node["nodeId"], "projectSource": source, "components": [
         [entry["component_name"], entry["source_file"], entry["source_line"]] for entry in chain
     ]}
 
@@ -118,10 +126,6 @@ def exercise(project, click, key, capture):
         data = check_pair(public_id, line, revision, direct, reverse, visible, detached_id=detached_id)
         if visible:
             require(inspected["data"]["source"] == direct, "first MCP inspection differs from CLI")
-            source = direct["matches"][0]["projectSource"]
-            require(source["path"] == "src/main.tsx" and source["line"] == line
-                    and data["components"][source["ownerIndex"]][2] == line, "wrong application owner")
-            data["projectSource"] = source
         project.record("lookup", **data)
         return data
 
