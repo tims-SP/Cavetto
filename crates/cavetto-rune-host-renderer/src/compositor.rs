@@ -218,12 +218,9 @@ fn narrow_weight(variance: f32) -> u32 {
 // variance over the two nearest radii. All channels remain premultiplied.
 fn filter(pixels: &mut [Pixel], scratch: &mut [Pixel], w: usize, h: usize, sigma: f32) -> bool {
     let variance = sigma * sigma;
-    let low = ((1. + 4. * variance).sqrt() - 1.) * 0.5;
-    let low = low.floor();
-    let larger = ((variance - low * (low + 1.)) * 3. / (2. * (low + 1.))).round() as usize;
-    if low == 0. && larger == 0 {
-        // A whole-pixel box would over-blur a subpixel transition. Use a
-        // three-tap kernel with the requested variance on each axis.
+    // At variance 2/3 the three taps are all 1/3, exactly the first
+    // radius-one box. Switching at the rounded pass count jumps too early.
+    if variance < 2. / 3. {
         let weight = narrow_weight(variance);
         if weight == 0 {
             return false;
@@ -232,6 +229,8 @@ fn filter(pixels: &mut [Pixel], scratch: &mut [Pixel], w: usize, h: usize, sigma
         narrow_transpose(scratch, pixels, h, w, weight);
         return true;
     }
+    let low = (((1. + 4. * variance).sqrt() - 1.) * 0.5).floor();
+    let larger = ((variance - low * (low + 1.)) * 3. / (2. * (low + 1.))).round() as usize;
     for pass in 0..3 {
         let radius = low as usize + usize::from(pass < larger);
         if radius > 0 {
@@ -385,6 +384,32 @@ mod tests {
         assert_eq!(pixels[11], pixels[13]);
         assert_eq!(pixels[7], pixels[17]);
         assert!(pixels[11][3] > 0 && pixels[7][3] > 0);
+    }
+
+    #[test]
+    fn a_subpixel_blur_meets_the_first_box_without_an_opacity_jump() {
+        let impulse = |sigma| {
+            let mut pixels = [[0; 4]; 25];
+            pixels[12] = [255, 128, 0, 255];
+            assert!(filter(&mut pixels, &mut [[0; 4]; 25], 5, 5, sigma));
+            assert_eq!(pixels[11], pixels[13]);
+            assert_eq!(pixels[7], pixels[17]);
+            assert!(pixels[7][3].abs_diff(pixels[11][3]) <= 1);
+            assert!(pixels
+                .iter()
+                .all(|&[r, g, b, a]| r == a && g <= a && b == 0));
+            pixels
+        };
+        for (before, after) in [(0.57, 0.58), (0.81, 0.82)] {
+            let a = impulse(before);
+            let b = impulse(after);
+            assert!(a[12][3] >= b[12][3]);
+            for i in [7, 11, 12] {
+                assert!(a[i][3].abs_diff(b[i][3]) <= 5, "{before} -> {after}: {i}");
+            }
+        }
+        assert!((110..=118).contains(&impulse(0.58)[12][3]));
+        assert_eq!(impulse(0.82)[12][3], 28);
     }
 
     #[test]
