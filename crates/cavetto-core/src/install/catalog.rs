@@ -136,6 +136,16 @@ impl AppCatalog {
         if digest(record.app.as_bytes()) != hash {
             return Err(invalid());
         }
+        let row = self.selected_row(dir, previous, record)?;
+        // Installation may publish a new selection even while we are
+        // reading a removal. Only a stable removal means "not installed".
+        if start != FileStamp::read(&path)? {
+            return Err(invalid());
+        }
+        Ok(row)
+    }
+
+    fn selected_row(&self, dir: &Path, previous: &Self, record: Record) -> io::Result<Option<Row>> {
         let Some(revision) = record.active else {
             return Ok(None);
         };
@@ -166,11 +176,6 @@ impl AppCatalog {
                 (info, Instant::now())
             }
         };
-        // A writer may switch the active version while verification reads
-        // the archive. Retry the changed selection on the next poll.
-        if start != FileStamp::read(&path)? {
-            return Err(invalid());
-        }
         Ok(Some(Row {
             info,
             enabled: !record.disabled,

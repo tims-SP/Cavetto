@@ -475,10 +475,29 @@ fn catalog_omits_only_the_damaged_app_and_notices_a_same_version_repair() {
     let fixed = scan(&partial);
     assert!(!fixed.incomplete());
     assert_eq!(fixed.enabled_digest(ID), Some(notes.digest.as_str()));
-    fs::write(dir.join("record.json"), b"{}").unwrap();
+    let record = dir.join("record.json");
+    let installed = fs::read(&record).unwrap();
+    fs::write(&record, b"{}").unwrap();
     let partial = scan(&fixed);
     assert!(partial.incomplete());
     assert_eq!(partial.entries().collect::<Vec<_>>(), [(&mail, true)]);
+    fs::write(&record, installed).unwrap();
+
+    core.uninstall_tiered(ID, UninstallLevel::RetainAppData)
+        .unwrap();
+    let retired = scan(&fixed);
+    assert!(!retired.incomplete());
+    assert_eq!(retired.entries().collect::<Vec<_>>(), [(&mail, true)]);
+
+    let removal = fs::read(&record).unwrap();
+    fs::remove_file(&record).unwrap();
+    let missing = scan(&retired);
+    assert!(missing.incomplete());
+    assert_eq!(missing.entries().collect::<Vec<_>>(), [(&mail, true)]);
+    fs::write(&record, removal).unwrap();
+    let restored = scan(&missing);
+    assert!(!restored.incomplete());
+    assert_eq!(restored.entries().collect::<Vec<_>>(), [(&mail, true)]);
 }
 
 #[test]
