@@ -175,7 +175,7 @@ class Registry:
                     parents.add(source)
                     examine.append(source)
         if not parents:return []
-        return [n for n in self.pending(local_only=local_only) if n in parents]
+        return self.pending(local_only=local_only,only=parents)
 
     @staticmethod
     def registered(c,name):
@@ -193,17 +193,25 @@ class Registry:
             if requirements(c,name):raise Halt('waiting for upstream acceptance')
         return plan
 
-    def pending(self,*,local_only=False):
+    def pending(self,*,local_only=False,only=None):
         with snapshot(self.db) as c:
-            if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_run'").fetchone():
-                rows=c.execute('SELECT name,spec FROM flow_plan ORDER BY created')
-            else:
-                rows=c.execute("""SELECT p.name,p.spec FROM flow_plan p LEFT JOIN flow_run f USING(name)
-                     WHERE f.name IS NULL OR (f.state='open' AND (
+            # Named recovery already has the transitive parent set. Restrict
+            # the indexed lookup before probing any jobs or evidence gates.
+            sql="SELECT p.name,p.spec FROM flow_plan p"
+            where=[]
+            args=[]
+            if only is not None:
+                where.append("p.name IN (SELECT value FROM json_each(?))")
+                args.append(json.dumps(sorted(only)))
+            if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_run'").fetchone():
+                sql+=" LEFT JOIN flow_run f USING(name)"
+                where.append("""(f.name IS NULL OR (f.state='open' AND (
                       NOT EXISTS(SELECT 1 FROM flow_node n WHERE n.run=p.name) OR
                       EXISTS(SELECT 1 FROM flow_node n JOIN job j USING(id)
-                          WHERE n.run=p.name AND j.state IN ('ready','waiting','running'))))
-                     ORDER BY p.created""")
+                          WHERE n.run=p.name AND j.state IN ('ready','waiting','running')))))""")
+            if where:sql+=" WHERE "+" AND ".join(where)
+            # Name-index traversal must preserve insertion order for ties.
+            rows=c.execute(sql+" ORDER BY p.created,p.rowid",args)
             return [r[0] for r in rows if (not local_only or json.loads(r[1])['mode'] in ('test','acceptance','manager'))
                     and not requirements(c,r[0])]
 

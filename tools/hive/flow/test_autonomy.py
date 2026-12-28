@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import threading,time,subprocess as sp,unittest,json
 from unittest.mock import patch
-from graph import Action,Flow,Spec,Result,Halt
+from graph import Action,Flow,Spec,Result,Halt,requirements
 from station import Registry,Station,Plan
 from ledger import snapshot
 from capacity import ProviderWindow
@@ -83,6 +83,31 @@ class AutonomyTests(unittest.TestCase):
         self.assertEqual(sorted(self.built[1:3]),['b','c'])
         self.assertEqual(self.built[3:],['d'])
         self.assertEqual(self.reg.pending(),['e'])
+
+    def test_named_prerequisites_only_inspect_their_ancestors(self):
+        # Equal timestamps must still give discovery and named recovery
+        # the same admission order even when a name index sorts a before z.
+        z,a,other=self.plan('z'),self.plan('a'),self.plan('other')
+        advisor=replace(self.plan('advice'),mode='focus')
+        for plan in (z,other,a,advisor,self.plan('join','a','z','advice'),
+                     self.plan('leaf','join'),self.plan('unrelated','other')):
+            self.reg.put(plan)
+        with self.reg.pool.transaction() as c:
+            c.execute('UPDATE flow_plan SET created=1')
+
+        def check():
+            blocked=self.reg.blocked()
+            self.assertEqual(self.reg.pending(),['z','other','a','advice'])
+            for local,expected in ((True,['z','a']),(False,['z','a','advice'])):
+                with patch('station.requirements',wraps=requirements) as gates:
+                    ready=self.reg.prerequisites(['leaf'],blocked,local_only=local)
+                self.assertEqual(ready,expected)
+                self.assertEqual([call.args[1] for call in gates.call_args_list],expected+['join'])
+        check()  # Registry only, no flow_run table.
+        for plan in (other,a,z):
+            self.build(plan)
+        check()  # Started fields alongside a declared, unstarted parent.
+        self.assertEqual(self.reg.prerequisites(['z'],self.reg.blocked()),[])
 
     def test_explicit_resume_never_wakes_suspended_prerequisites(self):
         for state in ['paused','stale']:
