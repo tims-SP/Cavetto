@@ -19638,16 +19638,17 @@
         "platforms": "Linux 优先",
         "priority": "P1",
         "dependencies": [],
-        "status": "部分完成",
+        "status": "已验证",
         "requirement": "复用版本绑定、验签与原有确认页，单次用户确认连接、只读授权、禁用代理和重定向，不接受目录提供的下载地址或公钥。",
         "acceptance": "手动选配置和独立公钥后发现、选版、下载、拒绝错误版本、取消、确认、启动、保存、更新、恢复和回退。记录中不泄露凭据。",
         "evidence": [
           "2587fe9、0aafd0b、ed331ea · 0120 联编后核对九个内嵌角色。8 个 CLI TCP、5 个共享客户端、30 个 Host 和 16 个桌面测试通过。",
           "a95a828 · docs/evidence/rune-linux-2026-12-19/registry-window/summary.json。受控目录从 GUI 选版本，断网保留旧版，恢复后更新并回退。",
-          "60b25980 · docs/evidence/rune-linux-2026-12-28/registry/README.md。受控 CLI 的列表与展示名、下载、安装、服务重启及更新中断恢复均通过。"
+          "60b25980 · docs/evidence/rune-linux-2026-12-28/registry/README.md。受控 CLI 的列表与展示名、下载、安装、服务重启及更新中断恢复均通过。",
+          "845a67fa、3c2d0ee3 · docs/evidence/rune-linux-2026-12-28/registry/README.md。两轮 Linux 窗口各 237 个事件、79 次按钮点击、15 次文件选择器操作、89 帧。独立选钥、错误公钥、版本分页、取消和重试、凭据失效、签名确认、启动保存、更新、离线回退和删除均核对。普通降级在窗口拒绝。请求 2 返回 1 的拒绝另见 60b25980 同目录 CLI 回归。"
         ],
-        "limits": "仅本机回环，远程发布服务与生产凭据另计。",
-        "next": "复测分页、旧凭据失效、取消重试和最新安装环境。",
+        "limits": "Linux 虚拟桌面、GTK 选择器和本机回环目录。使用 47e03aa8 便携桌面。其他平台、远程服务和生产凭据另计。",
+        "next": "目录、安装或授权契约变化时，复测错版替换、取消重试、离线回退和失效凭据。远程服务另见 M5-SERVER。",
         "decisions": [
           "documents",
           "install",
