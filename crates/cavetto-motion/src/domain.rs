@@ -964,7 +964,12 @@ impl MotionDomain {
         let mut inherited_vel: Vec<f32> = desc.initial_velocity.clone();
         let mut prev_interrupts = 0u32;
 
-        if let Some(prev) = self.tracks.get_mut(&desc.track_id) {
+        // Detached history is inspectable, but cannot mask a new owner's
+        // channel cancellation when the track ID is reused.
+        let previous = self.tracks.get_mut(&desc.track_id);
+        if let Some(prev) = previous.filter(|track| {
+            !track.state.is_terminal() || !self.detached_tracks.contains(&desc.track_id)
+        }) {
             if prev.state.is_active() {
                 prev.state = TrackState::Interrupted;
                 let compatible = prev.descriptor.identity == desc.identity

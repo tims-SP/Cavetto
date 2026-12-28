@@ -9,6 +9,60 @@ fn track(id: &str, owner: &str) -> MotionTrackDescriptor {
 }
 
 #[test]
+fn detached_id_cannot_mask_channel_cancellation_when_remounted() {
+    let tween = |id, owner| {
+        let mut desc = track(id, owner);
+        desc.driver = DriverKind::Tween {
+            duration_ms: 128,
+            easing: EasingCurve::Linear,
+        };
+        desc
+    };
+    // Only the detached ID differs. Neither its sample nor its history
+    // should affect the tracks submitted together by the new occupant.
+    for old_id in ["old", "enter"] {
+        let mut domain = MotionDomain::default();
+        let card = ("card".to_owned(), MotionPropertyChannel::Left);
+        let peer = ("peer".to_owned(), MotionPropertyChannel::Left);
+        domain.submit_tracks([tween(old_id, "card"), tween("peer", "peer")]);
+        domain.step_frame(Some(32.));
+        assert_eq!(
+            domain.resolved_channels[&card].value,
+            MotionValue::Scalar { value: 75. }
+        );
+        domain.control_track("peer", TrackControlOp::Pause).unwrap();
+        let paused = domain.resolved_channels[&peer].clone();
+
+        domain.evict_virtualized_element("card", "unmounted");
+        assert!(!domain.resolved_channels.contains_key(&card));
+        domain
+            .control_track(old_id, TrackControlOp::Finish)
+            .unwrap();
+        assert_eq!(domain.tracks[old_id].state, TrackState::Cancelled);
+        assert!(!domain.resolved_channels.contains_key(&card));
+
+        let mut base = tween("base", "card");
+        base.priority = 1;
+        base.from = MotionValue::Scalar { value: 24. };
+        base.to = MotionValue::Scalar { value: 180. };
+        let mut enter = tween("enter", "card");
+        enter.interruption = InterruptionPolicy::Cancel;
+        domain.submit_tracks([base, enter]);
+        assert_eq!(
+            domain.resolved_channels[&card].winning_track_id, "enter",
+            "old ID: {old_id}"
+        );
+        assert_eq!(domain.tracks["base"].state, TrackState::Cancelled);
+        domain.step_frame(Some(32.));
+        assert_eq!(
+            domain.resolved_channels[&card].value,
+            MotionValue::Scalar { value: 93. }
+        );
+        assert_eq!(domain.resolved_channels[&peer], paused);
+    }
+}
+
+#[test]
 fn cancelled_history_expires_without_cancelling_replacements_or_mounted_tracks() {
     let mut domain = MotionDomain::default();
     domain.submit_track(track("same", "victim")).unwrap();
