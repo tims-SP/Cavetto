@@ -126,7 +126,9 @@ function decodePass(decoder, handle, target, hasAudio, native) {
       assert.equal(decoder.cv_height(handle), 180);
       assert.equal(length, 320 * 180 * 4);
       if (frames.length) assert(pts > frames.at(-1).pts, 'video timestamps must advance');
-      frames.push({ pts, rgba: digest(block) });
+      const end = Number(decoder.cv_video_end_us(handle));
+      assert(Number.isSafeInteger(end) && end > pts, 'fixture frame must cover its timestamp');
+      frames.push({ pts, end, rgba: digest(block) });
       video.update(block);
     } else {
       assert(hasAudio, 'unexpected sound in a silent clip');

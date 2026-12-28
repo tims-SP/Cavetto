@@ -21,6 +21,9 @@ export function verifyVideoReactor(module) {
     "fd_read", "fd_seek", "fd_write", "path_open", "poll_oneoff", "proc_exit"]);
   const functions = ["_initialize", "cv_open", "cv_close", "cv_duration_us", "cv_has_audio",
     "cv_seek", "cv_next", "cv_pts_us", "cv_data", "cv_len", "cv_width", "cv_height"];
+  // Older reactors report only a picture's start. If the end is available,
+  // require a function before handing the reactor any input.
+  if (exports.has("cv_video_end_us")) functions.push("cv_video_end_us");
   const imports = WebAssembly.Module.imports(module);
   if (exports.get("memory") !== "memory" || functions.some(name => exports.get(name) !== "function") ||
       imports.filter(entry => entry.module === "cavetto_media" && entry.name === "read_at").length !== 1 ||

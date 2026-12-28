@@ -21,8 +21,6 @@ CvDecoder *cv_open(int64_t length);
 CvDecoder *cv_open_io(int64_t length, CvRead read, void *opaque);
 /* Inspect decoded picture timing without producing pixels or decoding audio. */
 CvDecoder *cv_open_video_probe_io(int64_t length, CvRead read, void *opaque);
-/* Exclusive end of the most recent CV_VIDEO output, before the next read. */
-int64_t cv_video_end_us(const CvDecoder *s);
 /* Known video-track timeline end, or -1; never the container/audio duration. */
 int64_t cv_video_track_end_us(const CvDecoder *s);
 #endif
@@ -32,6 +30,8 @@ int32_t cv_seek(CvDecoder *s, int64_t position_us);
 int64_t cv_duration_us(const CvDecoder *s);
 int32_t cv_has_audio(const CvDecoder *s);
 int64_t cv_pts_us(const CvDecoder *s);
+/* Exclusive end of the most recent CV_VIDEO output, before the next read. */
+int64_t cv_video_end_us(const CvDecoder *s);
 const uint8_t *cv_data(const CvDecoder *s);
 uint32_t cv_len(const CvDecoder *s);
 uint32_t cv_width(const CvDecoder *s);

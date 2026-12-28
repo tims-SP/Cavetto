@@ -35,7 +35,7 @@ PINS = {
 }
 LIBS = ("avformat", "avcodec", "swresample", "swscale", "avutil")
 EXPORTS = ("open", "close", "next", "seek", "duration_us", "has_audio", "pts_us",
-           "data", "len", "width", "height")
+           "video_end_us", "data", "len", "width", "height")
 # Keep one format/codec list for every target. No file, network, playlist or
 # dynamic plugin fallback. A consumer only supplies already authorized bytes.
 COMMON = (

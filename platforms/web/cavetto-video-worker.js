@@ -96,6 +96,11 @@ function pull(credit) {
       if (!width || !height || width > 8192 || height > 8192 ||
           len > MAX_FRAME_BYTES || width * height * 4 !== len) throw Error("video");
       Object.assign(frame, {width, height});
+      if (decoder.cv_video_end_us) {
+        const end = Number(decoder.cv_video_end_us(stream));
+        if (!Number.isSafeInteger(end) || end < pts) throw Error("video");
+        frame.end = end;
+      }
     } else if (len > MAX_AUDIO_BYTES || len % 8) {
       throw Error("audio");
     }
