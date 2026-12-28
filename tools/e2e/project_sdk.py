@@ -282,13 +282,14 @@ class NotesProject:
         return revision
 
 
-def project_artifact(project, profile, app_id="org.example.notes", *, guide=False):
+def project_artifact(project, profile, app_id="org.example.notes", *, guide=False, version=1):
     """Match on-disk code to the inputs actually consumed by the public build."""
     require(profile in ("debug", "release"), "unknown SDK build profile")
     bundle = project.bundle if profile == "debug" else project.root / "dist/app.js"
     manifest = json.loads(bundle.with_name(bundle.name + ".manifest.json").read_text())
     fingerprint = sha256(bundle)
-    require(manifest["artifact_id"] == app_id and manifest["version"] == 1
+    require(type(version) is int and 1 <= version < 2**53, "invalid expected SDK version")
+    require(manifest["artifact_id"] == app_id and type(manifest["version"]) is int and manifest["version"] == version
             and manifest["build_profile"] == profile and manifest["framework"] == "solid"
             and manifest["artifact_digest"] == fingerprint, "wrong notes build")
     inputs = {"src/main.tsx": sha256(project.source), "cavetto.json": sha256(project.root / "cavetto.json")}
@@ -301,7 +302,8 @@ def project_artifact(project, profile, app_id="org.example.notes", *, guide=Fals
         require(entries == [digest], "wrong source or duplicate module: " + name)
     if guide:
         config = json.loads((project.root / "cavetto.json").read_text())
-        require(config["id"] == manifest["artifact_id"] and config["version"] == manifest["version"]
+        require(config["id"] == manifest["artifact_id"] and type(config["version"]) is int
+                and config["version"] == manifest["version"]
                 and config["name"] == manifest["name"] and config["permissions"] == manifest["capabilities"],
                 "guide build does not match cavetto.json")
         mapping = bundle.with_name(bundle.name + ".map")
