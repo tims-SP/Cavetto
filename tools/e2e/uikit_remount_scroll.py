@@ -5,9 +5,14 @@ import re
 
 from PIL import Image
 
-from compositor_scroll import check_viewport_receipt
-from uikit_remount import BOX, ENDPOINTS, GROUP, check_proxy_pixels, require
-from uikit_viewport import check_bounds
+if __package__:
+    from .compositor_scroll import check_viewport_receipt
+    from .uikit_remount import BOX, ENDPOINTS, GROUP, check_proxy_pixels, require
+    from .uikit_viewport import check_bounds
+else:
+    from compositor_scroll import check_viewport_receipt
+    from uikit_remount import BOX, ENDPOINTS, GROUP, check_proxy_pixels, require
+    from uikit_viewport import check_bounds
 
 BODY = "showcase-scroll-body"
 STEP = 16

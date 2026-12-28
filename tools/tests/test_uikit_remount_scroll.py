@@ -35,6 +35,30 @@ class ScrollDuringTransition(TestCase):
                 suite.main()
             self.assertTrue(run.call_args.args[0].scroll_during_transition)
 
+    def test_optional_scroll_dependencies_resolve_before_the_first_request(self):
+        from tools.e2e import uikit_remount as package
+
+        def stop(*args):
+            raise RuntimeError("first request")
+
+        def start(driver, enabled):
+            driver.run_remount(1, window=None, browser=None, rpc=stop, reject=None, switch=None, act=None,
+                               live_draw=None, capture=None, directory=None, rss_kib=None,
+                               sources=object(), offset_body=object(), scroll_during_transition=enabled)
+
+        for driver, name in ((suite, "uikit_remount_scroll"), (package, "tools.e2e.uikit_remount_scroll")):
+            with self.subTest(name=name), patch.dict(sys.modules, {name: None}):
+                with self.assertRaisesRegex(RuntimeError, "first request"):
+                    start(driver, False)
+                with self.assertRaises(ModuleNotFoundError) as missing:
+                    start(driver, True)
+                self.assertEqual(missing.exception.name, name)
+
+        # Script-mode imports at the top of this file must not mask missing package imports.
+        scripts = ("uikit_remount", "uikit_remount_scroll", "compositor_scroll", "effect_pixels", "uikit_viewport")
+        with patch.dict(sys.modules, dict.fromkeys(scripts)), self.assertRaisesRegex(RuntimeError, "first request"):
+            start(package, True)
+
     def setUp(self):
         def box(y):
             return dict(x=8, y=y, width=120, height=28, scaleFactor=1, coordinateSpace="window-logical")

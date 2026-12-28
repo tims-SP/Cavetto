@@ -212,6 +212,11 @@ def run_remount(cycles, window, browser, rpc, reject, switch, act, live_draw, ca
                 *, archive_motion_trace=False, sources=None, offset_body=None, scroll_during_transition=False):
     require(not scroll_during_transition or offset_body is not None, "Live scroll requires a shifted parent")
     require(offset_body is None or sources is not None, "A scrolled remount needs source lookups")
+    if scroll_during_transition:
+        if __package__:
+            from .uikit_remount_scroll import scroll_active
+        else:
+            from uikit_remount_scroll import scroll_active
 
     def observe(name, *, after=0, width=None, present=True):
         deadline = time.monotonic() + 12
@@ -310,7 +315,6 @@ def run_remount(cycles, window, browser, rpc, reject, switch, act, live_draw, ca
             if offset_body is not None:
                 sources.check_offset(row["offset"], row["live_source"]["members"], row["hero_click"])
         if scroll_during_transition:
-            from uikit_remount_scroll import scroll_active
             row["live_scroll"] = scroll_active(rpc, sources, offset_body, row["live_source"], row["active"],
                                                 live_draw, capture, directory, i + 1, browser is not None)
         switch("tab-overlays-btn", "showcase-overlays-panel")

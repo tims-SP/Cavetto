@@ -2,8 +2,12 @@
 
 import math
 
-from effect_pixels import EffectSamples, check_effect_pixels, validate_effect_stats
-from uikit_viewport import check_bounds, uikit_frame
+if __package__:
+    from .effect_pixels import EffectSamples, check_effect_pixels, validate_effect_stats
+    from .uikit_viewport import check_bounds, uikit_frame
+else:
+    from effect_pixels import EffectSamples, check_effect_pixels, validate_effect_stats
+    from uikit_viewport import check_bounds, uikit_frame
 
 BLUR = "content-blur-auto"
 STAGE = "transform-stage"
