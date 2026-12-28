@@ -1013,6 +1013,20 @@ fn slider_preserves_wide_integer_ticks_and_the_short_final_interval() {
 }
 
 #[test]
+fn slider_keeps_integer_ticks_before_a_fractional_endpoint() {
+    for (value, command, expected) in [
+        (9.5, Key::Right, 10.),
+        (10., Key::Right, 10.5),
+        (10.5, Key::Left, 10.),
+    ] {
+        let (mut rt, sink) = slider_in_range(-9_007_199_254_740_991., 10.5, value, 1., false);
+        key(&mut rt, Key::Tab);
+        key(&mut rt, command);
+        changed_number(&sink, expected);
+    }
+}
+
+#[test]
 fn slider_press_drag_cancel_and_disabled_do_not_leak_previews_to_the_app() {
     for (step, disabled) in [(0.1, true), (0., false)] {
         let (mut rt, sink) = slider(0., step, disabled);

@@ -50,8 +50,10 @@ fn clean(props: SliderProps, raw: f64) -> f64 {
     (scaled.round() / scale).clamp(props.min, props.max)
 }
 
+// Only the origin and spacing define the grid. The final interval can
+// end at any finite maximum, including a fractional one.
 fn exact_grid(p: SliderProps, value: f64) -> bool {
-    [p.min, p.max, p.step, value]
+    [p.min, p.step, value]
         .into_iter()
         .all(|n| n.abs() <= MAX_SAFE_INTEGER && n.fract() == 0.)
 }
@@ -71,10 +73,10 @@ fn stepped(p: SliderProps, delta: i32) -> f64 {
         p.value.ceil()
     };
     if exact_grid(p, anchor) {
-        let (min, max, step) = (p.min as i128, p.max as i128, p.step as i128);
+        let (min, step) = (p.min as i128, p.step as i128);
         let distance = anchor as i128 - min;
         let index = distance / step + i128::from(delta < 0 && distance % step != 0);
-        return (min + (index + i128::from(delta)) * step).clamp(min, max) as f64;
+        return ((min + (index + i128::from(delta)) * step) as f64).clamp(p.min, p.max);
     }
     let quotient = (p.value - p.min) / p.step;
     let rounded = quotient.round();
@@ -110,7 +112,7 @@ fn snap(p: SliderProps, value: f64) -> f64 {
         let remainder = (value as i64 - p.min as i64) % step;
         let lower = value as i64 - remainder;
         if remainder * 2 >= step {
-            (lower + step).min(p.max as i64) as f64
+            ((lower + step) as f64).min(p.max)
         } else {
             lower as f64
         }
