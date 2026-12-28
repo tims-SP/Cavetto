@@ -1014,6 +1014,11 @@ impl HostDriver for WebProxyHostDriver {
         if self.framework != "foundation" {
             return Err("UNSUPPORTED_CAPABILITY: storage.cleanup requires a Foundation workspace".into());
         }
+        if matches!(scope, "retained" | "retained_app_sandbox") {
+            return Err(
+                "UNSUPPORTED_CAPABILITY: Web Preview has no retained application sandboxes".into(),
+            );
+        }
         if app.is_some() && !matches!(scope, "app_caches" | "apps") {
             return Err("only app_caches accepts an application ID".into());
         }
@@ -2328,11 +2333,9 @@ fn retrying_a_result_does_not_repeat_the_reload_or_resurrect_a_consumed_reply() 
     assert_eq!(state.generation, 2);
 }
 
-#[test]
-fn host_input_timeout_distinguishes_a_claimed_wheel_from_a_queued_one() {
-    use cavetto_scene_mutation::ui_backend::UiInputPermit;
-
-    let driver = WebProxyHostDriver {
+#[cfg(test)]
+fn foundation_driver() -> WebProxyHostDriver {
+    WebProxyHostDriver {
         project: None,
         build_profile: "web-wasi-debug".into(),
         shared: Arc::new((Mutex::new(SharedWebState::default()), Condvar::new())),
@@ -2340,7 +2343,31 @@ fn host_input_timeout_distinguishes_a_claimed_wheel_from_a_queued_one() {
         framework: "foundation".into(),
         session_id: "test".into(),
         process_id: "test".into(),
-    };
+    }
+}
+
+#[test]
+fn retained_cleanup_is_unsupported_before_contacting_the_browser() {
+    let driver = foundation_driver();
+    // Any command sent to the queue would return the stopping error instead.
+    driver.shared.0.lock().stopping = true;
+    for scope in ["retained", "retained_app_sandbox"] {
+        let error = driver.storage_cleanup(scope, Some("books")).unwrap_err();
+        assert!(
+            error.starts_with("UNSUPPORTED_CAPABILITY:"),
+            "{scope}: {error}"
+        );
+    }
+    let error = driver.storage_cleanup("system", Some("books")).unwrap_err();
+    assert_eq!(error, "only app_caches accepts an application ID");
+    assert!(driver.shared.0.lock().pending_cmds.is_empty());
+}
+
+#[test]
+fn host_input_timeout_distinguishes_a_claimed_wheel_from_a_queued_one() {
+    use cavetto_scene_mutation::ui_backend::UiInputPermit;
+
+    let driver = foundation_driver();
     let wheel = || json!({"action":"scroll", "scrollDelta":[0,-120]});
     let (lock, cv) = &*driver.shared;
     std::thread::scope(|scope| {
@@ -2383,15 +2410,7 @@ fn host_input_timeout_distinguishes_a_claimed_wheel_from_a_queued_one() {
 
 #[test]
 fn wait_observes_a_change_between_the_query_and_the_wait() {
-    let driver = WebProxyHostDriver {
-        project: None,
-        build_profile: "web-wasi-debug".into(),
-        shared: Arc::new((Mutex::new(SharedWebState::default()), Condvar::new())),
-        cmd_notify: Arc::new(Notify::new()),
-        framework: "foundation".into(),
-        session_id: "test".into(),
-        process_id: "test".into(),
-    };
+    let driver = foundation_driver();
     let initial = driver.coherent_observation();
     assert!(!driver.wait_for_host_change(&initial, Duration::ZERO));
     driver.shared.0.lock().frame_seq += 1;
