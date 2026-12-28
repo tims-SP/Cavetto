@@ -1,131 +1,9 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md
-// Compiled Images controls with provider snapshots, including a fresh VM on reopen.
 import assert from "node:assert/strict";
-import vm from "node:vm";
-import { debugBundle } from "./foundation-bundle.js";
+import { a, b, common, hidden, open } from "./foundation-images-scene.js";
+import { checkImageLabels, checkPagedLabels } from "./foundation-image-labels.js";
 
-const { file, source } = debugBundle("images");
-const common = { name: "lake.png", favorite: false, hidden: false, edits: { brightness: 0 },
-  tags: [] as string[], collections: ["Travel"], labels: "" };
-const a = { ...common, id: "a", meta: "120 bytes" };
-const b = { ...common, id: "b", meta: "345 bytes", collections: ["Travel", "Winter"] };
-const hidden = { ...b, id: "hidden", hidden: true };
-
-function open() {
-  const nodes = new Map<string, number>();
-  const counts = new Map<number, string>();
-  const names = new Map<number, string>();
-  const sources = new Map<number, string>();
-  const rendered: string[] = [];
-  const scene = vm.createContext({
-    console, setTimeout, clearTimeout, queueMicrotask,
-    cavettoEmit(batch: string) {
-      rendered.push(batch);
-      for (const [op, node, attr, value] of JSON.parse(batch)) {
-        if (op === "remove") sources.delete(attr);
-        if (op !== "attr") continue;
-        if (attr === "id") nodes.set(value, node);
-        if (attr === "name") names.set(node, value);
-        if (attr === "src") sources.set(node, value);
-        if (attr === "value") counts.set(node, value);
-      }
-    },
-  });
-  vm.runInContext(source, scene, { filename: file });
-  function check(expected: unknown = null) {
-    scene.__cavettoTick();
-    assert.deepEqual(JSON.parse(scene.__cavettoReceive({ type: "drain" })), expected);
-  }
-  function queue(items: typeof a[], selected: string, generation?: number) {
-    const imageSharing = generation === undefined ? undefined : {
-      selection: { id: selected, selectionId: "token-" + selected, selectionGeneration: generation },
-    };
-    scene.__cavettoReceive({ type: "state", value: { items, selected, canOrganizeCollections: true, imageSharing } });
-  }
-  function load(items: typeof a[], selected: string, generation?: number) {
-    queue(items, selected, generation);
-    check();
-  }
-  function node(id: string) {
-    const target = nodes.get(id);
-    assert.ok(target, id);
-    return target;
-  }
-  function click(publicId: string, expected: unknown = null, stale?: number) {
-    const accepted = scene.__cavettoDispatchEvent({ publicId, eventType: "click", targetNodeId: stale ?? node(publicId) });
-    assert.equal(accepted, stale === undefined, publicId);
-    check(expected);
-  }
-  let inputEpoch = 0;
-  function input(publicId: string, value: string) {
-    assert.ok(scene.__cavettoDispatchEvent({ publicId, eventType: "input", value, inputEpoch: ++inputEpoch }));
-    check();
-  }
-  function expectPreview(src: string) {
-    assert.equal(sources.get(node("image-preview")), src);
-  }
-  function expectMatches(count: number) {
-    assert.equal(counts.get(node("image-matches")), String(count));
-  }
-  function search(value: string, count: number) {
-    input("image-search", value);
-    assert.equal(counts.get(node("image-matches")), String(count), value);
-  }
-  function pickName(index: number) {
-    const name = names.get(node("image-pick-" + index));
-    assert.ok(name);
-    assert.ok(rendered.some(batch => JSON.parse(batch).some(
-      ([op, , kind, , text]: unknown[]) => op === "create" && kind === "text" && text === name)));
-    return name;
-  }
-  return { load, queue, node, click, input, search, expectMatches, expectPreview, rendered, pickName };
-}
-
-// A common directory or identical metadata must not make two buttons look the same.
-for (const same of [false, true]) {
-  const stem = "Pictures/vacation/northern-route/2026-12-28/";
-  const entry = (id: string) => ({ ...a, id, name: same ? a.name : stem + id + ".png" });
-  const chosen = entry("b");
-  const view = open();
-  view.load([entry("a"), chosen, entry("c")], "a");
-  view.search(same ? a.name : stem, 3);
-  const second = view.pickName(1);
-  const third = view.pickName(2);
-  assert.notEqual(second, third);
-  if (!same) assert.ok(second.includes("b.png") && third.includes("c.png"));
-  assert.ok(Array.from(second).length <= 38);
-  view.load([entry("a"), entry("c"), chosen], "a");
-  assert.equal(view.pickName(2), second);
-  assert.equal(view.pickName(1), third);
-  view.search(chosen.name, same ? 3 : 1);
-  view.click("image-pick-2", { action: "images_select", id: "b" });
-  view.click("image-remove");
-  if (same) assert.ok(view.rendered.some(batch => batch.includes("Remove edits and library copy of " + second)));
-  view.click("image-remove-cancel");
-  view.click("image-export", { action: "images_export", id: "b" });
-}
-
-// Persisted metadata may be empty or whitespace. Keep the same identity after reordering and filtering.
-{
-  const first = { ...a, id: "a000000000000001", meta: "" };
-  const second = { ...b, id: "b000000000000002", meta: " \t\u00a0 " };
-  const third = { ...a, id: "c000000000000003", meta: " 120  bytes " };
-  const selected = { ...a, id: "d000000000000004", name: "forest.png" };
-  const view = open();
-  view.load([second, first, third, selected], selected.id);
-  assert.equal(view.pickName(0), "#2 · lake.png");
-  assert.equal(view.pickName(1), "#1 · lake.png");
-  assert.equal(view.pickName(2), "120  bytes · lake.png");
-  view.load([first, second, third, selected], selected.id);
-  assert.equal(view.pickName(0), "#1 · lake.png");
-  assert.equal(view.pickName(1), "#2 · lake.png");
-  view.search("winter", 1);
-  assert.equal(view.pickName(1), "#2 · lake.png");
-  view.click("image-pick-1", { action: "images_select", id: second.id });
-  view.click("image-remove");
-  assert.ok(view.rendered.some(batch => batch.includes("Remove edits and library copy of #2 · lake.png?")));
-  view.click("image-remove-cancel");
-}
+checkImageLabels();
 
 // A queued projection may arrive between hit testing and dispatch. An action
 // already in flight has a listener, while a detached numeric target must not.
@@ -192,17 +70,7 @@ for (const same of [false, true]) {
   rows.click("image-export", { action: "images_export", id: "a" });
 }
 
-const paged = open();
-const names = [a, { ...a, id: "b" }, { ...a, id: "c", name: "#1 · 120 bytes · lake.png" },
-  { ...a, id: "d", name: "forest.png" }, { ...a, id: "e" }];
-paged.load(names, "a");
-assert.equal(paged.pickName(3), "forest.png");
-assert.notEqual(paged.pickName(1), paged.pickName(2));
-paged.click("image-later");
-const lastLabel = paged.pickName(4);
-paged.click("image-earlier");
-assert.notEqual(paged.pickName(1), lastLabel);
-paged.search("#1", 1);
+checkPagedLabels();
 
 const ui = open();
 ui.load([a, b, hidden], "a", 0);
