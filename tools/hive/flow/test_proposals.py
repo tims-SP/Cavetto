@@ -141,6 +141,17 @@ class ProposalTests(TestCase):
             ctx = SimpleNamespace(spec=Spec('demo','develop',{'case':'demo'}), parent=None)
             self.assertFalse(owner.work(ctx).children)
 
+    def test_image_selection_draft_targets_the_registered_single_cursor(self):
+        case = 'ts.foundation-images-selection'
+        rows = [r for r in proposals.bindings(['M1-SELECTION']) if r[0] == case]
+        self.assertEqual(len(rows), 1)
+        _, (_, _, test), path, goal = rows[0]
+        self.assertEqual((path, test), ('apps/foundation/media-selection.ts',
+                                        'tests/ts/run-foundation-images-selection.ts'))
+        self.assertNotIn('多选', goal)
+        for focus in ('单选', 'ID', '预览', '导出'):
+            self.assertIn(focus, goal)
+
     def test_all_registered_sources_are_complete_and_unambiguous(self):
         from agents import N
         from field_suite import CASES

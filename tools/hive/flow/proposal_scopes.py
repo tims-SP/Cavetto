@@ -20,7 +20,7 @@ SCOPES = (
     ("ts.reader-body-selection", "apps/foundation/source-excerpt.ts", "多字节文本、选区边界及切换阅读项后清空选区"),
     ("ts.foundation-images-search", "apps/foundation/images.tsx", "搜索、过滤与图片预览切换时选中项是否仍有效"),
     ("ts.foundation-image-tags", "apps/foundation/image-tags.tsx", "图片标签保存时的重复点击、失败重试和切换图片后的草稿归属"),
-    ("ts.foundation-images-selection", "apps/foundation/media-selection.ts", "图片范围多选后列表重排和选择锚点失效"),
+    ("ts.foundation-images-selection", "apps/foundation/media-selection.ts", "图库单选在筛选、重排或移除后按稳定 ID 定位，核对预览与导出是否仍指向同一图片"),
     ("image_gallery", "tools/e2e/run-image-gallery.py", "跨越驻留上限后核对虚拟列表往返滚动的可见区和完整缩略图"),
     ("project_sources", "tools/e2e/run-project-sources.py", "SDK 面板卸载、隐藏时更新与恢复后的双向源码归属"),
     ("project_sessions", "tools/e2e/run-project-sessions.py", "一端关闭和重开时另一端的会话身份、未保存输入和清理回执"),
