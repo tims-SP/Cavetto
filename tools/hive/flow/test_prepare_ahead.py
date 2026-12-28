@@ -2,13 +2,130 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch,Mock
-import json,unittest
-from graph import Action,Flow,Spec,Halt,Result,rank
-from station import Plan,Registry
+import json,threading,time,unittest
+from graph import LIMIT,Action,Flow,Spec,Halt,Result,rank
+from station import Plan,Registry,Station
+import test_autonomy as fixture
 from field_intake import make
 from ledger import snapshot
 import prepare_ahead as ahead
 import route_context as route
+
+class SharedPreparation(unittest.TestCase):
+    setUp=fixture.AutonomyTests.setUp
+    build=fixture.AutonomyTests.build
+
+    @staticmethod
+    def selection(cases=2*LIMIT):
+        names=['field','assess','proposal','triage']
+        return dict(names=names,added=names,batches=[dict(field='field',assessment='assess',cases=cases)],
+                    proposals=dict(name='proposal',field='field',resuming=False),
+                    triage=dict(name='triage',field='field',resuming=False,topics=['M2-EXAMPLE']))
+
+    def test_only_fresh_exact_shared_source_qualifies(self):
+        s=self.selection()
+        names=s['names']
+        self.assertEqual(ahead.shared_triage(s,names),'triage')
+        for other in (None,dict(s,added=names[:2]),dict(s,triage=None),dict(s,proposals=None),
+                      dict(s,batches=s['batches']*2),dict(s,proposals=dict(s['proposals'],field='old')),
+                      dict(s,triage=dict(s['triage'],field='old')),dict(s,triage=dict(s['triage'],resuming=True)),
+                      dict(s,proposals=dict(s['proposals'],resuming=True))):
+            self.assertIsNone(ahead.shared_triage(other,names))
+        for requested in (names[:-1],names[::-1],['previous',*names]):
+            self.assertIsNone(ahead.shared_triage(s,requested))
+
+    def test_only_two_full_waves_against_at_most_one_wave_of_triage(self):
+        s=self.selection()
+        topics=['M2-'+str(i) for i in range(LIMIT//2)]
+        s['triage']['topics']=topics
+        self.assertEqual(ahead.shared_triage(s,s['names']),'triage')
+        for cases in (None,True,'71',1,LIMIT,2*LIMIT-1):
+            small=dict(s,batches=[dict(s['batches'][0],cases=cases)])
+            self.assertIsNone(ahead.shared_triage(small,s['names']))
+        for count in (None,[],[*topics,'M1-OTHER']):
+            other=dict(s,triage=dict(s['triage'],topics=count))
+            self.assertIsNone(ahead.shared_triage(other,s['names']))
+
+    def exercise(self,*,manual=False,fail=False,expire=False,broken=False,finish=False,cases=2*LIMIT):
+        field=Plan('field','e'*40,topics=('M1-RUNE',),base='a'*40,workers=LIMIT)
+        def observer(name,mode):
+            return Plan(name,field.revision,mode,topics=field.topics,base=field.base,
+                        observation=field.name,contract='d'*64)
+        plans=(field,make('assess',field),observer('proposal','proposals'),observer('triage','routes'))
+        for p in plans:self.reg.put(p)
+        names=[p.name for p in plans]
+        started,release,expired=threading.Event(),threading.Event(),threading.Event()
+        complete=threading.Event()
+        gates=self.reg.blocked
+        def blocked():
+            pending=gates()
+            if 'assess' not in pending:complete.set()
+            return pending
+        order=[]
+        def aggregate(ctx):
+            started.set()
+            if not release.wait(4):raise Halt('triage starved')
+            return Result(dict(skipped=[],failed=['case'] if fail else []))
+        self.actions['aggregate']=Action(aggregate)
+        def load(p):
+            if p.name=='proposal' and not started.wait(4):raise Halt('field not started')
+            if p.name=='triage':
+                order.append('triage')
+                release.set()
+            if p.name=='assess':order.append('assess')
+            return self.build(p,'aggregate' if p.name=='field' else 'run')
+        def warm(p,parent):
+            order.append('warm')
+            if expire:
+                expired.set()
+                release.set()
+            if finish:
+                release.set()
+                if not complete.wait(4):raise Halt('field not joined')
+            if broken:raise Halt('preflight unavailable')
+        with patch('station.build',load),patch('model_session.provider.locked',return_value=False),\
+             patch('prepare_ahead.exclusive'),patch('assessment_gate.prepare',side_effect=warm),\
+             patch.object(self.reg,'blocked',blocked),patch('station.time') as clock:
+            clock.time.side_effect=lambda:time.time()+(120 if expired.is_set() else 0)
+            outcome=Station(self.reg,load).run(names,initial=None if manual else self.selection(cases),seconds=60)
+        return order,outcome
+
+    def test_warm_before_shared_triage_without_waiting_for_the_field_to_finish(self):
+        order,out=self.exercise()
+        self.assertTrue(out['finished'],out)
+        self.assertEqual(order,['warm','triage','assess'])
+
+    def test_manual_admission_retains_checkout_priority(self):
+        order,out=self.exercise(manual=True)
+        self.assertTrue(out['finished'],out)
+        self.assertEqual(order[0],'triage')
+
+    def test_short_automatic_batch_retains_checkout_priority(self):
+        order,out=self.exercise(cases=LIMIT)
+        self.assertTrue(out['finished'],out)
+        self.assertEqual(order[0],'triage')
+
+    def test_completed_parent_still_requires_normal_assessment_build_before_triage(self):
+        order,out=self.exercise(finish=True)
+        self.assertTrue(out['finished'],out)
+        self.assertIn('prepared_at',out['prepared']['assess'])
+        self.assertEqual(order,['warm','assess','triage'])
+
+    def test_expiry_during_warmup_never_starts_held_checkout(self):
+        order,out=self.exercise(expire=True)
+        self.assertTrue(out['timed_out'],out)
+        self.assertEqual(order,['warm'])
+
+    def test_failed_measure_does_not_authorize_warmed_assessment(self):
+        order,out=self.exercise(fail=True)
+        self.assertFalse(out['finished'],out)
+        self.assertEqual(out['waiting'],{'assess':{'field':'incomplete'}})
+        self.assertEqual(order,['warm','triage'])
+
+    def test_preflight_failure_releases_triage_and_keeps_normal_build(self):
+        order,out=self.exercise(broken=True)
+        self.assertEqual(out['prepared'],{'assess':{'deferred':'Halt'}})
+        self.assertEqual(order,['warm','triage','assess'])
 
 class Ahead(unittest.TestCase):
     def setUp(self):

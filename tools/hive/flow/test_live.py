@@ -98,6 +98,7 @@ class AutonomousTests(unittest.TestCase):
                                    '--workers','4','--topic','M1-RUNE']), 0)
             call = station.return_value.run.call_args
             self.assertEqual(call.args[0], plan['names'])
+            self.assertNotIn('initial', call.kwargs)
             pipeline = call.kwargs['router']
             self.assertEqual((pipeline.remaining, pipeline.width, pipeline.workers), (3,19,4))
             self.assertEqual((pipeline.topics, pipeline.triage), (('M1-RUNE',), True))
@@ -122,6 +123,7 @@ class AutonomousTests(unittest.TestCase):
             self.assertEqual([call.kwargs['triage'] for call in select.call_args_list], [True, True])
             self.assertEqual(select.call_args.kwargs['revision'], preview['revision'])
             self.assertEqual(station.return_value.run.call_args.args[0], preview['names'])
+            self.assertNotIn('initial', station.return_value.run.call_args.kwargs)
 
     def test_probe_precedes_reservation_and_reselection_stays_on_same_revision(self):
         from capacity import ProviderPaused
@@ -147,6 +149,7 @@ class AutonomousTests(unittest.TestCase):
             self.assertEqual(pick.call_args.kwargs['workers'], LIMIT)
             self.assertEqual(tuple(pick.call_args.kwargs['topics']), ('M1-CI',))
             self.assertEqual(station.return_value.run.call_args.args[0], candidates['names'])
+            self.assertIs(station.return_value.run.call_args.kwargs['initial'], candidates)
 
 class PendingReviewsTests(unittest.TestCase):
     def test_cannot_mix_with_expanding_or_unpausing_options(self):

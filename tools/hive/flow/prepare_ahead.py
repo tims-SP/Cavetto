@@ -1,8 +1,24 @@
 """Warm only immutable master/worker plans, never production evidence or model work."""
 import time
-from graph import Halt
+from graph import Halt,LIMIT
 from ledger import snapshot
 from workshop import exclusive
+
+def shared_triage(initial,requested):
+    """Order hint for exactly one fresh automatic group sharing a checkout."""
+    if not initial or len(initial.get('batches',()))!=1:return
+    batch=initial['batches'][0]
+    proposal,triage=initial.get('proposals'),initial.get('triage')
+    if not proposal or not triage:return
+    if any(o.get('resuming') is not False or o.get('field')!=batch.get('field')
+           for o in (proposal,triage)):return
+    # Each passed case will need one assessment. Even challenging every
+    # triage topic creates at most two jobs per topic.
+    cases,topics=batch.get('cases'),triage.get('topics')
+    if type(cases)!=int or cases<2*LIMIT:return
+    if not isinstance(topics,(list,tuple)) or not 0<2*len(topics)<=LIMIT:return
+    names=[batch.get('field'),batch.get('assessment'),proposal.get('name'),triage.get('name')]
+    if requested==initial.get('names')==initial.get('added')==names:return triage['name']
 
 def terminal_gap(c, source):
     # A skipped local measure can still recover through Linux. Once it has

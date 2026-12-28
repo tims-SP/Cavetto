@@ -339,7 +339,7 @@ class Station:
     def attach(self,name,*,resume=False,retry=False):
         if name not in self.checks:self.accept(name,self.prepare(name),resume=resume,retry=retry)
 
-    def run(self,names=(),*,discover=False,retry=False,resume=False,seconds=None,publish=None,router=None):
+    def run(self,names=(),*,discover=False,retry=False,resume=False,seconds=None,publish=None,router=None,initial=None):
         if seconds is not None and (not isinstance(seconds,int) or not 0<seconds<=86400):raise ValueError('invalid duration')
         requested=list(dict.fromkeys(names))
         explicit_names=frozenset(requested)
@@ -347,7 +347,11 @@ class Station:
         if not discover and not self.checks and not requested:raise Halt('no work specified')
         end=None if seconds is None else time.time()+seconds
         from model_session import provider
+        import prepare_ahead
         local_only=self.loader is build and provider.locked()
+        defer=None
+        if self.loader is build and not (local_only or discover or retry or resume or self.checks):
+            defer=prepare_ahead.shared_triage(initial,requested)
         # Neither checkout nor reporting occupies the dispatch loop or an agent lease.
         loading={}
         warming={}
@@ -363,6 +367,10 @@ class Station:
         def start(operation,*args,**kwargs):
             # A queued preparation may outlive its slot in the foreground.
             if not expired():return operation(*args,**kwargs)
+        def checkout(name):
+            future=preparation.submit(start,self.prepare,name)
+            loading[name]=future
+            future.add_done_callback(lambda _:self.fleet.signal.set())
         def available(blocked):
             if discover:return self.registry.pending(local_only=local_only)
             return self.registry.prerequisites(requested,blocked,local_only=local_only)
@@ -412,19 +420,25 @@ class Station:
                     route.add_done_callback(lambda _:fleet.signal.set())
             other=available(blocked)
             candidates=(*[k for k in requested if k not in blocked],*other)
+            held=None
             for name in candidates:
                 if name in self.checks or name in self.errors or name in loading or name in warming:continue
                 if len(loading)+len(warming)>=2:break
                 if stop_admission():return
-                future=preparation.submit(start,self.prepare,name)
-                loading[name]=future
-                future.add_done_callback(lambda _:fleet.signal.set())
+                # All four checkouts need the same source lock. Leave only the
+                # new triage unsubmitted until the paired warmup gets one turn.
+                if name==defer and len(requested)==len(explicit_names) and not self.errors:
+                    held=name
+                    continue
+                checkout(name)
             # A submitted checkout may still be validating its plan. Let the
             # runnable set attach before warming, then keep one thread free.
             if self.loader is build and not local_only and not warming and not loading:
-                import prepare_ahead
                 ahead=prepare_ahead.select(self.registry,requested,self.checks,blocked,
                            set(warmed)|set(loading)|set(self.errors)|set(self.checks),discover=discover)
+                if held and not ahead:
+                    if stop_admission():return
+                    checkout(held)
                 for key,parent in ahead[:1]:
                     if stop_admission():return
                     job=preparation.submit(start,prepare_ahead.prepare,self.registry,key,parent)

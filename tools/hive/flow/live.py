@@ -169,7 +169,8 @@ def main(argv=None):
             from routing import Routing
             active=station.cache=Foreground(active or Routing())
         result=station.run(names,discover=args.discover,resume=args.resume,router=active,
-                           seconds=args.seconds,publish=publish if args.board else None)
+                           seconds=args.seconds,publish=publish if args.board else None,
+                           **({'initial':plan} if args.auto and args.workers==LIMIT else {}))
         if station.cache:print('dependency caches',json.dumps(station.cache.results))
         if pipeline:print('refill',pipeline.status,json.dumps(pipeline.reports))
         if router and router.after:print('after-delivery',json.dumps(router.after.reports))
