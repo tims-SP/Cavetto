@@ -52,7 +52,16 @@ const save = { action: "images_tag", id: "a", tag: "lake" };
 publish([]);
 click("image-tags");
 typeTag(" lake ");
+// The confirmation hides the editor, but cancelling it keeps this image's
+// draft and must not reactivate the controls that were on screen before.
+const retiredAdd = targets.get(add);
+click("image-remove");
+click(add, null, retiredAdd);
+click("image-remove-cancel");
+click(add, null, retiredAdd);
 click(add, save);
+click("image-remove");
+click("image-remove-cancel");
 click(add); // A second toggle before publication could remove the tag.
 typeTag("lake");
 click(add);
@@ -117,8 +126,10 @@ click(add);
 typeTag("trees");
 click(add, { ...save, tag: "trees" });
 const stale = targets.get(add);
+click("image-remove");
 publish(["lake"], "b");
 click("image-tags");
+click(add); // B must not inherit A's draft while the controls were hidden.
 typeTag("sand");
 click(add, null, stale);
 click(add, { ...save, id: "b", tag: "sand" });

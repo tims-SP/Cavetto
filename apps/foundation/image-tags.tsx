@@ -18,7 +18,7 @@ function tagError(tag: string, tags: readonly string[]) {
   return "";
 }
 
-export function ImageTags(props: { tags: readonly string[]; toggle: (tag: string) => void }) {
+export function ImageTags(props: { tags: readonly string[]; removing: boolean; toggle: (tag: string) => void }) {
   type Editor = { draft: string | undefined; pending?: { tag: string; fromDraft: boolean } };
   // Editing or closing the draft cannot retract the toggle sent to this image's host.
   const [editor, setEditor] = createSignal<Editor>(previous => {
@@ -41,13 +41,15 @@ export function ImageTags(props: { tags: readonly string[]; toggle: (tag: string
   // The host toggles membership. An old add must never turn into a removal.
   function toggle(name: string, intent: "add" | "remove" | "draft") {
     flush();
-    if (!mounted || busy() || props.tags.includes(name) !== (intent === "remove")) return;
+    if (!mounted || props.removing || busy() || props.tags.includes(name) !== (intent === "remove")) return;
     if (intent === "draft" && (!canAdd() || tag() !== name)) return;
     if (intent === "add" && props.tags.length >= 16) return;
     setEditor({ draft: editor().draft, pending: { tag: name, fromDraft: intent === "draft" } });
     props.toggle(name);
   }
-  return (
+  // The draft and outstanding toggle belong to the displayed image. Only the
+  // controls retire while the user decides whether to remove that image.
+  const controls = () => (
     <column gap={6} minWidth={0}>
       <row gap={6} flexWrap={true}>
         <Show when={picked()} fallback={
@@ -83,4 +85,5 @@ export function ImageTags(props: { tags: readonly string[]; toggle: (tag: string
       </Show>
     </column>
   );
+  return <Show when={!props.removing}>{controls()}</Show>;
 }

@@ -352,9 +352,9 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
               <ImageAction id="image-favorite" compact onClick={() => edit("favorite")}>{item()?.favorite ? "Unfavorite" : "Favorite"}</ImageAction>
               <ImageAction id="image-hidden" compact onClick={() => edit("hidden")}>{item()?.hidden ? "Unhide" : "Hide"}</ImageAction>
             </row>
-            <Show when={!removal().pending() && item()?.id} keyed>
+            <Show when={item()?.id} keyed>
               {id => (
-                <ImageTags tags={item()?.tags ?? []}
+                <ImageTags tags={item()?.tags ?? []} removing={removal().pending()}
                   toggle={tag => item()?.id === id && request("images_tag", { id, tag })} />
               )}
             </Show>
