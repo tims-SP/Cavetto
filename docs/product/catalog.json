@@ -17945,7 +17945,7 @@
         "priority": "P0",
         "dependencies": [],
         "status": "部分完成",
-        "requirement": "固定 e8fb89df8cd26d34a25cb230e7652e28668547a3，L4 只用公开 API。保留 7a5f19c 历史链及证据。",
+        "requirement": "固定 5db734e2097127b1c88eba0c9dcf24111fd91edc，L4 只用公开 API。保留 7a5f19c 历史链及证据。",
         "acceptance": "无 Zed 干净构建。同一提交和应用包经 Linux 原生窗口与 Web Preview 分别运行，真实输入驱动 JS、Scene 新修订与可见新帧，复核命中、调试和重挂载。任一端缺证或失败均不能通过双端验收。",
         "evidence": [
           "7a5f19c 已保留，历史目录 jq -S 快照 SHA-256 7c954db6d4f88f3b8055b5cbab5ea81da6f2c00405a1a0936783944fdca1de9f。首轮 cargo metadata --locked 与全目标依赖图 546 包，无 GPUI。",

@@ -34,8 +34,8 @@ members = [
 ]
 
 [workspace.dependencies]
-rune-headless = { git = "https://github.com/anomalyco/rune", rev = "e8fb89df8cd26d34a25cb230e7652e28668547a3", default-features = false }
-rune = { git = "https://github.com/anomalyco/rune", rev = "e8fb89df8cd26d34a25cb230e7652e28668547a3", default-features = false, features = ["full-runtime", "cpu-boot", "text-full", "embedded-sans", "retained-paint", "partial-damage", "text-edit", "text-selection", "virtual-list", "css-grid", "png", "jpeg", "gif", "webp", "svg", "svg-raster", "layer-effects", "a11y-tree", "accessibility", "x11", "dbus", "wayland-csd-frame", "wayland-csd-title", "web-browser", "jspi", "metal-backend", "wgsl-compiler", "metal-wgsl-compiler"] }
+rune-headless = { git = "https://github.com/anomalyco/rune", rev = "5db734e2097127b1c88eba0c9dcf24111fd91edc", default-features = false }
+rune = { git = "https://github.com/anomalyco/rune", rev = "5db734e2097127b1c88eba0c9dcf24111fd91edc", default-features = false, features = ["full-runtime", "cpu-boot", "text-full", "embedded-sans", "retained-paint", "partial-damage", "text-edit", "text-selection", "virtual-list", "css-grid", "png", "jpeg", "gif", "webp", "svg", "svg-raster", "layer-effects", "a11y-tree", "accessibility", "x11", "dbus", "wayland-csd-frame", "wayland-csd-title", "web-browser", "jspi", "metal-backend", "wgsl-compiler", "metal-wgsl-compiler"] }
 
 # Debug SDK bundles carry inline source maps. Keep all integrity checks,
 # including the hashes of cached SpiderMonkey bytecode, on every launch.

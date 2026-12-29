@@ -18,6 +18,6 @@ Cavetto 的唯一项目指令入口是根目录 [AGENTS.md](../../AGENTS.md)。�
 
 - [Rust](rust/README.md)、[TypeScript / JavaScript](typescript/README.md)、[Solid](solid/README.md)。
 - [Node.js v24.24.0](node/node-v24.24.0/README.md)。
-- [Rune 固定版本](https://github.com/anomalyco/rune/tree/e8fb89df8cd26d34a25cb230e7652e28668547a3)、[UI 参考](ui/)、[Apple HIG](https://developer.apple.com/design/human-interface-guidelines/)。
+- [Rune 固定版本](https://github.com/anomalyco/rune/tree/5db734e2097127b1c88eba0c9dcf24111fd91edc)、[UI 参考](ui/)、[Apple HIG](https://developer.apple.com/design/human-interface-guidelines/)。
 
 对于此前未记录精确归档提交的参考项目，本轮缺失文件的上游链接指向核实目标存在时的固定提交，不能将该提交反推为归档原文的版本。
