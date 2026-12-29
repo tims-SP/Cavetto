@@ -231,6 +231,7 @@ SITE_PACKAGES = WEB+'site/package-review.js'
 RENDERER = RUNE+'renderer.rs'
 MANAGER_MODEL = DESKTOP+'bin/cavetto/manager/model.rs'
 SLIDER_PROPS = (SCENE+'contract.rs', 'pub fn parse_slider_props(')
+LIVE_CHOICE = (UI+'control.ts', 'function liveChoice<')
 
 CALLERS = {
     'video.desktop': (*VIDEO_TICK, (BUNDLED_APP, 'fn bind_video_output('),
@@ -263,15 +264,16 @@ CALLERS = {
     'board.workspace': (APP_START, (EDITOR, 'function open()'), (EDITOR, 'function save()'), (EDITOR, 'function close()')),
     'ui.inputs': ((RUNE+'input/slider.rs', ''), SLIDER_PROPS),
     'ui.choices': ((RUNE+'input/command.rs', 'fn keyboard('), (UI+'base.tsx', 'function Button('),
-                   ('shared/scene.js', 'function activePath(')),
+                   ('shared/scene.js', 'function activePath('), LIVE_CHOICE),
     'ui.navigation': ((RUNE+'input/drag.rs', 'fn attach('), (SCENE+'edit.rs', 'fn same_drag_binding('),
                       (SCENE+'edit.rs', 'fn accept_captured_drag(')),
     'canvas.calendar': ((RUNE+'input/grid.rs', 'fn read('), (RUNE+'input/grid.rs', 'fn navigate('),
                         ('apps/uikit-showcase/App.tsx',
-                         ('<DatePicker id="showcase-datepicker" date={date()} onDateChange={(next) => {', '}} />'))),
+                         ('<DatePicker id="showcase-datepicker" date={date()} onDateChange={(next) => {', '}} />')),
+                        LIVE_CHOICE),
     'canvas.chart': ((RENDERER, ('if category == NodeCategory::CustomPaint {', '}')),
                      (RUNE+'renderer/custom_paint.rs', 'fn element('),
-                     (RUNE+'virtual_list.rs', 'fn from_node(')),
+                     (RUNE+'virtual_list.rs', 'fn from_node('), LIVE_CHOICE),
     'video.controls': (*VIDEO_HOST, PLAYER),
     'video.browser': (*VIDEO_HOST, *VIDEO_INPUT),
     'video.static': (PLAYER, *VIDEO_HOST, *VIDEO_INPUT),
@@ -329,7 +331,9 @@ CALLERS = {
                      ('crates/cavetto-spidermonkey/src/native/picker.rs', 'impl PickerRequest {')),
     'storage.site': ((SITE_PACKAGES, 'function storageBoot('), (SITE_PACKAGES, 'async function install('),
                      (WEB+'site/start.js', 'function cacheApplication(')),
-    'runtime.worker': ((WEB_RUNTIME, 'function callWorker('), (SITE_APP, 'runtime.onmessage = ({data}) => {'),
+    'runtime.worker': ((WEB_RUNTIME, 'function callWorker('),
+                       (WEB_RUNTIME, ('const reloadRes = await callWorker("hot_reload", {', '}, 33000);')),
+                       (SITE_APP, 'runtime.onmessage = ({data}) => {'),
                        (SITE_APP, 'function stop() {')),
     'profile.start': ((WEB+'site/index.html', ('<main id="startup">', '</main>')),
                       (WEB+'site/offline.js', ('self.addEventListener("fetch", event => {', '});')),
