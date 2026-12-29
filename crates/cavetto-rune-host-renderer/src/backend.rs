@@ -39,6 +39,18 @@ pub struct RuneUiBackend {
     window: Mutex<Option<AppHandle<RuneView>>>,
 }
 
+// The manager worker can prepare a signed name before the desktop window starts.
+// Share one embedded fallback without replacing Rune's primary text families.
+#[cfg(target_os = "linux")]
+fn register_han_fallback() {
+    static REGISTER: std::sync::Once = std::sync::Once::new();
+    REGISTER.call_once(|| {
+        let _ = rune::text::add_static_font(include_bytes!(
+            "../../../assets/fonts/CavettoHan-Regular.otf"
+        ));
+    });
+}
+
 impl Default for RuneUiBackend {
     fn default() -> Self {
         // Start system fallback discovery alongside VM and workspace boot.
@@ -60,12 +72,8 @@ impl RuneUiBackend {
     /// while live windows deliberately draw through a cache miss.
     pub fn prewarm_label(label: &str, size_px: u32, weight: u16) {
         if !label.is_ascii() {
-            // Minimal Linux desktops can lack any Han face. Rune shares and
-            // deduplicates the static bytes across workers and live windows.
             #[cfg(target_os = "linux")]
-            rune::text::add_static_font(include_bytes!(
-                "../../../assets/fonts/CavettoHan-Regular.otf"
-            ));
+            register_han_fallback();
             let style = rune::TextStyle::new(size_px as f32, f32::from(weight));
             let _ = rune::text::measure(label, &[], style, None);
         }
@@ -78,9 +86,12 @@ impl RuneUiBackend {
 
     /// Use the id from the installed desktop entry for window grouping.
     pub fn for_application(id: &'static str) -> Self {
+        let backend = Self::default();
+        #[cfg(target_os = "linux")]
+        register_han_fallback();
         Self {
             application_id: Some(id),
-            ..Self::default()
+            ..backend
         }
     }
 }
