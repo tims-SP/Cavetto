@@ -245,9 +245,9 @@ export function Slider(props: SliderProps) {
     // Match Rune's bounded integer grid. A common binary unit preserves
     // small ticks near zero without subtracting two very large positions.
     const extent = Math.max(Math.abs(min), Math.abs(max), step);
-    if (valid && scale === 1 && extent >= 1e36) {
+    if (valid && ((scale === 1 && extent >= 1e36) || (!scale && (max - min) / step >= 2 ** 52))) {
       const unit = 2 ** (Math.floor(Math.log2(extent)) - 116);
-      if (min % unit === 0 && step % unit === 0) scale = 1 / unit;
+      if (Number.isFinite(1 / unit) && min % unit === 0 && step % unit === 0) scale = 1 / unit;
     }
     return { min, max, step, valid, digits, scale, value: Math.max(min, Math.min(max, value)) };
   });
@@ -261,6 +261,7 @@ export function Slider(props: SliderProps) {
   }
   function adjust(direction: 1 | -1) {
     const { min, max, step, digits, scale, value, valid } = range();
+    const binary = scale <= 1 || digits > 15;
     if (!valid) return;
     function clean(point: number) {
       return scale && Math.abs(point * scale) <= Number.MAX_SAFE_INTEGER
@@ -274,7 +275,7 @@ export function Slider(props: SliderProps) {
       // exact even when printed in exponent notation.
       const scaled = Math.round(n * scale);
       if (!scale || Math.abs(scaled) >= 1e36) return;
-      if (scale < 1 || Number.isSafeInteger(scaled)) return scaled / scale === n ? BigInt(scaled) : undefined;
+      if (binary || Number.isSafeInteger(scaled)) return scaled / scale === n ? BigInt(scaled) : undefined;
       if (Number.isInteger(n)) return BigInt(n) * BigInt(scale);
       // Scaling can erase the last digits of the shortest decimal spelling.
       const [whole, fraction = ""] = String(n).split(".");
@@ -283,7 +284,7 @@ export function Slider(props: SliderProps) {
     function tick(units: bigint) {
       const scaled = Number(units);
       // Outside the safe range, round once after applying the exponent.
-      return scale <= 1 || Number.isSafeInteger(scaled) ? scaled / scale : Number(`${units}e-${digits}`);
+      return binary || Number.isSafeInteger(scaled) ? scaled / scale : Number(`${units}e-${digits}`);
     }
     const origin = units(min);
     const spacing = units(step);
@@ -297,7 +298,7 @@ export function Slider(props: SliderProps) {
         const middle = (point + value) / 2;
         const distance = anchor - origin;
         const index = Number(distance / spacing);
-        const sameTick = scale > 1 && (middle === point || middle === value)
+        const sameTick = !binary && (middle === point || middle === value)
           && distance % spacing === BigInt(0) && Number.isSafeInteger(index)
           && min + index * step === value;
         if (!sameTick) anchor -= BigInt(direction);
@@ -316,7 +317,8 @@ export function Slider(props: SliderProps) {
       return;
     }
     const phase = (value % step - min % step) % step;
-    const raw = value + (Math.round(phase / step) * step - phase);
+    const offset = Math.round(phase / step) * step - phase;
+    const raw = value + offset;
     // Match Rune for repeating fractions and overflowing nearest ticks.
     // Only trust the index if adjacent ticks bracket the current value.
     if (!scale || !Number.isFinite(raw)) {
@@ -334,7 +336,9 @@ export function Slider(props: SliderProps) {
     // A distant origin can lose even a whole tick in (value - min) / step.
     // Keep local remainders for wide integers and ambiguous intervals.
     const point = clean(raw);
-    const next = ahead(raw) && ahead(point) ? point : clean(raw + direction * step);
+    // Fold an inward step into the offset before adding an overflowing tick.
+    const adjacent = Number.isFinite(raw) ? raw + direction * step : value + (offset + direction * step);
+    const next = ahead(raw) && ahead(point) ? point : clean(adjacent);
     commit(Math.min(max, Math.max(min, next)));
   }
   return (

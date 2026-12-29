@@ -50,19 +50,26 @@ fn decimal_scale(values: &[f64]) -> f64 {
     10_f64.powi(digits as i32)
 }
 
-// A very wide whole-number grid may still fit in i128. A shared power
-// of two keeps each endpoint below 2^117 scaled units without losing
-// the tick near zero to cancellation between a distant origin and step.
+// A shared power of two keeps endpoints below 2^117 scaled units. It
+// also preserves fractional ticks when the index cannot hold half steps.
 fn grid_scale(p: SliderProps) -> f64 {
     let scale = decimal_scale(&[p.min, p.step]);
     let extent = p.min.abs().max(p.max.abs()).max(p.step);
-    if scale == 1. && extent >= 1e36 {
+    if (scale == 1. && extent >= 1e36)
+        || (scale == 0. && (p.max - p.min) / p.step >= WHOLE_TICKS_ONLY)
+    {
         let unit = 2_f64.powi(extent.log2().floor() as i32 - 116);
-        if p.min % unit == 0. && p.step % unit == 0. {
+        if unit.recip().is_finite() && p.min % unit == 0. && p.step % unit == 0. {
             return unit.recip();
         }
     }
     scale
+}
+
+// Only powers of ten greater than one need decimal conversion. The binary
+// factor is a normal power of two, with no stored fractional bits.
+fn binary_grid(scale: f64) -> bool {
+    scale.to_bits().trailing_zeros() >= f64::MANTISSA_DIGITS - 1
 }
 
 fn clean(raw: f64, scale: f64) -> f64 {
@@ -82,7 +89,7 @@ fn grid(p: SliderProps, scale: f64, value: f64) -> Option<(i128, i128, i128, f64
         if scale == 0. || scaled.abs() >= 1e36 {
             return None;
         }
-        if scale < 1. || scaled.abs() <= MAX_SAFE_INTEGER {
+        if binary_grid(scale) || scaled.abs() <= MAX_SAFE_INTEGER {
             return (scaled / scale == n).then_some(scaled as i128);
         }
         if n.fract() == 0. {
@@ -112,7 +119,7 @@ fn grid(p: SliderProps, scale: f64, value: f64) -> Option<(i128, i128, i128, f64
 
 fn tick_value(units: i128, scale: f64) -> f64 {
     let value = units as f64 / scale;
-    if scale <= 1. || units.unsigned_abs() <= MAX_SAFE_INTEGER as u128 {
+    if binary_grid(scale) || units.unsigned_abs() <= MAX_SAFE_INTEGER as u128 {
         return value;
     }
     // Converting a large tick count to f64 before division rounds twice.
@@ -123,7 +130,7 @@ fn tick_value(units: i128, scale: f64) -> f64 {
 
 // Keep the phase near the current value, even when (value - min) loses
 // a tick. Match the integer grid and UI Kit by resolving ties upward.
-fn local_tick(p: SliderProps, value: f64) -> f64 {
+fn tick_offset(p: SliderProps, value: f64) -> f64 {
     let phase = (value % p.step - p.min % p.step) % p.step;
     let fraction = phase / p.step;
     let offset = if fraction >= 0.5 {
@@ -133,7 +140,7 @@ fn local_tick(p: SliderProps, value: f64) -> f64 {
     } else {
         0.
     };
-    value + (offset - phase)
+    offset - phase
 }
 
 // Move from the controlled value to the next tick in the requested direction.
@@ -163,7 +170,7 @@ fn stepped(p: SliderProps, delta: i32) -> f64 {
             let distance = anchor - min;
             let index = distance / step;
             let middle = point.midpoint(p.value);
-            let same_tick = scale > 1.
+            let same_tick = !binary_grid(scale)
                 && (middle == point || middle == p.value)
                 && distance % step == 0
                 && index.abs() <= MAX_SAFE_INTEGER as i128
@@ -195,7 +202,8 @@ fn stepped(p: SliderProps, delta: i32) -> f64 {
     if delta < 0 && p.value <= p.min - count * p.step {
         return p.min;
     }
-    let raw = local_tick(p, p.value);
+    let offset = tick_offset(p, p.value);
+    let raw = p.value + offset;
     // The nearest tick can overflow even if the preceding one fits. As for
     // repeating fractions, trust the index only if adjacent ticks bracket value.
     if scale == 0. || !raw.is_finite() {
@@ -220,7 +228,14 @@ fn stepped(p: SliderProps, delta: i32) -> f64 {
     } else {
         delta
     };
-    clean(raw + f64::from(steps) * p.step, scale).clamp(p.min, p.max)
+    let distance = f64::from(steps) * p.step;
+    // The nearest tick may exceed f64::MAX while a step back still fits.
+    let target = if raw.is_finite() {
+        raw + distance
+    } else {
+        p.value + (offset + distance)
+    };
+    clean(target, scale).clamp(p.min, p.max)
 }
 
 // Preserve the last, possibly shorter interval. The two ends must remain
@@ -242,7 +257,7 @@ fn snap(p: SliderProps, value: f64) -> f64 {
     } else {
         let ticks = ((value - p.min) / p.step).round();
         let raw = if ticks >= WHOLE_TICKS_ONLY {
-            local_tick(p, value)
+            value + tick_offset(p, value)
         } else {
             p.min + ticks * p.step
         };

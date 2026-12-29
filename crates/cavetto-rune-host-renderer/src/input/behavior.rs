@@ -1001,10 +1001,28 @@ fn slider_uses_local_fractional_ticks_when_the_origin_is_distant() {
         rt.frame(1. / 60.);
         changed_number(&sink, expected);
     }
-    let (mut rt, sink) = slider_in_range(-extent, extent, 0., step, false);
-    key(&mut rt, Key::Tab);
-    key(&mut rt, Key::Right);
-    changed_number(&sink, 1. - f64::EPSILON);
+    let third = 1. / 3.;
+    let wide = 2_f64.powi(51);
+    // Controlled values are rounded once on writeback. Reversing direction
+    // must not manufacture a second stop one ULP away from the same tick.
+    for (min, max, value, spacing, keypress, expected) in [
+        (-extent, extent, 0., step, Key::Right, 1. - f64::EPSILON),
+        (-extent, extent, 3., step, Key::Left, 2.),
+        (-wide, wide, 0.875, third, Key::Left, 0.5416666666666666),
+        (
+            -wide,
+            wide,
+            0.5416666666666666,
+            third,
+            Key::Left,
+            0.20833333333333331,
+        ),
+    ] {
+        let (mut rt, sink) = slider_in_range(min, max, value, spacing, false);
+        key(&mut rt, Key::Tab);
+        key(&mut rt, keypress);
+        changed_number(&sink, expected);
+    }
 }
 
 #[test]
@@ -1142,6 +1160,17 @@ fn slider_follows_fractional_ticks_and_returns_to_the_exact_origin() {
         key(&mut rt, Key::Tab);
         key(&mut rt, keypress);
         changed_number(&sink, expected);
+    }
+}
+
+#[test]
+fn slider_can_step_inward_when_the_nearest_tick_overflows() {
+    let gap = 2_f64.powi(971);
+    for min in [1., 1.1] {
+        let (mut rt, sink) = slider_in_range(min, f64::MAX, f64::MAX, 1.5 * gap, false);
+        key(&mut rt, Key::Tab);
+        key(&mut rt, Key::Left);
+        changed_number(&sink, f64::MAX - gap);
     }
 }
 
