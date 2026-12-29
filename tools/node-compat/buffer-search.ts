@@ -54,9 +54,12 @@ export function installBufferSearch(Buffer: typeof import("node:buffer").Buffer)
     }
     const buf = viewBytes(this);
     const size = buf.length;
-    const searchEnd = coerceEnd(end, size);
-    let start = coerceOffset(offset, size, reverse);
+    let searchEnd = coerceEnd(end, size);
     const encodingArg = typeof enc === "string" && isEncoding(enc) ? enc as BufferEncoding : undefined;
+    const step = typeof value !== "number" && /^(?:ucs-?2|utf-?16le)$/i.test(encodingArg ?? "") ? 2 : 1;
+    if (step === 2) searchEnd -= searchEnd % 2;
+    const haystackLength = step === 2 && typeof value === "string" ? size - size % 2 : size;
+    let start = coerceOffset(offset, haystackLength, reverse);
     let needle: Uint8Array;
     if (typeof value === "number") {
       needle = new Uint8Array([value & 0xff]);
@@ -72,7 +75,13 @@ export function installBufferSearch(Buffer: typeof import("node:buffer").Buffer)
     }
 
     if (!needle.length) return Math.max(0,Math.min(start, searchEnd));
-    const step = typeof value !== "number" && /^(?:ucs-?2|utf-?16le)$/i.test(encodingArg ?? "") ? 2 : 1;
+    if (step === 2) {
+      if (start < 0 || needle.length < 2 || needle.length > searchEnd) return -1;
+      if (!reverse && start > searchEnd - needle.length) return -1;
+      if (!reverse && typeof value === "string") start += start % 2;
+      else start -= start % 2;
+      if (needle.length % 2) needle = needle.subarray(0, needle.length - 1);
+    }
     if (reverse) start = Math.min(start, searchEnd - needle.length);
     if (start < 0 || start > searchEnd - needle.length) return -1;
     return matcher(buf, needle, start, searchEnd, reverse, step);
