@@ -350,6 +350,65 @@ for (const dismiss of [false, true]) {
   assert.deepEqual(pages, [[2025, 1]], "reopening must respect the parent's page without a second change");
 }
 
+// Both clicks target the same numeric node before the application tick.
+function doubleClick(view, publicId) {
+  const targetNodeId = view.node(publicId).id;
+  const event = { publicId, targetNodeId, phase: "target", eventType: "click" };
+  assert(view.dispatchEvents([{ ...event, sequence: 1 }, { ...event, sequence: 2 }]));
+}
+for (const control of ["DatePicker", "Calendar"]) {
+  const picker = control === "DatePicker";
+  const grid = picker ? "date-calendar" : "date";
+  for (const controlled of [false, true]) {
+    const calls = [];
+    const view = render(control, {
+      date: controlled ? { year: 2024, month: 2, day: 11 } : undefined,
+      onDateChange: date => calls.push(["date", date.day]),
+      onChange: day => calls.push(["day", day]),
+      onSelectDay: day => calls.push(["day", day]),
+    }, LocalClock);
+    if (picker) view.click("date");
+    doubleClick(view, grid + "-day-19");
+    const single = [["date", 19], ["day", 19]];
+    assert.deepEqual(calls, picker ? single : [...single, ...single]);
+    if (picker) {
+      assert(!view.node("date-dialog"));
+      assert.equal(view.node("date").attrs.label, controlled ? "2024-02-11" : "2024-02-19");
+    } else assert.equal(view.node("date-day-19").attrs.selected, !controlled);
+  }
+  for (const anchored of [false, true]) {
+    const ranges = [];
+    const view = render(control, {
+      mode: "range", onRangeChange: range => ranges.push([range.start.day, range.end.day]),
+    }, LocalClock);
+    if (picker) {
+      view.click("date");
+      view.click(grid + "-day-3");
+      doubleClick(view, "date-cancel");
+      assert(!view.node("date-dialog"));
+      assert.deepEqual(ranges, []);
+      view.click("date");
+    }
+    if (anchored) view.click(grid + "-day-7");
+    doubleClick(view, grid + "-day-19");
+    assert.deepEqual(ranges, [[anchored ? 7 : 19, 19]]);
+    if (picker) assert(!view.node("date-dialog"));
+  }
+  for (const accept of [true, false]) {
+    const pages = [];
+    const view = render(control, {
+      year: 2024, month: 12, onMonthChange(year, month) {
+        pages.push([year, month]);
+        if (accept) view.queueUpdate({ year, month });
+      },
+    });
+    if (picker) view.click("date");
+    doubleClick(view, grid + "-next");
+    assert.deepEqual(pages, [[2025, 1], [2025, accept ? 2 : 1]]);
+    assert.equal(view.node(grid + "-day-1").attrs.name, accept ? "2025-02-01" : "2024-12-01");
+  }
+}
+
 // Mount the SDK component with a real Solid owner that can replace its controlled
 // range while the date dialog is open.
 {

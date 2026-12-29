@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, createUniqueId, For, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, flush, For, onCleanup, Show, untrack } from "solid-js";
 import { resolveButtonRecipe, resolveTheme } from "../tokens.js";
 import { Button } from "./base.jsx";
 import { Dialog } from "./overlays.jsx";
@@ -132,7 +132,15 @@ function monthRows(page: Month, start: number) {
 }
 
 function calendarState(props: DateProps, dayScope: "page" | "selection",
-  dayValue: () => number | null | undefined, onDay: () => ((day: number) => void) | undefined) {
+  dayValue: () => number | null | undefined, onDay: () => ((day: number) => void) | undefined,
+  pickerOpen?: () => boolean) {
+  let mounted = true;
+  onCleanup(() => { mounted = false; });
+  function gridActive() {
+    // An earlier click in this batch may have changed the page or range, or closed the picker.
+    flush();
+    return mounted && (!pickerOpen || pickerOpen());
+  }
   const now = new Date();
   const rangeMode = () => props.mode === "range";
   // A mode change can reveal either local value without remounting the control.
@@ -205,6 +213,7 @@ function calendarState(props: DateProps, dayScope: "page" | "selection",
   const canPage = (delta: number) => !props.disabled && (!controlledPage() || !!props.onMonthChange)
     && !!offset(page(), delta);
   function move(delta: number) {
+    if (!gridActive()) return;
     const next = offset(page(), delta);
     if (!next || !canPage(delta)) return;
     if (!controlledPage()) setCursor(next);
@@ -229,7 +238,7 @@ function calendarState(props: DateProps, dayScope: "page" | "selection",
     return true;
   }
   function choose(date: CivilDate) {
-    if (!sameMonth(date, page()) || blocked(date)) return false;
+    if (!gridActive() || !sameMonth(date, page()) || blocked(date)) return false;
     if (rangeMode()) return chooseRange(date);
     if (props.date === undefined) {
       const day = dayValue();
@@ -354,7 +363,7 @@ export function DatePicker(props: DatePickerProps) {
   const fallback = createUniqueId();
   const id = () => props.id ?? "datepicker-" + fallback;
   const [open, setOpen] = createSignal(false);
-  const state = calendarState(props, "selection", () => props.value, () => props.onChange);
+  const state = calendarState(props, "selection", () => props.value, () => props.onChange, open);
   const title = () => {
     const zh = props.locale === "zh-CN";
     return props.name || (props.mode === "range"
