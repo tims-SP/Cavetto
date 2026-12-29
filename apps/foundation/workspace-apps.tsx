@@ -23,6 +23,11 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
   const [details, setDetails] = createSignal<{ app: Installed; focused: boolean }>();
   const focused = () => details()?.focused ? details()?.app : undefined;
   const installed = () => props.state.workspace?.installed ?? [];
+  const canClearSearch = () => {
+    const workspace = props.state.workspace;
+    return workspace?.section === "apps" && workspace.managerAvailable && props.initialQuery === undefined
+      && installed().length > 0 && !focused() && query().trim().length > 0;
+  };
   const matching = createMemo(() => {
     const term = searchKey(query().trim());
     // Preserve catalog positions. Launch gestures are tied to these IDs by Host.
@@ -86,6 +91,14 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
           <Input id="apps-search" theme={theme().name} name="Find installed apps"
             placeholder="Find by name, app ID or capability"
             value={query()} onInput={value => setQuery(value)} />
+          <Show when={canClearSearch()}>
+            <row>
+              <Action id="apps-clear-search" compact onClick={() => {
+                flush();
+                if (canClearSearch()) setQuery("");
+              }}>Clear search</Action>
+            </row>
+          </Show>
         </Show>
         <Show when={!focused() && !matching().length}>
           <label id="apps-no-match" color={theme().muted}>No matching apps.</label>
