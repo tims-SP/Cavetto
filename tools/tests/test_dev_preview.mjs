@@ -283,7 +283,42 @@ test("a cancelled chooser cannot close the next generation's recipient dialog", 
   assert.ok(dialog.open);
 });
 
-test("Project choices cannot be replayed or delivered into a later generation", async () => {
+for (const phase of ["prompt", "read", "queued reply"]) {
+  test("pagehide retires a project file selection during " + phase, async t => {
+    const {window, document} = pickerPage(t);
+    const controller = new AbortController();
+    t.after(() => controller.abort());
+    const calls = [];
+    const picker = projectPicker("org.example.notes", async ({action}) => {
+      calls.push(action);
+      return {ok:true};
+    }, () => calls.push("wake"), controller.signal);
+    const dialog = document.getElementById("cavetto-picker-dialog");
+    const read = Promise.withResolvers();
+    const bytes = new TextEncoder().encode("<rss/>");
+    picker.accept(JSON.stringify({picker:{kind:"feed", requestId:1}}));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(dialog.open);
+    if (phase !== "prompt") {
+      let input;
+      document.body.appendChild = node => { input = node; };
+      document.getElementById("cavetto-picker-open").fire("click");
+      input.files = [{name:"local.xml", size:bytes.length, arrayBuffer:() => read.promise}];
+      input.fire("change");
+      if (phase === "queued reply") read.resolve(bytes.buffer);
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    window.fire("pagehide");
+    read.resolve(bytes.buffer);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(dialog.open, false);
+    assert.equal(picker.next(), undefined);
+    assert.deepEqual(calls, phase === "queued reply" ? ["begin","finish","wake"] : ["begin"]);
+  });
+}
+
+test("Project choices cannot be replayed or delivered into a later generation", async t => {
+  pickerPage(t);
   const controller = new AbortController();
   const calls = [];
   let wakes = 0;

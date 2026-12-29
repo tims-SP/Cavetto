@@ -152,7 +152,11 @@ function confirmRecipient(appId, signal) {
 
 // The Worker completes its current input turn before the chooser opens.
 // Results return via the same generation's serialized command queue.
-export function projectPicker(appId, request, wake, lifetime) {
+export function projectPicker(appId, request, wake, worker) {
+  // A page can leave while its Worker and a queued reply are still alive.
+  const page = new AbortController();
+  const lifetime = AbortSignal.any([worker, page.signal]);
+  window.addEventListener("pagehide", () => page.abort(), {once:true, signal:worker});
   let lastId = 0;
   const replies = [];
   lifetime.addEventListener("abort", () => { replies.length = 0; }, {once:true});
