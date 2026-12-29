@@ -689,12 +689,6 @@ start<FileState>({ files: [] }, (state, request) => {
           <column id="storage-spaces-panel" width={232} minWidth={0} flexGrow={1} flexShrink={1}
             padding={12} radius={12} gap={10} background={theme().group}>
             <Heading level={3}>Storage</Heading>
-            <label id="storage-spaces-summary" value={JSON.stringify(state().storage)} color={theme().ink} fontSize={13}>
-              {storageSummary(state().storage)}
-            </label>
-            <label id="storage-sync-status" color={theme().muted} fontSize={13}>
-              {state().storage?.host_directory_sync_supported ? "Host sync: On" : "Host sync: Unsupported"}
-            </label>
             <Show when={state()} keyed>
               {frame => {
                 // A failed cleanup can remove some files without returning fresh totals.
@@ -707,6 +701,14 @@ start<FileState>({ files: [] }, (state, request) => {
                 }
                 return (
                   <>
+                    <Show when={!requested()}>
+                      <label id="storage-spaces-summary" value={JSON.stringify(frame.storage)} color={theme().ink} fontSize={13}>
+                        {storageSummary(frame.storage)}
+                      </label>
+                    </Show>
+                    <label id="storage-sync-status" color={theme().muted} fontSize={13}>
+                      {frame.storage?.host_directory_sync_supported ? "Host sync: On" : "Host sync: Unsupported"}
+                    </label>
                     <label id="storage-cache-summary" role="status" color={theme().ink} fontSize={13}>
                       {requested() ? "Cleanup unconfirmed.\nReopen Files to refresh." : cacheSummary(frame.storage)}
                     </label>
