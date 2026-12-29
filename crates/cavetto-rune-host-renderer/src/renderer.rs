@@ -627,15 +627,16 @@ fn pointer(view: &RuneView, node: &SceneNode, mut el: El, kind: NodeCategory) ->
             if s.input_blocked() || gen != s.generation {
                 return;
             }
-            // A touch can keep its original owner while rotation or reflow
-            // moves that owner away. Rune provides the current local point.
-            let point = tx.press_point();
-            if tx.touch_tap()
-                && point.is_some_and(|p| !(0.0..p.w).contains(&p.x) || !(0.0..p.h).contains(&p.y))
-            {
-                return;
-            }
-            if let Some(p) = point {
+            if let Some(p) = tx.press_point() {
+                // Rune can retain a stationary press as the viewport moves
+                // beneath it. Check the current local point before release.
+                let in_scroll = (kind == NodeCategory::Button || toggle)
+                    && input::scroll_viewport(&s.scene, id).is_some();
+                if (tx.touch_tap() || in_scroll)
+                    && (!(0.0..p.w).contains(&p.x) || !(0.0..p.h).contains(&p.y))
+                {
+                    return;
+                }
                 // Rune owns a single capture. A late release from the
                 // previous pointer must not consume its replacement.
                 if masked {
@@ -645,7 +646,7 @@ fn pointer(view: &RuneView, node: &SceneNode, mut el: El, kind: NodeCategory) ->
                     }
                     starts.remove(&id);
                 }
-                rounded_clip::press(s, id, [p.window_x, p.window_y], tx);
+                rounded_clip::press(s, id, [p.window_x, p.window_y], in_scroll, tx);
             } else {
                 activate(s, id, None);
             }

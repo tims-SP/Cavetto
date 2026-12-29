@@ -1,6 +1,6 @@
 //! Rune picks the rectangular extent of a rounded clip. Check only the
 //! masked corners of the picked command's ancestry before committing it.
-use super::{activate, node_key, NodeCategory, OverflowProp, RuneView, Tx};
+use super::{activate, input, node_key, NodeCategory, OverflowProp, RuneView, Tx};
 use std::{cell::Cell, rc::Rc};
 
 fn contains([x, y]: [f32; 2], [w, h]: [f32; 2], corners: [f32; 4]) -> bool {
@@ -62,10 +62,61 @@ pub(crate) fn rounded_clips(
     })
 }
 
-pub(super) fn press(view: &mut RuneView, id: u64, point: [f32; 2], tx: &mut Tx) {
-    if_inside_rounded_clips(view, id, point, tx, move |view, point| {
-        activate(view, id, Some(point))
-    });
+// A label can take hover inside a button. A different control, another
+// surface or a portal owns its own hit even when it overlaps that button.
+fn owns_pick(view: &RuneView, id: u64, hit: &rune::Picked) -> bool {
+    let prefix = format!("cvt-{}-", view.generation);
+    for key in hit.path().rsplit('/') {
+        let Some(child) = key.strip_prefix(&prefix).and_then(|s| s.parse().ok()) else {
+            continue;
+        };
+        if child == id {
+            return true;
+        }
+        let Some(node) = view.scene.node(child) else {
+            return false;
+        };
+        if !view.scene.same_surface(id, child)
+            || input::focusable(node)
+            || NodeCategory::from_node(&node.kind, &node.name) == NodeCategory::OverlayScope
+            || ["click", "change", "drag"]
+                .iter()
+                .any(|e| view.scene.has_listener(child, e))
+        {
+            return false;
+        }
+    }
+    false
+}
+
+pub(super) fn press(view: &mut RuneView, id: u64, point: [f32; 2], in_scroll: bool, tx: &mut Tx) {
+    if !in_scroll {
+        return if_inside_rounded_clips(view, id, point, tx, move |view, point| {
+            activate(view, id, Some(point))
+        });
+    }
+    // A nested scroll can clip or cover a command while the local point
+    // stays in bounds. Resolve its masks and the top hit on the same frame.
+    let inside = Rc::new(Cell::new(false));
+    let result = inside.clone();
+    if_inside_rounded_clips(view, id, point, tx, move |_, _| result.set(true));
+    let generation = view.generation;
+    let scene = view.scene.clone();
+    tx.element_at_with(
+        point[0],
+        point[1],
+        rune::Pick::new().interactive(true),
+        move |view: &mut RuneView, hit, tx| {
+            tx.live_only();
+            if inside.get()
+                && generation == view.generation
+                && scene.same_snapshot(&view.scene)
+                && hit.as_ref().is_some_and(|hit| owns_pick(view, id, hit))
+            {
+                activate(view, id, Some(point));
+            }
+        },
+    );
 }
 
 pub(crate) fn if_inside_rounded_clips(
