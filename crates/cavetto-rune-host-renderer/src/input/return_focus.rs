@@ -1,4 +1,4 @@
-//! One keyboard round trip between explicitly opted-in single surfaces.
+//! Keyboard round trips between explicitly opted-in single surfaces.
 //! Never retarget a public ID, cross a producer, or steal a newer focus.
 
 use super::{category, focusable, owner, RuneView, Scene, SceneNode};
@@ -7,7 +7,7 @@ use rune::{El, Key};
 
 #[derive(Default)]
 pub(super) struct State {
-    origin: Option<Origin>,
+    origins: Vec<Origin>,
 }
 struct Origin {
     scene: Scene,
@@ -15,6 +15,42 @@ struct Origin {
     button: u64,
     away: Option<(Scene, u64)>,
     requested: bool,
+}
+
+impl Origin {
+    fn contains(&self, scene: &Scene, id: u64) -> bool {
+        self.away.as_ref().is_some_and(|(away, scope)| {
+            scene.input_path(id, *scope) && owner(scene, id).same_snapshot(away)
+        })
+    }
+}
+
+impl State {
+    fn cancel_pending(&mut self) {
+        if self.origins.last().is_some_and(|top| top.away.is_none()) {
+            self.origins.pop();
+        }
+    }
+
+    fn activate(&mut self, scene: &Scene, generation: u64, button: u64) {
+        self.cancel_pending();
+        if let Some(parent) = self.origins.last_mut() {
+            if parent.generation == generation && parent.contains(scene, button) {
+                // This Enter belongs to the nested trigger, not to a close
+                // request for its surrounding scope.
+                parent.requested = false;
+            } else {
+                self.origins.clear();
+            }
+        }
+        self.origins.push(Origin {
+            scene: scene.clone(),
+            generation,
+            button,
+            away: None,
+            requested: false,
+        });
+    }
 }
 
 fn single(scene: &Scene) -> bool {
@@ -69,15 +105,9 @@ pub(crate) fn track_focus_return(view: &RuneView, node: &SceneNode, mut el: El) 
                         && view.scene.same_snapshot(&snapshot)
                         && single(&view.scene)
                     {
-                        view.inputs.returning.origin = Some(Origin {
-                            scene: snapshot.clone(),
-                            generation,
-                            button: id,
-                            away: None,
-                            requested: false,
-                        });
+                        view.inputs.returning.activate(&snapshot, generation, id);
                     } else {
-                        view.inputs.returning = State::default();
+                        view.inputs.returning.cancel_pending();
                     }
                     false
                 });
@@ -136,7 +166,7 @@ pub(crate) fn track_focus_return(view: &RuneView, node: &SceneNode, mut el: El) 
 }
 
 fn request_return(view: &mut RuneView, id: u64) {
-    let Some(origin) = &mut view.inputs.returning.origin else {
+    let Some(origin) = view.inputs.returning.origins.last_mut() else {
         return;
     };
     if origin
@@ -149,14 +179,13 @@ fn request_return(view: &mut RuneView, id: u64) {
 }
 
 pub(crate) fn focus_changed(view: &mut RuneView, id: u64) {
-    let Some(origin) = &mut view.inputs.returning.origin else {
+    let Some(origin) = view.inputs.returning.origins.last_mut() else {
         return;
     };
-    let allowed = match &origin.away {
-        None => id == origin.button,
-        Some((scene, scope)) => {
-            view.scene.input_path(id, *scope) && owner(&view.scene, id).same_snapshot(scene)
-        }
+    let allowed = if origin.away.is_none() {
+        id == origin.button
+    } else {
+        origin.contains(&view.scene, id)
     };
     if !allowed {
         view.inputs.returning = State::default();
@@ -168,7 +197,11 @@ pub(crate) fn focus_changed(view: &mut RuneView, id: u64) {
 }
 
 pub(crate) fn returning_button(view: &mut RuneView) -> Option<u64> {
-    let mut origin = view.inputs.returning.origin.take()?;
+    // A stale child invalidates the whole route. Only a verified return can
+    // expose the enclosing scope again.
+    let mut origins = std::mem::take(&mut view.inputs.returning.origins);
+    let mut origin = origins.pop()?;
+    let mut entry = None;
     if view.generation != origin.generation || !single(&view.scene) {
         return None;
     }
@@ -188,7 +221,11 @@ pub(crate) fn returning_button(view: &mut RuneView) -> Option<u64> {
             return None;
         }
         if origin.away.is_some() {
-            return (origin.requested && view.inputs.focused.is_none()).then_some(id);
+            if !origin.requested || view.inputs.focused.is_some() {
+                return None;
+            }
+            view.inputs.returning.origins = origins;
+            return Some(id);
         }
     } else if let Some((away, scope_id)) = &origin.away {
         if !view.scene.node(*scope_id).is_some_and(|node| {
@@ -206,10 +243,15 @@ pub(crate) fn returning_button(view: &mut RuneView) -> Option<u64> {
         if scopes.next().is_some() {
             return None;
         }
-        if owner(&view.scene, next.id).same_producer(original) {
+        let destination = owner(&view.scene, next.id);
+        if destination.same_producer(original)
+            || origins
+                .iter()
+                .any(|parent| destination.same_producer(owner(&parent.scene, parent.button)))
+        {
             return None;
         }
-        origin.away = Some((owner(&view.scene, next.id).clone(), next.id));
+        origin.away = Some((destination.clone(), next.id));
         // Start keyboard traversal inside the opted-in scope, never on a commit button.
         let props = parse_focus_props(&next.attrs);
         if view.inputs.focused.is_none()
@@ -218,12 +260,12 @@ pub(crate) fn returning_button(view: &mut RuneView) -> Option<u64> {
             && category(next) == NodeCategory::Column
             && !view.scene.has_listener(next.id, "click")
         {
-            view.inputs.returning.origin = Some(origin);
-            return Some(next.id);
+            entry = Some(next.id);
         }
     }
-    view.inputs.returning.origin = Some(origin);
-    None
+    origins.push(origin);
+    view.inputs.returning.origins = origins;
+    entry
 }
 
 #[cfg(test)]
@@ -528,6 +570,58 @@ mod tests {
         assert_eq!(c.rt.state.inputs.focused, Some(4));
         c.mount(false, false, 1);
         assert_eq!(c.rt.state.inputs.focused, Some(4));
+    }
+
+    #[test]
+    fn nested_scope_returns_only_through_unchanged_keyboard_triggers() {
+        for change in ["none", "replaced", "no-dismiss"] {
+            let mut c = Case::new();
+            c.away
+                .apply_batch(&[
+                    json!(["create", 4, "element", "row", ""]),
+                    json!(["attr", 4, "restoreFocus", true]),
+                    json!(["insert", 2, 4, null]),
+                    json!(["insert", 4, 3, null]),
+                ])
+                .unwrap();
+            c.key(Key::Enter);
+            c.event(BUTTON, "click");
+            c.mount(true, false, 1);
+            c.key(Key::Tab);
+            assert_eq!(c.rt.state.inputs.focused, Some(PICKER + 1));
+            c.key(Key::Enter);
+            c.event(PICKER + 1, "click");
+            let outer = std::mem::replace(&mut c.away, provider(true));
+            c.away
+                .apply_batch(&[
+                    json!(["attr", 2, "focusable", true]),
+                    json!(["attr", 2, "tabIndex", -1]),
+                ])
+                .unwrap();
+            c.mount(true, false, 1);
+            assert_eq!(c.rt.state.inputs.focused, Some(PICKER));
+            c.key(Key::Tab);
+            assert_eq!(c.rt.state.inputs.focused, Some(PICKER + 1));
+            c.key(Key::Escape);
+            c.event(PICKER, "dismiss");
+            c.away = outer;
+            if change == "replaced" {
+                c.away
+                    .apply_batch(&[json!(["attr", 3, "id", "other"])])
+                    .unwrap();
+            }
+            c.mount(true, false, 1);
+            assert_eq!(
+                c.rt.state.inputs.focused == Some(PICKER + 1),
+                change != "replaced"
+            );
+            if change != "no-dismiss" {
+                c.key(Key::Escape);
+                c.event(PICKER, "dismiss");
+            }
+            c.mount(false, false, 1);
+            assert_eq!(c.rt.state.inputs.focused == Some(BUTTON), change == "none");
+        }
     }
 
     fn picker_case() -> Case {

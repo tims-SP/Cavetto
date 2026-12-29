@@ -189,7 +189,6 @@ impl RuneView {
         if generation == self.generation && previous.same_snapshot(&self.scene) {
             return changed;
         }
-        let returning = input::return_focus::returning_button(self);
         let retired = |id| {
             generation != self.generation
                 || !input::owner(&self.scene, id).same_producer(input::owner(&previous, id))
@@ -200,19 +199,19 @@ impl RuneView {
             self.inputs.last_press = None;
             tx.cancel_pointer();
         }
-        if focused.is_some_and(retired) {
+        // The departing provider can use the same numeric path as its
+        // caller. Its old focus must not veto a verified keyboard return.
+        let retire_focus = focused.is_some_and(retired);
+        if retire_focus {
             self.inputs.retired_focus = focused;
             self.inputs.focused = None;
-            if returning.is_none() {
-                tx.blur();
-            }
-        } else if busy && self.inputs.focused.is_none() && returning.is_none() {
-            tx.blur();
         }
-        if let Some(id) = returning {
+        if let Some(id) = input::return_focus::returning_button(self) {
             // Preserve a newer explicit focus request. Only the verified
             // returning path may avoid the old producer's pending blur.
             tx.return_focus(input::focus_key(self, id), true);
+        } else if retire_focus || (busy && self.inputs.focused.is_none()) {
+            tx.blur();
         }
         changed
     }
