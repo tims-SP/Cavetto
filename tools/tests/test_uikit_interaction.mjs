@@ -663,6 +663,23 @@ for (const change of [{ id: "other" }, { open: false }, { actions: [] }]) {
   view.click("action");
   assert.deepEqual(calls, ["pick"], "a retired action cannot dismiss a different sheet");
 }
+{
+  const calls = [];
+  const view = render("ActionSheet", {
+    id: "sheet", open: true, onOpenChange: () => calls.push("old"),
+    actions: [{ id: "action", label: "Choose", onSelect() {
+      calls.push("pick");
+      if (calls.length === 1) view.queueUpdate({ onOpenChange: undefined });
+    } }],
+  });
+  const action = view.node("action");
+  view.click("action");
+  assert.deepEqual(calls, ["pick"], "selection withdrew the close handler");
+  view.update({ onOpenChange: open => calls.push(open) });
+  assert.equal(view.node("action"), action);
+  view.click("action");
+  assert.deepEqual(calls, ["pick", "pick", false]);
+}
 console.log("UI_KIT_CHOICE_BATCH_OK");
 
 {

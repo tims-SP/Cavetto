@@ -483,10 +483,11 @@ export function ActionSheet(props: ActionSheetProps) {
                 onClick={(event: unknown) => {
                   const act = current(event);
                   if (!act || act.disabled) return;
-                  // Selection can replace the sheet and its owner synchronously.
+                  // The original owner handles this press unless selection retires
+                  // the action, replaces the panel or withdraws dismissal.
                   const dismiss = act.closeOnSelect === false ? undefined : props.onOpenChange;
                   act.onSelect?.();
-                  if (dismiss && current(event)) dismiss(false);
+                  if (dismiss && current(event) && props.onOpenChange) dismiss(false);
                 }}
               >
                 {action().label}
