@@ -2944,6 +2944,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   async function pollBookScan() {
     const scan = bookScan;
     if (!scan) return false;
+    if (scan.actor !== vms[6] || stopped(6)) {
+      bookScan = null;
+      return false;
+    }
     let chunk;
     try {
       if (closed || section !== "home" || (active !== 6 && companionFor(active) !== 6) || scan.snapshot !== books || unavailable.has("books.json") || books.current !== scan.id) {
@@ -4047,9 +4051,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       const {revision, token, query} = request;
       if (unavailable.has("books.json") || books.current !== id || typeof query !== "string" ||
           !query || query.length > 256 || !Number.isSafeInteger(token) || token < 1) throw Error("invalid book search");
-      bookReadChunk(books.shelf.find(item => item.id === id), id, revision, 0);
-      bookScan = {id, revision, token, query, offset:0, within:0, snapshot:books};
-      requestAnimationFrame(() => { if (!closed && bookScan) wake(); });
+      const record = books.shelf.find(item => item.id === id);
+      bookReadChunk(record, id, revision, 0);
+      const scan = {id, revision, token, query, offset:0, within:0, snapshot:books, record, actor:vms[6]};
+      bookScan = scan;
+      requestAnimationFrame(() => { if (!closed && bookScan === scan) wake(); });
     } else if (owner === 6 && action === "store_view_preferences") {
       const actor = vms[owner], {expected, value} = request;
       const valid = () => !closed && actor && actor === vms[owner] && !stopped(owner) &&
@@ -4071,7 +4077,17 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       startEpubImport(request, gesture);
     } else if (owner === 6) {
       bookNotice = undefined;
-      books = await updateMedia("books.json", books, applyBooks, request);
+      const scan = bookScan, previous = books, saved = mediaSnapshots.get(indexes.books);
+      books = await updateMedia(indexes.books, previous, applyBooks, request);
+      // A reading edit replaces the index, not the parsed publication.
+      // Only a successful compare-and-store advances the saved snapshot.
+      // A conflict, re-import or an intervening publication still retires the cursor.
+      if (scan && bookScan === scan && scan.actor === vms[6] && scan.snapshot === previous &&
+          ["books_page", "books_locate", "books_bookmark", "books_annotation", "books_excerpt", "books_export"].includes(action) &&
+          mediaSnapshots.get(indexes.books) !== saved && books.current === scan.id &&
+          books.shelf.find(item => item.id === scan.id) === scan.record) {
+        scan.snapshot = books;
+      }
     } else if (owner === 7) {
       videos = await updateMedia("videos.json", videos, applyVideos, {...request, gesture});
     } else {
