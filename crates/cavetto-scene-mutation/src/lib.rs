@@ -532,18 +532,23 @@ impl SceneData {
                 }
             }
             Mutation::Event { id, event, enabled }
-            | Mutation::EventV2 { id, event, enabled, .. }
-                if event == "input"
-                    || (matches!(event.as_str(), "click" | "change")
-                        && self.nodes.get(id).is_some_and(|node| {
-                            node.is_toggle() || (event == "click"
+            | Mutation::EventV2 {
+                id, event, enabled, ..
+            } if event == "input"
+                || (matches!(event.as_str(), "click" | "change")
+                    && self.nodes.get(id).is_some_and(|node| {
+                        node.is_toggle()
+                            || (event == "click"
                                 && contract::NodeCategory::from_node(&node.kind, &node.name)
                                     == contract::NodeCategory::Button)
-                        })) =>
+                    })) =>
             {
                 // Detaching a field listener starts a fresh local edit session.
                 // A toggle can still have a click fallback after losing change.
-                let local = self.nodes.get(id).filter(|n| n.is_text_field() || n.is_toggle());
+                let local = self
+                    .nodes
+                    .get(id)
+                    .filter(|n| n.is_text_field() || n.is_toggle());
                 if *enabled || local.is_some_and(|n| n.listeners.contains_key(event)) {
                     self.input_bindings.insert(*id, Arc::new(()));
                 } else if local.is_none() {
@@ -555,11 +560,11 @@ impl SceneData {
                 // Existing listener and drag identities still retire on moves.
                 if let Some(binding) = self.input_bindings.get_mut(id) {
                     let reorder = matches!(mutation, Mutation::Insert { parent, .. }
-                        if self.nodes.get(id).is_some_and(|node| {
-                            node.parent == Some(*parent)
-                                && node.is_text_field()
-                                && !node.listeners.contains_key("input")
-                        }));
+                    if self.nodes.get(id).is_some_and(|node| {
+                        node.parent == Some(*parent)
+                            && node.is_text_field()
+                            && !node.listeners.contains_key("input")
+                    }));
                     if !reorder {
                         *binding = Arc::new(());
                     }
