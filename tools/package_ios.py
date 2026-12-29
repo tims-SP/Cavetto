@@ -51,9 +51,10 @@ def release_inputs(root: Path) -> list[Path]:
     files = [root / "apps/foundation/welcome.xml"]
     for role in ROLES:
         script = dist / f"{role}.js"
-        manifest, info = verified_bundle(script)
-        if json.loads(manifest.read_text(encoding="utf-8"), object_pairs_hook=_unique_fields) != info:
-            raise ValueError(f"Changed iOS manifest for {role}")
+        # Diagnose the iOS schema first, then bind shared bundle checks to those exact bytes.
+        raw = (dist / f"{role}.js.manifest.json").read_bytes()
+        json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_fields)
+        manifest, info = verified_bundle(script, manifest_digest=hashlib.sha256(raw).hexdigest())
         # Minimal trusted manifests need no module graph. When present, it
         # must contain the exact Foundation entry used by tools/build.mjs.
         if "modules" in info:

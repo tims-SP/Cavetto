@@ -123,6 +123,19 @@ class ProductInputs(unittest.TestCase):
                 else:
                     self.assertIn("CAVETTO_IOS_ARCHIVE_VERIFIED", result.stdout)
 
+    def test_release_inputs_bind_the_manifest_seen_by_the_ios_loader(self):
+        verify = product.verified_bundle
+        manifest = self.dist / "shell.js.manifest.json"
+
+        def replaced(script, **checks):
+            # A byte change matters even if the two parsed objects compare equal.
+            manifest.write_bytes(manifest.read_bytes() + b"\n")
+            return verify(script, **checks)
+
+        with patch.object(product, "verified_bundle", replaced):
+            with self.assertRaisesRegex(ValueError, "Changed bundle manifest"):
+                product.release_inputs(self.root)
+
     def test_release_inputs_reject_redirected_dist(self):
         other = self.dist.rename(self.root / "other")
         try:
