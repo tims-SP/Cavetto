@@ -270,6 +270,20 @@ pub fn verify(bytes: &[u8], public_key: &[u8]) -> Result<AppInfo> {
     Ok(artifact::parse(bytes, public_key)?.info)
 }
 
+// Native discovery and rollback must validate the same signed manifest as launch.
+#[cfg(not(target_os = "wasi"))]
+pub(crate) fn verify_installed(
+    bytes: &[u8],
+    public_key: &[u8],
+    expected: &crate::package::Manifest,
+) -> Result<AppInfo> {
+    let verified = artifact::parse(bytes, public_key)?;
+    if verified.manifest != *expected {
+        return Err(AppError::Invalid("installed package manifest mismatch"));
+    }
+    Ok(verified.info)
+}
+
 /// The SDK release contains exactly one bundled runtime file. Module IDs
 /// describe the build and never select additional files or host paths.
 #[non_exhaustive]

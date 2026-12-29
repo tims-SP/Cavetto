@@ -205,8 +205,16 @@ impl Revision {
             .publisher_key
             .ok_or(AppError::Invalid("no trusted publisher key for this app"))?;
         let bytes = self.verify(dir).map_err(AppError::Store)?;
-        let info = app::verify(&bytes, &key)?;
-        if info.id != id || info.version != self.version || info.publisher != publisher {
+        let manifest = self
+            .manifest
+            .as_ref()
+            .ok_or(AppError::Invalid("missing installed package manifest"))?;
+        let info = app::verify_installed(&bytes, &key, manifest)?;
+        if info.id != id
+            || info.version != self.version
+            || info.publisher != publisher
+            || manifest.schema != self.schema
+        {
             return Err(AppError::Invalid("installed package identity mismatch"));
         }
         Ok(info)
