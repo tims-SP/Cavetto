@@ -69,20 +69,28 @@ export function chooseLocalFile(gesture, extensions = FEED_EXTENSIONS) {
     input.type = "file";
     input.hidden = true;
     input.accept = extensions.map(ext => "." + ext).join(",");
+    const events = new AbortController();
+    const options = {signal:events.signal};
+    const timeout = 120000;
+    const deadline = performance.now() + timeout;
     activeChooser = input;
-    const timer = setTimeout(() => finish({code:"TIMEOUT"}), 120000);
+    const timer = setTimeout(() => finish({code:"TIMEOUT"}), timeout);
     function finish(value) {
       if (activeChooser !== input) return;
       clearTimeout(timer);
+      events.abort();
       activeChooser = undefined;
       input.remove();
       resolve(value);
     }
     cancel = () => finish({code:"CANCELLED"});
-    input.addEventListener("cancel", cancel, {once:true});
+    document.defaultView?.addEventListener("pagehide", cancel, options);
+    input.addEventListener("cancel", cancel, options);
     input.addEventListener("change", () => {
+      // A suspended timer can run after the browser returns the selection.
+      if (performance.now() >= deadline) return finish({code:"TIMEOUT"});
       finish(input.files?.length === 1 ? {file:input.files[0]} : {code:"CANCELLED"});
-    }, {once:true});
+    }, options);
     try {
       document.body.appendChild(input);
       // WebKit can consume user activation in showPicker without delivering

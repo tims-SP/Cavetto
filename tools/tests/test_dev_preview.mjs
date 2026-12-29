@@ -242,6 +242,37 @@ function pickerPage(t) {
   return {window, document};
 }
 
+for (const reason of ["deadline", "pagehide"]) {
+  test("a native file choice cannot finish after " + reason, async t => {
+    const {window, document} = pickerPage(t);
+    document.defaultView = window;
+    let now = 50, removed = 0, input;
+    t.mock.method(performance, "now", () => now);
+    document.body.appendChild = node => {
+      input = node;
+      node.remove = () => { removed++; };
+    };
+    const file = new File(["<rss/>"], "reader.xml");
+    const old = chooseLocalFile(() => true);
+    t.after(old.cancel);
+    const stale = input;
+    stale.files = [file];
+    // The browser can deliver change before a delayed timer gets its turn.
+    if (reason === "deadline") now += 120000;
+    else window.fire("pagehide");
+    stale.fire("change");
+    assert.deepEqual(await old.result, {code:reason === "deadline" ? "TIMEOUT" : "CANCELLED"});
+    assert.equal(removed, 1);
+    const retry = chooseLocalFile(() => true);
+    t.after(retry.cancel);
+    stale.fire("cancel");
+    input.files = [file];
+    input.fire("change");
+    assert.equal((await retry.result).file, file);
+    assert.equal(removed, 2);
+  });
+}
+
 test("a denied file gesture cannot be reused after returning to the tab", t => {
   const {window, document} = pickerPage(t);
   trackFileGestures();
