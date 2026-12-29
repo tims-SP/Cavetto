@@ -417,15 +417,20 @@ for (const position of [0, 1]) {
   const books = openBooks(batch => changes.push(batch));
   const header = Buffer.byteLength(JSON.stringify({highlight: true, note: ""}));
   const note = '"'.repeat(4096 - header) + "x".repeat(header);
-  const load = (position: number, text: string) => books.message("state", {
-    shelf: [{ ...a.shelf, passages: 2 }],
+  const load = (position: number, text: string, status = "Passage annotations saved") => books.message("state", {
+    status, shelf: [{ ...a.shelf, passages: 2 }],
     current: { ...a.current, passages: 2, position, annotation: { highlight: true, note: text } },
   });
   load(0, note);
   assert.equal(books.click("book-highlight"), null);
   assert(changes.some(batch => batch.includes("Shorten this note")), "Explain rejected highlight toggles");
+  assert(changes.some(batch => batch.includes("Annotation not saved")), "Replace the last success status");
   changes.length = 0;
-  load(1, note);
+  load(0, note, "Bookmark added");
+  assert(changes.some(batch => batch.includes("Bookmark added")), "Allow the next host status");
+  assert.equal(books.click("book-highlight"), null);
+  changes.length = 0;
+  load(1, note, "Bookmark added");
   load(0, note);
   assert(!changes.some(batch => batch.includes("book-note-error")), "No stale warning after switching pages");
   load(0, note.slice(1));

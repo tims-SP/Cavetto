@@ -304,10 +304,15 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     const page = state().current;
     return page && JSON.stringify([page.id, page.revision, page.position, page.text, chapters()]);
   });
+  // A local rejection supersedes the previous host result until the next
+  // action updates the status or the reader leaves this passage.
+  const hostStatus = createMemo(() => state().status);
   const [noteError, setNoteError] = createSignal<string>(() => {
     pageKey();
+    hostStatus();
     return "";
   });
+  const actionStatus = () => noteError() ? "Annotation not saved" : hostStatus();
   const noteKey = () => {
     const note = selectedNote();
     return note && JSON.stringify([state().current?.revision, note.index, note.revision, note.passage, note.text]);
@@ -731,10 +736,10 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
           </Show>
         </column>
       </row>
-      <Show when={recoveredExport()} fallback={<MediaFeedback id="book" status={state().status} receipt={state().receipt} />}>
+      <Show when={recoveredExport()} fallback={<MediaFeedback id="book" status={actionStatus()} receipt={state().receipt} />}>
         {result => (
           <column gap={6} minWidth={0}>
-            <RecoveryStatus id="book" status={state().status} />
+            <RecoveryStatus id="book" status={actionStatus()} />
             <label id="book-receipt" value={JSON.stringify(result())} color={theme().ink}>
               {result().file + " · " + result().bytes + " B"}
             </label>
