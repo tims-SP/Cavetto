@@ -233,10 +233,16 @@ function OnlineSubscriptionPanel(props: {
   }
   // Selecting an article resumes its page. Only an explicit page turn or
   // passage jump replaces the saved position within that article.
-  function move(binding: string, index: number, page?: number) {
+  function move(
+    binding: string,
+    locate: (current: NonNullable<ReturnType<typeof saved>>) => [index: number, page?: number] | undefined,
+  ) {
     flush();
     const current = saved();
     if (!current || current.binding !== binding) return;
+    const target = locate(current);
+    if (!target) return;
+    const [index, page] = target;
     const article = current.source.articles[index];
     if (!article) return;
     if (page !== undefined && (page < 0 || page >= (article.pages.length || 1))) return;
@@ -281,26 +287,24 @@ function OnlineSubscriptionPanel(props: {
                 " · Page " + (current().page + 1) + " of " + Math.max(1, current().article.pages.length)}
             </label>
             <PassageSearch prefix="reader-online-" name="Search saved article text" articles={current().source.articles}
-              index={current().index} page={current().page} select={(index, page) => move(binding, index, page)}
+              index={current().index} page={current().page} select={(index, page) => move(binding, () => [index, page])}
               open={searching()} onOpenChange={setSearching} disabled={false} />
             <Show when={JSON.stringify([current().article.id, current().page])} keyed>{_body => (
               <label id="reader-online-article-body" width="full" selectable>{current().article.pages[current().page] ?? ""}</label>
             )}</Show>
             <row gap={8} flexWrap={true}>
               <Action id="reader-online-previous-article" compact disabled={current().index === 0}
-                onClick={() => move(binding, current().index - 1)}>Previous article</Action>
+                onClick={() => move(binding, ({index}) => [index - 1])}>Previous article</Action>
               <Action id="reader-online-next-article" compact disabled={current().index + 1 >= current().source.articles.length}
-                onClick={() => move(binding, current().index + 1)}>Next article</Action>
+                onClick={() => move(binding, ({index}) => [index + 1])}>Next article</Action>
               <Action id="reader-online-previous-page" compact disabled={current().page === 0}
-                onClick={() => move(binding, current().index, current().page - 1)}>Back a page</Action>
+                onClick={() => move(binding, ({index, page}) => [index, page - 1])}>Back a page</Action>
               <Action id="reader-online-next-page" compact disabled={current().page + 1 >= current().article.pages.length}
-                onClick={() => move(binding, current().index, current().page + 1)}>Next page</Action>
+                onClick={() => move(binding, ({index, page}) => [index, page + 1])}>Next page</Action>
               <Show when={current().article.pages.length > 1 && current().article.id} keyed>{id => (
                 <ReadingJump id="reader-online-jump" unit="Page" count={current().article.pages.length}
-                  position={current().page} onJump={page => {
-                    const entry = saved();
-                    if (entry?.article.id === id) move(binding, entry.index, page);
-                  }} />
+                  position={current().page} onJump={page =>
+                    move(binding, entry => entry.article.id === id ? [entry.index, page] : undefined)} />
               )}</Show>
             </row>
           </column>
