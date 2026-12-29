@@ -242,3 +242,65 @@ for (const app of ["reader", "board"]) {
   assert.equal(confirming(), false);
   assert.equal(builtinAccess.allowed("save"), false);
 }
+
+// Files shares belong to one preview. Blocking prompts is a workspace policy.
+{
+  const signal = new AbortController().signal;
+  const sender = {signal, fitsMailbox: () => true};
+  const recipient = {signal};
+  const names = ["Documents/article-" + first.slice(0, 16) + ".txt", "Archive/article-" + last.slice(0, 16) + ".txt"];
+  const saved = new Map();
+  let outcome;
+  const host = {
+    AbortController, AbortSignal, TextDecoder, crypto, document:{visibilityState:"visible"},
+    task:null, picker:null, importTask:null, snapshot:null, receipt:null, remote:null, importStatus:"",
+    closed:false, section:"home", active:3, skin:"columns", stopped:() => false, vms:[,,recipient,sender],
+    filesBoard:{sender,recipient}, filesFrame:{epoch:"list", files:names}, filesRequest:0,
+    filesRead:async ({candidateId}) => new TextEncoder().encode(candidateId), filesOperation:undefined,
+    filesPreview:undefined, filesPreviewPin:undefined, filesPreviewStatus:undefined,
+    filesShare:undefined, filesShareStatus:undefined, filesPolicyStatus:undefined, filesPolicy:undefined,
+    stateMessage:value => ({type:"state", value}),
+    resources:{async confirmFilesBoardShare(_, publish) {
+      if (outcome === "deny") throw Object.assign(Error("Cancelled"), {code:"DENIED"});
+      return publish(signal);
+    }},
+    library:{
+      read:async key => saved.get(key),
+      async withHomeSelection(file, limit, signal, use, capture) { capture({}); return use("version"); },
+      async compareAndStoreAuthorized(key, previous, next) {
+        if (outcome === "fail") throw Error("Storage full");
+        saved.set(key, next);
+      },
+      async compareAndStore(key, previous, next) { saved.set(key, next); },
+    },
+  };
+  vm.runInNewContext('"use strict";\n' +
+    source.slice(source.indexOf("const FILE_PREVIEW_LIMIT"), source.indexOf("async function existing(")) +
+    source.slice(source.indexOf("function requireScopeGuard("), source.indexOf("async function write(")) +
+    functions("function liveFilesBoard()", "let epubRead,") +
+    functions("async function providerPayload(", "async function saveHome("), host);
+  const sharing = async () => (await host.providerPayload(3, "columns", true)).fileSharing;
+  async function settle(start) {
+    const {promise, resolve} = Promise.withResolvers();
+    host.wake = resolve;
+    start();
+    await promise;
+    return sharing();
+  }
+  const preview = index => settle(() => host.startFilesPreview("list:" + index, () => true));
+  for (const [result, message, next] of [
+    ["allow", /Shared with Board/, 1], ["deny", /cancelled/, 0], ["fail", /Could not share/, 1],
+  ]) {
+    outcome = result;
+    const original = await preview(0);
+    const shared = await settle(() => host.startFilesShare(original.selection, () => true));
+    assert.match(shared.status, message);
+    const renewed = await preview(next);
+    assert.notEqual(renewed.selection, original.selection);
+    assert.equal(renewed.status, undefined, "a new preview must not inherit the previous share result");
+  }
+  const snapshots = saved.get("board-file-snapshots.json").snapshots;
+  assert.deepEqual(Array.from(snapshots, item => item.text), ["list:0"]);
+  await host.setFilesSharePolicy(0, () => true);
+  assert.equal((await preview(0)).status, "Files sharing with Board blocked.");
+}

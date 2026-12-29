@@ -1977,7 +1977,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   let importTask = null, importStatus = "", importChanged = false, recentImport = null;
   const booksLifetime = new AbortController();
   let filesRead, filesFrame, filesPreview, filesPreviewStatus, filesOperation, filesPreviewPin;
-  let filesBoard, filesShare, filesShareStatus, filesPolicy, boardSnapshotRows;
+  let filesBoard, filesShare, filesShareStatus, filesPolicy, filesPolicyStatus, boardSnapshotRows;
   let filesRequest = 0;
   let boardRecipient, openBoardSnapshot, boardItemError, imageSharing;
   let boardSharingChanged = false;
@@ -2088,6 +2088,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const op = {source, endpoints, controller, snapshotId:crypto.randomUUID()};
     filesShare = op;
     filesShareStatus = undefined;
+    filesPolicyStatus = undefined;
     const live = () => filesShare === op && !signal.aborted && liveFilesBoard() && filesBoard === endpoints &&
       filesVisible() && !task && !picker && !importTask && filesPreviewPin === source && filesRequest === source.requestId;
     async function share() {
@@ -2124,6 +2125,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     if (!liveFilesBoard() || !filesVisible() || !gesture?.()) return;
     cancelFilesShare();
     filesShareStatus = undefined;
+    filesPolicyStatus = undefined;
     try {
       const raw = await library.read(FILE_SHARE_POLICY, undefined, FILE_SHARE_POLICY_LIMIT);
       const policy = fileSharePolicy(raw);
@@ -2131,8 +2133,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       await library.compareAndStore(FILE_SHARE_POLICY, raw,
         {version:1, generation:generation + 1, blocked:!policy.blocked}, FILE_SHARE_POLICY_LIMIT,
         () => Boolean(liveFilesBoard() && filesVisible()));
-      filesShareStatus = policy.blocked ? "Files can request permission to share with Board." : "Files sharing with Board blocked.";
-    } catch { filesShareStatus = "Could not change Files sharing. Reopen Files and try again."; }
+      filesPolicyStatus = policy.blocked ? "Files can request permission to share with Board." : "Files sharing with Board blocked.";
+    } catch { filesPolicyStatus = "Could not change Files sharing. Reopen Files and try again."; }
   }
   let filesPreviewChanged = false;
   let filesStorage, filesStorageError;
@@ -2144,6 +2146,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   function clearFilesPreview() {
     cancelFilesShare();
     filesPreviewPin = undefined;
+    filesShareStatus = undefined;
     filesOperation?.controller.abort();
     filesOperation = undefined;
     filesPreview = undefined;
@@ -3326,7 +3329,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         }
         const sharing = liveFilesBoard() && filesPolicy && {generation:filesPolicy.generation,
           blocked:filesPolicy.blocked, selection:filesPolicy.blocked ? undefined : filesPreviewPin?.selection,
-          status:filesShareStatus};
+          status:filesShareStatus ?? filesPolicyStatus};
         const projected = {...data, filePreviewEpoch:filesFrame.epoch, filePreview:filesPreview,
           filePreviewStatus:filesPreviewStatus, fileSharing:sharing || undefined};
         if (vms[3].fitsMailbox({message:stateMessage(projected)})) return projected;
