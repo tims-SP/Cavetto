@@ -73,6 +73,7 @@ function browserDecoder(canvas, sink) {
   const lifetime = new AbortController();
   let url, callback, paintRequest, playRequest, presented = 0;
   let awaitingSeek = false, restoring = false, frameSeen = false, loaded = false;
+  let mutedForSeek = false;
   video.disableRemotePlayback = true;
   video.disablePictureInPicture = true;
   video.playsInline = true;
@@ -103,6 +104,8 @@ function browserDecoder(canvas, sink) {
   function seekTo(target) {
     unobserve();
     awaitingSeek = true;
+    // A playing element can resume its audio before the new canvas picture.
+    if (presented && !video.paused && !video.muted) video.muted = mutedForSeek = true;
     video.currentTime = target;
     // On cold restore, seeked and even HAVE_ENOUGH_DATA can precede
     // the first drawable picture. Observe this seek from the start.
@@ -148,6 +151,7 @@ function browserDecoder(canvas, sink) {
         }
         ctx.drawImage(video, 0, 0);
         presented++;
+        if (mutedForSeek) video.muted = mutedForSeek = false;
         sink.frame(Math.round(time * US), video.paused);
       } catch {
         sink.failed(failed);
@@ -421,12 +425,12 @@ export function createBrowserPlayer({media, engine, owner, wake, open}) {
     seek(seconds) {
       const s = session;
       if (!s) return false;
-      // The decoder may expose the requested clock before it has a picture.
-      // Keep transport commands serialized until sink.frame accepts this seek.
+      // Only a new picture can confirm the requested clock.
       if (s.seeking || !s.confirmed || !["playing", "paused"].includes(s.phase)) throw Error("Wait for playback.");
       s.seeking = true;
-      timeout(s, 10000, "Could not seek to the requested position.");
-      s.decoder.seek(seconds);
+      const failure = "Could not seek to the requested position.";
+      timeout(s, 10000, failure);
+      try { s.decoder.seek(seconds); } catch { if (session === s) stop(failure); }
       return true;
     },
     checkedCaptions(input) {

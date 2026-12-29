@@ -144,6 +144,7 @@ for (const delivery of ["before", "after"]) {
     const late = video.deliver;
     player.take();
     player.seek(6);
+    assert.equal(video.muted, true);
     video.seeking = true;
     assert.throws(() => player.pause(), /seek/);
     assert.throws(() => player.seek(2), /Wait/);
@@ -158,11 +159,13 @@ for (const delivery of ["before", "after"]) {
     assert.deepEqual(h.paints, [0]);
     h.tick(.01);
     assert.equal(player.take(), null, "seeked can still expose the old pixels");
+    assert.equal(video.muted, true, "do not play the new audio over the old picture");
     if (delivery === "after") video.deliver(6);
     h.tick(.03);
     assert.deepEqual(player.take(), {id:"a", status:"Playing", position:6, save:true});
     assert.equal(h.caption, String(6 * us));
     assert.deepEqual(h.paints, [0, 6]);
+    assert.equal(video.muted, false);
     player.pause();
     video.fire("pause");
     player.seek(3);
@@ -176,6 +179,18 @@ for (const delivery of ["before", "after"]) {
     assert.equal(h.caption, String(3 * us));
   });
 }
+
+test("a seek does not unmute an already muted browser video", async t => {
+  const h = setup(t, "browser");
+  await h.play();
+  h.video.deliver(0);
+  h.video.muted = true;
+  h.player.seek(6);
+  h.video.fire("seeked");
+  h.video.deliver(6);
+  assert.equal(h.player.take().position, 6);
+  assert.equal(h.video.muted, true);
+});
 
 test("a native pause during a seek is confirmed with the replacement picture", async t => {
   const h = setup(t, "browser");
@@ -432,6 +447,32 @@ const picture = (pts, color) => ({
 });
 
 for (const engine of ["browser", "static"]) {
+  test(engine + " rejects a failed seek immediately and lets the user retry", async t => {
+    const h = setup(t, engine);
+    await h.play();
+    const detached = () => { throw Error("detached"); };
+    if (engine === "browser") {
+      h.video.currentTime = 1;
+      h.video.deliver(1);
+      Object.defineProperty(h.video, "currentTime", { get:() => 1, set:detached });
+    } else {
+      h.post({type:"ready", duration:8 * us, audio:false});
+      h.post({type:"batch", packets:[picture(us, 34)]});
+      h.tick(0);
+      h.worker.postMessage = detached;
+    }
+    assert.equal(h.player.take().position, 1);
+    assert.equal(h.player.seek(5), true);
+    assert.equal(h.player.active, false);
+    const failed = h.player.take();
+    assert.match(failed.status, /Could not seek/);
+    assert.equal(failed.position, 1);
+    assert.equal(failed.save, true);
+    await h.play("a", failed.position);
+    assert.equal(h.player.state.opening, true);
+    assert.equal(h.player.state.seeking, false);
+  });
+
   for (const event of ["playing", "ended", "error", "write failure", "unpainted seek"]) {
     test(engine + " keeps the last accepted target across a playlist switch after " + event, async t => {
       const h = setup(t, engine);
