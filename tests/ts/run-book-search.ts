@@ -44,6 +44,18 @@ assert.ok(readPassageAnnotation({highlight:false, note:"中".repeat(1365)}));
 assert.equal(readPassageAnnotation({highlight:false, note:"中".repeat(1365) + "🙂"}), undefined);
 assert.equal(readPassageAnnotation({highlight:"yes", note:"text"}), undefined);
 assert.equal(readPassageAnnotation({highlight:true, note:"text", unknown:1}), undefined);
+for (const highlight of [true, false]) {
+  const plain = {highlight, note: "🙂".repeat(1024)};
+  assert.deepEqual(passageAnnotationValue(plain), plain);
+  const header = Buffer.byteLength(JSON.stringify({highlight, note: ""}));
+  const exact = {highlight, note: '"'.repeat(4096 - header) + "中" + "x".repeat(header - 3)};
+  assert.equal(Buffer.byteLength(exact.note), 4096);
+  assert.equal(Buffer.byteLength(JSON.stringify(exact)), 8192);
+  assert.deepEqual(passageAnnotationValue(exact), exact);
+  const tooLarge = {highlight, note: exact.note.slice(0, -1) + "\\"};
+  assert.equal(Buffer.byteLength(JSON.stringify(tooLarge)), 8193);
+  assert.throws(() => passageAnnotationValue(tooLarge), /Shorten this note/);
+}
 console.log("PASS Books annotation model: UTF-8 limits, empty removal and unreadable state protection");
 
 // Check the actual Web context binding using Node's standard WebCrypto, without

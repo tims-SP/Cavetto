@@ -392,6 +392,24 @@ for (const position of [0, 1]) {
   assert.equal(books.click("book-save-note"), null, "A late confirmation must not revive the prior request");
 }
 
+// Quotes count once in a draft but twice in the opaque JSON slot.
+{
+  const changes: string[] = [];
+  const books = openBooks(batch => changes.push(batch));
+  const annotation = { highlight: true, note: "Before" };
+  books.message("state", { shelf: [a.shelf], current: { ...a.current, annotation } });
+  books.click("book-edit-note");
+  const draft = books.node("book-note-draft");
+  books.editNote('"'.repeat(4096), 1);
+  assert.ok(books.click("book-save-note") === null, "An oversized JSON slot must not reach the host");
+  assert(changes.some(batch => batch.includes("Shorten this note")), "Explain the storage limit");
+  assert.equal(books.node("book-note-draft"), draft);
+  books.editNote("Revised", 2);
+  assert.deepEqual(books.click("book-save-note"), { action: "books_annotation",
+    id: a.current.id, revision: a.current.revision, position: 0, expected: annotation,
+    value: { highlight: true, note: "Revised" } });
+}
+
 // Reverting an oversized edit to the saved text clears its warning without another write.
 {
   const attached = new Set<number>();

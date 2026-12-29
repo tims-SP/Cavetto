@@ -130,7 +130,9 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
       request("books_annotation", {id:current.id, revision:current.revision, position:current.position, expected, value});
       setNoteError("");
       return value;
-    } catch { setNoteError("Use at most 4096 UTF-8 bytes for this note."); }
+    } catch (error) {
+      setNoteError(error instanceof RangeError ? error.message : "Could not save this note. Try again.");
+    }
   }
   function toggleHighlight() {
     const current = state().current, annotation = currentAnnotation();
