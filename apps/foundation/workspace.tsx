@@ -1,5 +1,5 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
-import { createSignal, For, Show } from "solid-js";
+import { createSignal, flush, For, Show } from "solid-js";
 import { Animated } from "../../packages/ui-kit/solid/motion.jsx";
 import { Action, applications, DestinationAction, interaction, start, theme } from "./app.tsx";
 import { WorkspaceFind } from "./workspace-find.tsx";
@@ -11,7 +11,10 @@ interface ShellProps extends PaneProps {
 }
 
 function Navigation(props: PaneProps) {
-  const current = () => props.state.workspace?.section || "home";
+  const current = () => {
+    const section = props.state.workspace?.section ?? "home";
+    return section === "home" && props.state.selected !== "home" ? undefined : section;
+  };
   return (
     <row id="workspace-nav" role="tablist" width="full" align="center" justify="center"
       gap={2} flexShrink={0} flexWrap={true}>
@@ -149,6 +152,11 @@ function Footer(props: ShellProps & { onInstalledSearch: (term: string) => void 
   // A press is valid only for the layout change shown when it began.
   const layout = () => props.deck ? "standard" : props.state.rail ? "tabs" : "sidebar";
   const pane = () => props.state.skin === "deck" ? "columns" : "deck";
+  const review = () => {
+    const { selected, workspace } = props.state;
+    return workspace?.section === "home" && workspace.blockedConnection
+      && JSON.stringify([selected, workspace.blockedConnection]);
+  };
   return (
     <row id="shell-footer" gap={6} align="center" flexWrap={true} flexShrink={0}>
       <column minWidth={0} flex={1} gap={2}>
@@ -159,15 +167,13 @@ function Footer(props: ShellProps & { onInstalledSearch: (term: string) => void 
           {props.state.status || "Ready"}
         </label>
       </column>
-      <Show when={props.state.workspace?.section === "home" && props.state.workspace.blockedConnection} keyed>
+      <Show when={review()} keyed>
         {target => (
           <Action id="shell-connections" compact onClick={() => {
-            const workspace = props.state.workspace;
-            if (workspace?.section === "home" && workspace.blockedConnection === target) {
-              props.request("workspace", { section: "apps" });
-            }
+            flush();
+            if (review() === target) props.request("workspace", { section: "apps" });
           }}>
-            {target === "save" ? "Review saving access" : "Review sharing access"}
+            {props.state.workspace?.blockedConnection === "save" ? "Review saving access" : "Review sharing access"}
           </Action>
         )}
       </Show>

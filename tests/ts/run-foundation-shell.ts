@@ -64,7 +64,7 @@ function provider(bundle: "shell" | "shell-deck" | "feed-reader" | "staging-boar
     (op[0] === "text" && op[2] === text)
     || (op[0] === "create" && op[2] === "text" && op[4] === text)
   ));
-  return { operations, warnings, update, act, created, input, contains, target };
+  return { operations, warnings, update, act, created, input, contains, target, dispatch, receive };
 }
 
 function verify(shell: "shell" | "shell-deck") {
@@ -408,7 +408,10 @@ function verifyBoard() {
 }
 
 function verifyWorkspace(bundle: "shell" | "shell-deck") {
-  const { update, act, input, warnings, created, contains, operations, target } = provider(bundle);
+  const { update, act, input, warnings, created, contains, operations, target, dispatch, receive } = provider(bundle);
+  const homeTab = target("nav-home");
+  const homeSelected = (selected: boolean) => operations.some(op =>
+    op[0] === "attr" && op[1] === homeTab && op[2] === "selected" && op[3] === selected);
   const a = { id: "org.example.notes", label: "Notes", version: 1, publisher: "f".repeat(64),
     digest: "c".repeat(64), capabilities: ["storage.app"], enabled: true };
   const b = { ...a, id: "org.example.calendar", label: "Calendar Café" };
@@ -481,7 +484,24 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   enter("home", { blockedConnection: "collect" });
   assert.ok(created("shell-connections") && contains("Review sharing access"));
   act("shell-connections", { action: "workspace", section: "apps" });
+  // A blocked connection can retain its kind while its app changes.
+  const blocked = (selected: string, revision: number) => ({
+    selected, skin: bundle === "shell" ? "columns" : "deck",
+    workspace: { ...workspace, section: "home", blockedConnection: "collect", revision },
+  });
+  update(blocked("reader", 2));
+  assert.ok(homeSelected(false), "the launcher is not selected while Reader is open");
+  const readerReview = target("shell-connections");
+  update(blocked("reader", 3));
+  act("shell-connections", { action: "workspace", section: "apps" }, readerReview);
+  update(blocked("board", 4));
+  const boardReview = target("shell-connections");
+  act("shell-connections", null, readerReview);
+  act("shell-connections", { action: "workspace", section: "apps" }, boardReview);
+  receive({ type: "state", value: blocked("reader", 5) });
+  act("shell-connections", null, boardReview);
   enter("home", { blockedConnection: null });
+  assert.ok(homeSelected(true));
   act("shell-connections", null);
   enter("home", { tasks: [
     { id: "waiting", phase: "waiting", prepared: 0, bytes: 79 },
@@ -824,6 +844,17 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   const activityWatch = { selected: null, updated: false, error: false };
   enter("activity", { tasks: [watched] });
   assert.ok(!created("activity-follow-a1b2c3d4"));
+  enter("activity", { tasks: [watched], activityWatch });
+  const beforeFilter = target("activity-follow-a1b2c3d4");
+  // A filter change and a release on a now hidden task can share one tick.
+  dispatch({ publicId: "activity-filter", eventType: "click" });
+  act("activity-follow-a1b2c3d4", null, beforeFilter);
+  act("activity-filter", null);
+  const beforeRevision = target("activity-follow-a1b2c3d4");
+  receive({ type: "state", value: { selected: "home", skin: bundle === "shell" ? "columns" : "deck",
+    workspace: { ...workspace, section: "activity", tasks: [{ ...watched, revision: 3 }], activityWatch } } });
+  act("activity-follow-a1b2c3d4", null, beforeRevision);
+  act("activity-follow-a1b2c3d4", { action: "follow_activity_task", id: watched.id, revision: 3 });
   enter("activity", { tasks: [watched], activityWatch });
   act("activity-follow-a1b2c3d4", { action: "follow_activity_task", id: watched.id, revision: 2 });
   enter("activity", { tasks: [watched], activityWatch: { ...activityWatch, selected: watched.id } });

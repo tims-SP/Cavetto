@@ -172,6 +172,14 @@ function Activity(props: PaneProps & ActivityProps) {
   const filtered = () => (tasks() || []).filter(task => !issues() || warning(task.phase));
   const pages = () => Math.ceil(filtered().length / pageSize);
   const page = () => Math.min(props.activity.current(), Math.max(0, pages() - 1));
+  const visible = () => filtered().slice(page() * pageSize, (page() + 1) * pageSize);
+  function follow({ id, revision }: Task) {
+    flush();
+    if (props.state.workspace?.section === "activity" && watch() && watch()?.selected !== id
+      && visible().some(task => task.id === id && task.revision === revision)) {
+      props.request("follow_activity_task", { id, revision });
+    }
+  }
   // Release a press only against the filter and destination that received it.
   const filterTarget = () => issues() ? "all" : "issues";
   const pagination = () => pages() > 1 && JSON.stringify([issues(), page(), pages()]);
@@ -261,12 +269,10 @@ function Activity(props: PaneProps & ActivityProps) {
           <Show when={!filtered().length}>
             <label id="activity-no-issues" color={theme().muted}>No issues in the available history.</label>
           </Show>
-          <For each={filtered().slice(page() * pageSize, (page() + 1) * pageSize)}>
+          <For each={visible()}>
             {task => (
               <SaveRow task={task} filesAvailable={filesAvailable()} selected={watch()?.selected === task.id}
-                follow={watch() && task.revision !== undefined
-                  ? () => props.request("follow_activity_task", { id: task.id, revision: task.revision })
-                  : undefined} />
+                follow={watch() && task.revision !== undefined ? () => follow(task) : undefined} />
             )}
           </For>
           <Show when={pagination()} keyed>
