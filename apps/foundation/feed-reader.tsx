@@ -549,8 +549,10 @@ function PassageSearch(props: ReadingPosition & {
             </label>
           </Show>
           <Show when={canMove()}>
-            <Action id={prefix + "passage-prev"} compact onClick={() => move(false)}>Previous match</Action>
-            <Action id={prefix + "passage-next"} compact onClick={() => move(true)}>Next match</Action>
+            <Button id={prefix + "passage-prev"} size="sm" variant="outline" theme={theme().name}
+              name="Previous match" label="Previous match" disabled={props.disabled} onClick={() => move(false)} />
+            <Button id={prefix + "passage-next"} size="sm" variant="outline" theme={theme().name}
+              name="Next match" label="Next match" disabled={props.disabled} onClick={() => move(true)} />
           </Show>
         </row>
       </Show>
