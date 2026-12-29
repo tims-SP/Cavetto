@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
-import { resolveTheme, themes, scales } from "../tokens.js";
+import { resolveTheme, scales } from "../tokens.js";
 import { Button } from "./base.jsx";
 import { hasContent, liveChoice, type ControlProps } from "./control";
 
@@ -12,7 +12,7 @@ interface TextInputProps extends BaseProps, ControlProps {
   invalid?: boolean | undefined; height?: number | undefined;
   onInput?: ((value: string) => void) | undefined; onChange?: ((value: string) => void) | undefined;
 }
-interface InputGroupProps extends BaseProps { prefix?: unknown; suffix?: unknown; }
+interface InputGroupProps extends BaseProps { theme?: string | undefined; prefix?: unknown; suffix?: unknown; }
 interface CheckProps extends BaseProps, ControlProps {
   testId?: string | undefined; label?: unknown; checked?: boolean | undefined;
   onCheckedChange?: ((checked: boolean) => void) | undefined;
@@ -30,7 +30,10 @@ interface SliderProps extends ControlProps {
 }
 interface ToggleProps extends BaseProps, ControlProps { label?: unknown; pressed?: boolean | undefined; onPressedChange?: ((pressed: boolean) => void) | undefined; }
 interface ToggleGroupProps extends ChoiceProps { items?: RadioOption[] | undefined; }
-interface InputOTPProps { id?: string | undefined; value?: string | undefined; placeholder?: string | undefined; maxLength?: number | undefined; onChange?: ((value: string) => void) | undefined; }
+interface InputOTPProps extends ControlProps {
+  id?: string | undefined; value?: string | undefined; placeholder?: string | undefined;
+  maxLength?: number | undefined; onChange?: ((value: string) => void) | undefined;
+}
 
 /** UI Kit primitive for the `Label` component. */
 export function Label(props: LabelProps) {
@@ -119,7 +122,7 @@ export function Textarea(props: TextInputProps) {
 /** UI Kit primitive for the `InputGroup` component. */
 export function InputGroup(props: InputGroupProps) {
   return (
-    <row id={props.id} gap={4} borderColor={themes.dark.border} borderWidth={1} radius={6} padding={4}>
+    <row id={props.id} gap={4} borderColor={resolveTheme(props.theme).border} borderWidth={1} radius={6} padding={4}>
       <Show when={hasContent(props.prefix)}>
         <label>{props.prefix}</label>
       </Show>
@@ -430,6 +433,15 @@ export function InputOTP(props: InputOTPProps) {
   return (
     <Input
       id={props.id}
+      name={props.name}
+      description={props.description}
+      theme={props.theme}
+      disabled={props.disabled}
+      autoFocus={props.autoFocus}
+      focusable={props.focusable}
+      tabIndex={props.tabIndex}
+      onFocus={props.onFocus}
+      onBlur={props.onBlur}
       value={props.value}
       placeholder={props.placeholder || "000000"}
       onInput={(v: string) => {

@@ -440,9 +440,12 @@ console.log("UI_KIT_CHOICE_BATCH_OK");
   const [first, second, beta] = rows();
   assert.notEqual(first.id, second.id);
   assert.deepEqual(selected(), [first.id]);
-  for (const row of [second, beta, first]) {
+  assert.equal(input.attrs.name, "Search commands");
+  assert.equal(input.attrs.description, "Alpha, 1 of 3");
+  for (const [row, description] of [[second, "Alpha, 2 of 3"], [beta, "Beta, 3 of 3"], [first, "Alpha, 1 of 3"]]) {
     key("down");
     assert.deepEqual(selected(), [row.id]);
+    assert.equal(input.attrs.description, description);
   }
   for (const row of [beta, second]) {
     key("up");
@@ -451,6 +454,7 @@ console.log("UI_KIT_CHOICE_BATCH_OK");
   key("enter");
   view.update({ items: [b, a, a, other] });
   assert.deepEqual(selected(), [second.id], "reordering keeps the active occurrence");
+  assert.equal(input.attrs.description, "Alpha, 3 of 4");
   key("down");
   assert.deepEqual(selected(), [rows()[3].id]);
   key("enter");
@@ -460,17 +464,22 @@ console.log("UI_KIT_CHOICE_BATCH_OK");
   key("enter");
   assert(view.dispatchEvents({ targetNodeId: rows()[2].id, eventType: "click", phase: "target" }));
   assert.deepEqual(selected(), [rows()[2].id], "click moves the active occurrence");
+  assert.equal(input.attrs.description, "Alpha, 3 of 3");
   key("enter");
   assert.deepEqual(calls, ["a", "other", "b", "a", "a"]);
   view.dispatch("cmd-input", "input", { value: "alpha" });
   assert.deepEqual(selected(), [rows()[0].id]);
+  assert.equal(input.attrs.description, "Alpha, 1 of 2");
   view.dispatch("cmd-input", "input", { value: "missing" });
   assert.deepEqual(selected(), []);
+  assert.equal(input.attrs.description, "No commands found");
   key("enter");
   key("escape");
   assert.deepEqual(selected(), [rows()[0].id]);
   assert.equal(view.node("cmd-input"), input);
   assert.equal(input.attrs.value, "");
+  assert.equal(input.attrs.name, "Search commands");
+  assert.equal(input.attrs.description, "Alpha, 1 of 3");
   view.queueUpdate({ items: [] });
   key("enter");
   assert.deepEqual(selected(), []);

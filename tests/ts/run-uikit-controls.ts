@@ -3,6 +3,7 @@
 // Run with node --experimental-strip-types --test tests/ts/run-uikit-controls.ts.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { themes } from "../../packages/ui-kit/tokens.js";
 import { render } from "../../tools/tests/uikit_scene.mjs";
 
 for (const control of ["Checkbox", "Switch", "Toggle", "Button"]) {
@@ -133,6 +134,48 @@ test("InputOTP applies the current code point limit without owning the displayed
   assert.equal(otp.node("otp").attrs.value, "A");
   otp.update({ value: "B" });
   assert.equal(otp.node("otp").attrs.value, "B");
+});
+
+test("InputOTP exposes the input's focus, disabled state and accessible metadata", () => {
+  const events: string[] = [];
+  const otp = render("InputOTP", {
+    id: "otp", value: "A", name: "Access code", description: "Six characters",
+    autoFocus: true, tabIndex: 2, theme: "light",
+    onFocus: () => events.push("focus"), onBlur: () => events.push("blur"),
+    onChange: (v: string) => events.push(v),
+  });
+  const input = otp.node("otp");
+  assert.equal(input.attrs.name, "Access code");
+  assert.equal(input.attrs.description, "Six characters");
+  assert.equal(input.attrs.autoFocus, true);
+  assert.equal(input.attrs.tabIndex, 2);
+  assert.equal(input.attrs.background, themes.light.input);
+  otp.dispatch("otp", "focus");
+  otp.dispatch("otp", "blur");
+  otp.update({ disabled: true, focusable: false, name: "", description: undefined });
+  assert.equal(input.attrs.disabled, true);
+  assert.equal(input.attrs.focusable, false);
+  assert.equal(input.attrs.name, "000000");
+  assert.equal(input.attrs.description, undefined);
+  otp.dispatch("otp", "input", { value: "ignored" });
+  otp.update({ disabled: false, focusable: true, placeholder: "Code", theme: "dark" });
+  assert.equal(otp.node("otp"), input);
+  assert.equal(input.attrs.name, "Code");
+  assert.equal(input.attrs.background, themes.dark.input);
+  otp.dispatch("otp", "input", { value: "1234567" });
+  otp.dispatch("otp", "change", { value: "1234567" });
+  assert.deepEqual(events, ["focus", "blur", "123456"]);
+  assert.equal(input.attrs.value, "A");
+});
+
+test("InputGroup follows the requested theme and defaults to a dark border", () => {
+  const group = render("InputGroup", { id: "group", prefix: "@", suffix: ".ui" });
+  const row = group.node("group");
+  assert.equal(row.attrs.borderColor, themes.dark.border);
+  group.update({ theme: "light" });
+  assert.equal(row.attrs.borderColor, themes.light.border);
+  group.update({ theme: undefined });
+  assert.equal(row.attrs.borderColor, themes.dark.border);
 });
 
 for (const control of ["DropdownMenu", "ContextMenu"]) {
