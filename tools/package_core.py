@@ -285,10 +285,13 @@ def _development_archive(target, out):
     return path
 
 
+def _check_output(out):
+    # A later simulator archive includes the whole .app, even artifacts from other targets.
+    desktop_assets.check_overlap(out, [IOS_SIMULATOR_APP], "iOS simulator application", allow_parent=True)
+
+
 def package(target, out):
-    if target == "ios-simulator":
-        # The whole .app is archived. Never create staging or receipts inside it.
-        desktop_assets.check_overlap(out, [IOS_SIMULATOR_APP], "iOS simulator application", allow_parent=True)
+    _check_output(out)
     destination = desktop_assets.development_output(out)
     with tempfile.TemporaryDirectory(dir=destination) as directory:
         archive = _development_archive(target, Path(directory))
@@ -324,6 +327,8 @@ if __name__ == "__main__":
         parser.error("--universal requires macos --release")
     if args.dev_kit and (args.target != "linux" or args.deb):
         parser.error("--dev-kit requires linux without --deb")
+    if args.dev_kit or args.release:
+        _check_output(args.out)
     if args.dev_kit or (args.release and args.target == "linux"):
         if __package__:
             from . import linux_desktop

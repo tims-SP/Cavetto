@@ -36,6 +36,22 @@ class LinuxPackageEntryTests(unittest.TestCase):
                         release.assert_called_once_with(Path("build"), "--deb" in flags, entry["standalone_bundle"])
                         devkit.assert_not_called()
 
+    def test_desktop_modes_cannot_stage_inside_the_simulator_application(self):
+        from tools import linux_desktop
+
+        out = "target/ios-dev-app/CavettoDevHost.app/downloads"
+        with patch.dict(sys.modules):
+            sys.modules.pop("tools.package_core", None)
+            for flag in ("--dev-kit", "--release"):
+                with (self.subTest(flag=flag),
+                      patch.object(sys, "argv", ["package_core", "linux", flag, "--out", out]),
+                      patch.object(linux_desktop, "package_devkit") as devkit,
+                      patch.object(linux_desktop, "package") as release):
+                    with self.assertRaisesRegex(ValueError, "iOS simulator application"):
+                        runpy.run_module("tools.package_core", run_name="__main__")
+                    devkit.assert_not_called()
+                    release.assert_not_called()
+
 
 class WebPackageTests(unittest.TestCase):
     def test_missing_reactor_cannot_create_an_unannounced_browser_only_package(self):
@@ -178,6 +194,23 @@ class CoreStageTests(unittest.TestCase):
         (signatures / "CodeResources").write_bytes(b"resource index")
         return app
 
+    def test_other_development_packages_cannot_pollute_a_later_simulator_archive(self):
+        app = self.ios_bundle()
+        apk = Path("platforms/mobile/cavetto-dev-host/app/build/outputs/apk/debug/app-debug.apk")
+        apk.parent.mkdir(parents=True)
+        apk.write_bytes(b"application")
+        for target in ("android-emulator", "linux", "windows", "macos", "web"):
+            with self.subTest(target=target), self.assertRaisesRegex(ValueError, "iOS simulator application"):
+                package(target, app / "assets" / target)
+        self.assertFalse((app / "assets").exists())
+        package("android-emulator", app.parent / "android")
+        package("ios-simulator", app.parent)
+        with tarfile.open(app.parent / "Cavetto-ios-simulator-dev.tar.gz") as archive:
+            self.assertEqual(set(archive.getnames()), {
+                app.name, app.name + "/Info.plist", app.name + "/cavetto_dev_host_ios",
+                app.name + "/_CodeSignature", app.name + "/_CodeSignature/CodeResources",
+            })
+
     @unittest.skipIf(os.name == "nt", "Requires unprivileged symbolic links")
     def test_ios_bundle_cannot_include_its_output(self):
         app = self.ios_bundle()
@@ -186,6 +219,8 @@ class CoreStageTests(unittest.TestCase):
         for output in (app, app / "out", alias / "out"):
             with self.subTest(output=output), self.assertRaises(ValueError):
                 package("ios-simulator", output)
+        with self.assertRaisesRegex(ValueError, "iOS simulator application"):
+            package("android-emulator", alias / "out")
         self.assertFalse((app / "out").exists())
         self.assertFalse((app / "SHA256SUMS").exists())
 
