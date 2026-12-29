@@ -371,6 +371,18 @@ fn checked_editor(
     Ok(id)
 }
 
+// A key goes to the painted focus. A locator can constrain that route,
+// but cannot redirect the key or establish focus by itself.
+fn checked_key_focus(
+    scene: &Scene,
+    focused: Option<u64>,
+    target: Option<u64>,
+) -> Result<u64, String> {
+    focused
+        .filter(|&id| scene.input_path(id, target.unwrap_or(id)))
+        .ok_or_else(|| "NODE_NOT_ACTIONABLE: key target outside focus path".into())
+}
+
 impl HostDriver for WebProxyHostDriver {
     fn ui_backend_name(&self) -> &str {
         "rune"
@@ -607,6 +619,14 @@ impl HostDriver for WebProxyHostDriver {
             req.point
         };
 
+        if req.action == "key_down" && resolved_point.is_some() {
+            let id = checked_key_focus(&scene, focused, geometry["node"].as_u64())?;
+            if geometry.is_null() {
+                let rect = bounds.get(&id).ok_or("ELEMENT_NOT_LAID_OUT: key focus")?;
+                geometry = json!({"node":id, "bounds":rect});
+            }
+            geometry["keyFocus"] = json!(id);
+        }
         let editor = if matches!(req.action.as_str(), "type" | "input") {
             let target = if resolved_point.is_some() { geometry["node"].as_u64() } else { focused };
             Some(checked_editor(&scene, target, req.value.as_ref())?)
@@ -2162,6 +2182,32 @@ async fn main() {
             access.clone(),
         ));
     }
+}
+
+#[test]
+fn located_keys_require_a_live_focused_target_or_its_ancestor() {
+    let mut scene = Scene::default();
+    scene
+        .apply_batch(&[
+            json!(["create", 1, "fragment", "", ""]),
+            json!(["create", 2, "element", "column", ""]),
+            json!(["create", 3, "element", "button", ""]),
+            json!(["create", 4, "element", "button", ""]),
+            json!(["insert", 1, 2, null]),
+            json!(["insert", 2, 3, null]),
+            json!(["insert", 2, 4, null]),
+        ])
+        .unwrap();
+    for target in [Some(2), Some(3), None] {
+        assert_eq!(checked_key_focus(&scene, Some(3), target).unwrap(), 3);
+        assert!(checked_key_focus(&scene, None, target).is_err());
+    }
+    assert!(checked_key_focus(&scene, Some(3), Some(4)).is_err());
+    assert!(checked_key_focus(&scene, Some(2), Some(3)).is_err());
+    scene
+        .apply_batch(&[json!(["attr", 2, "disabled", true])])
+        .unwrap();
+    assert!(checked_key_focus(&scene, Some(3), None).is_err());
 }
 
 #[test]

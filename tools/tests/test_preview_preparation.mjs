@@ -588,7 +588,7 @@ for (const enabled of [false, true]) {
   });
 }
 
-test("Preview preserves digit keys and rejects non-string keys before dispatch", async () => {
+async function keyboardInput() {
   const { page, replies } = await measureInput({ enabled: false });
   const keys = [];
   page.document = { activeElement: null };
@@ -600,13 +600,18 @@ test("Preview preserves digit keys and rejects non-string keys before dispatch",
   };
   page.inputCanvas().dispatchEvent = event => keys.push([event.type, event.key]);
   page.sleep = async () => {};
-  async function press(value) {
+  async function press(value, locator = {}) {
     await page.handleBridgeCommand({ cmd_id: "key", cmd_type: "host_input", payload: {
-      action: "key_down", value, dispatchUntilMs: Date.now() + 10000,
+      action: "key_down", value, ...locator, dispatchUntilMs: Date.now() + 10000,
       origin: { pageBootId: "fixture", generation: 1, sceneRevision: 2 },
     } });
     return replies.at(-1);
   }
+  return { page, keys, press };
+}
+
+test("Preview preserves digit keys and rejects non-string keys before dispatch", async () => {
+  const { keys, press } = await keyboardInput();
   for (const bad of [1, false, []]) {
     const reply = await press(bad);
     assert.deepEqual(keys, []);
@@ -618,6 +623,72 @@ test("Preview preserves digit keys and rejects non-string keys before dispatch",
     assert.equal(reply.ok, true, reply.error);
     assert.deepEqual(keys.splice(0), [["keydown", name], ["keyup", name]]);
   }
+});
+
+test("located keys require the same painted focus and a point inside the locator", async () => {
+  const { page, keys, press } = await keyboardInput();
+  const bounds = { x: 10, y: 20, width: 80, height: 30 };
+  const before = page.frameSnapshot();
+  const paint = focusedNode => {
+    page.frameSnapshot = () => ({ ...before, focusedNode, boundsByNode: { 1: bounds, 2: bounds } });
+  };
+  const target = { resolvedPoint: [10, 20], geometry: { node: 1, keyFocus: 2, bounds } };
+  for (const focused of [null, 1, 3]) {
+    paint(focused);
+    assert.equal((await press("Enter", target)).ok, false);
+    assert.deepEqual(keys, []);
+  }
+  paint(2);
+  assert.equal((await press("Enter", { ...target, resolvedPoint: [90, 30] })).ok, false);
+  assert.equal((await press("Enter", { resolvedPoint: [10, 20] })).ok, false);
+  assert.deepEqual(keys, []);
+  assert.equal((await press("Enter", target)).ok, true);
+  assert.deepEqual(keys.splice(0), [["keydown", "Enter"], ["keyup", "Enter"]]);
+  paint(null);
+  assert.equal((await press("Tab")).ok, true);
+  assert.deepEqual(keys, [["keydown", "Tab"], ["keyup", "Tab"]]);
+});
+
+test("Preview keys bypass the toolbar while Rune editor keys keep their destination", async () => {
+  const { page, keys, press } = await keyboardInput();
+  const field = [];
+  page.document.activeElement = {
+    tabIndex: 0, matches: () => true, dispatchEvent: event => field.push(event.type),
+  };
+  assert.equal((await press("Enter")).ok, true);
+  assert.deepEqual(keys.splice(0), [["keydown", "Enter"], ["keyup", "Enter"]]);
+  assert.deepEqual(field, []);
+  page.document.activeElement.tabIndex = -1;
+  assert.equal((await press("Home")).ok, true);
+  assert.deepEqual(field, ["keydown", "keyup"]);
+  assert.deepEqual(keys, []);
+});
+
+test("only a user Escape closes the Inspector during a Preview session", async () => {
+  const { page, keys, press } = await keyboardInput();
+  let escape;
+  const controls = [];
+  page.document.addEventListener = (type, fn) => { if (type === "keydown") escape = fn; };
+  page.panel = null;
+  page.inspectorOpen = true;
+  page.refreshPreviewInspector = async () => {};
+  page.inspBtn = { click: () => controls.push("close"), focus: () => controls.push("focus") };
+  new vm.Script(section('document.addEventListener("keydown", event => {',
+    'document.querySelectorAll(".cavetto-insp-tab")')).runInNewContext(page);
+  const canvas = page.inputCanvas();
+  const deliver = canvas.dispatchEvent;
+  canvas.dispatchEvent = event => {
+    if (event.type === "keydown") escape(event);
+    if (!event.defaultPrevented) deliver(event);
+  };
+  for (const action of ["key_down", "dismiss"]) {
+    const reply = await press("Escape", { action });
+    assert.equal(reply.ok, true, reply.error);
+    assert.deepEqual(controls, []);
+    assert.deepEqual(keys.splice(0), [["keydown", "Escape"], ["keyup", "Escape"]]);
+  }
+  escape(new page.KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+  assert.deepEqual(controls, ["close", "focus"]);
 });
 
 const inFlightMark = ["cavetto.preview.input", {

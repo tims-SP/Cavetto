@@ -1307,7 +1307,7 @@ function initPreviewHud() {
     });
   }
   document.addEventListener("keydown", event => {
-    if (event.key !== "Escape") return;
+    if (event.key !== "Escape" || activeWebInputCapture) return;
     const control = panel?.classList.contains("open") ? pill : inspectorOpen ? inspBtn : null;
     if (control) {
       event.preventDefault();
@@ -2078,7 +2078,7 @@ async function handleBridgeCommand(cmd) {
         // Rune mirrors text fields to native editing controls. Never route
         // application automation to the Preview toolbar or Inspector.
         const active = document.activeElement;
-        const target = active?.matches("input,textarea") ? active : canvas;
+        const target = active?.matches("input,textarea") && active.tabIndex === -1 ? active : canvas;
         const init = {
           bubbles: true,
           cancelable: true,
@@ -2146,6 +2146,17 @@ async function handleBridgeCommand(cmd) {
         } else if (action === "key_down") {
           const name = payload?.value ?? "Enter";
           if (typeof name !== "string") throw Error("INVALID_ARGUMENT: expected a key name");
+          if (pt) {
+            // The bridge checked the named ancestor. Focus can move in
+            // another frame of the same Scene before this command arrives.
+            const {keyFocus, bounds} = payload.geometry ?? {};
+            const [x, y] = pt;
+            if (keyFocus == null || before.focusedNode !== keyFocus || !bounds ||
+                !(x >= bounds.x && x < bounds.x + bounds.width &&
+                  y >= bounds.y && y < bounds.y + bounds.height)) {
+              throw Error("NODE_NOT_ACTIONABLE: key target no longer matches focus");
+            }
+          }
           dispatchKeyName(name);
         } else if (action === "dismiss") {
           if (pt) {

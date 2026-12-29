@@ -76,6 +76,12 @@ with tempfile.TemporaryDirectory(prefix='source-preview-') as td:
     page.keyboard.press('Space');node('one-source','First 2')
     report['phase']='interleaved-cli-and-physical-keyboard'
     cli(['act','two-source']);node('two-source','Second 1')
+    # A conflicting locator must neither activate the focused button nor
+    # move focus. The next physical Enter still belongs to the second button.
+    refused=cli(['act','one-source','--action','key_down','--value','Enter'],expected_error='HOST_ACTION_FAILED')
+    assert 'NODE_NOT_ACTIONABLE' in refused['error']['message'],refused['error']
+    node('one-source','First 2');node('two-source','Second 1')
+    report['conflictingKeyRejected']=True
     page.keyboard.press('Enter');node('two-source','Second 2')
     click('private-note');secret='private-keyboard-42';page.keyboard.type(secret,delay=12);node('private-note-value',secret)
     report['phase']='trusted-pointer-cancel'
