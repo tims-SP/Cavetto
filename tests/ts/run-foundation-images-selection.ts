@@ -482,10 +482,10 @@ for (const via of ["next", "list", "latest"]) {
 // image. Cover an editor left open before import as well as a new editor.
 for (const kind of ["collection", "tag"]) {
   load([], "");
-  function show(items: ReturnType<typeof image>[], selected: string) {
+  const show = (items: ReturnType<typeof image>[], selected: string) => {
     receive({ type: "state", value: { items, selected, available: [f.name, g.name], canOrganizeCollections: true } });
     tick();
-  }
+  };
   show([b], b.id);
   if (kind === "collection") click("image-collection-edit");
   expectImport(f);
