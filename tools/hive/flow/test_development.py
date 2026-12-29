@@ -588,8 +588,10 @@ CALLERS = {'list': (*SOURCES,)}
             clock = iter([1, 1.25, 4, 6.5] if reserved else [4, 6.5])
             out, log = StringIO(), StringIO()
             picked = []
-            def stop_before_dispatch(*args, paired):
-                picked.append(paired is not None)
+            def stop_before_dispatch(*args, paired, recheck):
+                self.assertEqual(paired is not None, reserved)
+                self.assertEqual(callable(recheck), reserved and busy)
+                picked.append(paired is not None and recheck is None)
                 if paired:
                     self.assertNotEqual(threading.get_ident(), paired.submit(threading.get_ident).result(3))
                 raise Halt('no model work in the test')
@@ -613,6 +615,47 @@ CALLERS = {'list': (*SOURCES,)}
                 line, = log.getvalue().splitlines()
                 self.assertTrue(line.startswith('development preflight '))
                 self.assertEqual(json.loads(line.removeprefix('development preflight ')), expected)
+
+    def test_busy_preflight_can_recover_on_a_fresh_interval_without_losing_the_first_sample(self):
+        from types import SimpleNamespace
+        from adaptive import TTL
+        sample = SimpleNamespace(idle_cores=2., process_room=10, read=Mock(side_effect=[
+            None, (.95, 3 << 30), (.10, 3 << 30), (.22, 1 << 30), (.47, 3 << 30)]))
+        clock = iter([1, 1.25, 2, 2+TTL, 5+TTL, 8+TTL, 12+TTL])
+        def check(*args, paired, recheck):
+            self.assertIsNotNone(paired)
+            self.assertFalse(recheck(lambda: False), "an old idle sample cannot admit the worker")
+            self.assertFalse(recheck(lambda: False), "a fresh low-memory sample must keep the worker waiting")
+            self.assertTrue(recheck(lambda: False))
+            return {"master": {"report": "generated"}, "worker": {"report": "generated"}}
+        log = StringIO()
+        with patch('field_intake.preflight', side_effect=check), patch('load_sample.Sampler', return_value=sample), \
+                patch.object(dev, 'time', SimpleNamespace(monotonic=lambda: next(clock))), redirect_stderr(log):
+            flow = dev.Development(self.batch, self.registry, paired=object()).flow
+        self.assertEqual(flow.states(), {'list':'ready'})
+        row = json.loads(log.getvalue().removeprefix('development preflight '))
+        self.assertEqual(row['mode'], 'staggered')
+        self.assertEqual(row['blocked_by'], ['cpu'])
+        self.assertEqual(row['sample']['cpu'], .95)
+        self.assertEqual(row['resample'], dict(count=3, blocked_by=[],
+            sample=dict(seconds=3, cpu=.47, idle_cores=2., available_bytes=3 << 30, process_room=10)))
+
+    def test_recovery_during_master_completion_does_not_report_an_early_worker(self):
+        from types import SimpleNamespace
+        clock = iter([1, 1.25, 2, 5, 6])
+        sample = SimpleNamespace(idle_cores=2., process_room=10, read=Mock(side_effect=[
+            None, (.95, 3 << 30), (.10, 3 << 30)]))
+        def check(*args, paired, recheck):
+            self.assertFalse(recheck(lambda: True))
+            raise Halt('failed master')
+        log = StringIO()
+        with patch('field_intake.preflight', side_effect=check), patch('load_sample.Sampler', return_value=sample), \
+                patch.object(dev, 'time', SimpleNamespace(monotonic=lambda: next(clock))), redirect_stderr(log):
+            with self.assertRaisesRegex(Halt, 'failed master'):
+                dev.Development(self.batch, self.registry, paired=object())
+        row = json.loads(log.getvalue().removeprefix('development preflight '))
+        self.assertEqual((row['mode'], row['state']), ('serial', 'failed'))
+        self.assertEqual(row['resample']['blocked_by'], [])
 
     def test_preflight_log_is_not_an_approval_or_a_dependency(self):
         with patch('field_intake.preflight'), redirect_stderr(StringIO()) as log:
@@ -802,7 +845,7 @@ CALLERS = {'list': (*SOURCES,)}
             flow.run()
             self.assertEqual(flow.states(), {'list':'done','late':'blocked'})
             self.assertEqual(ask.call_count, 2)
-            prepare.assert_called_once_with('mixed',self.repo,self.rev,'a'*40,set(self.sources),paired=None)
+            prepare.assert_called_once_with('mixed',self.repo,self.rev,'a'*40,set(self.sources),paired=None,recheck=None)
         for name, text in self.sources.items():
             self.assertEqual((self.repo/name).read_text(), text)
         public = self.inspect()

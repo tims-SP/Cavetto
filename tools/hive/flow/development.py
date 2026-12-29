@@ -353,10 +353,11 @@ def validate(answer, source):
     return answer
 
 
-def paired_checks(sample, started, *, blocked=None, observation=None):
-    """Decide once, after reading the batch. Never delay dispatch to sample."""
+def paired_checks(sample, started, *, blocked=None, observation=None, now=None):
+    """Check the latest complete interval without changing any workload limits."""
     from adaptive import RESERVE, TTL
-    now = time.monotonic()
+    if now is None:
+        now = time.monotonic()
     reading = sample.read(now)
     elapsed = now - started
     if observation is not None:
@@ -406,20 +407,42 @@ class Development:
         paths = production_paths(self.jobs)
         blocked = ['not_reserved'] if paired is None else []
         observation = None if paired is None else {}
-        if paired is not None and not paired_checks(sample, started, blocked=blocked, observation=observation):
-            paired = None
+        recheck = None
+        staggered = False
+        retries = {}
+        if paired is not None:
+            last = time.monotonic()
+            if not paired_checks(sample, started, blocked=blocked, observation=observation, now=last):
+                # Keep the initial decision intact. A recovered interval may
+                # admit the worker while the master's own report is in flight.
+                def recheck(master_done):
+                    nonlocal last, staggered
+                    now = time.monotonic()
+                    reasons, latest = [], {}
+                    ready = paired_checks(sample, last, blocked=reasons, observation=latest, now=now)
+                    last = now
+                    retries.update(count=retries.get('count', 0) + 1, blocked_by=reasons, sample=latest)
+                    # A sample can finish after the master. Only record an
+                    # early start if the caller will take that path.
+                    staggered = ready and not master_done()
+                    return staggered
         base = architecture_base(p.revision, p.base)
         before = time.monotonic()
         state = 'failed'
         seats = None
         try:
-            seats = preflight(p.name, N, p.revision, base, paths, paired=paired)
+            seats = preflight(p.name, N, p.revision, base, paths, paired=paired, recheck=recheck)
             state = 'returned'
         finally:
             # Observe only the call, including any wait for the other report.
             # A diagnostic must not mask a failed preflight or imply approval.
-            note = dict(mode='serial' if paired is None else 'parallel', state=state,
-                        seconds=round(time.monotonic() - before, 6), blocked_by=blocked, sample=observation)
+            elapsed = time.monotonic() - before
+            note = dict(mode='serial' if blocked else 'parallel', state=state,
+                        seconds=round(elapsed, 6), blocked_by=blocked, sample=observation)
+            if retries:
+                note['resample'] = retries
+                if staggered:
+                    note['mode'] = 'staggered'
             if isinstance(seats, dict):
                 note['seats'] = seats
             stream = sys.stderr

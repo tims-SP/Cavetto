@@ -88,7 +88,7 @@ def sample(lines,limit=52,*,case=None):
     if not selected:selected.update(range(1,min(limit,len(lines))+1))
     return {n:lines[n-1][:138] for n in sorted(selected)}
 
-def preflight(name,repo,revision,base,paths,*,paired=None,master_only=False):
+def preflight(name,repo,revision,base,paths,*,paired=None,master_only=False,recheck=None):
     from assessment_gate import prepare_one
     if git(repo,'rev-parse','HEAD')!=revision or git(repo,'status','--porcelain'):raise Halt('need clean source snapshot')
     inputs = [*sorted(paths),'docs/product/catalog.json']
@@ -106,6 +106,22 @@ def preflight(name,repo,revision,base,paths,*,paired=None,master_only=False):
     # Station reserved both preparation threads for this checkout. Keep the
     # caller's source lock until both independent reports have stopped writing.
     from concurrent.futures import wait
+    if recheck is not None:
+        # Use only the two reserved preparation threads. Completion wakes the
+        # caller immediately, even if the machine never has spare capacity.
+        from capacity import INTERVAL
+        master = paired.submit(check, 'master')
+        try:
+            while not wait((master,), timeout=INTERVAL).done:
+                if recheck(master.done):
+                    worker = check('worker')
+                    break
+            else:
+                # In serial mode a failed master must not start the worker.
+                return dict(master=master.result(), worker=check('worker'))
+        finally:
+            wait((master,))
+        return dict(master=master.result(), worker=worker)
     worker=paired.submit(check,'worker')
     try:
         master = check('master')

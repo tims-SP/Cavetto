@@ -531,6 +531,49 @@ class PairedPreflight(unittest.TestCase):
         self.check_pair('large-worker')
         self.check_pair('large-master')
 
+    def test_worker_can_join_a_running_preflight_after_recovery(self):
+        arrived, joined = threading.Event(), threading.Event()
+        polls, complete = [], []
+        def probe(master_done):
+            self.assertTrue(arrived.wait(3))
+            self.assertFalse(master_done())
+            polls.append(True)
+            return len(polls) == 2
+        def check(target, repo, key, paths):
+            if key.endswith('-master'):
+                arrived.set()
+                self.assertTrue(joined.wait(3))
+            else:
+                self.assertEqual(len(polls), 2)
+                joined.set()
+            complete.append(key)
+            return 'generated'
+        with patch('field_intake.git', side_effect=['e'*40,'']), patch('capacity.INTERVAL', .01), \
+                patch('assessment_gate.prepare_one', side_effect=check), ThreadPoolExecutor(max_workers=2) as pool:
+            future = pool.submit(preflight, 'large', self.root, 'e'*40, 'a'*40, {'a'}, paired=pool, recheck=probe)
+            self.assertEqual(set(future.result(timeout=5)), {'master', 'worker'})
+        self.assertCountEqual(complete, ['large-master', 'large-worker'])
+
+    def test_quick_or_failed_master_never_waits_for_a_sample(self):
+        def unexpected(master_done):
+            self.fail('preflight stopped for another sample')
+        for failure in (False, True):
+            def check(target, repo, key, paths):
+                if failure:
+                    raise Halt('failed master')
+                return 'reused'
+            with patch('field_intake.git', side_effect=['e'*40,'']), patch('capacity.INTERVAL', 60), \
+                    patch('assessment_gate.prepare_one', side_effect=check) as prepare, \
+                    ThreadPoolExecutor(max_workers=2) as pool:
+                task = pool.submit(preflight, 'large', self.root, 'e'*40, 'a'*40, {'a'}, paired=pool, recheck=unexpected)
+                if failure:
+                    with self.assertRaisesRegex(Halt, 'failed master'):
+                        task.result(timeout=4)
+                else:
+                    self.assertEqual(task.result(timeout=4)['worker']['report'], 'reused')
+                self.assertEqual([c.args[2] for c in prepare.call_args_list],
+                                 ['large-master'] if failure else ['large-master', 'large-worker'])
+
     def test_ordinary_preflight_keeps_existing_order_and_clean_tree_gate(self):
         with patch('field_intake.git',side_effect=['e'*40,'dirty','e'*40,'']), \
                 patch('assessment_gate.prepare_one') as check:
