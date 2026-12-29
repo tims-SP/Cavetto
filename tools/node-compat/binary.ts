@@ -43,8 +43,7 @@ export class Blob {
       if (part instanceof Blob) {
         for (const segment of storage.get(part)!) segments.push(segment);
       } else {
-        const bytes = part instanceof ArrayBuffer || ArrayBuffer.isView(part) ?
-          new Uint8Array(view(part)) : Buffer.from(String(part));
+        const bytes = copyPart(part);
         segments.push({file:false,size:bytes.length,read:(offset,n)=>bytes.subarray(offset,offset+n)});
       }
     }
@@ -117,6 +116,14 @@ export class Blob {
       },
     });
   }
+}
+
+function copyPart(part: Exclude<Part, Blob>): Uint8Array {
+  // Construct the source view even at length zero. A transfer detaches its
+  // backing store, so accepting an empty replacement would truncate the Blob.
+  if (part instanceof ArrayBuffer) return new Uint8Array(part).slice();
+  if (ArrayBuffer.isView(part)) return new Uint8Array(part.buffer, part.byteOffset, part.byteLength).slice();
+  return Buffer.from(String(part));
 }
 
 export class File extends Blob {

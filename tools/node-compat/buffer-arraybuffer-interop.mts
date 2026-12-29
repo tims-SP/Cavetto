@@ -281,6 +281,22 @@ function run(){
     }
   }
 
+  // Empty parts are legal, but a detached part must not disappear between two live parts.
+  {
+    const {Blob,File}=process.getBuiltinModule("buffer");
+    const bytes=Uint8Array.of(0,65,66,0);
+    const view=new DataView(bytes.buffer,1,2);
+    const sizes=part=>[()=>new Blob(["X",part,"Y"]),()=>new File(["X",part,"Y"],"test")].map(make=>{
+      const r=capture(make);
+      // The engine supplies the TypeError message for a detached backing store.
+      return r.ok?r.value.size:[r.error.name,r.error.code];
+    });
+    state.blobParts={live:sizes(view),empty:sizes(bytes.subarray(2,2))};
+    const moved=structuredClone(bytes.buffer,{transfer:[bytes.buffer]});
+    state.blobParts.moved=sizes(moved);
+    state.blobParts.detached=[bytes.buffer,bytes,view].map(sizes);
+  }
+
   return state;
 }
 
@@ -318,6 +334,10 @@ try{
   assert.equal(ref.fractions.infinity.error.code,"ERR_BUFFER_OUT_OF_BOUNDS");
   assert.equal(ref.lengths.infinity.ok,false);
   assert.equal(ref.lengths.infinity.error.code,"ERR_BUFFER_OUT_OF_BOUNDS");
+  assert.deepEqual(ref.blobParts.live,[4,4]);
+  assert.deepEqual(ref.blobParts.empty,[2,2]);
+  assert.deepEqual(ref.blobParts.moved,[6,6]);
+  for(const pair of ref.blobParts.detached)assert.deepEqual(pair,[["TypeError",null],["TypeError",null]]);
   assert.deepEqual(actual,ref);
   console.log(JSON.stringify({status:"PASS",forgedCode:ref.forged.error.code}));
 }finally{rmSync(dir,{recursive:true,force:true})}
