@@ -203,6 +203,8 @@ export function staticDecoder(canvas, sink) {
       frames.push(packet);
       bytes += packet.bytes.byteLength;
     } else if (packet.type === "audio") {
+      // An out-of-range timestamp must not delay later pictures or EOF.
+      if (duration > 0 && packet.pts >= duration) return;
       if (audio && !paused) {
         if (anchor && !sound.length && schedule(packet)) return;
         // A long audio-only prefix cannot grow the input queue forever.

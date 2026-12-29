@@ -645,6 +645,24 @@ test("a sparse video holds a late audio track until it can be scheduled", async 
   assert.equal(starts.length, 2);
 });
 
+test("sound outside the declared duration cannot hold a finished movie open", async t => {
+  const device = {
+    state:"running", currentTime:0, async close() {},
+    createAnalyser:() => ({connect() {}, disconnect() {}, getFloatTimeDomainData() {}}),
+  };
+  const h = setup(t, "static", device);
+  await h.play();
+  h.post({type:"ready", duration:2 * us, audio:true});
+  const sound = {type:"audio", pts:9 * us, bytes:new Float32Array(2 * 6000).buffer};
+  h.post({type:"batch", packets:[{...picture(0, 42), end:2 * us}, sound], done:true});
+  h.tick(0);
+  assert.deepEqual(h.paints, [42]);
+  device.currentTime = 2.1;
+  h.tick(2.1);
+  assert.equal(h.player.take().status, "Video finished");
+  assert.equal(h.reports.at(-1).samples, 0);
+});
+
 test("a long picture still plays to its end without an audio device", async t => {
   const h = setup(t, "static");
   await h.play();
