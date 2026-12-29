@@ -60,6 +60,27 @@ class LocalClock extends Date {
   assert.equal(node("date").attrs.label, "2024-02-27");
   assert(!node("date-dialog"));
 }
+// Opening on an empty or unavailable selection must still allow immediate grid navigation.
+{
+  const date = { year: 2024, month: 2, day: 29 };
+  const view = render("DatePicker", {
+    year: 2024, month: 2, date: null, onDateChange: () => assert.fail("focus must not commit"),
+    isDateDisabled: day => day.day < 3, weekStartsOn: 6,
+  });
+  const focused = () => view.node("date-calendar-grid").children.flatMap(row => row.children)
+    .filter(cell => cell.attrs.autoFocus).map(cell => cell.attrs.name);
+  view.click("date");
+  assert.deepEqual([...focused()], ["2024-02-03"]);
+  assert(!view.node("date-calendar-day-3").attrs.selected);
+  view.update({ date });
+  assert.deepEqual([...focused()], ["2024-02-29"]);
+  view.update({ isDateDisabled: day => day.day === 29 });
+  assert.deepEqual([...focused()], ["2024-02-01"]);
+  view.update({ month: 3 });
+  assert.deepEqual([...focused()], ["2024-03-01"]);
+  view.update({ isDateDisabled: () => true });
+  assert.deepEqual([...focused()], []);
+}
 // A controlled picker page is a viewport. Browsing never reassigns the
 // numeric value, even when the new month cannot represent that day.
 for (const [year, value, dismiss] of [[2024, 15, false], [2024, 31, true], [2023, 31, false]]) {

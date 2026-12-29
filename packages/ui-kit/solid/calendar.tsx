@@ -278,22 +278,17 @@ interface GridProps {
   onPick?: (() => void) | undefined;
 }
 
-function DayButton(props: GridProps & { date: CivilDate }) {
+function DayButton(props: GridProps & { date: CivilDate; autoFocus: boolean }) {
   const state = props.state;
   const current = liveChoice(() => props.date);
   const selected = createMemo(() => state.isSelected(props.date));
-  const focusOnOpen = () => {
-    const active = state.selected();
-    return !!props.onPick && active !== null && compareDates(active, props.date) === 0
-      && !state.blocked(props.date);
-  };
   const recipe = createMemo(() => resolveButtonRecipe({
     theme: props.options.theme, size: "sm", variant: selected() ? "default" : "ghost",
   }));
   return (
     <button id={props.id + "-day-" + props.date.day} name={iso(props.date)} role="gridcell"
       width={34} height={32} fontSize={14} radius={recipe().radius}
-      selected={selected()} autoFocus={focusOnOpen()} disabled={state.blocked(props.date)}
+      selected={selected()} autoFocus={props.autoFocus} disabled={state.blocked(props.date)}
       theme={props.options.theme} background={recipe().background} color={recipe().color}
       stateRecipes={recipe().stateRecipes}
       onClick={(event: unknown) => {
@@ -323,6 +318,13 @@ function MonthGrid(props: GridProps) {
     return options.monthLabel || (zh() ? year + "年" + month + "月" : MONTHS[month - 1] + " " + year);
   });
   const rows = createMemo(() => monthRows(state.page(), start()));
+  const focusDay = createMemo(() => {
+    if (!props.onPick) return;
+    const active = state.selected();
+    if (active && sameMonth(active, state.page()) && !state.blocked(active)) return active.day;
+    // Let the picker open on the grid even when the current selection is unavailable.
+    return rows().flat().find(cell => cell.date && !state.blocked(cell.date))?.date?.day;
+  });
   return (
     <column id={props.id} gap={6} padding={8} width={268}
       borderColor={colors().border} borderWidth={1} radius={8}
@@ -345,7 +347,8 @@ function MonthGrid(props: GridProps) {
         <For each={rows()}>{week =>
           <row gap={2} role="row">
             <For each={week}>{cell => cell.date
-              ? <DayButton options={options} state={state} id={props.id} date={cell.date} onPick={props.onPick} />
+              ? <DayButton options={options} state={state} id={props.id} date={cell.date}
+                  autoFocus={focusDay() === cell.date.day} onPick={props.onPick} />
               : <column width={34} height={32} role="gridcell" />
             }</For>
           </row>
