@@ -273,11 +273,16 @@ fn snap(p: SliderProps, value: f64) -> f64 {
         let tick = if above_half { lower + step } else { lower };
         tick_value(tick, scale).min(p.max)
     } else {
-        let ticks = ((value - p.min) / p.step).round();
-        let raw = if ticks >= WHOLE_TICKS_ONLY {
+        let position = (value - p.min) / p.step;
+        let raw = if position >= WHOLE_TICKS_ONLY {
             value + tick_offset(p, value)
         } else {
-            p.min + ticks * p.step
+            // Subtracting the origin can round both sides of a midpoint
+            // to the same index. Compare in input units, with ties upward.
+            let lower = position.floor();
+            let midpoint = (lower + 0.5).mul_add(p.step, p.min);
+            let tick = if value < midpoint { lower } else { lower + 1. };
+            p.min + tick * p.step
         };
         let bounded = raw.clamp(p.min, p.max);
         clean(bounded, decimal_scale(&[p.min, p.max, p.step])).clamp(p.min, p.max)

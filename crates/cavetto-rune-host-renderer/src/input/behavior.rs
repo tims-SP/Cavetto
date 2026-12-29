@@ -1518,15 +1518,21 @@ fn slider_preserves_the_side_of_a_decimal_midpoint_after_scaling() {
 fn slider_distinguishes_tiny_negative_input_from_the_zero_midpoint() {
     use rune::a11y::{Action, ActionData};
     let half = 2_f64.powi(117);
-    for (input, expected) in [(-3e-308, -half), (0., half), (3e-308, half)] {
-        let (mut rt, sink) = slider_in_range(-half, 2_f64.powi(171), 1., 2. * half, false);
-        assert!(rt.accessibility_action(
-            &node_key(1, 4),
-            Action::SetValue,
-            Some(ActionData::NumericValue(input)),
-        ));
-        rt.frame(1. / 60.);
-        changed_number(&sink, expected);
+    let small = 2_f64.powi(-17);
+    for (min, max, half, near) in [
+        (-half, 2_f64.powi(171), half, 3e-308),
+        (-3. * small, 1., small, 1e-22),
+    ] {
+        for (input, expected) in [(-near, -half), (0., half), (near, half)] {
+            let (mut rt, sink) = slider_in_range(min, max, 1., 2. * half, false);
+            assert!(rt.accessibility_action(
+                &node_key(1, 4),
+                Action::SetValue,
+                Some(ActionData::NumericValue(input)),
+            ));
+            rt.frame(1. / 60.);
+            changed_number(&sink, expected);
+        }
     }
 }
 
