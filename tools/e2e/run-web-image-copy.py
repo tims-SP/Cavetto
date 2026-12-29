@@ -110,12 +110,12 @@ def exercise(pw, executable, profile, site, storage, out):
         report["steps"].append(dict(click=key, target=dest, result=result))
         return result
 
-        def import_png(name, data):
-            click("nav-files", "files-import")
-            click("files-import", "files-import-status", "Imported",
-                  dict(name=name, mimeType="image/png", buffer=data))
-            click("nav-images", "image-candidate", name)
-            click("image-import", "image-name", name)
+    def import_png(name, data):
+        click("nav-files", "files-import")
+        click("files-import", "files-import-status", "Imported",
+              dict(name=name, mimeType="image/png", buffer=data))
+        click("nav-images", "image-candidate", name)
+        click("image-import", "image-name", name)
 
     def files():
         result = page.evaluate(FILES)
