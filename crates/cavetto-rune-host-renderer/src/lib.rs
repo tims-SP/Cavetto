@@ -133,10 +133,8 @@ impl RuneView {
         self.images = images::Images::new(wake);
     }
 
-    /// Refresh published state and schedule only live Motion timelines.
-    /// Window hosts flush platform input first, then share this poll with Web.
-    /// Manual runtimes handling system Back must also install this poll.
-    /// A committed gesture is delivered only after refreshing the scene.
+    /// Refresh state, flush committed Back and schedule live Motion.
+    /// Install this poll in manual runtimes handling system Back too.
     pub fn poll(&mut self, tx: &mut rune::Tx) -> bool {
         let changed = self.refresh_with_focus(false, tx);
         self.inputs.flush_back(tx);
