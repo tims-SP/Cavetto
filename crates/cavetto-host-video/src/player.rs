@@ -29,8 +29,20 @@ pub struct Status {
     pub duration_us: Option<i64>,
     position: Option<i64>,
     revision: u64,
+    caption_revision: u64,
 }
 impl Status {
+    fn publish(&mut self, sample: &Self) {
+        // The decoder can still be presenting the previous track. Keep its
+        // transport clock, but never attach that track's text to a new one.
+        let requested = self.caption_revision;
+        self.clone_from(sample);
+        if sample.caption_revision != requested {
+            self.caption_revision = requested;
+            self.caption = None;
+        }
+    }
+
     /// Only a frame accepted by the bound display can establish a checkpoint.
     pub fn checkpoint_position(&self) -> Option<f64> {
         self.position.map(|us| us as f64 / 1_000_000.)
@@ -41,7 +53,7 @@ enum Action {
     Pause(bool),
     DoubleSpeed(bool),
     Seek(i64),
-    Captions(Option<TimedCaptions>),
+    Captions(u64, Option<TimedCaptions>),
 }
 
 /// Commands are bounded. A seek hides the previous clock until its new frame
@@ -110,10 +122,30 @@ impl Player {
         Ok(())
     }
     pub fn set_captions(&self, text: Option<&str>) -> Result<(), String> {
-        self.command(
-            self.revision,
-            Action::Captions(text.map(TimedCaptions::parse).transpose()?),
-        )
+        if self.try_set_captions(text)? {
+            Ok(())
+        } else {
+            Err("Playback busy or stopped".into())
+        }
+    }
+    /// A full command queue leaves the current track intact. The host can
+    /// retry on its next sample without interrupting playback.
+    pub fn try_set_captions(&self, text: Option<&str>) -> Result<bool, String> {
+        let captions = text.map(TimedCaptions::parse).transpose()?;
+        let mut status = self.status.lock().unwrap_or_else(|e| e.into_inner());
+        let revision = status.caption_revision.wrapping_add(1);
+        match self
+            .send
+            .try_send((self.revision, Action::Captions(revision, captions)))
+        {
+            Ok(()) => {
+                status.caption_revision = revision;
+                status.caption = None;
+                Ok(true)
+            }
+            Err(mpsc::TrySendError::Full(_)) => Ok(false),
+            Err(mpsc::TrySendError::Disconnected(_)) => Err("Playback busy or stopped".into()),
+        }
     }
     pub fn status(&self) -> Status {
         let mut snapshot = self
@@ -277,7 +309,11 @@ impl Session {
             }
             Action::Wake => {}
             Action::Seek(pos) => self.seek(rev, pos)?,
-            Action::Captions(c) => self.captions = c,
+            Action::Captions(revision, captions) => {
+                self.captions = captions;
+                self.state.caption_revision = revision;
+                self.state.caption = None;
+            }
             Action::Pause(_) => {}
         }
         Ok(())
@@ -414,7 +450,10 @@ impl Session {
                 Err(TryRecvError::Empty) => {}
             }
             self.display_due()?;
-            *status.lock().unwrap_or_else(|e| e.into_inner()) = self.state.clone();
+            status
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .publish(&self.state);
             if self.state.paused && self.state.position.is_some() {
                 if cancel.load(Ordering::Acquire) {
                     return Ok(());

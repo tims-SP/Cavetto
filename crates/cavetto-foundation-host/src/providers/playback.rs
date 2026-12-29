@@ -199,7 +199,9 @@ impl VideosState {
 
     pub(super) fn captions_changed(&mut self) {
         if let Some(session) = &mut self.session {
+            session.caption = None;
             session.captions_pending = true;
+            session.next_sample = Instant::now();
         }
     }
 
@@ -216,7 +218,7 @@ impl VideosState {
             return Ok(false);
         }
         session.next_sample = now + Duration::from_millis(50);
-        let state = session.player.status();
+        let mut state = session.player.status();
         let id = self.current.as_ref().ok_or("no active video")?;
         let position = state.checkpoint_position();
         let timeout = position.is_none() && session.started.elapsed() > Duration::from_secs(45);
@@ -240,13 +242,15 @@ impl VideosState {
             return Ok(true);
         }
         if session.captions_pending {
-            session.player.set_captions(
+            // This sample predates the track change, even if the worker
+            // accepts the new track immediately while playback is paused.
+            state.caption = None;
+            session.captions_pending = !session.player.try_set_captions(
                 self.subtitles
                     .get(id)
                     .filter(|_| !self.invalid_subtitles.contains(id))
                     .map(String::as_str),
             )?;
-            session.captions_pending = false;
         }
         let Some(position) = position else {
             return Ok(false);
