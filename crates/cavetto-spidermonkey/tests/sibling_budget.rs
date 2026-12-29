@@ -212,15 +212,19 @@ fn foreground_saves_during_peer_budget_and_survives_retirement() -> Result<(), S
     assert!(rt.message_ports([b, b]).is_err());
     let [mut slow, mut fast] = rt.message_ports([a, b])?;
     let drain = json!({"type":"drain"});
-    let mut times = Vec::new();
-    std::thread::scope(|scope| -> Result<(), String> {
+    let mut times = Vec::with_capacity(32);
+    let start = Instant::now();
+    let (ready_at, saved_at, expired_at) = std::thread::scope(|scope| {
         let task = scope.spawn(move || {
             let outcome = slow.message(&json!("second"));
+            let expired_at = start.elapsed();
             let retired = slow.scene().clone();
             assert!(slow.dispatch(&retired, &[]).is_err());
-            outcome
+            assert!(outcome.unwrap_err().contains("budget"));
+            expired_at
         });
         ready("second")?;
+        let ready_at = start.elapsed();
         for i in 0..32 {
             let text = format!("pane-{}-{i}", i % 2);
             let now = Instant::now();
@@ -234,9 +238,10 @@ fn foreground_saves_during_peer_budget_and_survives_retirement() -> Result<(), S
             assert_eq!(fast.message(&Value::Null)?, text);
             times.push(now.elapsed());
         }
-        assert!(!task.is_finished(), "B did not finish before A's budget");
-        assert!(task.join().unwrap().unwrap_err().contains("budget"));
-        Ok(())
+        // Compare port completion times. A thread's exit also includes its
+        // post-retirement checks and can race the foreground observation.
+        let saved_at = start.elapsed();
+        Ok::<_, String>((ready_at, saved_at, task.join().unwrap()))
     })?;
     times.sort();
     eprintln!(
@@ -249,6 +254,10 @@ fn foreground_saves_during_peer_budget_and_survives_retirement() -> Result<(), S
     if let (Some(start), Some(end)) = (before, rt.app_thread_cpu_time(b)?) {
         eprintln!("B worker CPU={:?}", end.saturating_sub(start));
     }
+    assert!(
+        saved_at < expired_at,
+        "B did not finish before A's budget: A ready={ready_at:?}, B done={saved_at:?}, A expired={expired_at:?}"
+    );
     assert!(!owner.is_live());
     assert!(rt.app_worker_owners(Some("busy"))?.is_empty());
     assert!(rt.message(a, &Value::Null).is_err());
