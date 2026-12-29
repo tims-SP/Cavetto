@@ -140,6 +140,70 @@ test("unrelated revoke preserves a pending source read and its token",async()=>{
  const token=await pending;assert.equal(await h.model.check(token),true);assert.equal(h.model.allowed("collect"),false);
 });
 
+test("retry refuses a regressed, rewritten or missing policy until current data returns",async()=>{
+ const h=harness();await h.model.initialize();
+ const older=structuredClone(h.data.value);
+ await h.model.revoke("save",h.apps());
+ await h.allow("save");
+ const current=structuredClone(h.data.value);
+ const rewritten=structuredClone(current);rewritten.rules.save.grant=null;
+ for(const invalid of [older,rewritten,undefined]){
+  h.data.value=invalid;
+  await assert.rejects(h.model.reload());
+  assert.equal(h.model.allowed("save"),false);
+  assert.equal(h.model.projection().unreadable,true);
+  h.data.value=current;
+  await h.model.reload();
+  assert.equal(h.model.allowed("save"),true);
+ }
+});
+test("restoring a connection rechecks both VMs before clearing a durable denial",async()=>{
+ for(const role of ["staging-board","file-manager"]){
+  const h=harness();await h.model.initialize();
+  await h.model.revoke("save",h.apps());
+  const write=h.model.store.writeDenial;
+  h.model.store.writeDenial=(...args)=>{h.context.actors[role]={};return write(...args);};
+  await assert.rejects(h.allow("save"));
+  assert.deepEqual(h.data.intent.denied,["save"]);
+  assert.equal(h.model.allowed("save"),false);
+  const reopened=harness(h.data.value,h.data.intent);await reopened.model.initialize();
+  assert.equal(reopened.model.projection().retryRevoke,"save");
+  assert.equal(reopened.model.allowed("save"),false);
+ }
+});
+test("a retired confirmation cannot clear the denial of a new session",async()=>{
+ const h=harness();await h.model.initialize();
+ await h.model.revoke("save",h.apps());
+ const write=h.model.store.writeDenial;
+ h.model.store.writeDenial=async(...args)=>{await write(...args);await h.model.reload();};
+ await assert.rejects(h.allow("save"));
+ assert.equal(h.model.projection().retryRevoke,"save");
+ assert.equal(h.model.allowed("save"),false);
+ h.model.store.writeDenial=write;
+ await h.model.revoke("save",h.apps());
+ await h.allow("save");
+ assert.equal(h.model.allowed("save"),true);
+});
+test("cancelling Board edit review retires an outstanding read and a guarded write",async()=>{
+ const binding="a".repeat(64)+"/"+"b".repeat(64),invoker={};
+ let writes=0;
+ const model=new BoardEditing({
+  async read(){return undefined;},
+  async compareAndStore(key,previous,next,limit,guard){
+   model.cancel();
+   if(!guard())throw Error("retired");
+   writes++;
+  }
+ },()=>binding,()=>undefined,actor=>actor===invoker);
+ const pending=model.change("allow",invoker);
+ model.cancel();
+ await assert.rejects(pending);
+ assert.equal(model.projection().confirming,false);
+ await model.change("allow",invoker);
+ assert.equal(model.projection().confirming,true);
+ await assert.rejects(model.change("confirm",invoker),/retired/);
+ assert.equal(writes,0);
+});
 test("an older reload cannot adopt authority after a committed revoke",async()=>{
  const h=harness();await h.model.initialize();await h.allow("books_collect");
  const release=holdRead(h),pending=h.model.reload(),rejected=assert.rejects(pending);

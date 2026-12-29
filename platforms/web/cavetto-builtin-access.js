@@ -103,7 +103,16 @@ export class BuiltinAccess {
     for (const capability of capabilities) this.bump(capability);
     this.wake();
   }
+  accepts(cap, incoming) {
+    if (!this.observed.has(cap)) return true;
+    const current=this.doc.rules[cap];
+    if (incoming.generation === current.generation && !same(incoming,current)) throw Error("Built-in access changed without a new generation");
+    return incoming.generation >= current.generation;
+  }
   adopt(raw, doc) {
+    if ((raw === undefined && this.raw !== undefined) || capabilities.some(cap => !this.accepts(cap,doc.rules[cap]))) {
+      throw Error("Built-in access policy regressed");
+    }
     for (const capability of capabilities) if (!same(this.doc.rules[capability],doc.rules[capability])) this.bump(capability);
     this.raw=raw;this.doc=doc;this.uncertain.clear();
     for (const capability of capabilities) this.observed.add(capability);
@@ -121,13 +130,10 @@ export class BuiltinAccess {
       for (const cap of capabilities) {
         if (versions[cap] !== this.mutations[cap]) {complete=false;continue;}
         const incoming=doc.rules[cap], current=this.doc.rules[cap];
-        if (this.observed.has(cap) && incoming.generation < current.generation) {
+        if (!this.accepts(cap,incoming)) {
           complete=false;
           if (sequence >= this.reads[cap]) {this.uncertain.add(cap);this.bump(cap);}
           continue;
-        }
-        if (this.observed.has(cap) && incoming.generation === current.generation && !same(incoming,current)) {
-          throw Error("Built-in access changed without a new generation");
         }
         if (!same(incoming,current)) this.bump(cap);
         this.doc.rules[cap]=incoming;this.observed.add(cap);this.uncertain.delete(cap);
@@ -145,7 +151,7 @@ export class BuiltinAccess {
   async initialize() {return this.reload(true);}
   async reload(bootstrap = false) {
     if (this.revocation) return this.projection();
-    this.paused=true; // Do not expose old grants while the durable denial read is pending.
+    this.paused=true;this.changing.clear(); // Retire pending confirmations before reading durable policy.
     const session=++this.session, versions={...this.mutations}, uiVersion=this.advanceUi();this.pending=undefined;this.leases=new WeakSet();
     for (const capability of capabilities) this.bump(capability);
     try {
@@ -210,11 +216,14 @@ export class BuiltinAccess {
     rule.generation++;rule.grant=pending.binding.pair;
     this.bump(capability);this.mutations[capability]++;this.pending=undefined;this.changing.add(capability);this.wake();
     try {
-      await this.store.transact(this.raw,next,() => !this.paused && this.uiVersion === pending.uiVersion && this.ui(invoker,pending) && this.matchesBinding(capability,pending.binding));
-      if (this.closed || session !== this.session) throw Error("Built-in confirmation superseded");
+      const current=() => !this.paused && this.uiVersion === pending.uiVersion && this.ui(invoker,pending) && this.matchesBinding(capability,pending.binding);
+      await this.store.transact(this.raw,next,current);
+      if (!current()) throw Error("Built-in confirmation superseded");
       if (this.denied.has(capability)) {
-        try {await this.store.writeDenial?.(capability,false,() => !this.closed && this.uiVersion === pending.uiVersion && this.ui(invoker,pending));}
-        catch(error) {this.revocation=capability;throw error;}
+        try {
+          await this.store.writeDenial?.(capability,false,current);
+          if (!current()) throw Error("Built-in confirmation superseded");
+        } catch(error) {if (!this.closed && session === this.session) this.revocation=capability;throw error;}
         this.denied.delete(capability);
       }
       this.mutations[capability]++;this.adopt(next,next);this.changing.delete(capability);this.wake();return this.projection();
@@ -318,7 +327,7 @@ export class BoardEditing {
     }
     if (!this.valid(this.offer)) this.offer=undefined;
   }
-  cancel() {this.review=undefined;}
+  cancel() {this.review=this.changeRequest=undefined;}
   retire() {this.offer=undefined;}
   projection() {
     const binding=this.binding();
@@ -329,7 +338,10 @@ export class BoardEditing {
   }
   async change(operation, invoker) {
     const binding=this.binding();
-    const scope=()=>this.apps(invoker) && Boolean(binding) && this.binding() === binding;
+    const review=this.review, request={};
+    this.review=undefined;
+    this.changeRequest=request;
+    const scope=()=>this.changeRequest === request && this.apps(invoker) && Boolean(binding) && this.binding() === binding;
     if (operation === "revoke") {this.retire();this.paused=true;}
     await this.refresh();
     if (!this.ready || !scope()) throw Error("Editing access is unavailable");
@@ -337,8 +349,6 @@ export class BoardEditing {
       this.review={binding,invoker,raw:this.raw};
       return;
     }
-    const review=this.review;
-    this.cancel();
     if (operation === "confirm" && (!review || review.invoker !== invoker ||
         review.binding !== binding || !same(review.raw,this.raw))) throw Error("Editing review expired");
     if (!Number.isSafeInteger(this.rule.generation + 1)) throw Error("Editing generation exhausted");
