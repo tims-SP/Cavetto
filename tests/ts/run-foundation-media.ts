@@ -308,6 +308,17 @@ async function verifyCandidateRemoval(kind: "image" | "video") {
   await load([b, c, a.name], c);
   await app.click(confirm, { action: kind === "image" ? "images_remove" : "video_remove", id: a.id });
   await app.click(confirm);
+
+  // A failed attempt keeps the chosen path while it is still available.
+  const add = (path: string) => app.click(kind + "-import",
+    { action: kind === "image" ? "images_import" : "video_import", path });
+  await app.click(kind + "-file-prev");
+  await add(b);
+  await load([a.name, c, b], c);
+  await add(b);
+  await load([a.name, c], c);
+  await load([a.name, b, c], c);
+  await add(c);
   app.clean();
 }
 

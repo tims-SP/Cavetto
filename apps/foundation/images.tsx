@@ -120,7 +120,7 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
   }
   const visible = createMemo(() => collectionItems(collection()));
   const titles = createMemo(() => imageTitles(visible()));
-  const images = createCursor(visible, image => image.id, () => state().selected);
+  const images = createCursor(visible, image => image.id, () => state().selected, "listed");
   const item = images.item;
   const description = () => {
     const image = item();
@@ -175,7 +175,7 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     if (requestId === undefined) request("images_share_item", { selectionId, selectionGeneration });
     else request("images_cancel_share", { selectionId, selectionGeneration, requestId });
   }
-  const removal = createRemoval(item, id => request("images_remove", { id }), files.item);
+  const removal = createRemoval(item, id => editTarget(id) && request("images_remove", { id }), files.item);
   function importImage() {
     const path = files.item();
     if (!path) return;

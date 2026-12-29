@@ -9,20 +9,20 @@ interface Cursor<T> {
   pin: (target?: T) => void;
 }
 
-/** The highlighted item survives provider reordering. Follow the provider again after import. */
+/** Shelves and playlists remember a temporarily missing pin. */
 export function createCursor<T>(
   list: Accessor<readonly T[]>,
   key: (item: T) => string,
   preferred: Accessor<string | null | undefined> = () => undefined,
+  pin: "remember" | "listed" = "remember",
 ): Cursor<T> {
-  const [highlight, setHighlight] = createSignal<string | undefined>(undefined);
+  const [highlight, setHighlight] = createSignal<string | undefined>(id =>
+    pin === "remember" || list().some(item => key(item) === id) ? id : undefined);
   const index = createMemo(() => {
     const items = list();
-    const selected = highlight();
-    const pinned = selected === undefined ? -1 : items.findIndex(item => key(item) === selected);
-    if (pinned >= 0) return pinned;
-    const current = preferred();
-    return current == null ? 0 : Math.max(0, items.findIndex(item => key(item) === current));
+    const find = (id?: string | null) => id == null ? -1 : items.findIndex(item => key(item) === id);
+    const chosen = find(highlight());
+    return chosen < 0 ? Math.max(0, find(preferred())) : chosen;
   });
   const item = () => list()[index()];
   function focus(target: T | undefined) {
@@ -89,7 +89,7 @@ export function createImportCursor(
     const path = recentImport();
     return path && candidates().includes(path) ? path : undefined;
   });
-  return { ...createCursor(candidates, path => path, recent), items: candidates, recent };
+  return { ...createCursor(candidates, path => path, recent, "listed"), items: candidates, recent };
 }
 
 interface Removal {

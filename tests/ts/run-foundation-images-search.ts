@@ -175,6 +175,24 @@ narrowed.click("image-export", { action: "images_export", id: b.id });
 narrowed.click("image-rotate", { action: "images_edit", id: b.id, edit: "rotate" });
 narrowed.click("image-remove");
 narrowed.click("image-remove-confirm", { action: "images_remove", id: b.id });
+// A removed pin cannot interrupt the next preview's unfinished edit.
+const returned = open();
+returned.load(paired, a.id);
+returned.click("image-pick-1", { action: "images_select", id: b.id });
+returned.click("image-remove");
+const previousPrompt = returned.node("image-remove-confirm");
+returned.load([paired[0]!], a.id);
+returned.click("image-tags");
+returned.input("image-tag-input", "River");
+const editor = returned.node("image-tag-input");
+returned.load([...paired].reverse(), a.id);
+returned.expectPreview("first");
+assert.equal(returned.node("image-tag-input"), editor);
+returned.click("image-remove-confirm", null, previousPrompt);
+returned.click("image-tag-add", { action: "images_tag", id: a.id, tag: "River" });
+returned.click("image-pick-0", { action: "images_select", id: b.id });
+returned.expectPreview("second");
+
 const confirmed = open();
 confirmed.load(paired, b.id);
 confirmed.click("image-remove");
