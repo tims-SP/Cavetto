@@ -54,19 +54,19 @@ async function open(t, role) {
 
 test("a pending footer press cannot reverse a newly published workspace layout", async t => {
   const shell = await open(t, "shell");
-  const publish = (skin, rail) => shell.publish({ selected: "reader", skin, rail });
+  const publish = skin => shell.publish({ selected: "reader", skin, rail: skin === "rows" });
   const id = key => shell.node(key).id;
-  publish("columns", false);
+  publish("columns");
   const footer = id("shell-footer"), single = id("skin-deck"), sidebar = id("skin-switch");
-  publish("columns", true);
+  publish("rows");
   assert.equal(id("skin-deck"), single);
   shell.press("skin-switch", null, sidebar);
   shell.press("skin-switch", { action: "switch_skin" });
-  publish("deck", true);
+  publish("deck");
   shell.press("skin-deck", null, single);
   shell.press("skin-deck", { action: "switch_skin", skin: "columns" });
   const split = id("skin-deck");
-  publish("columns", false);
+  publish("columns");
   shell.press("skin-deck", null, split);
   shell.press("skin-deck", { action: "switch_skin", skin: "deck" });
   assert.equal(id("shell-footer"), footer);

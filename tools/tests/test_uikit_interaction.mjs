@@ -113,7 +113,15 @@ console.log("UI_KIT_TOOLBAR_IDENTITY_OK");
   assert.equal(view.node("tabs-zero").attrs.name, "0");
   view.update({ items: [{ value: "", label: "" }, { value: "history", label: " History " }] });
   assert.equal(view.node("tabs-").attrs.name, "Option 1 of 2");
-  assert.equal(view.node("tabs-history").attrs.name, " History ");
+  const tab = view.node("tabs-history");
+  assert.equal(tab.attrs.name, " History ");
+  view.update({ items: [{ value: "history", label: ["Visible", " rich"] }] });
+  assert.equal(view.node("tabs-history"), tab);
+  assert.equal(tab.attrs.name, undefined);
+  assert.equal(tab.children.map(child => child.data).join(""), "Visible rich");
+  view.update({ items: [{ value: "history", label: null }] });
+  assert.equal(view.node("tabs-history"), tab);
+  assert.equal(tab.attrs.name, "history");
 }
 
 // A host double-click targets the same visible node twice before the next tick.
