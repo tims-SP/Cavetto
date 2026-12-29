@@ -146,12 +146,19 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
       const value = passageAnnotationValue({highlight, note});
       request("books_annotation", {id:current.id, revision:current.revision, position:current.position, expected, value});
       setNoteError("");
-      return value;
+      // A highlight writes the same slot as the note. Keep the draft, but
+      // let its own matching confirmation advance the next save's precondition.
+      const draft = editor();
+      if (draft && JSON.stringify(draft.expected) === JSON.stringify(expected)) {
+        setNoteEditor({...draft, submitted:value});
+      }
     } catch (error) {
       setNoteError(error instanceof RangeError ? error.message : "Could not save this note. Try again.");
     }
   }
-  function toggleHighlight() {
+  function toggleHighlight(page: string) {
+    flush();
+    if (pageKey() !== page) return;
     const current = state().current, annotation = currentAnnotation();
     if (current && annotation) storeAnnotation(!annotation.highlight, annotation.note, current.annotation ?? null);
   }
@@ -175,8 +182,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
       setNoteError("This passage changed. Close and reopen the note before saving.");
       return;
     }
-    const submitted = storeAnnotation(prior.highlight, draft.draft, draft.expected);
-    if (submitted !== undefined) setNoteEditor({ ...draft, submitted });
+    storeAnnotation(prior.highlight, draft.draft, draft.expected);
   }
   let searchToken = 0;
   const currentSearch = () => {
@@ -696,7 +702,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
                 : "Could not read annotations. Saved data is unchanged."}</label>
             }>
               <row gap={8} flexWrap={true}>
-                <Action id="book-highlight" onClick={toggleHighlight}>
+                <Action id="book-highlight" onClick={() => toggleHighlight(page)}>
                   {currentAnnotation()?.highlight ? "Clear highlight" : "Highlight passage"}
                 </Action>
                 <Show when={!replaceNote()}>
