@@ -930,17 +930,52 @@ for (const state of ["suspended", "interrupted"]) {
   });
 }
 
+test("resuming a silent still never waits for an unused audio device", async t => {
+  let closed = 0, resumed = 0;
+  const device = {
+    state:"running", currentTime:0, createAnalyser:() => ({connect() {}, disconnect() {}}),
+    resume() { resumed++; return new Promise(() => {}); },
+    async close() { closed++; },
+  };
+  const h = setup(t, "static", device);
+  await h.play();
+  h.post({type:"ready", duration:4 * us, audio:false});
+  const still = {...picture(0, 25), end:4 * us};
+  h.post({type:"batch", packets:[still], done:true});
+  h.tick(0);
+  h.elapse(1);
+  device.currentTime = 1.05;
+  h.player.pause();
+  assert.deepEqual(h.player.take(), {id:"a", status:"Paused", position:1, save:true});
+  device.state = "suspended";
+  await h.play();
+  assert.equal(h.commands.at(-1).type, "seek");
+  assert.equal(h.commands.at(-1).target, us);
+  assert.deepEqual([closed, resumed], [1, 0]);
+  h.post({type:"continue", epoch:2});
+  h.post({type:"batch", epoch:2, packets:[{...still, pts:us}], done:true});
+  h.tick(1);
+  h.tick(2.5);
+  assert.equal(h.player.take().position, 2.5);
+  assert.equal(h.caption, String(2.5 * us));
+  assert.equal(h.player.state.audio_missing, false);
+  h.tick(4);
+  assert.deepEqual(h.player.take(), {id:"a", status:"Video finished", position:0, save:true});
+  assert.equal(closed, 1);
+});
+
 test("a delayed audio resume cannot restart pulls from the paused epoch", async t => {
   const gate = Promise.withResolvers();
   const device = {
-    state:"running", currentTime:0, createAnalyser:() => ({connect() {}, disconnect() {}}),
+    state:"running", currentTime:0, createAnalyser:() => ({connect() {}, disconnect() {}, getFloatTimeDomainData() {}}),
     resume:() => gate.promise, async close() {},
   };
   const h = setup(t, "static", device);
   await h.play();
-  h.post({type:"ready", duration:8 * us, audio:false});
+  h.post({type:"ready", duration:8 * us, audio:true});
   h.post({type:"batch", packets:[picture(0, 9)]});
   h.tick(0);
+  h.tick(.25); // Allow audio preroll to expire while a pull is outstanding.
   h.player.pause();
   device.state = "suspended";
   const count = h.commands.length;
@@ -956,6 +991,7 @@ test("a delayed audio resume cannot restart pulls from the paused epoch", async 
   h.post({type:"continue", epoch:2});
   h.post({type:"batch", epoch:2, packets:[picture(0, 7)]});
   h.tick(1);
+  h.tick(1.25);
   assert.equal(h.player.state.playing, true);
   assert.deepEqual(h.paints, [9, 7]);
 });

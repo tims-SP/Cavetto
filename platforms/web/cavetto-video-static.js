@@ -233,6 +233,8 @@ export function staticDecoder(canvas, sink) {
         // Opening an item with obsolete saved progress starts at zero.
         if (duration > 0 && cursor >= duration) cursor = 0;
         hasAudio = data.audio;
+        // A silent movie needs neither the device clock nor a future resume().
+        if (!hasAudio) releaseAudio();
       } else if (data.type === "batch") {
         for (const packet of data.packets) enqueue(packet);
         nextBytes = data.nextBytes ?? 0;
