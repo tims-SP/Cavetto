@@ -491,6 +491,10 @@ def collect(
     }
 
 
+def same_destination(left: Path, right: Path) -> bool:
+    return left.resolve() == right.resolve() or (left.exists() and right.exists() and left.samefile(right))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--suite-dir", default="results/standard-suite")
@@ -533,9 +537,24 @@ def main() -> int:
             suite_dir = tmp_dir
 
         expected_plats = [p.strip() for p in args.expected_platforms.split(",") if p.strip()]
+        reference = Path(args.baseline)
+        protected = [reference, reference.with_suffix(".md")]
         if args.write_baseline:
+            if same_destination(*protected) or any(p.exists() or p.is_symlink() for p in protected):
+                ap.error("Keep prior evidence, use a new baseline path")
             expected_plats = ["linux", "web", "macos", "ios", "windows", "android"]
-        baseline_path = None if (args.no_baseline_check or args.write_baseline) else Path(args.baseline)
+        baseline_path = None if (args.no_baseline_check or args.write_baseline) else reference
+
+        # Check both destinations before writing either report, even when comparison is disabled.
+        out_json, out_md = Path(args.out_json), Path(args.out_md)
+        if parity_json is not None:
+            protected.append(parity_json)
+        if out_json.exists() or out_md.exists():
+            protected.extend(suite_dir.resolve().rglob("*.json"))
+        for output in (out_json, out_md):
+            if any(same_destination(output, path) for path in protected):
+                ap.error("Report outputs must be distinct from each other, inputs and the baseline")
+            protected.append(output)
 
         report = collect(
             suite_dir,
@@ -549,20 +568,17 @@ def main() -> int:
         )
         md = render_markdown(report)
 
-        out_json = Path(args.out_json)
         out_json.parent.mkdir(parents=True, exist_ok=True)
         out_json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
-        out_md = Path(args.out_md)
         out_md.parent.mkdir(parents=True, exist_ok=True)
         out_md.write_text(md, encoding="utf-8")
 
         if args.write_baseline:
-            b_json = Path(args.baseline)
-            b_json.parent.mkdir(parents=True, exist_ok=True)
-            b_json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-            b_json.with_suffix(".md").write_text(md, encoding="utf-8")
-            print(f"WROTE_STANDARD_BASELINE:{b_json} ({len(report['cells'])} cells)")
+            reference.parent.mkdir(parents=True, exist_ok=True)
+            reference.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+            reference.with_suffix(".md").write_text(md, encoding="utf-8")
+            print(f"WROTE_STANDARD_BASELINE:{reference} ({len(report['cells'])} cells)")
 
         print(f"STANDARD_BASELINE_COLLECTED:cells={len(report['cells'])}:unsupported={len(report['unsupported'])}:warnings={len(report['warnings'])}:violations={len(report['violations'])}")
         if report["warnings"]:

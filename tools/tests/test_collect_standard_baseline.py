@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import importlib.util
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -275,6 +276,50 @@ class TestCollectStandardBaseline(unittest.TestCase):
             (Path(td) / "solid.json").write_text(json.dumps(make_cell(framework="solid")))
             with self.assertRaises(ValueError):
                 MOD.collect(Path(td), None, None, ["linux"], "sha1", "run1")
+
+    def test_cli_preserves_inputs_and_references_before_writing_either_report(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cell = root / "suite" / "nested" / "cell.json"
+            cell.parent.mkdir(parents=True)
+            cell.write_text(json.dumps(make_cell()))
+            parity = root / "contract.json"
+            parity.write_text(json.dumps(dict(schema=MOD.PARITY_SCHEMA, frameworks=["solid"], uikit_components=81,
+                                              t4_gpu_present_latency_ms=None)))
+            baseline = root / "baseline.json"
+            baseline.write_text(json.dumps(dict(schema=MOD.BASELINE_SCHEMA, cells=[make_cell()])))
+            baseline.with_suffix(".md").write_text("prior reference")
+            alias = root / "linked.json"
+            alias.hardlink_to(cell)
+            report, summary = root / "report.json", root / "report.md"
+
+            def run(output, markdown, *extra):
+                return subprocess.run([sys.executable, "-B", MOD.__file__, "--suite-dir", root / "suite",
+                                       "--parity-json", parity, "--baseline", baseline, "--out-json", output,
+                                       "--out-md", markdown, *extra], capture_output=True)
+
+            def snapshot():
+                return {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+            original = snapshot()
+            for output, markdown in ((baseline, summary), (report, baseline.with_suffix(".md")),
+                                     (cell, summary), (report, parity), (alias, summary), (report, report)):
+                with self.subTest(output=output, markdown=markdown):
+                    result = run(output, markdown, "--no-baseline-check")
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertEqual(snapshot(), original)
+            result = run(report, summary)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(report.read_text())["comparison_status"], "compared")
+            self.assertIn("compared", summary.read_text(encoding="utf-8"))
+            for path, content in original.items():
+                self.assertEqual(path.read_bytes(), content)
+            for existing in (baseline, baseline.with_suffix(".md")):
+                saved = snapshot()
+                result = run(report, summary, "--write-baseline")
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(snapshot(), saved)
+                existing.unlink()
 
     def test_hard_violation_vs_soft_warning_against_baseline(self):
         with tempfile.TemporaryDirectory() as td:
