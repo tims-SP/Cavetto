@@ -264,7 +264,11 @@ fn snap(p: SliderProps, value: f64) -> f64 {
         let bounded = raw.clamp(p.min, p.max);
         clean(bounded, decimal_scale(&[p.min, p.max, p.step])).clamp(p.min, p.max)
     };
-    if (p.max - value) < (nearest - value).abs() {
+    // Break ties upward on the short final interval too. Across zero, both
+    // distances can round to the same value just below the midpoint.
+    let to_end = p.max - value;
+    let from_tick = value - nearest;
+    if to_end < from_tick || (to_end == from_tick && value >= nearest.midpoint(p.max)) {
         p.max
     } else {
         nearest

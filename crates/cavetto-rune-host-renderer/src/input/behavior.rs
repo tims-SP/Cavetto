@@ -985,6 +985,29 @@ fn slider_assistive_steps_are_directional_but_set_value_uses_the_nearest_tick() 
 }
 
 #[test]
+fn slider_snaps_halfway_up_on_a_short_final_interval() {
+    use rune::a11y::{Action, ActionData};
+    for (min, max, step, input, expected) in [
+        (0., 10., 6., 3., 6.),
+        (0., 10., 6., 7.9, 6.),
+        (0., 10., 6., 8., 10.),
+        (0., 10., 6., 8.1, 10.),
+        (0., 10., 20., 5., 10.),
+        (-1., 1., 3., -3e-308, -1.),
+        (-1., 1., 3., 0., 1.),
+    ] {
+        let (mut rt, sink) = slider_in_range(min, max, 0.5, step, false);
+        assert!(rt.accessibility_action(
+            &node_key(1, 4),
+            Action::SetValue,
+            Some(ActionData::NumericValue(input)),
+        ));
+        rt.frame(1. / 60.);
+        changed_number(&sink, expected);
+    }
+}
+
+#[test]
 fn slider_uses_local_fractional_ticks_when_the_origin_is_distant() {
     use rune::a11y::{Action, ActionData};
     let extent = 9_007_199_254_740_992.;
