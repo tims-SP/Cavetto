@@ -1,6 +1,7 @@
 //! Spec: docs/specs/rune-backend.md. Native window intents, never an app key stream.
 use super::RuneView;
-use cavetto_scene_mutation::contract::{parse_layout_and_visual, NodeCategory, OverlayIntent};
+use cavetto_scene_mutation::contract::{NodeCategory, OverlayIntent};
+use cavetto_scene_mutation::ui_backend::UiHostState;
 use rune::{Chord, ChordKey, ChordMod, KeyEvent, Tx};
 
 const FIND: Chord = Chord::new(ChordKey::Char('k')).with(ChordMod::Primary);
@@ -8,7 +9,7 @@ const FIND: Chord = Chord::new(ChordKey::Char('k')).with(ChordMod::Primary);
 /// Rune skips window capture while an input method owns composition. Protect
 /// read-only editors too, as well as active menus and dialogs. A tooltip or
 /// transient status toast should not consume the user's shortcut.
-fn reserved(view: &RuneView) -> bool {
+fn reserved(view: &RuneView, host: &UiHostState) -> bool {
     let scene = &view.scene;
     if view
         .inputs
@@ -23,15 +24,21 @@ fn reserved(view: &RuneView) -> bool {
     {
         return true;
     }
+    // An unmounted row or a hidden ancestor can retain an open menu in
+    // the Scene. A mounted modal still traps focus before its first paint.
     scene.nodes().values().any(|node| {
-        NodeCategory::from_node(&node.kind, &node.name) == NodeCategory::OverlayScope
-            && parse_layout_and_visual(node.id, None, &node.attrs, &mut Vec::new())
-                .2
-                .is_some_and(|spec| {
-                    spec.open
-                        && (spec.modal
-                            || !matches!(spec.scope, OverlayIntent::Tooltip | OverlayIntent::Toast))
-                })
+        if NodeCategory::from_node(&node.kind, &node.name) != NodeCategory::OverlayScope
+            || !host.local_bounds_by_node.contains_key(&node.id)
+        {
+            return false;
+        }
+        let Some(spec) = scene.parse_node_layout(node, &mut Vec::new()).2 else {
+            return false;
+        };
+        let passive = matches!(spec.scope, OverlayIntent::Tooltip | OverlayIntent::Toast);
+        spec.open
+            && (crate::input::is_modal(&spec)
+                || (!passive && host.painted_bounds.contains_key(&node.id)))
     })
 }
 
@@ -44,17 +51,20 @@ pub(super) fn capture(view: &mut RuneView, event: &KeyEvent, tx: &mut Tx) -> boo
         || tx.text_focused()
         || view.injected.borrow().is_some()
         || view.pending.borrow().is_some()
-        || reserved(view)
     {
         return false;
     }
-    let painted = view
-        .shared
-        .0
-        .lock()
-        .painted_input_scene(view.generation, true);
-    painted.is_ok_and(|scene| scene.same_snapshot(&view.scene))
-        && view.sink.request_find(view.generation, &view.scene)
+    {
+        let host = view.shared.0.lock();
+        if !host
+            .painted_input_scene(view.generation, true)
+            .is_ok_and(|scene| scene.same_snapshot(&view.scene))
+            || reserved(view, &host)
+        {
+            return false;
+        }
+    }
+    view.sink.request_find(view.generation, &view.scene)
 }
 
 #[cfg(test)]
