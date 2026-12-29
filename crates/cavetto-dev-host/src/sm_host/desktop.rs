@@ -305,6 +305,11 @@ impl ScanSchedule {
         }
     }
 
+    // A hidden Apps page or a newer request retires the running snapshot.
+    fn can_publish(&self, apps_visible: bool) -> bool {
+        apps_visible && self.next.is_none()
+    }
+
     fn finished(&mut self, now: Instant) {
         self.next.get_or_insert(now + INDEX_INTERVAL);
     }
@@ -628,19 +633,23 @@ impl Desktop {
         }
         if self.scanning.as_ref().is_some_and(JoinHandle::is_finished) {
             let worker = self.scanning.take().expect("checked scanning task");
+            let result = worker.join();
+            let current = self.scan_schedule.can_publish(workspace.apps_visible());
             self.scan_schedule.finished(now);
-            let (next, installed, incomplete) = match worker.join() {
-                Ok(Ok((catalog, installed))) => {
-                    let incomplete = catalog.incomplete();
-                    (catalog, installed, incomplete)
-                }
-                _ => (AppCatalog::default(), Vec::new(), true),
-            };
-            // Never authorize a launch from a stale or partially published
-            // view. Retry a failed publication with the next read-only scan.
-            self.catalog = Arc::default();
-            self.refresh(workspace, rt, Some((installed, incomplete)))?;
-            self.catalog = Arc::new(next);
+            if current {
+                let (next, installed, incomplete) = match result {
+                    Ok(Ok((catalog, installed))) => {
+                        let incomplete = catalog.incomplete();
+                        (catalog, installed, incomplete)
+                    }
+                    _ => (AppCatalog::default(), Vec::new(), true),
+                };
+                // Never authorize a launch from a stale or partially published
+                // view. Retry a failed publication with the next read-only scan.
+                self.catalog = Arc::default();
+                self.refresh(workspace, rt, Some((installed, incomplete)))?;
+                self.catalog = Arc::new(next);
+            }
         }
         if workspace.apps_visible() {
             if self.scanning.is_none() && self.scan_schedule.start_if_due(now) {
@@ -679,6 +688,20 @@ mod scan_schedule_tests {
     use super::*;
 
     #[test]
+    fn leaving_apps_retires_the_scan_even_if_apps_reopens_before_completion() {
+        let now = Instant::now();
+        let mut schedule = ScanSchedule::new(now);
+        assert!(schedule.start_if_due(now));
+        assert!(schedule.can_publish(true));
+        assert!(!schedule.can_publish(false));
+        schedule.request(now);
+        assert!(!schedule.can_publish(true));
+        schedule.finished(now);
+        assert!(schedule.start_if_due(now));
+        assert!(schedule.can_publish(true));
+    }
+
+    #[test]
     fn requests_during_a_scan_trigger_one_follow_up() {
         let now = Instant::now();
         let mut schedule = ScanSchedule::new(now);
@@ -686,6 +709,7 @@ mod scan_schedule_tests {
         schedule.request(now + Duration::from_millis(100));
         schedule.request(now + Duration::from_millis(150));
         let finished = now + Duration::from_millis(200);
+        assert!(!schedule.can_publish(true));
         schedule.finished(finished);
         assert!(schedule.start_if_due(finished));
         schedule.finished(finished);
