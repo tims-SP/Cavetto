@@ -342,9 +342,11 @@ def copy(source, target, mode=0o644):
     target.chmod(mode)
 
 
-def stage(root, binary, *, strip=False):
+def stage(root, binary, *, strip=False, cargo_digest=None):
     root.mkdir(mode=0o755)
     original = digest_file(binary) if strip else None
+    if strip and cargo_digest is not None and original != cargo_digest:
+        raise ValueError("Cargo executable changed before staging")
     copy(binary, root / "cavetto", 0o755)
     if strip:
         if digest_file(root / "cavetto") != original:
@@ -546,10 +548,12 @@ def package(out, deb, verified_bundle):
     desktop_assets.check_output(ROOT, ROLES, out)
     media = media_sources()
     binary, assets = build(arch, verified_bundle)
-    _assemble(out, deb, verified_bundle, arch, binary, media=media, assets=assets)
+    # A second build can update the shared Cargo target during the remaining input checks.
+    _assemble(out, deb, verified_bundle, arch, binary, media=media, assets=assets,
+              cargo_digest=digest_file(binary))
 
 
-def _assemble(out, deb, verified_bundle, arch, binary, *, media, assets):
+def _assemble(out, deb, verified_bundle, arch, binary, *, media, assets, cargo_digest=None):
     if binary.name != "cavetto" or binary.parent.name != "release" or binary.is_symlink():
         raise ValueError("Expected Cargo release/cavetto")
     if media is None or media_sources() != media:
@@ -564,7 +568,7 @@ def _assemble(out, deb, verified_bundle, arch, binary, *, media, assets):
         work = Path(directory)
         name = f"Cavetto-{version}-linux-{arch}"
         root = work / name
-        stage(root, binary, strip=True)
+        stage(root, binary, strip=True, cargo_digest=cargo_digest)
         if verify_inputs(verified_bundle) != assets:
             raise ValueError("Foundation assets changed during the desktop build")
         verified = desktop_assets.package_files(root)

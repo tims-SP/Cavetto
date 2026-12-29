@@ -701,6 +701,27 @@ class LinuxDesktopPackageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "executable"):
                 check()
 
+    def test_a_second_build_cannot_replace_the_executable_before_staging(self):
+        binary = self.file("target/desktop-v1/release/cavetto", b"first build")
+        self.file("crates/cavetto-dev-host/Cargo.toml", b'[package]\nversion = "1.0.0"\n')
+        previous = self.file("target/linux-desktop/previous.deb", b"previous")
+
+        def sources():
+            if build.called:
+                self.file("target/desktop-v1/release/next", b"second build").replace(binary)
+            return {}
+
+        with (patch.object(desktop, "ROOT", self.root), patch.dict(os.environ, SOURCE_DATE_EPOCH="10"),
+              patch.object(desktop.platform, "machine", return_value="x86_64"),
+              patch.object(desktop, "build", return_value=(binary, {})) as build,
+              patch.object(desktop, "media_sources", side_effect=sources),
+              patch.object(desktop, "run", side_effect=AssertionError("unexpected strip")) as run):
+            with self.assertRaisesRegex(ValueError, "Cargo executable changed before staging"):
+                desktop.package(previous.parent, True, verified_bundle)
+            run.assert_not_called()
+        self.assertEqual(list(previous.parent.iterdir()), [previous])
+        self.assertEqual(previous.read_bytes(), b"previous")
+
     def test_a_changed_staging_copy_is_rejected_before_stripping(self):
         binary = self.file("release/cavetto", b"release")
 
