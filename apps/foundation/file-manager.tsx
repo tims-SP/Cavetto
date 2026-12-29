@@ -244,18 +244,30 @@ start<FileState>({ files: [] }, (state, request) => {
   type Scope = "All" | "Imports" | "Documents" | "Archive";
   const [scope, setScope] = createSignal<Scope>("All");
   const scopePrefix = createMemo(() => (scope() === "All" ? "" : `${scope()}/`));
-  const active = createMemo(() => Boolean(query()) || scope() !== "All");
+  type Category = "All" | "Article" | "Excerpt" | "Image export";
+  const [category, setCategory] = createSignal<Category>("All");
+  function exportCategory(file: string): Exclude<Category, "All"> | undefined {
+    if (/^(Documents|Archive)\/article-[a-f0-9]{16}\.txt$/.test(file)) return "Article";
+    if (/^(Documents|Archive)\/excerpt-[a-f0-9]{16}\.txt$/.test(file) ||
+        /^Documents\/books\/excerpt-[a-f0-9]{12}\.md$/.test(file)) return "Excerpt";
+    if (/^Documents\/images\/image-[a-f0-9]{16}\.png$/.test(file)) return "Image export";
+  }
+  const showCategories = createMemo(() => category() !== "All" ||
+    (state().files.length > 1 && state().files.some(file => exportCategory(file) !== undefined)));
+  const active = createMemo(() => Boolean(query()) || scope() !== "All" || category() !== "All");
   const clear = () => {
     setScope("All");
+    setCategory("All");
     setFilter("");
   };
   const matches = createMemo(() => {
     const value = filter();
-    if (typeof value !== "string") {
-      return state().files.filter(file => file === value.exact && file.startsWith(scopePrefix()));
-    }
-    const q = searchKey(value.trim());
-    return state().files.filter((file) => file.startsWith(scopePrefix()) && (!q || searchKey(file).includes(q)));
+    const kind = category();
+    const prefix = scopePrefix();
+    const q = typeof value === "string" ? searchKey(value.trim()) : "";
+    return state().files.filter(file => file.startsWith(prefix) &&
+      (kind === "All" || exportCategory(file) === kind) &&
+      (typeof value === "string" ? !q || searchKey(file).includes(q) : file === value.exact));
   });
   const previewRows = createMemo(() => {
     const frame = state();
@@ -266,7 +278,98 @@ start<FileState>({ files: [] }, (state, request) => {
       /^(Documents|Archive)\/(article|excerpt)-[a-f0-9]{16}\.txt$/.test(file)
       ? [{file, id: `${epoch}:${index}`}] : []);
   });
-  const tooManyPreviews = () => previewRows().length > 32;
+  const previewPageSize = 32;
+  const previewsFirst = createMemo(() => matches().length > previewPageSize);
+  const previewEpoch = createMemo(() => state().filePreviewEpoch);
+  const previewQuery = createMemo(() => ({
+    epoch: previewEpoch(), scope: scope(), filter: filter(), category: category(),
+  }));
+  const previewPageCount = createMemo(() => Math.ceil(previewRows().length / previewPageSize));
+  type PreviewPage = { query: ReturnType<typeof previewQuery>; page: number; count: number };
+  const [previewBinding, setPreviewBinding] = createSignal<PreviewPage>(previous => {
+    const query = previewQuery();
+    const count = previewPageCount();
+    const page = previous?.query === query ? Math.min(previous.page, Math.max(0, count - 1)) : 0;
+    return previous?.query === query && previous.page === page && previous.count === count
+      ? previous : { query, page, count };
+  });
+  const previewPageRows = createMemo(() => {
+    const start = previewBinding().page * previewPageSize;
+    return previewRows().slice(start, start + previewPageSize);
+  });
+  function turnPreviewPage(binding: PreviewPage, offset: -1 | 1) {
+    flush();
+    const page = binding.page + offset;
+    if (previewBinding() !== binding || page < 0 || page >= binding.count) return;
+    setPreviewBinding({ ...binding, page });
+  }
+  function PreviewResult() {
+    return (
+      <>
+        <Show when={state().filePreviewStatus}>
+          <label id="file-preview-status" role="status">{state().filePreviewStatus}</label>
+        </Show>
+        <Show when={state().fileSharing} keyed>{sharing => (
+          <column gap={6} minWidth={0}>
+            <Show when={sharing.status}>
+              <label id="files-board-sharing-status" role="status">{sharing.status}</label>
+            </Show>
+            <Action id="files-board-sharing-policy" compact quiet onClick={() => {
+              flush();
+              if (state().fileSharing?.generation === sharing.generation) {
+                request("set_files_board_sharing", {generation:sharing.generation});
+              }
+            }}>{sharing.blocked ? "Enable Board sharing prompts" : "Block Files sharing with Board"}</Action>
+          </column>
+        )}</Show>
+        <Show when={state().filePreview} keyed>{preview => (
+          <column id="file-preview" gap={8} minWidth={0}>
+            <Heading level={3}>Read-only preview</Heading>
+            <label id="file-preview-path" selectable>{preview.file}</label>
+            <label id="file-preview-text" selectable width="full">{preview.text}</label>
+            <row gap={8} flexWrap={true}>
+              <Show when={state().fileSharing?.selection} keyed>{id => (
+                <Action id={`files-share-board-${id}`} onClick={() => {
+                  flush();
+                  if (state().fileSharing?.selection === id) request("share_home_export", {id});
+                }}>Share to Board…</Action>
+              )}</Show>
+              <Action id="file-preview-close" quiet onClick={() => request("close_home_preview")}>Close preview</Action>
+            </row>
+          </column>
+        )}</Show>
+      </>
+    );
+  }
+  function PreviewActions() {
+    return (
+      <Show when={previewBinding().count > 0 && previewBinding()} keyed>{binding => (
+        <>
+          <Show when={binding.count > 1}>
+            <row gap={8} align="center" flexWrap={true}>
+              <Show when={binding.page > 0}>
+                <Action compact id="file-page-previous" onClick={() => turnPreviewPage(binding, -1)}>Previous</Action>
+              </Show>
+              <label id="file-page-number" color={theme().muted}>{`Page ${binding.page + 1} of ${binding.count}`}</label>
+              <Show when={binding.page + 1 < binding.count}>
+                <Action compact id="file-page-next" onClick={() => turnPreviewPage(binding, 1)}>Next</Action>
+              </Show>
+            </row>
+          </Show>
+          <For each={previewPageRows()} keyed={row => row.id}>{row => (
+            <Action id={`file-preview-${row().id}`} quiet onClick={() => {
+              const { id, file } = row();
+              flush();
+              if (previewBinding() !== binding || !previewPageRows().some(item => item.id === id && item.file === file)) return;
+              request("preview_home_export", {id});
+            }}>
+              {`Preview ${row().file}`}
+            </Action>
+          )}</For>
+        </>
+      )}</Show>
+    );
+  }
   const listing = () => state().listError || matches().join("\n") || (active() ? "" : "No saved files yet.");
   // A different task can publish identical receipt fields. Track both the
   // task and the exact public value already emitted on the status node.
@@ -292,6 +395,7 @@ start<FileState>({ files: [] }, (state, request) => {
     const path = receiptPath();
     if (!path || !listed() || state().listError) return;
     setScope("All");
+    setCategory("All");
     setFilter({ exact: path, key });
   }
   return (
@@ -484,60 +588,24 @@ start<FileState>({ files: [] }, (state, request) => {
               <Action compact id="file-scope-documents" primary={scope() === "Documents"} onClick={() => setScope("Documents")}>Documents</Action>
               <Action compact id="file-scope-archive" primary={scope() === "Archive"} onClick={() => setScope("Archive")}>Archive</Action>
             </row>
+            <Show when={showCategories()}>
+              <row flexWrap={true} gap={6}>
+                <Action compact id="file-category-all" primary={category() === "All"} onClick={() => setCategory("All")}>All categories</Action>
+                <Action compact id="file-category-article" primary={category() === "Article"} onClick={() => setCategory("Article")}>Article</Action>
+                <Action compact id="file-category-excerpt" primary={category() === "Excerpt"} onClick={() => setCategory("Excerpt")}>Excerpt</Action>
+                <Action compact id="file-category-image" primary={category() === "Image export"} onClick={() => setCategory("Image export")}>Image export</Action>
+              </row>
+            </Show>
             <Input id="file-search" name="Find files" theme={theme().name} placeholder="Filter by name"
               value={query()} onInput={value => setFilter(value)} />
             <Show when={active()}>
               <FilterSummary id="file" count={matches().length} onClear={clear} />
             </Show>
           </Show>
+          <Show when={previewsFirst()}><PreviewActions /><PreviewResult /></Show>
           <label id="file-list" selectable={!state().listError && matches().length > 0}
             width="full" color={state().listError ? theme().bad : theme().ink}>{listing()}</label>
-          <Show when={previewRows().length > 0 && !tooManyPreviews()}>
-            <For each={previewRows()} keyed={row => row.id}>{row => (
-              <Action id={`file-preview-${row().id}`} quiet onClick={() => {
-                const {id} = row();
-                flush();
-                if (!tooManyPreviews() && previewRows().some(item => item.id === id)) request("preview_home_export", {id});
-              }}>
-                {`Preview ${row().file}`}
-              </Action>
-            )}</For>
-          </Show>
-          <Show when={tooManyPreviews()}>
-            <label color={theme().muted}>Narrow the search to preview a file.</label>
-          </Show>
-          <Show when={state().filePreviewStatus}>
-            <label id="file-preview-status" role="status">{state().filePreviewStatus}</label>
-          </Show>
-          <Show when={state().fileSharing} keyed>{sharing => (
-            <column gap={6} minWidth={0}>
-              <Show when={sharing.status}>
-                <label id="files-board-sharing-status" role="status">{sharing.status}</label>
-              </Show>
-              <Action id="files-board-sharing-policy" compact quiet onClick={() => {
-                flush();
-                if (state().fileSharing?.generation === sharing.generation) {
-                  request("set_files_board_sharing", {generation:sharing.generation});
-                }
-              }}>{sharing.blocked ? "Enable Board sharing prompts" : "Block Files sharing with Board"}</Action>
-            </column>
-          )}</Show>
-          <Show when={state().filePreview} keyed>{preview => (
-            <column id="file-preview" gap={8} minWidth={0}>
-              <Heading level={3}>Read-only preview</Heading>
-              <label id="file-preview-path" selectable>{preview.file}</label>
-              <label id="file-preview-text" selectable width="full">{preview.text}</label>
-              <row gap={8} flexWrap={true}>
-                <Show when={state().fileSharing?.selection} keyed>{id => (
-                  <Action id={`files-share-board-${id}`} onClick={() => {
-                    flush();
-                    if (state().fileSharing?.selection === id) request("share_home_export", {id});
-                  }}>Share to Board…</Action>
-                )}</Show>
-                <Action id="file-preview-close" quiet onClick={() => request("close_home_preview")}>Close preview</Action>
-              </row>
-            </column>
-          )}</Show>
+          <Show when={!previewsFirst()}><PreviewActions /><PreviewResult /></Show>
         </column>
         <Show when={state().storage && !state().storageError}>
           <column id="storage-spaces-panel" width={232} minWidth={0} flexGrow={1} flexShrink={1}
