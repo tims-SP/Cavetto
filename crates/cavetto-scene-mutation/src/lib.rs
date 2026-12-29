@@ -19,6 +19,7 @@ use contract::{
     NodeCategory,
 };
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -303,6 +304,26 @@ pub struct SceneNode {
     pub parent: Option<u64>,
     pub children: Vec<u64>,
     pub listeners: BTreeMap<String, ListenerRegistration>,
+}
+
+impl SceneNode {
+    /// Text displayed for a label, preserving its original attribute type.
+    pub fn label_text(&self) -> Option<Cow<'_, str>> {
+        match self.attrs.get("label")? {
+            Value::String(text) => Some(Cow::Borrowed(text)),
+            Value::Number(value) => Some(Cow::Owned(value.to_string())),
+            _ => None,
+        }
+    }
+
+    /// Explicit names take precedence over the visible label. Hosts may
+    /// still derive a name from children when neither attribute is present.
+    pub fn accessible_name(&self) -> Option<Cow<'_, str>> {
+        match self.attrs.get("name") {
+            Some(value) => value.as_str().map(Cow::Borrowed),
+            None => self.label_text(),
+        }
+    }
 }
 
 /// A complete immutable revision. Cloning for Host publication, paint or
@@ -906,12 +927,7 @@ impl Scene {
             .and_then(Value::as_str)
             .unwrap_or_else(|| cat.default_role())
             .to_string();
-        let mut name = node
-            .attrs
-            .get("name")
-            .or_else(|| node.attrs.get("label"))
-            .and_then(Value::as_str)
-            .map(str::to_string);
+        let mut name = node.accessible_name().map(Cow::into_owned);
         if name.is_none() && matches!(cat, NodeCategory::Button | NodeCategory::Text) {
             let txt = self.text_content(id);
             if !txt.trim().is_empty() {
@@ -1459,6 +1475,33 @@ mod tests {
         assert!(scene.apply_mutations(&failing).is_err());
         assert_eq!(scene.operations(), ops_before);
         assert_eq!(scene.snapshot().unwrap(), snap_before);
+    }
+
+    #[test]
+    fn numeric_labels_reach_observation_without_overriding_names() {
+        let mut scene = Scene::default();
+        scene
+            .apply_batch(&[
+                json!(["create", 1, "element", "checkbox", ""]),
+                json!(["attr", 1, "label", 0]),
+            ])
+            .unwrap();
+        let name = |scene: &Scene| {
+            scene
+                .to_gcp_element(1, None, &BTreeMap::new(), None)
+                .unwrap()
+                .name
+        };
+        assert_eq!(name(&scene).as_deref(), Some("0"));
+        assert_eq!(scene.node(1).unwrap().attrs["label"], 0);
+        scene
+            .apply_batch(&[json!(["attr", 1, "label", -2.5])])
+            .unwrap();
+        assert_eq!(name(&scene).as_deref(), Some("-2.5"));
+        scene
+            .apply_batch(&[json!(["attr", 1, "name", "Keep"])])
+            .unwrap();
+        assert_eq!(name(&scene).as_deref(), Some("Keep"));
     }
 
     #[test]

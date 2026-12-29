@@ -269,14 +269,8 @@ fn accessible(node: &SceneNode, mut el: El) -> El {
     if matches!(role, "tab" | "radio" | "option" | "gridcell") {
         el = el.focus_selected(flag(node, "selected") || flag(node, "checked"));
     }
-    if let Some(name) = node
-        .attrs
-        .get("name")
-        .or_else(|| node.attrs.get("label"))
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-    {
-        el = el.label(name);
+    if let Some(name) = node.accessible_name().filter(|s| !s.is_empty()) {
+        el = el.label(name.as_ref());
     }
     if let Some(description) = node.attrs.get("description").and_then(|v| v.as_str()) {
         el = el.description(description);

@@ -173,7 +173,12 @@ fn element(
         matches!(category, NodeCategory::Row | NodeCategory::Button),
         |d| d == DirectionProp::Row,
     );
-    let label = |key: &str| node.attrs.get(key).and_then(Value::as_str);
+    let text = || {
+        node.attrs
+            .get("text")
+            .and_then(Value::as_str)
+            .map(std::borrow::Cow::Borrowed)
+    };
     let run = match category {
         NodeCategory::Text
         | NodeCategory::Button
@@ -201,9 +206,9 @@ fn element(
         .color(font.color),
         (NodeCategory::Text, Some(content)) => font.text(content),
         (NodeCategory::Text, None) if node.children.is_empty() => font.text(
-            label("text")
-                .or_else(|| label("label"))
-                .unwrap_or(&node.data),
+            text()
+                .or_else(|| node.label_text())
+                .unwrap_or_else(|| node.data.as_str().into()),
         ),
         (_, run) => {
             let mut container = if matches!(category, NodeCategory::Checkbox | NodeCategory::Switch)
@@ -220,7 +225,7 @@ fn element(
             ) {
                 container = container.center();
                 if node.children.is_empty() {
-                    if let Some(value) = label("label").or_else(|| label("text")) {
+                    if let Some(value) = node.label_text().or_else(text) {
                         container = container.child(font.text(value));
                     }
                 }
@@ -653,6 +658,38 @@ pub(super) fn activate(s: &RuneView, id: u64, point: Option<[f32; 2]>) {
         event.checked = checked;
         event.value = checked.map(Value::Bool);
     });
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
+fn numeric_labels_reach_role_queries() {
+    use cavetto_scene_mutation::ui_backend::UiHostState;
+    use parking_lot::{Condvar, Mutex};
+    use serde_json::json;
+    use std::sync::Arc;
+
+    for role in ["checkbox", "switch", "button"] {
+        let mut host = UiHostState::default();
+        host.scene
+            .apply_batch(&[
+                json!(["create", 1, "fragment", "", ""]),
+                json!(["create", 2, "element", role, ""]),
+                json!(["attr", 2, "role", role]),
+                json!(["attr", 2, "label", 0]),
+                json!(["event", 2, "click", true]),
+                json!(["insert", 1, 2, null]),
+            ])
+            .unwrap();
+        let shared = Arc::new((Mutex::new(host), Condvar::new()));
+        let view = RuneView::new(shared, Arc::new(crate::capture::ReadOnly));
+        let mut rt = rune::Runtime::new(view, crate::view, (320., 180.), rune::Env::new(true, 1.));
+        rt.frame(0.);
+        assert!(
+            rt.accessibility_action_by_role(role, "0", rune::a11y::Action::Focus, None)
+                .unwrap(),
+            "{role}"
+        );
+    }
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
