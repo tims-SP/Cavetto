@@ -12,6 +12,12 @@ const destinations = [
   ...applications.map(item => ({ ...item, page: false })),
 ];
 
+const fullNames = new Map<string, string>([
+  ["reader", "Feed Reader"],
+  ["board", "Staging Board"],
+  ["files", "File Manager"],
+]);
+
 export function WorkspaceFind(props: PaneProps & { onInstalledSearch: (term: string) => void }) {
   const [open, setOpen] = createSignal(false);
   const [query, setQuery] = createSignal("");
@@ -19,8 +25,13 @@ export function WorkspaceFind(props: PaneProps & { onInstalledSearch: (term: str
   const inputTheme = () => resolveTheme(theme().name);
   const matches = (value: string) => {
     const text = searchKey(value.trim());
-    return destinations.filter(({ id, label, page }) =>
-      searchKey(label).includes(text) && (page || canOpenApplication(props.state, id)));
+    // Preserve short-label navigation even when a matching app becomes unavailable.
+    const direct = destinations.filter(({ label }) => searchKey(label).includes(text));
+    const candidates = direct.length ? direct : destinations.filter(({ id }) => {
+      const name = fullNames.get(id);
+      return name && searchKey(name).includes(text);
+    });
+    return candidates.filter(({ id, page }) => page || canOpenApplication(props.state, id));
   };
   const results = createMemo(() => matches(query()));
   // Keep the user's choice through a refresh. If it is no longer available,
