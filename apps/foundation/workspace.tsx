@@ -181,7 +181,8 @@ export function startWorkspace(deck: boolean) {
       send("workspace", { section: "apps" });
     };
     const request: PaneProps["request"] = (action, data) => {
-      if (action === "workspace" && data?.section === "apps") setSearch(null);
+      if (action === "workspace" && data?.section === "apps"
+          && state().workspace?.section !== "apps") setSearch(null);
       send(action, data);
     };
     const mobile = () => ["android", "ios"].includes(state().workspace?.platform || "");

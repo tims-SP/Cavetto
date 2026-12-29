@@ -255,9 +255,7 @@ pub enum MotionAssertion {
         expected_proxy_kind: Option<String>,
     },
     /// Family 8: ReduceMotion policy compliance
-    ReduceMotion {
-        max_spatial_duration_ms: f64,
-    },
+    ReduceMotion { max_spatial_duration_ms: f64 },
     /// Family 9: Settling latency & active track budget
     Budget {
         max_active_tracks: usize,
@@ -417,46 +415,88 @@ impl MotionEvaluator {
                                 && ev.channel == Some(*channel)
                         })
                         .collect();
-                    let interrupt_idx = matching
+                    let interrupts: Vec<usize> = matching
                         .iter()
-                        .position(|ev| ev.kind == TraceEventKind::TrackInterrupted);
-                    match interrupt_idx {
-                        None => (
+                        .enumerate()
+                        .filter_map(|(index, event)| {
+                            (event.kind == TraceEventKind::TrackInterrupted).then_some(index)
+                        })
+                        .collect();
+                    if interrupts.is_empty() {
+                        (
                             "continuity",
                             false,
                             format!("no TrackInterrupted event found for {element_id}.{channel:?}"),
-                        ),
-                        Some(idx) => {
+                        )
+                    } else {
+                        let mut all_ok = true;
+                        let mut details = vec![format!("interruptions={}", interrupts.len())];
+                        for idx in interrupts {
                             let intr = matching[idx];
+                            let Some(track_id) =
+                                intr.track_id.as_deref().filter(|id| !id.is_empty())
+                            else {
+                                all_ok = false;
+                                details.push(format!("seq={} missing track identity", intr.seq));
+                                continue;
+                            };
+                            // Each boundary needs this track's own samples. A later
+                            // interruption or another track cannot fill a trace gap.
                             let prev_sample = matching[..idx]
                                 .iter()
                                 .rev()
-                                .find(|ev| ev.value.is_some());
+                                .take_while(|event| {
+                                    !(event.track_id.as_deref() == Some(track_id)
+                                        && event.kind == TraceEventKind::TrackInterrupted)
+                                })
+                                .find(|event| {
+                                    event.track_id.as_deref() == Some(track_id)
+                                        && event.value.is_some()
+                                });
                             let next_sample = matching[idx + 1..]
                                 .iter()
-                                .find(|ev| ev.value.is_some());
+                                .take_while(|event| {
+                                    !(event.track_id.as_deref() == Some(track_id)
+                                        && event.kind == TraceEventKind::TrackInterrupted)
+                                })
+                                .find(|event| {
+                                    event.track_id.as_deref() == Some(track_id)
+                                        && event.value.is_some()
+                                });
                             let vel_at_intr = intr.velocity.first().copied().unwrap_or(0.0);
                             let mut ok = true;
-                            let mut details = vec![format!("interrupt_vel={vel_at_intr:.2}")];
+                            let mut boundary = vec![format!(
+                                "seq={} track={track_id} interrupt_vel={vel_at_intr:.2}",
+                                intr.seq
+                            )];
                             if *require_nonzero_velocity_at_interrupt && vel_at_intr.abs() < 1e-3 {
                                 ok = false;
-                                details.push("velocity at interrupt was zero".into());
+                                boundary.push("velocity at interrupt was zero".into());
                             }
                             if let (Some(prev), Some(next)) = (prev_sample, next_sample) {
-                                if let (Some(v0), Some(v1)) = (&prev.value, &next.value) {
-                                    if let (Ok(s0), Ok(s1)) = (v0.to_scalars(), v1.to_scalars()) {
-                                        let jump = s0
+                                match (
+                                    prev.value.as_ref().unwrap().to_scalars(),
+                                    next.value.as_ref().unwrap().to_scalars(),
+                                ) {
+                                    (Ok(before), Ok(after))
+                                        if !before.is_empty() && before.len() == after.len() =>
+                                    {
+                                        let jump = before
                                             .iter()
-                                            .zip(&s1)
+                                            .zip(&after)
                                             .map(|(a, b)| (a - b).abs())
                                             .fold(0.0f32, f32::max);
-                                        details.push(format!("pos_jump={jump:.3}"));
+                                        boundary.push(format!("pos_jump={jump:.3}"));
                                         if jump > *max_position_jump {
                                             ok = false;
-                                            details.push(format!(
+                                            boundary.push(format!(
                                                 "position jump {jump:.3} > {max_position_jump}"
                                             ));
                                         }
+                                    }
+                                    _ => {
+                                        ok = false;
+                                        boundary.push("incompatible position samples".into());
                                     }
                                 }
                                 if *require_monotonic_velocity_sign {
@@ -466,14 +506,17 @@ impl MotionEvaluator {
                                         && vel_at_intr.signum() != v_next.signum()
                                     {
                                         ok = false;
-                                        details.push(format!(
-                                            "velocity sign flipped across interrupt ({vel_at_intr:.2} -> {v_next:.2})"
-                                        ));
+                                        boundary.push(format!("velocity sign flipped across interrupt ({vel_at_intr:.2} -> {v_next:.2})"));
                                     }
                                 }
+                            } else {
+                                ok = false;
+                                boundary.push("missing same-track samples around interrupt".into());
                             }
-                            ("continuity", ok, details.join("; "))
+                            all_ok &= ok;
+                            details.push(boundary.join("; "));
                         }
+                        ("continuity", all_ok, details.join("; "))
                     }
                 }
                 MotionAssertion::Conflict {
@@ -485,9 +528,7 @@ impl MotionEvaluator {
                         .iter()
                         .filter(|d| {
                             d.code == "MOTION_PROPERTY_CONFLICT"
-                                && element_id
-                                    .as_deref()
-                                    .is_none_or(|eid| d.element_id == eid)
+                                && element_id.as_deref().is_none_or(|eid| d.element_id == eid)
                         })
                         .count();
                     let ok = if *expect_conflict {

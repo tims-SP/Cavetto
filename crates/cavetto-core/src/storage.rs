@@ -116,6 +116,28 @@ impl StorageSpaces {
         self.system_root.join("cache")
     }
 
+    /// Only these host-owned roots hold regenerable system caches. SpiderMonkey
+    /// creates its own directory on demand, alongside the general cache.
+    pub(crate) fn system_cache_dirs(&self) -> Result<Vec<PathBuf>, String> {
+        let mut dirs = Vec::new();
+        if !crate::install::private_dir(&self.system_root).map_err(crate::install::err)? {
+            return Ok(dirs);
+        }
+        for path in [
+            self.system_cache_dir(),
+            self.system_root.join("stencil-cache"),
+        ] {
+            match path.symlink_metadata() {
+                Ok(meta) if meta.is_dir() => dirs.push(path),
+                // A file or link occupying a cache name is not a managed directory.
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        Ok(dirs)
+    }
+
     pub fn system_evidence_dir(&self) -> PathBuf {
         self.system_root.join("evidence")
     }
@@ -544,6 +566,15 @@ pub(crate) struct PreparedHomeFile {
 
 impl PreparedHomeFile {
     pub(crate) fn publish(self) -> Result<HomeEntry, String> {
+        let (entry, sync) = self.publish_if(|| true)?;
+        sync.map_err(|e| e.to_string())?;
+        Ok(entry)
+    }
+
+    fn publish_if(
+        self,
+        allowed: impl FnOnce() -> bool,
+    ) -> Result<(HomeEntry, std::io::Result<()>), String> {
         // Recheck both the directory and staging inode. The original name
         // must still resolve to the directory in which the copy was made.
         if !self
@@ -563,6 +594,9 @@ impl PreparedHomeFile {
         self.file
             .reopen()
             .map_err(|_| "Cavetto Home staging file changed")?;
+        if !allowed() {
+            return Err("Cavetto Home write no longer authorized".into());
+        }
         self.file.persist_noclobber(&self.target).map_err(|err| {
             if err.error.kind() == std::io::ErrorKind::AlreadyExists {
                 format!(
@@ -574,10 +608,10 @@ impl PreparedHomeFile {
             }
         })?;
         #[cfg(target_os = "linux")]
-        self.directory.sync_all().map_err(|e| e.to_string())?;
+        let sync = self.directory.sync_all();
         #[cfg(not(target_os = "linux"))]
-        sync_dir(&self.parent).map_err(|e| e.to_string())?;
-        Ok(self.entry)
+        let sync = sync_dir(&self.parent);
+        Ok((self.entry, sync))
     }
 }
 
@@ -657,6 +691,24 @@ pub(crate) fn prepare_home_file(
     })
 }
 
+/// Check authorization before staging and immediately before atomic creation.
+/// The check must not modify the destination. Once created, the entry is public
+/// even if the directory sync (the second tuple element) fails.
+///
+/// # Errors
+/// Returns an outer error only when this write did not publish the file.
+pub fn write_home_file_if(
+    home_root: &Path,
+    relative_path: &str,
+    bytes: &[u8],
+    mut allowed: impl FnMut() -> bool,
+) -> Result<(HomeEntry, std::io::Result<()>), String> {
+    if !allowed() {
+        return Err("Cavetto Home write not authorized".into());
+    }
+    prepare_home_file(home_root, relative_path, bytes)?.publish_if(allowed)
+}
+
 pub fn write_home_file(
     home_root: &Path,
     relative_path: &str,
@@ -682,6 +734,9 @@ pub fn read_home_file(home_root: &Path, relative_path: &str) -> Result<Vec<u8>, 
     }
     read_bounded_file(&canonical, MAX_HOME_FILE_BYTES)
 }
+
+#[cfg(test)]
+mod export_tests;
 
 pub fn export_home_to_destination(
     spaces: &StorageSpaces,
@@ -718,26 +773,61 @@ pub fn export_home_to_destination(
         None => list_home_entries(&spaces.home_root)?,
     };
 
-    let mut exported = Vec::with_capacity(requested.len());
-    let mut total_bytes = 0u64;
-    for entry in requested {
+    preflight_exports(&canon_dest, &requested)?;
+    publish_exports(spaces, &canon_dest, requested)
+}
+
+fn check_export_target(dest: &Path, relative: &Path) -> Result<(), String> {
+    let mut parent = dest.to_owned();
+    for segment in relative.parent().ok_or("missing export parent directory")? {
+        parent.push(segment);
+        if !crate::install::private_dir(&parent).map_err(|e| e.to_string())? {
+            return Ok(());
+        }
+    }
+    match dest.join(relative).symlink_metadata() {
+        Ok(_) => Err(format!(
+            "conflict: export target '{}' already exists",
+            relative.display()
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn preflight_exports(dest: &Path, entries: &[HomeEntry]) -> Result<(), String> {
+    let mut seen = std::collections::HashSet::new();
+    for entry in entries {
+        let rel = validate_relative_home_path(&entry.relative_path)?;
+        check_export_target(dest, &rel)?;
+        if !seen.insert(rel) {
+            return Err(format!(
+                "conflict: duplicate export target '{}'",
+                entry.relative_path
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn publish_exports(
+    spaces: &StorageSpaces,
+    canon_dest: &Path,
+    requested: Vec<HomeEntry>,
+) -> Result<ExportReceipt, String> {
+    let publish = |entry: &HomeEntry| -> Result<(), String> {
         let rel = validate_relative_home_path(&entry.relative_path)?;
         let bytes = read_home_file(&spaces.home_root, &entry.relative_path)?;
         if sha256_hex(&bytes) != entry.sha256 {
             return Err(format!("source digest changed during export: {}", entry.relative_path));
         }
+        check_export_target(canon_dest, &rel)?;
         let target = canon_dest.join(&rel);
         let parent = target.parent().ok_or("missing export parent directory")?;
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         let canon_parent = parent.canonicalize().map_err(|e| e.to_string())?;
-        if !canon_parent.starts_with(&canon_dest) {
+        if !canon_parent.starts_with(canon_dest) {
             return Err("export destination parent escapes root".into());
-        }
-        if target.try_exists().map_err(|e| e.to_string())? {
-            return Err(format!(
-                "conflict: export target '{}' already exists",
-                target.display()
-            ));
         }
         let mut tmp = NamedTempFile::new_in(&canon_parent).map_err(|e| e.to_string())?;
         tmp.write_all(&bytes)
@@ -750,7 +840,22 @@ pub fn export_home_to_destination(
         if sha256_hex(&readback) != entry.sha256 || readback.len() != bytes.len() {
             return Err(format!("post-export verification failed for {}", entry.relative_path));
         }
-        total_bytes = total_bytes.saturating_add(readback.len() as u64);
+        Ok(())
+    };
+
+    let mut exported = Vec::with_capacity(requested.len());
+    let mut total_bytes = 0u64;
+    for entry in requested {
+        if let Err(error) = publish(&entry) {
+            // A failed sync or readback can leave the current target on disk.
+            // Only report files whose publication and verification both finished.
+            let progress = serde_json::json!({
+                "failed_path": entry.relative_path,
+                "verified_files": exported,
+            });
+            return Err(format!("{error}; export_progress={progress}"));
+        }
+        total_bytes = total_bytes.saturating_add(entry.bytes);
         exported.push(entry);
     }
 
@@ -831,6 +936,63 @@ mod summary_tests {
         assert!(!neighbour.permits(&replacement));
         assert!(core.hold_app_storage(&other, ()).is_err());
         assert!(core.hold_app_storage(&replacement, ()).is_ok());
+    }
+
+    #[test]
+    fn guarded_home_write_checks_before_staging_and_before_publication() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        let name = "Imports/photo.jpg";
+        assert!(write_home_file_if(&home, name, b"private", || false).is_err());
+        assert!(!home.exists());
+
+        let mut checks = 0;
+        let result = write_home_file_if(&home, name, b"private", || {
+            checks += 1;
+            assert!(!home.join(name).exists());
+            checks == 1
+        });
+        assert!(result.is_err());
+        assert_eq!(checks, 2);
+        assert_eq!(fs::read_dir(home.join("Imports")).unwrap().count(), 0);
+
+        let (entry, sync) = write_home_file_if(&home, name, b"first", || true).unwrap();
+        sync.unwrap();
+        assert_eq!(entry.relative_path, name);
+        assert!(write_home_file_if(&home, name, b"second", || true).is_err());
+        assert_eq!(read_home_file(&home, name).unwrap(), b"first");
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn published_file_survives_directory_sync_failure() {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Linux O_PATH permits directory lookup but rejects fsync.
+        const O_PATH: i32 = 0o10000000;
+        let root = tempfile::tempdir().unwrap();
+        for guarded in [true, false] {
+            let name = if guarded {
+                "Imports/new"
+            } else {
+                "Imports/legacy"
+            };
+            let mut staged = prepare_home_file(root.path(), name, b"published").unwrap();
+            let directory = File::options()
+                .read(true)
+                .custom_flags(O_PATH)
+                .open(&staged.parent)
+                .unwrap();
+            // Keep the original /proc/self/fd staging anchor alive.
+            let _anchor = std::mem::replace(&mut staged.directory, directory);
+            if guarded {
+                let (entry, sync) = staged.publish_if(|| true).unwrap();
+                assert_eq!(entry.relative_path, name);
+                assert!(sync.is_err());
+            } else {
+                assert!(staged.publish().is_err());
+            }
+            assert_eq!(read_home_file(root.path(), name).unwrap(), b"published");
+        }
     }
 
     #[test]

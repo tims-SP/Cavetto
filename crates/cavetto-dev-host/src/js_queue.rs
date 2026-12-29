@@ -19,6 +19,10 @@ const REQUEST_LIMIT: usize = 256;
 struct State {
     pending: VecDeque<(Instant, JsCmd)>,
     closed: bool,
+    #[cfg(any(target_os = "android", test))]
+    android_retired: bool,
+    #[cfg(any(target_os = "android", test))]
+    android_retired_pending: VecDeque<(Instant, JsCmd)>,
     peak: usize,
     replaced: u64,
     rejected: u64,
@@ -42,6 +46,8 @@ pub struct JsQueue {
     ready: Arc<mpsc::Sender<Signal>>,
     // Set by the owner before publishing clones. The role cannot change on reload.
     pub(super) workspace_find: bool,
+    #[cfg(feature = "devtools")]
+    pub(super) owner_recording: Arc<Mutex<Option<Arc<crate::OwnerRecording>>>>,
 }
 
 pub(super) struct Commands {
@@ -57,6 +63,8 @@ pub(super) fn channel() -> (JsQueue, Commands) {
             state: state.clone(),
             ready: Arc::new(wake),
             workspace_find: false,
+            #[cfg(feature = "devtools")]
+            owner_recording: Default::default(),
         },
         Commands { state, ready },
     )
@@ -81,24 +89,24 @@ fn observation(event: &HostEvent) -> bool {
 // These two observations carry absolute values. Preserve every barrier,
 // including a different listener route, Scene, generation or reply channel.
 fn replaces(new: &JsCmd, previous: &JsCmd) -> bool {
-    let (
-        JsCmd::DispatchEvents {
-            generation: g,
-            native: true,
-            events: a,
-            reply: None,
-        },
-        JsCmd::DispatchEvents {
-            generation: h,
-            native: true,
-            events: b,
-            reply: None,
-        },
-    ) = (new, previous)
-    else {
+    fn queued(command: &JsCmd) -> Option<(u64, &[HostEvent], Option<&cavetto_scene_mutation::Scene>)> {
+        match command {
+            JsCmd::DispatchEvents { generation, native: true, events, reply: None, .. } =>
+                Some((*generation, events, None)),
+            JsCmd::NativeEdit { generation, origin, events } =>
+                Some((*generation, events, Some(origin))),
+            _ => None,
+        }
+    }
+    let (Some((g, a, origin)), Some((h, b, previous_origin))) = (queued(new), queued(previous)) else {
         return false;
     };
-    g == h
+    let same_origin = match (origin, previous_origin) {
+        (Some(first), Some(second)) => first.same_snapshot(second),
+        (None, None) => true,
+        _ => false,
+    };
+    g == h && same_origin
         && !a.is_empty()
         && a.len() == b.len()
         && a.iter().zip(b).all(|(a, b)| {
@@ -112,10 +120,18 @@ fn replaces(new: &JsCmd, previous: &JsCmd) -> bool {
                 && a.origin_node_id == b.origin_node_id
                 && a.modifiers == b.modifiers
                 && a.public_id == b.public_id
+                && a.value.as_ref().and_then(|value| value.get("gesture"))
+                    == b.value.as_ref().and_then(|value| value.get("gesture"))
         })
 }
 
 impl JsQueue {
+    #[cfg(all(target_os = "ios", feature = "bundled-desktop", not(feature = "control-server")))]
+    pub(super) fn owner_live(&self) -> impl Fn() -> bool + Send + Sync + 'static {
+        let state = Arc::downgrade(&self.state);
+        move || state.upgrade().is_some_and(|state| !state.lock().closed)
+    }
+
     pub(super) fn storage_waker(&self) -> impl Fn() + Send + Sync + 'static {
         let sender = Arc::downgrade(&self.ready);
         move || {
@@ -196,6 +212,27 @@ impl JsQueue {
         }
     }
 
+    /// Stop this Android instance without waiting for the JS worker.
+    /// The owner cancels unstarted commands when it next receives (or drops).
+    /// A command already taken by that owner retains its completion authority.
+    #[cfg(any(target_os = "android", test))]
+    pub fn retire_android(&self) -> usize {
+        let mut state = self.state.lock();
+        if state.android_retired {
+            return 0;
+        }
+        state.android_retired = true;
+        state.closed = true;
+        state.android_retired_pending = std::mem::take(&mut state.pending);
+        let count = state.android_retired_pending.len();
+        state.cancelled += count as u64;
+        state.native_pending = 0;
+        // Old command/readiness signals may precede Close. The Android receive
+        // path checks retirement under the same lock as command ownership.
+        let _ = self.ready.send(Signal::Close);
+        count
+    }
+
     pub fn telemetry(&self) -> Value {
         let state = self.state.lock();
         json!({
@@ -222,35 +259,47 @@ impl Commands {
     }
 
     pub fn recv(&self) -> Result<JsCmd, mpsc::RecvError> {
-        match self.ready.recv()? {
-            #[cfg(feature = "node-compat")]
-            Signal::NodeReady(target) => Ok(JsCmd::NodeReady(target)),
-            Signal::StorageChanged => Ok(JsCmd::StorageChanged),
-            Signal::Command => Ok(self.take()),
-            Signal::Close => Err(mpsc::RecvError),
-        }
+        self.receive(self.ready.recv()?)
     }
 
     pub fn recv_timeout(&self, wait: Duration) -> Result<JsCmd, mpsc::RecvTimeoutError> {
-        match self.ready.recv_timeout(wait)? {
+        self.receive(self.ready.recv_timeout(wait)?)
+            .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+    }
+
+    fn receive(&self, signal: Signal) -> Result<JsCmd, mpsc::RecvError> {
+        #[cfg(any(target_os = "android", test))]
+        let mut state = self.state.lock();
+        #[cfg(any(target_os = "android", test))]
+        if state.android_retired {
+            let pending = std::mem::take(&mut state.android_retired_pending);
+            drop(state);
+            for (_, command) in pending {
+                cancel(
+                    command,
+                    "JS_QUEUE_CANCELLED: Android session retired before execution",
+                );
+            }
+            return Err(mpsc::RecvError);
+        }
+        match signal {
             #[cfg(feature = "node-compat")]
             Signal::NodeReady(target) => Ok(JsCmd::NodeReady(target)),
             Signal::StorageChanged => Ok(JsCmd::StorageChanged),
-            Signal::Command => Ok(self.take()),
-            Signal::Close => Err(mpsc::RecvTimeoutError::Disconnected),
+            Signal::Close => Err(mpsc::RecvError),
+            Signal::Command => {
+                #[cfg(not(any(target_os = "android", test)))]
+                let mut state = self.state.lock();
+                let (queued, command) = state
+                    .pending
+                    .pop_front()
+                    .expect("one command per ready signal");
+                state.native_pending -= usize::from(native_input(&command));
+                state.last_wait_us = queued.elapsed().as_micros() as u64;
+                state.max_wait_us = state.max_wait_us.max(state.last_wait_us);
+                Ok(command)
+            }
         }
-    }
-
-    fn take(&self) -> JsCmd {
-        let mut state = self.state.lock();
-        let (queued, command) = state
-            .pending
-            .pop_front()
-            .expect("one command per ready signal");
-        state.native_pending -= usize::from(native_input(&command));
-        state.last_wait_us = queued.elapsed().as_micros() as u64;
-        state.max_wait_us = state.max_wait_us.max(state.last_wait_us);
-        command
     }
 }
 
@@ -261,9 +310,18 @@ impl Drop for Commands {
         let pending = std::mem::take(&mut state.pending);
         state.cancelled += pending.len() as u64;
         state.native_pending = 0;
+        #[cfg(any(target_os = "android", test))]
+        let retired = std::mem::take(&mut state.android_retired_pending);
         drop(state);
         for (_, command) in pending {
             cancel(command, "JS_QUEUE_CANCELLED: owner closed before execution");
+        }
+        #[cfg(any(target_os = "android", test))]
+        for (_, command) in retired {
+            cancel(
+                command,
+                "JS_QUEUE_CANCELLED: Android session retired before execution",
+            );
         }
     }
 }
@@ -373,6 +431,8 @@ mod tests {
         for ack in [Some(reply), None] {
             let rejected = queue
                 .send(JsCmd::DispatchEvents {
+                    #[cfg(feature = "devtools")]
+                    recording: None,
                     native: false,
                     events: vec![],
                     generation: 1,
@@ -442,8 +502,148 @@ mod tests {
         assert_eq!(queue.telemetry()["native_pending"], 0);
     }
 
+    #[test]
+    fn android_retirement_cancels_each_unstarted_reply_once_on_the_owner() {
+        let (queue, owner) = channel();
+        let (reply_a, result_a) = mpsc::channel();
+        let (reply_b, result_b) = mpsc::channel();
+        queue.send(JsCmd::StorageUsage { reply: reply_a }).unwrap();
+        queue.send(JsCmd::StorageUsage { reply: reply_b }).unwrap();
+        queue.send(drag("end", 1, 9, 1)).unwrap();
+        assert_eq!(queue.retire_android(), 3);
+        assert_eq!(queue.retire_android(), 0);
+        // Retirement does not run cancellation/destructors on the UI caller.
+        assert!(matches!(
+            result_a.try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
+        // The first stale Command signal must not pop the now-drained FIFO.
+        assert!(owner.recv().is_err());
+        for result in [result_a, result_b] {
+            assert_eq!(
+                result.try_recv().unwrap(),
+                Err("JS_QUEUE_CANCELLED: Android session retired before execution".into())
+            );
+            assert!(matches!(
+                result.try_recv(),
+                Err(mpsc::TryRecvError::Disconnected)
+            ));
+        }
+        assert!(matches!(
+            owner.recv_timeout(Duration::ZERO),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        assert_eq!(queue.telemetry()["cancelled"], 3);
+        assert_eq!(queue.telemetry()["pending"], 0);
+        assert_eq!(queue.telemetry()["native_pending"], 0);
+        drop(owner);
+        assert_eq!(queue.telemetry()["cancelled"], 3);
+    }
+
+    #[test]
+    fn android_retirement_does_not_cancel_an_owned_command_or_another_instance() {
+        let (old, owner) = channel();
+        let stale_sender = old.clone();
+        let (active_reply, active_result) = mpsc::channel();
+        let (pending_reply, pending_result) = mpsc::channel();
+        old.send(JsCmd::StorageUsage {
+            reply: active_reply,
+        })
+        .unwrap();
+        old.send(JsCmd::StorageUsage {
+            reply: pending_reply,
+        })
+        .unwrap();
+        let active = owner.recv().unwrap();
+        assert_eq!(old.retire_android(), 1);
+        assert!(owner.recv().is_err());
+        assert!(pending_result.try_recv().unwrap().is_err());
+        assert!(matches!(
+            active_result.try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
+        let JsCmd::StorageUsage { reply } = active else {
+            panic!("owner retained the command");
+        };
+        reply.send(Ok(json!({"completed": true}))).unwrap();
+        assert_eq!(active_result.recv().unwrap().unwrap()["completed"], true);
+        let (rejected_reply, rejected_result) = mpsc::channel();
+        assert!(stale_sender
+            .send(JsCmd::StorageUsage {
+                reply: rejected_reply
+            })
+            .is_err());
+        assert!(rejected_result.try_recv().unwrap().is_err());
+        assert!(matches!(
+            rejected_result.try_recv(),
+            Err(mpsc::TryRecvError::Disconnected)
+        ));
+        let (new, new_owner) = channel();
+        new.send(drag("start", 2, 10, 1)).unwrap();
+        assert!(matches!(
+            new_owner.recv().unwrap(),
+            JsCmd::DispatchEvents { generation: 10, .. }
+        ));
+        assert!(!new_owner.is_closed());
+    }
+
+    #[test]
+    fn android_retirement_rejects_late_wakes_and_owner_drop_cancels_the_batch() {
+        let (queue, owner) = channel();
+        let storage_wake = queue.storage_waker();
+        storage_wake();
+        let (reply, result) = mpsc::channel();
+        queue.send(JsCmd::StorageUsage { reply }).unwrap();
+        assert_eq!(queue.retire_android(), 1);
+        storage_wake();
+        // A readiness signal ordered before retirement is also invalid now.
+        assert!(owner.recv().is_err());
+        assert!(result.try_recv().unwrap().is_err());
+        assert!(matches!(
+            owner.recv_timeout(Duration::ZERO),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        let (queue, owner) = channel();
+        let (reply, result) = mpsc::channel();
+        queue.send(JsCmd::StorageUsage { reply }).unwrap();
+        queue.retire_android();
+        drop(owner);
+        assert!(result.try_recv().unwrap().is_err());
+        assert!(matches!(
+            result.try_recv(),
+            Err(mpsc::TryRecvError::Disconnected)
+        ));
+        assert_eq!(queue.telemetry()["cancelled"], 1);
+    }
+
+    #[test]
+    fn android_unretired_signals_and_normal_close_preserve_valid_commands() {
+        let (queue, owner) = channel();
+        let wake = queue.storage_waker();
+        wake();
+        let (reply, result) = mpsc::channel();
+        queue.send(JsCmd::StorageUsage { reply }).unwrap();
+        queue.send(drag("end", 1, 9, 1)).unwrap();
+        queue.close();
+        assert!(matches!(owner.recv().unwrap(), JsCmd::StorageChanged));
+        let JsCmd::StorageUsage { reply } = owner.recv().unwrap() else {
+            panic!("a non-retired readiness signal must not discard a valid command");
+        };
+        reply.send(Ok(json!({"valid": true}))).unwrap();
+        assert_eq!(result.recv().unwrap().unwrap()["valid"], true);
+        assert!(matches!(
+            owner.recv().unwrap(),
+            JsCmd::DispatchEvents { generation: 9, .. }
+        ));
+        assert!(owner.recv().is_err());
+        assert_eq!(queue.telemetry()["cancelled"], 0);
+        assert_eq!(queue.telemetry()["pending"], 0);
+    }
+
     fn drag(phase: &str, epoch: u64, generation: u64, target: u64) -> JsCmd {
         JsCmd::DispatchEvents {
+            #[cfg(feature = "devtools")]
+            recording: None,
             native: true,
             generation,
             events: vec![HostEvent {
@@ -471,6 +671,25 @@ mod tests {
             }],
             reply: None,
         }
+    }
+
+    #[test]
+    fn captured_drag_moves_replace_only_within_one_gesture_and_snapshot() {
+        let scene = cavetto_scene_mutation::Scene::default();
+        let native = |phase, gesture, origin: &cavetto_scene_mutation::Scene| {
+            let JsCmd::DispatchEvents { mut events, .. } = drag(phase, 1, 1, 1) else {
+                unreachable!();
+            };
+            events[0].value.as_mut().unwrap()["gesture"] = json!(gesture);
+            JsCmd::NativeEdit { generation: 1, origin: origin.clone(), events }
+        };
+        let move_one = native("move", "1", &scene);
+        assert!(replaces(&native("move", "1", &scene), &move_one));
+        assert!(!replaces(&native("move", "2", &scene), &move_one));
+        assert!(!replaces(&native("end", "1", &scene), &move_one));
+        assert!(!replaces(&native("cancel", "1", &scene), &move_one));
+        let new_scene = cavetto_scene_mutation::Scene::default();
+        assert!(!replaces(&native("move", "1", &new_scene), &move_one));
     }
 
     #[test]

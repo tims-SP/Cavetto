@@ -69,7 +69,9 @@ impl Workspace {
         }
         // Existing policy compares both VM identity and role version. v1
         // Reader → Board grants become tombstones. Other matching links stay.
-        self.access = ProviderAccess::activate(&mut self.core, runtime, &self.apps, false)?;
+        self.access = ProviderAccess::activate_with_mounts(
+            &mut self.core, runtime, &mut self.apps, self.signed_save.as_ref(),
+        )?;
         self.feed.status = Some(
             if upgraded {
                 "Reader updated. You can now open a local feed."

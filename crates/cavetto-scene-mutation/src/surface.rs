@@ -199,6 +199,9 @@ impl Scene {
                 if let Some(binding) = provider.data.input_bindings.get(&local) {
                     result.input_bindings.insert(node.id, binding.clone());
                 }
+                if let Some(binding) = provider.data.drag_bindings.get(&local) {
+                    result.drag_bindings.insert(node.id, binding.clone());
+                }
                 node.parent = match node.parent {
                     Some(id) if id == root => Some(slot),
                     Some(id) => Some(prefix | id),

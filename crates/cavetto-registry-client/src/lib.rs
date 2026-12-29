@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, time::Duration};
 
 pub use credential::{token, DESKTOP_PREFIX};
+#[cfg(feature = "publisher")]
+pub use transport::PublishRejection;
 pub use transport::{Client, Interrupted};
 
 /// The same protocol limits and routes are used by the service and client.

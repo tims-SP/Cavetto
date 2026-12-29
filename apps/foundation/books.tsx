@@ -3,16 +3,38 @@ import { createMemo, createSignal, Show } from "solid-js";
 import { start, Heading, Action, theme } from "./app.tsx";
 import { ReadingSize, WorkList } from "./work-list.tsx";
 import { MediaFeedback, MediaImport, RemoveItem } from "./media-workspace.tsx";
-import { createCursor, createImportCursor, createRemoval } from "./media-selection.ts";
+import { createCursor, createImportCursor, createRemoval, publicMediaReceipt } from "./media-selection.ts";
 
+import { Input } from "../../packages/ui-kit/solid/index.js";
+import { acceptBookChunk, beginBookSearch, searchText } from "./book-search.ts";
+import type { BookSearchState } from "./book-search.ts";
+import { BoardDocumentTransport } from "./board-document-transport.ts";
+import { passageAnnotationValue, readPassageAnnotation } from "./book-annotations.ts";
+
+const excerptDocuments = new BoardDocumentTransport();
 const MAX_EXCERPTS = 500;
+let receivePassages: (value: unknown) => boolean = () => false;
+
+// Direct Books Markdown has its own historical format. Hosts supply the
+// saved snapshot and own the write, receipt and final-byte digest.
+function formatBookExport(value: unknown): string | null {
+  const { title, chapter, passage, revision, text } = (value ?? {}) as Record<string, unknown>;
+  if (typeof title !== "string" || typeof chapter !== "string" || typeof text !== "string" ||
+      typeof revision !== "string" || typeof passage !== "string" || !/^(0|[1-9][0-9]*)$/.test(passage)) {
+    return null;
+  }
+  return text + "\n\n— " + title + " · " + chapter + " · passage " + passage + " · SHA-256 " + revision + "\n";
+}
 
 interface BookSummary {
+  missingCopy?: boolean;
+  revision?: string;
   id: string;
   name: string;
   title: string;
   author: string;
   passages: number;
+  context?: string;
 }
 
 interface BookCurrent {
@@ -25,39 +47,197 @@ interface BookCurrent {
   passages: number;
   text: string;
   bookmarks?: number[];
+  annotation?: unknown;
+  annotationLegacy?: boolean;
 }
 
 interface BookState {
+  recovery?: { available: boolean; error: string };
   shelf: BookSummary[];
   available?: string[];
+  importFormats?: string[];
+  epubVersions?: Record<string, string>;
+  epubImportBusy?: boolean;
   recentImport?: string;
   current?: BookCurrent | null;
-  excerpts?: Array<{ index: number; title: string; chapter: string; passage: number; text: string; revision?: string }>;
+  canCollect?: boolean;
+  excerpts?: Array<{ key?: string; index: number; title: string; chapter: string; passage: number; text: string; revision?: string; matchesCurrent?: boolean | null }>;
   status?: string;
   receipt?: Record<string, unknown> | null;
+  sharingSetup?: {update?: "available" | "confirm" | null; sharing:string; status?:string};
 }
 
 start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (state, request) => {
   const [size, setSize] = createSignal(18);
+  const [query, setQuery] = createSignal("");
+  const [search, setSearch] = createSignal<BookSearchState>();
+  const [searchError, setSearchError] = createSignal("");
+  const [noteEditor, setNoteEditor] = createSignal<{id:string; revision:string; position:number; expected:unknown; draft:string}>();
+  const [noteError, setNoteError] = createSignal("");
+  const currentAnnotation = createMemo(() => readPassageAnnotation(state().current?.annotation));
+  const editor = () => {
+    const draft = noteEditor(), current = state().current;
+    return draft && current && draft.id === current.id && draft.revision === current.revision &&
+      draft.position === current.position ? draft : undefined;
+  };
+  function editNote() {
+    const current = state().current, annotation = currentAnnotation();
+    if (!current || !annotation) return;
+    setNoteEditor({id:current.id, revision:current.revision, position:current.position,
+      expected:current.annotation ?? null, draft:annotation.note});
+    setNoteError("");
+  }
+  function storeAnnotation(highlight: boolean, note: string, expected: unknown) {
+    const current = state().current;
+    if (!current) return;
+    try {
+      const value = passageAnnotationValue({highlight, note});
+      request("books_annotation", {id:current.id, revision:current.revision, position:current.position, expected, value});
+      setNoteError("");
+    } catch { setNoteError("Use at most 4096 UTF-8 bytes for this note."); }
+  }
+  function toggleHighlight() {
+    const current = state().current, annotation = currentAnnotation();
+    if (current && annotation) storeAnnotation(!annotation.highlight, annotation.note, current.annotation ?? null);
+  }
+  function saveNote() {
+    const draft = editor();
+    if (!draft) return;
+    const prior = readPassageAnnotation(draft.expected);
+    if (!prior) return;
+    const desired = {highlight:prior.highlight, note:draft.draft};
+    const confirmed = state().current?.annotation ?? null;
+    if (JSON.stringify(desired) === JSON.stringify(confirmed)) return;
+    if (JSON.stringify(confirmed) !== JSON.stringify(draft.expected)) {
+      setNoteError("This passage changed. Close and reopen the note before saving.");
+      return;
+    }
+    storeAnnotation(prior.highlight, draft.draft, draft.expected);
+  }
+  let searchToken = 0;
+  const currentSearch = () => {
+    const found = search();
+    const current = state().current;
+    return found && current && found.id === current.id && found.revision === current.revision &&
+      found.query === searchText(query()).trim() ? found : undefined;
+  };
+  function findText() {
+    const current = state().current;
+    if (!current) return;
+    try {
+      const scan = beginBookSearch(current.id, current.revision, ++searchToken, query());
+      setSearch(scan);
+      setSearchError("");
+      request("books_search", {id:scan.id, revision:scan.revision, token:scan.token, query:scan.query});
+    } catch {
+      setSearchError("Enter up to 256 characters to search this book.");
+    }
+  }
+  function changeQuery(value: string) {
+    setQuery(value);
+    setSearch(undefined);
+    setSearchError("");
+    request("books_cancel_search");
+  }
+  receivePassages = value => {
+    const prior = currentSearch();
+    if (!prior) return false;
+    const next = acceptBookChunk(prior, value);
+    if (!next) return false;
+    setSearch(next);
+    return !next.error;
+  };
+  function locateMatch(forward: boolean) {
+    const current = state().current;
+    const scan = currentSearch();
+    if (!current || !scan?.complete || scan.error || !scan.matches.length) return;
+    const position = forward
+      ? scan.matches.find(at => at > current.position) ?? scan.matches[0]
+      : scan.matches.findLast(at => at < current.position) ?? scan.matches.at(-1);
+    if (position !== undefined) request("books_locate", {id:current.id, revision:current.revision, position});
+  }
   const files = createImportCursor(() => state().available, () => state().shelf, () => state().recentImport);
   const shelf = createCursor(() => state().shelf, book => book.id, () => state().current?.id);
-  const book = shelf.item;
-  // A change of import candidate ends the current shelf confirmation. Keep
-  // the prompt on an ordinary host refresh that still selects the same path.
+  // A missing imported copy leaves no current ID in the host payload.
+  // Never offer to open or remove the first of several books by default.
+  const needsChoice = createMemo(() => !state().current && shelf.count() > 1);
+  const recovery = createMemo(() => {
+    if (!needsChoice()) return;
+    const [picked, pick] = createSignal<string>();
+    return { picked, pick };
+  });
+  function book() {
+    const choice = recovery();
+    const item = shelf.item();
+    return !choice || choice.picked() === item?.id ? item : undefined;
+  }
+  // A missing reading copy can return with the same shelf ID. Retire
+  // the prompt on loss of the open book, but keep it on ordinary refresh.
   const candidate = createMemo(files.item);
+  const readingId = createMemo(() => state().current?.id);
   const removal = createMemo(() => {
     const path = candidate();
-    return createRemoval(() => candidate() === path ? book() : undefined,
+    const current = readingId();
+    return createRemoval(() => candidate() === path && readingId() === current ? book() : undefined,
       id => request("books_remove", { id }));
   });
   const excerpts = () => state().excerpts ?? [];
-  // Both hosts append new excerpts. Follow the newest only after the host
-  // confirms the addition, preserving the export selection on a failed write.
-  const excerptCount = createMemo(() => excerpts().length);
-  const notes = createMemo(() => {
-    const last = excerptCount() - 1;
-    return createCursor(excerpts, note => String(note.index), () => String(excerpts()[last]?.index));
+  const recoveredExport = createMemo(() => {
+    const receipt = state().receipt;
+    if (receipt?.status !== "recovered") return;
+    const { file, bytes, sha256, warning } = publicMediaReceipt(receipt);
+    if (typeof sha256 !== "string" || file !== "Documents/books/excerpt-" + sha256.slice(0, 12) + ".md" ||
+        typeof bytes !== "number" || !bytes || bytes > 64 * 1024 || warning !== "index_update_failed") return;
+    return { status: "recovered", file, bytes, sha256, warning };
   });
+  // A denied snapshot has no rows. Keep only an ordinal, never the private text.
+  // A confirmed append changes the count and releases the previous selection.
+  const excerptCount = createMemo(() => excerpts().length);
+  // A raw book ID can survive a TXT/Markdown replacement. Scope manual
+  // selection to the parsed book and keep the provider's original index.
+  const selectionScope = createMemo<string | undefined>(previous => {
+    const current = state().current;
+    return excerptCount() ? JSON.stringify([current?.id, current?.revision, excerptCount()]) : previous;
+  });
+  const [pinnedIndex, pinIndex] = createSignal<number | undefined>(() => {
+    selectionScope();
+    return undefined;
+  });
+  const preferredNote = createMemo(() => {
+    const current = state().current;
+    const items = excerpts();
+    if (!current) return items.at(-1);
+    const match = items.findLast(note => note.revision === current.revision && note.matchesCurrent === true);
+    if (match) return match;
+    // Legacy hosts without match flags expose a library browser. Paging
+    // must not change its selection before an explicit Save excerpt.
+    if (items.every(note => note.matchesCurrent === undefined)) return items.at(-1);
+    // A lone legacy Web snapshot can still be exported as an orphan.
+    // Its raw digest never grants passage navigation.
+    const only = items.length === 1 ? items[0] : undefined;
+    if (only?.matchesCurrent === null && only.revision &&
+        only.revision === state().shelf.find(entry => entry.id === current.id)?.revision) return only;
+  });
+  // With no match, leave the selection empty until the reader picks a snapshot.
+  const selectedNote = createMemo(() => {
+    const index = pinnedIndex();
+    return (index === undefined ? undefined : excerpts().find(note => note.index === index)) ?? preferredNote();
+  });
+  function moveNote(step: -1 | 1) {
+    const note = selectedNote();
+    const items = excerpts();
+    if (!note || !items.length) return;
+    pinIndex(items[(items.indexOf(note) + step + items.length) % items.length]?.index);
+  }
+  // A delayed pointer event must stay tied to the reading position or quotation that created it.
+  const pageKey = () => {
+    const page = state().current;
+    return page && JSON.stringify([page.id, page.revision, page.position, page.text]);
+  };
+  const noteKey = () => {
+    const note = selectedNote();
+    return note && JSON.stringify([state().current?.revision, note.index, note.revision, note.passage, note.text]);
+  };
   const bookmarks = createMemo(() => {
     const current = state().current;
     const marks = current?.bookmarks ?? [];
@@ -71,6 +251,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
   function toggleBookmark() {
     const current = state().current;
     if (!current) return;
+    removal().cancel();
     const { id, position, bookmarks: marks = [] } = current;
     // Send the desired state. A retry before acknowledgement must not invert it.
     const next = bookmarks().marked
@@ -78,30 +259,32 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
       : [...marks, position].sort((a, b) => a - b);
     request("books_bookmark", { id, position, bookmarks: next });
   }
-  // Both providers identify shelf entries by the first 16 hex digits of the source revision.
+  // Raw-byte IDs remain stable, but only a matching parsed context may locate an excerpt.
   const excerptSource = createMemo(() => {
-    const note = notes().item();
+    const note = selectedNote();
     if (!note?.revision || !/^[0-9a-f]{64}$/.test(note.revision) || !Number.isSafeInteger(note.passage)) return;
-    const id = note.revision.slice(0, 16);
-    const matches = state().shelf.filter(entry => entry.id === id);
+    const matches = state().shelf.filter(entry => entry.context === note.revision);
     const source = matches[0];
+    if (source?.id === state().current?.id && note.revision !== state().current?.revision) return;
     if (matches.length !== 1 || !source || !Number.isSafeInteger(source.passages)
+      || source.context !== note.revision || note.matchesCurrent === false
+      || (source.id === state().current?.id && state().current?.revision && state().current?.revision !== note.revision)
       || note.passage < 1 || note.passage > source.passages) return;
     return source;
   });
-  function openSource() {
-    const source = excerptSource();
+  // Opening a highlighted book changes the reading context without moving
+  // the shelf cursor. Retire its removal prompt even if opening fails.
+  function openBook(source: BookSummary | undefined) {
     if (!source || source.id === state().current?.id) return;
-    removal().cancel();
-    shelf.pin(source);
+    choose(source);
     // Open the saved checkpoint first. Only the returned Host state can
     // tell us the correct delta for a subsequent Go to passage action.
     request("books_select", { id: source.id });
   }
   function excerptPosition() {
     const current = state().current;
-    const note = notes().item();
-    if (!current || !note || excerptSource()?.id !== current.id) return;
+    const note = selectedNote();
+    if (!current || !note || note.revision !== current.revision || excerptSource()?.id !== current.id) return;
     const position = note.passage - 1;
     if (position >= 0 && position < current.passages && position !== current.position) return position;
   }
@@ -109,32 +292,50 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     const current = state().current;
     if (!current || position === undefined || position < 0 || position >= current.passages) return;
     removal().cancel();
-    request("books_page", { delta: position - current.position });
+    request("books_locate", {id:current.id, revision:current.revision, position});
   }
+  function turnPage(step: -1 | 1) {
+    const current = state().current;
+    if (current) jump(current.position + step);
+  }
+  function changeSize(value: number) {
+    removal().cancel();
+    setSize(value);
+  }
+  const importUnavailable = () => {
+    const path = files.item();
+    const extension = path?.split(".").at(-1)?.toLowerCase();
+    if (path && extension === "epub" && state().epubVersions?.[path]) return false;
+    return extension !== undefined && state().importFormats?.includes(extension) === false;
+  };
   function importBook() {
     const path = files.item();
-    if (!path) return;
+    if (!path || importUnavailable() || state().epubImportBusy) return;
     removal().cancel();
     shelf.follow();
-    request("books_import", { path });
+    const candidateVersion = state().epubVersions?.[path];
+    request("books_import", candidateVersion ? { path, candidateVersion } : { path });
   }
   function move(step: -1 | 1) {
     removal().cancel();
-    shelf.move(step);
+    const item = shelf.move(step);
+    if (item) recovery()?.pick(item.id);
   }
   const savedExcerpt = createMemo(() => {
     const current = state().current;
     if (!current?.revision) return;
     return excerpts().find(note =>
-      note.revision === current.revision && note.passage === current.position + 1);
+      note.revision === current.revision && note.passage === current.position + 1
+      && note.text === current.text && note.matchesCurrent !== false);
   });
   const excerptFull = () => excerptCount() >= MAX_EXCERPTS && !savedExcerpt();
   function saveExcerpt() {
     const current = state().current;
     if (!current?.revision || excerptFull()) return;
+    removal().cancel();
     const existing = savedExcerpt();
     if (existing) {
-      notes().pin(existing);
+      pinIndex(existing.index);
       return;
     }
     // Append only against the confirmed library snapshot. A replay with
@@ -142,23 +343,60 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     request("books_excerpt", { revision: current.revision, position: current.position, index: excerptCount() });
   }
   function exportExcerpt() {
-    const note = notes().item();
+    const note = selectedNote();
     if (note) request("books_export", { index: note.index });
   }
   function choose(entry: BookSummary) {
     removal().cancel();
     shelf.pin(entry);
+    recovery()?.pick(entry.id);
   }
-  return (
-    <column id="books" gap={15} width="full" minWidth={0} flexShrink={0}>
+  const desk = () => (
+    <column id="books" data-books-sharing="v2" data-books-excerpt-export="v1" gap={15} width="full" minWidth={0} flexShrink={0}>
       <row align="center" justify="between" flexWrap={true} gap={8}>
         <Heading>E-book reader</Heading>
         <label id="book-count" color={theme().muted} fontSize={14}>{"Books · " + shelf.count()}</label>
       </row>
-      <MediaImport id="book" candidates={files} available={!!state().available?.length} onImport={importBook} />
+      <Show when={state().sharingSetup}>
+        <column gap={8} minWidth={0}>
+          <Show when={state().sharingSetup?.sharing === "needs_update"}>
+            <label id="book-sharing-update-needed" color={theme().muted}>Sharing excerpts with Board requires a Books update and a separate connection review.</label>
+          </Show>
+          <Show when={state().sharingSetup?.update === "available"}>
+            <Action id="book-update-review" onClick={() => request("review_books_update")}>Review Books update</Action>
+          </Show>
+          <Show when={state().sharingSetup?.update === "confirm"}>
+            <column gap={8} padding={10} background={theme().group} radius={8}>
+              <label color={theme().ink}>Update Books to declare its Board connection? Your books, notes and excerpts stay. Sharing remains off until you approve Books to Board in Apps.</label>
+              <row gap={8} flexWrap={true}>
+                <Action id="book-update-cancel" onClick={() => request("cancel_books_update")}>Cancel</Action>
+                <Action id="book-update-confirm" primary onClick={() => request("confirm_books_update")}>Update Books</Action>
+              </row>
+            </column>
+          </Show>
+          <Show when={state().sharingSetup?.sharing === "review"}>
+            <label id="book-sharing-review-needed" color={theme().muted}>Review Books to Board in Apps to allow sharing excerpts.</label>
+          </Show>
+          <Show when={state().sharingSetup?.status}>
+            <label id="book-update-status" color={theme().muted}>{state().sharingSetup?.status}</label>
+          </Show>
+        </column>
+      </Show>
+      <MediaImport id="book" candidates={files} available={!!state().available?.length}
+        onImport={importUnavailable() || state().epubImportBusy ? undefined : importBook} />
+      <Show when={state().epubImportBusy}>
+        <Action id="book-cancel-import" onClick={() => request("books_cancel_import")}>Cancel EPUB import</Action>
+      </Show>
+      <Show when={importUnavailable()}>
+        <label id="book-import-unavailable" role="status" color={theme().muted}>
+          {state().epubVersions
+            ? "This EPUB has no verified Home version. Copy a new file in Files, or open it in native Books."
+            : "This format cannot be imported in Web Books. To import EPUB, use native Books."}
+        </label>
+      </Show>
       <panel height={1} width="full" background={theme().line} />
       <row id="book-desk" gap={18} align="start" minWidth={0} flexWrap={true}>
-        <Show when={book()}>
+        <Show when={shelf.count() > 0}>
           <column width={258} flexGrow={1} flexShrink={1} minWidth={214} gap={12}
             padding={12} radius={12} background={theme().group}>
             <Heading level={3}>Bookshelf</Heading>
@@ -167,33 +405,72 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
                 title={(entry: BookSummary) => entry.title || entry.name}
                 keywords={(entry: BookSummary) => [entry.author, entry.name].filter(part => part)}
                 placeholder="Title, author or filename" onPick={choose} />
-              <row flexWrap={true} gap={6}>
-                <Action id="book-prev" compact onClick={() => move(-1)}>Previous book</Action>
-                <Action id="book-next" compact onClick={() => move(1)}>Next book</Action>
-              </row>
             </Show>
-            <label id="book-selection" fontSize={14} color={theme().muted}>{"On shelf · " + book()?.name}</label>
-            <Show when={book()?.id !== state().current?.id}>
-              <label fontWeight="semibold" color={theme().ink}>{book()?.title}</label>
-              <Show when={book()?.author}>
-                <label color={theme().muted} fontSize={14}>{book()?.author}</label>
+            <Show when={book()}>
+              <Show when={shelf.count() > 1}>
+                <row flexWrap={true} gap={6}>
+                  <Action id="book-prev" compact onClick={() => move(-1)}>Previous book</Action>
+                  <Action id="book-next" compact onClick={() => move(1)}>Next book</Action>
+                </row>
               </Show>
-              <Action id="book-select" primary onClick={() => request("books_select", { id: book()?.id })}>Open book</Action>
+              <label id="book-selection" fontSize={14} color={theme().muted}>{"On shelf · " + book()?.name}</label>
+              <Show when={book()?.id !== state().current?.id}>
+                <label fontWeight="semibold" color={theme().ink}>{book()?.title}</label>
+                <Show when={book()?.author}>
+                  <label color={theme().muted} fontSize={14}>{book()?.author}</label>
+                </Show>
+                <Action id="book-select" primary onClick={() => openBook(book())}>Open book</Action>
+                <Show keyed when={book()?.missingCopy && book()?.id}>{id => (
+                  <column gap={6}>
+                    <label color={theme().muted}>Restore from the original Home file to keep your bookmarks.</label>
+                    <Action id="book-restore-copy" onClick={() => {
+                      const entry = book();
+                      if (!entry?.missingCopy || entry.id !== id) return;
+                      removal().cancel();
+                      request("books_import", { path: entry.name });
+                    }}>Restore copy</Action>
+                  </column>
+                )}</Show>
+              </Show>
+              <RemoveItem id="book" removal={removal()} label="Remove from shelf"
+                warning={"Remove " + book()?.name + " and its bookmarks? Saved excerpts and the original in Home stay."} />
             </Show>
-            <RemoveItem id="book" removal={removal()} label="Remove from shelf"
-              warning={"Remove " + book()?.name + " and its bookmarks? Saved excerpts and the original in Home stay."} />
           </column>
         </Show>
         <column width={390} flexGrow={4} flexShrink={1} minWidth={236} gap={16} padding={6}>
-          <Show when={state().current} fallback={
-            <label id="book-empty" color={theme().muted}>Open a book to start reading.</label>
+          <Show when={pageKey()} keyed fallback={
+            <label id="book-empty" color={theme().muted}>
+              {shelf.count() ? "Choose a book on the shelf and select Open book. Keep the entry to retain progress and bookmarks."
+                : "Open a book to start reading."}
+            </label>
           }>
+            {_page => (
+              <column width="full" minWidth={0} gap={16}>
             <row align="center" justify="between" gap={8} flexWrap={true}>
-              <ReadingSize id="book" size={size()} onChange={setSize} />
+              <ReadingSize id="book" size={size()} onChange={changeSize} />
               <Action id="book-bookmark" onClick={toggleBookmark}>
                 {bookmarks().marked ? "Remove bookmark" : "Bookmark"}
               </Action>
             </row>
+            <column gap={8} minWidth={0}>
+              <Input id="book-text-search" name="Search whole book" theme={theme().name}
+                placeholder="Search whole book" value={query()} onInput={changeQuery} />
+              <row gap={8} flexWrap={true}>
+                <Action id="book-find-text" onClick={findText}>Search whole book</Action>
+                <Show when={currentSearch() && !currentSearch()?.complete && !currentSearch()?.error}>
+                  <Action id="book-search-cancel" quiet onClick={() => changeQuery(query())}>Cancel search</Action>
+                </Show>
+                <Show when={currentSearch()?.complete && currentSearch()?.matches.length}>
+                  <Action id="book-match-prev" quiet onClick={() => locateMatch(false)}>Previous match</Action>
+                  <Action id="book-match-next" onClick={() => locateMatch(true)}>Next match</Action>
+                </Show>
+              </row>
+              <label id="book-text-matches" color={theme().muted}>
+                {searchError() || currentSearch()?.error || (currentSearch()?.complete
+                  ? "Matching passages · " + currentSearch()?.matches.length
+                  : currentSearch() ? "Searching whole book · " + currentSearch()?.next + " / " + currentSearch()?.total : "")}
+              </label>
+            </column>
             <column gap={6} minWidth={0}>
               <label id="book-title" fontSize={26} fontWeight="bold" color={theme().ink}>{state().current?.title}</label>
               <Show when={state().current?.author}>
@@ -204,68 +481,135 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
                   ((state().current?.position ?? 0) + 1) + " / " + (state().current?.passages ?? 0)}
               </label>
             </column>
-            <label id="book-passage" width="full" fontSize={size()} color={theme().ink}>{state().current?.text || ""}</label>
+            <panel width="full" padding={8} radius={6}
+              background={currentAnnotation()?.highlight ? (theme().name === "dark" ? "#594d23" : "#edd596") : "transparent"}>
+              <label id="book-passage" width="full" fontSize={size()} color={theme().ink}>{state().current?.text || ""}</label>
+            </panel>
+            <Show when={currentAnnotation()} fallback={
+              <label id="book-annotation-unavailable" color={theme().bad}>{state().current?.annotationLegacy
+                ? "Earlier notes are retained. Their book format could not be verified, so they have not been applied."
+                : "Could not read annotations. Saved data is unchanged."}</label>
+            }>
+              <row gap={8} flexWrap={true}>
+                <Action id="book-highlight" onClick={toggleHighlight}>
+                  {currentAnnotation()?.highlight ? "Clear highlight" : "Highlight passage"}
+                </Action>
+                <Action id="book-edit-note" quiet onClick={editNote}>Edit passage note</Action>
+              </row>
+              <Show when={currentAnnotation()?.note}>
+                <label id="book-note" color={theme().ink}>{currentAnnotation()?.note}</label>
+              </Show>
+              <Show when={editor()}>
+                <column gap={8}>
+                  <Input id="book-note-draft" name="Note for this passage" theme={theme().name}
+                    value={editor()?.draft ?? ""} onInput={value => {const draft = editor(); if (draft) setNoteEditor({...draft, draft:value});}} />
+                  <row gap={8} flexWrap={true}>
+                    <Action id="book-save-note" onClick={saveNote}>Save note</Action>
+                    <Action id="book-cancel-note" quiet onClick={() => {setNoteEditor(undefined); setNoteError("");}}>Close note</Action>
+                  </row>
+                </column>
+              </Show>
+              <Show when={noteError()}><label id="book-note-error" color={theme().bad}>{noteError()}</label></Show>
+            </Show>
             <row flexWrap={true} gap={8}>
               <Show when={(state().current?.position ?? 0) > 0}>
-                <Action id="book-page-prev" onClick={() => request("books_page", { delta: -1 })}>Previous page</Action>
+                <Action id="book-page-prev" onClick={() => turnPage(-1)}>Previous page</Action>
               </Show>
               <Show when={(state().current?.position ?? 0) + 1 < (state().current?.passages ?? 0)}>
-                <Action id="book-page-next" onClick={() => request("books_page", { delta: 1 })}>Next page</Action>
+                <Action id="book-page-next" onClick={() => turnPage(1)}>Next page</Action>
               </Show>
               <Action id="book-excerpt" primary disabled={excerptFull()} onClick={saveExcerpt}>
                 {excerptFull() ? "Excerpt limit reached" : "Save excerpt"}
               </Action>
             </row>
-            <Show when={bookmarks().previous !== undefined || bookmarks().next !== undefined}>
-              <row flexWrap={true} gap={8}>
-                <Show when={bookmarks().previous !== undefined}>
-                  <Action id="book-bookmark-prev" compact quiet onClick={() => jump(bookmarks().previous)}>Previous bookmark</Action>
+                <Show when={bookmarks().previous !== undefined || bookmarks().next !== undefined}>
+                  <row flexWrap={true} gap={8}>
+                    <Show when={bookmarks().previous !== undefined}>
+                      <Action id="book-bookmark-prev" compact quiet onClick={() => jump(bookmarks().previous)}>Previous bookmark</Action>
+                    </Show>
+                    <Show when={bookmarks().next !== undefined}>
+                      <Action id="book-bookmark-next" compact quiet onClick={() => jump(bookmarks().next)}>Next bookmark</Action>
+                    </Show>
+                  </row>
                 </Show>
-                <Show when={bookmarks().next !== undefined}>
-                  <Action id="book-bookmark-next" compact quiet onClick={() => jump(bookmarks().next)}>Next bookmark</Action>
-                </Show>
-              </row>
-            </Show>
+              </column>
+            )}
           </Show>
           <panel height={1} width="full" background={theme().line} />
           <label id="book-excerpts" fontSize={16} fontWeight="semibold" color={theme().ink}>
             {"Excerpts · " + excerptCount()}
           </label>
-          <Show when={excerptCount() > 1}>
-            <WorkList id="excerpt" items={excerpts()} selected={notes().item()}
+          <Show when={excerptCount() > 1 || (excerptCount() === 1 && !selectedNote())}>
+            <WorkList id="excerpt" items={excerpts()} selected={selectedNote()}
               title={(note) => note.title + " · " + note.passage}
               keywords={(note) => [note.chapter, note.text]}
-              placeholder="Search excerpts" onPick={note => notes().pin(note)} />
+              placeholder="Search excerpts" onPick={note => pinIndex(note.index)} />
           </Show>
-          <Show when={notes().item()}>
-            <column minWidth={0} padding={14} gap={9} radius={10} background={theme().group}>
-              <label id="book-excerpt-location" color={theme().muted} fontSize={13}>
-                {notes().item()?.title + " · " + notes().item()?.chapter + " · " + notes().item()?.passage}
-              </label>
-              <Show when={notes().item()?.revision && !excerptSource()}>
-                <label id="book-excerpt-missing" fontSize={13} color={theme().muted}>
-                  Source unavailable. You can still export this excerpt.
+          <Show when={noteKey()} keyed>
+            {_note => (
+              <column minWidth={0} padding={14} gap={9} radius={10} background={theme().group}>
+                <label id="book-excerpt-location" color={theme().muted} fontSize={13}>
+                  {selectedNote()?.title + " · " + selectedNote()?.chapter + " · " + selectedNote()?.passage}
                 </label>
-              </Show>
-              <label id="book-excerpt-text" width="full" color={theme().ink}>{notes().item()?.text}</label>
-              <row flexWrap={true} gap={6}>
-                <Show when={excerptCount() > 1}>
-                  <Action id="book-excerpt-prev" compact onClick={() => notes().move(-1)}>Previous excerpt</Action>
-                  <Action id="book-excerpt-next" compact onClick={() => notes().move(1)}>Next excerpt</Action>
+                <Show when={state().sharingSetup === undefined}>
+                  <label id="book-sharing-unavailable" color={theme().muted}>Sharing to Board is unavailable on this host.</label>
                 </Show>
-                <Show when={excerptSource() && excerptSource()?.id !== state().current?.id}>
-                  <Action id="book-excerpt-open" compact onClick={openSource}>Open source book</Action>
+                <Show when={selectedNote()?.revision && !excerptSource()}>
+                  <label id="book-excerpt-missing" fontSize={13} color={theme().muted}>
+                    Source unavailable. You can still export this excerpt.
+                  </label>
                 </Show>
-                <Show when={excerptPosition() !== undefined}>
-                  <Action id="book-excerpt-return" compact onClick={() => jump(excerptPosition())}>Go to passage</Action>
-                </Show>
-                <Action id="book-export" compact onClick={exportExcerpt}>Export excerpt</Action>
-              </row>
-            </column>
+                <label id="book-excerpt-text" width="full" color={theme().ink}>{selectedNote()?.text}</label>
+                <row flexWrap={true} gap={6}>
+                  <Show when={excerptCount() > 1}>
+                    <Action id="book-excerpt-prev" compact onClick={() => moveNote(-1)}>Previous excerpt</Action>
+                    <Action id="book-excerpt-next" compact onClick={() => moveNote(1)}>Next excerpt</Action>
+                  </Show>
+                  <Show when={excerptSource() && excerptSource()?.id !== state().current?.id}>
+                    <Action id="book-excerpt-open" compact onClick={() => openBook(excerptSource())}>Open source book</Action>
+                  </Show>
+                  <Show when={excerptPosition() !== undefined}>
+                    <Action id="book-excerpt-return" compact onClick={() => jump(excerptPosition())}>Go to passage</Action>
+                  </Show>
+                <Show keyed when={selectedNote()?.key}>{key =>
+                  <Action id="book-collect" compact disabled={state().canCollect !== true}
+                    onClick={() => {const note = selectedNote(); if (state().canCollect === true && note?.key === key) request("books_collect", {index:note.index, key});}}>Add to board</Action>
+                }</Show>
+                  <Action id="book-export" compact onClick={exportExcerpt}>Export excerpt</Action>
+                </row>
+              </column>
+            )}
           </Show>
         </column>
       </row>
-      <MediaFeedback id="book" status={state().status} receipt={state().receipt} />
+      <Show when={recoveredExport()} fallback={<MediaFeedback id="book" status={state().status} receipt={state().receipt} />}>
+        {result => (
+          <column gap={6} minWidth={0}>
+            <label id="book-status" color={theme().muted}>Content verified. Original export unconfirmed.</label>
+            <label id="book-receipt" value={JSON.stringify(result())} color={theme().ink}>
+              {result().file + " · " + result().bytes + " B"}
+            </label>
+          </column>
+        )}
+      </Show>
     </column>
   );
-});
+  return (
+    <Show when={state().recovery} fallback={desk()}>
+      {recovery => (
+        <column id="books-recovery" gap={15} width="full" minWidth={0}>
+          <Heading>Books needs attention</Heading>
+          <label id="book-recovery-status" width="full" color={theme().ink}>
+            {recovery().error || (recovery().available
+              ? "Restore the last verified copy? Newer changes may be lost. The damaged index will be kept."
+              : "No verified copy available. Your library is unchanged. Retry Books to check again.")}
+          </label>
+          <Show when={recovery().available}>
+            <Action id="book-restore" primary onClick={() => request("books_restore")}>Restore previous version</Action>
+          </Show>
+        </column>
+      )}
+    </Show>
+  );
+}, {book_passages:value => receivePassages(value), book_excerpt_document:value => excerptDocuments.receive(value),
+  book_export_excerpt:formatBookExport});

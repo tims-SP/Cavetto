@@ -87,6 +87,56 @@ impl Dependency {
     }
 }
 
+/// Opt-in to asking a trusted host to review one exact resource.
+/// The declaration carries neither a resource nor a grant.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct ResourceReview {
+    version: u32,
+}
+
+impl ResourceReview {
+    /// The first resource-review declaration version.
+    pub const V1: Self = Self { version: 1 };
+
+    pub(crate) fn deserialize_present<'de, D: serde::Deserializer<'de>>(
+        input: D,
+    ) -> Result<Option<Self>, D::Error> {
+        Self::deserialize(input).map(Some)
+    }
+}
+
+impl<'de> Deserialize<'de> for ResourceReview {
+    fn deserialize<D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        use serde::de::{value::MapAccessDeserializer, MapAccess, Visitor};
+
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Fields {
+            version: u32,
+        }
+
+        struct ReviewVisitor;
+
+        impl<'de> Visitor<'de> for ReviewVisitor {
+            type Value = ResourceReview;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a resourceReview object with version 1")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<Self::Value, M::Error> {
+                let fields = Fields::deserialize(MapAccessDeserializer::new(map))?;
+                if fields.version != ResourceReview::V1.version {
+                    return Err(serde::de::Error::custom("unsupported resourceReview version"));
+                }
+                Ok(ResourceReview::V1)
+            }
+        }
+
+        input.deserialize_map(ReviewVisitor)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
@@ -97,6 +147,14 @@ pub struct Manifest {
     pub provides: Vec<Feature>,
     pub dependencies: Vec<Dependency>,
     pub capabilities: Vec<String>,
+    /// A request declaration, separate from ambient capabilities.
+    #[serde(
+        default,
+        rename = "resourceReview",
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "ResourceReview::deserialize_present"
+    )]
+    pub resource_review: Option<ResourceReview>,
 }
 
 impl Manifest {
@@ -109,6 +167,7 @@ impl Manifest {
             provides: Vec::new(),
             dependencies: Vec::new(),
             capabilities: Vec::new(),
+            resource_review: None,
         }
     }
 
@@ -160,6 +219,13 @@ impl Manifest {
         bytes.extend_from_slice(&body);
         bytes.extend_from_slice(payload);
         Ok(bytes)
+    }
+
+    /// Inspect signed bytes by the same validation used at installation.
+    /// The trusted Host supplies the pin independently of the input. This
+    /// neither installs the package nor authorizes starting it.
+    pub fn inspect<'a>(bytes: &'a [u8], source: Source<'_>) -> Result<(Self, &'a [u8]), String> {
+        Self::unpack(bytes, source)
     }
 
     pub(crate) fn unpack<'a>(
@@ -331,15 +397,22 @@ impl Core {
         self.plan(manifest, Phase::Launch)?;
         for dep in &manifest.dependencies {
             if dep.requirement == Requirement::Required && dep.phase == Phase::Launch {
-                self.live_provider(dep)?;
+                self.live_provider(dep, None)?;
             }
         }
         Ok(())
     }
 
-    fn live_provider(&self, dep: &Dependency) -> Result<Subject, String> {
+    fn live_provider(
+        &self,
+        dep: &Dependency,
+        selected: Option<&Subject>,
+    ) -> Result<Subject, String> {
         for id in dep.candidates() {
             if let Some(app) = self.running.get(id) {
+                if selected.is_some_and(|subject| subject != &app.subject) {
+                    continue;
+                }
                 if app
                     .manifest
                     .as_ref()
@@ -359,23 +432,45 @@ impl Core {
         ))
     }
 
+    fn declared_dependency(
+        &self,
+        caller: &Subject,
+        feature: Feature,
+    ) -> Result<&Dependency, String> {
+        let app = self
+            .running
+            .get(caller.app())
+            .filter(|r| r.subject == *caller)
+            .ok_or("foreign or retired generation")?;
+        app.manifest
+            .as_ref()
+            .and_then(|m| m.dependencies.iter().find(|d| d.feature == feature))
+            .ok_or_else(|| "undeclared dependency".into())
+    }
+
     pub fn resolve_dependency(
         &self,
         caller: &Subject,
         operation: Operation,
         version: u32,
     ) -> Result<Subject, String> {
-        let app = self
-            .running
-            .get(caller.app())
-            .filter(|r| r.subject == *caller)
-            .ok_or("foreign or retired generation")?;
-        let feature = Feature::new(operation, version);
-        let dep = app
-            .manifest
-            .as_ref()
-            .and_then(|m| m.dependencies.iter().find(|d| d.feature == feature))
-            .ok_or("undeclared dependency")?;
-        self.live_provider(dep)
+        let dep = self.declared_dependency(caller, Feature::new(operation, version))?;
+        self.live_provider(dep, None)
+    }
+
+    /// Resolve only the generation selected by the Host, without granting access.
+    ///
+    /// # Errors
+    /// Rejects stale subjects, undeclared candidates and unavailable contracts.
+    /// Never substitutes another provider or a newer generation of the same app.
+    pub fn resolve_selected_dependency(
+        &self,
+        caller: &Subject,
+        operation: Operation,
+        version: u32,
+        selected: &Subject,
+    ) -> Result<Subject, String> {
+        let dep = self.declared_dependency(caller, Feature::new(operation, version))?;
+        self.live_provider(dep, Some(selected))
     }
 }

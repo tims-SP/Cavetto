@@ -4,13 +4,27 @@ use super::{Health, InstallStore, Revision};
 use crate::{
     app::{self, AppError, AppInfo, Result},
     package::Manifest,
+    SignedReleaseIdentity,
 };
 use cavetto_install::{InstallError, Lease};
-use std::{io, path::Path, sync::Arc};
+use std::{
+    io,
+    path::Path,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
 
 pub(crate) struct AppLease {
     id: String,
+    mounted: Option<VerifiedMount>,
     _lock: Lease,
+}
+
+struct VerifiedMount {
+    release: SignedReleaseIdentity,
+    registered: AtomicBool,
 }
 
 fn busy() -> io::Error {
@@ -34,11 +48,7 @@ impl InstallStore {
     }
 
     fn runtime_lock_in(&self, app: &str, dir: &Path) -> io::Result<std::path::PathBuf> {
-        if self
-            .launched
-            .get(app)
-            .is_some_and(|lease| lease.strong_count() != 0)
-        {
+        if self.has_live_launch(app) {
             return Err(busy());
         }
         super::private_dir(dir)?;
@@ -102,25 +112,75 @@ impl InstallStore {
         release.verified_app(&dir, id, &record.publisher)
     }
 
+    pub(crate) fn has_live_launch(&self, app: &str) -> bool {
+        self.launched
+            .get(app)
+            .is_some_and(|lease| lease.strong_count() != 0)
+    }
+
     pub(crate) fn start_app(&mut self, app: &str) -> Result<(Arc<AppLease>, bool)> {
         let lock = acquire(&self.runtime_lock(app)?)?;
         let needs_confirmation = self.start_activation(app, true).map_err(AppError::Store)?;
+        Ok((self.remember_launch(app, lock, None), needs_confirmation))
+    }
+
+    pub(crate) fn start_verified_mount(
+        &mut self,
+        app: &str,
+        release: SignedReleaseIdentity,
+    ) -> Result<Arc<AppLease>> {
+        let (_, _, record) = self.installed(app).map_err(AppError::Store)?;
+        if record.disabled || record.health != Health::Stable || record.latest.signed_app() {
+            return Err(AppError::Invalid(
+                "expected an approved, stable mount installation",
+            ));
+        }
+        let lock = acquire(&self.runtime_lock(app)?)?;
+        let mounted = VerifiedMount {
+            release,
+            registered: AtomicBool::new(false),
+        };
+        Ok(self.remember_launch(app, lock, Some(mounted)))
+    }
+
+    fn remember_launch(
+        &mut self,
+        app: &str,
+        lock: Lease,
+        mounted: Option<VerifiedMount>,
+    ) -> Arc<AppLease> {
         let lease = Arc::new(AppLease {
             id: app.to_owned(),
+            mounted,
             _lock: lock,
         });
         self.launched.retain(|_, lease| lease.strong_count() > 0);
         self.launched.insert(app.to_owned(), Arc::downgrade(&lease));
-        Ok((lease, needs_confirmation))
+        lease
+    }
+
+    fn owns_launch(&self, lease: &Arc<AppLease>) -> bool {
+        self.launched
+            .get(&lease.id)
+            .and_then(|weak| weak.upgrade())
+            .is_some_and(|live| Arc::ptr_eq(&live, lease))
+    }
+
+    pub(crate) fn claim_verified_mount(
+        &self,
+        lease: &Arc<AppLease>,
+        subject: &crate::Subject,
+    ) -> bool {
+        self.owns_launch(lease)
+            && lease.id == subject.app()
+            && lease.mounted.as_ref().is_some_and(|mount| {
+                subject.signed_release.as_ref() == Some(&mount.release)
+                    && !mount.registered.swap(true, Ordering::Relaxed)
+            })
     }
 
     pub(crate) fn confirm_app(&mut self, lease: &Arc<AppLease>) -> Result<()> {
-        let own = self
-            .launched
-            .get(&lease.id)
-            .and_then(|weak| weak.upgrade())
-            .is_some_and(|live| Arc::ptr_eq(&live, lease));
-        if !own {
+        if !self.owns_launch(lease) {
             return Err(AppError::Invalid("foreign application launch"));
         }
         let (_, _, record) = self.installed(&lease.id).map_err(AppError::Store)?;

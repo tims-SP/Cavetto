@@ -328,7 +328,7 @@ export function InputOTP(props: InputOTPProps) {
       id={props.id}
       value={props.value}
       placeholder={props.placeholder || "000000"}
-      onInput={(v: string) => props.onChange?.(String(v).slice(0, props.maxLength || 6))}
+      onInput={(v: string) => props.onChange?.(Array.from(String(v)).slice(0, props.maxLength || 6).join(""))}
     />
   );
 }

@@ -1,6 +1,41 @@
 """Shared UIKit launch metadata for Cavetto's standalone Rune windows."""
 from pathlib import Path
 import plistlib
+from xml.parsers.expat import ExpatError
+
+
+MIN_IOS = "16.0"
+SCENE_DELEGATE = "RuneIosSceneDelegate"
+
+
+def check_launch(data: bytes, executable: str, identifier: str, *, device: bool) -> None:
+    """Match the single Rune window registered by the standalone product."""
+    try:
+        info = plistlib.loads(data)
+    except (plistlib.InvalidFileException, ExpatError, ValueError, TypeError) as exc:
+        raise ValueError("Invalid iOS Info.plist") from exc
+    expected = {
+        "CFBundleExecutable": executable,
+        "CFBundleIdentifier": identifier,
+        "CFBundlePackageType": "APPL",
+        "CFBundleSupportedPlatforms": ["iPhoneOS" if device else "iPhoneSimulator"],
+        "MinimumOSVersion": MIN_IOS,
+    }
+    if not isinstance(info, dict) or any(info.get(k) != v for k, v in expected.items()):
+        raise ValueError("Unexpected iOS launch identity or target")
+    if (info.get("LSRequiresIPhoneOS") is not True
+            or any(not isinstance(info.get(key), str) or not info[key].strip()
+                   for key in ("CFBundleVersion", "CFBundleShortVersionString"))):
+        raise ValueError("Missing iOS launch requirements or version")
+    scenes = info.get("UIApplicationSceneManifest")
+    if (not isinstance(scenes, dict) or scenes.get("UIApplicationSupportsMultipleScenes") is not False
+            or info.get("UIApplicationSupportsIndirectInputEvents") is not True):
+        raise ValueError("Unexpected iOS scene settings")
+    configs = scenes.get("UISceneConfigurations")
+    roles = configs.get("UIWindowSceneSessionRoleApplication") if isinstance(configs, dict) else None
+    if (not isinstance(roles, list) or len(roles) != 1 or not isinstance(roles[0], dict)
+            or roles[0].get("UISceneDelegateClassName") != SCENE_DELEGATE):
+        raise ValueError("Unexpected iOS scene delegate")
 
 
 def write_plist(app: Path, executable: str, identifier: str, name: str, display: str, *, device: bool) -> None:
@@ -18,7 +53,7 @@ def write_plist(app: Path, executable: str, identifier: str, name: str, display:
         "CFBundleVersion": "1",
         "CFBundleSupportedPlatforms": ["iPhoneOS" if device else "iPhoneSimulator"],
         "LSRequiresIPhoneOS": True,
-        "MinimumOSVersion": "16.0",
+        "MinimumOSVersion": MIN_IOS,
         "UIDeviceFamily": [1, 2],
         "UILaunchScreen": {},
         # Rune's standalone iOS entry registers this delegate before UIApplicationMain.
@@ -28,7 +63,7 @@ def write_plist(app: Path, executable: str, identifier: str, name: str, display:
             "UISceneConfigurations": {
                 "UIWindowSceneSessionRoleApplication": [{
                     "UISceneConfigurationName": "Default Configuration",
-                    "UISceneDelegateClassName": "RuneIosSceneDelegate",
+                    "UISceneDelegateClassName": SCENE_DELEGATE,
                 }],
             },
         },

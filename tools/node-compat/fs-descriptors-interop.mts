@@ -114,6 +114,32 @@ async function probeFiles(){
     });
     pairs.push([method,history]);
   }
+  {
+    const {once} = require("node:events");
+    const dir = "watch-signal";
+    fs.mkdirSync(dir);
+    const count = () => process.getActiveResourcesInfo().filter(type => type === "FSEventWrap").length;
+    const baseline = count();
+    const failures = [];
+    const invalid = [1, false, null, {}];
+    // One failed registration per available watcher slot.
+    for (let i = 0; i < 16; i++) {
+      try { fs.watch(dir, {signal: invalid[i % invalid.length]}).close(); }
+      catch (error) { failures.push([error.name, error.code, error.message, count() - baseline]); }
+    }
+    pairs.push(["watch.invalidSignal", failures]);
+    const watcher = fs.watch(dir, {signal: new AbortController().signal});
+    const active = count() - baseline;
+    const changed = once(watcher, "change");
+    fs.writeFileSync(dir + "/fresh", "ok");
+    const notification = await changed;
+    const closed = once(watcher, "close");
+    watcher.close();
+    await closed;
+    // The close event precedes disposal of the underlying handle.
+    await new Promise(resolve => setImmediate(() => setImmediate(resolve)));
+    pairs.push(["watch.afterInvalidSignal", active, notification, count() - baseline]);
+  }
   // Both transitions must retain the prototype's predicates and precise fields.
   const watched='watched.txt';
   await new Promise((resolve,reject)=>{
@@ -817,7 +843,7 @@ try{
   const ref=run(process.execPath,[probe],dir);
   await build({...config.base,outfile:probe,plugins:[config.app],stdin:{resolveDir:import.meta.dirname,contents:handoff+script}});
   const actual=run(resolve(executable),[join(import.meta.dirname,"dist/bootstrap.js"),probe,app],dir);
-  assert.ok(Array.isArray(ref)&&ref.length===263,JSON.stringify(ref));
+  assert.ok(Array.isArray(ref)&&ref.length===265,JSON.stringify(ref));
   assert.deepEqual(actual,ref);
   console.log(JSON.stringify({status:"PASS",cases:ref.length}));
 }finally{rmSync(dir,{recursive:true,force:true})}

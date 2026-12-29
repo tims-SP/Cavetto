@@ -2,9 +2,10 @@
 //! Bounded feed parsing and subscription state. Article descriptions are
 //! projected to plain text; links are never fetched during parsing.
 mod local;
+pub mod directory;
 pub use local::read_local_feed;
 
-use roxmltree::Node;
+use roxmltree::{ExpandedName, Node};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -238,6 +239,18 @@ pub struct Import {
 
 impl Import {
     pub fn preview(bytes: &[u8], cache: &Cache) -> Result<Self, String> {
+        let pending = Self::inspect(bytes, cache)?;
+        if pending.entries.is_empty() {
+            return Err(format!("No new HTTPS subscriptions · {} skipped (limit {MAX_SOURCES})", pending.skipped));
+        }
+        Ok(pending)
+    }
+
+    /// Parse a local preview, including a valid document with no new entries.
+    ///
+    /// # Errors
+    /// Rejects invalid XML, encoding, or a missing OPML body.
+    pub fn inspect(bytes: &[u8], cache: &Cache) -> Result<Self, String> {
         let data = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
         let doc = roxmltree::Document::parse_with_options(
             data,
@@ -294,12 +307,6 @@ impl Import {
                 .take(80)
                 .collect();
             pending.entries.insert(url, (title, folder));
-        }
-        if pending.entries.is_empty() {
-            return Err(format!(
-                "No new HTTPS subscriptions · {} skipped (limit {MAX_SOURCES})",
-                pending.skipped
-            ));
         }
         Ok(pending)
     }
@@ -407,38 +414,48 @@ fn read_data(source: &str, bytes: &[u8]) -> Result<(String, Vec<RawArticle>), St
         )
         .map_err(|e| e.to_string())?;
         let root = doc.root_element();
-        let atom = root.tag_name().name() == "feed";
+        const ATOM: &str = "http://www.w3.org/2005/Atom";
+        const ENCODED: ExpandedName<'static, 'static> =
+            ExpandedName::from_static("http://purl.org/rss/1.0/modules/content/", "encoded");
+        // Match expanded names so media:content cannot shadow article text.
+        // Legacy Atom feeds without a namespace use unqualified fields.
+        let namespace = root.tag_name().namespace();
+        let atom = match (namespace, root.tag_name().name()) {
+            (None | Some(ATOM), "feed") => true,
+            (None, "rss") => false,
+            _ => return Err("Expected RSS, Atom or JSON Feed".into()),
+        };
+        let field = |name: &'static str| match namespace {
+            Some(uri) => ExpandedName::from((uri, name)),
+            None => ExpandedName::from(name),
+        };
+        fn child<'a>(node: Node<'a, 'a>, name: ExpandedName<'_, '_>) -> Option<Node<'a, 'a>> {
+            node.children().find(|n| n.tag_name() == name)
+        }
         let channel = if atom {
             root
-        } else if root.tag_name().name() == "rss" {
-            root.children()
-                .find(|n| n.has_tag_name("channel"))
-                .ok_or("Missing channel")?
         } else {
-            return Err("Expected RSS, Atom or JSON Feed".into());
+            child(root, field("channel")).ok_or("Missing channel")?
         };
-        fn child<'a>(node: Node<'a, 'a>, name: &str) -> Option<Node<'a, 'a>> {
-            node.children()
-                .find(|n| n.is_element() && n.tag_name().name() == name)
-        }
-        for item in channel
-            .children()
-            .filter(|n| n.tag_name().name() == if atom { "entry" } else { "item" })
-            .take(500)
-        {
-            let get = |name: &str| {
-                child(item, name)
+        let entry = field(if atom { "entry" } else { "item" });
+        let bodies = if atom {
+            [field("content"), field("summary")]
+        } else {
+            [ENCODED, field("description")]
+        };
+        for item in channel.children().filter(|n| n.tag_name() == entry).take(500) {
+            let get = |name| {
+                child(item, field(name))
                     .and_then(|v| v.text())
                     .unwrap_or("")
                     .trim()
             };
-            let link = child(item, "link")
+            let link = child(item, field("link"))
                 .and_then(|n| n.attribute("href"))
                 .unwrap_or_else(|| get("link"));
-            let body = ["encoded", "content", "description", "summary"]
-                .iter()
-                .find_map(|key| child(item, key));
-            let text = body
+            let text = bodies
+                .into_iter()
+                .filter_map(|name| child(item, name))
                 .map(|n| {
                     let raw = n
                         .descendants()
@@ -451,6 +468,7 @@ fn read_data(source: &str, bytes: &[u8]) -> Result<(String, Vec<RawArticle>), St
                         plain(&raw)
                     }
                 })
+                .find(|text| !text.trim().is_empty())
                 .unwrap_or_default();
             articles.push(RawArticle {
                 key: get(if atom { "id" } else { "guid" }).into(),
@@ -459,7 +477,7 @@ fn read_data(source: &str, bytes: &[u8]) -> Result<(String, Vec<RawArticle>), St
                 link: link.into(),
             });
         }
-        child(channel, "title")
+        child(channel, field("title"))
             .and_then(|n| n.text())
             .unwrap_or(source)
             .to_string()

@@ -14,6 +14,10 @@ use std::sync::Arc;
 
 mod commands;
 mod inject;
+#[cfg(any(target_os = "android", test))]
+mod window_start;
+#[cfg(target_os = "android")]
+pub(super) type WindowStart = window_start::WindowStart<Arc<dyn UiEventSink>>;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 mod shortcut;
 pub(super) use inject::{confirm_drawn_scroll, Pending};
@@ -134,6 +138,23 @@ fn forward(
 }
 
 impl UiBackendHost for RuneUiBackend {
+    #[cfg(target_os = "ios")]
+    fn has_ios_presenter(&self) -> bool { true }
+
+    #[cfg(target_os = "ios")]
+    fn request_ios_presenter(&self, generation:u64, revision:u64,
+        live:Arc<dyn Fn()->bool+Send+Sync>, cancel:Arc<dyn Fn()+Send+Sync>,
+        action:Box<dyn FnOnce(Result<*mut std::ffi::c_void,String>)+Send>) -> Result<(),String> {
+        let window=self.window.lock().clone().ok_or("no live iOS Rune window")?;
+        window.update_if(move |view,_| {
+            if view.generation!=generation || view.scene.revision()!=revision {
+                action(Err("retired iOS window publication".into()));
+            } else {view.ios_anchor.with_presenter(live,cancel,action);}
+            false
+        });
+        Ok(())
+    }
+
     fn identity(&self) -> UiBackendIdentity {
         UiBackendIdentity {
             backend_id: "rune".into(),
@@ -192,10 +213,13 @@ impl UiBackendHost for RuneUiBackend {
         // trial confirmation, and the installation lease destructors.
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         rune::orderly_exit();
+        #[cfg(target_os = "android")]
+        let startup = Arc::new(WindowStart::new(Arc::clone(&sink)));
         let state = RuneView::new(shared.clone(), sink);
         #[cfg(target_os = "android")]
         let state = RuneView {
             _wake_lease: Some(WakeLease(wake.clone())),
+            window_start: std::cell::Cell::new(Some(Arc::clone(&startup))),
             ..state
         };
         let mut options = AppSpec::without_init(spec.title, size, view);
@@ -238,21 +262,35 @@ impl UiBackendHost for RuneUiBackend {
             Ok(waker) => {
                 let result = app.try_run();
                 #[cfg(target_os = "android")]
-                if result.is_ok() {
-                    // RuneActivity owns the view and WakeLease from now on.
+                {
+                    if result.is_ok() {
+                        // RuneActivity owns the view and WakeLease from now on.
+                        drop(waker);
+                        return Ok(());
+                    }
+                    // The failed registration only owns this App's wake
+                    // channel. Let its forwarder exit without joining on UI.
+                    wake.close();
                     drop(waker);
-                    return Ok(());
+                    result
                 }
-                wake.close();
-                result.and(
-                    waker
-                        .join()
-                        .map_err(|_| "UI wake thread stopped".to_string()),
-                )
+                #[cfg(not(target_os = "android"))]
+                {
+                    wake.close();
+                    result.and(
+                        waker
+                            .join()
+                            .map_err(|_| "UI wake thread stopped".to_string()),
+                    )
+                }
             }
             Err(err) => Err(format!("cannot start UI wake thread: {err}")),
         };
         self.window.lock().take();
+        #[cfg(target_os = "android")]
+        if let Err(error) = &result {
+            startup.finish(|sink| sink.window_start_finished(Err(error.clone())));
+        }
         result
     }
 }

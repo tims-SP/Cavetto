@@ -201,7 +201,16 @@ async function gather(data,o){
  if(typeof data==='string'||ArrayBuffer.isView(data))return toBytes(data,o);
  if(!data||!(data[Symbol.asyncIterator]||data[Symbol.iterator]))throw Object.assign(TypeError('invalid file data'),{code:'ERR_INVALID_ARG_TYPE'});
  const chunks=[];let length=0;
- for await(const chunk of data){abort(signal);if(typeof chunk!=='string'&&!ArrayBuffer.isView(chunk))throw Object.assign(TypeError('invalid file chunk'),{code:'ERR_INVALID_ARG_TYPE'});const b=toBytes(chunk,o);length+=b.length;if(length>8*1024*1024)throw Object.assign(Error('file budget'),{code:'EFBIG'});chunks.push(b)}
+ for await(const chunk of data){
+   abort(signal);
+   const text=typeof chunk==='string';
+   if(!text&&!ArrayBuffer.isView(chunk))throw Object.assign(TypeError('invalid file chunk'),{code:'ERR_INVALID_ARG_TYPE'});
+   const b=toBytes(chunk,o);
+   length+=b.length;
+   if(length>8*1024*1024)throw Object.assign(Error('file budget'),{code:'EFBIG'});
+   // toBytes aliases views. Snapshot their exact bytes before the next yield can refill them.
+   chunks.push(text?b:Buffer.from(b));
+ }
  abort(signal);return Buffer.concat(chunks,length);
 }
 

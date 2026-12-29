@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { alive, launchProject, projectLock, readInfo, verifyPreviewBinding } from "../project-dev.mjs";
+import { alive, launchProject, projectLock, readInfo, retainReady, verifyPreviewBinding } from "../project-dev.mjs";
 import { checkWebBinding, checkWebImports, generatedImports } from "../web-abi.mjs";
 
 test("Runtime imports must bind exactly the functions exposed by the paired Rune host", () => {
@@ -104,6 +104,17 @@ test("the next builder can recover a dead process's lock but cannot erase a malf
   writeFileSync(file, '{"pid":0}');
   await assert.rejects(projectLock(root, "build-debug", 0), /Invalid project lock/);
   assert.equal(readFileSync(file, "utf8"), '{"pid":0}');
+});
+
+test("project exit preserves a recreated ready file from the same session", t => {
+  const file = path.join(project(t), "native-runtime-ready.json");
+  const bytes = JSON.stringify({ schema: "cavetto-runtime-ready/v1", pid: process.pid, session_id: "app" });
+  writeFileSync(file, bytes);
+  const retire = retainReady(file, "app", process.pid);
+  renameSync(file, file + ".old");
+  writeFileSync(file, bytes);
+  retire();
+  assert.equal(readFileSync(file, "utf8"), bytes);
 });
 
 test("ready descriptors require a process and session, malformed contents stay private", t => {

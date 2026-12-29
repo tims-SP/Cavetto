@@ -171,7 +171,21 @@ export function projectPicker(appId, request, wake, lifetime) {
       }
       const chosen = await confirmRecipient(appId, signal);
       if (!chosen.file) return {ok:false, code:chosen.code};
-      const result = await readLocalFeed(chosen.file);
+      const reading = AbortSignal.any([signal, AbortSignal.timeout(6500)]);
+      let onAbort;
+      let result;
+      try {
+        const expired = new Promise(resolve => {
+          onAbort = () => resolve({ok:false, code:"TIMEOUT"});
+          if (reading.aborted) onAbort();
+          else reading.addEventListener("abort", onAbort, {once:true});
+        });
+        // File reads cannot be cancelled. A late read must not finish admission.
+        result = await Promise.race([expired, readLocalFeed(chosen.file)]);
+        if (reading.aborted) return {ok:false, code:"TIMEOUT"};
+      } finally {
+        reading.removeEventListener("abort", onAbort);
+      }
       if (!result.ok) return result;
       const confirmed = await call("finish", result.text);
       cancel = false;

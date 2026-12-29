@@ -116,6 +116,14 @@ fn index_bounds(rt: &Runtime<RuneView>) {
 }
 
 fn drive(rt: &mut Runtime<RuneView>, params: Value) -> Result<UiDispatchResult, String> {
+    drive_with_sink(rt, params, None)
+}
+
+fn drive_with_sink(
+    rt: &mut Runtime<RuneView>,
+    params: Value,
+    sink: Option<Arc<dyn UiEventSink>>,
+) -> Result<UiDispatchResult, String> {
     let (reply, rx) = mpsc::channel();
     let req: UiInputRequest = serde_json::from_value(params).unwrap();
     rt.update(move |view, tx| {
@@ -128,6 +136,7 @@ fn drive(rt: &mut Runtime<RuneView>, params: Value) -> Result<UiDispatchResult, 
                 ),
                 req,
                 generation: 1,
+                sink,
                 reply,
             },
         )
@@ -141,6 +150,25 @@ fn drive(rt: &mut Runtime<RuneView>, params: Value) -> Result<UiDispatchResult, 
     }
     rt.frame(0.);
     rx.try_recv().expect("input must resolve")
+}
+
+#[test]
+fn input_sink_gets_only_its_own_accepted_batch() {
+    let (mut rt, shared) = fixture(false);
+    let save = Arc::new(Sink::default());
+    let retry = Arc::new(Sink::default());
+    let click = json!({"targetId":"focus","action":"click"});
+    let first = drive_with_sink(&mut rt, click.clone(), Some(save.clone())).unwrap();
+    let second = drive_with_sink(&mut rt, click.clone(), Some(retry.clone())).unwrap();
+    let ordinary = drive(&mut rt, click).unwrap();
+
+    for (dispatch, sink) in [(first, save), (second, retry), (ordinary, shared)] {
+        assert_eq!(dispatch.js_replies.len(), 1);
+        assert_eq!(dispatch.js_replies[0].try_recv().unwrap(), Ok(()));
+        let events = sink.events.lock();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event_type, "click");
+    }
 }
 
 #[test]
@@ -266,6 +294,7 @@ fn expired_inputs_cannot_move_or_focus_a_future_frame() {
         let job = UiInputJob {
             req: serde_json::from_value(value).unwrap(),
             permit: permit.clone(),
+            sink: None,
             reply,
             generation: 1,
         };
@@ -309,6 +338,7 @@ fn polls_before_layout_cannot_consume_the_focus_confirmation() {
         req: serde_json::from_value(json!({"targetId":"draft","action":"type","value":"first"}))
             .unwrap(),
         permit: UiInputPermit::until(Instant::now() + Duration::from_secs(15)),
+        sink: None,
         reply,
         generation: 1,
     };
@@ -423,6 +453,7 @@ fn scroll_confirmation_requires_one_draw_and_no_extra_poll_or_activation() {
                         ),
                         req,
                         generation: 1,
+                        sink: None,
                         reply,
                     },
                 );

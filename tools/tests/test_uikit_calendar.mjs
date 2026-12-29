@@ -1,6 +1,9 @@
 // Solid component tests against the shared Scene in a VM. Real focus and rendered
 // pixels are checked separately by tools/e2e/run-project-calendar.py.
 import assert from "node:assert/strict";
+import vm from "node:vm";
+import { build } from "esbuild";
+import { buildDefines, solidPlugin } from "../app-build.mjs";
 import { render as mount } from "./uikit_scene.mjs";
 
 function render(control, props, clock) {
@@ -80,4 +83,120 @@ class LocalClock extends Date {
   assert.equal(bars[0].h, 61);
   assert.equal(bars[1].h, 122);
 }
+{
+  const dates = [];
+  const { node, click } = render("Calendar", {
+    mode: "range", year: 2024, month: 2,
+    isDateDisabled: date => date.day === 27,
+    onRangeChange: range => dates.push(range),
+  });
+  assert.equal(node("date-day-27").attrs.disabled, true);
+  click("date-day-27");
+  click("date-day-26");
+  assert.equal(node("date-day-26").attrs.selected, true);
+  click("date-day-29");
+  assert.equal(dates.length, 0, "A range may not cross a disabled date");
+  assert(node("date-range-unavailable"));
+  click("date-day-25");
+  assert.equal(JSON.stringify(dates), JSON.stringify([{
+    start: { year: 2024, month: 2, day: 25 }, end: { year: 2024, month: 2, day: 26 },
+  }]));
+  assert.equal(node("date-day-25").attrs.selected, true);
+  assert.equal(node("date-day-26").attrs.selected, true);
+  assert(!node("date-day-29").attrs.selected);
+  assert(!node("date-range-unavailable"));
+}
+{
+  const dates = [];
+  const { node, click, dispatch } = render("DatePicker", {
+    mode: "range", range: null, onRangeChange: range => dates.push(range),
+  }, LocalClock);
+  click("date");
+  click("date-calendar-day-29");
+  click("date-calendar-next");
+  click("date-cancel");
+  assert.equal(dates.length, 0);
+  assert(!node("date-dialog"));
+  assert.equal(node("date").attrs.label, "Pick a date range");
+
+  click("date");
+  assert.equal(node("date-calendar-day-29").attrs.name, "2024-02-29");
+  click("date-calendar-day-29");
+  assert(dispatch("date-dialog", "dismiss"));
+  assert.equal(dates.length, 0);
+  assert(!node("date-dialog"));
+  click("date");
+  assert(!node("date-calendar-day-29").attrs.selected);
+  click("date-calendar-day-29");
+  click("date-calendar-next");
+  click("date-calendar-day-1");
+  assert.equal(JSON.stringify(dates), JSON.stringify([{
+    start: { year: 2024, month: 2, day: 29 }, end: { year: 2024, month: 3, day: 1 },
+  }]));
+  assert.equal(node("date").attrs.label, "Pick a date range", "Parent did not accept the controlled update");
+  assert(!node("date-dialog"));
+}
+{
+  const { node, click } = render("DatePicker", {
+    mode: "range",
+    defaultRange: { start: { year: 9999, month: 12, day: 30 }, end: { year: 9999, month: 12, day: 31 } },
+  });
+  click("date");
+  assert(node("date-calendar-next").attrs.disabled);
+  assert.equal(node("date-calendar-day-30").attrs.autoFocus, true);
+  assert(!node("date-calendar-day-31").attrs.autoFocus);
+  click("date-calendar-day-31");
+  click("date-calendar-day-31");
+  assert.equal(node("date").attrs.label, "9999-12-31 – 9999-12-31");
+  assert(!node("date-dialog"));
+}
+{
+  const { node } = render("DatePicker", { mode: "range", range: null });
+  assert.equal(node("date").attrs.disabled, true);
+}
+
+// Mount the SDK component with a real Solid owner that can replace its controlled
+// range while the date dialog is open.
+{
+  const source = [
+    'import { createSignal } from "solid-js";',
+    'import { mount } from "./packages/cavetto-sdk/src/index.ts";',
+    'import { DatePicker } from "./packages/ui-kit/solid/index.js";',
+    'import { findById, getRoot } from "./shared/scene.js";',
+    'import { createComponent } from "./renderers/solid.ts";',
+    'const day = day => ({ year: 2024, month: 2, day });',
+    'globalThis.node = id => findById(getRoot(), id);',
+    'mount(() => {',
+    '  const [range, setRange] = createSignal({ start: day(6), end: day(8) });',
+    '  globalThis.replaceRange = () => setRange({ start: day(10), end: day(12) });',
+    '  return createComponent(DatePicker, { id: "controlled", mode: "range", get range() { return range(); }, onRangeChange: setRange });',
+    '});',
+  ].join("\n");
+  const { outputFiles: [bundle] } = await build({
+    stdin: { contents: source, loader: "tsx", sourcefile: "calendar-range-test.tsx", resolveDir: process.cwd() },
+    bundle: true, write: false, format: "iife", platform: "browser",
+    conditions: ["browser", "module"], plugins: [solidPlugin(true)], define: buildDefines(true),
+  });
+  const context = vm.createContext({ console, performance, queueMicrotask, setTimeout, clearTimeout });
+  new vm.Script(bundle.text).runInContext(context);
+  context.__cavettoTick();
+  const click = id => {
+    assert(context.node(id));
+    assert(context.__cavettoDispatchEvent({ publicId: id, eventType: "click" }));
+    context.__cavettoTick();
+  };
+  click("controlled");
+  click("controlled-calendar-day-28");
+  context.replaceRange();
+  context.__cavettoTick();
+  assert.equal(context.node("controlled").attrs.label, "2024-02-10 – 2024-02-12");
+  assert(context.node("controlled-calendar-day-11").attrs.selected);
+  assert(!context.node("controlled-calendar-day-28").attrs.selected, "External update retired the old anchor");
+  click("controlled-calendar-day-7");
+  assert(context.node("controlled-dialog"), "A new start does not commit the range");
+  click("controlled-calendar-day-9");
+  assert.equal(context.node("controlled").attrs.label, "2024-02-07 – 2024-02-09");
+  assert(!context.node("controlled-dialog"));
+}
+
 console.log("UI_KIT_CALENDAR_CIVIL_DATE_OK");

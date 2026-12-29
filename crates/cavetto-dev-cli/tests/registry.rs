@@ -1,6 +1,6 @@
 //! Real CLI processes using a loopback TCP listener, independently generated
 //! publisher keys and isolated user profiles. No JavaScript or GUI is run.
-use cavetto_core::{app, Core};
+use cavetto_core::{app, execution::SourceGeneration, Core};
 use cavetto_install::sha256;
 use reqwest::blocking::Client;
 use serde_json::{json, Value};
@@ -68,10 +68,29 @@ fn setup(root: &Path) {
 }
 
 fn package(root: &Path, version: u64, label: &str, secret: &str) -> Vec<u8> {
+    package_for(root, ID, version, label, secret)
+}
+
+fn package_for(root: &Path, id: &str, version: u64, label: &str, secret: &str) -> Vec<u8> {
+    signed_for(root, id, version, label, secret, &["storage.app"])
+}
+
+fn signed(root: &Path, version: u64, label: &str, secret: &str, capabilities: &[&str]) -> Vec<u8> {
+    signed_for(root, ID, version, label, secret, capabilities)
+}
+
+fn signed_for(
+    root: &Path,
+    id: &str,
+    version: u64,
+    label: &str,
+    secret: &str,
+    capabilities: &[&str],
+) -> Vec<u8> {
     let source = format!("throw new Error('catalog must not evaluate {label}')");
     let digest = sha256(source.as_bytes());
     let manifest = json!({
-        "artifact_id":ID, "version":version, "name":"Notes", "capabilities":["storage.app"],
+        "artifact_id":id, "version":version, "name":"Notes", "capabilities":capabilities,
         "build_profile":"release", "artifact_format":"source_js", "framework":"solid",
         "artifact_digest":digest, "code_revision":format!("rev-{}", &digest[..12]),
         "sourcemap_file":null, "sourcemap_digest":null, "modules":[]
@@ -318,20 +337,186 @@ fn trusted_publish_discover_download_install_and_recover_across_service_restart(
         1
     );
     assert_eq!(data(server.install("2", PUBLIC)), receipt);
-    {
+    let installation = {
         let mut core = Core::open_apps(&profile).unwrap();
         let trial = core.begin_trusted_app(ID).unwrap();
         core.confirm_app(&trial).unwrap();
-    }
-    rejected(server.install("1", PUBLIC));
+        let (_owner, api) = SourceGeneration::prepare_installed(&trial).unwrap();
+        api.invoke(
+            "storage.app",
+            "set",
+            &json!({"key":"draft","value":"v2 draft"}),
+        )
+        .unwrap();
+        trial.installation.clone()
+    };
+    let downgrade = server.install("1", PUBLIC);
+    assert!(String::from_utf8_lossy(&downgrade.stderr).contains("version downgrade"));
+    rejected(downgrade);
+    let mut core = Core::open_apps(&profile).unwrap();
+    let current = core.begin_trusted_app(ID).unwrap();
+    assert_eq!(current.installation, installation);
+    assert_eq!(current.info.version, 2);
+    assert_eq!(current.info.digest, sha256(&second));
+    assert!(!current.needs_confirmation);
+    let (_owner, api) = SourceGeneration::prepare_installed(&current).unwrap();
     assert_eq!(
-        Core::open_apps(&profile)
-            .unwrap()
-            .trusted_app_info(ID)
-            .unwrap()
-            .version,
-        2
+        api.invoke("storage.app", "get", &json!({"key":"draft"}))
+            .unwrap()["value"],
+        "v2 draft"
     );
+    server.stop();
+}
+
+fn publish_error(output: Output, code: &str, status: u16, hint: &str) {
+    assert_eq!(output.status.code(), Some(1));
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.starts_with(&format!("cavetto-dev error: REGISTRY_PUBLISH_{code}: ")));
+    assert!(error.contains(&format!("HTTP {status}")) && error.contains(hint));
+    assert!(!error.contains("Check access and try again"));
+    for private in ["private-", "127.0.0.1", "Bearer ", ".token", ".cavetto"] {
+        assert!(!error.contains(private));
+    }
+    rejected(output);
+}
+
+#[cfg(unix)]
+#[test]
+fn publish_retry_after_directory_sync_failure_recovers_one_signed_object() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let work = tempdir().unwrap();
+    let root = work.path();
+    setup(root);
+    let original = package(root, 1, "original.cavetto", "sign.pk8");
+    let changed = package(root, 1, "changed.cavetto", "sign.pk8");
+    let server = Server::new(root);
+    let objects = root.join("store/objects");
+    let path = objects.join(format!("app-{ID}-v1.cavetto"));
+    // Allow creation and rename, but deny opening the directory for sync_all.
+    let permissions = fs::metadata(&objects).unwrap().permissions();
+    fs::set_permissions(&objects, fs::Permissions::from_mode(0o300)).unwrap();
+    if fs::File::open(&objects).is_ok() {
+        fs::set_permissions(&objects, permissions).unwrap();
+        eprintln!("directory permissions bypassed; run as an unprivileged user");
+        return;
+    }
+    let first = server.upload(1, original.clone());
+    let persisted = fs::read(&path);
+    let metadata = fs::metadata(&path);
+    let retry = server.upload(1, original.clone());
+    fs::set_permissions(&objects, permissions).unwrap();
+    assert_eq!((first, retry), (500, 500));
+    assert_eq!(persisted.unwrap(), original);
+    let inode = metadata.unwrap().ino();
+    assert_eq!(fs::metadata(&path).unwrap().ino(), inode);
+    let list = |service: &Server| data(service.call("list", READ, &[]))["applications"].clone();
+    assert_eq!(list(&server), json!([]));
+
+    // A separate recipient has only a read credential and an independent
+    // publisher pin. Even a complete file must not leak before reconciliation.
+    let recipient = tempdir().unwrap();
+    let reader = recipient.path();
+    for name in [READ, PUBLIC] {
+        fs::copy(root.join(name), reader.join(name)).unwrap();
+    }
+    let download = |service: &Server, out: &str| {
+        command(reader)
+            .args(["registry", "download", "--url", &service.url])
+            .args(["--token-file", READ, "--id", ID, "--version", "1"])
+            .args(["--public", PUBLIC, "--out", out])
+            .output()
+            .unwrap()
+    };
+    let recovered = "recovered.cavetto";
+    rejected(download(&server, recovered));
+    assert!(!reader.join(recovered).try_exists().unwrap());
+
+    assert_eq!(server.upload(1, original.clone()), 200);
+    let receipt = data(download(&server, recovered));
+    assert_eq!(receipt["digest"], sha256(&original));
+    assert_eq!(server.upload(1, changed), 409);
+    let entries = list(&server);
+    assert_eq!(entries.as_array().unwrap().len(), 1);
+    assert_eq!(entries[0]["digest"], sha256(&original));
+    server.stop();
+
+    let reopened = Server::new(root);
+    assert_eq!(list(&reopened), entries);
+    assert_eq!(fs::read_dir(&objects).unwrap().count(), 1);
+    assert_eq!(fs::metadata(&path).unwrap().ino(), inode);
+    assert_eq!(fs::read(&path).unwrap(), original);
+    let restarted = "restarted.cavetto";
+    assert_eq!(data(download(&reopened, restarted)), receipt);
+    reopened.stop();
+
+    // With the listener gone, verify both files from the recipient's disk.
+    for name in [recovered, restarted] {
+        let verified = command(reader)
+            .args(["package", "verify", "--package", name, "--public", PUBLIC])
+            .output()
+            .unwrap();
+        assert_eq!(data(verified), receipt);
+        assert_eq!(fs::read(reader.join(name)).unwrap(), original);
+    }
+}
+
+#[test]
+fn publish_conflict_preserves_the_signed_release_across_restart() {
+    let work = tempdir().unwrap();
+    let root = work.path();
+    setup(root);
+    let original = package(root, 1, "original.cavetto", "sign.pk8");
+    package(root, 1, "changed.cavetto", "sign.pk8");
+    let server = Server::new(root);
+    let first = ["--package", "original.cavetto", "--public", PUBLIC];
+    let changed = ["--package", "changed.cavetto", "--public", PUBLIC];
+    let info = data(server.call("publish", PUBLISH, &first));
+    publish_error(
+        server.call("publish", PUBLISH, &changed),
+        "CONFLICT",
+        409,
+        "higher version",
+    );
+    // Never disclose a conflict to a caller without publication rights.
+    publish_error(
+        server.call("publish", READ, &changed),
+        "DENIED",
+        401,
+        "publish token",
+    );
+    // A valid publisher credential alone cannot admit an unregistered ID.
+    package_for(root, "org.example.other", 1, "unlisted.cavetto", "sign.pk8");
+    let unlisted = ["--package", "unlisted.cavetto", "--public", PUBLIC];
+    publish_error(
+        server.call("publish", PUBLISH, &unlisted),
+        "DENIED",
+        403,
+        "operator",
+    );
+    server.stop();
+
+    // Read back before retrying: a fresh upload could hide a missing object.
+    let server = Server::new(root);
+    let get = [
+        "--id",
+        ID,
+        "--version",
+        "1",
+        "--public",
+        PUBLIC,
+        "--out",
+        "saved.cavetto",
+    ];
+    assert_eq!(data(server.call("download", READ, &get)), info);
+    assert_eq!(fs::read(root.join("saved.cavetto")).unwrap(), original);
+    assert_eq!(data(server.call("publish", PUBLISH, &first)), info);
+    let listing = data(server.call("list", READ, &[]));
+    assert_eq!(listing["applications"], json!([info]));
+
+    package(root, 2, "updated.cavetto", "sign.pk8");
+    let update = ["--package", "updated.cavetto", "--public", PUBLIC];
+    assert_eq!(data(server.call("publish", PUBLISH, &update))["version"], 2);
     server.stop();
 }
 
@@ -478,6 +663,33 @@ fn untrusted_response(root: &Path, args: &[&str], headers: &str, bytes: &[u8]) -
         drop(socket);
         request.join().unwrap()
     })
+}
+
+#[test]
+fn publish_rejections_discard_private_response_details() {
+    let work = tempdir().unwrap();
+    let root = work.path();
+    setup(root);
+    package(root, 1, "private-app.cavetto", "sign.pk8");
+    let args = [
+        "publish",
+        "--package",
+        "private-app.cavetto",
+        "--public",
+        PUBLIC,
+    ];
+    for (status, code, hint) in [
+        (409, "CONFLICT", "higher version"),
+        (401, "DENIED", "publish token"),
+        (403, "DENIED", "operator"),
+        (422, "REJECTED", "rejected"),
+    ] {
+        let headers = format!(
+            "HTTP/1.1 {status} private-msg\r\nX: private-header\r\nContent-Length: 12\r\n\r\n"
+        );
+        let output = untrusted_response(root, &args, &headers, b"private-body");
+        publish_error(output, code, status, hint);
+    }
 }
 
 #[test]
@@ -767,5 +979,351 @@ fn shutdown_preserves_byte_identical_replacements_of_both_publications() {
     assert!(wait_exit(&mut server.child));
     for (path, owner) in replacements {
         assert_eq!(Handle::from_path(path).unwrap(), owner);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn shutdown_preserves_recreated_publication_and_retires_only_its_peer() {
+    use same_file::Handle;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    for (recreated, owned) in [
+        ("ready.json", "desktop.access"),
+        ("desktop.access", "ready.json"),
+    ] {
+        for identical in [true, false] {
+            let work = tempdir().unwrap();
+            let root = work.path();
+            setup(root);
+            let mut server = Server::start(root, &["--desktop-access", "desktop.access"]);
+            let path = root.join(recreated);
+            let mut bytes = fs::read(&path).unwrap();
+            if !identical {
+                bytes.fill(b'!');
+            }
+            // Unlike an atomic replacement, unlink first. Only the listener
+            // should hold the old file open while the name is vacant.
+            fs::remove_file(&path).unwrap();
+            let mut replacement = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&path)
+                .unwrap();
+            replacement.write_all(&bytes).unwrap();
+            let owner = Handle::from_file(replacement).unwrap();
+            assert!(root.join(owned).is_file());
+            assert!(Command::new("kill")
+                .args(["-TERM", &server.child.id().to_string()])
+                .status()
+                .unwrap()
+                .success());
+            assert!(wait_exit(&mut server.child));
+            assert!(!root.join(owned).try_exists().unwrap());
+            assert_eq!(Handle::from_path(&path).unwrap(), owner);
+            // Do not print invitation bytes on failure.
+            assert!(fs::read(&path).unwrap() == bytes);
+        }
+    }
+}
+
+// Like the desktop manager test, model only first-frame acknowledgement.
+// Real CLI processes install the signed bytes. No SDK code or provider action runs.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires isolated X11, D-Bus notifications and gateway/linux-notifications"]
+fn signed_update_consent() {
+    use app::AccessChange::Restore;
+    use cavetto_core::execution::SourceGeneration;
+
+    for registry in [true, false] {
+        let work = tempdir().unwrap();
+        let root = work.path();
+        setup(root);
+        let server = registry.then(|| Server::new(root));
+        let both = ["notifications", "clipboard"];
+        for (version, capabilities) in [
+            (1, &[][..]),
+            (2, &both[..]),
+            (3, &both[..]),
+            (4, &both[..1]),
+            (5, &both[..]),
+        ] {
+            let file = version.to_string();
+            let bytes = signed(root, version, &file, "sign.pk8", capabilities);
+            if let Some(server) = &server {
+                assert_eq!(server.upload(version, bytes), 201);
+            }
+        }
+        let install = |version: &str, key: &str| {
+            if let Some(server) = &server {
+                server.install(version, key)
+            } else {
+                command(root)
+                    .args([
+                        "package",
+                        "install",
+                        "--package",
+                        version,
+                        "--public",
+                        key,
+                        "--data-dir",
+                        "user",
+                    ])
+                    .output()
+                    .unwrap()
+            }
+        };
+        let profile = root.join("user");
+        let open = || Core::open_apps(&profile).unwrap();
+        let confirm = || {
+            let mut core = open();
+            let app = core.begin_trusted_app(ID).unwrap();
+            assert!(app.needs_confirmation);
+            core.confirm_app(&app).unwrap();
+            app.installation.clone()
+        };
+        let update = |version| {
+            data(install(version, PUBLIC));
+            confirm()
+        };
+        let state =
+            |cap| serde_json::to_value(open().review_app_access(ID, cap).unwrap().state()).unwrap();
+        let allow = |cap| {
+            let mut core = open();
+            let review = core.review_app_access(ID, cap).unwrap();
+            assert_eq!(review.change(), Some(Restore));
+            core.apply_app_access(review, Restore).unwrap();
+        };
+        let decisions = || {
+            let app = open().begin_trusted_app(ID).unwrap();
+            let (owner, _) = SourceGeneration::prepare_installed(&app).unwrap();
+            both.map(|cap| owner.gateway().permissions().decision_time(cap).unwrap())
+        };
+
+        let installation = update("1");
+        assert_eq!(update("2"), installation);
+        assert_eq!(
+            both.map(state),
+            [json!("not_requested"), json!("not_requested")]
+        );
+        for cap in both {
+            allow(cap);
+        }
+        let saved = decisions();
+        open().rollback(ID).unwrap();
+        // Inspection, a wrong pin, a busy VM and a failed storage snapshot
+        // must leave both decisions intact even though v1 omits them.
+        data(
+            command(root)
+                .args(["package", "verify", "--package", "2", "--public", PUBLIC])
+                .output()
+                .unwrap(),
+        );
+        rejected(install("2", "other.pub"));
+        open().set_app_enabled(ID, false).unwrap();
+        rejected(install("2", PUBLIC));
+        open().set_app_enabled(ID, true).unwrap();
+        let app = open().begin_trusted_app(ID).unwrap();
+        rejected(install("2", PUBLIC));
+        let large = app.sandbox_dir.join("large.bin");
+        let (owner, _) = SourceGeneration::prepare_installed(&app).unwrap();
+        drop(app);
+        // The installation is idle, but another authority lease is still live.
+        rejected(install("2", PUBLIC));
+        drop(owner);
+        fs::File::create(&large)
+            .unwrap()
+            .set_len((32 << 20) + 1)
+            .unwrap();
+        rejected(install("2", PUBLIC));
+        fs::remove_file(large).unwrap();
+        assert_eq!(decisions(), saved);
+        assert_eq!(update("2"), installation);
+        assert_eq!(
+            both.map(state),
+            [json!("denied"), json!("denied")],
+            "registry={registry}"
+        );
+
+        allow("notifications");
+        let choices = decisions();
+        assert_eq!(update("3"), installation);
+        assert_eq!(decisions(), choices);
+        assert_eq!(state("notifications"), "granted");
+        assert_eq!(state("clipboard"), "denied");
+        allow("clipboard");
+        data(install("4", PUBLIC));
+        let pending = open().install_status(ID).unwrap().unwrap();
+        assert!(pending.needs_confirmation);
+        rejected(install("5", PUBLIC));
+        assert_eq!(open().install_status(ID).unwrap().unwrap(), pending);
+        assert_eq!(confirm(), installation);
+        assert_eq!(update("5"), installation);
+        assert_eq!(state("notifications"), "granted");
+        assert_eq!(state("clipboard"), "denied");
+    }
+}
+
+// Real local CLI and registry processes install the signed bytes. Support and
+// decisions below are synthetic; no desktop service or SDK code is invoked.
+#[test]
+fn signed_update_consent_with_synthetic_support() {
+    use cavetto_core::execution::SourceGeneration;
+
+    for registry in [true, false] {
+        let work = tempdir().unwrap();
+        let root = work.path();
+        setup(root);
+        let server = registry.then(|| Server::new(root));
+        let both = ["notifications", "clipboard"];
+        for (version, capabilities) in [
+            (1, &[][..]),
+            (2, &both[..]),
+            (3, &both[..]),
+            (4, &both[..1]),
+            (5, &both[..]),
+        ] {
+            let file = version.to_string();
+            let bytes = signed(root, version, &file, "sign.pk8", capabilities);
+            if let Some(server) = &server {
+                assert_eq!(server.upload(version, bytes), 201);
+            }
+        }
+        let install = |version: &str, key: &str| {
+            if let Some(server) = &server {
+                server.install(version, key)
+            } else {
+                command(root)
+                    .args([
+                        "package",
+                        "install",
+                        "--package",
+                        version,
+                        "--public",
+                        key,
+                        "--data-dir",
+                        "user",
+                    ])
+                    .output()
+                    .unwrap()
+            }
+        };
+        let profile = root.join("user");
+        let open = || Core::open_apps(&profile).unwrap();
+        let confirm = || {
+            let mut core = open();
+            let app = core.begin_trusted_app(ID).unwrap();
+            assert!(app.needs_confirmation);
+            core.confirm_app(&app).unwrap();
+            app.installation.clone()
+        };
+        let update = |version| {
+            data(install(version, PUBLIC));
+            confirm()
+        };
+        let synthetic = |cap: &str, grant: bool| {
+            let app = open().begin_trusted_app(ID).unwrap();
+            let (owner, _) = SourceGeneration::prepare_installed(&app).unwrap();
+            let gateway = owner.gateway();
+            gateway.permissions().register_capability(
+                serde_json::from_value(json!({
+                    "id": cap, "category": "test", "requires_permission": true,
+                    "description": "synthetic upgrade consent",
+                }))
+                .unwrap(),
+                serde_json::from_value(json!({"status":"supported", "backend":"synthetic"}))
+                    .unwrap(),
+            );
+            if grant {
+                gateway
+                    .grant(
+                        owner.subject().generation(),
+                        cap,
+                        serde_json::from_value(json!({"kind":"persistent"})).unwrap(),
+                    )
+                    .unwrap();
+            }
+            let state = gateway
+                .permissions()
+                .list_capabilities()
+                .into_iter()
+                .find(|(desc, _, _)| desc.id == cap)
+                .unwrap()
+                .2;
+            serde_json::to_value(state).unwrap()
+        };
+        let state = |cap| synthetic(cap, false);
+        let allow = |cap| {
+            synthetic(cap, true);
+        };
+        let decisions = || {
+            let app = open().begin_trusted_app(ID).unwrap();
+            let (owner, _) = SourceGeneration::prepare_installed(&app).unwrap();
+            both.map(|cap| owner.gateway().permissions().decision_time(cap).unwrap())
+        };
+
+        let installation = update("1");
+        assert_eq!(update("2"), installation);
+        assert_eq!(
+            both.map(state),
+            [json!("not_requested"), json!("not_requested")]
+        );
+        for cap in both {
+            allow(cap);
+        }
+        let saved = decisions();
+        open().rollback(ID).unwrap();
+        // Inspection, a wrong pin, a busy VM and a failed storage snapshot
+        // must leave both decisions intact even though v1 omits them.
+        data(
+            command(root)
+                .args(["package", "verify", "--package", "2", "--public", PUBLIC])
+                .output()
+                .unwrap(),
+        );
+        rejected(install("2", "other.pub"));
+        open().set_app_enabled(ID, false).unwrap();
+        rejected(install("2", PUBLIC));
+        open().set_app_enabled(ID, true).unwrap();
+        let app = open().begin_trusted_app(ID).unwrap();
+        rejected(install("2", PUBLIC));
+        let large = app.sandbox_dir.join("large.bin");
+        let (owner, _) = SourceGeneration::prepare_installed(&app).unwrap();
+        drop(app);
+        // The installation is idle, but another authority lease is still live.
+        rejected(install("2", PUBLIC));
+        drop(owner);
+        fs::File::create(&large)
+            .unwrap()
+            .set_len((32 << 20) + 1)
+            .unwrap();
+        rejected(install("2", PUBLIC));
+        fs::remove_file(large).unwrap();
+        assert_eq!(decisions(), saved);
+        assert_eq!(update("2"), installation);
+        assert_eq!(
+            both.map(state),
+            [json!("denied"), json!("denied")],
+            "registry={registry}"
+        );
+
+        allow("notifications");
+        let choices = decisions();
+        assert_eq!(update("3"), installation);
+        assert_eq!(decisions(), choices);
+        assert_eq!(state("notifications"), "granted");
+        assert_eq!(state("clipboard"), "denied");
+        allow("clipboard");
+        data(install("4", PUBLIC));
+        let pending = open().install_status(ID).unwrap().unwrap();
+        assert!(pending.needs_confirmation);
+        rejected(install("5", PUBLIC));
+        assert_eq!(open().install_status(ID).unwrap().unwrap(), pending);
+        assert_eq!(confirm(), installation);
+        assert_eq!(update("5"), installation);
+        assert_eq!(state("notifications"), "granted");
+        assert_eq!(state("clipboard"), "denied");
     }
 }

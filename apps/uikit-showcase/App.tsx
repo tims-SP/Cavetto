@@ -1,5 +1,5 @@
 // Spec: docs/ui-kit/README.md (CON-UI-KIT, CTR-UIK-ARCH-0.1, CTR-UIK-ADAPT-0.1)
-import { createSignal, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import { themes, motion } from "../../packages/ui-kit/tokens.js";
 import {
   Button,
@@ -89,6 +89,38 @@ import { emitMotion, emitSharedTransition, findById, getRoot } from "../../share
 const SAMPLE_AVATAR_PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAwklEQVR4nGNU11T7zzCAgGkgLR91AAMDAwMLOZqiS5Kxii/tmUuyWYzEJkJcluICxDqGqCgg1XJS9BB0ADmWk6IXrwMosZxYM3A6gBqWE2MWVgdQ03JCZg69cqAoJBGvfN+a+SSZhxECtAh+fGYPeBSMOmDUARgOIKdKJRZgM5vkcoDUfE4IDL4oYGCgTTTgMhNnCFDTEfjMwhsF1HAEITMIpgFKHEGMXqISITmOIFYP0a1iZDAgzXJagcFZDowoBwAAiFo38KLC+2EAAAAASUVORK5CYII=";
 
+function MessageStreamExample() {
+  const [messages, setMessages] = createSignal(Array.from({ length: 8 }, (_, index) => index + 1));
+  const [chunks, setChunks] = createSignal<Readonly<Record<number, number>>>({});
+  const grow = (message: number) => {
+    setChunks((counts) => ({ ...counts, [message]: (counts[message] ?? 0) + 1 }));
+  };
+
+  return (
+    <Card title="Streaming messages">
+      <row gap={8}>
+        <Button id="showcase-stream-append" onClick={() => setMessages((ids) => [...ids, ids.length + 1])}>
+          Append message
+        </Button>
+        <Button id="showcase-stream-grow-latest" onClick={() => grow(messages().length)}>
+          Add to latest
+        </Button>
+        <Button id="showcase-stream-grow-first" onClick={() => grow(1)}>Add to first</Button>
+      </row>
+      <MessageScroller id="showcase-msgscroller" height={220} width="100%">
+        <For each={messages()}>{(id: number) => (
+          <Message id={`showcase-stream-message-${id}`} author={`Message ${id}`}>
+            <label>Transcript entry {id}</label>
+            <For each={Array.from({ length: chunks()[id] ?? 0 }, (_, index) => index + 1)}>
+              {(part: number) => <label>Additional line {part}</label>}
+            </For>
+          </Message>
+        )}</For>
+      </MessageScroller>
+    </Card>
+  );
+}
+
 export function UIKitShowcaseApp() {
   const [section, setSection] = createSignal("base");
   const [sliderVal, setSliderVal] = createSignal(65);
@@ -102,6 +134,7 @@ export function UIKitShowcaseApp() {
   const [textareaTxt, setTextareaTxt] = createSignal("Cross-platform scene tree");
   const [otpVal, setOtpVal] = createSignal("842910");
   const [colTab, setColTab] = createSignal("a");
+  const [commandOpen, setCommandOpen] = createSignal(false);
   const [selVal, setSelVal] = createSignal("s1");
   const [comboVal, setComboVal] = createSignal("c1");
   const [carouselIdx, setCarouselIdx] = createSignal(0);
@@ -292,10 +325,14 @@ export function UIKitShowcaseApp() {
                       <Select id="showcase-select" options={[{ value: "s1", label: "Option S1" }, { value: "s2", label: "Option S2" }]} value={selVal()} onValueChange={setSelVal} />
                       <Combobox id="showcase-combobox" options={[{ value: "c1", label: "Combo One" }, { value: "c2", label: "Combo Two" }]} value={comboVal()} onValueChange={setComboVal} />
                     </row>
-                    <Command id="showcase-command" items={[
-                      { label: "Show Alpha", onSelect: () => setColTab("a") },
-                      { label: "Show Beta", onSelect: () => setColTab("b") },
-                    ]} />
+                    <Button id="showcase-command-trigger" onClick={() => setCommandOpen(true)}>Search commands</Button>
+                    <Sheet id="showcase-command-panel" name="Search commands" anchorRef="showcase-command-trigger"
+                      open={commandOpen()} onOpenChange={setCommandOpen}>
+                      <Command id="showcase-command" autoFocus onCancel={() => setCommandOpen(false)} items={[
+                        { label: "Show Alpha", onSelect: () => { setColTab("a"); setCommandOpen(false); } },
+                        { label: "Show Beta", onSelect: () => { setColTab("b"); setCommandOpen(false); } },
+                      ]} />
+                    </Sheet>
                     <ScrollArea id="showcase-scrollarea" height={56}>
                       <column gap={6}>
                         <label>First row</label>
@@ -333,12 +370,12 @@ export function UIKitShowcaseApp() {
                   <Bubble id="showcase-bubble" text={`Page ${page()} of 5`} />
                   <CodeBlock id="showcase-codeblock" code="cavetto-dev capture --out proof.png" />
                   <Trace id="showcase-trace" spans={[{ name: "Tab", status: colTab() }]} />
-                  <MessageScroller id="showcase-msgscroller" height={48}><label>Transcript ready</label></MessageScroller>
                   <Attachment id="showcase-attachment" label="Switch example" fileName={attachedFile()} onPick={() => setAttachedFile((name) =>
                     name === "theme-tokens.json" ? "layout.json" : "theme-tokens.json"
                   )} />
                 </row>
               </Card>
+              <MessageStreamExample />
             </column>
           </Show>
 

@@ -144,8 +144,8 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  function scatter(data,views){
   let n=0;
   for(const b of views){
+   if(n>=data.length)break;
    const k=Math.min(b.length,data.length-n);
-   if(k<=0)break;
    b.set(data.subarray(n,n+k));
    n+=k;
   }
@@ -617,7 +617,6 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      this.fd=null;this.bytesRead=0;this.position=o.start===undefined?null:offset(o.start,'start');
      this.end=o.end===undefined||o.end===Infinity?Infinity:offset(o.end,'end');
      if(this.end<this.position)throw Object.assign(RangeError('The value of "start" is out of range. It must be <= "end" (here: '+this.end+'). Received '+this.position),{code:'ERR_OUT_OF_RANGE'});
-     if(this.position===null&&this.end!==Infinity)this.position=0;
      this.opening=streamHandle(this,p,o,'r');this.opening.catch(e=>this.destroy(e));
  }
  Object.setPrototypeOf(ReadStream.prototype,Readable.prototype);
@@ -625,7 +624,8 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      if(this.reading)return;this.reading=true;
      (async()=>{const h=await this.opening;if(this.destroyed)return;
        let count=Math.min(Math.max(size,1),65536);
-       if(this.position!==null)count=Math.min(count,this.end-this.position+1);
+       // An omitted start limits this stream without seeking the descriptor.
+       count=Math.min(count,this.end-(this.position??this.bytesRead)+1);
        if(count<=0){this.reading=false;this.push(null);return}
        // The stream owns its output; unlike fs.read(callerBuffer), it can
        // consume the Rust-owned external ArrayBuffer without a second copy.

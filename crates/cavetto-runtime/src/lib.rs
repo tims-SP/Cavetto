@@ -6,6 +6,8 @@ pub mod diagnostics;
 mod fixtures;
 mod golden;
 mod host_input;
+mod motion_compare;
+mod motion_watch;
 pub mod inspector;
 pub mod intervention;
 pub mod jobs;
@@ -16,6 +18,8 @@ pub mod scenario;
 pub mod session;
 pub mod sourcemap;
 mod storage_args;
+#[cfg(test)]
+mod trace_query_tests;
 pub mod stress_replay;
 pub mod test_control;
 pub mod test_run;
@@ -23,6 +27,7 @@ pub mod update;
 pub use cavetto_evidence_store::visual;
 pub use cavetto_control::{write_private_record, ControlPublication};
 
+mod controlled_dependency;
 pub use coverage::{CoverageLedger, CoverageState};
 pub use debugger::{
     BreakpointEntry,
@@ -265,10 +270,11 @@ fn minimum_role(request: &RuntimeRequest) -> LeaseRole {
         | "ui.observe" | "ui.query" | "ui.diff" | "ui.wait" | "ui.capture_frame"
         | "ui.inspect_node" | "ui.hit_test_inspect" | "capture.render" | "capture.annotated"
         | "evidence.artifact.read" | "inspect.catalog" | "inspect.read" | "inspect.expand"
-        | "inspect.history" | "debug.targets.list" | "debug.stack" | "debug.scopes"
+        | "inspect.history" | "inspect.watch" | "inspect.watch.read" | "inspect.watch.stop"
+        | "debug.targets.list" | "debug.stack" | "debug.scopes"
         | "debug.variables" | "debug.snapshot" | "dev.hook.list" | "source.lookup"
         | "trace.query" | "motion.list" | "motion.inspect" | "motion.snapshot"
-        | "motion.graph" | "motion.trace" | "motion.evaluate" | "capability.list"
+        | "motion.graph" | "motion.trace" | "motion.watch" | "motion.evaluate" | "capability.list"
         | "platform.providers" | "platform.environment" | "platform.matrix"
         | "state.list" | "state.read" | "fixture.list" | "mock.list"
         | "intervention.list" | "intervention.inspect" | "test.list" | "test.inspect"
@@ -352,6 +358,7 @@ pub struct CavettoRuntime {
     code_change: Mutex<()>,
     debug_commands: Mutex<()>,
     golden_commands: Mutex<()>,
+    recording_commands: Mutex<()>,
     files: fixtures::Files,
     event_seq: Mutex<u64>,
     observations: Mutex<VecDeque<CachedObservation>>,
@@ -445,6 +452,7 @@ impl CavettoRuntime {
             code_change: Mutex::new(()),
             debug_commands: Mutex::new(()),
             golden_commands: Mutex::new(()),
+            recording_commands: Mutex::new(()),
             files: fixtures::Files::default(),
             event_seq: Mutex::new(0),
             observations: Mutex::new(VecDeque::with_capacity(32)),
@@ -453,6 +461,14 @@ impl CavettoRuntime {
 
     pub fn session_snapshot(&self) -> SessionState {
         self.session.lock().clone()
+    }
+
+    fn coverage_platform(&self, session: &SessionState) -> &'static str {
+        if session.preview_url.is_some() || session.target_environment_id == "web-wasm32" {
+            "web"
+        } else {
+            self.host.target_descriptor().platform()
+        }
     }
 
     fn observed_target(&self) -> Value {
@@ -510,8 +526,16 @@ impl CavettoRuntime {
         if let Ok(expired) = self.intervention.expire_stale(ctx) {
             for rec in expired {
                 if rec.kind == "fixture" {
-                    let _ = self.test_control.remove_fixture(ctx, &rec.target_id);
-                    let _ = self.host.remove_host_override(&rec.target_id);
+                    let _fixture_guard = self.test_control.lock_fixture_lifecycle();
+                    if self.test_control.fixture_identity(&rec.target_id).as_deref() == Some(&rec.intervention_id) {
+                        if self.host.remove_host_override(&rec.target_id).is_ok() {
+                            let _ = self.test_control.remove_fixture(ctx, &rec.target_id);
+                        } else {
+                            let mut retained = rec.clone();
+                            retained.status = "active".into();
+                            let _ = self.evidence.upsert_intervention(&retained);
+                        }
+                    }
                 } else if rec.kind.starts_with("dependency_") {
                     let _ = self.test_control.remove_override(ctx, &rec.target_id);
                     if let Some(ref port) = rec.field_or_port {
@@ -543,9 +567,13 @@ impl CavettoRuntime {
                 return Err(error.clone());
             }
         }
-        let (old, new) = self.session.lock().advance_generation();
-        debug_assert_eq!(old, session.generation_id);
-        self.inspector.teardown_generation(&old);
+        let (old, new) = {
+            let mut current = self.session.lock();
+            let (old, new) = current.advance_generation();
+            debug_assert_eq!(old, session.generation_id);
+            self.inspector.teardown_generation(&old);
+            (old, new)
+        };
         self.debugger.teardown_generation(&old);
         self.permissions.teardown_generation(&old);
         if let Some(artifact) = self.host.active_artifact() {
@@ -646,6 +674,18 @@ impl CavettoRuntime {
         req: &RuntimeRequest,
     ) -> Result<(String, Value, Vec<Value>), (&'static str, String, bool)> {
         let p = &req.params;
+        if self.recording.is_recording()
+            && self.host.recording_input_mode() == protocol::RecordingInputMode::Managed
+            && minimum_role(req) >= LeaseRole::Controller
+            && !req.method.starts_with("replay.")
+            && !matches!(req.method.as_str(), "host.input" | "record.start" | "record.stop"
+                | "session.lease.acquire" | "session.lease.renew" | "session.lease.release" | "capture.annotated")
+        {
+            self.session.lock().require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
+                .map_err(|error| ("PERMISSION_DENIED",error,false))?;
+            return Err(("UNSUPPORTED_RECORDING_BOUNDARY",
+                "Stop managed input recording before a manual ingest or another mutating control boundary".into(),false));
+        }
         // A stop has one consumer. In particular, do not let a poll publish
         // new pause IDs while a controller is acknowledging the same stop.
         let _debug = if req.method.starts_with("debug.") {
@@ -1282,6 +1322,10 @@ impl CavettoRuntime {
                     }
                 }
 
+                let recording = self.recording.input_recording(&s_snapshot).filter(|_| {
+                    self.host.recording_input_mode() != protocol::RecordingInputMode::Managed
+                });
+                let explicit = recording.as_ref().is_some_and(|(_, bound)| *bound);
                 let ctx = s_snapshot.execution_context(Some(op_id.to_string()));
                 let mut tracker = OperationTracker::begin(
                     Arc::clone(&self.evidence),
@@ -1293,8 +1337,14 @@ impl CavettoRuntime {
                 .map_err(|e| ("EVIDENCE_ERROR", e, true))?;
 
                 tracker.record_stage(OperationStage::InputAccepted, StageStatus::Complete, None, None, None);
-                let outcome = match self.host.dispatch_host_input(&input_req) {
-                    Ok(outcome) if outcome.event_dispatched && outcome.route == "host_input" => outcome,
+                let dispatched = if let Some((id, true)) = recording.as_ref() {
+                    self.host.dispatch_host_input_for_recording_id(&input_req, tracker.context(), id)
+                } else {
+                    self.host.dispatch_traced_host_input(&input_req, Some(tracker.context()))
+                        .map(|outcome| (outcome, None))
+                };
+                let (outcome, recorded_turn) = match dispatched {
+                    Ok((outcome, turn)) if outcome.event_dispatched && outcome.route == "host_input" => (outcome, turn),
                     rejected => {
                         let message = rejected.err().unwrap_or_else(|| "host did not dispatch input".into());
                         use cavetto_scene_mutation::ui_backend::UiInputPermit;
@@ -1338,28 +1388,35 @@ impl CavettoRuntime {
                         "frame_id": outcome.frame_id,
                     }))
                     .map_err(|e| ("EVIDENCE_ERROR", e, false))?;
-                if self.recording.is_recording() {
+                let captured = if explicit {
+                    recorded_turn.filter(|turn| turn.consumed && !turn.events.is_empty())
+                        .map(|turn| (Some(json!({"events": turn.events})), turn.scene_revision))
+                } else {
+                    Some((self.host.take_recording_input(outcome.sequence), outcome.scene_revision))
+                };
+                if let (Some((recording_id, _)), Some((mut payload, revision))) = (recording, captured) {
+                    // Serialize a confirmed write, including a segment flush, with
+                    // explicit stop. Waiting for the Host never holds this lock.
+                    let _recording = explicit.then(|| self.recording_commands.lock());
+                    if let Some(object) = payload.as_mut().and_then(Value::as_object_mut) {
+                        // The read-only exporter retains only an allowlisted action summary.
+                        object.insert("action".into(), json!(input_req.action));
+                        object.insert("targetId".into(), json!(input_req.target_id));
+                    }
                     let rctx = s_snapshot.execution_context(Some(op_id.to_string()));
-                    let _ = self.recording.append_entry(
+                    let _ = self.recording.append_entry_to(
+                        Some(&recording_id),
                         &rctx,
                         InputFamily::HostInput,
-                        ReplayPolicy::Deterministic,
+                        if payload.is_some() {ReplayPolicy::Deterministic} else {ReplayPolicy::NonReplayable},
                         "agent",
                         None,
-                        json!({
-                            "route": "host_input",
-                            "targetId": input_req.target_id,
-                            "point": outcome.resolved_point.or(input_req.point),
-                            "action": input_req.action,
-                            "value": input_req.value,
-                            "node_id": outcome.routed_node_id,
-                            "routed_public_id": outcome.routed_public_id,
-                            "listener_invoked": outcome.listener_invoked,
-                            "monotonic_ns": outcome.monotonic_ns,
-                            "sequence": outcome.sequence,
-                        }),
+                        payload.unwrap_or_else(||json!({
+                            "route":"host_input", "sequence":outcome.sequence,
+                            "unavailable":"host did not capture executable events"
+                        })),
                         None,
-                        Some(outcome.scene_revision),
+                        Some(revision),
                     );
                 }
 
@@ -1429,13 +1486,18 @@ impl CavettoRuntime {
                 let outcome = match self.host.invoke_framework_action(target_id, action, value) {
                     Ok(outcome) => outcome,
                     Err(message) => {
+                        use cavetto_scene_mutation::ui_backend::UiInputPermit;
+                        let (status, code) = match message.as_str() {
+                            UiInputPermit::EXPIRED => (StageStatus::TimedOut, "HOST_ACTION_EXPIRED"),
+                            UiInputPermit::UNKNOWN => (StageStatus::TimedOut, "HOST_ACTION_RESULT_UNKNOWN"),
+                            _ => (StageStatus::Failed, "FRAMEWORK_INVOKE_FAILED"),
+                        };
                         tracker.record_stage(
-                            OperationStage::FrameworkFlushComplete, StageStatus::Failed,
-                            None, None, Some("FRAMEWORK_INVOKE_FAILED"),
+                            OperationStage::FrameworkFlushComplete, status, None, None, Some(code),
                         );
-                        tracker.finish(false, json!({"error_code":"FRAMEWORK_INVOKE_FAILED"}))
+                        tracker.finish(false, json!({"error_code":code}))
                             .map_err(|e| ("EVIDENCE_ERROR", e, false))?;
-                        return Err(("FRAMEWORK_INVOKE_FAILED", message, false));
+                        return Err((code, message, false));
                     }
                 };
                 tracker.record_outcome(&outcome);
@@ -1638,9 +1700,21 @@ impl CavettoRuntime {
                 Ok((format!("inspected module '{mid}'"), json!({ "value": val }), vec![]))
             }
             "inspect.expand" => {
+                #[derive(Deserialize)]
+                struct PageParameters {
+                    offset: Option<usize>,
+                    limit: Option<u64>,
+                }
+
                 let hid = p.get("handleId").and_then(Value::as_str).ok_or(("INVALID_ARGUMENT", "missing handleId".into(), false))?;
-                let offset = p.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
-                let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(50) as usize;
+                let page = PageParameters::deserialize(p).map_err(|error| (
+                    "INVALID_ARGUMENT",
+                    format!("invalid inspect.expand pagination: {error}"),
+                    false,
+                ))?;
+                let offset = page.offset.unwrap_or(0);
+                // Keep the inspector's cap even when a value exceeds usize.
+                let limit = usize::try_from(page.limit.unwrap_or(50)).unwrap_or(usize::MAX);
                 let gen = self.session.lock().generation_id.clone();
                 let page = self.inspector.expand_handle(hid, &gen, offset, limit).map_err(|e| ("INSPECT_ERROR", e, false))?;
                 Ok((format!("expanded handle '{hid}'"), json!({ "page": page }), vec![]))
@@ -1650,6 +1724,41 @@ impl CavettoRuntime {
                 let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(20) as usize;
                 let hist = self.inspector.history(mid, limit);
                 Ok((format!("{} change record(s)", hist.len()), json!({ "history": hist }), vec![]))
+            }
+
+            "inspect.watch" | "inspect.watch.read" | "inspect.watch.stop" => {
+                // Keep the current generation stable until the Registry operation completes.
+                let session = self.session.lock();
+                let generation_id = &session.generation_id;
+                let required_id = |key: &str| {
+                    p.get(key).and_then(Value::as_str).filter(|id| !id.trim().is_empty())
+                        .ok_or_else(|| ("INVALID_ARGUMENT", format!("expected nonempty {key}"), false))
+                };
+                match req.method.as_str() {
+                    "inspect.watch" => {
+                        let module_id = required_id("moduleId")?;
+                        let watch_id = self.inspector.start_watch(module_id, generation_id, &req.principal_id)
+                            .map_err(inspector::InspectorWatchError::into_operation_error)?;
+                        Ok(("started inspector watch".into(), json!({
+                            "watchId": watch_id, "moduleId": module_id, "generationId": generation_id,
+                        }), vec![]))
+                    }
+                    "inspect.watch.read" => {
+                        let watch_id = required_id("watchId")?;
+                        let limit = p.get("limit").map_or(Some(50), Value::as_u64)
+                            .filter(|limit| (1..=100).contains(limit))
+                            .ok_or(("INVALID_ARGUMENT", "limit must be an integer from 1 to 100".into(), false))?;
+                        let page = self.inspector.read_watch(watch_id, generation_id, &req.principal_id, limit as usize)
+                            .map_err(inspector::InspectorWatchError::into_operation_error)?;
+                        Ok(("read inspector watch".into(), json!(page), vec![]))
+                    }
+                    _ => {
+                        let watch_id = required_id("watchId")?;
+                        self.inspector.stop_watch(watch_id, generation_id, &req.principal_id)
+                            .map_err(inspector::InspectorWatchError::into_operation_error)?;
+                        Ok(("stopped inspector watch".into(), json!({ "stopped": true }), vec![]))
+                    }
+                }
             }
 
             // ── Scope Debugger (D0/D8/RD0-RD5) ───────────────────
@@ -1773,51 +1882,18 @@ impl CavettoRuntime {
                 let after_seq = p.get("afterSeq").and_then(Value::as_u64);
                 let level_filter = p.get("level").and_then(Value::as_str);
                 let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize;
-                let fetch_limit = if after_seq.is_some() || level_filter.is_some() {
-                    limit.saturating_mul(4).max(400)
-                } else {
-                    limit
-                };
-                let mut events = self
-                    .evidence
-                    .query_events(session_filter, op_filter, ev_name, fetch_limit)
-                    .map_err(|e| ("STORE_ERROR", e, true))?;
-                if let Some(after) = after_seq {
-                    events.retain(|e| e.store_sequence > after);
-                }
-                if let Some(lvl) = level_filter {
-                    let want = lvl.trim().to_ascii_lowercase();
-                    events.retain(|e| {
-                        let cap_match = format!("{:?}", e.envelope.capture.level)
-                            .to_ascii_lowercase()
-                            == want;
-                        let payload_lvl = e
-                            .envelope
-                            .payload
-                            .get("level")
-                            .or_else(|| e.envelope.payload.get("severity"))
-                            .and_then(Value::as_str)
-                            .is_some_and(|s| s.eq_ignore_ascii_case(&want));
-                        cap_match || payload_lvl
-                    });
-                }
-                if events.len() > limit {
-                    let start = events.len() - limit;
-                    events = events.split_off(start);
-                }
-                let mut spans = self
-                    .evidence
-                    .query_spans(trace_filter, op_filter, fetch_limit)
-                    .map_err(|e| ("STORE_ERROR", e, true))?;
-                if let Some(sid) = session_filter {
-                    spans.retain(|s| s.session_id.as_deref() == Some(sid));
-                }
-                if let Some(after) = after_seq {
-                    spans.retain(|s| s.start_store_sequence > after);
-                }
-                if spans.len() > limit {
-                    spans.truncate(limit);
-                }
+                let events = self.evidence.query_events_filtered(
+                    &cavetto_evidence_store::EventQuery {
+                        session_id:session_filter, operation_id:op_filter, event_name:ev_name,
+                        trace_id:trace_filter, after_sequence:after_seq, level:level_filter,
+                    }, limit,
+                ).map_err(|e| ("STORE_ERROR", e, true))?;
+                let spans = self.evidence.query_spans_filtered(
+                    &cavetto_evidence_store::SpanQuery {
+                        trace_id:trace_filter, operation_id:op_filter, session_id:session_filter,
+                        after_sequence:after_seq,
+                    }, limit,
+                ).map_err(|e| ("STORE_ERROR", e, true))?;
                 Ok((
                     format!("{} events, {} spans", events.len(), spans.len()),
                     json!({ "events": events, "spans": spans }),
@@ -1854,6 +1930,7 @@ impl CavettoRuntime {
                 Ok(("installed dependency override".into(), json!({ "ok": true }), vec![]))
             }
             "test_control.route.navigate" => {
+                let _code_change = self.code_change.lock();
                 let s = {
                     let g = self.session.lock();
                     g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
@@ -1861,13 +1938,18 @@ impl CavettoRuntime {
                     g.clone()
                 };
                 let route_id = p.get("routeId").and_then(Value::as_str).ok_or(("INVALID_ARGUMENT", "missing routeId".into(), false))?;
-                let mode = match p.get("mode").and_then(Value::as_str).unwrap_or("test_entry") {
-                    "user_navigation" => RouteEntryMode::UserNavigation,
-                    "deep_link" => RouteEntryMode::DeepLink,
-                    _ => RouteEntryMode::TestEntry,
+                let mode = match p.get("mode").map_or(Some("test_entry"), Value::as_str) {
+                    Some("user_navigation") => RouteEntryMode::UserNavigation,
+                    Some("deep_link") => RouteEntryMode::DeepLink,
+                    Some("test_entry") => RouteEntryMode::TestEntry,
+                    _ => return Err(("INVALID_ARGUMENT", "unknown navigation mode".into(), false)),
                 };
                 let ctx = s.execution_context(Some(op_id.to_string()));
-                let st = self.test_control.navigate(&ctx, route_id, json!({}), mode).map_err(|e| ("TEST_CONTROL_ERROR", e, false))?;
+                let st = self.test_control.navigate(self.host.as_ref(), &ctx, route_id, json!({}), mode)
+                    .map_err(|e| {
+                        let code = if e.starts_with("UNSUPPORTED") { "UNSUPPORTED_CAPABILITY" } else { "TEST_CONTROL_ERROR" };
+                        (code, e, false)
+                    })?;
                 Ok((format!("navigated to {route_id} ({mode:?})"), json!({ "route": st }), vec![]))
             }
 
@@ -1881,7 +1963,51 @@ impl CavettoRuntime {
                 };
                 let def: ScenarioDefinition = serde_json::from_value(p.get("scenario").cloned().unwrap_or_else(|| p.clone()))
                     .map_err(|e| ("INVALID_SCENARIO", e.to_string(), false))?;
-                let res = self.run_scenario(&s, &def, op_id).map_err(|e| ("SCENARIO_ERROR", e, false))?;
+                // The supervising driver owns process exit and launch. A caller's
+                // previous identity alone cannot prove a restart. Require consecutive
+                // committed leases in this store and consume the transition once.
+                let restart = matches!(def.lifecycle_policy, ScenarioLifecyclePolicy::RestartApp);
+                let _guard = restart.then(|| self.code_change.lock());
+                if restart {
+                    if req.lease_epoch != Some(s.lease_epoch) {
+                        return Err(("PERMISSION_DENIED", "restart_app requires the current lease epoch".into(), false));
+                    }
+                    let leases = self.evidence.query_events(None, None, Some("runtime.lease.acquired"), 2)
+                        .map_err(|e| ("STORE_ERROR", e, false))?;
+                    let started = self.evidence.query_events(Some(&s.session_id), None, Some("scenario.run.started"), 1)
+                        .map_err(|e| ("STORE_ERROR", e, false))?;
+                    let current = self.session.lock();
+                    current.require_role(&req.principal_id, LeaseRole::Controller, Some(s.lease_epoch))
+                        .map_err(|e| ("PERMISSION_DENIED", e, false))?;
+                    let verified = match leases.as_slice() {
+                        [previous, active] => {
+                            let old = &previous.envelope.context;
+                            let new = &active.envelope.context;
+                            let from = &p["restartFrom"];
+                            let old_pid = old.runtime_process_instance_id.as_deref().and_then(SessionState::process_pid);
+                            let exited = old_pid.is_some_and(|pid| from["pid"] == pid && !is_pid_alive(pid));
+                            cfg!(any(unix, windows)) && exited
+                                && SessionState::process_pid(&s.runtime_process_instance_id) == Some(std::process::id())
+                                && previous.envelope.payload["lease_epoch"].as_u64().is_some_and(|ep| {
+                                    ep < s.lease_epoch && from.get("leaseEpoch").is_none_or(|claimed| claimed == ep)
+                                })
+                                && old.session_id.as_deref().is_some_and(|id| id != s.session_id && from["sessionId"] == id)
+                                && old.runtime_process_instance_id.as_deref().is_some_and(|id|
+                                    id != s.runtime_process_instance_id && from["processInstanceId"] == id)
+                                && new.session_id.as_ref() == Some(&s.session_id)
+                                && new.runtime_process_instance_id.as_ref() == Some(&s.runtime_process_instance_id)
+                                && new.generation_id.as_ref() == Some(&current.generation_id)
+                                && active.envelope.payload["lease_epoch"] == s.lease_epoch
+                                && leases.iter().all(|lease| lease.envelope.payload["principal_id"] == req.principal_id)
+                        }
+                        _ => false,
+                    };
+                    if !verified || !started.is_empty() || current.generation_num != 1 || s.generation_id != current.generation_id {
+                        return Err(("UNSUPPORTED_CAPABILITY",
+                            "restart_app requires a new process and controller lease before the first scenario".into(), false));
+                    }
+                }
+                let res = self.run_scenario(&s, &def, op_id, _guard.as_ref()).map_err(|e| ("SCENARIO_ERROR", e, false))?;
                 Ok((res.summary.clone(), serde_json::to_value(&res).unwrap(), vec![]))
             }
 
@@ -2134,6 +2260,18 @@ impl CavettoRuntime {
                 let graph = self.host.motion_graph().map_err(|e| ("MOTION_ERROR", e, false))?;
                 Ok(("motion graph view".into(), graph, vec![]))
             }
+            "motion.watch" => {
+                let generation = self.session.lock().generation_id.clone();
+                let page = motion_watch::read(&p, &generation, |limit| {
+                    let trace = self.host.motion_trace(limit)?;
+                    let snapshot = self.host.motion_snapshot()?;
+                    Ok((trace, snapshot))
+                })?;
+                if self.session.lock().generation_id != generation {
+                    return Err(("STALE_GENERATION", "Motion generation changed while observing".into(), false));
+                }
+                Ok(("motion watch observation".into(), page, vec![]))
+            }
             "motion.trace" => {
                 let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(200) as usize;
                 let trace = self.host.motion_trace(limit).map_err(|e| ("MOTION_ERROR", e, false))?;
@@ -2182,24 +2320,23 @@ impl CavettoRuntime {
                     g.clone()
                 };
                 let ctx = s.execution_context(Some(op_id.to_string()));
-                let baseline = p.get("baseline").cloned().unwrap_or(Value::Null);
-                let current = p.get("current").cloned().unwrap_or_else(|| self.host.motion_snapshot().unwrap_or(Value::Null));
-                let base_tracks = baseline.get("snapshot").and_then(|s| s.get("tracks")).or_else(|| baseline.get("tracks")).and_then(Value::as_array).cloned().unwrap_or_default();
-                let curr_tracks = current.get("snapshot").and_then(|s| s.get("tracks")).or_else(|| current.get("tracks")).and_then(Value::as_array).cloned().unwrap_or_default();
-                let mut diffs = Vec::new();
-                for ct in &curr_tracks {
-                    let tid = ct.get("track_id").and_then(Value::as_str).unwrap_or("");
-                    if let Some(bt) = base_tracks.iter().find(|x| x.get("track_id").and_then(Value::as_str) == Some(tid)) {
-                        if bt.get("current_value") != ct.get("current_value") || bt.get("state") != ct.get("state") {
-                            diffs.push(json!({ "track_id": tid, "before": bt, "after": ct }));
-                        }
-                    } else {
-                        diffs.push(json!({ "track_id": tid, "added": ct }));
-                    }
-                }
-                let cmp = json!({ "diffCount": diffs.len(), "diffs": diffs });
-                let _ = self.test_control.record_trajectory_intervention(&ctx, "motion.compare", &cmp);
-                Ok((format!("motion.compare found {} diffs", diffs.len()), cmp, vec![]))
+                let baseline = p.get("baseline")
+                    .ok_or(("INVALID_ARGUMENT", "missing baseline snapshot".into(), false))?;
+                let track_id = match p.get("trackId") {
+                    None => None,
+                    Some(Value::String(id)) if !id.is_empty() => Some(id.as_str()),
+                    Some(_) => return Err(("INVALID_ARGUMENT", "trackId must be a non-empty string".into(), false)),
+                };
+                let current = match p.get("current") {
+                    Some(current) => current.clone(),
+                    None => self.host.motion_snapshot().map_err(|e| ("MOTION_ERROR", e, false))?,
+                };
+                let cmp = motion_compare::compare(baseline, &current, track_id)
+                    .map_err(|e| ("INVALID_ARGUMENT", e, false))?;
+                let count = cmp["diffCount"].as_u64().expect("comparison always includes diffCount");
+                self.test_control.record_trajectory_intervention(&ctx, "motion.compare", &cmp)
+                    .map_err(|e| ("EVIDENCE_ERROR", e, false))?;
+                Ok((format!("motion.compare found {count} diffs"), cmp, vec![]))
             }
             "test_control.clock.set_mode" => {
                 let s = {
@@ -2532,8 +2669,10 @@ impl CavettoRuntime {
                 let scope = InterventionScope::parse(scope_s).map_err(|e| ("INVALID_ARGUMENT", e, false))?;
                 let data = p.get("data").cloned().unwrap_or_else(|| json!({}));
                 let reason = p.get("reason").and_then(Value::as_str).unwrap_or("live session fixture");
+                let _fixture_guard = self.test_control.lock_fixture_lifecycle();
                 let ctx = s.execution_context(Some(op_id.to_string()));
-                let rec = self
+                let previous = self.test_control.fixtures().into_iter().find(|fixture| fixture.fixture_id == fid);
+                let mut rec = self
                     .intervention
                     .record_scoped_intervention(
                         &ctx,
@@ -2555,8 +2694,20 @@ impl CavettoRuntime {
                         p.get("ttlSeconds").and_then(Value::as_u64),
                     )
                     .map_err(|e| ("STORE_ERROR", e, true))?;
-                self.test_control.load_fixture(&ctx, fid, scope_s, data.clone()).map_err(|e| ("TEST_CONTROL_ERROR", e, false))?;
-                let _ = self.host.install_host_override("fixture", &json!({ "fixtureId": fid, "data": data }));
+                if let Err(error) = self.host.install_host_override("fixture", &json!({ "fixtureId": fid, "data": data })) {
+                    rec.status = "failed".into();
+                    self.evidence.upsert_intervention(&rec).map_err(|e| ("STORE_ERROR", e, true))?;
+                    return Err(("FIXTURE_APPLY_FAILED", error, false));
+                }
+                if let Err(error) = self.test_control.load_fixture(&ctx, fid, scope_s, data.clone()) {
+                    let restored = if let Some(previous) = previous {
+                        self.host.install_host_override("fixture", &json!({"fixtureId":fid,"data":previous.data})).map(|_| ())
+                    } else { self.host.remove_host_override(fid) };
+                    rec.status = "failed".into();
+                    self.evidence.upsert_intervention(&rec).map_err(|e| ("STORE_ERROR",e,true))?;
+                    return Err(("TEST_CONTROL_ERROR", format!("{error}; host rollback: {restored:?}"), false));
+                }
+                self.test_control.bind_fixture_identity(fid, &rec.intervention_id);
                 if self.recording.is_recording() {
                     let _ = self.recording.append_entry(
                         &ctx,
@@ -2580,9 +2731,15 @@ impl CavettoRuntime {
                 };
                 let fid = p.get("fixtureId").or_else(|| p.get("fixture_id")).and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing fixtureId".into(), false))?;
+                let _fixture_guard = self.test_control.lock_fixture_lifecycle();
                 let ctx = s.execution_context(Some(op_id.to_string()));
+                let current = self.test_control.fixture_identity(fid);
+                if let Some(requested) = p.get("interventionId").and_then(Value::as_str) {
+                    if current.as_deref() != Some(requested) { return Err(("STALE_INTERVENTION", "Fixture was replaced".into(), false)); }
+                }
+                self.host.remove_host_override(fid).map_err(|e| ("REVOKE_FAILED", e, false))?;
                 let removed = self.test_control.remove_fixture(&ctx, fid).map_err(|e| ("TEST_CONTROL_ERROR", e, false))?;
-                let _ = self.host.remove_host_override(fid);
+                if let Some(current) = current { self.intervention.mark_revoked(&ctx, &current, "fixture removed").map_err(|e| ("INTERVENTION_ERROR", e, false))?; }
                 if let Some(iv_id) = p.get("interventionId").and_then(Value::as_str) {
                     let _ = self.intervention.mark_revoked(&ctx, iv_id, "fixture removed");
                 }
@@ -2641,7 +2798,7 @@ impl CavettoRuntime {
                         return Err(("HOST_OVERRIDE_ERROR", e, false));
                     }
                 };
-                if let Err(e) = self.test_control.install_override(&ctx, spec.clone()) {
+                if let Err(e) = self.test_control.install_override_bound(&ctx, spec.clone(), Some(&rec.intervention_id)) {
                     let _ = self.host.remove_host_override(&spec.override_id);
                     let _ = self.intervention.mark_revoked(&ctx, &rec.intervention_id, &format!("test_control install failed: {e}"));
                     return Err(("TEST_CONTROL_ERROR", e, false));
@@ -2710,6 +2867,12 @@ impl CavettoRuntime {
                 let existing = self.evidence.get_intervention(iv_id).map_err(|e| ("STORE_ERROR", e, true))?
                     .ok_or(("NOT_FOUND", format!("unknown intervention '{iv_id}'"), false))?;
                 if existing.kind == "fixture" {
+                    let _fixture_guard = self.test_control.lock_fixture_lifecycle();
+                    if existing.session_id.as_deref() != Some(&s.session_id) || existing.generation_id.as_deref() != Some(&s.generation_id) { return Err(("PERMISSION_DENIED", "Fixture belongs to another session or generation".into(), false)); }
+                    if self.test_control.fixture_identity(&existing.target_id).as_deref() != Some(iv_id) {
+                        let updated = self.intervention.mark_revoked(&ctx, iv_id, reason).map_err(|e| ("INTERVENTION_ERROR",e,false))?;
+                        return Ok((format!("revoked replaced fixture intervention '{iv_id}'"),json!({"intervention":updated}),vec![]));
+                    }
                     self.host.remove_host_override(&existing.target_id).map_err(|e| {
                         ("REVOKE_FAILED", format!("host failed to remove fixture '{}': {e}", existing.target_id), false)
                     })?;
@@ -2741,6 +2904,23 @@ impl CavettoRuntime {
                 let existing = self.evidence.get_intervention(iv_id).map_err(|e| ("STORE_ERROR", e, true))?;
                 if let Some(ref ex) = existing {
                     if ex.kind == "fixture" {
+                        let _fixture_guard = self.test_control.lock_fixture_lifecycle();
+                        if ex.session_id.as_deref() != Some(&s.session_id)
+                            || ex.generation_id.as_deref() != Some(&s.generation_id)
+                        {
+                            return Err(("PERMISSION_DENIED", "Fixture belongs to another session or generation".into(), false));
+                        }
+                        // A name can be reused. Even a forced rollback must still own
+                        // the live binding, including before the next expiry sweep.
+                        let expired = ex.expires_utc.as_deref().is_some_and(|deadline| {
+                            chrono::DateTime::parse_from_rfc3339(deadline)
+                                .map_or(true, |at| chrono::Utc::now() >= at)
+                        });
+                        if expired || ex.status != "active"
+                            || self.test_control.fixture_identity(&ex.target_id).as_deref() != Some(iv_id)
+                        {
+                            return Err(("STALE_INTERVENTION", "Fixture is no longer active or was replaced".into(), false));
+                        }
                         self.host.remove_host_override(&ex.target_id).map_err(|e| {
                             ("REVOKE_FAILED", format!("host failed to rollback fixture '{}': {e}", ex.target_id), false)
                         })?;
@@ -2784,7 +2964,15 @@ impl CavettoRuntime {
                 let suite_id = p.get("suiteId").or_else(|| p.get("suite_id")).and_then(Value::as_str).unwrap_or("default-suite");
                 let test_name = p.get("testName").or_else(|| p.get("test_name")).and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing testName".into(), false))?;
-                let profile = p.get("targetProfile").cloned().unwrap_or_else(|| json!({ "os": std::env::consts::OS }));
+                let platform = self.coverage_platform(&s);
+                let profile = p.get("targetProfile").cloned().unwrap_or_else(|| json!({
+                    "os": platform, "framework": &s.framework, "buildProfile": &s.build_profile
+                }));
+                if platform == "web" && profile.get("os").is_some_and(|os| {
+                    !os.as_str().is_some_and(|os| os.eq_ignore_ascii_case("web"))
+                }) {
+                    return Err(("INVALID_ARGUMENT", "Web TestRun targetProfile.os must be web when provided".into(), false));
+                }
                 let code_rev = p.get("codeRevision").and_then(Value::as_str);
                 let ctx = s.execution_context(Some(op_id.to_string()));
                 let (run, attempt) = self.test_run.start_run(&ctx, suite_id, test_name, profile, code_rev)
@@ -2879,10 +3067,14 @@ impl CavettoRuntime {
                 };
                 let run_id = p.get("runId").or_else(|| p.get("run_id")).and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing runId".into(), false))?;
+                let attempt_id = p.get("attemptId").or_else(|| p.get("attempt_id"))
+                    .map(|value| value.as_str().filter(|id| !id.is_empty())
+                        .ok_or(("INVALID_ARGUMENT", "attemptId must be a nonempty string".into(), false)))
+                    .transpose()?;
                 let passed = p.get("passed").and_then(Value::as_bool)
                     .ok_or(("INVALID_ARGUMENT", "missing required boolean 'passed'".into(), false))?;
                 let ctx = s.execution_context(Some(op_id.to_string()));
-                let run = self.test_run.finish_run(&ctx, run_id, passed).map_err(|e| ("TEST_RUN_ERROR", e, false))?;
+                let run = self.test_run.finish_run(&ctx, run_id, attempt_id, passed).map_err(|e| ("TEST_RUN_ERROR", e, false))?;
                 Ok((format!("finished test run '{}' ({})", run.run_id, run.status), json!({ "run": run }), vec![]))
             }
             "test.pause" | "test.resume" | "test.abort" => {
@@ -2895,8 +3087,16 @@ impl CavettoRuntime {
                 let run_id = p.get("runId").or_else(|| p.get("run_id")).and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing runId".into(), false))?;
                 let action = req.method.strip_prefix("test.").unwrap_or("pause");
+                let attempt_id = if action == "abort" {
+                    p.get("attemptId").or_else(|| p.get("attempt_id"))
+                        .map(|value| value.as_str().filter(|id| !id.is_empty())
+                            .ok_or(("INVALID_ARGUMENT", "attemptId must be a nonempty string".into(), false)))
+                        .transpose()?
+                } else {
+                    None
+                };
                 let ctx = s.execution_context(Some(op_id.to_string()));
-                let run = self.test_run.set_run_control(&ctx, run_id, action).map_err(|e| ("TEST_RUN_ERROR", e, false))?;
+                let run = self.test_run.set_run_control(&ctx, run_id, action, attempt_id).map_err(|e| ("TEST_RUN_ERROR", e, false))?;
                 Ok((format!("test run '{}' -> {}", run.run_id, run.status), json!({ "run": run }), vec![]))
             }
             "test.list" => {
@@ -3202,6 +3402,7 @@ impl CavettoRuntime {
                 Ok((format!("{} active dev hooks", hooks.len()), json!({ "hooks": hooks }), vec![]))
             }
             "dev.hook.install" => {
+                let _code_change = self.code_change.lock();
                 let s = {
                     let g = self.session.lock();
                     g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
@@ -3213,10 +3414,16 @@ impl CavettoRuntime {
                     .or_else(|| p.get("id"))
                     .and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing hookId".into(), false))?;
-                let family = match p.get("family").and_then(Value::as_str).unwrap_or("intervention") {
-                    "lifecycle" => HookFamily::Lifecycle,
-                    "observability" => HookFamily::Observability,
-                    _ => HookFamily::Intervention,
+                let family = match p.get("family") {
+                    None => HookFamily::Intervention,
+                    Some(value) => match value.as_str() {
+                        Some("lifecycle") => HookFamily::Lifecycle,
+                        Some("observability") => HookFamily::Observability,
+                        Some("intervention") => HookFamily::Intervention,
+                        Some(_) => return Err(("INVALID_ARGUMENT",
+                            "family must be lifecycle, observability or intervention".into(), false)),
+                        None => return Err(("INVALID_ARGUMENT", "family must be a string".into(), false)),
+                    },
                 };
                 let enabled = p.get("enabled").and_then(Value::as_bool).unwrap_or(true);
                 let ctx = s.execution_context(Some(op_id.to_string()));
@@ -3225,13 +3432,7 @@ impl CavettoRuntime {
                     let cond_raw = p.get("conditionExpr").and_then(Value::as_str).unwrap_or("true").trim();
                     let cond = if cond_raw.is_empty() { "true" } else { cond_raw };
                     let on_hit = p.get("onMatchJs").and_then(Value::as_str).unwrap_or("");
-                    let wrapper_js = format!(
-                        "(function(){{ globalThis.__cavettoDevHooks = globalThis.__cavettoDevHooks || {{}}; var orig = globalThis[{fn_key}]; if (typeof orig !== 'function') return JSON.stringify({{ ok: false, error: 'TARGET_FN_NOT_FOUND' }}); globalThis.__cavettoDevHooks[{id}] = globalThis.__cavettoDevHooks[{id}] || {{ orig: orig, hits: 0, targetFn: {fn_key} }}; globalThis[{fn_key}] = function(){{ var args = Array.prototype.slice.call(arguments); var matched = false; try {{ matched = Boolean({cond}); }} catch(_) {{ matched = false; }} if (matched) {{ globalThis.__cavettoDevHooks[{id}].hits++; {on_hit} }} return orig.apply(this, args); }}; return JSON.stringify({{ ok: true, wrapped: true }}); }})()",
-                        fn_key = serde_json::to_string(target_fn).unwrap(),
-                        id = serde_json::to_string(hook_id).unwrap(),
-                        cond = cond,
-                        on_hit = on_hit,
-                    );
+                    let wrapper_js = test_control::hook_wrapper_source(hook_id, target_fn, cond, on_hit);
                     let raw = self
                         .host
                         .eval_source_in_scene(&wrapper_js, &format!("cavetto://dev-hook/{hook_id}.js"))
@@ -3245,6 +3446,19 @@ impl CavettoRuntime {
                         ));
                     }
                     host_wrapped = true;
+                } else if self.test_control.hook_has_host_target(hook_id) {
+                    // A targetless replacement retires the previous wrapper.
+                    // The restore script only rebinds a function it still owns.
+                    let restore_js = test_control::hook_restore_source(hook_id);
+                    let raw = self.host.eval_source_in_scene(
+                        &restore_js,
+                        &format!("cavetto://dev-hook-remove/{hook_id}.js"),
+                    ).map_err(|error| ("HOOK_INSTALL_FAILED", error, false))?;
+                    let ack: Value = serde_json::from_str(&raw)
+                        .map_err(|_| ("HOOK_INSTALL_FAILED", "invalid hook retirement acknowledgement".into(), false))?;
+                    if ack.get("restored").and_then(Value::as_bool).is_none() {
+                        return Err(("HOOK_INSTALL_FAILED", "missing hook retirement acknowledgement".into(), false));
+                    }
                 }
                 self.test_control
                     .register_hook(&ctx, hook_id, family, enabled, p.clone())
@@ -3256,6 +3470,7 @@ impl CavettoRuntime {
                 ))
             }
             "dev.hook.remove" => {
+                let _code_change = self.code_change.lock();
                 let s = {
                     let g = self.session.lock();
                     g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
@@ -3267,10 +3482,7 @@ impl CavettoRuntime {
                     .or_else(|| p.get("id"))
                     .and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing hookId".into(), false))?;
-                let restore_js = format!(
-                    "(function(){{ var db = globalThis.__cavettoDevHooks; if (db && db[{id}]) {{ var e = db[{id}]; if (typeof e.orig === 'function') globalThis[e.targetFn] = e.orig; delete db[{id}]; return JSON.stringify({{ restored: true, hits: e.hits || 0 }}); }} return JSON.stringify({{ restored: false, hits: 0 }}); }})()",
-                    id = serde_json::to_string(hook_id).unwrap(),
-                );
+                let restore_js = test_control::hook_restore_source(hook_id);
                 let host_ack = self
                     .host
                     .eval_source_in_scene(&restore_js, &format!("cavetto://dev-hook-remove/{hook_id}.js"))
@@ -3453,7 +3665,19 @@ impl CavettoRuntime {
                     );
                     Ok((format!("source lookup publicId '{pub_id}'"), res, vec![]))
                 } else if let Some(src_file) = p.get("sourceFile").or_else(|| p.get("file")).and_then(Value::as_str) {
-                    let line = p.get("line").and_then(Value::as_u64).map(|l| l as u32);
+                    let line = match p.get("line") {
+                        None | Some(Value::Null) => None,
+                        Some(line) => Some(
+                            line.as_u64()
+                                .and_then(|line| u32::try_from(line).ok())
+                                .filter(|&line| line > 0)
+                                .ok_or_else(|| (
+                                    "INVALID_ARGUMENT",
+                                    "source.lookup line must be a positive 32-bit integer".into(),
+                                    false,
+                                ))?,
+                        ),
+                    };
                     let res = self.sources.lookup_by_source(
                         &active_rev,
                         &snap.rendered_scene,
@@ -3572,6 +3796,7 @@ impl CavettoRuntime {
 
             // ── Deterministic Recording & Time-Travel Replay (FTR-DEV-007) ──
             "record.start" => {
+                let _recording = self.recording_commands.lock();
                 let s = {
                     let g = self.session.lock();
                     g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
@@ -3580,11 +3805,24 @@ impl CavettoRuntime {
                 };
                 use base64::Engine as _;
                 let app_id = p.get("appId").or_else(|| p.get("app_id")).and_then(Value::as_str).unwrap_or("cavetto-app");
+                let captured = if p.get("captureSource").and_then(Value::as_bool) == Some(true) {
+                    if p.get("bundleBase64").is_some() || p.get("artifactDigest").is_some() || p.get("artifact_digest").is_some() {
+                        return Err(("INVALID_ARGUMENT", "captureSource cannot be combined with supplied bundle identity".into(), false));
+                    }
+                    let captured=self.host.active_recording_bundle().ok_or(("UNSUPPORTED_CAPABILITY",
+                        "The active host cannot capture a verified single-application source bundle".into(),false))?;
+                    if captured.1.len() > 16 * 1024 * 1024 ||
+                        ArtifactManifest::compute_digest(&captured.1) != captured.0.artifact_digest {
+                        return Err(("ARTIFACT_INVALID","Active recording source does not match its verified manifest".into(),false));
+                    }
+                    Some(captured)
+                } else {None};
+                let app_id = captured.as_ref().map(|(artifact,_)|artifact.artifact_id.as_str()).unwrap_or(app_id);
                 let bundle_bytes = if let Some(b64) = p.get("bundleBase64").and_then(Value::as_str) {
                     Some(base64::engine::general_purpose::STANDARD.decode(b64)
                         .map_err(|e| ("INVALID_ARGUMENT", format!("invalid bundleBase64: {e}"), false))?)
                 } else {
-                    None
+                    captured.as_ref().map(|(_,source)|source.clone())
                 };
                 let art_digest = p.get("artifactDigest").or_else(|| p.get("artifact_digest")).and_then(Value::as_str)
                     .map(str::to_string)
@@ -3609,16 +3847,42 @@ impl CavettoRuntime {
                 if let Value::Object(identity) = json!(td.engine) {
                     obj.extend(identity);
                 }
+                if let Some((artifact,_))=&captured {
+                    obj.insert("recorded_sdk_manifest".into(),json!(artifact));
+                    obj.insert("checkpoint_scope".into(),json!("verified_source_only_no_live_vm_snapshot"));
+                    obj.insert("validation_scope".into(),json!("scene_revision_checks_not_state_equality"));
+                }
+                if self.session.lock().generation_id != s.generation_id {
+                    return Err(("STALE_GENERATION","Recording source generation changed before start".into(),true));
+                }
                 obj.insert("active_interventions".into(), json!(self.intervention.active_intervention_ids(&s.session_id)));
                 let ctx = s.execution_context(Some(op_id.to_string()));
-                let rec = self.recording.start_recording(
+                let lease = captured.as_ref().map(|_| protocol::RecordingLease::new(self, &s));
+                if lease.as_ref().is_some_and(|lease| !lease.matches(&self.session.lock())) {
+                    return Err(("PERMISSION_DENIED", "Recording start lease changed or expired".into(), false));
+                }
+                let rec = self.recording.start_recording_with_lease(
                     &ctx,
                     app_id,
                     &art_digest,
                     meta,
                     bundle_bytes.as_deref(),
                     seg_max,
+                    lease.clone(),
                 ).map_err(|e| ("RECORDING_ERROR", e, false))?;
+                if let Some(lease) = lease {
+                    let still_authorized = lease.matches(&self.session.lock());
+                    let started = still_authorized
+                        && self.host.start_recording_input_capture_with_lease(
+                            &rec.recording_id, &rec.artifact_digest, &lease,
+                        ).is_ok();
+                    if !started || !lease.arm(&self.session.lock()) {
+                        self.host.clear_recording_input_capture();
+                        self.recording.fail_recording(&ctx, "host_capture_start_failed")
+                            .map_err(|error| ("RECORDING_ERROR", error, false))?;
+                        return Err(("RECORDING_CAPTURE_FAILED", "Input capture could not start; recording finalized incomplete".into(), false));
+                    }
+                }
                 Ok((format!("started recording '{}'", rec.recording_id), json!({ "recording": rec }), vec![]))
             }
             "record.ingest" => {
@@ -3645,6 +3909,7 @@ impl CavettoRuntime {
                 Ok((format!("ingested recording entry {:?}", seq), json!({ "rec_seq": seq }), vec![]))
             }
             "record.stop" => {
+                let _recording = self.recording_commands.lock();
                 let s = {
                     let g = self.session.lock();
                     g.require_role(&req.principal_id, LeaseRole::Controller, req.lease_epoch)
@@ -3652,14 +3917,35 @@ impl CavettoRuntime {
                     g.clone()
                 };
                 let ctx = s.execution_context(Some(op_id.to_string()));
-                for host_ev in self.host.poll_recording_events() {
+                let stop_code_revision = self.update_manager.active_code_revision();
+                let recording_id = self.recording.active_recording_id()
+                    .ok_or(("RECORDING_ERROR","NO_ACTIVE_RECORDING".into(),false))?;
+                if self.recording.active_lease().is_some_and(|lease| !lease.is_current()) {
+                    self.host.clear_recording_input_capture();
+                    self.recording.fail_recording(&ctx, "recording_lease_revoked")
+                        .map_err(|error| ("RECORDING_ERROR", error, false))?;
+                    return Err(("RECORDING_CAPTURE_FAILED", "Recording lease was revoked; recording finalized incomplete".into(), false));
+                }
+                let mut host_events = if self.host.recording_input_mode() == protocol::RecordingInputMode::Managed {
+                    match self.host.stop_recording_input_capture(&recording_id) {
+                    Ok(events) => events,
+                    Err(_) => {
+                        self.host.clear_recording_input_capture();
+                        self.recording.fail_recording(&ctx,"host_capture_stop_failed")
+                            .map_err(|error| ("RECORDING_ERROR",error,false))?;
+                        return Err(("RECORDING_CAPTURE_FAILED","Input capture fence failed; recording finalized incomplete".into(),false));
+                    }
+                    }
+                } else {Vec::new()};
+                host_events.extend(self.host.poll_recording_events());
+                for host_ev in host_events {
                     let family: InputFamily = serde_json::from_value(
                         host_ev.get("family").cloned().unwrap_or_else(|| json!("host_input"))
                     ).unwrap_or(InputFamily::HostInput);
                     let policy: ReplayPolicy = serde_json::from_value(
                         host_ev.get("replay_policy").cloned().unwrap_or_else(|| json!("capture_result"))
                     ).unwrap_or(ReplayPolicy::CaptureResult);
-                    let _ = self.recording.append_entry(
+                    let appended = self.recording.append_entry(
                         &ctx,
                         family,
                         policy,
@@ -3669,8 +3955,19 @@ impl CavettoRuntime {
                         host_ev.get("expected_state_hash").and_then(Value::as_str).map(str::to_string),
                         host_ev.get("expected_scene_rev").and_then(Value::as_u64),
                     );
+                    if appended.is_err() {
+                        self.host.clear_recording_input_capture();
+                        self.recording.fail_recording(&ctx,"host_capture_persistence_failed")
+                            .map_err(|error| ("RECORDING_ERROR",error,false))?;
+                        return Err(("RECORDING_CAPTURE_FAILED","Captured input could not be persisted; recording finalized incomplete".into(),false));
+                    }
                 }
-                let rec = self.recording.stop_recording(&ctx).map_err(|e| ("RECORDING_ERROR", e, false))?;
+                let finalized = self.recording.stop_recording_with_capture(&ctx, Some((s.lease_epoch, stop_code_revision)));
+                self.host.clear_recording_input_capture();
+                let rec = finalized.map_err(|e| ("RECORDING_ERROR", e, false))?;
+                if rec.manifest["partial_reason"] == "recording_lease_revoked" {
+                    return Err(("RECORDING_CAPTURE_FAILED", "Recording lease was revoked; recording finalized incomplete".into(), false));
+                }
                 Ok((format!("stopped recording '{}' ({})", rec.recording_id, rec.completeness), json!({ "recording": rec }), vec![]))
             }
             "record.list" => {
@@ -3798,7 +4095,20 @@ impl CavettoRuntime {
                 let behavior_id = p.get("behaviorId").or_else(|| p.get("behavior_id")).and_then(Value::as_str)
                     .ok_or(("INVALID_ARGUMENT", "missing behaviorId".into(), false))?;
                 let dimension = p.get("dimension").and_then(Value::as_str).unwrap_or("behavior");
-                let profile = p.get("targetProfile").or_else(|| p.get("target_profile")).and_then(Value::as_str).unwrap_or("linux-solid");
+                let default_profile;
+                let profile = match p.get("targetProfile").or_else(|| p.get("target_profile")) {
+                    Some(value) => value.as_str().filter(|value| !value.trim().is_empty())
+                        .ok_or(("INVALID_ARGUMENT", "targetProfile must be a nonempty string".into(), false))?,
+                    None => {
+                        let platform = self.coverage_platform(&s);
+                        default_profile = if s.framework.is_empty() {
+                            platform.to_owned()
+                        } else {
+                            format!("{platform}-{}", s.framework)
+                        };
+                        &default_profile
+                    }
+                };
                 let state_s = p.get("state").and_then(Value::as_str).unwrap_or("executed");
                 let state = CoverageState::parse(state_s).map_err(|e| ("INVALID_ARGUMENT", e, false))?;
                 let run_ref = p.get("runRef").or_else(|| p.get("run_ref")).and_then(Value::as_str);
@@ -4503,7 +4813,10 @@ impl CavettoRuntime {
                 }
                 let steps = expand_gesture_steps(&spec);
                 let mut receipts = Vec::with_capacity(steps.len());
-                let step_sleep = if spec.duration_ms > 0 && steps.len() > 1 {
+                let step_sleep = if spec.kind == "long_press" {
+                    // Two edges delimit the hold; holdMs is not a HostInputRequest field.
+                    spec.duration_ms.max(450)
+                } else if spec.duration_ms > 0 && steps.len() > 1 {
                     spec.duration_ms / (steps.len() as u64)
                 } else {
                     0
@@ -4725,6 +5038,7 @@ impl CavettoRuntime {
                 Ok(("Connected target capabilities. Other platforms are unmeasured.".into(), matrix, vec![]))
             }
             "storage.usage" => {
+                storage_args::no_options(p, req.lease_epoch)?;
                 let data = self.host.storage_usage().map_err(|e| {
                     if e.contains("UNSUPPORTED_CAPABILITY") {
                         ("UNSUPPORTED_CAPABILITY", e, false)
@@ -4744,7 +5058,7 @@ impl CavettoRuntime {
                 let data = self
                     .host
                     .storage_cleanup(scope, app)
-                    .map_err(|e| ("INVALID_ARGUMENT", e, false))?;
+                    .map_err(storage_host_error)?;
                 Ok((format!("storage cleanup ({scope}) completed"), data, vec![]))
             }
             "storage.export" => {
@@ -4757,7 +5071,7 @@ impl CavettoRuntime {
                 let data = self
                     .host
                     .storage_export_home(dest_dir, paths.as_deref())
-                    .map_err(|e| ("INVALID_ARGUMENT", e, false))?;
+                    .map_err(storage_host_error)?;
                 Ok((format!("exported Cavetto Home to {dest_dir}"), data, vec![]))
             }
             "storage.uninstall" => {
@@ -4770,10 +5084,11 @@ impl CavettoRuntime {
                 let data = self
                     .host
                     .storage_uninstall(app, level)
-                    .map_err(|e| ("INVALID_ARGUMENT", e, false))?;
+                    .map_err(storage_host_error)?;
                 Ok((format!("uninstalled {app} (level={level})"), data, vec![]))
             }
             "storage.sync" => {
+                storage_args::no_options(p, req.lease_epoch)?;
                 let session_snap = self.session.lock().clone();
                 let ctx = session_snap.execution_context(Some(op_id.to_string()));
                 let err = self
@@ -4796,6 +5111,7 @@ impl CavettoRuntime {
         session: &SessionState,
         def: &ScenarioDefinition,
         op_id: &str,
+        code_change_guard: Option<&parking_lot::MutexGuard<'_, ()>>,
     ) -> Result<ScenarioResult, String> {
         let run_id = new_run_id();
         let started_at = chrono::Utc::now().to_rfc3339();
@@ -4899,8 +5215,9 @@ impl CavettoRuntime {
                     }
                 }
                 "navigate" => {
-                    let route = step.target_id.as_deref().unwrap_or("/");
-                    match self.test_control.navigate(&ctx, route, json!({}), RouteEntryMode::TestEntry) {
+                    let _route_guard = code_change_guard.is_none().then(|| self.code_change.lock());
+                    let route = step.target_id.as_deref().unwrap_or_default();
+                    match self.test_control.navigate(self.host.as_ref(), &ctx, route, json!({}), RouteEntryMode::TestEntry) {
                         Ok(_) => step_receipts.push(crate::scenario::ScenarioStepReceipt {
                             step_index: idx,
                             action: step.action.clone(),
@@ -4915,7 +5232,7 @@ impl CavettoRuntime {
                                 action: step.action.clone(),
                                 target_id: Some(route.to_string()),
                                 point: step.point,
-                                status: "failed".into(),
+                                status: if e.starts_with("UNSUPPORTED") { "unsupported" } else { "failed" }.into(),
                                 message: Some(e),
                             });
                             aborted_steps = true;
@@ -5046,9 +5363,10 @@ impl CavettoRuntime {
                     let tid = a.target_id.as_deref().unwrap_or("");
                     let actual_text = scene
                         .find_by_public_id(tid)
-                        .map(|nid| scene.text_content(nid))
-                        .unwrap_or_default();
-                    let passed = a.expected.as_str() == Some(actual_text.as_str());
+                        .map(|nid| scene.text_content(nid));
+                    let passed = actual_text.as_deref()
+                        .is_some_and(|text| a.expected.as_str() == Some(text));
+                    let actual_text = actual_text.unwrap_or_default();
                     assertion_results.push(AssertionResult {
                         assertion_id: a.assertion_id.clone(),
                         status: if passed { "passed" } else { "failed" }.into(),
@@ -5160,6 +5478,18 @@ impl CavettoRuntime {
         }
         Ok(res)
     }
+}
+
+fn storage_host_error(message: String) -> (&'static str, String, bool) {
+    // HostDriver uses "CODE: detail". A path or detail can itself contain the code.
+    use cavetto_scene_mutation::ui_backend::UiInputPermit;
+    let code = match message.as_str() {
+        UiInputPermit::EXPIRED => "HOST_ACTION_EXPIRED",
+        UiInputPermit::UNKNOWN => "HOST_ACTION_RESULT_UNKNOWN",
+        text if text.split(':').next() == Some("UNSUPPORTED_CAPABILITY") => "UNSUPPORTED_CAPABILITY",
+        _ => "INVALID_ARGUMENT",
+    };
+    (code, message, false)
 }
 
 fn find_gcp_element_by_id<'a>(el: &'a GcpElement, target_id: &str) -> Option<&'a GcpElement> {
@@ -5375,6 +5705,8 @@ mod clipboard_tests;
 
 #[cfg(test)]
 mod tests {
+    mod provider_watch;
+    mod scenario_actions;
     use super::*;
     use cavetto_capability_gateway::{LinuxHostBackend, NetworkGateway};
     use cavetto_evidence_store::SqliteEvidenceStore;
@@ -5383,13 +5715,31 @@ mod tests {
     use tempfile::TempDir;
 
     struct MockHost {
+        fixture_install_error: Mutex<bool>,
+        fixture_remove_error: Mutex<bool>,
+        fixture_values: Mutex<BTreeMap<String, Value>>,
         scene: Mutex<Scene>,
         ownership: Mutex<std::collections::VecDeque<Value>>,
+        hook_restore_replies: Mutex<std::collections::VecDeque<Result<Value, String>>>,
         motion: Mutex<cavetto_motion::MotionDomain>,
         clicks: Mutex<u64>,
+        gesture_dispatch_times: Mutex<Vec<(String, std::time::Instant)>>,
+        route_target_identity: Mutex<Option<(String, String)>>,
+        route_scene_after_input: Mutex<Option<(Scene, bool)>>,
         supports_debug: bool,
         generation: Mutex<u64>,
         paint_confirmed: bool,
+        motion_snapshot_failure: bool,
+        recording_source: Option<(ArtifactManifest,Vec<u8>)>,
+        recording_input: Mutex<Option<(u64,Value)>>,
+        managed_capture: bool,
+        capture_active: Mutex<bool>,
+        capture_entries: Mutex<Vec<Value>>,
+        on_capture_start: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+        recorded_turn: Mutex<Option<protocol::RecordedHostInput>>,
+        on_recorded_input: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+        capture_start_failure: bool,
+        capture_stop_failure: bool,
     }
 
     impl MockHost {
@@ -5415,18 +5765,89 @@ mod tests {
                 )
                 .unwrap();
             Self {
+                fixture_install_error: Mutex::new(false),
+                fixture_remove_error: Mutex::new(false),
+                fixture_values: Mutex::new(BTreeMap::new()),
                 scene: Mutex::new(scene),
                 ownership: Mutex::default(),
+                hook_restore_replies: Mutex::default(),
                 motion: Mutex::new(cavetto_motion::MotionDomain::default()),
                 clicks: Mutex::new(0),
+                gesture_dispatch_times: Mutex::new(Vec::new()),
+                route_target_identity: Mutex::default(),
+                route_scene_after_input: Mutex::default(),
                 supports_debug,
                 generation: Mutex::new(1),
                 paint_confirmed: true,
+                motion_snapshot_failure: false,
+                recording_source: None,
+                recording_input: Mutex::new(None),
+                managed_capture: false,
+                capture_active: Mutex::new(false),
+                capture_entries: Mutex::new(Vec::new()),
+                on_capture_start: Mutex::new(None),
+                recorded_turn: Mutex::new(None),
+                on_recorded_input: Mutex::new(None),
+                capture_start_failure: false,
+                capture_stop_failure: false,
             }
         }
     }
 
     impl HostDriver for MockHost {
+        // Unit-test HostDriver contract only; this is not renderer execution evidence.
+        fn start_recording_input_capture(&self, _id:&str, _digest:&str) -> Result<protocol::RecordingInputMode,String> {
+            if !self.managed_capture { return Ok(protocol::RecordingInputMode::Legacy); }
+            *self.capture_active.lock() = true;
+            if self.capture_start_failure { return Err("start fence unavailable".into()); }
+            Ok(protocol::RecordingInputMode::Managed)
+        }
+        fn start_recording_input_capture_with_lease(
+            &self,
+            id: &str,
+            digest: &str,
+            lease: &protocol::RecordingLease,
+        ) -> Result<protocol::RecordingInputMode, String> {
+            assert!(!lease.is_current(), "capture must remain unarmed before the start fence");
+            let started = self.start_recording_input_capture(id, digest);
+            if let Some(on_start) = self.on_capture_start.lock().take() {
+                on_start();
+            }
+            started
+        }
+        fn recording_input_mode(&self) -> protocol::RecordingInputMode {
+            if *self.capture_active.lock() {protocol::RecordingInputMode::Managed}
+            else {protocol::RecordingInputMode::Legacy}
+        }
+        fn stop_recording_input_capture(&self, _id:&str) -> Result<Vec<Value>,String> {
+            if self.capture_stop_failure { return Err("stop fence unavailable".into()); }
+            Ok(std::mem::take(&mut *self.capture_entries.lock()))
+        }
+        fn clear_recording_input_capture(&self) { *self.capture_active.lock()=false; }
+
+        fn dispatch_host_input_for_recording(
+            &self,
+            request: &HostInputRequest,
+            _context: &cavetto_evidence_store::ExecutionContext,
+        ) -> Result<(HostInputOutcome, Option<protocol::RecordedHostInput>), String> {
+            let outcome = self.dispatch_host_input(request)?;
+            let proof = self.recorded_turn.lock().take();
+            if let Some(after_dispatch) = self.on_recorded_input.lock().take() {
+                after_dispatch();
+            }
+            Ok((outcome, proof))
+        }
+
+        fn take_recording_input(&self, sequence:u64) -> Option<Value> {
+            let (actual,payload)=self.recording_input.lock().take()?;
+            (actual==sequence).then_some(payload)
+        }
+        fn active_artifact(&self) -> Option<ArtifactManifest> {
+            self.recording_source.as_ref().map(|(artifact, _)| artifact.clone())
+        }
+        fn active_recording_bundle(&self) -> Option<(ArtifactManifest,Vec<u8>)> {
+            self.recording_source.clone()
+        }
         fn ui_backend_name(&self) -> &str {
             "test"
         }
@@ -5456,6 +5877,7 @@ mod tests {
             crate::visual::encode_rgba_png(&image::RgbaImage::new(1, 1))
         }
         fn dispatch_host_input(&self, req: &HostInputRequest) -> Result<HostInputOutcome, String> {
+            self.gesture_dispatch_times.lock().push((req.action.clone(), std::time::Instant::now()));
             use cavetto_scene_mutation::ui_backend::UiInputPermit;
             match req.target_id.as_deref() {
                 Some("expired") => return Err(UiInputPermit::EXPIRED.into()),
@@ -5505,10 +5927,21 @@ mod tests {
                         .as_array()
                         .unwrap(),
                 )?;
+                if let Some((after, advance_generation)) = self.route_scene_after_input.lock().take() {
+                    *sc = after;
+                    if advance_generation {
+                        *self.generation.lock() += 1;
+                    }
+                }
                 let rev = sc.revision();
                 let public_id = sc
                     .node(nid)
                     .and_then(|n| cavetto_scene_mutation::contract::extract_public_id(&n.attrs));
+                *self.recording_input.lock()=Some((*c,json!({"events":[{
+                    "event_id":*c,"event_type":req.action,"target_node_id":nid,"public_id":public_id,
+                    "window_id":"main","scene_revision":rev,"phase":"target","pointer_capture":false,
+                    "sequence":*c,"timestamp_monotonic_ns":(*c).saturating_mul(1_000_000)
+                }]})));
                 Ok(HostInputOutcome {
                     route: "host_input".into(),
                     requested_target: req.target_id.clone(),
@@ -5553,6 +5986,12 @@ mod tests {
             _action: &str,
             _value: Option<&Value>,
         ) -> Result<HostInputOutcome, String> {
+            use cavetto_scene_mutation::ui_backend::UiInputPermit;
+            match target_id {
+                "expired" => return Err(UiInputPermit::EXPIRED.into()),
+                "unconfirmed" => return Err(UiInputPermit::UNKNOWN.into()),
+                _ => {}
+            }
             let mut sc = self.scene.lock();
             let nid = sc
                 .find_by_public_id(target_id)
@@ -5594,10 +6033,12 @@ mod tests {
             self.trigger_hot_reload()
         }
         fn target_descriptor(&self) -> DebugTargetDescriptor {
+            let (session_id, process_instance_id) = self.route_target_identity.lock().clone()
+                .unwrap_or_else(|| ("sess".into(), "proc".into()));
             DebugTargetDescriptor {
-                session_id: "sess".into(),
+                session_id,
                 generation_id: format!("gen-{}", *self.generation.lock()),
-                process_instance_id: "proc".into(),
+                process_instance_id,
                 framework: "solid".into(),
                 engine: crate::EngineIdentity::SpiderMonkey {
                     engine_version: "test".into(),
@@ -5621,6 +6062,11 @@ mod tests {
             true
         }
         fn eval_source_in_scene(&self, source: &str, source_url: &str) -> Result<String, String> {
+            if source_url.starts_with("cavetto://dev-hook-remove/") {
+                if let Some(reply) = self.hook_restore_replies.lock().pop_front() {
+                    return reply.map(|value| value.to_string());
+                }
+            }
             if source_url == "cavetto://read-ownership.js" {
                 assert!(source.contains("__cavettoReadDevOwnership"));
                 return Ok(self.ownership.lock().pop_front().expect("unexpected ownership query").to_string());
@@ -5673,6 +6119,9 @@ mod tests {
             }))
         }
         fn motion_snapshot(&self) -> Result<Value, String> {
+            if self.motion_snapshot_failure {
+                return Err("snapshot unavailable".into());
+            }
             let m = self.motion.lock();
             Ok(json!({ "snapshot": m.snapshot(), "presentation": m.presentation_snapshot() }))
         }
@@ -5730,9 +6179,15 @@ mod tests {
             Ok(value.clone())
         }
         fn install_host_override(&self, kind: &str, _config: &Value) -> Result<Value, String> {
+            if kind == "fixture" {
+                if *self.fixture_install_error.lock() { return Err("UNSUPPORTED_CAPABILITY: fixture hook unavailable".into()); }
+                self.fixture_values.lock().insert(_config["fixtureId"].as_str().unwrap().into(), _config["data"].clone());
+            }
             Ok(json!({ "applied": true, "simulated": true, "kind": kind }))
         }
         fn remove_host_override(&self, _id: &str) -> Result<(), String> {
+            if *self.fixture_remove_error.lock() { return Err("UNSUPPORTED_CAPABILITY: remove hook unavailable".into()); }
+            self.fixture_values.lock().remove(_id);
             Ok(())
         }
         fn live_capabilities(&self) -> LiveHostCapabilities {
@@ -5753,6 +6208,43 @@ mod tests {
         ) -> Result<Box<dyn crate::recording::ReplayTargetSession>, String> {
             Ok(Box::new(crate::recording::InMemoryReplayTarget::new(manifest)))
         }
+    }
+
+    #[test]
+    fn source_lookup_rejects_invalid_explicit_lines_without_widening_the_lookup() {
+        let (_dir, runtime) = make_runtime(false);
+        let call = |params| {
+            runtime.handle_request(RuntimeRequest {
+                request_id: "source-line-check".into(),
+                principal_id: "source-reader".into(),
+                lease_epoch: None,
+                method: "source.lookup".into(),
+                params,
+            })
+        };
+        for invalid in [
+            json!("2"),
+            json!(0),
+            json!(-1),
+            json!(1.5),
+            json!(u64::from(u32::MAX) + 2),
+        ] {
+            let result = call(json!({"sourceFile": "src/main.tsx", "line": invalid}));
+            assert_eq!(result["error"]["code"], "INVALID_ARGUMENT", "{invalid}");
+        }
+        let whole = call(json!({"sourceFile": "src/main.tsx"}));
+        assert_eq!(whole["ok"], true);
+        assert!(whole["data"]["line"].is_null());
+        let legacy = call(json!({"file": "src/main.tsx", "line": null}));
+        assert_eq!(legacy["data"], whole["data"]);
+        let filtered = call(json!({"file": "src/main.tsx", "line": 1}));
+        assert_eq!(filtered["ok"], true);
+        assert_eq!(filtered["data"]["line"], 1);
+        assert_eq!(
+            call(json!({"sourceFile": "src/main.tsx", "line": u32::MAX}))["data"]["line"],
+            u32::MAX
+        );
+        assert_eq!(call(json!({"id": "save-btn"}))["ok"], true);
     }
 
     #[test]
@@ -5968,6 +6460,52 @@ mod tests {
     }
 
     #[test]
+    fn inspect_expand_rejects_invalid_explicit_pagination() {
+        let (_dir, runtime) = make_runtime(false);
+        let generation = runtime.session_snapshot().generation_id;
+        let module = runtime.inspector.register_module(
+            "page-test",
+            "application_provider",
+            &generation,
+            json!([1, 2, 3]),
+            "pagination fixture",
+        );
+        let handle_id = module.root_handle_id;
+        let call = |mut params: Value| {
+            params["handleId"] = json!(handle_id);
+            runtime.handle_request(RuntimeRequest {
+                request_id: "inspect-expand-page".into(),
+                principal_id: "local-inspector".into(),
+                lease_epoch: None,
+                method: "inspect.expand".into(),
+                params,
+            })
+        };
+        for invalid in [
+            json!({"offset": "1"}),
+            json!({"offset": -1}),
+            json!({"limit": 1.5}),
+            json!({"limit": false}),
+        ] {
+            let result = call(invalid.clone());
+            assert_eq!(result["error"]["code"], "INVALID_ARGUMENT", "{invalid}");
+        }
+        let default = call(json!({}));
+        assert_eq!(default["ok"], true);
+        assert_eq!(default["data"]["page"]["offset"], 0);
+        assert_eq!(default["data"]["page"]["limit"], 50);
+        assert_eq!(
+            call(json!({"offset": null, "limit": null}))["data"]["page"],
+            default["data"]["page"],
+        );
+        let paged = call(json!({"offset": 1, "limit": 0}));
+        assert_eq!(paged["data"]["page"]["limit"], 1);
+        assert_eq!(paged["data"]["page"]["entries"][0][0], "1");
+        let capped = call(json!({"limit": u64::MAX}));
+        assert_eq!(capped["data"]["page"]["limit"], 100);
+    }
+
+    #[test]
     fn leases_hot_reload_inspection_test_control_and_20x_scenario_replay() {
         let (_dir, rt) = make_runtime(true);
 
@@ -6158,6 +6696,62 @@ mod tests {
             assert_eq!(s_res["data"]["outcome"], "passed");
             assert_eq!(s_res["data"]["evidence"]["status"], "committed");
         }
+    }
+
+    #[test]
+    fn motion_compare_selected_original_response_and_lease_boundary() {
+        let host = Arc::new(MockHost::new(true));
+        host.motion.lock().submit_track(watch_descriptor("a")).unwrap();
+        host.motion.lock().submit_track(watch_descriptor("b")).unwrap();
+        let (_dir, rt) = make_runtime_with_host(host.clone());
+        let call = |method: &str, params: Value, lease_epoch| rt.handle_request(RuntimeRequest {
+            request_id: String::new(), principal_id: "compare-selected".into(),
+            lease_epoch, method: method.into(), params,
+        });
+        let baseline = call("motion.snapshot", json!({"trackId":"a"}), None);
+        assert_eq!(baseline["ok"], true);
+        assert_eq!(baseline["data"]["tracks"].as_array().unwrap().len(), 1);
+        assert_eq!(baseline["data"]["snapshot"]["tracks"].as_array().unwrap().len(), 2);
+        let params = json!({"baseline":baseline,"trackId":"a"});
+        assert_eq!(call("motion.compare", params.clone(), None)["error"]["code"], "PERMISSION_DENIED");
+        let lease = call("session.lease.acquire", json!({"role":"controller"}), None);
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+        let same = call("motion.compare", params.clone(), Some(epoch));
+        assert_eq!(same["ok"], true, "{same}");
+        assert_eq!(same["data"]["diffCount"], 0);
+        let all = call("motion.compare", json!({"baseline":baseline}), Some(epoch));
+        assert_eq!(all["data"]["diffCount"], 1);
+        for id in [json!(null), json!(1), json!("")] {
+            assert_eq!(call("motion.compare", json!({"baseline":baseline,"trackId":id}), Some(epoch))["error"]["code"], "INVALID_ARGUMENT");
+        }
+        host.motion.lock().retire_root();
+        let removed = call("motion.compare", params.clone(), Some(epoch));
+        assert_eq!(removed["ok"], true, "{removed}");
+        assert_eq!(removed["data"]["diffCount"], 1);
+        assert_eq!(removed["data"]["diffs"][0]["removed"]["track_id"], "a");
+        assert_eq!(call("motion.compare", params, Some(epoch + 1))["error"]["code"], "PERMISSION_DENIED");
+    }
+
+    #[test]
+    fn motion_compare_rejects_unavailable_host_snapshot_and_invalid_input() {
+        let mut host = MockHost::new(true);
+        host.motion_snapshot_failure = true;
+        let (_dir, rt) = make_runtime_with_host(Arc::new(host));
+        let call = |method: &str, params: Value, lease_epoch| rt.handle_request(RuntimeRequest {
+            request_id: String::new(), principal_id: "motion-compare".into(),
+            lease_epoch, method: method.into(), params,
+        });
+        let lease = call("session.lease.acquire", json!({"role":"controller"}), None);
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+        let unavailable = call("motion.compare", json!({"baseline":{"tracks":[]}}), Some(epoch));
+        assert_eq!(unavailable["ok"], false);
+        assert_eq!(unavailable["error"]["code"], "MOTION_ERROR");
+        let invalid = call("motion.compare", json!({"baseline":{},"current":{"tracks":[]}}), Some(epoch));
+        assert_eq!(invalid["ok"], false);
+        assert_eq!(invalid["error"]["code"], "INVALID_ARGUMENT");
+        let explicit = call("motion.compare", json!({"baseline":{"tracks":[]},"current":{"tracks":[]}}), Some(epoch));
+        assert_eq!(explicit["ok"], true);
+        assert_eq!(explicit["data"]["diffCount"], 0);
     }
 
     #[test]
@@ -6605,6 +7199,385 @@ mod tests {
         assert_eq!(hmr_paused["data"]["receipt"]["new_generation_id"], "gen-3");
     }
 
+    fn managed_recording_host() -> MockHost {
+        let mut host=MockHost::new(true);host.managed_capture=true;
+        let source=b"globalThis.lifecycleProof=1;".to_vec();
+        let artifact=serde_json::from_value(json!({"artifact_id":"lifecycle-proof",
+            "artifact_digest":ArtifactManifest::compute_digest(&source),"code_revision":"lifecycle-proof",
+            "framework":"solid","build_profile":"debug"})).unwrap();
+        host.recording_source=Some((artifact,source));host
+    }
+
+    #[test]
+    fn metadata_only_recording_keeps_legacy_ingest_without_arming_physical_capture() {
+        let host=Arc::new(managed_recording_host());let (_dir,rt)=make_runtime_with_host(host.clone());
+        let lease=rt.handle_request(RuntimeRequest{request_id:"lease".into(),principal_id:"metadata".into(),lease_epoch:None,
+            method:"session.lease.acquire".into(),params:json!({"role":"controller"})});
+        let call=|method:&str|rt.handle_request(RuntimeRequest{request_id:Uuid::new_v4().to_string(),principal_id:"metadata".into(),
+            lease_epoch:lease["data"]["lease_epoch"].as_u64(),method:method.into(),params:json!({})});
+        assert_eq!(call("record.start")["ok"],true);
+        assert!(!*host.capture_active.lock());
+        assert_eq!(call("record.ingest")["data"]["rec_seq"],1);
+        assert_eq!(call("record.stop")["data"]["recording"]["completeness"],"complete");
+    }
+
+    #[test]
+    fn managed_recording_stream_preserves_order_without_duplicate_cli_or_manual_boundaries() {
+        let host=managed_recording_host();
+        *host.capture_entries.lock()=vec![json!({"family":"host_input","replay_policy":"deterministic","origin_actor":"user","payload":{"events":[{"event_type":"click"}]}}),
+            json!({"family":"host_input","replay_policy":"deterministic","origin_actor":"agent","payload":{"events":[{"event_type":"click"}]}})];
+        let host=Arc::new(host);let (_dir,rt)=make_runtime_with_host(host.clone());
+        let call=|method:&str,params:Value,epoch|rt.handle_request(RuntimeRequest{request_id:Uuid::new_v4().to_string(),principal_id:"managed".into(),lease_epoch:epoch,method:method.into(),params});
+        let epoch=call("session.lease.acquire",json!({"role":"controller"}),None)["data"]["lease_epoch"].as_u64();
+        let start=call("record.start",json!({"captureSource":true}),epoch);assert_eq!(start["ok"],true);
+        let id=start["data"]["recording"]["recording_id"].as_str().unwrap();
+        assert_eq!(call("host.input",json!({"targetId":"save-btn","action":"click"}),epoch)["ok"],true);
+        for method in ["ui.capture_frame","capture.render","capture.annotated"] {
+            let request=RuntimeRequest{request_id:Uuid::new_v4().to_string(),principal_id:"managed".into(),
+                lease_epoch:epoch,method:method.into(),params:json!({})};
+            assert!(rt.begin_recording_capture(&request).is_none(),
+                "managed deliveries are not committed journal cursors until stop; captures stay unlinked");
+        }
+        assert_eq!(call("record.ingest",json!({}),epoch)["error"]["code"],"UNSUPPORTED_RECORDING_BOUNDARY");
+        assert_eq!(call("framework.invoke",json!({"targetId":"save-btn","action":"click"}),epoch)["error"]["code"],"UNSUPPORTED_RECORDING_BOUNDARY");
+        assert_eq!(call("record.stop",json!({}),epoch)["ok"],true);
+        let inspected=call("record.inspect",json!({"recordingId":id}),epoch);
+        let entries=inspected["data"]["entries"].as_array().unwrap();assert_eq!(entries.len(),2);
+        assert_eq!(entries[0]["origin_actor"],"user");assert_eq!(entries[1]["origin_actor"],"agent");
+        assert!(!*host.capture_active.lock());
+    }
+
+    #[test]
+    fn explicit_recording_cannot_drain_inputs_after_lease_replacement_or_expiry() {
+        for expired in [false, true] {
+            let host = Arc::new(managed_recording_host());
+            let (_dir, rt) = make_runtime_with_host(host.clone());
+            let call = |principal: &str, epoch, method: &str, params| {
+                rt.handle_request(RuntimeRequest {
+                    request_id: Uuid::new_v4().to_string(),
+                    principal_id: principal.into(),
+                    lease_epoch: epoch,
+                    method: method.into(),
+                    params,
+                })
+            };
+            let acquire = |principal, role| {
+                let response = call(principal, None, "session.lease.acquire", json!({"role":role}));
+                assert_eq!(response["ok"], true, "{response}");
+                response["data"]["lease_epoch"].as_u64()
+            };
+            let epoch = acquire("first", "controller");
+            let started = call("first", epoch, "record.start", json!({"captureSource":true}));
+            assert_eq!(started["ok"], true, "{started}");
+            let id = started["data"]["recording"]["recording_id"].as_str().unwrap();
+            *host.capture_entries.lock() = vec![json!({
+                "family":"host_input", "replay_policy":"deterministic", "origin_actor":"user",
+                "payload":{"events":[{"event_type":"click"}]}, "expected_scene_rev":2
+            })];
+
+            if expired {
+                rt.session.lock().lease_expires_at = Some(chrono::Utc::now() - chrono::Duration::seconds(1));
+                assert_eq!(call("first", epoch, "record.stop", json!({}))["error"]["code"], "PERMISSION_DENIED");
+            }
+            let next = acquire("next", "owner");
+            assert_ne!(epoch, next);
+            let stopped = call("next", next, "record.stop", json!({}));
+            assert_eq!(stopped["error"]["code"], "RECORDING_CAPTURE_FAILED", "{stopped}");
+            assert!(!*host.capture_active.lock());
+            let (manifest, entries, _) = rt.recording.load_recording_entries(id).unwrap();
+            assert_eq!(manifest.completeness, "incomplete");
+            assert_eq!(manifest.last_rec_seq, 0);
+            assert!(entries.is_empty());
+
+            host.capture_entries.lock().clear();
+            let fresh = call("next", next, "record.start", json!({"captureSource":true}));
+            assert_eq!(fresh["ok"], true, "{fresh}");
+            let normal = call("next", next, "record.stop", json!({}));
+            assert_eq!(normal["data"]["recording"]["completeness"], "complete", "{normal}");
+        }
+    }
+
+    #[test]
+    fn explicit_recording_does_not_arm_when_lease_changes_during_host_start() {
+        let host = Arc::new(managed_recording_host());
+        let (_dir, rt) = make_runtime_with_host(host.clone());
+        let request = |principal: &str, epoch, method: &str, params| RuntimeRequest {
+            request_id: Uuid::new_v4().to_string(),
+            principal_id: principal.into(),
+            lease_epoch: epoch,
+            method: method.into(),
+            params,
+        };
+        let first = rt.handle_request(request("first", None, "session.lease.acquire", json!({})));
+        let first_epoch = first["data"]["lease_epoch"].as_u64().unwrap();
+        let weak = Arc::downgrade(&rt);
+        let replacement = request("next", None, "session.lease.acquire", json!({"role":"owner"}));
+        *host.on_capture_start.lock() = Some(Box::new(move || {
+            let takeover = weak.upgrade().unwrap().handle_request(replacement);
+            assert_eq!(takeover["ok"], true, "{takeover}");
+        }));
+        let started = rt.handle_request(request(
+            "first", Some(first_epoch), "record.start", json!({"captureSource":true}),
+        ));
+        assert_ne!(rt.session_snapshot().lease_epoch, first_epoch);
+        assert_eq!(started["error"]["code"], "RECORDING_CAPTURE_FAILED", "{started}");
+        assert!(!*host.capture_active.lock());
+        assert!(!rt.recording.is_recording());
+        let listed = rt.handle_request(request("next", None, "record.list", json!({})));
+        assert_eq!(listed["data"]["recordings"][0]["completeness"], "incomplete");
+        assert_eq!(listed["data"]["recordings"][0]["last_rec_seq"], 0);
+    }
+
+    fn recorded_click(consumed: bool, scene_revision: u64) -> protocol::RecordedHostInput {
+        protocol::RecordedHostInput {
+            consumed,
+            scene_revision,
+            events: serde_json::from_value(json!([{
+                "event_id":57, "event_type":"click", "target_node_id":3,
+                "public_id":"save-btn", "window_id":"synthetic", "scene_revision":1,
+                "phase":"target", "pointer_capture":false, "sequence":57, "timestamp_monotonic_ns":1
+            }])).unwrap(),
+        }
+    }
+
+    #[test]
+    fn explicit_native_steps_require_one_consumed_turn_and_keep_its_revision() {
+        let mut host = managed_recording_host();
+        host.managed_capture = false;
+        let host = Arc::new(host);
+        let (_dir, rt) = make_runtime_with_host(host.clone());
+        let request = |method: &str, params, epoch| RuntimeRequest {
+            request_id: Uuid::new_v4().to_string(), principal_id: "controller".into(),
+            lease_epoch: epoch, method: method.into(), params,
+        };
+        let call = |method, params, epoch| rt.handle_request(request(method, params, epoch));
+        let epoch = call("session.lease.acquire", json!({}), None)["data"]["lease_epoch"].as_u64();
+        let click = json!({"targetId":"save-btn", "action":"click"});
+        assert_eq!(call("host.input", click.clone(), epoch)["ok"], true);
+        let started = call("record.start", json!({"captureSource":true}), epoch);
+        let id = started["data"]["recording"]["recording_id"].as_str().unwrap();
+
+        // A legacy outcome can report a queued listener and have an executable
+        // batch. With no exact turn proof it still contributes zero steps.
+        assert_eq!(call("host.input", click.clone(), epoch)["data"]["outcome"]["listenerInvoked"], true);
+        *host.recorded_turn.lock() = Some(recorded_click(false, 7));
+        assert_eq!(call("host.input", click.clone(), epoch)["ok"], true);
+        let mut empty = recorded_click(true, 8);
+        empty.events.clear();
+        *host.recorded_turn.lock() = Some(empty);
+        assert_eq!(call("host.input", click.clone(), epoch)["ok"], true);
+        for target in ["expired", "unconfirmed", "no-such-element"] {
+            assert_eq!(call("host.input", json!({"targetId":target,"action":"click"}), epoch)["ok"], false);
+        }
+        *host.recorded_turn.lock() = Some(recorded_click(true, 73));
+        let successful = request("host.input", click.clone(), epoch);
+        let receipt = rt.handle_request(successful.clone());
+        assert_eq!(receipt["ok"], true, "{receipt}");
+        assert_ne!(receipt["data"]["sceneRevision"], 73);
+        assert!(receipt["data"]["outcome"].get("events").is_none());
+        // Reprocessing the command without a new consumed turn adds no step.
+        let _ = rt.handle_request(successful);
+        let stopped = call("record.stop", json!({}), epoch);
+        assert_eq!(stopped["data"]["recording"]["entry_count"], 1, "{stopped}");
+        assert_eq!(call("host.input", click, epoch)["ok"], true);
+
+        let (_, entries, _) = rt.recording.load_recording_entries(id).unwrap();
+        assert_eq!(entries.len(), 1);
+        let entry = &entries[0];
+        assert_eq!(entry.rec_seq, 1);
+        assert_eq!(entry.expected_scene_rev, Some(73));
+        assert_eq!(entry.replay_policy, ReplayPolicy::Deterministic);
+        assert_eq!(entry.payload["events"][0]["event_id"], 57);
+        assert_eq!(entry.payload["targetId"], "save-btn");
+    }
+
+    #[test]
+    fn native_owner_drops_late_turns_without_creating_capture_cursors() {
+        for change in ["current", "unarmed", "source", "principal", "expiry", "generation", "stop", "restart"] {
+            let mut host = managed_recording_host();
+            host.managed_capture = false;
+            let host = Arc::new(host);
+            let (_dir, rt) = make_runtime_with_host(host.clone());
+            let call = |method: &str, params: Value, epoch| {
+                rt.handle_request(RuntimeRequest {
+                    request_id: Uuid::new_v4().to_string(),
+                    principal_id: "owner-turn-test".into(),
+                    lease_epoch: epoch,
+                    method: method.into(),
+                    params,
+                })
+            };
+            let epoch = call("session.lease.acquire", json!({}), None)["data"]["lease_epoch"].as_u64();
+            let start = || call("record.start", json!({"captureSource":true}), epoch);
+            let started = start();
+            assert_eq!(started["ok"], true, "{started}");
+            let old = started["data"]["recording"]["recording_id"].as_str().unwrap();
+            let mut id = old;
+            let digest = host.active_recording_bundle().unwrap().0.artifact_digest;
+            let mut source = digest.as_str();
+            let mut lease = rt.recording.active_lease().unwrap();
+            let next;
+            match change {
+                "current" => {}
+                "unarmed" => lease = protocol::RecordingLease::new(&rt, &rt.session_snapshot()),
+                "source" => source = "different-active-source",
+                "principal" => rt.session.lock().controller_principal = Some("different-controller".into()),
+                "expiry" => rt.session.lock().lease_expires_at = Some(chrono::Utc::now() - chrono::Duration::seconds(1)),
+                "generation" => { rt.session.lock().advance_generation(); }
+                "stop" | "restart" => {
+                    assert_eq!(call("record.stop", json!({}), epoch)["ok"], true);
+                    if change == "restart" {
+                        next = start();
+                        assert_eq!(next["ok"], true, "{next}");
+                        // Even an attempt to use the next ID with the old
+                        // capture stamp must contribute nothing to either run.
+                        id = next["data"]["recording"]["recording_id"].as_str().unwrap();
+                    }
+                }
+                _ => unreachable!(),
+            }
+            let recorded = lease.append_host_turn(
+                id, 1, source, None, recorded_click(true, 77), "click", Some("save-btn"),
+            ).unwrap();
+            let session = rt.session_snapshot();
+            let cursor = rt.recording.capture_cursor(
+                &session.session_id, &session.generation_id, session.lease_epoch,
+                &rt.update_manager.active_code_revision(),
+            );
+            if change == "current" {
+                assert_eq!(recorded, Some(1));
+                assert_eq!(cursor.unwrap().scene_revision, 77);
+                continue;
+            }
+            assert_eq!(recorded, None, "{change}");
+            assert!(cursor.is_none(), "{change}");
+            for id in [old, id] {
+                let (manifest, entries, _) = rt.recording.load_recording_entries(id).unwrap();
+                assert_eq!(manifest.last_rec_seq, 0, "{change}");
+                assert_eq!(manifest.manifest["capture_links_v1"], json!([]), "{change}");
+                assert!(entries.is_empty(), "{change}");
+            }
+        }
+    }
+
+    #[test]
+    fn explicit_native_discards_a_completed_turn_after_capture_retires() {
+        for change in ["lease", "expiry", "revoke", "generation", "stop", "replace_recording"] {
+            let mut host = managed_recording_host();
+            host.managed_capture = false;
+            let host = Arc::new(host);
+            let (_dir, rt) = make_runtime_with_host(host.clone());
+            let call = |principal: &str, lease_epoch, method: &str, params| {
+                rt.handle_request(RuntimeRequest {
+                    request_id: Uuid::new_v4().to_string(), principal_id: principal.into(),
+                    lease_epoch, method: method.into(), params,
+                })
+            };
+            let epoch = call("first", None, "session.lease.acquire", json!({}))["data"]["lease_epoch"].as_u64();
+            let started = call("first", epoch, "record.start", json!({"captureSource":true}));
+            let old_id = started["data"]["recording"]["recording_id"].as_str().unwrap();
+            let next_recording = Arc::new(Mutex::new(None));
+            let next = next_recording.clone();
+            let runtime = Arc::downgrade(&rt);
+            *host.recorded_turn.lock() = Some(recorded_click(true, 77));
+            *host.on_recorded_input.lock() = Some(Box::new(move || {
+                let runtime = runtime.upgrade().unwrap();
+                let request = |principal: &str, lease_epoch, method: &str, params| runtime.handle_request(RuntimeRequest {
+                    request_id: Uuid::new_v4().to_string(), principal_id: principal.into(),
+                    lease_epoch, method: method.into(), params,
+                });
+                match change {
+                    "lease" => assert_eq!(request("next", None, "session.lease.acquire", json!({"role":"owner"}))["ok"], true),
+                    "expiry" => runtime.session.lock().lease_expires_at = Some(chrono::Utc::now() - chrono::Duration::seconds(1)),
+                    "revoke" => runtime.recording.active_lease().unwrap().revoke(),
+                    "generation" => runtime.session.lock().generation_id = "gen-2".into(),
+                    "stop" | "replace_recording" => {
+                        assert_eq!(request("first", epoch, "record.stop", json!({}))["ok"], true);
+                        if change == "replace_recording" {
+                            let started = request("first", epoch, "record.start", json!({"captureSource":true}));
+                            assert_eq!(started["ok"], true);
+                            *next.lock() = started["data"]["recording"]["recording_id"].as_str().map(str::to_owned);
+                        }
+                    }
+                    _ => unreachable!(),
+                }
+            }));
+            let response = call("first", epoch, "host.input", json!({"targetId":"save-btn","action":"click"}));
+            assert_eq!(response["ok"], true, "{change}: {response}");
+            if let Some(id) = next_recording.lock().take() {
+                assert_eq!(call("first", epoch, "record.stop", json!({}))["ok"], true);
+                let (manifest, entries, _) = rt.recording.load_recording_entries(&id).unwrap();
+                assert_eq!(manifest.entry_count, 0);
+                assert!(entries.is_empty());
+            } else if !matches!(change, "stop") {
+                let epoch = call("next", None, "session.lease.acquire", json!({"role":"owner"}))["data"]["lease_epoch"].as_u64();
+                assert_eq!(call("next", epoch, "record.stop", json!({}))["error"]["code"], "RECORDING_CAPTURE_FAILED");
+            }
+            let (manifest, entries, _) = rt.recording.load_recording_entries(old_id).unwrap();
+            assert_eq!(manifest.last_rec_seq, 0, "{change}");
+            assert!(entries.is_empty(), "{change}");
+        }
+    }
+
+    #[test]
+    fn failed_managed_start_and_stop_revoke_capture_and_persist_incomplete() {
+        for start_failure in [true,false] {
+            let mut host=managed_recording_host();
+            host.capture_start_failure=start_failure;host.capture_stop_failure=!start_failure;
+            let host=Arc::new(host);let (_dir,rt)=make_runtime_with_host(host.clone());
+            let lease=rt.handle_request(RuntimeRequest{request_id:"lease".into(),principal_id:"managed".into(),lease_epoch:None,
+                method:"session.lease.acquire".into(),params:json!({"role":"controller"})});
+            let call=|method:&str|rt.handle_request(RuntimeRequest{request_id:Uuid::new_v4().to_string(),principal_id:"managed".into(),
+                lease_epoch:lease["data"]["lease_epoch"].as_u64(),method:method.into(),
+                params:if method=="record.start" {json!({"captureSource":true})} else {json!({})}});
+            let started=call("record.start");
+            let failed=if start_failure {started} else {assert_eq!(started["ok"],true);call("record.stop")};
+            assert_eq!(failed["error"]["code"],"RECORDING_CAPTURE_FAILED");
+            assert!(!*host.capture_active.lock());assert!(!rt.recording.is_recording());
+            let listed=call("record.list");assert_eq!(listed["data"]["recordings"][0]["completeness"],"incomplete");
+        }
+    }
+
+    #[test]
+    fn recording_source_capture_persists_exact_host_bytes() {
+        let source=b"globalThis.recordingProof=42;".to_vec();
+        let artifact:ArtifactManifest=serde_json::from_value(json!({
+            "artifact_id":"recording-proof:release","artifact_digest":ArtifactManifest::compute_digest(&source),
+            "code_revision":"recording-proof","framework":"solid","build_profile":"release"
+        })).unwrap();
+        let mut host=MockHost::new(true);
+        host.recording_source=Some((artifact.clone(),source.clone()));
+        let (_dir,rt)=make_runtime_with_host(Arc::new(host));
+        let lease=rt.handle_request(RuntimeRequest {request_id:"source-lease".into(),principal_id:"source-agent".into(),
+            lease_epoch:None,method:"session.lease.acquire".into(),params:json!({"role":"controller"})});
+        let epoch=lease["data"]["lease_epoch"].as_u64().unwrap();
+        let response=rt.handle_request(RuntimeRequest {request_id:"source-start".into(),principal_id:"source-agent".into(),
+            lease_epoch:Some(epoch),method:"record.start".into(),params:json!({"captureSource":true})});
+        assert_eq!(response["ok"],true,"{response}");
+        let id=response["data"]["recording"]["recording_id"].as_str().unwrap();
+        let (saved,_,bytes)=rt.recording.load_recording_entries(id).unwrap();
+        assert_eq!(bytes,Some(source));
+        assert_eq!(saved.manifest["recorded_sdk_manifest"],json!(artifact));
+        assert_eq!(saved.manifest["artifact_digest"],artifact.artifact_digest);
+    }
+
+    #[test]
+    fn recording_source_capture_must_not_claim_an_unavailable_host_bundle() {
+        let (_dir, rt) = make_runtime(true);
+        let lease = rt.handle_request(RuntimeRequest {
+            request_id:"capture-lease".into(), principal_id:"capture-agent".into(), lease_epoch:None,
+            method:"session.lease.acquire".into(), params:json!({"role":"controller"}),
+        });
+        let epoch=lease["data"]["lease_epoch"].as_u64().unwrap();
+        let response=rt.handle_request(RuntimeRequest {
+            request_id:"capture-source".into(), principal_id:"capture-agent".into(), lease_epoch:Some(epoch),
+            method:"record.start".into(), params:json!({"captureSource":true}),
+        });
+        assert_eq!(response["ok"],false,"source capture must fail explicitly without the active verified source");
+        assert_eq!(response["error"]["code"],"UNSUPPORTED_CAPABILITY");
+        assert!(!rt.recording.is_recording());
+    }
+
     #[test]
     fn recording_segments_fresh_vm_replay_divergence_branch_and_coverage_ledger() {
         let (_dir, rt) = make_runtime(true);
@@ -7039,6 +8012,55 @@ mod tests {
     }
 
     #[test]
+    fn web_preview_coverage_does_not_default_to_the_bridge_os() {
+        let (_dir, rt) = make_runtime_with_host(Arc::new(MinimalNoopHost { web: true }));
+        {
+            let mut session = rt.session.lock();
+            session.target_environment_id = "web-wasm32".into();
+            session.preview_url = Some("http://localhost:0/".into());
+        }
+        let call = |method: &str, params: Value| rt.handle_request(RuntimeRequest {
+            request_id: String::new(),
+            principal_id: "coverage-preview".into(),
+            lease_epoch: None,
+            method: method.into(),
+            params,
+        });
+        assert_eq!(call("session.lease.acquire", json!({"role":"controller"}))["ok"], true);
+        let start = call("test.start", json!({"suiteId":"preview","testName":"implicit profile"}));
+        let run = &start["data"]["run"];
+        assert_eq!(run["target_profile"], json!({"os":"web","framework":"solid","buildProfile":"debug"}));
+        assert_eq!(call("test.finish", json!({"runId":run["run_id"],"passed":true}))["ok"], true);
+        let evidence = format!("test://{}", run["run_id"].as_str().unwrap());
+        let mut record = json!({
+            "featureId":"FTR-TST-007","behaviorId":"preview","state":"evidenced","evidenceRefs":[evidence]
+        });
+        let implicit = call("coverage.record", record.clone());
+        assert_eq!(implicit["data"]["coverage"]["target_profile"], "web-solid");
+        assert_eq!(implicit["data"]["coverage"]["state"], "evidenced");
+
+        record["targetProfile"] = json!("linux-solid");
+        let explicit = call("coverage.record", record.clone());
+        assert_eq!(explicit["data"]["coverage"]["target_profile"], "linux-solid");
+        assert_eq!(explicit["data"]["coverage"]["state"], "inconclusive");
+
+        record["targetProfile"] = Value::Null;
+        assert_eq!(call("coverage.record", record.clone())["error"]["code"], "INVALID_ARGUMENT");
+        let linux = call("test.start", json!({"testName":"invalid platform","targetProfile":{"os":"linux"}}));
+        assert_eq!(linux["error"]["code"], "INVALID_ARGUMENT");
+
+        let partial = call("test.start", json!({"testName":"partial","targetProfile":{"framework":"solid"}}));
+        let partial_id = partial["data"]["run"]["run_id"].as_str().unwrap();
+        assert_eq!(call("test.finish", json!({"runId":partial_id,"passed":true}))["ok"], true);
+        record.as_object_mut().unwrap().remove("targetProfile");
+        record["behaviorId"] = json!("missing source OS");
+        record["evidenceRefs"] = json!([format!("test://{partial_id}")]);
+        let unclassified = call("coverage.record", record);
+        assert_eq!(unclassified["data"]["coverage"]["target_profile"], "web-solid");
+        assert_eq!(unclassified["data"]["coverage"]["state"], "inconclusive");
+    }
+
+    #[test]
     fn spidermonkey_web_and_headless_capabilities_follow_the_attached_host() {
         for web in [true, false] {
             let (_dir, rt) = make_runtime_with_host(Arc::new(MinimalNoopHost { web }));
@@ -7090,6 +8112,191 @@ mod tests {
         }
     }
 
+
+    #[test]
+    fn scenario_text_equals_distinguishes_missing_target_from_existing_empty_text() {
+        let host = Arc::new(MockHost::new(true));
+        host.scene.lock().apply_batch(&[
+            json!(["create", 90, "element", "label", ""]),
+            json!(["attr", 90, "id", "empty-target"]),
+            json!(["insert", 1, 90, null]),
+        ]).unwrap();
+        let (_dir, rt) = make_runtime_with_host(host);
+        let call = |method: &str, params: Value| rt.handle_request(RuntimeRequest {
+            request_id: String::new(), principal_id: "scenario-empty-agent".into(),
+            lease_epoch: None, method: method.into(), params,
+        });
+        assert_eq!(call("session.lease.acquire", json!({}))["ok"], true);
+        for (target, expected_status, expected_exists) in [
+            ("missing-target", "failed", false), ("empty-target", "passed", true),
+            ("status", "failed", true)
+        ] {
+            let result = call("scenario.run", json!({"scenario": {
+                "scenario_id":format!("empty-{target}"), "scenario_version":"0.1.0",
+                "description":"Missing targets cannot match empty text", "lifecycle_policy":"reset_fixture",
+                "steps":[], "assertions":[
+                    {"assertion_id":"text", "target_id":target, "kind":"text_equals", "expected":""},
+                    {"assertion_id":"exists", "target_id":target, "kind":"element_exists", "expected":expected_exists}
+                ]
+            }}));
+            assert_eq!(result["ok"], true, "{result}");
+            let assertions = result["data"]["assertions"].as_array().unwrap();
+            assert_eq!(assertions[0]["status"], expected_status, "{result}");
+            assert_eq!(assertions[1]["actual"], expected_exists, "{result}");
+            assert_eq!(assertions[1]["status"], if expected_exists { "passed" } else { "failed" }, "{result}");
+        }
+    }
+
+    fn fixture_session() -> (TempDir, Arc<MockHost>, Arc<CavettoRuntime>) {
+        let host = Arc::new(MockHost::new(true));
+        let (dir, rt) = make_runtime_with_host(host.clone());
+        assert_eq!(fixture_rpc(&rt, "session.lease.acquire", json!({}))["ok"], true);
+        (dir, host, rt)
+    }
+
+    fn fixture_rpc(rt: &CavettoRuntime, method: &str, params: Value) -> Value {
+        rt.handle_request(RuntimeRequest {
+            request_id: String::new(),
+            principal_id: "owner".into(),
+            lease_epoch: None,
+            method: method.into(),
+            params,
+        })
+    }
+
+    fn apply_fixture(rt: &CavettoRuntime, value: &str, ttl: Option<u64>) -> Value {
+        let applied = fixture_rpc(rt, "fixture.apply", json!({
+            "fixtureId": "same", "data": {"value": value}, "ttlSeconds": ttl
+        }));
+        assert_eq!(applied["ok"], true);
+        json!({"interventionId": applied["data"]["intervention"]["intervention_id"].as_str().unwrap()})
+    }
+
+    fn assert_fixture(rt: &CavettoRuntime, host: &MockHost, handle: &Value, value: &str) {
+        let data = json!({"value": value});
+        let fixtures = rt.test_control.fixtures();
+        assert_eq!(fixtures.len(), 1);
+        assert_eq!(fixtures[0].data, data);
+        assert_eq!(rt.test_control.fixture_identity("same").as_deref(), handle["interventionId"].as_str());
+        assert_eq!(host.fixture_values.lock().get("same"), Some(&data));
+    }
+
+    fn assert_fixture_error(reply: Value, code: &str) {
+        assert_eq!(reply["ok"], false);
+        assert_eq!(reply["error"]["code"], code);
+        assert_eq!(reply["error"]["retryable"], false);
+    }
+
+    #[test]
+    fn l88_fixture_rollback_preserves_replacement() {
+        let (_dir, host, rt) = fixture_session();
+        let a = apply_fixture(&rt, "A", None);
+        let b = apply_fixture(&rt, "B", None);
+        assert_ne!(a, b);
+        let reply = fixture_rpc(&rt, "intervention.rollback", a.clone());
+        assert_fixture(&rt, &host, &b, "B");
+        assert_fixture_error(reply, "STALE_INTERVENTION");
+        assert_eq!(fixture_rpc(&rt, "intervention.revoke", a.clone())["ok"], true);
+        let forced = json!({"interventionId": a["interventionId"], "force": true});
+        assert_fixture_error(fixture_rpc(&rt, "intervention.rollback", forced), "STALE_INTERVENTION");
+        assert_eq!(fixture_rpc(&rt, "intervention.inspect", a)["data"]["intervention"]["status"], "revoked");
+        assert_fixture(&rt, &host, &b, "B");
+    }
+
+    #[test]
+    fn l88_fixture_rollback_rejects_previous_generation() {
+        let (_dir, host, rt) = fixture_session();
+        let a = apply_fixture(&rt, "A", None);
+        let reload = fixture_rpc(&rt, "app.reload", json!({}));
+        assert_eq!(reload["ok"], true);
+        assert_ne!(reload["data"]["old_generation"], reload["data"]["new_generation"]);
+        let b = apply_fixture(&rt, "B", None);
+        assert_fixture_error(fixture_rpc(&rt, "intervention.rollback", a), "PERMISSION_DENIED");
+        assert_fixture(&rt, &host, &b, "B");
+    }
+
+    #[test]
+    fn l88_fixture_rollback_once() {
+        let (_dir, host, rt) = fixture_session();
+        let a = apply_fixture(&rt, "A", None);
+        let reply = fixture_rpc(&rt, "intervention.rollback", a.clone());
+        assert_eq!(reply["ok"], true);
+        assert_eq!(reply["data"]["intervention"]["status"], "rolled_back");
+        assert!(rt.test_control.fixtures().is_empty());
+        assert!(host.fixture_values.lock().is_empty());
+        *host.fixture_remove_error.lock() = true;
+        assert_fixture_error(fixture_rpc(&rt, "intervention.rollback", a), "STALE_INTERVENTION");
+    }
+
+    #[test]
+    fn l88_fixture_rollback_rejects_expiry_before_and_after_cleanup() {
+        let (_dir, host, rt) = fixture_session();
+        let a = apply_fixture(&rt, "A", Some(0));
+        assert_fixture_error(fixture_rpc(&rt, "intervention.rollback", a.clone()), "STALE_INTERVENTION");
+        let b = apply_fixture(&rt, "B", None);
+        assert_eq!(fixture_rpc(&rt, "intervention.list", json!({}))["ok"], true);
+        assert_eq!(fixture_rpc(&rt, "intervention.inspect", a.clone())["data"]["intervention"]["status"], "expired");
+        assert_fixture_error(fixture_rpc(&rt, "intervention.rollback", a), "STALE_INTERVENTION");
+        assert_fixture(&rt, &host, &b, "B");
+    }
+
+    #[test]
+    fn l88_fixture_rollback_host_failure_receipts() {
+        let (_dir, host, rt) = fixture_session();
+        let a = apply_fixture(&rt, "A", None);
+        *host.fixture_install_error.lock() = true;
+        let failed = fixture_rpc(&rt, "fixture.apply", json!({"fixtureId":"same","data":{"value":"B"}}));
+        assert_fixture_error(failed, "FIXTURE_APPLY_FAILED");
+        let records = fixture_rpc(&rt, "intervention.list", json!({}));
+        let items = records["data"]["interventions"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().any(|r| r["status"] == "failed" && r["target_id"] == "same"));
+        assert_fixture(&rt, &host, &a, "A");
+        *host.fixture_remove_error.lock() = true;
+        let remove = fixture_rpc(&rt, "fixture.remove", json!({"fixtureId": "same"}));
+        assert_fixture_error(remove, "REVOKE_FAILED");
+        assert_fixture(&rt, &host, &a, "A");
+        assert_fixture_error(fixture_rpc(&rt, "intervention.rollback", a.clone()), "REVOKE_FAILED");
+        assert_fixture(&rt, &host, &a, "A");
+        assert_eq!(fixture_rpc(&rt, "intervention.inspect", a.clone())["data"]["intervention"]["status"], "active");
+        *host.fixture_remove_error.lock() = false;
+        assert_eq!(fixture_rpc(&rt, "intervention.rollback", a)["ok"], true);
+        assert!(rt.test_control.fixtures().is_empty());
+        assert!(host.fixture_values.lock().is_empty());
+    }
+
+    #[test]
+    fn l88_fixture_replacement_and_host_failures_are_truthful() {
+        let host = Arc::new(MockHost::new(true));
+        let (_dir, rt) = make_runtime_with_host(host.clone());
+        let call = |method: &str, params: Value| rt.handle_request(RuntimeRequest { request_id: String::new(), principal_id:"owner".into(),lease_epoch:None,method:method.into(),params });
+        assert_eq!(call("session.lease.acquire",json!({}))["ok"],true);
+        let a=call("fixture.apply",json!({"fixtureId":"same","data":{"value":"A"}}));assert_eq!(a["ok"],true);
+        let b=call("fixture.apply",json!({"fixtureId":"same","data":{"value":"B"}}));assert_eq!(b["ok"],true);
+        let old=a["data"]["intervention"]["intervention_id"].as_str().unwrap();
+        assert_eq!(call("intervention.revoke",json!({"interventionId":old}))["ok"],true);
+        assert_eq!(rt.test_control.fixtures().len(),1,"revoking replaced A must preserve B");
+        assert_eq!(host.fixture_values.lock().get("same"),Some(&json!({"value":"B"})));
+        *host.fixture_remove_error.lock()=true;
+        let fail=call("fixture.remove",json!({"fixtureId":"same"}));assert_eq!(fail["ok"],false);
+        assert_eq!(rt.test_control.fixtures().len(),1);
+        *host.fixture_remove_error.lock()=false;
+        assert_eq!(call("fixture.remove",json!({"fixtureId":"same"}))["ok"],true);
+        assert!(rt.test_control.fixtures().is_empty());
+        *host.fixture_install_error.lock()=true;
+        let fail=call("fixture.apply",json!({"fixtureId":"unsupported","data":{}}));assert_eq!(fail["ok"],false);
+        assert!(rt.test_control.fixtures().is_empty());
+        let observer=rt.handle_request(RuntimeRequest{request_id:String::new(),principal_id:"observer".into(),lease_epoch:None,method:"fixture.apply".into(),params:json!({"fixtureId":"denied"})});
+        assert_eq!(observer["error"]["code"],"PERMISSION_DENIED");
+        assert_eq!(call("fixture.apply",json!({"fixtureId":"bad-scope","scope":"invalid"}))["error"]["code"],"INVALID_ARGUMENT");
+        *host.fixture_install_error.lock()=false;
+        assert_eq!(call("fixture.apply",json!({"fixtureId":"ttl","ttlSeconds":0,"data":{"value":"old"}}))["ok"],true);
+        assert_eq!(call("fixture.apply",json!({"fixtureId":"ttl","data":{"value":"new"}}))["ok"],true);
+        call("fixture.list",json!({}));
+        assert!(rt.test_control.fixtures().iter().any(|f| f.fixture_id=="ttl" && f.data==json!({"value":"new"})));
+        assert_eq!(host.fixture_values.lock().get("ttl"),Some(&json!({"value":"new"})));
+
+    }
     #[test]
     fn r1_1_through_r1_5_and_dt0_7_regressions() {
         // R1.5: Minimal HostDriver defaults reject unimplemented breakpoint, state edit, override, and replay
@@ -7300,6 +8507,40 @@ mod tests {
         }).unwrap();
         assert_ne!(out.state_hash.as_deref(), Some("spoofed"));
         assert_ne!(out.scene_revision, Some(999));
+    }
+
+    #[test]
+    fn invoke_timeout_receipts_are_not_retryable() {
+        let (_dir, rt) = make_runtime(true);
+        let lease = rt.handle_request(RuntimeRequest {
+            request_id: "invoke-lease".into(),
+            principal_id: "invoke-agent".into(),
+            lease_epoch: None,
+            method: "session.lease.acquire".into(),
+            params: json!({"role": "controller"}),
+        });
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+        for (target, code) in [
+            ("expired", "HOST_ACTION_EXPIRED"),
+            ("unconfirmed", "HOST_ACTION_RESULT_UNKNOWN"),
+        ] {
+            let failed = rt.handle_request(RuntimeRequest {
+                request_id: format!("invoke-{target}"),
+                principal_id: "invoke-agent".into(),
+                lease_epoch: Some(epoch),
+                method: "framework.invoke".into(),
+                params: json!({"targetId": target, "action": "click"}),
+            });
+            assert_eq!(failed["error"]["code"], code, "{failed}");
+            assert_eq!(failed["error"]["retryable"], false);
+            let events = rt.evidence.query_events(
+                None, None, Some("operation.stage.timed_out"), 10,
+            ).unwrap();
+            assert!(events.iter().any(|event| {
+                let payload = &event.envelope.payload;
+                payload["stage"] == "FrameworkFlushComplete" && payload["reason"] == code
+            }));
+        }
     }
 
     #[test]
@@ -8127,13 +9368,17 @@ mod tests {
         let perms = Arc::new(DynamicPermissionEngine::new(None, Some(store.clone())).unwrap());
         let net = Arc::new(NetworkGateway::new(perms.clone(), Some(store.clone())).unwrap());
         let caps = Arc::new(LinuxHostBackend::new(dir.path().join("app"), perms.clone()).unwrap());
-        let sess = SessionState::new("cavetto", "linux-x64", "app-s5", "solid", "debug");
+        let mut sess = SessionState::new("cavetto", "linux-x64", "app-s5", "solid", "debug");
         let expected_png = VisualMockHost::make_png([30, 120, 220, 255], 32, 32);
         let broken_png = VisualMockHost::make_png([240, 20, 20, 255], 32, 32);
         let host = Arc::new(VisualMockHost {
             inner: MockHost::new(true),
             png: StdMutex::new(expected_png.clone()),
         });
+        // The fixture Host and Runtime must describe the same target identity.
+        let target = host.target_descriptor();
+        sess.session_id = target.session_id;
+        sess.generation_id = target.generation_id;
         let rt = CavettoRuntime::new(sess, store, perms, net, caps, host.clone());
         let lease = rt.handle_request(RuntimeRequest {
             request_id: "s5-lease".into(),
@@ -8311,6 +9556,90 @@ mod tests {
         });
         assert_eq!(cmp_after_upd["ok"], true);
         assert_eq!(cmp_after_upd["data"]["outcome"]["matched"], true);
+    }
+
+    #[test]
+    fn targetless_hook_replacement_requires_retirement_of_the_previous_wrapper() {
+        let host = Arc::new(MockHost::new(true));
+        let (_dir, rt) = make_runtime_with_host(host.clone());
+        let call = |method: &str, params: Value| rt.handle_request(RuntimeRequest {
+            request_id: String::new(),
+            principal_id: "hook-replacement".into(),
+            lease_epoch: None,
+            method: method.into(),
+            params,
+        });
+        assert_eq!(call("session.lease.acquire", json!({"role":"controller"}))["ok"], true);
+        let wrapped = call("dev.hook.install", json!({"hookId":"probe","targetFn":"save","family":"lifecycle"}));
+        assert_eq!(wrapped["data"]["hostWrapped"], true);
+
+        host.hook_restore_replies.lock().extend([
+            Err("retirement did not run".into()),
+            Ok(json!({"ok":true})),
+            Ok(json!({"restored":false,"hits":1})),
+        ]);
+        let replacement = json!({"hookId":"probe","family":"observability"});
+        for _ in 0..2 {
+            let reply = call("dev.hook.install", replacement.clone());
+            assert_eq!(reply["error"]["code"], "HOOK_INSTALL_FAILED");
+            let list = call("dev.hook.list", json!({}));
+            assert_eq!(list["data"]["hooks"][0]["params"]["targetFn"], "save");
+        }
+        let registered = call("dev.hook.install", replacement.clone());
+        assert_eq!(registered["ok"], true);
+        assert_eq!(registered["data"]["hostWrapped"], false);
+        assert_eq!(call("dev.hook.list", json!({}))["data"]["hooks"][0]["params"], replacement);
+        assert!(host.hook_restore_replies.lock().is_empty());
+
+        host.hook_restore_replies.lock().push_back(Err("unexpected Host call".into()));
+        assert_eq!(call("dev.hook.install", replacement)["ok"], true);
+        assert_eq!(host.hook_restore_replies.lock().len(), 1);
+    }
+
+    #[test]
+    fn hook_registration_rejects_invalid_families_before_host_work() {
+        let (_dir, rt) = make_runtime(true);
+        let call = |method: &str, params: Value| rt.handle_request(RuntimeRequest {
+            request_id: String::new(),
+            principal_id: "hook-family".into(),
+            lease_epoch: None,
+            method: method.into(),
+            params,
+        });
+        let invalid = json!({"hookId":"probe","targetFn":"unavailable","family":null});
+        assert_eq!(call("dev.hook.install", invalid)["error"]["code"], "PERMISSION_DENIED");
+        assert_eq!(call("session.lease.acquire", json!({"role":"controller"}))["ok"], true);
+        let events = |name: &str| rt.evidence.query_events(None, None, Some(name), 16).unwrap();
+        for family in [json!("unknown"), json!(""), json!("Lifecycle"), json!(null), json!({}), json!(3)] {
+            let reply = call("dev.hook.install", json!({"hookId":"probe","targetFn":"unavailable","family":family}));
+            assert_eq!(reply["ok"], false);
+            assert_eq!(reply["error"]["code"], "INVALID_ARGUMENT");
+            assert_eq!(reply["error"]["retryable"], false);
+        }
+        assert_eq!(call("dev.hook.list", json!({}))["data"]["hooks"], json!([]));
+        assert!(events("test_control.hook.registered").is_empty());
+
+        for (family, expected) in [
+            (Some("lifecycle"), "lifecycle"),
+            (Some("observability"), "observability"),
+            (Some("intervention"), "intervention"),
+            (None, "intervention"),
+        ] {
+            let mut params = json!({"hookId":"probe"});
+            if let Some(family) = family {
+                params["family"] = json!(family);
+            }
+            let installed = call("dev.hook.install", params);
+            assert_eq!(installed["ok"], true);
+            assert_eq!(installed["data"]["hostWrapped"], false);
+            let hooks = call("dev.hook.list", json!({}));
+            assert_eq!(hooks["data"]["hooks"][0]["family"], expected);
+            assert_eq!(hooks["data"]["hooks"][0]["invocations"], 0);
+            assert_eq!(call("dev.hook.remove", json!({"hookId":"probe"}))["data"]["removed"], true);
+        }
+        assert_eq!(call("dev.hook.list", json!({}))["data"]["hooks"], json!([]));
+        assert_eq!(events("test_control.hook.registered").len(), 4);
+        assert_eq!(events("test_control.hook.unregistered").len(), 4);
     }
 
     #[test]
@@ -8877,6 +10206,73 @@ mod tests {
     }
 
     #[test]
+    fn long_press_change_preserves_drag_and_unsupported_gestures() {
+        let host = Arc::new(MockHost::new(true));
+        let (_dir, rt) = make_runtime_with_host(host.clone());
+        let lease = rt.handle_request(RuntimeRequest {
+            request_id: "drag-lease".into(), principal_id: "drag-agent".into(),
+            lease_epoch: None, method: "session.lease.acquire".into(),
+            params: json!({"role": "controller"}),
+        });
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+        for kind in ["drag", "swipe", "pinch", "multitouch"] {
+            host.gesture_dispatch_times.lock().clear();
+            let result = rt.handle_request(RuntimeRequest {
+                request_id: kind.into(), principal_id: "drag-agent".into(),
+                lease_epoch: Some(epoch), method: "gesture.trajectory".into(),
+                params: json!({"kind": kind, "target_id": "save-btn", "start": [30, 35],
+                    "end": [35, 35], "steps": 4, "duration_ms": 100}),
+            });
+            let events = host.gesture_dispatch_times.lock();
+            if kind == "drag" || kind == "swipe" {
+                assert_eq!(result["ok"], true, "{result}");
+                let actions: Vec<_> = events.iter().map(|(action, _)| action.as_str()).collect();
+                assert_eq!(actions, ["pointer_down", "pointer_move", "pointer_move", "pointer_move", "pointer_up"]);
+                let span = events.last().unwrap().1.duration_since(events[0].1);
+                assert!(span >= std::time::Duration::from_millis(80));
+                eprintln!("{kind} dispatch_span_us={}", span.as_micros());
+            } else {
+                assert_eq!(result["ok"], false, "{result}");
+                assert!(events.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn long_press_holds_between_real_host_dispatches() {
+        let host = Arc::new(MockHost::new(true));
+        let (_dir, rt) = make_runtime_with_host(host.clone());
+        let lease = rt.handle_request(RuntimeRequest {
+            request_id: "hold-lease".into(), principal_id: "hold-agent".into(),
+            lease_epoch: None, method: "session.lease.acquire".into(),
+            params: json!({"role": "controller"}),
+        });
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+        let mut failures = Vec::new();
+        for duration_ms in [0_u64, 225, 450, 900] {
+            host.gesture_dispatch_times.lock().clear();
+            let start = std::time::Instant::now();
+            let result = rt.handle_request(RuntimeRequest {
+                request_id: format!("hold-{duration_ms}"), principal_id: "hold-agent".into(),
+                lease_epoch: Some(epoch), method: "gesture.trajectory".into(),
+                params: json!({"kind": "long_press", "target_id": "save-btn",
+                    "start": [30, 35], "duration_ms": duration_ms}),
+            });
+            assert_eq!(result["ok"], true, "{result}");
+            let events = host.gesture_dispatch_times.lock();
+            assert_eq!(events.len(), 2);
+            assert_eq!(events[0].0, "pointer_down");
+            assert_eq!(events[1].0, "pointer_up");
+            let span = events[1].1.duration_since(events[0].1);
+            let minimum = std::time::Duration::from_millis(duration_ms.max(450));
+            eprintln!("long_press requested_ms={duration_ms} dispatch_span_us={} rpc_elapsed_us={} minimum_ms={}",
+                span.as_micros(), start.elapsed().as_micros(), minimum.as_millis());
+            if span < minimum { failures.push(duration_ms); }
+        }
+        assert!(failures.is_empty(), "short long_press durations: {failures:?}");
+    }
+
+    #[test]
     fn slice9_tier4_r4_r6_r7_stress_gesture_fuzz_shrink_and_matrix() {
         let dir = TempDir::new().unwrap();
         let store = Arc::new(SqliteEvidenceStore::open(dir.path().join("ev.sqlite"), dir.path().join("arts")).unwrap());
@@ -8998,6 +10394,77 @@ mod tests {
     }
 
     #[test]
+    fn storage_host_error_requires_an_exact_leading_code() {
+        for message in [
+            "invalid destination: UNSUPPORTED_CAPABILITY: denied",
+            "out/UNSUPPORTED_CAPABILITY",
+            "UNSUPPORTED_CAPABILITY_EXTRA: denied",
+            "storage.uninstall timed out",
+        ] {
+            assert_eq!(
+                storage_host_error(message.into()),
+                ("INVALID_ARGUMENT", message.into(), false)
+            );
+        }
+        let code = "UNSUPPORTED_CAPABILITY";
+        assert_eq!(storage_host_error(code.into()), (code, code.into(), false));
+    }
+
+    #[test]
+    fn storage_rpc_reports_unsupported_only_after_lease_and_argument_checks() {
+        let (dir, rt) = make_runtime(true);
+        let dest = dir.path().join("export");
+        let call = |principal: &str, method: &str, params, lease_epoch| {
+            rt.handle_request(RuntimeRequest {
+                request_id: String::new(),
+                principal_id: principal.into(),
+                lease_epoch,
+                method: method.into(),
+                params,
+            })
+        };
+        let lease = call(
+            "writer",
+            "session.lease.acquire",
+            json!({"role": "controller"}),
+            None,
+        );
+        let epoch = lease["data"]["lease_epoch"].as_u64().unwrap();
+        for (method, valid, invalid) in [
+            (
+                "storage.export",
+                json!({"destDir": dest, "paths": ["a.txt"]}),
+                json!({"destDir": ""}),
+            ),
+            (
+                "storage.uninstall",
+                json!({"app": "books", "level": "retain"}),
+                json!({"app": ""}),
+            ),
+        ] {
+            for (principal, params, expected) in [
+                ("reader", valid.clone(), "PERMISSION_DENIED"),
+                ("reader", invalid.clone(), "PERMISSION_DENIED"),
+                ("writer", invalid, "INVALID_ARGUMENT"),
+                ("writer", valid, "UNSUPPORTED_CAPABILITY"),
+            ] {
+                let response = call(principal, method, params, Some(epoch));
+                assert_eq!(response["ok"], false);
+                let error = &response["error"];
+                assert_eq!(error["code"], expected, "{method}: {error}");
+                assert_eq!(error["retryable"], false);
+                if expected == "UNSUPPORTED_CAPABILITY" {
+                    assert_eq!(
+                        error["message"],
+                        format!("UNSUPPORTED_CAPABILITY: {method} is not implemented by this host")
+                    );
+                }
+            }
+        }
+        assert!(!dest.exists());
+    }
+
+    #[test]
     fn storage_rpc_never_widens_malformed_selections() {
         let (_dir, rt) = make_runtime(true);
         let call = |method: &str, params: Value, lease_epoch| rt.handle_request(RuntimeRequest {
@@ -9032,6 +10499,8 @@ mod tests {
         }
     }
 
+    mod storage;
+
     #[test]
     fn storage_rpc_enforces_leases_and_deferred_sync_unsupported() {
         let (_dir, rt) = make_runtime(true);
@@ -9058,6 +10527,114 @@ mod tests {
             assert_eq!(denied["error"]["code"], "PERMISSION_DENIED", "{mut_method}");
         }
     }
+    fn watch_descriptor(id: &str) -> cavetto_motion::MotionTrackDescriptor {
+        use cavetto_motion::*;
+        MotionTrackDescriptor {
+            track_id: id.into(), identity: MotionIdentity { scene_id: "watch".into(), element_id: id.into(), scope_id: None, shared_id: None },
+            channel: MotionPropertyChannel::Left, driver: DriverKind::Spring { preset: SpringPreset::Snappy },
+            from: MotionValue::Scalar { value: 0. }, to: MotionValue::Scalar { value: 300. },
+            initial_velocity: vec![], interruption: InterruptionPolicy::RetargetPreserveVelocity,
+            composition: CompositionRule::Replace, priority: 0, delay_ms: 0, repeat_count: None,
+            auto_reverse: false, reduce_motion_fallback: None, declared_fallback: None, group_id: None, source: None,
+        }
+    }
+
+    fn observe_motion(rt: &CavettoRuntime, params: Value) -> Value {
+        let reader = cavetto_control::ControlPrincipal { principal_id: "motion-reader".into(), max_role: LeaseRole::Observer };
+        cavetto_control::ControlTarget::handle_authenticated(rt, &reader, RuntimeRequest {
+            request_id: String::new(), principal_id: "motion-reader".into(), lease_epoch: None,
+            method: "motion.watch".into(), params,
+        }).unwrap_or_else(|error| error)
+    }
+
+    #[test]
+    fn motion_watch_actual_domain_cursor_deduplicates_and_reports_removal() {
+        let host = Arc::new(MockHost::new(true));
+        let (_dir, rt) = make_runtime_with_host(host.clone());
+        let first = observe_motion(&rt, json!({"trackId":"card-x"}));
+        assert_eq!(first["ok"], true, "{first}");
+        assert!(first["data"]["tracks"].as_array().unwrap().is_empty());
+        let before = host.motion.lock().snapshot();
+        let quiet = observe_motion(&rt, json!({"trackId":"card-x","after":first["data"]["cursor"]}));
+        assert_eq!(quiet["ok"], true, "{quiet}");
+        assert_eq!(quiet["data"]["changed"], false);
+        assert_eq!(before, host.motion.lock().snapshot(), "watch cannot advance clock or change tracks");
+        {
+            let mut motion = host.motion.lock();
+            motion.clock.reset(0, Some(cavetto_motion::ClockMode::DeterministicTest));
+            motion.submit_track(watch_descriptor("card-x")).unwrap();
+            motion.advance_ms(50.);
+        }
+        let changed = observe_motion(&rt, json!({"trackId":"card-x","after":quiet["data"]["cursor"]}));
+        assert_eq!(changed["ok"], true, "{changed}");
+        assert_eq!(changed["data"]["changed"], true);
+        assert_eq!(changed["data"]["tracks"].as_array().unwrap().len(), 1);
+        assert!(!changed["data"]["events"].as_array().unwrap().is_empty());
+        let repeated = observe_motion(&rt, json!({"trackId":"card-x","after":changed["data"]["cursor"]}));
+        assert_eq!(repeated["data"]["changed"], false);
+        assert!(repeated["data"]["events"].as_array().unwrap().is_empty());
+        host.motion.lock().advance_ms(16.);
+        let later = observe_motion(&rt, json!({"trackId":"card-x","after":repeated["data"]["cursor"]}));
+        for event in later["data"]["events"].as_array().unwrap() {
+            assert!(event["seq"].as_u64().unwrap() > changed["data"]["cursor"]["sequence"].as_str().unwrap().parse::<u64>().unwrap());
+        }
+        // Root retirement really removes the domain's tracks without a per-track event.
+        host.motion.lock().retire_root();
+        let removed = observe_motion(&rt, json!({"trackId":"card-x","after":later["data"]["cursor"]}));
+        assert_eq!(removed["ok"], true, "{removed}");
+        assert_eq!(removed["data"]["changed"], true);
+        assert!(removed["data"]["tracks"].as_array().unwrap().is_empty());
+        let final_quiet = observe_motion(&rt, json!({"trackId":"card-x","after":removed["data"]["cursor"]}));
+        assert_eq!(final_quiet["data"]["changed"], false);
+        let wrong_track = observe_motion(&rt, json!({"trackId":"other","after":removed["data"]["cursor"]}));
+        assert_eq!(wrong_track["error"]["code"], "STALE_MOTION_CURSOR");
+    }
+
+    #[test]
+    fn motion_watch_actual_trace_reports_gaps_and_refuses_reset_or_invalid_cursors() {
+        let host = Arc::new(MockHost::new(true));
+        let (_dir, rt) = make_runtime_with_host(host.clone());
+        let first = observe_motion(&rt, json!({"trackId":"card-x","limit":3}));
+        assert_eq!(first["ok"], true, "{first}");
+        {
+            let mut motion = host.motion.lock();
+            motion.clock.reset(0, Some(cavetto_motion::ClockMode::DeterministicTest));
+            // Use public APIs to fill the actual 4096-entry domain ring.
+            for target in 0..2200 {
+                let mut descriptor = watch_descriptor("card-x");
+                descriptor.to = cavetto_motion::MotionValue::Scalar { value: 300. + target as f32 };
+                motion.submit_track(descriptor).unwrap();
+                motion.step_frame(Some(1.));
+            }
+        }
+        let gap = observe_motion(&rt, json!({"trackId":"card-x","limit":3,"after":first["data"]["cursor"]}));
+        assert_eq!(gap["ok"], true, "{gap}");
+        assert!(gap["data"]["missedEvents"].as_u64().unwrap() > 0);
+        assert!(gap["data"]["stats"]["dropped_events"].as_u64().unwrap() > 0);
+        let quiet = observe_motion(&rt, json!({"trackId":"card-x","after":gap["data"]["cursor"]}));
+        assert_eq!(quiet["data"]["changed"], false, "{quiet}");
+        assert_eq!(quiet["data"]["missedEvents"], 0);
+        let mut future = gap["data"]["cursor"].clone();
+        future["sequence"] = json!(u64::MAX.to_string());
+        assert_eq!(observe_motion(&rt, json!({"trackId":"card-x","after":future}))["error"]["code"], "STALE_MOTION_CURSOR");
+        let mut changed_generation = gap["data"]["cursor"].clone();
+        changed_generation["generationId"] = json!("another-generation");
+        assert_eq!(observe_motion(&rt, json!({"trackId":"card-x","after":changed_generation}))["error"]["code"], "STALE_MOTION_CURSOR");
+        for limit in [0, 4097] {
+            assert_eq!(observe_motion(&rt, json!({"limit":limit}))["error"]["code"], "INVALID_ARGUMENT");
+        }
+    }
+
+    #[test]
+    fn motion_watch_snapshot_failure_is_not_an_empty_success() {
+        let mut host = MockHost::new(true);
+        host.motion_snapshot_failure = true;
+        let (_dir, rt) = make_runtime_with_host(Arc::new(host));
+        let result = observe_motion(&rt, json!({"trackId":"card-x"}));
+        assert_eq!(result["ok"], false, "{result}");
+        assert_eq!(result["error"]["code"], "MOTION_ERROR");
+    }
+
 }
 
 

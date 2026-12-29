@@ -65,7 +65,13 @@ fn ios_main() -> Result<(), &'static str> {
         BundleSource::Bundled { feed: None },
         "foundation".to_owned(),
         "release",
-        data_directory(home.as_deref(), "foundation", true)?,
+        // Use the physical container path for Core's private-root checks.
+        data_directory(
+            home.as_deref().filter(|path| path.is_absolute())
+                .and_then(|path| path.canonicalize().ok()).as_deref(),
+            "foundation",
+            true,
+        )?,
         "Cavetto",
     );
     #[cfg(any(not(feature = "bundled-desktop"), feature = "control-server"))]

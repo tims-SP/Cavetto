@@ -2,6 +2,8 @@
 pub mod envelope;
 pub mod store;
 pub mod visual;
+#[cfg(test)]
+mod query_tests;
 
 pub use envelope::{
     ENVELOPE_VERSION,
@@ -32,6 +34,8 @@ pub use store::{
     CommitAck,
     CoverageRecord,
     EvidenceStoreBackend,
+    EventQuery,
+    SpanQuery,
     InterventionRecord,
     PersistenceBackendKind,
     PersistenceCapabilityReport,

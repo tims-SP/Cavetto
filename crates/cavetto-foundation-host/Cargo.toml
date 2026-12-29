@@ -37,6 +37,7 @@ jni = "0.21.1"
 log = "0.4"
 
 [dev-dependencies]
+ring = "0.17"
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [lints]

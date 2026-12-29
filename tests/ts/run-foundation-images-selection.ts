@@ -1,0 +1,221 @@
+// Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
+// Drive the compiled Images UI. Provider snapshots below model asynchronous replies, not disk I/O.
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import { debugBundle } from "./foundation-bundle.js";
+
+const nodes = new Map<string, number>();
+const warnings: string[] = [];
+interface Controls {
+  __cavettoReceive?: (message: { type: string; value?: unknown }) => string;
+  __cavettoDispatchEvent?: (event: { publicId: string; eventType: string; targetNodeId: number; value?: string; inputEpoch?: number }) => boolean;
+  __cavettoTick?: () => void;
+}
+
+const app: Controls & Record<string, unknown> = {
+  setTimeout, clearTimeout, queueMicrotask,
+  console: { ...console, warn: (...args: unknown[]) => warnings.push(args.join(" ")) },
+  cavettoEmit(batch: string) {
+    const ops: unknown = JSON.parse(batch);
+    assert.ok(Array.isArray(ops));
+    for (const op of ops) {
+      if (Array.isArray(op) && op[0] === "attr" && op[2] === "id"
+        && typeof op[1] === "number" && typeof op[3] === "string") nodes.set(op[3], op[1]);
+    }
+  },
+};
+const { source, file } = debugBundle("images");
+vm.runInNewContext(source, app, { filename: file });
+const { __cavettoDispatchEvent: dispatch, __cavettoReceive: receive, __cavettoTick: tick } = app;
+assert.ok(dispatch && receive && tick);
+
+function node(id: string) {
+  const result = nodes.get(id);
+  assert.ok(result !== undefined, id);
+  return result;
+}
+const dispatchAction = (publicId: string, stale?: number): unknown => {
+  const accepted = dispatch({ publicId, eventType: "click", targetNodeId: stale ?? node(publicId) });
+  tick();
+  assert.equal(accepted, stale === undefined, publicId + " listener lifetime");
+  return JSON.parse(receive({ type: "drain" }));
+};
+const click = (publicId: string, expected: unknown = null, stale?: number) => {
+  assert.deepEqual(dispatchAction(publicId, stale), expected, publicId);
+};
+
+function image(id: string) {
+  return { id, name: "Imports/" + id + ".png", meta: "2 × 2", edits: { brightness: 0 },
+    tags: [], labels: "", favorite: false, hidden: false, preview: "" };
+}
+const a = image("a"), b = image("b"), others = ["c", "d", "e"].map(image);
+const load = (items: ReturnType<typeof image>[], selected: string, status = "") => {
+  const available = [a.name, b.name, "Imports/f.png", "Imports/g.png"];
+  receive({ type: "state", value: { items, selected, available, status } });
+  tick();
+  assert.equal(JSON.parse(receive({ type: "drain" })), null);
+};
+
+load(others, "c");
+click("image-import", { action: "images_import", path: a.name });
+load([...others, a], a.id);
+click("image-import", { action: "images_import", path: b.name });
+load([...others, a, b], b.id);
+const oldRemove = node("image-remove");
+click("image-earlier");
+click("image-pick-3", { action: "images_select", id: a.id });
+load([{ ...b, preview: "late" }, a, ...others], b.id);
+click("image-remove", null, oldRemove);
+click("image-remove");
+const cancelled = node("image-remove-confirm");
+click("image-remove-cancel");
+click("image-remove-confirm", null, cancelled);
+click("image-export", { action: "images_export", id: a.id });
+
+// An old confirmation cannot accept or cancel the new image's prompt.
+click("image-remove");
+const previous = node("image-remove-confirm");
+click("image-prev", { action: "images_select", id: b.id });
+click("image-remove");
+click("image-remove-confirm", null, previous);
+click("image-remove-cancel");
+click("image-next", { action: "images_select", id: a.id });
+
+click("image-remove");
+const abandoned = node("image-remove-confirm");
+load([b, ...others], b.id);
+load([a, b, ...others], a.id);
+click("image-remove-confirm", null, abandoned);
+click("image-remove"); // A returned, but its abandoned prompt must not return.
+const beforeCandidate = node("image-remove-confirm");
+click("image-file-next");
+click("image-remove-confirm", null, beforeCandidate);
+click("image-file-prev");
+click("image-remove");
+const stable = node("image-remove-confirm");
+load([b, { ...a, preview: "ready" }, ...others], a.id);
+assert.equal(node("image-remove-confirm"), stable, "same image keeps its confirmation");
+click("image-remove-confirm", { action: "images_remove", id: a.id });
+load([b, a, ...others], b.id, "Could not save changes. Check available storage and try again.");
+click("image-remove-confirm", null, stable);
+click("image-export", { action: "images_export", id: a.id });
+click("image-remove");
+click("image-remove-confirm", null, stable);
+click("image-remove-confirm", { action: "images_remove", id: a.id });
+load([b, ...others], b.id, "Image removed");
+click("image-export", { action: "images_export", id: b.id });
+click("image-file-prev");
+click("image-import", { action: "images_import", path: a.name });
+load([b, ...others, a], a.id);
+click("image-export", { action: "images_export", id: a.id });
+assert.deepEqual(warnings, []);
+console.log("Images selection, stale removal, recovery and reimport passed");
+
+// Android-only upgrade presentation. Other hosts omit cameraUpdate entirely.
+assert.ok(!nodes.has("image-camera-update-review"));
+receive({ type: "state", value: { items: [a], selected: a.id, cameraUpdate: "available" } });
+tick();
+click("image-camera-update-review", { action: "review_images_camera_update" });
+const oldReview = node("image-camera-update-review");
+receive({ type: "state", value: { items: [a], selected: a.id, cameraUpdate: "confirm" } });
+tick();
+click("image-camera-update-review", null, oldReview);
+click("image-camera-update-cancel", { action: "cancel_images_camera_update" });
+click("image-camera-update-confirm", { action: "confirm_images_camera_update" });
+const oldConfirm = node("image-camera-update-confirm");
+receive({ type: "state", value: { items: [a], selected: a.id, cameraAvailable: true } });
+tick();
+click("image-camera-update-confirm", null, oldConfirm);
+click("image-camera", { action: "images_capture" });
+// A non-Android snapshot must remove both upgrade and camera controls.
+const oldCamera = node("image-camera");
+receive({ type: "state", value: { items: [a], selected: a.id } });
+tick();
+click("image-camera", null, oldCamera);
+console.log("ANDROID_IMAGES_UPGRADE_UI_CONTRACT_PASS (UI only; no Android input claim)");
+
+
+const collected = { ...a, collections: ["Travel"] };
+const loadCollections = (items: Array<ReturnType<typeof image> & { collections?: string[] }>, selected: string) => {
+  receive({ type: "state", value: { items, selected, available: [], canOrganizeCollections: true } });
+  tick();
+  assert.equal(JSON.parse(receive({ type: "drain" })), null);
+};
+loadCollections([a, b], a.id);
+click("image-collection-edit");
+const input = node("image-collection-name");
+assert.equal(dispatch({ publicId: "image-collection-name", eventType: "input", targetNodeId: input,
+  value: "Travel", inputEpoch: 1 }), true);
+tick();
+click("image-collection-add", { action: "images_collection", id: a.id, collection: "Travel", member: true });
+loadCollections([collected, b], a.id);
+assert.equal(dispatch({ publicId: "image-collection-add", eventType: "click",
+  targetNodeId: node("image-collection-add") }), false, "an existing membership disables Add");
+tick();
+assert.equal(JSON.parse(receive({ type: "drain" })), null);
+click("image-collection-remove-0", { action: "images_collection", id: a.id, collection: "Travel", member: false });
+
+loadCollections([collected, b], b.id);
+click("image-collections");
+click("image-collection-list-pick-0", { action: "images_select", id: a.id });
+loadCollections([collected, b], a.id);
+click("image-export", { action: "images_export", id: a.id });
+click("image-collection-clear");
+click("image-next", { action: "images_select", id: b.id });
+click("image-export", { action: "images_export", id: b.id });
+console.log("Images named collection membership, filtering and export target passed");
+
+type ShareSelection = { id: string; selectionId: string; selectionGeneration: number; requestId?: string };
+const loadSharing = (selected: string, selection?: ShareSelection, items = [a, b]) => {
+  receive({ type: "state", value: { items, selected, imageSharing: { selection } } });
+  tick();
+  assert.equal(JSON.parse(receive({ type: "drain" })), null);
+};
+const select = (button: string, id: string | null, previousGeneration: number) => {
+  const action = dispatchAction(button);
+  assert.ok(action && typeof action === "object" && "selectionGeneration" in action);
+  const { selectionGeneration } = action;
+  assert.ok(typeof selectionGeneration === "number" && Number.isSafeInteger(selectionGeneration));
+  assert.ok(selectionGeneration > previousGeneration);
+  assert.deepEqual(action, { action: "images_select", id, selectionGeneration });
+  return selectionGeneration;
+};
+assert.ok([...nodes.keys()].every(id => !id.startsWith("image-share-board-")), "legacy host exposes no share");
+loadSharing(b.id);
+const firstGeneration = select("image-prev", a.id, 0);
+const first = { id: a.id, selectionId: "host-select-a", selectionGeneration: firstGeneration };
+loadSharing(a.id, first);
+const firstKey = firstGeneration + "-" + first.selectionId;
+const firstButton = "image-share-board-" + firstKey;
+const firstNode = node(firstButton);
+click(firstButton, { action: "images_share_item", selectionId: first.selectionId, selectionGeneration: firstGeneration });
+loadSharing(a.id, { ...first, requestId: "request-one" });
+const firstCancel = "image-share-board-cancel-" + firstKey + "-request-one";
+const firstCancelNode = node(firstCancel);
+click(firstButton, null, firstNode);
+click(firstCancel, {
+  action: "images_cancel_share", selectionId: first.selectionId, selectionGeneration: firstGeneration,
+  requestId: "request-one",
+});
+loadSharing(a.id, first);
+loadSharing(a.id, { ...first, requestId: "request-two" });
+click(firstCancel, null, firstCancelNode);
+const secondCancel = "image-share-board-cancel-" + firstKey + "-request-two";
+const secondCancelNode = node(secondCancel);
+
+// Reloading the same visible image is still a fresh selection gesture.
+const nextGeneration = select("image-select", a.id, firstGeneration);
+loadSharing(a.id, { ...first, requestId: "request-two" });
+click(secondCancel, null, secondCancelNode);
+loadSharing(a.id, { ...first, id: b.id, selectionGeneration: nextGeneration });
+const activeButton = "image-share-board-" + nextGeneration + "-" + first.selectionId;
+assert.equal(nodes.has(activeButton), false, "a projection for another displayed image is unusable");
+loadSharing(a.id, { ...first, selectionGeneration: nextGeneration });
+click(activeButton, { action: "images_share_item", selectionId: first.selectionId, selectionGeneration: nextGeneration });
+
+const hidden = { ...b, hidden: true };
+loadSharing(a.id, { ...first, selectionGeneration: nextGeneration }, [a, hidden]);
+const hiddenGeneration = select("image-hidden-library", b.id, nextGeneration);
+loadSharing(b.id, undefined, [hidden]);
+select("image-hidden-library", null, hiddenGeneration);
+console.log("Images public single-image share, cancel, selection retirement and legacy actions passed");

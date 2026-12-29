@@ -6,11 +6,20 @@ mod persistence;
 mod app_gateway;
 mod installed_access;
 pub use installed_access::{AccessChange, AccessOrigin, InstalledAccess};
+pub use app_gateway::confirmed_read::{
+    ConfirmedHttpRead, ConfirmedReadError, HeldHttpResponse, HttpReadReview,
+};
 pub use app_gateway::{AppGateway, FileLock};
+
+#[cfg(any(target_os = "ios", all(test, target_os = "linux")))]
+mod ios_selection;
+#[cfg(target_os = "ios")]
+pub use ios_selection::CoordinatedSelection;
 
 mod file_dialog;
 pub use file_dialog::{
-    FileDialog, FileDialogReport, FileDialogResult, FileDialogSupport, InstallationFile, WebSelection,
+    FileDialog, FileDialogReport, FileDialogResult, FileDialogSupport, InstallationFile,
+    SelectedFileRead, WebSelection,
 };
 
 pub mod linux_host;
@@ -498,5 +507,72 @@ mod tests {
             web_obs.deployment,
             DeploymentReadiness::RestrictedByPolicy { .. }
         ));
+    }
+}
+
+#[cfg(target_os = "android")]
+pub use file_dialog::android as android_file_dialog;
+#[cfg(test)]
+mod upgrade_consent_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn reset_persistence_failure_keeps_the_complete_previous_decision_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("grants.json");
+        let engine = DynamicPermissionEngine::new(Some(path.clone()), None).unwrap();
+        let ctx = cavetto_evidence_store::ExecutionContext {
+            runtime_process_instance_id: "synthetic".into(),
+            session_id: "synthetic".into(),
+            generation_id: "synthetic".into(),
+            operation_id: None,
+            scenario_run_id: None,
+            trace_id: "synthetic".into(),
+            current_span_id: None,
+        };
+        for id in ["notifications", "clipboard"] {
+            engine.register_capability(
+                CapabilityDescriptor {
+                    id: id.into(),
+                    category: "test".into(),
+                    requires_permission: true,
+                    description: "synthetic consent".into(),
+                },
+                CapabilitySupport::Supported {
+                    backend: "synthetic".into(),
+                },
+            );
+            engine.grant(&ctx, id, GrantScope::Persistent).unwrap();
+        }
+        let before = std::fs::read(&path).unwrap();
+        let saved = dir.path().join("saved-grants.json");
+        std::fs::rename(&path, &saved).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(engine
+            .reset_installation_decisions(&ctx, &["notifications".into(), "clipboard".into()])
+            .is_err());
+        assert!(engine
+            .list_capabilities()
+            .iter()
+            .all(|(_, _, state)| *state == PermissionState::Granted));
+        assert_eq!(std::fs::read(&saved).unwrap(), before);
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::rename(&saved, &path).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path).unwrap()).unwrap(),
+            serde_json::from_slice::<serde_json::Value>(&before).unwrap()
+        );
+        engine
+            .reset_installation_decisions(&ctx, &["notifications".into(), "clipboard".into()])
+            .unwrap();
+        assert!(engine
+            .list_capabilities()
+            .iter()
+            .all(|(_, _, state)| *state == PermissionState::Denied));
+        let stored: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(stored["grants"]["notifications"]["state"], json!("denied"));
+        assert_eq!(stored["grants"]["clipboard"]["state"], json!("denied"));
     }
 }

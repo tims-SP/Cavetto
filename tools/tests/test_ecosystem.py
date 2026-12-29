@@ -181,7 +181,7 @@ class DowngradeChecks(unittest.TestCase):
         self.status = dict(installed=False, highest=3, id=self.info["id"], publisher=self.info["publisher"],
                            sandbox_retained=True, version=None, needs_confirmation=False, enabled=False,
                            previous=None, revoked_through=None)
-        self.error = "cavetto-dev error: application selection failed: version downgrade or changed release identity\n"
+        self.error = "cavetto-dev error: version downgrade or changed release identity\n"
 
     def attempt(self, *, code=1, error=None, output="", before=None, after=None):
         def run(command, **kwargs):
@@ -194,6 +194,18 @@ class DowngradeChecks(unittest.TestCase):
         states = [before or self.status, after or self.status]
         with patch.object(self.d, "manage", side_effect=states), patch.object(suite.registry.subprocess, "run", run):
             self.d.install(1, reject=True)
+
+    def test_only_archived_receipts_may_have_the_old_store_prefix(self):
+        legacy = "cavetto-dev error: application selection failed: version downgrade or changed release identity"
+        with self.assertRaises(AssertionError):
+            self.attempt(error=legacy)
+        self.d.project.record.assert_not_called()
+        self.attempt()
+        archived = {**self.d.project.record.call_args.kwargs, "reason": legacy}
+        suite.registry.check_downgrade(archived, self.info["publisher"], archived=True)
+        for changes in ({"reason": legacy + " (offline)"}, {"exit": 2}, {"after": {**self.status, "highest": 1}}):
+            with self.subTest(changes=changes), self.assertRaises(AssertionError):
+                suite.registry.check_downgrade({**archived, **changes}, self.info["publisher"], archived=True)
 
     def test_unrelated_failure_is_not_a_downgrade(self):
         for args in (dict(code=-9), dict(code=2), dict(error="connection refused"), dict(error=""),
@@ -314,6 +326,43 @@ class ReceiptChecks(unittest.TestCase):
         rollback = next(e for e in events if e["event"] == "closed" and e.get("version") == 1 and e["highest"] == 3)
         with patch.dict(rollback, {"highest": 1}), self.assertRaises(AssertionError):
             suite.verify_handoff(events)
+
+    def test_reinstall_proof_binds_both_outcomes_to_distinct_captures_and_the_signed_update(self):
+        run = self.root.parents[1] / "rune-linux-2026-12-20/ecosystem/summary.json"
+        events = json.loads(run.read_text())["events"]
+        with self.assertRaises(AssertionError):
+            suite.verify_handoff(events, require_reinstall=True)
+        review = next(e for e in events if e["event"] == "trusted-fingerprint" and e["version"] == 3)
+        opened = next(e for e in events if e["event"] == "opened-selection" and e["version"] == 3)
+        end = next(e for e in events if e["event"] == "downloaded-app-complete")
+        end["restarts"] = 4
+        events[-1]["desktop_reinstalled"] = True
+        checks = []
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            for n in (4, 5):
+                capture = root / f"recipient-{n}-reinstalled-opened.png"
+                Image.new("RGB", (8, 8), (n, 20, 20)).save(capture)
+                frame = dict(target="registry-manager", event="frame", image=capture.name, sha256=sha256(capture))
+                check = dict(frame, event="reinstall-checked", retained=n == 4, version=3, digest=opened["digest"])
+                closed = dict(target="registry-manager", event="desktop-closed", session=f"recipient-{n}", exit=0)
+                idx = events.index(end)
+                events[idx:idx] = [review.copy(), opened.copy(), frame, check, closed]
+                checks.append(check)
+            suite.verify_handoff(events, require_reinstall=True)
+            suite.verify_reinstall_frames(root, events)
+            for field, value in (("retained", True), ("digest", "0" * 64), ("image", checks[0]["image"]),
+                                 ("sha256", checks[0]["sha256"])):
+                with self.subTest(field=field), patch.dict(checks[1], {field: value}), self.assertRaises(AssertionError):
+                    suite.verify_handoff(events)
+            with self.assertRaises(AssertionError):
+                suite.verify_handoff([e for e in events if e is not checks[1]])
+            capture.write_bytes(b"modified")
+            with self.assertRaises(AssertionError):
+                suite.verify_reinstall_frames(root, events)
+            capture.unlink()
+            with self.assertRaises(AssertionError):
+                suite.verify_reinstall_frames(root, events)
 
     def test_broken_trial_requires_the_actual_staged_write_rejection(self):
         events = self.events

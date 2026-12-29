@@ -35,6 +35,24 @@ python3 tools/e2e/run-portable-upgrade.py --previous "$PREVIOUS_DIR" \
   --current "$CURRENT_DIR" --out target/reports/portable-upgrade
 ```
 
+## Read, collect and save an article
+
+On the installed Linux desktop, follow the [Linux first steps](platforms/linux/README.txt). From Home, open Reader, select an article and choose **Add to board**. Open Board and choose **Save as…**; in Files, select **Documents** or **Archive**, then **Show receipt** to check the saved filename. Close and reopen Cavetto with the same user profile and find the copy in Files.
+
+If collection or saving is unavailable, use the desktop's **Apps → App connections → Review access** and confirm the named connection. After restoring access, start **Save as…** again; the old destination choice has expired. The [article workflow](docs/product/features/FTR-ECO-003-article-save.md#confirmed-local-saves) describes permission changes, cancellation and recovery. For your own RSS or Atom file, follow [local sources and consent](docs/product/features/FTR-ECO-003-article-save.md#local-sources-and-consent).
+
+## Use the standalone Web site
+
+The standalone site is separate from the [Web Preview development bridge](#browser-development). To build it from source, first install the [source prerequisites](#run-cavetto-from-source) and [Web toolchain](#browser-development), run `npm ci`, and set `WASI_SDK_PATH`. Choose a new output directory:
+
+```sh
+python3 tools/package_web.py --out target/web-site
+```
+
+Host that directory at `/` on a dedicated HTTPS origin and apply its supplied `_headers`; a file URL or a server that ignores those headers is insufficient. Open the site and follow the Reader → Board → Files steps above. Keep the same browser profile and origin when reopening. Browser library entries are separate from Linux files; see [platform storage](docs/product/features/FTR-ECO-003-article-save.md#platform-storage-and-animation) for retention and storage limits. Optional remote saving has a separate [WebDAV opt-in and consent flow](docs/product/features/FTR-ECO-003-article-save.md#optional-webdav-destination-on-the-standalone-web-site).
+
+These are operating instructions. Linux, standalone Web and Web Preview have separate [verification scopes and outstanding delivery checks](docs/product/feature-catalog.md#六端选型与验收); a Preview run does not establish standalone Web acceptance.
+
 ## Run Cavetto from source
 
 Install Rust, Node, Python 3.11+ with tar extraction filters, GNU make and the [platform prerequisites](docs/specs/devtools-and-ci-runbook.md). The first native build compiles pinned FFmpeg libraries and the audio adapter. On Linux, use GCC, a POSIX shell and the ALSA runtime with a configured default device. Playback runs inside Cavetto. No external player is required.

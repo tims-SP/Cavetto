@@ -2,7 +2,7 @@
 //! exercise the state machine. Real frame confirmation belongs to the Host E2E.
 use cavetto_core::{
     app::{self, InstalledApp},
-    execution::{Execution, SourceGeneration},
+    execution::{ConfirmedReadError, Execution, SourceGeneration},
     install::AppCatalog,
     package::Manifest,
     storage::{CleanupScope, UninstallLevel},
@@ -63,7 +63,11 @@ impl Publisher {
     }
 
     fn package(&self, id: &str, version: u64) -> Vec<u8> {
-        self.build(self.sidecar(id, version));
+        self.package_with_sidecar(id, version, self.sidecar(id, version))
+    }
+
+    fn package_with_sidecar(&self, id: &str, version: u64, metadata: Value) -> Vec<u8> {
+        self.build(metadata);
         let path = self.dir.path().join(format!("{id}-{version}.cavetto"));
         let info = app::pack(self.dir.path(), &self.secret, &path).unwrap();
         assert_eq!(info.publisher, sha256(&self.public));
@@ -139,6 +143,211 @@ fn packaging_requires_a_bound_sdk_release_and_never_overwrites_files() {
         .set_len(app::MAX_PACKAGE_BYTES as u64 + 1)
         .unwrap();
     assert!(app::read_package(&dest).is_err());
+}
+
+#[test]
+fn confirmed_http_read_preserves_the_ordinary_installation_declaration_boundary() {
+    use cavetto_capability_gateway::{GrantScope, CAP_NET_HTTP};
+
+    let publisher = Publisher::new();
+    let root = tempdir().unwrap();
+    let mut core = Core::open_apps(root.path()).unwrap();
+    let package = publisher.package(ID, 1);
+    core.import_app(&package, &publisher.public).unwrap();
+    let installed = core.begin_trusted_app(ID).unwrap();
+    core.confirm_app(&installed).unwrap();
+    let (owner, execution) = endpoint(&installed);
+    let resource = "https://example.org/synthetic";
+    assert!(!owner.declares(CAP_NET_HTTP));
+    // A lower-level host grant must not substitute for a manifest declaration.
+    let gateway = owner.gateway();
+    let generation = owner.subject().generation();
+    gateway
+        .grant(
+            generation,
+            CAP_NET_HTTP,
+            GrantScope::HostLocked {
+                hosts: vec!["example.org".into()],
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        owner.review_http_read(resource).unwrap_err(),
+        ConfirmedReadError::Denied
+    );
+    // This ticket is a trusted Gateway fixture, not an installed App approval.
+    let request = gateway
+        .review_http_read(generation, resource)
+        .unwrap()
+        .confirm()
+        .unwrap();
+    assert_eq!(
+        execution.read_confirmed_http(&request, resource).unwrap_err(),
+        ConfirmedReadError::Denied
+    );
+    assert_eq!(
+        execution.cancel_confirmed_http_read(&request).unwrap_err(),
+        ConfirmedReadError::Denied
+    );
+    assert!(gateway
+        .cancel_confirmed_http_read(generation, &request)
+        .unwrap());
+}
+
+// The fixture uses real signing, installation, and the native installed owner,
+// with no app VM or transport started.
+#[test]
+fn installed_resource_review_v1_requires_a_grant_and_the_exact_approved_resource() {
+    use cavetto_capability_gateway::{GrantScope, CAP_NET_HTTP};
+    use std::sync::Arc;
+
+    const RESOURCE: &str = "https://review.example.invalid/registered-a";
+    const OTHER_RESOURCE: &str = "https://review.example.invalid/registered-b";
+
+    let publisher = Publisher::new();
+    let root = tempdir().unwrap();
+    let mut core = Core::open_apps(root.path()).unwrap();
+    let grant = |owner: &SourceGeneration| {
+        owner
+            .gateway()
+            .grant(
+                owner.subject().generation(),
+                CAP_NET_HTTP,
+                GrantScope::HostLocked {
+                    hosts: vec!["review.example.invalid".into()],
+                },
+            )
+            .unwrap();
+    };
+
+    let mut old = publisher.sidecar(OTHER, 2);
+    old["capabilities"] = json!(["file.picker"]);
+    let legacy = publisher.package_with_sidecar(OTHER, 2, old);
+    core.import_app(&legacy, &publisher.public).unwrap();
+    let legacy = core.begin_trusted_app(OTHER).unwrap();
+    core.confirm_app(&legacy).unwrap();
+    let (legacy, _) = endpoint(&legacy);
+    grant(&legacy);
+    assert!(!legacy.declares_resource_review_v1());
+    assert_eq!(
+        legacy.review_http_read(RESOURCE).unwrap_err(),
+        ConfirmedReadError::Denied
+    );
+
+    let mut metadata = publisher.sidecar(ID, 2);
+    metadata["capabilities"] = json!(["file.picker"]);
+    metadata["resourceReview"] = json!({"version":1});
+    let package = publisher.package_with_sidecar(ID, 2, metadata);
+    core.import_app(&package, &publisher.public).unwrap();
+    let installed = core.begin_trusted_app(ID).unwrap();
+    core.confirm_app(&installed).unwrap();
+    let (mut owner, execution) = endpoint(&installed);
+    assert!(owner.declares_resource_review_v1());
+    assert_eq!(
+        owner.review_http_read(RESOURCE).unwrap_err(),
+        ConfirmedReadError::Denied
+    );
+    grant(&owner);
+
+    let gateway = owner.gateway();
+    let generation = owner.subject().generation();
+    let reviewed = owner.review_http_read(RESOURCE).unwrap();
+    assert_eq!(reviewed.resource(), RESOURCE);
+    // A trusted refusal drops the review without queueing a read.
+    drop(reviewed);
+    assert_eq!(gateway.permissions().generation_handle_count(generation), 0);
+
+    let reviewed = owner.review_http_read(RESOURCE).unwrap();
+    let confirmed = Arc::new(reviewed.confirm().unwrap());
+    assert_ne!(confirmed.id(), uuid::Uuid::nil());
+    // The app endpoint still needs its legacy network declaration.
+    assert_eq!(
+        execution.read_confirmed_http(&confirmed, RESOURCE).unwrap_err(),
+        ConfirmedReadError::Denied
+    );
+    assert_eq!(
+        owner
+            .read_confirmed_http_for_delivery(&confirmed, OTHER_RESOURCE)
+            .unwrap_err(),
+        ConfirmedReadError::Denied
+    );
+
+    gateway.revoke(generation, CAP_NET_HTTP).unwrap();
+    grant(&owner);
+    assert_eq!(
+        owner
+            .read_confirmed_http_for_delivery(&confirmed, RESOURCE)
+            .unwrap_err(),
+        ConfirmedReadError::Retired
+    );
+    // Revocation invalidates the lease immediately. Dropping the host receipt
+    // removes its inactive record.
+    drop(confirmed);
+    assert_eq!(gateway.permissions().generation_handle_count(generation), 0);
+
+    let fresh = Arc::new(owner.review_http_read(RESOURCE).unwrap().confirm().unwrap());
+    owner.retire();
+    assert!(!owner.declares_resource_review_v1());
+    assert_eq!(
+        owner.read_confirmed_http_for_delivery(&fresh, RESOURCE).unwrap_err(),
+        ConfirmedReadError::Denied
+    );
+}
+
+#[test]
+fn signed_resource_registrations_belong_to_the_verified_launch_generation() {
+    use cavetto_core::execution::ResourceRegistrationError::{Denied, Stale};
+
+    const RESOURCE: &str = "https://review.example.invalid/registered?item=1";
+    let publisher = Publisher::new();
+    let root = tempdir().unwrap();
+    let mut core = Core::open_apps(root.path()).unwrap();
+
+    let legacy_package = publisher.package(OTHER, 2);
+    core.import_app(&legacy_package, &publisher.public).unwrap();
+    let legacy_app = core.begin_trusted_app(OTHER).unwrap();
+    core.confirm_app(&legacy_app).unwrap();
+    let (mut legacy, _) = endpoint(&legacy_app);
+    assert_eq!(
+        legacy
+            .replace_http_resource_registrations(&[("entry", RESOURCE)])
+            .unwrap_err(),
+        Denied
+    );
+
+    let mut metadata = publisher.sidecar(ID, 3);
+    metadata["resourceReview"] = json!({"version":1});
+    let package = publisher.package_with_sidecar(ID, 3, metadata);
+    core.import_app(&package, &publisher.public).unwrap();
+    let installed = core.begin_trusted_app(ID).unwrap();
+    core.confirm_app(&installed).unwrap();
+    let (mut owner, _) = endpoint(&installed);
+    let registration = owner
+        .replace_http_resource_registrations(&[("entry", RESOURCE)])
+        .unwrap()
+        .remove(0);
+    assert_eq!(
+        owner
+            .registered_http_resource(registration.id())
+            .unwrap()
+            .exact_url(),
+        RESOURCE
+    );
+    assert_eq!(
+        owner.review_http_read(RESOURCE).unwrap_err(),
+        ConfirmedReadError::Denied
+    );
+
+    owner.retire();
+    assert_eq!(
+        owner.registered_http_resource(registration.id()).unwrap_err(),
+        Denied
+    );
+    let (next, _) = endpoint(&installed);
+    assert_eq!(
+        next.registered_http_resource(registration.id()).unwrap_err(),
+        Stale
+    );
 }
 
 #[test]
@@ -1619,4 +1828,154 @@ fn unavailable_evidence_never_prevents_blocking_or_silently_restores_access() {
     assert_eq!(events.as_array().unwrap().len(), 2);
     assert_eq!(events[1]["envelope"]["origin"], json!({"actor":"user","channel":"host_ui"}));
     assert_eq!(events[1]["envelope"]["payload"]["reason"], "restored");
+}
+
+// Register synthetic support only: these tests never call a desktop service.
+fn synthetic_decision(
+    core: &mut Core,
+    capability: &str,
+    decision: Option<bool>,
+) -> cavetto_capability_gateway::PermissionState {
+    use cavetto_capability_gateway::{CapabilityDescriptor, CapabilitySupport, GrantScope};
+    let app = core.begin_trusted_app(ID).unwrap();
+    let (owner, _) = endpoint(&app);
+    let gateway = owner.gateway();
+    gateway.permissions().register_capability(
+        CapabilityDescriptor {
+            id: capability.into(),
+            category: "test".into(),
+            requires_permission: true,
+            description: "synthetic upgrade consent".into(),
+        },
+        CapabilitySupport::Supported {
+            backend: "synthetic".into(),
+        },
+    );
+    if let Some(allow) = decision {
+        if allow {
+            gateway
+                .grant(
+                    owner.subject().generation(),
+                    capability,
+                    GrantScope::Persistent,
+                )
+                .unwrap();
+        } else {
+            gateway
+                .revoke(owner.subject().generation(), capability)
+                .unwrap();
+        }
+    }
+    gateway
+        .permissions()
+        .list_capabilities()
+        .into_iter()
+        .find(|(desc, _, _)| desc.id == capability)
+        .unwrap()
+        .2
+}
+
+fn consent_package(publisher: &Publisher, version: u64, capabilities: &[&str]) -> Vec<u8> {
+    let mut metadata = publisher.sidecar(ID, version);
+    metadata["capabilities"] = json!(capabilities);
+    publisher.build(metadata);
+    let file = publisher
+        .dir
+        .path()
+        .join(format!("consent-{version}.cavetto"));
+    app::pack(publisher.dir.path(), &publisher.secret, &file).unwrap();
+    app::read_package(&file).unwrap()
+}
+
+fn confirm_consent_release(core: &mut Core) {
+    let app = core.begin_trusted_app(ID).unwrap();
+    core.confirm_app(&app).unwrap();
+}
+
+#[test]
+fn upgrade_consent_continuity_and_reintroduction_use_the_common_install_boundary() {
+    use cavetto_capability_gateway::PermissionState::{Denied, Granted};
+    for capability in ["notifications", "clipboard"] {
+        for allow in [true, false] {
+            let publisher = Publisher::new();
+            let root = tempdir().unwrap();
+            let mut core = Core::open_apps(root.path()).unwrap();
+            let declared = ["storage.app", capability];
+            let first = consent_package(&publisher, 1, &declared);
+            core.import_app(&first, &publisher.public).unwrap();
+            confirm_consent_release(&mut core);
+            let expected = if allow { Granted } else { Denied };
+            assert_eq!(
+                synthetic_decision(&mut core, capability, Some(allow)),
+                expected
+            );
+            let continuous = consent_package(&publisher, 2, &declared);
+            core.import_app(&continuous, &publisher.public).unwrap();
+            confirm_consent_release(&mut core);
+            assert_eq!(synthetic_decision(&mut core, capability, None), expected);
+            let omitted = consent_package(&publisher, 3, &["storage.app"]);
+            core.import_app(&omitted, &publisher.public).unwrap();
+            confirm_consent_release(&mut core);
+            let reintroduced = consent_package(&publisher, 4, &declared);
+            core.import_app(&reintroduced, &publisher.public).unwrap();
+            confirm_consent_release(&mut core);
+            assert_eq!(
+                synthetic_decision(&mut core, capability, None),
+                Denied,
+                "{capability}: reintroduced request inherited an old decision"
+            );
+        }
+    }
+}
+
+#[test]
+fn canceled_and_failed_upgrade_selection_preserve_both_desktop_decisions() {
+    for allow in [true, false] {
+        let publisher = Publisher::new();
+        let root = tempdir().unwrap();
+        let mut core = Core::open_apps(root.path()).unwrap();
+        let declared = ["storage.app", "notifications", "clipboard"];
+        let first = consent_package(&publisher, 1, &declared);
+        core.import_app(&first, &publisher.public).unwrap();
+        confirm_consent_release(&mut core);
+        for capability in ["notifications", "clipboard"] {
+            synthetic_decision(&mut core, capability, Some(allow));
+        }
+        let omitted = consent_package(&publisher, 2, &["storage.app"]);
+        core.import_app(&omitted, &publisher.public).unwrap();
+        confirm_consent_release(&mut core);
+        let grants = core
+            .spaces()
+            .sandbox_root
+            .join(sha256(ID.as_bytes()))
+            .join("grants.json");
+        let before = fs::read(&grants).unwrap();
+        let candidate = consent_package(&publisher, 3, &declared);
+        // Verification followed by cancellation does not enter the installer.
+        app::verify(&candidate, &publisher.public).unwrap();
+        assert_eq!(fs::read(&grants).unwrap(), before);
+        assert!(core
+            .import_app(&candidate[..candidate.len() - 1], &publisher.public)
+            .is_err());
+        assert_eq!(fs::read(&grants).unwrap(), before);
+        let app = core.begin_trusted_app(ID).unwrap();
+        let oversized = app.sandbox_dir.join("upgrade-fixture-large.bin");
+        fs::File::create(&oversized)
+            .unwrap()
+            .set_len((32 << 20) + 1)
+            .unwrap();
+        drop(app);
+        assert!(core.import_app(&candidate, &publisher.public).is_err());
+        assert_eq!(core.trusted_app_info(ID).unwrap().version, 2);
+        assert_eq!(fs::read(&grants).unwrap(), before);
+        fs::remove_file(oversized).unwrap();
+        core.import_app(&candidate, &publisher.public).unwrap();
+        confirm_consent_release(&mut core);
+        for capability in ["notifications", "clipboard"] {
+            assert_eq!(
+                synthetic_decision(&mut core, capability, None),
+                cavetto_capability_gateway::PermissionState::Denied
+            );
+        }
+    }
 }

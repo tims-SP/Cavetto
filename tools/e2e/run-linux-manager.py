@@ -402,9 +402,22 @@ def install_downloads(distribution, portal_prefix: Path):
             with driver.session("recipient-3-"):
                 driver.read("library", "Open", "Manage", "Install or update", conditions=("Enabled",))
                 driver.open("restarted", 3, note=SECOND, previous=1)
-                driver.change("delete", "Uninstall and delete data", "cannot undo", "deleted private app data")
-                driver.state(None)
-            driver.record("downloaded-app-complete", versions=list(versions), restarts=2,
+                driver.change("keep", "Uninstall and keep data", "kept for the same publisher", "Uninstalled")
+                driver.state(None, retained=True)
+            # Use the same downloaded bytes and pinned publisher after each restart.
+            # No registry, previous app process or live invitation is required.
+            for session, retained in ((4, True), (5, False)):
+                with driver.session(f"recipient-{session}-"):
+                    driver.read("library", "Install or update", missing=("Open",))
+                    driver.state(None, retained=retained)
+                    driver.review("reinstall", 3, retained=retained)
+                    driver.open("reinstalled", 3, note=SECOND if retained else None)
+                    frame = project.output / f"recipient-{session}-reinstalled-opened.png"
+                    driver.record("reinstall-checked", version=3, retained=retained,
+                                  digest=driver.versions[3]["digest"], image=frame.name, sha256=sha256(frame))
+                    driver.change("delete", "Uninstall and delete data", "cannot undo", "deleted private app data")
+                    driver.state(None)
+            driver.record("downloaded-app-complete", versions=list(versions), restarts=4,
                           app_removed=True, private_data_removed=True)
 
 

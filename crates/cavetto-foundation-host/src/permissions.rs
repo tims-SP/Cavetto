@@ -80,9 +80,13 @@ fn provider_script(
                 ["insert", 1, node, null]);
         });
         cavettoEmit(JSON.stringify(batch));
+        const documentChannel = role === "staging-board" ? "board_document"
+            : role === "books" ? "book_excerpt_document" : null;
+        const documents = documentChannel ? new cavettoBoardDocumentFixture.BoardDocumentTransport() : null;
         let request = null;
         globalThis.__cavettoDispatchEvent = ([event]) => { request = event.value; };
         globalThis.__cavettoReceive = message => {
+            if (documents && message.type === documentChannel) return JSON.stringify(documents.receive(message.value));
             if (message.type === "state") {
                 if (message.value.workspace?.findRequest && role !== "shell")
                     throw Error("Find command leaked to " + role);
@@ -98,7 +102,8 @@ fn provider_script(
             return JSON.stringify(value);
         };
     "#;
-    let script = format!("{setup}\n{script}").replace("ROLE", name)
+    let fixture = if name == APPS[BOARD] || name == APPS[BOOKS] { board_document_fixture() } else { "" };
+    let script = format!("{fixture}\n{setup}\n{script}").replace("ROLE", name)
         .replace("BUTTONS", &json!(buttons).to_string());
     let manifest = json!({
         "node_compat": !setup.is_empty(),
@@ -108,6 +113,18 @@ fn provider_script(
         "installation": installation,
     });
     Bundle::from_trusted_manifest(&manifest.to_string(), script).unwrap()
+}
+
+fn board_document_fixture() -> &'static str {
+    let output = include_str!("../../../tests/fixtures/board-document.runtime.js");
+    let manifest: Value = serde_json::from_str(include_str!("../../../tests/fixtures/board-document.runtime.js.json")).unwrap();
+    assert_eq!(sha256_hex(output.as_bytes()), manifest["digest"], "Board model fixture bytes changed");
+    for (path, source) in [
+        ("apps/foundation/board-document.ts", include_bytes!("../../../apps/foundation/board-document.ts").as_slice()),
+        ("apps/foundation/board-document-transport.ts", include_bytes!("../../../apps/foundation/board-document-transport.ts").as_slice()),
+        ("apps/foundation/source-excerpt.ts", include_bytes!("../../../apps/foundation/source-excerpt.ts").as_slice()),
+    ] { assert_eq!(sha256_hex(source), manifest["modules"][path], "stale Board fixture; run node tools/build-board-model-fixture.mjs"); }
+    output
 }
 
 fn send(
@@ -224,7 +241,7 @@ fn only_the_mounted_provider_can_exercise_its_own_authority() -> Result<(), Stri
         FILES,
         json!({"action":"remove","id":article}),
     );
-    assert_eq!(app.picker.as_ref().map(|p| p.article), Some(0));
+    assert_eq!(app.picker.as_ref().map(|p| p.title.as_str()), Some(app.articles[0].title.as_str()));
     assert_eq!(app.board.as_slice(), std::slice::from_ref(&article));
     assert!(!root.join("board.json").exists());
     assert!(app
@@ -895,6 +912,25 @@ fn new_apps_actions_persist_export_cleanup_and_retain() -> Result<(), String> {
     assert_eq!(app.media.images.payload(&root)["selected"], second_image.as_str());
     send(&mut app, &mut core, IMAGES, json!({"action":"images_edit","id":second_image,"edit":"bogus"}))
         .expect_err("invalid image edit rejected");
+    assert_eq!(app.media.images.status, "Cannot update this image. Check the selection and free space.");
+    // Reject a valid tag at the private index, then retry on the same image.
+    let index = app.core.data_dir(&app.apps[&IMAGES].subject)?.join("images.json");
+    let saved = index.with_extension("saved");
+    fs::rename(&index, &saved).unwrap();
+    fs::create_dir(&index).unwrap();
+    let toggle = json!({"action":"images_tag","id":second_image,"tag":"travel"});
+    let error = send(&mut app, &mut core, IMAGES, toggle.clone()).unwrap_err();
+    assert!(error.contains("invalid or oversized file"));
+    let notice = "Could not save tags. Your draft is kept. Retry when storage is available.";
+    assert_eq!(app.media.images.status, notice);
+    assert_eq!(app.status, notice);
+    fs::remove_dir(&index).unwrap();
+    fs::rename(&saved, &index).unwrap();
+    send(&mut app, &mut core, IMAGES, toggle)?;
+    assert_eq!(app.media.images.status, "Image tags updated");
+    let images = app.media.images.payload(&root);
+    let item = images["items"].as_array().unwrap().iter().find(|item| item["id"] == second_image).unwrap();
+    assert_eq!(item["tags"], json!(["travel"]));
     send(&mut app, &mut core, IMAGES, json!({"action":"images_tag","id":second_image,"tag":"x".repeat(33)}))
         .expect_err("overlong image tag rejected");
     send(&mut app, &mut core, IMAGES, json!({"action":"images_remove","id":second_image}))?;
@@ -1402,7 +1438,7 @@ fn board_corruption_does_not_block_reader_or_authorize_replacement() -> Result<(
         BOARD,
         json!({"action":"remove","id":id}),
     )?;
-    assert_eq!(fs::read(&index).unwrap(), b"[]");
+    assert_eq!(serde_json::from_slice::<Value>(&fs::read(&index).unwrap()).unwrap(), json!({"version":2,"entries":[]}));
     workspace.close(&mut runtime);
     Ok(())
 }
@@ -1626,6 +1662,8 @@ fn workspace_requests_require_the_exact_live_shell_button_and_verified_catalog(
         catalog_incomplete: true,
         control_available: false,
         provider_access_available: false,
+        android_connections_available: false,
+        ios_connections_available: false,
         file_picker_available: false,
         installed: selected,
     };

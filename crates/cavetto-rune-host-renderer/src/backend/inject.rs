@@ -464,13 +464,15 @@ fn finish(view: &RuneView, pending: Pending, operation: Result<(), String>) {
         let id = pending
             .id
             .or_else(|| events.first().map(|e| e.target_node_id));
+        let delivered_events = events.clone();
         if !events.is_empty() {
             let (reply, rx) = mpsc::channel();
-            view.sink
-                .dispatch_events(view.generation, events, Some(reply))?;
+            let sink = pending.job.sink.as_deref().unwrap_or(view.sink.as_ref());
+            sink.dispatch_events(view.generation, events, Some(reply))?;
             js_replies.push(rx);
         }
         Ok(UiDispatchResult {
+            delivered_events,
             resolved_point: pending.point,
             routed_node_id: id,
             routed_public_id: id

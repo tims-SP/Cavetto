@@ -383,6 +383,7 @@ def check_uikit_actions(report, log, target, draw):
     if report["schema"] == UIKIT_SCHEMA:
         require(log.get("bundle_sha256") == report["bundle_sha256"], "UI Kit bundle differs from input log")
         start = expected.index("tab-collections-btn") + 1
+        expected.insert(start, "showcase-command-trigger")
         expected[start:start] = [key for component in PICKERS for key in picker_targets(component)]
     require(actions == report["routed_inputs"] and log["scrolls"] == report["scrolls"]
             and len(actions) == len(expected), "UI Kit input log mismatch")
@@ -420,6 +421,7 @@ def check_uikit_actions(report, log, target, draw):
             require(before["revision"] < current <= revision <= during["revision"]
                     and before["drawn_frames"] < frame <= during["drawn_frames"],
                     "shared transition input outside its draw interval")
+    return {"x": 0, "y": 0, "width": width, "height": height}
 
 
 def uikit_capture(z, stem, entry, operations, sessions, source):
@@ -476,7 +478,7 @@ def check_uikit(z, target, *, legacy=False):
             and report["t4_gpu_present_latency_ms"] is None
             and set(report["captures"]) == set(roles)
             and active["os"] == target, "UI Kit target")
-    check_uikit_actions(report, log, target, draw)
+    window = check_uikit_actions(report, log, target, draw)
     actions = log["actions"]
     operations, sessions = set(), set()
     source = "canvas_readback" if target == "web" else "window_frame"
@@ -506,7 +508,7 @@ def check_uikit(z, target, *, legacy=False):
     require(captures["hero_in_flight"] != captures["motion_lab"], "reused motion frame")
     observed = report["observed_controls"]
     require(log["viewport"] == report["viewport"], "UI Kit viewport mismatch")
-    verify_controls(observed, report["viewport"], report["scrolls"])
+    verify_controls(observed, report["viewport"], report["scrolls"], legacy=legacy, window=window)
     with Image.open(io.BytesIO(z.read(prefix + "00-separator.png"))) as image:
         require(separator_pixels(image, report["viewport"], observed["showcase-separator"]) == report["separator"],
                 "separator pixels do not match the measured bounds")

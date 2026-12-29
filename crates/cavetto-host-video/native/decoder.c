@@ -82,7 +82,7 @@ static int open_tracks(CvDecoder *s) {
             track->discard = AVDISCARD_ALL;
     }
     if (s->video < 0 || !(s->picture = open_track(s, s->video))) return -1;
-    if (s->audio >= 0 && !(s->sound = open_track(s, s->audio))) return -1;
+    if (!s->video_probe && s->audio >= 0 && !(s->sound = open_track(s, s->audio))) return -1;
     AVStream *track = s->format->streams[s->video];
     int64_t start = s->format->start_time;
     if (start == AV_NOPTS_VALUE && track->start_time != AV_NOPTS_VALUE)
@@ -122,15 +122,16 @@ static int32_t browser_read(void *opaque, int64_t offset, uint8_t *dst, int32_t 
     (void)opaque;
     return read_at(offset, dst, len);
 }
-static
 #endif
-CvDecoder *cv_open_io(int64_t length, CvRead read, void *opaque) {
+
+static CvDecoder *open_io(int64_t length, CvRead read, void *opaque, int video_probe) {
     if (!read || length < 8 || length > 512LL * 1024 * 1024) return NULL;
     CvDecoder *s = av_mallocz(sizeof(*s));
     if (!s) return NULL;
     s->length = length;
     s->read = read;
     s->opaque = opaque;
+    s->video_probe = video_probe;
     s->budget = CV_MAX_PACKET;
     s->format = avformat_alloc_context();
     s->packet = av_packet_alloc();
@@ -160,7 +161,15 @@ fail:
 
 #ifdef __wasm__
 CvDecoder *cv_open(int64_t length) {
-    return cv_open_io(length, browser_read, NULL);
+    return open_io(length, browser_read, NULL, 0);
+}
+#else
+CvDecoder *cv_open_io(int64_t length, CvRead read, void *opaque) {
+    return open_io(length, read, opaque, 0);
+}
+
+CvDecoder *cv_open_video_probe_io(int64_t length, CvRead read, void *opaque) {
+    return open_io(length, read, opaque, 1);
 }
 #endif
 
@@ -175,7 +184,7 @@ int32_t cv_seek(CvDecoder *s, int64_t position) {
      * only callback whose opaque pointer refers back to this struct. */
     const int64_t preroll = 150000;
     if (position <= preroll) {
-        CvDecoder *fresh = cv_open_io(s->length, s->read, s->opaque);
+        CvDecoder *fresh = open_io(s->length, s->read, s->opaque, s->video_probe);
         if (!fresh) return AVERROR_INVALIDDATA;
         CvDecoder old = *s;
         *s = *fresh;
@@ -276,6 +285,23 @@ int32_t cv_next(CvDecoder *s) {
 int64_t cv_duration_us(const CvDecoder *s) { return s ? s->duration : -1; }
 int32_t cv_has_audio(const CvDecoder *s) { return s && s->sound; }
 int64_t cv_pts_us(const CvDecoder *s) { return s ? s->pts : -1; }
+#ifndef __wasm__
+int64_t cv_video_end_us(const CvDecoder *s) { return s ? s->next_video : -1; }
+int64_t cv_video_track_end_us(const CvDecoder *s) {
+    if (!s || s->video < 0) return -1;
+    const AVStream *track = s->format->streams[s->video];
+    if (track->start_time == AV_NOPTS_VALUE || track->duration <= 0 ||
+        track->time_base.num <= 0 || track->time_base.den <= 0) return -1;
+    int64_t start = to_us(track, track->start_time);
+    int64_t duration = to_us(track, track->duration);
+    if (start < -CV_MAX_TIME_US || start > CV_MAX_TIME_US ||
+        duration <= 0 || duration > CV_MAX_TIME_US) return -1;
+    /* Each operand is bounded before addition/subtraction. Unknown track
+     * timing must not be inferred from tags or the longer audio timeline. */
+    int64_t end = start - s->origin + duration;
+    return end > 0 && end <= CV_MAX_TIME_US ? end : -1;
+}
+#endif
 const uint8_t *cv_data(const CvDecoder *s) { return s ? s->data : NULL; }
 uint32_t cv_len(const CvDecoder *s) { return s ? s->len : 0; }
 uint32_t cv_width(const CvDecoder *s) { return s ? s->width : 0; }

@@ -5,7 +5,7 @@ use anyhow::{bail, Context, Result};
 use async_channel::Receiver;
 use cavetto_core::{app::InstalledApp, Core};
 use cavetto_dev_host::{HostRuntimeInit, SharedHostState};
-use cavetto_scene_mutation::{contract::NodeCategory, SceneNode};
+use cavetto_scene_mutation::{contract::NodeCategory, Scene, SceneNode};
 use parking_lot::{Condvar, Mutex};
 use std::{
     fmt,
@@ -61,18 +61,24 @@ pub(super) fn failure(root: &Path, id: &str, attempted: u64) -> Failure {
     ))
 }
 
-fn content(node: &SceneNode) -> bool {
-    let nonempty = |key: &str| {
-        node.attrs
-            .get(key)
-            .and_then(|v| v.as_str())
-            .is_some_and(|s| !s.trim().is_empty())
-    };
-    // Listeners, ids and accessibility labels on an otherwise empty panel
-    // are not drawn content. A child with ink has its own painted bounds.
-    match NodeCategory::from_node(&node.kind, &node.name) {
-        NodeCategory::Text => !node.data.trim().is_empty() || nonempty("text") || nonempty("label"),
-        NodeCategory::Button => nonempty("label") || nonempty("text"),
+fn content(scene: &Scene, node: &SceneNode) -> bool {
+    let attr = |key: &str| node.attrs.get(key).and_then(|v| v.as_str());
+    let nonempty = |key: &str| attr(key).is_some_and(|s| !s.trim().is_empty());
+    let category = NodeCategory::from_node(&node.kind, &node.name);
+    match category {
+        // Rune shapes anonymous fragments into their parent's bounds. Other
+        // children own their bounds and suppress the parent's fallback text.
+        NodeCategory::Text | NodeCategory::Button if !node.children.is_empty() => scene
+            .plain_text_children(node.id)
+            .is_some_and(|s| !s.trim().is_empty()),
+        NodeCategory::Text => !attr("text")
+            .or_else(|| attr("label"))
+            .unwrap_or(&node.data)
+            .trim()
+            .is_empty(),
+        NodeCategory::Button => attr("label")
+            .or_else(|| attr("text"))
+            .is_some_and(|s| !s.trim().is_empty()),
         NodeCategory::Image => nonempty("src") || nonempty("alt"),
         NodeCategory::Input | NodeCategory::Textarea => {
             nonempty("value") || nonempty("placeholder") || node.listeners.contains_key("input")
@@ -99,7 +105,7 @@ fn has_app_frame(state: &SharedHostState, deadline: Instant) -> bool {
             && bounds.height > 0.
             && bounds.x + bounds.width > 0.
             && bounds.y + bounds.height > 0.
-            && scene.node(id).is_some_and(content)
+            && scene.node(id).is_some_and(|node| content(&scene, node))
     })
 }
 
@@ -170,7 +176,7 @@ pub(super) fn launch(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cavetto_scene_mutation::{contract::BoundsRect, Scene};
+    use cavetto_scene_mutation::contract::BoundsRect;
     use serde_json::json;
 
     #[cfg(target_os = "linux")]
@@ -248,6 +254,35 @@ mod tests {
         assert_eq!(other.scene.revision(), state.painted_scene_rev);
         state.scene = other.scene;
         assert!(!has_app_frame(&state, now));
+    }
+
+    #[test]
+    fn trial_uses_the_text_run_painted_for_the_owner() {
+        let now = Instant::now();
+        for (name, label, text, child, expected) in [
+            ("label", "Fallback", " ", None, false),
+            ("button", " ", "Fallback", None, false),
+            ("label", "Fallback", "Unused", Some(" "), false),
+            ("button", "Fallback", "Unused", Some(" "), false),
+            ("label", "", "", Some("Journal"), true),
+            ("button", "", "", Some("Open"), true),
+        ] {
+            let mut state = frame(now, name);
+            let mut changes = vec![
+                json!(["attr", 2, "label", label]),
+                json!(["attr", 2, "text", text]),
+            ];
+            if let Some(value) = child {
+                changes.extend([
+                    json!(["create", 3, "text", "", value]),
+                    json!(["insert", 2, 3, null]),
+                ]);
+            }
+            state.scene.apply_batch(&changes).unwrap();
+            state.painted_scene_rev = state.scene.revision();
+            state.painted_scene = Some(state.scene.clone());
+            assert_eq!(has_app_frame(&state, now), expected, "{name} {child:?}");
+        }
     }
 
     #[test]

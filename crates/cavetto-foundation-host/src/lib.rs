@@ -13,14 +13,23 @@ use cavetto_core::{
 };
 #[cfg(target_os = "android")]
 mod android_camera;
+#[cfg(target_os = "android")]
+mod android_document;
 mod feed;
 mod generation;
 mod library;
 mod provider_access;
 mod provider_storage;
+mod books_upgrade;
+mod board_documents;
+mod board_editor;
+pub use books_upgrade::BooksUpdateRequest;
+#[cfg(test)]
+mod book_search_tests;
 mod providers;
 mod reading;
 mod save;
+pub mod save_mounts;
 mod storage;
 mod workspace;
 use cavetto_scene_mutation::{
@@ -31,10 +40,12 @@ use cavetto_scene_mutation::{
 use cavetto_spidermonkey::{Bundle, Runtime, Target};
 use generation::{close_targets, Applications, MediaState, Mounted, Restore, Staged};
 pub use feed::FeedRequest;
+#[cfg(any(target_os = "ios", test))]
+pub use feed::ReaderPoll;
 pub use provider_access::ProviderAccessRequest;
 use providers::{BooksState, HomeState, ImagesState, VideosState};
 use reading::{reader_article, BoardState, Position};
-use save::{queue_save, receipt_from_status, reconcile_startup_receipt};
+use save::{queue_save_with_storage, receipt_from_status, reconcile_startup_receipt};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -44,7 +55,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use storage::{Article, Folder, Receipt};
-pub use workspace::{DesktopContext, DesktopRequest, InstalledAccess, InstalledSummary};
+pub use workspace::{DesktopContext, DesktopRequest, InstalledAccess, InstalledSummary, RegisteredSave};
 
 const SHELL: usize = 0;
 const READER: usize = 1;
@@ -98,8 +109,8 @@ fn web_records(articles: Vec<Article>) -> Result<Value, String> {
 }
 
 pub struct Sources {
-    // Only a desktop boot with no caller-supplied --feed owns the default
-    // reading list. Debug, signed preview and explicit inputs are isolated.
+    // Only a host boot using its default feed owns the saved reading list.
+    // Explicit sources and signed previews are isolated.
     default_feed: bool,
     bundles: Vec<Bundle>,
     skins: BTreeMap<String, Bundle>,
@@ -136,6 +147,19 @@ impl Sources {
             skins: BTreeMap::new(),
             articles: storage::parse_feed(&text(feed)?)?,
         })
+    }
+
+    /// Open the saved reading list from the Android host's bundled welcome feed.
+    #[cfg(any(target_os = "android", test))]
+    pub fn from_android_default_feed(
+        packages: [(&[u8], &[u8]); 8],
+    ) -> Result<Self, String> {
+        let mut sources = Self::from_embedded(
+            packages,
+            include_bytes!("../../../apps/foundation/welcome.xml"),
+        )?;
+        sources.default_feed = true;
+        Ok(sources)
     }
 
     /// Load a verified in-memory release snapshot. Do not reopen a mutable
@@ -281,6 +305,34 @@ enum Action {
         skin: Option<String>,
     },
     OpenFeed {},
+    OpenOpml {},
+    ConfirmOpml { token:String, catalog:Value },
+    CancelOpml {},
+    ExportOpml { name:String },
+    ReviewSubscription {
+        #[serde(rename = "sourceId")]
+        source_id: String,
+    },
+    ConfirmSubscription {
+        #[serde(rename = "sourceId")]
+        source_id: String,
+        #[serde(rename = "reviewId")]
+        review_id: String,
+    },
+    RefreshSubscription {
+        #[serde(rename = "sourceId")]
+        source_id: String,
+    },
+    CancelSubscriptionRefresh {
+        #[serde(rename = "sourceId")]
+        source_id: String,
+        #[serde(rename = "requestId")]
+        request_id: String,
+    },
+    RevokeSubscription {
+        #[serde(rename = "sourceId")]
+        source_id: String,
+    },
     ReviewFeedUpdate {},
     ConfirmFeedUpdate {},
     CancelFeedUpdate {},
@@ -295,6 +347,17 @@ enum Action {
         id: String,
     },
     RetryBoard,
+    BoardWindow { intent: Value },
+    BoardOpenEdit { id: String, grant: String },
+    BoardSaveEdit {
+        id: String,
+        grant: String,
+        session: String,
+        revision: Option<String>,
+        request: u64,
+        text: String,
+    },
+    BoardReadExcerpt {id:String, offset:usize},
     Collect {
         id: String,
     },
@@ -325,6 +388,12 @@ enum Action {
     HomeReset,
     #[cfg(target_os = "android")]
     ImagesCapture {},
+    #[cfg(target_os = "android")]
+    ReviewImagesCameraUpdate {},
+    #[cfg(target_os = "android")]
+    ConfirmImagesCameraUpdate {},
+    #[cfg(target_os = "android")]
+    CancelImagesCameraUpdate {},
     ImagesImport {
         path: String,
     },
@@ -354,6 +423,13 @@ enum Action {
     BooksPage {
         delta: i32,
     },
+    ReviewBooksUpdate {},
+    ConfirmBooksUpdate {},
+    CancelBooksUpdate {},
+    BooksSearch { id: String, revision: String, token: u64, query: String },
+    BooksCancelSearch,
+    BooksLocate { id: String, revision: String, position: usize },
+    BooksAnnotation { id: String, revision: String, position: usize, expected: Value, value: Value },
     BooksBookmark {
         id: String,
         position: usize,
@@ -364,6 +440,7 @@ enum Action {
         position: usize,
         index: usize,
     },
+    BooksCollect {index:usize, key:String},
     BooksExport {
         index: usize,
     },
@@ -419,10 +496,13 @@ impl Action {
             }
             (BOARD, SaveAs { id })
                 if workspace.board.as_slice().contains(id)
-                    && (!workspace.provider_allowed(provider_access::Link::Collect)
+                    && (!workspace.provider_allowed(if id.starts_with("excerpt:") {provider_access::Link::BooksCollect} else {provider_access::Link::Collect})
                         || !workspace.provider_allowed(provider_access::Link::Save)) =>
             {
                 Some("Save access is off. Review connections in Apps.")
+            }
+            (BOARD, SaveAs {id}) if workspace.board.excerpt(id).is_some() => {
+                Some("Could not prepare this excerpt. Check Books and Files access. Saved data is unchanged.")
             }
             (BOARD, Remove { id }) if workspace.board.as_slice().contains(id) => {
                 Some("Cannot update the board. Check file access and available space.")
@@ -435,18 +515,23 @@ impl Action {
             (IMAGES, ImagesImport { .. } | ImagesSelect { .. }) => {
                 Some("Cannot open this image. Check its format and file access.")
             }
-            (IMAGES, ImagesEdit { .. } | ImagesTag { .. } | ImagesRemove { .. }) => {
+            (IMAGES, ImagesTag { .. }) => {
+                Some("Could not save tags. Your draft is kept. Retry when storage is available.")
+            }
+            (IMAGES, ImagesEdit { .. } | ImagesRemove { .. }) => {
                 Some("Cannot update this image. Check the selection and free space.")
             }
             (IMAGES, ImagesExport { .. }) | (BOOKS, BooksExport { .. }) => {
                 Some("Export failed. Check file access and available space.")
             }
+            (BOOKS, BooksCollect { .. }) => Some("Cannot add this excerpt. Check Books to Board sharing and saved data."),
             (BOOKS, BooksImport { .. } | BooksSelect { .. }) => {
                 Some("Cannot open this book. Check its format and file access.")
             }
             (
                 BOOKS,
-                BooksPage { .. } | BooksBookmark { .. } | BooksExcerpt { .. } | BooksRemove { .. },
+                BooksPage { .. } | BooksSearch { .. } | BooksCancelSearch | BooksLocate { .. }
+                    | BooksAnnotation { .. } | BooksBookmark { .. } | BooksExcerpt { .. } | BooksRemove { .. },
             ) => {
                 Some("Cannot update this book. Check the selection and free space.")
             }
@@ -472,10 +557,41 @@ impl Action {
     }
 }
 
+// Only carry a display label from the accepted Board selection. The Host
+// retains the article identity and original title for the actual transfer.
+fn board_article_label<'a>(view: &'a Value, id: &str, title: &str) -> Option<&'a str> {
+    let selected = &view["selected"];
+    if view["accepted"] != true
+        || selected["kind"] != "article"
+        || selected["id"] != id
+        || selected["canRead"] != true
+        || selected["canSave"] != true
+    {
+        return None;
+    }
+    let label = selected["title"].as_str()?;
+    let marker = label.strip_suffix(title)?.strip_suffix(" · ")?;
+    let prefix = match marker.split_once(" #") {
+        Some((prefix, rank)) => {
+            let number = rank.parse::<u8>().ok()?;
+            if prefix.len() != 24 || !(1..=64).contains(&number) || number.to_string() != rank {
+                return None;
+            }
+            prefix
+        }
+        None => marker,
+    };
+    ((16..=24).contains(&prefix.len()) && id.starts_with(prefix)).then_some(label)
+}
+
 // A picker is an outstanding offer to one Files generation. No article
 // bytes cross to Files until the user confirms and Core rechecks the lease.
 struct Picker {
-    article: usize,
+    reference: String,
+    title: String,
+    link: provider_access::Link,
+    source_storage: Option<(Subject, AppStorageLease)>,
+    offer: Option<(Subject, ResourceRef)>,
     lease: Lease,
     request: SaveRequest,
     storage: AppStorageLease,
@@ -515,7 +631,8 @@ fn bundled_manifest(app: &str) -> Result<Manifest, String> {
         }
         "home" | "video" => manifest.capabilities = vec!["storage.app".into()],
         "images" | "books" => {
-            manifest.dependencies = vec![files()];
+            manifest.dependencies = if app == "books" { vec![board(), files()] } else { vec![files()] };
+            if app == "books" { manifest.version = 2; }
             manifest.capabilities = vec!["storage.app".into(), "file.picker".into()];
             #[cfg(target_os = "android")]
             if app == "images" {
@@ -572,6 +689,57 @@ fn activate_core_app(core: &mut Core, app: &str) -> Result<Subject, String> {
     })
 }
 
+#[cfg(any(target_os = "android", test))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum AndroidImagesCameraIntent { Review, Confirm, Cancel }
+
+/// Opaque one-shot request created from the current Images surface and consumed
+/// only after the host has checked that the click came from native input.
+#[cfg(any(target_os = "android", test))]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AndroidImagesCameraUpdateRequest {
+    intent: AndroidImagesCameraIntent,
+    caller: Subject,
+    revision: u64,
+}
+
+#[cfg(any(target_os = "android", test))]
+impl AndroidImagesCameraUpdateRequest {
+    fn matches(&self, revision: u64, subject: Option<&Subject>) -> bool {
+        self.revision == revision && self.caller.is_live() && subject == Some(&self.caller)
+    }
+}
+
+// Android's built-in Images v1 has exactly this payload and no camera declaration.
+// Construct both profiles on any test host; neither profile grants permission.
+#[cfg(any(target_os = "android", test))]
+fn android_images_manifest(version: u64) -> Result<Manifest, String> {
+    if !matches!(version, 1 | 2) {
+        return Err("unsupported Images camera version".into());
+    }
+    let mut manifest = bundled_manifest("images")?;
+    manifest.version = version;
+    manifest.capabilities.retain(|id| id != "media.camera");
+    if version == 2 {
+        manifest.capabilities.push("media.camera".into());
+    }
+    Ok(manifest)
+}
+
+#[cfg(any(target_os = "android", test))]
+fn android_images_installation(
+    core: &Core,
+    owner: &Subject,
+) -> Option<cavetto_core::install::InstallReview> {
+    let record = core.review_installation("images").ok()??;
+    let status = record.status();
+    let manifest = android_images_manifest(1).ok()?;
+    (owner.app() == "images" && owner.version() == 1 && status.enabled
+        && !status.needs_confirmation && status.version == Some(1) && status.highest <= 2
+        && core.matches_active_package(owner, &manifest, b"images:images:foundation") == Ok(true))
+        .then_some(record)
+}
+
 fn task_phase_name(snap: &cavetto_core::tasks::Snapshot) -> &'static str {
     match &snap.status {
         Status::Accepted => "waiting",
@@ -597,33 +765,64 @@ fn task_to_json(snap: &cavetto_core::tasks::Snapshot) -> Value {
     })
 }
 
+enum Publication {
+    Refresh,
+    Find,
+    LocalActiveInput,
+}
+
+struct BookScan {
+    id: String,
+    revision: String,
+    token: u64,
+    query: String,
+    offset: usize,
+    within: usize,
+    target: Target,
+    storage: AppStorageLease,
+}
+
 pub struct Workspace {
     feed: feed::Feed,
     core: Core,
     apps: Applications,
+    signed_save: Option<save_mounts::MountedSaveInputs>,
     bundled_sources: BTreeMap<String, Bundle>,
     resources: Vec<ResourceRef>,
     root: PathBuf,
     articles: Vec<Article>,
     board: BoardState,
+    board_excerpt: Option<(String, usize)>,
+    board_protocol: Option<(Target, bool)>,
+    board_view: Option<Value>,
+    article_edit: Option<board_editor::ArticleEdit>,
+    board_focus: Option<String>,
     active: usize,
     dashboard: workspace::Dashboard,
     access: provider_access::ProviderAccess,
     picker: Option<Picker>,
     library: library::Library,
     active_task: Option<(TaskId, String)>,
+    active_source: Option<provider_access::Link>,
     snapshot: Option<Value>,
     last_task_rev: u64,
     receipt: Option<Receipt>,
     status: String,
     home: HomeState,
     media: MediaState,
+    book_scan: Option<BookScan>,
+    books_update_review: Option<cavetto_core::install::InstallReview>,
+    books_update_status: Option<String>,
     #[cfg(target_os = "android")]
     camera: Option<android_camera::Session>,
+    #[cfg(target_os = "android")]
+    images_camera_review: Option<(cavetto_core::install::InstallReview, Subject)>,
     video_access: Option<AppStorageLease>,
     projections: provider_storage::Projections,
     storage_waker: Option<std::sync::Arc<dyn Fn(&str) + Send + Sync>>,
     scene: Scene,
+    // Only the last composed companion, without retaining its private payload.
+    companion_ack: Option<(Target, u64, [u8; 32])>,
 }
 
 struct ProviderState {
@@ -634,11 +833,19 @@ struct ProviderState {
 }
 
 impl ProviderState {
-    fn load(core: &mut Core, root: &Path, apps: &Applications) -> Result<Self, String> {
-        let board = BoardState::load(&core.data_dir(&apps[&BOARD].subject)?);
-        let provider = core.resolve_dependency(&apps[&BOARD].subject, Operation::Save, 1)?;
-        let state_dir = core.data_dir(&provider)?;
-        let (receipt, status) = reconcile_startup_receipt(root, &state_dir, core, &provider)?;
+    fn load(runtime: &mut Runtime, core: &mut Core, root: &Path, apps: &Applications, board_target: Target) -> Result<Self, String> {
+        Self::load_for_receiver(runtime, core, root, apps, board_target, true)
+    }
+
+    fn load_for_receiver(runtime: &mut Runtime, core: &mut Core, root: &Path, apps: &Applications, board_target: Target, load_files: bool) -> Result<Self, String> {
+        let board = BoardState::load_with(runtime, board_target, &core.data_dir(&apps[&BOARD].subject)?);
+        let (receipt, status) = if load_files {
+            let provider = &apps[&FILES].subject;
+            let state_dir = core.data_dir(provider)?;
+            reconcile_startup_receipt(root, &state_dir, core, provider)?
+        } else {
+            (None, "Ready".into())
+        };
         let home = HomeState::load(&core.data_dir(&apps[&HOME].subject)?)?;
         Ok(Self {
             board,
@@ -717,19 +924,60 @@ impl Workspace {
         runtime: &mut Runtime,
         sources: Sources,
         root: PathBuf,
-        mut core: Core,
+        core: Core,
     ) -> Result<Self, String> {
-        let mut staged = Staged::prepare(&mut core, runtime, sources)?;
+        Self::start_core_with_save_mounts(runtime, sources, root, core, None)
+    }
+
+    /// Start the ordinary Native workspace using the existing signed mounts
+    /// input in place of the bundled Board and Files. Installed releases are
+    /// revalidated in the same Core; startup never approves a new receiver.
+    pub fn start_with_save_mount_inputs(
+        runtime: &mut Runtime,
+        sources: Sources,
+        spaces: StorageSpaces,
+        save: save_mounts::SaveMountInputs<'_>,
+    ) -> Result<Self, String> {
+        let root = spaces.home_root.clone();
+        let mut core = Core::open_spaces(spaces)?;
+        let signed = save.activate(&mut core, runtime)?;
+        Self::start_core_with_save_mounts(runtime, sources, root, core, Some(signed))
+    }
+
+    fn start_core_with_save_mounts(
+        runtime: &mut Runtime,
+        sources: Sources,
+        root: PathBuf,
+        mut core: Core,
+        mut signed_save: Option<save_mounts::MountedSaveInputs>,
+    ) -> Result<Self, String> {
+        let mut staged = match Staged::prepare_with_save(&mut core, runtime, sources, signed_save.is_some()) {
+            Ok(staged) => staged,
+            Err(error) => {
+                if let Some(mounts) = signed_save.take() { mounts.close(&mut core, runtime); }
+                return Err(error);
+            }
+        };
+        let signed_targets: Vec<_> = signed_save.as_ref().into_iter().flat_map(|mounts| mounts.targets()).collect();
         let start = (|| -> Result<Self, String> {
-            let (apps, resources) = staged.mount(&mut core, runtime)?;
-            let state = ProviderState::load(&mut core, &root, &apps)?;
+            let (mut apps, resources) = staged.mount_with_save(&mut core, runtime, signed_save.as_ref())?;
+            let (access, state) = if let Some(mounts) = &signed_save {
+                let access = provider_access::ProviderAccess::activate_with_mounts(
+                    &mut core, runtime, &mut apps, Some(mounts),
+                )?;
+                let load_files = access.save_approved(&mut core, &apps);
+                let state = ProviderState::load_for_receiver(
+                    runtime, &mut core, &root, &apps, apps[&BOARD].target, load_files,
+                )?;
+                (access, state)
+            } else {
+                let state = ProviderState::load(runtime, &mut core, &root, &apps, apps[&BOARD].target)?;
+                let access = provider_access::ProviderAccess::activate(&mut core, runtime, &apps, staged.fresh_links)?;
+                (access, state)
+            };
             let mut app = Self {
-                access: provider_access::ProviderAccess::activate(
-                    &mut core,
-                    runtime,
-                    &apps,
-                    staged.fresh_links,
-                )?,
+                access,
+                signed_save,
                 dashboard: workspace::Dashboard::load(&core),
                 feed: std::mem::replace(&mut staged.feed, feed::Feed::new(false)),
                 active: staged.initial,
@@ -740,28 +988,40 @@ impl Workspace {
                 root,
                 articles: std::mem::take(&mut staged.articles),
                 board: state.board,
+                board_excerpt: None,
+                board_protocol: None,
+                board_view: None,
+                article_edit: None,
+                board_focus: None,
                 picker: None,
                 library: library::Library::default(),
                 active_task: None,
+                active_source: None,
                 snapshot: None,
                 last_task_rev: 0,
                 receipt: state.receipt,
                 status: state.status,
                 home: state.home,
                 media: std::mem::take(&mut staged.media),
+                book_scan: None,
+                books_update_review: None,
+                books_update_status: None,
                 #[cfg(target_os = "android")]
                 camera: None,
+                #[cfg(target_os = "android")]
+                images_camera_review: None,
                 video_access: None,
                 projections: provider_storage::Projections::default(),
                 storage_waker: None,
                 scene: Scene::default(),
+                companion_ack: None,
             };
             app.refresh_reader_appearance(runtime)?;
             app.publish(runtime)?;
             Ok(app)
         })();
         if start.is_err() {
-            close_targets(runtime, staged.targets.into_values())?;
+            let _ = close_targets(runtime, staged.targets.into_values().chain(signed_targets));
         }
         start
     }
@@ -774,13 +1034,16 @@ impl Workspace {
         sources: Sources,
         on_staged: impl FnOnce(&mut Runtime, Target) -> Result<T, String>,
     ) -> Result<T, String> {
+        if self.signed_save.is_some() {
+            return Err("restart with verified Save mounts to reload this workspace".into());
+        }
         if self.saving() {
             return Err("save in progress".into());
         }
         // Read provider state and validate the new VMs while the existing
         // scene, picker, mounts and debugger are still intact.
         let mut staged = Staged::prepare(&mut self.core, runtime, sources)?;
-        let state = match ProviderState::load(&mut self.core, &self.root, &self.apps) {
+        let state = match ProviderState::load(runtime, &mut self.core, &self.root, &self.apps, staged.targets[&BOARD]) {
             Ok(state) => state,
             Err(error) => {
                 close_targets(runtime, staged.targets.into_values())?;
@@ -807,6 +1070,7 @@ impl Workspace {
         self.save_title_anchor();
         if let Some(picker) = self.picker.take() {
             self.core.exchange().release(&picker.lease);
+            if let Some((owner, resource)) = &picker.offer {let _ = self.core.exchange().unpublish(owner, resource);}
         }
         for app in self.apps.values() {
             self.core.close(app.subject.app());
@@ -827,6 +1091,11 @@ impl Workspace {
         self.articles = staged.articles;
         self.feed = staged.feed;
         self.board = state.board;
+        self.board_excerpt = None;
+        self.board_protocol = None;
+        self.board_view = None;
+        self.retire_article_edit();
+        self.board_focus = None;
         self.active = staged.initial;
         self.dashboard.reset_navigation();
         self.snapshot = None;
@@ -923,7 +1192,7 @@ impl Workspace {
         if self.camera.is_some() {
             return true;
         }
-        self.saving() || self.media.videos.has_player() || self.library.request.is_some()
+        self.saving() || self.media.videos.has_player() || self.book_scan.is_some() || self.library.request.is_some()
             || self.feed.selecting()
             || self.storage_expired()
             || self.detached_optional().is_some()
@@ -957,8 +1226,14 @@ impl Workspace {
                 let _ = self.core.tasks().cancel(&files_provider, task_id);
             }
         }
-        for app in self.apps.into_values() {
-            let _ = runtime.close(app.target);
+        let signed = self.signed_save.is_some();
+        for (role, app) in self.apps {
+            if !signed || !matches!(role, BOARD | FILES) {
+                let _ = runtime.close(app.target);
+            }
+        }
+        if let Some(mounts) = self.signed_save {
+            mounts.close(&mut self.core, runtime);
         }
     }
 
@@ -972,7 +1247,9 @@ impl Workspace {
         self.publish(runtime)
     }
 
-    fn update(&self, runtime: &mut Runtime, app: usize, value: Value) -> Result<(), String> {
+    fn update(&mut self, runtime: &mut Runtime, app: usize, value: Value) -> Result<(), String> {
+        // Direct updates bypass the publication batch.
+        self.companion_ack = None;
         runtime
             .message(
                 self.apps[&app].target,
@@ -1034,6 +1311,126 @@ impl Workspace {
         out
     }
 
+    fn board_page(
+        &mut self,
+        runtime: &mut Runtime,
+        intent: Value,
+    ) -> Result<Option<Value>, String> {
+        if !self.permits_projection(BOARD) {
+            self.board_view = None;
+            self.retire_article_edit();
+            return Err(provider_storage::DENIED.into());
+        }
+        let sharing = self.provider_allowed(provider_access::Link::Collect);
+        let can_save = self.provider_allowed(provider_access::Link::Save);
+        let books_sharing = self.provider_allowed(provider_access::Link::BooksCollect)
+            && self.permits_projection(BOOKS);
+        let BoardState::Snapshot { raw, .. } = &self.board else {
+            return Ok(None);
+        };
+        let target = self.apps[&BOARD].target;
+        let references = board_documents::view(runtime, target, raw.as_deref(), None)?;
+        let ids = references["articles"]
+            .as_array()
+            .ok_or("invalid Board references")?;
+        // Older explicit sources retain their bounded legacy path. The current
+        // local-feed contract supplies at most 64 actual Reader references.
+        if ids.len() > 64 {
+            return Ok(None);
+        }
+        let articles: Vec<_> = ids
+            .iter()
+            .filter_map(|id| {
+                self.articles
+                    .iter()
+                    .find(|article| sharing && id.as_str() == Some(article.id.as_str()))
+                    .map(|article| json!({"id":article.id,"title":article.title}))
+            })
+            .collect();
+        let books = if books_sharing {
+            self.apps
+                .get(&BOOKS)
+                .and_then(|owner| self.core.data_dir(&owner.subject).ok())
+                .and_then(|dir| BooksState::load(&dir).ok())
+        } else {
+            None
+        };
+        let excerpts: Vec<_> = self
+            .board
+            .as_slice()
+            .iter()
+            .filter_map(|id| {
+                let key = id.strip_prefix("excerpt:")?;
+                let snapshot = self.board.excerpt(id)?;
+                books
+                    .as_ref()
+                    .is_some_and(|state| state.has_excerpt_snapshot(key, snapshot))
+                    .then_some(key)
+            })
+            .collect();
+        let request = json!({"context":{"articles":articles,
+            "canSave":can_save,"readableExcerpts":excerpts},"intent":intent});
+        let view = board_documents::view(runtime, target, raw.as_deref(), Some(request))?;
+        self.board_view = Some(view.clone());
+        self.reconcile_article_edit();
+        Ok(Some(view))
+    }
+
+    fn board_provider_payload(&mut self, runtime: &mut Runtime) -> Result<Option<Value>, String> {
+        if let Some(redacted) = self.denied_projection(BOARD) {
+            self.board_view = None;
+            self.retire_article_edit();
+            return Ok(Some(redacted));
+        }
+        if self.board.unavailable() {
+            self.board_view = None;
+            self.retire_article_edit();
+            return self.provider_payload(BOARD);
+        }
+        let target = self.apps[&BOARD].target;
+        if self.board_protocol.as_ref().map(|(current, _)| *current) != Some(target) {
+            self.board_view = None;
+            self.retire_article_edit();
+            let supported = runtime
+                .message(target, &json!({"type":"board_list_protocol"}))
+                .is_ok_and(|reply| reply["version"] == 1);
+            self.board_protocol = Some((target, supported));
+        }
+        if self.board_protocol == Some((target, true)) {
+            let intent = self.board_focus.as_ref().map_or_else(
+                || json!({"kind":"refresh"}),
+                |id| json!({"kind":"refresh","focus":id}),
+            );
+            match self.board_page(runtime, intent) {
+                Ok(Some(view)) => {
+                    self.board_focus = None;
+                    let excerpt = self.board_excerpt.as_ref().and_then(|(id, offset)| {
+                        let visible = view["selected"]["id"] == *id && view["selected"]["canRead"] == true;
+                        if !visible { return None; }
+                        let text = self.board.excerpt(id)?["text"].as_str()?;
+                        let (part, next) = board_documents::fragment(text, *offset, 16 * 1024).ok()?;
+                        Some(json!({"id":id,"offset":offset,"next":next,"total":text.len(),"text":part}))
+                    });
+                    let mut payload = json!({"items":view["items"],"view":view,"excerpt":excerpt});
+                    if let Some(edit) = self.article_edit_payload() {
+                        payload["articleEdit"] = edit;
+                    }
+                    return Ok(Some(payload));
+                }
+                Ok(None) => {}
+                Err(_) => {
+                    self.board_view = None;
+                    self.retire_article_edit();
+                    return Ok(Some(json!({"items":[],"unavailable":true,
+                        "displayError":"Could not display this collection. Saved entries are unchanged. Check the current Board release."})));
+                }
+            }
+        }
+        self.board_view = None;
+        self.retire_article_edit();
+        self.provider_payload(BOARD)
+    }
+
     fn provider_payload(&mut self, index: usize) -> Result<Option<Value>, String> {
         if let Some(redacted) = self.denied_projection(index) {
             return Ok(Some(redacted));
@@ -1043,20 +1440,45 @@ impl Workspace {
                 // The Board owns its opaque references. A title is Reader
                 // content, so restoring a reference does not restore access.
                 let sharing = self.provider_allowed(provider_access::Link::Collect);
-                let save_blocked = !sharing || !self.provider_allowed(provider_access::Link::Save);
+                let files_sharing = self.provider_allowed(provider_access::Link::Save);
+                let save_blocked = !sharing || !files_sharing;
+                let books_sharing = self.provider_allowed(provider_access::Link::BooksCollect) && self.permits_projection(BOOKS);
+                let books_source = if books_sharing {self.apps.get(&BOOKS).and_then(|owner| self.core.data_dir(&owner.subject).ok())
+                    .and_then(|dir| BooksState::load(&dir).ok())} else {None};
                 let items: Vec<_> = self
                     .board
                     .as_slice()
                     .iter()
                     .map(|id| {
+                        if let Some(snapshot) = self.board.excerpt(id) {
+                            let key = id.strip_prefix("excerpt:").unwrap_or("");
+                            let readable = books_source.as_ref().is_some_and(|books| books.has_excerpt_snapshot(key, snapshot));
+                            let title = snapshot["title"].as_str().unwrap_or_default();
+                            let chapter = snapshot["chapter"].as_str().unwrap_or_default();
+                            let (short_title, title_end) = board_documents::fragment(title, 0, 512).unwrap_or_default();
+                            let (short_chapter, chapter_end) = board_documents::fragment(chapter, 0, 512).unwrap_or_default();
+                            return if readable {json!({"id":id,"kind":"excerpt","title":short_title,"canRead":true,"canSave":files_sharing,
+                                "chapter":short_chapter,"passage":snapshot["passage"],"metadataTruncated":title_end < title.len() || chapter_end < chapter.len()})}
+                                else {json!({"id":id,"kind":"excerpt","title":"Excerpt unavailable","canRead":false,"canSave":false})};
+                        }
                         let article = self.articles.iter().find(|a| sharing && a.id == *id);
                         let title = article.map_or("Article unavailable", |a| a.title.as_str());
                         json!({"id":id,"title":title,"canRead":article.is_some()})
                     })
                     .collect();
-                Ok(Some(
-                    json!({"items":items, "unavailable":self.board.unavailable(),"saveBlocked":save_blocked}),
-                ))
+                let excerpt = self.board_excerpt.as_ref().and_then(|(id, offset)| {
+                    if !items.iter().any(|item| item["id"] == *id && item["canRead"] == true) {return None;}
+                    let snapshot = self.board.excerpt(id)?;
+                    let text = snapshot["text"].as_str()?;
+                    let (part, next) = board_documents::fragment(text, *offset, 16 * 1024).ok()?;
+                    Some(json!({"id":id,"offset":offset,"next":next,"total":text.len(),"text":part}))
+                });
+                let payload = json!({"items":items,"excerpt":excerpt, "unavailable":self.board.unavailable(),"saveBlocked":save_blocked});
+                if serde_json::to_vec(&payload).map_err(|e| e.to_string())?.len() > 120 * 1024 {
+                    return Ok(Some(json!({"items":[],"unavailable":true,"saveBlocked":true,
+                        "displayError":"This collection is too large to display at once. Saved data is unchanged."})));
+                }
+                Ok(Some(payload))
             }
             FILES => {
                 let (files, list_error) = match storage::files(&self.root) {
@@ -1083,7 +1505,7 @@ impl Workspace {
                     "importStatus": self.library.status,
                     "files": files,
                     "listError": list_error,
-                    "picker": self.picker.as_ref().map(|p| &self.articles[p.article].title),
+                    "picker": self.picker.as_ref().map(|p| &p.title),
                     "receipt": self.receipt,
                     "task": self.snapshot,
                     "storage": storage_report,
@@ -1094,16 +1516,25 @@ impl Workspace {
             #[cfg(target_os = "android")]
             IMAGES => {
                 let mut data = self.media.images.payload(&self.root);
+                data["cameraUpdate"] = json!(if self.images_camera_installation().is_some() {
+                    Some(if self.images_camera_review.is_some() { "confirm" } else { "available" })
+                } else { None });
                 data["cameraAvailable"] = json!(self.camera.is_none()
                     && android_camera::available(&self.core));
                 Ok(Some(data))
             }
             #[cfg(not(target_os = "android"))]
             IMAGES => Ok(Some(self.media.images.payload(&self.root))),
-            BOOKS => Ok(Some(self.media.books.payload(
-                &self.root,
-                &self.core.data_dir(&self.apps[&BOOKS].subject)?,
-            ))),
+            BOOKS => {
+                let mut payload = self.media.books.payload(&self.root, &self.core.data_dir(&self.apps[&BOOKS].subject)?);
+                payload["sharingSetup"] = self.books_update_state();
+                payload["canCollect"] = json!(payload["sharingSetup"]["sharing"] == "allowed" && self.permits_projection(BOARD));
+                if payload["sharingSetup"]["interfaceReady"] == json!(false) {
+                    let previous = payload["status"].as_str().unwrap_or_default();
+                    payload["status"] = json!(format!("{previous} Sharing requires the current Books interface. Reopen the current Cavetto release."));
+                }
+                Ok(Some(payload))
+            },
             VIDEO => Ok(Some(self.media.videos.payload(&self.root))),
             _ => Ok(None),
         }
@@ -1209,15 +1640,17 @@ impl Workspace {
         }) {
             return Ok(false);
         }
-        self.publish_shell(runtime, true)?;
+        self.publish_shell(runtime, Publication::Find)?;
         Ok(true)
     }
 
     fn publish(&mut self, runtime: &mut Runtime) -> Result<(), String> {
-        self.publish_shell(runtime, false)
+        self.publish_shell(runtime, Publication::Refresh)
     }
 
-    fn publish_shell(&mut self, runtime: &mut Runtime, find: bool) -> Result<(), String> {
+    fn publish_shell(&mut self, runtime: &mut Runtime, reason: Publication) -> Result<(), String> {
+        let previous = self.companion_ack.take();
+        let mut companion = None;
         self.dashboard.clear_request();
         if self.feed.busy() && !self.reader_active() {
             self.feed.dismiss();
@@ -1261,7 +1694,7 @@ impl Workspace {
             }
         }
         let mut workspace = self.workspace_state(runtime);
-        if find {
+        if matches!(reason, Publication::Find) {
             // Only this publication asks to open Find. Do not persist it in
             // preferences or repeat it when a worker updates its status.
             workspace["findRequest"] = Value::Bool(true);
@@ -1279,7 +1712,8 @@ impl Workspace {
 
         let mut msgs: Vec<(Target, Value)> = Vec::new();
         for &idx in &sync_apps {
-            if let Some(mut payload) = self.provider_payload(idx)? {
+            let payload = if idx == BOARD { self.board_provider_payload(runtime)? } else { self.provider_payload(idx)? };
+            if let Some(mut payload) = payload {
                 if matches!(idx, IMAGES | BOOKS | VIDEO) {
                     self.library.suggest(&mut payload);
                 }
@@ -1289,10 +1723,27 @@ impl Workspace {
                     payload["disabled"] = json!(disabled);
                     payload["failed"] = json!(failed);
                 }
-                msgs.push((
-                    self.apps[&idx].target,
-                    json!({"type":"state","value":payload}),
-                ));
+                let target = self.apps[&idx].target;
+                if idx != self.active {
+                    // Node retains a final scene after exit. It can still be
+                    // composed, but cannot receive or acknowledge another state.
+                    #[cfg(feature = "node-compat")]
+                    if runtime.node_exit_code(target)?.is_some() {
+                        continue;
+                    }
+                    // Recompute the authorized projection first. Never elide an
+                    // input owner's reply, a changed projection or a new scene.
+                    let mut hash = Sha256::new();
+                    serde_json::to_writer(&mut hash, &payload).map_err(|e| e.to_string())?;
+                    let digest: [u8; 32] = hash.finalize().into();
+                    companion = Some((target, digest));
+                    if matches!(reason, Publication::LocalActiveInput)
+                        && previous == Some((target, runtime.scene(target)?.revision(), digest))
+                    {
+                        continue;
+                    }
+                }
+                msgs.push((target, json!({"type":"state","value":payload})));
             }
         }
         if msgs.is_empty() {
@@ -1317,7 +1768,13 @@ impl Workspace {
             chrome?;
         }
 
-        self.compose_scenes(runtime)
+        let ack = match companion {
+            Some((target, digest)) => Some((target, runtime.scene(target)?.revision(), digest)),
+            None => None,
+        };
+        self.compose_scenes(runtime)?;
+        self.companion_ack = ack;
+        Ok(())
     }
 
     /// Publish asynchronous mutations only for a current workspace generation.
@@ -1361,7 +1818,29 @@ impl Workspace {
 
     fn save_provider(&self) -> Result<Subject, String> {
         let board = self.collect_provider()?;
-        self.core.resolve_dependency(&board, Operation::Save, 1)
+        self.mounted_save_recipient(&board)
+    }
+
+    /// Read the explicit approval for the currently pending save, before
+    /// delivering its bytes. The trusted caller must check the same two live
+    /// signed subjects again and use those subjects for Core admission.
+    /// This read does not consume the offer, grant access or start a task.
+    pub fn read_pending_verified_save_approval(
+        &mut self,
+        caller: &Subject,
+        provider: &Subject,
+        verify_live: impl FnOnce(&Subject, &Subject) -> std::io::Result<()>,
+    ) -> Option<[u8; 32]> {
+        let picker = self.picker.as_ref()?;
+        if self.saving()
+            || self.save_provider().ok()? != *provider
+            || !picker.storage.permits(caller)
+            || picker.source_storage.as_ref().is_some_and(|(owner, lease)| !lease.permits(owner))
+        {
+            return None;
+        }
+        self.core.exchange().request_save(caller, provider, &picker.lease).ok()?;
+        self.read_live_save_approval(caller, provider, verify_live)
     }
 
     // Bind input to the provider snapshot used by composition. Looking up the
@@ -1437,8 +1916,52 @@ impl Workspace {
         self.finish_input(runtime, owner, first, request)
     }
 
-    fn finish_input(&mut self, runtime: &mut Runtime, owner: usize, first: &HostEvent, request: Value) -> Result<(), String> {
+    fn finish_input(&mut self, runtime: &mut Runtime, owner: usize, first: &HostEvent, mut request: Value) -> Result<(), String> {
         if !request.is_null() {
+            let editing = matches!(request["action"].as_str(), Some("board_open_edit" | "board_save_edit"));
+            if owner == BOARD && (editing || self.board_view.is_some() || request.get("boardCursor").is_some()) {
+                let operation = match request["action"].as_str() {
+                    Some("save_as") => Some("save"), Some("remove") => Some("remove"),
+                    Some("read_collected" | "board_read_excerpt" | "board_open_edit" | "board_save_edit") => Some("read"),
+                    _ => None,
+                };
+                if let Some(operation) = operation {
+                    if self.board_view.is_none() {
+                        if editing {
+                            self.retire_article_edit();
+                            self.publish(runtime)?;
+                        }
+                        return Err("Board view changed".into());
+                    }
+                    let intent = json!({"kind":"use","cursor":request["boardCursor"],
+                        "sequence":request["boardSequence"],"id":request["id"],"action":operation});
+                    let view = match self.board_page(runtime, intent) {
+                        Ok(Some(view)) => view,
+                        result => {
+                            if editing {
+                                self.board_view = None;
+                                self.retire_article_edit();
+                                self.publish(runtime)?;
+                            }
+                            return Err(result.err().unwrap_or_else(|| "Board paging unavailable".into()));
+                        }
+                    };
+                    if view["accepted"] != true || (editing && view["selected"]["id"] != request["id"])
+                        || (request["action"] == "board_save_edit" && request.get("revision").is_none())
+                    {
+                        if editing {
+                            let acknowledged = request["action"] == "board_save_edit"
+                                && self.fail_article_edit_request(&request);
+                            self.publish(runtime)?;
+                            if acknowledged { return Ok(()); }
+                        }
+                        return Err("Board view changed".into());
+                    }
+                    if let Some(object) = request.as_object_mut() {
+                        object.remove("boardCursor"); object.remove("boardSequence");
+                    }
+                }
+            }
             let action: Action = serde_json::from_value(request).map_err(|e| e.to_string())?;
             self.check_library_gesture(owner, first, &action)?;
             if let Action::TitleAnchor { id } = action {
@@ -1486,13 +2009,147 @@ impl Workspace {
                 }
                 return Err(error);
             }
+        } else if owner == self.active {
+            return self.publish_shell(runtime, Publication::LocalActiveInput);
         }
         self.publish(runtime)
     }
 
-    fn change_board(&mut self, next: Vec<String>) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    fn images_camera_installation(&self) -> Option<cavetto_core::install::InstallReview> {
+        android_images_installation(&self.core, &self.apps.get(&IMAGES)?.subject)
+    }
+
+    #[cfg(target_os = "android")]
+    fn accepts_images_camera_update(&self, intent: AndroidImagesCameraIntent) -> bool {
+        self.active == IMAGES && self.dashboard.section == workspace::Section::Home
+            && self.camera.is_none() && !self.saving() && self.picker.is_none()
+            && self.library.request.is_none() && !self.feed.selecting() && !self.access.reviewing()
+            && self.images_camera_installation().is_some()
+            && (intent == AndroidImagesCameraIntent::Review) == self.images_camera_review.is_none()
+    }
+
+    #[cfg(target_os = "android")]
+    fn images_camera_update_request(
+        &self,
+        owner: usize,
+        event: &HostEvent,
+        action: &Action,
+    ) -> Result<Option<AndroidImagesCameraUpdateRequest>, String> {
+        use cavetto_scene_mutation::contract::EventPhase;
+        let (intent, id) = match action {
+            Action::ReviewImagesCameraUpdate {} => (AndroidImagesCameraIntent::Review, "image-camera-update-review"),
+            Action::ConfirmImagesCameraUpdate {} => (AndroidImagesCameraIntent::Confirm, "image-camera-update-confirm"),
+            Action::CancelImagesCameraUpdate {} => (AndroidImagesCameraIntent::Cancel, "image-camera-update-cancel"),
+            _ => return Ok(None),
+        };
+        let denied = "Images camera update expired or unavailable";
+        let node = self.scene.node(event.target_node_id).ok_or(denied)?;
+        if owner != IMAGES || !self.accepts_images_camera_update(intent)
+            || event.event_type != "click" || event.phase != EventPhase::Target
+            || event.origin_node_id.is_some()
+            || !self.scene.matches_surface_control(event.target_node_id, id, event.scene_revision)
+            || node.name != "button" || node.attrs.get("disabled").and_then(Value::as_bool) == Some(true)
+        { return Err(denied.into()); }
+        Ok(Some(AndroidImagesCameraUpdateRequest {
+            intent,
+            caller: self.apps[&IMAGES].subject.clone(),
+            revision: self.scene.revision().checked_add(1).ok_or(denied)?,
+        }))
+    }
+
+    /// Consume the host-verified native gesture once, after the dispatch publication.
+    #[cfg(target_os = "android")]
+    pub fn apply_android_images_camera_update(
+        &mut self,
+        runtime: &mut Runtime,
+        request: AndroidImagesCameraUpdateRequest,
+    ) -> Result<(), String> {
+        let denied = "Images camera update expired or unavailable";
+        if !request.matches(self.scene.revision(), self.apps.get(&IMAGES).map(|app| &app.subject))
+            || !self.accepts_images_camera_update(request.intent)
+        { return Err(denied.into()); }
+        match request.intent {
+            AndroidImagesCameraIntent::Review => {
+                let record = self.images_camera_installation().ok_or(denied)?;
+                self.images_camera_review = Some((record, request.caller));
+                self.media.images.status = "Review Images camera declarations. Your library is unchanged.".into();
+            }
+            AndroidImagesCameraIntent::Cancel => {
+                self.images_camera_review.take().ok_or(denied)?;
+                self.media.images.status = "Images unchanged.".into();
+            }
+            AndroidImagesCameraIntent::Confirm => {
+                // Identical reinstalls and generation changes invalidate a displayed review.
+                let (record, subject) = self.images_camera_review.take().ok_or(denied)?;
+                if subject != request.caller || self.images_camera_installation().as_ref() != Some(&record)
+                { return Err(denied.into()); }
+                let selected = install_bundled(&mut self.core, "images");
+                if selected.is_err() && subject.is_live() {
+                    self.media.images.status = "Update failed. Previous Images is still active.".into();
+                    return self.publish(runtime);
+                }
+                let updated = selected.is_ok() && self.bind_android_images_camera(runtime, 2).is_ok();
+                if !updated {
+                    self.core.close("images");
+                    if self.core.install_status("images").map_err(|_| denied)?
+                        .is_some_and(|status| status.version == Some(2))
+                    { self.core.rollback("images")?; }
+                    self.bind_android_images_camera(runtime, 1)?;
+                }
+                // Preserve the media index and files. No permission/sharing policy is changed.
+                self.media.images.status = if updated {
+                    "Images updated. Library unchanged. Take photo still requires camera confirmation."
+                } else { "Update failed. Previous Images was restored." }.into();
+            }
+        }
+        self.publish(runtime)
+    }
+
+    #[cfg(target_os = "android")]
+    fn bind_android_images_camera(&mut self, runtime: &Runtime, version: u64) -> Result<(), String> {
+        let target = self.apps[&IMAGES].target;
+        let manifest = android_images_manifest(version)?;
+        let subject = self.core.activate("images", |release| {
+            if release.publisher != "cavetto" || release.version != version
+                || release.artifact != b"images:images:foundation"
+            { return Err("unexpected Images camera release".into()); }
+            Ok(())
+        })?;
+        if !self.core.matches_active_package(&subject, &manifest, b"images:images:foundation")? {
+            return Err("unexpected Images camera declarations".into());
+        }
+        let mount = self.core.presentation().mount(&subject, runtime.scene(target)?.clone(), true)?;
+        self.apps.insert(IMAGES, Mounted { target, subject, mount });
+        Ok(())
+    }
+
+    fn change_board(&mut self, runtime: &mut Runtime, change: Value) -> Result<(), String> {
         let state_dir = self.core.data_dir(&self.apps[&BOARD].subject)?;
-        self.board.commit(&state_dir, next)
+        let focus = if change["type"] == "collect" {
+            change["entry"]["id"].as_str().map(|id| {
+                if change["entry"]["kind"] == "article" {
+                    id.to_owned()
+                } else {
+                    format!("excerpt:{id}")
+                }
+            })
+        } else {
+            None
+        };
+        let result = self.board.commit_model(runtime, self.apps[&BOARD].target, &state_dir, change);
+        // The split view can change the source while Files is still open.
+        // Retire only the pending offer, never a job that has already started.
+        if self
+            .picker
+            .as_ref()
+            .is_some_and(|p| !self.board.as_slice().contains(&p.reference))
+        {
+            self.cancel();
+        }
+        self.board_focus = focus;
+        self.board_excerpt = None;
+        result
     }
 
     fn switch_skin_with_probe(
@@ -1607,13 +2264,16 @@ impl Workspace {
     }
 
     fn read_progress(&mut self, id: String, page: usize) -> Result<(), String> {
+        const SAVE_ERROR: &str = "Could not save the reading position.";
         let progress = Position { id, page };
         if !progress.valid(&self.articles) {
             return Err("invalid reading position".into());
         }
         let dir = self.core.data_dir(&self.apps[&READER].subject)?;
         if progress.save(&dir, self.feed.session_only()).is_err() {
-            self.status = "Could not save the reading position.".into();
+            self.status = SAVE_ERROR.into();
+        } else if self.status == SAVE_ERROR {
+            self.status = "Ready".into();
         }
         Ok(())
     }
@@ -1621,6 +2281,12 @@ impl Workspace {
     fn apply(&mut self, runtime: &mut Runtime, owner: usize, action: Action) -> Result<(), String> {
         use Action::*;
         self.access.dismiss();
+        self.books_update_review = None;
+        // A renewed grant can reload Books state before dispatch.
+        let selected_excerpt = match (owner, &action) {
+            (BOOKS, BooksExport { index }) => self.media.books.export_snapshot(*index),
+            _ => None,
+        };
         let operation = self.storage_for_action(owner, &action)?;
         match (owner, action) {
             (SHELL, DismissProviderAccess {}) if self.apps_visible() => {
@@ -1629,7 +2295,13 @@ impl Workspace {
             (SHELL, Workspace { section }) => self.open_section(section)?,
             (SHELL, Appearance { theme }) => self.set_appearance(runtime, theme)?,
             (SHELL, FollowActivityTask { id, revision }) => self.select_activity_row(&id, revision),
-            (HOME, OpenWorkspaceApp { app }) => self.open_launcher(&app)?,
+            (HOME, OpenWorkspaceApp { app }) => {
+                self.open_launcher(&app)?;
+                #[cfg(target_os = "android")]
+                if self.reader_active() {
+                    self.refresh_reader_appearance(runtime)?;
+                }
+            }
             (SHELL, SwitchSkin { skin }) => {
                 let target_skin = match skin {
                     Some(raw) => Skin::new(raw)?,
@@ -1664,19 +2336,42 @@ impl Workspace {
                     _ => READER,
                 };
                 self.open_app(next)?;
+                // Android attaches the system document picker after the initial
+                // workspace publication. Recheck it when opening Reader.
+                #[cfg(target_os = "android")]
+                if next == READER && self.reader_active() {
+                    self.refresh_reader_appearance(runtime)?;
+                }
             }
             (READER, ReadProgress { id, page }) => {
                 self.read_progress(id, page)?;
             }
+            (BOARD, BoardOpenEdit { id, grant }) => self.open_article_edit(&id, &grant)?,
+            (BOARD, BoardSaveEdit { id, grant, session, revision, request, text }) => {
+                self.save_article_edit(&id, &grant, &session, revision.as_deref(), request, text)?;
+            }
+            (BOARD, BoardWindow { intent }) => {
+                if self.board_view.is_none() { return Err("Board paging unavailable".into()); }
+                let view = self.board_page(runtime, intent)?.ok_or("Board paging unavailable")?;
+                if view["accepted"] != true { self.status = "Board view changed. Check the selected entry and retry.".into(); }
+            }
             (BOARD, RetryBoard) if self.board.unavailable() => {
                 let dir = self.core.data_dir(&self.apps[&BOARD].subject)?;
-                self.board = BoardState::load(&dir);
+                self.board = BoardState::load_with(runtime, self.apps[&BOARD].target, &dir);
                 self.status = if self.board.unavailable() {
                     "Board unavailable. Check the saved collection."
                 } else {
                     "Board recovered"
                 }
                 .into();
+            }
+            (BOARD, BoardReadExcerpt {id, offset}) => {
+                if !self.provider_allowed(provider_access::Link::BooksCollect) || !self.permits_projection(BOOKS) {
+                    return Err("Books sharing unavailable".into());
+                }
+                let text = self.board.excerpt(&id).and_then(|snapshot| snapshot["text"].as_str()).ok_or("excerpt unavailable")?;
+                board_documents::fragment(text, offset, 16 * 1024)?;
+                self.board_excerpt = Some((id, offset));
             }
             (READER, Collect { .. }) | (BOARD, Remove { .. } | SaveAs { .. })
                 if self.board.unavailable() =>
@@ -1702,10 +2397,7 @@ impl Workspace {
                     self.status = "The board is full. Remove an article and try again.".into();
                     return Ok(());
                 }
-                let mut next = self.board.as_slice().to_vec();
-                next.retain(|k| k != &id);
-                next.insert(0, id);
-                self.change_board(next)?;
+                self.change_board(runtime, json!({"type":"collect", "entry":{"kind":"article", "id":id}}))?;
                 self.status = "Added to board".into();
                 if self.skin() != Skin::deck() {
                     self.active = BOARD;
@@ -1721,21 +2413,56 @@ impl Workspace {
                 self.open_app(READER)?;
             }
             (BOARD, Remove { id }) if self.board.as_slice().contains(&id) => {
-                self.change_board(
-                    self.board
-                        .as_slice()
-                        .iter()
-                        .filter(|k| **k != id)
-                        .cloned()
-                        .collect(),
-                )?;
+                let key = if id.starts_with("excerpt:") {id} else {format!("article:{id}")};
+                self.change_board(runtime, json!({"type":"remove", "key":key}))?;
                 self.status = "Removed from board".into();
             }
             (BOARD, SaveAs { id }) if self.board.as_slice().contains(&id) && self.saving() => {
                 self.active = FILES;
                 self.status = "Save already in progress".into();
             }
+            (BOARD, SaveAs { id }) if self.board.excerpt(&id).is_some() => {
+                if self.picker.is_some() {self.cancel();}
+                let board_storage = operation.ok_or(provider_storage::DENIED)?;
+                if !self.provider_allowed(provider_access::Link::BooksCollect) {return Err("Books sharing is off".into());}
+                let source_storage = self.provider_storage(BOOKS, ())?;
+                let owner = self.apps.get(&BOOKS).ok_or("Books unavailable")?.subject.clone();
+                let key = id.strip_prefix("excerpt:").ok_or("excerpt unavailable")?;
+                let snapshot = self.board.excerpt(&id).cloned().ok_or("excerpt unavailable")?;
+                let fresh = BooksState::load(&self.core.data_dir(&owner)?)?;
+                if !fresh.has_excerpt_snapshot(key, &snapshot) {return Err("excerpt source changed".into());}
+                let target = self.apps[&BOOKS].target;
+                let document = board_documents::source_model(runtime, target, None,
+                    Some(json!({"type":"collect","entry":{"kind":"excerpt","id":key,"snapshot":snapshot}})), None)?;
+                let data = board_documents::source_model(runtime, target, Some(&document), None, Some(&id))?;
+                if data.is_empty() || data.len() > storage::ARTICLE_LIMIT {
+                    self.status = "This excerpt exceeds the Files save limit. The complete snapshot is unchanged; use Export excerpt in Books.".into();
+                    return Ok(());
+                }
+                let board = self.core.resolve_dependency(&owner, Operation::Collect, 1)?;
+                if board != self.apps[&BOARD].subject || !board_storage.permits(&board) || !source_storage.permits(&owner) {return Err(provider_storage::DENIED.into());}
+                let files = self.mounted_save_recipient(&board)?;
+                let resource = self.core.exchange().publish(&owner, &format!("{key}:export"), data)?;
+                let admitted = (|| {
+                    let lease = self.core.exchange().collect(&owner, &board, &resource, std::time::Duration::from_secs(300))?;
+                    let request = self.core.exchange().delegate_save(&owner, &lease, &files)
+                        .and_then(|()| self.core.exchange().request_save(&board, &files, &lease));
+                    match request {Ok(request) => Ok((lease, request)), Err(error) => {self.core.exchange().release(&lease); Err(error)}}
+                })();
+                let (lease, request) = match admitted {Ok(pair) => pair, Err(error) => {let _ = self.core.exchange().unpublish(&owner, &resource); return Err(error)}};
+                self.library.cancel();
+                let title = snapshot["title"].as_str().unwrap_or("Excerpt");
+                let (mut caption, end) = board_documents::fragment(title, 0, 512)?;
+                if end < title.len() {caption.push('…');}
+                self.picker = Some(Picker {reference: id.clone(), title:caption, storage:board_storage, link:provider_access::Link::BooksCollect, source_storage:Some((owner.clone(), source_storage)),
+                    offer:Some((owner,resource)), lease, request});
+                self.receipt = None;
+                self.snapshot = None;
+                self.active = FILES;
+                self.status = "Choose a destination".into();
+            }
             (BOARD, SaveAs { id }) if self.board.as_slice().contains(&id) => {
+                if self.picker.is_some() {self.cancel();}
                 let Some(index) = self.articles.iter().position(|a| a.id == id) else {
                     self.status = "Source changed or missing. Reopen the article in Reader.".into();
                     return Ok(());
@@ -1761,12 +2488,25 @@ impl Workspace {
                 match req {
                     Ok(request) => {
                         self.library.cancel();
-                        self.picker = Some(Picker {
-                            article: index,
+                        let original = self.articles[index].title.as_str();
+                        let title = self
+                            .board_view
+                            .as_ref()
+                            .and_then(|view| board_article_label(view, &id, original))
+                            .unwrap_or(original)
+                            .to_owned();
+                        if let Some(previous) = self.picker.replace(Picker {
+                            reference: id.clone(),
+                            title,
+                            link: provider_access::Link::Collect,
+                            source_storage: None,
+                            offer: None,
                             storage,
                             lease,
                             request,
-                        });
+                        }) {
+                            self.core.exchange().release(&previous.lease);
+                        }
                         self.receipt = None;
                         self.snapshot = None;
                         self.active = FILES;
@@ -1800,10 +2540,11 @@ impl Workspace {
             }
             (FILES, choice @ (Documents | Archive)) if !self.saving() => {
                 let files_provider = self.save_provider()?;
-                let board_sub = self.collect_provider()?;
+                let board_sub = self.apps[&BOARD].subject.clone();
                 let picker = self.picker.take().ok_or("no save request")?;
-                if !picker.storage.permits(&board_sub) {
+                if !picker.storage.permits(&board_sub) || picker.source_storage.as_ref().is_some_and(|(owner,lease)| !lease.permits(owner)) {
                     self.core.exchange().release(&picker.lease);
+                    if let Some((owner,resource)) = &picker.offer {let _ = self.core.exchange().unpublish(owner,resource);}
                     return Err(provider_storage::DENIED.into());
                 }
                 let result = self
@@ -1811,6 +2552,7 @@ impl Workspace {
                     .exchange()
                     .accept_save(&files_provider, picker.request);
                 self.core.exchange().release(&picker.lease);
+                if let Some((owner,resource)) = &picker.offer {let _ = self.core.exchange().unpublish(owner,resource);}
                 let data = match result {
                     Ok(bytes) => bytes,
                     Err(reason) => {
@@ -1824,7 +2566,8 @@ impl Workspace {
                 } else {
                     Folder::Archive
                 };
-                let (task_id, rel_file) = match queue_save(
+                let recovery_access = self.save_recovery_access();
+                let queued = queue_save_with_storage(
                     &mut self.core,
                     &board_sub,
                     &files_provider,
@@ -1832,7 +2575,10 @@ impl Workspace {
                     &self.root,
                     folder,
                     data,
-                ) {
+                    picker.source_storage,
+                    recovery_access,
+                );
+                let (task_id, rel_file) = match queued {
                     Ok(job) => job,
                     Err(reason) => {
                         self.receipt = Some(Receipt::Failed {
@@ -1845,8 +2591,10 @@ impl Workspace {
                 let snap = self.core.tasks().snapshot(&files_provider, &task_id)?;
                 self.last_task_rev = snap.revision;
                 self.snapshot = Some(task_to_json(&snap));
+                self.active_source = Some(picker.link);
                 self.active_task = Some((task_id, rel_file));
                 self.status = "Saving…".into();
+                self.refresh_reader_appearance(runtime)?;
             }
             (HOME, HomeAdd { provider }) => {
                 let dir = self.core.data_dir(&self.apps[&HOME].subject)?;
@@ -1888,7 +2636,14 @@ impl Workspace {
             }
             (IMAGES, ImagesTag { id, tag }) => {
                 let business = self.core.data_dir(&self.apps[&IMAGES].subject)?;
-                self.media.images.tag(&business, &id, &tag)?;
+                if let Err(error) = self.media.images.tag(&business, &id, &tag) {
+                    self.media.images.status = "Could not save tags. Your draft is kept. Retry when storage is available.".into();
+                    self.status = format!("Images · {}", self.media.images.status);
+                    if let Err(publication) = self.publish(runtime) {
+                        return Err(format!("{error}; could not publish failure notice: {publication}"));
+                    }
+                    return Err(error);
+                }
                 self.status = format!("Images · {}", self.media.images.status);
             }
             (IMAGES, ImagesExport { id }) => {
@@ -1910,6 +2665,24 @@ impl Workspace {
             (BOOKS, BooksSelect { id }) => {
                 let business = self.core.data_dir(&self.apps[&BOOKS].subject)?;
                 self.media.books.select(&business, &id)?;
+                self.status = format!("Books · {}", self.media.books.status);
+            }
+            (BOOKS, BooksSearch { id, revision, token, query }) => {
+                if query.is_empty() || query.len() > 1024 || token == 0 || token > 9_007_199_254_740_991 {
+                    return Err("invalid book search".into());
+                }
+                self.book_scan = Some(BookScan { id, revision, token, query, offset:0, within:0,
+                    target:self.apps[&BOOKS].target, storage:operation.ok_or(provider_storage::DENIED)? });
+            }
+            (BOOKS, BooksCancelSearch) => { self.book_scan = None; }
+            (BOOKS, BooksLocate { id, revision, position }) => {
+                let business = self.core.data_dir(&self.apps[&BOOKS].subject)?;
+                self.media.books.locate(&business, &id, &revision, position)?;
+                self.status = format!("Books · {}", self.media.books.status);
+            }
+            (BOOKS, BooksAnnotation { id, revision, position, expected, value }) => {
+                let business = self.core.data_dir(&self.apps[&BOOKS].subject)?;
+                self.media.books.store_annotation(&business, &id, &revision, position, expected, value)?;
                 self.status = format!("Books · {}", self.media.books.status);
             }
             (BOOKS, BooksPage { delta }) => {
@@ -1945,9 +2718,80 @@ impl Workspace {
                     .append_excerpt(&business, &revision, position, index)?;
                 self.status = format!("Books · {}", self.media.books.status);
             }
+            (BOOKS, BooksCollect {index, key}) => {
+                if !self.provider_allowed(provider_access::Link::BooksCollect) { return Err("Books sharing is off".into()); }
+                let source_storage = operation.ok_or(provider_storage::DENIED)?;
+                let board_storage = self.provider_storage(BOARD, ())?;
+                let owner = self.apps[&BOOKS].subject.clone();
+                let board = self.core.resolve_dependency(&owner, Operation::Collect, 1)?;
+                if board != self.apps[&BOARD].subject {return Err("Board provider changed".into());}
+                let fresh = BooksState::load(&self.core.data_dir(&owner)?)?;
+                let snapshot = fresh.excerpt_snapshot(index, &key)?;
+                let resource = self.core.exchange().publish(&owner, &key, serde_json::to_vec(&snapshot).map_err(|e| e.to_string())?)?;
+                let collected = self.core.exchange().collect(&owner, &board, &resource, std::time::Duration::from_secs(300));
+                let lease = match collected {
+                    Ok(lease) => lease,
+                    Err(error) => {let _ = self.core.exchange().unpublish(&owner, &resource); return Err(error);}
+                };
+                self.core.exchange().release(&lease);
+                // The Board owns the accepted snapshot, not a permanent Core
+                // resource. Retire this short-lived structured offer so a long
+                // collection cannot exhaust Books' resource-count budget.
+                self.core.exchange().unpublish(&owner, &resource)?;
+                if !source_storage.permits(&owner) || !board_storage.permits(&board) {return Err(provider_storage::DENIED.into());}
+                self.change_board(runtime, json!({"type":"collect", "entry":{"kind":"excerpt","id":key,"snapshot":snapshot}}))?;
+                self.board_excerpt = Some((format!("excerpt:{key}"), 0));
+                self.status = "Excerpt added to board".into();
+                self.active = BOARD;
+            }
             (BOOKS, BooksExport { index }) => {
-                let business = self.core.data_dir(&self.apps[&BOOKS].subject)?;
-                self.media.books.export(&self.core, &business, index)?;
+                let excerpt = selected_excerpt.ok_or("excerpt unavailable")?;
+                let lease = operation.ok_or(provider_storage::DENIED)?;
+                let app = &self.apps[&BOOKS];
+                let subject = &app.subject;
+                let target = app.target;
+                let generation = runtime.subject(target)?.clone();
+                let business = self.core.data_dir(subject)?;
+                let check = |runtime: &Runtime, books: &BooksState| -> Result<(), String> {
+                    let authorized = || {
+                        lease.permits(subject)
+                            && runtime.subject(target).is_ok_and(|live| live == &generation)
+                    };
+                    if !authorized() {
+                        return Err(provider_storage::DENIED.into());
+                    }
+                    books.check_export_snapshot(&business, index, &excerpt)?;
+                    authorized().then_some(()).ok_or_else(|| provider_storage::DENIED.into())
+                };
+
+                check(runtime, &self.media.books)?;
+                // Confirm the public operation with synthetic data before sending the selection.
+                const PROBE_TEXT: &str = "Cavetto Books export probe";
+                let probe = json!({"type":"book_export_excerpt","value":{
+                    "title":"", "chapter":"", "passage":"1", "revision":"0".repeat(64),
+                    "text":PROBE_TEXT,
+                }});
+                if !runtime.message(target, &probe).is_ok_and(|reply| {
+                    reply.as_str().is_some_and(|text| {
+                        text.strip_prefix(PROBE_TEXT).is_some_and(|rest| rest.starts_with('\n'))
+                    })
+                }) {
+                    return Err("Open the current Books interface to export this excerpt.".into());
+                }
+
+                check(runtime, &self.media.books)?;
+                let message = json!({"type":"book_export_excerpt","value":{
+                    "title":excerpt["title"], "chapter":excerpt["chapter"],
+                    "passage":excerpt["passage"].to_string(), "revision":excerpt["revision"],
+                    "text":excerpt["text"],
+                }});
+                let reply = runtime.message(target, &message)?;
+                check(runtime, &self.media.books)?;
+                let text = reply.as_str().filter(|text| !text.is_empty())
+                    .ok_or("Could not format the saved excerpt.")?;
+                self.media.books.export_formatted(&self.core, &business, text.as_bytes(), |books| {
+                    check(runtime, books)
+                })?;
                 self.status = format!("Books · {}", self.media.books.status);
             }
             (BOOKS, BooksRemove { id }) => {
@@ -2030,7 +2874,14 @@ impl Workspace {
             (FILES, OpenHomeFolder {}) => self.begin_library(false)?,
             (FILES, CancelImport {}) if self.library.request.is_some() => self.library.cancel(),
             (FILES, CleanupCaches) if !self.saving() => {
-                let receipt = self.core.cleanup_storage(CleanupScope::AllCaches)?;
+                let Ok(receipt) = self.core.cleanup_storage(CleanupScope::AllCaches) else {
+                    // Earlier directories may already be empty. Refresh Files before
+                    // returning the error because dispatch skips its normal publish.
+                    let message = "Cache cleanup incomplete. Check folder access and retry. Home preserved.";
+                    self.status = message.into();
+                    self.publish(runtime)?;
+                    return Err(message.into());
+                };
                 self.status = format!(
                     "Cleaned {} B caches · Home preserved",
                     receipt.reclaimed_bytes
@@ -2044,9 +2895,42 @@ impl Workspace {
     fn cancel(&mut self) {
         if let Some(picker) = self.picker.take() {
             self.core.exchange().release(&picker.lease);
+            if let Some((owner, resource)) = &picker.offer {let _ = self.core.exchange().unpublish(owner, resource);}
         }
         self.receipt = Some(Receipt::Cancelled);
         self.status = "Save cancelled".into();
+    }
+
+    fn poll_book_scan(&mut self, runtime: &mut Runtime) -> Result<bool, String> {
+        let Some(mut scan) = self.book_scan.take() else { return Ok(false) };
+        let Some(owner) = self.apps.get(&BOOKS) else { return Ok(false) };
+        if owner.target != scan.target { return Ok(false); }
+        let result = if (self.active == BOOKS || self.companion() == Some(BOOKS))
+            && self.dashboard.section == workspace::Section::Home && scan.storage.permits(&owner.subject) {
+            self.core.data_dir(&owner.subject).and_then(|dir|
+                self.media.books.read_passages(&dir, &scan.id, &scan.revision, scan.offset, scan.within))
+        } else { Err("book read cancelled".into()) };
+        let mut chunk = match result {
+            Ok(chunk) => chunk,
+            Err(_) => json!({"error":"book read unavailable"}),
+        };
+        chunk["id"] = json!(scan.id);
+        chunk["revision"] = json!(scan.revision);
+        chunk["token"] = json!(scan.token);
+        chunk["query"] = json!(scan.query);
+        if serde_json::to_vec(&chunk).map_err(|error| error.to_string())?.len() > 128 * 1024 {
+            return Err("book read response exceeds transport limit".into());
+        }
+        let accepted = runtime.message(scan.target, &json!({"type":"book_passages", "value":chunk}))?;
+        if accepted == json!(true) && chunk.get("error").is_none() {
+            let count = chunk["passages"].as_array().map_or(0, Vec::len);
+            scan.offset = chunk["next"].as_u64().unwrap_or(0) as usize;
+            scan.within = chunk["nextWithin"].as_u64().unwrap_or(0) as usize;
+            if count > 0 && scan.offset < chunk["total"].as_u64().unwrap_or(0) as usize {
+                self.book_scan = Some(scan);
+            }
+        }
+        Ok(true)
     }
 
     pub fn poll(&mut self, runtime: &mut Runtime) -> Result<bool, String> {
@@ -2056,10 +2940,12 @@ impl Workspace {
         let changed = self.poll_camera() || changed;
         let library = self.poll_library();
         let feed = self.poll_feed(runtime)?;
-        if self.poll_save()?
+        let book = self.poll_book_scan(runtime)?;
+        if self.poll_save(runtime)?
             || changed
             || library
             || feed
+            || book
             || self.storage_expired()
             || self.detached_optional().is_some()
         {
@@ -2072,14 +2958,15 @@ impl Workspace {
     #[cfg(target_os = "android")]
     fn poll_camera(&mut self) -> bool {
         let Some(session) = &self.camera else { return false };
-        let status = if self.active == IMAGES && self.dashboard.section == workspace::Section::Home {
-            session.poll(&self.core)
-        } else {
-            Some("Photo cancelled")
+        let foreground = self.active == IMAGES && self.dashboard.section == workspace::Section::Home;
+        let mounted = self.apps.get(&IMAGES).map(|app| &app.subject);
+        let std::task::Poll::Ready(status) = session.poll(&self.core, foreground, mounted) else {
+            return false;
         };
-        let Some(status) = status else { return false };
         self.camera = None;
-        self.media.images.status = status.into();
+        if let Some(status) = status {
+            self.media.images.status = status.into();
+        }
         true
     }
 
@@ -2123,11 +3010,25 @@ impl Workspace {
         }
     }
 
-    fn poll_save(&mut self) -> Result<bool, String> {
+    fn poll_save(&mut self, runtime: &mut Runtime) -> Result<bool, String> {
         let Some((ref task_id, _)) = self.active_task else {
             return Ok(false);
         };
-        let files_provider = self.save_provider()?;
+        let files_provider = if self.signed_save.is_some() {
+            // The receiver slot is fixed until this task is terminal.
+            let provider = &self.apps[&FILES].subject;
+            if !provider.is_live() {
+                self.active_task = None;
+                self.active_source = None;
+                self.snapshot = None;
+                self.receipt = Some(Receipt::Unknown);
+                self.status = "Save result unknown. Check Files.".into();
+                return Ok(true);
+            }
+            provider.clone()
+        } else {
+            self.save_provider()?
+        };
         let snap = self.core.tasks().snapshot(&files_provider, task_id)?;
         if !snap.is_terminal() {
             if snap.revision == self.last_task_rev {
@@ -2144,6 +3045,7 @@ impl Workspace {
             });
         }
         let (_, rel_file) = self.active_task.take().unwrap();
+        self.active_source = None;
         self.last_task_rev = snap.revision;
         self.snapshot = Some(task_to_json(&snap));
         let receipt = receipt_from_status(&rel_file, &snap.status);
@@ -2155,12 +3057,145 @@ impl Workspace {
             _ => "Save result unknown. Check Files.".into(),
         };
         self.receipt = Some(receipt);
+        self.refresh_reader_appearance(runtime)?;
         Ok(true)
     }
 }
 
 #[cfg(test)]
 mod permissions;
+
+#[cfg(test)]
+mod books_export_tests {
+    use super::*;
+
+    fn sources() -> Result<Sources, String> {
+        let script = r#"
+            cavettoEmit(JSON.stringify([
+                ["create",1,"fragment","",""], ["create",2,"element","button",""],
+                ["attr",2,"id","books"], ["insert",1,2,null]
+            ]));
+            let refuse = false;
+            const messages = [];
+            globalThis.__cavettoReceive = ({type,value}) => {
+                if (type === "test_messages") return JSON.stringify(messages);
+                if (type === "test_refuse") { refuse = true; return "null"; }
+                if (type !== "book_export_excerpt") return "null";
+                const {title, chapter, passage, revision, text} = value;
+                messages.push({keys:Object.keys(value).sort(), text, passage});
+                if (refuse) return "null";
+                return JSON.stringify(text + "\n\n— " + title + " · " + chapter +
+                    " · passage " + passage + " · SHA-256 " + revision + "\n");
+            };
+        "#;
+        let manifest = json!({
+            "artifact_id": "books:release",
+            "artifact_digest": sha256_hex(script.as_bytes()),
+        });
+        let mut sources = permissions::dashboard_sources();
+        sources.bundles[BOOKS] = Bundle::from_trusted_manifest(&manifest.to_string(), script.into())?;
+        Ok(sources)
+    }
+
+    #[test]
+    fn native_books_export_without_marker_keeps_legacy_bytes() -> Result<(), String> {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let spaces = Workspace::native_spaces(home.clone(), temp.path().join("system"))?;
+        let mut runtime = Runtime::new_with_spaces(spaces.clone(), std::time::Duration::from_secs(30))?;
+        let mut initial = Workspace::start_with_spaces(&mut runtime, sources()?, spaces.clone())?;
+        fs::write(home.join("source.txt"), "Synthetic source").unwrap();
+        initial.apply(&mut runtime, SHELL, Action::Books)?;
+        initial.apply(&mut runtime, BOOKS, Action::BooksImport { path: "source.txt".into() })?;
+        let state = initial.provider_payload(BOOKS)?.ok_or("missing Books projection")?;
+        initial.apply(&mut runtime, BOOKS, Action::BooksAnnotation {
+            id: state["current"]["id"].as_str().ok_or("missing book id")?.into(),
+            revision: state["current"]["revision"].as_str().ok_or("missing book revision")?.into(),
+            position: 0,
+            expected: Value::Null,
+            value: json!({"note":"private annotation fixture"}),
+        })?;
+
+        // Populate the historical index shape before the production host reloads it.
+        let business = initial.core.data_dir(&initial.apps[&BOOKS].subject)?;
+        let index = business.join("books.json");
+        let mut legacy: Value = serde_json::from_slice(&fs::read(&index).unwrap()).unwrap();
+        let unit = "第一行\r\n第二行 e\u{301} 🙂";
+        let text = unit.repeat((512 * 1024) / unit.len() + 1);
+        let revision = "a".repeat(64);
+        legacy["excerpts"] = json!([{
+            "title": "旧书 \"原题\" 🙂", "chapter": "旧章", "passage": 1,
+            "revision": revision, "text": text,
+        }]);
+        fs::write(&index, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        initial.close(&mut runtime);
+
+        let mut app = Workspace::start_with_spaces(&mut runtime, sources()?, spaces)?;
+        app.apply(&mut runtime, SHELL, Action::Books)?;
+        app.apply(&mut runtime, BOOKS, Action::BooksExport { index: 0 })?;
+
+        let expected = format!(
+            "{text}\n\n— 旧书 \"原题\" 🙂 · 旧章 · passage 1 · SHA-256 {revision}\n"
+        );
+        assert_eq!(expected.len(), 524_417);
+        let digest = sha256_hex(expected.as_bytes());
+        let relative = format!("Documents/books/excerpt-{}.md", &digest[..12]);
+        let file = home.join(&relative);
+        assert_eq!(fs::read(&file).unwrap(), expected.as_bytes());
+        let checkpoint: Value = serde_json::from_slice(&fs::read(&index).unwrap()).unwrap();
+        assert_eq!(checkpoint["receipt"], json!({
+            "status": "saved", "file": relative, "bytes": expected.len(), "sha256": digest,
+        }));
+        assert_eq!(checkpoint["excerpts"], legacy["excerpts"]);
+        assert_eq!(checkpoint["annotations"], legacy["annotations"]);
+
+        let target = app.apps[&BOOKS].target;
+        let captured = runtime.message(target, &json!({"type":"test_messages"}))?;
+        let keys = ["chapter", "passage", "revision", "text", "title"];
+        assert_eq!(captured, json!([
+            {"keys": keys, "text": "Cavetto Books export probe", "passage": "1"},
+            {"keys": keys, "text": text, "passage": "1"},
+        ]));
+
+        let owner = app.apps[&BOOKS].subject.clone();
+        app.core.gateway(&owner)?.revoke(owner.generation(), "storage.app")?;
+        let mut replaced = checkpoint;
+        replaced["excerpts"][0]["text"] = json!("replacement at the same index");
+        let replaced = serde_json::to_vec(&replaced).unwrap();
+        fs::write(&index, &replaced).unwrap();
+        app.core.gateway(&owner)?.grant(owner.generation(), "storage.app",
+            serde_json::from_value(json!({"kind":"session"})).unwrap())?;
+        assert_eq!(
+            app.apply(&mut runtime, BOOKS, Action::BooksExport { index: 0 }).unwrap_err(),
+            "excerpt changed",
+        );
+
+        let target = app.apps[&BOOKS].target;
+        runtime.message(target, &json!({"type":"test_refuse"}))?;
+        assert_eq!(
+            app.apply(&mut runtime, BOOKS, Action::BooksExport { index: 0 }).unwrap_err(),
+            "Open the current Books interface to export this excerpt.",
+        );
+        let messages = runtime.message(target, &json!({"type":"test_messages"}))?;
+        assert_eq!(messages.as_array().unwrap().len(), 3);
+        assert_eq!(messages[2], captured[0]);
+
+        app.core.gateway(&owner)?.revoke(owner.generation(), "storage.app")?;
+        assert_eq!(
+            app.apply(&mut runtime, BOOKS, Action::BooksExport { index: 0 }).unwrap_err(),
+            provider_storage::DENIED,
+        );
+        assert_eq!(runtime.message(target, &json!({"type":"test_messages"}))?, messages);
+        assert_eq!(fs::read(&index).unwrap(), replaced);
+        assert_eq!(fs::read(&file).unwrap(), expected.as_bytes());
+        assert_eq!(fs::read_dir(home.join("Documents/books")).unwrap().count(), 1);
+        app.close(&mut runtime);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod android_images_upgrade_tests;
 
 #[cfg(test)]
 mod video_binding_tests;
@@ -2170,3 +3205,427 @@ mod input_tests;
 
 #[cfg(feature = "devtools")]
 mod paused;
+
+
+#[cfg(test)]
+mod board_pagination_tests {
+    use super::*;
+
+    fn click(app: &mut Workspace, runtime: &mut Runtime, id: &str) -> Result<(), String> {
+        let scene = app.scene();
+        let node = scene
+            .find_by_public_id(id)
+            .ok_or_else(|| format!("missing Native control {id}"))?;
+        let event: HostEvent = serde_json::from_value(json!({
+            "event_id":1,"event_type":"click","target_node_id":node,"public_id":id,
+            "window_id":"board-native-contract","scene_revision":scene.revision(),"phase":"target",
+            "value":null,"pointer_capture":false,"sequence":1,"timestamp_monotonic_ns":0
+        }))
+        .map_err(|error| error.to_string())?;
+        app.dispatch(runtime, &[event])
+            .map_err(|error| format!("{id}: {error}"))
+    }
+
+    #[test]
+    #[ignore = "requires current Foundation debug bundles including shell-deck"]
+    fn native_files_replaces_pending_offers_and_releases_every_old_lease() -> Result<(), String> {
+        let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let feed = temp.path().join("namesakes.xml");
+        fs::write(&feed, r#"<rss><channel><title>Board</title>
+            <item><guid>b</guid><title>Project log</title><description>Body B</description></item>
+            <item><guid>a</guid><title>Project log</title><description>Body A</description></item>
+            </channel></rss>"#).map_err(|error| error.to_string())?;
+        let sources = Sources::load(&root.join("dist"), "debug", &feed)?;
+        let [b, a] = sources.articles.as_slice() else {
+            return Err("expected two same-title articles".into());
+        };
+        assert_eq!(a.title, b.title);
+        assert_ne!(a.bytes, b.bytes);
+        let expected = b.bytes.clone();
+        let final_id = b.id.clone();
+        let first_id = a.id.clone();
+        let home = temp.path().join("home");
+        fs::create_dir(&home).map_err(|error| error.to_string())?;
+        let mut runtime = Runtime::new(temp.path().join("runtime"), std::time::Duration::from_secs(30))?;
+        let mut app = Workspace::start(&mut runtime, sources, home.clone())?;
+        for control in ["nav-reader", "skin-deck", "collect", "article-next", "collect", "save-as"] {
+            click(&mut app, &mut runtime, control)?;
+        }
+        assert_eq!(app.picker.as_ref().ok_or("missing first offer")?.reference, first_id);
+        let board = app.collect_provider()?;
+        let files = app.save_provider()?;
+        let mut retired = Vec::new();
+        for wanted in [&final_id, &first_id, &final_id] {
+            let lease = app.picker.as_ref().ok_or("missing pending offer")?.lease.clone();
+            let request = app.core.exchange().request_save(&board, &files, &lease)?;
+            click(&mut app, &mut runtime, "board-next")?;
+            assert_eq!(app.board_view.as_ref().ok_or("missing Board page")?["selected"]["id"], *wanted);
+            click(&mut app, &mut runtime, "save-as")?;
+            let pending = app.picker.as_ref().ok_or("missing replacement offer")?;
+            assert_eq!(&pending.reference, wanted);
+            assert_ne!(pending.lease, lease);
+            assert!(app.core.exchange().read(&board, &lease).is_err());
+            assert!(app.core.exchange().accept_save(&files, request).is_err());
+            retired.push(lease);
+            assert!(!app.saving() && app.receipt.is_none());
+            assert!(app.core.tasks().history(&board)?.is_empty());
+            assert!(storage::files(&home).map_err(|error| error.to_string())?.is_empty());
+        }
+        let pending = app.picker.as_ref().ok_or("missing last offer")?;
+        let request = app.core.exchange().request_save(&board, &files, &pending.lease)?;
+        assert_eq!(app.core.exchange().accept_save(&files, request)?, expected);
+        click(&mut app, &mut runtime, "save-documents")?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while app.saving() && std::time::Instant::now() < deadline {
+            app.poll(&mut runtime)?;
+            std::thread::yield_now();
+        }
+        let Some(Receipt::Saved { file, sha256, bytes }) = app.receipt.as_ref() else {
+            return Err("missing verified receipt for the last offer".into());
+        };
+        assert!(!app.saving() && app.picker.is_none());
+        assert_eq!(file, &format!("Documents/article-{}.txt", &final_id[..16]));
+        assert_eq!(storage::files(&home).map_err(|error| error.to_string())?, vec![file.clone()]);
+        let actual = fs::read(home.join(file)).map_err(|error| error.to_string())?;
+        assert_eq!(actual, expected);
+        assert_eq!(*bytes, actual.len());
+        assert_eq!(sha256, &final_id);
+        assert_eq!(sha256_hex(&actual), final_id);
+        assert_eq!(app.core.tasks().history(&board)?.len(), 1);
+        for lease in retired {
+            assert!(app.core.exchange().read(&board, &lease).is_err());
+            assert!(app.core.exchange().request_save(&board, &files, &lease).is_err());
+        }
+        app.close(&mut runtime);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires current Foundation debug bundles including shell-deck"]
+    fn native_files_keeps_pending_article_after_namesake_removal_and_layout_switch(
+    ) -> Result<(), String> {
+        let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let feed = temp.path().join("namesakes.xml");
+        fs::write(
+            &feed,
+            r#"<rss version="2.0"><channel><title>Board</title>
+            <item><guid>b</guid><title>Project log</title><description>Body B</description></item>
+            <item><guid>a</guid><title>Project log</title><description>Body A</description></item>
+            </channel></rss>"#,
+        )
+        .map_err(|error| error.to_string())?;
+        let sources = Sources::load(&root.join("dist"), "debug", &feed)?;
+        let [b, a] = sources.articles.as_slice() else {
+            return Err("expected two same-title articles".into());
+        };
+        assert_eq!(a.title, b.title);
+        assert_ne!(a.bytes, b.bytes);
+        let expected = a.bytes.clone();
+        let id = a.id.clone();
+        let removed = b.id.clone();
+        let home = temp.path().join("home");
+        fs::create_dir(&home).map_err(|error| error.to_string())?;
+        let mut runtime = Runtime::new(
+            temp.path().join("runtime"),
+            std::time::Duration::from_secs(30),
+        )?;
+        let mut app = Workspace::start(&mut runtime, sources, home.clone())?;
+        for control in [
+            "nav-reader",
+            "skin-deck",
+            "collect",
+            "article-next",
+            "collect",
+            "save-as",
+        ] {
+            click(&mut app, &mut runtime, control)?;
+        }
+        assert_eq!(app.skin(), Skin::deck());
+        let picker = app.picker.as_ref().ok_or("missing original confirmation")?;
+        assert_eq!(picker.reference, id);
+        let lease = picker.lease.clone();
+        let label = picker.title.clone();
+        assert!(label.starts_with(&id[..16]));
+
+        // No second Save As. The same pending choice must survive both transitions.
+        click(&mut app, &mut runtime, "board-next")?;
+        assert_eq!(
+            app.board_view.as_ref().ok_or("missing Board page")?["selected"]["id"],
+            removed
+        );
+        click(&mut app, &mut runtime, "board-remove")?;
+        assert_eq!(app.board.as_slice(), std::slice::from_ref(&id));
+        click(&mut app, &mut runtime, "skin-switch")?;
+        assert_eq!(app.skin(), Skin::columns());
+        let pending = app
+            .picker
+            .as_ref()
+            .ok_or("lost confirmation after switch")?;
+        assert_eq!(pending.reference, id);
+        assert_eq!(pending.lease, lease);
+        let scene = app.scene();
+        let heading = scene
+            .find_by_public_id("picker-title")
+            .ok_or("missing Files title")?;
+        assert!(scene.text_content(heading).contains(label.as_str()));
+        assert!(!app.saving());
+        assert!(storage::files(&home)
+            .map_err(|error| error.to_string())?
+            .is_empty());
+
+        click(&mut app, &mut runtime, "save-documents")?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while app.saving() && std::time::Instant::now() < deadline {
+            app.poll(&mut runtime)?;
+            std::thread::yield_now();
+        }
+        assert!(!app.saving() && app.picker.is_none());
+        let Some(Receipt::Saved {
+            file,
+            sha256,
+            bytes,
+        }) = app.receipt.as_ref()
+        else {
+            return Err("missing verified receipt for the original offer".into());
+        };
+        assert_eq!(file, &format!("Documents/article-{}.txt", &id[..16]));
+        assert_eq!(
+            storage::files(&home).map_err(|error| error.to_string())?,
+            vec![file.clone()]
+        );
+        let actual = fs::read(home.join(file)).map_err(|error| error.to_string())?;
+        assert_eq!(actual, expected);
+        assert_eq!(*bytes, actual.len());
+        assert_eq!(sha256, &id);
+        assert_eq!(sha256_hex(&actual), id);
+        app.close(&mut runtime);
+        Ok(())
+    }
+
+    #[test]
+    fn native_files_uses_only_the_authorized_board_article_label() {
+        let id = "a".repeat(64);
+        let title = "Project · log";
+        let label = format!("{} · {title}", &id[..17]);
+        let mut view = json!({"accepted":true,"items":[], "selected":{
+            "kind":"article","id":id,"title":label,"canRead":true,"canSave":true
+        }});
+        let caption = |view: &Value| board_article_label(view, &id, title).map(str::to_owned);
+        assert_eq!(caption(&view).as_ref(), Some(&label));
+        assert!(board_article_label(&view, &"b".repeat(64), title).is_none());
+        assert!(board_article_label(&view, &id, "Other title").is_none());
+        for permission in ["canRead", "canSave"] {
+            view["selected"][permission] = json!(false);
+            assert_eq!(caption(&view), None);
+            view["selected"][permission] = json!(true);
+        }
+        view["accepted"] = json!(false);
+        assert_eq!(caption(&view), None);
+        view["accepted"] = json!(true);
+        for marker in ["b".repeat(16), "a".repeat(15), format!("{} #0", &id[..24])] {
+            view["selected"]["title"] = json!(format!("{marker} · {title}"));
+            assert_eq!(caption(&view), None);
+        }
+        let ranked = format!("{} #2 · {title}", &id[..24]);
+        view["selected"]["title"] = json!(ranked);
+        assert_eq!(caption(&view), Some(ranked));
+    }
+
+    #[test]
+    #[ignore = "requires current Foundation debug bundles; build --all --profile=debug first"]
+    fn compiled_native_board_pages_large_feed_and_retires_revoked_titles() -> Result<(), String> {
+        let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let feed = temp.path().join("feed.xml");
+        let records = (0..64).map(|index| {
+            // After collection in reverse display order, 35 and 3 are on different pages.
+            let number = if index == 35 { 3 } else { index };
+            let prefix = format!("Entry {number:02} ");
+            let title = format!("{prefix}{}", "甲".repeat(1024 - prefix.chars().count()));
+            format!("<item><guid>entry-{index}</guid><title>{title}</title><description>Body {index}</description></item>")
+        }).collect::<String>();
+        fs::write(
+            &feed,
+            format!(
+                "<rss version=\"2.0\"><channel><title>Board pages</title>{records}</channel></rss>"
+            ),
+        )
+        .map_err(|error| error.to_string())?;
+        let home = temp.path().join("home");
+        fs::create_dir(&home).map_err(|error| error.to_string())?;
+        let mut runtime = Runtime::new(
+            temp.path().join("runtime"),
+            std::time::Duration::from_secs(30),
+        )?;
+        let sources = Sources::load(&root.join("dist"), "debug", &feed)?;
+        let expected_export = sources.articles[3].bytes.clone();
+        let mut app = Workspace::start(&mut runtime, sources, home.clone())?;
+        app.set_desktop_context(
+            &mut runtime,
+            DesktopContext {
+                platform: "linux".into(),
+                provider_access_available: true,
+                ..Default::default()
+            },
+        )?;
+        let ids: Vec<_> = app
+            .articles
+            .iter()
+            .take(40)
+            .map(|article| article.id.clone())
+            .collect();
+        for id in &ids {
+            app.apply(&mut runtime, READER, Action::Collect { id: id.clone() })
+                .map_err(|error| format!("collect reference {id}: {error}"))?;
+        }
+        let board_file = app
+            .core
+            .data_dir(&app.apps[&BOARD].subject)?
+            .join("board.json");
+        let original = fs::read(&board_file).map_err(|error| error.to_string())?;
+        let legacy = app
+            .provider_payload(BOARD)?
+            .ok_or("missing Board payload")?;
+        assert!(
+            legacy["displayError"].is_string(),
+            "fixture did not reach the old 120KiB guard"
+        );
+        let first = app
+            .board_provider_payload(&mut runtime)?
+            .ok_or("missing Board page")?;
+        assert_eq!(first["view"]["total"], 40);
+        assert_eq!(first["items"].as_array().map(Vec::len), Some(4));
+        assert!(
+            serde_json::to_vec(&first)
+                .map_err(|error| error.to_string())?
+                .len()
+                < 120 * 1024
+        );
+        assert_eq!(first["view"]["selected"]["id"], ids[39]);
+        let cursor = first["view"]["cursor"].clone();
+        let sequence = first["view"]["sequence"]
+            .as_u64()
+            .ok_or("missing sequence")?
+            + 1;
+        app.apply(
+            &mut runtime,
+            BOARD,
+            Action::BoardWindow {
+                intent: json!({
+                    "kind":"page","cursor":cursor,"sequence":sequence,"delta":1
+                }),
+            },
+        )?;
+        let next = app
+            .board_provider_payload(&mut runtime)?
+            .ok_or("missing next page")?;
+        assert_eq!(next["view"]["offset"], 4);
+        assert_eq!(next["items"][0]["id"], ids[35]);
+        let other_label = next["items"][0]["title"].as_str().ok_or("missing namesake")?;
+        assert!(other_label.starts_with(&ids[35][..16]));
+        assert_eq!(
+            next["view"]["selected"]["id"], ids[39],
+            "paging silently changed selection"
+        );
+        let rejected = app
+            .board_page(
+                &mut runtime,
+                json!({"kind":"use","cursor":cursor,
+            "sequence":sequence+1,"id":ids[39],"action":"remove"}),
+            )?
+            .ok_or("missing rejection")?;
+        assert_eq!(rejected["accepted"], false);
+        app.apply(&mut runtime, BOARD, Action::BoardWindow { intent: json!({
+            "kind":"query","cursor":next["view"]["cursor"],"sequence":sequence+2,"query":"Entry 03 "
+        }) })?;
+        let filtered = app
+            .board_provider_payload(&mut runtime)?
+            .ok_or("missing filtered page")?;
+        assert_eq!(filtered["view"]["matched"], 2);
+        assert_eq!(filtered["items"][0]["id"], ids[35]);
+        assert_eq!(filtered["items"][1]["id"], ids[3]);
+        let label = filtered["items"][1]["title"].as_str().ok_or("missing article label")?;
+        assert!(label.starts_with(&ids[3][..16]));
+        assert_ne!(label, other_label);
+        assert_eq!(filtered["view"]["selected"]["id"], ids[39]);
+        assert_eq!(
+            fs::read(&board_file).map_err(|error| error.to_string())?,
+            original
+        );
+        app.publish(&mut runtime)?;
+        click(&mut app, &mut runtime, "board-titles")?;
+        click(&mut app, &mut runtime, &format!("board-pick-{}", ids[3]))?;
+        assert_eq!(
+            app.board_view.as_ref().ok_or("missing selected view")?["selected"]["id"],
+            ids[3]
+        );
+        click(&mut app, &mut runtime, "save-as")?;
+        assert_eq!(app.active, FILES);
+        let files = app.provider_payload(FILES)?.ok_or("missing Files confirmation")?;
+        assert_eq!(files["picker"], label);
+        click(&mut app, &mut runtime, "save-documents")?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while app.saving() && std::time::Instant::now() < deadline {
+            app.poll(&mut runtime)?;
+            std::thread::yield_now();
+        }
+        assert!(!app.saving(), "selected article export did not complete");
+        let Some(Receipt::Saved {
+            file,
+            sha256,
+            bytes,
+        }) = app.receipt.as_ref()
+        else {
+            return Err("missing selected article verified save receipt".into());
+        };
+        let exported_file = file.clone();
+        let exported = fs::read(home.join(&exported_file)).map_err(|error| error.to_string())?;
+        assert_eq!(exported, expected_export);
+        assert_eq!(*bytes, exported.len());
+        assert_eq!(*sha256, sha256_hex(&exported));
+        assert_eq!(
+            fs::read(&board_file).map_err(|error| error.to_string())?,
+            original
+        );
+        app.apply(
+            &mut runtime,
+            SHELL,
+            Action::Workspace {
+                section: workspace::Section::Apps,
+            },
+        )?;
+        app.publish(&mut runtime)
+            .map_err(|error| format!("publish Apps before revoke: {error}"))?;
+        click(&mut app, &mut runtime, "provider-collect-revoke")?;
+        let Some(DesktopRequest::ProviderAccess(request)) = app.take_desktop_request() else {
+            return Err("missing admitted revoke request".into());
+        };
+        app.apply_provider_access(&mut runtime, request)?;
+        let hidden = app
+            .board_provider_payload(&mut runtime)?
+            .ok_or("missing revoked page")?;
+        assert_eq!(hidden["view"]["selected"]["canRead"], false);
+        assert_eq!(hidden["view"]["matched"], 0);
+        assert_eq!(hidden["view"]["selected"]["title"], "Article unavailable");
+        assert_eq!(hidden["view"]["selected"]["canSave"], false);
+        assert!(board_article_label(&hidden["view"], &ids[3], &app.articles[3].title).is_none());
+        assert!(app.provider_payload(FILES)?.ok_or("missing Files state")?["picker"].is_null());
+        assert!(hidden["items"].as_array().is_some_and(Vec::is_empty));
+        assert_eq!(
+            fs::read(&board_file).map_err(|error| error.to_string())?,
+            original
+        );
+        assert_eq!(
+            storage::files(&home).map_err(|error| error.to_string())?,
+            vec![exported_file.clone()]
+        );
+        assert_eq!(
+            fs::read(home.join(exported_file)).map_err(|error| error.to_string())?,
+            exported
+        );
+        app.close(&mut runtime);
+        Ok(())
+    }
+}

@@ -3,7 +3,30 @@
 use super::*;
 use cavetto_core::{app, storage::UninstallLevel, Core};
 use serde_json::json;
-use std::fs;
+use std::{
+    cell::{Cell, RefCell},
+    fs,
+    rc::Rc,
+};
+
+type BeforeUninstallReload = Box<dyn FnOnce(&Path) -> Result<()>>;
+
+thread_local! {
+    static UNINSTALL_ATTEMPTS: Cell<usize> = const { Cell::new(0) };
+    static BEFORE_UNINSTALL_RELOAD: RefCell<Option<BeforeUninstallReload>> =
+        const { RefCell::new(None) };
+}
+
+pub(super) fn record_uninstall_attempt() {
+    UNINSTALL_ATTEMPTS.set(UNINSTALL_ATTEMPTS.get() + 1);
+}
+
+pub(super) fn before_uninstall_inventory_reload(root: &Path) -> Result<()> {
+    if let Some(hold_inventory_lock) = BEFORE_UNINSTALL_RELOAD.take() {
+        hold_inventory_lock(root)?;
+    }
+    Ok(())
+}
 
 pub(super) const APP: &str = "org.example.journal";
 
@@ -56,6 +79,15 @@ fn save(root: &Path, note: &str) -> PathBuf {
     file
 }
 
+fn confirm_action(manager: &Manager) -> Result<Action> {
+    let (_, actions) = view::render(manager).map_err(anyhow::Error::msg)?;
+    actions
+        .values()
+        .copied()
+        .find(|action| matches!(action, Action::Confirm(_)))
+        .context("No native confirmation control was rendered")
+}
+
 fn remove(root: &Path) {
     Core::open_apps(root)
         .unwrap()
@@ -72,26 +104,28 @@ fn stale_confirmations_cannot_remove_reinstalled_data_or_a_new_tombstone() -> Re
     manager.act(Action::Request(Change::Remove(
         UninstallLevel::DeleteAppData,
     )))?;
+    let confirm = confirm_action(&manager)?;
     remove(&root);
     let file = save(&root, "B");
-    assert!(manager.act(Action::Confirm).is_err());
+    assert!(manager.act(confirm).is_err());
     assert_eq!(fs::read_to_string(&file)?, "B");
-    assert!(manager.act(Action::Confirm).is_err());
+    assert!(manager.act(confirm).is_err());
 
     remove(&root);
     manager.act(Action::Library)?;
     manager.act(Action::Details(0))?;
     manager.act(Action::Request(Change::Purge))?;
+    let confirm = confirm_action(&manager)?;
     let file = save(&root, "C");
     remove(&root);
-    assert!(manager.act(Action::Confirm).is_err());
+    assert!(manager.act(confirm).is_err());
     assert_eq!(fs::read_to_string(&file)?, "C");
 
     // A new, explicit request can still delete the reviewed retained data.
     manager.act(Action::Library)?;
     manager.act(Action::Details(0))?;
     manager.act(Action::Request(Change::Purge))?;
-    manager.act(Action::Confirm)?;
+    manager.act(confirm_action(&manager)?)?;
     assert!(!file.try_exists()?);
     assert!(manager.library.is_empty());
     fs::remove_dir_all(root)?;
@@ -107,8 +141,9 @@ fn rejected_purge_refreshes_the_reinstalled_app_without_reusing_consent() -> Res
     manager.act(Action::Details(0))?;
     manager.act(Action::Request(Change::Purge))?;
 
+    let confirm = confirm_action(&manager)?;
     let file = save(&root, "after");
-    assert!(manager.act(Action::Confirm).is_err());
+    assert!(manager.act(confirm).is_err());
     let Page::Details {
         index,
         pending: None,
@@ -122,8 +157,8 @@ fn rejected_purge_refreshes_the_reinstalled_app_without_reusing_consent() -> Res
     let (_, actions) = view::render(&manager).map_err(anyhow::Error::msg)?;
     assert!(!actions
         .values()
-        .any(|action| matches!(action, Action::Confirm | Action::Request(Change::Purge))));
-    assert!(manager.act(Action::Confirm).is_err());
+        .any(|action| matches!(action, Action::Confirm(_) | Action::Request(Change::Purge))));
+    assert!(manager.act(confirm).is_err());
     assert_eq!(fs::read_to_string(file)?, "after");
     fs::remove_dir_all(root)?;
     Ok(())
@@ -144,6 +179,103 @@ fn failed_refresh_requires_a_new_read_before_any_actions() -> Result<()> {
     drop(other);
     manager.act(Action::Library)?;
     assert_eq!(manager.library.len(), 1);
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn uninstall_receipt_survives_busy_inventory_until_read_only_retry() -> Result<()> {
+    for level in [UninstallLevel::RetainAppData, UninstallLevel::DeleteAppData] {
+        let root = profile();
+        let file = save(&root, "saved");
+        let mut manager = Manager::new(root.clone(), None, None)?;
+        let entry = &manager.library[0];
+        let pending = entry.request(&root, Change::Remove(level))?;
+        let receipt = entry.apply(&root, pending)?;
+        assert_eq!(file.exists(), level == UninstallLevel::RetainAppData);
+
+        // Hold the store only after the real uninstall has returned success.
+        let other = Core::open_apps(&root)?;
+        let error = manager.refresh_after_uninstall(receipt).unwrap_err();
+        manager.fault(&error);
+        for attempt in 0..2 {
+            if attempt == 1 {
+                let error = manager.act(Action::Library).unwrap_err();
+                manager.fault(&error);
+            }
+            assert!(matches!(manager.page, Page::Unavailable));
+            assert!(manager.library.is_empty());
+            let (scene, actions) = view::render(&manager).map_err(anyhow::Error::msg)?;
+            assert_eq!(actions.len(), 1);
+            assert!(matches!(actions.values().next(), Some(Action::Library)));
+            let labels: Vec<_> = scene
+                .nodes()
+                .values()
+                .filter_map(|node| node.attrs.get("label")?.as_str())
+                .collect();
+            assert!(labels.contains(&receipt));
+            assert!(labels.contains(&"The application list could not be loaded."));
+        }
+        drop(other);
+        manager.act(Action::Library)?;
+        assert_eq!(manager.notice, receipt);
+        assert!(!manager.error);
+        assert_eq!(file.exists(), level == UninstallLevel::RetainAppData);
+        manager.act(Action::Library)?;
+        assert!(manager.notice.is_empty());
+        fs::remove_dir_all(root)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn delete_confirmation_stays_visible_and_inventory_retry_does_not_uninstall_again() -> Result<()> {
+    let root = profile();
+    let file = save(&root, "private note");
+    let mut manager = Manager::new(root.clone(), None, None)?;
+    let receipt = "Uninstalled and deleted private app data. Home files were kept.";
+    let deletion = "Uninstall and delete data";
+
+    UNINSTALL_ATTEMPTS.set(0);
+    choose(&mut manager, "Manage")?;
+    choose(&mut manager, deletion)?;
+    assert_eq!(UNINSTALL_ATTEMPTS.get(), 0);
+    assert!(file.try_exists()?);
+
+    // Take the real profile lease between the successful commit and its first refresh.
+    let inventory_lock = Rc::new(RefCell::new(None));
+    let held = Rc::clone(&inventory_lock);
+    BEFORE_UNINSTALL_RELOAD.set(Some(Box::new(move |root| {
+        *held.borrow_mut() = Some(Core::open_apps(root)?);
+        Ok(())
+    })));
+    let result = choose(&mut manager, deletion);
+    assert!(BEFORE_UNINSTALL_RELOAD.take().is_none());
+    assert!(inventory_lock.borrow().is_some());
+    let error = result.expect_err("The first inventory refresh must encounter the lease");
+    assert!(format!("{error:#}").contains("installation busy"));
+    manager.fault(&error);
+
+    assert_eq!(UNINSTALL_ATTEMPTS.get(), 1);
+    assert!(!file.try_exists()?);
+    assert!(matches!(manager.page, Page::Unavailable));
+    assert!(shows(&manager, receipt)?);
+    assert!(shows(
+        &manager,
+        "The application list could not be loaded."
+    )?);
+    let (_, actions) = view::render(&manager).map_err(anyhow::Error::msg)?;
+    assert_eq!(actions.len(), 1);
+    assert!(matches!(actions.values().next(), Some(Action::Library)));
+
+    drop(inventory_lock.borrow_mut().take().unwrap());
+    choose(&mut manager, "Try again")?;
+    assert!(matches!(manager.page, Page::Library));
+    assert!(manager.library.is_empty());
+    assert!(shows(&manager, receipt)?);
+    assert!(!manager.error);
+    assert!(!file.try_exists()?);
+    assert_eq!(UNINSTALL_ATTEMPTS.get(), 1);
     fs::remove_dir_all(root)?;
     Ok(())
 }
@@ -178,7 +310,7 @@ fn partial_inventory_never_claims_the_user_has_no_apps() -> Result<()> {
     assert_eq!(manager.library[0].status.id, APP);
     manager.act(Action::Details(0))?;
     manager.act(Action::Request(Change::Availability))?;
-    manager.act(Action::Confirm)?;
+    manager.act(confirm_action(&manager)?)?;
     assert!(!manager.library[0].status.enabled);
     assert_eq!(fs::read_to_string(note)?, "keep");
     fs::remove_dir(damaged)?;
@@ -276,6 +408,54 @@ fn a_running_child_must_be_closed_before_removal_and_poll_clears_it() -> Result<
 }
 
 #[test]
+fn cancelled_permission_review_cannot_confirm_or_cancel_another_resource() -> Result<()> {
+    let work = profile();
+    let root = work.join("profile");
+    let key = work.join("publisher.pub");
+    cavetto_install::foundation::generate_key(&work.join("secret"), &key)
+        .map_err(anyhow::Error::msg)?;
+    let (_, package) = signed_source(&work, 1, "void 0", &["storage.app", "file.picker"])?;
+    {
+        let mut core = Core::open_apps(&root)?;
+        core.import_app(&package, &fs::read(key)?)?;
+        let installed = core.begin_trusted_app(APP)?;
+        core.confirm_app(&installed)?;
+    }
+
+    let mut manager = Manager::new(root.clone(), None, None)?;
+    manager.act(Action::Details(0))?;
+    manager.act(Action::Access(Permission::Storage))?;
+    let Action::Confirm(old) = confirm_action(&manager)? else {
+        unreachable!("confirmation helper only returns a confirm action");
+    };
+    choose(&mut manager, "Cancel")?;
+
+    manager.act(Action::Access(Permission::Feed))?;
+    let confirm = confirm_action(&manager)?;
+    assert!(manager.act(Action::Confirm(old)).is_err());
+    assert!(manager.act(Action::CancelReview(old)).is_err());
+    {
+        let mut core = Core::open_apps(&root)?;
+        assert_eq!(core.app_access_history(APP, "storage.app")?, json!([]));
+        assert_eq!(core.app_access_history(APP, "file.picker")?, json!([]));
+    }
+    manager.act(confirm)?;
+    assert!(manager.act(confirm).is_err());
+    {
+        let mut core = Core::open_apps(&root)?;
+        assert_eq!(core.app_access_history(APP, "storage.app")?, json!([]));
+        let history = core.app_access_history(APP, "file.picker")?;
+        assert_eq!(history.as_array().map(Vec::len), Some(2));
+        assert_eq!(
+            core.review_app_access(APP, "file.picker")?.change(),
+            Some(app::AccessChange::Restore)
+        );
+    }
+    fs::remove_dir_all(work)?;
+    Ok(())
+}
+
+#[test]
 fn storage_review_requires_a_confirmed_idle_app_and_current_permission() -> Result<()> {
     let work = profile();
     let root = work.join("profile");
@@ -338,6 +518,86 @@ fn storage_review_requires_a_confirmed_idle_app_and_current_permission() -> Resu
         installed.review_access(&root, Permission::Storage)?.change,
         Change::Access(Permission::Storage, app::AccessChange::Block)
     );
+    fs::remove_dir_all(work)?;
+    Ok(())
+}
+
+#[test]
+fn signed_host_binds_subject_to_the_running_installation() -> Result<()> {
+    use cavetto_dev_host::{start_host, start_signed_host, BundleSource};
+    use cavetto_scene_mutation::ui_backend::NullUiBackend;
+
+    let work = profile();
+    let root = work.join("profile");
+    let key = work.join("publisher.pub");
+    cavetto_install::foundation::generate_key(&work.join("secret"), &key)
+        .map_err(anyhow::Error::msg)?;
+    let source = r#"
+        cavettoEmit(JSON.stringify([
+            ["create", 1, "fragment", "", ""],
+            ["create", 2, "text", "", "Signed host"],
+            ["insert", 1, 2, null]
+        ]));
+    "#;
+    let (info, package) = signed_source(&work, 1, source, &[])?;
+    Core::open_apps(&root)?.import_app(&package, &fs::read(key)?)?;
+
+    let launch = || -> Result<_> {
+        let mut core = Core::open_apps(&root)?;
+        let app = Arc::new(core.begin_trusted_app(APP)?);
+        let host = start_signed_host(
+            app.clone(),
+            None,
+            &work.join("signed-host"),
+            Arc::new(NullUiBackend),
+        )
+        .map_err(anyhow::Error::msg)?;
+        let verified = host.lifetime.signed_launch().expect("signed VM subject");
+        assert!(verified.subject().is_live());
+        assert_eq!(verified.subject().app(), APP);
+        assert_eq!(verified.subject().installation(), app.installation);
+        assert_eq!(verified.subject().version(), info.version);
+        assert_eq!(verified.publisher(), info.publisher);
+        assert_eq!(verified.archive_digest(), info.digest);
+        let subject = verified.subject().clone();
+        // Acknowledge the trial for this headless test.
+        if app.needs_confirmation {
+            core.confirm_app(&app)?;
+        }
+        Ok((host, subject))
+    };
+
+    let (host, original) = launch()?;
+    drop(host);
+    assert!(!original.is_live());
+    let (reopened, current) = launch()?;
+    assert_eq!(current.installation(), original.installation());
+    assert_ne!(current.generation(), original.generation());
+    assert!(!original.is_live());
+    drop(reopened);
+
+    let unsigned_path = work.join("unsigned.js");
+    fs::write(&unsigned_path, source)?;
+    fs::write(
+        work.join("unsigned.js.manifest.json"),
+        json!({
+            "artifact_id": "unsigned-fixture:release",
+            "artifact_digest": cavetto_install::sha256(source.as_bytes()),
+        }).to_string(),
+    )?;
+    let unsigned = start_host(
+        BundleSource::FilePath {
+            path: unsigned_path,
+            profile: "release".into(),
+        },
+        "solid".into(),
+        "release".into(),
+        &work.join("unsigned-host"),
+        Arc::new(NullUiBackend),
+    )
+    .map_err(anyhow::Error::msg)?;
+    assert!(unsigned.lifetime.signed_launch().is_none());
+    drop(unsigned);
     fs::remove_dir_all(work)?;
     Ok(())
 }
@@ -724,5 +984,41 @@ fn readding_notifications_after_rollback_requires_fresh_consent() -> Result<()> 
     confirm()?;
     assert_eq!(permission()?, Granted);
     fs::remove_dir_all(work)?;
+    Ok(())
+}
+
+#[test]
+fn failed_launch_suggests_closing_an_existing_window_before_retry() -> Result<()> {
+    let root = profile();
+    let file = save(&root, "keep");
+    let mut manager = Manager::new(root.clone(), None, None)?;
+    let app = manager.library[0].info.as_ref().context("Expected a verified app")?;
+    // The unit-test executable rejects the native app arguments. Observe that
+    // failed exit through the same managed handle the Manager polls.
+    let mut child = ManagedApp::open(&root, &app.id, &app.digest)?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let exit = loop {
+        if let Some(exit) = child.poll_exit()? {
+            break exit;
+        }
+        ensure!(Instant::now() < deadline, "The test child did not exit");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert!(!exit.status.success());
+    manager.children.insert(APP.into(), child);
+
+    let error = manager.poll().unwrap_err();
+    manager.fault(&error);
+    assert!(manager.error);
+    assert!(shows(&manager, "failed to start or closed unexpectedly")?);
+    assert!(shows(
+        &manager,
+        "If already open, close its window and try again"
+    )?);
+    assert!(!shows(&manager, "Check the selected version")?);
+    assert!(manager.children.is_empty());
+    assert_eq!(manager.library[0].status.id, APP);
+    assert_eq!(fs::read_to_string(file)?, "keep");
+    fs::remove_dir_all(root)?;
     Ok(())
 }

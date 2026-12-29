@@ -779,6 +779,37 @@ export function getActiveHostOverride(portOrFixtureId) {
   return null;
 }
 
+// Only a debug Host drains these requests after the current VM turn.
+const dependencyCalls = new Map();
+let dependencySequence = 0;
+let dependencyReady = false;
+export function consumeHostOverride(port, signal) {
+  if (!dev || !getActiveHostOverride(port)) return Promise.resolve(null);
+  if (!dependencyReady || port !== "settings.storage" || dependencyCalls.size >= 16 || signal?.aborted) return Promise.reject(new Error("DEPENDENCY_UNAVAILABLE"));
+  return new Promise((resolve, reject) => {
+    const id = ++dependencySequence;
+    const cancel = () => { dependencyCalls.delete(id); reject(new Error("DEPENDENCY_CANCELLED")); };
+    dependencyCalls.set(id, {port, resolve: value => { signal?.removeEventListener("abort", cancel); resolve(value); }, reject: error => { signal?.removeEventListener("abort", cancel); reject(error); }, sent:false});
+    signal?.addEventListener("abort", cancel, {once:true});
+  });
+}
+function takeDependencyCalls() {
+  const requests=[];
+  for (const [id, call] of dependencyCalls) if (!call.sent) { call.sent=true; requests.push({id,port:call.port}); }
+  return JSON.stringify(requests);
+}
+function resolveDependencyCall(value) {
+  const call=dependencyCalls.get(value.id); if (!call) return JSON.stringify({resolved:false});
+  dependencyCalls.delete(value.id);
+  if (value.error) call.reject(new Error(String(value.error))); else call.resolve(value.value ?? null);
+  return JSON.stringify({resolved:true});
+}
+function rejectDependencyCalls() {
+  dependencyReady=false;
+  for (const call of dependencyCalls.values()) call.reject(new Error("DEPENDENCY_CONTEXT_CLOSED"));
+  dependencyCalls.clear();return JSON.stringify({closed:true});
+}
+
 // Keep the guard inline so esbuild drops the handlers even in unminified SDK chunks.
 if (globalThis.process?.env?.NODE_ENV !== "production") {
   globalThis.__cavettoHmr = { boundaries: dev.boundaries, register: registerHmrBoundary };
@@ -786,6 +817,10 @@ if (globalThis.process?.env?.NODE_ENV !== "production") {
   globalThis.__cavettoReadProviders = readProviders;
   globalThis.__cavettoEditProvider = editProvider;
   globalThis.__cavettoDispatchStoreAction = dispatchStoreAction;
+  globalThis.__cavettoSetDependencyBridge = value => { dependencyReady=value?.enabled === true; return JSON.stringify({enabled:dependencyReady}); };
+  globalThis.__cavettoTakeDependencyCalls = takeDependencyCalls;
+  globalThis.__cavettoResolveDependencyCall = resolveDependencyCall;
+  globalThis.__cavettoRejectDependencyCalls = rejectDependencyCalls;
   globalThis.__cavettoHostOverrides = dev.overrides;
   globalThis.__cavettoInstallHostOverride = installHostOverride;
   globalThis.__cavettoRemoveHostOverride = removeHostOverride;

@@ -194,14 +194,6 @@ impl SharedWebState {
                 }
             }
         }
-        if let Some(recs) = parsed.get("recordingEvents").and_then(Value::as_array) {
-            for rev_ev in recs {
-                self.recording_events.push_back(rev_ev.clone());
-                while self.recording_events.len() > 2000 {
-                    self.recording_events.pop_front();
-                }
-            }
-        }
         self.telemetry_count += 1;
         self.observe_modules(registry, &parsed["inspectorUpdates"]);
         Ok(Some((logical_rev, self.frame_seq)))

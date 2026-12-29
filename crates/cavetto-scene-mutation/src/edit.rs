@@ -1,4 +1,4 @@
-//! Continue a native text edit when an earlier key advanced the displayed scene.
+//! Continue captured native input across compatible scene revisions.
 //! Revision checks on RPC, snapshots and recorded input remain exact.
 
 use super::{
@@ -39,6 +39,101 @@ impl Scene {
                 .get(&id)
                 .zip(other.data.input_bindings.get(&id))
                 .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
+    }
+
+    /// Compare the original capture binding without granting a new capture.
+    pub fn same_drag_binding(&self, origin: &Self, id: u64) -> bool {
+        if !self.same_producer(origin)
+            || !self.input_path(id, id)
+            || !origin.input_path(id, id)
+            || !self.has_listener(id, "drag")
+        {
+            return false;
+        }
+        let mut cursor = Some(id);
+        while let Some(node_id) = cursor {
+            let (Some(before), Some(now)) = (origin.node(node_id), self.node(node_id)) else {
+                return false;
+            };
+            if before.parent != now.parent
+                || before.kind != now.kind
+                || before.name != now.name
+                || extract_public_id(&before.attrs) != extract_public_id(&now.attrs)
+                || (node_id == id && before.attrs.get("data-drag-axis") != now.attrs.get("data-drag-axis"))
+            {
+                return false;
+            }
+            if self.same_surface(id, node_id) {
+                if before.listeners.get("drag") != now.listeners.get("drag") {
+                    return false;
+                }
+                if self.has_listener(node_id, "drag")
+                    && !self.data.drag_bindings.get(&node_id).zip(origin.data.drag_bindings.get(&node_id))
+                        .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
+                {
+                    return false;
+                }
+            }
+            cursor = now.parent;
+        }
+        true
+    }
+
+    /// Resolve a trusted native input chain after earlier input may have
+    /// published a Scene. Control requests and replay use exact revisions.
+    pub fn accept_native_input(&self, origin: &Self, events: &mut [HostEvent]) -> bool {
+        if events.first().is_some_and(|event| event.event_type == "drag") {
+            return self.accept_captured_drag(origin, events);
+        }
+        self.accept_local_edit(origin, events)
+    }
+
+    fn accept_captured_drag(&self, origin: &Self, events: &mut [HostEvent]) -> bool {
+        let Some(first) = events.first() else {
+            return false;
+        };
+        let id = first.target_node_id;
+        if first.phase != EventPhase::Target
+            || first.origin_node_id.is_some()
+            || origin.revision() > self.revision()
+            || !self.same_drag_binding(origin, id)
+        {
+            return false;
+        }
+
+        let mut route = events.iter();
+        let mut cursor = Some(id);
+        while let Some(node_id) = cursor.filter(|&node_id| self.same_surface(id, node_id)) {
+            let Some(now) = self.node(node_id) else {
+                return false;
+            };
+            if self.has_listener(node_id, "drag") {
+                let Some(event) = route.next() else {
+                    return false;
+                };
+                let bubbling = node_id != id;
+                let expected = if bubbling { EventPhase::Bubble } else { EventPhase::Target };
+                if !origin.accepts_host_event(event)
+                    || event.target_node_id != node_id
+                    || event.origin_node_id != bubbling.then_some(id)
+                    || event.phase != expected
+                    || event.event_type != "drag"
+                    || !event.pointer_capture
+                    || event.window_id != first.window_id
+                    || event.value != first.value
+                {
+                    return false;
+                }
+            }
+            cursor = now.parent;
+        }
+        if route.next().is_some() {
+            return false;
+        }
+        for event in events {
+            event.scene_revision = self.revision();
+        }
+        true
     }
 
     /// Update an intact local edit chain to this revision only while it still
@@ -243,6 +338,48 @@ mod tests {
         let mut events = edit(&original, 3);
         events.pop();
         assert!(!next.accept_local_edit(&original, &mut events));
+    }
+
+    #[test]
+    fn captured_drag_rebases_only_to_the_same_mounted_route() {
+        let mut original = form();
+        original.apply_batch(&[
+            json!(["attr", 3, "data-drag-axis", "horizontal"]),
+            json!(["event", 3, "drag", true]),
+            json!(["event", 2, "drag", true]),
+        ]).unwrap();
+        let packet = || {
+            build_dispatch_chain(
+                &original, 3, "drag", "main", None, None, None,
+                Some(json!({"gesture": "1", "phase": "move", "delta": [35., 0.]})),
+                None, 1, &mut 0, None, true, 0,
+            )
+        };
+        let mut preview = original.clone();
+        preview.apply_batch(&[json!(["attr", 2, "background", "#808080"])]).unwrap();
+        let mut chain = packet();
+        assert_eq!(chain.len(), 2);
+        assert!(preview.accept_native_input(&original, &mut chain));
+        assert!(chain.iter().all(|event| event.scene_revision == preview.revision()));
+        assert_eq!(chain[0].value, packet()[0].value);
+
+        for changes in [
+            vec![json!(["event", 3, "drag", false]), json!(["event", 3, "drag", true])],
+            vec![json!(["event", 2, "drag", false]), json!(["event", 2, "drag", true])],
+            vec![json!(["attr", 3, "data-drag-axis", "vertical"])],
+            vec![json!(["attr", 2, "disabled", true])],
+            vec![json!(["insert", 1, 3, null])],
+        ] {
+            let mut changed = original.clone();
+            changed.apply_batch(&changes).unwrap();
+            assert!(!changed.accept_native_input(&original, &mut packet()), "{changes:?}");
+        }
+        let mut incomplete = packet();
+        incomplete.pop();
+        assert!(!preview.accept_native_input(&original, &mut incomplete));
+        let mut replay = packet();
+        replay[0].pointer_capture = false;
+        assert!(!preview.accept_native_input(&original, &mut replay));
     }
 
     #[test]

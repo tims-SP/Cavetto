@@ -13,6 +13,7 @@ use cavetto_core::storage::AppStorageLease;
 use serde_json::json;
 use std::collections::BTreeMap;
 
+#[derive(Clone)]
 pub(super) struct Mounted {
     pub(super) target: Target,
     pub(super) subject: Subject,
@@ -27,7 +28,9 @@ pub(super) struct MediaState {
     // An inaccessible index must never be mistaken for a new, empty library.
     pub(super) images_deferred: bool,
     pub(super) books: BooksState,
+    pub(super) books_deferred: bool,
     pub(super) videos: VideosState,
+    videos_lease: Option<AppStorageLease>,
 }
 
 impl MediaState {
@@ -56,6 +59,67 @@ impl MediaState {
         Ok(())
     }
 
+    pub(super) fn defer_books(&mut self) {
+        self.books = BooksState::default();
+        self.books_deferred = true;
+    }
+
+    pub(super) fn resume_books(
+        &mut self,
+        core: &Core,
+        owner: &Subject,
+        lease: &AppStorageLease,
+    ) -> Result<(), String> {
+        if self.books_deferred {
+            if !lease.permits(owner) {
+                return Err(super::provider_storage::DENIED.into());
+            }
+            let books = BooksState::load(&core.data_dir(owner)?)?;
+            if !lease.permits(owner) {
+                return Err(super::provider_storage::DENIED.into());
+            }
+            self.books = books;
+            self.books_deferred = false;
+        }
+        Ok(())
+    }
+
+    pub(super) fn videos_authorized(&self, owner: &Subject) -> bool {
+        self.videos_lease.as_ref().is_some_and(|lease| lease.permits(owner))
+    }
+
+    pub(super) fn defer_videos(&mut self) {
+        self.videos.stop();
+        self.videos = VideosState::default();
+        self.videos_lease = None;
+    }
+
+    pub(super) fn resume_videos(
+        &mut self,
+        core: &Core,
+        owner: &Subject,
+        lease: &AppStorageLease,
+    ) -> Result<(), String> {
+        if !lease.permits(owner) {
+            return Err(super::provider_storage::DENIED.into());
+        }
+        if self.videos_authorized(owner) {
+            return Ok(());
+        }
+        self.defer_videos();
+        let cache = core.hold_app_storage(owner, ())?;
+        if !cache.permits(owner) {
+            return Err(super::provider_storage::DENIED.into());
+        }
+        let videos = VideosState::load(&core.data_dir(owner)?)?;
+        if !lease.permits(owner) || !cache.permits(owner) {
+            return Err(super::provider_storage::DENIED.into());
+        }
+        self.videos = videos;
+        self.videos_lease = Some(cache);
+        Ok(())
+    }
+
     fn load(&mut self, index: usize, core: &Core, owner: &Subject) -> Result<(), String> {
         if index == IMAGES {
             self.defer_images();
@@ -64,13 +128,21 @@ impl MediaState {
             }
             return Ok(());
         }
-        let dir = &core.data_dir(owner)?;
-        match index {
-            BOOKS => self.books = BooksState::load(dir)?,
-            VIDEO => self.videos = VideosState::load(dir)?,
-            _ => return Err("not an optional application".into()),
+        if index == BOOKS {
+            self.defer_books();
+            if let Ok(lease) = core.hold_app_storage(owner, ()) {
+                self.resume_books(core, owner, &lease)?;
+            }
+            return Ok(());
         }
-        Ok(())
+        if index == VIDEO {
+            self.defer_videos();
+            if let Ok(lease) = core.hold_app_storage(owner, ()) {
+                self.resume_videos(core, owner, &lease)?;
+            }
+            return Ok(());
+        }
+        Err("not an optional application".into())
     }
 }
 
@@ -98,6 +170,15 @@ impl Staged {
         runtime: &mut Runtime,
         sources: Sources,
     ) -> Result<Self, String> {
+        Self::prepare_with_save(core, runtime, sources, false)
+    }
+
+    pub(super) fn prepare_with_save(
+        core: &mut Core,
+        runtime: &mut Runtime,
+        sources: Sources,
+        signed_save: bool,
+    ) -> Result<Self, String> {
         let Sources {
             default_feed,
             bundles,
@@ -121,11 +202,14 @@ impl Staged {
             shell: "shell",
             media: MediaState::default(),
             initial: READER,
-            fresh_links: true,
+            fresh_links: !signed_save,
             skin,
         };
         let prepared = (|| {
             for (index, bundle) in bundles.into_iter().enumerate() {
+                if signed_save && matches!(index, BOARD | FILES) {
+                    continue;
+                }
                 let app = APPS[index];
                 if matches!(index, READER | BOARD | FILES)
                     && core
@@ -226,7 +310,27 @@ impl Staged {
         core: &mut Core,
         runtime: &mut Runtime,
     ) -> Result<(Applications, Vec<ResourceRef>), String> {
+        self.mount_with_save(core, runtime, None)
+    }
+
+    pub(super) fn mount_with_save(
+        &mut self,
+        core: &mut Core,
+        runtime: &mut Runtime,
+        signed_save: Option<&super::save_mounts::MountedSaveInputs>,
+    ) -> Result<(Applications, Vec<ResourceRef>), String> {
         let mut apps = Applications::new();
+        if let Some(mounts) = signed_save {
+            let board = mounts.board(core, runtime)?;
+            let files = mounts.candidates(core, runtime).into_iter()
+                .find(|surface| surface.subject.app() == APPS[FILES])
+                .ok_or("verified canonical Files mount unavailable")?;
+            for (role, surface) in [(BOARD, board), (FILES, files)] {
+                apps.insert(role, Mounted {
+                    subject: surface.subject.clone(), target: surface.target, mount: surface.mount,
+                });
+            }
+        }
         for (index, target) in self.targets.clone() {
             let role = if index == SHELL {
                 self.shell
@@ -269,9 +373,11 @@ impl Staged {
         }
         let reader = &apps[&READER].subject;
         let board = &apps[&BOARD].subject;
-        let files = &apps[&FILES].subject;
-        core.exchange().register(board, Operation::Collect, 1)?;
-        core.exchange().register(files, Operation::Save, 1)?;
+        if signed_save.is_none() {
+            core.exchange().register(board, Operation::Collect, 1)?;
+        }
+        // Core activation registers the manifest's Save features. Occupying
+        // the Files slot alone must never manufacture a Save v1 candidate.
         let resources = self
             .articles
             .iter_mut()
@@ -315,8 +421,8 @@ impl Workspace {
     ) -> Result<(), String> {
         match index {
             IMAGES => self.media.images = ImagesState::default(),
-            BOOKS => self.media.books = BooksState::default(),
-            VIDEO => self.media.videos = VideosState::default(),
+            BOOKS => self.media.defer_books(),
+            VIDEO => self.media.defer_videos(),
             _ => return Err("not an optional application".into()),
         }
         let retired = self

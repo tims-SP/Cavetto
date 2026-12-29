@@ -22,14 +22,17 @@
     </section>
   </main>
   <dialog id="package-review" aria-labelledby="package-title">
-    <h2 id="package-title">Install a signed app</h2>
+    <h2 id="package-title">Manage packages</h2>
     <p>Choose a Cavetto package and the publisher’s public key from a separate, trusted source.</p>
     <button id="package-file">Choose package</button>
     <button id="package-key" hidden>Choose public key</button>
+    <section id="package-list" aria-label="Installed apps and retained data" hidden></section>
     <dl hidden></dl>
     <p role="status"></p>
     <footer>
       <button id="package-close" autofocus>Close</button>
+      <button id="package-cancel" hidden>Cancel</button>
+      <button id="package-confirm" hidden></button>
       <button id="package-deny-storage" hidden>Install without storage</button>
       <button id="package-approve" hidden>Trust publisher and install</button>
     </footer>

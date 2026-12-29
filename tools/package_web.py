@@ -26,8 +26,8 @@ ROOT = Path(__file__).resolve().parents[1]
 APPS = ("shell", "shell-deck", "feed-reader", "staging-board", "file-manager",
         "home", "images", "books", "video")
 WEB = ROOT / "platforms/web"
-SITE = ("index.html", "site.css", "start.js", "application.js", "package-review.js", "verify-app.js", "trial-view.js", "app-storage.js", "reader.js", "_headers", "app.webmanifest")
-MODULES = ("foundation", "local-file", "spidermonkey", "spidermonkey-worker", "wasi",
+SITE = ("index.html", "site.css", "start.js", "application.js", "save-location.js", "article-webdav.js", "files-webdav.js", "package-review.js", "verify-app.js", "trial-view.js", "app-storage.js", "reader.js", "_headers", "app.webmanifest")
+MODULES = ("board-item-intake", "builtin-access", "foundation", "local-file", "spidermonkey", "spidermonkey-worker", "wasi",
            "video", "video-static", "video-worker")
 
 
@@ -106,7 +106,7 @@ def write_offline_worker(site: Path) -> None:
     (site / "offline.js").write_bytes(prefix + assets + b";\n" + script)
 
 
-def stage(pkg: Path, site: Path) -> None:
+def stage(pkg: Path, site: Path, *, webdav: bool = False) -> None:
     with (ROOT / "Cargo.toml").open("rb") as stream:
         revision = tomllib.load(stream)["workspace"]["dependencies"]["rune"]["rev"]
     verify_binding(pkg, revision)
@@ -123,14 +123,38 @@ def stage(pkg: Path, site: Path) -> None:
                     f"--video={site / 'pkg/cavetto_video.wasm'}"], check=True, cwd=ROOT)
     for name in SITE:
         (site / name).write_bytes(read_asset(WEB / "site" / name))
+    if webdav:
+        index = site / "index.html"
+        html = index.read_text(encoding="utf-8")
+        entry = '<meta name="cavetto-webdav" content="/dav/">'
+        if html.count("</head>") != 1:
+            raise ValueError("Cannot configure the Files destination")
+        index.write_text(html.replace("</head>", f"  {entry}\n</head>"), encoding="utf-8")
     for module in MODULES:
         name = f"cavetto-{module}.js"
         (site / name).write_bytes(read_asset(WEB / name))
+    stage_image_sharing(site)
     icon = ROOT / "assets/brand/cavetto/app-icons/cavetto-app-icon-dark-1024.svg"
     (site / "cavetto.svg").write_bytes(read_asset(icon))
     (site / "welcome.xml").write_bytes(read_asset(ROOT / "apps/foundation/welcome.xml"))
     stage_applications(ROOT / "dist", site / "apps", pkg.parent / "web_verify_app.wasm")
     write_offline_worker(site)
+
+
+def stage_image_sharing(site: Path) -> None:
+    source = WEB / "cavetto-image-sharing.ts"
+    read_asset(source)
+    pipeline = (
+        'import {build} from "esbuild";'
+        'const result = await build({entryPoints:[process.argv[1]], bundle:true, write:false,'
+        'format:"esm", platform:"browser", target:"es2022"});'
+        'process.stdout.write(result.outputFiles[0].contents);'
+    )
+    bundled = subprocess.run(["node", "--input-type=module", "-e", pipeline, str(source)],
+                             cwd=ROOT, stdout=subprocess.PIPE, check=True).stdout
+    if not bundled:
+        raise ValueError("Missing generated Web image share adapter")
+    (site / "cavetto-image-sharing.js").write_bytes(bundled)
 
 
 def build(pkg: Path) -> None:
@@ -161,7 +185,7 @@ def build(pkg: Path) -> None:
     run(sys.executable, "tools/build_media.py", "wasm", "--out", str(pkg / "cavetto_video.wasm"))
 
 
-def package(out: Path) -> None:
+def package(out: Path, *, webdav: bool = False) -> None:
     if out.exists() or out.is_symlink():
         raise ValueError("Choose a new output directory")
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -170,16 +194,18 @@ def package(out: Path) -> None:
         site = Path(staging) / "site"
         site.mkdir()
         build(pkg)
-        stage(pkg, site)
+        stage(pkg, site, webdav=webdav)
         site.rename(out)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--webdav", action="store_true",
+                        help="Offer a same-origin /dav/ directory with conditional creation (requires user consent)")
     args = parser.parse_args()
     try:
-        package(args.out.absolute())
+        package(args.out.absolute(), webdav=args.webdav)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
     print(f"Built a local static site in {args.out}. Serve the directory at / with the supplied _headers.")

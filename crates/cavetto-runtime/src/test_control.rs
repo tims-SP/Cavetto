@@ -89,6 +89,61 @@ pub enum HookFamily {
     Intervention,
 }
 
+pub(crate) fn hook_wrapper_source(
+    hook_id: &str,
+    target_fn: &str,
+    condition: &str,
+    on_hit: &str,
+) -> String {
+    format!(
+        r#"(function() {{
+            var id = {id}, target = {target};
+            var db = globalThis.__cavettoDevHooks || (globalThis.__cavettoDevHooks = Object.create(null));
+            var current = globalThis[target];
+            if (typeof current !== 'function') return JSON.stringify({{ ok: false, error: 'TARGET_FN_NOT_FOUND' }});
+            var previous = Object.hasOwn(db, id) ? db[id] : null;
+            var orig = previous && previous.wrapper === current ? previous.orig : current;
+            var entry = {{ orig: orig, hits: 0, targetFn: target }};
+            entry.wrapper = function() {{
+                var args = Array.prototype.slice.call(arguments);
+                var matched = false;
+                if (globalThis.__cavettoDevHooks === db && db[id] === entry) {{
+                    try {{ matched = Boolean({condition}); }} catch (_) {{ matched = false; }}
+                }}
+                if (matched && globalThis.__cavettoDevHooks === db && db[id] === entry) {{
+                    entry.hits++;
+                    {on_hit}
+                }}
+                return orig.apply(this, args);
+            }};
+            if (previous && previous.targetFn !== target && globalThis[previous.targetFn] === previous.wrapper) {{
+                globalThis[previous.targetFn] = previous.orig;
+            }}
+            Object.defineProperty(db, id, {{ value: entry, configurable: true, writable: true, enumerable: true }});
+            globalThis[target] = entry.wrapper;
+            return JSON.stringify({{ ok: true, wrapped: true }});
+        }})()"#,
+        id = json!(hook_id),
+        target = json!(target_fn),
+    )
+}
+
+pub(crate) fn hook_restore_source(hook_id: &str) -> String {
+    format!(
+        r#"(function() {{
+            var db = globalThis.__cavettoDevHooks, id = {id};
+            if (!db || !Object.hasOwn(db, id)) return JSON.stringify({{ restored: false, hits: 0 }});
+            var entry = db[id];
+            delete db[id];
+            var restored = typeof entry.orig === 'function'
+                && (!entry.wrapper || globalThis[entry.targetFn] === entry.wrapper);
+            if (restored) globalThis[entry.targetFn] = entry.orig;
+            return JSON.stringify({{ restored: restored, hits: entry.hits || 0 }});
+        }})()"#,
+        id = json!(hook_id),
+    )
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HookEntry {
     pub hook_id: String,
@@ -115,6 +170,7 @@ pub struct RouteState {
 }
 
 struct TestControlInner {
+    dependency_identities: BTreeMap<String, String>,
     fixtures: BTreeMap<String, FixtureEntry>,
     overrides: BTreeMap<String, DependencyOverride>,
     hooks: BTreeMap<String, HookEntry>,
@@ -125,6 +181,8 @@ struct TestControlInner {
 }
 
 pub struct TestControlEngine {
+    fixture_lifecycle: Mutex<()>,
+    fixture_identities: Mutex<BTreeMap<String, String>>,
     inner: Mutex<TestControlInner>,
     evidence: Arc<dyn EvidenceStoreBackend>,
 }
@@ -132,7 +190,10 @@ pub struct TestControlEngine {
 impl TestControlEngine {
     pub fn new(evidence: Arc<dyn EvidenceStoreBackend>) -> Self {
         Self {
+            fixture_lifecycle: Mutex::new(()),
+            fixture_identities: Mutex::new(BTreeMap::new()),
             inner: Mutex::new(TestControlInner {
+                dependency_identities: BTreeMap::new(),
                 fixtures: BTreeMap::new(),
                 overrides: BTreeMap::new(),
                 hooks: BTreeMap::new(),
@@ -210,6 +271,10 @@ impl TestControlEngine {
         Ok(())
     }
 
+    pub(crate) fn lock_fixture_lifecycle(&self) -> parking_lot::MutexGuard<'_, ()> { self.fixture_lifecycle.lock() }
+    pub(crate) fn fixture_identity(&self, id: &str) -> Option<String> { self.fixture_identities.lock().get(id).cloned() }
+    pub(crate) fn bind_fixture_identity(&self, id: &str, intervention: &str) { self.fixture_identities.lock().insert(id.into(), intervention.into()); }
+
     pub fn load_fixture(
         &self,
         ctx: &ExecutionContext,
@@ -234,7 +299,7 @@ impl TestControlEngine {
             "requested",
             seq,
         )?;
-        self.inner.lock().fixtures.insert(
+        let previous = self.inner.lock().fixtures.insert(
             fixture_id.to_string(),
             FixtureEntry {
                 fixture_id: fixture_id.to_string(),
@@ -243,7 +308,7 @@ impl TestControlEngine {
                 active: true,
             },
         );
-        self.emit_intervention_event(
+        if let Err(error) = self.emit_intervention_event(
             ctx,
             "test_control.intervention.activated",
             InterventionKind::Fixture,
@@ -253,7 +318,12 @@ impl TestControlEngine {
             &data,
             "activated",
             seq + 1,
-        )?;
+        ) {
+            let mut state = self.inner.lock();
+            if let Some(previous) = previous { state.fixtures.insert(fixture_id.into(), previous); }
+            else { state.fixtures.remove(fixture_id); }
+            return Err(error);
+        }
         Ok(())
     }
 
@@ -262,6 +332,13 @@ impl TestControlEngine {
         ctx: &ExecutionContext,
         override_spec: DependencyOverride,
     ) -> Result<(), String> {
+        self.install_override_bound(ctx, override_spec, None)
+    }
+    pub(crate) fn controlled_override(&self, port: &str) -> Option<(DependencyOverride, String)> {
+        let state = self.inner.lock();
+        Some((state.overrides.get(port)?.clone(), state.dependency_identities.get(port)?.clone()))
+    }
+    pub(crate) fn install_override_bound(&self, ctx: &ExecutionContext, override_spec: DependencyOverride, identity: Option<&str>) -> Result<(), String> {
         let seq = {
             let mut g = self.inner.lock();
             g.seq += 1;
@@ -284,10 +361,12 @@ impl TestControlEngine {
             "requested",
             seq,
         )?;
-        self.inner
-            .lock()
-            .overrides
-            .insert(override_spec.port_id.clone(), override_spec.clone());
+        {
+            let mut state = self.inner.lock();
+            state.dependency_identities.remove(&override_spec.port_id);
+            if let Some(identity) = identity { state.dependency_identities.insert(override_spec.port_id.clone(), identity.into()); }
+            state.overrides.insert(override_spec.port_id.clone(), override_spec.clone());
+        }
         self.emit_intervention_event(
             ctx,
             "test_control.intervention.activated",
@@ -305,7 +384,10 @@ impl TestControlEngine {
     pub fn reset_scope(&self, scope: &str) {
         let mut g = self.inner.lock();
         g.fixtures.retain(|_, f| f.scope != scope);
+        self.fixture_identities.lock().retain(|id, _| g.fixtures.contains_key(id));
         g.overrides.retain(|_, o| o.scope != scope);
+        let remaining: std::collections::BTreeSet<_> = g.overrides.keys().cloned().collect();
+        g.dependency_identities.retain(|id, _| remaining.contains(id));
     }
 
     pub fn remove_fixture(&self, ctx: &ExecutionContext, fixture_id: &str) -> Result<bool, String> {
@@ -315,6 +397,7 @@ impl TestControlEngine {
             (g.fixtures.remove(fixture_id), g.seq)
         };
         if let Some(f) = removed {
+            self.fixture_identities.lock().remove(fixture_id);
             self.emit_intervention_event(
                 ctx,
                 "test_control.intervention.deactivated",
@@ -447,6 +530,12 @@ impl TestControlEngine {
         Ok(removed)
     }
 
+    pub(crate) fn hook_has_host_target(&self, hook_id: &str) -> bool {
+        self.inner.lock().hooks.get(hook_id).is_some_and(|entry| {
+            entry.params.get("targetFn").and_then(Value::as_str).is_some()
+        })
+    }
+
     pub fn list_hooks(&self) -> Vec<HookEntry> {
         self.inner.lock().hooks.values().cloned().collect()
     }
@@ -487,14 +576,38 @@ impl TestControlEngine {
     where
         F: FnOnce(&Value) -> Result<Value, String>,
     {
+        self.execute_dependency_port_admitted(ctx, port_id, args_summary, None, real_fn)
+    }
+
+    pub(crate) fn execute_controlled_dependency_port<F>(&self, ctx: &ExecutionContext, port_id: &str, args_summary: Value, identity: &str, expires: Option<&str>, real_fn: F) -> Result<Value, String>
+    where F: FnOnce(&Value) -> Result<Value, String> {
+        self.execute_dependency_port_admitted(ctx, port_id, args_summary, Some((identity, expires)), real_fn)
+    }
+
+    fn execute_dependency_port_admitted<F>(&self, ctx: &ExecutionContext, port_id: &str, args_summary: Value, admission: Option<(&str, Option<&str>)>, real_fn: F) -> Result<Value, String>
+    where F: FnOnce(&Value) -> Result<Value, String> {
         let span_id = format!("sp-dep-{}", Uuid::new_v4());
-        let (call_idx, override_opt, seq) = {
+        let (call_idx, override_opt, seq, triggered_fault) = {
             let mut g = self.inner.lock();
+            if let Some((identity, expires)) = admission {
+                if g.dependency_identities.get(port_id).map(String::as_str) != Some(identity) || !g.overrides.contains_key(port_id) {
+                    return Err("STALE_DEPENDENCY_INTERVENTION".into());
+                }
+                if expires.is_some_and(|expires| chrono::DateTime::parse_from_rfc3339(expires).map_or(true, |expires| expires <= Utc::now())) {
+                    return Err("EXPIRED_DEPENDENCY_INTERVENTION".into());
+                }
+            }
             g.seq += 1;
             let seq = g.seq;
             if let Some(ov) = g.overrides.get_mut(port_id) {
                 ov.call_count += 1;
-                (ov.call_count, Some(ov.clone()), seq)
+                let snapshot = ov.clone();
+                let fault = ov.fault.as_mut().and_then(|fault| {
+                    if fault.remaining_failures == 0 { return None; }
+                    fault.remaining_failures -= 1;
+                    Some((fault.profile_id.clone(), fault.error_code.clone(), fault.error_message.clone()))
+                });
+                (ov.call_count, Some(snapshot), seq, fault)
             } else {
                 let c = g
                     .call_history
@@ -502,7 +615,7 @@ impl TestControlEngine {
                     .filter(|r| r.dependency_port_id == port_id)
                     .count() as u64
                     + 1;
-                (c, None, seq)
+                (c, None, seq, None)
             }
         };
 
@@ -513,23 +626,8 @@ impl TestControlEngine {
                 } else {
                     vec![]
                 };
-                // Check fault injection rule
-                let mut triggered_fault: Option<(String, String, String)> = None;
-                {
-                    let mut g = self.inner.lock();
-                    if let Some(existing_ov) = g.overrides.get_mut(port_id) {
-                        if let Some(ref mut f) = existing_ov.fault {
-                            if f.remaining_failures > 0 {
-                                f.remaining_failures -= 1;
-                                triggered_fault = Some((
-                                    f.profile_id.clone(),
-                                    f.error_code.clone(),
-                                    f.error_message.clone(),
-                                ));
-                            }
-                        }
-                    }
-                }
+                // Identity admission, snapshot, count and fault consumption all
+                // happened together. Host/provider execution stays outside the lock.
                 if let Some((prof_id, code, msg)) = triggered_fault {
                     (
                         ov.provider_id.clone(),
@@ -732,38 +830,102 @@ impl TestControlEngine {
         outcome_res
     }
 
+    /// Use the application's selectable tabs as routes. No arbitrary button
+    /// fallback: a click receipt alone cannot confirm navigation.
     pub fn navigate(
         &self,
+        host: &dyn crate::protocol::HostDriver,
         ctx: &ExecutionContext,
         route_id: &str,
         params: Value,
         mode: RouteEntryMode,
     ) -> Result<RouteState, String> {
+        if mode == RouteEntryMode::DeepLink || route_id.trim().is_empty() {
+            return Err("UNSUPPORTED_CAPABILITY: expected a tab route, not a deep link or empty id".into());
+        }
+        let target_matches = || {
+            let target = host.target_descriptor();
+            target.session_id == ctx.session_id
+                && target.process_instance_id == ctx.runtime_process_instance_id
+                && target.generation_id == ctx.generation_id
+        };
+        if !target_matches() {
+            return Err("Navigation host does not match the application session and generation".into());
+        }
+        let selected = |scene: &cavetto_scene_mutation::Scene| {
+            let node = scene.node(scene.find_by_public_id(route_id)?)?;
+            if node.attrs.get("role")?.as_str()? != "tab" || node.attrs.get("disabled") == Some(&Value::Bool(true)) {
+                return None;
+            }
+            node.attrs.get("selected")?.as_bool()
+        };
+        let before = host.snapshot_scene();
+        if selected(&before) != Some(false) {
+            return Err("UNSUPPORTED_CAPABILITY: route must be an enabled, inactive application tab".into());
+        }
+        let request = crate::protocol::HostInputRequest {
+            target_id: Some(route_id.to_owned()),
+            action: "click".into(),
+            point: None, anchor: Default::default(), offset: None, value: None,
+            click_count: None, modifiers: None, scroll_delta: None, allow_ambiguous: false,
+        };
+        let audit = |phase: &str| -> Result<(), String> {
+            if mode != RouteEntryMode::TestEntry {
+                return Ok(());
+            }
+            let seq = {
+                let mut state = self.inner.lock();
+                state.seq += 1;
+                state.seq
+            };
+            let mut event = cavetto_evidence_store::make_event(
+                &format!("test_control.intervention.{phase}"),
+                json!({
+                    "intervention_kind": InterventionKind::RouteTestEntry,
+                    "intervention_id": route_id,
+                    "scope": {"route": route_id},
+                    "configuration_hash": format!("{:x}", Sha256::digest(route_id.as_bytes())),
+                    "phase": phase,
+                }),
+                "runtime.test_control", ProducerKind::TestControl, OriginActor::Agent,
+                OriginChannel::Cli, ctx, PersistenceClass::Critical, seq,
+            );
+            event.intervention = Some(InterventionRef {
+                kind: InterventionKind::RouteTestEntry,
+                id: route_id.to_owned(),
+            });
+            match self.evidence.submit(event)? {
+                cavetto_evidence_store::CommitAck::Committed { .. } => Ok(()),
+                _ => Err("Route intervention evidence was not committed".into()),
+            }
+        };
+        audit("activation_requested")?;
+        let confirmed: Result<(), String> = (|| {
+            if !target_matches() || !before.same_producer(&host.snapshot_scene()) {
+                return Err("Navigation application changed before input dispatch".into());
+            }
+            let outcome = host.dispatch_host_input(&request)?;
+            let after = host.snapshot_scene();
+            // Scene revision numbers are local to one producer.
+            if !target_matches() || !before.same_producer(&after)
+                || outcome.route != "host_input" || !outcome.event_dispatched || !outcome.listener_invoked
+                || outcome.routed_public_id.as_deref() != Some(route_id) || !outcome.scene_committed
+                || outcome.scene_revision <= before.revision() || after.revision() < outcome.scene_revision
+                || selected(&after) != Some(true)
+            {
+                return Err("Navigation was not confirmed by the application scene".into());
+            }
+            Ok(())
+        })();
+        audit(if confirmed.is_ok() { "activated" } else { "activation_failed" })?;
+        confirmed?;
+
         let mut g = self.inner.lock();
-        let prev = g.route.current_route_id.clone();
         g.route.current_route_id = route_id.to_string();
         g.route.params = params;
         g.route.entry_mode = mode;
         g.route.history.push(route_id.to_string());
-        g.seq += 1;
-        let seq = g.seq;
-        let snapshot = g.route.clone();
-        drop(g);
-
-        if mode == RouteEntryMode::TestEntry {
-            self.emit_intervention_event(
-                ctx,
-                "test_control.intervention.activated",
-                InterventionKind::RouteTestEntry,
-                route_id,
-                None,
-                "route",
-                &json!({"previous": prev, "target": route_id}),
-                "test_entry",
-                seq,
-            )?;
-        }
-        Ok(snapshot)
+        Ok(g.route.clone())
     }
 
     pub fn call_history(&self, port_id: Option<&str>) -> Vec<DependencyCallRecord> {

@@ -71,7 +71,7 @@ def drive(options, env, *, host, cli, storage, read_file, **_):
             view.node("book-excerpt-text", "Passage b")
             view.click("book-export", "book-status", "Excerpt exported")
             receipt = json.loads(view.node("book-receipt")[0]["value"])
-            quote = "Passage b\n\n— b.txt · b.txt · passage 2\n".encode()
+            quote = f"Passage b\n\n— b.txt · b.txt · passage 2 · SHA-256 {hashlib.sha256(sources['b.txt']).hexdigest()}\n".encode()
             digest = hashlib.sha256(quote).hexdigest()
             path = f"Documents/books/excerpt-{digest[:12]}.md"
             require(receipt["status"] == "saved" and receipt["sha256"] == digest

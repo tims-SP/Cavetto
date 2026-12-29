@@ -431,7 +431,7 @@ impl Desktop {
             return Err("stale or unexpected input".into());
         }
         if let Some(origin) = &batch.origin {
-            if !self.scene.accept_local_edit(origin, &mut batch.events) {
+            if !self.scene.accept_native_input(origin, &mut batch.events) {
                 return Err("target changed before dispatch".into());
             }
         }

@@ -9,6 +9,7 @@ use tokio::sync::Semaphore;
 
 pub(super) const ROUTE: &str = "/bridge/feed/parse";
 pub(super) const LIMIT: usize = cavetto_foundation::WEB_FEED_LIMIT;
+pub(super) const OPML_REQUEST_LIMIT: usize = LIMIT * 6 + 2 * 1024 * 1024;
 const INVALID: &str = "Choose a valid UTF-8 RSS or Atom file up to 2 MiB with 1–64 articles.";
 const UNAVAILABLE: &str = "The local Reader could not process this file. Try again.";
 
@@ -87,6 +88,34 @@ impl Reader {
             _ => Err(("503 Service Unavailable", UNAVAILABLE)),
         }
     }
+    pub async fn opml(&self, input: Vec<u8>, export: bool) -> Result<Vec<u8>, (&'static str, &'static str)> {
+        if self.explicit || self.installed { return Err(("403 Forbidden", "OPML is unavailable for this Reader.")); }
+        if input.is_empty() || input.len() > OPML_REQUEST_LIMIT { return Err(("400 Bad Request", "Invalid local OPML request")); }
+        let permit=self.parser.clone().try_acquire_owned().map_err(|_| ("429 Too Many Requests",UNAVAILABLE))?;
+        let parse=tokio::task::spawn_blocking(move || {
+            let _permit=permit;
+            let value=if export {
+                #[derive(serde::Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Export { catalog:cavetto_host_feeds::directory::Directory, name:String }
+                let request:Export=serde_json::from_slice(&input).map_err(|_| INVALID)?;
+                let (count,text)=request.catalog.cache().and_then(|cache|cache.export_opml(&request.name)).map_err(|_| INVALID)?;
+                serde_json::json!({"count":count,"text":text})
+            } else {
+                #[derive(serde::Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Preview { text:String, catalog:cavetto_host_feeds::directory::Directory }
+                let request:Preview=serde_json::from_slice(&input).map_err(|_| INVALID)?;
+                serde_json::to_value(cavetto_host_feeds::directory::preview_with(request.text.as_bytes(),&request.catalog).map_err(|_| INVALID)?).map_err(|_| INVALID)?
+            };
+            serde_json::to_vec(&value).map_err(|_| UNAVAILABLE)
+        });
+        match tokio::time::timeout(Duration::from_secs(5),parse).await {
+            Ok(Ok(Ok(value)))=>Ok(value), Ok(Ok(Err(message)))=>Err(("400 Bad Request",message)),
+            _=>Err(("503 Service Unavailable",UNAVAILABLE)),
+        }
+    }
+
 }
 
 #[cfg(test)]

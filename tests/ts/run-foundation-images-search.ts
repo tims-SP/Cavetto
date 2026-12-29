@@ -1,0 +1,112 @@
+// Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md
+// Compiled Images controls with provider snapshots, including a fresh VM on reopen.
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import { debugBundle } from "./foundation-bundle.js";
+
+const { file, source } = debugBundle("images");
+const common = { name: "lake.png", favorite: false, hidden: false, edits: { brightness: 0 },
+  tags: [] as string[], collections: ["Travel"], labels: "" };
+const a = { ...common, id: "a", meta: "120 bytes" };
+const b = { ...common, id: "b", meta: "345 bytes", collections: ["Travel", "Winter"] };
+const hidden = { ...b, id: "hidden", hidden: true };
+
+function open() {
+  const nodes = new Map<string, number>();
+  const counts = new Map<number, string>();
+  const rendered: string[] = [];
+  const scene = vm.createContext({
+    console, setTimeout, clearTimeout, queueMicrotask,
+    cavettoEmit(batch: string) {
+      rendered.push(batch);
+      for (const [op, node, attr, value] of JSON.parse(batch)) {
+        if (op !== "attr") continue;
+        if (attr === "id") nodes.set(value, node);
+        if (attr === "value") counts.set(node, value);
+      }
+    },
+  });
+  vm.runInContext(source, scene, { filename: file });
+  function check(expected: unknown = null) {
+    scene.__cavettoTick();
+    assert.deepEqual(JSON.parse(scene.__cavettoReceive({ type: "drain" })), expected);
+  }
+  function load(items: typeof a[], selected: string, generation?: number) {
+    const imageSharing = generation === undefined ? undefined : {
+      selection: { id: selected, selectionId: "token-" + selected, selectionGeneration: generation },
+    };
+    scene.__cavettoReceive({ type: "state", value: { items, selected, canOrganizeCollections: true, imageSharing } });
+    check();
+  }
+  function node(id: string) {
+    const target = nodes.get(id);
+    assert.ok(target, id);
+    return target;
+  }
+  function click(publicId: string, expected: unknown = null, stale?: number) {
+    const accepted = scene.__cavettoDispatchEvent({ publicId, eventType: "click", targetNodeId: stale ?? node(publicId) });
+    assert.equal(accepted, stale === undefined, publicId);
+    check(expected);
+  }
+  let inputEpoch = 0;
+  function input(publicId: string, value: string) {
+    assert.ok(scene.__cavettoDispatchEvent({ publicId, eventType: "input", value, inputEpoch: ++inputEpoch }));
+    check();
+  }
+  function expectMatches(count: number) {
+    assert.equal(counts.get(node("image-matches")), String(count));
+  }
+  function search(value: string, count: number) {
+    input("image-search", value);
+    assert.equal(counts.get(node("image-matches")), String(count), value);
+  }
+  return { load, node, click, input, search, expectMatches, rendered };
+}
+
+const ui = open();
+ui.load([a, b, hidden], "a", 0);
+ui.search("345 BYTES", 1);
+ui.search("winter", 1);
+assert.ok(ui.rendered.some(batch => batch.includes("345 bytes · lake.png")));
+ui.click("image-export", { action: "images_export", id: "a" });
+const oldShare = ui.node("image-share-board-0-token-a");
+ui.click("image-remove");
+const oldConfirm = ui.node("image-remove-confirm");
+ui.click("image-pick-1", { action: "images_select", id: "b", selectionGeneration: 1 });
+ui.load([b, a, hidden], "b", 1);
+ui.click("image-clear");
+ui.click("image-remove-confirm", null, oldConfirm);
+ui.click("image-share-board-0-token-a", null, oldShare);
+ui.click("image-share-board-1-token-b", { action: "images_share_item", selectionId: "token-b", selectionGeneration: 1 });
+ui.click("image-export", { action: "images_export", id: "b" });
+
+ui.search("harbor", 0);
+ui.click("image-tags");
+ui.input("image-tag-input", "Harbor");
+ui.click("image-tag-add", { action: "images_tag", id: "b", tag: "Harbor" });
+const tagged = { ...b, tags: ["Harbor"] };
+ui.load([a, tagged, hidden], "b", 1);
+ui.expectMatches(1);
+const reopened = open();
+reopened.load([a, tagged, hidden], "a");
+reopened.search("harbor", 1);
+reopened.click("image-pick-1", { action: "images_select", id: "b" });
+reopened.click("image-clear");
+reopened.click("image-export", { action: "images_export", id: "b" });
+
+reopened.click("image-tags");
+reopened.search("harbor", 1);
+reopened.click("image-tag-remove-0", { action: "images_tag", id: "b", tag: "Harbor" });
+reopened.load([a, b, hidden], "b");
+reopened.expectMatches(0);
+reopened.load([a, { ...b, name: "valley.png" }], "b");
+reopened.search("345 bytes", 1);
+
+// The provider still reports A while B's selection is in flight.
+const library = open();
+library.load([a, b], "a");
+library.click("image-collections");
+library.click("image-collection-list-pick-1", { action: "images_select", id: "b" });
+library.click("image-collection-clear", { action: "images_select", id: "b" });
+library.click("image-export", { action: "images_export", id: "b" });
+console.log("Images metadata, duplicate names, tag refresh, reopen and selection passed");

@@ -22,9 +22,14 @@ pub(crate) fn cancel(command: JsCmd, reason: &str) {
     }
 
     match command {
+        JsCmd::UpdateLifecycle { reply, .. } => reject(reply, reason),
+        JsCmd::ReadLifecycle { reply, .. } => reject(reply, reason),
         #[cfg(feature = "node-compat")]
         JsCmd::NodeReady(_) => {}
         JsCmd::StorageChanged => {}
+        JsCmd::FrameworkInvoke(request) => request.reject(reason),
+        #[cfg(feature = "devtools")]
+        JsCmd::TracedInput { reply, .. } => reject(reply, reason),
         JsCmd::DispatchEvents {
             reply: Some(reply), ..
         }

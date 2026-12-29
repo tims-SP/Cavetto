@@ -45,6 +45,15 @@ const previewResources = {
     const response = await previewRequest("/bridge/source?bundle=dist/" + name, {cache:"no-store", signal});
     return response.json();
   },
+  canSelectOpml:true,
+  async previewOpml(text, catalog, signal) {
+    const response=await previewRequest("/bridge/feed/opml", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text,catalog}),credentials:"omit",cache:"no-store",signal});
+    return response.json();
+  },
+  async exportOpml(catalog, name, signal) {
+    const response=await previewRequest("/bridge/feed/opml-export", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({catalog,name}),credentials:"omit",cache:"no-store",signal});
+    return response.json();
+  },
   async parseFeed(text, signal) {
     const response = await previewRequest("/bridge/feed/parse", {
       method:"POST", headers:{"Content-Type":"application/xml"}, body:text,

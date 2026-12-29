@@ -53,14 +53,18 @@ def launcher(target, motion=False):
     if target == "windows":
         feed = '' if motion else ' --feed "%feed%"'
         return name + ".cmd", f'''@echo off
-setlocal
+setlocal DisableDelayedExpansion
+if not defined LOCALAPPDATA exit /b 1
 set "feed=%~f1"
 if not defined feed set "feed=%~dp0apps\\foundation\\welcome.xml"
 set "data=%LOCALAPPDATA%\\Cavetto-Core-Dev\\{key}"
 if not exist "%data%" mkdir "%data%"
+if errorlevel 1 exit /b 1
 cd /d "%~dp0"
+if errorlevel 1 exit /b 1
 echo Ready file in "%data%\\ready.json"
 bin\\{host}.exe --listen 127.0.0.1:0 --ready-file "%data%\\ready.json" --data-dir "%data%" --profile release {flags.removeprefix("--profile release ")}{feed}
+exit /b %errorlevel%
 '''.replace("\n", "\r\n")
     if target == "macos":
         name += ".command"

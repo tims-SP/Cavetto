@@ -27,7 +27,7 @@ def expected_exports(feed):
     name = f"Documents/article-{hashlib.sha256(article).hexdigest()[:16]}.txt"
     # Books treats each nonempty line as a passage. A plain-text book without
     # chapter headings uses the source name as both title and chapter.
-    excerpt = f"{body}\n\n— {name} · {name} · passage 2\n".encode()
+    excerpt = f"{body}\n\n— {name} · {name} · passage 2 · SHA-256 {hashlib.sha256(article).hexdigest()}\n".encode()
     quote = f"Documents/books/excerpt-{hashlib.sha256(excerpt).hexdigest()[:12]}.md"
     return title, body, {name: article, quote: excerpt}
 

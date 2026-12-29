@@ -1,0 +1,175 @@
+// Spec: docs/product/features/FTR-ECO-003-article-save.md
+// Actual compiled Reader controls and drain requests; Host results below are
+// isolated state fixtures, not OPFS, native persistence or WASM acceptance.
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import { debugBundle } from "./foundation-bundle.js";
+import type { SubscriptionDirectory, SubscriptionPreview } from "../../apps/foundation/reader-subscriptions.js";
+
+interface ObservedNode { attrs: Map<string, unknown>; children: number[]; text: string }
+const nodes = new Map<number, ObservedNode>();
+let rootId: number | undefined;
+function observe(ops: unknown[][]) {
+  for (const op of ops) {
+    const id = op[1];
+    if (op[0] === "create" && typeof id === "number") {
+      nodes.set(id, {attrs: new Map(), children: [], text: op[2] === "text" ? String(op[4]) : ""});
+      if (rootId === undefined && op[2] === "fragment") rootId = id;
+    } else if (op[0] === "attr" && typeof id === "number" && typeof op[2] === "string") {
+      nodes.get(id)?.attrs.set(op[2], op[3]);
+    } else if (op[0] === "text" && typeof id === "number" && typeof op[2] === "string") {
+      const node = nodes.get(id);
+      if (node) node.text = op[2];
+    } else if (op[0] === "insert" && typeof id === "number" && typeof op[2] === "number") {
+      const child = op[2];
+      for (const node of nodes.values()) node.children = node.children.filter(value => value !== child);
+      const parent = nodes.get(id);
+      assert.ok(parent && nodes.has(child), "insert must reference created nodes");
+      const before = typeof op[3] === "number" ? parent.children.indexOf(op[3]) : -1;
+      parent.children.splice(before < 0 ? parent.children.length : before, 0, child);
+    } else if (op[0] === "remove" && typeof op[2] === "number") {
+      const child = op[2];
+      for (const node of nodes.values()) node.children = node.children.filter(value => value !== child);
+    }
+  }
+  // Match Scene's atomic batch boundary: detached nodes may be inserted again
+  // in this batch. Only prune nodes outside the final root after all ops.
+  if (rootId !== undefined) {
+    const reachable = new Set<number>();
+    const visit = (id: number) => {
+      if (reachable.has(id)) return;
+      const value = nodes.get(id);
+      assert.ok(value, "reachable node must exist");
+      reachable.add(id);
+      value.children.forEach(visit);
+    };
+    visit(rootId);
+    for (const id of nodes.keys()) if (!reachable.has(id)) nodes.delete(id);
+  }
+}
+function find(publicId: string) {
+  return Array.from(nodes).find(([, node]) => node.attrs.get("id") === publicId);
+}
+function node(publicId: string) {
+  const found = find(publicId);
+  assert.ok(found, publicId);
+  return found;
+}
+function content(id: number): string {
+  const value = nodes.get(id);
+  return value ? value.text + value.children.map(content).join("") : "";
+}
+const text = (id: string) => content(node(id)[0]);
+const disabled = (id: string) => node(id)[1].attrs.get("disabled") === true;
+const {file, source} = debugBundle("feed-reader");
+const context: Record<string, unknown> & {
+  __cavettoReceive?: (message: {type: string; value?: unknown}) => string;
+  __cavettoDispatchEvent?: (event: {publicId: string; eventType: string; targetNodeId?: number; value?: string; inputEpoch?: number}) => void;
+  __cavettoTick?: () => void;
+} = {console, setTimeout, clearTimeout, queueMicrotask,
+  cavettoEmit(batch: string) { observe(JSON.parse(batch)); }};
+vm.runInNewContext(source, context, {filename: file});
+const {__cavettoReceive: receive, __cavettoDispatchEvent: dispatch, __cavettoTick: tick} = context;
+assert.ok(receive && dispatch && tick);
+interface Opml {
+  available: boolean;
+  catalog: SubscriptionDirectory;
+  preview?: SubscriptionPreview | null;
+  unavailable?: boolean;
+  status?: string;
+}
+async function load(opml: Opml, pending = false) {
+  receive!({type: "state", value: structuredClone({
+    articles: [{id: "reading", title: "Current article", pages: ["Current page"]}],
+    feed: {source: "local", revision: 7, canOpen: true, pending, opml},
+  })});
+  await tick!();
+}
+async function click(publicId: string, expected: unknown = null, targetNodeId?: number) {
+  dispatch!({publicId, eventType: "click", ...(targetNodeId === undefined ? {} : {targetNodeId})});
+  await tick!();
+  assert.deepEqual(JSON.parse(receive!({type: "drain"})), expected, publicId);
+}
+let epoch = 0;
+async function input(publicId: string, value: string) {
+  dispatch!({publicId, eventType: "input", value, inputEpoch: ++epoch});
+  await tick!();
+  assert.equal(JSON.parse(receive!({type: "drain"})), null);
+}
+const a = {url: "https://alpha.example/feed.xml", title: "Alpha", folder: "Original"};
+const b = {url: "https://beta.example/feed.xml", title: "Beta", folder: "Imported"};
+const c = {url: "https://gamma.example/feed.xml", title: "Gamma", folder: "Retry"};
+const original: SubscriptionDirectory = {version: 1, entries: [a]};
+const pair: SubscriptionDirectory = {version: 1, entries: [a, b]};
+const triple: SubscriptionDirectory = {version: 1, entries: [a, b, c]};
+await load({available: true, catalog: original});
+await click("reader-source-menu");
+await click("reader-open-opml", {action: "open_opml"});
+await load({available: true, catalog: original, preview: {token: "replaced-preview", entries: [c], skipped: 0}});
+const replaced = node("reader-confirm-opml")[0];
+await click("reader-open-opml", {action: "open_opml"});
+await load({available: true, catalog: original, preview: {token: "duplicate-preview", entries: [a, b, b], skipped: 2}});
+assert.equal(text("reader-opml-preview"), "1 new · 4 skipped");
+await click("reader-confirm-opml", null, replaced);
+await click("reader-confirm-opml", {action: "confirm_opml", token: "duplicate-preview", catalog: pair});
+await load({available: true, catalog: pair, preview: null, status: "Subscriptions imported."});
+await click("reader-source-menu");
+await click("reader-source-menu");
+assert.equal(text("reader-subscription-count"), "Saved directory · 2 subscriptions");
+assert.equal(find("reader-confirm-opml"), undefined);
+await input("reader-opml-name", "Repeated.opml");
+await click("reader-export-opml", {action: "export_opml", name: "Repeated.opml"});
+
+// Re-previewing saved sources cannot enable another import or grow the proposal.
+await click("reader-open-opml", {action: "open_opml"});
+await load({available: true, catalog: pair, preview: {token: "repeat-only", entries: [a, b, b], skipped: 0}});
+assert.equal(text("reader-opml-preview"), "0 new · 3 skipped");
+assert.equal(disabled("reader-confirm-opml"), true);
+await click("reader-confirm-opml");
+
+// A failed confirmation retains the last known catalog. Preview remains a
+// recovery entry, while confirmation/export wait for the Host's fresh read.
+await load({available: true, catalog: pair, preview: {token: "failed-attempt", entries: [b, c, c], skipped: 0}});
+const retired = node("reader-confirm-opml")[0];
+await click("reader-confirm-opml", {action: "confirm_opml", token: "failed-attempt", catalog: triple});
+const failed = {available: true, catalog: pair,
+  preview: {token: "failed-attempt", entries: [b, c, c], skipped: 0}, unavailable: true,
+  status: "Could not confirm the save. Preview again to recheck saved subscriptions before retrying."};
+await load(failed);
+assert.equal(text("reader-subscription-count"), "Directory unavailable · last known 2 subscriptions");
+assert.equal(disabled("reader-export-opml"), true);
+assert.equal(disabled("reader-confirm-opml"), true, "the failed proposal must stay visible but cannot confirm");
+assert.equal(disabled("reader-open-opml"), false);
+await click("reader-confirm-opml");
+await click("reader-export-opml");
+await click("reader-confirm-opml", null, retired);
+await click("reader-source-menu");
+await click("reader-source-menu");
+assert.equal(text("reader-subscription-count"), "Directory unavailable · last known 2 subscriptions");
+assert.equal(disabled("reader-confirm-opml"), true);
+// Native read/write failure uses the same retained-preview shape.
+await load({...failed, status: "Could not save this feed. Check your profile and available space."});
+assert.equal(disabled("reader-confirm-opml"), true);
+await click("reader-confirm-opml");
+await click("reader-open-opml", {action: "open_opml"});
+await load({available: true, catalog: pair, preview: {token: "fresh-retry", entries: [a, b, c, c], skipped: 0}});
+assert.equal(text("reader-opml-preview"), "1 new · 3 skipped");
+await click("reader-confirm-opml", null, retired);
+await click("reader-confirm-opml", {action: "confirm_opml", token: "fresh-retry", catalog: triple});
+await load({available: true, catalog: pair, preview: {token: "fresh-retry", entries: [a, b, c, c], skipped: 0}}, true);
+assert.equal(disabled("reader-confirm-opml"), true);
+await click("reader-confirm-opml");
+await load({available: true, catalog: triple, preview: null});
+await click("reader-source-menu");
+await click("reader-source-menu");
+assert.equal(text("reader-subscription-count"), "Saved directory · 3 subscriptions");
+await click("reader-export-opml", {action: "export_opml", name: "Subscriptions.opml"});
+// A Native CAS conflict clears its proposal instead; it must still expose
+// the last known directory without permitting export from unavailable data.
+await load({available: true, catalog: triple, preview: null, unavailable: true,
+  status: "Subscriptions changed. Reopen Cavetto before importing."});
+assert.equal(text("reader-subscription-count"), "Directory unavailable · last known 3 subscriptions");
+assert.equal(find("reader-confirm-opml"), undefined);
+assert.equal(disabled("reader-export-opml"), true);
+await click("reader-export-opml");
+console.log("Reader OPML duplicate, failed-confirmation recovery, bounded retry, stale target and reopen/export wiring passed (compiled App/state fixtures only)");

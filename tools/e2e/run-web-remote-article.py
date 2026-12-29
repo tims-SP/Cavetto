@@ -1,0 +1,348 @@
+#!/usr/bin/env python3
+"""Exercise an already enabled /dav/ release site on an ephemeral loopback origin."""
+import argparse
+from contextlib import closing, contextmanager, suppress
+from http.client import HTTPConnection, RemoteDisconnected
+from http.server import ThreadingHTTPServer
+import importlib
+import json
+from pathlib import Path
+import re
+import shutil
+import socket
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from playwright.sync_api import sync_playwright
+
+product = importlib.import_module("run-web-product")
+StaticCanvas = importlib.import_module("run-web-article-pair").StaticCanvas
+STATUS = {"cancel": "cancelled", "201": "saved", "409": "conflict", "412": "conflict", "drop": "unknown"}
+EXISTING = b"Keep the original.\n"
+
+
+class Destination:
+    """One in-memory object per run. Never turn an HTTP path into a local filename."""
+
+    def __init__(self, case):
+        self.case = case
+        self.data = EXISTING if case in ("409", "412") else None
+        self.confirming = False
+        self.rechecking = False
+        self.calls = []
+
+    def handle(self, request):
+        method, path, headers = request.command, request.path, request.headers
+        match = headers.get_all("If-None-Match", [])
+        entry = {"method": method, "conditional": match == ["*"], "status": 400}
+        self.calls.append(entry)
+        if not self.confirming or not re.fullmatch(r"/dav/[A-Za-z0-9_-][A-Za-z0-9._-]*", path):
+            return request.send_error(400)
+        body = b""
+        if (method == "PUT" and len(self.calls) == 1 and entry["conditional"]
+                and headers.get_all("Content-Length") == [str(len(product.EXPORT))]
+                and "Transfer-Encoding" not in headers):
+            request.connection.settimeout(5)
+            payload = request.rfile.read(len(product.EXPORT))
+            if payload != product.EXPORT:
+                return request.send_error(400)
+            self.path = path
+            entry["bytes"] = len(product.EXPORT)
+            if self.data is None:
+                self.data = payload
+            if self.case == "drop":
+                # Commit before breaking the connection. A blind retry would be unsafe.
+                entry["status"] = "drop"
+                request.close_connection = True
+                return request.connection.shutdown(socket.SHUT_RDWR)
+            entry["status"] = int(self.case)
+        elif (method == "GET" and len(self.calls) == 2 and path == self.path and
+              ((self.case == "201" and self.calls[0]["status"] == 201) or
+               (self.case == "drop" and self.rechecking and self.calls[0]["status"] == "drop"))):
+            body = self.data
+            entry.update(status=200, bytes=len(body))
+        else:
+            return request.send_error(400)
+        request.send_response(entry["status"])
+        request.send_header("Content-Type", "text/plain; charset=utf-8")
+        request.send_header("Content-Length", str(len(body)))
+        request.end_headers()
+        request.wfile.write(body)
+
+    def verify(self):
+        expected = {"cancel": [], "201": [201, 200], "409": [409], "412": [412], "drop": ["drop"]}
+        if self.rechecking:
+            assert self.case == "drop"
+            expected["drop"] = ["drop", 200]
+            assert [call["method"] for call in self.calls] == ["PUT", "GET"]
+        assert [call["status"] for call in self.calls] == expected[self.case], self.calls
+        if self.case in ("409", "412"):
+            assert self.data == EXISTING
+        else:
+            assert self.data == (None if self.case == "cancel" else product.EXPORT)
+
+
+@contextmanager
+def serve(site, dav):
+    # Extend the product's exact asset allowlist and deployment headers for this run only.
+    assert not any(p.is_symlink() for p in site.rglob("*"))
+    rejected = []
+
+    def factory(address, static):
+        class Handler(static):
+            def parse_request(self):
+                if not super().parse_request():
+                    return False
+                host = f"127.0.0.1:{self.server.server_port}"
+                if (self.headers.get("Host") != host or self.headers.get("Origin", "http://" + host) != "http://" + host
+                        or any(h in self.headers for h in ("Authorization", "Proxy-Authorization", "Cookie"))):
+                    rejected.append(self.command)
+                    self.send_error(403)
+                elif self.path == "/dav" or self.path.startswith("/dav/"):
+                    dav.handle(self)
+                elif self.command == "GET" and self.path.startswith("/") and not self.path.startswith("/bridge"):
+                    return True
+                else:
+                    rejected.append(self.command)
+                    self.send_error(405)
+                return False
+
+        return ThreadingHTTPServer(address, Handler)
+
+    with patch.object(product, "ThreadingHTTPServer", factory), product.serve(site, []) as origin:
+        yield origin
+    assert not rejected, rejected
+
+
+def open_picker(view):
+    click = view.click
+    click("nav-reader", "article-title", "Save a story")
+    click("reader-source-menu", "reader-open-feed")
+    click("reader-open-feed", "reader-feed-status", "Local feed saved",
+          files={"name": "private.xml", "mimeType": "application/xml", "buffer": product.RSS})
+    click("reader-source-menu", "article-title", "Spring")
+    click("article-next", "article-title", "Autumn")
+    view.node("article-body", "Leaves in the river.")
+    click("collect", "board-title", "Autumn")
+    click("save-as", "picker-title", "Autumn")
+
+
+def cancel_picker(view):
+    # The standard layout returns to Board. Reopen Files to inspect the receipt.
+    view.click("save-cancel", "shell-status", "Save cancelled")
+    return view.click("nav-files", "file-receipt", "cancel")
+
+
+def confirm(view, dav, report):
+    # Compare browser timestamps, not the time Python started locating the button.
+    # A lost response leaves Playwright request.timing.startTime at zero.
+    # Record Chromium's request dispatch even when no headers ever arrive.
+    network = view.page.context.new_cdp_session(view.page)
+    starts = []
+    network.on("Network.requestWillBeSent", lambda event: starts.append(event["wallTime"] * 1000)
+               if event["request"]["method"] == "PUT" else None)
+    network.send("Network.enable")
+    puts = []
+    view.page.on("request", lambda req: puts.append(req) if req.method == "PUT" else None)
+    release = view.page.evaluate_handle("""() => {
+      const mark = {};
+      addEventListener("pointerup", e => {
+        if (e.isTrusted && e.target.matches("canvas[data-rune-canvas]"))
+          mark.at = performance.timeOrigin + e.timeStamp;
+      }, {once:true, capture:true, passive:true});
+      return mark;
+    }""")
+    dav.confirming = True
+    try:
+        item = view.click("save-remote-confirm", "file-receipt")
+        assert len(puts) == 1, len(puts)
+        assert len(starts) == 1
+        delta = starts[0] - release.json_value()["at"]
+        if puts[0].timing["startTime"] > 0:
+            assert puts[0].timing["startTime"] >= release.json_value()["at"]
+        report["putAfterReleaseMs"] = delta
+        assert delta >= 0, delta
+        return item
+    finally:
+        dav.confirming = False
+        network.detach()
+        release.dispose()
+
+
+def consent(view):
+    page = view.page
+    target, before = view.node("file-webdav-access", "Choose WebDAV folder")
+    bounds = target["bounds"]
+    rect = page.locator("canvas[data-rune-canvas]").bounding_box()
+    point = [rect[k] + bounds[k] + bounds[size] / 2 for k, size in (("x", "width"), ("y", "height"))]
+    assert page.evaluate("([x,y]) => document.elementFromPoint(x,y)?.matches('canvas[data-rune-canvas]')", point)
+    page.mouse.click(*point)
+    dialog = page.get_by_role("dialog", name="WebDAV save location")
+    assert page.url.rstrip("/") + "/dav/" in dialog.inner_text()
+    dialog.get_by_role("button", name="Allow for this tab", exact=True).click()
+    _, after = view.node("file-webdav-access", "Revoke WebDAV access", before + 1)
+    view.report["clicks"].append({"id":"file-webdav-access", "point":point, "before":before,
+                                  "committed":after, "observed":"Revoke WebDAV access"})
+
+
+def article(view, dav, report):
+    open_picker(view)
+    consent(view)
+    click = view.click
+    click("save-remote", "save-remote-confirm")
+    assert not dav.calls, dav.calls
+    if dav.case == "cancel":
+        click("save-remote-back", "save-remote")
+        item = cancel_picker(view)
+    else:
+        item = confirm(view, dav, report)
+    report["receiptFrame"] = item["frame"]
+    receipt = report["receipt"] = json.loads(item["value"])
+    assert receipt["status"] == STATUS[dav.case], receipt
+    if dav.case == "201":
+        assert receipt["bytes"] == len(product.EXPORT) and receipt["sha256"] == product.DIGEST, receipt
+    dav.verify()
+
+
+def launch(browser, profile, origin, executable):
+    # The loopback server refuses to proxy. Only this origin bypasses it.
+    host = origin.split("/")[2]
+    return browser.launch_persistent_context(
+        profile, executable_path=executable, viewport={"width": 1152, "height": 1040},
+        args=[f"--proxy-server={origin}", f"--proxy-bypass-list=<-loopback>;{host}"])
+
+
+def exercise(options, browser, case):
+    out = options.out / case
+    out.mkdir()
+    dav = Destination(case)
+    report = {"case": case, "calls": dav.calls, "clicks": [], "blocked": [], "errors": []}
+
+    def guard(route):
+        req = route.request
+        if (req.url.startswith(origin) and "?" not in req.url and req.method in ("GET", "PUT")
+                and (dav.confirming or not req.url.startswith(origin + "dav/"))):
+            return route.continue_()
+        report["blocked"].append(req.method)
+        route.abort()
+
+    def session(reopen):
+        context = launch(browser, profile, origin, options.executable)
+        try:
+            context.route("**/*", guard)
+            context.route_web_socket("**/*", lambda ws: (report["blocked"].append("WS"), ws.close()))
+            page = context.pages[0]
+            page.on("pageerror", lambda err: report["errors"].append(err.name))
+            report["browser"] = context.browser.version
+            response = page.goto(origin, wait_until="domcontentloaded")
+            assert response and response.ok
+            page.wait_for_function("() => startup.hidden || !retry.hidden", timeout=70000)
+            assert page.locator("#startup").is_hidden(), page.locator("#status").inner_text()
+            assert page.evaluate("crossOriginIsolated && !document.querySelector('#cavetto-preview-hud')")
+            assert len([w for w in page.workers if w.url.endswith("/cavetto-spidermonkey-worker.js")]) == 8
+            view = StaticCanvas(context, report)
+            view.node("home")
+            if reopen:
+                view.click("nav-board", "board-title", "Autumn")
+                view.click("nav-files", "file-storage")
+                report["reopened"] = True
+                assert json.loads(view.node("file-receipt")[0]["value"]) == {"status":"unknown"}
+                dav.verify()
+                consent(view)
+                view.node("file-check-remote")
+                dav.verify()
+                dav.rechecking = dav.confirming = True
+                try:
+                    verified = view.click("file-check-remote", "file-receipt", "Original save unconfirmed")
+                    report["rechecked"] = json.loads(verified["value"])
+                    assert report["rechecked"] == {"status":"recovered", "bytes":len(product.EXPORT),
+                                                    "sha256":product.DIGEST}
+                finally:
+                    dav.confirming = False
+            else:
+                article(view, dav, report)
+            page.screenshot(path=out / ("reopened.png" if reopen else "receipt.png"))
+            dav.verify()
+            assert not report["errors"] and not report["blocked"], report
+            page.close()
+        except Exception as error:
+            report["failure"] = type(error).__name__
+            with suppress(Exception):
+                page.screenshot(path=out / "first-failure.png", timeout=5000)
+            raise
+        finally:
+            context.close()
+
+    try:
+        with TemporaryDirectory() as profile, serve(options.site, dav) as origin:
+            session(False)
+            if case == "drop":
+                session(True)
+        dav.verify()
+        assert not report["errors"] and not report["blocked"], report
+        print("PASS", case, STATUS[case])
+    finally:
+        (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+
+
+def self_test():
+    site = Path(__file__).resolve().parents[2] / "platforms/web/site"
+    path = "/dav/" + Path(product.SAVED).name
+
+    def send(method, guarded=True, body=None):
+        with closing(HTTPConnection(origin.split("/")[2], timeout=5)) as client:
+            client.request(method, path, body, {"If-None-Match": "*"} if guarded else {})
+            reply = client.getresponse()
+            return reply.status, reply.read()
+
+    for case in STATUS:
+        dav = Destination(case)
+        with serve(site, dav) as origin:
+            if case != "cancel":
+                dav.confirming = True
+                if case == "drop":
+                    try:
+                        send("PUT", body=product.EXPORT)
+                    except RemoteDisconnected:
+                        pass
+                    else:
+                        raise AssertionError("Expected disconnect")
+                else:
+                    assert send("PUT", body=product.EXPORT) == (int(case), b"")
+                    if case == "201":
+                        assert send("GET", False) == (200, product.EXPORT)
+            dav.verify()
+            assert send("PUT", body=product.EXPORT)[0] == 400
+        print("PASS fixture", case, "including unsolicited or duplicate PUT rejection")
+    for guarded, data in [(False, product.EXPORT), (True, b"x" * len(product.EXPORT))]:
+        dav = Destination("201")
+        with serve(site, dav) as origin:
+            dav.confirming = True
+            assert send("PUT", guarded, data)[0] == 400 and dav.data is None
+    print("PASS fixture missing condition and wrong bytes")
+
+
+def main():
+    if not __debug__:
+        raise RuntimeError("Use Python with assertions enabled")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--self-test", action="store_true", help="HTTP fixture only, no product acceptance")
+    parser.add_argument("--site", type=Path)
+    parser.add_argument("--out", type=Path)
+    parser.add_argument("--case", choices=STATUS)
+    parser.add_argument("--executable", default=shutil.which("chromium"))
+    options = parser.parse_args()
+    if options.self_test:
+        return self_test()
+    if not options.site or not options.out:
+        parser.error("--site and --out are required for a browser run")
+    if options.out.resolve().is_relative_to(options.site.resolve()):
+        parser.error("Keep evidence outside the public site directory")
+    options.out.mkdir(parents=True)
+    with sync_playwright() as playwright:
+        for case in ([options.case] if options.case else STATUS):
+            exercise(options, playwright.chromium, case)
+
+
+if __name__ == "__main__":
+    main()

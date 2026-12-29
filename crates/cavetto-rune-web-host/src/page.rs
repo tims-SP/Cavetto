@@ -107,7 +107,7 @@ impl LocalInput {
         let runtime = page()?;
         let host = runtime.shared.0.lock();
         if host.generation != self.generation
-            || !host.scene.accept_local_edit(&self.origin, &mut self.chain)
+            || !host.scene.accept_native_input(&self.origin, &mut self.chain)
         {
             return Err(JsValue::from_str("Stale input revision or binding"));
         }
@@ -173,6 +173,59 @@ pub fn parse_local_feed(input: &[u8]) -> Result<String, JsValue> {
         .map_err(|_| JsValue::from_str("Invalid RSS or Atom document"))?;
     serde_json::to_string(&feed.stories)
         .map_err(|_| JsValue::from_str("Could not prepare reading list"))
+}
+
+/// Project a local EPUB into plain text, with zero-based chapter starts.
+/// The caller must also check the input size before copying it into WASM.
+#[cfg(feature = "static-web")]
+#[wasm_bindgen]
+pub fn parse_local_epub(name: &str, input: &[u8]) -> Result<String, JsValue> {
+    use cavetto_host_books::{Book, LIMIT};
+
+    if name.len() > 255
+        || name.contains(['/', '\\'])
+        || name.chars().any(char::is_control)
+        || !name.rsplit_once('.').is_some_and(|(stem, ext)| {
+            !stem.trim().is_empty() && ext.eq_ignore_ascii_case("epub")
+        })
+    {
+        return Err(JsValue::from_str("Invalid local EPUB file name"));
+    }
+    if input.len() as u64 > LIMIT {
+        return Err(JsValue::from_str("EPUB exceeds the 32 MiB input limit"));
+    }
+
+    let book = Book::parse(name, input)
+        .map_err(|_| JsValue::from_str("Invalid local EPUB document"))?;
+    serde_json::to_string(&json!({
+        "title": book.title,
+        "author": book.author,
+        "passages": book.passages,
+        "chapters": book.chapters,
+    }))
+    .map_err(|_| JsValue::from_str("Could not prepare EPUB content"))
+}
+
+/// Parse a local OPML proposal without fetching its URLs.
+#[cfg(feature = "static-web")]
+#[wasm_bindgen]
+pub fn preview_local_opml(input: &[u8], catalog: &str) -> Result<String, JsValue> {
+    let directory:cavetto_host_feeds::directory::Directory=serde_json::from_str(catalog)
+        .map_err(|_| JsValue::from_str("Invalid subscription directory"))?;
+    let preview = cavetto_host_feeds::directory::preview_with(input,&directory)
+        .map_err(|_| JsValue::from_str("Invalid local OPML document"))?;
+    serde_json::to_string(&preview).map_err(|_| JsValue::from_str("Could not prepare OPML preview"))
+}
+
+/// Export an application's confirmed directory using the common L2 writer.
+#[cfg(feature = "static-web")]
+#[wasm_bindgen]
+pub fn export_local_opml(catalog: &str, name: &str) -> Result<String, JsValue> {
+    let directory: cavetto_host_feeds::directory::Directory = serde_json::from_str(catalog)
+        .map_err(|_| JsValue::from_str("Invalid subscription directory"))?;
+    let (count,text) = directory.cache().and_then(|cache|cache.export_opml(name))
+        .map_err(|_| JsValue::from_str("Could not export subscriptions"))?;
+    Ok(serde_json::json!({"count":count,"text":text}).to_string())
 }
 
 #[cfg(not(feature = "static-web"))]

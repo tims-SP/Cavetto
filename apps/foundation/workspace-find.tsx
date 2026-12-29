@@ -1,6 +1,7 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
-import { Dialog, Input } from "../../packages/ui-kit/solid/index.js";
+import { Button, Dialog } from "../../packages/ui-kit/solid/index.js";
+import { resolveTheme } from "../../packages/ui-kit/tokens.js";
 import { Action, applications, searchKey, theme } from "./app.tsx";
 import { canOpenApplication, sections, type PaneProps } from "./workspace-ui.tsx";
 
@@ -14,17 +15,23 @@ const destinations = [
 export function WorkspaceFind(props: PaneProps & { onInstalledSearch: (term: string) => void }) {
   const [open, setOpen] = createSignal(false);
   const [query, setQuery] = createSignal("");
+  const [current, setCurrent] = createSignal<(typeof destinations)[number]>();
+  const inputTheme = () => resolveTheme(theme().name);
   const results = createMemo(() => {
     const text = searchKey(query().trim());
     return destinations.filter(({ id, label, page }) =>
       searchKey(label).includes(text) && (page || canOpenApplication(props.state, id)));
   });
+  const active = createMemo(() => results().find(item => item === current()) ?? results()[0]);
   const change = (value: boolean) => {
     setOpen(value);
-    if (!value) setQuery("");
+    if (!value) {
+      setQuery("");
+      setCurrent(undefined);
+    }
   };
-  // A window command may only reveal the same empty search as the button.
-  // No key data, app identity or permission request crosses into this VM.
+  // The window shortcut can only reveal the same search as the button.
+  // It cannot choose a destination or grant access.
   let lastFind = 0;
   createEffect(() => props.state.workspace, command => {
     if (command?.findRequest === true && command.revision > lastFind) {
@@ -38,6 +45,22 @@ export function WorkspaceFind(props: PaneProps & { onInstalledSearch: (term: str
     if (item.page) props.request("workspace", { section: item.id });
     else props.request(item.id);
   };
+  function command(event: { key?: string }) {
+    if (!open()) return;
+    if (event.key === "escape") {
+      change(false);
+      return;
+    }
+    const item = active();
+    if (!item) return;
+    if (event.key === "enter") {
+      visit(item);
+    } else if (event.key === "up" || event.key === "down") {
+      const items = results();
+      const step = event.key === "up" ? -1 : 1;
+      setCurrent(items[(items.indexOf(item) + step + items.length) % items.length]);
+    }
+  }
   const managerAvailable = () => props.state.workspace?.managerAvailable === true;
   const searchInstalled = () => {
     if (!open() || !managerAvailable()) return;
@@ -55,15 +78,24 @@ export function WorkspaceFind(props: PaneProps & { onInstalledSearch: (term: str
           <label fontWeight="bold" fontSize={17} color={theme().ink}>Go to</label>
           <Action id="find-close" compact quiet onClick={() => change(false)}>Close</Action>
         </row>
-        <Input id="find-input" autoFocus theme={theme().name} name="Find a page or app"
-          placeholder={managerAvailable() ? "Page or app" : "Page or built-in app"} value={query()} onInput={setQuery} />
-        <row flexWrap={true} gap={6} minWidth={0}>
+        <input id="find-input" role="textbox" autoFocus data-command-input={true}
+          theme={theme().name} color={inputTheme().foreground} background={inputTheme().input}
+          name="Find a page or app" value={query()}
+          placeholder={managerAvailable() ? "Page or app" : "Page or built-in app"}
+          onCommand={command} onInput={(event: { value?: string; text?: string }) => {
+            setQuery(event.value ?? event.text ?? "");
+            setCurrent(undefined);
+          }} />
+        <row id="find-results" role={results().length ? "listbox" : undefined}
+          name="Matching pages and apps" flexWrap={true} gap={6} minWidth={0}>
           <For each={results()} fallback={
             <label id="find-empty" role="status" color={theme().muted}>No matching pages or built-in apps.</label>
           }>
             {item => (
               <column width={120} minWidth={0}>
-                <Action id={"find-" + item.id} fullWidth onClick={() => visit(item)}>{item.label}</Action>
+                <Button id={"find-" + item.id} role="option" theme={theme().name} name={item.label}
+                  selected={active() === item} variant={active() === item ? "default" : "secondary"}
+                  onClick={() => visit(item)}>{item.label}</Button>
               </column>
             )}
           </For>

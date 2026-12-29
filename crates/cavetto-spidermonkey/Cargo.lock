@@ -680,6 +680,7 @@ dependencies = [
  "cavetto-capability-gateway",
  "cavetto-install",
  "cavetto-scene-mutation",
+ "rustix",
  "same-file",
  "serde",
  "serde_json",

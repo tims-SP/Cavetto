@@ -474,6 +474,16 @@ impl Default for SourceLookupRegistry {
     }
 }
 
+// Source-map paths are display metadata, not authority to open a file. Keep
+// their original spelling: only an entire trailing path segment may match.
+fn source_file_matches(path: &str, query: &str) -> bool {
+    !query.is_empty()
+        && (path == query
+            || path
+                .strip_suffix(query)
+                .is_some_and(|prefix| prefix.ends_with('/') || prefix.ends_with('\\')))
+}
+
 impl SourceLookupRegistry {
     pub fn new() -> Self {
         Self {
@@ -685,7 +695,7 @@ impl SourceLookupRegistry {
                 let file_ok = c
                     .source_file
                     .as_deref()
-                    .map(|f| f == source_file_query || f.ends_with(source_file_query))
+                    .map(|f| source_file_matches(f, source_file_query))
                     .unwrap_or(false);
                 let line_ok = line_filter
                     .map(|lf| c.source_line == Some(lf))
@@ -823,6 +833,124 @@ mod tests {
         assert_eq!(
             reg.lookup_by_node("v1", &scene, &bounds, Some(2), None)["status"],
             "unavailable"
+        );
+    }
+
+    #[test]
+    fn source_query_matches_complete_path_segments_not_partial_suffixes() {
+        let mut scene = Scene::default();
+        scene
+            .apply_batch(&[
+                json!(["create", 1, "fragment", "", ""]),
+                json!(["create", 2, "element", "button", ""]),
+                json!(["insert", 1, 2, null]),
+            ])
+            .unwrap();
+        let mut entry = component("Live", None, &[2], 24);
+        entry.source_file = Some("/project/foosrc/domain.tsx".into());
+        let registry = SourceLookupRegistry::new();
+        registry.sync_ownership("rev", vec![entry]);
+        let bounds = BTreeMap::new();
+        for query in ["src/domain.tsx", "main.tsx", "", "domain.tsx/"] {
+            let result = registry.lookup_by_source("rev", &scene, &bounds, query, Some(24));
+            assert_eq!(
+                result["instances"],
+                json!([]),
+                "partial path must not match: {query:?}"
+            );
+            assert_eq!(result["sceneNodes"], json!([]));
+        }
+        for query in [
+            "domain.tsx",
+            "foosrc/domain.tsx",
+            "/project/foosrc/domain.tsx",
+        ] {
+            let result = registry.lookup_by_source("rev", &scene, &bounds, query, Some(24));
+            assert_eq!(
+                result["instances"].as_array().unwrap().len(),
+                1,
+                "whole path segments: {query:?}"
+            );
+        }
+        assert_eq!(
+            registry.lookup_by_source("rev", &scene, &bounds, "domain.tsx", Some(25))["instances"],
+            json!([])
+        );
+        assert_eq!(
+            registry.lookup_by_source("next", &scene, &bounds, "domain.tsx", Some(24))["status"],
+            "stale"
+        );
+    }
+
+    #[test]
+    fn source_path_matching_keeps_literal_slashes_urls_case_and_parent_segments() {
+        for (path, query, expected) in [
+            ("/work/src/main.tsx", "src/main.tsx", true),
+            ("/work/foosrc/main.tsx", "src/main.tsx", false),
+            ("/work/domain.tsx", "main.tsx", false),
+            (r"C:\work\src\main.tsx", r"src\main.tsx", true),
+            (r"C:\work\foosrc\main.tsx", r"src\main.tsx", false),
+            (r"C:\work\src\main.tsx", "src/main.tsx", false),
+            ("file:///work/src/main.tsx", "src/main.tsx", true),
+            (
+                "file:///work/src/main.tsx",
+                "file:///work/src/main.tsx",
+                true,
+            ),
+            ("src/a%2Fb.tsx", "a/b.tsx", false),
+            ("src/Main.tsx", "main.tsx", false),
+            ("src/./main.tsx", "src/main.tsx", false),
+            ("src/nested/../main.tsx", "src/main.tsx", false),
+            ("/work/src/main.tsx", "/work/src/main.tsx", true),
+            ("/other/work/src/main.tsx", "/work/src/main.tsx", false),
+            ("src/main.tsx/extra", "main.tsx", false),
+            ("src/main.tsx", "", false),
+            ("", "", false),
+        ] {
+            assert_eq!(
+                source_file_matches(path, query),
+                expected,
+                "{path:?} / {query:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn basename_query_keeps_all_full_source_candidates() {
+        let mut scene = Scene::default();
+        scene
+            .apply_batch(&[
+                json!(["create", 1, "fragment", "", ""]),
+                json!(["create", 2, "element", "button", ""]),
+                json!(["insert", 1, 2, null]),
+                json!(["create", 3, "element", "button", ""]),
+                json!(["insert", 1, 3, null]),
+            ])
+            .unwrap();
+        let mut first = component("First", None, &[2], 24);
+        first.source_file = Some("src/one/main.tsx".into());
+        let mut second = component("Second", None, &[3], 24);
+        second.source_file = Some("src/two/main.tsx".into());
+        let registry = SourceLookupRegistry::new();
+        registry.sync_ownership("rev", vec![first, second]);
+        let bounds = BTreeMap::new();
+        let candidates = registry.lookup_by_source("rev", &scene, &bounds, "main.tsx", Some(24));
+        assert_eq!(candidates["sourceQuery"], "main.tsx");
+        assert_eq!(candidates["instances"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            candidates["instances"][0]["source_file"],
+            "src/one/main.tsx"
+        );
+        assert_eq!(
+            candidates["instances"][1]["source_file"],
+            "src/two/main.tsx"
+        );
+        let exact = registry.lookup_by_source("rev", &scene, &bounds, "src/one/main.tsx", Some(24));
+        assert_eq!(exact["instances"].as_array().unwrap().len(), 1);
+        assert_eq!(exact["instances"][0]["source_file"], "src/one/main.tsx");
+        assert_eq!(
+            registry.lookup_by_source("rev", &scene, &bounds, "ne/main.tsx", Some(24))["instances"],
+            json!([])
         );
     }
 

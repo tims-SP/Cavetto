@@ -5,6 +5,8 @@
 mod access;
 mod artifact;
 #[cfg(not(target_os = "wasi"))]
+mod mounted;
+#[cfg(not(target_os = "wasi"))]
 pub use access::AppAccessReview;
 #[cfg(not(target_os = "wasi"))]
 pub use cavetto_capability_gateway::{AccessChange, AccessOrigin};
@@ -325,6 +327,7 @@ pub struct InstalledApp {
     pub sandbox_dir: PathBuf,
     /// Stable installation authority root; kept separate from versioned business directories.
     pub(crate) authority_root: PathBuf,
+    pub(crate) resource_review: Option<crate::package::ResourceReview>,
     protected_profile: Option<PathBuf>,
     /// Whether this launch needs a first-frame confirmation.
     pub needs_confirmation: bool,
@@ -344,6 +347,27 @@ impl fmt::Debug for InstalledApp {
 
 #[cfg(not(target_os = "wasi"))]
 impl InstalledApp {
+    pub(crate) fn bind_launch_subject(&self, subject: &mut crate::Subject) {
+        subject.signed_release = Some(crate::SignedReleaseIdentity {
+            publisher: self.info.publisher.clone(),
+            digest: self.info.digest.clone(),
+            version: self.info.version,
+        });
+        subject.signed_launch_lease = Some(Arc::downgrade(&self.lease));
+    }
+
+    /// Check the live subject against this verified launch's actual host lease.
+    /// This process-local proof does not grant access or attest a user decision.
+    #[must_use]
+    pub fn owns_launch_subject(&self, subject: &crate::Subject) -> bool {
+        subject.is_live()
+            && subject
+                .signed_launch_lease
+                .as_ref()
+                .and_then(|lease| lease.upgrade())
+                .is_some_and(|lease| Arc::ptr_eq(&lease, &self.lease))
+    }
+
     /// Private profile that a host must exclude from local selections.
     /// A launch without an authenticated profile cannot offer a picker.
     #[must_use]
@@ -402,12 +426,72 @@ impl Core {
         let verified = artifact::parse(bytes, public_key)?;
         self.plan(&verified.manifest, Phase::Install)
             .map_err(AppError::Package)?;
+        let reset = self.upgrade_consent_reset(&verified.info)?;
         let result = self
             .store
             .install_app(&verified.manifest, bytes, public_key);
         self.reconcile(&verified.info.id);
+        // A rejected snapshot or release must leave every old decision intact.
+        // An error after record publication may still have selected the update.
+        if let Some((owner, capabilities)) = reset {
+            if result.is_err()
+                && !self.trusted_app_info(&verified.info.id)
+                    .is_ok_and(|selected| selected == verified.info)
+            {
+                return result.map(|()| verified.info);
+            }
+            if let Err(error) = owner
+                .gateway()
+                .reset_installation_decisions(owner.subject().generation(), &capabilities)
+            {
+                self.rollback(&verified.info.id).map_err(AppError::Store)?;
+                return Err(AppError::Store(error));
+            }
+        }
         result?;
         Ok(verified.info)
+    }
+
+    fn upgrade_consent_reset(
+        &mut self,
+        next: &AppInfo,
+    ) -> Result<Option<(crate::execution::SourceGeneration, Vec<String>)>> {
+        let Some(status) = self.install_status(&next.id)?.filter(|s| s.installed) else {
+            return Ok(None);
+        };
+        if status.previous.is_none() && status.version == Some(status.highest) {
+            return Ok(None);
+        }
+        let previous = self.trusted_app_info(&next.id)?;
+        let added: Vec<String> = next
+            .capabilities
+            .iter()
+            .filter(|id| {
+                matches!(id.as_str(), "notifications" | "clipboard")
+                    && !previous.capabilities.contains(id)
+            })
+            .cloned()
+            .collect();
+        if added.is_empty() {
+            return Ok(None);
+        }
+        if !status.enabled || status.needs_confirmation {
+            return Err(AppError::Invalid(
+                "confirm and enable the current app before adding permissions",
+            ));
+        }
+        let current = self.begin_trusted_app(&next.id)?;
+        let (owner, _) = crate::execution::SourceGeneration::prepare_installed(&current)?;
+        drop(current);
+        let permissions = owner.gateway().permissions().clone();
+        let added: Vec<String> = added
+            .into_iter()
+            .filter(|id| permissions.decision_time(id).is_some())
+            .collect();
+        if added.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some((owner, added)))
     }
 
     /// Review an explicit repair with the exact archive already selected.
@@ -481,6 +565,7 @@ impl Core {
             source: verified.source.to_owned(),
             sandbox_dir,
             authority_root,
+            resource_review: verified.manifest.resource_review,
             protected_profile: self
                 .spaces()
                 .system_root

@@ -135,8 +135,171 @@ async () => {
   await restored.writeHome("a/b/c/d/hidden-by-depth.png", bytes("excluded"));
   const images = await restored.scanHome(["png"], 1024);
   require(images.length === 101 && images.includes("Imports/asset-99.png"), "image scan stopped too early");
+  let saveRecoveryCases = 0;
+  if (opfs) {
+    const proto = FileSystemFileHandle.prototype;
+    const originalCreate = proto.createWritable;
+    const moveDescriptor = Object.getOwnPropertyDescriptor(proto, "move");
+    const documents = await (await root.getDirectoryHandle("home")).getDirectoryHandle("Documents");
+    const payload = bytes("retry preserves the original content");
+    const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", payload)),
+      byte => byte.toString(16).padStart(2, "0")).join("");
+    try {
+      for (const fallback of [false, true]) {
+        if (fallback) Object.defineProperty(proto, "move", {configurable:true, value:undefined});
+        for (const publication of fallback ? [false, true] : [false]) {
+          for (const phase of ["create", "write", "close"]) {
+            for (const article of [false, true]) {
+              const leaf = `retry-${saveRecoveryCases++}.txt`;
+              const path = "Documents/" + leaf;
+              let injected = false;
+              proto.createWritable = async function(...args) {
+                const target = publication ? this.name === leaf :
+                  (this.name.startsWith(".cavetto-") || this.name === leaf);
+                if (target && !injected && phase === "create") {
+                  injected = true;
+                  throw Error("injected create failure");
+                }
+                const stream = await originalCreate.apply(this, args);
+                if (target && !injected && phase !== "create") {
+                  const method = stream[phase].bind(stream);
+                  stream[phase] = async (...params) => {
+                    if (!injected) {
+                      injected = true;
+                      throw Error("injected " + phase + " failure");
+                    }
+                    return method(...params);
+                  };
+                }
+                return stream;
+              };
+              const saveArticle = () => navigator.locks.request(restored.lock, () =>
+                restored.save("Documents", {file:path, name:leaf, sha256:hash, bytes:new Uint8Array(payload)}, () => {}));
+              if (article) require((await saveArticle()).status === "failed", "failed Article publication was reported successful");
+              else await rejects(() => restored.writeHome(path, payload), "Home first write failure");
+              require(injected, "save failure injection did not run");
+              proto.createWritable = originalCreate;
+              if (article) require((await saveArticle()).status === "saved", "Article retry was blocked by failed first write");
+              else await restored.writeHome(path, payload);
+              require(decoder.decode(await restored.readHome(path)) === decoder.decode(payload), "retry bytes differ");
+              await rejects(() => restored.writeHome(path, bytes("replacement")), "existing file protection");
+            }
+          }
+        }
+      }
+      const directoryProto = FileSystemDirectoryHandle.prototype;
+      const originalRemove = directoryProto.removeEntry;
+      try {
+        // A completed fallback publication remains successful even when only
+        // its hidden staging file cannot be removed.
+        for (const article of [false, true]) {
+          const leaf = `cleanup-success-${article}.txt`;
+          const path = "Documents/" + leaf;
+          let denied = false;
+          directoryProto.removeEntry = async function(entry, ...args) {
+            if (entry.startsWith(".cavetto-") && this.name === "Documents") {
+              denied = true;
+              throw Error("injected temporary cleanup failure");
+            }
+            return originalRemove.call(this, entry, ...args);
+          };
+          if (article) {
+            const result = await navigator.locks.request(restored.lock, () =>
+              restored.save("Documents", {file:path, name:leaf, sha256:hash, bytes:new Uint8Array(payload)}, () => {}));
+            require(result.status === "saved", "temporary cleanup hid committed Article result");
+          } else await restored.writeHome(path, payload);
+          require(denied, "temporary cleanup failure was not injected");
+          require(decoder.decode(await restored.readHome(path)) === decoder.decode(payload), "cleanup affected public bytes");
+          directoryProto.removeEntry = originalRemove;
+          for await (const [name] of documents.entries()) {
+            if (name.startsWith(".cavetto-")) await documents.removeEntry(name);
+          }
+        }
+        // Failure of public rollback must not mask the write error or prevent
+        // the independent staging cleanup attempt.
+        const leaf = "cleanup-failed-publication.txt";
+        proto.createWritable = async function(...args) {
+          if (this.name === leaf) throw Error("injected publication failure");
+          return originalCreate.apply(this, args);
+        };
+        directoryProto.removeEntry = async function(entry, ...args) {
+          if (entry === leaf) throw Error("injected rollback failure");
+          return originalRemove.call(this, entry, ...args);
+        };
+        let failure;
+        try { await restored.writeHome("Documents/" + leaf, payload); }
+        catch (error) { failure = error; }
+        require(failure instanceof AggregateError &&
+          failure.cause.message === "injected publication failure" &&
+          failure.errors.some(error => error.message === "injected rollback failure"),
+          "cleanup masked the original write failure");
+        for await (const [name] of documents.entries()) {
+          require(!name.startsWith(".cavetto-"), "rollback failure skipped staging cleanup");
+        }
+        directoryProto.removeEntry = originalRemove;
+        proto.createWritable = originalCreate;
+        await documents.removeEntry(leaf);
+      } finally {
+        directoryProto.removeEntry = originalRemove;
+        proto.createWritable = originalCreate;
+      }
+      const empty = "Documents/preexisting-empty.txt";
+      await restored.writeHome(empty, new ArrayBuffer(0));
+      await rejects(() => restored.writeHome(empty, payload), "preexisting empty file");
+      require((await restored.readHome(empty)).byteLength === 0, "existing empty file was replaced");
+      for await (const [name] of documents.entries()) {
+        require(!name.startsWith(".cavetto-"), "failed write left a hidden temporary file");
+      }
+    } finally {
+      proto.createWritable = originalCreate;
+      if (moveDescriptor) Object.defineProperty(proto, "move", moveDescriptor);
+      else delete proto.move;
+    }
+  }
+  const first = "a".repeat(64);
+  const second = "b".repeat(64);
+  const third = "c".repeat(64);
+  const board = () => restored.read("board.json", []);
+  await restored.store("board.json", [first]);
+  await restored.storeBoard([first], [first, second]);
+  require(JSON.stringify(await board()) === JSON.stringify([first, second]), "Board update lost data");
+  for (const replacement of [[third], [], {damaged:true}]) {
+    await restored.store("board.json", replacement);
+    await rejects(() => restored.storeBoard([first, second], [first]), "stale Board mutation");
+    require(JSON.stringify(await board()) === JSON.stringify(replacement), "stale page replaced external Board");
+  }
+  if (opfs) {
+    const dir = await root.getDirectoryHandle("sandboxes");
+    const app = await dir.getDirectoryHandle("staging-board");
+    await (await app.getDirectoryHandle("business")).removeEntry("board.json");
+  } else {
+    const external = await new Promise((resolve, reject) => {
+      const request = indexedDB.open(name);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    await new Promise((resolve, reject) => {
+      const tx = external.transaction("state", "readwrite");
+      tx.objectStore("state").delete("sandboxes/staging-board/business/board.json");
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error);
+    });
+    external.close();
+  }
+  await rejects(() => restored.storeBoard([first], [second]), "deleted Board");
+  require((await board()).length === 0, "stale page recreated deleted Board");
+  await restored.storeBoard([], [first]);
+  const writers = await Promise.allSettled([
+    restored.storeBoard([first], [first, second]),
+    restored.storeBoard([first], [first, third]),
+  ]);
+  require(writers.filter(result => result.status === "fulfilled").length === 1, "Board writers both committed");
+  require((await board()).length === 2, "Board winner was lost");
+  await restored.storeBoard(await board(), []);
+  require((await board()).length === 0, "explicit empty Board was rejected");
   restored.close?.();
-  return {backend:library.backend, home:before.cavetto_home, receipts, imageCandidates:images.length};
+  return {backend:library.backend, home:before.cavetto_home, receipts, imageCandidates:images.length,
+    boardRecovery:"replacement, empty, damaged, deletion and concurrent writers", saveRecoveryCases};
 }
 """
 
@@ -149,7 +312,7 @@ def main():
     args = parser.parse_args()
     source = ADAPTER.read_bytes()
     media = {name: ADAPTER.with_name(name).read_bytes()
-             for name in ("cavetto-video.js", "cavetto-video-static.js")}
+             for name in ("cavetto-video.js", "cavetto-video-static.js", "cavetto-builtin-access.js")}
     report = {"adapter_sha256": hashlib.sha256(source).hexdigest(),
               "video_sha256": {n:hashlib.sha256(data).hexdigest() for n,data in media.items()}, "cases": []}
 

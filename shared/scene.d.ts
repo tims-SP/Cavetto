@@ -52,3 +52,8 @@ export function registerHmrBoundary(moduleId: string, opts?: SceneOptions): unkn
 export function registerDebugProvider(providerId: string, handlers: SceneOptions): unknown;
 export function registerDebugStore(storeId: string, handlers: SceneOptions): unknown;
 export function getActiveHostOverride(portOrFixtureId: string): SceneOptions | null;
+/** Debug-only controlled Host result, or null without an active override.
+ * The Host validates the bound subject, generation, scope and dependency port.
+ * Rejects on cancellation, unavailable bridge or failed dependency execution.
+ */
+export function consumeHostOverride(port: string, signal?: AbortSignal): Promise<unknown>;

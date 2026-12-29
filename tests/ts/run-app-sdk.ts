@@ -48,6 +48,7 @@ function checkBundle(bundle: string): void {
   assert.equal(manifest.name, "我的笔记");
   assert.equal(manifest.version, 1);
   assert.deepEqual(manifest.capabilities, ["storage.app"]);
+  assert(!("resourceReview" in manifest));
   assert.equal(manifest.framework, "solid");
   assert.equal(manifest.artifact_format, "source_js");
   assert.equal(manifest.build_profile, isDebug ? "debug" : "release");
@@ -262,7 +263,91 @@ async function checkScene(bundle: string): Promise<void> {
 function checkCapabilityModules(conditions: string[]): void {
   const test = spawnSync(process.execPath, [...conditions, "--input-type=module", "-e", `
     import assert from "node:assert/strict";
-    import { clipboard, notifications, picker } from "@cavetto/sdk";
+    import { clipboard, notifications, picker, readAdmissionResult, storage } from "@cavetto/sdk";
+    // Only the real SDK export is used to test capability availability.
+    // Supplied replies below exercise the app's consumer, without a trusted host.
+    const saved = Object.freeze({
+      taskId: "00000000-0000-4000-8000-000000000001",
+      committedCursor: Object.freeze(Array(32).fill(17)),
+      count: 0,
+    });
+    const key = "task-consumption";
+    const before = { taskId: saved.taskId, committedCursor: saved.committedCursor };
+    const after = { taskId: saved.taskId, committedCursor: Object.freeze(Array(32).fill(43)) };
+    const terminal = {
+      snapshot: { id: saved.taskId, status: { Succeeded: {
+        name: "fixture.txt", bytes: 7,
+        sha256: "ed7002b439e9ac845f22357d822bac1444730fbdb6016d3ec9432297b9ec9f73",
+      } } },
+      cursor: after.committedCursor,
+    };
+    let state = saved;
+    let stored = saved;
+    let storageAllowed = false;
+    const hostCalls = [];
+    globalThis.__cavettoCapabilityCall = (capability, action, payload) => {
+      const data = JSON.parse(payload);
+      hostCalls.push([capability, action, data]);
+      if (capability !== "storage.app" || action !== "set" || data.key !== key || !storageAllowed) {
+        return { status: "denied" };
+      }
+      stored = data.value;
+      return { key, ok: true };
+    };
+    async function reconcile(read = readAdmissionResult) {
+      let result;
+      try {
+        result = await read({ taskId: state.taskId, committedCursor: state.committedCursor });
+      } catch {
+        return "unknown";
+      }
+      if (!result.ok) return result.code;
+      if (result.value === null) return;
+      const { snapshot, cursor } = result.value;
+      assert.equal(snapshot.id, state.taskId, "Receipt must belong to the original task");
+      if (snapshot.status?.Failed === "UnknownOutcome") return "unknown";
+      if (!snapshot.status?.Succeeded) return;
+      const next = { ...state, committedCursor: cursor, count: state.count + 1 };
+      if (storage.set(key, next).ok) state = next;
+    }
+    const readAs = (reply) => async (checkpoint) => {
+      assert.deepEqual(checkpoint, before);
+      return reply;
+    };
+
+    assert.equal(await reconcile(), "UNSUPPORTED_CAPABILITY");
+    let requested;
+    assert.equal(await reconcile(async (checkpoint) => {
+      requested = checkpoint;
+      throw Error("Connection lost");
+    }), "unknown");
+    assert.deepEqual(requested, before);
+    const unknown = { ...terminal, snapshot: { id: saved.taskId, status: { Failed: "UnknownOutcome" } } };
+    assert.equal(await reconcile(readAs({ ok: true, value: unknown })), "unknown");
+    const otherTask = { ...terminal, snapshot: { ...terminal.snapshot, id: "00000000-0000-4000-8000-000000000002" } };
+    await assert.rejects(reconcile(readAs({ ok: true, value: otherTask })), /Receipt must belong to the original task/);
+    assert.deepEqual(hostCalls, []);
+    assert.equal(state, saved);
+    assert.equal(stored, saved);
+
+    const readTerminal = readAs({ ok: true, value: terminal });
+    await reconcile(readTerminal);
+    assert.equal(state, saved);
+    assert.equal(stored, saved);
+    storageAllowed = true;
+    await reconcile(readTerminal);
+    const committed = { ...after, count: 1 };
+    const write = ["storage.app", "set", { key, value: committed }];
+    assert.deepEqual(stored, committed);
+    assert.deepEqual(state, committed);
+    state = structuredClone(stored);
+    assert.equal(await reconcile(async (checkpoint) => {
+      assert.deepEqual(checkpoint, after);
+      return { ok: true, value: null };
+    }), undefined);
+    assert.deepEqual(state, committed);
+    assert.deepEqual(hostCalls, [write, write], "Only the denied attempt and committed private write are allowed");
+    delete globalThis.__cavettoCapabilityCall;
     assert.equal(clipboard.readText().code, "UNSUPPORTED_CAPABILITY");
     assert.equal(clipboard.writeText("x").code, "UNSUPPORTED_CAPABILITY");
     let writes = 0;
@@ -403,12 +488,21 @@ try {
     { permissions: ["storage.app", "storage.app"] }, { permissions: ["file.picker", "file.picker"] },
     { permissions: ["notifications", "notifications"] }, { permissions: ["clipboard", "clipboard"] },
     { permissions: ["file.read"] }, { permissions: ["file.picker", "storage.app", "file.picker"] },
-    { installation: {} },
+    { installation: {} }, { permissions: ["network.http"] },
+    { resourceReview: null }, { resourceReview: [1] }, { resourceReview: { version: 2 } },
+    { resourceReview: { version: 1, url: "https://example.invalid/a" } },
   ]) {
     fs.writeFileSync(config, JSON.stringify({ ...valid, ...invalid }));
     npm(project, ["run", "build"], /cavetto-app: (Expected|cavetto.json)/);
     assert(!fs.existsSync(release));
   }
+  const permissions = ["storage.app", "file.picker", "notifications", "clipboard"];
+  fs.writeFileSync(config, JSON.stringify({ ...valid, permissions, resourceReview: { version: 1 } }));
+  npm(project, buildDebug);
+  const review = JSON.parse(fs.readFileSync(debug + ".manifest.json", "utf8"));
+  assert.deepEqual(review.capabilities, permissions);
+  assert.deepEqual(review.resourceReview, { version: 1 });
+
   const multilingualName = "دفتر · 👩🏽‍💻";
   fs.writeFileSync(config, JSON.stringify({ ...valid, name: multilingualName, permissions: [] }));
   fs.writeFileSync(main, example);
@@ -655,6 +749,30 @@ try {
   fs.writeFileSync(config, JSON.stringify({ ...valid, permissions: ["clipboard"] }));
   npm(project, buildDebug);
   assert.deepEqual(JSON.parse(fs.readFileSync(debug + ".manifest.json", "utf8")).capabilities, ["clipboard"]);
+  const noteWrites: string[] = [];
+  let allowNoteCopy = true;
+  const clipboardNote = await run(debug, (capability, action, text) => {
+    assert.deepEqual([capability, action], ["clipboard", "write"]);
+    noteWrites.push(text);
+    return allowNoteCopy ? { ok: true, bytes: Buffer.byteLength(text) } : { status: "denied" };
+  }, "note");
+  assert.deepEqual(noteWrites, []);
+  assert.equal(clipboardNote.instanceCount("clipboard-receipt"), 0);
+  assert.equal(clipboardNote.instanceCount("note-copy"), 1);
+  await clipboardNote.click("note-copy");
+  assert.deepEqual(noteWrites, ["Draft note"]);
+  assert(clipboardNote.hasText("Copied") && clipboardNote.hasText("Succeeded"));
+  const receiptToggle = "clipboard-receipt-span-copy-toggle";
+  await clipboardNote.click(receiptToggle);
+  assert.equal(clipboardNote.attribute(receiptToggle, "expanded"), true);
+  assert(clipboardNote.hasText("10 UTF-8 bytes written"));
+
+  allowNoteCopy = false;
+  await clipboardNote.click("note-copy");
+  assert(clipboardNote.hasText("Copy failed") && clipboardNote.hasText("Failed"));
+  await clipboardNote.click(receiptToggle);
+  assert(clipboardNote.hasText("DENIED"));
+  assert.deepEqual(noteWrites, ["Draft note", "Draft note"]);
 
   const reminder = readme.match(/## 发送 Linux 桌面通知[\s\S]+?~~~tsx\n([\s\S]+?)\n~~~/)?.[1];
   assert(reminder, "Published SDK must include the desktop reminder example");

@@ -163,3 +163,178 @@ fn a_cancelled_secondary_press_must_not_retarget_the_next_generation() {
     rt.frame(1. / 60.);
     assert_menu(&sink, 3);
 }
+
+#[test]
+fn context_pointer_respects_a_translated_rounded_clip_but_keyboard_keeps_its_anchor() {
+    let (mut rt, sink) = runtime();
+    change(
+        &mut rt,
+        &[
+            json!(["create", 4, "element", "panel", ""]),
+            json!(["attr", 4, "width", 100]),
+            json!(["attr", 4, "height", 32]),
+            json!(["attr", 4, "clip", true]),
+            json!(["attr", 4, "radius", 16]),
+            json!(["attr", 4, "transform2d", {"translateX":48}]),
+            json!(["insert", 1, 4, null]),
+            json!(["insert", 4, 3, null]),
+            json!(["event", 3, "contextmenu", true]),
+        ],
+    );
+    let (x, y) = rt.find(&node_key(1, 3)).unwrap();
+    // One point inside the rectangular bounds, outside the painted radius.
+    let corner = (x - 49., y - 15.);
+    for start in [corner, (x, y)] {
+        rt.secondary_down(start.0, start.1);
+        rt.secondary_up(corner.0, corner.1);
+        rt.frame(0.);
+        assert!(sink.0.lock().is_empty(), "masked release from {start:?}");
+    }
+    secondary(&mut rt, 3, 3);
+    assert_menu(&sink, 3);
+    rt.update(|_, tx| tx.focus(node_key(1, 3), true));
+    rt.frame(0.);
+    key(&mut rt, Key::ContextMenu);
+    assert_menu(&sink, 3);
+}
+
+#[test]
+fn scrolled_rounded_menu_requires_a_visible_press_and_release_on_the_same_button() {
+    let (mut rt, sink) = runtime();
+    rt.set_renderer_kind(rune::RendererKind::Cpu);
+    change(
+        &mut rt,
+        &[
+            json!(["remove", 1, 2]),
+            json!(["create", 4, "element", "panel", ""]),
+            json!(["attr", 4, "width", 96]),
+            json!(["attr", 4, "height", 64]),
+            json!(["attr", 4, "overflow", "scroll"]),
+            json!(["attr", 4, "clip", true]),
+            json!(["attr", 4, "radius", 32]),
+            json!(["attr", 4, "transform2d", {"translateX":48}]),
+            json!(["insert", 1, 4, null]),
+            json!(["attr", 3, "background", "#ff0000"]),
+            json!(["attr", 3, "width", 96]),
+            json!(["attr", 3, "height", 128]),
+            json!(["attr", 3, "flexShrink", 0]),
+            json!(["event", 3, "contextmenu", true]),
+            json!(["insert", 4, 3, null]),
+            json!(["create", 5, "element", "button", ""]),
+            json!(["attr", 5, "width", 96]),
+            json!(["attr", 5, "height", 32]),
+            json!(["event", 5, "contextmenu", true]),
+            json!(["insert", 1, 5, null]),
+        ],
+    );
+    rt.wheel(96., 20., -40.);
+    for _ in 0..40 {
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(rt.scroll_offset_f64("cvt-1-4").unwrap().1, 40.);
+    crate::frame_drawn(&rt);
+    let pixels = rt.capture_subtree_pixels("cavetto-surface").unwrap();
+    let inside = (96, 20);
+    let corners = [(50, 2), (139, 61)];
+    for (x, y) in [inside, corners[0], corners[1]] {
+        let offset = 4 * (pixels.size().0 as usize * y + x);
+        let color = if (x, y) == inside {
+            [255, 0, 0]
+        } else {
+            [255; 3]
+        };
+        assert_eq!(&pixels.rgba()[offset..offset + 3], color, "({x},{y})");
+    }
+    let other = rt.find(&node_key(1, 5)).unwrap();
+    secondary(&mut rt, 5, 5);
+    assert_menu(&sink, 5);
+    // Exercise both a queued pair and a press held across a rendered frame.
+    for ((x, y), held) in corners.into_iter().zip([true, false]) {
+        let corner = (x as f32, y as f32);
+        let target = (inside.0 as f32, inside.1 as f32);
+        for (from, to) in [
+            (target, corner),
+            (target, other),
+            (other, target),
+            (corner, target),
+        ] {
+            rt.secondary_down(from.0, from.1);
+            if held {
+                rt.frame(1. / 60.);
+            }
+            rt.pointer_move(to.0, to.1);
+            rt.secondary_up(to.0, to.1);
+            rt.frame(1. / 60.);
+            assert!(sink.0.lock().is_empty(), "{from:?} -> {to:?}");
+        }
+        rt.secondary_down(target.0, target.1);
+        if held {
+            rt.frame(1. / 60.);
+        }
+        rt.secondary_up(target.0, target.1);
+        rt.frame(1. / 60.);
+        assert_menu(&sink, 3);
+    }
+    // A touch hold synthesizes both endpoints at its origin.
+    rt.touch(7, TouchPhase::Started, 96., 20., 0.);
+    for _ in 0..40 {
+        rt.frame(1. / 60.);
+    }
+    rt.touch(7, TouchPhase::Ended, 96., 20., 0.7);
+    rt.frame(1. / 60.);
+    assert_menu(&sink, 3);
+    assert_eq!(rt.scroll_offset_f64("cvt-1-4").unwrap().1, 40.);
+}
+
+#[test]
+fn passive_popover_content_blocks_the_button_behind_it() {
+    let (mut rt, sink) = runtime();
+    change(
+        &mut rt,
+        &[
+            json!(["event", 3, "contextmenu", true]),
+            json!(["create", 4, "element", "overlay_scope", ""]),
+            json!(["attr", 4, "overlayScope", "popover"]),
+            json!(["attr", 4, "anchorRef", 2]),
+            json!(["attr", 4, "width", 72]),
+            json!(["attr", 4, "height", 40]),
+            json!(["attr", 4, "background", "#334455"]),
+            json!(["event", 4, "dismiss", true]),
+            json!(["insert", 1, 4, null]),
+            json!(["create", 5, "element", "label", ""]),
+            json!(["attr", 5, "label", "Content"]),
+            json!(["insert", 4, 5, null]),
+        ],
+    );
+    let (x, y) = rt.find(&node_key(1, 3)).unwrap();
+    assert!(rt.contains(&node_key(1, 4), x, y));
+    secondary(&mut rt, 3, 3);
+    assert!(
+        sink.0.lock().is_empty(),
+        "right click reached the covered button"
+    );
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.);
+    assert!(
+        sink.0.lock().is_empty(),
+        "primary click reached the covered button"
+    );
+    // The portal's own controls must still win over its background.
+    change(
+        &mut rt,
+        &[
+            json!(["create", 6, "element", "button", ""]),
+            json!(["attr", 6, "label", "Foreground"]),
+            json!(["attr", 6, "width", 64]),
+            json!(["attr", 6, "height", 20]),
+            json!(["event", 6, "contextmenu", true]),
+            json!(["insert", 4, 6, 5]),
+        ],
+    );
+    secondary(&mut rt, 6, 6);
+    assert_menu(&sink, 6);
+    change(&mut rt, &[json!(["attr", 4, "open", false])]);
+    secondary(&mut rt, 3, 3);
+    assert_menu(&sink, 3);
+}

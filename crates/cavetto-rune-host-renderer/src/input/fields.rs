@@ -292,7 +292,9 @@ pub(crate) fn field(
             .return_inserts_newline(true);
         rune::col().min_w(0.).child(editor)
     } else {
-        editor.single_line()
+        super::command::keyboard(view, node, editor.single_line(), move |view| {
+            binding.access(view).is_none_or(|edit| edit.is_composing())
+        })
     };
     if !node.attrs.contains_key("height") {
         el = el.min_h(if multiline { 80. } else { 36. });

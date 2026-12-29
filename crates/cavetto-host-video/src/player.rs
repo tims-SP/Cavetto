@@ -3,7 +3,7 @@
 //! No UI thread waits for an audio callback or reads media bytes.
 use crate::{
     audio::Audio,
-    decoder::{Decoder, Packet},
+    decoder::{Decoder, Packet, VideoProbe},
     TimedCaptions,
 };
 use std::{
@@ -157,6 +157,7 @@ mod tests;
 
 struct Frame {
     pts: i64,
+    end: i64,
     w: u32,
     h: u32,
     pixels: Arc<[u8]>,
@@ -166,6 +167,13 @@ struct Sound {
     samples: Vec<f32>,
     offset: usize,
 }
+enum AudioTail {
+    Unchecked,
+    Checking(VideoProbe),
+    Confirmed,
+    Unavailable,
+}
+
 struct Session {
     decoder: Decoder,
     display: Surface,
@@ -178,6 +186,9 @@ struct Session {
     // confirmed media time instead of charging for the pause interval.
     anchor: i64,
     started: Instant,
+    displayed_end: i64,
+    video_track_end: Option<i64>,
+    audio_tail: AudioTail,
     audio_started: bool,
     ended: bool,
     last_end: i64,
@@ -185,6 +196,7 @@ struct Session {
 impl Session {
     fn new(decoder: Decoder, display: Surface, position: i64) -> Result<Self, String> {
         let duration_us = decoder.duration();
+        let video_track_end = decoder.video_track_end();
         let mut s = Self {
             decoder,
             display,
@@ -198,6 +210,9 @@ impl Session {
             sound: VecDeque::new(),
             anchor: 0,
             started: Instant::now(),
+            displayed_end: 0,
+            video_track_end,
+            audio_tail: AudioTail::Unchecked,
             audio_started: false,
             ended: false,
             last_end: 0,
@@ -234,6 +249,7 @@ impl Session {
         self.anchor = target;
         self.last_end = target;
         self.ended = false;
+        self.audio_tail = AudioTail::Unchecked;
         self.state.position = None;
         self.state.caption = None;
         self.state.revision = revision;
@@ -282,14 +298,65 @@ impl Session {
                     self.started = Instant::now();
                 }
                 self.state.position = Some(frame.pts);
+                self.displayed_end = frame.end;
             }
         }
-        if self.state.position.is_some() {
+        if let Some(position) = self.state.position {
             let now = self.clock();
-            self.state.caption = self.captions.as_ref().and_then(|c| c.text_at(now));
+            // A still frame may span several subtitle cues. Save the clock
+            // within that frame, never a point in an unconfirmed audio tail.
+            let end = self
+                .displayed_end
+                .min(self.state.duration_us.unwrap_or(i64::MAX));
+            let confirmed = position.max(now.min(end - 1));
+            self.state.position = Some(confirmed);
+            let track_end = self.video_track_end;
+            let use_transport = self.frames.is_empty()
+                && match track_end {
+                    // Frame PTS plus duration can round a microsecond below the declared end.
+                    Some(end) => self.displayed_end.saturating_add(1) >= end,
+                    None => {
+                        now > confirmed
+                            && self.captions.is_some()
+                            && self.confirm_unknown_audio_tail(confirmed)
+                    }
+                };
+            let caption_time = if use_transport { now } else { confirmed };
+            self.state.caption = self.captions.as_ref().and_then(|c| c.text_at(caption_time));
         }
         Ok(())
     }
+    fn confirm_unknown_audio_tail(&mut self, confirmed: i64) -> bool {
+        if !self.decoder.has_audio() {
+            return false;
+        }
+        if self.ended || matches!(self.audio_tail, AudioTail::Confirmed) {
+            return true;
+        }
+        // An empty queue can also mean the next picture has yet to be decoded.
+        // Establish the end independently of the longer audio stream.
+        if matches!(self.audio_tail, AudioTail::Unchecked) {
+            self.audio_tail = self
+                .decoder
+                .probe_video(confirmed.max(0))
+                .map_or(AudioTail::Unavailable, AudioTail::Checking);
+        }
+        let AudioTail::Checking(probe) = &mut self.audio_tail else {
+            return false;
+        };
+        match probe.at_end(self.displayed_end) {
+            Ok(false) => false,
+            Ok(true) => {
+                self.audio_tail = AudioTail::Confirmed;
+                true
+            }
+            Err(_) => {
+                self.audio_tail = AudioTail::Unavailable;
+                false
+            }
+        }
+    }
+
     fn lose_audio(&mut self) {
         self.audio = None;
         self.sound.clear();
@@ -410,13 +477,15 @@ impl Session {
             match self.decoder.next()? {
                 Packet::Video {
                     pts,
+                    end,
                     width,
                     height,
                     rgba,
                 } => {
-                    self.last_end = self.last_end.max(pts);
+                    self.last_end = self.last_end.max(end);
                     self.frames.push_back(Frame {
                         pts,
+                        end,
                         w: width,
                         h: height,
                         pixels: rgba,

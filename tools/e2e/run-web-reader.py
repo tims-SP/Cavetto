@@ -2,6 +2,8 @@
 """Open real browser RSS/Atom files, cancel and restart Web Preview on one local origin."""
 
 import hashlib
+from pathlib import Path
+import tempfile
 from urllib.parse import urlsplit
 
 from web_canvas import Canvas, canvas_parser, run_canvas
@@ -10,10 +12,11 @@ from web_canvas import Canvas, canvas_parser, run_canvas
 RSS = b"""<rss version="2.0"><channel><title>Local</title>
 <item><title>Rain</title><description>Thunder</description></item>
 </channel></rss>"""
-ATOM = """\ufeff<feed xmlns="http://www.w3.org/2005/Atom">
+AUTUMN = "秋" * 320 + "茶叶采摘"
+ATOM = f"""\ufeff<feed xmlns="http://www.w3.org/2005/Atom">
 <title>Season</title>
 <entry><id>spring</id><title>春天</title><content>茶叶发芽</content></entry>
-<entry><id>fall</id><title>秋天</title><content>茶叶采摘</content></entry>
+<entry><id>fall</id><title>秋天</title><content>{AUTUMN}</content></entry>
 </feed>""".encode()
 
 
@@ -105,10 +108,12 @@ def drive(options, browser, *, host, cli, boots, **_):
         choose("local.ATOM", ATOM, "Local feed saved", parsed=True)
         article("春天", "茶叶发芽")
         expected = [hashlib.sha256(text.encode()).hexdigest()
-                    for text in ("春天\n\n茶叶发芽\n", "秋天\n\n茶叶采摘\n")]
+                    for text in ("春天\n\n茶叶发芽\n", f"秋天\n\n{AUTUMN}\n")]
         assert saved() == expected
         click("reader-source-menu", "article-title", "春天")
         click("article-next", "article-title", "秋天")
+        click("article-page", "article-body", "茶叶采摘")
+        node("article-page", "2 / 2")
         canvas.snapshot("atom")
 
     # An explicit --feed overrides this session only. It may not modify the default.
@@ -119,6 +124,25 @@ def drive(options, browser, *, host, cli, boots, **_):
         assert not canvas.read("reader-open-feed") and saved() == expected
         canvas.snapshot("override")
 
+    # Share the second article to expose checkpoint reads, then page through
+    # a different first article to expose writes even with a one-page --feed.
+    session = ATOM.replace("茶叶发芽".encode(), ("春" * 320 + "临时第二页").encode())
+    with tempfile.TemporaryDirectory() as directory:
+        original_feed = options.feed
+        options.feed = Path(directory) / "session.xml"
+        options.feed.write_bytes(session)
+        canvas.report["inputs"]["session.xml"] = hashlib.sha256(session).hexdigest()
+        with host():
+            source()
+            node("reader-feed-source", "Session feed")
+            assert not canvas.read("article-resume")
+            click("reader-source-menu", "article-page", "1 / 2")
+            click("article-page", "article-body", "临时第二页")
+            node("article-page", "2 / 2")
+            assert saved() == expected
+            canvas.snapshot("session-page")
+        options.feed = original_feed
+
     options.default_feed = True
     with host():
         source()
@@ -128,6 +152,7 @@ def drive(options, browser, *, host, cli, boots, **_):
         click("reader-source-menu", "article-resume")
         click("article-resume", "article-title", "秋天")
         node("article-body", "茶叶采摘")
+        node("article-page", "2 / 2")
         canvas.snapshot("resumed")
 
     # One anonymous probe, two valid selections, one rejected XML. No silent

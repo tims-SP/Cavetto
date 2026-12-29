@@ -42,7 +42,7 @@ Linux WebKit 的 WebGL2 上传可能让窗口停在上一帧。仅在该环境�
 
 ### 画布和图表
 
-[Chart](../../packages/ui-kit/solid/data_content.tsx::Chart) 与 `custom_paint`、`custom-paint`、`canvas`、`chart` 共用 [PaintCommand](../../crates/cavetto-scene-mutation/src/contract.rs::PaintCommand)。默认宽度占满父容器，高度 160 逻辑像素。显式尺寸优先。所有图元坐标相对于画布左上角，超出部分裁剪，点击归属于画布节点。
+[Chart](../../packages/ui-kit/solid/data_content.tsx::Chart) 与 `custom_paint`、`custom-paint`、`canvas`、`chart` 共用 [PaintCommand](../../crates/cavetto-scene-mutation/src/contract.rs::PaintCommand)。默认宽度占满父容器，高度 160 逻辑像素。显式尺寸优先。Chart 将 `width`、`height` 转发给同一个画布节点，不按尺寸重排柱状图元。所有图元坐标相对于画布左上角，超出部分由宿主裁剪，点击归属于画布节点；Chart 的 `onClick` 接收该节点每次派发的一次点击。缺省或空数据不生成柱，非有限、零和负值不生成柱，保留其数据槽位。`node --test tools/tests/test_uik_chart.mjs` 验证正式 Solid 挂载、尺寸属性和生产事件派发；该实现级专项不验证真实布局、裁剪像素或物理命中。
 
 [绘制适配](../../crates/cavetto-rune-host-renderer/src/renderer/custom_paint.rs) 按声明顺序绘制圆角矩形、直线、单行文字及路径，文字可被后续图元遮挡。路径支持直线、二次与三次贝塞尔曲线、闭合、非零和奇偶填充，以及端帽、连接、斜接限制和虚线。仅描边时默认线宽为 2，填充时须显式传入正线宽才叠加描边。画布文字换行符按空格处理，字号限于 8 至 512 逻辑像素。`PathProgress` 使用 Motion 采样后的同拓扑路径替换路径段。其他图元与描边样式不变。通用 `ClipRect` 动画未启用。
 

@@ -4,10 +4,13 @@
 
 #[cfg(test)]
 mod behavior;
+mod command;
+mod drag;
 mod fields;
 mod grid;
 mod menu;
 mod overlay;
+pub(crate) mod return_focus;
 mod slider;
 #[cfg(test)]
 mod tests;
@@ -27,16 +30,20 @@ use cavetto_scene_mutation::contract::{
 };
 use cavetto_scene_mutation::{Scene, SceneNode};
 use rune::{Color, El};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub(crate) struct InputState {
     menu_search: menu::Search,
+    secondary_starts: BTreeSet<u64>,
     generation: u64,
     scene: Scene,
     fields: BTreeMap<u64, fields::Field>,
     slider_preview: BTreeMap<u64, f64>,
+    drags: drag::Captures,
     drawer_preview: BTreeMap<u64, overlay::DrawerPreview>,
+    retired_back: bool,
+    returning: return_focus::State,
     next_binding: u64,
     pub(crate) focused: Option<u64>,
     pub(super) last_press: Option<u64>,
@@ -47,14 +54,26 @@ pub(crate) struct InputState {
 impl InputState {
     pub(crate) fn sync(&mut self, scene: &Scene, generation: u64) {
         if generation != self.generation || !self.scene.same_producer(scene) {
+            if generation != self.generation {
+                self.returning = return_focus::State::default();
+            }
             self.fields.clear();
+            self.drags.clear();
             self.focused = None;
             self.pressed_button = None;
             self.generation = generation;
         } else if self.scene.same_snapshot(scene) {
             return;
         }
+        self.secondary_starts.clear();
         self.slider_preview.clear();
+        self.drags.retain(|id, capture| scene.same_drag_binding(&capture.origin, *id));
+        // The preview belongs to the old Scene, but Android can still deliver
+        // its terminal event after any number of intervening publications.
+        self.retired_back |= self
+            .drawer_preview
+            .values()
+            .any(|preview| matches!(preview, overlay::DrawerPreview::Back(_)));
         self.drawer_preview.clear();
         self.sync_fields(scene);
         let still_active = |&id: &u64| {
@@ -305,6 +324,15 @@ fn ring_color(node: &SceneNode) -> Color {
 }
 
 pub(crate) fn interactive(view: &RuneView, node: &SceneNode, el: El) -> El {
+    // Rune restricts dispatch to the top modal while one is open. Otherwise
+    // the new Scene root also needs to finish a removed drawer's gesture.
+    let el = if view.inputs.retired_back
+        && (view.scene.root_id() == Some(node.id) || category(node) == NodeCategory::OverlayScope)
+    {
+        el.on_back_gesture(overlay::consume_retired_back)
+    } else {
+        el
+    };
     if slider::track(node) {
         return focus_target(view, node, slider::control(view, node, el));
     }
@@ -314,7 +342,7 @@ pub(crate) fn interactive(view: &RuneView, node: &SceneNode, el: El) -> El {
             .role("textbox")
             .focus_within_ring(2., 2., ring_color(node));
     }
-    focus_target(view, node, el)
+    focus_target(view, node, drag::attach(view, node, el))
 }
 
 /// Locate the nearest attached viewport in this input's owning surface.
@@ -373,7 +401,7 @@ fn navigation_link(view: &RuneView, id: u64, el: El) -> El {
 // Register a context action only at an explicit button. Rune handles pointer
 // capture, release outside, keyboard menus and touch holds. Never take a menu
 // from an embedded control, text selection or another application.
-fn context_action(view: &RuneView, node: &SceneNode, el: El) -> El {
+fn context_action(view: &RuneView, node: &SceneNode, mut el: El) -> El {
     let id = node.id;
     if !view.scene.has_listener(id, "contextmenu") || !view.scene.input_path(id, id) {
         return el;
@@ -397,17 +425,52 @@ fn context_action(view: &RuneView, node: &SceneNode, el: El) -> El {
     }
     let generation = view.generation;
     let scene = view.scene.clone();
-    el.on_secondary_press(move |view: &mut RuneView, point, _| {
-        if view.generation == generation && view.scene.same_snapshot(&scene) {
-            view.emit(id, "contextmenu", |event| {
-                event.point = Some([point.x, point.y])
-            });
+    // Rune captures a rectangular target and delivers only the release point.
+    // Check the down point against the masks in its own frame, without taking
+    // capture or choosing a target on Rune's behalf.
+    let masked = crate::renderer::rounded_clips(view, id).next().is_some();
+    if masked {
+        el = el.on_any_press(move |view: &mut RuneView, button, p, tx| {
+            tx.live_only();
+            if button != rune::PointerButton::Secondary {
+                return;
+            }
+            view.inputs.secondary_starts.remove(&id);
+            if (0.0..p.w).contains(&p.x) && (0.0..p.h).contains(&p.y) {
+                crate::renderer::if_inside_rounded_clips(
+                    view,
+                    id,
+                    [p.window_x, p.window_y],
+                    tx,
+                    move |view, _| {
+                        view.inputs.secondary_starts.insert(id);
+                    },
+                );
+            }
+        });
+    }
+    el.on_secondary_press_local(move |view: &mut RuneView, p, tx| {
+        if view.generation != generation || !view.scene.same_snapshot(&scene) {
+            return;
+        }
+        let point = [p.window_x, p.window_y];
+        let open = move |view: &mut RuneView, point| {
+            view.emit(id, "contextmenu", |event| event.point = Some(point));
+        };
+        // Keyboard and accessibility requests use a synthetic edge anchor.
+        if tx.press_clicks() == 0 {
+            open(view, point);
+        } else if !masked || p.touch() || view.inputs.secondary_starts.remove(&id) {
+            // Rune turns a touch hold into down and up at the same origin.
+            crate::renderer::if_inside_rounded_clips(view, id, point, tx, open);
         }
     })
 }
 
 fn focus_target(view: &RuneView, node: &SceneNode, el: El) -> El {
-    let mut el = grid::navigation(view, node, accessible(node, el));
+    let mut el = return_focus::track_focus_return(
+        view, node, grid::navigation(view, node, accessible(node, el)),
+    );
     let disabled = flag(node, "disabled");
     if disabled {
         if !node.attrs.contains_key("opacity") {
@@ -455,6 +518,7 @@ fn focus_target(view: &RuneView, node: &SceneNode, el: El) -> El {
                 }
             }
             if focused {
+                return_focus::focus_changed(view, id);
                 view.inputs.focused = Some(id);
             } else if view.inputs.focused == Some(id) {
                 view.inputs.focused = None;

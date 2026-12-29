@@ -76,6 +76,14 @@ function releaseResources(watcher: FSWatcher) {
   }
 }
 
+function validateSignal(signal: unknown) {
+  if (signal !== undefined && !(signal instanceof AbortSignal)) {
+    throw Object.assign(new TypeError(`The "options.signal" property must be an instance of AbortSignal. Received ${received(signal)}`), {
+      code: "ERR_INVALID_ARG_TYPE",
+    });
+  }
+}
+
 export class FSWatcher extends EventEmitter {
   #closed = false;
   #prefix: string;
@@ -88,13 +96,16 @@ export class FSWatcher extends EventEmitter {
   #args: [string, boolean];
   #previous: Map<string, Entry>;
   #ignore: (name:string)=>boolean;
-  #options: Options;
+  readonly #signal: AbortSignal | undefined;
+  readonly #encoding: string | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #referenced: boolean;
   readonly #abort = () => this.close();
 
   constructor(path: string, options: Options, listener?: Listener) {
     super();
+    const {signal} = options;
+    validateSignal(signal);
     if (watchers.size >= maxWatchers) throw Object.assign(Error("watcher limit"), {code: "EMFILE"});
     if (options.encoding && options.encoding !== "buffer" && !Buffer.isEncoding(options.encoding)) {
       throw Object.assign(new TypeError("Unknown encoding"), {code: "ERR_INVALID_ARG_VALUE"});
@@ -108,7 +119,8 @@ export class FSWatcher extends EventEmitter {
 
     this.#ignore=makeIgnore(options.ignore);
     this.#prefix = resolve("/", path).replace(/\/?$/, "/");
-    this.#options = {...options};
+    this.#signal = signal;
+    this.#encoding = options.encoding;
     this.#args = [path, !!options.recursive];
     this.#referenced = options.persistent !== false;
     if (listener) this.on("change", listener);
@@ -136,10 +148,17 @@ export class FSWatcher extends EventEmitter {
     }
     this.#previous = new Map(snapshot);
     watchers.add(this.#note);
-    this.#setResources();
-    if (options.signal?.aborted) { this.close(); return; }
-    options.signal?.addEventListener("abort", this.#abort, {once: true});
-    this.#schedule();
+    try {
+      this.#setResources();
+      if (signal?.aborted) { this.close(); return; }
+      signal?.addEventListener("abort", this.#abort, {once: true});
+      this.#schedule();
+    } catch (error) {
+      // A failed constructor has no close event or deferred resource count.
+      watchResources.delete(this);
+      this.#dispose();
+      throw error;
+    }
   }
   #setResources() {
     if (this.#closed || !this.#referenced || !watchers.has(this.#note)) {
@@ -200,7 +219,7 @@ export class FSWatcher extends EventEmitter {
         return;
       }
       if (this.#closed) return;
-      const encoding = this.#options.encoding;
+      const encoding = this.#encoding;
       const filename = !encoding || encoding === "utf8" ? name :
         encoding === "buffer" ? Buffer.from(name) : Buffer.from(name).toString(encoding as BufferEncoding);
       this.emit("change", rename ? "rename" : "change", filename);
@@ -214,15 +233,18 @@ export class FSWatcher extends EventEmitter {
   ref() { this.#referenced = true; this.#setResources(); this.#timer?.ref(); return this; }
   unref() { this.#referenced = false; watchResources.delete(this); this.#timer?.unref(); return this; }
 
-  close() {
-    if (this.#closed) return;
+  #dispose() {
     this.#closed = true;
     watchers.delete(this.#note);
     releaseResources(this);
     this.#unlinked.clear();
     this.#previous.clear();
-    this.#options.signal?.removeEventListener("abort", this.#abort);
     if (this.#timer) clearTimeout(this.#timer);
+    this.#signal?.removeEventListener("abort", this.#abort);
+  }
+  close() {
+    if (this.#closed) return;
+    this.#dispose();
     if (this.#args[1]) this.emit("close");
     else queueMicrotask(() => this.emit("close"));
   }
@@ -246,11 +268,7 @@ export async function* changes(resolvePath: () => string, options: ChangeOptions
       code: "ERR_INVALID_ARG_TYPE",
     });
   }
-  if (options.signal !== undefined && !(options.signal instanceof AbortSignal)) {
-    throw Object.assign(new TypeError(`The "options.signal" property must be an instance of AbortSignal. Received ${received(options.signal)}`), {
-      code: "ERR_INVALID_ARG_TYPE",
-    });
-  }
+  validateSignal(options.signal);
   if (options.encoding !== undefined && typeof options.encoding !== "string") {
     throw Object.assign(new TypeError(`The "options.encoding" property must be of type string. Received ${received(options.encoding)}`), {
       code: "ERR_INVALID_ARG_VALUE",

@@ -29,6 +29,7 @@ export async function loadApprovedEntry(store, {id, version, publisher, digest:e
   async function selection() {
     const row = await store.read(id);
     if (row?.schema !== 1 || row.id !== id || row.publisher !== publisher ||
+        (row.enabled !== undefined && row.enabled !== true) ||
         !valid(row.highest) || !hash(row.digest) || !Array.isArray(row.publicKey) ||
         row.publicKey.length !== 32 || !Array.from(row.publicKey).every(n =>
           Number.isInteger(n) && n >= 0 && n <= 255)) throw failed();

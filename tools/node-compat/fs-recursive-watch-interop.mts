@@ -109,5 +109,10 @@ try {
     "change sub/nested.txt","change sub/nested.txt","rename link","rename ","rename "],
     missingRoot:["ENOENT","stat"],order:["close","returned"]});
   assert.deepEqual(actual,ref);
+  const recovery = spawnSync(process.execPath,[join(import.meta.dirname,"fs-watch-recovery-interop.mts"),resolve(executable)],{encoding:"utf8",timeout:45000});
+  assert.ok(recovery.status===0,recovery.error?.message??(recovery.stdout+recovery.stderr).slice(0,2400));
+  const recovered = JSON.parse(recovery.stdout);
+  assert.equal(recovered.status,"PASS");
+  assert.equal(recovered.remaining,0);
   console.log(JSON.stringify(actual));
 } finally { rmSync(dir,{recursive:true,force:true}); }

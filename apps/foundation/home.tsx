@@ -39,9 +39,23 @@ function target(item: Placement) {
   }
 }
 
-start<HomeState>({ placements: [], next_id: 1 }, (state, request) => {
+start<HomeState>({ placements: [], next_id: 1 }, (state, send) => {
   const [editing, setEditing] = createSignal(false);
-  const [pendingReset, setPendingReset] = createSignal(false);
+  // The host republishes after every click, including the first reset click.
+  // Keep the prompt across identical layouts, never across a replacement.
+  const resetScope = createMemo(() => {
+    const { primary, next_id, placements } = state();
+    return JSON.stringify([primary, next_id, placements]);
+  });
+  const [pendingReset, setPendingReset] = createSignal<boolean>(() => {
+    resetScope();
+    return false;
+  });
+  const request: typeof send = (...args) => {
+    // Editing or leaving Home cancels immediately, even before a host reply.
+    setPendingReset(false);
+    send(...args);
+  };
   const [selection, setSelection] = createSignal<number>();
   createEffect(() => state().storageDenied, denied => {
     if (denied) {
@@ -53,10 +67,12 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, request) => {
   const count = () => state().placements.length;
   const full = () => count() >= MAX_WIDGETS;
   const visible = createMemo(() => state().placements.filter(entry => !entry.hidden));
+  const incompatible = createMemo(() => state().placements.filter(item => item.contract !== 1));
   const position = createMemo(() => Math.max(0, state().placements.findIndex(item => item.id === selection())));
   const selected = () => state().placements[position()];
   const primary = () => state().primary !== false;
   const move = (step: number) => {
+    setPendingReset(false);
     const next = state().placements[(position() + step + count()) % count()];
     if (next) setSelection(next.id);
   };
@@ -154,6 +170,18 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, request) => {
           <Show when={full()}>
             <label color={theme().warn} fontSize={13}>The canvas holds up to 20 widgets.</label>
           </Show>
+          <Show when={incompatible()[0]?.id} keyed>
+            {id => (
+              <row flexWrap={true} align="center" gap={6}>
+                <Action id="home-remove-incompatible" compact danger onClick={() => {
+                  request("home_edit", { edit: "remove_incompatible", id });
+                }}>{"Remove incompatible widgets (" + incompatible().length + ")"}</Action>
+                <Show when={incompatible().some(item => item.hidden)}>
+                  <label color={theme().warn} fontSize={13}>Includes hidden widgets</label>
+                </Show>
+              </row>
+            )}
+          </Show>
           <Show when={selected()}>
             <label id="home-placement" color={theme().ink} fontSize={15}>
               {(position() + 1) + " / " + count() + " · " + selected()?.provider + " · " + selected()?.size
@@ -176,7 +204,7 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, request) => {
             }>
               <Action id="home-reset-cancel" compact onClick={() => setPendingReset(false)}>Cancel</Action>
               <Action id="home-reset-confirm" compact danger onClick={() => {
-                setPendingReset(false);
+                if (!pendingReset()) return;
                 setSelection(undefined);
                 request("home_reset");
               }}>Restore default widgets</Action>

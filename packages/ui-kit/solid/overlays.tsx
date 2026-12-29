@@ -192,22 +192,23 @@ export function DropdownMenu(props: DropdownMenuProps) {
         dismissOnEscape={props.dismissOnEscape} dismissOnOutside={props.dismissOnOutside}
       >
         <column gap={4} padding={6}>
-          <For each={items()}>
-            {(it: MenuItem) => (
+          <For each={items()} keyed={item => item.id ?? item}>
+            {item => (
               <Button
-                id={it.id}
+                id={item().id}
                 role="menuitem"
-                label={it.label}
-                disabled={!!it.disabled}
+                label={item().label}
+                disabled={!!item().disabled}
                 variant="ghost"
                 theme={props.theme}
                 onClick={() => {
-                  if (it.disabled) return;
-                  it.onSelect?.();
+                  const current = item();
+                  if (current.disabled) return;
+                  current.onSelect?.();
                   props.onOpenChange?.(false);
                 }}
               >
-                {it.label}
+                {item().label}
               </Button>
             )}
           </For>

@@ -388,6 +388,8 @@ pub(crate) enum Input {
     #[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
     PickerEvents(String),
     Events(String),
+    #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+    DependencyEvents(String),
     #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
     CollectGarbage,
     #[cfg(feature = "devtools")]
@@ -1043,7 +1045,26 @@ pub(super) fn run(
                     &payload,
                     result.handle_mut(),
                 )?;
-                Ok(String::new())
+                #[cfg(not(target_os = "wasi"))]
+                let consumed = result.get().is_boolean() && result.get().to_boolean();
+                #[cfg(not(target_os = "wasi"))]
+                let reply = consumed.to_string();
+                #[cfg(target_os = "wasi")]
+                let reply = String::new();
+                Ok(reply)
+            }
+            #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+            Input::DependencyEvents(payload) => {
+                // No Promise jobs or other input are run between these calls.
+                // Late requests stay in the ordinary, unscoped publish path.
+                call(cx, global, c"__cavettoTakeDependencyCalls", "null", result.handle_mut())?;
+                let before = value_string(cx, result.handle())?;
+                call(cx, global, c"__cavettoDispatchEvent", &payload, result.handle_mut())?;
+                let consumed = result.get().is_boolean() && result.get().to_boolean();
+                call(cx, global, c"__cavettoTakeDependencyCalls", "null", result.handle_mut())?;
+                let synchronous = value_string(cx, result.handle())?;
+                serde_json::to_string(&([before, synchronous], consumed))
+                    .map_err(|error| error.to_string())
             }
             #[cfg(feature = "devtools")]
             Input::Evaluate { source, url } => {
@@ -1304,7 +1325,10 @@ unsafe extern "C" fn capability(cx: *mut RawJSContext, argc: u32, vp: *mut Value
                 #[cfg(not(feature = "devtools"))]
                 _state.storage.as_ref(),
             );
-            result.unwrap_or_else(|error| serde_json::json!({"status":"denied", "error":error}))
+            #[cfg(not(target_os = "wasi"))]
+            { super::native::capability_response(&id, result) }
+            #[cfg(target_os = "wasi")]
+            { result.unwrap_or_else(|error| serde_json::json!({"status":"denied", "error":error})) }
         };
         // SAFETY: `args.rval()` is a live output slot for this native call.
         let out = unsafe { mozjs::rust::MutableHandle::from_raw(args.rval()) };

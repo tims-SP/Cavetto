@@ -4,6 +4,7 @@
 use super::{node_key, RuneView};
 use cavetto_scene_mutation::contract::{parse_focus_props, OverlayIntent, OverlaySpec};
 use cavetto_scene_mutation::SceneNode;
+use rune::BackGestureEvent as Back;
 use rune::{col, Align, Color, El, Live, Phase, Pick, PointerButton, ScrollSpec, Side};
 use rune_headless::DrawerConfig;
 
@@ -53,17 +54,33 @@ pub(super) enum DrawerPreview {
     Back(Live<[f32; 2]>),
 }
 
+// An unhandled commit falls through to Escape or page pop on Android. Once
+// a drawer has accepted Started, discard the rest of that sequence here.
+// A new Started supersedes it and must pass through to the current target.
+pub(super) fn consume_retired_back(view: &mut RuneView, event: Back, tx: &mut rune::Tx) -> bool {
+    if !view.inputs.retired_back {
+        return false;
+    }
+    if matches!(event, Back::Progressed { .. }) {
+        tx.live_only();
+    } else {
+        view.inputs.retired_back = false;
+    }
+    !matches!(event, Back::Started { .. })
+}
+
 // Only the system supplies back progress. Do not install a window-wide hook:
 // an ordinary root page must stay eligible for Android's own back transition.
 fn predictive_back(view: &RuneView, id: u64, panel: El, offset: Live<[f32; 2]>) -> El {
-    use rune::BackGestureEvent as Back;
-
     let generation = view.generation;
     let origin = view.scene.clone();
     let bounds = Live::new([0.; 4]);
     panel
         .drawn_rect_into(&bounds)
         .on_back_gesture(move |view: &mut RuneView, event, tx| {
+            if consume_retired_back(view, event, tx) {
+                return true;
+            }
             if generation != view.generation || !view.scene.same_snapshot(&origin) {
                 return false;
             }
@@ -93,6 +110,13 @@ fn predictive_back(view: &RuneView, id: u64, panel: El, offset: Live<[f32; 2]>) 
                     previews.remove(&id);
                     offset.snap([0., 0.]);
                     if event.is_commit() {
+                        // A publication can precede the next view poll. Acknowledge
+                        // this commit without queuing Escape for a different Scene.
+                        let host = view.shared.0.lock();
+                        if host.generation != generation || !host.scene.same_snapshot(&origin) {
+                            return true;
+                        }
+                        drop(host);
                         // Keep Rune's focused input and topmost overlay priority. Returning
                         // true prevents Android from sending a second Escape for this commit.
                         tx.send_key(rune::KeyEvent {
@@ -233,6 +257,41 @@ pub(crate) fn dismiss_overlay(view: &RuneView, id: u64) {
     }
 }
 
+// Match the current Scene and Motion sample. Rune's layer opacity affects
+// paint only, so a transparent group can still offer a keyboard target.
+fn transparent(view: &RuneView, node: &SceneNode) -> bool {
+    let (mut layout, mut visual, _, _) = view.scene.parse_node_layout(node, &mut Vec::new());
+    view.stream
+        .apply_to_node(&view.scene, node, &mut visual, &mut layout);
+    visual.opacity == Some(0.) || visual.group_opacity == Some(0.)
+}
+
+// Omitting focus_return alone lets Rune rescue focus onto the same invisible
+// opener. Prefer the next available sibling, then the previous one. Rune still
+// checks the target in the closing frame and retains any new outside focus.
+fn return_target(view: &RuneView, anchor: u64) -> Option<u64> {
+    let scene = &view.scene;
+    let trigger = scene.node(anchor)?;
+    if !transparent(view, trigger) {
+        return Some(anchor);
+    }
+    let siblings = &scene.node(trigger.parent?)?.children;
+    let at = siblings.iter().position(|&id| id == anchor)?;
+    siblings[at + 1..]
+        .iter()
+        .chain(siblings[..at].iter().rev())
+        .copied()
+        .find(|&id| {
+            scene.same_surface(anchor, id)
+                && scene.input_path(id, id)
+                && scene.node(id).is_some_and(|node| {
+                    super::focusable(node)
+                        && parse_focus_props(&node.attrs).tab_index.unwrap_or(0) >= 0
+                        && !transparent(view, node)
+                })
+        })
+}
+
 fn behavior(
     view: &RuneView,
     node: &SceneNode,
@@ -240,7 +299,10 @@ fn behavior(
     spec: &OverlaySpec,
     anchor: Option<u64>,
 ) -> El {
-    if !spec.open {
+    // A fading popover can outlive its last visible frame. Retire its Tab
+    // stops and Escape handler together, but keep a modal's background trap.
+    let modal = is_modal(spec);
+    if !spec.open || (!modal && transparent(view, node)) {
         return el.inert();
     }
     let id = node.id;
@@ -251,6 +313,11 @@ fn behavior(
             dismiss_overlay(view, id);
         }
     };
+    // Passive content needs a pointer target too. Keep the panel's own role,
+    // focus policy and handlers while blocking presses on covered controls.
+    if !spec.modal && matches!(spec.scope, OverlayIntent::Popover | OverlayIntent::Tooltip) {
+        el = el.chain_on_background_press(|_: &mut RuneView| {});
+    }
     el = match spec.scope {
         OverlayIntent::Menu => {
             let role = if node.attrs.get("role").is_some_and(|r| r == "listbox") {
@@ -270,15 +337,14 @@ fn behavior(
         _ if node.attrs.get("role").is_some_and(|r| r == "alertdialog") => el.role("alertdialog"),
         _ => el.role("dialog"),
     };
-    let modal = is_modal(spec);
     // An informational toast has no close listener. Installing a no-op Escape
     // handler would swallow dismissal of an underlying interactive popover.
     if !view.scene.has_listener(id, "dismiss") {
         return if modal { el.modal_trap() } else { el };
     }
     if parse_focus_props(&node.attrs).restore_focus != Some(false) {
-        if let Some(anchor) = anchor {
-            el = el.focus_return(super::focus_key(view, anchor));
+        if let Some(target) = anchor.and_then(|id| return_target(view, id)) {
+            el = el.focus_return(super::focus_key(view, target));
         }
     }
     if modal && spec.dismiss_on_escape {

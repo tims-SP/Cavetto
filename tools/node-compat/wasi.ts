@@ -58,6 +58,46 @@ function fileStat(view: DataView, file: number, out: number) {
   return 0;
 }
 
+type Preopen = {name: Uint8Array; path: string; dev?: string; ino?: string};
+type Entry = {
+  name: string; nameBytes?: string; file: boolean; directory: boolean; symlink: boolean; socket: boolean;
+};
+
+// Use the nonrecursive, budgeted host listing in provider order. No cached
+// names survive a rights reduction, host revocation or descriptor replacement.
+function readDirectory(view: DataView, dir: Preopen, ptr: number, size: number, cookie: bigint, out: number) {
+  const matches = () => {
+    const stat = taskSync("fs.stat",[dir.path,true]);
+    return stat.directory && stat.dev === dir.dev && stat.ino === dir.ino;
+  };
+  if (!matches()) return BADF;
+  if (!dir.dev || !dir.ino) return NOSYS;
+  const entries: Entry[] = taskSync("fs.readdir",[dir.path,false]);
+  if (!matches()) return BADF;
+  let used = 0;
+  for (let i = Number(BigInt.asUintN(64,cookie)); i < entries.length && used < size; i++) {
+    // uvwasi counts an incomplete header without modifying its bytes.
+    if (size - used < 24) {
+      used = size;
+      break;
+    }
+    const entry = entries[i]!;
+    const name = entry.nameBytes ? Buffer.from(entry.nameBytes,"base64") : encoder.encode(entry.name);
+    const type = entry.file ? 4 : entry.directory ? 3 : entry.symlink ? 7 : entry.socket ? 6 : 0;
+    const pos = ptr + used;
+    view.setBigUint64(pos,BigInt(i + 1),true);
+    view.setBigUint64(pos + 8,0n,true);
+    view.setUint32(pos + 16,name.length,true);
+    view.setUint8(pos + 20,type);
+    used += 24;
+    const count = Math.min(size - used,name.length);
+    new Uint8Array(view.buffer,ptr + used,count).set(name.subarray(0,count));
+    used += count;
+  }
+  view.setUint32(out,used,true);
+  return 0;
+}
+
 export class WASI {
   readonly wasiImport: Record<string,Import> = Object.create(null);
   readonly #namespace: string;
@@ -88,15 +128,22 @@ export class WASI {
     const environ = strings(Object.entries(env).filter(([,v])=>v !== undefined).map(([k,v])=>k+"="+v));
     const fs = process.getBuiltinModule("fs");
     const files = new Map([[0,stdin],[1,stdout],[2,stderr]]);
-    const dirs = new Map<number,Uint8Array>();
+    const dirs = new Map<number,Preopen>();
     for (const [name,path] of Object.entries(preopens)) {
       try {
-        if (!fs.statSync(String(path)).isDirectory()) throw Object.assign(new Error(),{code:"ENOTDIR"});
+        const source = String(path);
+        const stat = fs.statSync(source,{bigint:true});
+        if (!stat.isDirectory()) throw Object.assign(new Error(),{code:"ENOTDIR"});
+        // Keep a virtual absolute path across chdir and verify its identity
+        // before and after listing. The provider has no directory handles.
+        dirs.set(3 + dirs.size,{
+          name:encoder.encode(name), path:fs.realpathSync.native(source),
+          dev:stat.dev?.toString(), ino:stat.ino?.toString(),
+        });
       } catch (error) {
         const code = "UVWASI_" + ((error as NodeJS.ErrnoException).code ?? "EIO");
         throw Object.assign(new Error(code + ", uvwasi_init"), {code,syscall:"uvwasi_init"});
       }
-      dirs.set(3 + dirs.size, encoder.encode(name));
     }
 
     const required: Readonly<Record<string, bigint>> = {
@@ -233,14 +280,14 @@ export class WASI {
         return 0;
       },
       fd_prestat_get(view,fd,ptr) {
-        const name = dirs.get(fd);
+        const name = dirs.get(fd)?.name;
         if (!name) return BADF;
         view.setUint32(ptr,0,true);
         view.setUint32(ptr+4,name.length,true);
         return 0;
       },
       fd_prestat_dir_name(view,fd,ptr,len) {
-        const name = dirs.get(fd);
+        const name = dirs.get(fd)?.name;
         if (!name) return BADF;
         if (len < name.length) return 37;
         new Uint8Array(view.buffer,ptr,name.length).set(name);
@@ -291,12 +338,11 @@ export class WASI {
       sched_yield: ()=>0,
     };
     const pending = [
-      "fd_readdir",
       "path_create_directory","path_filestat_get",
       "path_filestat_set_times","path_link","path_open","path_readlink","path_remove_directory","path_rename",
       "path_symlink","path_unlink_file","poll_oneoff","proc_raise","sock_accept","sock_recv","sock_send","sock_shutdown",
     ];
-    for (const name of [...Object.keys(calls),"fd_fdstat_set_rights","fd_seek","fd_allocate","fd_advise","fd_filestat_set_times",...pending]) {
+    for (const name of [...Object.keys(calls),"fd_readdir","fd_fdstat_set_rights","fd_seek","fd_allocate","fd_advise","fd_filestat_set_times",...pending]) {
       this.wasiImport[name] = (...args) => {
         if (!this.#memory) {
           throw Object.assign(new Error("wasi.start() has not been called"), {code:"ERR_WASI_NOT_STARTED"});
@@ -305,6 +351,16 @@ export class WASI {
           const view = new DataView(this.#memory.buffer);
           const u32 = (n:number|bigint|undefined)=>Number(n)>>>0;
           const fd = u32(args[0]);
+          if (name === "fd_readdir") {
+            const ptr = u32(args[1]), size = u32(args[2]), cookie = args[3], out = u32(args[4]);
+            if (typeof cookie !== "bigint") return INVAL;
+            if (ptr >= view.byteLength || ptr + size > view.byteLength || out + 4 > view.byteLength) return OVERFLOW;
+            const current = rights(fd);
+            if (!current) return BADF;
+            if (!(current.base & (1n << 14n))) return NOTCAPABLE;
+            const dir = dirs.get(fd);
+            return dir ? readDirectory(view,dir,ptr,size,cookie,out) : BADF;
+          }
           if (name === "fd_fdstat_set_rights") return setRights(fd,args[1],args[2]);
           const need = required[name];
           if (need !== undefined) {

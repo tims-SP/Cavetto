@@ -1,5 +1,23 @@
 export type LeaseRole = "observer" | "controller" | "owner";
 
+/** Read-only cursor; sequence remains decimal text for the full u64 watermark. */
+export interface MotionWatchCursor {
+  generationId: string;
+  sequence: string;
+  trackId: string | null;
+  stateDigest: string;
+}
+
+export interface MotionCompareOptions {
+  trackId?: string;
+}
+
+export interface MotionWatchOptions {
+  trackId?: string;
+  after?: MotionWatchCursor;
+  limit?: number;
+}
+
 export interface RuntimeResponse<T = unknown> {
   ok: boolean;
   summary?: string;
@@ -136,14 +154,17 @@ export declare class CavettoTestSdkClient {
   capList(): Promise<RuntimeResponse>;
   capInvoke(capabilityId: string, action?: string, args?: Record<string, unknown>): Promise<RuntimeResponse>;
   inspectCatalog(): Promise<RuntimeResponse>;
-  inspectExpand(handleId: string): Promise<RuntimeResponse>;
+  /** Expand a current-generation handle; defaults offset=0, limit=50 (Runtime clamps limit to 1..100). */
+  inspectExpand(handleId: string, page?: { offset?: number; limit?: number }): Promise<RuntimeResponse>;
   grantCapability(capabilityId: string, scope?: Record<string, unknown>): Promise<RuntimeResponse>;
   runMatchedBenchmark(steps?: number): Promise<RuntimeResponse<MatchedBenchResult>>;
   clockSetMode(mode?: string): Promise<RuntimeResponse>;
   clockReset(startUs?: number, mode?: string): Promise<RuntimeResponse>;
   clockAdvance(deltaMs?: number): Promise<RuntimeResponse>;
   clockStepFrame(dtMs?: number | null): Promise<RuntimeResponse>;
+  motionWatch(options?: MotionWatchOptions): Promise<RuntimeResponse>;
   motionSnapshot(filter?: Record<string, unknown>): Promise<RuntimeResponse>;
+  motionCompare(baseline: RuntimeResponse | Record<string, unknown>, options?: MotionCompareOptions): Promise<RuntimeResponse>;
   motionGraph(): Promise<RuntimeResponse>;
   motionTrace(limit?: number): Promise<RuntimeResponse>;
   motionEvaluate(spec: Record<string, unknown>): Promise<RuntimeResponse>;

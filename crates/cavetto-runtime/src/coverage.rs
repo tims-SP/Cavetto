@@ -92,6 +92,52 @@ impl CoverageLedger {
         format!("cov-{}", &format!("{:x}", h.finalize())[..20])
     }
 
+    fn qualify_test_profile(run_profile: &Value, target_profile: &str) -> Result<(), String> {
+        let mut parts = target_profile.splitn(3, '-');
+        let platform = parts.next().unwrap_or_default();
+        if !matches!(
+            platform.to_ascii_lowercase().as_str(),
+            "linux" | "windows" | "macos" | "android" | "ios" | "web"
+        ) {
+            // Keep existing opaque labels such as "spidermonkey" usable.
+            if let Some(os) = run_profile.get("os").and_then(Value::as_str) {
+                let label = target_profile.to_ascii_lowercase();
+                if ["windows", "macos", "linux"]
+                    .iter()
+                    .any(|platform| label.contains(*platform) && *platform != os)
+                {
+                    return Err(format!(
+                        "target_profile '{target_profile}' mismatches test run target OS '{os}'"
+                    ));
+                }
+            }
+            return Ok(());
+        }
+
+        let dimensions: [(&str, Option<&str>, &[&str]); 3] = [
+            ("OS", Some(platform), &["os"]),
+            ("framework", parts.next(), &["framework"]),
+            ("environment", parts.next(), &["buildProfile", "build_profile", "environment"]),
+        ];
+        for (dimension, expected, keys) in dimensions {
+            let Some(expected) = expected else { continue };
+            let mut values = keys.iter().filter_map(|key| run_profile.get(key)).peekable();
+            if expected.is_empty() || values.peek().is_none() {
+                return Err(format!(
+                    "target_profile '{target_profile}' requires test run {dimension} evidence"
+                ));
+            }
+            if let Some(actual) = values.find(|value| {
+                !value.as_str().is_some_and(|value| value.eq_ignore_ascii_case(expected))
+            }) {
+                return Err(format!(
+                    "target_profile '{target_profile}' mismatches test run {dimension} {actual}"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn qualify_ref(
         &self,
         ctx: &ExecutionContext,
@@ -160,17 +206,7 @@ impl CoverageLedger {
                     detail.run.status
                 ));
             }
-            if let Some(run_os) = detail.run.target_profile.get("os").and_then(Value::as_str) {
-                let prof_lower = target_profile.to_ascii_lowercase();
-                if (prof_lower.contains("windows") && run_os != "windows")
-                    || (prof_lower.contains("macos") && run_os != "macos")
-                    || (prof_lower.contains("linux") && run_os != "linux")
-                {
-                    return Err(format!(
-                        "target_profile '{target_profile}' mismatches test run target OS '{run_os}'"
-                    ));
-                }
-            }
+            Self::qualify_test_profile(&detail.run.target_profile, target_profile)?;
             return Ok(true);
         }
         if let Some(rec_id) = trimmed.strip_prefix("rec://") {
@@ -431,5 +467,75 @@ impl CoverageLedger {
             "match_count": items.len(),
             "items": items,
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_run_evidence_requires_matching_coverage_dimensions() {
+        let (_dir, rt) = crate::tests::make_runtime(true);
+        let call = |method: &str, params: Value| {
+            let reply = rt.handle_request(crate::RuntimeRequest {
+                request_id: String::new(),
+                principal_id: "coverage-test".into(),
+                lease_epoch: None,
+                method: method.into(),
+                params,
+            });
+            assert_eq!(reply["ok"], true, "{method}: {reply}");
+            reply["data"].clone()
+        };
+        call("session.lease.acquire", json!({"role":"controller"}));
+        let start = call("test.start", json!({
+            "testName":"coverage dimensions",
+            "targetProfile":{"os":"linux","framework":"solid","buildProfile":"debug"}
+        }));
+        let run_id = start["run"]["run_id"].as_str().unwrap();
+        call("test.finish", json!({"runId":run_id,"passed":true}));
+        let evidence = format!("test://{run_id}");
+        for (target, mismatch) in [
+            ("linux-solid-debug", None),
+            ("windows-solid-debug", Some("OS")),
+            ("linux-react-debug", Some("framework")),
+            ("linux-solid-release", Some("environment")),
+        ] {
+            let result = call("coverage.record", json!({
+                "featureId":"FTR-TST-007","behaviorId":"dimension match",
+                "targetProfile":target,"state":"evidenced","evidenceRefs":[&evidence]
+            }));
+            let entry = &result["coverage"];
+            if let Some(dimension) = mismatch {
+                assert_eq!(entry["state"], "inconclusive");
+                assert!(entry["metadata"]["qualificationErrors"][0].as_str().unwrap().contains(dimension));
+            } else {
+                assert_eq!(entry["state"], "evidenced");
+            }
+        }
+        let feature = json!({"featureId":"FTR-TST-007"});
+        let report = call("coverage.report", feature.clone());
+        assert_eq!(report["total_items"], 4);
+        assert_eq!(report["evidenced_items"], 1);
+        let gaps = call("coverage.gaps", feature);
+        let targets: std::collections::BTreeSet<_> = gaps["gaps"].as_array().unwrap()
+            .iter().map(|gap| gap["target_profile"].as_str().unwrap()).collect();
+        assert_eq!(targets, ["windows-solid-debug", "linux-react-debug", "linux-solid-release"].into());
+    }
+
+    #[test]
+    fn partial_profiles_do_not_prove_missing_dimensions() {
+        let os_only = json!({"os":"linux"});
+        assert!(CoverageLedger::qualify_test_profile(&os_only, "linux").is_ok());
+        assert!(CoverageLedger::qualify_test_profile(&os_only, "spidermonkey").is_ok());
+        assert!(CoverageLedger::qualify_test_profile(&os_only, "linux-solid-debug")
+            .unwrap_err().contains("framework"));
+        let without_environment = json!({"os":"linux","framework":"solid"});
+        assert!(CoverageLedger::qualify_test_profile(&without_environment, "linux-solid").is_ok());
+        assert!(CoverageLedger::qualify_test_profile(&without_environment, "linux-solid-debug")
+            .unwrap_err().contains("environment"));
+        let conflict = json!({"os":"linux","framework":"solid","buildProfile":"debug","environment":"release"});
+        assert!(CoverageLedger::qualify_test_profile(&conflict, "linux-solid-debug").is_err());
     }
 }

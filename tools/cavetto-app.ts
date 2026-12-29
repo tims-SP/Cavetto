@@ -19,11 +19,13 @@ interface AppConfig {
   readonly name: string;
   readonly version: number;
   readonly permissions: readonly string[];
+  readonly resourceReview?: { readonly version: 1 };
 }
 
 function validateConfig(value: unknown): AppConfig {
-  if (!value || typeof value !== "object" || Object.keys(value).sort().join() !== "id,name,permissions,version") {
-    throw new Error("cavetto.json must contain exactly id, name, version and permissions");
+  if (!value || typeof value !== "object" || Array.isArray(value)
+    || Object.keys(value).some(key => !["id", "name", "version", "permissions", "resourceReview"].includes(key))) {
+    throw new Error("cavetto.json requires id, name, version and permissions, with optional resourceReview");
   }
   if (!("id" in value) || typeof value.id !== "string" || value.id.length > 128
     || value.id.split(".").length < 2
@@ -49,7 +51,14 @@ function validateConfig(value: unknown): AppConfig {
         && permission !== "clipboard")) {
     throw new Error('Expected unique permissions from "storage.app", "file.picker", "notifications" and "clipboard"');
   }
-  return { id: value.id, name: value.name, version: value.version, permissions: value.permissions };
+  const config = { id: value.id, name: value.name, version: value.version, permissions: value.permissions };
+  if (!("resourceReview" in value)) return config;
+  const review = value.resourceReview;
+  if (!review || typeof review !== "object" || Array.isArray(review)
+    || Object.keys(review).length !== 1 || !("version" in review) || review.version !== 1) {
+    throw new Error("Expected resourceReview to contain only version: 1");
+  }
+  return { ...config, resourceReview: { version: 1 } };
 }
 
 function json(value: unknown): string {

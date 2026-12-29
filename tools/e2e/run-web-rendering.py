@@ -13,7 +13,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from PIL import Image
 from playwright.sync_api import sync_playwright
@@ -24,6 +24,7 @@ from project_sdk import require, sha256, until
 
 suite = importlib.import_module("run-uikit-cli-suite")
 running = importlib.import_module("run-foundation-cli").running
+field_contrast = importlib.import_module("run-native-project").field_contrast
 
 EFFECTS = ("crisp-sibling", "content-blur-auto", "backdrop-stage", "opacity-group", "transform-stage")
 
@@ -185,6 +186,67 @@ def measure_slider(page, ready, args, report):
         require(before.crop(region).tobytes() != after.crop(region).tobytes(), f"Slider {name} did not change")
 
 
+def target_sample(page, args, report, step):
+    target = page.get_by_label("Target", exact=True)
+    selected = target.locator("option:checked")
+    selected.wait_for(state="attached")
+    path = args.out / f"target-{step}.png"
+    target.screenshot(path=path, scale="device")
+    scale = page.evaluate("devicePixelRatio")
+    with Image.open(path) as image:
+        width, height = image.size
+    # Reuse the glyph sampler's 6x4 inset and 20-pixel noise floor. Keep the
+    # native arrow out even on WebKit, where it alone can give a false pass.
+    bounds = (0, 0, width - 20 * scale, height)
+    contrast = field_contrast(path, bounds)
+    sample = {"bundle": target.input_value(), "label": selected.text_content(),
+              "contrast": contrast, "scale": scale, "pixels": [width, height]}
+    report.setdefault("targets", {})[step] = sample
+    require(scale == (args.hud_targets or 1), "Unexpected device scale")
+    require(contrast >= 4.5, f"{step} Target text contrast {contrast:.2f}:1 below 4.5:1")
+    return sample
+
+
+def measure_targets(page, ready, args, report):
+    showcase = "/dist/uikit-showcase.debug.js"
+    settings = "/dist/settings-solid.debug.js"
+    target = page.get_by_label("Target", exact=True)
+
+    def observe(step, bundle, root):
+        # During navigation the bridge can still describe the previous page.
+        page.locator("#cavetto-preview-hud:not([inert])").wait_for(timeout=120000)
+        until(lambda: frame(page), "interactive Worker frame", timeout=120)
+        node = suite.wait_bounds(str(args.cli), ready, root, timeout=25)
+        if not page.locator("#cavetto-hud-panel").is_visible():
+            page.locator("#cavetto-hud-pill").click()
+        sample = target_sample(page, args, report, step)
+        sample.update(root=root, revision=node["observedRevision"],
+                      generation=page.locator("#cavetto-hud-gen").inner_text())
+        label = "UIKit Showcase" if bundle == showcase else "Settings Solid"
+        require(sample["bundle"] == bundle and sample["label"].startswith(label),
+                f"{step} Target does not match the rendered app")
+        return sample["generation"]
+
+    def switch(key, bundle):
+        target.press(key)
+        page.wait_for_url(lambda url: parse_qs(urlsplit(url).query).get("bundle") == [bundle],
+                          wait_until="domcontentloaded")
+
+    observe("initial", showcase, "uikit-showcase-root")
+    switch("ArrowDown", settings)
+    before = observe("switched", settings, "settings-app")
+    opened = page.evaluate("performance.timeOrigin")
+    with page.expect_response("**/bridge/reload", timeout=40000) as reload_response:
+        page.locator("#cavetto-hud-reload").click()
+    require(reload_response.value.json()["ok"], "HUD hot reload rejected")
+    after = observe("reloaded", settings, "settings-app")
+    require(page.evaluate("performance.timeOrigin") == opened, "Hot reload replaced the page")
+    require(after == f"gen-{int(before.removeprefix('gen-')) + 1}", "Expected next generation")
+    switch("ArrowUp", showcase)
+    observe("returned", showcase, "uikit-showcase-root")
+    report["result"] = "hud_targets_verified"
+
+
 def measure(page, ready, args, report):
     def bounds(name):
         return suite.wait_bounds(str(args.cli), ready, name, timeout=25)["bounds"]
@@ -228,6 +290,7 @@ def measure(page, ready, args, report):
         require(note.is_visible() and "WebGPU is unavailable" in info, "Missing fallback notice")
     report["hud"] = {"renderer": hud, "note": info}
     page.screenshot(path=args.out / "hud.png")
+    target_sample(page, args, report, "compositor")
     if path["omitted_content_blurs"]:
         require(sample["renderer"] == path["renderer"] == "cpu"
                 and not stats["drawn_content_blur_nodes"], "Inconsistent content blur reporting")
@@ -273,6 +336,9 @@ def check(args):
              Path("pkg/cavetto_rune_web_host.js"), *sorted(Path("pkg").glob("Inter-*.ttf")),
              *sorted(Path("pkg/snippets").rglob("*.js"))]
     mode = "legacy_wheel_rejection" if args.verify_legacy_wheel_rejection else "default"
+    if args.hud_targets:
+        mode = "hud_targets"
+        files.extend([Path("dist/settings-solid.debug.js"), Path("dist/settings-solid.debug.js.manifest.json")])
     report = {"requested": mode, "inputs": {
         str(f) if "snippets" in f.parts else f.name: sha256(f) for f in files}}
     with tempfile.TemporaryDirectory(prefix="cavetto-web-effects-") as home, ExitStack() as stack:
@@ -295,10 +361,13 @@ def check(args):
         stack.callback(browser.close)
         report["engine"] = args.browser
         report["browser"] = browser.version
-        page = browser.new_page(viewport={"width": 1280, "height": 1000}, device_scale_factor=1)
+        page = browser.new_page(viewport={"width": 1280, "height": 1000}, device_scale_factor=args.hud_targets or 1)
         page.goto(url, wait_until="domcontentloaded", timeout=90000)
         try:
-            measure(page, ready, args, report)
+            if args.hud_targets:
+                measure_targets(page, ready, args, report)
+            else:
+                measure(page, ready, args, report)
         finally:
             report.setdefault("result", "verification_failed")
             report["captures"] = {p.name: sha256(p) for p in sorted(args.out.glob("*.png"))}
@@ -314,8 +383,12 @@ if __name__ == "__main__":
     parser.add_argument("--browser", choices=("chromium", "firefox", "webkit"), default="chromium")
     parser.add_argument("--executable")
     parser.add_argument("--out", type=Path, required=True, help="A fresh output directory")
-    parser.add_argument("--verify-legacy-wheel-rejection", action="store_true",
-                        help="Use only with a legacy page or binding. Require explicit wheel rejection, consistent effects and working clicks.")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--hud-targets", type=int, choices=(1, 2),
+                       help="Check keyboard switching and hot reload at this DPR "
+                            "with UI Kit and Settings Solid debug bundles")
+    modes.add_argument("--verify-legacy-wheel-rejection", action="store_true",
+                       help="Use only with a legacy page or binding. Require explicit wheel rejection, consistent effects and working clicks.")
     if not __debug__:
         parser.error("Python optimizations disable the pixel assertions")
     args = parser.parse_args()
@@ -324,4 +397,6 @@ if __name__ == "__main__":
     outcome = check(args)
     print(outcome)
     expected = "legacy_wheel_rejection_verified" if args.verify_legacy_wheel_rejection else "effects_verified"
+    if args.hud_targets:
+        expected = "hud_targets_verified"
     raise SystemExit(0 if outcome == expected else 1)

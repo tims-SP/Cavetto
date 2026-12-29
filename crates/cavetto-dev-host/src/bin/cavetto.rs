@@ -97,14 +97,19 @@ fn profile_dir(choice: Option<PathBuf>) -> Result<PathBuf> {
     })
 }
 
+#[cfg(target_os = "linux")]
+fn configured(name: &str) -> bool {
+    env::var_os(name).is_some_and(|value| !value.is_empty())
+}
+
 fn run(args: Args) -> Result<()> {
     #[cfg(target_os = "linux")]
     // A compositor may have connected the client already. In that case
     // libwayland consumes WAYLAND_SOCKET and neither display name is needed.
     if !args.check
         && !["WAYLAND_SOCKET", "WAYLAND_DISPLAY", "DISPLAY"]
-            .iter()
-            .any(|name| env::var_os(name).is_some_and(|value| !value.is_empty()))
+            .into_iter()
+            .any(configured)
     {
         bail!("A running Wayland or X11 session is required");
     }
@@ -118,7 +123,7 @@ fn run(args: Args) -> Result<()> {
     if let Some(id) = args.app {
         let root = profile_dir(args.data_dir)?;
         let mut core = Core::open_apps(&root)?;
-        if let Some(digest) = args.expect_digest {
+        if let Some(digest) = args.expect_digest.as_deref() {
             // Check before marking a launch trial under this same lease.
             if core.trusted_app_info(&id)?.digest != digest {
                 bail!("The installed app changed. Refresh the app list before opening it.");
@@ -135,7 +140,13 @@ fn run(args: Args) -> Result<()> {
             .join("host");
         let app = Arc::new(core.begin_trusted_app(&id)?);
         let candidate = app.needs_confirmation.then_some(app.info.version);
-        let result = open_installed(core, app, &cache, args.runtime_policy);
+        let result = open_installed(
+            core,
+            app,
+            &cache,
+            args.runtime_policy,
+            args.expect_digest.is_some(),
+        );
         return match candidate {
             Some(version) => result.with_context(|| trial::failure(&root, &id, version)),
             None => result,
@@ -173,6 +184,7 @@ fn open_installed(
     app: Arc<InstalledApp>,
     cache: &Path,
     limits: Option<LaunchLimits>,
+    checked_archive_pin: bool,
 ) -> Result<()> {
     // A confirmed application now owns its own VM lease. Release the
     // profile transaction before starting any publisher-supplied code.
@@ -185,6 +197,11 @@ fn open_installed(
     )
     .map_err(anyhow::Error::msg)
     .context("Could not open the installed application")?;
+    if checked_archive_pin {
+        if let Some(launch) = init.lifetime.signed_launch() {
+            cavetto_dev_host::desktop::managed::serve_signed_launch(launch, &app);
+        }
+    }
     let title = format!("{} — Cavetto", app.info.name);
     if let Some(core) = trial {
         return trial::launch(init, title, core, app);
@@ -195,7 +212,18 @@ fn open_installed(
 }
 
 fn show(init: HostRuntimeInit, title: String) -> Result<()> {
-    init.ui_backend
+    // Xlib calls exit(1) on a broken connection, bypassing stack destructors.
+    // On glibc the main thread's TLS destructors run before atexit shuts down
+    // SpiderMonkey. Let the existing lifetime close the queue and join the VM.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    thread_local! {
+        static WINDOW_LIFETIME: std::cell::Cell<Option<cavetto_dev_host::HostLifetime>> =
+            const { std::cell::Cell::new(None) };
+    }
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    WINDOW_LIFETIME.set(Some(init.lifetime));
+    let result = init
+        .ui_backend
         .run_window(
             UiWindowSpec {
                 title,
@@ -207,7 +235,10 @@ fn show(init: HostRuntimeInit, title: String) -> Result<()> {
             Arc::new(init.js_tx),
             init.wake_rx,
         )
-        .map_err(|error| window_error(error, init.shared.0.lock().frame_seq))
+        .map_err(|error| window_error(error, init.shared.0.lock().frame_seq));
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    drop(WINDOW_LIFETIME.take());
+    result
 }
 
 // A compositor may disconnect long after a successful launch. Only the
@@ -215,7 +246,7 @@ fn show(init: HostRuntimeInit, title: String) -> Result<()> {
 // scene alone never changes a startup error into a session interruption.
 fn window_error(reason: String, drawn_frames: u64) -> anyhow::Error {
     anyhow::Error::msg(reason).context(if drawn_frames == 0 {
-        "Could not open the application window"
+        "Could not open the application window. Check your graphical session and reopen Cavetto"
     } else {
         "The application window closed unexpectedly"
     })
@@ -234,7 +265,11 @@ fn report_error(error: &anyhow::Error, interactive: bool) {
     #[cfg(target_os = "linux")]
     if interactive {
         use std::{io::IsTerminal, process::Command};
-        if std::io::stderr().is_terminal() {
+        // An inherited Wayland connection belongs to this process. A separate
+        // dialog needs its own named display, even if the host had a socket.
+        if std::io::stderr().is_terminal()
+            || !(configured("DISPLAY") || configured("WAYLAND_DISPLAY"))
+        {
             return;
         }
         let text: String = dialog_text(error)
@@ -246,7 +281,7 @@ fn report_error(error: &anyhow::Error, interactive: bool) {
             let mut cmd = Command::new("/usr/bin/zenity");
             cmd.args(["--error", "--no-markup", "--title=Cavetto", "--text", &text]);
             cmd
-        } else if env::var_os("DISPLAY").is_some() && Path::new("/usr/bin/xmessage").is_file() {
+        } else if configured("DISPLAY") && Path::new("/usr/bin/xmessage").is_file() {
             let mut cmd = Command::new("/usr/bin/xmessage");
             cmd.args(["-center", "-title", "Cavetto", "-buttons", "Close:0", &text]);
             cmd
@@ -282,7 +317,7 @@ mod tests {
         let startup = window_error("No display".into(), 0);
         assert_eq!(
             format!("{startup:#}"),
-            "Could not open the application window: No display"
+            "Could not open the application window. Check your graphical session and reopen Cavetto: No display"
         );
         for frames in [1, 1536] {
             let disconnected = window_error("Broken pipe".into(), frames);

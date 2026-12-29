@@ -1,5 +1,7 @@
 //! Spec: docs/specs/rune-backend.md. Shared checks for trusted desktop
 //! actions in the packaged workspace and the standalone installer.
+pub mod managed;
+
 use crate::SharedHostState;
 use cavetto_scene_mutation::{
     contract::{EventPhase, HostEvent},
@@ -87,14 +89,19 @@ pub(crate) fn hits_painted_target(host: &SharedHostState, event: &HostEvent) -> 
 /// # Errors
 /// The executable path or a child process may be unavailable.
 pub fn launch_app(root: &Path, id: &str, digest: &str) -> io::Result<Child> {
-    Command::new(std::env::current_exe()?)
+    app_command(root, id, digest)?.spawn()
+}
+
+fn app_command(root: &Path, id: &str, digest: &str) -> io::Result<Command> {
+    let mut command = Command::new(std::env::current_exe()?);
+    command
         .arg("--data-dir")
         .arg(root)
         .arg("--app")
         .arg(id)
         .arg("--expect-digest")
-        .arg(digest)
-        .spawn()
+        .arg(digest);
+    Ok(command)
 }
 
 #[cfg(test)]

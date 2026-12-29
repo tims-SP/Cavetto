@@ -70,8 +70,14 @@ function showStep() {
   if (!entry) return;
   const { step, frame } = entry;
   sequence.textContent = `Step ${step} of ${trace.recording.count}`;
-  previous.disabled = step === trace.first;
-  next.disabled = step === Number(seek.max);
+  const atStart = step === trace.first;
+  const atEnd = step === Number(seek.max);
+  // Disabling the focused button would drop keyboard navigation to the page.
+  if ((atStart && document.activeElement === previous) || (atEnd && document.activeElement === next)) {
+    seek.focus({ preventScroll: true });
+  }
+  previous.disabled = atStart;
+  next.disabled = atEnd;
   details(evidence, {
     Time: entry.time, Family: entry.family, Action: entry.action,
     Actor: entry.actor, "Scene (expected)": entry.scene, Policy: entry.policy,
@@ -133,6 +139,7 @@ async function openRecording(file) {
     showStep();
     intro.hidden = true;
     viewer.hidden = false;
+    if (!seek.disabled && document.activeElement === fileInput) seek.focus();
   } catch (error) {
     if (signal.aborted) return;
     statusLine.classList.add("error");

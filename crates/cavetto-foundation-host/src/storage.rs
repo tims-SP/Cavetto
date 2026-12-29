@@ -140,9 +140,18 @@ pub(super) fn read_index(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>>
 }
 
 pub fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
+    write_private_checked(path, data, || Ok(()))
+}
+
+pub(super) fn write_private_checked(
+    path: &Path,
+    data: &[u8],
+    check: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
     let mut tmp = NamedTempFile::new_in(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
     tmp.write_all(data)?;
     tmp.as_file().sync_all()?;
+    check()?;
     tmp.persist(path)?;
     #[cfg(unix)]
     File::open(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?.sync_all()?;

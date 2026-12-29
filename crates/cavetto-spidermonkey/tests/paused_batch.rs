@@ -7,8 +7,11 @@ use std::time::Duration;
 
 fn bundle(id: &str) -> Bundle {
     let source = r#"globalThis.__cavettoReceive = x => {
+  if (x === "history") return JSON.stringify(received);
+  received.push(x);
   return JSON.stringify(x + 1);
 };
+const received = [];
 cavettoEmit(JSON.stringify([["create",1,"fragment","",""]]));
 "#;
     let manifest = json!({
@@ -73,9 +76,20 @@ fn host_submits_new_messages_after_another_target_has_stopped() {
         assert_eq!(next.unwrap(), json!(12));
         assert_eq!(pending.join().unwrap().unwrap(), json!(8));
     });
+    // Check both original workers before reload can erase a duplicate delivery.
+    assert!(!debug.is_paused());
+    assert!(!debug.take_expired_pause());
+    assert!(!debug.has_breakpoints());
+    assert_eq!(rt.message(b, &json!(13)).unwrap(), json!(14));
+    assert_eq!(rt.message(a, &json!(15)).unwrap(), json!(16));
+    assert_eq!(rt.message(a, &json!("history")).unwrap(), json!([7, 15]));
+    assert_eq!(rt.message(b, &json!("history")).unwrap(), json!([9, 11, 13]));
     let fresh = rt.reload(b, bundle("board"), &[]).unwrap();
     assert!(rt.message_ports([a, b]).is_err());
     assert_eq!(rt.message(fresh, &json!(13)).unwrap(), json!(14));
+    assert_eq!(rt.message(fresh, &json!("history")).unwrap(), json!([13]));
+    rt.close(fresh).unwrap();
     rt.close(a).unwrap();
     assert!(rt.message_ports([a]).is_err());
+    assert!(rt.app_worker_owners(None).unwrap().is_empty());
 }

@@ -15,6 +15,9 @@ function transfer(action: "read" | "write", text?: string): ClipboardResult<{ te
         if (reply.status === "denied") return { ok: false, code: "DENIED" };
         if (reply.status === "unsupported") return { ok: false, code: "UNSUPPORTED_CAPABILITY" };
         if (reply.status === "invalid") return { ok: false, code: "INVALID_ARGUMENT" };
+      } else if ("error" in reply || "code" in reply || ("ok" in reply && reply.ok !== true)) {
+        // Never return stale text or byte counts from a failed transfer.
+        return { ok: false, code: "UNAVAILABLE" };
       } else if (action === "read" && "text" in reply && typeof reply.text === "string") {
         return { ok: true, text: reply.text };
       } else if (action === "write" && "ok" in reply && reply.ok === true && "bytes" in reply

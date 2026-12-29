@@ -26,7 +26,7 @@ esac
 exec ./cavetto-dev-host --bundle "dist/$bundle.debug.js" --framework solid --profile release
 '''
 WINDOWS = r'''@echo off
-setlocal
+setlocal DisableDelayedExpansion
 set "bundle=settings-solid"
 if "%~1"=="" goto launch
 if /i "%~1"=="solid" goto launch
@@ -42,6 +42,7 @@ echo Usage: %~nx0 [solid^|redux^|uikit] 1>&2
 exit /b 2
 :launch
 "%~dp0cavetto-dev-host.exe" --bundle "%~dp0dist\%bundle%.debug.js" --framework solid --profile release
+exit /b %errorlevel%
 '''
 WEB = '''#!/usr/bin/env python3
 """Run the Linux x86_64 Web Preview bridge on loopback."""

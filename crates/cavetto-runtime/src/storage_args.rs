@@ -3,6 +3,7 @@
 
 use serde::Deserialize;
 use serde_json::Value;
+use std::collections::HashSet;
 
 type Invalid = (&'static str, String, bool);
 
@@ -17,9 +18,32 @@ fn parse<'a, T: Deserialize<'a>>(params: &'a Value) -> Result<T, Invalid> {
     T::deserialize(params).map_err(invalid)
 }
 
-fn nonempty(s: &str) -> Result<(), Invalid> {
-    if s.trim().is_empty() || s.contains('\0') {
-        return Err(invalid("expected a nonempty name or path without NUL"));
+// An omitted RPC params field is null. MCP also forwards its envelope
+// leaseEpoch in the arguments. Neither is a storage selection.
+pub(super) fn no_options(params: &Value, lease_epoch: Option<u64>) -> Result<(), Invalid> {
+    if params.is_null()
+        || params.as_object().is_some_and(|options| {
+            options.iter().all(|(key, value)| {
+                key == "leaseEpoch" && lease_epoch.is_some() && value.as_u64() == lease_epoch
+            })
+        })
+    {
+        return Ok(());
+    }
+    Err(invalid("this storage operation takes no options"))
+}
+
+// Match cavetto-core's package::validate_app, including bundled IDs.
+fn app_id(app: &str) -> Result<(), Invalid> {
+    const MAX_APP_BYTES: usize = 128;
+    if app.is_empty()
+        || app.len() > MAX_APP_BYTES
+        || !app.as_bytes()[0].is_ascii_alphanumeric()
+        || !app
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+    {
+        return Err(invalid("invalid app id"));
     }
     Ok(())
 }
@@ -39,7 +63,7 @@ pub(super) struct Cleanup<'a> {
 pub(super) fn cleanup(params: &Value) -> Result<Cleanup<'_>, Invalid> {
     let options: Cleanup<'_> = parse(params)?;
     if let Some(app) = options.app {
-        nonempty(app)?;
+        app_id(app)?;
     }
     match options.scope {
         "system_caches" | "system" | "all_caches" | "caches" if options.app.is_some() => Err(
@@ -70,13 +94,37 @@ pub(super) struct Export<'a> {
 
 pub(super) fn export(params: &Value) -> Result<Export<'_>, Invalid> {
     let options: Export<'_> = parse(params)?;
-    nonempty(options.dest_dir)?;
+    if options.dest_dir.trim().is_empty() || options.dest_dir.contains('\0') {
+        return Err(invalid("expected a nonempty destination without NUL"));
+    }
     if let Some(paths) = &options.paths {
+        // Home exports publish one file at a time. Reject aliases before
+        // trimming or Path::components could collapse them onto another file.
+        let mut seen = HashSet::new();
         for path in paths {
-            nonempty(path)?;
+            if !valid_home_path(path) {
+                return Err(invalid("expected a relative Cavetto Home file path"));
+            }
+            if !seen.insert(path) {
+                return Err(invalid("duplicate Cavetto Home file path"));
+            }
         }
     }
     Ok(options)
+}
+
+fn valid_home_path(path: &str) -> bool {
+    // Keep the depth bound of cavetto-core::storage::validate_relative_home_path.
+    const MAX_HOME_DEPTH: usize = 6;
+    path == path.trim()
+        && !path.contains('\\')
+        && !path.chars().any(char::is_control)
+        && path.split('/').enumerate().all(|(i, part)| {
+            i < MAX_HOME_DEPTH
+                && !part.trim().is_empty()
+                && !part.starts_with('.')
+                && !matches!(part.as_bytes(), [b'a'..=b'z' | b'A'..=b'Z', b':', ..])
+        })
 }
 
 fn retain() -> &'static str {
@@ -93,7 +141,7 @@ pub(super) struct Uninstall<'a> {
 
 pub(super) fn uninstall(params: &Value) -> Result<Uninstall<'_>, Invalid> {
     let options: Uninstall<'_> = parse(params)?;
-    nonempty(options.app)?;
+    app_id(options.app)?;
     match options.level {
         "retain" | "retain_app_data" | "retain-app-data" | "delete_app_data"
         | "delete-app-data" | "delete" => Ok(options),

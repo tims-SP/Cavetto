@@ -1,0 +1,98 @@
+// Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import { debugBundle } from "./foundation-bundle.js";
+
+const { source, file } = debugBundle("books");
+function openBooks() {
+  const app = vm.createContext({ console, setTimeout, clearTimeout, queueMicrotask, cavettoEmit() {} });
+  vm.runInContext(source, app, { filename: file });
+  const { __cavettoReceive: receive, __cavettoTick: tick, __cavettoDispatchEvent: dispatch } = app;
+  function message(type: string, value?: unknown): unknown {
+    const result: unknown = JSON.parse(receive({ type, value }));
+    tick();
+    return result;
+  }
+  function click(publicId: string) {
+    dispatch({ publicId, eventType: "click" });
+    tick();
+    return message("drain");
+  }
+  return { message, click };
+}
+
+// The Web compatibility test imports the real bytes. Here the host projection
+// deliberately uses non-contiguous indices to catch accidental renumbering.
+function publication(name: string, raw: string, context: string, text: string) {
+  const revision = context.repeat(64);
+  const shelf = { id: raw.repeat(16), name, title: name, revision: raw.repeat(64), context: revision, passages: 1 };
+  const current = { ...shelf, revision, chapter: name, text, position: 0, annotation: { note: "private note" } };
+  return { shelf, current, excerpt: { title: name, chapter: name, text, passage: 1, revision } };
+}
+const a = publication("same.txt", "a", "c", "# A heading");
+const md = publication("same.md", "a", "d", "A heading");
+const b = publication("other.txt", "b", "e", "Other book");
+
+const probe = { title: "", chapter: "", text: "Cavetto Books export probe", revision: "0".repeat(64), passage: "1" };
+const format = "book_export_excerpt";
+type Entry = typeof a.excerpt & { index: number };
+function checkExport(app: ReturnType<typeof openBooks>, entry: Entry) {
+  assert.deepEqual(app.click("book-export"), { action: "books_export", index: entry.index });
+  assert.match(String(app.message(format, probe)), /^Cavetto Books export probe\n/);
+  const { title, chapter, text, revision, passage } = entry;
+  const reply = app.message(format, { title, chapter, text, revision, passage: String(passage) });
+  assert.equal(reply, text + "\n\n— " + title + " · " + chapter + " · passage " + passage + " · SHA-256 " + revision + "\n");
+  assert.equal(app.message("drain"), null);
+  return Buffer.byteLength(String(reply));
+}
+
+const first = { ...a.excerpt, index: 7 };
+const other = { ...b.excerpt, index: 12 };
+const markdown = { ...md.excerpt, index: 23 };
+for (const mismatch of [false, null]) {
+  function snapshot(book: typeof a, rows: Entry[]) {
+    return {
+      shelf: [book === md ? md.shelf : a.shelf, b.shelf], current: book.current,
+      excerpts: rows.map(row => ({ ...row, matchesCurrent: row.revision === book.current.revision ? true : mismatch })),
+    };
+  }
+  const app = openBooks();
+  app.message("state", snapshot(a, [first, other]));
+  checkExport(app, first);
+  app.click("book-excerpt");
+  app.message("state", snapshot(b, [first, other]));
+  checkExport(app, other);
+  app.message("state", snapshot(a, [first, other]));
+  app.click("book-excerpt-next");
+  checkExport(app, other);
+  app.message("state", snapshot(b, [first, other]));
+  app.message("state", snapshot(a, [first, other]));
+  checkExport(app, first);
+  app.message("state", snapshot(md, [first, other]));
+  assert.equal(app.click("book-export"), null);
+  assert.deepEqual(app.click("book-excerpt"), { action: "books_excerpt", revision: md.current.revision, position: 0, index: 2 });
+  app.click("excerpt-pick-0");
+  checkExport(app, first);
+  app.click("book-excerpt-prev");
+  checkExport(app, other);
+  const saved = snapshot(md, [first, other, markdown]);
+  app.message("state", saved);
+  checkExport(app, markdown);
+  const reopened = openBooks();
+  reopened.message("state", JSON.parse(JSON.stringify(snapshot(md, [first, markdown, other]))));
+  checkExport(reopened, markdown);
+  reopened.message("state", snapshot(a, [first, markdown, other]));
+  checkExport(reopened, first);
+  reopened.message("state", { shelf: [], current: null, excerpts: [] });
+  assert.equal(reopened.click("book-export"), null);
+  assert.equal(reopened.message(format, { ...probe, passage: 1, note: "private note" }), null);
+  assert.equal(reopened.message("drain"), null);
+}
+
+const unit = "第一行\r\n第二行 e\u0301 🙂";
+const legacy = { ...first, title: '旧书 "原题" 🙂', chapter: "旧章", revision: "a".repeat(64),
+  text: unit.repeat(Math.floor(512 * 1024 / Buffer.byteLength(unit)) + 1) };
+const library = openBooks();
+library.message("state", { shelf: [], current: null, excerpts: [legacy] });
+assert.equal(checkExport(library, legacy), 524_417);
+console.log("PASS Books export selection, same-byte TXT/MD reload, refusal and 524417-byte Markdown");

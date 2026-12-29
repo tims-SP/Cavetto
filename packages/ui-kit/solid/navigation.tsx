@@ -1,6 +1,7 @@
 import { createMemo, createSignal, createUniqueId, untrack } from "solid-js";
 import { Button } from "./base.jsx";
 import { resolveTheme } from "../tokens.js";
+import { carouselOffset, carouselSnap, readCarouselDrag } from "./carousel-drag";
 
 interface NavigationProps {
   id?: string | undefined;
@@ -108,10 +109,51 @@ export function Carousel(props: CarouselProps) {
     if (index === undefined) return undefined;
     return (state.zh() ? "第 " : "Slide ") + (index + 1) + " / " + state.size() + (state.zh() ? " 项" : "");
   };
+  const dragTarget = createMemo(() => ({
+    id: state.id(),
+    index: state.active(),
+    items: items(),
+    previous: state.destination(-1) !== undefined,
+    next: state.destination(1) !== undefined,
+  }));
+  const [dragging, setDragging] = createSignal<{
+    gesture: string;
+    target: ReturnType<typeof dragTarget>;
+    offset: number;
+  }>();
+  const preview = () => {
+    const drag = dragging();
+    if (!drag || drag.target !== dragTarget() || drag.offset === 0) return;
+    return { translateX: drag.offset };
+  };
+  function drag(event: { value?: unknown; phase?: string }) {
+    if (event.phase === "bubble") return;
+    const sample = readCarouselDrag(event.value);
+    if (!sample) return;
+    const target = dragTarget();
+    if (sample.phase === "start") {
+      setDragging(target.previous || target.next ? { gesture: sample.gesture, target, offset: 0 } : undefined);
+      return;
+    }
+    const pending = dragging();
+    if (!pending || pending.gesture !== sample.gesture || pending.target !== target) return;
+    if (sample.phase === "move") {
+      setDragging({ ...pending, offset: carouselOffset(sample, target.previous, target.next) });
+      return;
+    }
+    setDragging(undefined);
+    if (sample.phase === "end") {
+      const next = carouselSnap(sample, target.previous, target.next);
+      if (next !== undefined) state.move(next);
+    }
+  }
   return (
     <row id={state.id()} name={props.name ?? (state.zh() ? "轮播" : "Carousel")} align="center" gap={8}>
       <Step state={state} options={props} step={-1} names={["Previous slide", "上一项"]} />
-      <panel id={state.id() + "-content"} flex={1} minWidth={0} name={position()}>{content()}</panel>
+      <panel id={state.id() + "-content"} flex={1} minWidth={0} name={position()} clip={true}
+        data-drag-axis={dragTarget().previous || dragTarget().next ? "horizontal" : undefined} onDrag={drag}>
+        <panel minWidth={0} transform2d={preview()}>{content()}</panel>
+      </panel>
       <Step state={state} options={props} step={1} names={["Next slide", "下一项"]} />
     </row>
   );

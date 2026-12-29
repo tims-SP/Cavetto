@@ -21,6 +21,7 @@ impl Pump<'_> {
         let rx = self.rx;
         self.next = (|| {
             let interval = Duration::from_millis(8);
+            let mut last_click = None;
             while !done() {
                 if !debug.is_paused() {
                     std::thread::sleep(Duration::from_millis(1));
@@ -44,6 +45,29 @@ impl Pump<'_> {
                 if rx.is_closed() || !debug.is_paused() {
                     return Ok(Some(command));
                 }
+                // Keep a live invoke in FIFO order for the regular owner.
+                // Parking it outside the pump would block provider input even
+                // after its caller has cancelled the unadmitted request.
+                if let JsCmd::FrameworkInvoke(request) = &command {
+                    while request.pending() {
+                        if done() || !debug.is_paused() || rx.is_closed() {
+                            return Ok(Some(command));
+                        }
+                        std::thread::sleep(interval);
+                    }
+                    js_queue::cancel(command, crate::UiInputPermit::EXPIRED);
+                    continue;
+                }
+                // Preparing a reload requires both borrowed ports back. Parking
+                // it here would stop provider input even after the caller times
+                // out. Reject before preparation and leave the stop intact.
+                if matches!(command, JsCmd::HotReload { .. }) {
+                    js_queue::cancel(
+                        command,
+                        "resume or detach the paused Shell before reloading",
+                    );
+                    continue;
+                }
                 let start = Instant::now();
                 let live = || !rx.is_closed();
                 let mut edit;
@@ -53,15 +77,31 @@ impl Pump<'_> {
                         events,
                         native: true,
                         reply: None,
-                    } if *generation == current
-                        && events.len() == 1
-                        && crate::desktop::matches_visible_click(
-                            &shared.0.lock(),
-                            workspace.scene(),
-                            current,
-                            events,
-                        ) =>
-                    {
+                        ..
+                    } if *generation == current && events.len() == 1 => {
+                        let click = &events[0];
+                        let scene = workspace.scene();
+                        {
+                            let mut state = shared.0.lock();
+                            // A repeat can carry the newly published revision
+                            // before the window has painted it. Never park it
+                            // until detach or replay it on a different frame.
+                            if last_click == Some(click.target_node_id)
+                                && click.event_type == "click"
+                                && click.phase == EventPhase::Target
+                                && click.point.is_some()
+                                && (click.scene_revision < scene.revision()
+                                    || state.painted_scene_rev < scene.revision())
+                            {
+                                state.stale_dispatches += 1;
+                                continue;
+                            }
+                            if !crate::desktop::matches_visible_click(
+                                &state, scene, current, events,
+                            ) {
+                                return Ok(Some(command));
+                            }
+                        }
                         (
                             &events[0],
                             workspace.paused_provider_click(provider, events, live),
@@ -71,7 +111,10 @@ impl Pump<'_> {
                         generation,
                         origin,
                         events,
-                    } if *generation == current && events.len() == 1 => {
+                    } if *generation == current
+                        && events.len() == 1
+                        && events[0].event_type == "input" =>
+                    {
                         // Keep the queued command intact if this field is a barrier.
                         edit = events[0].clone();
                         let scene = workspace.scene();
@@ -96,6 +139,7 @@ impl Pump<'_> {
                     Ok(true) => {}
                 }
 
+                last_click = (event.event_type == "click").then_some(event.target_node_id);
                 if let Some(observer) = observer {
                     if let Err(error) = observer.dispatched(current, event) {
                         shared.0.lock().last_publish_error =
