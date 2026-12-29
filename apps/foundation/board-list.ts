@@ -1,6 +1,7 @@
 // Spec: docs/product/features/FTR-ECO-003-article-save.md (FTR-ECO-003)
 import {boardByteLength, boardEntryKey} from "./board-document.ts";
 import type {BoardDocument, BoardEntry} from "./board-document.ts";
+import {searchKey} from "./search-key.ts";
 
 export const BOARD_PAGE_SIZE = 4;
 const VIEW_BYTES = 64 * 1024;
@@ -29,7 +30,6 @@ const scalar = (value:unknown):value is string => typeof value === "string" && [
   return point !== undefined && (point < 0xd800 || point > 0xdfff);
 });
 function publicId(entry:BoardEntry):string {return entry.kind === "article" ? entry.id : boardEntryKey(entry);}
-function normalized(text:string):string {return text.normalize("NFC").toLowerCase();}
 // Resolve namesakes before filtering or paging. Only collected, readable
 // Reader titles participate. Keep the identifier inside the 38-character row.
 function articleLabels(articles: BoardListContext["articles"]): Map<string, string> {
@@ -152,9 +152,11 @@ export class BoardList {
     }
     const searchTitles=new Map(document.entries.map(entry=>[publicId(entry),entry.kind === "article" ? (labels.get(entry.id) ?? "Article unavailable")
       : (readable === undefined || readable.has(entry.id) ? entry.snapshot.title : "Excerpt unavailable")]));
-    const matching=(query:string)=>hasReadable
-      ? rows.filter(row=>normalized(searchTitles.get(row.id) ?? row.title).includes(normalized(query.trim())))
-      : [];
+    const matching=(query:string)=>{
+      if (!hasReadable) return [];
+      const key=searchKey(query.trim());
+      return rows.filter(row=>searchKey(searchTitles.get(row.id) ?? row.title).includes(key));
+    };
     const previousOffset = this.offset;
     let stale=false;
     let accepted=true;

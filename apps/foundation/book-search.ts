@@ -1,3 +1,5 @@
+import { foldSigma } from "./search-key.ts";
+
 /** Bounded full-publication search. Hosts transport passages; the app owns matching. */
 export interface BookSearchState {
   id: string;
@@ -123,12 +125,6 @@ export function acceptBookChunk(previous: BookSearchState, value: unknown): Book
   const complete = position === chunk.total;
   return {...previous, total:chunk.total as number, next:position, within, matches:[...matches].sort((a, b) => a - b),
     tail:complete ? "" : tail, origins:complete ? [] : origins, pendingMarks:pending, complete};
-}
-
-// A fragment boundary can change Σ to final ς during lowercasing.
-// Unicode CaseFolding.txt maps both forms to σ for caseless comparison.
-function foldSigma(text: string): string {
-  return text.replace(/\u03C2/gu, "\u03C3");
 }
 
 interface MarkRun {
