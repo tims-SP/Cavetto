@@ -521,6 +521,7 @@ def package_devkit(out, stage_web_assets):
         root = work / "cavetto-dev"
         stage_web_assets(Path.cwd(), root)
         stage_devkit_bins(Path(os.environ.get("CARGO_TARGET_DIR") or "target") / "debug", root, arch)
+        build_han.asset(build_han.FONT)
         notices = root / "Linux-notices.txt"
         notices.write_text("Cavetto Linux development host\n", encoding="utf-8")
         append_notices(notices)

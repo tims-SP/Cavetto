@@ -4,9 +4,9 @@ from pathlib import Path
 import tempfile
 
 if __package__:
-    from .package_core import DESKTOP, WEB_ASSETS, copy_required, stage_bundle, stage_web_assets, web_bridge_platform
+    from .package_core import DESKTOP, WEB_ASSETS, copy_required, stage_bundle, stage_linux_han, stage_web_assets, web_bridge_platform
 else:
-    from package_core import DESKTOP, WEB_ASSETS, copy_required, stage_bundle, stage_web_assets, web_bridge_platform
+    from package_core import DESKTOP, WEB_ASSETS, copy_required, stage_bundle, stage_linux_han, stage_web_assets, web_bridge_platform
 
 
 # Only these bundles start independently. Foundation components run together
@@ -84,6 +84,8 @@ def stage(target: str, dest: Path, source: Path = Path(".")) -> None:
         for name in names:
             binary = source / "target/release" / name
             copy_required(binary, root, executable=target != "windows")
+        if target == "linux":
+            stage_linux_han(root)
         if target == "web":
             platform = web_bridge_platform(root / "cavetto-web-bridge")
             filename, text = "serve-web.py", WEB.replace("@PLATFORM@", platform)

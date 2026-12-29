@@ -211,6 +211,19 @@ def web_bridge_platform(bridge: Path) -> str:
         return "Linux"
 
 
+def stage_linux_han(root: Path) -> None:
+    if __package__:
+        from . import build_han
+    else:
+        import build_han
+
+    build_han.asset(build_han.FONT)
+    notice = root / "CavettoHan.LICENSE.txt"
+    copy_required(build_han.asset("OFL.txt"), notice)
+    if hashlib.sha256(notice.read_bytes()).hexdigest() != build_han.OFL:
+        raise ValueError(f"Invalid staged license: {notice}")
+
+
 def stage(root, target):
     if target == "web":
         _require_video(Path("pkg"))
@@ -225,6 +238,8 @@ def stage(root, target):
     copy_required(Path("apps/foundation/welcome.xml"), root / "apps/foundation")
     for app in ("shell", "shell-deck", "feed-reader", "staging-board", "file-manager", "home", "images", "books", "video", "uikit-showcase"):
         stage_bundle(Path("dist"), root / "dist", app, debug=False)
+    if target == "linux":
+        stage_linux_han(root)
     if target == "web":
         stage_web_assets(Path("."), root)
     for motion in ([False, True] if target in DESKTOP else [False]):
