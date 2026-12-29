@@ -47,7 +47,7 @@ export function FilterSummary(props: { id: string; count: number; onClear: () =>
 // never open, remove, pause or replace the item in the adjacent workspace.
 export function WorkList<T>(props: ListProps<T>) {
   const [query, setQuery] = createSignal("");
-  type Selection = { index: number; key: string | undefined };
+  type Selection = { key: string | number };
   const [page, setPage] = createSignal<{ offset: number; owner: Selection }>();
   const matches = createMemo(() => {
     const target = searchKey(query().trim());
@@ -63,13 +63,13 @@ export function WorkList<T>(props: ListProps<T>) {
     return indices;
   });
   const selected = () => props.selected === undefined ? -1 : props.items.indexOf(props.selected);
-  // Host updates may clone every row or replace one without moving its index.
-  // Keep a manual page only for an uninterrupted selection of the same row.
+  // A keyed selection can move when the host refreshes the list. A different
+  // selection retires the manual page even if the original key later returns.
   const selection = createMemo<Selection>(previous => {
     const index = selected();
     const item = props.items[index];
-    const key = item === undefined ? undefined : props.itemKey?.(item);
-    return previous?.index === index && previous.key === key ? previous : { index, key };
+    const key = item === undefined || !props.itemKey ? index : props.itemKey(item);
+    return previous?.key === key ? previous : { key };
   });
   const last = () => Math.max(0, Math.ceil(matches().length / PAGE_SIZE) - 1);
   const offset = createMemo(() => {

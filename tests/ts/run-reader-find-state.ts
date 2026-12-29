@@ -58,7 +58,7 @@ function text(id: number): string {
 const {file, source} = debugBundle("feed-reader");
 const context: Record<string, unknown> & {
   __cavettoReceive?: (message: {type: string; value?: unknown}) => string;
-  __cavettoDispatchEvent?: (event: {publicId: string; eventType: string; value?: string; inputEpoch?: number}) => void;
+  __cavettoDispatchEvent?: (event: {publicId: string; eventType: string; value?: string; inputEpoch?: number; targetNodeId?: number | undefined}) => void;
   __cavettoTick?: () => void;
 } = {console, setTimeout, clearTimeout, queueMicrotask,
   cavettoEmit(batch: string) { observe(JSON.parse(batch)); }};
@@ -78,8 +78,8 @@ async function echo() {
   receive!({type: "state", value: structuredClone(payload)});
   await tick!();
 }
-async function click(publicId: string, expected: unknown = null) {
-  dispatch!({publicId, eventType: "click"});
+async function click(publicId: string, expected: unknown = null, targetNodeId?: number) {
+  dispatch!({publicId, eventType: "click", targetNodeId});
   await tick!();
   assert.deepEqual(JSON.parse(receive!({type: "drain"})), expected, publicId);
 }
@@ -143,4 +143,35 @@ assert.equal(node("article-body")[0], owner, "stable Host echo must preserve nor
 assert.equal(text(owner), "A opening");
 assert.equal(node("article-body")[1].attrs.get("selectable"), true);
 await click("collect", collect(a.id));
+
+// A manual page belongs to the selected article in this source, not its index.
+await click("article-titles");
+await input("article-search", "s");
+await click("article-later");
+const later = node("article-pick-6")[0];
+payload.articles = [...articles.slice(0, 4).reverse(), ...articles.slice(4)];
+await echo();
+await click("collect", collect(a.id));
+assert.equal(node("article-pick-6")[0], later, "a reorder preserves the manual page");
+// Shrinking the results clips the last page. A new query starts a new page.
+await click("article-later");
+node("article-pick-10");
+payload.articles = payload.articles.slice(0, 7);
+await echo();
+const clamped = node("article-pick-6")[0];
+await input("article-search", "station");
+assert.equal(nodes.has(clamped), false);
+node("article-pick-0");
+await input("article-search", "s");
+await click("article-later");
+// Reopening with a different source revision retires both the page and the old click.
+const retired = node("article-pick-6")[0];
+payload.feed.revision++;
+await echo();
+assert.equal(text(node("article-selected")[0]), sharedTitle);
+assert.equal(nodes.has(retired), false);
+await click("article-later");
+assert.notEqual(node("article-pick-6")[0], retired);
+await click("article-pick-6", null, retired);
+await click("article-pick-6", progress("id-6", 0));
 console.log("Reader twelve-entry namesake find, cross-page return, current collect and selectable-body ownership passed (compiled App, no OS clipboard claim)");
