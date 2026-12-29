@@ -129,7 +129,6 @@ impl LastSave {
         provider: &Subject,
         rebound: Option<cavetto_core::tasks::Snapshot>,
     ) -> Option<Status> {
-        let binding = self.binding.as_ref()?;
         let Some(Receipt::Saved {
             file,
             sha256,
@@ -138,10 +137,22 @@ impl LastSave {
         else {
             return None;
         };
-        let caller = core.subject(crate::APPS[crate::BOARD]).ok()?;
         if self.file != *file || self.sha256 != *sha256 || self.bytes != Some(*bytes) {
             return None;
         }
+        self.check_binding(core, home, provider, rebound)
+    }
+
+    fn check_binding(
+        &self,
+        core: &mut Core,
+        home: &Path,
+        provider: &Subject,
+        rebound: Option<cavetto_core::tasks::Snapshot>,
+    ) -> Option<Status> {
+        let binding = self.binding.as_ref()?;
+        let bytes = self.bytes?;
+        let caller = core.subject(crate::APPS[crate::BOARD]).ok()?;
         // History can be read after revocation, but only for the exact
         // declared recipient and the task bound to its installation.
         core.resolve_selected_dependency(&caller, Operation::Save, 1, provider).ok()?;
@@ -165,7 +176,7 @@ impl LastSave {
                     .ok()?,
             }
         };
-        if row.id != binding.task || row.total != *bytes as u64 {
+        if row.id != binding.task || row.total != bytes as u64 {
             return None;
         }
         if let Status::Succeeded(receipt) = &row.status {

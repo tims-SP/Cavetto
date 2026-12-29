@@ -831,6 +831,8 @@ pub struct Workspace {
     active_admission: Option<save::admission::Positions>,
     registration_observer: Option<save::admission::RegistrationObserver>,
     reconnected_save: Option<save::admission::Reconnection>,
+    // A verified copy stays bound to its task even when Activity selects another row.
+    recovered_task: Option<TaskId>,
     active_source: Option<provider_access::Link>,
     snapshot: Option<Value>,
     last_task_rev: u64,
@@ -1027,6 +1029,7 @@ impl Workspace {
                 active_admission: None,
                 registration_observer: None,
                 reconnected_save: None,
+                recovered_task: None,
                 active_source: None,
                 snapshot: None,
                 last_task_rev: 0,
@@ -1132,6 +1135,7 @@ impl Workspace {
         self.snapshot = None;
         self.last_task_rev = 0;
         self.receipt = state.receipt;
+        self.recovered_task = None;
         self.status = state.status;
         self.home = state.home;
         self.media = staged.media;
@@ -2500,6 +2504,7 @@ impl Workspace {
                 self.picker = Some(Picker {reference: id.clone(), title:caption, storage:board_storage, link:provider_access::Link::BooksCollect, source_storage:Some((owner.clone(), source_storage)),
                     offer:Some((owner,resource)), lease, request});
                 self.reconnected_save = None;
+                self.recovered_task = None;
                 self.receipt = None;
                 self.snapshot = None;
                 self.active = FILES;
@@ -2552,6 +2557,7 @@ impl Workspace {
                             self.core.exchange().release(&previous.lease);
                         }
                         self.reconnected_save = None;
+                        self.recovered_task = None;
                         self.receipt = None;
                         self.snapshot = None;
                         self.active = FILES;

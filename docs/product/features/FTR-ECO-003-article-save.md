@@ -59,6 +59,8 @@ The [platform capabilities](../../specs/capability-and-platform.md) report inter
 
 ## Confirmed local saves
 
+On Linux, if the latest save is unconfirmed, open **Activity** and choose **Select** on that save. If the row is already selected, reopen **Activity**. When Files can verify the published copy, **Latest result** shows **Recovered after interruption**. The original task stays unconfirmed. Open **Files** to see the receipt.
+
 Where the Host exposes connection controls, revoking article sharing disables **Add to board**. Revoking file access disables **Save as…**. Review the connection in **Apps** to restore access, then return to the article. The Host checks permission again when it handles the action.
 
 The native Host also checks Board’s own `storage.app` permission. Losing this permission hides saved references and disables collection. Reading remains available. After Board regains access, the mounted Board or Reader refreshes without navigation. Runtime permission commands do not change Board’s grant. Web Preview uses the browser library for this workflow. A pending destination choice expires with its original grant. Even if permission is restored, start **Save as…** again. A choice rejected before admission creates no task.

@@ -87,8 +87,12 @@ impl Workspace {
             // The selected history row can disappear or change independently
             // of the latest Files result. Recheck the original publication
             // before looking at the selection, even if its cursor is invalid.
-            Some((_, record)) if recovered && record.binding.is_some() => {
-                record.bytes == Some(*bytes) && self.verified_recovery(record).is_some()
+            Some((_, record))
+                if recovered && (record.binding.is_some() || self.recovered_task.is_some()) =>
+            {
+                let task = self.recovered_task.clone();
+                record.bytes == Some(*bytes)
+                    && self.verified_recovery(record, task.as_ref()).is_some()
             }
             Some((provider, record)) if self.root.symlink_metadata().is_ok_and(|m| m.is_dir()) => {
                 // Legacy Workspace::start has its own explicit library root.
@@ -107,6 +111,7 @@ impl Workspace {
             _ => false,
         };
         if !valid {
+            self.recovered_task = None;
             self.receipt = Some(Receipt::Unknown);
             self.status = "Save result unknown. Check Files.".into();
         }
@@ -124,40 +129,54 @@ impl Workspace {
         let Ok(Some(record)) = read_record(dir) else {
             return;
         };
-        if record.binding.as_ref().is_some_and(|b| b.task == row.id) {
-            if let Some(receipt) = self.verified_recovery(record) {
-                self.receipt = Some(receipt);
+        if let Some(receipt) = self.verified_recovery(record, Some(&row.id)) {
+            self.receipt = Some(receipt);
+            if cfg!(target_os = "linux") {
+                self.recovered_task = Some(row.id.clone());
+                if self.status == "Save result unknown. Check Files." {
+                    self.status = "Recovered file. Check Files.".into();
+                }
             }
         }
     }
 
     // Reading the local copy requires both the original binding and the
     // live decision. A history cursor or picker result cannot grant access.
-    fn verified_recovery(&mut self, record: LastSave) -> Option<Receipt> {
+    fn verified_recovery(&mut self, record: LastSave, task: Option<&TaskId>) -> Option<Receipt> {
         if self.root != self.core.home_root()
             || !self.root.symlink_metadata().is_ok_and(|m| m.is_dir())
         {
             return None;
         }
-        let provider = &self.apps[&FILES].subject;
-        if !matches!(
-            record.bound_status(&mut self.core, &self.root, provider),
-            Some(Status::Failed(SaveError::UnknownOutcome))
-        ) {
+        let binding = record.binding.as_ref()?;
+        if task.is_some_and(|id| id != &binding.task) {
             return None;
         }
-        let expected = record.binding.as_ref()?.access.as_ref()?;
+        // Core reports an explicit unknown after publication if sync or
+        // read-back fails. An intent alone could precede an ordinary conflict.
+        let explicit_unknown = cfg!(target_os = "linux")
+            && task.is_some()
+            && matches!(record.result, Some(Receipt::Unknown));
+        let provider = &self.apps[&FILES].subject;
+        let status = if explicit_unknown {
+            record.check_binding(&mut self.core, &self.root, provider, None)
+        } else {
+            record.bound_status(&mut self.core, &self.root, provider)
+        };
+        if !matches!(status, Some(Status::Failed(SaveError::UnknownOutcome))) {
+            return None;
+        }
+        let expected = binding.access.as_ref()?;
         let access = self.save_recovery_access()?;
         if &access != expected {
             return None;
         }
-        let Receipt::Saved {
-            file,
-            sha256,
-            bytes,
-        } = reconcile(&self.root, record)
-        else {
-            return None;
+        let receipt = match reconcile(&self.root, record) {
+            Receipt::Saved { file, sha256, bytes } if !explicit_unknown => {
+                Receipt::Recovered { file, sha256, bytes }
+            }
+            verified @ Receipt::Recovered { .. } if explicit_unknown => verified,
+            _ => return None,
         };
         if self.save_recovery_access()? != access {
             return None;
@@ -168,11 +187,7 @@ impl Workspace {
                 exit();
             }
         });
-        Some(Receipt::Recovered {
-            file,
-            sha256,
-            bytes,
-        })
+        Some(receipt)
     }
 
     fn activity_index(&self) -> Result<PathBuf, String> {
