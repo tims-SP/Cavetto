@@ -596,7 +596,12 @@ fn read_data(source: &str, bytes: &[u8]) -> Result<(String, Vec<RawArticle>), St
                         plain(&raw)
                     }
                 })
-                .find(|text| !text.trim().is_empty())
+                // A BOM character inside XML is data, but on its own it
+                // produces no Reader page after the Web host trims the body.
+                .find(|text| {
+                    text.chars()
+                        .any(|ch| !ch.is_whitespace() && ch != '\u{feff}')
+                })
                 .unwrap_or_default();
             articles.push(RawArticle {
                 key: get(if atom { "id" } else { "guid" }).into(),

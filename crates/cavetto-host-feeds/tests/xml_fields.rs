@@ -54,6 +54,27 @@ fn atom_uses_content_then_summary_without_foreign_fields() {
 }
 
 #[test]
+fn invisible_xml_body_falls_back_without_rewriting_usable_text() {
+    let atom = br#"<feed>
+        <entry><content> &#xFEFF;&#xA0; </content><summary>Excerpt</summary></entry>
+        <entry><content>1&#xFEFF;2</content><summary>Ignored</summary></entry>
+    </feed>"#;
+    let rss = br#"<rss xmlns:c="http://purl.org/rss/1.0/modules/content/"><channel>
+        <item><c:encoded>&#xFEFF;</c:encoded><description>Excerpt</description></item>
+    </channel></rss>"#;
+    for input in [atom.as_slice(), rss.as_slice()] {
+        let feed = read_local_feed(input).unwrap();
+        assert_eq!(feed, parse_foundation("feed.xml", input).unwrap());
+        assert_eq!(feed.stories[0].text, "Excerpt");
+    }
+    assert_eq!(read_local_feed(atom).unwrap().stories[1].text, "1\u{feff}2");
+
+    let blank = b"<feed><entry><title>Tea</title><content>&#xFEFF;</content></entry></feed>";
+    assert!(read_local_feed(blank).is_err());
+    assert!(parse_foundation("feed.xml", blank).is_err());
+}
+
+#[test]
 fn extensions_alone_cannot_supply_a_body() {
     for input in [
         r#"<rss xmlns:media="http://search.yahoo.com/mrss/"><channel><item>
