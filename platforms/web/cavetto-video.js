@@ -192,6 +192,8 @@ function browserDecoder(canvas, sink) {
       if (blob) {
         url = URL.createObjectURL(blob);
         restoring = offset > 0;
+        // play() can start at zero before metadata lets us restore the clock.
+        if (restoring && !video.muted) video.muted = mutedForSeek = true;
         listen("loadedmetadata", () => {
           if (!video.videoWidth || !video.videoHeight || !Number.isFinite(video.duration) || video.duration <= 0) {
             sink.failed(failed);

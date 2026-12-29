@@ -44,7 +44,7 @@ function setup(t, engine, audio) {
         return presentedFrames;
       },
       cancelVideoFrameCallback(id) { if (id === serial) this.deliver = undefined; },
-      play() { this.paused = false; },
+      play() { this.mutedAtPlay = !!this.muted; this.paused = false; },
       pause() { this.paused = true; },
       removeAttribute() {}, load() {},
     });
@@ -192,6 +192,18 @@ test("a seek does not unmute an already muted browser video", async t => {
   assert.equal(h.video.muted, true);
 });
 
+test("a cold restore leaves a pre-muted video muted after its first frame", async t => {
+  const h = setup(t, "browser");
+  const opening = h.play("a", 4);
+  h.video.muted = true;
+  await opening;
+  h.video.fire("loadedmetadata");
+  h.video.fire("seeked");
+  h.video.deliver(4);
+  assert.deepEqual(h.paints, [4]);
+  assert.equal(h.video.muted, true);
+});
+
 test("a native pause during a seek is confirmed with the replacement picture", async t => {
   const h = setup(t, "browser");
   await h.play();
@@ -278,6 +290,7 @@ for (const delivery of ["while seeking", "before seeked", "after seeked"]) {
     const h = setup(t, "browser");
     await h.play("a", 10);
     const {video, player} = h;
+    assert.equal(video.mutedAtPlay, true);
     video.deliver(0);
     video.time(0);
     assert.deepEqual(h.paints, []);
@@ -295,6 +308,7 @@ for (const delivery of ["while seeking", "before seeked", "after seeked"]) {
     if (delivery === "after seeked") video.fire("seeked");
     video.time(10);
     assert.deepEqual(h.paints, []);
+    assert.equal(video.muted, true);
     assert.equal(player.state.opening, true);
     assert.equal(player.take(), null);
     if (delivery === "after seeked") video.deliver(10);
@@ -307,6 +321,7 @@ for (const delivery of ["while seeking", "before seeked", "after seeked"]) {
     assert.equal(player.state.playing, true);
     assert.equal(player.take().position, 10);
     assert.deepEqual(h.paints, [10]);
+    assert.equal(video.muted, false);
     assert.equal(h.reports.at(-1).presented, 1);
   });
 }
@@ -409,12 +424,14 @@ for (const switchMovie of [false, true]) {
 test("an obsolete saved offset accepts the early frame only after metadata", async t => {
   const h = setup(t, "browser");
   await h.play("a", 20);
+  assert.equal(h.video.mutedAtPlay, true);
   h.video.deliver(0);
   assert.deepEqual(h.paints, []);
   h.video.fire("loadedmetadata");
   assert.equal(h.player.state.playing, true);
   assert.equal(h.player.take().position, 0);
   assert.deepEqual(h.paints, [0]);
+  assert.equal(h.video.muted, false);
 });
 
 test("restoring an offset retires the initial observer and stop retires its movie", async t => {
@@ -433,6 +450,7 @@ test("restoring an offset retires the initial observer and stop retires its movi
   const stale = video.deliver;
   player.stop();
   await h.play("b");
+  assert.equal(h.video.mutedAtPlay, false);
   stale(5);
   assert.deepEqual(player.take(), {id:"b", status:"Opening video…", position:0, save:false});
   h.video.deliver(0);
