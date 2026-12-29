@@ -43,16 +43,24 @@ const LOCAL_DOCUMENT_LIMIT = 32 << 20;
 
 const homeReadError = (code, message) => Object.assign(new Error(message), {code});
 
-function confirmLocalFileAction(heading, name, action, signal) {
+function confirmLocalFileAction(heading, name, action, signal, download = undefined) {
   return new Promise((resolve, reject) => {
     const dialog = document.createElement("dialog");
     const title = document.createElement("h2");
     const file = document.createElement("p");
     const actions = document.createElement("footer");
     const deny = document.createElement("button");
-    const allow = document.createElement("button");
+    const allow = document.createElement(download ? "a" : "button");
     const events = new AbortController();
     const on = (node, type, callback) => node.addEventListener(type, callback, {signal:events.signal});
+    let committed = false;
+    if (download) {
+      allow.setAttribute("href", "");
+      allow.setAttribute("download", name);
+      for (const type of ["auxclick", "contextmenu", "dragstart"]) {
+        on(allow, type, event => event.preventDefault());
+      }
+    }
     title.textContent = heading;
     title.id = "home-read-title";
     dialog.setAttribute("aria-labelledby", title.id);
@@ -64,6 +72,8 @@ function confirmLocalFileAction(heading, name, action, signal) {
     actions.append(deny, allow);
     dialog.append(title, file, actions);
     function finish(allowed, error) {
+      if (committed || events.signal.aborted) return;
+      if (download) allow.removeAttribute("href");
       events.abort();
       if (dialog.open) dialog.close();
       dialog.remove();
@@ -80,7 +90,34 @@ function confirmLocalFileAction(heading, name, action, signal) {
     on(dialog, "close", () => finish(false));
     on(deny, "click", () => finish(false));
     on(allow, "click", event => {
-      if (event.isTrusted && event.button === 0 && dialog.open) finish(true);
+      if (!download) {
+        if (event.isTrusted && event.button === 0 && dialog.open) finish(true);
+        return;
+      }
+      if (committed || !event.isTrusted || event.button !== 0 || event.defaultPrevented ||
+          event.ctrlKey || event.altKey || event.metaKey || event.shiftKey ||
+          !dialog.open || !dialog.isConnected || signal.aborted || !navigator.userActivation?.isActive) {
+        event.preventDefault();
+        return;
+      }
+      let url;
+      try {
+        const text = download();
+        if (typeof text !== "string" || signal.aborted) throw new Error();
+        url = URL.createObjectURL(new Blob([text], {type:"text/plain;charset=utf-8"}));
+        allow.setAttribute("href", url);
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        committed = true;
+        setTimeout(() => {
+          committed = false;
+          finish(!event.defaultPrevented);
+        }, 0);
+      } catch {
+        event.preventDefault();
+        committed = false;
+        finish(false);
+        if (url) URL.revokeObjectURL(url);
+      }
     });
     document.body.append(dialog);
     try { dialog.showModal(); }
@@ -174,6 +211,39 @@ const BOARD_SHARE_PROMPTS = {
   "image-item":"Share this image with Board?",
   "history-text":"Share this history item with Board?",
 };
+
+function filesDownloadConfirmation(lifetime) {
+  let pending = false;
+  return async function confirmFilesDownload({name, gesture, signal, current} = {}) {
+    if (pending || typeof name !== "string" || !/^(?:article|excerpt)-[0-9a-f]{16}\.txt$/.test(name) ||
+        typeof gesture !== "function" || typeof current !== "function" || !(signal instanceof AbortSignal) ||
+        typeof globalThis.HTMLDialogElement?.prototype.showModal !== "function" ||
+        document.querySelector("dialog[open]")) return false;
+    const watch = new AbortController();
+    pending = true;
+    try {
+      const retired = new AbortController();
+      const active = AbortSignal.any([lifetime, signal, retired.signal, AbortSignal.timeout(60000)]);
+      const ready = () => !active.aborted && isSecureContext && self === top &&
+        document.visibilityState === "visible" && document.hasFocus();
+      const retire = () => retired.abort();
+      window.addEventListener("blur", retire, {signal:watch.signal});
+      window.addEventListener("pagehide", retire, {signal:watch.signal});
+      document.addEventListener("visibilitychange", () => {
+        if (!ready()) retire();
+      }, {signal:watch.signal});
+      if (!ready() || gesture() !== true) return false;
+      if (typeof current() !== "string" || !ready() || document.querySelector("dialog[open]")) return false;
+      return await confirmLocalFileAction("Download this preview as a text file?", name, "Download once", active,
+        () => ready() ? current() : undefined);
+    } catch {
+      return false;
+    } finally {
+      watch.abort();
+      pending = false;
+    }
+  };
+}
 
 function boardShareConfirmation(lifetime) {
   let pending = false;
@@ -482,6 +552,7 @@ export async function launch(warn, fail, page, retain) {
         },
         {...workspaceResources(signal, resourceTasks),
           bindHomeFileRead:homeFileReadGate(signal),
+          confirmFilesDownload:filesDownloadConfirmation(signal),
           createImageShareAdapter, confirmBoardItemShare,
           confirmFilesBoardShare:(offer, publish) => confirmBoardShare({...offer, kind:"file-text"}, publish)},
       );

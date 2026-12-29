@@ -1979,6 +1979,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   let filesRead, filesFrame, filesPreview, filesPreviewStatus, filesOperation, filesPreviewPin;
   let filesBoard, filesShare, filesShareStatus, filesPolicy, filesPolicyStatus, boardSnapshotRows;
   let filesRequest = 0;
+  let filesDownloadActor, filesDownload, filesDownloadOperation, filesDownloadStatus;
   let boardRecipient, openBoardSnapshot, boardItemError, imageSharing;
   let boardSharingChanged = false;
 
@@ -2143,7 +2144,51 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return section === "home" && (active === 3 || companionFor(active, layout) === 3) && !stopped(3);
   }
 
+  function cancelFilesDownload() {
+    const op = filesDownloadOperation;
+    filesDownloadOperation = undefined;
+    filesDownload = undefined;
+    filesDownloadStatus = undefined;
+    op?.controller.abort();
+  }
+
+  function currentFilesDownload(source) {
+    return source && filesDownload === source && source.actor === filesDownloadActor &&
+      source.actor === vms[3] && !source.actor.signal.aborted && !closed && filesRead &&
+      source.frame === filesFrame && source.requestId === filesRequest && source.preview === filesPreview &&
+      !filesOperation && !task && !picker && !importTask;
+  }
+
+  function startFilesDownload(id, gesture) {
+    const source = filesDownload;
+    if (!currentFilesDownload(source) || !source.published || source.selection !== id ||
+        !filesVisible() || typeof gesture !== "function" || filesDownloadOperation) return;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, source.actor.signal]);
+    const op = {controller};
+    filesDownloadOperation = op;
+    filesDownloadStatus = undefined;
+    const current = () => filesDownloadOperation === op && !signal.aborted && currentFilesDownload(source) &&
+      source.published && filesVisible() ? source.preview.text : undefined;
+    async function download() {
+      if (current() === undefined) return;
+      const name = source.preview.file.split("/").at(-1);
+      const requested = await resources.confirmFilesDownload({name, gesture, signal, current});
+      if (current() !== undefined) filesDownloadStatus = requested === true
+        ? "Download requested. Check your browser." : "Download not requested.";
+    }
+    void download().catch(() => {
+      if (current() !== undefined) filesDownloadStatus = "Could not request the download.";
+    }).finally(() => {
+      if (filesDownloadOperation !== op) return;
+      filesDownloadOperation = undefined;
+      filesPreviewChanged = true;
+      if (!closed) wake();
+    });
+  }
+
   function clearFilesPreview() {
+    cancelFilesDownload();
     cancelFilesShare();
     filesPreviewPin = undefined;
     filesShareStatus = undefined;
@@ -2175,6 +2220,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         op.read = undefined;
         return read(() => !signal.aborted && Boolean(current(candidateId, requestId)));
       }});
+    if (filesRead && !boot.installation && profile === "release" && actor === vms[3] &&
+        typeof resources.confirmFilesDownload === "function") filesDownloadActor = actor;
   }
 
   function startFilesPreview(candidateId, gesture) {
@@ -2199,6 +2246,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       if (filesOperation !== op || signal.aborted || !filesVisible()) return;
       const text = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true}).decode(bytes);
       filesPreview = {file, text};
+      if (filesDownloadActor && filesDownloadActor === vms[3] && !filesDownloadActor.signal.aborted && op.frame === filesFrame &&
+          op.requestId === filesRequest) {
+        filesDownload = {actor:filesDownloadActor, frame:op.frame, requestId:op.requestId,
+          preview:Object.freeze(filesPreview), selection:crypto.randomUUID(), published:false};
+      }
       if (pin && liveFilesBoard()) filesPreviewPin = {file, pin, contents:bytes, preview:filesPreview,
         requestId:op.requestId, selection:crypto.randomUUID()};
     }).catch(error => {
@@ -3359,6 +3411,14 @@ export async function foundation(boot, open, wake, validate, resources, localFil
           status:filesShareStatus ?? filesPolicyStatus};
         const projected = {...data, filePreviewEpoch:filesFrame.epoch, filePreview:filesPreview,
           filePreviewStatus:filesPreviewStatus, fileSharing:sharing || undefined};
+        if (currentFilesDownload(filesDownload) && filesVisible(layout)) {
+          const offered = {...projected, fileDownload:filesDownload.selection};
+          if (filesDownloadStatus) {
+            const notified = {...offered, filePreviewStatus:filesDownloadStatus};
+            if (vms[3].fitsMailbox({message:stateMessage(notified)})) return notified;
+          }
+          if (vms[3].fitsMailbox({message:stateMessage(offered)})) return offered;
+        }
         if (vms[3].fitsMailbox({message:stateMessage(projected)})) return projected;
         if (filesPreview) {
           const bounded = {...data, filePreviewEpoch:filesFrame.epoch, filePreviewStatus:"This preview exceeds the display limit."};
@@ -3426,6 +3486,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       filesFrame = undefined;
     }
     if (!imagesVisible()) imageSharing?.invalidate();
+    const previousDownload = filesDownload;
     const providerStates = await Promise.all(mounted.map(async index => {
       let payload = await providerPayload(index, layout, filesPreviewOnly);
       if (index !== 2) return payload;
@@ -3508,6 +3569,13 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       const nodeTotal = mounted.reduce((sum, idx) => sum + vms[idx].nodes, vms[0].nodes) - mounts.length;
       // Home keeps its VM when absent. A shell-only frame ends the prior reset confirmation.
       if (!mounted.includes(4)) lastFrameWithoutHome = revision + 1;
+      if (filesDownload) {
+        const displayed = providerStates[mounted.indexOf(3)];
+        if (currentFilesDownload(filesDownload) && filesVisible(layout) &&
+            displayed?.filePreview === filesDownload.preview && displayed.fileDownload === filesDownload.selection) {
+          filesDownload.published = true;
+        } else if (filesDownload === previousDownload) cancelFilesDownload();
+      }
       frameProof = {revision:++revision, engine:vms[0].initial.engine,
         nodes:nodeTotal, instances:vms.filter((_, index) => !stopped(index)).length, storage:library.backend};
       return {...frameProof, batches:[packet]};
@@ -4446,6 +4514,14 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     if (action?.action === "books_import" && (owner !== 6 || events.length !== 1 ||
         events[0].phase !== "target" || events[0].origin_node_id != null ||
         events[0].event_type !== "click" || events[0].public_id !== "book-import")) gesture = undefined;
+    if (action?.action === "download_home_preview") {
+      const event = events[0];
+      if (owner !== 3 || events.length !== 1 || event.phase !== "target" || event.origin_node_id != null ||
+          event.event_type !== "click" || typeof action.id !== "string" || event.public_id !== `files-download-${action.id}` ||
+          Object.keys(action).some(key => key !== "action" && key !== "id")) throw Error("Choose the download directly in Files.");
+      startFilesDownload(action.id, gesture);
+      return changes.some(batches => batches.length) ? publish(skin, {filesPreviewOnly:true}) : {...frameProof, batches:[]};
+    }
     if (action?.action === "preview_home_export" || action?.action === "close_home_preview") {
       const event = events[0];
       const preview = action.action === "preview_home_export";
