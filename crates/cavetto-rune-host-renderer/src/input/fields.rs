@@ -244,15 +244,18 @@ pub(crate) fn type_text(view: &mut RuneView, id: u64, text: &str) -> Result<(), 
     let field = view
         .inputs
         .fields
-        .get_mut(&id)
+        .get(&id)
         .ok_or("NODE_NOT_ACTIONABLE: expected a text field")?;
-    // TextEdit.paste applies the same plain-text line-break policy and undo
-    // grouping as a native paste. It never reads or replaces the OS clipboard.
-    field.edit.paste(text);
     let binding = Binding {
         id,
         token: field.binding,
     };
+    // A point hit may still refer to the last paint. Check the owner before
+    // mutating text or undo history, just as for a native paste.
+    binding
+        .access(view)
+        .ok_or("STALE_FRAME: input changed before typing")?
+        .paste(text);
     binding.notify(view, false);
     Ok(())
 }

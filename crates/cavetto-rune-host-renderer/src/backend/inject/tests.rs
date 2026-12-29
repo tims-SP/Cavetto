@@ -152,6 +152,200 @@ fn drive_with_sink(
     rx.try_recv().expect("input must resolve")
 }
 
+// Match the window loop. Rune polls once before draining queued keys and
+// may poll again before the next layout. Do not manually finish a request.
+fn window_input(
+    rt: &mut Runtime<RuneView>,
+    params: Value,
+) -> mpsc::Receiver<Result<UiDispatchResult, String>> {
+    use std::time::{Duration, Instant};
+    rt.poll = Some(|view, _, tx| poll(view, tx));
+    let (reply, result) = mpsc::channel();
+    let job = UiInputJob {
+        req: serde_json::from_value(params).unwrap(),
+        permit: UiInputPermit::until(Instant::now() + Duration::from_secs(15)),
+        generation: 1,
+        sink: None,
+        reply,
+    };
+    rt.update_if(move |view, tx| {
+        request(view, tx, job);
+        false
+    });
+    result
+}
+
+#[test]
+fn a_point_edit_cannot_paste_after_the_owner_makes_the_field_read_only() {
+    let (mut rt, sink) = fixture(false);
+    let first = drive(
+        &mut rt,
+        json!({"targetId":"draft","action":"type","value":"A"}),
+    )
+    .unwrap();
+    assert_eq!(first.focus_node_id, Some(5));
+    let point = first.resolved_point.unwrap();
+    sink.events.lock().clear();
+    let result = window_input(&mut rt, json!({"point":point,"action":"type","value":"X"}));
+    assert_eq!(
+        rt.state.pending.borrow().as_ref().and_then(|p| p.id),
+        Some(5)
+    );
+
+    // Keep the original painted hit. Only the owner's policy has changed.
+    let shared = rt.state.shared.clone();
+    let read_only = |value: bool| {
+        shared
+            .0
+            .lock()
+            .scene
+            .apply_batch(&[json!(["attr", 5, "readOnly", value])])
+            .unwrap();
+    };
+    read_only(true);
+    rt.frame(0.);
+    crate::frame_drawn(&rt);
+    let attempted = result.try_recv().expect("the point edit must resolve");
+    assert!(sink.events.lock().is_empty());
+
+    // A is still awaiting its echo. A rejected paste must not reappear later.
+    read_only(false);
+    rt.frame(0.);
+    crate::frame_drawn(&rt);
+    drive(
+        &mut rt,
+        json!({"targetId":"draft","action":"type","value":"B"}),
+    )
+    .unwrap();
+    let events = sink.events.lock();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].text.as_deref(), Some("AB"));
+    assert_eq!(events[0].input_epoch, Some(2));
+    assert!(attempted.is_err());
+    assert_eq!(sink.native.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn the_window_poll_keeps_enter_in_its_injected_batch() {
+    let (mut rt, sink) = fixture(false);
+    drive(&mut rt, json!({"targetId":"focus","action":"click"})).unwrap();
+    assert_eq!(rt.state.inputs.focused, Some(2));
+    sink.events.lock().clear();
+    let result = window_input(&mut rt, json!({"action":"key_down","value":"enter"}));
+    rt.update_if(|view, tx| {
+        assert_eq!(tx.frame_id(), 0);
+        let changed = poll(view, tx);
+        assert!(view.pending.borrow().as_ref().unwrap().job.permit.pending());
+        assert!(view.injected.borrow().is_none());
+        changed
+    });
+    assert!(matches!(result.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    for _ in 0..2 {
+        rt.frame(0.);
+        crate::frame_drawn(&rt);
+    }
+
+    let receipt = result.try_recv().expect("Enter must resolve").unwrap();
+    assert_eq!(sink.native.load(Ordering::SeqCst), 0);
+    assert!(receipt.listener_invoked);
+    assert_eq!(receipt.js_replies.len(), 1);
+    assert_eq!(receipt.js_replies[0].try_recv().unwrap(), Ok(()));
+    let events = sink.events.lock();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].target_node_id, 2);
+    assert_eq!(events[0].event_type, "click");
+}
+
+#[test]
+fn user_input_has_priority_over_a_key_waiting_for_the_window() {
+    let (mut rt, sink) = fixture(false);
+    drive(&mut rt, json!({"targetId":"focus","action":"click"})).unwrap();
+    sink.events.lock().clear();
+    let result = window_input(&mut rt, json!({"action":"key_down","value":"enter"}));
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::NONE,
+    });
+    rt.frame(0.);
+    crate::frame_drawn(&rt);
+    assert!(result
+        .try_recv()
+        .unwrap()
+        .err()
+        .unwrap()
+        .starts_with("BUSY"));
+    assert_eq!(sink.native.load(Ordering::SeqCst), 1);
+    assert!(sink.events.lock().is_empty());
+}
+
+#[test]
+fn a_cancelled_unclaimed_key_never_reaches_rune() {
+    let (mut rt, sink) = fixture(false);
+    drive(&mut rt, json!({"targetId":"focus","action":"click"})).unwrap();
+    sink.events.lock().clear();
+    let result = window_input(&mut rt, json!({"action":"key_down","value":"enter"}));
+    assert!(rt
+        .state
+        .pending
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .job
+        .permit
+        .cancel());
+    rt.frame(0.);
+    crate::frame_drawn(&rt);
+    assert_eq!(
+        result.try_recv().unwrap().err().as_deref(),
+        Some(UiInputPermit::EXPIRED)
+    );
+    assert_eq!(sink.native.load(Ordering::SeqCst), 0);
+    assert!(sink.events.lock().is_empty());
+}
+
+#[test]
+fn a_waiting_key_cannot_target_a_new_publication() {
+    let (mut rt, sink) = fixture(false);
+    drive(&mut rt, json!({"targetId":"focus","action":"click"})).unwrap();
+    sink.events.lock().clear();
+    let result = window_input(&mut rt, json!({"action":"key_down","value":"enter"}));
+    rt.state
+        .shared
+        .0
+        .lock()
+        .scene
+        .apply_batch(&[json!(["attr", 2, "label", "Another button"])])
+        .unwrap();
+    rt.frame(0.);
+    crate::frame_drawn(&rt);
+    assert!(result
+        .try_recv()
+        .unwrap()
+        .err()
+        .unwrap()
+        .starts_with("STALE_FRAME"));
+    assert_eq!(sink.native.load(Ordering::SeqCst), 0);
+    assert!(sink.events.lock().is_empty());
+}
+
+#[test]
+fn a_key_without_a_redraw_cannot_hold_the_next_physical_key() {
+    let (mut rt, sink) = fixture(false);
+    drive(&mut rt, json!({"targetId":"focus","action":"click"})).unwrap();
+    sink.events.lock().clear();
+    let result = window_input(&mut rt, json!({"action":"key_down","value":"home"}));
+    rt.frame(0.);
+    // No frame_drawn callback for an unchanged frame.
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::NONE,
+    });
+    rt.frame(0.);
+    assert!(!result.try_recv().unwrap().unwrap().listener_invoked);
+    assert_eq!(sink.native.load(Ordering::SeqCst), 1);
+    assert!(sink.events.lock().is_empty());
+}
+
 #[test]
 fn input_sink_gets_only_its_own_accepted_batch() {
     let (mut rt, shared) = fixture(false);
@@ -437,6 +631,7 @@ fn polls_before_layout_cannot_consume_the_focus_confirmation() {
             id: Some(5),
             wait_focus: None,
             scroll: None,
+            key: None,
         };
         route(view, tx, pending);
         // A window can invoke poll repeatedly before the frame commits.
@@ -516,6 +711,16 @@ fn modal_background_keeps_focus_and_applies_the_declared_outside_press_policy() 
         let inside = drive(&mut rt, json!({"targetId":"cancel","action":"click"})).unwrap();
         assert_eq!(inside.routed_public_id.as_deref(), Some("cancel"));
         assert_eq!(sink.events.lock().last().unwrap().event_type, "click");
+        assert_eq!(sink.native.load(Ordering::SeqCst), 0);
+
+        sink.events.lock().clear();
+        let close = window_input(&mut rt, json!({"action":"dismiss"}));
+        rt.frame(0.);
+        crate::frame_drawn(&rt);
+        let receipt = close.try_recv().unwrap().unwrap();
+        assert_eq!(receipt.delivered_events.len(), 1);
+        assert_eq!(receipt.delivered_events[0].event_type, "dismiss");
+        assert_eq!(receipt.delivered_events[0].target_node_id, 6);
         assert_eq!(sink.native.load(Ordering::SeqCst), 0);
     }
 }

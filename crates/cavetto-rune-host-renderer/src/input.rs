@@ -43,6 +43,7 @@ pub(crate) struct InputState {
     drags: drag::Captures,
     drawer_preview: BTreeMap<u64, overlay::DrawerPreview>,
     retired_back: bool,
+    committed_back: bool,
     returning: return_focus::State,
     next_binding: u64,
     pub(crate) focused: Option<u64>,
@@ -52,6 +53,17 @@ pub(crate) struct InputState {
 }
 
 impl InputState {
+    // sync discards a commit on Scene replacement. Rune still decides
+    // whether the focused editor or the topmost overlay receives Escape.
+    pub(super) fn flush_back(&mut self, tx: &mut rune::Tx) {
+        if std::mem::take(&mut self.committed_back) {
+            tx.send_key(rune::KeyEvent {
+                key: rune::Key::Escape,
+                mods: rune::Mods::NONE,
+            });
+        }
+    }
+
     pub(crate) fn sync(&mut self, scene: &Scene, generation: u64) {
         if generation != self.generation || !self.scene.same_producer(scene) {
             if generation != self.generation {
@@ -75,6 +87,7 @@ impl InputState {
             .values()
             .any(|preview| matches!(preview, overlay::DrawerPreview::Back(_)));
         self.drawer_preview.clear();
+        self.committed_back = false;
         self.sync_fields(scene);
         let still_active = |&id: &u64| {
             scene

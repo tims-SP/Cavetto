@@ -882,6 +882,7 @@ fn drawer_does_not_capture_an_edge_gesture_or_commit_a_cancelled_back() {
 fn drawer_back_leaves_the_editor_and_dismiss_policy_in_charge() {
     use rune::{BackGestureEvent as Back, BackSwipeEdge};
     let (mut rt, sink) = runtime();
+    rt.poll = Some(|view, _, tx| view.poll(tx));
     let start = Back::Started {
         touch_y: 16.,
         edge: BackSwipeEdge::Right,

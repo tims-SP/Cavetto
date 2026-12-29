@@ -137,6 +137,7 @@ impl RuneView {
     /// Window hosts flush platform input first, then share this poll with Web.
     pub fn poll(&mut self, tx: &mut rune::Tx) -> bool {
         let changed = self.refresh_with_focus(false, tx);
+        self.inputs.flush_back(tx);
         if changed {
             tx.instant();
         }
@@ -653,7 +654,7 @@ pub fn frame_drawn_with_viewports(
     // Only acknowledge after the new geometry is visible to readers. This
     // may enqueue JS work, so no host or Motion lock may be held here.
     #[cfg(not(target_family = "wasm"))]
-    backend::confirm_drawn_scroll(rt);
+    backend::confirm_drawn_input(rt);
     #[cfg(target_os = "android")]
     if let Some((frame, startup)) =
         first_frame.and_then(|frame| state.window_start.take().map(|startup| (frame, startup)))

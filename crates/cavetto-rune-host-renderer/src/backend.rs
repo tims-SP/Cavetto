@@ -20,7 +20,7 @@ mod window_start;
 pub(super) type WindowStart = window_start::WindowStart<Arc<dyn UiEventSink>>;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 mod shortcut;
-pub(super) use inject::{confirm_drawn_scroll, Pending};
+pub(super) use inject::{confirm_drawn_input, Pending};
 
 #[cfg(target_os = "android")]
 pub(super) struct WakeLease(Receiver<()>);
@@ -239,8 +239,8 @@ impl UiBackendHost for RuneUiBackend {
         options.min_size = Some((size.0.min(320.), size.1.min(400.)));
         options.setup = Some(RuneView::setup);
         options.poll = Some(|view, _, tx| {
-            let dispatched = inject::flush(view, tx);
-            view.poll(tx) || dispatched
+            // The native window must finish routing injected keys before refreshing the Scene.
+            inject::poll(view, tx)
         });
         let mut app = state
             .application(options)

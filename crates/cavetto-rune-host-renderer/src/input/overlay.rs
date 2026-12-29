@@ -116,19 +116,10 @@ fn predictive_back(view: &RuneView, id: u64, panel: El, offset: Live<[f32; 2]>) 
                     previews.remove(&id);
                     offset.snap([0., 0.]);
                     if event.is_commit() {
-                        // A publication can precede the next view poll. Acknowledge
-                        // this commit without queuing Escape for a different Scene.
-                        let host = view.shared.0.lock();
-                        if host.generation != generation || !host.scene.same_snapshot(&origin) {
-                            return true;
-                        }
-                        drop(host);
-                        // Keep Rune's focused input and topmost overlay priority. Returning
-                        // true prevents Android from sending a second Escape for this commit.
-                        tx.send_key(rune::KeyEvent {
-                            key: rune::Key::Escape,
-                            mods: rune::Mods::NONE,
-                        });
+                        // Android must not send a fallback Escape. Release our
+                        // own only after the window polls the next publication.
+                        view.inputs.committed_back = true;
+                        tx.request_poll();
                     }
                 }
             }

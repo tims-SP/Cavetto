@@ -17,6 +17,7 @@ fn publish(rt: &mut Runtime<RuneView>, batch: &[serde_json::Value]) {
 
 fn start_drawer_back() -> (Runtime<RuneView>, Arc<Events>) {
     let (mut rt, sink) = runtime();
+    rt.poll = Some(|view, _, tx| view.poll(tx));
     publish(
         &mut rt,
         &[
@@ -60,22 +61,23 @@ fn a_new_start_resets_an_open_drawer_without_dismissing_it() {
     assert!(sink.0.lock().is_empty());
 }
 
+fn next_modal() -> [serde_json::Value; 8] {
+    [
+        json!(["create", 6, "element", "overlay_scope", ""]),
+        json!(["attr", 6, "overlayScope", "modal"]),
+        json!(["event", 6, "dismiss", true]),
+        json!(["insert", 1, 6, null]),
+        json!(["create", 7, "element", "button", ""]),
+        json!(["attr", 7, "label", "Cancel"]),
+        json!(["event", 7, "click", true]),
+        json!(["insert", 6, 7, null]),
+    ]
+}
+
 #[test]
 fn old_commit_cannot_dismiss_a_new_modal() {
     let (mut rt, sink) = start_drawer_back();
-    publish(
-        &mut rt,
-        &[
-            json!(["create", 6, "element", "overlay_scope", ""]),
-            json!(["attr", 6, "overlayScope", "modal"]),
-            json!(["event", 6, "dismiss", true]),
-            json!(["insert", 1, 6, null]),
-            json!(["create", 7, "element", "button", ""]),
-            json!(["attr", 7, "label", "Cancel"]),
-            json!(["event", 7, "click", true]),
-            json!(["insert", 6, 7, null]),
-        ],
-    );
+    publish(&mut rt, &next_modal());
     assert_eq!(rt.state.inputs.focused, Some(7));
     // Mirror Android's Escape fallback if Rune declines a commit.
     let handled = rt.back_gesture(Back::Committed);
@@ -94,6 +96,31 @@ fn old_commit_cannot_dismiss_a_new_modal() {
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].target_node_id, 6);
     assert_eq!(events[0].event_type, "dismiss");
+}
+
+#[test]
+fn a_committed_drawer_back_cannot_close_the_next_modal() {
+    let (mut rt, sink) = start_drawer_back();
+    assert!(rt.back_gesture(Back::Committed));
+    let before = sink.0.lock().len();
+
+    // The owner publishes after Android's callback, before Rune routes keys.
+    rt.state
+        .shared
+        .0
+        .lock()
+        .scene
+        .apply_batch(&next_modal())
+        .unwrap();
+    rt.frame(0.);
+    assert_eq!(rt.state.inputs.focused, Some(7));
+    assert_eq!(sink.0.lock().len(), before, "Back reached the next Scene");
+
+    key(&mut rt, Key::Escape);
+    let events = sink.0.lock();
+    assert_eq!(events.len(), before + 1);
+    assert_eq!(events[before].target_node_id, 6);
+    assert_eq!(events[before].event_type, "dismiss");
 }
 
 #[test]
