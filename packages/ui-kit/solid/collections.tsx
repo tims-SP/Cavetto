@@ -262,7 +262,9 @@ export function Command(props: CommandProps) {
   });
   const currentRows = liveChoice(rows);
   function choose(row: CommandRow) {
-    if (currentRows()?.includes(row)) row.item.onSelect?.();
+    if (!currentRows()?.includes(row)) return;
+    setCurrent(row);
+    row.item.onSelect?.();
   }
   function command(event: { key?: string }) {
     const list = currentRows();

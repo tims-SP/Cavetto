@@ -324,7 +324,9 @@ console.log("UI_KIT_CHOICE_BATCH_OK");
   assert.deepEqual(selected(), [beta.id], "a unique object follows its new index");
   key("enter");
   assert(view.dispatchEvents({ targetNodeId: rows()[2].id, eventType: "click", phase: "target" }));
-  assert.deepEqual(calls, ["a", "other", "b", "a"]);
+  assert.deepEqual(selected(), [rows()[2].id], "click moves the active occurrence");
+  key("enter");
+  assert.deepEqual(calls, ["a", "other", "b", "a", "a"]);
   view.dispatch("cmd-input", "input", { value: "alpha" });
   assert.deepEqual(selected(), [rows()[0].id]);
   view.dispatch("cmd-input", "input", { value: "missing" });
@@ -337,7 +339,7 @@ console.log("UI_KIT_CHOICE_BATCH_OK");
   view.queueUpdate({ items: [] });
   key("enter");
   assert.deepEqual(selected(), []);
-  assert.deepEqual(calls, ["a", "other", "b", "a"]);
+  assert.deepEqual(calls, ["a", "other", "b", "a", "a"]);
 }
 // The first activation of a host double-click can remove just this occurrence.
 for (const change of ["remove", "reorder", "retain"]) {
