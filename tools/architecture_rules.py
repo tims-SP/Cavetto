@@ -130,7 +130,8 @@ def verdict(kind, output, rc, minimum):
 
 def ts_workspace(directory):
     # Compiled app fixtures write to dist. Never overwrite a developer's build.
-    for name in ("apps", "packages", "shared", "renderers", "tests", "tools", "assets/brand"):
+    # Reader progress bundles the Web coordinator and its local imports.
+    for name in ("apps", "packages", "shared", "renderers", "tests", "tools", "assets/brand", "platforms/web"):
         shutil.copytree(ROOT/name, directory/name, ignore=shutil.ignore_patterns(
             "node_modules", "target", ".git", "__pycache__", "dist"))
     for name in ("package.json", "tsconfig.json"):
