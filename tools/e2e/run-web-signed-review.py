@@ -6,9 +6,13 @@ import importlib
 import json
 from pathlib import Path
 import shutil
+import sys
 from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from build_han import CHARS
 
 product = importlib.import_module("run-web-product")
 
@@ -75,10 +79,11 @@ def read_name(page, watch, name):
         samples["fonts"] = fonts
     finally:
         session.detach()
-    if any("\u4e00" <= c <= "\u9fef" for c in name):
+    required = sum(ord(c) in CHARS and c.isalnum() for c in name)
+    if required:
         assert first["loaded"] and "Cavetto Han" in first["family"]
-        assert any(font["isCustomFont"] and font["familyName"] == "Cavetto Han" and
-                   font["glyphCount"] > 0 for font in fonts)
+        assert sum(font["glyphCount"] for font in fonts
+                   if font["isCustomFont"] and font["familyName"] == "Cavetto Han") >= required
     else:
         assert first["family"] == "monospace" and not any(font["isCustomFont"] for font in fonts)
     return samples

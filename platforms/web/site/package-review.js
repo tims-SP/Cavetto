@@ -608,7 +608,8 @@ export function packageReview(store, digest, {verify, open, hostModule, track = 
       const characters = Array.from(info.name, c => c.codePointAt(0));
       // Shared punctuation such as curly quotes must not make the Han face
       // a prerequisite for reviewing an otherwise Latin name.
-      const usesHan = characters.some(cp => covered(cp) && /\p{Unified_Ideograph}/u.test(String.fromCodePoint(cp)));
+      // The pinned face also covers ideographic zero and fullwidth letters and digits.
+      const usesHan = characters.some(cp => covered(cp) && /[\p{L}\p{N}]/u.test(String.fromCodePoint(cp)));
       if (usesHan && !nameFace) {
         key.hidden = true;
         status.textContent = "Preparing the app name. Close to cancel.";

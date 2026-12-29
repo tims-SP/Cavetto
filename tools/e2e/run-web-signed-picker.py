@@ -17,6 +17,7 @@ from playwright.sync_api import sync_playwright
 product = runpy.run_path(str(Path(__file__).with_name("run-web-product.py")))
 web = Path(__file__).resolve().parents[2] / "platforms/web"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from build_han import CHARS
 from package_web import stage_review_font
 
 
@@ -85,7 +86,7 @@ def exercise(page, args):
                 page.locator(control).click()
             selection.value.set_files(path)
 
-    if any("\u4e00" <= c <= "\u9fef" for c in info["name"]):
+    if any(ord(c) in CHARS and c.isalnum() for c in info["name"]):
         setup("new")
         page.evaluate("review.show()")
         dialog = page.locator("#package-review")
