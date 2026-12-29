@@ -133,7 +133,8 @@ class StaticWebTests(unittest.TestCase):
                 else:
                     os.environ["CARGO_TARGET_DIR"] = setting
                 target = self.root / (setting or "target")
-                worker = self.root / (setting or "crates/cavetto-spidermonkey/target")
+                preview = self.root / (setting or "crates/cavetto-spidermonkey/target")
+                worker = preview / "static-web"
                 stage = self.root / "stage"
                 stage.mkdir(exist_ok=True)
                 pkg = stage / "pkg"
@@ -141,10 +142,21 @@ class StaticWebTests(unittest.TestCase):
                 verifier = "wasm32-wasip1/release/examples/web_verify_app.wasm"
                 engine = "wasm32-wasip1/debug/examples/web.wasm"
                 for path, data in ((self.root / engine, b"stale debug"), (self.root / verifier, b"stale"),
-                                   (target / verifier, b"verifier"), (worker / engine, b"worker")):
+                                   (target / verifier, b"verifier"), (preview / engine, b"stale preview")):
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_bytes(data)
+
+                def finish(command, *, env, cwd, check):
+                    if command[0] == "bash":
+                        output = Path(env["CARGO_TARGET_DIR"]) / engine
+                        output.parent.mkdir(parents=True, exist_ok=True)
+                        output.write_bytes(b"worker")
+                        # Preview finishes after Cargo releases its lock but
+                        # before the packager copies the static Worker.
+                        (preview / engine).write_bytes(b"preview with devtools")
+
                 with patch.object(package_web, "ROOT", self.root), patch.object(package_web.subprocess, "run") as run:
+                    run.side_effect = finish
                     package_web.build(pkg)
                     self.assertEqual((pkg / "cavetto_spidermonkey.wasm").read_bytes(), b"worker")
                     self.assertEqual((stage / "web_verify_app.wasm").read_bytes(), b"verifier")
@@ -160,6 +172,7 @@ class StaticWebTests(unittest.TestCase):
                             self.assertEqual(Path(command[-1]), target / "wasm32-unknown-unknown/release"
                                              / (package_web.HOST + ".wasm"))
                     (worker / engine).unlink()
+                    run.side_effect = None
                     with self.assertRaises(FileNotFoundError):
                         package_web.build(pkg)
 

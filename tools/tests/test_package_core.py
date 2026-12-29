@@ -167,6 +167,52 @@ class CoreStageTests(unittest.TestCase):
         package("android-emulator", android)
         self.assertEqual((android / "Cavetto-android-emulator-dev.apk").read_bytes(), b"application")
 
+    def ios_bundle(self):
+        app = Path("target/ios-dev-app/CavettoDevHost.app")
+        signatures = app / "_CodeSignature"
+        signatures.mkdir(parents=True)
+        (app / "Info.plist").write_bytes(b"metadata")
+        binary = app / "cavetto_dev_host_ios"
+        binary.write_bytes(b"binary")
+        binary.chmod(0o755)
+        (signatures / "CodeResources").write_bytes(b"resource index")
+        return app
+
+    @unittest.skipIf(os.name == "nt", "Requires unprivileged symbolic links")
+    def test_ios_bundle_cannot_include_its_output(self):
+        app = self.ios_bundle()
+        alias = Path("alias")
+        alias.symlink_to(app, target_is_directory=True)
+        for output in (app, app / "out", alias / "out"):
+            with self.subTest(output=output), self.assertRaises(ValueError):
+                package("ios-simulator", output)
+        self.assertFalse((app / "out").exists())
+        self.assertFalse((app / "SHA256SUMS").exists())
+
+    @unittest.skipIf(os.name == "nt", "Requires unprivileged symbolic links")
+    def test_ios_bundle_includes_signed_resources_but_rejects_links_and_special_files(self):
+        app = self.ios_bundle()
+        out = app.parent
+        package("ios-simulator", out)
+        bundle = out / "Cavetto-ios-simulator-dev.tar.gz"
+        with tarfile.open(bundle) as archive:
+            item = archive.extractfile(app.name + "/_CodeSignature/CodeResources")
+            self.assertEqual(item.read(), b"resource index")
+        receipt = out / "SHA256SUMS"
+        before = bundle.read_bytes(), receipt.read_bytes()
+        extra = app / "_CodeSignature/extra"
+        for target in (app / "cavetto_dev_host_ios", app):
+            extra.symlink_to(target.resolve(), target_is_directory=target.is_dir())
+            with self.subTest(target=target), self.assertRaises(ValueError):
+                package("ios-simulator", out)
+            extra.unlink()
+            self.assertEqual((bundle.read_bytes(), receipt.read_bytes()), before)
+        if hasattr(os, "mkfifo"):
+            os.mkfifo(extra)
+            with self.assertRaises(ValueError):
+                package("ios-simulator", out)
+            self.assertEqual((bundle.read_bytes(), receipt.read_bytes()), before)
+
     @unittest.skipIf(os.name == "nt", "Requires unprivileged symbolic links")
     def test_mobile_development_outputs_cannot_follow_replaced_inputs(self):
         source = Path("original")

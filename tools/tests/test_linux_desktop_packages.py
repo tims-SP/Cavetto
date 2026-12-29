@@ -283,7 +283,8 @@ class LinuxDesktopPackageTests(unittest.TestCase):
         self.release_files()
         path = self.root / "dist/images.js.manifest.json"
         info = json.loads(path.read_text())
-        for package in ("packages/cavetto-test-sdk", "node_modules/@cavetto/test-sdk"):
+        for package in ("packages/cavetto-test-sdk", "node_modules/@cavetto/test-sdk",
+                        "node_modules/reader/node_modules/@cavetto/test-sdk"):
             name = f"{package}/index.mjs"
             source = self.root / name
             source.parent.mkdir(parents=True, exist_ok=True)
@@ -291,6 +292,19 @@ class LinuxDesktopPackageTests(unittest.TestCase):
             module = {"module_id": name, "digest": desktop.digest_file(source)}
             path.write_text(json.dumps({**info, "modules": [*info["modules"], module]}))
             with self.subTest(module=name), self.assertRaisesRegex(ValueError, "test SDK"):
+                self.desktop_inputs()
+
+            # A case-insensitive checkout can expose the same module through
+            # a different spelling. The manifest still has the correct digest.
+            alias = name.upper()
+            variant = self.root / alias
+            if not variant.exists():
+                variant.parent.mkdir(parents=True, exist_ok=True)
+                os.link(source, variant)
+            row = dict(module, module_id=alias)
+            path.write_text(json.dumps({**info, "modules": [*info["modules"], row]}))
+            with (self.subTest(module=alias), patch.object(sys, "platform", "darwin"),
+                  self.assertRaisesRegex(ValueError, "test SDK")):
                 self.desktop_inputs()
 
     def test_desktop_rejects_path_aliases_and_linked_directories(self):
@@ -798,8 +812,9 @@ class LinuxDesktopPackageTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "library path"):
                         desktop.verify_binary(binary, "x86_64", "1", self.root)
             flags = "--app --apps --feed --check --install --publisher-key"
-            for options in (flags.replace("--app ", ""), flags + " --framework", flags + " --token"):
-                outputs = ["(NEEDED) Shared library: [libc.so.6]", "cavetto 1", options]
+            for options in (flags.replace("--app ", ""), flags + " --framework", flags + " --token",
+                            flags.replace("--feed", "--feed2")):
+                outputs = ["(NEEDED) Shared library: [libc.so.6]", "cavetto 1", options, "verified"]
                 with self.subTest(help=options), patch.object(desktop, "run", side_effect=outputs):
                     with self.assertRaisesRegex(ValueError, "Missing desktop|Developer control"):
                         desktop.verify_binary(binary, "x86_64", "1", self.root)

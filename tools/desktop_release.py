@@ -169,10 +169,10 @@ def inspect_launch(root, system, arches, version, work):
                                       stdout=subprocess.PIPE, timeout=90, encoding="utf-8").stdout.strip()
             if run("--version") != "cavetto " + version:
                 raise ValueError("Desktop version mismatch")
-            options = set(re.findall(r"--[a-z-]+", run("--help")))
-            if (options & {"--listen", "--token", "--bundle", "--ready-file", "--web-root", "--framework"}
-                    or not {"--apps", "--app", "--install", "--publisher-key", "--check", "--feed"} <= options):
-                raise ValueError("Unexpected desktop command surface")
+            try:
+                desktop_assets.check_desktop_options(run("--help"))
+            except ValueError as error:
+                raise ValueError("Unexpected desktop command surface") from error
             if run("--check") != f"Cavetto {version} desktop resources verified" or any(Path(home).iterdir()):
                 raise ValueError("Failed isolated desktop resource check")
 

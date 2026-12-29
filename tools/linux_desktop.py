@@ -330,12 +330,7 @@ def verify_binary(binary, arch, version, cwd):
         env = {"HOME": profile, "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
         if run(binary, "--version", cwd=cwd, env=env) != "cavetto " + version:
             raise ValueError("Unexpected desktop version")
-        help_text = run(binary, "--help", cwd=cwd, env=env)
-        flags = set(re.findall(r"--[a-z-]+", help_text))
-        if flags.intersection(("--listen", "--token", "--bundle", "--ready-file", "--web-root", "--framework")):
-            raise ValueError("Developer control flags are exposed by this binary")
-        if not {"--app", "--apps", "--feed", "--check", "--install", "--publisher-key"} <= flags:
-            raise ValueError("Missing desktop application, manager or reader support")
+        desktop_assets.check_desktop_options(run(binary, "--help", cwd=cwd, env=env))
         run(binary, "--check", cwd=cwd, env=env)
         if any(Path(profile).iterdir()):
             raise ValueError("Resource verification wrote to the user profile")

@@ -25,6 +25,17 @@ def check_release_target(name):
         raise ValueError(f"Unexpected development tool or control server in desktop build: {name}")
 
 
+def check_desktop_options(help_text):
+    """Reject developer flags even in aliases. Require complete option names in the CLI."""
+    if set(re.findall(r"--[\w-]+", help_text)) & {
+            "--listen", "--token", "--bundle", "--ready-file", "--web-root", "--framework"}:
+        raise ValueError("Developer control flags are exposed by this binary")
+    # The --trusted-save-mounts description itself mentions "--check,".
+    flags = {word.partition("=")[0] for word in help_text.split() if word.startswith("--")}
+    if not {"--app", "--apps", "--feed", "--check", "--install", "--publisher-key"} <= flags:
+        raise ValueError("Missing desktop application, manager or reader support")
+
+
 def check_cargo_features(record, expected):
     """Check the features Cargo actually enabled, independent of their order."""
     actual = record.get("features")
@@ -78,6 +89,10 @@ def release_input(root, name):
     return path
 
 
+def _path_key(name):
+    return name.casefold() if sys.platform in ("darwin", "win32") else name
+
+
 def verify_modules(root, role, modules, digests):
     """Check the original source bytes that app-build.mjs hashed before transformation."""
     if not isinstance(modules, list) or not modules:
@@ -87,7 +102,8 @@ def verify_modules(root, role, modules, digests):
         name = module.get("module_id") if isinstance(module, dict) else None
         if not isinstance(name, str) or name in seen:
             raise ValueError(f"Invalid or duplicate release module in {role}: {name!r}")
-        if name.startswith("packages/cavetto-test-sdk/") or "/node_modules/@cavetto/test-sdk/" in "/" + name:
+        path = _path_key(name)
+        if path.startswith("packages/cavetto-test-sdk/") or "/node_modules/@cavetto/test-sdk/" in "/" + path:
             raise ValueError(f"Unexpected test SDK module in {role}: {name}")
         seen.add(name)
         if name not in digests:
@@ -104,17 +120,16 @@ def bundle_names(roles):
         yield role, script, script + ".manifest.json"
 
 
-def check_overlap(out, reserved, label):
+def check_overlap(out, reserved, label, *, allow_parent=False):
     # Even an output that does not yet exist can alias a build path on
     # case-insensitive volumes. Keep independent sibling directories usable.
     def canonical(path):
-        path = path.resolve()
-        return Path(str(path).casefold()) if sys.platform in ("darwin", "win32") else path
+        return Path(_path_key(str(path.resolve())))
 
     output = canonical(out)
     for path in reserved:
         source = canonical(path)
-        if source.is_relative_to(output) or output.is_relative_to(source):
+        if output.is_relative_to(source) or (not allow_parent and source.is_relative_to(output)):
             raise ValueError(f"Desktop output overlaps the {label}")
 
 

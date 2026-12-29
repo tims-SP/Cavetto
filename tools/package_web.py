@@ -217,7 +217,9 @@ def build(pkg: Path) -> None:
     # the checkout, just like the commands that produce the artifacts.
     configured = os.environ.get("CARGO_TARGET_DIR")
     target = ROOT / (configured or "target")
-    worker = ROOT / (configured or "crates/cavetto-spidermonkey/target")
+    # Preview writes the same example filename with devtools enabled. Cargo's
+    # build lock ends before the packager copies the Worker.
+    worker = ROOT / (configured or "crates/cavetto-spidermonkey/target") / "static-web"
 
     def run(*command: str, **settings: str) -> None:
         env = {**os.environ, "CARGO_TARGET_DIR": str(target), **settings}

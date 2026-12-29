@@ -22,6 +22,7 @@ else:
     from rune_web_assets import video_assets
 
 DESKTOP = ("windows", "linux", "macos")
+IOS_SIMULATOR_APP = Path("target/ios-dev-app/CavettoDevHost.app")
 # Web Preview loads the same Foundation modules as the static site.
 WEB_ASSETS = tuple(name + ".js" for name in WEB_MODULES) + ("web-runtime.html", "web-runtime.js")
 
@@ -248,6 +249,12 @@ def stage(root, target):
         encoding="utf-8")
 
 
+def _ios_member(member):
+    if not (member.isfile() or member.isdir()):
+        raise ValueError(f"Unexpected iOS simulator application member: {member.name}")
+    return member
+
+
 def _development_archive(target, out):
     name = "Cavetto-" + target + "-dev"
     if target == "android-emulator":
@@ -255,13 +262,13 @@ def _development_archive(target, out):
         copy_required(Path("platforms/mobile/cavetto-dev-host/app/build/outputs/apk/debug/app-debug.apk"), path)
     elif target == "ios-simulator":
         path = out / (name + ".tar.gz")
-        app = Path("target/ios-dev-app/CavettoDevHost.app")
+        app = IOS_SIMULATOR_APP
         if app.is_symlink() or not app.is_dir():
             raise ValueError(f"Expected an iOS simulator application directory: {app}")
         required_size(app / "Info.plist")
         required_size(app / "cavetto_dev_host_ios")
         with tarfile.open(path, "w:gz", compresslevel=1) as archive:
-            archive.add(app, app.name)
+            archive.add(app, app.name, filter=_ios_member)
     else:
         root = out / name
         stage(root, target)
@@ -279,6 +286,9 @@ def _development_archive(target, out):
 
 
 def package(target, out):
+    if target == "ios-simulator":
+        # The whole .app is archived. Never create staging or receipts inside it.
+        desktop_assets.check_overlap(out, [IOS_SIMULATOR_APP], "iOS simulator application", allow_parent=True)
     destination = desktop_assets.development_output(out)
     with tempfile.TemporaryDirectory(dir=destination) as directory:
         archive = _development_archive(target, Path(directory))

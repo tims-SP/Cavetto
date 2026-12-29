@@ -228,6 +228,23 @@ class DesktopBuildTest(unittest.TestCase):
             desktop_assets.configure_mozjs(env, Path("target"), key)
             self.assertEqual(env, {"MOZJS_FROM_SOURCE": "1"})
 
+    def test_desktop_help_requires_complete_option_names(self):
+        from unittest.mock import patch
+        from tools import desktop_release as desktop
+
+        flags = "--app --apps --feed --check --install --publisher-key"
+        for help_text in (flags, flags.replace("--check", "--check2") + "\nWith --check, verify the supplied releases.",
+                          flags + " --listen=localhost", flags + "\n  -t,--token <TOKEN>"):
+            outputs = ["cavetto 1", help_text, "Cavetto 1 desktop resources verified"]
+            with (self.subTest(options=help_text), patch.object(desktop.subprocess, "run",
+                  side_effect=[subprocess.CompletedProcess([], 0, text) for text in outputs])):
+                args = self.root, "macos", ["arm64"], "1", self.root
+                if help_text == flags:
+                    desktop.inspect_launch(*args)
+                else:
+                    with self.assertRaisesRegex(ValueError, "command surface"):
+                        desktop.inspect_launch(*args)
+
     def test_cargo_receipt_rejects_devtools_or_missing_static_media(self):
         from tools import desktop_release as desktop
 
