@@ -3683,7 +3683,12 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     // previous task or its journal. Only Files can offer that check again.
     const prior = receipt;
     if (!remote || prior?.status !== "cancelled" || lastTask?.phase !== "unknown") {
-      return checkLocalCopy(true);
+      if (prior?.status !== "unknown" || !localRecovery.has(prior)) return checkLocalCopy();
+      const ops = vms[3]?.initial?.batches?.flat() ?? [];
+      const root = ops.find(op => op[0] === "attr" && op[2] === "id" && op[3] === "files");
+      const requested = !!root && ops.some(op => op[0] === "attr" && op[1] === root[1] &&
+        op[2] === "data-files-local-check" && op[3] === "reopen");
+      return checkLocalCopy(requested);
     }
     if (task || picker || closed) return;
     let record;

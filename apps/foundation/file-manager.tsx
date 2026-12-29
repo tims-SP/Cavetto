@@ -407,7 +407,7 @@ start<FileState>({ files: [] }, (state, request) => {
     setFilter({ exact: path, key });
   }
   return (
-    <column id="files" minWidth={0} gap={14} flexShrink={0} width="full">
+    <column id="files" data-files-local-check="reopen" minWidth={0} gap={14} flexShrink={0} width="full">
       <row align="center" justify="between" flexWrap={true} gap={8}>
         <Heading>Files</Heading>
         <Show when={state().backend}>
