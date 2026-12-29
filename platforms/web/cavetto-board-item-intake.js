@@ -172,24 +172,27 @@ export function createBoardItemIntake({store, recipient, confirm}) {
           historyRequests.add(request);
           const granted = await confirmRequest("history-text", AbortSignal.any([lifetime, signal]), gesture);
           if (!granted) return;
-          if (!visible(granted.signal) || !sameHistory(context(), offer)) {
-            granted.finish();
-            return;
+          const live = () => {
+            const now = context();
+            return visible(granted.signal) && sameHistory(now, offer) && now.selected.text === expected.text;
+          };
+          // The sender will skip commitOnce if the selected body changed during consent.
+          let prepared = false;
+          try {
+            if (!live()) return;
+            const approval = Object.freeze({offer, signal:granted.signal});
+            approved.set(approval, {expected, finish:granted.finish, live});
+            prepared = true;
+            return approval;
+          } finally {
+            if (!prepared) granted.finish();
           }
-          const approval = Object.freeze({offer, signal:granted.signal});
-          approved.set(approval, {expected, finish:granted.finish});
-          return approval;
         },
         async commitOnce(approval, publish) {
           const accepted = approved.get(approval);
           approved.delete(approval);
           if (!accepted) return false;
-          const {expected, finish} = accepted;
-          const live = () => {
-            const now = context();
-            return now !== undefined && visible(approval.signal) && sameHistory(now, approval.offer) &&
-              now.selected.text === expected.text;
-          };
+          const {expected, finish, live} = accepted;
           const claim = () => {
             let appended = false, matches = false;
             const accepted = publish(value => {

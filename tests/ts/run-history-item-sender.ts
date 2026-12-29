@@ -1,6 +1,7 @@
 // Spec: docs/rfcs/BUILT_IN_APPLICATION_ECOSYSTEM_PLAN.md §5.5 (D12)
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createBoardItemIntake } from "../../platforms/web/cavetto-board-item-intake.js";
 import { receiveFilesTextSnapshot } from "../../apps/foundation/board-files-share-receiver.ts";
 import {
   shareSelectedHistoryItem, type HistoryHandoff, type HistoryShareOffer, type HistoryTextSnapshot,
@@ -149,6 +150,49 @@ test("an access decision cannot stand in for the selected history source", async
   assert.equal(await instance.send(), "stale");
   assert.deepEqual(instance.rows, []);
   assert.equal(JSON.stringify(selected), original);
+});
+
+test("Board releases stale confirmation when only the history text changes", async () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", {configurable: true, value: {visibilityState: "visible"}});
+  try {
+    const lifetime = new AbortController();
+    const operation = new AbortController();
+    let current: Context["selected"] = selected;
+    let held = false;
+    let appended = 0;
+    const intake = createBoardItemIntake({
+      recipient: () => ({history: recipient, image: {instance: {}, generation: 1}}),
+      async confirm(kind, signal, _gesture, token) {
+        assert.equal(held, false);
+        held = true;
+        current = {...current, text: other.text};
+        return {kind, signal, request: token, finish() { held = false; }};
+      },
+      store: {
+        async append(_kind, _id, _data, live, claim) {
+          if (!live() || !claim()) return false;
+          appended++;
+          operation.abort();
+          return true;
+        },
+      },
+    });
+    const handoff = intake.bindHistory({
+      lifetime: lifetime.signal, gesture: () => true,
+      current: () => ({sender, selected: current, grantGeneration: "grant-1"}),
+    });
+    assert.equal(await shareSelectedHistoryItem(request, handoff, operation.signal), "stale");
+    assert.equal(held, false, "a skipped commit cannot leave the next confirmation busy");
+    assert.equal(appended, 0);
+    assert.equal(await shareSelectedHistoryItem({...request, requestId: "request-b"}, handoff, operation.signal),
+      "delivered", "a late cancellation cannot undo an acknowledged append");
+    assert.equal(appended, 1);
+    assert.equal(held, false);
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "document", previous);
+    else Reflect.deleteProperty(globalThis, "document");
+  }
 });
 
 test("commit edge rechecks exact text, version, selection, both endpoints, grant and revocation", async () => {
