@@ -6,6 +6,7 @@ import { debugBundle } from "./foundation-bundle.js";
 
 const nodes = new Map<string, number>();
 const warnings: string[] = [];
+let observed: string[] | undefined;
 interface HostInput {
   publicId: string;
   eventType: string;
@@ -23,6 +24,7 @@ const app: Controls & Record<string, unknown> = {
   setTimeout, clearTimeout, queueMicrotask,
   console: { ...console, warn: (...args: unknown[]) => warnings.push(args.join(" ")) },
   cavettoEmit(batch: string) {
+    observed?.push(batch);
     const ops: unknown = JSON.parse(batch);
     assert.ok(Array.isArray(ops));
     for (const op of ops) {
@@ -411,3 +413,32 @@ for (const kind of ["tag", "collection"]) {
     : { action: "images_collection", id: a.id, collection: "Travel", member: false });
 }
 assert.deepEqual(warnings, []);
+
+// A retained PNG recovery receipt must not hide the next collection result.
+{
+  const receipt = { status: "recovered", warning: "index_update_failed", file: "Documents/images/image-aaaaaaaaaaaaaaaa.png",
+    sha256: "b".repeat(64), bytes: 100, privateField: "not part of the public receipt" };
+  const show = (status: string, collections: string[]) => {
+    observed = [];
+    receive({ type: "state", value: { items: [{ ...a, collections }], selected: a.id,
+      canOrganizeCollections: true, receipt, status } });
+    tick();
+    assert.equal(JSON.parse(receive({ type: "drain" })), null);
+    const batch = observed.join("");
+    assert(!batch.includes(receipt.privateField));
+    assert(batch.includes(status), status);
+    return batch;
+  };
+  load([], "");
+  const initial = show("Content verified. Original export unconfirmed.", ["Travel"]);
+  assert(initial.includes("image-receipt") && !initial.includes("image-action-status"));
+  const change = { action: "images_collection", id: a.id, collection: "Travel", member: false };
+  click("image-collection-edit");
+  click("image-collection-remove-0", change);
+  const failure = show("Could not save collections. Reload the workspace if the library changed, then retry.", ["Travel"]);
+  assert(failure.includes("image-action-status"));
+  click("image-collection-remove-0", change);
+  show("Image removed from collection", []);
+  observed = undefined;
+  assert.deepEqual(warnings, []);
+}

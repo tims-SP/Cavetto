@@ -5,7 +5,7 @@ import { Input } from "../../packages/ui-kit/solid/index.js";
 import { WorkList } from "./work-list.tsx";
 import { ImageTags } from "./image-tags.tsx";
 import { mediaTitles } from "./media-titles.ts";
-import { MediaFeedback, MediaImport, RemoveItem } from "./media-workspace.tsx";
+import { MediaFeedback, MediaImport, RecoveryStatus, RemoveItem } from "./media-workspace.tsx";
 import { createCursor, createImportCursor, createRemoval, publicMediaReceipt } from "./media-selection.ts";
 
 interface ImageItem {
@@ -396,7 +396,7 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
       <Show when={recovery()} fallback={<MediaFeedback id="image" status={state().status} receipt={state().receipt} />}>
         {result => (
           <column gap={6} minWidth={0}>
-            <label id="image-status" color={theme().muted}>Content verified. Original export unconfirmed.</label>
+            <RecoveryStatus id="image" status={state().status} />
             <label id="image-receipt" value={JSON.stringify(result())} color={theme().ink}>
               {result().file + " · " + result().bytes + " B"}
             </label>

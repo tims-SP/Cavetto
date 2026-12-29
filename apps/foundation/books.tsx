@@ -2,7 +2,7 @@
 import { createMemo, createSignal, flush, Show } from "solid-js";
 import { start, Heading, Action, theme } from "./app.tsx";
 import { ReadingSize, WorkList } from "./work-list.tsx";
-import { MediaFeedback, MediaImport, RemoveItem } from "./media-workspace.tsx";
+import { MediaFeedback, MediaImport, RecoveryStatus, RemoveItem } from "./media-workspace.tsx";
 import { mediaTitles } from "./media-titles.ts";
 import { createCursor, createImportCursor, createRemoval, publicMediaReceipt } from "./media-selection.ts";
 
@@ -17,7 +17,6 @@ import { chapterTargets } from "./book-chapters.ts";
 
 const excerptDocuments = new BoardDocumentTransport();
 const MAX_EXCERPTS = 500;
-const RECOVERED_EXPORT_MESSAGE = "Content verified. Original export unconfirmed.";
 let receivePassages: (value: unknown) => boolean = () => false;
 
 interface BookSummary {
@@ -711,10 +710,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
       <Show when={recoveredExport()} fallback={<MediaFeedback id="book" status={state().status} receipt={state().receipt} />}>
         {result => (
           <column gap={6} minWidth={0}>
-            <label id="book-status" color={theme().muted}>{RECOVERED_EXPORT_MESSAGE}</label>
-            <Show when={state().status && state().status !== RECOVERED_EXPORT_MESSAGE}>
-              <label id="book-action-status" role="status" color={theme().muted}>{state().status}</label>
-            </Show>
+            <RecoveryStatus id="book" status={state().status} />
             <label id="book-receipt" value={JSON.stringify(result())} color={theme().ink}>
               {result().file + " · " + result().bytes + " B"}
             </label>

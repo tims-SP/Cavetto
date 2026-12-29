@@ -137,3 +137,13 @@ export function MediaFeedback(props: FeedbackProps) {
     </row>
   );
 }
+
+export function RecoveryStatus(props: Pick<FeedbackProps, "id" | "status">) {
+  const title = "Content verified. Original export unconfirmed.";
+  return <>
+    <label id={props.id + "-status"} color={theme().muted}>{title}</label>
+    <Show when={props.status && props.status !== title}>
+      <label id={props.id + "-action-status"} role="status" color={theme().muted}>{props.status}</label>
+    </Show>
+  </>;
+}
