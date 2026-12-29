@@ -19,6 +19,23 @@ from proposal_inbox import inspect_batch
 from station import Plan, Registry
 
 
+class RegisteredSources(TestCase):
+    def test_every_production_unit_fits_without_splitting_files_or_sharing_ownership(self):
+        owners = {}
+        keys = set()
+        for topic, key, _, paths in dev.IMPLEMENTATION:
+            with self.subTest(topic=topic, key=key):
+                self.assertNotIn(key, keys)
+                keys.add(key)
+                self.assertTrue(paths)
+                for path in paths:
+                    self.assertNotIn(path, owners)
+                    owners[path] = key
+                self.assertEqual(set(dev.read_source(dev.N, paths)), set(paths))
+        self.assertTrue(keys)
+        self.assertFalse(set(dev.CALLERS) - keys)
+
+
 class ImplementationTests(TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
