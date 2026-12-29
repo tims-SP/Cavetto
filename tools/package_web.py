@@ -217,14 +217,17 @@ def build(pkg: Path) -> None:
     # the checkout, just like the commands that produce the artifacts.
     configured = os.environ.get("CARGO_TARGET_DIR")
     target = ROOT / (configured or "target")
-    # Preview writes the same example filename with devtools enabled. Cargo's
-    # build lock ends before the packager copies the Worker.
-    # Keep compiler output under the WASI target. A caller can publish
-    # the finished site to a sibling such as target/static-web.
-    worker = target / "wasm32-wasip1" / "cavetto-static-worker"
+    # Cargo releases its lock before wasm-bindgen or copyfile reads the
+    # output. Keep reusable intermediates separate from each run's binaries.
+    cache = target / "wasm32-wasip1" / "cavetto-static-worker"
+    cache.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="build-", dir=cache) as directory:
+        _build(pkg, Path(directory), cache / "intermediates")
 
+
+def _build(pkg: Path, target: Path, cache: Path) -> None:
     def run(*command: str, **settings: str) -> None:
-        env = {**os.environ, "CARGO_TARGET_DIR": str(target), **settings}
+        env = {**os.environ, "CARGO_TARGET_DIR": str(target), "CARGO_BUILD_BUILD_DIR": str(cache), **settings}
         subprocess.run(command, cwd=ROOT, env=env, check=True)
 
     run("node", "tools/build.mjs", "--all", "--profile=release")
@@ -241,9 +244,8 @@ def build(pkg: Path) -> None:
     shutil.copyfile(target / "wasm32-wasip1/release/examples/web_verify_app.wasm",
                     pkg.parent / "web_verify_app.wasm")
     run("bash", "tools/build-core-web.sh", "web", "--compile-only",
-        CARGO_TARGET_DIR=str(worker), CAVETTO_WEB_DEVTOOLS="0", CAVETTO_NODE_WEB="0", CARGO_PROFILE_DEV_OPT_LEVEL="2",
-        CARGO_PROFILE_DEV_DEBUG="0")
-    shutil.copyfile(worker / "wasm32-wasip1/debug/examples/web.wasm",
+        CAVETTO_WEB_DEVTOOLS="0", CAVETTO_NODE_WEB="0", CARGO_PROFILE_DEV_OPT_LEVEL="2", CARGO_PROFILE_DEV_DEBUG="0")
+    shutil.copyfile(target / "wasm32-wasip1/debug/examples/web.wasm",
                     pkg / "cavetto_spidermonkey.wasm")
     run(sys.executable, "tools/build_media.py", "wasm", "--out", str(pkg / "cavetto_video.wasm"))
 

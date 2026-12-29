@@ -127,7 +127,7 @@ class StaticWebTests(unittest.TestCase):
         # No actual compiler. Use distinct files at every possible target,
         # including a stale preview in the checkout root.
         for setting in (None, "", "custom build", str(self.root / "absolute")):
-            with self.subTest(setting=setting), patch.dict(os.environ, WASI_SDK_PATH="sdk"):
+            with self.subTest(setting=setting), patch.dict(os.environ, WASI_SDK_PATH="sdk", CARGO_BUILD_BUILD_DIR="shared"):
                 if setting is None:
                     os.environ.pop("CARGO_TARGET_DIR", None)
                 else:
@@ -139,40 +139,62 @@ class StaticWebTests(unittest.TestCase):
                 stage.mkdir(exist_ok=True)
                 pkg = stage / "pkg"
                 pkg.mkdir(exist_ok=True)
+                host = "wasm32-unknown-unknown/release/" + package_web.HOST + ".wasm"
                 verifier = "wasm32-wasip1/release/examples/web_verify_app.wasm"
                 engine = "wasm32-wasip1/debug/examples/web.wasm"
                 for path, data in ((self.root / engine, b"stale debug"), (self.root / verifier, b"stale"),
-                                   (target / verifier, b"verifier"), (preview / engine, b"stale preview")):
+                                   (target / verifier, b"old verifier"), (preview / engine, b"stale preview"),
+                                   (worker / engine, b"old worker"), (target / host, b"old host")):
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_bytes(data)
 
+                builds = []
+                missing = None
+
                 def finish(command, *, env, cwd, check):
-                    if command[0] == "wasm-bindgen":
-                        Path(command[command.index("--out-dir") + 1]).mkdir(exist_ok=True)
-                    if command[0] == "bash":
-                        output = Path(env["CARGO_TARGET_DIR"]) / engine
+                    current = Path(env["CARGO_TARGET_DIR"])
+                    if command[0] == "cargo":
+                        artifact = host if "cavetto-rune-web-host" in command else verifier
+                        if artifact == host:
+                            builds.append(current)
+                            self.assertIn("static-web", command)
+                        output = current / artifact
                         output.parent.mkdir(parents=True, exist_ok=True)
-                        output.write_bytes(b"worker")
-                        # Preview finishes after Cargo releases its lock but
-                        # before the packager copies the static Worker.
+                        if missing != artifact:
+                            output.write_bytes(b"static host" if artifact == host else b"verifier")
+                        # Interleave a Preview build after Cargo releases its lock.
+                        (target / host).write_bytes(b"preview host")
+                    elif command[0] == "wasm-bindgen":
+                        self.assertEqual(Path(command[-1]).read_bytes(), b"static host")
+                        Path(command[command.index("--out-dir") + 1]).mkdir(exist_ok=True)
+                    elif command[0] == "bash":
+                        output = current / engine
+                        output.parent.mkdir(parents=True, exist_ok=True)
+                        if missing != engine:
+                            output.write_bytes(b"worker")
                         (preview / engine).write_bytes(b"preview with devtools")
+                        (worker / engine).write_bytes(b"concurrent debug worker")
 
                 with patch.object(package_web, "ROOT", self.root), patch.object(package_web.subprocess, "run") as run:
                     run.side_effect = finish
                     package_web.build(pkg)
                     self.assertEqual((pkg / "cavetto_spidermonkey.wasm").read_bytes(), b"worker")
                     self.assertEqual((stage / "web_verify_app.wasm").read_bytes(), b"verifier")
+                    private, = builds
+                    self.assertEqual(private.parent, worker)
+                    self.assertFalse(private.exists())
                     for call in run.call_args_list:
                         command, = call.args
                         env = call.kwargs["env"]
-                        if command[0] == "cargo":
-                            self.assertEqual(Path(env["CARGO_TARGET_DIR"]), target)
-                        elif command[0] == "bash":
-                            self.assertEqual(Path(env["CARGO_TARGET_DIR"]), worker)
+                        if command[0] in ("cargo", "bash"):
+                            self.assertEqual(Path(env["CARGO_TARGET_DIR"]), private)
+                            self.assertEqual(Path(env["CARGO_BUILD_BUILD_DIR"]), worker / "intermediates")
+                        if command[0] == "bash":
+                            self.assertEqual(command[1:], ("tools/build-core-web.sh", "web", "--compile-only"))
                             self.assertEqual((env["CAVETTO_WEB_DEVTOOLS"], env["CAVETTO_NODE_WEB"]), ("0", "0"))
+                            self.assertEqual((env["CARGO_PROFILE_DEV_OPT_LEVEL"], env["CARGO_PROFILE_DEV_DEBUG"]), ("2", "0"))
                         elif command[0] == "wasm-bindgen":
-                            self.assertEqual(Path(command[-1]), target / "wasm32-unknown-unknown/release"
-                                             / (package_web.HOST + ".wasm"))
+                            self.assertEqual(Path(command[-1]), private / host)
                     # A valid --out next to Cargo's targets can be named
                     # static-web. It must stay independent of all build caches.
                     site = target / "static-web"
@@ -187,10 +209,15 @@ class StaticWebTests(unittest.TestCase):
                     self.assertEqual((site / "index.html").read_bytes(), b"worker")
                     (site / "index.html").unlink()
                     site.rmdir()
-                    (worker / engine).unlink()
-                    run.side_effect = None
-                    with self.assertRaises(FileNotFoundError):
-                        package_web.build(pkg)
+                    for missing in (engine, verifier, host):
+                        with self.subTest(missing=missing):
+                            with self.assertRaises(FileNotFoundError) as failed:
+                                package_web.package(site)
+                            self.assertEqual(Path(failed.exception.filename), builds[-1] / missing)
+                            self.assertFalse(site.exists())
+                    self.assertEqual(len(builds), 5)
+                    self.assertEqual(len(set(builds)), len(builds))
+                    self.assertFalse(any(path.exists() for path in builds))
 
     def test_failed_build_and_existing_output_preserve_work(self):
         with patch.object(package_web, "build", side_effect=ValueError("Build stopped")) as build:
