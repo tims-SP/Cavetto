@@ -574,7 +574,7 @@ export async function launch(warn, fail, page, retain) {
         if (cleanupFailures.length) return stop();
         if (!data.ok && !data.providerStopped) {
           warn(request?.stale
-            ? "The view changed. Your last action was not applied. Check your input and try again."
+            ? "This action was not applied. Wait for the screen to finish updating, then check your input and try again."
             : "The action could not finish. Check the current view before trying again.");
         }
       }
