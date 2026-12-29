@@ -141,6 +141,10 @@ export function createActivityPages() {
     issues,
     toggle: () => setIssues(!issues()),
     current: () => issues() ? issuesPage() : allPage(),
+    showAll(next: number) {
+      setAllPage(next);
+      setIssues(false);
+    },
     select(next: number) {
       if (issues()) setIssuesPage(next);
       else setAllPage(next);
@@ -171,6 +175,24 @@ function Activity(props: PaneProps & ActivityProps) {
   const pages = () => Math.ceil(filtered().length / pageSize);
   const page = () => Math.min(props.activity.current(), Math.max(0, pages() - 1));
   const visible = () => filtered().slice(page() * pageSize, (page() + 1) * pageSize);
+  const revealTarget = () => {
+    const workspace = props.state.workspace;
+    const task = selected();
+    const rows = tasks();
+    if (workspace?.section !== "activity" || !watch()?.updated || watch()?.error
+      || !task || !rows || task.revision === undefined || pending(task.phase)
+      || visible().some(row => row.id === task.id)) return undefined;
+    const files = workspace.apps.find(app => app.name === "files");
+    return JSON.stringify([workspace.revision, files?.generation, files?.codeRevision,
+      task.id, task.revision, task.phase, issues(), props.activity.current(), page(),
+      rows.map(row => [row.id, row.revision, row.phase])]);
+  };
+  function reveal(target: string) {
+    flush();
+    if (target !== revealTarget()) return;
+    const index = tasks()?.findIndex(row => row.id === watch()?.selected);
+    if (index !== undefined && index >= 0) props.activity.showAll(Math.floor(index / pageSize));
+  }
   function follow({ id, revision }: Task) {
     flush();
     if (props.state.workspace?.section === "activity" && watch() && watch()?.selected !== id
@@ -230,6 +252,13 @@ function Activity(props: PaneProps & ActivityProps) {
               {(watch()?.updated ? "Save updated" : pending(task().phase) ? "Following" : "Selected")
                 + " · " + task().id + " · " + phaseLabel(task().phase, filesAvailable())}
             </label>
+          )}
+        </Show>
+        <Show when={revealTarget()} keyed>
+          {target => (
+            <Action id="activity-show-updated" compact onClick={() => reveal(target)}>
+              Show updated save
+            </Action>
           )}
         </Show>
         <Show when={reviewTarget()} keyed>
