@@ -192,6 +192,54 @@ test("reload and close invalidate pending capture reads",async()=>{
   assert.equal(h.model.allowed("books_collect"),action==="reload");
  }
 });
+test("a pending connection revoke keeps its own intent and retry across stale controls",async()=>{
+ for(const action of ["review","confirm","revoke"]){
+  const h=harness();await h.model.initialize();
+  const invoker=h.apps();
+  await h.model.review("books_collect",invoker);
+  const write=h.model.store.writeDenial;
+  let release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  h.model.store.writeDenial=async(cap,...args)=>{
+   if(cap==="save")await gate;
+   return write(cap,...args);
+  };
+  const revoke=h.model.revoke("save",invoker);
+  const [other]=await Promise.allSettled([h.model[action]("books_collect",invoker)]);
+  h.data.failWrite=true;release();
+  const [first]=await Promise.allSettled([revoke]);
+  assert.equal(other.status,"rejected",action);
+  assert.equal(first.status,"rejected",action);
+  assert.match(first.reason.message,/write failed/,action);
+  assert.deepEqual(h.data.intent.denied,["save"]);
+  assert.equal(h.model.projection().retryRevoke,"save");
+  h.data.failWrite=false;await h.model.revoke("save",invoker);
+  assert.equal(h.model.projection().retryRevoke,undefined);
+  assert.equal(h.model.allowed("save"),false);
+  assert.equal(h.model.allowed("collect"),true);
+ }
+});
+
+test("a partly stale read can update one rule without rewriting the last committed policy",async()=>{
+ const h=harness();await h.model.initialize();
+ const before=structuredClone(h.data.value);
+ h.data.value.rules.save={generation:1,grant:null};
+ const release=holdRead(h),reading=h.model.capture("save");
+ h.data.value=before;
+ const write=h.model.store.transact;
+ let published;
+ h.model.store.transact=async(expected,next,guard)=>{
+  await write(expected,next,guard);published=next;
+ };
+ await h.model.revoke("collect",h.apps());
+ const committed=structuredClone(published);
+ release();await assert.rejects(reading);
+ assert.equal(h.model.allowed("save"),false);
+ assert.equal(h.model.allowed("collect"),false);
+ assert.deepEqual(published,committed);
+ assert.deepEqual(h.data.value,committed);
+});
+
 test("unrelated revoke preserves a pending source read and its token",async()=>{
  const h=harness();await h.model.initialize();await h.allow("books_collect");
  const release=holdRead(h),pending=h.model.capture("books_collect");await h.model.revoke("collect",h.apps());release();

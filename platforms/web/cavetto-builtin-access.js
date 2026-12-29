@@ -109,7 +109,9 @@ export class BuiltinAccess {
     if (incoming.generation === current.generation && !same(incoming,current)) throw Error("Built-in access changed without a new generation");
     return incoming.generation >= current.generation;
   }
-  adopt(raw, doc) {
+  adopt(raw) {
+    // Preserve the published snapshot for CAS across incremental reads.
+    const doc=raw === undefined ? empty() : readBuiltinAccess(raw);
     if ((raw === undefined && this.raw !== undefined) || capabilities.some(cap => !this.accepts(cap,doc.rules[cap]))) {
       throw Error("Built-in access policy regressed");
     }
@@ -176,8 +178,8 @@ export class BuiltinAccess {
         await this.store.transact(undefined,next,() => !this.closed && this.uiVersion === uiVersion && this.context().actors?.shell === shell &&
           Object.entries(bindings).every(([cap,binding]) => this.matchesBinding(cap,binding)));
         check();
-        this.adopt(next,next);
-      } else this.adopt(raw,raw === undefined ? empty() : readBuiltinAccess(raw));
+        this.adopt(next);
+      } else this.adopt(raw);
       const denials=readBuiltinDenials(await this.store.readDenials?.());
       check();
       this.started=true;
@@ -205,7 +207,7 @@ export class BuiltinAccess {
   async review(capability, invoker) {
     known(capability);
     const binding=this.binding(capability), context=this.context();
-    if (this.paused || this.changing.has(capability) || !binding || !this.ui(invoker)) throw Error("Built-in review unavailable");
+    if (this.paused || this.revocation || this.changing.has(capability) || !binding || !this.ui(invoker)) throw Error("Built-in review unavailable");
     const uiVersion=this.advanceUi();this.pending=undefined;
     const shell=identity("shell",context.identities.shell);
     const accepted=await this.refresh(capability);
@@ -216,6 +218,8 @@ export class BuiltinAccess {
   cancel() {this.advanceUi();this.pending=undefined;this.wake();}
   async confirm(capability, invoker) {
     known(capability);
+    // A stale confirmation must not cancel the revocation's own UI guard.
+    if (this.revocation) throw Error("Built-in confirmation expired");
     const pending=this.pending;
     if (this.paused || this.changing.has(capability) || !pending || pending.uiVersion !== this.uiVersion || pending.capability !== capability || pending.invoker !== invoker ||
       !this.ui(invoker,pending) || !this.matchesBinding(capability,pending.binding)) {this.cancel();throw Error("Built-in confirmation expired");}
@@ -238,12 +242,12 @@ export class BuiltinAccess {
         } catch(error) {if (!this.closed && session === this.session) this.revocation=capability;throw error;}
         this.denied.delete(capability);
       }
-      this.mutations[capability]++;this.adopt(next,next);this.changing.delete(capability);this.wake();return this.projection();
+      this.mutations[capability]++;this.adopt(next);this.changing.delete(capability);this.wake();return this.projection();
     } catch(error) {if (!this.closed && session === this.session) this.pause();throw error;}
   }
   async revoke(capability, invoker) {
     known(capability);
-    if ((this.paused && this.revocation && this.revocation !== capability) || this.changing.has(capability) || !this.ui(invoker)) throw Error("Built-in revoke unavailable");
+    if ((this.revocation && this.revocation !== capability) || this.changing.has(capability) || !this.ui(invoker)) throw Error("Built-in revoke unavailable");
     this.revocation=capability;this.denied.add(capability);
     const session=this.session, uiVersion=this.advanceUi();
     const shell=identity("shell",this.context().identities.shell);
@@ -261,7 +265,7 @@ export class BuiltinAccess {
       await this.store.transact(this.raw,next,() => !this.closed && this.uiVersion === uiVersion && this.ui(invoker,{shell}));
       if (this.closed || session !== this.session) throw Error("Built-in revoke superseded");
       this.mutations[capability]++;
-      this.adopt(next,next);
+      this.adopt(next);
       this.changing.delete(capability);
       return this.resume(denials);
     } catch(error) {if (!this.closed && session === this.session) this.pause();throw error;}
