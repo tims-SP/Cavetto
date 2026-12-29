@@ -17252,7 +17252,7 @@
       },
       "runtime": {
         "title": "应用运行时、权限与调度",
-        "contract": "Core 分配应用身份和代次，SpiderMonkey 在受限执行环境中运行同一应用。网关在调用和异步结果交付时核对主体、权限与生命周期。 后续选型方向（未切换现行 SpiderMonkey）：统一应用包、现有 Cavetto ABI、模块资源及执行语义，按产品 profile 选必要运行时；高性能优先评估 Wasmtime 与通用 JS 的 Hermes HBC guest，低资源额外 profile 优先 WAMR AOT + QuickJS-ng，Web 优先浏览器原生 WASM 与按信任边界选择 JS 路径。可移植 C/Rust 核心使用 wasm32、批量/类型化调用与 SIMD；WASI/特性按目标验证，AOT 只作目标专用可信派生物。保留已工作路径直到真实业务和产品验收；共用已编译代码但实例状态隔离，计量按 App 聚合 CPU、内存、宿主资源。普通 AOT 的可靠抢占不能从解释器验证推得。详见[选型及实验依据](../research/WASM_RUNTIME_AND_DEVTOOLS_SELECTION.zh-CN.md)。 同一模块机制并不要求统一平台 API；通用与平台专用 WASM 可声明各自版本化 WIT 接口，按目标解析与加载；按已验证 runtime 选择 Component Model 或 Core WASM 类型化适配。",
+        "contract": "Core 分配应用身份和代次，SpiderMonkey 在受限执行环境中运行同一应用。网关在调用和异步结果交付时核对主体、权限与生命周期。 后续选型方向（未切换现行 SpiderMonkey）：统一应用包、现有 Cavetto ABI、模块资源及执行语义，按产品 profile 选必要运行时；高性能优先评估 Wasmtime 与通用 JS 的 Hermes HBC guest，低资源额外 profile 优先 WAMR AOT + QuickJS-ng，Web 优先浏览器原生 WASM 与按信任边界选择 JS 路径。可移植 C/Rust 核心使用 wasm32、批量/类型化调用与 SIMD；WASI/特性按目标验证，AOT 只作目标专用可信派生物。保留已工作路径直到真实业务和产品验收；共用已编译代码但实例状态隔离，计量按 App 聚合 CPU、内存、宿主资源。普通 AOT 的可靠抢占不能从解释器验证推得。详见[选型及实验依据](../research/WASM_RUNTIME_AND_DEVTOOLS_SELECTION.zh-CN.md)。 同一模块机制并不要求统一平台 API；通用/平台专用业务 WASM 与宿主内置且固定的原生 API 模块可声明各自版本化 WIT 接口，按目标解析与加载；内置接口依赖不得触发下载或替换；按已验证 runtime 选择 Component Model 或 Core WASM 类型化适配。",
         "targets": {
           "Windows": {
             "path": "复用原生引擎和 Core；Windows x86_64/ARM64 的 Wasmtime/Hermes HBC 候选，仍保留现行原生引擎",
@@ -17568,35 +17568,35 @@
       },
       "capabilities": {
         "title": "系统能力、网络和凭据",
-        "contract": "网关将宿主支持、用户授权和应用声明分开。探测不可用时说明原因。网络范围按主体检查，凭据不得随诊断、子进程或页面泄露。 后续原生能力模块化方向：C/Rust 原生库的可移植核心、能力状态机及数据转换可编译为 WASM 库，通过现有 import/export 和 Provider 契约复用；实际 OS API、驱动、权限及句柄保留目标宿主原生 Provider。复用 Platform Core、Capability Gateway、ProviderRegistry 与现有动态权限；代码可共享、应用状态及授权仍隔离。平台能力依赖解析、真实 API、撤权和聚合配额待产品验收；模拟 Provider 与 rlib 交叉编译不计为真实六端能力。 六端可各自提供一个或多个平台专用 WASM 模块及独立 WIT package/world，不强制 API 对称；共享生成工具、依赖、授权和资源语义，只有实际共同语义才抽象。复用现有 native SDK bindings 与 Gateway；E26 独立实验不计生产验收。详见[模块系统与生成机制](../research/WASM_RUNTIME_AND_DEVTOOLS_SELECTION.zh-CN.md)。",
+        "contract": "网关将宿主支持、用户授权和应用声明分开。探测不可用时说明原因。网络范围按主体检查，凭据不得随诊断、子进程或页面泄露。 后续原生能力模块化方向：C/Rust 原生库的可移植核心、能力状态机及数据转换可编译为 WASM 库，通过现有 import/export 和 Provider 契约复用；实际 OS API、驱动、权限及句柄保留目标宿主原生 Provider。复用 Platform Core、Capability Gateway、ProviderRegistry 与现有动态权限；代码可共享、应用状态及授权仍隔离。平台能力依赖解析、真实 API、撤权和聚合配额待产品验收；模拟 Provider 与 rlib 交叉编译不计为真实六端能力。 六端可各自提供一个或多个随对应宿主发行固定、不可独立下载、安装、更新、替换、卸载或注册的平台原生 API WASM/Native 模块及独立 WIT package/world，不强制 API 对称；外部业务模块仅可按授权引用内置接口，缺失或不兼容直接拒绝，不允许同名遮蔽；内置 API 变更只通过完整可信宿主发行；共享生成工具、依赖、授权和资源语义，只有实际共同语义才抽象。复用现有 native SDK bindings 与 Gateway；E26 独立实验不计生产验收。详见[模块系统与生成机制](../research/WASM_RUNTIME_AND_DEVTOOLS_SELECTION.zh-CN.md)。",
         "targets": {
           "Windows": {
-            "path": "原生网关接系统后端；通用及平台专用 WASM 按需加载，后者允许独立 WIT；真实平台 SDK 由对应宿主提供",
+            "path": "原生网关接系统后端；通用业务 WASM 可按需安装；平台原生 API 及独立 WIT 固定内置于宿主发行，不可独立下载或替换",
             "adapter": "凭据管理器、系统代理与证书库",
             "remaining": "无账户、受管策略、断网与权限撤销；实际 WASM 能力模块链接、授权与撤销、取消及 Provider 选择验证"
           },
           "macOS": {
-            "path": "原生网关接系统后端；通用及平台专用 WASM 按需加载，后者允许独立 WIT；真实平台 SDK 由对应宿主提供",
+            "path": "原生网关接系统后端；通用业务 WASM 可按需安装；平台原生 API 及独立 WIT 固定内置于宿主发行，不可独立下载或替换",
             "adapter": "Keychain、用户授权、系统证书库和沙箱权限",
             "remaining": "钥匙串锁定、签名身份变化与网络约束；实际 WASM 能力模块链接、授权与撤销、取消及 Provider 选择验证"
           },
           "Linux": {
-            "path": "沿用网关和服务探测；通用及平台专用 WASM 按需加载，后者允许独立 WIT；真实平台 SDK 由对应宿主提供",
+            "path": "沿用网关和服务探测；通用业务 WASM 可按需安装；平台原生 API 及独立 WIT 固定内置于宿主发行，不可独立下载或替换",
             "adapter": "Secret Service、D-Bus、系统信任库与显式网络范围",
             "remaining": "无桌面服务、凭据解锁、代理和断网；实际 WASM 能力模块链接、授权与撤销、取消及 Provider 选择验证"
           },
           "Android": {
-            "path": "绑定应用生命周期；通用及平台专用 WASM 按需加载，后者允许独立 WIT；真实平台 SDK 由对应宿主提供",
+            "path": "绑定应用生命周期；通用业务 WASM 可按需安装；平台原生 API 及独立 WIT 固定内置于宿主发行，不可独立下载或替换",
             "adapter": "Android Keystore、运行时授权与网络安全配置",
             "remaining": "设备锁定、后台限制与密钥失效；实际 WASM 能力模块链接、授权与撤销、取消及 Provider 选择验证"
           },
           "iOS": {
-            "path": "按签名和应用容器隔离；通用及平台专用 WASM 按需加载，后者允许独立 WIT；真实平台 SDK 由对应宿主提供",
+            "path": "按签名和应用容器隔离；通用业务 WASM 可按需安装；平台原生 API 及独立 WIT 固定内置于宿主发行，不可独立下载或替换",
             "adapter": "Keychain、ATS 和系统授权",
             "remaining": "数据保护、签名变化和离线队列；实际 WASM 能力模块链接、授权与撤销、取消及 Provider 选择验证"
           },
           "Web": {
-            "path": "运行在浏览器沙箱；通用及平台专用 WASM 按需加载，后者允许独立 WIT；真实平台 SDK 由对应宿主提供",
+            "path": "运行在浏览器沙箱；通用业务 WASM 可按需安装；平台原生 API 及独立 WIT 固定内置于宿主发行，不可独立下载或替换",
             "adapter": "同源、CORS、权限策略与明确不可用的系统密钥能力",
             "remaining": "跨域、撤权、隐私模式和静态产品；实际 WASM 能力模块链接、授权与撤销、取消及 Provider 选择验证"
           }
@@ -17693,7 +17693,7 @@
       },
       "sdk": {
         "title": "公开 SDK、UI Kit、构建与调试映射",
-        "contract": "同一 Solid 和 TypeScript 工程、公开 SDK、命令行、构建清单和调试映射。应用调用能力前检查支持范围，平台差异由宿主报告。 后续保留 esbuild 为 JS/TS/npm 打包入口；可移植 C/Rust WASM 库及能力模块共用 SDK ABI、依赖和授权契约；版本化 HBC/AOT 只是可选派生物。仅经实际收益与兼容性验证后采用静态 JS/TS 编译和其他专用编译器。 平台专用接口按实际能力选择原生 SDK 声明、生成独立 WIT、guest 绑定和宿主注册，优先扩展现有 cavetto-dev；不引入第二套 SDK/CLI。生成与验收区分签名提取、类型投影、编译和运行。",
+        "contract": "同一 Solid 和 TypeScript 工程、公开 SDK、命令行、构建清单和调试映射。应用调用能力前检查支持范围，平台差异由宿主报告。 后续保留 esbuild 为 JS/TS/npm 打包入口；可移植 C/Rust WASM 库及能力模块共用 SDK ABI、依赖和授权契约；版本化 HBC/AOT 只是可选派生物。仅经实际收益与兼容性验证后采用静态 JS/TS 编译和其他专用编译器。 平台专用接口按实际能力选择原生 SDK 声明、生成独立 WIT、guest 绑定和宿主注册；API 实现及注册表仅由目标宿主构建/发行固定，应用 SDK 只提供消费者绑定，不允许 CLI/Registry 动态变更内置模块，优先扩展现有 cavetto-dev；不引入第二套 SDK/CLI。生成与验收区分签名提取、类型投影、编译和运行。",
         "targets": {
           "Windows": {
             "path": "提供桌面开发套件",

@@ -18,7 +18,7 @@
 | C/Rust | 可移植 wasm32，计算密集模块优先 SIMD、批量传输 | 独立实验支持 |
 | TS/npm | 复用 esbuild；兼容优先，纯计算热点可选择 C/Rust 或经过验证的静态编译 | 实验支持 |
 | 运行时适配 | 窄 Cavetto runtime contract；热路径绕开通用动态 Value 抽象 | 实验支持 |
-| 原生库及能力模块 | 通用 WASM、平台专用 WASM 与可选跨平台抽象并存，复用既有 native provider；各平台无需共用同一接口，详见 §2.7–2.8 | E26 六端独立真实 API 探针 5/5；未接入产品 Host、复杂类型及真机未验收 |
+| 原生库及能力模块 | 通用 WASM、内置且不可独立替换的平台原生 API 模块与可选跨平台抽象并存，复用既有 native provider；各平台无需共用同一接口，详见 §2.7–2.8 | E26 六端独立真实 API 探针 5/5；未接入产品 Host、复杂类型及真机未验收 |
 | 动态依赖/资源 | 共享可编译 Module、独立实例状态；按 App 聚合资源、按需加载 | 共享与限制独立实测；完整 loader 未验收 |
 | 无 JIT / XIP | Wasmi/WAMR 解释器与目标专用 AOT；仅采用合法、实测可用 profile | Linux 及交叉编译证据；iOS/MCU 实际未验收 |
 | 字节码控制 | 局部或开发期插桩；release 不默认全量 Asyncify | 原型通过部分控制；性能不达目标 |
@@ -70,19 +70,19 @@ Cavetto App（JS/TS bundle、可选版本化 HBC，C/Rust wasm32）
 |---|---|---|---|
 | App | JS/TS 应用、UI 状态、业务逻辑 | esbuild bundle / 选配 HBC / WASM | 尽量统一 |
 | Portable native library | 原 C/C++、Rust 等原生库中的可移植核心，如算法、解析、压缩、图像与音频处理 | Core WASM library；可信热点可有 native build | 同源、常可共享 WASM |
-| Platform capability module | 将能力协议、状态机、数据转换、业务策略、输入验证、事件整理编译为 WASM，并声明所需 host imports | Common WASM 或按平台/feature 选择的 WASM provider | 接口按模块独立，只有需共同语义时统一；可有不同实现 |
+| Platform capability module | 将能力协议、状态机、数据转换、业务策略、输入验证、事件整理编译为 WASM，并声明所需 host imports | 通用 WASM；提供平台原生 API 的部分仅由对应宿主内置，不作为可下载包 | 接口按模块独立，只有需共同语义时统一；可有不同实现 |
 | Host native provider | 实际 OS SDK、驱动、权限弹窗、UI 线程、窗口、GPU device、文件/网络句柄、硬件采集 | 随 Cavetto 对目标 OS/CPU 编译的原生模块；Web 为浏览器 API bridge | 保持平台差异 |
 
-**可以让原生能力模块本身成为一个 WASM 库**，由其他 WASM、有 JS runtime 的应用、宿主 CLI 等使用，不要求只有 JS 能访问它。原生能力库可拥有公共 WASM + 平台选配 WASM + 极薄 native provider。若两平台都能使用同一个逻辑实现，不应为了“每个平台一个模块”复制代码。整个 Win32、Cocoa、Android framework、系统动态库或设备驱动，不能仅凭换编译 target 就变成独立、跨端可执行 WASM；真实调用仍由该目标的宿主在授权范围内完成。原生组件源代码和已有目标机器码 DLL/SO/dylib/ABI 不同，后者不能直接作为 WASM 当作通用库加载。
+**可以让原生能力模块本身成为一个 WASM 库**，由其他 WASM、有 JS runtime 的应用、宿主 CLI 等使用，不要求只有 JS 能访问它。原生能力库可拥有公共 WASM + 宿主构建时选定的内置平台原生 API WASM + 极薄 native provider；后两者由宿主发行制品确定，不经应用下载、安装或替换。若两平台都能使用同一个逻辑实现，不应为了“每个平台一个模块”复制代码。整个 Win32、Cocoa、Android framework、系统动态库或设备驱动，不能仅凭换编译 target 就变成独立、跨端可执行 WASM；真实调用仍由该目标的宿主在授权范围内完成。原生组件源代码和已有目标机器码 DLL/SO/dylib/ABI 不同，后者不能直接作为 WASM 当作通用库加载。
 
 ```text
 应用（JS/TS，Rust，C/C++，其他已验证语言）
                   |
      统一 Cavetto 模块机制 / 各库自身 ABI
                   |
-  公共 WASM 库 -> 依赖解析和按平台选择 capability module
+  公共 WASM 库 -> 依赖解析和查询本端内置 capability module
                   |
-        能力模块 common.wasm / target-provider.wasm
+        通用 common.wasm / 宿主内置 target-provider.wasm
                   |
   host imports -> 已有 Capability Gateway / Platform Core
                   |
@@ -129,7 +129,7 @@ Cavetto App（JS/TS bundle、可选版本化 HBC，C/Rust wasm32）
 - `cavetto-capability-gateway/src/lib.rs` 已有 CapabilityBackend、LinuxHostBackend、WindowsHostBackend、MacosHostBackend、TargetProfileHostBackend、NetworkGateway 和 ResourceHandleEntry 等。WASM capability adapter 应调用现有 gateway 并保留原授权、数据和执行上下文，而不是新建系统 API 直通面。
 - 按 E10 中对应版本的规范注释，相关权威入口是 `docs/specs/capability-and-platform.md`；实际后续实现须按当时仓库最新规范校对。已有 Provider 的选择政策出现冲突时显式处理，不靠任意优先级或从模块名猜测真实支持性。
 
-**本次建议** 把 WASM module 实现作为 Provider 的一种实现形态，或者由已有 Provider 调用可移植 WASM 库。同一能力契约内统一经审核的逻辑能力 ID、参数、结果、资源句柄和版本；平台专用能力允许独立契约（§2.7）。保持 App / System / Home 等既有授权归属、权限撤销、生命周期、资源 owner 和批量事件。可移植模块不得绕过 OS 权限；模块选择与授权不是同一件事。一个实际设备有多个实现时仍用已有 ResolutionPolicy 决定；专用硬件不可用可尝试经过验收的 portable fallback，并报告实际选择的 provider。
+**本次建议** 把宿主内置 WASM module 实现作为原生 API Provider 的一种实现形态，或者由已有 Provider 调用可移植 WASM 库；可安装业务模块只消费已注册原生 API，不拥有其注册或替换权。同一能力契约内统一经审核的逻辑能力 ID、参数、结果、资源句柄和版本；平台专用能力允许独立契约（§2.7）。保持 App / System / Home 等既有授权归属、权限撤销、生命周期、资源 owner 和批量事件。可移植模块不得绕过 OS 权限；模块选择与授权不是同一件事。一个实际设备有多个实现时仍用已有 ResolutionPolicy 决定；专用硬件不可用可尝试宿主发行时内置且经过验收的 portable fallback（涉及原生 API Provider 选择时），并报告实际选择的 provider。
 
 ### 2.4 编译、ABI 和分发链路
 
@@ -139,12 +139,12 @@ Cavetto App（JS/TS bundle、可选版本化 HBC，C/Rust wasm32）
 | C/C++ 可移植库 | Clang/LLVM + LLD 或 wasi-sdk；浏览器依赖较重时评估 Emscripten | C 库的 OS 调用、线程、输出需 port 且用对应宿主能力；Emscripten glue 不是任意 WASI runtime 通用产物 |
 | JS/TS | esbuild；通用语义交给选定 JS 引擎；可验证热点才静态转 WASM | 避免不完整编译器作为整个 npm 默认路线 |
 | Java/Kotlin/Swift/ObjC/C# 等 | 能独立编译的纯逻辑按实际工具链评估；系统框架代码保留本端 native bridge | 不承诺 Android SDK、Apple Framework 或 .NET 原生依赖直接 WASM 化 |
-| 平台专用能力 | 公共逻辑/适配部分用 WASM；平台 SDK 薄层按目标 native 编译 | 包内可选 capability 实现，但不能把本地原生二进制当 WASM |
+| 平台专用能力 | 公共逻辑/适配部分用 WASM；平台 SDK 薄层按目标 native 编译 | 对应宿主构建时内置并固定原生 API 实现，不能作为独立可安装包，不能把本地原生二进制当 WASM |
 | Runtime 部署 | Wasmtime / WAMR / 浏览器 WebAssembly；Wasmi 作为可选解释器研究 | 编译目标 feature、ABI、WASI 和 runtime 必须匹配，AOT 机器码不能跨目标复用 |
 
 优先 core WASM + 当前 Cavetto 现有 ABI，保持跨后端最小公共功能集。WASI 是可选择使用的一组 host 接口，并非整个系统 SDK；它也不能替代 Cavetto 的业务授权。WIT/Component Model 可作为中长期接口描述、类型化绑定生成候选，不把 Component Model 支持强制设为 WAMR/嵌入式/浏览器初期硬条件。不同 WASI 版本和组件适配不得无声混用。E26 后续设计确定 WIT 作为每模块的接口描述/生成主选，并已验证 Wasmtime 真实组件与 Core WASM 小型路径；正式采用仍受 §2.8、§8.1 验收约束。
 
-构建链与交付建议：源 App/库 -> 统一 schema 生成必要的 SDK ABI 绑定 -> portable wasm32 + 应用 bundle -> 声明式依赖图、ABI version、能力需求、目标 profile、固定资源摘要 -> 按 profile 验证 imports、exports、WASM feature 及执行后端 -> 经现有安装与权限机制加载。WASM 字节码为可移植主制品；release AOT、平台专用 native provider 和可选 HBC 为版本化派生物。只从可信的构建/发布流程接收 AOT 机器码；安装、升级、卸载、编译缓存本身不替代实例权限。正式发行时按模块选择优化/调试符号、来源映射及工具；支持开发构建与精简构建共用同一 ABI。新增 manifest 字段先核对已有 Cavetto 包格式，避免重复 schema。
+构建链与交付建议：源 App/库 -> 统一 schema 生成必要的 SDK ABI 绑定 -> portable wasm32 + 应用 bundle -> 声明式依赖图、ABI version、能力需求、目标 profile、固定资源摘要 -> 按 profile 验证 imports、exports、WASM feature 及执行后端 -> 经现有安装与权限机制加载。应用/业务 WASM 字节码为可移植主制品；release AOT、平台专用 native provider 和可选 HBC 为版本化派生物。平台原生 API 的 WASM、绑定与 native provider 均随宿主发行时构建并固定，不能经上述应用安装链路引入、升级或回滚。只从可信的构建/发布流程接收 AOT 机器码；安装、升级、卸载、编译缓存本身不替代实例权限。正式发行时按模块选择优化/调试符号、来源映射及工具；支持开发构建与精简构建共用同一 ABI。新增 manifest 字段先核对已有 Cavetto 包格式，避免重复 schema。
 
 ### 2.5 原生能力库与 WASM 模块的实际链接研究（E11、E12、E13）
 
@@ -152,7 +152,7 @@ Cavetto App（JS/TS bundle、可选版本化 HBC，C/Rust wasm32）
 
 但 **platform provider 是模拟值，不调用真实 Windows/Android/Apple API 或硬件**。Linux Native、Web Worker 做过实际原型运行；Windows x86_64、macOS aarch64、Android aarch64、iOS aarch64 的 Wasmi loader rlib 和 Cortex-M4 no_std rlib 交叉编译成功，**未链接对应完整产品、未在真实设备运行**。不能将跨编译成果记为六端原生能力 WASM 化已完成。
 
-E12 的 WAMR 混合构建同时载入 AOT 和 Fast bytecode、同格式库依赖互调成功；默认依赖加载会检查格式，AOT 模块不能简单将 bytecode 改名当同格式库互调。宿主桥接/统一 resolver 另需验证。E13 独立 C caller 与 calc.wasm 的直接 import 在浏览器与 Wasmtime 可运行；未建立完整动态卸载、签名、权限、版本解析或跨模块通用 debugger。设计上优先现有 SDK/安装器接入模块依赖，规则逐步以真实库验收。
+E12 的 WAMR 混合构建同时载入 AOT 和 Fast bytecode、同格式库依赖互调成功；默认依赖加载会检查格式，AOT 模块不能简单将 bytecode 改名当同格式库互调。宿主桥接/统一 resolver 另需验证。E13 独立 C caller 与 calc.wasm 的直接 import 在浏览器与 Wasmtime 可运行；未建立完整动态卸载、签名、权限、版本解析或跨模块通用 debugger。设计上优先现有 SDK/安装器接入可分发模块依赖，原生 API 模块只能在目标宿主内置，旧实验的外部动态 provider 仅是研究证据，不作为其发行机制；规则逐步以真实库验收。
 
 ### 2.6 iOS、Web 及非 JIT profile 的边界
 
@@ -169,14 +169,17 @@ Web 同源 Worker 能保持线程和模块状态隔离，但不构成独立权�
 
 ### 2.7 模块系统结构与平台专用接口（用户认可，实施前设计）
 
-在 §2.1–2.6 的基础上明确：**跨平台是模块可以选择具备的属性，不是任何模块的强制义务。统一模块机制，不强制统一六端原生接口。** 每个平台可拥有一个或多个独立 WASM 模块，它们可以声明不同 WIT package/world、签名和依赖。跨平台抽象仅由有实际共同语义的使用方按需建立；两端有同源可移植实现时仍复用，不为平台划分而复制代码。
+在 §2.1–2.6 的基础上明确：**跨平台是模块可以选择具备的属性，不是任何模块的强制义务。统一模块机制，不强制统一六端原生接口。** 每个平台可拥有一个或多个独立、随宿主发行内置且不可运行时变更的原生 API WASM 模块，它们可以声明不同 WIT package/world、签名和依赖。平台专用业务模块不因此成为原生 API Provider。跨平台抽象仅由有实际共同语义的使用方按需建立；两端有同源可移植实现时仍复用，不为平台划分而复制代码。
 
 ~~~text
 App / GUI / 第三方模块 / 服务
              |
  Core（包、依赖、激活、代次）+ 已有授权契约
              |
- 通用 WASM ── 平台专用 WASM ── 可选跨平台抽象 WASM
+ 通用/平台专用业务 WASM ── 可选跨平台抽象 WASM（可授权安装）
+             | 类型化 import/export；仅引用已内置原生接口
+ ═══════════ 宿主发行信任边界 ═══════════
+ 本端内置且固定的原生 API WASM/Native Provider
              |
  按目标选择的实现：Wasmtime / Wasmi / WAMR / Browser WASM
              |
@@ -189,24 +192,35 @@ App / GUI / 第三方模块 / 服务
 |---|---|---|
 | 通用计算模块 | 图像处理、解析、响应式核心 | 可移植 wasm32 库，尽量一次编译、多端复用 |
 | 通用业务模块 | 文件索引、阅读器业务、数据库逻辑 | WASM 或现有 App bundle + 显式能力依赖 |
-| 平台专用模块 | Win32、AppKit、Android SDK、UIKit、Linux portal、浏览器 API | 各自独立 WIT 接口、平台/版本约束和 WASM 实现；实际系统调用留在对应宿主 |
+| 平台专用原生 API 模块（内置） | Win32、AppKit、Android SDK、UIKit、Linux portal、浏览器 API | 各自独立 WIT 接口，WASM/绑定/native provider 随对应宿主发行固定；不可独立下载、安装、更新、替换、卸载或注册 |
+| 平台专用业务模块（可安装） | 仅 Windows 或 Android 可用的业务功能 | 可遵循现有应用包策略分发；只能声明 import 并经授权调用内置 API，不得成为同名内置 Provider |
 | 可选跨平台抽象模块 | 文件选择、通知、剪贴板 | 在共同语义确实存在时封装多个 Provider；显式选择与 fallback，缺失能力如实报告 |
 | 原生加速 Provider | GPU、音视频、硬件、系统对象 | 可信宿主原生实现；若额外 WASM 只转发而无隔离或复用收益，保留原生直达 |
 | 运行时实现 | JS 引擎、其他语言执行环境 | 按兼容性、目标资源和调用需求选择 WASM guest 或宿主后端；并非应用必须依赖 JS |
 
 例如 Windows 可定义 windows:system、windows:graphics，macOS 可定义 macos:appkit、macos:metal，Android 可定义 android:device，Web 可定义 web:navigator。这些仅为命名示例，不是已注册接口，也不要求相互映射。实际命名、接口版本及能力 ID 按现有规范审查。平台专用 WASM 不等同于将系统动态库、驱动或系统 SDK 整体换 target 编成 WASM；原生声明的目标 ABI、线程、生命周期和系统许可仍由可信宿主处理。模块签名不是宿主权限，也不允许第三方包注册任意本机动态库。
 
+**平台原生 API 模块的不可变性（用户明确约束，强制设计要求）：**
+
+- 每个目标的原生 API WASM、WIT 接口表、宿主绑定及 native Provider 都是 Cavetto 宿主发行的一部分，由目标构建与可信发布流程确定；不是插件、市场商品或应用安装依赖。可作为宿主内嵌字节或发行固定资源，亦可直接用原生绑定实现，不强制额外 WASM 转发。
+- 内置模块代码、接口身份、绑定实现和注册表由宿主发行版本固定。任何应用、第三方 WASM、注册表服务器、应用安装器、远程内测、CLI/调试接口都无权下载后导入、动态注册、覆盖、热替换、单独升级或卸载该模块；即使拥有合法应用签名也不能改变此边界。开发变更通过重新构建宿主验证；发布变更只通过完整可信 Cavetto 宿主发行升级/回滚（非独立原生 API 模块更新）。
+- 宿主启动/组装时建立受保护的内置接口表，运行时可按需实例化/缓存发行中已存在的制品；实例状态、系统能力可用性、授权和资源生命周期仍可正常变化，不等于允许修改模块代码或其身份。应用只能引用和调用内置接口，不能通过 Manifest、同名包、路径重定向、alternative、外部缓存或跨模块导出冒充/遮蔽该身份。
+- 依赖解析先区分受保护的内置接口引用和可安装应用模块依赖；若原生接口缺失、版本不匹配、平台不支持或权限未获授，直接返回相应错误；禁止触发下载安装、自动补齐替代实现或绕开 Gateway 调用。内置实现的兼容版本及 fallback 必须均由宿主发行固定并复用既有 ResolutionPolicy。
+- Web 的内置含义是构建时绑定在同一受信任 Cavetto Web 宿主发行中；浏览器加载该发行的固定、版本一致的 WASM/资源是正常页面加载，不是按应用需求从外部仓库下载原生 API 模块。不得由可安装 App 改写发行的接口表或将远程资源替代该制品。嵌入式以固件/宿主发行固定的内置表为准。
+
+该约束只针对提供平台原生 API 的可信模块，不禁止普通通用/平台专用业务模块及可选跨平台业务抽象遵循既有安装和授权政策。业务模块不得自行暴露新的宿主原生 API；GUI/其他 WASM 可消费内置模块的已授权 WIT 接口。
+
 **必须复用的现有归属（核对 main `a8dfab2793767ddba0f73456993a6bc7d97e17c5`）：**
 
 | 现有边界 | 本方案使用方式 |
 |---|---|
-| `cavetto-core`（L3）及 `cavetto-install`（L1） | 扩展现有包/依赖、签名、版本、激活和卸载契约；保留应用身份、信任、试运行和回滚 |
-| `cavetto-registry-client`（L3） | 复用发现、目录、下载与版本；平台特定包不另开平行市场或安装器 |
-| `cavetto-platform-core`（L1） | 复用 ProviderRegistry、ResolutionPolicy、EnvironmentService；区分目标支持、当前可用、授权、部署就绪 |
+| `cavetto-core`（L3）及 `cavetto-install`（L1） | 扩展现有可安装包/依赖、签名、版本、激活和卸载契约；内置 API 仅支持依赖引用，不可成为安装/更新/卸载对象；保留应用身份、信任、试运行和回滚 |
+| `cavetto-registry-client`（L3） | 仅为可分发业务模块复用发现、目录、下载与版本；原生 API 模块不进入可下载安装目录，也不存在独立市场或安装器 |
+| `cavetto-platform-core`（L1） | 复用 ProviderRegistry、ResolutionPolicy、EnvironmentService；内置原生 API 仅由目标宿主受控注册，保护接口身份和实现不被安装包替换；区分目标支持、当前可用、授权、部署就绪 |
 | `cavetto-capability-gateway`（L2） | 复用 AppGateway、DomainCapabilityProvider、ComposedHostBackend、动态权限、OS 许可和资源所有权；保留唯一网络/数据授权路径 |
 | Core `Exchange` | 复用跨主体 Feature 授权、代次与资源租约语义；扩充经过版本化审查的接口调用，不把任意调用塞进已有 Collect/Save 业务数据路径 |
 | `cavetto-runtime`（L3）及 `cavetto-control`（L1） | 复用会话、HostDriver、控制租约、观察与干预契约；不新增模块专属管理服务 |
-| L4 引擎适配器、L6 组装根 | WASM/runtime-specific 公开 API 和平台实现只在所属适配边界接线，Core/App 不依赖具体引擎类型；平台专有 API 留在对应宿主 |
+| L4 引擎适配器、L6 组装根 | WASM/runtime-specific 公开 API 和平台实现只在所属适配边界接线，Core/App 不依赖具体引擎类型；平台专有原生 API 模块及其注册在对应宿主发行组装时固定 |
 | `cavetto-dev-cli`（L5），Scene / Rune / Motion | 统一开发入口；GUI 仍经既有场景与输入协议，禁止另建渲染树、动画时钟、存储或网络体系 |
 
 源码核对：[`package::Manifest`](../../crates/cavetto-core/src/package.rs)、[`Exchange`](../../crates/cavetto-core/src/exchange.rs)、[`Execution`](../../crates/cavetto-core/src/execution.rs)、[ProviderRegistry](../../crates/cavetto-platform-core/src/provider.rs)、[DomainCapabilityProvider](../../crates/cavetto-capability-gateway/src/providers.rs)。现有 Manifest 已含 publisher/version/schema/provides/dependencies/capabilities，Feature 的 Operation 却是固定 Collect/Save 与整数版本，现行包导入不动态执行第三方 payload。因此所需的是扩展同一个模块契约的标识、版本和执行适配，不是假定现有 Exchange 已是通用 WASM 函数路由。现有 Manifest 拒绝未知字段；新增格式/接口标识要版本化，保留旧包校验、原操作权限和迁移/回滚，旧宿主不得误解释新包。既有 SDK 的能力声明白名单也不能仅因生成绑定而自动扩大。
@@ -215,20 +229,20 @@ App / GUI / 第三方模块 / 服务
 
 | 声明 | 语义 |
 |---|---|
-| Identity / Version | 现有包 ID、发布者、发行版本和数据 schema；与接口版本分别管理 |
+| Identity / Version | 可安装模块使用现有包 ID、发布者、发行版本和数据 schema；内置原生 API 身份由宿主发行固定且不得被包占用；与接口版本分别管理 |
 | Targets / Runtime requirements | 实际支持的 OS/架构/最小系统版本、WASM feature、WASI、运行时/目标 artifact 兼容约束；不可用即明确拒绝 |
 | Imports / Exports | 具名 WIT package/world/interface、精确版本及类型签名；各平台接口独立，不能从同名推断 ABI 或语义相容 |
 | Capabilities | 声明所需宿主能力及作用域，由现有 Subject/Execution/Gateway 裁决；接口存在不等于获授权 |
-| Dependencies | 复用已有安装/启动/按需 Required/Recommended/Optional 及显式有序 alternatives；检查缺失、循环、冲突，不自动降级或偷换实现 |
-| Resources / Artifact | 资源声明和摘要、源 WASM、可选目标 AOT 与绑定版本，复用签名和现有安装信任；不随意下载/执行未经信任的本机机器码 |
+| Dependencies | 可安装模块复用已有 Required/Recommended/Optional 及显式有序 alternatives；内置 API 依赖只解析宿主内置表，不触发下载或替代；检查缺失、循环、冲突，不自动降级或偷换实现 |
+| Resources / Artifact | 可安装模块资源声明和摘要、源 WASM、可选目标 AOT 与绑定版本复用既有信任；内置 API 制品及其绑定由宿主发行固定，不通过应用安装/外部缓存获得或替换；不随意下载/执行未经信任的本机机器码 |
 
-按目标宿主的真实支持条件解析所需模块，先核对适用平台、版本、imports/exports、权限及资源预算，再激活。共享已编译代码不共享未经授权的实例状态、线性内存或资源。跨主体调用采用现有受信任执行上下文，不能借被调用模块的权限代替调用者授权；结果交付、取消、撤销和代次退役仍核对权限及资源所有权。按需加载、更新与卸载独立执行，旧代次句柄和调用租约失效；有副作用操作不因 trap 自动重放。聚合计量与超时/抢占能力仍按 §5 及各 profile 实测。
+按目标宿主的真实支持条件解析所需模块，先核对适用平台、版本、imports/exports、权限及资源预算，再激活。共享已编译代码不共享未经授权的实例状态、线性内存或资源。跨主体调用采用现有受信任执行上下文，不能借被调用模块的权限代替调用者授权；结果交付、取消、撤销和代次退役仍核对权限及资源所有权。可安装业务模块按需加载、更新与卸载独立执行；内置 API 仅能按需实例化宿主发行内的固定制品，不能独立更新或卸载；旧应用代次句柄和调用租约失效；有副作用操作不因 trap 自动重放。聚合计量与超时/抢占能力仍按 §5 及各 profile 实测。
 
 **调用路径及性能原则：** 同一模块内普通函数；同一兼容执行域的模块优先类型化 import/export（仅在满足隔离/授权边界时直连）；WASM→原生走生成的类型化宿主绑定；跨 execution store、runtime、Worker/进程按实际边界桥接，不能承诺等同直接调用。控制面使用现有结构化协议，热路径不要求通用 JSON、RPC、JS、动态 Value 或每元素跨界；大数据用受控 buffer、资源句柄、流与批量调用（不同线性内存/线程并不保证零复制）；GPU/音视频可保留授权后的 native 资源直达和批量命令。任何快路径优化不得绕过权限、生命周期、输入验证与内存安全，并以真实端到端对照验证收益。
 
 ### 2.8 平台专用 WASM 接口生成（E26 独立六端实测与产品路线）
 
-**生成流程：** 现有 SDK/头文件/元数据及已生成绑定 → 原生签名提取 → 人工审核的语义标注与允许暴露的接口集合 → 各模块的 WIT 描述 → 生成 guest 多语言绑定、native adapter、runtime 注册、接口文档与兼容性校验数据 → 复用现有签名/发布/依赖及 Gateway。共享生成设施而不是共享全部 API；简单生成应是确定性的，绑定/接口版本、目标和生成器版本可追溯。不编写通用 C++/Swift/JNI 编译器；不依赖私有 SDK 或修改上游私有实现。
+**生成流程：** 现有 SDK/头文件/元数据及已生成绑定 → 原生签名提取 → 人工审核的语义标注与允许暴露的接口集合 → 各模块的 WIT 描述 → 生成 guest 多语言绑定、native adapter、runtime 注册、接口文档与兼容性校验数据 → 在目标宿主构建/可信发行时内置固定的 API 模块与注册表 → 应用 SDK 仅分发接口声明及消费者绑定，复用现有依赖及 Gateway。共享生成设施而不是共享全部 API；简单生成应是确定性的，绑定/接口版本、目标和生成器版本可追溯。不编写通用 C++/Swift/JNI 编译器；不依赖私有 SDK 或修改上游私有实现。
 
 | 目标 | 尽量复用的工具链 | 实际验证与下一步 |
 |---|---|---|
@@ -266,7 +280,7 @@ WIT 作为跨语言、每模块可独立版本化的接口描述层；用 wit-bi
 
 E26 使用现成 SDK 声明，而非六端都从原始 SDK 自行生成；尚未验证 COM、C++ 对象、JNI、Swift-only、资源型/异步/回调、长 buffer、权限撤销和实际 App。不能从这个小原型推算整套平台 SDK 代码成本，不把标量形状或生成绑定覆盖率冒充安全暴露覆盖率。将原有共享探针实验作为生成机制可行性证据，下一批改成每平台独有 WIT 接口实测，验证没有六端公共接口也能加载及互调。
 
-**统一开发入口（拟议命令，不是已实现 API）：** 在现有 cavetto-dev 增加 `module init/generate/build/inspect/test/bench`，分别复用 SDK 脚手架、现有构建、接口生成、依赖与目标诊断、测试和计时设施；已有 `package` / registry 路径仍负责安装、签名、发布、升级与回滚；`debug` / state / trace / perf / batch 仍走 Runtime Control，Foxglove 与 Tracy 仅为可选观测/采样。生成器可在开发机调用各官方工具，CLI 本身不拥有应用会话，也不另建独立 CLI 或调试权限。命令的最终命名、错误枚举及 JSON schema 在对应现有开发控制面和 SDK 规范实施时审查。
+**统一开发入口（拟议命令，不是已实现 API）：** 在现有 cavetto-dev 增加 `module init/generate/build/inspect/test/bench`，分别复用 SDK 脚手架、现有构建、接口生成、依赖与目标诊断、测试和计时设施；已有 `package` / registry 路径仅负责可分发业务包的安装、签名、发布、升级与回滚；原生 API 生成及构建只用于宿主开发/发行，不提供 CLI 安装、热替换或远程变更入口；`debug` / state / trace / perf / batch 仍走 Runtime Control，Foxglove 与 Tracy 仅为可选观测/采样。生成器可在开发机调用各官方工具，CLI 本身不拥有应用会话，也不另建独立 CLI 或调试权限。命令的最终命名、错误枚举及 JSON schema 在对应现有开发控制面和 SDK 规范实施时审查。
 
 ## 3. JS 引擎选型与实测
 
@@ -550,8 +564,8 @@ Round 4 实际 patch：`cavetto-dev-integrations.patch` 已对固定上游快照
 
 | 批次 | 解决的问题与工作内容 | 实际完成标准 |
 |---|---|---|
-| 1. 模块契约与加载 | 检查现有 Manifest/Feature/Exchange/Execution 的扩展点，版本化模块描述和接口标识；在现有 Core 依赖解析、签名、代次和 Gateway 下接入一个可选 runtime adapter，加载通用模块和仅适用目标的平台专用模块；处理显式依赖替换、缺失、冲突、循环、按需加载/卸载、授权撤销与汇总资源 | 一个真实 Cavetto 应用实际调用两个独立 WASM 模块；按不同接口版本互调并证明错误拒绝、旧代次失效与现有 Collect/Save、SDK 安装升级行为不回归；先 Linux，另在实际目标宿主验证平台专用路径，未测平台不得填通过 |
-| 2. 原生接口生成与宿主接入 | 用 E26 的真实 SDK 声明、WIT、wit-bindgen/wasm-tools 及必要平台生成器开展真实六端独立接口；扩展第一个实际使用的资源/结构体/错误/异步回调类型和句柄所有权，接入现有 Provider 与 CLI；按需求复用已有剪贴板/通知/文件等能力，不另造平行服务 | Windows、Linux、macOS、Android、iOS、Web 分别在真实 Cavetto Host 运行各自的独有接口与必要通用依赖；实际 API、输入/输出及权限/版本/线程/取消/释放验证；记录原生签名提取、可投影/待标注、生成成功、编译、运行、手写量分别的覆盖率，区分 SDK、平台/模拟器和物理设备；不允许用统一假数据代替各端能力 |
+| 1. 模块契约与加载 | 检查现有 Manifest/Feature/Exchange/Execution 的扩展点，版本化模块描述和接口标识；在现有 Core 依赖解析、签名、代次和 Gateway 下接入一个可选 runtime adapter，加载通用/平台专用业务模块与目标宿主内置原生 API；保护内置注册身份，业务模块处理显式依赖替换、缺失、冲突、循环、按需加载/卸载，原生 API 只允许固定制品按需实例化；验证授权撤销与汇总资源 | 一个真实 Cavetto 应用实际调用两个独立 WASM 模块；按不同接口版本互调并证明错误拒绝、旧代次失效与现有 Collect/Save、SDK 安装升级行为不回归；先 Linux，另在实际目标宿主验证平台专用路径；覆盖同名伪装、外部签名包冒充、缺失/不匹配接口、安装/替换/卸载/调试请求均无法改变内置表且不触发下载，正常应用依赖和授权调用不受影响；未测平台不得填通过 |
+| 2. 原生接口生成与宿主接入 | 用 E26 的真实 SDK 声明、WIT、wit-bindgen/wasm-tools 及必要平台生成器开展真实六端独立接口；扩展第一个实际使用的资源/结构体/错误/异步回调类型和句柄所有权，生成结果固定内置目标宿主，接入现有 Provider 与 CLI 的生成/诊断而非动态注册；按需求复用已有剪贴板/通知/文件等能力，不另造平行服务 | Windows、Linux、macOS、Android、iOS、Web 分别在真实 Cavetto Host 运行各自内置的独有接口与必要通用依赖；从干净发行制品开始，不连接模块下载服务也能解析内置接口（Web 同发行资源正常加载除外），升级只能经宿主发行；实际 API、输入/输出及权限/版本/线程/取消/释放验证；记录原生签名提取、可投影/待标注、生成成功、编译、运行、手写量分别的覆盖率，区分 SDK、平台/模拟器和物理设备；不允许用统一假数据代替各端能力 |
 | 3. 完整 App、性能与发行 | 选实际 Reader / Board / Files 的业务能力逐步接入 Scene、Rune、Motion 及现有数据/网络/Worker 边界；按目标 profile 对照已有工作路径、类型化热路径、跨模块/跨 runtime/Worker、批量 buffer；共用现有统一调试，实测状态/参数、安全暂停/恢复、许可的远程内测；按开发者配置可保留或裁剪 Foxglove/Tracy 及调试构建 | 三完整真实 App 功能及持久化/重启/更新/卸载、真实输入和渲染通过，保持现有用户行为；记录启动、帧时间分布、调用延迟、资源/内存峰值、包体和长期稳定性，按同环境同业务基线判定回归，性能目标在首轮真实基线后确认；调试版、内测版、精简发行分别验证结构化 CLI/evidence、权限与实际裁剪或保留效果；六端 Build/Run/Render/发行不以模拟器、实验 lab 或预计算代替，iOS 真机与发行审查、嵌入式物理硬件单列 |
 
 首个实现以最小真实功能闭环为目标。不同平台使用相同的模块生命周期/授权/证据语义，但不要求相同的 native 功能；不要求六个平台全部完成才能给某个平台提供经过验收的独有能力。优先复用现有代码，若当前契约确实不支持通用接口才在其归属处扩展；只把经过真实消费者验证的共性提取为共享抽象。各批次开工前固定当时目标基线并运行 architecture plan/audit，按 `docs/architecture-policy.json`、实际调用关系及对应规范联检；成形后集中运行受影响 Rust/SDK/真实宿主测试、文档生成检查与独立合入门禁。失败或未测明确记录，不将 C 绑定生成、独立六端探针、交叉编译、Mock、JS 调用结果或组件兼容单项测试计为产品通过。现有 SpiderMonkey/Solid 2 与 Scene/Rune/Motion 默认实现保留，直到实际迁移有收益且正式验收。
@@ -740,4 +754,4 @@ WebView 是应用嵌入网页内容的能力；完整浏览器在其上还涉及
 
 ### 总结
 
-统一的是应用分发、模块生命周期/依赖/授权机制、每个接口自身明确的 ABI、真实行为、开发控制协议和 Agent 的 CLI；多样化的是平台专用模块接口与有充分理由的 VM/平台后端。跨平台抽象按需建立（§2.7–2.8）；模块实施批次见 §8.1。主控制面不新增平行架构。高性能和低资源都以真实业务约束来选，而不是仅看计算跑分。先复用成熟 CLI、控制和宿主能力，缺失部分按实际验收闭环补齐；调试发行策略按开发者选择确定。当前 Linux/Web 证据足以推进最小接入，但不足以宣布六端全部完成。
+统一的是可安装应用分发、模块依赖/授权语义（内置原生 API 不参与独立安装/更新/卸载）、每个接口自身明确的 ABI、真实行为、开发控制协议和 Agent 的 CLI；多样化的是平台专用模块接口与有充分理由的 VM/平台后端。跨平台抽象按需建立（§2.7–2.8）；模块实施批次见 §8.1。主控制面不新增平行架构。高性能和低资源都以真实业务约束来选，而不是仅看计算跑分。先复用成熟 CLI、控制和宿主能力，缺失部分按实际验收闭环补齐；调试发行策略按开发者选择确定。当前 Linux/Web 证据足以推进最小接入，但不足以宣布六端全部完成。
