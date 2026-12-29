@@ -16,7 +16,8 @@ from typing import Callable
 from source_map import I
 from ready import Job, Pool, ProviderPaused
 from model_session import usage_scope
-from capacity import LIMIT, TTL, WINDOW, model_allowance, current as admission_limit, model_limit
+from capacity import (LIMIT, TTL, WINDOW, model_allowance, current as admission_limit,
+                      model_limit, remote_limit, install_votes)
 
 OFFER_TTL = 1.6
 
@@ -212,14 +213,11 @@ class Flow(Pool):
             c.execute("CREATE TABLE IF NOT EXISTS flow_deadline(token TEXT PRIMARY KEY, id TEXT UNIQUE, deadline REAL)")
             c.execute("""CREATE TABLE IF NOT EXISTS flow_offer(
                          id TEXT PRIMARY KEY, priority TEXT, remote INTEGER, expires REAL)""")
-            c.execute("""CREATE TABLE IF NOT EXISTS flow_capacity(
-                         owner TEXT PRIMARY KEY, target INTEGER NOT NULL, expires REAL NOT NULL)""")
+            install_votes(c)
             c.execute("""CREATE TABLE IF NOT EXISTS flow_model_demand(
                          owner TEXT PRIMARY KEY, id TEXT NOT NULL, expires REAL NOT NULL)""")
             c.execute("""CREATE TRIGGER IF NOT EXISTS release_model_demand AFTER DELETE ON flow_capacity
                          BEGIN DELETE FROM flow_model_demand WHERE owner=OLD.owner; END""")
-            c.execute("""CREATE TRIGGER IF NOT EXISTS release_model_limit AFTER DELETE ON flow_capacity
-                         BEGIN DELETE FROM flow_model_limit WHERE owner=OLD.owner; END""")
             c.execute("""CREATE TABLE IF NOT EXISTS flow_lease_kind(
                          event_row INTEGER, at REAL, remote INTEGER NOT NULL CHECK(remote IN (0,1)),
                          PRIMARY KEY(event_row,at)) WITHOUT ROWID""")
@@ -503,15 +501,6 @@ class Flow(Pool):
 
     def run(self,*,stay=False,until=None):
         return Fleet([self]).run(stay=stay,until=until)[self.run_id]
-
-
-def remote_limit(window,now,limit=LIMIT):
-    if window['until']>now:return 0
-    if window.get('failures'):return 1
-    # Following a rate-limit probe, avoid instantly repeating the same burst.
-    recovered=window.get('recovered_at')
-    if not recovered or now<recovered:return limit
-    return min(limit,5+5*int((now-recovered)//8))
 
 
 def progress_head(ready,rows,edges,now,releases):

@@ -1,11 +1,17 @@
 """On-demand queue for local Cavetto iterations. Commands come only from the controller."""
 from __future__ import annotations
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import concurrent.futures, json, sqlite3, threading, time, uuid, sys, hashlib
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from capacity import LIMIT, ProviderPaused, current as admission_limit, model_limit
+from capacity import (LIMIT, TTL, WINDOW, ProviderPaused, current as admission_limit, install_votes,
+                      model_allowance, model_limit, remote_limit)
+
+
+class _Withdrawn(Exception):
+    """Capacity changed before a reserved call could take its file lock."""
+
 
 def open_queue(path, **options):
     """Retry a short-lived open error only. No SQL or user callback is retried."""
@@ -40,7 +46,11 @@ class Job:
 
 
 class Pool:
-    def __init__(self, db, jobs, lease=300):
+    def __init__(self, db, jobs, lease=300, *, admission=None, limit=None):
+        if limit is not None and (type(limit) is not int or not 1 <= limit <= LIMIT):
+            raise ValueError("invalid worker limit")
+        self._limit = LIMIT if limit is None else limit
+        self._admission = admission if limit is None and jobs and all(j.remote for j in jobs) else None
         self.db = Path(db)
         self.db.parent.mkdir(exist_ok=True, parents=True)
         self.lease = lease
@@ -62,6 +72,8 @@ class Pool:
             c.execute("CREATE TABLE IF NOT EXISTS writer(resource TEXT PRIMARY KEY, id TEXT)")
             c.execute("CREATE TABLE IF NOT EXISTS flow_remote(id TEXT PRIMARY KEY)")
             c.execute("CREATE TABLE IF NOT EXISTS flow_model_limit(owner TEXT PRIMARY KEY, slots INTEGER NOT NULL)")
+            if self._admission is not None:
+                install_votes(c)
             c.execute("""CREATE TRIGGER IF NOT EXISTS release_remote AFTER UPDATE OF state ON job
                        WHEN OLD.state='running' AND NEW.state<>'running'
                        BEGIN DELETE FROM flow_remote WHERE id=OLD.id; END""")
@@ -113,7 +125,30 @@ class Pool:
             c.execute("INSERT INTO flow_remote VALUES(?)", (j.key,))
         return j,n,token
 
+    def _bind_model(self, claim, allowance):
+        job, attempt, token = claim
+
+        def validate():
+            with self.transaction() as c:
+                now=time.time()
+                if not c.execute("SELECT 1 FROM job WHERE id=? AND token=? AND state='running' AND until_time>?",
+                                 (job.key, token, now)).fetchone():
+                    raise _Withdrawn("stale lease")
+                if allowance > model_limit(c, now, admission_limit(c, now)):
+                    raise _Withdrawn("reduced model allowance")
+
+        def invoke(n):
+            validate()
+            with model_allowance(allowance, validate):
+                return job.fn(n)
+
+        return replace(job, fn=invoke), attempt, token
+
     def claim(self):
+        controller = self._admission
+        if controller is not None:
+            controller.poll()
+            window = WINDOW.status()
         with self.transaction() as c:
             if self.halted.is_set():
                 return
@@ -137,16 +172,39 @@ class Pool:
                     changed.add(j.key)
                 blocked = changed
             busy={r[0] for r in c.execute("SELECT resource FROM writer")}
-            total=min(LIMIT,admission_limit(c,now))
-            if sum(v=='running' for v in states.values())>=total:
-                return
+            active=sum(v=='running' for v in states.values())
+            if controller is None:
+                total=min(LIMIT,admission_limit(c,now))
+                if active>=total:
+                    return
+                if self._limit<LIMIT and sum(states[k]=='running' for k in self.jobs)>=self._limit:
+                    return
             models=c.execute("SELECT count(*) FROM flow_remote").fetchone()[0]
-            model_room=models<model_limit(c,now,total)
+            if controller is None:
+                model_room=models<model_limit(c,now,total)
             for row in c.execute("SELECT id,attempt FROM job WHERE state='ready' ORDER BY priority, rowid"):
                 j=self.jobs.get(row['id'])
-                if not j or (j.remote and not model_room) or set(j.writes) & busy or not all(states[k]=='done' for k in j.after):
+                if not j or set(j.writes) & busy or not all(states[k]=='done' for k in j.after):
                     continue
-                return self.reserve(c,j,row['attempt'],now)
+                if controller is None:
+                    if j.remote and not model_room:
+                        continue
+                    return self.reserve(c,j,row['attempt'],now)
+                if window['until']>now:
+                    self.halted.set()
+                    return
+                # A fresh sampler would vote the shared budget back down to
+                # the baseline. Follow a live controller until its vote lapses.
+                if not controller.started and c.execute(
+                        "SELECT 1 FROM flow_capacity WHERE expires>? AND expires<=? LIMIT 1",
+                        (now,now+TTL)).fetchone():
+                    total=admission_limit(c,now)
+                else:
+                    total=controller.decide(c,now,active,models,[window],waiting=True)
+                model_cap=remote_limit(window,now,model_limit(c,now,total))
+                if active>=total or models>=model_cap:
+                    return
+                return self._bind_model(self.reserve(c,j,row['attempt'],now),model_cap)
 
     def renew(self,token):
         with self.transaction() as c:
@@ -201,6 +259,8 @@ class Pool:
             try:
                 value=j.fn(n)
                 json.dumps(value)
+            except _Withdrawn as exc:
+                self.defer(claim,exc)
             except ProviderPaused as exc:
                 # Fence the dispatcher before making this same job visible
                 # again. It may still be filling slots, not waiting on futures.
@@ -219,9 +279,16 @@ class Pool:
         if not self.jobs:
             return {}
         self.halted.clear()
+        try:
+            return self._dispatch()
+        finally:
+            if self._admission is not None:
+                self._admission.close(self)
+
+    def _dispatch(self):
         # Only the dispatcher waits for readiness. A single root can unlock
         # an entire dependency layer without permanently retiring idle workers.
-        capacity = min(len(self.jobs), LIMIT)
+        capacity = min(len(self.jobs), self._admission.width if self._admission is not None else self._limit)
         pending = set()
         paused = False
         signal = threading.Event()
@@ -242,7 +309,7 @@ class Pool:
                             paused = True
                     continue
                 states=self.states()
-                if paused or all(s in ('done','blocked') for s in states.values()):
+                if paused or self.halted.is_set() or all(s in ('done','blocked') for s in states.values()):
                     return states
                 # Other processes may own a shared write target or lease.
                 signal.wait(interval)

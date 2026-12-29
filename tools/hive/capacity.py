@@ -22,6 +22,22 @@ INTERVAL = 3
 TTL = 4 * INTERVAL
 
 
+def install_votes(c):
+    c.execute("""CREATE TABLE IF NOT EXISTS flow_capacity(
+                 owner TEXT PRIMARY KEY, target INTEGER NOT NULL, expires REAL NOT NULL)""")
+    c.execute("""CREATE TRIGGER IF NOT EXISTS release_model_limit AFTER DELETE ON flow_capacity
+                 BEGIN DELETE FROM flow_model_limit WHERE owner=OLD.owner; END""")
+
+
+def remote_limit(window,now,limit=LIMIT):
+    if window['until']>now:return 0
+    if window.get('failures'):return 1
+    # Following a rate-limit probe, avoid instantly repeating the same burst.
+    recovered=window.get('recovered_at')
+    if not recovered or now<recovered:return limit
+    return min(limit,5+5*int((now-recovered)//8))
+
+
 def current(c, now):
     """Ignore abandoned controllers. Use the most conservative live target."""
     if not c.execute("SELECT 1 FROM sqlite_master WHERE name='flow_capacity' AND type='table'").fetchone():

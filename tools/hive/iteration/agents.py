@@ -9,7 +9,7 @@ from engine import provider_call, save, git, digest, Invalid
 from swarm import valid_review, ruling_template
 import time
 sys.path.insert(0, str(I.parent))
-from capacity import LIMIT as CONCURRENCY, worker_slot, ProviderPaused, WINDOW
+from capacity import LIMIT as CONCURRENCY, ADAPTIVE_MAX, worker_slot, ProviderPaused, WINDOW
 def ask(wd, prompt, log, role):
     from model_session import provider, usage_scope
     with worker_slot() as slot, usage_scope() as usage:
@@ -66,7 +66,7 @@ def wave(label,paths,requests,limit=CONCURRENCY):
         futures=[p.submit(task,*args) for args in requests]
         return [f.result() for f in futures]
 
-def claim_wave(label, paths, jobs, repo=N):
+def claim_wave(label, paths, jobs, repo=N, *, limit=None):
     from ready import Pool,Job
     sha=git(repo,'rev-parse','HEAD')
     subprocess.run([I/'prep',label+'-worker',*paths],check=True,cwd=repo,env=dict(os.environ,N=str(repo)))
@@ -78,7 +78,12 @@ def claim_wave(label, paths, jobs, repo=N):
                 raise Invalid('no valid response')
             return {'response':key+'.json','sha':sha}
         return Job(label+'-'+name,kind,run,remote=True,version=digest((sha+goal+body).encode()))
-    pool=Pool(I/'dispatch.db',[request(*spec) for spec in jobs])
+    admission=None
+    if limit is None and ADAPTIVE_MAX=="auto":
+        from flow.adaptive import Admission
+        from flow.load_sample import Sampler
+        admission=Admission(Sampler())
+    pool=Pool(I/'dispatch.db',[request(*spec) for spec in jobs], admission=admission, limit=limit)
     states=pool.run()
     print('batch',label,states)
     return states
