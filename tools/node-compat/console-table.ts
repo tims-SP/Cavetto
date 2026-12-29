@@ -20,25 +20,31 @@ function cell(value:unknown) {
   const keys=value && typeof value==="object" ? Object.keys(value) : [];
   const depth=keys.length>2 ? -1 : 0;
   const options={depth,colors:false,compact:true as const,breakLength:Infinity,maxArrayLength:3};
-  if(Array.isArray(value) && Object.getPrototypeOf(value)===Array.prototype &&
-      keys.length===value.length && !(Symbol.for("nodejs.util.inspect.custom") in value) &&
-      !("inspect" in value) && !Object.getOwnPropertySymbols(value).length) {
-    const items:unknown[]=[];
-    for(let i=0;i<value.length;i++) {
-      const d=Object.getOwnPropertyDescriptor(value,i);
-      if(keys[i]!==String(i) || !d || !Object.hasOwn(d,"value") ||
-          (d.value!==null && typeof d.value==="object") || typeof d.value==="function") {
-        return display(value,options);
+  const preview=():unknown[]|undefined=>{
+    try {
+      if(!Array.isArray(value) || Object.getOwnPropertySymbols(value).length ||
+          Object.getPrototypeOf(value)!==Array.prototype ||
+          Symbol.for("nodejs.util.inspect.custom") in value || "inspect" in value ||
+          keys.length!==value.length || Object.getOwnPropertyNames(value).length!==keys.length+1) return;
+      const items:unknown[]=[];
+      for(let i=0;i<keys.length;i++) {
+        const d=Object.getOwnPropertyDescriptor(value,i);
+        if(keys[i]!==String(i) || !d || !Object.hasOwn(d,"value") ||
+            (d.value!==null && typeof d.value==="object") || typeof d.value==="function") return;
+        if(i<3) items.push(d.value);
       }
-      if(i<3) items.push(d.value);
+      return items;
+    } catch {
+      return;
     }
-    if(!items.length) return "[]";
-    const fields=items.map(item=>display(item,options));
-    const more=value.length-3;
-    if(more>0) fields.push("... "+more+" more item"+(more===1 ? "" : "s"));
-    return "[ "+fields.join(", ")+" ]";
-  }
-  return display(value,options);
+  };
+  const items=preview();
+  if(!items) return display(value,options);
+  if(!items.length) return "[]";
+  const fields=items.map(item=>display(item,options));
+  const more=keys.length-3;
+  if(more>0) fields.push("... "+more+" more item"+(more===1 ? "" : "s"));
+  return "[ "+fields.join(", ")+" ]";
 }
 function record(value:unknown):value is Record<string,unknown> {
   return value!==null && typeof value==="object";
