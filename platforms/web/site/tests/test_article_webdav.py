@@ -69,8 +69,8 @@ class Server(BaseHTTPRequestHandler):
                 policy = next(line for line in lines if b"Content-Security-Policy" in line)
             controls = b'<button id="create">Save</button><button id="verify">Verify</button>'
             return self.reply(200, policy + controls, "text/html")
-        if self.path == "/article-webdav.js":
-            return self.reply(200, MODULE.read_bytes(), "text/javascript")
+        if self.path in ("/article-webdav.js", "/files-webdav.js", "/save-location.js"):
+            return self.reply(200, (MODULE.parent / self.path[1:]).read_bytes(), "text/javascript")
         if self.path == "/favicon.ico":
             return self.reply(204)
         case = self.record()
@@ -165,6 +165,37 @@ def expire_after(page, operation, *, late_signal):
 
 
 class ArticleWebDAV(unittest.TestCase):
+    def test_files_journal_requires_an_exact_version_before_reporting_an_outcome(self):
+        with serve() as site, sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
+            page = browser.new_page()
+            page.goto(site.url)
+            page.evaluate("""async () => {
+              const meta = document.createElement("meta");
+              meta.name = "cavetto-webdav";
+              meta.content = "/dav/";
+              document.head.append(meta);
+              const {filesWebDAV} = await import("/files-webdav.js");
+              const files = filesWebDAV(() => {});
+              window.restore = entry => {
+                const receipt = files.restore(entry);
+                return [receipt.status, Boolean(files.project(null, receipt, false).remoteCheck)];
+              };
+            }""")
+            page.get_by_role("button", name="Choose WebDAV folder").click()
+            page.get_by_role("button", name="Allow for this tab").click()
+            version = dict(webdav=1, bytes=len(DATA), sha256=DIGEST)
+            for result in (None, {"status": "unknown"}, {"status": "saved"}, {"status": "recovered"}):
+                self.assertEqual(page.evaluate("restore", dict(version, result=result)), ["unknown", True])
+            for status in ("conflict", "failed", "cancelled"):
+                entry = dict(version, result={"status": status})
+                self.assertEqual(page.evaluate("restore", entry), [status, False])
+                for changes in ({"sha256": ""}, {"bytes": 262145}, {"folder": "Documents"},
+                                {"result": {"status": status, "file": NAME}}):
+                    self.assertEqual(page.evaluate("restore", {**entry, **changes}), ["unknown", False])
+            self.assertEqual(site.calls, [])
+            browser.close()
+
     def test_metadata_after_restart(self):
         with serve() as site, serve() as other, sync_playwright() as pw:
             executable = shutil.which("chromium")
