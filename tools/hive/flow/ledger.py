@@ -273,8 +273,8 @@ def batch_plan(*,ready=False,since=None,prior=()):
     outside=defaultdict(list)
     groups,issues=available(revision,tasks) if ready_topics(tasks) else ({},{})
     eligible={owner for owner,_,_ in groups.values()}
-    unchanged={}
-    selected=select_inputs(groups,revision,tasks,since,prior,unchanged=unchanged)
+    unchanged,reasons={},{}
+    selected=select_inputs(groups,revision,tasks,since,prior,unchanged=unchanged,reasons=reasons)
     for unit,(owner,goal,files) in selected.items():
         units[owner][unit]=dict(goal=goal,paths=files)
     by_feature={f['id']:f for f in features}
@@ -328,7 +328,7 @@ def batch_plan(*,ready=False,since=None,prior=()):
     result=dict(revision=revision,task_count=len(topics),batches=list(groups.values()),workload=workload)
     if since is not None:result['since']=since
     if outside:result['outside_workload']=dict(outside)
-    if prior:result['unchanged']=unchanged
+    if prior:result.update(unchanged=unchanged,selection_reasons=reasons)
     return result
 
 def evidence(c,key):

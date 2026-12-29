@@ -57,6 +57,7 @@ class PlanTests(unittest.TestCase):
         with patch.object(development,'ready_topics',return_value={'A','B','Z'}), \
                 patch.object(development,'available',return_value=(groups,{'Z':'unavailable'})):
             plan=self.run_plan('--batches','--json')
+            self.assertNotIn('selection_reasons',plan)
             self.assertEqual(plan['workload'],dict(groups=3,tasks=2,by_task={'A':{'groups':2},'B':{'groups':1}}))
             self.assertGreater(plan['task_count'],2)
             excluded=plan['outside_workload']
@@ -72,6 +73,7 @@ class PlanTests(unittest.TestCase):
             self.assertIn('可派实施 3 组，涉及 2 项交付任务',self.run_plan('--batches'))
             with patch.object(development,'changed',return_value={}):
                 filtered=self.run_plan('--batches','--json','--since','b'*40)
+            self.assertNotIn('selection_reasons',filtered)
             self.assertEqual(filtered['task_count'],plan['task_count'])
             self.assertEqual(filtered['workload'],dict(groups=0,tasks=0,by_task={}))
             self.assertEqual(filtered['outside_workload'],dict(excluded,unchanged=['A','B']))
@@ -90,6 +92,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(plan['task_count'],len(self.run_plan('--ready','--json')))
         self.assertEqual(plan['workload']['groups'],1)
         self.assertEqual(plan['unchanged']['first']['name'],'prior')
+        self.assertEqual(plan['selection_reasons'],dict(unseen=['second'],missing=[],recheck=[]))
         group=next(b for b in plan['batches'] if 'A' in b['implementation'])
         self.assertEqual(list(group['implementation']['A']),['second'])
         self.assertEqual(group['regressions']['A'],['first','second'])
@@ -98,6 +101,29 @@ class PlanTests(unittest.TestCase):
         self.assertNotIn('dependencies',plan['outside_workload'])
         self.assertIn('本轮未选入实施 6 项',text)
         self.assertLess(text.index('未登记实施组'),text.index('first covered prior'))
+
+    def test_selection_reasons_partition_current_cases_by_latest_matching_visit(self):
+        import development
+        from test_development_summary import inbox
+        groups={case:('A',case,(case+'.ts',)) for case in ('retry','new','moved','same','changed')}
+        old=inbox('before',('A','retry','implement','assemble'),('B','moved','covered','covered'),
+                  ('A','changed','covered','covered'),('A','gone',None,'blocked'))
+        recent=inbox('recent',('A','same','blocked','blocked'),('A','retry',None,'blocked'))
+        args=('--batches','--prior-inbox','before','--prior-inbox','recent')
+        with patch.object(development,'ready_topics',return_value={'A'}), \
+                patch.object(development,'available',return_value=(groups,{})), \
+                patch('development_summary.historical',side_effect=[old,recent]*2), \
+                patch('development.require_ancestor'), \
+                patch('development.changed',return_value={'changed':groups['changed']}) as compare:
+            plan=self.run_plan(*args,'--json')
+            text=self.run_plan(*args)
+        self.assertEqual(compare.call_count,2)  # one comparison per invocation, even for two snapshots
+        self.assertEqual(plan['selection_reasons'],dict(unseen=['moved','new'],missing=['retry'],recheck=['changed']))
+        self.assertEqual(plan['workload']['groups'],4)
+        self.assertEqual(list(plan['unchanged']),['same'])
+        self.assertIn('快照未登记 2 组 moved new',text)
+        self.assertIn('末次缺回执 1 组 retry',text)
+        self.assertIn('已有回复需重核 1 组 changed',text)
 
     def test_original_rows_are_preserved_and_each_pending_task_occurs_once(self):
         old=self.run_plan('--json')

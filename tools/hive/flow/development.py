@@ -217,7 +217,7 @@ def first_parent_order(revision):
     return {commit: index for index, commit in enumerate(chain)}
 
 
-def select_inputs(groups, revision, rows, since, prior, *, unchanged=None):
+def select_inputs(groups, revision, rows, since, prior, *, unchanged=None, reasons=None):
     """Use one comparison per last seen revision, then pin ordinary case names."""
     if not prior:
         return changed(groups, revision, rows, since)
@@ -256,7 +256,19 @@ def select_inputs(groups, revision, rows, since, prior, *, unchanged=None):
         skip.update((key, latest[key]) for key in comparisons[commit] if key not in delta)
     if unchanged is not None:
         unchanged.update(skip)
-    return {key: group for key, group in groups.items() if key not in skip}
+    selected = {key: group for key, group in groups.items() if key not in skip}
+    if reasons is not None:
+        # Absence is relative to the supplied snapshots. A new owner of an
+        # existing case has no visit under that name until it gets its own.
+        reasons.update(unseen=[], missing=[], recheck=[])
+        for key in sorted(selected):
+            if key not in latest:
+                reasons['unseen'].append(key)
+            elif latest[key]['develop'] is None:
+                reasons['missing'].append(key)
+            else:
+                reasons['recheck'].append(key)
+    return selected
 
 
 def restrict(groups, cases):

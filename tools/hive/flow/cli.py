@@ -167,6 +167,10 @@ def print_batches(plan):
         for reason,keys in outside.items():
             print('  ',reasons[reason],len(keys),'项',*keys)
     if 'unchanged' in plan:
+        print('对照所给快照，本轮可派组的入选原因')
+        for kind,title in [('unseen','快照未登记'),('missing','末次缺回执'),('recheck','已有回复需重核')]:
+            cases=plan['selection_reasons'][kind]
+            print('  ',title,len(cases),'组',*cases)
         print('输入未变，保留原回复供处理',len(plan['unchanged']),'组')
         for key,visit in sorted(plan['unchanged'].items()):
             print('  ',visit['task'],key,visit['develop'],visit['name'],visit['revision'])
