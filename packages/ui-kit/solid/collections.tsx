@@ -308,12 +308,25 @@ export function Command(props: CommandProps) {
   }
   const emptyLabel = "No commands found";
   const position = (index: number) => `${index + 1} of ${rows().length}`;
+  const repeated = createMemo(() => {
+    const seen = new Set<string>();
+    const duplicates = new Set<string>();
+    for (const item of items()) {
+      const label = item.label.trim();
+      if (seen.has(label)) duplicates.add(label);
+      else seen.add(label);
+    }
+    return duplicates;
+  });
+  function description(index: number, includePosition: boolean) {
+    const label = labelAt(index);
+    if (!label.trim()) return position(index);
+    return includePosition || repeated().has(label.trim()) ? `${label}, ${position(index)}` : label;
+  }
   const activeDescription = createMemo(() => {
     const row = active();
     if (!row) return rows().length ? "No enabled commands" : emptyLabel;
-    const index = rows().indexOf(row);
-    const label = labelAt(index);
-    return label.trim() ? `${label}, ${position(index)}` : position(index);
+    return description(rows().indexOf(row), true);
   });
   const currentRows = liveChoice(enabled);
   function choose(row: CommandRow) {
@@ -352,7 +365,7 @@ export function Command(props: CommandProps) {
           {(row, index) => {
             const label = () => labelAt(index());
             return (
-              <Button role="option" tabIndex={-1} name={label().trim() ? label() : position(index())}
+              <Button role="option" tabIndex={-1} name={description(index(), false)}
                 disabled={disabled(index())} selected={active() === row}
                 variant={active() === row ? "secondary" : "ghost"} onClick={() => choose(row)}>{label()}</Button>
             );
