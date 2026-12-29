@@ -23,7 +23,46 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(prefix='cavetto-profil
   context=pw.chromium.launch_persistent_context(profile,executable_path='/usr/bin/chromium',viewport={'width':1400,'height':1500})
   if a.storage=='IndexedDB':context.add_init_script("Object.defineProperty(navigator.storage,'getDirectory',{value:undefined});")
   if a.trace_input:
-   context.add_init_script("""(()=>{if(!['http:','https:'].includes(location.protocol))return;window.__inputTrace=[];import('/cavetto-spidermonkey.js').then(({SpiderMonkeyWorker})=>{const original=SpiderMonkeyWorker.prototype.postMessage;SpiderMonkeyWorker.prototype.postMessage=function(command){if(!this.__traceAttached){this.__traceAttached=true;const callback=this.onmessage;this.onmessage=event=>{if(event.data?.type==='cmd_result')window.__inputTrace.push({type:'result',id:event.data.id,ok:event.data.ok,error:event.data.error});return callback?.(event);};}if(command.resolveInput){const resolve=command.resolveInput;command.resolveInput=()=>{const events=resolve();window.__inputTrace.push({type:'input',id:command.id,events:events.map(({public_id,event_type,scene_revision})=>({public_id,event_type,scene_revision}))});return events;};}return original.call(this,command);};});})();""")
+   context.add_init_script("""(()=>{
+    if(!['http:','https:'].includes(location.protocol))return;
+    window.__inputTrace=[];
+    const points=new Map();
+    // Record the intended target before local resolution can reject the input.
+    window.__bookCapture=id=>{
+      if(!window.__bookPoint||points.has(id))return;
+      points.set(id,window.__bookPoint);
+      window.__bookPoint=undefined;
+    };
+    import('/cavetto-spidermonkey.js').then(({SpiderMonkeyWorker})=>{
+      const original=SpiderMonkeyWorker.prototype.postMessage;
+      SpiderMonkeyWorker.prototype.postMessage=function(command){
+        if(!this.__traceAttached){
+          this.__traceAttached=true;
+          const callback=this.onmessage;
+          this.onmessage=event=>{
+            if(event.data?.type==='cmd_result'){
+              const {id,ok,error}=event.data;
+              const result={type:'result',id,ok,error};
+              if(points.has(id))result.point=points.get(id);
+              window.__inputTrace.push(result);
+              points.delete(id);
+            }
+            return callback?.(event);
+          };
+        }
+        if(command.resolveInput){
+          window.__bookCapture(command.id);
+          const resolve=command.resolveInput;
+          command.resolveInput=()=>{
+            const events=resolve();
+            window.__inputTrace.push({type:'input',id:command.id,events:events.map(({public_id,event_type,scene_revision})=>({public_id,event_type,scene_revision}))});
+            return events;
+          };
+        }
+        return original.call(this,command);
+      };
+    });
+   })();""")
   page=context.new_page();page.on('pageerror',lambda e:report['errors'].append(str(e)))
   for old in context.pages:
    if old!=page:old.close()
@@ -40,7 +79,11 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(prefix='cavetto-profil
    for attempt in range(48 if a.long_source else 1):
     v=node(key);b=v['bounds'];xy=[b['x']+b['width']/2,b['y']+b['height']/2]
     if 0<=xy[0]<1400 and 0<=xy[1]<1500:
-     assert page.evaluate("([x,y])=>document.elementFromPoint(x,y)?.matches('canvas[data-rune-canvas]')",xy),(key,xy)
+     trace=dict(key=key,sceneRevision=v['revision'],frame=v['frame']) if a.trace_input else None
+     assert page.evaluate("""([x,y,point])=>{
+       if(point)window.__bookPoint=point;
+       return document.elementFromPoint(x,y)?.matches('canvas[data-rune-canvas]');
+     }""",[*xy,trace]),(key,xy)
      return v,xy
     if not a.long_source:break
     before=page.evaluate('snapshot=>JSON.parse(snapshot(true)).frameSeq',snapshot)
@@ -65,6 +108,7 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(prefix='cavetto-profil
     const proto = SpiderMonkeyWorker.prototype, post = proto.postMessage, held = [];
     proto.postMessage = function(command) {
       if (!command.resolveInput) return post.call(this, command);
+      window.__bookCapture?.(command.id);
       held.push(() => post.call(this, command));
     };
     window.releaseEditPair = () => {
