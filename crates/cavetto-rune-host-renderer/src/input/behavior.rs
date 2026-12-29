@@ -932,6 +932,17 @@ fn drawer_back_leaves_the_editor_and_dismiss_policy_in_charge() {
     key(&mut rt, Key::Escape);
     assert!(sink.0.lock().is_empty());
     publish(&mut rt, &[json!(["attr", 4, "dismissOnEscape", true])]);
+    // A second start can cede control to an editor on the same Scene.
+    assert!(rt.back_gesture(start));
+    rt.update(|_, tx| tx.focus(node_key(1, 2), true));
+    rt.frame(0.);
+    assert!(!rt.back_gesture(start));
+    assert!(!rt.back_gesture(Back::Committed));
+    rt.frame(0.);
+    assert!(rt.state.inputs.drawer_preview.is_empty());
+    assert!(sink.0.lock().is_empty());
+    rt.update(|_, tx| tx.focus(node_key(1, 3), true));
+    rt.frame(0.);
     assert!(rt.back_gesture(start));
     assert!(rt.back_gesture(Back::Progressed {
         progress: 0.8,

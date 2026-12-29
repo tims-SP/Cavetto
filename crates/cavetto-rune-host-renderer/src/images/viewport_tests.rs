@@ -344,6 +344,44 @@ fn delayed_decode_failures_cannot_starve_a_visible_raster() {
 }
 
 #[test]
+fn a_provisional_reservation_does_not_skip_a_larger_row_after_failure() {
+    let resident = row_source(7, 512);
+    let bad = 3 + MAX_PIXELS * 2 / (512 * 512) - 1;
+    let (large, small) = (bad + 1, bad + 2);
+    let mut scene = gallery((small - 2) as usize, 2);
+    let mut changes = (3..bad)
+        .map(|id| json!(["attr", id, "src", resident]))
+        .collect::<Vec<_>>();
+    changes.extend([
+        json!(["attr", bad, "src", header_only_png(511)]),
+        json!(["attr", large, "src", row_source(8, 32)]),
+    ]);
+    scene.apply_batch(&changes).unwrap();
+    let mut images = Images::new(Arc::new(|| {}));
+    for id in 3..bad {
+        assert!(images.get(&scene, scene.node(id).unwrap()).is_some());
+    }
+    images.settle_offscreen();
+    assert!(images.completed());
+    let (failed, _) = images.get(&scene, scene.node(bad).unwrap()).unwrap();
+    // Only 1023 pixels remain until the invalid header is retired.
+    assert!(images.get(&scene, scene.node(large).unwrap()).is_none());
+    images.drawn(&scene, 3..=bad);
+    images.drawn(&scene, 3..=small);
+    assert_eq!(*images.priority.borrow(), BTreeSet::from([small]));
+    assert!(images.get(&scene, scene.node(small).unwrap()).is_some());
+    assert!(failed.wait().is_err());
+    settle_visible(&mut images, &scene, 3..=small);
+    let entries = images.entries.borrow();
+    for id in [large, small] {
+        assert!(entries[&id].raster.as_ref().unwrap().0.is_ready());
+    }
+    drop(entries);
+    images.drawn(&scene, 3..=small);
+    assert!(!images.completed());
+}
+
+#[test]
 fn a_rejected_decode_releases_its_pixel_budget_for_the_following_row() {
     let resident = row_source(7, 512);
     let first_bad = 3 + MAX_PIXELS * 2 / (512 * 512) - 1;
