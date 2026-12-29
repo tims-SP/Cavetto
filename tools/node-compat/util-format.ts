@@ -532,15 +532,22 @@ function shallow(value:object,options:InspectOptions):string {
   return prefix+(array?"[":"{")+(fields.length?" "+fields.join(", ")+" ":"")+(array?"]":"}");
 }
 
+function ownsToString(value: object) {
+  // Node checks the target directly. A proxy may forbid descriptor access
+  // even when conversion succeeds, so keep the prior formatting path then.
+  try { return Object.hasOwn(value,"toString"); }
+  catch { return false; }
+}
+
 function stringValue(value:unknown, options:InspectOptions) {
   if (typeof value==="number" || typeof value==="bigint") return numeric(value,options);
   if (value===null || typeof value!=="object" || Symbol.toPrimitive in value && !(value instanceof Date)) return String(value);
   const convert = value.toString;
-  // Node treats an own converter as explicit even if it reuses a built-in.
-  if (typeof convert==="function" && Object.hasOwn(value,"toString")) return String(value);
   if (typeof convert==="function" && convert!==Object.prototype.toString &&
       convert!==Array.prototype.toString && convert!==Date.prototype.toString &&
       !ArrayBuffer.isView(value)) return String(value);
+  // Node treats an own converter as explicit even if it reuses a built-in.
+  if (typeof convert==="function" && ownsToString(value)) return String(value);
   if(value instanceof Set || value instanceof Map) {
     const entries=value instanceof Map ?
       Array.from(value,([k,v])=>display(k,options)+" => "+display(v,options)) : Array.from(value,v=>display(v,options));
