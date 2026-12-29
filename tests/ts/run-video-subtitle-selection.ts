@@ -163,6 +163,30 @@ idle.click("video-remove");
 idle.click("video-remove-confirm", { action: "video_remove", id: a.id });
 console.log("VIDEO_STORAGE_SELECTION_OK");
 
+// Adding C cancels a pending removal but must not move the highlight from
+// B to the currently playing A before the index is committed.
+for (const failure of [
+  { status: "Could not save changes. Check available storage and try again." },
+  { receipt: { status: "conflict", reason: "video already in playlist" } },
+]) {
+  const importing = open();
+  const listed = { available: [a.name, b.name, c.name] };
+  const add = { action: "video_import", path: c.name };
+  importing.show(a.id, listed);
+  importing.click("video-pick-1");
+  importing.click("video-remove");
+  const old = importing.node("video-remove-confirm");
+  importing.click("video-import", add);
+  importing.show(a.id, { ...listed, ...failure });
+  importing.click("video-remove-confirm", null, old);
+  importing.click("video-select", { action: "video_select", id: b.id });
+  importing.show(b.id, listed);
+  importing.click("video-import", add);
+  importing.show(c.id, { ...listed, playlist: [a, b, c] });
+  importing.click("video-remove");
+  importing.click("video-remove-confirm", { action: "video_remove", id: c.id });
+}
+
 // A denial may already be queued when a click from the last frame arrives.
 for (const id of ["video-play", "video-pause", "video-forward", "video-playlist-next",
   "video-select", "video-import", "video-remove-confirm"]) {

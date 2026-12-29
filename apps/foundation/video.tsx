@@ -1,5 +1,5 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
-import { createMemo, createSignal, flush, mapArray, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, flush, mapArray, Show } from "solid-js";
 import { start, Heading, Action, theme } from "./app.tsx";
 import { WorkList } from "./work-list.tsx";
 import { MediaFeedback, MediaImport, RemoveItem } from "./media-workspace.tsx";
@@ -43,15 +43,14 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
     : undefined);
   const candidate = () => playlist()?.item();
   const current = () => state().playlist.find(video => video.id === state().current);
-  // A host-driven switch can leave the same candidate highlighted.
+  // Bind Select to both IDs, independent of object replacement on position ticks.
   const currentId = createMemo(() => state().current);
-  // Bind Select to both IDs. A position tick can replace every playlist object.
   const candidateId = createMemo(() => candidate()?.id);
   const selectTarget = createMemo(() => {
     const id = candidateId();
     return id && id !== currentId() ? { id } : undefined;
   });
-  // Process a queued storage denial or switch before dispatching a click from the last frame.
+  // Flush a queued storage denial or switch before sending a click.
   const request: typeof send = (action, data) => {
     const active = currentId();
     flush();
@@ -89,12 +88,18 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
   const playbackStatus = () => canPlay()
     ? transition() || (state().playing ? "Playing" : "Paused")
     : state().unavailable_reason || "Playback unavailable on this host";
+  // Follow the new file only after the host commits it.
+  let importing: string | undefined;
+  createEffect(() => [current(), playlist(), state().receipt] as const, ([row, list, receipt]) => {
+    if (importing && !receipt && row?.name === importing) list?.follow();
+    importing = undefined;
+  });
   function importVideo() {
     const path = files.item();
     flush();
     if (!path || files.item() !== path) return;
     removal().cancel();
-    playlist()?.follow();
+    importing = path;
     send("video_import", { path });
   }
   function move(step: -1 | 1) {
