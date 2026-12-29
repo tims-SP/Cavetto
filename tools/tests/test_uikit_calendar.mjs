@@ -447,6 +447,26 @@ for (const control of ["Calendar", "DatePicker"]) {
   if (picker) assert(!view.node("date-dialog"));
 }
 
+// A range started before selection was disabled must not reach a later owner.
+for (const interrupted of [{ disabled: true }, { onRangeChange: undefined }]) {
+  const calls = [];
+  const day = day => ({ year: 2024, month: 2, day });
+  const view = render("Calendar", {
+    mode: "range", range: { start: day(2), end: day(5) },
+    onRangeChange: () => calls.push("old"),
+  });
+  view.click("date-day-16");
+  view.update(interrupted);
+  assert(view.node("date-day-18").attrs.disabled);
+  view.click("date-day-18");
+  view.update({ disabled: false, onRangeChange: ({ start, end }) => calls.push([start.day, end.day]) });
+  assert(view.node("date-day-3").attrs.selected, "restore the committed range");
+  view.click("date-day-18");
+  assert.deepEqual(calls, [], "the first enabled click starts a fresh range");
+  view.click("date-day-19");
+  assert.deepEqual(calls, [[18, 19]]);
+}
+
 // Mount the SDK component with a real Solid owner that can replace its controlled
 // range while the date dialog is open.
 {

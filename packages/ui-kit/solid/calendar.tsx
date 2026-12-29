@@ -155,14 +155,6 @@ function calendarState(props: DateProps, dayScope: "page" | "selection",
     setAnchor(null);
     setRangeBlocked(false);
   }
-  // A controlled page update can refresh all props without changing the range.
-  // Retire an unavailable start so that the next enabled day can start a new draft.
-  createEffect(() => {
-    const start = anchor();
-    return { mode: rangeMode(), range: selectedRange(), unavailable: start && props.isDateDisabled?.({ ...start }) };
-  }, (next, previous) => {
-    if (next.unavailable || next.mode !== previous?.mode || next.range !== previous?.range) clearDraft();
-  });
   const monthOf = (date: CivilDate | null | undefined): Month => date
     ? { year: date.year, month: date.month }
     : { year: now.getFullYear(), month: now.getMonth() + 1 };
@@ -214,6 +206,14 @@ function calendarState(props: DateProps, dayScope: "page" | "selection",
     return dayValue() !== undefined && !onDay() && !props.onDateChange;
   };
   const blocked = (date: CivilDate) => disabled() || !!props.isDateDisabled?.({ ...date });
+  // A controlled page update can refresh all props without changing the range.
+  // Retire an unavailable start so that the next enabled day can start a new draft.
+  createEffect(() => {
+    const start = anchor();
+    return { mode: rangeMode(), range: selectedRange(), unavailable: start && blocked(start) };
+  }, (next, previous) => {
+    if (next.unavailable || next.mode !== previous?.mode || next.range !== previous?.range) clearDraft();
+  });
   const canPage = (delta: number) => !props.disabled && (!controlledPage() || !!props.onMonthChange)
     && !!offset(page(), delta);
   function move(delta: number) {
