@@ -198,10 +198,13 @@ impl Workspace {
         Ok(lease)
     }
 
-    pub(super) fn permits_projection(&mut self, role: usize) -> bool {
-        if matches!(self.projections.visible.get(&role),
+    fn projection_current(&self, role: usize) -> bool {
+        matches!(self.projections.visible.get(&role),
             Some(Projection::Visible(lease)) if self.current_storage(role, lease))
-        {
+    }
+
+    pub(super) fn permits_projection(&mut self, role: usize) -> bool {
+        if self.projection_current(role) {
             return true;
         }
         self.projections.visible.remove(&role);
@@ -266,7 +269,13 @@ impl Workspace {
             _ if owns_private_data(owner) => owner,
             _ => return Ok(None),
         };
-        self.provider_storage(role, ()).map(Some)
+        let lease = self.provider_storage(role, ())?;
+        // A new grant cannot authorize a command from the previous gallery.
+        // Let the next projection reload the index before accepting edits.
+        if role == IMAGES && !self.projection_current(role) {
+            return Err(DENIED.into());
+        }
+        Ok(Some(lease))
     }
 
     pub(super) fn denied_projection(&mut self, role: usize) -> Option<Value> {

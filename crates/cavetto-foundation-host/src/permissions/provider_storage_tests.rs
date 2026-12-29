@@ -406,6 +406,11 @@ fn changed_images_after_regrant(hidden: bool) -> Result<(), String> {
         serde_json::from_value(json!({"kind":"session"})).unwrap(),
     );
     grant(&app)?;
+    // A command admitted after regrant but before poll or reopening must
+    // never use the old gallery alongside a fresh storage lease.
+    let pending = serde_json::from_value(stale.clone()).unwrap();
+    assert!(app.storage_for_action(IMAGES, &pending).is_err());
+    assert_eq!(fs::read(&index).unwrap(), effective);
     if hidden {
         send(&mut app, &mut runtime, SHELL, open.clone())?;
     } else {
