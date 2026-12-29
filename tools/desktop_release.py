@@ -22,15 +22,15 @@ import tomllib
 import zipfile
 
 if __package__:
-    from . import build_media, verify_mozjs_prebuilt as mozjs, verify_package
+    from . import build_media, desktop_assets, verify_mozjs_prebuilt as mozjs, verify_package
 else:
     import build_media
+    import desktop_assets
     import verify_mozjs_prebuilt as mozjs
     import verify_package
 
 ROOT = Path(__file__).resolve().parents[1]
-ROLES = ("shell", "shell-deck", "feed-reader", "staging-board", "file-manager",
-         "home", "images", "books", "video")
+ROLES = desktop_assets.ROLES
 EXE = {"windows": "Cavetto.exe", "macos": "Contents/MacOS/Cavetto"}
 HOSTS = {"windows": "win32", "macos": "darwin"}
 TRIPLES = {"windows": {"x86_64": "x86_64-pc-windows-msvc"},
@@ -38,41 +38,7 @@ TRIPLES = {"windows": {"x86_64": "x86_64-pc-windows-msvc"},
 
 
 def release_assets(verified_bundle):
-    """Read only the exact Foundation slots from bundled.rs, including the alternate skin."""
-    scripts = {role: ROOT / "dist" / (role + ".js") for role in ROLES}
-    paths = [ROOT / "apps/foundation/welcome.xml"]
-    for script in scripts.values():
-        paths.extend((script, script.with_suffix(".js.manifest.json")))
-    if any(p.resolve() != p or not p.is_file() or not p.stat().st_size for p in paths):
-        raise ValueError("Missing or redirected desktop resources")
-    assets = {p: build_media.digest(p) for p in paths}
-    modules = {}
-    for role, script in scripts.items():
-        expected_manifest = script.with_suffix(".js.manifest.json")
-        manifest, info = verified_bundle(script, manifest_digest=assets[expected_manifest])
-        if manifest != expected_manifest or info["artifact_digest"] != assets[script]:
-            raise ValueError(f"Changed desktop release for {role}")
-        expected = {"framework": role, "artifact_id": role + ":release", "build_profile": "release",
-                    "artifact_format": "source_js", "sourcemap_file": None}
-        if any(info.get(k) != v for k, v in expected.items()):
-            raise ValueError(f"Unexpected desktop release manifest for {role}")
-        seen = set()
-        for item in info["modules"]:
-            name = item["module_id"]
-            path = ROOT / name
-            if (name in seen or "\\" in name or ":" in name or path.resolve() != path
-                    or not path.is_relative_to(ROOT) or path.relative_to(ROOT).as_posix() != name):
-                raise ValueError(f"Unexpected desktop module in {role}")
-            seen.add(name)
-            if name not in modules:
-                modules[name] = build_media.digest(path)
-            if modules[name] != item["digest"]:
-                raise ValueError(f"Stale desktop module {name}")
-        if f"apps/foundation/{role}.tsx" not in seen:
-            raise ValueError(f"Missing entry for {role}")
-    if any(p.resolve() != p or build_media.digest(p) != digest for p, digest in assets.items()):
-        raise ValueError("Changed desktop release inputs")
-    return assets
+    return desktop_assets.release_assets(ROOT, ROLES, verified_bundle)
 
 
 def check_embedded(exe, assets):
@@ -90,7 +56,7 @@ def check_embedded(exe, assets):
             regions = [struct.unpack_from(fmt, image, 16 + i * stride) for i in range(len(arches))]
         for path, digest in assets.items():
             contents = path.read_bytes()
-            if (hashlib.sha256(contents).hexdigest() != digest
+            if (path.resolve() != path or hashlib.sha256(contents).hexdigest() != digest
                     or any(image.find(contents, start, start + size) < 0 for start, size in regions)):
                 raise ValueError(f"Missing or changed desktop resource {path.name}")
 
@@ -374,8 +340,9 @@ def package(system, out, verified_bundle, universal=False, signed_from=None, sig
         raise ValueError("Signed packaging requires both a source and an independent publisher identity")
     if sys.platform != HOSTS[system]:
         raise ValueError(f"A native {system} build host is required")
-    if out.is_symlink() or (out.exists() and any(out.iterdir())):
+    if out.is_symlink() or (out.exists() and (not out.is_dir() or any(out.iterdir()))):
         raise ValueError("Choose an empty desktop output directory")
+    desktop_assets.check_output(ROOT, ROLES, out)
     rust = subprocess.check_output(["rustc", "-vV"], text=True)
     host = next(line.removeprefix("host: ") for line in rust.splitlines() if line.startswith("host: "))
     arches = [arch for arch, triple in TRIPLES[system].items() if triple == host]

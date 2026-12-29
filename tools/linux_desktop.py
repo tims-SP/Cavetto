@@ -20,6 +20,7 @@ import tomllib
 from urllib.parse import unquote
 
 import build_media
+import desktop_assets
 import verify_mozjs_prebuilt as mozjs
 from verify_package import inspect_elf
 
@@ -30,8 +31,7 @@ SPEC = importlib.util.spec_from_file_location("cavetto_install", LINUX / "instal
 installer = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(installer)
 
-ROLES = ("shell", "shell-deck", "feed-reader", "staging-board", "file-manager",
-         "home", "images", "books", "video")
+ROLES = desktop_assets.ROLES
 ARCHITECTURES = {"x86_64": "amd64", "aarch64": "arm64"}
 MEDIA_LIBS = ("cavetto_media", "avformat", "avcodec", "swresample", "swscale", "avutil")
 SHARED_MEDIA = re.compile(r"lib(?:avcodec|avformat|avutil|swscale|swresample|avresample|avfilter|"
@@ -58,57 +58,11 @@ def sums(directory, names):
 
 
 def release_input(name):
-    """Accept canonical project-relative files, including nested npm dependencies."""
-    if not isinstance(name, str) or not name or re.search(r"[:\\\x00-\x1f\x7f]", name):
-        raise ValueError(f"Invalid release input path: {name!r}")
-    relative = Path(name)
-    if relative.is_absolute() or relative.as_posix() != name or ".." in relative.parts:
-        raise ValueError(f"Non-canonical release input path: {name!r}")
-    path = ROOT
-    for part in relative.parts:
-        path /= part
-        if path.is_symlink():
-            raise ValueError(f"Redirected release input: {name}")
-    if not path.is_file():
-        raise ValueError(f"Missing release input: {name}")
-    return path
-
-
-def verify_modules(role, modules, digests):
-    """Check the original source bytes that app-build.mjs hashed before transformation."""
-    if not isinstance(modules, list) or not modules:
-        raise ValueError(f"Missing release modules for {role}")
-    seen = set()
-    for module in modules:
-        name = module.get("module_id") if isinstance(module, dict) else None
-        if not isinstance(name, str) or name in seen:
-            raise ValueError(f"Invalid or duplicate release module in {role}: {name!r}")
-        seen.add(name)
-        if name not in digests:
-            digests[name] = digest_file(release_input(name))
-        if module.get("digest") != digests[name]:
-            raise ValueError(f"Stale release module in {role}: {name}. Rebuild the desktop assets.")
-    if f"apps/foundation/{role}.tsx" not in seen:
-        raise ValueError(f"Missing release entry module for {role}")
+    return desktop_assets.release_input(ROOT, name)
 
 
 def verify_inputs(verified_bundle):
-    assets = [release_input("apps/foundation/welcome.xml")]
-    digests = {}
-    for role in ROLES:
-        source = release_input(f"dist/{role}.js")
-        expected_manifest = release_input(f"dist/{role}.js.manifest.json")
-        manifest, info = verified_bundle(source)
-        if manifest != expected_manifest:
-            raise ValueError(f"Unexpected release manifest for {role}")
-        for key, expected in (("build_profile", "release"), ("artifact_id", role + ":release"),
-                              ("framework", role), ("artifact_format", "source_js"),
-                              ("sourcemap_file", None), ("sourcemap_digest", None)):
-            if info.get(key) != expected:
-                raise ValueError(f"Invalid {key} in {manifest}")
-        verify_modules(role, info.get("modules"), digests)
-        assets.extend((source, manifest))
-    return assets
+    return desktop_assets.release_assets(ROOT, ROLES, verified_bundle)
 
 
 def build_paths():
@@ -148,9 +102,10 @@ def verify_embedded(binary, assets):
         for path, label in build_paths().items():
             if label != "home" and image.find(os.fsencode(path) + b"/") >= 0:
                 raise ValueError(f"Private {label} build path in the desktop payload")
-        for path in assets:
+        for path, expected in assets.items():
             data = path.read_bytes()
-            if not data or path.is_symlink() or image.find(data) < 0:
+            if (not data or path.resolve() != path or hashlib.sha256(data).hexdigest() != expected
+                    or image.find(data) < 0):
                 raise ValueError(f"Missing or stale embedded release asset: {path.name}")
 
 
@@ -364,7 +319,7 @@ def build(arch, verified_bundle):
         env.pop("MOZJS_ARCHIVE", None)
         env["MOZJS_FROM_SOURCE"] = "1"
     subprocess.run(["node", "tools/build.mjs", "--all"], cwd=ROOT, check=True, env=env)
-    verify_inputs(verified_bundle)
+    assets = verify_inputs(verified_bundle)
     target.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target) as directory:
         remap_build_paths(env, directory)
@@ -373,7 +328,7 @@ def build(arch, verified_bundle):
              "-p", "cavetto-dev-host", "--no-default-features", "--features", "bundled-desktop",
              "--bin", "cavetto"], cwd=ROOT, check=True, env=env, stdout=subprocess.PIPE, encoding="utf-8",
         )
-    return cargo_release(result.stdout, target)
+    return cargo_release(result.stdout, target), assets
 
 
 def verify_linux_elf(binary, arch, cwd):
@@ -592,12 +547,13 @@ def package(out, deb, verified_bundle):
     arch = platform.machine()
     if platform.system() != "Linux" or arch not in ARCHITECTURES:
         raise ValueError("Build Linux desktop packages on native x86_64 or aarch64 Linux")
+    desktop_assets.check_output(ROOT, ROLES, out)
     media = media_sources()
-    binary = build(arch, verified_bundle)
-    _assemble(out, deb, verified_bundle, arch, binary, media=media)
+    binary, assets = build(arch, verified_bundle)
+    _assemble(out, deb, verified_bundle, arch, binary, media=media, assets=assets)
 
 
-def _assemble(out, deb, verified_bundle, arch, binary, *, media=None):
+def _assemble(out, deb, verified_bundle, arch, binary, *, media, assets):
     if binary.name != "cavetto" or binary.parent.name != "release" or binary.is_symlink():
         raise ValueError("Expected Cargo release/cavetto")
     if media is None or media_sources() != media:
@@ -613,7 +569,9 @@ def _assemble(out, deb, verified_bundle, arch, binary, *, media=None):
         name = f"Cavetto-{version}-linux-{arch}"
         root = work / name
         stage(root, binary, strip=True)
-        verify_embedded(root / "cavetto", verify_inputs(verified_bundle))
+        if verify_inputs(verified_bundle) != assets:
+            raise ValueError("Foundation assets changed during the desktop build")
+        verify_embedded(root / "cavetto", assets)
         archive = work / (name + ".tar.gz")
         write_archive(root, archive, epoch)
         check_archive(archive, name, arch, version)

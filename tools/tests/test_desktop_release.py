@@ -355,6 +355,33 @@ class DesktopBuildTest(unittest.TestCase):
                     prepare.assert_not_called()
                     self.assertEqual(list(self.target.parent.iterdir()), [])
 
+    def test_foundation_output_is_reserved_for_signed_and_unsigned_builds(self):
+        from tools import desktop_release as desktop
+        from unittest.mock import patch
+
+        class Preparing(Exception):
+            pass
+
+        manifest = self.root / "crates/cavetto-dev-host/Cargo.toml"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text('[package]\nversion = "0.1.0"')
+        (self.root / "alias").mkdir()
+        for system, arch in (("windows", "x86_64"), ("macos", "arm64")):
+            triple = desktop.TRIPLES[system][arch]
+            for signing in ({}, {"signed_from": self.root, "signer": "publisher"}):
+                with (self.subTest(system=system, signed=bool(signing)), patch.object(desktop, "ROOT", self.root),
+                      patch.object(desktop.sys, "platform", desktop.HOSTS[system]),
+                      patch.object(desktop.subprocess, "check_output", return_value=f"host: {triple}\n"),
+                      patch.object(desktop.subprocess, "run", side_effect=Preparing) as prepare):
+                    for name in ("dist", "alias/../dist", "dist/shell.js", "Dist/SHELL.JS",
+                                 "dist/shell-deck.js.manifest.json", "dist/books.js.manifest.json/child"):
+                        with self.subTest(name=name), self.assertRaisesRegex(ValueError, "overlaps the Foundation"):
+                            desktop.package(system, self.root / name, None, **signing)
+                    prepare.assert_not_called()
+                    with self.assertRaises(Preparing):
+                        desktop.package(system, self.root / "dist/packages", None, **signing)
+                    prepare.assert_called_once()
+
     def test_desktop_build_owns_all_slices_until_staging_finishes(self):
         from tools import desktop_release as desktop
         from unittest.mock import patch

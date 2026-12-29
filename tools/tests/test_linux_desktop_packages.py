@@ -176,6 +176,43 @@ class LinuxDesktopPackageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Missing release input"):
             self.desktop_inputs()
 
+    def test_linux_binds_the_original_release_to_verification_and_staging(self):
+        self.release_files()
+        assets = self.desktop_inputs()
+        manifest = self.root / "dist/shell.js.manifest.json"
+        original = manifest.read_bytes()
+        stale = json.loads(original)
+        stale["modules"][0]["digest"] = "0" * 64
+        manifest.write_text(json.dumps(stale))
+
+        def transient(path, **checks):
+            before = manifest.read_bytes()
+            try:
+                manifest.write_bytes(original)
+                return verified_bundle(path, **checks)
+            finally:
+                manifest.write_bytes(before)
+
+        with (patch.object(desktop, "ROOT", self.root), patch.object(desktop, "ROLES", ("shell",)),
+              self.assertRaisesRegex(ValueError, "Changed .*manifest")):
+            desktop.verify_inputs(transient)
+        manifest.write_bytes(original)
+        # Even a binary matching a subsequent build must not replace the one verified.
+        script = self.root / "dist/shell.js"
+        script.write_bytes(b"new bundle")
+        image = self.file("cavetto", b"".join(path.read_bytes() for path in assets))
+        with self.assertRaisesRegex(ValueError, "stale embedded release asset: shell.js"):
+            desktop.verify_embedded(image, assets)
+
+    def test_linux_does_not_build_into_foundation_resources(self):
+        with (patch.object(desktop.platform, "machine", return_value="x86_64"),
+              patch.object(desktop.platform, "system", return_value="Linux"),
+              patch.object(desktop, "ROOT", self.root), patch.object(desktop, "media_sources") as prepare):
+            for path in ("dist", "dist/shell.js", "dist/images.js.manifest.json/nested"):
+                with self.subTest(path=path), self.assertRaisesRegex(ValueError, "overlaps the Foundation build"):
+                    desktop.package(self.root / path, False, verified_bundle)
+            prepare.assert_not_called()
+
     def test_every_role_requires_its_own_entry_and_agrees_on_shared_inputs(self):
         self.release_files()
         path = self.root / "dist/images.js.manifest.json"
@@ -294,7 +331,8 @@ class LinuxDesktopPackageTests(unittest.TestCase):
             for path in sources:
                 path.write_bytes(b"modified")
                 with self.subTest(name=path.name), self.assertRaisesRegex(ValueError, "Media sources changed"):
-                    desktop._assemble(self.root, False, None, "x86_64", self.root / "release/cavetto", media=expected)
+                    desktop._assemble(self.root, False, None, "x86_64", self.root / "release/cavetto",
+                                      media=expected, assets={})
                 path.write_bytes(b"source")
             sources[-1].unlink()
             sources[-1].symlink_to(sources[0])
@@ -415,7 +453,7 @@ class LinuxDesktopPackageTests(unittest.TestCase):
                   patch.object(desktop.mozjs, "load_manifest", return_value={"targets": {}}),
                   patch.object(subprocess, "run") as run):
                 run.return_value.stdout = events
-                binary = desktop.build("x86_64", verified_bundle)
+                binary, _ = desktop.build("x86_64", verified_bundle)
                 self.assertEqual(run.call_args.kwargs["cwd"], project)
                 self.assertEqual(run.call_args.kwargs["env"]["CARGO_TARGET_DIR"], str(target))
                 self.assertIn("--message-format=json-render-diagnostics", run.call_args.args[0])
@@ -526,12 +564,12 @@ class LinuxDesktopPackageTests(unittest.TestCase):
                    CARGO_TARGET_DIR=str(target))
         binary = self.file("release/cavetto", b"cavetto/cargo/git/lib.rs\0/usr/share/fonts/")
         with patch.dict(os.environ, env), patch.object(desktop, "ROOT", project):
-            desktop.verify_embedded(binary, [])
+            desktop.verify_embedded(binary, {})
             for path in (home / ".rustup", project, cargo, cache, target):
                 with self.subTest(path=path):
                     binary.write_bytes(b"\x7fELF\0" + os.fsencode(path / "file") + b"\0")
                     with self.assertRaisesRegex(ValueError, "build path") as error:
-                        desktop.verify_embedded(binary, [])
+                        desktop.verify_embedded(binary, {})
                     self.assertNotIn(str(home), str(error.exception))
 
     def test_prebuilt_dependency_can_share_ci_home_but_not_current_build_roots(self):
@@ -540,11 +578,11 @@ class LinuxDesktopPackageTests(unittest.TestCase):
         external = b"/home/runner/work/mozjs/mozjs/target/debug/build/include/fmt/format.h\0"
         binary = self.file("release/cavetto", external)
         with patch.dict(os.environ, HOME=str(home), clear=True), patch.object(desktop, "ROOT", project):
-            desktop.verify_embedded(binary, [])
+            desktop.verify_embedded(binary, {})
             for local in (project / "lib.rs", home / ".cargo/registry/source.rs"):
                 binary.write_bytes(external + os.fsencode(local))
                 with self.assertRaisesRegex(ValueError, "build path"):
-                    desktop.verify_embedded(binary, [])
+                    desktop.verify_embedded(binary, {})
 
     def test_release_preserves_compiler_flags_and_maps_specific_roots_last(self):
         project = self.root / "代码 and 'quotes' $HOME"
@@ -583,25 +621,26 @@ class LinuxDesktopPackageTests(unittest.TestCase):
     def test_packaged_binary_matches_both_script_and_manifest(self):
         script = self.file("shell.js", b"export default 1")
         manifest = self.file("shell.js.manifest.json", b'{"build_profile":"release"}')
+        assets = {p: desktop.digest_file(p) for p in (script, manifest)}
         binary = self.file("cavetto", b"ELF\0" + script.read_bytes() + b"\0" + manifest.read_bytes())
-        desktop.verify_embedded(binary, [script, manifest])
+        desktop.verify_embedded(binary, assets)
         original = binary.read_bytes()
         for marker in (b"cavetto-debugger-inspector.js", b"__cavettoDebugEvalWithPermit"):
             binary.write_bytes(original + b"\x00" + marker)
             with self.subTest(marker=marker), self.assertRaisesRegex(ValueError, "debugger"):
-                desktop.verify_embedded(binary, [script, manifest])
+                desktop.verify_embedded(binary, assets)
         binary.write_bytes(original)
         manifest.write_bytes(b'{"build_profile":"debug"}')
         with self.assertRaisesRegex(ValueError, "shell.js.manifest.json"):
-            desktop.verify_embedded(binary, [script, manifest])
+            desktop.verify_embedded(binary, assets)
         script.write_bytes(b"")
         with self.assertRaisesRegex(ValueError, "shell.js"):
-            desktop.verify_embedded(binary, [script])
+            desktop.verify_embedded(binary, assets)
 
     def test_rejects_non_release_input_to_packaging(self):
         for name in ("debug/cavetto", "release/cavetto-dev-host"):
             with self.assertRaisesRegex(ValueError, "Cargo release"):
-                desktop._assemble(self.root, True, None, "x86_64", self.root / name)
+                desktop._assemble(self.root, True, None, "x86_64", self.root / name, media={}, assets={})
 
     def test_no_private_library_path_or_missing_desktop_command(self):
         binary = self.file("cavetto", b"ELF")
