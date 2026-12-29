@@ -48,6 +48,21 @@ fn decimal_scale(values: &[f64]) -> f64 {
     10_f64.powi(digits as i32)
 }
 
+// A very wide whole-number grid may still fit in i128. A shared power
+// of two keeps each endpoint below 2^117 scaled units without losing
+// the tick near zero to cancellation between a distant origin and step.
+fn grid_scale(p: SliderProps) -> f64 {
+    let scale = decimal_scale(&[p.min, p.step]);
+    let extent = p.min.abs().max(p.max.abs()).max(p.step);
+    if scale == 1. && extent >= 1e36 {
+        let unit = 2_f64.powi(extent.log2().floor() as i32 - 116);
+        if p.min % unit == 0. && p.step % unit == 0. {
+            return unit.recip();
+        }
+    }
+    scale
+}
+
 fn clean(raw: f64, scale: f64) -> f64 {
     let scaled = raw * scale;
     if scale == 0. || scaled.abs() > MAX_SAFE_INTEGER {
@@ -65,7 +80,7 @@ fn grid(p: SliderProps, scale: f64, value: f64) -> Option<(i128, i128, i128, f64
         if scale == 0. || scaled.abs() >= 1e36 {
             return None;
         }
-        if scaled.abs() <= MAX_SAFE_INTEGER {
+        if scale < 1. || scaled.abs() <= MAX_SAFE_INTEGER {
             return (scaled / scale == n).then_some(scaled as i128);
         }
         if n.fract() == 0. {
@@ -89,7 +104,7 @@ fn grid(p: SliderProps, scale: f64, value: f64) -> Option<(i128, i128, i128, f64
 
 fn tick_value(units: i128, scale: f64) -> f64 {
     let value = units as f64 / scale;
-    if scale == 1. || units.unsigned_abs() <= MAX_SAFE_INTEGER as u128 {
+    if scale <= 1. || units.unsigned_abs() <= MAX_SAFE_INTEGER as u128 {
         return value;
     }
     // Converting a large tick count to f64 before division rounds twice.
@@ -107,7 +122,7 @@ fn stepped(p: SliderProps, delta: i32) -> f64 {
     }
     // Match UI Kit: integer ticks and short decimal ticks share an exact
     // grid when the origin and step round-trip at the same scale.
-    let scale = decimal_scale(&[p.min, p.step]);
+    let scale = grid_scale(p);
     let ahead = |point| {
         if delta > 0 {
             point > p.value
@@ -125,7 +140,7 @@ fn stepped(p: SliderProps, delta: i32) -> f64 {
             let distance = anchor - min;
             let index = distance / step;
             let middle = point.midpoint(p.value);
-            let same_tick = scale != 1.
+            let same_tick = scale > 1.
                 && (middle == point || middle == p.value)
                 && distance % step == 0
                 && index.abs() <= MAX_SAFE_INTEGER as i128
@@ -195,7 +210,7 @@ fn snap(p: SliderProps, value: f64) -> f64 {
     if value >= p.max {
         return p.max;
     }
-    let scale = decimal_scale(&[p.min, p.step]);
+    let scale = grid_scale(p);
     let nearest = if let Some((min, step, base, fraction)) = grid(p, scale, value) {
         let remainder = (base - min).rem_euclid(step);
         let lower = base - remainder;

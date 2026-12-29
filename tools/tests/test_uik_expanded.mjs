@@ -62,7 +62,17 @@ function render(control, props, controlled = false, initialOpen = false) {
   };
 }
 
+// The first or second tick is only one ULP of the distant origin away from zero.
+const extent = 2 ** 120, gap = 2 ** 68;
 for (const [min, max, value, button, expected, step = 0.1] of [
+  [-extent, extent, gap / 4, "+", gap, extent + gap],
+  [-extent, extent, 3 * gap / 4, "+", gap, extent + gap],
+  [-extent, extent, 5 * gap / 4, "−", gap, extent + gap],
+  [-extent, extent, -gap / 4, "+", gap, extent + gap],
+  [-extent, extent, gap, "−", -extent, extent + gap],
+  [-extent, extent, gap, "+", extent, extent + gap],
+  [-extent, extent, gap / 4, "+", gap, (extent + gap) / 2],
+  [-extent, extent, 5 * gap / 4, "−", gap, (extent + gap) / 2],
   [-1, 1e40, 1e18, "−", -1, 1e40],
   [-1, 1e40, 1e40, "−", -1, 1e40],
   [-1e36, 1e36, 0, "+", 7579362625982038000, 1.5e20],

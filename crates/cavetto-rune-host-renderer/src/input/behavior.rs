@@ -1081,7 +1081,26 @@ fn slider_steps_beyond_the_scaled_integer_limit_and_keeps_page_distance() {
 fn slider_follows_fractional_ticks_and_returns_to_the_exact_origin() {
     let third = 1. / 3.;
     let sixth = 1. / 6.;
+    let extent = 2_f64.powi(120);
+    let gap = 2_f64.powi(68);
+    let stride = extent + gap;
     for (min, max, value, step, keypress, expected) in [
+        (-extent, extent, gap / 4., stride, Key::Right, gap),
+        (-extent, extent, 0.75 * gap, stride, Key::Right, gap),
+        (-extent, extent, 1.25 * gap, stride, Key::Left, gap),
+        (-extent, extent, -gap / 4., stride, Key::Right, gap),
+        (-extent, extent, gap, stride, Key::Left, -extent),
+        (-extent, extent, gap, stride, Key::Right, extent),
+        (-extent, extent, gap / 4., stride / 2., Key::Right, gap),
+        (-extent, extent, 1.25 * gap, stride / 2., Key::Left, gap),
+        (
+            -10. * extent,
+            extent,
+            -10. * extent,
+            stride,
+            Key::PageUp,
+            10. * gap,
+        ),
         (0., 1., 1., third, Key::Left, 2. * third),
         (0., 1., 2. * third, third, Key::Left, third),
         (0., 1., third, third, Key::Right, 2. * third),

@@ -241,7 +241,14 @@ export function Slider(props: SliderProps) {
     const valid = [min, max, step, value, max - min].every(Number.isFinite)
       && min < max && step > 0 && min + step > min && max - step < max;
     const digits = Math.max(decimalPlaces(min), decimalPlaces(step));
-    const scale = digits <= 15 ? 10 ** digits : 0;
+    let scale = digits <= 15 ? 10 ** digits : 0;
+    // Match Rune's bounded integer grid. A common binary unit preserves
+    // small ticks near zero without subtracting two very large positions.
+    const extent = Math.max(Math.abs(min), Math.abs(max), step);
+    if (valid && scale === 1 && extent >= 1e36) {
+      const unit = 2 ** (Math.floor(Math.log2(extent)) - 116);
+      if (min % unit === 0 && step % unit === 0) scale = 1 / unit;
+    }
     return { min, max, step, valid, digits, scale, value: Math.max(min, Math.min(max, value)) };
   });
   const disabled = () => !!props.disabled || (props.value !== undefined && !props.onValueChange);
@@ -267,7 +274,7 @@ export function Slider(props: SliderProps) {
       // exact even when printed in exponent notation.
       const scaled = Math.round(n * scale);
       if (!scale || Math.abs(scaled) >= 1e36) return;
-      if (Number.isSafeInteger(scaled)) return scaled / scale === n ? BigInt(scaled) : undefined;
+      if (scale < 1 || Number.isSafeInteger(scaled)) return scaled / scale === n ? BigInt(scaled) : undefined;
       if (Number.isInteger(n)) return BigInt(n) * BigInt(scale);
       // Scaling can erase the last digits of the shortest decimal spelling.
       const [whole, fraction = ""] = String(n).split(".");
@@ -276,7 +283,7 @@ export function Slider(props: SliderProps) {
     function tick(units: bigint) {
       const scaled = Number(units);
       // Outside the safe range, round once after applying the exponent.
-      return Number.isSafeInteger(scaled) ? scaled / scale : Number(`${units}e-${digits}`);
+      return scale <= 1 || Number.isSafeInteger(scaled) ? scaled / scale : Number(`${units}e-${digits}`);
     }
     const origin = units(min);
     const spacing = units(step);
@@ -290,7 +297,7 @@ export function Slider(props: SliderProps) {
         const middle = (point + value) / 2;
         const distance = anchor - origin;
         const index = Number(distance / spacing);
-        const sameTick = scale !== 1 && (middle === point || middle === value)
+        const sameTick = scale > 1 && (middle === point || middle === value)
           && distance % spacing === BigInt(0) && Number.isSafeInteger(index)
           && min + index * step === value;
         if (!sameTick) anchor -= BigInt(direction);
