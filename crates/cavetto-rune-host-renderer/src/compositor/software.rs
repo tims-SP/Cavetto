@@ -45,12 +45,6 @@ pub(super) fn paint(
     if !fits(frame.size) {
         return Err("frame_budget");
     }
-    let row_bytes = width as usize * 4;
-    let bytes = row_bytes * height as usize;
-    pixels.clear();
-    pixels.try_reserve_exact(bytes).map_err(|_| "allocation")?;
-    pixels.resize(bytes, 0);
-
     let clear = frame.clear_color();
     let rt = &mut *frame.rt;
     // A live scroll or sticky scope can use local coordinates. Request
@@ -75,7 +69,7 @@ pub(super) fn paint(
     let transparent = rt.transparent();
     let dither = rt.dither();
     let smoothing = rt.font_smoothing();
-    let buffers = rt.paint_buffers_mut();
+    let (state, buffers) = rt.split_state_and_paint_mut();
     cpu_boot::fill_masks(buffers.atlas, 1);
     let instances = flat
         .as_ref()
@@ -93,6 +87,15 @@ pub(super) fn paint(
             .checked_sub(u64::from(width) * u64::from(height))
             .ok_or("layer_budget")?;
     }
+    // Preserve the previous completed frame until all preflight checks
+    // pass. Once writing begins, no partial pixels may be replayed.
+    let bytes = width as usize * height as usize * 4;
+    pixels
+        .try_reserve_exact(bytes.saturating_sub(pixels.len()))
+        .map_err(|_| "allocation")?;
+    state.filters.previous_size.set(None);
+    pixels.clear();
+    pixels.resize(bytes, 0);
     let scene = cpu_boot::Scene::new(instances, buffers.atlas, buffers.images, frame.size, clear)
         .srgb_blend(srgb)
         .fade_stops(stops)
@@ -103,7 +106,18 @@ pub(super) fn paint(
         .software_effects(true);
     let mut target = cpu_boot::Target::new(pixels, width, height);
     cpu_boot::paint_with(&scene, &mut target, 1, hook).map_err(|reason| reason.name())?;
+    submit(frame, pixels)
+}
 
+pub(super) fn submit(
+    frame: &mut CpuFrame<'_, RuneView>,
+    pixels: &[u8],
+) -> Result<(), &'static str> {
+    let (width, height) = frame.size;
+    if !fits(frame.size) || pixels.len() != width as usize * height as usize * 4 {
+        return Err("target");
+    }
+    let row_bytes = width as usize * 4;
     // Direct writes invalidate Rune's retained tile hashes and publish
     // full damage. Do not touch the target until the entire pass succeeds.
     let mut output = frame.target_mut();

@@ -274,6 +274,9 @@ impl RuneView {
             self.stream = motion::Stream::default();
         }
         let media_changed = self.media.sync(media);
+        if changed || media_changed {
+            self.filters.previous_size.set(None);
+        }
         #[cfg(target_os = "ios")]
         { if generation != self.generation { self.ios_anchor.retire(); } else { self.ios_anchor.revalidate(); } }
         let mut domain = self.motion.lock();

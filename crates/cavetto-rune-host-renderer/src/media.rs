@@ -46,6 +46,10 @@ impl Drop for Plane {
 pub(super) struct Media(Option<Plane>);
 
 impl Media {
+    pub(super) fn attached(&self) -> bool {
+        self.0.is_some()
+    }
+
     /// Returns true when the element tree must attach or detach a texture.
     /// Frame updates alone use Rune's direct wake path without a Scene edit.
     pub(super) fn sync(&mut self, binding: Option<UiMediaBinding>) -> bool {

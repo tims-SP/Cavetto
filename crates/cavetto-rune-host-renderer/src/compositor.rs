@@ -21,6 +21,9 @@ pub(super) struct Filters {
     has_backdrop: Cell<bool>,
     pub(super) allow_affine: Cell<bool>,
     viewport: Cell<Option<(u32, u32, u32)>>,
+    // The painter's existing scratch may still contain a complete draw.
+    // Clear eligibility at publication, before overwrite or on path change.
+    pub(super) previous_size: Cell<Option<(u32, u32)>>,
     retry_projection: Cell<bool>,
     pub(super) awaiting_draw: Cell<bool>,
     pub(super) rejected: Cell<Option<&'static str>>,
@@ -65,6 +68,7 @@ impl Filters {
         let key = (w.to_bits(), h.to_bits(), scale.to_bits());
         if self.viewport.replace(Some(key)) != Some(key) {
             self.rejected.set(None);
+            self.previous_size.set(None);
         }
         // A failed CPU pass stays projected across Motion samples until
         // the Scene, viewport, DPR or actual renderer changes.
@@ -125,6 +129,7 @@ struct Painter {
 impl Compositor<RuneView> for Painter {
     fn render(&mut self, frame: &mut Frame<'_, RuneView>) {
         frame.rt.state.filters.reset_draw();
+        frame.rt.state.filters.previous_size.set(None);
         self.software_pixels = Vec::new();
         frame.draw_ui();
         if frame.rt.state.filters.rejected.take().is_some()
@@ -143,7 +148,7 @@ impl Compositor<RuneView> for Painter {
     fn render_cpu(&mut self, frame: &mut CpuFrame<'_, RuneView>) {
         let filters = &frame.rt.state.filters;
         if filters.retry_projection.get() {
-            retry_projection(frame);
+            retry_projection(frame, &self.software_pixels);
             return;
         }
         filters.reset_draw();
@@ -174,6 +179,8 @@ impl Compositor<RuneView> for Painter {
             let filters = &frame.rt.state.filters;
             match result {
                 Ok(()) => {
+                    filters.viewport.set(Some(viewport(frame)));
+                    filters.previous_size.set(Some(frame.size));
                     filters.drawn.set(count);
                     filters.software_drawn.set(true);
                     filters.software_failure.set(rejected);
@@ -188,7 +195,7 @@ impl Compositor<RuneView> for Painter {
                     // The built tree carries the full matrix. Never let
                     // Rune drop it for paint while leaving it in the hit tree.
                     filters.rejected.set(Some(reason));
-                    retry_projection(frame);
+                    retry_projection(frame, &self.software_pixels);
                     return;
                 }
                 Err(reason) => filters.software_failure.set(Some(reason)),
@@ -197,6 +204,7 @@ impl Compositor<RuneView> for Painter {
         if let Some(reason) = rejected {
             frame.rt.state.filters.software_failure.set(Some(reason));
         }
+        frame.rt.state.filters.previous_size.set(None);
         let mut count = 0;
         // Rune can retry a failed paint in degraded mode during device loss.
         // Only a completed draw may contribute to the published count.
@@ -227,23 +235,37 @@ impl Compositor<RuneView> for Painter {
     }
 }
 
-// A CPU frame without a draw is still presented. Replace it with the
-// host's white base and withhold input and draw receipts until Rune has
-// rebuilt the projected view through its regular event loop.
-fn retry_projection(frame: &mut CpuFrame<'_, RuneView>) {
-    let height = frame.size.1;
-    let mut target = frame.target_mut();
-    for y in 0..height {
-        if let Some(row) = target.row_mut(y) {
-            row.fill(255);
+fn viewport(frame: &CpuFrame<'_, RuneView>) -> (u32, u32, u32) {
+    let (w, h) = frame.rt.viewport();
+    (w.to_bits(), h.to_bits(), frame.rt.env().scale.to_bits())
+}
+
+// A CPU frame without a draw is still presented. During a preflight
+// failure keep the last complete software draw only for the same live
+// Scene and viewport. Media can be revoked independently of the Scene.
+fn retry_projection(frame: &mut CpuFrame<'_, RuneView>, pixels: &[u8]) {
+    let key = viewport(frame);
+    let state = &frame.rt.state;
+    let repeat = state.filters.previous_size.get() == Some(frame.size)
+        && state.filters.viewport.get() == Some(key)
+        && !state.media.attached()
+        && state.shared.0.try_lock().is_some_and(|host| {
+            host.generation == state.generation
+                && host.scene.same_snapshot(&state.scene)
+                && host.media_binding().is_none()
+        });
+    if !repeat || software::submit(frame, pixels).is_err() {
+        frame.rt.state.filters.previous_size.set(None);
+        let height = frame.size.1;
+        let mut target = frame.target_mut();
+        for y in 0..height {
+            if let Some(row) = target.row_mut(y) {
+                row.fill(255);
+            }
         }
     }
     let filters = &frame.rt.state.filters;
-    let (w, h) = frame.rt.viewport();
-    let scale = frame.rt.env().scale;
-    filters
-        .viewport
-        .set(Some((w.to_bits(), h.to_bits(), scale.to_bits())));
+    filters.viewport.set(Some(key));
     filters.software_failure.set(filters.rejected.get());
     filters.retry_projection.set(true);
     filters.awaiting_draw.set(true);
