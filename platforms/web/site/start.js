@@ -194,6 +194,14 @@ async function start() {
       timer = setTimeout(() => reject(new Error("Workspace download timed out")), 60000);
     });
     const application = await Promise.race([import("./application.js"), hidden, timeout])
+      .catch(error => {
+        if (signal.aborted || navigator.onLine !== false || !retry.hasAttribute("hidden")) throw error;
+        fail("Could not load the workspace while offline. Reconnect and try again.");
+        window.addEventListener("online", () => {
+          if (!signal.aborted) statusLine.textContent = "Your browser is back online. Try opening the workspace again.";
+        }, {once:true, signal});
+        return undefined;
+      })
       .finally(() => clearTimeout(timer));
     if (!application || signal.aborted) return;
     // Offer recovery immediately, but never admit a writer during cleanup.
