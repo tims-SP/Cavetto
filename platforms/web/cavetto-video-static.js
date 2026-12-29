@@ -18,6 +18,7 @@ export function staticAvailable() {
 
 export function staticDecoder(canvas, sink) {
   const ctx = canvas.getContext("2d");
+  if (!ctx) throw Error(engineError);
   const worker = new Worker(new URL("./cavetto-video-worker.js", import.meta.url), {type:"module"});
   let audio, meter, levels, cancelResume;
   function releaseAudio() {
@@ -106,13 +107,13 @@ export function staticDecoder(canvas, sink) {
     }
     const item = audio.createBufferSource();
     item.buffer = buffer;
+    scheduled.add(item);
     item.connect(meter);
     item.onended = () => {
       scheduled.delete(item);
       disconnect(item);
     };
     item.start(Math.max(at, audio.currentTime), elapsed);
-    scheduled.add(item);
     soundUntil = Math.max(soundUntil, at + buffer.duration);
     samples += count;
   }
@@ -146,8 +147,7 @@ export function staticDecoder(canvas, sink) {
         }
         anchor = {pts:frames[0].pts, at:clock() + (audio ? .05 : 0)};
         if (!paused && audio) for (const packet of sound) schedule(packet);
-        sound.length = 0;
-        soundBytes = 0;
+        sound.length = soundBytes = 0;
       }
       if (anchor) {
         const now = mediaTime();

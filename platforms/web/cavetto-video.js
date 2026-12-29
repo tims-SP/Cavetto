@@ -69,6 +69,7 @@ function optionalOutput(step) {
 // canvas. A native video layer above Rune would also cover modal controls.
 function browserDecoder(canvas, sink) {
   const ctx = canvas.getContext("2d");
+  if (!ctx) throw Error(failed);
   const video = document.createElement("video");
   const lifetime = new AbortController();
   let url, callback, paintRequest, playRequest, presented = 0;

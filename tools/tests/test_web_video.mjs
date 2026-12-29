@@ -986,6 +986,56 @@ test("one detached audio node cannot strand the other sources or stop silent pla
   assert.equal(closed, 1);
 });
 
+for (const engine of ["browser", "static"]) {
+  test(engine + " requires a drawable canvas before starting the decoder and permits retry", async t => {
+    const h = setup(t, engine);
+    const create = document.createElement, probe = h.video;
+    document.createElement = tag => {
+      const element = create(tag);
+      if (tag === "canvas") element.getContext = () => null;
+      return element;
+    };
+    await assert.rejects(h.play(), /Unable to start/);
+    assert.equal(h.player.active, false);
+    assert.equal(h.player.take(), null);
+    assert.equal(h.video, probe);
+    assert.equal(h.worker, undefined);
+    document.createElement = create;
+    await h.play();
+    assert.equal(h.player.active, true);
+    if (engine === "static") assert.equal(h.commands.at(-1).type, "open");
+    else assert.equal(h.video.paused, false);
+  });
+}
+
+test("a failed source start disconnects the entire scheduled batch", async t => {
+  const released = [];
+  let created = 0, closed = 0;
+  const h = setup(t, "static", {
+    state:"running", currentTime:0, async close() { closed++; },
+    createAnalyser:() => ({connect() {}, disconnect() {}}),
+    createBuffer:(_, size, rate) => ({duration:size / rate, getChannelData:() => new Float32Array(size)}),
+    createBufferSource() {
+      const id = ++created;
+      return {
+        connect() {}, start() { if (id === 2) throw Error("output lost"); },
+        stop() { if (id === 2) throw Error("not started"); },
+        disconnect() { released.push(id); },
+      };
+    },
+  });
+  await h.play();
+  const sound = [0, 125000].map(pts => ({type:"audio", pts, bytes:new Float32Array(2 * 6000).buffer}));
+  h.post({type:"ready", duration:8 * us, audio:true});
+  h.post({type:"batch", packets:[picture(0, 31), ...sound]});
+  h.tick(0);
+  assert.equal(h.player.active, false);
+  assert.match(h.player.take().status, /Cannot decode/);
+  assert.deepEqual(released, [1, 2]);
+  assert.equal(closed, 1);
+  assert.equal(h.commands.at(-1).type, "close");
+});
+
 test("a failed close message cannot strand the decoder or block a new movie", async t => {
   const h = setup(t, "static");
   await h.play();
