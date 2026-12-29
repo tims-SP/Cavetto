@@ -369,6 +369,14 @@ fn cpu_equal_negative_axes_keep_the_pivot_clipped_bounds_and_clicks() {
     for (transform, expected) in [
         (json!({"translate":[64,40],"scale":-2}), half_turn),
         (
+            json!({"translate":[64,40],"scale":-2,"skewXDeg":180,"skewYDeg":-360}),
+            half_turn,
+        ),
+        (
+            json!({"translate":[64,40],"scale":-2,"skewXDeg":179.99}),
+            fallback,
+        ),
+        (
             json!({"translate":[64,40],"scale":2,"rotateDeg":180}),
             half_turn,
         ),

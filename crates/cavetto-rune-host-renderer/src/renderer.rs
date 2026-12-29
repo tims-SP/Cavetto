@@ -491,6 +491,14 @@ fn subtree_transform(view: &RuneView, el: El, mut t: Transform2DSpec) -> El {
     // Reduce only this paint sample. Converting many turns to f32 radians
     // first can move an exact quarter turn outside Rune's CPU tolerance.
     t.rotate_deg %= 360.;
+    // Whole half turns have zero shear. Remove them before tangent and
+    // before deciding whether CPU paint and hit testing need adaptation.
+    if t.skew_x_deg % 180. == 0. {
+        t.skew_x_deg = 0.;
+    }
+    if t.skew_y_deg % 180. == 0. {
+        t.skew_y_deg = 0.;
+    }
 
     // Test skew * scale before the CPU fallback drops either component.
     // Neither rotation nor the pivot or translation affects invertibility.
