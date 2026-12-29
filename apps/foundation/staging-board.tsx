@@ -74,8 +74,10 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
     }
     return [...received.values()];
   });
-  const [openSharedFile, setOpenSharedFile] = createSignal<string>();
-  const selectedSharedFile = () => sharedFiles().find(row => row.snapshotId === openSharedFile());
+  const [selectedSharedFile, selectSharedFile] = createSignal<FilesTextSnapshot | undefined>(previous => {
+    const files = sharedFiles();
+    return previous && files.find(row => row.snapshotId === previous.snapshotId && row.text === previous.text);
+  });
   const [query,setQuery]=createSignal("");
   // A view echo keeps the same editor. A different collection retires its
   // callbacks, including input that was queued before the UI Kit flushed.
@@ -312,7 +314,10 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
           <Heading level={2}>Text shared from Files</Heading>
           <row gap={8} flexWrap={true}>
             <For each={sharedFiles()}>{(row, index) => (
-              <Action id={`board-file-share-${row.snapshotId}`} compact onClick={() => setOpenSharedFile(row.snapshotId)}>
+              <Action id={`board-file-share-${row.snapshotId}`} compact onClick={() => {
+                flush();
+                if (sharedFiles().includes(row)) selectSharedFile(row);
+              }}>
                 {`Open shared text ${index() + 1}`}
               </Action>
             )}</For>
@@ -320,7 +325,8 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
           <Show when={selectedSharedFile()} keyed>{row => (
             <column gap={8} minWidth={0}>
               <label id="board-file-share-text" width="full" selectable>{row.text}</label>
-              <Action id="board-file-share-close" quiet onClick={() => setOpenSharedFile(undefined)}>Close shared text</Action>
+              <Action id="board-file-share-close" quiet onClick={() =>
+                selectSharedFile(current => current === row ? undefined : current)}>Close shared text</Action>
             </column>
           )}</Show>
         </column>

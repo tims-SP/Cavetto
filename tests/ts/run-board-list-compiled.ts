@@ -717,5 +717,39 @@ assert.equal(act("board-excerpt-next", "click", undefined, heldNext), null, "a q
   assert.deepEqual(act("board-close-snapshot"), {action: "board_close_snapshot"});
   assert.deepEqual(act("board-snapshot-history-text-" + second), {action: "board_open_snapshot", kind: "history-text", id: second});
 }
+{
+  const file = (snapshotId: string, text: string) => ({kind: "file-text", snapshotId, text});
+  const a = file(id(901), "Shared file A"), b = file(id(902), "Shared file B");
+  const present = (...fileSnapshots: typeof a[]) => {
+    operations.length = 0;
+    receive({type: "state", value: {items: [], fileSnapshots}});
+    tick();
+  };
+  const open = (file: typeof a) => "board-file-share-" + file.snapshotId;
+  const close = "board-file-share-close";
+  const event = (publicId: string): BoardEvent => {
+    const targetNodeId = ids.get(publicId);
+    assert.ok(typeof targetNodeId === "number");
+    return {publicId, targetNodeId, eventType: "click"};
+  };
+  present(a, b);
+  assert.equal(act(open(a)), null);
+  assert.ok(textShown(a.text));
+  operations.length = 0;
+  assert.equal(dispatch([event(open(b)), event(close)]), true);
+  tick();
+  assert.ok(textShown(b.text), "the old close cannot dismiss a different file in the same batch");
+  assert.equal(dispatch(event(close)), true, "the current file can still close");
+  tick();
+  assert.equal(act(open(b)), null);
+  present(a);
+  present(a, b);
+  assert.equal(textShown(b.text), false, "restoring a removed file must not reopen its text");
+  assert.equal(act(open(b)), null);
+  assert.ok(textShown(b.text));
+  present(a, file(b.snapshotId, "Replacement"));
+  assert.equal(textShown("Replacement"), false, "new text requires a fresh open");
+  assert.equal(receive({type: "drain"}), "null");
+}
 assert.deepEqual(warnings,[],"compiled app must not hide reactive diagnostics");
 console.log("PASS compiled Board: streamed model view, real page/search/selection controls, stable next-page node, captured old-request rejection, zero digest and old-host DTO compatibility");
