@@ -194,6 +194,19 @@ def stage_web_assets(source: Path, root: Path) -> None:
     if check.returncode:
         raise ValueError(f"Invalid Web package ABI: {check.stderr.strip()}")
 
+    if __package__:
+        from . import build_han
+    else:
+        import build_han
+
+    fonts = root / "assets/fonts"
+    fonts.mkdir(parents=True)
+    for name, expected in ((build_han.FONT, build_han.OTF), ("OFL.txt", build_han.OFL)):
+        destination = fonts / name
+        copy_required(build_han.asset(name), destination)
+        if hashlib.sha256(destination.read_bytes()).hexdigest() != expected:
+            raise ValueError(f"Invalid staged Web font asset: {destination}")
+
 
 def web_bridge_platform(bridge: Path) -> str:
     """Describe the bundled executable, independent of the packaging machine."""

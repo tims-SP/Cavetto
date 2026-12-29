@@ -1058,6 +1058,7 @@ fn content_type_for(path: &Path) -> &'static str {
         "js" | "mjs" => "application/javascript; charset=utf-8",
         "wasm" => "application/wasm",
         "ttf" => "font/ttf",
+        "otf" => "font/otf",
         "json" => "application/json; charset=utf-8",
         "css" => "text/css; charset=utf-8",
         _ => "application/octet-stream",
@@ -1916,7 +1917,23 @@ async fn handle_web_conn(
                         return None;
                     }
                     let file = candidate.canonicalize().ok()?;
-                    let path = file.strip_prefix(root).ok()?;
+                    let path = file.strip_prefix(&root).ok()?;
+                    for name in ["assets/fonts/CavettoHan-Regular.otf", "assets/fonts/OFL.txt"] {
+                        let asset = Path::new(name);
+                        if path == asset || rel == asset {
+                            if path != asset || raw_path.strip_prefix('/') != Some(name) {
+                                return None;
+                            }
+                            let mut entry = root.clone();
+                            for component in asset.components() {
+                                entry.push(component.as_os_str());
+                                if fs::symlink_metadata(&entry).ok()?.file_type().is_symlink() {
+                                    return None;
+                                }
+                            }
+                            return Some(file);
+                        }
+                    }
                     let font = path.parent() == Some(Path::new("pkg"))
                         && matches!(path.file_name().and_then(|name| name.to_str()), Some(
                             "Inter-Regular.ttf" | "Inter-Medium.ttf" | "Inter-SemiBold.ttf"
