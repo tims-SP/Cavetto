@@ -1,5 +1,5 @@
 // Spec: docs/specs/node-compat.md
-import {inspect, type InspectOptions} from "node:util";
+import {inspect, types, type InspectOptions} from "node:util";
 
 const defaults = {colors:false,depth:2,numericSeparator:false,showHidden:false,customInspect:true};
 const legacyInspect = inspect;
@@ -533,9 +533,9 @@ function shallow(value:object,options:InspectOptions):string {
 }
 
 function ownsToString(value: object) {
-  // Node checks the target directly. A proxy may forbid descriptor access
-  // even when conversion succeeds, so keep the prior formatting path then.
-  try { return Object.hasOwn(value,"toString"); }
+  // Node checks the target directly. Never trust a proxy's virtual own
+  // descriptor. Hosts without proxy detection may still deny the query.
+  try { return !types.isProxy(value) && Object.hasOwn(value,"toString"); }
   catch { return false; }
 }
 
