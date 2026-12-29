@@ -124,6 +124,28 @@ test("Tabs preserves a live target and reads the latest disabled state", () => {
   assert.deepEqual(changes, ["b", "b"]);
 });
 
+test("Tabs keeps an uncontrolled fallback when an unavailable option returns", () => {
+  const first = { value: "", label: "First" };
+  const second = { value: "b", label: "Second" };
+  for (const unavailable of [[first], [first, { ...second, disabled: true }]]) {
+    const changes: string[] = [];
+    const tabs = render("Tabs", {
+      id: "pages", items: [first, second], onValueChange: (value: string) => changes.push(value),
+    });
+    tabs.click("pages-b");
+    assert.equal(tabs.node("pages-b").attrs.selected, true);
+    tabs.update({ items: unavailable });
+    assert.equal(tabs.node("pages-").attrs.selected, true);
+    tabs.update({ items: [second, first] });
+    assert.equal(tabs.node("pages-").attrs.selected, true);
+    assert.equal(tabs.node("pages-b").attrs.selected, false);
+    assert.deepEqual(changes, ["b"], "fallback is not a new user choice");
+    tabs.click("pages-b");
+    assert.equal(tabs.node("pages-b").attrs.selected, true);
+    assert.deepEqual(changes, ["b", "b"]);
+  }
+});
+
 test("BottomTabBar ignores the active tab and keeps identity across badge changes", () => {
   const changes: string[] = [];
   const home = { id: "home", label: "Home" };

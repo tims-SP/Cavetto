@@ -147,13 +147,17 @@ export function Accordion(props: AccordionProps) {
 
 /** UI Kit primitive for the `Tabs` component. */
 export function Tabs(props: TabsProps) {
-  const [local, setLocal] = createSignal<string>();
   const readOnly = () => props.value !== undefined && !props.onValueChange;
   // The JSX getter can create live panel nodes. Evaluate it under this
   // component's owner, once per options change, never inside a click callback.
   const items = createMemo(() => props.items ?? []);
-  const active = createMemo(() => props.value ?? items().find(it => !it.disabled && it.value === local())?.value
-    ?? items().find(it => !it.disabled)?.value);
+  const [local, setLocal] = createSignal<string | undefined>(previous => {
+    if (props.value !== undefined) return undefined;
+    const options = items();
+    return options.find(it => !it.disabled && it.value === previous)?.value
+      ?? options.find(it => !it.disabled)?.value;
+  });
+  const active = () => props.value ?? local();
   return (
     <column id={props.id} gap={6}>
       <row role="tablist" name={props.name} gap={4} flexWrap={true}>
