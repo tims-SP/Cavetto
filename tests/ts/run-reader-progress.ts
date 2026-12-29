@@ -16,7 +16,7 @@ function block(start: string, end: string) {
 }
 interface Position { id: string; page: number }
 interface Article { id: string; title: string; pages: string[] }
-const saved = new Map<string, Position>();
+const saved = new Map<string, Position | string>();
 const writes: string[] = [];
 let rejectCheckpoint = false;
 let storageAttempts = 0;
@@ -32,13 +32,15 @@ assert.ok(moduleFile);
 const paths: { statePath: (key: string) => string[] } =
   await import("data:text/javascript;base64," + Buffer.from(moduleFile.contents).toString("base64"));
 assert.deepEqual(paths.statePath("reader-progress.json"), ["sandboxes", "feed-reader", "business", "reader-progress.json"]);
+const titlesKey = "reader-titles.json";
+assert.deepEqual(paths.statePath(titlesKey), ["sandboxes", "feed-reader", "business", titlesKey]);
 const library = {
   async read(key: string, fallback: null) {
     storageAttempts++;
     paths.statePath(key); // Enforce the real private-state allowlist too.
     return structuredClone(saved.get(key) ?? fallback);
   },
-  async store(key: string, value: Position) {
+  async store(key: string, value: Position | string) {
     storageAttempts++;
     paths.statePath(key);
     if (rejectCheckpoint) throw new Error("isolated checkpoint write failure");
@@ -49,6 +51,7 @@ const library = {
 const { file, source } = debugBundle("feed-reader");
 async function open(feedSource: "local" | "override", articles: Article[]) {
   const initialAttempts = storageAttempts;
+  let title: string | null | undefined;
   function checkTemporaryIsolation() {
     if (feedSource === "override") {
       assert.equal(storageAttempts, initialAttempts, "temporary reading must not access persistent checkpoints");
@@ -77,9 +80,10 @@ async function open(feedSource: "local" | "override", articles: Article[]) {
       "\nreturn {updateReader, apply, status: () => status, setStatus: value => { status = value; }};})()", {
       entries: new Map(articles.map(reader => [reader.id, {reader}])), feedSource, library,
       workspace: false, task: null,
-      async message(index: number, message: { type: string; value: unknown }) {
+      async message(index: number, message: { type: string; value: { feed: { titleAnchor: string | null } } }) {
         assert.equal(index, 1);
         assert.equal(message.type, "state");
+        title = message.value.feed.titleAnchor;
         receive(message);
       },
       feedRevision: 0, canOpenFeed: false, feedTask: null, opmlTask: null, opmlBusy: false,
@@ -95,6 +99,12 @@ async function open(feedSource: "local" | "override", articles: Article[]) {
   }
   return {
     contains,
+    title: () => title,
+    async remember(id: string) {
+      await host.apply(1, {action: "title_anchor", id});
+      await host.updateReader();
+      checkTemporaryIsolation();
+    },
     status: host.status,
     setStatus: host.setStatus,
     resumeAvailable: operations.some(op => op[0] === "attr" && op[2] === "id" && op[3] === "article-resume"),
@@ -156,6 +166,27 @@ assert.ok(reader.contains("Different Temporary two / 2"));
 assert.deepEqual(saved.get("reader-progress.json"), {id: "shared", page: 0});
 assert.deepEqual(Array.from(saved.keys()), ["reader-progress.json"]);
 assert.ok(writes.length > 0 && writes.every(key => key === "reader-progress.json"));
+
+reader = await open("local", ordinary);
+assert.equal(reader.title(), null);
+await reader.remember("first");
+assert.equal(saved.get(titlesKey), "first");
+const checkpointCount = writes.length;
+await reader.remember("first");
+await reader.remember("gone");
+assert.equal(writes.length, checkpointCount, "unchanged and stale ranges must not rewrite the checkpoint");
+reader = await open("override", temporary);
+assert.equal(reader.title(), null);
+await reader.remember("shared");
+assert.equal(reader.title(), "shared");
+assert.equal((await open("override", temporary)).title(), null);
+assert.equal((await open("local", ordinary)).title(), "first");
+assert.equal((await open("local", ordinary.slice(1))).title(), null);
+saved.set(titlesKey, {id: "first", page: 0});
+reader = await open("local", ordinary);
+assert.equal(reader.title(), null, "an article position is not a list anchor");
+assert.equal(reader.resumeAvailable, true);
+assert.deepEqual(saved.get("reader-progress.json"), {id: "shared", page: 0});
 console.log("Reader ordinary progress isolated from session-only temporary sources in both directions (compiled/module checks)");
 
 // L33: use a fresh isolated checkpoint store, never an existing user library.

@@ -363,6 +363,7 @@ const STATE_PATHS = {
   [BOARD_EDIT_ACCESS]: ["sandboxes", "staging-board", "business", BOARD_EDIT_ACCESS],
   [BOARD_EDITS]: ["sandboxes", "staging-board", "business", BOARD_EDITS],
   "reader-progress.json": ["sandboxes", "feed-reader", "business", "reader-progress.json"],
+  "reader-titles.json": ["sandboxes", "feed-reader", "business", "reader-titles.json"],
   "reader-source.json": ["sandboxes", "feed-reader", "business", "reader-source.json"],
   "reader-subscriptions.json": ["sandboxes", "feed-reader", "business", "reader-subscriptions.json"],
   "last-save.json": ["sandboxes", "file-manager", "business", "last-save.json"],
@@ -2362,7 +2363,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return Boolean(article && Number.isSafeInteger(progress.page) && progress.page >= 0 &&
       progress.page < (article.pages?.length ?? 1));
   }
-  let progress = null;
+  let progress = null, titleAnchor = null;
   // A session feed can contain the same article IDs as the saved feed.
   const persistProgress = feedSource !== "override";
   if (persistProgress) {
@@ -2371,6 +2372,14 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       if (validProgress(saved)) progress = {id:saved.id, page:saved.page};
     } catch {
       // Progress is optional and a damaged checkpoint cannot block reading.
+    }
+    if (feedSource) {
+      try {
+        const id = await library.read("reader-titles.json", null, 4096);
+        if (typeof id === "string" && entries.has(id)) titleAnchor = id;
+      } catch {
+        // A broken list position must not discard a valid article page.
+      }
     }
   }
   if (profile === "release" && resources.open && !boot.installation) {
@@ -2780,7 +2789,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         canOpenFeed ? "Choose one RSS or Atom file (up to 2 MiB). This computer processes it locally. This browser saves a copy of the articles." :
         boot.installation ? "Local feed selection is not granted to this installed package." :
         "Open a local Web Preview on this computer to choose files.";
-      value.feed = {source:feedSource, revision:feedRevision, canOpen:Boolean(canOpenFeed), saveBusy,
+      value.feed = {source:feedSource, revision:feedRevision, titleAnchor, canOpen:Boolean(canOpenFeed), saveBusy,
         pending:Boolean(feedTask || opmlTask || opmlBusy), status:feedStatus, notice,
         opml:{available:canOpenOpml, catalog:opmlCatalog, preview:opmlPreview, unavailable:opmlUnavailable, status:opmlStatus}};
     }
@@ -2953,6 +2962,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         feedSource = "local";
         feedRevision++;
         if (!validProgress(progress)) progress = null;
+        if (!entries.has(titleAnchor)) titleAnchor = null;
         feedStatus = "Local feed saved.";
       } catch {
         feedStatus = "Could not save the new feed. Check browser storage and try again.";
@@ -3518,6 +3528,15 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       await applyOpml(request,gesture);
     } else if (owner === 1 && action === "open_feed") {
       await selectFeed(gesture);
+    } else if (owner === 1 && action === "title_anchor") {
+      if (!feedSource || !entries.has(id) || id === titleAnchor) return;
+      titleAnchor = id;
+      // Reader reports a changed visible range, never a raw scroll offset.
+      // Keep session feeds and the current article's page independent.
+      if (persistProgress) {
+        try { await library.store("reader-titles.json", id, 4096); }
+        catch { /* The list still resumes in this workspace. */ }
+      }
     } else if (owner === 1 && action === "read_progress" && validProgress(request)) {
       const saveError = "Could not save the reading position.";
       try {
