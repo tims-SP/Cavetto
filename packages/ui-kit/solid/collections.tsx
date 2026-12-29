@@ -287,7 +287,8 @@ export function Command(props: CommandProps) {
   });
   // Give each occurrence its own identity while Solid tracks reordered objects.
   const rows = mapArray(items, item => ({ item }));
-  // Refresh disabled state even when the owner reuses every item in place.
+  // A refreshed list can reuse the same rows with new labels or disabled states.
+  const labelAt = (index: number) => items()[index]?.label ?? "";
   const disabled = (index: number) => !!items()[index]?.disabled;
   const enabled = createMemo(() => rows().filter((_, index) => !disabled(index)));
   // Keep Enter on the visible fallback even if a removed choice returns.
@@ -305,7 +306,7 @@ export function Command(props: CommandProps) {
     const row = active();
     if (!row) return rows().length ? "No enabled commands" : emptyLabel;
     const index = rows().indexOf(row);
-    const label = row.item.label;
+    const label = labelAt(index);
     return label.trim() ? `${label}, ${position(index)}` : position(index);
   });
   const currentRows = liveChoice(enabled);
@@ -344,11 +345,14 @@ export function Command(props: CommandProps) {
         }} />
       <scroll id={`${id()}-list`} role="listbox" name="Commands" maxHeight={180}>
         <For each={rows()}>
-          {(row, index) => (
-            <Button role="option" tabIndex={-1} name={row.item.label.trim() ? row.item.label : position(index())}
-              disabled={disabled(index())} selected={active() === row}
-              variant={active() === row ? "secondary" : "ghost"} onClick={() => choose(row)}>{row.item.label}</Button>
-          )}
+          {(row, index) => {
+            const label = () => labelAt(index());
+            return (
+              <Button role="option" tabIndex={-1} name={label().trim() ? label() : position(index())}
+                disabled={disabled(index())} selected={active() === row}
+                variant={active() === row ? "secondary" : "ghost"} onClick={() => choose(row)}>{label()}</Button>
+            );
+          }}
         </For>
         <Show when={items().length === 0}><label>{emptyLabel}</label></Show>
       </scroll>
