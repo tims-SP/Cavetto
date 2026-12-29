@@ -239,6 +239,7 @@ class TestCollectStandardBaseline(unittest.TestCase):
         for bad in (None, {}, dict(smoke, apk_variant="release"), dict(smoke, library_sha256="d" * 64),
                     dict(smoke, release_smoke=dict(release, run_as_denied=False)),
                     dict(smoke, release_smoke=dict(release, focused=1)),
+                    dict(smoke, release_smoke=dict(release, error="launch failed")),
                     dict(smoke, release_smoke=dict(release, draw=False)),
                     dict(smoke, release_smoke=dict(release, screenshot=dict(sample, max_stddev=0))),
                     dict(smoke, screenshot=dict(sample, sha256="missing")),
@@ -309,6 +310,9 @@ class TestCollectStandardBaseline(unittest.TestCase):
             for name, change in {
                 "worker": lambda r: r["cells"][0].update(spidermonkey_worker=False),
                 "replay": lambda r: r["cells"][3].pop("scenario_replay"),
+                "replay error": lambda r: r["cells"][3]["scenario_replay"].update(errors=["diverged"]),
+                "SDK error": lambda r: r["cells"][0]["sdk_action_rtt_us"].update(error="timeout"),
+                "bench SDK error": lambda r: r["cells"][4]["sdk_action_rtt_us"].update(error="timeout"),
                 "coverage": lambda r: r["cells"].pop(4),
                 "missing parity": lambda r: r.pop("parity"),
                 "parity source": lambda r: r["parity"].update(commit_sha="b" * 40),

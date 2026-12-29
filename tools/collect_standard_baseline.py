@@ -75,8 +75,10 @@ def validate_suite_cell(cell: dict, path: Path) -> None:
             raise ValueError(f"{path}: dropped_or_overwritten must be 0")
     if smoke is not None and (not isinstance(smoke, dict) or smoke.get("t4_gpu_present_latency_ms") is not None):
         raise ValueError(f"{path}: invalid os_smoke or non-null T4")
-    if smoke is not None:
-        reject_errors(smoke, path)
+    for result in (smoke, (smoke or {}).get("release_smoke"),
+                   cell.get("sdk_action_rtt_us"), cell.get("scenario_replay")):
+        if isinstance(result, dict):
+            reject_errors(result, path)
     if cell.get("status") == "unsupported":
         if not isinstance(cell.get("unsupported_reason"), str) or not cell["unsupported_reason"].strip():
             raise ValueError(f"{path}: unsupported cell needs unsupported_reason")
