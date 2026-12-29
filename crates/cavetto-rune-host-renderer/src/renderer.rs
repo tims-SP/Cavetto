@@ -636,13 +636,14 @@ fn pointer(view: &RuneView, node: &SceneNode, mut el: El, kind: NodeCategory) ->
                 return;
             }
             if let Some(p) = point {
-                // A competing mouse press and touch can share a capture.
-                // Never consume a start recorded for the other device.
-                if masked
-                    && s.inputs.primary_starts.remove(&id)
-                        != Some((p.pointer_kind(), p.pointer_id()))
-                {
-                    return;
+                // Rune owns a single capture. A late release from the
+                // previous pointer must not consume its replacement.
+                if masked {
+                    let starts = &mut s.inputs.primary_starts;
+                    if starts.get(&id) != Some(&(p.pointer_kind(), p.pointer_id())) {
+                        return;
+                    }
+                    starts.remove(&id);
                 }
                 rounded_clip::press(s, id, [p.window_x, p.window_y], tx);
             } else {
