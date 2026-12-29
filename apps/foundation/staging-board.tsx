@@ -432,9 +432,14 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
                       beforePick={beforePickTitle} onPick={choose} />
                   }>
                     <Show when={querySource(state().view?.cursor)} keyed>{source => (
-                      <Input id="board-search" name="Search collected titles" theme={theme().name}
-                        placeholder="Search collected titles" value={query()}
-                        onInput={value => search(value, source)} />
+                      <>
+                        <Input id="board-search" name="Search collected titles" theme={theme().name}
+                          placeholder="Search collected titles" value={query()}
+                          onInput={value => search(value, source)} />
+                        <Show when={query().length > 0}>
+                          <Action id="board-search-clear" compact quiet onClick={() => search("", source)}>Clear search</Action>
+                        </Show>
+                      </>
                     )}</Show>
                     <label id="board-list-count" role="status" color={theme().muted}>
                       {"Matches · " + (state().view?.matched ?? 0)}

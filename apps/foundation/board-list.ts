@@ -178,6 +178,7 @@ export class BoardList {
         this.sequence=intent.sequence;
         if (intent.kind === "query") {
           if (!scalar(intent.query) || [...intent.query].length>BOARD_QUERY_LIMIT) throw new Error("Board query exceeds its limit");
+          locateSelection = this.query.trim() !== "" && intent.query.trim() === "";
           this.query=intent.query;
           this.offset=0;
           this.advance("view");
