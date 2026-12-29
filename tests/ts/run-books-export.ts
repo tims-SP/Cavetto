@@ -289,6 +289,27 @@ for (const queued of [false, true]) {
 }
 console.log("PASS Books shelf and open button identity");
 
+// Reverting an oversized edit to the saved text clears its warning without another write.
+{
+  const attached = new Set<number>();
+  const books = openBooks(batch => {
+    for (const [op, , child] of JSON.parse(batch)) {
+      if (op === "insert") attached.add(child);
+      if (op === "remove") attached.delete(child);
+    }
+  });
+  const annotation = { highlight: true, note: "Saved text" };
+  books.message("state", { shelf: [a.shelf], current: { ...a.current, annotation } });
+  books.click("book-edit-note");
+  books.editNote("🙂".repeat(1025), 1);
+  assert.equal(books.click("book-save-note"), null);
+  const warning = books.node("book-note-error");
+  assert(attached.has(warning));
+  books.editNote(annotation.note, 2);
+  assert.equal(books.click("book-save-note"), null);
+  assert(!attached.has(books.node("book-note-error")), "Corrected note still reports a size error");
+}
+
 // A rejected save retains the draft. A confirmed removal must retire it,
 // even when importing the same file returns to the same opening passage.
 for (const keepFirst of [false, true]) {
