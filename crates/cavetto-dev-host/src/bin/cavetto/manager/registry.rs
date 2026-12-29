@@ -83,16 +83,20 @@ impl Browser {
     /// # Errors
     /// Requires a loaded catalog with no selected release or pending request.
     pub fn toggle_updates(&mut self, installed: &[model::Entry]) -> Result<()> {
-        ensure!(
-            !self.busy() && self.selected.is_none(),
-            "Return to the catalog first."
-        );
+        if self.busy() || self.selected.is_some() {
+            // The manager has already refreshed its inventory. Reject the
+            // switch without leaving the active filter on the old inventory.
+            if self.updates_only() {
+                self.set_updates(installed, true)?;
+            }
+            bail!("Return to the catalog first.");
+        }
         self.set_updates(installed, !self.updates_only())
     }
 
     pub(super) fn set_updates(&mut self, installed: &[model::Entry], enabled: bool) -> Result<()> {
         let list = self.list().context("Connect to the registry first.")?;
-        self.updates = if !enabled {
+        let updates = if !enabled {
             None
         } else {
             // The listing only claims this identity. Review still verifies
@@ -115,7 +119,12 @@ impl Browser {
                     .collect(),
             )
         };
-        self.start = 0;
+        // An unrelated app can close while a release is selected. Keep the
+        // user's page when the same catalog rows are still eligible.
+        if self.updates != updates {
+            self.updates = updates;
+            self.start = 0;
+        }
         Ok(())
     }
 

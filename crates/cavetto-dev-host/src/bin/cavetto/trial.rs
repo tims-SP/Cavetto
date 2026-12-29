@@ -6,7 +6,7 @@ use async_channel::Receiver;
 use cavetto_core::{app::InstalledApp, Core};
 use cavetto_dev_host::{HostRuntimeInit, SharedHostState};
 use cavetto_scene_mutation::{contract::NodeCategory, Scene, SceneNode};
-use parking_lot::{Condvar, Mutex};
+use parking_lot::{Condvar, Mutex, MutexGuard};
 use std::{
     fmt,
     path::Path,
@@ -109,6 +109,25 @@ fn has_app_frame(state: &SharedHostState, deadline: Instant) -> bool {
     })
 }
 
+fn confirm_frame(
+    frame: MutexGuard<'_, SharedHostState>,
+    wake: &Receiver<()>,
+    commit: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    // Rune closes the channel independently of the scene lock. Check it
+    // after scanning the painted nodes, while that exact frame is pinned.
+    // Once accepted, a later window exit does not cancel the Core write.
+    if wake.is_closed() {
+        bail!("The window closed before application confirmation");
+    }
+    drop(frame);
+    let result = commit();
+    if result.is_err() {
+        wake.close();
+    }
+    result
+}
+
 fn confirm(
     shared: &(Mutex<SharedHostState>, Condvar),
     wake: &Receiver<()>,
@@ -119,12 +138,7 @@ fn confirm(
     let mut state = lock.lock();
     while !wake.is_closed() {
         if has_app_frame(&state, deadline) {
-            drop(state);
-            let result = commit();
-            if result.is_err() {
-                wake.close();
-            }
-            return result;
+            return confirm_frame(state, wake, commit);
         }
         if Instant::now() >= deadline {
             break;
@@ -164,9 +178,9 @@ pub(super) fn launch(
             })
         });
         let result = show(init, title);
+        wake.close();
         {
             let _state = shared.0.lock();
-            wake.close();
             shared.1.notify_all();
         }
         let confirmation = observer.join();
@@ -325,6 +339,32 @@ mod tests {
             assert!(err.to_string().contains("No usable frame"));
             assert!(wake.is_closed());
         }
+    }
+
+    #[test]
+    fn a_window_closed_during_frame_inspection_cannot_be_confirmed() {
+        let now = Instant::now();
+        let (_sender, wake) = async_channel::bounded(1);
+        let state = Mutex::new(frame(now, "button"));
+        let painted = state.lock();
+        assert!(has_app_frame(&painted, now));
+        wake.close();
+        let result = confirm_frame(painted, &wake, || panic!("closed window was accepted"));
+        assert!(result.is_err());
+        assert!(state.try_lock().is_some());
+    }
+
+    #[test]
+    fn a_window_exit_during_an_accepted_write_does_not_replace_its_result() {
+        let now = Instant::now();
+        let (_sender, wake) = async_channel::bounded(1);
+        let shared = (Mutex::new(frame(now, "button")), Condvar::new());
+        confirm(&shared, &wake, now, || {
+            assert!(shared.0.try_lock().is_some());
+            wake.close();
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[test]
