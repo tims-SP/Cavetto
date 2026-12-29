@@ -5,7 +5,7 @@ use super::{RuneView, UiInputJob};
 use crate::{input, node_key, renderer};
 use cavetto_scene_mutation::contract::{extract_public_id, NodeCategory};
 use cavetto_scene_mutation::ui_backend::{UiDispatchResult, UiInputPermit};
-use cavetto_scene_mutation::Scene;
+use cavetto_scene_mutation::{Scene, SceneNode};
 use rune::{Key, KeyEvent, Mods, Pick, Tx};
 use serde_json::Value;
 use std::{cell::Cell, rc::Rc, sync::mpsc};
@@ -16,7 +16,7 @@ mod scroll;
 mod tests;
 
 enum PendingKey {
-    Waiting(KeyEvent, Option<u64>),
+    Waiting(KeyEvent),
     Sent(u64),
 }
 
@@ -26,6 +26,8 @@ pub(crate) struct Pending {
     point: Option<[f32; 2]>,
     located: Option<u64>,
     id: Option<u64>,
+    // A pick can finish after focus has moved within the same Scene.
+    focus: Option<u64>,
     // Focus changes are reported asynchronously by the window backend.
     wait_focus: Option<FocusChange>,
     scroll: Option<scroll::Confirmation>,
@@ -35,6 +37,17 @@ pub(crate) struct Pending {
 impl Pending {
     fn reject(&self, message: &str) {
         let _ = self.job.reply.send(Err(message.into()));
+    }
+
+    fn hit(&self) -> Result<&SceneNode, &'static str> {
+        let id = self
+            .id
+            .ok_or("INVALID_ARGUMENT: expected a target or a focused field")?;
+        let node = self.scene.node(id).ok_or("STALE_FRAME: node retired")?;
+        self.scene
+            .input_path(id, self.located.unwrap_or(id))
+            .then_some(node)
+            .ok_or("NODE_NOT_ACTIONABLE: hit outside active target")
     }
 
     // A publication can arrive while Rune resolves a pick, focus or scroll.
@@ -175,6 +188,7 @@ pub(super) fn request(view: &mut RuneView, tx: &mut Tx, job: UiInputJob) {
         point,
         located,
         id: None,
+        focus: view.inputs.focused,
         wait_focus: None,
         scroll: None,
         key: None,
@@ -292,11 +306,11 @@ fn route(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
         };
         if req.action == "key_down" {
             let key = keyboard(&pending.job)?;
-            if let (Some(_), Some(id)) = (pending.point, pending.id) {
-                key_target(view, id)?;
+            if pending.point.is_some() {
+                key_target(view, pending.hit()?.id)?;
             }
-            pending.id = view.inputs.focused;
-            pending.key = Some(PendingKey::Waiting(key, view.inputs.focused));
+            pending.id = pending.focus;
+            pending.key = Some(PendingKey::Waiting(key));
             return Ok(true);
         }
         if req.action == "click"
@@ -309,13 +323,8 @@ fn route(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
             pending.wait_focus = Some(FocusChange::Blur);
             return Ok(true);
         }
-        let id = pending
-            .id
-            .ok_or("INVALID_ARGUMENT: expected a target or a focused field")?;
-        let node = view.scene.node(id).ok_or("STALE_FRAME: node retired")?;
-        if !view.scene.input_path(id, pending.located.unwrap_or(id)) {
-            return Err("NODE_NOT_ACTIONABLE: hit outside active target".into());
-        }
+        let node = pending.hit()?;
+        let id = node.id;
         let kind = NodeCategory::from_node(&node.kind, &node.name);
         match req.action.as_str() {
             "click" | "toggle" | "change" | "double_click" => {
@@ -368,7 +377,7 @@ fn route(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
                     key: Key::Escape,
                     mods: Mods::NONE,
                 };
-                pending.key = Some(PendingKey::Waiting(key, view.inputs.focused));
+                pending.key = Some(PendingKey::Waiting(key));
                 Ok(true)
             }
             "pointer_down" | "pointer_move" | "pointer_up" => {
@@ -409,16 +418,6 @@ pub(super) fn poll(view: &mut RuneView, tx: &mut Tx) -> bool {
     (!sent && view.poll(tx)) || dispatched
 }
 
-fn finish_key(view: &RuneView, pending: Pending) {
-    let ok = !pending.job.permit.expired();
-    finish(
-        view,
-        pending,
-        ok.then_some(())
-            .ok_or_else(|| UiInputPermit::UNKNOWN.into()),
-    );
-}
-
 pub(crate) fn confirm_drawn_input(rt: &rune::Runtime<RuneView>) {
     let view = &rt.state;
     let sent = view
@@ -426,7 +425,7 @@ pub(crate) fn confirm_drawn_input(rt: &rune::Runtime<RuneView>) {
         .borrow_mut()
         .take_if(|p| matches!(p.key, Some(PendingKey::Sent(_))));
     if let Some(pending) = sent {
-        finish_key(view, pending);
+        finish(view, pending, Ok(()));
     } else {
         scroll::confirm_drawn_scroll(rt);
     }
@@ -439,7 +438,7 @@ fn flush_key(view: &RuneView, tx: &mut Tx, mut pending: Pending, key: PendingKey
     let permit = &pending.job.permit;
     match key {
         PendingKey::Sent(sent) if sent != frame => {
-            finish_key(view, pending);
+            finish(view, pending, Ok(()));
             return true;
         }
         PendingKey::Sent(_) => {
@@ -447,17 +446,17 @@ fn flush_key(view: &RuneView, tx: &mut Tx, mut pending: Pending, key: PendingKey
             view.pending.replace(Some(pending));
             return false;
         }
-        PendingKey::Waiting(event, focus) => {
+        PendingKey::Waiting(event) => {
             let error = if tx.input_waiting() {
                 "BUSY: window input already queued"
-            } else if !pending.current(view) || view.inputs.focused != focus {
+            } else if !pending.current(view) || view.inputs.focused != pending.focus {
                 "STALE_FRAME: key target changed"
             } else if !permit.pending() || (frame != 0 && !permit.try_begin()) {
                 UiInputPermit::EXPIRED
             } else {
                 pending.key = Some(if frame == 0 {
                     // A resting window can poll outside a frame.
-                    PendingKey::Waiting(event, focus)
+                    PendingKey::Waiting(event)
                 } else {
                     view.injected.replace(Some(Vec::new()));
                     tx.send_key(event);
@@ -522,7 +521,7 @@ fn flush(view: &mut RuneView, tx: &mut Tx) -> bool {
 fn finish(view: &RuneView, pending: Pending, operation: Result<(), String>) {
     let events = view.injected.take().unwrap_or_default();
     let outcome = operation.and_then(|()| {
-        if !pending.current(view) {
+        if !pending.current(view) || pending.job.permit.expired() {
             return Err(UiInputPermit::UNKNOWN.into());
         }
         let mut js_replies = Vec::new();

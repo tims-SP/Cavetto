@@ -411,6 +411,76 @@ fn a_located_key_cannot_activate_an_unrelated_focused_button() {
 }
 
 #[test]
+fn a_key_pick_must_match_the_named_subtree_and_the_original_focus() {
+    use std::time::{Duration, Instant};
+
+    let (mut rt, sink) = fixture(false);
+    rt.update(|view, _| {
+        let mut scene = view.scene.clone();
+        scene
+            .apply_batch(&[
+                json!(["attr", 3, "focusable", true]),
+                json!(["event", 3, "click", true]),
+                json!(["attr", 4, "focusable", true]),
+                json!(["event", 4, "click", true]),
+                json!(["attr", 4, "height", 60]),
+            ])
+            .unwrap();
+        {
+            let mut host = view.shared.0.lock();
+            host.scene = scene.clone();
+            host.painted_scene = Some(scene);
+        }
+        assert!(view.refresh(false));
+    });
+    rt.frame(0.);
+    index_bounds(&rt);
+    // A hit on the parent's right margin is on the focus path in both cases.
+    // Replay the pick callback separately so focus can change after locate.
+    for (name, offset, focus, error) in [
+        ("child", 70, 4, "NODE_NOT_ACTIONABLE"),
+        ("list", 60, 3, "STALE_FRAME"),
+    ] {
+        let (reply, result) = mpsc::channel();
+        let job = UiInputJob {
+            req: serde_json::from_value(json!({
+                "targetId": name, "offset": [offset, 0], "action":"key_down", "value":"enter"
+            }))
+            .unwrap(),
+            permit: UiInputPermit::until(Instant::now() + Duration::from_secs(15)),
+            generation: 1,
+            sink: None,
+            reply,
+        };
+        let permit = job.permit.clone();
+        rt.update(move |view, tx| {
+            view.inputs.focused = Some(4);
+            let (point, located) = locate(view, &job).unwrap();
+            let picked = Pending {
+                job,
+                point,
+                located,
+                id: Some(3),
+                focus: view.inputs.focused,
+                scene: view.scene.clone(),
+                key: None,
+                scroll: None,
+                wait_focus: None,
+            };
+            view.inputs.focused = Some(focus);
+            route(view, tx, picked);
+            flush(view, tx);
+        });
+        assert!(matches!(result.try_recv(), Ok(Err(e)) if e.starts_with(error)));
+        assert!(
+            permit.cancel(),
+            "the rejected key must never have been admitted"
+        );
+        assert!(sink.events.lock().is_empty());
+    }
+}
+
+#[test]
 fn a_non_string_key_is_not_an_implicit_enter() {
     let (mut rt, sink) = fixture(false);
     drive(&mut rt, json!({"targetId":"focus","action":"click"})).unwrap();
@@ -800,6 +870,38 @@ fn expired_inputs_cannot_move_or_focus_a_future_frame() {
 }
 
 #[test]
+fn an_expired_captured_click_cannot_start_js_dispatch() {
+    let (rt, sink) = fixture(false);
+    let view = &rt.state;
+    let (reply, result) = mpsc::channel();
+    let pending = Pending {
+        job: UiInputJob {
+            req: serde_json::from_value(json!({"targetId":"focus","action":"click"})).unwrap(),
+            permit: UiInputPermit::until(std::time::Instant::now()),
+            generation: 1,
+            sink: None,
+            reply,
+        },
+        scene: view.scene.clone(),
+        located: Some(2),
+        id: Some(2),
+        point: None,
+        focus: view.inputs.focused,
+        key: None,
+        scroll: None,
+        wait_focus: None,
+    };
+    // The host handler already ran. Only the queued JS batch can be withheld.
+    view.injected.replace(Some(Vec::new()));
+    view.emit(2, "click", |_| {});
+    assert_eq!(view.injected.borrow().as_ref().unwrap().len(), 1);
+    finish(view, pending, Ok(()));
+    assert!(matches!(result.try_recv(), Ok(Err(e)) if e == UiInputPermit::UNKNOWN));
+    assert!(view.injected.borrow().is_none());
+    assert!(sink.events.lock().is_empty());
+}
+
+#[test]
 fn failed_validation_never_changes_focus() {
     let (mut rt, sink) = fixture(false);
     for req in [
@@ -839,6 +941,7 @@ fn polls_before_layout_cannot_consume_the_focus_confirmation() {
             job,
             scene: view.scene.clone(),
             id: Some(5),
+            focus: view.inputs.focused,
             wait_focus: None,
             scroll: None,
             key: None,
