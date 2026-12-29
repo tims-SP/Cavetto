@@ -369,6 +369,37 @@ fn listbox_keeps_its_selection_until_the_focused_option_is_confirmed() {
 }
 
 #[test]
+fn escape_cannot_dismiss_an_unpolled_replacement() {
+    let (mut rt, sink) = open_choices(false);
+    let origin = rt.state.scene.clone();
+    // Publish the replacement under the same menu ID. The current Rune
+    // tree still owns the earlier Escape handler until the next poll.
+    rt.state
+        .shared
+        .0
+        .lock()
+        .scene
+        .apply_batch(&[
+            json!(["event", 4, "dismiss", false]),
+            json!(["event", 4, "dismiss", true]),
+            json!(["attr", 4, "name", "Replacement"]),
+        ])
+        .unwrap();
+    key(&mut rt, Key::Escape);
+    assert!(rt.state.scene.same_snapshot(&origin));
+    assert!(sink.0.lock().is_empty());
+
+    rt.update(|view, tx| assert!(view.poll(tx)));
+    rt.frame(0.);
+    key(&mut rt, Key::Escape);
+    let events = sink.0.lock();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].target_node_id, 4);
+    assert_eq!(events[0].event_type, "dismiss");
+    assert!(rt.state.scene.accepts_host_event(&events[0]));
+}
+
+#[test]
 fn menu_roves_without_activation_and_escape_ignores_a_passive_toast() {
     let (mut rt, sink) = open_choices(false);
     assert_eq!(rt.state.inputs.focused, Some(5));
@@ -590,6 +621,52 @@ fn retained_editor_callbacks_expire_on_permission_changes() {
         assert_eq!(field.epoch, epoch, "{attr}");
         assert!(field.pending);
         assert!(sink.0.lock().is_empty(), "{attr}");
+    }
+}
+
+#[test]
+fn an_unpolled_permission_change_cannot_mutate_the_retained_editor() {
+    for (attr, value) in [
+        ("label", json!("Renamed")),
+        ("readOnly", json!(true)),
+        ("disabled", json!(true)),
+        ("focusable", json!(false)),
+    ] {
+        let (mut rt, sink) = runtime();
+        key(&mut rt, Key::Tab);
+        rt.paste("draft");
+        rt.frame(0.);
+        sink.0.lock().clear();
+        let field = rt.state.inputs.fields.get_mut(&2).unwrap();
+        field.edit.set_selection(1, 3);
+        let epoch = field.epoch;
+        let origin = rt.state.scene.clone();
+        // The owner has committed but the renderer has not yet polled.
+        rt.state
+            .shared
+            .0
+            .lock()
+            .scene
+            .apply_batch(&[json!(["attr", 2, attr, value])])
+            .unwrap();
+        rt.paste("X");
+        rt.frame(0.);
+        assert!(rt.state.scene.same_snapshot(&origin));
+        let mut events = std::mem::take(&mut *sink.0.lock());
+        rt.update(|view, tx| assert!(view.poll(tx)));
+        rt.frame(0.);
+        let field = &rt.state.inputs.fields[&2];
+        assert!(field.pending);
+        if attr == "label" {
+            assert_eq!(field.edit.text, "dXft");
+            assert_eq!(field.epoch, epoch + 1);
+            assert_eq!(events.len(), 1);
+            assert!(rt.state.scene.accept_native_input(&origin, &mut events));
+        } else {
+            assert_eq!(field.edit.text, "draft", "{attr}");
+            assert_eq!(field.epoch, epoch, "{attr}");
+            assert!(events.is_empty(), "{attr}");
+        }
     }
 }
 

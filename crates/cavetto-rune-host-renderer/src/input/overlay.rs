@@ -251,8 +251,21 @@ pub(crate) fn is_modal(spec: &OverlaySpec) -> bool {
     spec.modal || matches!(spec.scope, OverlayIntent::Menu | OverlayIntent::Modal)
 }
 
+fn current_dismissal(view: &RuneView, id: u64) -> bool {
+    // Control input is already bound to its painted target by Pending::current.
+    #[cfg(not(target_family = "wasm"))]
+    if view.injected.borrow().is_some() {
+        return true;
+    }
+    if !view.scene.input_path(id, id) {
+        return false;
+    }
+    let host = view.shared.0.lock();
+    host.generation == view.generation && host.scene.same_snapshot(&view.scene)
+}
+
 pub(crate) fn dismiss_overlay(view: &RuneView, id: u64) {
-    if view.scene.has_listener(id, "dismiss") {
+    if view.scene.has_listener(id, "dismiss") && current_dismissal(view, id) {
         view.emit(id, "dismiss", |_| {});
     }
 }

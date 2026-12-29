@@ -170,6 +170,7 @@ impl Scene {
             // hidden slot in the outer shell also blocks the mounted field.
             || !origin.input_path(id, id)
             || !self.input_path(id, id)
+            || field.attrs.get("focusable") == Some(&Value::Bool(false))
             || ["readOnly", "readonly"].iter().any(|k| {
                 field
                     .attrs
@@ -341,6 +342,7 @@ mod tests {
             vec![json!(["event", 2, "input", true])],
             vec![json!(["attr", 3, "disabled", true])],
             vec![json!(["attr", 3, "readOnly", true])],
+            vec![json!(["attr", 3, "focusable", false])],
             vec![json!(["attr", 2, "id", "other-parent"])],
             vec![json!(["attr", 3, "id", "other"])],
             vec![json!(["insert", 1, 3, null])],

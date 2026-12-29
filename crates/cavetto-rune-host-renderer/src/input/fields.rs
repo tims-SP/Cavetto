@@ -126,8 +126,32 @@ struct Binding {
 }
 
 impl Binding {
+    // The owner can publish before Rune polls. Reject a retired editor
+    // before lending out its model: declining the emitted event is too late.
+    fn current(self, view: &RuneView, node: &SceneNode) -> bool {
+        if !enabled(node) {
+            return false;
+        }
+        let scene = {
+            let host = view.shared.0.lock();
+            if host.generation != view.generation {
+                return false;
+            }
+            if host.scene.same_snapshot(&view.scene) {
+                return true;
+            }
+            host.scene.clone()
+        };
+        scene.node(self.id).is_some_and(|next| {
+            enabled(next)
+                && read_only(node) == read_only(next)
+                && same_field(&view.scene, &scene, next)
+                && scene.input_path(self.id, self.id)
+        })
+    }
+
     fn access(self, view: &mut RuneView) -> Option<&mut TextEdit> {
-        if !enabled(view.scene.node(self.id)?) {
+        if !self.current(view, view.scene.node(self.id)?) {
             return None;
         }
         let field = view.inputs.fields.get_mut(&self.id)?;
