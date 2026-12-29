@@ -1,14 +1,24 @@
 // Restricted WASI Preview 1 imports. No ambient file, network or environment access.
 export async function runWasi(module, input, write) {
   if (!hasWasiCommandExports(module)) throw Error("Expected a WASI command with _start and memory");
-  const {instance, decoders} = await createWasi(module, input, write);
+  // Both command protocols carry JSON. Never strip a record's leading BOM
+  // or silently replace malformed bytes inside a value.
+  const stdout = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true});
+  const {instance, decoders} = await createWasi(module, input, write, {}, stdout);
   instance.exports._start();
   // A normal return ends both streams. Do not silently drop an incomplete
   // UTF-8 suffix, or run a callback over an earlier command failure.
   for (const fd of [1, 2]) {
-    const tail = decoders[fd].decode();
+    const tail = finish(decoders[fd]);
     if (tail) write(fd, tail);
   }
+}
+
+function finish(decoder) {
+  // With no more bytes, the only decoding error is a truncated suffix.
+  // Preserve that residue for the reader's record check or the final write.
+  try { return decoder.decode(); }
+  catch { return "\ufffd"; }
 }
 
 // Check the two exports used by runWasi and its I/O without starting the command.
@@ -61,12 +71,12 @@ export async function instantiateWasi(module, input, write, imports = {}) {
   return (await createWasi(module, input, write, imports)).instance;
 }
 
-async function createWasi(module, input, write, imports = {}) {
+async function createWasi(module, input, write, imports = {}, stdout = new TextDecoder()) {
   let instance, offset = 0, bytes = new Uint8Array();
-  const decoders = [null, new TextDecoder(), new TextDecoder()];
+  const decoders = [null, stdout, new TextDecoder()];
   // A record-oriented command can finish decoding stdout before it blocks
   // for the next input. Other WASI streams can span arbitrary reads.
-  const flushStdout = () => decoders[1].decode();
+  const flushStdout = () => finish(stdout);
   const memory = () => instance.exports.memory.buffer;
   const view = () => new DataView(memory());
   const put = (p, n) => view().setUint32(p, n, true);

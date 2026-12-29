@@ -477,6 +477,7 @@ export class SpiderMonkeyWorker {
       this.#vm = next;
       turn = next.initial;
     } else if (type === "dispatch_events") {
+      if (!this.#vm) throw Error("Worker not initialized");
       const events = command.resolveInput ? command.resolveInput() : command.events;
       if (events.some(event => event.scene_revision !== this.#revision)) {
         throw Error("Stale input revision");

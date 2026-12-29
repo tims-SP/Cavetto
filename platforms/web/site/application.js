@@ -380,6 +380,10 @@ export async function launch(warn, fail, page, retain) {
       if (!running) reject(new Error("The workspace could not start"));
       else if (!page.aborted) fail("Cavetto stopped. Reopen the workspace to recover your saved changes.");
     }
+    function send(command) {
+      try { runtime.postMessage(command); }
+      catch { stop(); }
+    }
     function checkFrame() {
       if (!signal.aborted && !running && ready > 0 && painted >= ready) {
         running = true;
@@ -409,7 +413,7 @@ export async function launch(warn, fail, page, retain) {
       const id = ++sequence;
       const request = {input, stale:false};
       pending.set(id, request);
-      runtime.postMessage({
+      send({
         type:"dispatch_events", id, gesture, expiresAt:performance.now() + 10000,
         resolveInput() {
           signal.throwIfAborted();
@@ -472,7 +476,8 @@ export async function launch(warn, fail, page, retain) {
         try { cavetto_web_commit_batch(JSON.stringify(data.batchJson)); }
         catch { return stop(); }
       } else if (data.type === "ready") {
-        if (data.proof.instances !== 8 || !data.proof.revision) return stop();
+        if (data.proof?.instances !== 8 || !Number.isSafeInteger(data.proof.revision) ||
+            data.proof.revision <= 0) return stop();
         ready = data.proof.revision;
         checkFrame();
       } else if (data.type === "cmd_result") {
@@ -489,6 +494,6 @@ export async function launch(warn, fail, page, retain) {
         warn("An app stopped. You can keep using other apps. Reload the page to restart it.");
       }
     };
-    runtime.postMessage({type:"init"});
+    send({type:"init"});
   });
 }

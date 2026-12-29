@@ -1,7 +1,54 @@
 import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
 import test from "node:test";
 import {setImmediate} from "node:timers/promises";
+import vm from "node:vm";
 import {open} from "./web-application.mjs";
+import {workerWasm} from "./web-worker-fixture.mjs";
+
+// Drive the real Worker and WASI stream imports. Only the command's I/O
+// sequence is scripted. Leave input waiting even for a malformed turn.
+async function workerRecords() {
+  const mailbox = new SharedArrayBuffer(8);
+  const size = new Int32Array(mailbox, 0, 1);
+  const module = new WebAssembly.Module(workerWasm());
+  const memory = new WebAssembly.Memory({initial:1});
+  const vector = new DataView(memory.buffer);
+  const self = {addEventListener() {}};
+  let frames, steps;
+  function start(wasi) {
+    for (const step of steps) {
+      const read = step === null;
+      const bytes = read ? new Uint8Array(16) : Buffer.from(step.stderr ?? step);
+      vector.setUint32(0, 32, true);
+      vector.setUint32(4, bytes.length, true);
+      new Uint8Array(memory.buffer, 32).set(bytes);
+      if (read) wasi.fd_read(0, 0, 1, 8);
+      else wasi.fd_write(step.stderr ? 2 : 1, 0, 1, 8);
+    }
+  }
+  const context = vm.createContext({self, TextDecoder, TextEncoder,
+    Atomics:{load:Atomics.load, store:Atomics.store, wait() { throw Error("Unexpected wait"); }},
+    WebAssembly:{Module:WebAssembly.Module, instantiate:async (_, {wasi_snapshot_preview1:wasi}) =>
+      ({exports:{memory, _start:() => start(wasi)}})},
+    postMessage(data) {
+      frames.push(data);
+      if (!data.error) Atomics.store(size, 0, 1);
+    },
+  });
+  const load = async name => new vm.SourceTextModule(
+    await readFile(new URL("../../platforms/web/" + name, import.meta.url), "utf8"), {context});
+  const worker = await load("cavetto-spidermonkey-worker.js");
+  await worker.link(load);
+  await worker.evaluate();
+  return async (...script) => {
+    steps = script;
+    frames = [];
+    Atomics.store(size, 0, 1);
+    await self.onmessage({data:{mailbox, module, boot:{}}});
+    return {frames:structuredClone(frames), pending:Atomics.load(size, 0)};
+  };
+}
 
 async function preview() {
   let now = 100;
@@ -20,6 +67,57 @@ async function preview() {
 }
 
 export function coordinatorTests() {
+  test("WASI rejects invalid records before publishing a capability or taking input", async () => {
+    const run = await workerRecords();
+    const ask = '{"capability":{"id":"storage.app"}}\n';
+    const read = null;
+    for (const steps of [
+      [ask, read, read], [[0xe9], read, ask, read], [read, "\ufeff", ask, read],
+      [read, '{"capability":{"id":"', [0xff], '"}}\n', read],
+      [read, '{"capability":{},"batches":[]}\n', read],
+      [read, '{"capability":{},"error":"failure"}\n', read], [read, '{"capability":[]}\n', read],
+      [read, 'private-document\n', read], [read, 'null\n', read],
+    ]) {
+      const {frames, pending} = await run(...steps);
+      assert.equal(pending, 1);
+      assert.equal(frames.length, 1);
+      assert.match(frames[0].error, /Invalid SpiderMonkey Worker response|not valid for encoding/);
+    }
+    const {frames} = await run(read, ask, read, '{"batches":[],"reply":"', [0xe9, 0x9b], [0xaa],
+      '"}\n', read, '{"batches":[],"dev_error":"failed"}\n', read);
+    assert.deepEqual(frames, [{capability:{id:"storage.app"}}, {batches:[], reply:"雪"},
+      {batches:[], dev_error:"failed"}, {error:"SpiderMonkey Worker exited unexpectedly"}]);
+    const diagnostic = await run(read, {stderr:"earlier "}, {stderr:"failure"}, "private-document\n", read);
+    assert.deepEqual(diagnostic.frames, [{error:"earlier failure"}]);
+  });
+
+  test("a failed init rejects queued input without resolving it or blocking a clean retry", async () => {
+    const page = await open();
+    page.fire("pagehide");
+    const host = new page.Coordinator(() => {}, null, {open:async () => ({feed:true})});
+    const output = [];
+    host.onmessage = ({data}) => output.push(data);
+    host.onerror = error => output.push({error:error.message});
+    let resolved = 0;
+    const input = {type:"dispatch_events", id:1, resolveInput() {
+      resolved++;
+      return [{scene_revision:4}];
+    }};
+    host.postMessage({type:"init", expiresAt:0});
+    host.postMessage(input);
+    await setImmediate();
+    assert.match(output[0].error, /expired/);
+    assert.equal(output[1].ok, false);
+    assert.match(output[1].error, /not initialized/);
+    assert.equal(resolved, 0);
+    host.postMessage({type:"init"});
+    host.postMessage({...input, id:2});
+    await setImmediate();
+    assert.equal(resolved, 1);
+    assert.equal(output.at(-1).ok, true);
+    await host.closeWorkspace();
+  });
+
   test("input expires before first delivery, but a submitted action keeps its own execution budget", async () => {
     const {page, host, worker, output, at, size} = await preview();
     const events = [{scene_revision:4}];

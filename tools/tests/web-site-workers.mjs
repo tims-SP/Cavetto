@@ -4,6 +4,52 @@ import {setImmediate} from "node:timers/promises";
 import {open} from "./web-application.mjs";
 
 export function siteWorkerTests() {
+  for (const fault of ["init", "missing proof", "invalid revision"]) {
+    test("startup retires the coordinator on " + fault, async () => {
+      const page = await open("compile");
+      const proto = page.Coordinator.prototype;
+      const close = proto.closeWorkspace;
+      const draining = Promise.withResolvers();
+      let retired = 0;
+      proto.closeWorkspace = function() {
+        retired++;
+        return close.call(this).then(() => draining.promise);
+      };
+      proto.postMessage = function() {
+        if (fault === "init") throw Error("send failed");
+        const proof = fault === "missing proof" ? undefined : {instances:8, revision:"4"};
+        this.onmessage({data:{type:"ready", proof}});
+      };
+      page.resume();
+      await setImmediate();
+      assert.equal(retired, 1);
+      assert.equal(page.timers.size, 0);
+      assert.equal(page.count("release"), 0);
+      assert.equal(page.get("#retry").hidden, false);
+      page.fire("pagehide");
+      draining.resolve();
+      await setImmediate();
+      assert.equal(retired, 1);
+      assert.equal(page.count("release"), 1);
+    });
+  }
+
+  test("a synchronous input send failure frees its handle and waits for close", async () => {
+    const page = await open("close");
+    page.frame();
+    await setImmediate();
+    page.Coordinator.prototype.postMessage = () => { throw Error("send failed"); };
+    page.click();
+    page.fire("pagehide");
+    await setImmediate();
+    assert.equal(page.count("free"), 1);
+    assert.equal(page.count("close"), 1);
+    assert.equal(page.count("release"), 0);
+    page.finish();
+    await setImmediate();
+    assert.equal(page.count("release"), 1);
+  });
+
   for (const failure of ["shell", "welcome"]) {
     test("startup " + failure + " failure aborts and drains the other response body before release", async () => {
       const sibling = Promise.withResolvers();

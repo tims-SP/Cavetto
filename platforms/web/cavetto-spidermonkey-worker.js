@@ -4,6 +4,22 @@ function invalidBoot() {
   postMessage({error: "Invalid SpiderMonkey Worker startup message"});
 }
 
+const invalidResponse = () => Error("Invalid SpiderMonkey Worker response");
+const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
+
+function parseRecord(line) {
+  let record;
+  try { record = JSON.parse(line); }
+  catch { throw invalidResponse(); } // A parser diagnostic can quote private input.
+  if (!isRecord(record)) throw invalidResponse();
+  // A capability can change storage. It must be a standalone request,
+  // never a field attached to a scene, error or other response.
+  if ("capability" in record && (!isRecord(record.capability) || Object.keys(record).length !== 1)) {
+    throw invalidResponse();
+  }
+  return record;
+}
+
 self.addEventListener("messageerror", invalidBoot);
 
 // Blocking stdin stays on the Worker. The UI posts one bounded event batch
@@ -27,6 +43,7 @@ self.onmessage = async ({data}) => {
     "Unexpected extra SpiderMonkey response before input");
   const input = flushStdout => {
     if (first) {
+      if (pending !== undefined || output || flushStdout()) throw invalidResponse();
       const bytes = first;
       first = null;
       return bytes;
@@ -59,7 +76,7 @@ self.onmessage = async ({data}) => {
       const end = output.indexOf("\n");
       if (end !== -1) {
         if (pending !== undefined) throw extra();
-        pending = JSON.parse(output.slice(0, end));
+        pending = parseRecord(output.slice(0, end));
         output = output.slice(end + 1);
         if (output.includes("\n")) throw extra();
       }
