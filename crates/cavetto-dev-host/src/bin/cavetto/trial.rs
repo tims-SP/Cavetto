@@ -138,6 +138,12 @@ fn confirm(
     bail!("No usable frame. The application update could not be confirmed")
 }
 
+fn trial_result(window: Result<()>, confirmation: std::thread::Result<Result<()>>) -> Result<()> {
+    // A failed join must not replace the window's startup or session error.
+    window?;
+    confirmation.map_err(|_| anyhow::anyhow!("Application confirmation worker stopped"))?
+}
+
 pub(super) fn launch(
     init: HostRuntimeInit,
     title: String,
@@ -163,13 +169,11 @@ pub(super) fn launch(
             wake.close();
             shared.1.notify_all();
         }
-        let confirmation = observer
-            .join()
-            .map_err(|_| anyhow::anyhow!("Application confirmation worker stopped"))?;
+        let confirmation = observer.join();
         // The VM and its installation lease outlive the whole window, even if
         // the confirmation thread released the profile transaction early.
         drop(app);
-        result.and(confirmation)
+        trial_result(result, confirmation)
     })
 }
 
@@ -178,6 +182,25 @@ mod tests {
     use super::*;
     use cavetto_scene_mutation::contract::BoundsRect;
     use serde_json::json;
+
+    #[test]
+    fn window_failure_takes_precedence_over_confirmation_worker_failure() {
+        let stopped = || -> std::thread::Result<Result<()>> { Err(Box::new(())) };
+        let window = Err(anyhow::anyhow!("window failed"));
+        assert_eq!(
+            trial_result(window, stopped()).unwrap_err().to_string(),
+            "window failed"
+        );
+        assert_eq!(
+            trial_result(Ok(()), stopped()).unwrap_err().to_string(),
+            "Application confirmation worker stopped"
+        );
+        let failure = Err(anyhow::anyhow!("confirmation failed"));
+        assert_eq!(
+            trial_result(Ok(()), Ok(failure)).unwrap_err().to_string(),
+            "confirmation failed"
+        );
+    }
 
     #[cfg(target_os = "linux")]
     #[test]
