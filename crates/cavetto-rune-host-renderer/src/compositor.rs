@@ -160,6 +160,7 @@ impl Painter {
         };
         if !site.in_layer
             || source.rect() != site.scissor
+            || site.target.scissor() != site.scissor
             || !sigma.is_finite()
             || sigma <= 0.
             || sigma > MAX_SIGMA
@@ -176,13 +177,24 @@ impl Painter {
         if n > *budget {
             return false;
         }
-        *budget -= n;
+        let Some(end) = y.checked_add(h) else {
+            return false;
+        };
+        // Check the last row of the strided destination before touching
+        // any pixels, so an unavailable layer cannot partially paint.
+        if site
+            .target
+            .row_mut(end - 1)
+            .is_none_or(|row| row.len() != w as usize * 4)
+        {
+            return false;
+        }
         self.pixels.clear();
         self.scratch.clear();
         if self.pixels.try_reserve_exact(n).is_err() || self.scratch.try_reserve_exact(n).is_err() {
             return false;
         }
-        for row in y..y + h {
+        for row in y..end {
             let Some(bytes) = source.row(row) else {
                 return false;
             };
@@ -197,7 +209,7 @@ impl Painter {
         if !filter(&mut self.pixels, &mut self.scratch, width, height, sigma) {
             return false;
         }
-        for (row, line) in (y..y + h).zip(self.pixels.chunks_exact(width)) {
+        for (row, line) in (y..end).zip(self.pixels.chunks_exact(width)) {
             // Rune bounds the slice to the current scissor, including padding
             // between successive rows in the underlying layer allocation.
             let Some(target) = site.target.row_mut(row) else {
@@ -205,6 +217,7 @@ impl Painter {
             };
             target.copy_from_slice(line.as_flattened());
         }
+        *budget -= n;
         true
     }
 }

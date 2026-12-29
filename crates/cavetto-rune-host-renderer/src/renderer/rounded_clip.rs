@@ -4,6 +4,18 @@ use super::{activate, node_key, NodeCategory, OverflowProp, RuneView, Tx};
 use std::{cell::Cell, rc::Rc};
 
 fn contains([x, y]: [f32; 2], [w, h]: [f32; 2], corners: [f32; 4]) -> bool {
+    if !w.is_finite()
+        || !h.is_finite()
+        || w <= 0.
+        || h <= 0.
+        || !(0.0..=w).contains(&x)
+        || !(0.0..=h).contains(&y)
+    {
+        return false;
+    }
+    // At the tangent, adding a small squared offset in f32 can round
+    // all the way back to r², admitting a point outside the painted arc.
+    let [x, y, w, h] = [x, y, w, h].map(f64::from);
     let right = x > w * 0.5;
     let bottom = y > h * 0.5;
     let corner = match (right, bottom) {
@@ -12,7 +24,7 @@ fn contains([x, y]: [f32; 2], [w, h]: [f32; 2], corners: [f32; 4]) -> bool {
         (true, true) => 2,
         (false, true) => 3,
     };
-    let r = corners[corner].clamp(0., w.min(h) * 0.5);
+    let r = f64::from(corners[corner]).clamp(0., w.min(h) * 0.5);
     let dx = (r - x.min(w - x)).max(0.);
     let dy = (r - y.min(h - y)).max(0.);
     dx * dx + dy * dy <= r * r
@@ -130,6 +142,21 @@ pub(crate) fn check_rounded_clips(
         }
         done(view, tx, inside);
     });
+}
+
+#[test]
+fn clip_preserves_tangents_without_admitting_nearby_outside_points() {
+    let size = [96., 96.];
+    let corners = [48.; 4];
+    for p in [[0., 48.], [48., 0.], [96., 48.], [48., 96.]] {
+        assert!(contains(p, size, corners));
+    }
+    for p in [[0., 47.99], [47.99, 0.], [96., 48.01], [48.01, 96.]] {
+        assert!(!contains(p, size, corners));
+    }
+    assert!(!contains([f32::NAN, 48.], size, corners));
+    assert!(!contains([0., 0.], [0., 0.], corners));
+    assert!(contains([0., 0.], size, [0., 48., 48., 48.]));
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
