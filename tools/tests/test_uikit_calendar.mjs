@@ -428,6 +428,25 @@ for (const control of ["DatePicker", "Calendar"]) {
   }
 }
 
+for (const control of ["Calendar", "DatePicker"]) {
+  const ranges = [];
+  const view = render(control, {
+    mode: "range", year: 2024, month: 2,
+    onMonthChange: (year, month) => view.queueUpdate({ year, month }),
+    onRangeChange: ({ start, end }) => ranges.push([start.month, start.day, end.month, end.day]),
+  });
+  const picker = control === "DatePicker";
+  const grid = picker ? "date-calendar" : "date";
+  if (picker) view.click("date");
+  view.click(grid + "-day-28");
+  view.click(grid + "-next");
+  assert.equal(view.node(grid + "-day-2").attrs.name, "2024-03-02");
+  assert.deepEqual(ranges, [], "Paging must not commit the range");
+  view.click(grid + "-day-2");
+  assert.deepEqual(ranges, [[2, 28, 3, 2]], control + " preserves the draft across controlled paging");
+  if (picker) assert(!view.node("date-dialog"));
+}
+
 // Mount the SDK component with a real Solid owner that can replace its controlled
 // range while the date dialog is open.
 {
@@ -441,8 +460,11 @@ for (const control of ["DatePicker", "Calendar"]) {
     'globalThis.node = id => findById(getRoot(), id);',
     'mount(() => {',
     '  const [range, setRange] = createSignal({ start: day(6), end: day(8) });',
+    '  const [blocked, setBlocked] = createSignal(0);',
+    '  globalThis.block = setBlocked;',
     '  globalThis.replaceRange = () => setRange({ start: day(10), end: day(12) });',
-    '  return createComponent(DatePicker, { id: "controlled", mode: "range", get range() { return range(); }, onRangeChange: setRange });',
+    '  return createComponent(DatePicker, { id: "controlled", mode: "range", get range() { return range(); },',
+    '    isDateDisabled: date => date.day === blocked(), onRangeChange: setRange });',
     '});',
   ].join("\n");
   const { outputFiles: [bundle] } = await build({
@@ -469,6 +491,18 @@ for (const control of ["DatePicker", "Calendar"]) {
   assert(context.node("controlled-dialog"), "A new start does not commit the range");
   click("controlled-calendar-day-9");
   assert.equal(context.node("controlled").attrs.label, "2024-02-07 – 2024-02-09");
+  assert(!context.node("controlled-dialog"));
+
+  click("controlled");
+  click("controlled-calendar-day-15");
+  context.block(15);
+  context.__cavettoTick();
+  assert(context.node("controlled-calendar-day-15").attrs.disabled);
+  assert(!context.node("controlled-calendar-day-15").attrs.selected);
+  assert(context.node("controlled-calendar-day-8").attrs.selected, "The committed range survives");
+  click("controlled-calendar-day-17");
+  click("controlled-calendar-day-18");
+  assert.equal(context.node("controlled").attrs.label, "2024-02-17 – 2024-02-18");
   assert(!context.node("controlled-dialog"));
 }
 

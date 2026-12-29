@@ -155,7 +155,14 @@ function calendarState(props: DateProps, dayScope: "page" | "selection",
     setAnchor(null);
     setRangeBlocked(false);
   }
-  createEffect(() => [rangeMode(), selectedRange()] as const, clearDraft);
+  // A controlled page update can refresh all props without changing the range.
+  // Retire an unavailable start so that the next enabled day can start a new draft.
+  createEffect(() => {
+    const start = anchor();
+    return { mode: rangeMode(), range: selectedRange(), unavailable: start && props.isDateDisabled?.({ ...start }) };
+  }, (next, previous) => {
+    if (next.unavailable || next.mode !== previous?.mode || next.range !== previous?.range) clearDraft();
+  });
   const monthOf = (date: CivilDate | null | undefined): Month => date
     ? { year: date.year, month: date.month }
     : { year: now.getFullYear(), month: now.getMonth() + 1 };
