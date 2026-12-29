@@ -184,6 +184,48 @@ test("a retired confirmation cannot clear the denial of a new session",async()=>
  await h.allow("save");
  assert.equal(h.model.allowed("save"),true);
 });
+test("Board revoke failure pauses this session until the saved grant is explicitly retired",async()=>{
+ const binding="a".repeat(64)+"/"+"b".repeat(64),invoker={};
+ const source={id:"2".repeat(64),entry:{text:"Article"},vm:{},feedRevision:1,board:{version:2,entries:[]}};
+ let rule={version:1,generation:1,binding},writes=0;
+ const storage={
+  async read(){return structuredClone(rule);},
+  async compareAndStore(key,previous,next,limit,guard){
+   assert.equal(key,BOARD_EDIT_ACCESS);
+   assert.deepEqual(previous,rule);
+   assert.equal(guard(),true);
+   if (++writes===1) throw Error("storage unavailable");
+   rule=structuredClone(next);
+  },
+ };
+ const create=()=>new BoardEditing(storage,()=>binding,()=>source,actor=>actor===invoker);
+ const model=create();
+ await model.refresh();
+ const first=model.payload();
+ assert.ok(first.grant);
+ await assert.rejects(model.change("revoke",invoker),/storage unavailable/);
+ for(const refresh of [false,true]){
+  if(refresh) await model.refresh();
+  const link=model.projection();
+  assert.equal(link.allowed,false);
+  assert.equal(link.revokeFailed,true);
+  assert.equal(link.confirming,false);
+  assert.equal(model.payload(),undefined);
+  assert.equal(writes,1);
+ }
+ const reopened=create();
+ await reopened.refresh();
+ assert.equal(reopened.projection().allowed,true,"a failed write did not persist a denial");
+ await model.change("revoke",invoker);
+ assert.deepEqual(rule,{version:1,generation:2,binding:null});
+ assert.ok(!model.projection().revokeFailed);
+ assert.equal(model.payload(),undefined);
+ await model.change("allow",invoker);
+ assert.equal(model.payload(),undefined);
+ await model.change("confirm",invoker);
+ assert.equal(rule.generation,3);
+ assert.notEqual(model.payload().grant,first.grant);
+});
 test("cancelling Board edit review retires an outstanding read and a guarded write",async()=>{
  const binding="a".repeat(64)+"/"+"b".repeat(64),invoker={};
  let writes=0;

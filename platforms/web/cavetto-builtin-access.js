@@ -331,9 +331,11 @@ export class BoardEditing {
   retire() {this.offer=undefined;}
   projection() {
     const binding=this.binding();
+    const granted=this.ready && Boolean(binding && binding === this.rule.binding);
+    const revokeFailed=this.paused && granted;
     return {capability:"board_edit",version:1,caller:"staging-board",provider:"staging-board",
-      available:this.ready && Boolean(binding),
-      allowed:this.ready && Boolean(binding && binding === this.rule.binding),
+      available:this.ready && Boolean(binding) && !revokeFailed,
+      allowed:granted && !this.paused, revokeFailed,
       confirming:Boolean(this.review && this.review.binding === binding && same(this.review.raw,this.raw))};
   }
   async change(operation, invoker) {

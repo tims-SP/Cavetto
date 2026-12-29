@@ -2,7 +2,7 @@
 import { createMemo, createSignal, flush, For, onCleanup, Show, untrack } from "solid-js";
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { Action, applications, DestinationAction, Heading, searchKey, theme } from "./app.tsx";
-import { Box, canOpenApplication, providerVersion, runtimeIdentity, type Connection, type PaneProps } from "./workspace-ui.tsx";
+import { Box, canOpenApplication, connectionStatus, providerVersion, runtimeIdentity, saveChoice, type Connection, type PaneProps } from "./workspace-ui.tsx";
 
 export interface AppsProps extends PaneProps {
   installedSearch: { term: string } | null;
@@ -200,15 +200,6 @@ function related(link: Connection, id: BuiltIn["id"]) {
     || (id === "files" && link.capability === "save" && link.provider === "file-manager") || (id === "books" && link.capability === "books_collect");
 }
 
-// A selection refers to a live Host offer. Never derive it from a catalog
-// ID, a display name or the order of registered providers.
-function saveChoice(link: Connection) {
-  if (link.capability !== "save" || !("choice" in link)) return undefined;
-  const choice = link.choice;
-  return Array.isArray(choice) && choice.length === 32
-    && choice.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255) ? choice : undefined;
-}
-
 function connections(state: PaneProps["state"]) {
   const access = state.workspace?.access;
   if (!access) return [];
@@ -321,7 +312,9 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
           const collect = link.capability !== "save";
           const books = link.capability === "books_collect";
           const editing = link.capability === "board_edit";
-          const canChange = () => link.available !== false && (editing || access()?.available);
+          const failedEdit = editing && link.revokeFailed;
+          const retrying = () => !link.allowed && (failedEdit || retry() === link.capability);
+          const canChange = () => !failedEdit && link.available !== false && (editing || access()?.available);
           const prefix = "provider-" + link.capability + "-";
           const choice = saveChoice(link);
           const recipient = link.provider === "file-manager" ? "Files" : link.provider;
@@ -341,8 +334,7 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
           function ask(change: "allow" | "confirm" | "revoke") {
             flush();
             if (!mounted || !visibleLinks().includes(link)) return;
-            const retrying = change === "revoke" && retry() === link.capability && !link.allowed;
-            if (!retrying && (!canChange()
+            if (!(change === "revoke" && retrying()) && (!canChange()
               || (change === "allow" && (link.allowed || link.confirming))
               || (change === "confirm" && (!link.confirming || link.allowed))
               || (change === "revoke" && (!link.allowed || !canRevoke())))) return;
@@ -373,9 +365,9 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
                   </Show>
                 </column>
                 <label id={prefix + "status"} color={theme().ink} fontSize={13}>
-                  {link.allowed ? "Allowed" : "Not allowed"}
+                  {connectionStatus(link)}
                 </label>
-                <Show when={retry() === link.capability && !link.allowed}>
+                <Show when={retrying()}>
                   <Action id={prefix + "revoke"} compact danger onClick={() => ask("revoke")}>Retry revocation</Action>
                 </Show>
                 <Show when={canChange() && !link.confirming}>
@@ -390,6 +382,11 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
                   </Show>
                 </Show>
               </row>
+              <Show when={failedEdit}>
+                <label role="alert" width="full" color={theme().bad}>
+                  Revocation not saved. Restarting may restore editing access.
+                </label>
+              </Show>
               <Show when={mountedFiles && !link.confirming && !retry()}>
                 <row gap={8} align="center" flexWrap={true}>
                   <label minWidth={180} flex={1} color={theme().muted} fontSize={13}>
@@ -478,7 +475,7 @@ function BuiltInApps(props: PaneProps & { review: (app: BuiltIn) => void }) {
                       <For each={links().filter(link => related(link, item.id))}>
                         {link => (
                           <label color={theme().muted} fontSize={13}>
-                            {link.capability + " · " + (link.allowed ? "Allowed" : "Not allowed")}
+                            {link.capability + " · " + connectionStatus(link)}
                           </label>
                         )}
                       </For>

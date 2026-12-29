@@ -107,7 +107,7 @@ for (const bundle of ["shell", "shell-deck"]) {
   const b = { ...a, provider: "org.example.archive", choice: second };
   const editor = {
     capability: "board_edit", version: 1, caller: "staging-board", provider: "staging-board",
-    allowed: false, confirming: false, available: true,
+    allowed: false, confirming: false, available: true, revokeFailed: false,
   };
   type SaveOffer = Omit<typeof a, "choice"> & { choice?: number[]; releaseVersion?: number; generation?: string };
   function receiveOffers(offers: readonly (SaveOffer | typeof editor)[],
@@ -137,6 +137,22 @@ for (const bundle of ["shell", "shell-deck"]) {
   receiveOffers([a, b, { ...editor, allowed: true }], { available: false, retryRevoke: "save" });
   drain(null);
   click("provider-board_edit-revoke", edit("revoke"));
+
+  // Failed editor revocation is independent even when Save also needs a retry.
+  for (const policy of [{ available: true }, { unreadable: true }, { available: false, retryRevoke: "save" as const }]) {
+    receiveOffers([a, b, { ...editor, available: false, revokeFailed: true }], policy);
+    drain(null);
+    assert.ok(text.includes("Editing paused"));
+    assert.ok(text.some(value => value.includes("Restarting may restore editing access.")));
+    assert.ok(text.includes("Retry revocation"));
+    assert.ok(!ids.has("provider-board_edit-allow"));
+    assert.ok(!ids.has("provider-board_edit-confirm"));
+    click("provider-board_edit-revoke", edit("revoke"));
+  }
+  receiveOffers([a, b, editor]);
+  drain(null);
+  assert.ok(!ids.has("provider-board_edit-revoke"));
+  click("provider-board_edit-allow", edit("allow"));
 
   // Editor review and permission are independent of Save selection and sharing.
   receiveOffers([a, b, { ...editor, confirming: true }]);

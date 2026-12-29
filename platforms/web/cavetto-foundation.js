@@ -4392,8 +4392,9 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         else if (change === "allow") await builtinAccess.review(cap,invoker);
         else if (change === "confirm") await builtinAccess.confirm(cap,invoker);
         else await builtinAccess.revoke(cap,invoker);
-        status="App connection · " + (builtinAccess.allowed(cap || "books_collect") ? "Allowed for these built-in releases" : "Not allowed");
-      } catch {status="Books connection · Could not confirm access. Check the connection and retry.";}
+        status=cap ? "App connection · " + (builtinAccess.allowed(cap) ? "Allowed for these built-in releases" : "Not allowed")
+          : action.action === "retry_builtin_access" ? "Connections reloaded." : "Review dismissed.";
+      } catch {status="Could not confirm access. Check the connection and retry.";}
       return publish();
     }
     if (action?.action === "board_open_edit" || action?.action === "board_save_edit") {

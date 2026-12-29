@@ -50,6 +50,21 @@ export interface Connection {
   allowed: boolean;
   available?: boolean;
   confirming: boolean;
+  revokeFailed?: boolean;
+}
+
+export function connectionStatus(link: Connection) {
+  if (link.capability === "board_edit" && link.revokeFailed) return "Editing paused";
+  return link.allowed ? "Allowed" : "Not allowed";
+}
+
+// A selection refers to a live Host offer. Never derive it from a catalog
+// ID, a display name or the order of registered providers.
+export function saveChoice(link: Connection) {
+  if (link.capability !== "save" || !("choice" in link)) return undefined;
+  const choice = link.choice;
+  return Array.isArray(choice) && choice.length === 32
+    && choice.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255) ? choice : undefined;
 }
 
 interface Projection {
