@@ -4,7 +4,7 @@ import { start, Heading, Action, theme } from "./app.tsx";
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { WorkList } from "./work-list.tsx";
 import { ImageTags } from "./image-tags.tsx";
-import { imageTitles } from "./image-titles.ts";
+import { mediaTitles } from "./media-titles.ts";
 import { MediaFeedback, MediaImport, RemoveItem } from "./media-workspace.tsx";
 import { createCursor, createImportCursor, createRemoval, publicMediaReceipt } from "./media-selection.ts";
 
@@ -120,7 +120,7 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     return name ? group.filter(entry => entry.collections?.includes(name)) : group;
   }
   const visible = createMemo(() => collectionItems(collection()));
-  const titles = createMemo(() => imageTitles(visible()));
+  const titles = createMemo(() => mediaTitles(visible()));
   const images = createCursor(visible, image => image.id, () => state().selected, "listed");
   const item = images.item;
   const description = () => {

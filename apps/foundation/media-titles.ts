@@ -1,21 +1,21 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
 import { compactListTitle } from "./work-list.tsx";
 
-interface ImageTitle {
+interface MediaTitle {
   search: string;
   row: string;
   detail: string;
 }
 
 // Rank collisions in the current library view, independently of search, paging and host order.
-export function imageTitles(items: readonly { id: string; name: string; meta: string }[]) {
+export function mediaTitles(items: readonly { id: string; name: string; meta: string }[]) {
   const names = new Set<string>();
   const duplicateNames = new Set<string>();
   for (const { name } of items) {
     if (names.has(name)) duplicateNames.add(name);
     names.add(name);
   }
-  const titles = new Map<string, ImageTitle>();
+  const titles = new Map<string, MediaTitle>();
   const reserved = new Set<string>();
   const collisions = new Set<string>();
   for (const { id, name, meta } of items) {

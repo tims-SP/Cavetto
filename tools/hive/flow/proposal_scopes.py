@@ -70,7 +70,7 @@ IMPLEMENTATION = (
     ('M1-SELECTION', 'gallery.selection', '切换筛选、候选与多选后保留预览、标签草稿和操作对象的一致性',
      (APP+'images.tsx', APP+'image-tags.tsx', APP+'media-selection.ts',)),
     ('M1-SELECTION', 'media.share', '从历史和图库发送副本时确保选择、文件名及异步保存回执仍属于同一项',
-     (APP+'history-item-sender.ts', APP+'image-item-sender.ts', APP+'image-titles.ts', APP+'media-workspace.tsx',)),
+     (APP+'history-item-sender.ts', APP+'image-item-sender.ts', APP+'media-titles.ts', APP+'media-workspace.tsx',)),
     ('M1-SELECTION', 'gallery.transfer', '图片移除、替换及共享失败后旧动作不得影响下一张图片或误报导出',
      (WEB+'cavetto-image-sharing.ts',)),
     ('M1-FIND', 'workspace.find', '查找快捷键、选中标记与焦点变化时的导航、取消和重新打开行为',
