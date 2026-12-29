@@ -12,6 +12,20 @@ const destinations = [
   ...applications.map(item => ({ ...item, page: false })),
 ];
 
+const chineseNames = new Map<string, string>([
+  ["home", "首页"],
+  ["apps", "应用"],
+  ["activity", "活动"],
+  ["control", "控制"],
+  ["settings", "设置"],
+  ["reader", "阅读器"],
+  ["board", "暂存板"],
+  ["files", "文件管理器"],
+  ["images", "图片"],
+  ["books", "图书"],
+  ["video", "视频"],
+]);
+
 const fullNames = new Map<string, string>([
   ["reader", "Feed Reader"],
   ["board", "Staging Board"],
@@ -26,7 +40,10 @@ export function WorkspaceFind(props: PaneProps & { onInstalledSearch: (term: str
   const matches = (value: string) => {
     const text = searchKey(value.trim());
     // Preserve short-label navigation even when a matching app becomes unavailable.
-    const direct = destinations.filter(({ label }) => searchKey(label).includes(text));
+    const direct = destinations.filter(({ id, label }) => {
+      const name = chineseNames.get(id);
+      return searchKey(label).includes(text) || (name && searchKey(name).includes(text));
+    });
     const candidates = direct.length ? direct : destinations.filter(({ id }) => {
       const name = fullNames.get(id);
       return name && searchKey(name).includes(text);
