@@ -28,6 +28,22 @@ export function beginBookSearch(id: string, revision: string, token: number, que
   return {id, revision, token, query:key, total:0, next:0, within:0, matches:[], tail:"", origins:[], pendingMarks:[], complete:false, error:""};
 }
 
+// A phrase spanning a fragment boundary can add an earlier passage.
+// Keep the sorted prefix and deduplicate only the overlapping suffix.
+function mergeMatches(previous: number[], added: Set<number>): number[] {
+  if (!added.size) return previous;
+  const first = Math.min(...added);
+  let end = previous.length;
+  while (end > 0) {
+    const passage = previous[end - 1];
+    if (passage === undefined || passage < first) break;
+    added.add(passage);
+    end--;
+  }
+  const prefix = end === previous.length ? previous : previous.slice(0, end);
+  return prefix.concat([...added].sort((a, b) => a - b));
+}
+
 export function acceptBookChunk(previous: BookSearchState, value: unknown): BookSearchState | undefined {
   if (!value || typeof value !== "object") return;
   const chunk = value as Record<string, unknown>;
@@ -43,7 +59,7 @@ export function acceptBookChunk(previous: BookSearchState, value: unknown): Book
       (previous.total !== 0 && chunk.total !== previous.total) || JSON.stringify(value).length > 128 * 1024) {
     return stopped("Search stopped because the passage response was incomplete.");
   }
-  const matches = new Set(previous.matches);
+  const matches = new Set<number>();
   const query = foldSigma(previous.query.normalize("NFD"));
   let tail = previous.tail;
   let origins = [...previous.origins];
@@ -56,13 +72,15 @@ export function acceptBookChunk(previous: BookSearchState, value: unknown): Book
   function scan(text: string) {
     if (!text) return;
     const joined = tail + text;
-    const locations = [...origins, ...Array<number>(text.length).fill(position)];
     for (let at = joined.indexOf(query); at >= 0; at = joined.indexOf(query, at + 1)) {
-      const origin = locations[at];
+      // All matches starting in the new text name this same passage.
+      if (at >= tail.length) { matches.add(position); break; }
+      const origin = origins[at];
       if (origin !== undefined) matches.add(origin);
     }
     tail = width ? joined.slice(-width) : "";
-    origins = width ? locations.slice(-width) : [];
+    origins = text.length < width ? origins.slice(text.length - width) : [];
+    while (origins.length < tail.length) origins.push(position);
   }
 
   function deferMarks(text: string, edge: "start" | "end"): string {
@@ -123,7 +141,7 @@ export function acceptBookChunk(previous: BookSearchState, value: unknown): Book
     return stopped("Search stopped because the read cursor was invalid.");
   }
   const complete = position === chunk.total;
-  return {...previous, total:chunk.total as number, next:position, within, matches:[...matches].sort((a, b) => a - b),
+  return {...previous, total:chunk.total as number, next:position, within, matches:mergeMatches(previous.matches, matches),
     tail:complete ? "" : tail, origins:complete ? [] : origins, pendingMarks:pending, complete};
 }
 
