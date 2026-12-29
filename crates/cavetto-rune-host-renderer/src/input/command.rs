@@ -52,20 +52,6 @@ pub(super) fn keyboard(
     let generation = view.generation;
     let origin = view.scene.clone();
     editor.on_key_preview(move |view: &mut RuneView, event, _tx| {
-        let m = event.mods;
-        if composing(view)
-            || m.shift
-            || m.ctrl
-            || m.alt
-            || m.cmd
-            || m.logo
-            || view.inputs.focused != Some(id)
-            || generation != view.generation
-            || !view.scene.same_snapshot(&origin)
-            || !view.shared.0.lock().scene.node(id).is_some_and(enabled)
-        {
-            return false;
-        }
         let key = match event.key {
             Key::Up => "up",
             Key::Down => "down",
@@ -73,6 +59,27 @@ pub(super) fn keyboard(
             Key::Escape => "escape",
             _ => return false,
         };
+        let m = event.mods;
+        if m.shift
+            || m.ctrl
+            || m.alt
+            || m.cmd
+            || m.logo
+            || view.inputs.focused != Some(id)
+            || generation != view.generation
+            || !view.scene.same_snapshot(&origin)
+            || composing(view)
+        {
+            return false;
+        }
+        // A newer command list can keep the same editor and node ID. Only
+        // continuous edits may follow that publication, never a command.
+        {
+            let host = view.shared.0.lock();
+            if host.generation != generation || !host.scene.same_snapshot(&origin) {
+                return false;
+            }
+        }
         view.emit(id, "command", |event| event.key = Some(key.to_owned()));
         true
     })
