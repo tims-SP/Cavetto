@@ -242,6 +242,66 @@ test("a retired confirmation cannot clear the denial of a new session",async()=>
  await h.allow("save");
  assert.equal(h.model.allowed("save"),true);
 });
+test("revoking one connection cannot resume another after a failed denial read",async()=>{
+ const h=harness();
+ await h.model.initialize();
+ await h.allow("books_collect");
+ h.data.intent={version:1,denied:["save"]};
+ const read=h.model.store.readDenials;
+ h.model.store.readDenials=async()=>{throw Error("intent unavailable");};
+ await assert.rejects(h.model.reload(),/intent unavailable/);
+ assert.equal(h.model.allowed("save"),false);
+ h.model.store.readDenials=read;
+ await h.model.revoke("books_collect",h.apps());
+ assert.equal(h.model.allowed("save"),false);
+ assert.equal(h.model.projection().retryRevoke,"save");
+ assert.equal(h.data.value.rules.books_collect.grant,null);
+ await h.model.revoke("save",h.apps());
+ assert.equal(h.model.projection().retryRevoke,undefined);
+ assert.equal(h.model.allowed("save"),false);
+ assert.equal(h.model.allowed("collect"),true);
+});
+
+test("a committed Board revoke cannot offer edits while the updated rule is being read",async()=>{
+ const binding="a".repeat(64)+"/"+"b".repeat(64),invoker={};
+ const source={id:"2".repeat(64),entry:{text:"Article"},vm:{},feedRevision:1,board:{version:2,entries:[]}};
+ let rule={version:1,generation:1,binding};
+ const previous=structuredClone(rule);
+ let resume,entered;
+ const reading=new Promise(resolve=>{entered=resolve;});
+ const wait=new Promise(resolve=>{resume=resolve;});
+ const model=new BoardEditing({
+  async read(){
+   if(rule.generation===1)return previous;
+   entered();
+   return wait;
+  },
+  async compareAndStore(key,current,next,limit,guard){
+   assert.equal(key,BOARD_EDIT_ACCESS);
+   assert.deepEqual(current,previous);
+   assert.ok(guard());
+   rule=next;
+  }
+ },()=>binding,()=>source,actor=>actor===invoker);
+ await model.refresh();
+ assert.ok(model.payload()?.grant);
+ const pending=model.change("revoke",invoker);
+ await reading;
+ try{
+  assert.equal(model.projection().allowed,false);
+  assert.equal(model.payload(),undefined);
+ }finally{
+  resume(previous);
+  await pending;
+ }
+ assert.equal(model.projection().allowed,false);
+ assert.equal(model.payload(),undefined);
+ model.library.read=async()=>rule;
+ await model.refresh();
+ assert.equal(model.projection().revokeFailed,false);
+ assert.equal(model.projection().allowed,false);
+});
+
 test("Board revoke failure pauses this session until the saved grant is explicitly retired",async()=>{
  const binding="a".repeat(64)+"/"+"b".repeat(64),invoker={};
  const source={id:"2".repeat(64),entry:{text:"Article"},vm:{},feedRevision:1,board:{version:2,entries:[]}};

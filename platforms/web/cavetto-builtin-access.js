@@ -180,10 +180,16 @@ export class BuiltinAccess {
       } else this.adopt(raw,raw === undefined ? empty() : readBuiltinAccess(raw));
       const denials=readBuiltinDenials(await this.store.readDenials?.());
       check();
-      for (const cap of denials) this.denied.add(cap);
-      this.revocation=[...this.denied].find(cap => this.doc.rules[cap].grant !== null);
-      this.started=true;this.paused=Boolean(this.revocation);this.wake();return this.projection();
+      this.started=true;
+      return this.resume(denials);
     } catch(error) {if (current()) {this.started=true;this.pause();}throw error;}
+  }
+  resume(denials) {
+    for (const cap of denials) this.denied.add(cap);
+    this.revocation=[...this.denied].find(cap => this.doc.rules[cap].grant !== null);
+    this.paused=Boolean(this.revocation);
+    this.wake();
+    return this.projection();
   }
   allowed(capability) {
     const binding=this.binding(capability);
@@ -244,6 +250,8 @@ export class BuiltinAccess {
     this.bump(capability);this.mutations[capability]++;this.pending=undefined;this.changing.add(capability);this.wake();
     try {
       await this.store.writeDenial?.(capability,true,() => !this.closed && this.uiVersion === uiVersion && this.ui(invoker,{shell}));
+      // Revoking during a failed or pending reload must not revive another saved denial.
+      const denials=this.paused ? readBuiltinDenials(await this.store.readDenials?.()) : [];
       const accepted=await this.refresh(capability);
       if (accepted.size !== capabilities.length) throw Error("Built-in revoke read superseded");
       if (this.uiVersion !== uiVersion || !this.ui(invoker,{shell})) throw Error("Built-in revoke scope changed");
@@ -252,7 +260,10 @@ export class BuiltinAccess {
       rule.generation++;rule.grant=null;
       await this.store.transact(this.raw,next,() => !this.closed && this.uiVersion === uiVersion && this.ui(invoker,{shell}));
       if (this.closed || session !== this.session) throw Error("Built-in revoke superseded");
-      this.mutations[capability]++;this.adopt(next,next);this.revocation=[...this.denied].find(cap => this.doc.rules[cap].grant !== null);this.paused=Boolean(this.revocation);this.changing.delete(capability);this.wake();return this.projection();
+      this.mutations[capability]++;
+      this.adopt(next,next);
+      this.changing.delete(capability);
+      return this.resume(denials);
     } catch(error) {if (!this.closed && session === this.session) this.pause();throw error;}
   }
   async capture(capability) {
@@ -366,8 +377,9 @@ export class BoardEditing {
     if (!Number.isSafeInteger(this.rule.generation + 1)) throw Error("Editing generation exhausted");
     const next={version:1,generation:this.rule.generation+1,binding:operation === "confirm" ? binding : null};
     await this.library.compareAndStore(BOARD_EDIT_ACCESS,this.raw,next,EDIT_ACCESS_LIMIT,scope);
-    this.paused=false;
+    // Do not reopen an older grant while the committed generation is being read back.
     await this.refresh();
+    if (scope() && this.ready && this.rule.generation >= next.generation) this.paused=false;
   }
   valid(offer) {
     if (!offer || !this.ready || this.paused || this.rule.binding !== this.binding() ||
