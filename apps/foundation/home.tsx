@@ -81,6 +81,9 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, send, hasPending) => {
   const position = createMemo(() => Math.max(0, state().placements.findIndex(item => item.id === selection())));
   const selected = () => state().placements[position()];
   const primary = () => state().primary !== false;
+  const picker = createMemo(() => editing() && !state().storageDenied
+    ? { scope: resetScope(), selected: selection() }
+    : undefined);
   const move = (step: number) => {
     setPendingReset(false);
     const next = state().placements[(position() + step + count()) % count()];
@@ -244,9 +247,25 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, send, hasPending) => {
                 <Show when={item.size !== "Compact" || !target(item)}>
                   <label color={theme().muted} fontSize={13}>{target(item)?.hint || "Remove this incompatible widget."}</label>
                 </Show>
-                <Show when={primary() && target(item)}>
-                  <row>
-                    <Action id={"home-open-" + item.id} compact onClick={() => open(target(item)?.id)}>Open</Action>
+                <Show when={picker() || (primary() && target(item))}>
+                  <row align="center" gap={6} flexWrap={true}>
+                    <Show when={picker()} keyed>
+                      {current => {
+                        const number = () => state().placements.findIndex(entry => entry.id === item.id) + 1;
+                        return current.selected === item.id
+                          ? <label id={"home-editing-" + item.id} color={theme().ink} fontSize={13} fontWeight="semibold">{"Editing " + number()}</label>
+                          : <Action id={"home-select-" + item.id} quiet compact onClick={() => {
+                            flush();
+                            if (picker() !== current || resetScope() !== current.scope || !editing()
+                              || state().storageDenied || !visible().some(entry => entry.id === item.id) || hasPending("home_reset")) return;
+                            setPendingReset(false);
+                            setSelection(item.id);
+                          }}>{"Edit " + number()}</Action>;
+                      }}
+                    </Show>
+                    <Show when={primary() && target(item)}>
+                      <Action id={"home-open-" + item.id} compact onClick={() => open(target(item)?.id)}>Open</Action>
+                    </Show>
                   </row>
                 </Show>
               </column>
