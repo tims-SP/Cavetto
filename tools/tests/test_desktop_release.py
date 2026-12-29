@@ -353,7 +353,8 @@ class DesktopBuildTest(unittest.TestCase):
             triple = desktop.TRIPLES[system][arch]
             release = self.target / desktop.TRIPLES[system]["x86_64"] / "release"
             for out in (self.target.parent, self.target, self.target / "release", release.parent,
-                        release, release / "deps", self.target / "mozjs-prebuilt"):
+                        release, release / "deps", release.parent / "RELEASE" / "docs",
+                        self.target / "mozjs-prebuilt", self.target / "MozJS-Prebuilt" / "packages"):
                 with (self.subTest(system=system, out=out),
                       patch.object(desktop.sys, "platform", desktop.HOSTS[system]),
                       patch.object(desktop.subprocess, "check_output", return_value=f"host: {triple}\n"),
@@ -362,6 +363,36 @@ class DesktopBuildTest(unittest.TestCase):
                         desktop.package(system, out, None, universal)
                     prepare.assert_not_called()
                     self.assertEqual(list(self.target.parent.iterdir()), [])
+
+    def test_signed_output_cannot_change_the_source_tree(self):
+        from tools import desktop_release as desktop
+        from unittest.mock import patch
+
+        manifest = self.root / "crates/cavetto-dev-host/Cargo.toml"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text('[package]\nversion = "1.2.3"\n')
+        source = self.root / "Signed"
+        source.mkdir()
+        receipt = source / "README.txt"
+        receipt.write_bytes(b"publisher copy")
+        alias = self.root / "alias"
+        outputs = [source / "nested/output", self.root / "SIGNED/child"]
+        try:
+            alias.symlink_to(source, target_is_directory=True)
+            outputs.append(alias / "subdirectory/output")
+        except OSError:
+            pass
+        for system, arch in (("windows", "x86_64"), ("macos", "arm64")):
+            with (patch.object(desktop, "ROOT", self.root),
+                  patch.object(desktop.sys, "platform", desktop.HOSTS[system]),
+                  patch.object(desktop.subprocess, "check_output", return_value=f"host: {desktop.TRIPLES[system][arch]}\n"),
+                  patch.object(desktop.subprocess, "run") as prepare):
+                for out in outputs:
+                    with self.subTest(system=system, out=out), self.assertRaisesRegex(ValueError, "signed"):
+                        desktop.package(system, out, None, signed_from=source, signer="publisher")
+                prepare.assert_not_called()
+                self.assertEqual(list(source.iterdir()), [receipt])
+                self.assertEqual(receipt.read_bytes(), b"publisher copy")
 
     def test_foundation_output_is_reserved_for_signed_and_unsigned_builds(self):
         from tools import desktop_release as desktop
@@ -376,7 +407,7 @@ class DesktopBuildTest(unittest.TestCase):
         (self.root / "alias").mkdir()
         for system, arch in (("windows", "x86_64"), ("macos", "arm64")):
             triple = desktop.TRIPLES[system][arch]
-            for signing in ({}, {"signed_from": self.root, "signer": "publisher"}):
+            for signing in ({}, {"signed_from": self.root / "Signed", "signer": "publisher"}):
                 with (self.subTest(system=system, signed=bool(signing)), patch.object(desktop, "ROOT", self.root),
                       patch.object(desktop.sys, "platform", desktop.HOSTS[system]),
                       patch.object(desktop.subprocess, "check_output", return_value=f"host: {triple}\n"),
@@ -448,7 +479,7 @@ class DesktopBuildTest(unittest.TestCase):
                             desktop.package(system, other, None)
                     with patch.object(desktop, "signed_tree", side_effect=AtStage) as signed:
                         with self.assertRaises(AtStage):
-                            desktop.package(system, other, None, signed_from=self.root, signer="test")
+                            desktop.package(system, other, None, signed_from=self.root / "Signed", signer="test")
                         signed.assert_called_once()
                 finally:
                     release.set()

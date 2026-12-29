@@ -481,6 +481,8 @@ def write_deb(payload, destination, arch, version, revision, epoch):
         )
         for path in [root, *root.rglob("*")]:
             path.chmod(0o755 if path.is_dir() or path == binary else 0o644)
+        shipped = [binary, entry, icon, *(docs / name for name in documents)]
+        expected = {path.relative_to(root): digest_file(path) for path in shipped}
         run("dpkg-deb", "--root-owner-group", "-Zgzip", "-z6", "--build", root, destination, timeout=600,
             env={**os.environ, "SOURCE_DATE_EPOCH": str(epoch)})
         if run("dpkg-deb", "-f", destination, "Architecture") != ARCHITECTURES[arch]:
@@ -488,12 +490,8 @@ def write_deb(payload, destination, arch, version, revision, epoch):
         extracted = work / "unpacked"
         run("dpkg-deb", "-x", destination, extracted)
         installed = extracted / "usr/bin/cavetto"
-        if digest_file(installed) != digest_file(binary):
-            raise ValueError("Debian package did not retain the desktop binary")
-        for name in documents:
-            path = extracted / docs.relative_to(root) / name
-            if path.is_symlink() or path.read_bytes() != (docs / name).read_bytes():
-                raise ValueError(f"Debian package did not retain {name}")
+        if desktop_assets.package_files(extracted) != expected:
+            raise ValueError("Debian package differs from the staged desktop")
         run("desktop-file-validate", extracted / entry.relative_to(root))
         verify_binary(installed, arch, version, work)
 
@@ -587,6 +585,8 @@ def _assemble(out, deb, verified_bundle, arch, binary, *, media, assets):
             raise ValueError("Media sources changed during desktop packaging")
         manifest = work / installer.SUMS
         manifest.write_text(sums(work, files), encoding="ascii")
+        allowed = r"Cavetto-[0-9.]+-linux-\w+\.tar\.gz|cavetto_[0-9.]+\+local[0-9a-f.]+_\w+\.deb"
+        with desktop_assets.output_lock(out):
+            desktop_assets.publish_update(out, work, files, manifest, allowed)
         for name in (*files, manifest.name):
-            (work / name).replace(out / name)
             print(out / name)

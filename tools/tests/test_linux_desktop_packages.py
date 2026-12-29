@@ -176,6 +176,27 @@ class LinuxDesktopPackageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Missing release input"):
             self.desktop_inputs()
 
+    def test_shared_modules_are_rechecked_after_the_last_role(self):
+        for change in ("edit", "remove", "link"):
+            shared = self.release_files()
+
+            def racing_bundle(source, **options):
+                info = verified_bundle(source, **options)
+                if source.name == "images.js":
+                    if change == "edit":
+                        shared.write_bytes(b"export default 2")
+                    elif change == "remove":
+                        shared.unlink()
+                    else:
+                        saved = shared.rename(shared.with_name("other.js"))
+                        shared.symlink_to(saved)
+                return info
+
+            with (self.subTest(change=change), patch.object(desktop, "ROOT", self.root),
+                  patch.object(desktop, "ROLES", ("shell", "images")), self.assertRaises(ValueError)):
+                desktop.verify_inputs(racing_bundle)
+            shared.unlink(missing_ok=True)
+
     def test_linux_binds_the_original_release_to_verification_and_staging(self):
         self.release_files()
         assets = self.desktop_inputs()
@@ -377,7 +398,7 @@ class LinuxDesktopPackageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 desktop.read_notices(guide)
 
-    def debian_fixture(self, arch):
+    def debian_fixture(self, arch, after_extract=None):
         root = self.root / "portable"
         archive = self.root / "fixture.deb"
         for name, data in (("cavetto", b"fixture"), ("cavetto.svg", b"<svg/>"),
@@ -391,12 +412,38 @@ class LinuxDesktopPackageTests(unittest.TestCase):
         def run(*args, **kwargs):
             if args[0] == "desktop-file-validate":
                 return ""
-            return subprocess.check_output(args, text=True, cwd=kwargs.get("cwd"), env=kwargs.get("env")).strip()
+            result = subprocess.check_output(args, text=True, cwd=kwargs.get("cwd"), env=kwargs.get("env")).strip()
+            if after_extract and args[:2] == ("dpkg-deb", "-x"):
+                after_extract(args[-1])
+            return result
 
         with (patch.object(desktop, "deb_dependencies", return_value="libc6"),
               patch.object(desktop, "verify_binary"), patch.object(desktop, "run", side_effect=run)):
             desktop.write_deb(root, archive, arch, "1.0.0", "local1", 1700000000)
         return root, archive
+
+    @unittest.skipUnless(shutil.which("dpkg-deb"), "Debian package parser required")
+    def test_debian_round_trip_requires_only_the_original_files(self):
+        for change in ("extra", "directory", "entry", "icon", "link", "fifo"):
+            def mutate(root):
+                icon = root / "usr" / packages.ICON
+                if change == "extra":
+                    (root / "usr/bin/cavetto-dev").write_bytes(b"tool")
+                elif change == "directory":
+                    (root / "usr/lib").mkdir()
+                elif change == "entry":
+                    entry = root / "usr" / packages.ENTRY
+                    entry.write_bytes(entry.read_bytes().replace(b"Name=Test", b"Name=Other"))
+                elif change == "icon":
+                    icon.unlink()
+                elif change == "link":
+                    icon.unlink()
+                    icon.symlink_to(self.root / "portable/cavetto.svg")
+                else:
+                    os.mkfifo(root / "usr/bin/pipe")
+
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.debian_fixture("x86_64", mutate)
 
     @unittest.skipUnless(shutil.which("dpkg-deb"), "Debian package parser required")
     def test_real_debian_archive_recommends_alsa_and_matches_portable_licenses(self):
@@ -674,6 +721,66 @@ class LinuxDesktopPackageTests(unittest.TestCase):
                      "libwayland-client0", "libfontconfig1", "libfreetype6"):
             self.assertIn(name, deps)
         self.assertNotIn("libvulkan1", deps)
+
+    def test_desktop_publication_keeps_older_builds_and_refuses_foreign_collisions(self):
+        out = self.root / "packages"
+        archive = "Cavetto-1.0.0-linux-x86_64.tar.gz"
+        sums = out / desktop.installer.SUMS
+        binary = self.file("release/cavetto", b"fixture")
+        self.file("crates/cavetto-dev-host/Cargo.toml", b'[package]\nversion = "1.0.0"\n')
+
+        def assemble(data, deb=False):
+            def stage(root, *args, **kwargs):
+                root.mkdir()
+                (root / "cavetto").write_bytes(data)
+
+            with (patch.object(desktop, "ROOT", self.root), patch.dict(os.environ, SOURCE_DATE_EPOCH="10"),
+                  patch.object(desktop, "media_sources", return_value={}), patch.object(desktop, "stage", stage),
+                  patch.object(desktop, "verify_inputs", return_value={}), patch.object(desktop, "verify_embedded"),
+                  patch.object(desktop, "check_archive"),
+                  patch.object(desktop, "write_deb", side_effect=lambda _, path, *args: path.write_bytes(b"deb"))):
+                desktop._assemble(out, deb, None, "x86_64", binary, media={}, assets={})
+
+        assemble(b"first", True)
+        initial = packages.checksums(out)
+        old_deb, = out.glob("*.deb")
+        self.assertIn(old_deb.name, initial)
+        assemble(b"second")
+        self.assertEqual(old_deb.read_bytes(), b"deb")
+        self.assertEqual(sums.read_text(), desktop.sums(out, [archive]))
+        previous = (out / archive).read_bytes(), sums.read_bytes()
+        rename = Path.replace
+
+        def fail_manifest(path, destination):
+            if destination == sums:
+                raise OSError("manifest publication failed")
+            return rename(path, destination)
+
+        with patch.object(Path, "replace", fail_manifest), self.assertRaisesRegex(OSError, "publication failed"):
+            assemble(b"third")
+        self.assertEqual(((out / archive).read_bytes(), sums.read_bytes()), previous)
+        def edit_then_fail(path, destination):
+            if destination == sums:
+                published = out / archive
+                before = published.stat()
+                with published.open("r+b") as stream:
+                    stream.write(b"edit")
+                os.utime(published, ns=(before.st_atime_ns, before.st_mtime_ns))
+            return fail_manifest(path, destination)
+
+        with patch.object(Path, "replace", edit_then_fail), self.assertRaisesRegex(OSError, "publication failed"):
+            assemble(b"third")
+        self.assertEqual((out / archive).read_bytes()[:4], b"edit")
+        (out / archive).write_bytes(b"unrelated")
+        with self.assertRaises(ValueError):
+            assemble(b"fourth")
+        self.assertEqual((out / archive).read_bytes(), b"unrelated")
+        self.assertEqual(sums.read_bytes(), previous[1])
+        sums.unlink()
+        with self.assertRaises(ValueError):
+            assemble(b"fifth")
+        self.assertEqual((out / archive).read_bytes(), b"unrelated")
+        self.assertFalse(sums.exists())
 
     def test_exact_pair_from_current_manifest_only(self):
         names = ["Cavetto-0.1.0-linux-x86_64.tar.gz", "cavetto_0.1.0+local1.0000000000_amd64.deb"]

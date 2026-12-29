@@ -3,7 +3,7 @@
 The release entry point has no control server. Verify the executable from the
 archive, outside the checkout, before making either the archive or checksum visible.
 """
-from contextlib import contextmanager, nullcontext
+from contextlib import nullcontext
 import gzip
 import hashlib
 import json
@@ -22,10 +22,12 @@ import tomllib
 import zipfile
 
 if __package__:
+    from .desktop_assets import output_lock, publish_file
     from . import build_media, desktop_assets, verify_mozjs_prebuilt as mozjs, verify_package
 else:
     import build_media
     import desktop_assets
+    from desktop_assets import output_lock, publish_file
     import verify_mozjs_prebuilt as mozjs
     import verify_package
 
@@ -204,15 +206,7 @@ def inspect_launch(root, system, arches, version, work):
 
 def archive_and_unpack(root, system, output, work):
     """Round-trip our own staged tree and compare the resulting file set and bytes."""
-    def files(directory):
-        found = {}
-        for path in directory.rglob("*"):
-            if path.is_symlink() or not (path.is_file() or path.is_dir()):
-                raise ValueError(f"Unexpected desktop package member {path.name}")
-            if path.is_file():
-                found[path.relative_to(directory)] = build_media.digest(path)
-        return found
-    original = files(root)
+    original = desktop_assets.package_files(root)
     if system == "windows":
         with zipfile.ZipFile(output, "x", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
             for path in sorted(original):
@@ -232,7 +226,7 @@ def archive_and_unpack(root, system, output, work):
         except (EOFError, gzip.BadGzipFile) as error:
             raise ValueError(f"Invalid macOS gzip archive: {error}") from error
     unpacked = work / root.name
-    if files(unpacked) != original:
+    if desktop_assets.package_files(unpacked) != original:
         raise ValueError("Archive differs from staged desktop")
     return unpacked
 
@@ -312,36 +306,6 @@ def signed_tree(source, root, system, version):
                 raise ValueError("Changed documentation after signing")
 
 
-@contextmanager
-def output_lock(out, purpose="output"):
-    """Serialize cooperating packagers targeting the same existing directory."""
-    directory = out.resolve(strict=True)
-    identity = directory.stat()
-    lock = directory.with_name(f".cavetto-desktop-{identity.st_dev:x}-{identity.st_ino:x}.lock")
-    # Keep the sidecar in place. Removing it can split the kernel lock across two files.
-    with lock.open("a+b") as guard:
-        try:
-            if os.name == "nt":
-                import msvcrt
-                guard.seek(0)
-                msvcrt.locking(guard.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as error:
-            raise OSError(f"Cannot lock desktop {purpose} directory: {out}") from error
-        yield
-
-
-def publish_file(source, destination):
-    # Windows rename fails on collision. On POSIX publish a complete file
-    # exclusively, leaving its staging name for TemporaryDirectory to remove.
-    if os.name == "nt":
-        source.rename(destination)
-    else:
-        os.link(source, destination)
-
-
 def package(system, out, verified_bundle, universal=False, signed_from=None, signer=None):
     if (signed_from is None) != (signer is None):
         raise ValueError("Signed packaging requires both a source and an independent publisher identity")
@@ -349,7 +313,12 @@ def package(system, out, verified_bundle, universal=False, signed_from=None, sig
         raise ValueError(f"A native {system} build host is required")
     if out.is_symlink() or (out.exists() and (not out.is_dir() or any(out.iterdir()))):
         raise ValueError("Choose an empty desktop output directory")
+    # Create only the resolved parent. A path containing ".." must not
+    # create a temporary nested directory inside the signed input.
+    out = out.resolve()
     desktop_assets.check_output(ROOT, ROLES, out)
+    if signed_from is not None:
+        desktop_assets.check_overlap(out, (signed_from,), "signed source directory")
     rust = subprocess.check_output(["rustc", "-vV"], text=True)
     host = next(line.removeprefix("host: ") for line in rust.splitlines() if line.startswith("host: "))
     arches = [arch for arch, triple in TRIPLES[system].items() if triple == host]
@@ -361,14 +330,10 @@ def package(system, out, verified_bundle, universal=False, signed_from=None, sig
         arches.append("x86_64")
     target = build_target() if signed_from is None else None
     if target is not None:
-        output = out.resolve()
         # Keep sibling destinations available, including a custom packages/ under target.
         roots = [target / "release", target / "mozjs-prebuilt"]
         roots.extend(target / TRIPLES[system][arch] / "release" for arch in arches)
-        for root in roots:
-            path = root.resolve()
-            if path.is_relative_to(output) or output.is_relative_to(path):
-                raise ValueError("Desktop output overlaps the build directory")
+        desktop_assets.check_overlap(out, roots, "build directory")
     version = tomllib.loads((ROOT / "crates/cavetto-dev-host/Cargo.toml").read_text("utf-8"))["package"]["version"]
     if target is not None:
         target.mkdir(parents=True, exist_ok=True)

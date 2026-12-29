@@ -1,4 +1,7 @@
-"""Foundation release inputs shared by the bundled desktops (FTR-PLT-001)."""
+"""Release assets and publication shared by the bundled desktops (FTR-PLT-001)."""
+from contextlib import contextmanager
+import hashlib
+import os
 from pathlib import Path
 import re
 import sys
@@ -56,19 +59,43 @@ def bundle_names(roles):
         yield role, script, script + ".manifest.json"
 
 
-def check_output(root, roles, out):
-    # On macOS the default volume is case-insensitive, even for a not-yet
-    # created output. WindowsPath already compares without case distinctions.
+def check_overlap(out, reserved, label):
+    # Even an output that does not yet exist can alias a build path on
+    # case-insensitive volumes. Keep independent sibling directories usable.
     def canonical(path):
         path = path.resolve()
         return Path(str(path).casefold()) if sys.platform in ("darwin", "win32") else path
 
     output = canonical(out)
-    for _, script, manifest in bundle_names(roles):
-        for name in (script, manifest):
-            asset = canonical(root / name)
-            if asset.is_relative_to(output) or output.is_relative_to(asset):
-                raise ValueError("Desktop output overlaps the Foundation build")
+    for path in reserved:
+        source = canonical(path)
+        if source.is_relative_to(output) or output.is_relative_to(source):
+            raise ValueError(f"Desktop output overlaps the {label}")
+
+
+def check_output(root, roles, out):
+    assets = (root / name for _, script, manifest in bundle_names(roles) for name in (script, manifest))
+    check_overlap(out, assets, "Foundation build")
+
+
+def package_files(directory):
+    """Record every packaged file and reject redirects or unexpected directories."""
+    files, folders = {}, set()
+    if directory.is_symlink() or not directory.is_dir():
+        raise ValueError("Missing or redirected desktop payload")
+    for path in directory.rglob("*"):
+        name = path.relative_to(directory)
+        if path.is_symlink() or not (path.is_file() or path.is_dir()):
+            raise ValueError(f"Unexpected desktop package member {name}")
+        if path.is_dir():
+            folders.add(name)
+        elif path.stat().st_nlink != 1:
+            raise ValueError(f"Linked desktop package member {name}")
+        else:
+            files[name] = digest(path)
+    if folders != {parent for name in files for parent in name.parents if parent != Path(".")}:
+        raise ValueError("Unexpected desktop package directory")
+    return files
 
 
 def release_assets(root, roles, verified_bundle):
@@ -92,6 +119,105 @@ def release_assets(root, roles, verified_bundle):
             if info.get(key) != expected:
                 raise ValueError(f"Invalid {key} in {manifest}")
         verify_modules(root, role, info.get("modules"), modules)
+    # A module may be shared by several roles. Reopen its canonical path
+    # once after all roles have been checked, even on a cache hit.
+    for name, original in modules.items():
+        if digest(release_input(root, name)) != original:
+            raise ValueError(f"Stale release module: {name}. Rebuild the desktop assets.")
     if any(p.resolve() != p or digest(p) != original for p, original in assets.items()):
         raise ValueError("Changed desktop release inputs")
     return assets
+
+
+@contextmanager
+def output_lock(out, purpose="output"):
+    """Serialize cooperating packagers targeting the same existing directory."""
+    directory = out.resolve(strict=True)
+    identity = directory.stat()
+    lock = directory.with_name(f".cavetto-desktop-{identity.st_dev:x}-{identity.st_ino:x}.lock")
+    # Keep the sidecar in place. Removing it can split the kernel lock across two files.
+    with lock.open("a+b") as guard:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                guard.seek(0)
+                msvcrt.locking(guard.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            raise OSError(f"Cannot lock desktop {purpose} directory: {out}") from error
+        yield
+
+
+def publish_file(source, destination):
+    # Windows rename fails on collision. On POSIX publish a complete file
+    # exclusively, leaving its staging name for TemporaryDirectory to remove.
+    if os.name == "nt":
+        source.rename(destination)
+    else:
+        os.link(source, destination)
+
+
+def publish_update(out, staged, files, manifest, allowed):
+    """Update an existing desktop release, publishing its checksums last.
+
+    Other builds may share the directory. Only replace members that still
+    match the previous receipt. Leave older unlisted packages intact.
+    """
+    receipt = out / manifest.name
+    prior = {}
+    if receipt.is_symlink():
+        raise ValueError("Redirected desktop checksums")
+    if receipt.exists():
+        if not receipt.is_file() or receipt.stat().st_size > 4096:
+            raise ValueError("Invalid desktop checksums")
+        raw = receipt.read_bytes()
+        for line in raw.decode("ascii").splitlines():
+            checksum, _, name = line.partition("  ")
+            if (not re.fullmatch("[0-9a-f]{64}", checksum) or not re.fullmatch(allowed, name)
+                    or name in prior):
+                raise ValueError("Unexpected desktop checksums")
+            prior[name] = checksum
+        if not prior:
+            raise ValueError("Empty desktop checksums")
+        prior[receipt.name] = hashlib.sha256(raw).hexdigest()
+
+    published = []
+    try:
+        for name in (*files, manifest.name):
+            source, target = staged / name, out / name
+            original = None
+            incoming, checksum = source.stat(), digest(source)
+            if target.is_symlink():
+                raise ValueError(f"Redirected desktop output: {name}")
+            if target.exists():
+                if not target.is_file():
+                    raise ValueError(f"Invalid desktop output: {name}")
+                previous = digest(target)
+                if previous == checksum:
+                    continue
+                if prior.get(name) != previous:
+                    raise ValueError(f"Changed or unrelated desktop output: {name}")
+                original = staged / (".old-" + name)
+                os.link(target, original)
+                if original.is_symlink() or digest(original) != previous or not original.samefile(target):
+                    raise ValueError(f"Desktop output changed while publishing: {name}")
+                source.replace(target)
+            else:
+                publish_file(source, target)
+            published.append((target, incoming, original, checksum))
+    except (OSError, ValueError) as error:
+        for target, incoming, original, checksum in reversed(published):
+            try:
+                current = target.lstat()
+                if (os.path.samestat(current, incoming) and current.st_size == incoming.st_size
+                        and current.st_mtime_ns == incoming.st_mtime_ns and digest(target) == checksum
+                        and os.path.samestat(incoming, target.lstat())):
+                    if original is None:
+                        target.unlink()
+                    else:
+                        original.replace(target)
+            except OSError as cleanup:
+                error.add_note(f"Could not restore desktop output {target}: {cleanup}")
+        raise
