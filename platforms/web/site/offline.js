@@ -29,11 +29,14 @@ self.addEventListener("install", event => {
 
 self.addEventListener("activate", event => {
   event.waitUntil((async () => {
-    const names = await caches.keys().catch(() => {
-      // Enumeration only serves cleanup. The new cache is already complete.
+    let names;
+    try {
+      names = await caches.keys();
+    } catch {
+      // Even accessing CacheStorage may throw. The new cache is already complete.
       console.warn("Cavetto could not list previous offline caches.");
-      return [];
-    });
+      names = [];
+    }
     for (const name of names) {
       if (/^cavetto-web-v1-[a-f0-9]{64}$/.test(name) && name !== CACHE) await discardCache(name);
     }

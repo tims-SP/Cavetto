@@ -55,9 +55,18 @@ export async function open(block) {
       await step(path.includes("rune") ? "compile" : "engine");
       return path;
     }},
-    fetch:async path => ({path, ok:true, text:() => "", json:() => ({
-      manifest:JSON.stringify({artifact_id:"shell:release"}), source:"",
-    })}),
+    fetch:async (path, {signal} = {}) => {
+      if (block === "engine-error") {
+        if (path.includes("spidermonkey")) throw Error("missing engine");
+        return new Promise((_, reject) => signal.addEventListener("abort", () => {
+          step("cancel-download");
+          reject(signal.reason);
+        }, {once:true}));
+      }
+      return {path, ok:true, text:() => "", json:() => ({
+        manifest:JSON.stringify({artifact_id:"shell:release"}), source:"",
+      })};
+    },
     Worker:class {
       postMessage({text}) {
         if (text === "feed") this.parsing = true;

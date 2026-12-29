@@ -55,9 +55,9 @@ export async function loadApprovedEntry(store, {id, version, publisher, digest:e
   if (!(buffer instanceof ArrayBuffer) || buffer.byteLength <= 64 || buffer.byteLength > limit) throw failed();
   const bytes = new Uint8Array(buffer);
   const worker = new Worker(new URL("./verify-app.js", import.meta.url), {type:"module"});
-  let timer, cancel;
+  let timer, cancel, entry;
   try {
-    const entry = await new Promise((resolve, reject) => {
+    entry = await new Promise((resolve, reject) => {
       cancel = () => reject(failed());
       signal.addEventListener("abort", cancel, {once:true});
       timer = setTimeout(cancel, 15000);
@@ -65,15 +65,15 @@ export async function loadApprovedEntry(store, {id, version, publisher, digest:e
       worker.onmessage = ({data}) => data ? resolve(data) : cancel();
       worker.postMessage({bytes, key, expected}, [bytes.buffer, key.buffer]);
     });
-    const {info} = entry;
-    if (info?.id !== id || info.version !== version || info.publisher !== publisher ||
-        info.digest !== expected || (await selection()).name !== name) throw failed();
-    return entry;
   } finally {
     clearTimeout(timer);
     signal.removeEventListener("abort", cancel);
     worker.terminate();
   }
+  const {info} = entry;
+  if (info?.id !== id || info.version !== version || info.publisher !== publisher ||
+      info.digest !== expected || (await selection()).name !== name) throw failed();
+  return entry;
 }
 
 // Importing this module in the host must never install a window message handler.

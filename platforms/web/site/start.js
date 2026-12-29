@@ -145,6 +145,11 @@ async function start() {
     fail("Open Cavetto directly on a secure site with browser isolation enabled. The host must serve COOP and COEP headers.");
     return;
   }
+  if (typeof Worker !== "function" || typeof AbortSignal.any !== "function" ||
+      typeof AbortSignal.timeout !== "function" || typeof signal.throwIfAborted !== "function") {
+    fail("Cavetto needs Web Workers and modern abort signals. Update your browser and try again.");
+    return;
+  }
   // Foundation can use IndexedDB on WebKit even when StorageManager is absent.
   if (!navigator.locks || (!navigator.storage?.getDirectory && !globalThis.indexedDB)) {
     fail("This browser needs Web Locks and private site storage. Allow site data and try again.");

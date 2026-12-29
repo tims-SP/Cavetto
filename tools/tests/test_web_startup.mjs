@@ -41,6 +41,7 @@ async function boot(options={}) {
   const identity={};
   const context=vm.createContext({
     console, HTMLElement:Element, navigator, window, AbortController, self:identity, top:identity,
+    Worker, AbortSignal, ...options.globals,
     isSecureContext:true, crossOriginIsolated:options.isolated ?? true, SharedArrayBuffer, indexedDB:options.indexedDB,
     WebAssembly:{compileStreaming(){}},location:{reload(){events.push("reload");}},
     document:{querySelector(selector){if(!elements.has(selector))elements.set(selector,new Element());return elements.get(selector);}},
@@ -80,6 +81,16 @@ for (const [backend, storage, indexedDB] of [
     assert.ok(state.released);
   });
 }
+
+test("missing worker or cancellation support fails before registration", async () => {
+  for (const globals of [{Worker:undefined}, {AbortSignal:{any:AbortSignal.any}}, {AbortSignal:{}}]) {
+    const state = await boot({globals});
+    assert.deepEqual(state.events, []);
+    assert.equal(state.released, false);
+    assert.match(state.elements.get("#status").textContent, /Update your browser/);
+    assert.equal(state.elements.get("#retry").attrs.has("hidden"), false);
+  }
+});
 
 for (const [missing, options] of [
   ["both storage backends", {navigator: {storage: {}}}],

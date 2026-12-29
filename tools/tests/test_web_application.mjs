@@ -139,6 +139,16 @@ test("first-frame timeout offers retry while closing the accepted workspace", as
   assert.deepEqual(page.calls.slice(-2), ["close", "release"]);
 });
 
+test("engine failure retires the pending Rune download before the workspace lock is released", async () => {
+  const page = await open("engine-error");
+  assert.deepEqual(page.calls, ["cancel-download", "release"]);
+  assert.equal(page.get("#retry").hidden, false);
+  page.timeout();
+  await setImmediate();
+  assert.equal(page.count("init"), 0);
+  assert.equal(page.count("cancel-download"), 1);
+});
+
 for (const reason of ["timeout", "pagehide"]) {
   test(`a stalled SpiderMonkey download releases the site on ${reason} and remains shared`, async () => {
     const page = await open("engine");

@@ -316,9 +316,13 @@ const resources = {
  * @param {(pending:Promise<void>) => void} retain
  */
 export async function launch(warn, fail, page, retain) {
-  const loading = AbortSignal.any([page, AbortSignal.timeout(60000)]);
+  const preparation = new AbortController();
+  const loading = AbortSignal.any([page, preparation.signal, AbortSignal.timeout(60000)]);
   const host = WebAssembly.compileStreaming(asset("/pkg/cavetto_rune_web_host_bg.wasm", loading));
-  const [module] = await Promise.all([host, prepareEngine(loading)]);
+  const [module] = await Promise.all([host, prepareEngine(loading)]).catch(error => {
+    preparation.abort();
+    throw error;
+  });
   page.throwIfAborted();
   await init({module_or_path:module});
   page.throwIfAborted();

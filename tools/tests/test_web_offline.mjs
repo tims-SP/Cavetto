@@ -59,11 +59,14 @@ test("a busy old cache cannot strand another release or block the installed work
 });
 
 test("cleanup enumeration failure still lets the installed worker claim clients", async () => {
-  let claims = 0;
-  await dispatchOffline("activate", {
-    async keys() { throw new Error("list unavailable"); },
-  }, async () => { claims++; });
-  assert.equal(claims, 1);
+  for (const caches of [undefined,
+    {keys() { throw new Error("access denied"); }},
+    {async keys() { throw new Error("list unavailable"); }},
+  ]) {
+    let claims = 0;
+    await dispatchOffline("activate", caches, async () => { claims++; });
+    assert.equal(claims, 1);
+  }
 });
 
 function requestAsset(listeners, path = "/", mode = "navigate") {
