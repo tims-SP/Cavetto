@@ -22,6 +22,16 @@ const BOARD: &str = "board.json";
 const BOARD_BYTES: u64 = board_documents::LIMIT as u64;
 const MAX_ENTRIES: usize = 4096;
 
+fn save_checkpoint(path: &Path, value: &impl Serialize) -> std::io::Result<()> {
+    let before = storage::read_index(path, PROGRESS_BYTES)?;
+    storage::write_private_checked(path, &serde_json::to_vec(value)?, || {
+        if storage::read_index(path, PROGRESS_BYTES)? != before {
+            return Err(std::io::ErrorKind::AlreadyExists.into());
+        }
+        Ok(())
+    })
+}
+
 // A checkpoint or resource lease can only address one article.
 pub(super) fn article_index(articles: &[Article], id: &str) -> Option<usize> {
     let mut hits = articles.iter().enumerate().filter(|(_, a)| a.id == id);
@@ -60,10 +70,7 @@ impl super::Workspace {
         let Some(path) = self.title_path() else {
             return;
         };
-        if let Ok(bytes) = serde_json::to_vec(id) {
-            let _ = storage::check_index(&path, PROGRESS_BYTES)
-                .and_then(|_| storage::write_private(&path, &bytes));
-        }
+        let _ = save_checkpoint(&path, id);
     }
 }
 
@@ -105,9 +112,7 @@ impl Position {
     }
 
     pub(super) fn save(&self, dir: &Path, session: bool) -> std::io::Result<()> {
-        let path = dir.join(progress_name(session));
-        storage::check_index(&path, PROGRESS_BYTES)?;
-        storage::write_private(&path, &serde_json::to_vec(self)?)
+        save_checkpoint(&dir.join(progress_name(session)), self)
     }
 }
 
@@ -230,6 +235,25 @@ impl BoardState {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn a_checkpoint_cannot_overwrite_an_intervening_save() {
+        struct Updated<'a>(&'a Path);
+        impl Serialize for Updated<'_> {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                fs::write(self.0, b"new").unwrap();
+                s.serialize_str("old")
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(progress_name(false));
+        for _ in 0..2 {
+            let err = save_checkpoint(&path, &Updated(&path)).unwrap_err();
+            assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+            assert_eq!(fs::read(&path).unwrap(), b"new");
+            save_checkpoint(&path, &"retry").unwrap();
+        }
+    }
 
     #[test]
     fn malformed_oversized_and_linked_boards_are_not_writable() {
