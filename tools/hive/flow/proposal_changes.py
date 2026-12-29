@@ -1,13 +1,12 @@
 """Compare implementation inputs in two pinned registries without importing the older one."""
 import ast
 import re
-import subprocess
 
 from graph import identity
-from proposals import blob_sizes
 
 
 REGISTRY = 'tools/hive/flow/proposal_scopes.py'
+REGISTRY_BYTES = 128 * 1024
 
 
 def literal(node):
@@ -98,21 +97,18 @@ def inputs(source):
     return owners, {key: (goal, callers.get(key)) for key, goal in goals.items()}
 
 
-def changed_inputs(repo, since, revision, groups, *, visited=False, parse_registry=None):
+def changed_inputs(old, new, groups, *, visited=False, parse_registry=None):
     """Compare registered inputs and account for changes in topic availability."""
-    def read(commit):
-        if blob_sizes(commit, {REGISTRY})[REGISTRY] > 128 * 1024:
-            raise ValueError('oversized registry')
-        data = subprocess.check_output(['git', 'cat-file', 'blob', commit + ':' + REGISTRY], cwd=repo)
+    def parse(data):
         source = data.decode('utf-8')
         if any(re.search(r'coding[:=]', line) for line in source.splitlines()[:2]):
             raise ValueError('explicit registry encoding')
         return (inputs if parse_registry is None else parse_registry)(source)
 
     try:
-        previous, before = read(since)
-        current, after = read(revision)
-    except (KeyError, ValueError, SyntaxError, RecursionError, OSError, subprocess.CalledProcessError):
+        previous, before = parse(old)
+        current, after = parse(new)
+    except (KeyError, ValueError, SyntaxError, RecursionError):
         return set(groups)
     if any(key not in current or current[key][0] != group[0] for key, group in groups.items()):
         return set(groups)

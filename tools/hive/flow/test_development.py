@@ -61,6 +61,27 @@ class RegisteredSources(TestCase):
             with patch.object(dev, 'git', side_effect=[old, bad]), self.assertRaises(Halt):
                 dev.changed(compared, new, rows, old, visited=True)
 
+    def test_unreadable_registry_replans_all_groups_and_checks_both_sizes_before_bodies(self):
+        old, new = 'a'*40, 'b'*40
+        groups = {'one': ('A', 'first', ('a.ts',)), 'two': ('B', 'other', ('b.ts',))}
+        first = old.encode() + b' blob 1\n'
+        second = new.encode() + b' blob 1\n'
+        sizes = first + second
+        for modes, replies in (
+                ('000000 100644', []), ('100644 120000', []),
+                ('100644 100755', [first + second.replace(b'1\n', b'131073\n')]),
+                ('100644 100644', [first + second.replace(b'blob', b'tree')]),
+                ('100644 100644', [second + first]), ('100644 100644', [first]),
+                ('100644 100644', [sizes + b'extra']), ('100644 100644', [OSError()]),
+                ('100644 100644', [sizes, first + b'x\n' + second + b'y']),
+                ('100644 100644', [sizes, subprocess.CalledProcessError(1, 'git')])):
+            raw = f':{modes} {old} {new} M\0{dev.proposal_changes.REGISTRY}\0'
+            with self.subTest(modes=modes, replies=replies), patch.object(dev, 'git', side_effect=[old, raw]), \
+                    patch.object(subprocess, 'check_output', side_effect=replies) as read:
+                self.assertEqual(dev.changed(groups, new, [], old), groups)
+                commands = [c.args[0][2] for c in read.call_args_list]
+                self.assertEqual(commands, ['--batch-check', '--batch'][:len(replies)])
+
     def test_every_production_unit_fits_without_splitting_files_or_sharing_ownership(self):
         owners = {}
         keys = set()
@@ -163,6 +184,9 @@ class ImplementationTests(TestCase):
                         first + second.replace(b'blob', b'tree')):
             with patch('development.subprocess.check_output', return_value=payload), self.assertRaises(Halt):
                 dev.read_blobs(hashes)
+        sizes = oid + b' blob 3\n' + other + b' blob 0\n'
+        with patch.object(subprocess, 'check_output', side_effect=[sizes, first + second]), self.assertRaises(Halt):
+            dev.read_blobs(hashes, limit=4)
         with patch('development.subprocess.check_output', return_value=first + second):
             self.assertEqual(list(dev.read_blobs(hashes).values()), [b'a\nb\n', b''])
 
@@ -439,6 +463,7 @@ CALLERS = {'list': (*SOURCES,)}
                 (source.replace("ANCHOR = 'function read('", "ANCHOR = UNKNOWN"), {'list','keep'}),
                 (source.replace("('A','list'", "('B','list'"), {'list','keep'}),
                 (source.replace("'list': (*SOURCES,)", "'list': (), 'list': ()"), {'list','keep'}),
+                ('# coding: utf-8\n'+source, {'list','keep'}),
                 (source + '#'*131072, {'list','keep'})):
             with self.subTest(previous=old[:60]):
                 prior = update(old)
@@ -568,10 +593,16 @@ CALLERS = {'list': (*SOURCES,)}
         registry.write_text(updated)
         self.git('commit', '-qam', 'change only the list goal')
         head = self.git('rev-parse', 'HEAD')
-        with patch.object(dev.proposal_changes, 'inputs', wraps=dev.proposal_changes.inputs) as parse:
+        pair = b''.join(self.git('rev-parse', rev + ':' + dev.proposal_changes.REGISTRY).encode() + b'\n'
+                        for rev in (head + '~', head))
+        with patch.object(dev.proposal_changes, 'inputs', wraps=dev.proposal_changes.inputs) as parse, \
+                patch.object(subprocess, 'check_output', wraps=subprocess.check_output) as git:
             for name in ('first', 'again'):
                 self.assertEqual(dev.plan(name, head, [], prior=history).cases, ['list'])
             self.assertEqual([call.args[0] for call in parse.call_args_list], [original, updated] * 2)
+        reads = [(c.args[0][2], c.kwargs.get('input')) for c in git.call_args_list
+                 if c.args[0][:2] == ['git', 'cat-file']]
+        self.assertEqual(reads, [('--batch-check', pair), ('--batch', pair)] * 4)
 
     def test_history_keeps_changes_since_each_visit_and_freezes_only_the_selected_names(self):
         from test_development_summary import inbox

@@ -106,6 +106,18 @@ def comparison(since, revision):
     return delta
 
 
+def comparison_index(delta, paths):
+    """Bind each regular side of the selected paths to its exact diff object."""
+    index = {}
+    for path in paths:
+        old_mode, new_mode, old_id, new_id = delta[path]
+        if old_mode in ('100644', '100755'):
+            index[0, path] = old_id.encode('ascii')
+        if new_mode in ('100644', '100755'):
+            index[1, path] = new_id.encode('ascii')
+    return index
+
+
 def changed(groups, revision, rows, since, *, visited=False, parse_registry=None):
     """Filter work by registered inputs only. Prior results never carry over."""
     if since is None:
@@ -116,9 +128,17 @@ def changed(groups, revision, rows, since, *, visited=False, parse_registry=None
     if not groups:
         return groups
     registry = set()
-    if proposal_changes.REGISTRY in paths:
-        registry = proposal_changes.changed_inputs(N, since, revision, groups, visited=visited,
-                                                   parse_registry=parse_registry)
+    path = proposal_changes.REGISTRY
+    if path in paths:
+        index = comparison_index(delta, (path,))
+        if len(index) != 2:
+            return groups
+        try:
+            pair = read_blobs(index, limit=proposal_changes.REGISTRY_BYTES)
+        except (OSError, ValueError):
+            return groups
+        registry = proposal_changes.changed_inputs(pair[0, path], pair[1, path], groups,
+                                                   visited=visited, parse_registry=parse_registry)
         if registry == groups.keys():
             return groups
     prior, revised = rows, set()
@@ -135,13 +155,7 @@ def changed(groups, revision, rows, since, *, visited=False, parse_registry=None
     before = linked_contracts(since, groups) if specs else {}
     after = linked_contracts(revision, groups) if specs else {}
     neighbors = {k for k in groups if any(p in paths for p, _ in CALLERS.get(k, ()))}
-    index = {}
-    for path in caller_paths(neighbors) & paths:
-        old_mode, new_mode, old_id, new_id = delta[path]
-        if old_mode in ('100644', '100755'):
-            index[0, path] = old_id.encode('ascii')
-        if new_mode in ('100644', '100755'):
-            index[1, path] = new_id.encode('ascii')
+    index = comparison_index(delta, caller_paths(neighbors) & paths)
     callers = {key: data.decode('utf-8') for key, data in read_blobs(index).items()}
 
     def affected(key, group):
@@ -241,28 +255,44 @@ def resolve(p):
         raise Halt('implementation scope or baseline changed')
 
 
-def read_blobs(index):
-    """Read the selected Git objects together and check every frame before use."""
+def read_blobs(index, *, limit=None):
+    """Read pinned blobs together. For bounded inputs check all sizes before reading any body."""
     if not index:
         return {}
     request = b''.join(oid + b'\n' for oid in index.values())
-    try:
-        response = io.BytesIO(subprocess.check_output(
-            ['git', 'cat-file', '--batch'], input=request, cwd=N, stderr=subprocess.DEVNULL))
-    except subprocess.CalledProcessError as exc:
-        raise Halt('cannot read implementation blobs') from exc
+
+    def batch(mode):
+        try:
+            return io.BytesIO(subprocess.check_output(
+                ['git', 'cat-file', mode], input=request, cwd=N, stderr=subprocess.DEVNULL))
+        except subprocess.CalledProcessError as exc:
+            raise Halt('cannot read implementation blobs') from exc
+
+    def size(response, oid):
+        line = response.readline()
+        header = line.split()
+        if (not line.endswith(b'\n') or len(header) != 3
+                or header[:2] != [oid, b'blob'] or not header[2].isdigit()):
+            raise Halt('unexpected implementation blob')
+        return int(header[2])
+
+    if limit is not None:
+        headers = batch('--batch-check')
+        sizes = {path: size(headers, oid) for path, oid in index.items()}
+        if headers.read(1) or max(sizes.values()) > limit:
+            raise Halt('invalid or oversized implementation blob')
+    response = batch('--batch')
     contents = {}
     for path, oid in index.items():
-        header = response.readline().split()
-        if len(header) != 3 or header[:2] != [oid, b'blob'] or not header[2].isdigit():
-            raise Halt('unexpected implementation blob')
-        contents[path] = response.read(int(header[2]))
+        length = size(response, oid)
+        if limit is not None and length != sizes[path]:
+            raise Halt('implementation blob size changed')
+        contents[path] = response.read(length)
         if response.read(1) != b'\n':
             raise Halt('truncated implementation blob')
     if response.read(1):
         raise Halt('unexpected trailing implementation data')
     return contents
-
 
 def linked_contracts(revision, groups):
     """Only current specification lines that link directly to a unit's production files."""
