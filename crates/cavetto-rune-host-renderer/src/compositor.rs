@@ -113,7 +113,27 @@ impl RuneView {
     /// A raw offscreen Runtime has no compositor and reports omitted filters.
     pub fn application(mut self, spec: AppSpec<Self>) -> App<Self> {
         self.filters.attached = true;
-        spec.with_state(self).compositor(Painter::default())
+        let app = spec.with_state(self).compositor(Painter::default());
+        // Desktop combines this guard with its window shortcut handler.
+        #[cfg(target_family = "wasm")]
+        let app = app.on_key_capture(|view, _, tx| view.capture_recovery_key(tx));
+        app
+    }
+
+    // Declining capture still lets Rune move focus, type-select a menu item
+    // or scroll a viewport before we present the recovered layout.
+    #[cfg(any(
+        target_family = "wasm",
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "windows"
+    ))]
+    pub(super) fn capture_recovery_key(&self, tx: &mut rune::Tx) -> bool {
+        if !self.input_blocked() {
+            return false;
+        }
+        tx.live_only();
+        true
     }
 }
 
