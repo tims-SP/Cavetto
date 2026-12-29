@@ -928,6 +928,46 @@ test("a packet after audio loss cannot refill the old graph before the next anim
   assert.equal(h.caption, String(1.1 * us));
 });
 
+test("one detached audio node cannot strand the other sources or stop silent playback", async t => {
+  const sources = [], stopped = [], disconnected = [];
+  let closed = 0;
+  const detached = () => { throw Error("output detached"); };
+  const device = {
+    state:"running", currentTime:0, async close() { closed++; },
+    createAnalyser:() => ({connect() {}, disconnect:detached, getFloatTimeDomainData() {}}),
+    createBuffer:(_, length, rate) => ({duration:length / rate, getChannelData:() => new Float32Array(length)}),
+    createBufferSource() {
+      const index = sources.length;
+      const item = {
+        connect() {}, start() {},
+        stop() { stopped.push(index); if (index === 1) detached(); },
+        disconnect() { disconnected.push(index); if (index !== 2) detached(); },
+      };
+      sources.push(item);
+      return item;
+    },
+  };
+  const h = setup(t, "static", device);
+  await h.play();
+  const sound = [0, 125000, 250000].map(pts => ({type:"audio", pts, bytes:new Float32Array(2 * 6000).buffer}));
+  h.post({type:"ready", duration:8 * us, audio:true});
+  h.post({type:"batch", packets:[{...picture(0, 31), end:5 * us}, ...sound]});
+  h.tick(0);
+  sources[0].onended();
+  device.state = "interrupted";
+  h.tick(.2);
+  assert.deepEqual(stopped, [1, 2]);
+  assert.deepEqual(disconnected, [0, 1, 2]);
+  assert.equal(h.player.state.audio_missing, true);
+  h.player.seek(3);
+  h.post({type:"batch", epoch:2, packets:[picture(3 * us, 32)]});
+  h.tick(.4);
+  assert.deepEqual(h.paints, [31, 32]);
+  assert.equal(h.player.take().position, 3);
+  h.player.stop();
+  assert.equal(closed, 1);
+});
+
 test("a failed close message cannot strand the decoder or block a new movie", async t => {
   const h = setup(t, "static");
   await h.play();

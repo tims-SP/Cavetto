@@ -8,6 +8,10 @@ const SOUND_LIMIT = 2 << 20;
 const failure = "Cannot decode this video. Check the file and supported codecs.";
 const engineError = "Could not start the built-in video decoder. Repair the Web package.";
 
+function disconnect(node) {
+  try { node?.disconnect(); } catch { /* The output may already be gone. */ }
+}
+
 export function staticAvailable() {
   return typeof Worker === "function" && typeof WebAssembly.compileStreaming === "function";
 }
@@ -17,7 +21,7 @@ export function staticDecoder(canvas, sink) {
   const worker = new Worker(new URL("./cavetto-video-worker.js", import.meta.url), {type:"module"});
   let audio, meter, levels, cancelResume;
   function releaseAudio() {
-    meter?.disconnect();
+    disconnect(meter);
     void audio?.close().catch(() => { /* already closed */ });
     audio = meter = levels = null;
   }
@@ -28,8 +32,7 @@ export function staticDecoder(canvas, sink) {
     levels = new Float32Array(meter.fftSize);
     meter.connect(audio.destination);
   } catch {
-    // A device without audio output can still present all video frames.
-    // The source declares whether the missing output matters for this clip.
+    // Keep playing video even when the device has no sound.
     releaseAudio();
   }
 
@@ -60,8 +63,8 @@ export function staticDecoder(canvas, sink) {
   function silence() {
     for (const item of scheduled) {
       item.onended = null;
-      item.stop();
-      item.disconnect();
+      try { item.stop(); } catch { /* Still disconnect every source. */ }
+      disconnect(item);
     }
     scheduled.clear();
     sound.length = soundBytes = soundUntil = 0;
@@ -104,11 +107,10 @@ export function staticDecoder(canvas, sink) {
     const item = audio.createBufferSource();
     item.buffer = buffer;
     item.connect(meter);
-    const release = () => {
-      item.disconnect();
+    item.onended = () => {
       scheduled.delete(item);
+      disconnect(item);
     };
-    item.onended = release;
     item.start(Math.max(at, audio.currentTime), elapsed);
     scheduled.add(item);
     soundUntil = Math.max(soundUntil, at + buffer.duration);
