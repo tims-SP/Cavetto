@@ -3425,8 +3425,9 @@ export async function foundation(boot, open, wake, validate, resources, localFil
           manifests[0] = manifest;
           if (builtinBundles) builtinBundles[0] = bundle;
           currentShell = nextShell;
-          // A failed layout change must leave the current Shell's review intact.
+          // Only after handoff, cancel reviews and refresh Apps for its new trusted Shell.
           boardEditing?.cancel();
+          if (builtinAccess && section === "apps") catalogChanged = true;
           builtinAccess?.cancel();
           previous.close();
         }

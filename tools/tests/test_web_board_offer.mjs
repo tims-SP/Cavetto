@@ -103,9 +103,62 @@ async function checkShellRejection(status) {
     const text = ops.find(([op, parent]) => op === "insert" && parent === label)[2];
     assert.deepEqual(ops.findLast(([op, id]) => op === "text" && id === text),
       ["text", text, "Source changed or missing. Reopen the article in Reader."]);
+    await checkAppsRemount(host);
   } finally {
     rmSync(folder, {recursive:true, force:true});
   }
+}
+
+// The candidate does not own Apps while its layout is being validated.
+// A saved grant for an older Files release must become revocable after handoff.
+async function checkAppsRemount(base) {
+  const prior = {initial:{}, nodes:1, close() {}};
+  const seen = [];
+  let fail = true, wakes = 0, saved = 0;
+  const receive = value => {
+    seen.push(value.workspace.access.links.find(link => link.capability === "save"));
+    return {revision:1, nodes:1, batches:[]};
+  };
+  const host = {
+    ...base, section:"apps", workspace:true, VALID_SKINS:new Set(["columns","rows"]),
+    vms:[prior], profile:"release", resources:{}, boot:{}, theme:"dark", prefsError:false,
+    packageReview:null, activity:() => [], builtinBundles:[], currentShell:"shell",
+    loadShellBundle:async () => ({manifest:"{}"}), validate() {}, hasButton:() => true,
+    open:async () => ({initial:{batches:[]}, close() {}, dispatch:({message}) => receive(message.value)}),
+    state:(_, value) => receive(value),
+    library:{async store(key) {
+      assert.equal(key, "shell.json");
+      if (fail) throw Error("Storage full");
+      saved++;
+    }},
+    boardSharingChanged:false, filesPreviewChanged:false, epubImport:null, pollBookScan:() => false,
+    opmlTask:null, catalogChanged:false, playbackChanged:false, feedTask:null,
+  };
+  const releases = {...identities, "file-manager":{...identities["file-manager"], digest:last}};
+  host.builtinAccess = new BuiltinAccess({read:async () => structuredClone(policy)},
+    () => ({trusted:true, scope:host.section, actors:{...actors, shell:host.vms[0]}, identities:releases}),
+    () => wakes++);
+  await host.builtinAccess.initialize();
+  vm.runInNewContext(functions("async function publish(layout", "function cancel(") +
+    functions("function projection(mounted", "function homePayload(") +
+    functions("async function poll()", "async function loadShellBundle("), host);
+  await host.builtinAccess.review("save", prior);
+  wakes = 0;
+  await assert.rejects(host.publish("rows"), /Storage full/);
+  assert.equal(host.vms[0], prior);
+  assert.ok(host.builtinAccess.projection(prior).links.find(link => link.capability === "save").confirming);
+  assert.equal(await host.poll(), null);
+  assert.equal(wakes, 0);
+  fail = false;
+  await host.publish("rows");
+  assert.equal(seen.at(-1).revokeSaved, false);
+  assert.equal(wakes, 1);
+  assert.ok(await host.poll(), "the new Apps owner needs its own connection projection");
+  assert.equal(seen.at(-1).allowed, false);
+  assert.equal(seen.at(-1).revokeSaved, true);
+  assert.equal(await host.poll(), null);
+  assert.equal(wakes, 1);
+  assert.equal(saved, 1);
 }
 
 async function save(id) {
