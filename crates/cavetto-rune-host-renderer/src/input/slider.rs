@@ -95,7 +95,13 @@ fn grid(p: SliderProps, scale: f64, value: f64) -> Option<(i128, i128, i128, f64
     let (min, step) = (units(p.min)?, units(p.step)?);
     let scaled = value * scale;
     if scaled.abs() <= MAX_SAFE_INTEGER {
-        let base = scaled.floor();
+        // Binary scaling can underflow a tiny negative input to -0.
+        // Keep it below the midpoint when zero bisects two ticks.
+        let base = if scaled == 0. && value < 0. {
+            -1.
+        } else {
+            scaled.floor()
+        };
         Some((min, step, base as i128, scaled - base))
     } else {
         Some((min, step, units(value)?, 0.))

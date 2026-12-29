@@ -1194,6 +1194,22 @@ fn slider_assistive_values_keep_the_decimal_origin_across_a_wide_range() {
 }
 
 #[test]
+fn slider_distinguishes_tiny_negative_input_from_the_zero_midpoint() {
+    use rune::a11y::{Action, ActionData};
+    let half = 2_f64.powi(117);
+    for (input, expected) in [(-3e-308, -half), (0., half), (3e-308, half)] {
+        let (mut rt, sink) = slider_in_range(-half, 2_f64.powi(171), 1., 2. * half, false);
+        assert!(rt.accessibility_action(
+            &node_key(1, 4),
+            Action::SetValue,
+            Some(ActionData::NumericValue(input)),
+        ));
+        rt.frame(1. / 60.);
+        changed_number(&sink, expected);
+    }
+}
+
+#[test]
 fn slider_preserves_wide_integer_ticks_and_the_short_final_interval() {
     for (value, step, command, expected) in [
         (1., 1., Key::Right, 2.),
