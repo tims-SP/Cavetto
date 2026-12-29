@@ -213,6 +213,8 @@ PUBLISH = (FRAME, 'fn publish_ui_host_state(')
 APP_START = (APP+'app.tsx', 'export function start<T>(')
 BOARD = APP+'staging-board.tsx'
 EDITOR = APP+'board-article-editor.tsx'
+BUILTIN_ACCESS = WEB+'cavetto-builtin-access.js'
+FEEDS = 'crates/cavetto-host-feeds/src/lib.rs'
 VIDEO_HOST = ((FOUNDATION, 'async function applyVideos('), (FOUNDATION, 'async function consumePlayback('),
               (FOUNDATION, 'async function videoPayload('))
 PLAYER = (WEB+'cavetto-video.js', 'export function createBrowserPlayer(')
@@ -260,13 +262,17 @@ CALLERS = {
     'reader.files': ((SITE_APP, 'function parseReader('), (BUNDLED+'feed.rs', 'fn poll_feed('),
                      (FOUNDATION, 'async function validateOpml('), (FOUNDATION, 'async function applyOpml('),
                      (BUNDLED+'feed/opml.rs', 'fn confirm('),
-                     ('crates/cavetto-host-feeds/src/lib.rs', 'fn inspect(bytes: &[u8], cache:')),
+                     (FEEDS, 'fn inspect(bytes: &[u8], cache:'), (FEEDS, 'fn read_data('),
+                     (FEEDS, 'fn foundation_channel('), (FOUNDATION, 'async function checkedArticles(')),
     'library.reading': ((BUNDLED_APP, 'fn read_progress('), (SHELL, 'fn publish_reader(')),
     'recovery.transfer': ((BUNDLED_APP, 'fn saving('), (BUNDLED_APP, 'fn poll_save('),
                           (SHELL, 'fn open_section('), ('crates/cavetto-core/src/tasks.rs', 'fn resume_watch(')),
     'board.articles': (APP_START, (BOARD, 'const articleEdit = () => {'), (BOARD, 'const editKey = () => {'),
                        (BOARD, ('<Show when={editKey()} keyed>', '</Show>')), (BOARD, 'function beforeBoardAction('),
-                       (BOARD, 'function currentBinding('), (BOARD, 'function selectedAction(')),
+                       (BOARD, 'function currentBinding('), (BOARD, 'function selectedAction('),
+                       (FOUNDATION, ('if (action?.action === "board_open_edit" || action?.action === "board_save_edit") {', '}')),
+                       (BUILTIN_ACCESS, 'async open(request) {'), (BUILTIN_ACCESS, 'claimSave(request) {'),
+                       (BUILTIN_ACCESS, 'rejectSave(request) {')),
     'board.workspace': (APP_START, (EDITOR, 'function open()'), (EDITOR, 'function save()'), (EDITOR, 'function close()')),
     'ui.inputs': ((RUNE+'input/slider.rs', ''), SLIDER_PROPS, HAS_CONTENT),
     'ui.choices': ((RUNE+'input/command.rs', 'fn keyboard('), (UI+'base.tsx', 'function Button('),
@@ -326,7 +332,8 @@ CALLERS = {
                             (DESKTOP+'sm_host/lifecycle.rs', 'fn window_focus_changed(')),
     'recovery.storage': ((BUNDLED+'lib.rs', 'fn cleanup_storage('), (BUNDLED+'lib.rs', 'pub fn close(')),
     'lifecycle.desktop': (*INPUT_ROUTES, (BUNDLED+'paused.rs', 'fn pause_provider('), (BUNDLED_APP, 'pub fn dispatch(')),
-    'storage.grants': ((FOUNDATION, 'if (action?.action === "provider_access"'), (FOUNDATION, 'function editingSource(')),
+    'storage.grants': ((FOUNDATION, 'if (action?.action === "provider_access"'), (FOUNDATION, 'function editingSource('),
+                       (EDITOR, 'function ArticleDraft(')),
     'board.native': ((BUNDLED+'lib.rs', 'fn board_provider_payload('),),
     'files.manager': ((FOUNDATION, 'function startFilesPreview('), (FOUNDATION, 'function bindFilesRead(')),
     'files.remote': ((FOUNDATION, 'function startSave('), (FOUNDATION, 'function observe('),
