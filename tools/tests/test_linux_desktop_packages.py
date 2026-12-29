@@ -392,6 +392,16 @@ class LinuxDesktopPackageTests(unittest.TestCase):
             desktop.append_notices(guide)
         self.assertEqual(desktop.read_notices(guide), originals)
         data = guide.read_bytes()
+        read = Path.read_bytes
+
+        def replaced(path):
+            content = read(path)
+            if path == guide:
+                guide.write_bytes(b"replacement")
+            return content
+
+        with patch.object(Path, "read_bytes", replaced):
+            self.assertEqual(desktop.deb_documents(guide)["README"], data)
         for altered in (data[:-8], data + data, data.replace(b"MIT No Attribution", b""),
                         data.replace(b"tools/build_media.py", b""), data.replace(b"FFmpeg.LICENSE", b"else")):
             guide.write_bytes(altered)
@@ -747,8 +757,9 @@ class LinuxDesktopPackageTests(unittest.TestCase):
                 (root / "cavetto").write_bytes(b"replacement")
                 (root / desktop.installer.SUMS).write_text(desktop.sums(root, desktop.installer.PAYLOAD))
             archive(root, destination, epoch)
-            if fault == "between":
-                (root / "cavetto").write_bytes(b"replacement")
+            if fault.startswith("between "):
+                path = root / fault.removeprefix("between ")
+                path.write_bytes(b"replacement" + path.read_bytes())
 
         def inspect(path, *args, **kwargs):
             result = check(path, *args, **kwargs)
@@ -760,6 +771,12 @@ class LinuxDesktopPackageTests(unittest.TestCase):
             copy(source, target, *args, **kwargs)
             if fault == "during copy" and target.name == "cavetto":
                 target.write_bytes(b"unverified Debian binary")
+
+        def dependencies(work, executable):
+            if fault.startswith("staged "):
+                member, = (work / "package").rglob(fault.removeprefix("staged "))
+                member.write_bytes(b"changed after validation")
+            return "libc6"
 
         @contextmanager
         def publishing(out):
@@ -778,11 +795,14 @@ class LinuxDesktopPackageTests(unittest.TestCase):
         with (patch.object(desktop, "ROOT", self.root), patch.dict(os.environ, SOURCE_DATE_EPOCH="10"),
               patch.object(desktop, "media_sources", return_value={}), patch.object(desktop, "stage", stage),
               patch.object(desktop, "verify_inputs", return_value={}),
-              patch.object(desktop, "verify_binary"), patch.object(desktop, "deb_dependencies", return_value="libc6"),
+              patch.object(desktop, "verify_binary"), patch.object(desktop, "deb_dependencies", dependencies),
               patch.object(desktop, "run", command), patch.object(desktop, "copy", copying),
               patch.object(desktop, "write_archive", pack), patch.object(desktop, "check_archive", inspect),
               patch.object(desktop.desktop_assets, "output_lock", publishing)):
-            for n, fault in enumerate(("none", "portable", "between", "during copy", "after check",
+            for n, fault in enumerate(("none", "portable", "during copy", "after check",
+                                       "between cavetto", "between README.txt", "between cavetto.desktop.in",
+                                       "staged bin/cavetto", "staged *.svg", "staged *.desktop",
+                                       "staged README", "staged copyright", "staged FFmpeg.LICENSE.txt",
                                        "lock *.deb", "lock *.tar.gz", "lock SHA256SUMS")):
                 out = self.root / str(n)
                 old = self.file(out / "old.deb", b"previous")
@@ -791,9 +811,13 @@ class LinuxDesktopPackageTests(unittest.TestCase):
                     self.assertEqual(len(packages.checksums(out)), 2)
                     continue
                 with self.subTest(fault=fault):
-                    with self.assertRaises(ValueError):
+                    with self.assertRaises(ValueError) as error:
                         desktop._assemble(out, fault not in ("portable", "after check", "lock *.tar.gz"),
                                           None, "x86_64", binary, media={}, assets={})
+                    if fault.startswith("staged "):
+                        self.assertIn("Debian package differs", str(error.exception))
+                    if fault.startswith("between "):
+                        self.assertIn("Changed Debian input", str(error.exception))
                     self.assertEqual(list(out.iterdir()), [old])
                     self.assertEqual(old.read_bytes(), b"previous")
 

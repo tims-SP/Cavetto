@@ -70,6 +70,26 @@ class DesktopReleaseTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify.verify_desktop_dir(self.root, "windows", ["x86_64"])
 
+    def test_signed_members_require_exact_spelling_even_on_windows(self):
+        from pathlib import PureWindowsPath
+        from tools import desktop_release as desktop
+        from unittest.mock import patch
+
+        # Use Windows comparison for relative names while enumerating real local files.
+        class Input(type(Path())):
+            def relative_to(self, *args, **kwargs):
+                return PureWindowsPath(super().relative_to(*args, **kwargs))
+
+        for name in ("Cavetto.exe", *self.windows_notices):
+            source = Input(self.root / name)
+            source.mkdir()
+            for member in ("Cavetto.exe", *self.windows_notices):
+                (source / (member.swapcase() if member == name else member)).write_bytes(b"fixture")
+            with (self.subTest(name=name), patch.object(desktop, "Path", PureWindowsPath),
+                  patch.object(desktop.shutil, "copyfile", side_effect=AssertionError("copied before validation")),
+                  self.assertRaisesRegex(ValueError, "Unexpected signed package member")):
+                desktop.signed_tree(source, self.root / "stage", "windows", "0.1.0")
+
     def test_windows_release_inspection_requires_packaged_notices(self):
         root = self.root / "Cavetto"
         root.mkdir()
@@ -303,6 +323,28 @@ class DesktopBuildTest(unittest.TestCase):
                 report = verify.verify_desktop_dir(unpacked, system, [arch])
                 self.assertEqual(report["binary_bytes"], len(header))
                 self.assertEqual((unpacked / desktop.EXE[system]).read_bytes(), header)
+
+    def test_windows_zip_keeps_exact_member_names_before_extraction(self):
+        from pathlib import PureWindowsPath
+        from tools import desktop_release as desktop
+        from unittest.mock import patch
+
+        root = self.root / "Cavetto"
+        root.mkdir()
+        (root / "Cavetto.exe").write_bytes(pe())
+        collect, write = desktop.desktop_assets.package_files, desktop.zipfile.ZipFile.write
+
+        def windows_files(directory):
+            return {PureWindowsPath(name): digest for name, digest in collect(directory).items()}
+
+        def renamed(archive, path, member):
+            write(archive, path, "Cavetto/cavetto.EXE")
+
+        with (patch.object(desktop.desktop_assets, "package_files", windows_files),
+              patch.object(desktop.zipfile.ZipFile, "write", renamed),
+              self.assertRaisesRegex(ValueError, "Archive differs")):
+            desktop.archive_and_unpack(root, "windows", self.root / "test.zip", self.root / "work")
+        self.assertFalse((self.root / "work").exists())
 
     def test_macos_release_rejects_truncated_gzip_before_handoff(self):
         from unittest.mock import patch

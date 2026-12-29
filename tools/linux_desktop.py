@@ -183,11 +183,11 @@ def append_notices(readme):
     read_notices(readme)
 
 
-def read_notices(readme):
-    """Extract each exact original notice, preserving its bytes and final newline."""
+def _read_guide(readme):
+    """Keep the original guide and its embedded notices from a single read."""
     if readme.is_symlink() or not readme.is_file() or readme.stat().st_size > 1024 * 1024:
         raise ValueError("Invalid package README")
-    rest = readme.read_bytes()
+    guide = rest = readme.read_bytes()
     result = {}
     for name, marker in MEDIA_NOTICES.items():
         before, start, rest = rest.partition(f"\n===== BEGIN {name} =====\n".encode())
@@ -200,16 +200,20 @@ def read_notices(readme):
         result[name] = text
     if rest:
         raise ValueError("Unexpected data after media notices")
-    return result
+    return guide, result
+
+
+def read_notices(readme):
+    return _read_guide(readme)[1]
 
 
 def deb_documents(guide):
     """Minimal Debian images often keep only /usr/share/doc/*/copyright."""
-    notices = read_notices(guide)
+    original, notices = _read_guide(guide)
     combined = b"Cavetto desktop\nThird-party licenses and relinking instructions for embedded media\n"
     for name, contents in notices.items():
         combined += b"\n===== " + name.encode("ascii") + b" =====\n" + contents + b"\n"
-    return {"README": guide.read_bytes(), "copyright": combined, **notices}
+    return {"README": original, "copyright": combined, **notices}
 
 
 def cargo_release(output, target_dir):
@@ -443,19 +447,29 @@ def write_deb(payload, destination, arch, version, revision, epoch, verified):
         binary = root / "usr/bin/cavetto"
         entry = root / "usr/share/applications" / installer.ENTRY
         icon = root / "usr/share/icons/hicolor/scalable/apps" / (installer.APP + ".svg")
-        for name, path in (("cavetto", binary), ("cavetto.svg", icon),
-                           ("README.txt", work / "README.txt"), ("cavetto.desktop.in", work / "entry")):
+        # Bind the extracted package to the verified inputs and rendered bytes,
+        # independently of changes to the staging tree during dependency checks.
+        expected = {}
+        for name, path in (("cavetto", binary), ("cavetto.svg", icon)):
             copy(payload / name, path, 0o755 if path == binary else 0o644)
-            if digest_file(path) != verified[Path(name)]:
+            checksum = verified[Path(name)]
+            if digest_file(path) != checksum:
                 raise ValueError(f"Changed Debian input: {name}")
+            expected[path.relative_to(root)] = checksum
         docs = root / "usr/share/doc/cavetto"
-        docs.mkdir(parents=True)
-        documents = deb_documents(work / "README.txt")
-        for name, data in documents.items():
-            (docs / name).write_bytes(data)
-        entry.parent.mkdir(parents=True)
-        entry.write_text((work / "entry").read_text("utf-8")
-                         .replace("@EXEC@", "/usr/bin/cavetto"), encoding="utf-8")
+        generated = {docs / name: data for name, data in deb_documents(payload / "README.txt").items()}
+        template = (payload / "cavetto.desktop.in").read_bytes()
+        if hashlib.sha256(template).hexdigest() != verified[Path("cavetto.desktop.in")]:
+            raise ValueError("Changed Debian input: cavetto.desktop.in")
+        text = template.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+        generated[entry] = text.replace("@EXEC@", "/usr/bin/cavetto").encode("utf-8")
+        for path, data in generated.items():
+            checksum = hashlib.sha256(data).hexdigest()
+            if path == docs / "README" and checksum != verified[Path("README.txt")]:
+                raise ValueError("Changed Debian input: README.txt")
+            expected[path.relative_to(root)] = checksum
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
         run("desktop-file-validate", entry)
         control = root / "DEBIAN/control"
         # dpkg-shlibdeps locates the package root by walking up to DEBIAN/.
@@ -476,8 +490,6 @@ def write_deb(payload, destination, arch, version, revision, epoch, verified):
         )
         for path in [root, *root.rglob("*")]:
             path.chmod(0o755 if path.is_dir() or path == binary else 0o644)
-        shipped = [binary, entry, icon, *(docs / name for name in documents)]
-        expected = {path.relative_to(root): digest_file(path) for path in shipped}
         run("dpkg-deb", "--root-owner-group", "-Zgzip", "-z6", "--build", root, destination, timeout=600,
             env={**os.environ, "SOURCE_DATE_EPOCH": str(epoch)})
         checksum = digest_file(destination)

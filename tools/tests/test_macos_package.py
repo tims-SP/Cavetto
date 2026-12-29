@@ -82,6 +82,7 @@ class MacOSPackageTests(unittest.TestCase):
         self.put(js, f'console.log("{app}")'.encode())
         profile = 'debug' if debug else 'release'
         metadata = {'artifact_digest': hashlib.sha256(js.read_bytes()).hexdigest(),
+                    'framework': app.removeprefix('settings-'), 'artifact_format': 'source_js',
                     'build_profile': profile, 'artifact_id': f'{app}:{profile}'}
         if debug:
             source_map = js.with_name(js.name + '.map')

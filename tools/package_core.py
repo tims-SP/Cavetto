@@ -90,8 +90,7 @@ def stage_bundle(source: Path, dist: Path, app: str, *, debug: bool) -> None:
     framework = app.removeprefix("settings-")
     if (info.get("artifact_id") != f"{app}:{profile}" or info.get("build_profile") != profile
             or info.get("sourcemap_file") != (name + ".map" if debug else None)
-            or info.get("framework", framework) != framework
-            or info.get("artifact_format", "source_js") != "source_js"):
+            or info.get("framework") != framework or info.get("artifact_format") != "source_js"):
         raise ValueError(f"Expected a standalone {profile} bundle for {app}")
 
 

@@ -200,15 +200,19 @@ def archive_and_unpack(root, system, output, work):
     """Round-trip our own staged tree and compare the resulting file set and bytes."""
     original = desktop_assets.package_files(root)
     if system == "windows":
+        members = {f"{root.name}/{path.as_posix()}": root / path for path in sorted(original)}
         with zipfile.ZipFile(output, "x", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
-            for path in sorted(original):
-                archive.write(root / path, Path(root.name) / path)
+            for name, path in members.items():
+                archive.write(path, name)
     else:
         with tarfile.open(output, "x:gz", compresslevel=6) as archive:
             archive.add(root, root.name)
     checksum = build_media.digest(output)
     if system == "windows":
         with zipfile.ZipFile(output) as archive:
+            # Windows extraction can collapse names that differ only in case.
+            if sorted(archive.namelist()) != sorted(members):
+                raise ValueError("Archive differs from staged desktop")
             archive.extractall(work)
     else:
         try:
@@ -268,17 +272,18 @@ def signed_tree(source, root, system, version):
     if source.is_symlink() or not source.is_dir():
         raise ValueError("Expected an extracted signed Cavetto directory")
     source = source.resolve()
-    docs = Path("Contents/Resources") if system == "macos" else Path(".")
-    required = {docs / name for name in ("README.txt", "FFmpeg.LICENSE.txt", "FFmpeg.RELINK.txt",
+    # Distribution names are case-sensitive even when the host's Path is not.
+    docs = "Contents/Resources/" if system == "macos" else ""
+    required = {docs + name for name in ("README.txt", "FFmpeg.LICENSE.txt", "FFmpeg.RELINK.txt",
                                          "miniaudio.LICENSE.txt")}
-    required.add(Path(EXE[system]))
+    required.add(EXE[system])
     optional = set()
     if system == "macos":
-        required.update((Path("Contents/Info.plist"), Path("Contents/_CodeSignature/CodeResources")))
-        optional.add(Path("Contents/CodeResources"))  # stapled ticket
+        required.update(("Contents/Info.plist", "Contents/_CodeSignature/CodeResources"))
+        optional.add("Contents/CodeResources")  # stapled ticket
     found = set()
     for file in source.rglob("*"):
-        name = file.relative_to(source)
+        name = file.relative_to(source).as_posix()
         if file.resolve() != file or file.is_symlink():
             raise ValueError("Redirected signed package member")
         if file.is_dir():
@@ -292,7 +297,7 @@ def signed_tree(source, root, system, version):
         dest = root / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source / name, dest)
-        dest.chmod(0o755 if name == Path(EXE[system]) else 0o644)
+        dest.chmod(0o755 if name == EXE[system] else 0o644)
     # Windows signs only the executable. Both packages must preserve media notices.
     with tempfile.TemporaryDirectory() as temp:
         write_notices(Path(temp), system, version)

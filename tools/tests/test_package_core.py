@@ -134,6 +134,14 @@ class CoreStageTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "uikit-showcase"):
                     stage(Path(key), "linux")
 
+    def test_release_must_declare_its_framework_and_format(self):
+        manifest = Path("dist/shell.js.manifest.json")
+        original = json.loads(manifest.read_bytes())
+        for key in ("framework", "artifact_format"):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "standalone release bundle for shell"):
+                manifest.write_text(json.dumps({k: v for k, v in original.items() if k != key}))
+                stage(Path(key), "linux")
+
     def test_empty_host_cannot_ship(self):
         self.host.write_bytes(b"")
         with self.assertRaisesRegex(ValueError, "cavetto-dev-host"):

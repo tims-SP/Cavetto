@@ -46,6 +46,7 @@ class InteractivePackageTests(unittest.TestCase):
             source_map.write_text('{"version":3}')
             js.with_suffix(".js.manifest.json").write_text(json.dumps({
                 "artifact_id": f"{app}:debug", "build_profile": "debug",
+                "framework": app.removeprefix("settings-"), "artifact_format": "source_js",
                 "artifact_digest": hashlib.sha256(js.read_bytes()).hexdigest(),
                 "sourcemap_file": source_map.name,
                 "sourcemap_digest": hashlib.sha256(source_map.read_bytes()).hexdigest(),
@@ -175,6 +176,17 @@ class InteractivePackageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "settings-solid"):
             stage("linux", out, self.root)
         self.assertFalse(out.exists())
+
+    def test_debug_bundle_must_declare_its_framework_and_format(self):
+        path = self.root / "dist/settings-solid.debug.js.manifest.json"
+        manifest = json.loads(path.read_bytes())
+        for key in ("framework", "artifact_format"):
+            path.write_text(json.dumps({k: v for k, v in manifest.items() if k != key}))
+            out = self.root / key
+            with self.subTest(key=key):
+                with self.assertRaisesRegex(ValueError, "standalone debug bundle for settings-solid"):
+                    stage("web", out, self.root)
+                self.assertFalse(out.exists())
 
     def test_checked_bytes_are_the_staged_script_manifest_and_map(self):
         import shutil
