@@ -149,7 +149,7 @@ fn request_return(view: &mut RuneView, id: u64) {
 }
 
 pub(crate) fn focus_changed(view: &mut RuneView, id: u64) {
-    let Some(origin) = &view.inputs.returning.origin else {
+    let Some(origin) = &mut view.inputs.returning.origin else {
         return;
     };
     let allowed = match &origin.away {
@@ -160,6 +160,10 @@ pub(crate) fn focus_changed(view: &mut RuneView, id: u64) {
     };
     if !allowed {
         view.inputs.returning = State::default();
+    } else if view.inputs.focused != Some(id) {
+        // Keep the trip alive for a new dismissal, but never reuse an earlier
+        // activation after focus has moved to another control in this scope.
+        origin.requested = false;
     }
 }
 
@@ -618,6 +622,29 @@ mod tests {
             } else {
                 assert_ne!(c.rt.state.inputs.focused, Some(PICKER), "{case}");
             }
+        }
+    }
+
+    #[test]
+    fn moving_within_the_picker_retires_only_the_pending_return() {
+        for dismiss_again in [false, true] {
+            let mut c = picker_case();
+            c.key(Key::Enter);
+            c.event(BUTTON, "click");
+            c.mount(true, false, 1);
+            c.key(Key::Tab);
+            c.key(Key::Enter);
+            c.event(PICKER + 1, "click");
+
+            // The action left the picker open and the user chose a different focus.
+            c.key(Key::Tab);
+            assert_eq!(c.rt.state.inputs.focused, Some(PICKER + 2));
+            if dismiss_again {
+                c.key(Key::Escape);
+                c.event(PICKER, "dismiss");
+            }
+            c.mount(false, false, 1);
+            assert_eq!(c.rt.state.inputs.focused == Some(BUTTON), dismiss_again);
         }
     }
 

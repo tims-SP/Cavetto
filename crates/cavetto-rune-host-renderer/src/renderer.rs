@@ -134,15 +134,15 @@ fn element(
     if category == NodeCategory::Comment || (node.kind == "text" && node.data.trim().is_empty()) {
         return None;
     }
-    if depth > 128 {
-        return Some(inherited.text("Scene exceeds the supported nesting depth"));
-    }
     let (mut layout, mut visual, overlay, recipe) =
         view.scene.parse_node_layout(node, &mut Vec::new());
     view.stream
         .apply_to_node(&view.scene, node, &mut visual, &mut layout);
     if layout.hidden || overlay.as_ref().is_some_and(|spec| !spec.open) {
         return None;
+    }
+    if depth > 128 {
+        return Some(inherited.text("Scene exceeds the supported nesting depth"));
     }
     if category == NodeCategory::Divider {
         // A separator has no children to supply intrinsic height. Resolve its
@@ -651,4 +651,49 @@ pub(super) fn activate(s: &RuneView, id: u64, point: Option<[f32; 2]>) {
         event.checked = checked;
         event.value = checked.map(Value::Bool);
     });
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
+fn hidden_nodes_do_not_reserve_space_for_a_nesting_warning() {
+    use cavetto_scene_mutation::ui_backend::UiHostState;
+    use parking_lot::{Condvar, Mutex};
+    use serde_json::json;
+    use std::sync::Arc;
+
+    let mut host = UiHostState::default();
+    host.scene
+        .apply_batch(&[
+            json!(["create", 1, "fragment", "", ""]),
+            json!(["create", 2, "element", "column", ""]),
+            json!(["attr", 2, "hidden", true]),
+            json!(["insert", 1, 2, null]),
+            json!(["create", 3, "element", "overlay_scope", ""]),
+            json!(["attr", 3, "open", false]),
+            json!(["insert", 1, 3, null]),
+            json!(["create", 4, "element", "label", ""]),
+            json!(["attr", 4, "display", "none"]),
+            json!(["insert", 1, 4, null]),
+            json!(["create", 5, "element", "label", ""]),
+            json!(["attr", 5, "text", "Visible"]),
+            json!(["insert", 1, 5, null]),
+        ])
+        .unwrap();
+    let shared = Arc::new((Mutex::new(host), Condvar::new()));
+    let view = RuneView::new(shared, Arc::new(crate::capture::ReadOnly));
+    let font = Type {
+        size: 14.,
+        weight: 400.,
+        color: Color::srgb(0x171717),
+    };
+    // Exercise the recursion boundary without requiring a deep test thread stack.
+    for depth in [128, 129] {
+        for id in 2..=4 {
+            assert!(
+                render_node(&view, id, font, depth).is_none(),
+                "{id}@{depth}"
+            );
+        }
+        assert!(render_node(&view, 5, font, depth).is_some());
+    }
 }
