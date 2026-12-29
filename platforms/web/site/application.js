@@ -317,16 +317,25 @@ const resources = {
  */
 export async function launch(warn, fail, page, retain) {
   const preparation = new AbortController();
-  const loading = AbortSignal.any([page, preparation.signal, AbortSignal.timeout(60000)]);
-  const host = WebAssembly.compileStreaming(asset("/pkg/cavetto_rune_web_host_bg.wasm", loading));
-  const [module] = await Promise.all([host, prepareEngine(loading)]).catch(error => {
+  const deadline = AbortSignal.timeout(60000);
+  const loading = AbortSignal.any([page, preparation.signal, deadline]);
+  // Compilation and generated bindings may not observe an abort until they
+  // finish. Offer recovery now, but keep ownership until launch unwinds.
+  const expired = () => fail("Opening Cavetto took too long. Check the connection and try again.");
+  deadline.addEventListener("abort", expired, {once:true, signal:page});
+  try {
+    const host = WebAssembly.compileStreaming(asset("/pkg/cavetto_rune_web_host_bg.wasm", loading));
+    const [module] = await Promise.all([host, prepareEngine(loading)]);
+    loading.throwIfAborted();
+    await init({module_or_path:module});
+    loading.throwIfAborted();
+    hostModule = module;
+  } catch (error) {
     preparation.abort();
     throw error;
-  });
-  loading.throwIfAborted();
-  await init({module_or_path:module});
-  loading.throwIfAborted();
-  hostModule = module;
+  } finally {
+    deadline.removeEventListener("abort", expired);
+  }
   if (typeof parse_local_feed !== "function") throw new Error("Static Web Host required");
   if (navigator.platform.startsWith("Linux") && navigator.vendor === "Apple Computer, Inc.") {
     globalThis.RUNE_CPU_GL ??= false;
@@ -368,7 +377,8 @@ export async function launch(warn, fail, page, retain) {
       if (visible) painted = Number(revision);
       queueMicrotask(() => {
         if (signal.aborted) return;
-        runtime.mediaFrame();
+        try { runtime.mediaFrame(); }
+        catch { return stop(); }
         checkFrame();
       });
     };
@@ -445,7 +455,8 @@ export async function launch(warn, fail, page, retain) {
     runtime.onmessage = ({data}) => {
       if (signal.aborted) return stop();
       if (data.type === "emit") {
-        cavetto_web_commit_batch(JSON.stringify(data.batchJson));
+        try { cavetto_web_commit_batch(JSON.stringify(data.batchJson)); }
+        catch { return stop(); }
       } else if (data.type === "ready") {
         if (data.proof.instances !== 8 || !data.proof.revision) return stop();
         ready = data.proof.revision;

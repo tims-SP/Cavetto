@@ -44,7 +44,7 @@ export async function boot(options={}) {
     isSecureContext:true, crossOriginIsolated:options.isolated ?? true, SharedArrayBuffer, indexedDB:options.indexedDB,
     WebAssembly:{compileStreaming(){}},location:{reload(){events.push("reload");}},
     document:{querySelector(selector){if(!elements.has(selector))elements.set(selector,new Element());return elements.get(selector);}},
-    setTimeout(run,_delay){const id=++timerId;timers.set(id,run);return id;},
+    setTimeout(run,delay){const id=++timerId;timers.set(id,{run,delay});return id;},
     clearTimeout(id){timers.delete(id);}
   });
   if (options.noIsolationProperty) delete context.crossOriginIsolated;
@@ -63,7 +63,7 @@ export async function boot(options={}) {
     if(state==="activating"||state==="activated")registration.active=worker;
     if(state==="activated")registration.installing=null;
     worker.change(state);await settle();
-  },async expire(){for(const [id,run] of [...timers]){timers.delete(id);run();}await settle();}};
+  },async expire(){for(const [id,{run}] of [...timers]){timers.delete(id);run();}await settle();}};
 }
 
 // Preview has a separate entry point that must work before any bindings load.

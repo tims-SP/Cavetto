@@ -33,8 +33,10 @@ export async function open(block) {
   const preparation = new AbortController();
   const closing = Promise.withResolvers();
   let readFeed;
+  let fault;
   const step = name => {
     calls.push(name);
+    if (name === fault) throw Error("Host failure");
     if (name === block) return delay.promise;
   };
   const context = vm.createContext({
@@ -141,6 +143,7 @@ export async function open(block) {
     timeout:() => download.abort(), finish:closing.resolve, failClose:closing.reject,
     count:name => calls.filter(value => value === name).length,
     fire:name => window.dispatchEvent(new Event(name)),
+    failOn:name => { fault = name; },
     frame:(revision = 4) => window.__cavettoWebHostOnFrame(1n, revision, true),
     click:() => window.__cavettoWebHostOnEvents("[]", {
       resolve() { step("resolve"); return '[{"scene_revision":4}]'; },

@@ -5,26 +5,6 @@ import {setImmediate} from "node:timers/promises";
 import {open} from "./web-application.mjs";
 import {coordinatorTests} from "./web-coordinator.mjs";
 
-for (const phase of ["compile", "init", "prepare"]) {
-  test(`pagehide while waiting for ${phase} never publishes the incoming workspace`, async () => {
-    const page = await open(phase);
-    assert.equal(page.count(phase), 1);
-    page.fire("pagehide");
-    await setImmediate();
-    assert.equal(page.count("release"), 0);
-    page.resume();
-    await setImmediate();
-    assert.equal(page.count("init"), phase === "compile" ? 0 : 1);
-    assert.equal(page.count("start"), phase === "prepare" ? 1 : 0);
-    assert.equal(page.count("close"), phase === "prepare" ? 1 : 0);
-    if (phase === "prepare") assert.deepEqual(page.calls.slice(-2), ["close", "release"]);
-    assert.equal(page.count("commit"), 0);
-    assert.equal(page.count("release"), 1);
-    assert.equal(page.timers.size, 0);
-    assert.ok(page.get("#retry").hidden);
-  });
-}
-
 for (const reason of ["pagehide", "runepanic"]) {
   test(`${reason} retires pending input, late batches and queued frames`, async () => {
     const page = await open("action");

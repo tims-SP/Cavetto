@@ -187,6 +187,7 @@ test("a stalled workspace import releases the lock and ignores late modules", as
   assert.deepEqual(state.events, ["register"]);
   assert.equal(state.released, false);
   assert.equal(state.timers.size, 1);
+  assert.deepEqual([...state.timers.values()].map(timer => timer.delay), [60000]);
   await state.expire();
   assert.equal(state.released, true);
   assert.equal(state.timers.size, 0);
