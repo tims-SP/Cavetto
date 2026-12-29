@@ -1591,7 +1591,7 @@ impl VideosState {
             .iter()
             .map(|item| json!({"id":item.id, "name":item.name, "title":item.title}))
             .collect();
-        json!({
+        let mut payload = json!({
             "playlist":playlist,
             "available":available,
             "playback":if playback::LOCAL_PLAYBACK { "local" } else { "unsupported" },
@@ -1609,7 +1609,11 @@ impl VideosState {
             "subtitle_invalid":self.invalid_subtitle(),
             "status":self.status,
             "receipt":self.receipt,
-        })
+        });
+        if cfg!(target_os = "linux") {
+            payload["subtitle_visibility"] = json!(true);
+        }
+        payload
     }
 }
 
