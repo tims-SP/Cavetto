@@ -194,7 +194,8 @@ function Choices(props: RadioGroupProps) {
         return (
           <Button id={props.id ? `${props.id}-${option().value}` : undefined}
             theme={props.theme} role="radio" name={option().label} size="sm"
-            checked={selected()} selected={selected()} disabled={props.disabled || option().disabled}
+            checked={selected()} selected={selected()}
+            disabled={props.disabled || option().disabled || (props.value !== undefined && !props.onValueChange)}
             variant={selected() ? "default" : "secondary"}
             onClick={() => {
               if (selected()) return;
@@ -369,6 +370,7 @@ export function Toggle(props: ToggleProps) {
   const pressed = () => props.pressed ?? local();
   return (
     <Button {...props}
+      disabled={props.disabled || (props.pressed !== undefined && !props.onPressedChange)}
       selected={pressed()} variant={pressed() ? "default" : "secondary"}
       onClick={() => {
         const next = !pressed();

@@ -132,6 +132,69 @@ for (const change of ["local", "accept", "disable", "remove", "retain"]) {
     assert.equal(target.attrs.selected, change === "local" || change === "accept");
   }
 }
+for (const component of ["RadioGroup", "NativeSelect", "ToggleGroup"]) {
+  const options = [{ value: "a", label: "One" }, { value: "b", label: "Two" }];
+  const view = render(component, {
+    id: "group", [component === "ToggleGroup" ? "items" : "options"]: options, value: "a",
+  });
+  const choice = view.node("group-b");
+  assert.equal(choice.attrs.disabled, true, component);
+  const calls = [];
+  view.update({ onValueChange: value => calls.push(value) });
+  assert.equal(choice.attrs.disabled, false);
+  view.click("group-b");
+  assert.deepEqual(calls, ["b"]);
+  assert.equal(choice.attrs.checked, false, "the controlled selection belongs to the parent");
+  view.update({ value: "b", onValueChange: undefined });
+  assert.equal(choice.attrs.checked, true);
+  assert.equal(view.node("group-a").attrs.disabled, true);
+  view.update({ value: undefined });
+  view.click("group-a");
+  assert.equal(view.node("group-a").attrs.checked, true, "uncontrolled choices still work locally");
+}
+
+{
+  const view = render("Toggle", { id: "pin", pressed: false });
+  const pin = view.node("pin");
+  assert.equal(pin.attrs.disabled, true);
+  const calls = [];
+  view.update({ onPressedChange: pressed => calls.push(pressed) });
+  view.click("pin");
+  assert.deepEqual(calls, [true]);
+  assert.equal(pin.attrs.selected, false);
+  view.update({ pressed: true, onPressedChange: undefined });
+  assert.equal(pin.attrs.disabled, true);
+  assert.equal(pin.attrs.selected, true);
+  view.update({ pressed: undefined });
+  view.click("pin");
+  assert.equal(pin.attrs.selected, true);
+}
+
+{
+  const options = [{ value: "a", label: "Alpha" }, { value: "b", label: "Beta" }];
+  const view = render("Select", { id: "env", name: "Environment", value: "a", options });
+  const trigger = view.node("env-trigger");
+  assert.equal(trigger.attrs.name, "Environment");
+  assert.equal(trigger.attrs.description, "Alpha");
+  assert.equal(trigger.attrs.disabled, true);
+  const calls = [];
+  view.update({ onChange: value => calls.push(value) });
+  view.click("env-trigger");
+  view.click("env-option-b");
+  assert.deepEqual(calls, ["b"]);
+  assert.equal(trigger.attrs.description, "Alpha");
+  view.update({ value: "b" });
+  assert.equal(trigger.attrs.description, "Beta");
+  view.click("env-trigger");
+  view.update({ onChange: undefined });
+  assert.equal(trigger.attrs.expanded, false);
+  assert.equal(trigger.attrs.disabled, true);
+  view.update({ name: undefined, onValueChange: value => calls.push(value) });
+  assert.equal(trigger.attrs.name, "Beta");
+  assert.equal(trigger.attrs.description, undefined);
+  assert.equal(trigger.attrs.disabled, false);
+}
+
 for (const controlled of [false, true]) {
   const calls = [];
   const view = render("Select", {

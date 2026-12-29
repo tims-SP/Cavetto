@@ -178,6 +178,10 @@ export function Tabs(props: TabsProps) {
   );
 }
 
+function selectDisabled(props: SelectProps) {
+  return !!props.disabled || (props.value !== undefined && !props.onValueChange && !props.onChange);
+}
+
 /** UI Kit primitive for the `Select` component. */
 export function Select(props: SelectProps) {
   const [open, setOpen] = createSignal(false);
@@ -186,7 +190,7 @@ export function Select(props: SelectProps) {
   const trigger = () => `${props.id ?? "select-" + fallback}-trigger`;
   const value = () => props.value ?? local();
   const options = () => props.options || [];
-  const disabled = () => !!props.disabled || options().every(optionDisabled);
+  const disabled = () => selectDisabled(props) || options().every(optionDisabled);
   createEffect(disabled, blocked => { if (blocked) setOpen(false); });
   const currentLabel = createMemo(() => {
     const current = options().find(o => optionValue(o) === value());
@@ -207,6 +211,7 @@ export function Select(props: SelectProps) {
         open={open() && !disabled()} onOpenChange={setOpen}
         trigger={
           <Button id={trigger()} theme={props.theme} variant="secondary" name={props.name ?? currentLabel()}
+            description={props.name !== undefined ? currentLabel() : undefined}
             expanded={open() && !disabled()} disabled={disabled()} onClick={() => setOpen(o => !o)}>
               {currentLabel() + " ⌄"}
           </Button>
@@ -237,7 +242,7 @@ export function Combobox(props: SelectProps) {
   });
   return (
     <column id={props.id} gap={4}>
-      <Input value={query()} disabled={props.disabled} theme={props.theme} name={props.name}
+      <Input value={query()} disabled={selectDisabled(props)} theme={props.theme} name={props.name}
         placeholder={props.placeholder || "Filter..."} onInput={setQuery} />
       <Select {...props} id={props.id ? `${props.id}-select` : undefined} options={filtered()} />
     </column>
