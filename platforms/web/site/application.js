@@ -323,9 +323,9 @@ export async function launch(warn, fail, page, retain) {
     preparation.abort();
     throw error;
   });
-  page.throwIfAborted();
+  loading.throwIfAborted();
   await init({module_or_path:module});
-  page.throwIfAborted();
+  loading.throwIfAborted();
   hostModule = module;
   if (typeof parse_local_feed !== "function") throw new Error("Static Web Host required");
   if (navigator.platform.startsWith("Linux") && navigator.vendor === "Apple Computer, Inc.") {

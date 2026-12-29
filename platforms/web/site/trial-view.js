@@ -94,8 +94,9 @@ async function paint(module, epoch, batches, revision, session) {
       else inputs.delete(instance);
     }
   }
+  let fail, settled = false;
   return new Promise((resolve, reject) => {
-    const fail = () => reject(Error("No current trial frame"));
+    fail = () => reject(Error("No current trial frame"));
     addEventListener("runepanic", fail, {once:true});
     let lastFrame = 0;
     window.__cavettoWebHostOnEvents = (_, input) => input.free();
@@ -104,13 +105,13 @@ async function paint(module, epoch, batches, revision, session) {
       lastFrame = Number(seq);
       if (!hasBounds || Number(rev) !== revision) return;
       requestAnimationFrame(() => {
+        if (settled) return;
         try {
           if (!frameElement || document.visibilityState !== "visible") return fail();
           const snap = JSON.parse(cavetto_web_snapshot(true));
           if (snap.generation !== epoch || snap.sceneRevision !== revision ||
               snap.frameSeq !== Number(seq) || !document.querySelector("canvas[data-rune-canvas]")) return;
           if (visible(snap.sceneSnapshot, snap.gcp?.root, frameElement.getBoundingClientRect(), inputs)) {
-            window.__cavettoWebHostOnFrame = () => {};
             if (session && !session.signal.aborted) interactive(session, revision);
             resolve(snap.frameSeq);
           }
@@ -123,6 +124,10 @@ async function paint(module, epoch, batches, revision, session) {
     let receipt;
     for (const batch of batches) receipt = JSON.parse(cavetto_web_commit_batch(JSON.stringify(batch)));
     if (!receipt?.ok || !receipt.nodeCount || !revision || receipt.sceneRevision !== revision) fail();
+  }).finally(() => {
+    settled = true;
+    removeEventListener("runepanic", fail);
+    window.__cavettoWebHostOnFrame = () => {};
   });
 }
 

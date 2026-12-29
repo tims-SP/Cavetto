@@ -4,6 +4,23 @@ import {setImmediate} from "node:timers/promises";
 import {open} from "./web-application.mjs";
 
 export function coordinatorTests() {
+  for (const phase of ["compile", "init"]) {
+    test(`a late Rune ${phase} cannot start an expired workspace`, async () => {
+      const page = await open(phase);
+      assert.equal(page.count(phase), 1);
+      page.timeout();
+      await setImmediate();
+      assert.equal(page.count("release"), 0);
+      page.resume();
+      await setImmediate();
+      assert.equal(page.count("init"), phase === "init" ? 1 : 0);
+      assert.equal(page.count("start"), 0);
+      assert.equal(page.count("commit"), 0);
+      assert.equal(page.count("release"), 1);
+      assert.equal(page.get("#retry").hidden, false);
+    });
+  }
+
   test("a reload stops waiting for compilation without cancelling the shared engine", async () => {
     const page = await open("engine");
     const cached = page.engine();
