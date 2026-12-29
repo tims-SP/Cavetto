@@ -59,11 +59,22 @@ class PlanTests(unittest.TestCase):
             plan=self.run_plan('--batches','--json')
             self.assertEqual(plan['workload'],dict(groups=3,tasks=2,by_task={'A':{'groups':2},'B':{'groups':1}}))
             self.assertGreater(plan['task_count'],2)
+            excluded=plan['outside_workload']
+            self.assertEqual(excluded['invalid_scope'],['Z'])
+            self.assertEqual(excluded['unregistered'],['C'])
+            self.assertEqual(excluded['diagnose'],['D'])
+            self.assertEqual(excluded['verify'],['V'])
+            self.assertEqual(excluded['analyze'],['Q'])
+            self.assertEqual(excluded['environment'],['device'])
+            self.assertCountEqual(excluded['dependencies'],['wait','later','both'])
+            self.assertNotIn('unchanged',excluded)
+            self.assertEqual(sum(map(len,excluded.values()))+2,plan['task_count'])
             self.assertIn('可派实施 3 组，涉及 2 项交付任务',self.run_plan('--batches'))
             with patch.object(development,'changed',return_value={}):
                 filtered=self.run_plan('--batches','--json','--since','b'*40)
             self.assertEqual(filtered['task_count'],plan['task_count'])
             self.assertEqual(filtered['workload'],dict(groups=0,tasks=0,by_task={}))
+            self.assertEqual(filtered['outside_workload'],dict(excluded,unchanged=['A','B']))
 
     def test_history_filters_only_implementation_and_keeps_pending_and_regression_rows(self):
         import development
@@ -83,6 +94,10 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(list(group['implementation']['A']),['second'])
         self.assertEqual(group['regressions']['A'],['first','second'])
         self.assertIn('first covered prior',text)
+        self.assertNotIn('A',[task for tasks in plan['outside_workload'].values() for task in tasks])
+        self.assertNotIn('dependencies',plan['outside_workload'])
+        self.assertIn('本轮未选入实施 6 项',text)
+        self.assertLess(text.index('未登记实施组'),text.index('first covered prior'))
 
     def test_original_rows_are_preserved_and_each_pending_task_occurs_once(self):
         old=self.run_plan('--json')

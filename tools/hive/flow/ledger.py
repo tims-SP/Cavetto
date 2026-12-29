@@ -270,7 +270,9 @@ def batch_plan(*,ready=False,since=None,prior=()):
     tasks,revision,index,features=_read_catalog(N,None)
     from development import ready_topics, available, select_inputs
     units=defaultdict(dict)
+    outside=defaultdict(list)
     groups,issues=available(revision,tasks) if ready_topics(tasks) else ({},{})
+    eligible={owner for owner,_,_ in groups.values()}
     unchanged={}
     selected=select_inputs(groups,revision,tasks,since,prior,unchanged=unchanged)
     for unit,(owner,goal,files) in selected.items():
@@ -306,13 +308,26 @@ def batch_plan(*,ready=False,since=None,prior=()):
         meta=index[key]
         batch['tasks'].append(dict(t,rank=order,source=meta['source'],value=meta['value'],limits=meta['limits'],
                                    dependencies=meta['dependencies']))
-        if key in units:batch['implementation'][key]=units[key]
+        # Classify owners, not groups. A partly filtered task is still in the workload.
+        if key in units:
+            batch['implementation'][key]=units[key]
+        elif t['ready']!='ready':
+            outside[t['ready']].append(key)
+        elif work!='implement':
+            outside[work].append(key)
+        elif key in issues:
+            outside['invalid_scope'].append(key)
+        elif key in eligible:
+            outside['unchanged'].append(key)
+        else:
+            outside['unregistered'].append(key)
         if key in issues:batch['implementation_issues'][key]=issues[key]
         if key in registered:batch['regressions'][key]=registered[key]
         else:batch['missing_regressions'].append(key)
     workload=implementation_workload({key:len(values) for key,values in units.items() if key in topics})
     result=dict(revision=revision,task_count=len(topics),batches=list(groups.values()),workload=workload)
     if since is not None:result['since']=since
+    if outside:result['outside_workload']=dict(outside)
     if prior:result['unchanged']=unchanged
     return result
 

@@ -158,12 +158,18 @@ def print_batches(plan):
     labels={'diagnose':'验收排错','verify':'集中验证','analyze':'确认不确定性','implement':'业务实施'}
     print('提交',plan['revision'],'共',len(plan['batches']),'批',plan['task_count'],'项，回归入口不代表验收通过')
     if 'since' in plan:print('实施范围对照',plan['since'])
+    work=plan['workload']
+    print('可派实施',work['groups'],'组，涉及',work['tasks'],'项交付任务')
+    if outside:=plan.get('outside_workload'):
+        reasons={**labels,'dependencies':'等待前置任务','environment':'缺少平台',
+                 'invalid_scope':'实施范围需调整','unchanged':'全部实施组输入未变','unregistered':'未登记实施组'}
+        print('本轮未选入实施',sum(map(len,outside.values())),'项')
+        for reason,keys in outside.items():
+            print('  ',reasons[reason],len(keys),'项',*keys)
     if 'unchanged' in plan:
         print('输入未变，保留原回复供处理',len(plan['unchanged']),'组')
         for key,visit in sorted(plan['unchanged'].items()):
             print('  ',visit['task'],key,visit['develop'],visit['name'],visit['revision'])
-    work=plan['workload']
-    print('可派实施',work['groups'],'组，涉及',work['tasks'],'项交付任务')
     for i,b in enumerate(plan['batches'],1):
         state={'ready':'可启动','dependencies':'待前置','environment':'缺平台'}[b['ready']]
         if b['ready']=='dependencies' and b['environment']:state+='、缺平台'
