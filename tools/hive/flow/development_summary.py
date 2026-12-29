@@ -87,7 +87,8 @@ def summarize(current, prior):
     totals['mean_replies'] = round(received / len(seen), 2)
     return dict(name=current['name'], revision=current['revision'], state=current['state'],
                 workload=current['workload'],
-                receipts=current['receipts'], timing=current['timing'], catalog=catalog_progress(current['revision']),
+                receipts=current['receipts'], timing=current['timing'],
+                catalog=catalog_progress(current['revision'], since=current.get('since')),
                 prior_snapshots=len(prior), totals=totals)
 
 
@@ -120,4 +121,10 @@ def render(data):
                      f"{totals['distinct_by_next'].get(step,0)} 组")
     lines.append(f"当前产品目录已验证 {product['verified']}/{product['total']}，"
                  f"待验证 {product['pending']} 项。回复和建议不计入验收。")
+    if changes := product.get('changes'):
+        lines.append(f"相对 {changes['since']} 的产品目录变化已发生在本批派发前，涵盖整个目录。")
+        for kind, title in [('newly_verified','新增验收通过'), ('reopened','重新待验收'),
+                            ('added','新增任务'), ('removed','移除任务')]:
+            ids = changes[kind]
+            lines.append(f"{title} {len(ids)} 项" + ("  " + ", ".join(ids) if ids else ""))
     return '\n'.join(lines)

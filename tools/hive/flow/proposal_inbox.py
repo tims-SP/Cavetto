@@ -296,6 +296,10 @@ def implementation(batch, run, pairs, blocked, current, case, detail):
                   workload=workload(items) if active else None, items=items)
     if active and case is None:
         result['receipts'] = receipt_progress(items)
+    return with_selection(result, batch)
+
+
+def with_selection(result, batch):
     if batch.since is not None:
         result['since'] = batch.since
     if batch.cases:
@@ -318,9 +322,10 @@ def registered_summary(c, batch):
     items = [dict(case=key, task=job[0], develop=None, next='await-dispatch')
              for key, job in sorted(jobs.items())]
     clean(batch.revision)
-    return dict(name=batch.name, revision=batch.revision, mode=batch.mode, state='registered',
-                current=True, items=items, next_counts={'await-dispatch':len(items)},
-                workload=workload(items), receipts=receipt_progress(items), timing=None)
+    result = dict(name=batch.name, revision=batch.revision, mode=batch.mode, state='registered',
+                  current=True, items=items, next_counts={'await-dispatch':len(items)},
+                  workload=workload(items), receipts=receipt_progress(items), timing=None)
+    return with_selection(result, batch)
 
 
 def _inspect(c, name, case, root, detail, summary):

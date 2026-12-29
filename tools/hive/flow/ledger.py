@@ -236,11 +236,21 @@ def _read_catalog(repo,sha):
     tasks.sort(key=lambda v:(v['ready']!='ready',-v['risk'],-len(v['unlocks']),-v['critical'],-v['downstream'],v['id']))
     return tasks,sha,index,raw['features']
 
-def catalog_progress(revision):
-    """Count product status at the inspected commit, independently of agent replies."""
+def catalog_progress(revision, *, since=None):
+    """Compare pinned product catalogs independently of batch coverage and replies."""
     pending, _, index, _ = _read_catalog(N, revision)
-    return dict(total=len(index), verified=len(index)-len(pending), pending=len(pending),
-                by_readiness=dict(Counter(row['ready'] for row in pending)))
+    result = dict(total=len(index), verified=len(index)-len(pending), pending=len(pending),
+                  by_readiness=dict(Counter(row['ready'] for row in pending)))
+    if since is not None:
+        prior, _, old, _ = _read_catalog(N, since)
+        before = {row['id'] for row in prior}
+        after = {row['id'] for row in pending}
+        # Only a task present at both revisions can change verification status.
+        result['changes'] = dict(since=since, newly_verified=sorted((before & index.keys()) - after),
+                                 reopened=sorted((after & old.keys()) - before),
+                                 added=sorted(index.keys() - old.keys()),
+                                 removed=sorted(old.keys() - index.keys()))
+    return result
 
 def task_changes(repo,since,revision):
     """Compare full declarations too. The ranked view omits evidence and limits."""

@@ -866,6 +866,21 @@ CALLERS = {'list': (*SOURCES,)}
             declare(replace(other, name='unclaimed-new'))
         self.assertEqual(self.registry.load(self.batch.name).record(), self.batch.record())
 
+    def test_registered_and_running_summary_use_the_same_selection(self):
+        (self.repo/'app/list.ts').write_text('const value = 2;\n')
+        self.git('commit','-qam','change selection')
+        head = self.git('rev-parse','HEAD')
+        batch = dev.plan('filtered',head,[],since=self.rev,cases=['list'])
+        self.registry.put(batch)
+        for step in ('registered','open'):
+            if step == 'open':
+                with patch('field_intake.preflight'):
+                    dev.Development(batch,self.registry)
+            view = inspect_batch('filtered',db=self.db,root=self.root,summary=True)
+            self.assertEqual(view['state'],step)
+            self.assertEqual(view['since'],self.rev)
+            self.assertEqual(view['cases'],['list'])
+
     def test_registered_summary_precedes_dispatch_without_creating_a_run(self):
         from development_summary import render, summarize
         from ledger import snapshot

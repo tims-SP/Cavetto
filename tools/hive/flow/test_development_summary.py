@@ -40,7 +40,7 @@ class DevelopmentSummaryTests(TestCase):
         with patch('proposal_inbox.inspect_batch',return_value=self.current) as inspect, redirect_stdout(out):
             self.assertEqual(cli.main(['proposals','today','--summary','--json','--prior-inbox',str(self.path)]),0)
         inspect.assert_called_once_with('today',None,drafts=False,diffs=False,summary=True)
-        self.read.assert_called_once_with(self.current['revision'])
+        self.read.assert_called_once_with(self.current['revision'], since=None)
         result = json.loads(out.getvalue())
         self.assertEqual(result['catalog'], self.product)
         self.assertEqual(result['receipts']['preview'], {'A':['ready']})
@@ -56,6 +56,38 @@ class DevelopmentSummaryTests(TestCase):
         self.assertIn('ready',text)
         self.assertNotIn('held',text)
         self.assertNotIn('absent',text)
+
+    def test_comparison_uses_the_registered_baseline_only(self):
+        baseline = 'b'*40
+        self.path.write_text(json.dumps(dict(self.prior, revision='c'*40, since='d'*40)))
+        self.product['changes'] = dict(since=baseline, newly_verified=['A','Z'], reopened=['B'],
+                                       added=['NEW'], removed=[])
+        data = summarize(dict(self.current, since=baseline), [self.path])
+        self.read.assert_called_once_with(self.current['revision'], since=baseline)
+        text = render(data)
+        self.assertIn(baseline, text)
+        self.assertIn('派发前', text)
+        self.assertIn('新增验收通过 2 项  A, Z', text)
+        self.assertIn('重新待验收 1 项  B', text)
+        self.assertIn('移除任务 0 项', text)
+
+    def test_catalog_transitions_require_shared_ids(self):
+        from ledger import catalog_progress
+        def snapshot(keys, waiting):
+            rows = [dict(id=k, ready='ready') for k in waiting]
+            return rows, None, dict.fromkeys(keys), []
+        old = snapshot('ABCDEF', 'DFBA')
+        new = snapshot('ABCDGH', 'ACG')
+        def read(repo, rev):
+            return {'a'*40:new, 'b'*40:old}[rev]
+        with patch('ledger._read_catalog', side_effect=read):
+            now = catalog_progress('a'*40)
+            self.assertNotIn('changes', now)
+            result = catalog_progress('a'*40, since='b'*40)
+        self.assertEqual(result.pop('changes'), dict(since='b'*40, newly_verified=['B','D'],
+                         reopened=['C'], added=['G','H'], removed=['E','F']))
+        self.assertEqual(result, now)
+        self.assertEqual(now, dict(total=6, verified=3, pending=3, by_readiness={'ready':3}))
 
     def test_legacy_mode_and_case_only_scheduler_failure_do_not_count_as_batches(self):
         with patch('proposal_inbox.inspect_batch',return_value={'items':[]}):
