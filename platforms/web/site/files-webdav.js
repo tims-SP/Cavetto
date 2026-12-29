@@ -47,9 +47,13 @@ export function filesWebDAV(changed) {
   let offer = null;
   /** @type {Version | null} */
   let pending = null;
+  let inAccessTurn = false;
   const locationPanel = mountSaveLocation(slot, {webdav:settings[0].content}, () => {
     offer = null;
-    changed();
+    // Rune publishes a synchronous revoke at the end of this input turn.
+    // A second publication would invalidate the next click. Dialog replies
+    // and changes from the page itself still need their own wake.
+    if (!inAccessTurn) changed();
   });
   if (!locationPanel) {
     slot.remove();
@@ -146,7 +150,10 @@ export function filesWebDAV(changed) {
     },
     /** @param {unknown} id @param {Gesture | undefined} gesture */
     setAccess(id, gesture) {
-      if (gesture && id === (ui.current ? "revoke" : "allow")) ui.request(gesture);
+      if (!gesture || id !== (ui.current ? "revoke" : "allow")) return;
+      inAccessTurn = true;
+      try { ui.request(gesture); }
+      finally { inAccessTurn = false; }
     },
     dispose() { ui.dispose(); slot.remove(); },
     /** @param {unknown} record @param {Version} version */
