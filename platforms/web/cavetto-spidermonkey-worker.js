@@ -28,12 +28,14 @@ self.onmessage = async ({data}) => {
       first = null;
       return bytes;
     }
-    // Only publish the initial scene when the command is ready for another
-    // record. A command that prints once and exits cannot replace a live VM.
+    // Capability replies and later turns also start a new record. Never
+    // consume their input with partial JSON or UTF-8 from the previous one.
+    if (output || flushStdout()) {
+      throw Error(initial ? "Unexpected extra SpiderMonkey startup response" :
+        "Incomplete SpiderMonkey response before input");
+    }
+    // A command that prints once and exits cannot replace a live VM.
     if (initial) {
-      // A partial second record, even an unfinished UTF-8 character, would
-      // otherwise be joined to the next turn after replacing the live VM.
-      if (output || flushStdout()) throw Error("Unexpected extra SpiderMonkey startup response");
       postMessage(initial);
       initial = undefined;
       started = true;

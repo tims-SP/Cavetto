@@ -16,7 +16,7 @@ serve = runpy.run_path(str(HERE / "run-web-product.py"))["serve"]
 SLOT = (1 << 20) + 4
 
 
-def command(reply, split=None):
+def command(reply, split=None, *, ask_tail=b"", after_start=False):
     """A no-op, a command that exits after its first result, or a live stdin loop."""
     def section(tag, data):
         assert len(data) < 128
@@ -25,20 +25,22 @@ def command(reply, split=None):
     wasi = b"\x16wasi_snapshot_preview1"
     # Ask for a capability before the first scene. Write the result in one
     # or two calls, then read stdin. The input buffer starts at offset 128.
-    ask = b'{"capability":{"id":"fixture"}}\n'
+    ask = b'{"capability":{"id":"fixture"}}\n' + ask_tail
     end = len(reply) if split is None else split
     data = pack("<9I", 128, 1024, 36, end, 0, 36 + len(reply), len(ask),
                 36 + end, len(reply) - end) + reply + ask
     assert len(data) <= 128
     read = bytes.fromhex("4100 4100 4101 4110 1000 1a")  # fd_read(0, 0, 1, 16), drop
     write = bytes.fromhex("4101 4108 4101 4110 1001 1a")  # fd_write(1, 8, 1, 16), drop
+    # Optionally send the complete first record before repeating a broken turn.
+    first = read + write if after_start else b""
     if split is not None:
         write += bytes.fromhex("4101 411c 4101 4110 1001 1a")  # fd_write(1, 28, 1, 16)
     body = (read
             + bytes.fromhex("418201 2d0000 4121 46 0440")  # if input byte 2 is '!'
             + write + bytes.fromhex("0f 0b")  # return, end if
             + bytes.fromhex("4101 4114 4101 4110 1001 1a")  # fd_write(1, 20, 1, 16), drop
-            + bytes.fromhex("0340") + read + write + bytes.fromhex("0c00 0b")) if reply else b""
+            + first + bytes.fromhex("0340") + read + write + bytes.fromhex("0c00 0b")) if reply else b""
     return (b"\0asm\1\0\0\0"
             + section(1, bytes.fromhex("02 60047f7f7f7f017f 600000"))
             + section(2, b"\2" + wasi + b"\7fd_read\0\0" + wasi + b"\x08fd_write\0\0")
@@ -106,6 +108,35 @@ EXERCISE = """async ({mode, malformed}) => {
 
 
 REPLY = b'{"batches":[],"revision":1}\n'
+PARTIAL = {
+    phase + suffix: list(command(REPLY, ask_tail=tail) if phase == "capability" else
+                         command(REPLY + tail, len(REPLY), after_start=True))
+    for phase in ("capability", "turn")
+    for suffix, tail in (("-json", b"{"), ("-utf8", b"\xe9"))
+}
+
+# The command only checks the first input. Offer the next record immediately
+# after each response and observe whether a broken turn consumed it.
+BOUNDARY = """bytes => new Promise((resolve, reject) => {
+  const worker = new Worker("/cavetto-spidermonkey-worker.js", {type:"module"});
+  const mailbox = new SharedArrayBuffer(8);
+  const size = new Int32Array(mailbox, 0, 1);
+  const frames = [];
+  worker.onerror = reject;
+  worker.onmessage = ({data}) => {
+    if (data.error || frames.length >= 3) {
+      worker.terminate();
+      resolve({frames, pending:Atomics.load(size, 0), error:data.error});
+      return;
+    }
+    frames.push(data.capability ? "capability" : "turn");
+    new Uint8Array(mailbox, 4).set([123, 125, 10]);
+    Atomics.store(size, 0, 3);
+    Atomics.notify(size, 0);
+  };
+  worker.postMessage({module:new WebAssembly.Module(Uint8Array.from(bytes)), mailbox, boot:{}});
+})"""
+
 MALFORMED = {
     "partial": list(command(REPLY + b"{")),
     "partial-split": list(command(REPLY + b"{", len(REPLY))),
@@ -137,6 +168,7 @@ def exercise(browser, site):
             page.goto(origin)
             assert page.evaluate("crossOriginIsolated")
             if mode == "empty":
+                report["partial"] = {name: page.evaluate(BOUNDARY, data) for name, data in PARTIAL.items()}
                 report["workerError"] = page.evaluate("""() => new Promise((resolve, reject) => {
                   const probe = new Worker("/probe.js", {type:"module"});
                   probe.onmessage = e => { probe.terminate(); resolve(e.data?.error); };
@@ -149,6 +181,9 @@ def exercise(browser, site):
 
 def verify(report):
     assert report["workerError"] == "Invalid SpiderMonkey Worker startup message"
+    for name, row in report["partial"].items():
+        frames = ["capability"] if name.startswith("capability") else ["capability", "turn", "turn"]
+        assert row == {"frames": frames, "pending": 3, "error": "Incomplete SpiderMonkey response before input"}, row
     for mode, error in (("empty", "SpiderMonkey Worker exited unexpectedly"),
                         ("invalid", "Invalid SpiderMonkey Worker response")):
         row, = report[mode]["results"]

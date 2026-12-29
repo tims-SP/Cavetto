@@ -1,7 +1,13 @@
 // Restricted WASI Preview 1 imports. No ambient file, network or environment access.
 export async function runWasi(module, input, write) {
-  const instance = await instantiateWasi(module, input, write);
+  const {instance, decoders} = await createWasi(module, input, write);
   instance.exports._start();
+  // A normal return ends both streams. Do not silently drop an incomplete
+  // UTF-8 suffix, or run a callback over an earlier command failure.
+  for (const fd of [1, 2]) {
+    const tail = decoders[fd].decode();
+    if (tail) write(fd, tail);
+  }
 }
 
 // Check the two exports used by runWasi and its I/O without starting the command.
@@ -51,6 +57,10 @@ export function inspectWebHost(hostBytes, videoBytes) {
 // Reactors provide a bounded caller-owned input import and call _initialize
 // instead of _start. The page never supplies imports from application code.
 export async function instantiateWasi(module, input, write, imports = {}) {
+  return (await createWasi(module, input, write, imports)).instance;
+}
+
+async function createWasi(module, input, write, imports = {}) {
   let instance, offset = 0, bytes = new Uint8Array();
   const decoders = [null, new TextDecoder(), new TextDecoder()];
   // A record-oriented command can finish decoding stdout before it blocks
@@ -110,5 +120,5 @@ export async function instantiateWasi(module, input, write, imports = {}) {
     path_unlink_file: badFd, poll_oneoff: unsupported,
   };
   instance = await WebAssembly.instantiate(module, {...imports, wasi_snapshot_preview1: wasi});
-  return instance;
+  return {instance, decoders};
 }

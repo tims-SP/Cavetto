@@ -7,7 +7,7 @@ import test from "node:test";
 import "./test_preview_preparation.mjs";
 import { previewChange, previewPlan } from "../dev-preview.mjs";
 import { projectLock, retainReady } from "../project-dev.mjs";
-import { instantiateWasi, verifyVideoReactor } from "../../platforms/web/cavetto-wasi.js";
+import { instantiateWasi, runWasi, verifyVideoReactor } from "../../platforms/web/cavetto-wasi.js";
 import { chooseLocalFile, projectPicker, readLocalFeed, validateFeedText } from "../../platforms/web/cavetto-local-file.js";
 
 test("empty WASI iovecs do not wait for stdin or consume a turn", async t => {
@@ -37,6 +37,54 @@ test("empty WASI iovecs do not wait for stdin or consume a turn", async t => {
 test("A valid but unrelated WebAssembly module is not a video reactor", () => {
   const empty = new WebAssembly.Module(Uint8Array.of(0,97,115,109,1,0,0,0));
   assert.throws(() => verifyVideoReactor(empty), /Unsupported Web video decoder ABI/);
+});
+
+test("WASI reactor initialization stays with the caller", async t => {
+  const initialize = t.mock.fn();
+  const instance = {exports:{_initialize:initialize}};
+  const media = {read_at() {}};
+  t.mock.method(WebAssembly, "instantiate", async (_, imports) => {
+    assert.equal(imports.cavetto_media, media);
+    return instance;
+  });
+  const reactor = await instantiateWasi(null, null, null, {cavetto_media:media});
+  assert.equal(reactor, instance);
+  assert.equal(initialize.mock.callCount(), 0);
+  reactor.exports._initialize();
+  assert.equal(initialize.mock.callCount(), 1);
+});
+
+test("WASI command completion finishes each UTF-8 stream without hiding a trap", async t => {
+  const memory = new WebAssembly.Memory({initial:1});
+  const view = new DataView(memory.buffer);
+  const output = ["", "", ""];
+  const write = (fd, text) => { output[fd] += text; };
+  t.mock.method(WebAssembly, "instantiate", async (trap, {wasi_snapshot_preview1:wasi}) => ({
+    exports:{memory, _start() {
+      function send(fd, ...chunks) {
+        let cursor = 64;
+        for (const [index, bytes] of chunks.entries()) {
+          view.setUint32(8*index, cursor, true);
+          view.setUint32(8*index+4, bytes.length, true);
+          new Uint8Array(memory.buffer, cursor, bytes.length).set(bytes);
+          cursor += bytes.length;
+        }
+        assert.equal(wasi.fd_write(fd, 0, chunks.length, 32), 0);
+        assert.equal(view.getUint32(32, true), cursor - 64);
+      }
+      send(1, [34, 0xe9]);
+      send(2, [0xe6], [0xb0, 0xb4, 0xe6]);
+      send(1, [0x9b], [0xaa, 34, 0xe9, 0x9b]);
+      if (trap) wasi.proc_exit(1);
+    }},
+  }));
+  await runWasi(false, null, write);
+  assert.equal(output[1], '"雪"\ufffd');
+  assert.equal(output[2], "水\ufffd");
+  assert.throws(() => JSON.parse(output[1]), SyntaxError);
+  output.fill("");
+  await assert.rejects(runWasi(true, null, write), /WASI exit 1/);
+  assert.deepEqual(output, ["", '"雪"', "水"]);
 });
 
 test("A local feed needs a gesture and a single bounded UTF-8 document", async () => {
