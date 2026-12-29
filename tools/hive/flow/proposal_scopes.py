@@ -238,6 +238,8 @@ RENDERER = RUNE+'renderer.rs'
 MANAGER_MODEL = DESKTOP+'bin/cavetto/manager/model.rs'
 SLIDER_PROPS = (SCENE+'contract.rs', 'pub fn parse_slider_props(')
 LIVE_CHOICE = (UI+'control.ts', 'function liveChoice<')
+CONTROL_FOCUS = ((RUNE+'input.rs', 'fn focusable('), (RUNE+'input.rs', 'fn accessible('),
+                 (RUNE+'input.rs', 'fn focus_target('))
 HAS_CONTENT = (UI+'control.ts', 'function hasContent(')
 
 CALLERS = {
@@ -278,9 +280,12 @@ CALLERS = {
     'board.workspace': (APP_START, (EDITOR, 'function open()'), (EDITOR, 'function save()'), (EDITOR, 'function close()')),
     'ui.inputs': ((RUNE+'input/slider.rs', 'pub(super) fn control('),
                   (RUNE+'input/slider.rs', 'pub(super) fn enabled('), SLIDER_PROPS,
-                  LIVE_CHOICE, HAS_CONTENT, (UI+'base.tsx', 'function Button('), ('shared/scene.js', 'function activePath(')),
+                  LIVE_CHOICE, HAS_CONTENT, (UI+'base.tsx', 'function Button('), ('shared/scene.js', 'function activePath('),
+                  *CONTROL_FOCUS, (RUNE+'input.rs', 'fn interactive('), (RUNE+'input.rs', 'fn toggle(')),
     'ui.choices': ((RUNE+'input/command.rs', 'fn keyboard('), (UI+'base.tsx', 'function Button('),
-                   ('shared/scene.js', 'function activePath(')),
+                   ('shared/scene.js', 'function activePath('), *CONTROL_FOCUS,
+                   (RUNE+'input/overlay.rs', 'fn behavior('), (RUNE+'input/overlay.rs', 'fn return_target('),
+                   (RUNE+'input/return_focus.rs', 'fn track_focus_return(')),
     'ui.companions': (LIVE_CHOICE, HAS_CONTENT, ('shared/scene.js', 'function activePath('),
                       (UI+'base.tsx', 'function Button(')),
     'ui.navigation': ((RUNE+'input/drag.rs', 'fn attach('), (SCENE+'edit.rs', 'fn same_drag_binding('),
@@ -326,7 +331,10 @@ CALLERS = {
     'workspace.routes': ((SHELL, 'fn open_section('), (SHELL, 'fn open_app('),
                          (BUNDLED+'save/activity.rs', 'fn follow_activity_task(')),
     'workspace.home': ((SHELL, 'fn home_state('), (BUNDLED+'provider_storage.rs', 'fn denied_projection('),
-                       (BUNDLED+'providers.rs', 'fn edit(&mut self, dir: &Path, edit:')),
+                       (BUNDLED+'providers.rs', 'fn edit(&mut self, dir: &Path, edit:'),
+                       (APP+'media-selection.ts', 'function createCursor<'),
+                       (APP+'video.tsx', ('<Show when={state().playlist.length > 1}>', '</Show>')),
+                       (APP+'video.tsx', 'function choose(entry: VideoItem,')),
     'workspace.find': ((BUNDLED+'lib.rs', 'fn show_find('), (RUNE+'backend/shortcut.rs', '')),
     'workspace.apps': ((SHELL, 'fn set_desktop_context('), (SHELL, 'fn installed_access_visible('),
                        (APP+'workspace-ui.tsx', 'export function saveChoice('),
@@ -344,7 +352,8 @@ CALLERS = {
     'lifecycle.desktop': (*INPUT_ROUTES, (BUNDLED+'paused.rs', 'fn pause_provider('), (BUNDLED_APP, 'pub fn dispatch(')),
     'storage.grants': ((FOUNDATION, 'if (action?.action === "provider_access"'), (FOUNDATION, 'function editingSource('),
                        (FOUNDATION, 'if (action?.action === "board_open_edit"'), (EDITOR, 'export function BoardArticleEditor('),
-                       (EDITOR, 'const current = () => {'), (EDITOR, 'function save(')),
+                       (EDITOR, 'const current = () => {'), (EDITOR, 'function save('),
+                       (FOUNDATION, ('if (layout !== skin || resetLayout) {', '}'))),
     'board.native': ((BUNDLED+'lib.rs', 'fn board_provider_payload('),),
     'files.manager': ((FOUNDATION, 'function startFilesPreview('), (FOUNDATION, 'function bindFilesRead(')),
     'files.remote': ((FOUNDATION, 'function startSave('), (FOUNDATION, 'function observe('),
@@ -359,6 +368,7 @@ CALLERS = {
                      (WEB+'site/start.js', 'function cacheApplication(')),
     'runtime.worker': ((WEB_RUNTIME, 'function callWorker('),
                        (WEB_RUNTIME, ('const reloadRes = await callWorker("hot_reload", {', '}, 33000);')),
+                       (WEB_RUNTIME, ('if (!workerReady && deadline != null && performance.now() >= deadline) {', '}')),
                        (SITE_APP, 'runtime.onmessage = ({data}) => {'),
                        (SITE_APP, 'function stop() {')),
     'profile.start': ((WEB+'site/index.html', ('<main id="startup">', '</main>')),
