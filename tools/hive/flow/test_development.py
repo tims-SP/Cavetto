@@ -271,6 +271,54 @@ class ImplementationTests(TestCase):
         with self.assertRaises(Halt):
             dev.plan('mixed',self.rev,['A','B'])
 
+    def test_named_retry_keeps_whole_topic_checks_and_only_prepares_its_own_source(self):
+        self.groups[:] = [('A','list','列表',('app/list.ts',)), ('A','keep','不变',('app/current.ts',))]
+        with patch('cli.declare', side_effect=self.registry.put), patch('cli.N', self.repo), \
+                patch('cli.Registry', return_value=self.registry), patch('cli.display') as output:
+            cli.main(['queue','retry','--develop','--case','keep','--case','keep'])
+        self.assertEqual(output.call_args.args[0]['cases'], ['keep'])
+        batch = self.registry.load('retry')
+        self.assertNotIn('cases', json.loads(self.batch.record()))
+        self.assertEqual(batch.cases, ['keep'])
+        dev.resolve(batch)
+        for changed in ((), ('list',), ('list','keep')):
+            with self.subTest(changed=changed), self.assertRaises(Halt):
+                dev.resolve(replace(batch, cases=changed))
+        with patch('field_intake.preflight') as prepare:
+            flow = dev.Development(batch,self.registry).flow
+            self.assertEqual(flow.states(), {'keep':'ready'})
+            self.assertEqual(prepare.call_args.args[-1], {'app/current.ts'})
+        report = inspect_batch('retry',db=self.db,root=self.root)
+        self.assertEqual(report['cases'], ['keep'])
+        self.assertEqual([row['case'] for row in report['items']], ['keep'])
+        self.groups[0] = ('A','list','缺少文件',('app/gone.ts',))
+        with self.assertRaises(Halt):
+            dev.plan('missing',self.rev,[],cases=['keep'])
+
+    def test_named_retry_never_expands_or_silently_drops_an_invalid_selection(self):
+        self.rows.append(dict(self.rows[0],id='B'))
+        self.groups[:] = [('A','list','列表',('app/list.ts',)), ('B','keep','不变',('app/current.ts',))]
+        (self.repo/'app/list.ts').write_text('const value = 4;\n')
+        self.git('commit','-qam','one changed group')
+        head = self.git('rev-parse','HEAD')
+        full = dev.plan('both',head,[],cases=['list','keep'])
+        self.assertEqual(full.cases, ['keep','list'])
+        self.assertEqual(full.topics, ['A','B'])
+        with self.assertRaises(Halt):
+            dev.resolve(replace(full,cases=()))
+        delta = dev.plan('delta',head,[],since=self.rev,cases=['list'])
+        self.assertEqual(list(dev.context(delta)), ['list'])
+        for options in (dict(cases=['list','absent']), dict(cases=['app/list.ts']),
+                        dict(cases=['list','keep'],since=self.rev), dict(cases='list')):
+            with self.subTest(options=options), self.assertRaises(Halt):
+                dev.plan('invalid',head,[],**options)
+        with self.assertRaises(Halt):
+            dev.plan('outside',head,['A'],cases=['keep'])
+        with self.assertRaises(Halt):
+            cli.main(['queue','other','--case','list'])
+        with self.assertRaises(ValueError):
+            Plan('regression',head,cases=['list']).record()
+
     def test_pinned_contract_and_no_approval_authority(self):
         dev.resolve(self.batch)
         self.assertEqual(self.batch.topics, ['A'])

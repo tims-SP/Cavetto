@@ -203,6 +203,8 @@ def implementation(batch, run, pairs, blocked, current, case, *, drafts=False):
                   current=current, next_counts=dict(Counter(r['next'] for r in items)), items=items)
     if batch.since is not None:
         result['since'] = batch.since
+    if batch.cases:
+        result['cases'] = batch.cases
     return result
 
 

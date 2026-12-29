@@ -112,7 +112,19 @@ def changed(groups, revision, rows, since):
     return {key: group for key, group in groups.items() if affected(key, group)}
 
 
-def plan(name, revision, topics, *, since=None):
+def restrict(groups, cases):
+    """Apply a named subset only after checking the whole topic and comparison."""
+    if not isinstance(cases, (tuple, list)) or not all(isinstance(key, str) for key in cases):
+        raise Halt('expected registered implementation cases')
+    if not cases:
+        return groups
+    keys = set(cases)
+    if not keys <= groups.keys():
+        raise Halt('expected ready implementation cases within the selected scope')
+    return {key: group for key, group in groups.items() if key in keys}
+
+
+def plan(name, revision, topics, *, since=None, cases=()):
     import engine
     import investigate
     import proposals
@@ -121,17 +133,19 @@ def plan(name, revision, topics, *, since=None):
     groups, issues = available(revision, rows, topics)
     if not groups:
         raise Halt(next(iter(issues.values())))
-    groups = changed(groups, revision, rows, since)
+    groups = restrict(changed(groups, revision, rows, since), cases)
     if not groups:
         raise Halt('no changed implementation inputs')
     scripts = [Path(f).read_text() for f in (__file__, engine.__file__, investigate.__file__, proposals.__file__)]
     callers = {key: CALLERS[key] for key in groups if key in CALLERS}
-    contract = identity([scripts, CONTRACT, groups, callers, architecture_base(revision, BASE), since])
-    return Plan(name, revision, 'develop', topics=sorted({g[0] for g in groups.values()}), contract=contract, since=since)
+    keys = sorted(groups) if cases else ()
+    contract = identity([scripts, CONTRACT, groups, callers, architecture_base(revision, BASE), since, keys])
+    return Plan(name, revision, 'develop', topics=sorted({g[0] for g in groups.values()}),
+                contract=contract, since=since, cases=keys)
 
 
 def resolve(p):
-    if not p.topics or plan(p.name, p.revision, p.topics, since=p.since).record() != p.record():
+    if not p.topics or plan(p.name, p.revision, p.topics, since=p.since, cases=p.cases).record() != p.record():
         raise Halt('implementation scope or baseline changed')
 
 
@@ -196,7 +210,8 @@ def excerpt(text, anchor):
 def context(p):
     rows = {r['id']: r for r in catalog(N, p.revision)}
     jobs = {}
-    groups = changed(selected(rows.values(), p.topics), p.revision, rows.values(), p.since)
+    eligible = changed(selected(rows.values(), p.topics), p.revision, rows.values(), p.since)
+    groups = restrict(eligible, p.cases)
     contracts = linked_contracts(p.revision, groups)
     callers = caller_text(p.revision, groups)
     for key, (topic, goal, paths) in groups.items():

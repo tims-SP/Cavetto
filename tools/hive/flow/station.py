@@ -36,8 +36,11 @@ class Plan:
     observation:str=''
     workers:int|None=None
     since:str|None=None
+    cases:tuple=()
 
     def record(self):
+        if not isinstance(self.cases,(list,tuple)) or (self.cases and self.mode!='develop'):
+            raise ValueError('expected implementation cases')
         if self.since is not None and (self.mode!='develop' or not isinstance(self.since,str) or not re.fullmatch('[0-9a-f]{40}',self.since)):
             raise ValueError('expected an implementation comparison commit')
         if self.workers is not None and (self.mode!='test' or type(self.workers) is not int or not 1<=self.workers<=LIMIT):
@@ -69,6 +72,8 @@ class Plan:
         value=dict(asdict(self),topics=sorted(set(self.topics)),after=sorted(set(self.after)))
         if self.workers is None:value.pop('workers')
         if self.since is None:value.pop('since')
+        if self.cases:value['cases']=sorted({label(key) for key in self.cases})
+        else:value.pop('cases')
         if not value['after']:value.pop('after')
         if not value['contract']:value.pop('contract')
         if not value['observation']:value.pop('observation')

@@ -433,6 +433,7 @@ def unstarted_development(c, run=None):
             continue
         result[name] = dict(revision=plan.revision, topics=plan.topics)
         if plan.since is not None:result[name]['since']=plan.since
+        if plan.cases:result[name]['cases']=plan.cases
     return result
 
 
