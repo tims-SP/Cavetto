@@ -625,6 +625,24 @@ test("Preview preserves digit keys and rejects non-string keys before dispatch",
   }
 });
 
+test("offsets outside a named Web control cannot send pointer events to another control", async () => {
+  const { page, keys, press } = await keyboardInput();
+  const bounds = { x: 10, y: 20, width: 80, height: 30 };
+  const before = page.frameSnapshot();
+  page.frameSnapshot = () => ({ ...before, boundsByNode: { 1: bounds } });
+  const geometry = { node: 1, bounds };
+  for (const action of ["click", "double_click", "change", "toggle", "input", "type"]) {
+    for (const resolvedPoint of [[9, 20], [90, 25], [10, 50], [11, 19]]) {
+      const result = await press("x", { action, editorNode: 1, geometry, resolvedPoint });
+      assert.deepEqual(keys, []);
+      assert.equal(result.ok, false);
+      assert.match(result.error, /NODE_NOT_ACTIONABLE/);
+    }
+  }
+  await press(undefined, { action: "click", geometry, resolvedPoint: [10, 20] });
+  assert.equal(keys.filter(([name]) => name === "click").length, 1);
+});
+
 test("located keys require the same painted focus and a point inside the locator", async () => {
   const { page, keys, press } = await keyboardInput();
   const bounds = { x: 10, y: 20, width: 80, height: 30 };

@@ -2038,6 +2038,16 @@ async function handleBridgeCommand(cmd) {
       const action = String(payload?.action || "click");
       const wheel = action === "scroll" ? wheelRequest(payload, before) : null;
       const pt = Array.isArray(payload?.resolvedPoint) ? payload.resolvedPoint : null;
+      // Pointer capture may travel outside the original control during a drag.
+      // A located activation or edit must stay inside its painted rectangle.
+      if (pt && payload.geometry && ["click", "toggle", "change", "double_click", "input", "type", "key_down"].includes(action)) {
+        const { bounds } = payload.geometry;
+        const [x, y] = pt;
+        if (!pt.every(Number.isFinite) || !bounds || !(x >= bounds.x && x < bounds.x + bounds.width &&
+            y >= bounds.y && y < bounds.y + bounds.height)) {
+          throw Error("NODE_NOT_ACTIONABLE: point outside the located control");
+        }
+      }
       const clientX = pt ? crect.left + Number(pt[0]) : crect.left + crect.width * 0.5;
       const clientY = pt ? crect.top + Number(pt[1]) : crect.top + crect.height * 0.5;
       const mods = payload?.modifiers || {};
@@ -2149,11 +2159,8 @@ async function handleBridgeCommand(cmd) {
           if (pt) {
             // The bridge checked the named ancestor. Focus can move in
             // another frame of the same Scene before this command arrives.
-            const {keyFocus, bounds} = payload.geometry ?? {};
-            const [x, y] = pt;
-            if (keyFocus == null || before.focusedNode !== keyFocus || !bounds ||
-                !(x >= bounds.x && x < bounds.x + bounds.width &&
-                  y >= bounds.y && y < bounds.y + bounds.height)) {
+            const {keyFocus} = payload.geometry ?? {};
+            if (keyFocus == null || before.focusedNode !== keyFocus) {
               throw Error("NODE_NOT_ACTIONABLE: key target no longer matches focus");
             }
           }
