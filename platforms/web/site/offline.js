@@ -49,13 +49,15 @@ self.addEventListener("activate", event => {
   })());
 });
 
-/** @param {Cache | undefined} cache @param {string} path */
-async function asset(cache, path) {
+/** @param {Cache | undefined} cache @param {string} path @param {() => AbortSignal | undefined} deadline */
+async function asset(cache, path, deadline) {
   const hit = await cache?.match(path).catch(() => undefined);
   if (hit) return hit;
   // A different release on the server must never fill a gap in this one.
+  const signal = deadline();
   const response = await fetch(path, {
     integrity:ASSETS[path], cache:"no-store", credentials:"omit", redirect:"error",
+    ...(signal ? {signal} : {}),
   });
   if (!response.ok) throw Error("Release asset unavailable");
   await cache?.put(path, response.clone()).catch(() => undefined);
@@ -96,8 +98,14 @@ self.addEventListener("fetch", event => {
       }
       // start.js owns the normal error and retry UI. Do not hand the browser
       // an inert loading screen when that very module has been evicted.
-      if (opening) await asset(cache, "/start.js");
-      return await asset(cache, path);
+      /** @type {AbortSignal | undefined} */
+      let signal;
+      function deadline() {
+        if (!opening && path !== "/start.js") return;
+        return signal ??= globalThis.AbortSignal?.timeout?.(60000);
+      }
+      if (opening) await asset(cache, "/start.js", deadline);
+      return await asset(cache, path, deadline);
     } catch (error) {
       if (opening) return recovery();
       throw error;
