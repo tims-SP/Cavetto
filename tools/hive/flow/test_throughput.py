@@ -199,6 +199,7 @@ class ThroughputTest(unittest.TestCase):
         self.assertEqual(self.read('local')['leases']['observed_by_kind']['model'], dict(peak=0, mean_active=0))
         self.assertEqual(leases['model_time'], dict(first_delay_seconds=0, active_seconds=5, parallel_seconds=3,
                                                    mixed_seconds=3, at_limit_seconds=0))
+        self.assertEqual(leases['dispatch_time']['single_lease_tail_seconds'], 0)
         self.assertEqual(self.read('local')['leases']['model_time'],
                          dict(first_delay_seconds=None, active_seconds=0, parallel_seconds=0,
                               mixed_seconds=0, at_limit_seconds=0))
@@ -268,6 +269,59 @@ class ThroughputTest(unittest.TestCase):
                          dict(first_delay_seconds=0, active_seconds=7, parallel_seconds=0,
                               mixed_seconds=0, at_limit_seconds=0))
 
+    def test_dispatch_uses_last_distinct_claim_and_only_prior_model_saturation(self):
+        models = self.group('models', 'review', 'develop')
+        local = self.group('local', 'measure')
+        a, b = models.claim_many(2)
+        self.clock.return_value = 102
+        check = local.claim()
+        # Duplicate running while still held is not another dispatch.
+        with local.transaction() as c:
+            c.execute("INSERT INTO event VALUES (103,'local:n0',1,'running','')")
+        self.clock.return_value = 104
+        models.finish(a, Result({}))
+        self.clock.return_value = 105
+        local.finish(check, Result({}))
+        self.clock.return_value = 107
+        models.finish(b, Result({}))
+        before = self.db.read_bytes()
+        with patch.object(throughput, 'LIMIT', 2):
+            with patch.object(throughput, 'lease_history', wraps=throughput.lease_history) as replay:
+                report = self.read('models', 'local', 'local')
+                replay.assert_called_once()
+            self.assertEqual(report['leases']['model_time']['at_limit_seconds'], 4)
+            self.assertEqual(report['leases']['dispatch_time'], dict(
+                first_to_last_claim_seconds=2, after_last_claim_seconds=5,
+                single_lease_tail_seconds=2, model_at_limit_before_last_claim_seconds=2))
+            for name, duration in [('models', 7), ('local', 3)]:
+                self.assertEqual(self.read(name)['leases']['dispatch_time'], dict(
+                    first_to_last_claim_seconds=0, after_last_claim_seconds=duration,
+                    single_lease_tail_seconds=3, model_at_limit_before_last_claim_seconds=0))
+        text = throughput.render(report)
+        self.assertIn('末次领取至末事件 5.00 秒', text)
+        self.assertIn('末次领取前模型达到或超过基础并发 2.00 秒', text)
+        self.assertIn('依赖', text)
+        del report['leases']['dispatch_time']
+        self.assertNotIn('末次领取', throughput.render(report))
+        self.assertEqual(self.db.read_bytes(), before)
+
+    def test_last_child_is_the_single_tail_even_when_parent_completes_later(self):
+        actions = dict(measure=Action(None, children=('linux',)), linux=Action(None))
+        group = Flow(self.db, 'split', REV, OTHER, actions, window=self.window)
+        group.add([Spec('source', 'measure')])
+        group.finish(group.claim(), Result({}, [Spec('supplement', 'linux')]))
+        self.clock.return_value = 102
+        child = group.claim()
+        self.clock.return_value = 107
+        group.finish(child, Result({}))
+        self.clock.return_value = 108
+        self.assertIsNone(group.claim())
+        leases = self.read('split')['leases']
+        self.assertEqual(leases['dispatch_time']['single_lease_tail_seconds'], 5)
+        self.assertEqual(leases['dispatch_time']['first_to_last_claim_seconds'], 2)
+        self.assertEqual(leases['dispatch_time']['after_last_claim_seconds'], 6)
+        self.assertEqual(leases['observed']['gap_seconds'], 3)
+
     def test_legacy_or_misaligned_marker_never_infers_history_from_roles(self):
         old = self.group('old', 'review')
         claim = old.claim()
@@ -279,6 +333,10 @@ class ThroughputTest(unittest.TestCase):
         legacy = self.read()['leases']
         self.assertIsNone(legacy['observed_by_kind'])
         self.assertIsNone(legacy['model_time'])
+        self.assertEqual(legacy['dispatch_time'], dict(
+            first_to_last_claim_seconds=0, after_last_claim_seconds=2,
+            single_lease_tail_seconds=2, model_at_limit_before_last_claim_seconds=None))
+        self.assertNotIn('末次领取前模型', self.run_cli('--revision', REV))
         self.assertEqual(legacy['observed']['mean_active'], 1)
         self.assertEqual(self.db.read_bytes(), before)
         new = self.group('new', 'develop')
@@ -290,6 +348,7 @@ class ThroughputTest(unittest.TestCase):
         with new.transaction() as c:
             c.execute('UPDATE flow_lease_kind SET at=at+1')
         self.assertIsNone(self.read('new')['leases']['observed_by_kind'])
+        self.assertIsNone(self.read('new')['leases']['dispatch_time']['model_at_limit_before_last_claim_seconds'])
         self.assertEqual(self.read('new')['leases']['observed']['mean_active'], 1)
 
     def test_exact_selection_scopes_every_counter_and_hides_names(self):
@@ -347,6 +406,7 @@ class ThroughputTest(unittest.TestCase):
         self.assertIsNotNone(self.read('checks', 'live')['leases']['observed'])
         mixed = self.read('checks', 'live', 'empty')
         self.assertIsNone(mixed['leases']['observed'])
+        self.assertIsNone(mixed['leases']['dispatch_time'])
         self.assertIsNone(mixed['regression']['scenarios_per_minute'])
         self.assertIsNone(self.read('checks')['leases']['observed'])
 
@@ -387,6 +447,9 @@ class ThroughputTest(unittest.TestCase):
         self.assertEqual(report['leases']['observed'],
                          dict(seconds=10, gap_seconds=3, mean_active=0.7, nodes_per_minute=6))
         self.assertEqual(report['leases']['observed_by_kind']['model'], dict(peak=1, mean_active=0.7))
+        self.assertEqual(report['leases']['dispatch_time'], dict(
+            first_to_last_claim_seconds=5, after_last_claim_seconds=5,
+            single_lease_tail_seconds=5, model_at_limit_before_last_claim_seconds=0))
         self.assertEqual(report['leases']['model_time'], dict(first_delay_seconds=0, active_seconds=7,
                                                               parallel_seconds=0, mixed_seconds=0, at_limit_seconds=0))
 
@@ -404,6 +467,7 @@ class ThroughputTest(unittest.TestCase):
                 self.assertIsNone(data['leases']['observed'])
                 self.assertIsNone(data['leases']['observed_by_kind'])
                 self.assertIsNone(data['leases']['model_time'])
+                self.assertIsNone(data['leases']['dispatch_time'])
                 self.assertIsNone(data['regression']['scenarios_per_minute'])
         with group.transaction() as c:
             c.execute("DELETE FROM event WHERE id='last:n0' AND state='running'")
@@ -450,6 +514,7 @@ class ThroughputTest(unittest.TestCase):
         self.assertEqual(data['counts'], dict(expired=2, running=1))
         self.assertEqual((data['leases']['active'], data['leases']['expired']), (1, 2))
         self.assertEqual(data['leases']['active_by_kind'], dict(model=1, non_model=0))
+        self.assertIsNone(data['leases']['dispatch_time'])
         self.assertIsNone(data['leases']['observed_by_kind'])
         self.assertIsNone(self.read('one')['leases']['observed'])
         self.assertEqual(self.db.read_bytes(), before)
@@ -528,6 +593,9 @@ class ThroughputTest(unittest.TestCase):
         group.finish(group.claim(), Result(total))
         sample = self.read()
         self.assertEqual(sample['leases']['observed']['gap_seconds'], 60)
+        self.assertEqual(sample['leases']['dispatch_time'], dict(
+            first_to_last_claim_seconds=60, after_last_claim_seconds=0,
+            single_lease_tail_seconds=0, model_at_limit_before_last_claim_seconds=0))
         data = sample['regression']
         self.assertEqual((data['scenarios'], data['checks'], data['scenarios_per_minute']), (1, 4, 1))
         for bad in (dict(remote, task='B'), dict(remote, path='private.py'), {}, 'broken'):
@@ -549,6 +617,9 @@ class ThroughputTest(unittest.TestCase):
         data = self.read()
         self.assertEqual((data['attempts'], data['retries'], data['leases']['peak']), (1, 0, 1))
         self.assertEqual(data['leases']['observed_by_kind']['model'], dict(peak=1, mean_active=0.6))
+        self.assertEqual(data['leases']['dispatch_time'], dict(
+            first_to_last_claim_seconds=3, after_last_claim_seconds=2,
+            single_lease_tail_seconds=2, model_at_limit_before_last_claim_seconds=0))
         with flow.transaction() as c:
             self.assertEqual([tuple(row) for row in c.execute("""SELECT e.attempt,k.remote FROM event e
                     JOIN flow_lease_kind k ON e.rowid=k.event_row AND e.at=k.at""")], [(1,1),(1,1)])

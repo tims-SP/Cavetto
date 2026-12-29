@@ -254,6 +254,138 @@ class DynamicTests(unittest.TestCase):
             with capacity.worker_slot() as slot:
                 self.assertEqual(slot, 0)
 
+    def test_cpu_pressure_is_proportional_to_the_work_still_running(self):
+        p = self.flow('compiling')
+        peers = [self.control] + [Admission(self.feed, clock=lambda: self.feed.now) for _ in range(3)]
+        for controller in peers:
+            self.claim(p, control=controller, step=0)
+        self.assertEqual(len(self.calls), LIMIT)
+        self.feed.value = (1.0, 4 << 30)
+        for turn in range(3):
+            self.feed.now += 3
+            for controller in peers:
+                self.assertEqual(self.claim(p, control=controller, step=0), 0)
+            with p.transaction() as c:
+                self.assertEqual(current(c, time.time()), int(LIMIT * .8))
+        while len(self.calls) > int(LIMIT * .8):
+            pool, task = self.calls.pop()
+            pool._execute(task)
+        self.assertEqual(self.claim(p), 0)
+        self.assertEqual(self.control.applied, int(len(self.calls) * .8))
+        self.feed.process_room = 0
+        self.assertEqual(self.claim(p), 0)
+        self.assertEqual(self.control.applied, 0)
+
+    def test_underfilled_peers_do_not_multiply_the_same_cpu_cut(self):
+        p = Flow(self.db, 'short', 'b'*40, 'a'*40, {'task': Action(lambda _: Result({}), True)},
+                 window=self.window)
+        p.add([Spec('n'+str(i), 'task') for i in range(4)])
+        peers = [Admission(self.feed, clock=lambda: self.feed.now) for _ in range(4)]
+        self.feed.value = (1.0, 4 << 30)
+        expected = LIMIT
+        for _ in range(3):
+            for controller in peers:
+                self.claim(p, control=controller, step=0)
+                self.assertEqual(controller.applied, expected)
+            self.feed.now += 3
+            expected = int(expected * .8)
+
+    def test_draining_peer_permits_growth_for_another_runnable_queue(self):
+        tail = Flow(self.db, 'tail', 'b'*40, 'a'*40, {'task': Action(lambda _: Result({}), True)},
+                    window=self.window)
+        tail.add([Spec('last', 'task')])
+        more = self.flow('more')
+        other = Admission(self.feed, clock=lambda: self.feed.now)
+        self.assertEqual(self.claim(tail), 1)
+        self.assertEqual(self.claim(more, step=0, control=other), LIMIT - 1)
+        for turn in range(3):
+            self.assertEqual(self.claim(tail), 0)
+            self.claim(more, step=0, control=other)
+        self.assertGreater(len(self.calls), LIMIT)
+        self.assertTrue(all(p is more for p, task in self.calls[LIMIT:]))
+
+    def test_stale_or_busy_peer_head_cannot_authorize_growth(self):
+        full = Flow(self.db, 'full', 'b'*40, 'a'*40, {'task': Action(lambda _: Result({}), True)},
+                    window=self.window)
+        full.add([Spec('n'+str(i), 'task') for i in range(LIMIT)])
+        blocked = Flow(self.db, 'blocked', 'b'*40, 'a'*40,
+                       {'task': Action(lambda _: Result({}), True, lambda _: ('editor',))}, window=self.window)
+        blocked.add([Spec('edit', 'task')])
+        other = Admission(self.feed, clock=lambda: self.feed.now)
+        self.assertEqual(self.claim(full), LIMIT)
+        self.assertEqual(self.claim(blocked, step=0, control=other), 0)
+        with full.transaction() as c:
+            key, = c.execute('SELECT id FROM flow_model_demand WHERE owner=?', (other.owner,)).fetchone()
+            self.assertEqual(key, 'blocked:edit')
+            c.execute('INSERT INTO writer VALUES(?,?)', ('editor', 'full:n0'))
+        for _ in range(3):
+            self.assertEqual(self.claim(full), 0)
+        with full.transaction() as c:
+            c.execute('DELETE FROM writer')
+            c.execute('UPDATE flow_model_demand SET expires=0')
+        for _ in range(3):
+            self.assertEqual(self.claim(full), 0)
+        self.assertEqual(self.claim(blocked, step=0, control=other), 0)
+        blocked.pause()
+        for _ in range(3):
+            self.assertEqual(self.claim(full), 0)
+        self.assertEqual(self.control.target, LIMIT)
+        other.close(blocked)
+        with full.transaction() as c:
+            self.assertIsNone(c.execute('SELECT 1 FROM flow_model_demand').fetchone())
+
+    def test_demand_follows_a_renewed_vote_but_not_a_future_one(self):
+        from ready import open_queue
+        def open_recursive(*args, **kwargs):
+            connection = open_queue(*args, **kwargs)
+            connection.execute('PRAGMA recursive_triggers=ON')
+            return connection
+
+        full = Flow(self.db, 'steady', 'b'*40, 'a'*40, {'task': Action(lambda _: Result({}), True)},
+                    window=self.window)
+        full.add([Spec('n'+str(i), 'task') for i in range(LIMIT)])
+        other = Admission(self.feed, clock=lambda: self.feed.now)
+        more = self.flow('waiting')
+        self.assertEqual(self.claim(full), LIMIT)
+        self.assertEqual(self.claim(more, step=0, control=other), 0)
+        self.assertEqual(self.claim(full), 0)
+        self.assertEqual(self.control.stable, 1)
+        with patch('ready.open_queue', open_recursive):
+            self.assertEqual(self.claim(more, step=0, control=other), 0)
+        with full.transaction() as c:
+            self.assertIsNotNone(c.execute('SELECT 1 FROM flow_model_demand WHERE owner=?',
+                                           (other.owner,)).fetchone())
+            # The offer can be short enough to survive a wall clock rollback
+            # even though its owner's vote is from beyond the validity window.
+            c.execute('UPDATE flow_capacity SET expires=? WHERE owner=?',
+                      (time.time() + capacity.TTL + 30, other.owner))
+        self.assertEqual(self.claim(full), 0)
+        self.assertEqual(self.control.target, LIMIT)
+        self.assertEqual(self.control.stable, 0)
+
+    def test_summary_separates_capacity_wait_and_vote_lifetimes(self):
+        p = self.flow('timed')
+        self.assertEqual(self.claim(p), LIMIT)
+        self.assertEqual(self.claim(p, step=1), 0)
+        self.feed.value = (1.0, 4 << 30)
+        self.assertEqual(self.claim(p, step=2), 0)
+        self.feed.process_room = 0
+        self.assertEqual(self.claim(p), 0)
+        self.feed.process_room = 10
+        self.feed.value = (.3, 0)
+        self.assertEqual(self.claim(p), 0)
+        self.feed.now += 30
+        self.control.close(p)
+        summary = self.control.summary()
+        self.assertEqual(summary['reasons']['pressure'], 3)
+        self.assertEqual(summary['vote_seconds'], {
+            'missing': 3, 'pressure_cpu': 3, 'pressure_process': 3, 'pressure_memory': capacity.TTL,
+        })
+        # The first claim filled the budget with work still waiting. Later
+        # observations expired between polls, even when the controller stalled.
+        self.assertAlmostEqual(summary['wait_at_capacity_seconds'], 1 + 4 * 1.6)
+        self.assertEqual(summary, self.control.summary())
+
     def test_pressure_drains_without_revoking_or_claiming(self):
         for low in [(0.96, 4 << 30), (0.3, 700 << 20), None]:
             with self.subTest(sample=low):

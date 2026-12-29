@@ -26,8 +26,26 @@ class Admission:
         self.target = self.applied = LIMIT
         self.ceiling = self.model_ceiling = self.peak = 0
         self.reasons = Counter()
+        self.vote_seconds = Counter()
+        self.vote = None
+        self.wait_at_capacity = 0.0
+        self.wait = None
         self.samples = 0
         self.started = False
+
+    def _finish_vote(self, now):
+        if self.vote is not None:
+            start, cause = self.vote
+            self.vote_seconds[cause] += max(0, min(now - start, TTL))
+            self.vote = None
+
+    def observe_wait(self, blocked, lifetime):
+        """Measure a local runnable backlog only while its observation is fresh."""
+        now = self.observed_at
+        if self.wait is not None:
+            start, expiry = self.wait
+            self.wait_at_capacity += max(0, min(now, expiry) - start)
+        self.wait = (now, now + lifetime) if blocked else None
 
     def poll(self):
         # No filesystem reads while holding the SQLite write lock.
@@ -64,6 +82,8 @@ class Admission:
                 # More than one foreground can drain at once. An OOM or
                 # exhausted reserve must never create replacement demand.
                 ceiling = min(ceiling, self.applied * available // reserve)
+        self.resource = ('process' if room is not None and ceiling == (active + room if room else 0)
+                         else 'memory')
         self.ceiling = ceiling
         self.model_ceiling = model_ceiling
         return cpu, available
@@ -82,8 +102,10 @@ class Admission:
                 type(available) is not int or available < 0):
             return min(ceiling, LIMIT), 'missing'
         if cpu >= .90:
-            # Target 80% when busy. Let existing work drain, never cancel it.
-            return min(self.applied, max(1, int(self.applied * .80 / cpu))), 'pressure'
+            # Estimate from the jobs still running. A lower vote from another
+            # controller (or our last poll) has not yet drained those leases.
+            basis = max(active, self.target)
+            return min(self.applied, max(1, int(basis * .80 / cpu))), 'pressure'
         # Three busy compiler cores on a four-core host can hold CPU near
         # 75% long after a burst. Recover a single model seat at a time,
         # only below the load target and only if all existing seats are busy.
@@ -121,7 +143,8 @@ class Admission:
         paused = any(w.get('failures') or w['until'] > now or
                      (w.get('recovered_at') and now - w['recovered_at'] < 60)
                      for w in windows)
-        expired = self.last is None or not 0 <= self.clock() - self.last < TTL
+        self.observed_at = self.clock()
+        expired = self.last is None or not 0 <= self.observed_at - self.last < TTL
         if self.pending or (paused or expired) and self.target > LIMIT:
             # A peer may have finished the same increase since our last transaction.
             self.applied = min(self.target, current(c, now))
@@ -142,6 +165,12 @@ class Admission:
                 self.target, reason = min(self.target, LIMIT), 'provider'
             self.pending = False
             self.reasons[reason] += 1
+            self._finish_vote(self.observed_at)
+            cause = reason
+            if reason == 'pressure':
+                constrained = self.ceiling == 0 or self.ceiling < self.applied
+                cause = 'pressure_' + (self.resource if constrained else 'cpu')
+            self.vote = self.observed_at, cause
             self.started = True
             c.execute("DELETE FROM flow_capacity WHERE expires<=? OR expires>?", (now, now + TTL))
             # Keep the three-column vote writable by existing controllers.
@@ -158,6 +187,9 @@ class Admission:
         if self.started:
             with pool.transaction() as c:
                 c.execute("DELETE FROM flow_capacity WHERE owner=?", (self.owner,))
+            self.observed_at = self.clock()
+            self._finish_vote(self.observed_at)
+            self.observe_wait(False, 0)
             self.started = self.pending = False
             self.stable = 0
             self.last = None
@@ -165,4 +197,6 @@ class Admission:
 
     def summary(self):
         return dict(base=LIMIT, maximum=ADAPTIVE_MAX, target=self.applied, peak_target=self.peak,
-                    resource_limit=self.ceiling, samples=self.samples, decisions=sum(self.reasons.values()), reasons=dict(self.reasons))
+                    resource_limit=self.ceiling, samples=self.samples, decisions=sum(self.reasons.values()),
+                    reasons=dict(self.reasons), vote_seconds={k: round(v, 3) for k, v in self.vote_seconds.items()},
+                    wait_at_capacity_seconds=round(self.wait_at_capacity, 3))

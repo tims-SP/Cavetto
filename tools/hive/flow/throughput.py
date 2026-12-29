@@ -49,9 +49,12 @@ class LeaseWindow:
         self.model_area = self.other_area = self.model_peak = self.other_peak = 0
         self.first_model = None
         self.model_seconds = self.parallel = self.mixed = self.at_limit = self.above = 0
+        self.last_claim = None
+        self.limit_before_last_claim = self.single_tail = 0
         self.classified = True
         self.ordered = True
         self.attempts = {}
+        self.holders = set()
 
     def observe(self, key, attempt, state, at, held, models=None):
         if not self.count:
@@ -85,12 +88,25 @@ class LeaseWindow:
                         self.above += elapsed
             if not held:
                 self.gaps += elapsed
+            elif held == 1:
+                self.single_tail += elapsed
         if state == 'running' and type(attempt) is int and attempt > 0:
             if self.first is None:
                 self.first = at
+            # The preceding interval ends at this claim. Ignore repeated
+            # running records while held, but count a re-claim after release.
+            if key not in self.holders or self.attempts[key] != attempt:
+                self.last_claim = at
+                self.single_tail = 0
+                self.limit_before_last_claim = self.at_limit
+                self.holders.add(key)
             self.attempts[key] = attempt
-        elif state == 'done' and key in self.attempts and self.attempts[key] == attempt:
-            self.attempts[key] = None
+        elif key in self.attempts and self.attempts[key] == attempt:
+            # A split releases its lease while waiting for children. The
+            # matching done event can arrive later without a fresh claim.
+            self.holders.discard(key)
+            if state == 'done':
+                self.attempts[key] = None
         self.last = at
 
     def result(self, nodes):
@@ -110,6 +126,14 @@ class LeaseWindow:
         seconds = self.last - self.first
         return dict(model=dict(peak=self.model_peak, mean_active=round(self.model_area / seconds, 2)),
                     non_model=dict(peak=self.other_peak, mean_active=round(self.other_area / seconds, 2)))
+
+    def dispatch_time(self):
+        """Split the complete window at its last claim, without inferring readiness."""
+        return dict(first_to_last_claim_seconds=round(self.last_claim - self.first, 2),
+                    after_last_claim_seconds=round(self.last - self.last_claim, 2),
+                    single_lease_tail_seconds=round(self.single_tail, 2),
+                    model_at_limit_before_last_claim_seconds=(
+                        round(self.limit_before_last_claim, 2) if self.classified else None))
 
     def model_time(self):
         if not self.classified:
@@ -178,7 +202,7 @@ def report(db, revision=None, *, runs=()):
                   groups=0, invalid_groups=0, scenarios_per_minute=None)
     leases = dict(active=0, active_by_role=dict.fromkeys((*LEASE_ROLES, 'other'), 0),
                   active_by_kind=dict(model=0, non_model=0), expired=0, peak=0, shared_limit=LIMIT, adaptive_max=ADAPTIVE_MAX, above_base_seconds=None,
-                  observed=None, observed_by_kind=None, model_time=None)
+                  observed=None, observed_by_kind=None, model_time=None, dispatch_time=None)
     events = dict(count=0, seconds=None)
     data = dict(revision=revision, queue='missing', groups=0, nodes=0, counts=states,
                 attempts=0, retries=0, events=events, leases=leases, regression=checks,
@@ -261,6 +285,7 @@ def report(db, revision=None, *, runs=()):
     if complete:
         leases['observed'] = window.result(data['nodes'])
         if leases['observed']:
+            leases['dispatch_time'] = window.dispatch_time()
             leases['observed_by_kind'] = window.by_kind()
             leases['model_time'] = window.model_time()
             if leases['model_time'] is not None:
@@ -310,6 +335,15 @@ def render(data):
     if sample:
         lines.append(f"首次领取至末事件 {sample['seconds']:.2f} 秒 · 无租约空档 {sample['gap_seconds']:.2f} 秒"
                      f" · 平均占槽 {sample['mean_active']:.2f} · 每分钟 {sample['nodes_per_minute']} 个节点")
+        dispatch = leases.get('dispatch_time')
+        if dispatch:
+            lines.append(f"首次领取至末次领取 {dispatch['first_to_last_claim_seconds']:.2f} 秒"
+                         f" · 末次领取至末事件 {dispatch['after_last_claim_seconds']:.2f} 秒"
+                         f" · 其中末段仅剩一个租约 {dispatch['single_lease_tail_seconds']:.2f} 秒")
+            before = dispatch['model_at_limit_before_last_claim_seconds']
+            if before is not None:
+                lines.append(f"末次领取前模型达到或超过基础并发 {before:.2f} 秒")
+            lines.append("领取含本地任务和重新领取，间隔可包含依赖等待及重试，无法据此推算就绪排队时长。")
         split = leases.get('observed_by_kind')
         if split:
             lines.append(f"模型租约峰值 {split['model']['peak']}，平均占槽 {split['model']['mean_active']:.2f}"

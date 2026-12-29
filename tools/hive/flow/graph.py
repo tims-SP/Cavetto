@@ -16,7 +16,9 @@ from typing import Callable
 from source_map import I
 from ready import Job, Pool, ProviderPaused
 from model_session import usage_scope
-from capacity import LIMIT, WINDOW, model_allowance, current as admission_limit, model_limit
+from capacity import LIMIT, TTL, WINDOW, model_allowance, current as admission_limit, model_limit
+
+OFFER_TTL = 1.6
 
 
 class Halt(ValueError):
@@ -212,6 +214,10 @@ class Flow(Pool):
                          id TEXT PRIMARY KEY, priority TEXT, remote INTEGER, expires REAL)""")
             c.execute("""CREATE TABLE IF NOT EXISTS flow_capacity(
                          owner TEXT PRIMARY KEY, target INTEGER NOT NULL, expires REAL NOT NULL)""")
+            c.execute("""CREATE TABLE IF NOT EXISTS flow_model_demand(
+                         owner TEXT PRIMARY KEY, id TEXT NOT NULL, expires REAL NOT NULL)""")
+            c.execute("""CREATE TRIGGER IF NOT EXISTS release_model_demand AFTER DELETE ON flow_capacity
+                         BEGIN DELETE FROM flow_model_demand WHERE owner=OLD.owner; END""")
             c.execute("""CREATE TRIGGER IF NOT EXISTS release_model_limit AFTER DELETE ON flow_capacity
                          BEGIN DELETE FROM flow_model_limit WHERE owner=OLD.owner; END""")
             c.execute("""CREATE TABLE IF NOT EXISTS flow_lease_kind(
@@ -570,6 +576,22 @@ def _runnable(c, pools, windows, now, busy):
             yield p,rows,edges,order,running,ready
 
 
+def _peer_waiting(c, owner, busy, now):
+    """Check a peer's short-lived demand even if there was no slot to offer."""
+    # A peer may have exited, paused its run or had its work claimed since
+    # publishing. Its last poll attests the handler, cooldown and dependencies.
+    for run, resources in c.execute("""
+            SELECT n.run,n.resources FROM flow_model_demand d
+            JOIN flow_capacity v USING(owner) JOIN job j USING(id)
+            JOIN flow_node n USING(id) JOIN flow_run r ON r.name=n.run
+            WHERE d.owner<>? AND d.expires>? AND d.expires<=? AND v.expires>? AND v.expires<=?
+              AND r.state='open' AND j.state='ready' AND n.due<=?""",
+            (owner, now, now + OFFER_TTL, now, now + TTL, now)):
+        if busy.isdisjoint(json.loads(resources)) and not requirements(c, run):
+            return True
+    return False
+
+
 def claim_group(pools,amount,*,until=None,admission=None):
     """One snapshot for all projects, then reserve disjoint workers in urgency order."""
     if not pools or (amount<=0 and admission is None):return []
@@ -589,17 +611,36 @@ def claim_group(pools,amount,*,until=None,admission=None):
         active=c.execute("SELECT count(*) FROM job WHERE state='running'").fetchone()[0]
         remote_active=c.execute("SELECT count(*) FROM flow_remote").fetchone()[0]
         batches=[]
+        busy=set()
         if amount>0:
             c.execute('DELETE FROM flow_offer WHERE expires<=?',(now,))
             busy={r[0] for r in c.execute("SELECT resource FROM writer")}
             batches=list(_runnable(c,pools,windows,now,busy))
+        expires=now+OFFER_TTL if until is None else min(now+OFFER_TTL,until)
         if admission is None:
             # A fixed foreground may not refill a shared queue above a live lower target.
             limit=min(LIMIT,admission_limit(c,now))
         else:
             waiting=any(p.elastic for p,*_ in batches)
+            if amount>0 and not waiting and admission.pending:
+                waiting=_peer_waiting(c,admission.owner,busy,now)
             limit=admission.decide(c,now,active,remote_active,windows.values(),waiting)
-        if amount<=0:return []
+
+        def publish(selected):
+            if admission is not None:
+                # Signal only work left after this transaction's claims. The
+                # signal neither competes for priority nor reserves a slot.
+                taken={task[0].key for _,task in selected}
+                key=next((k for p,*_,ready in batches if p.elastic for k,resources,_ in ready
+                          if k not in taken and busy.isdisjoint(resources)),None)
+                if key is not None:
+                    c.execute("INSERT OR REPLACE INTO flow_model_demand VALUES(?,?,?)",(admission.owner,key,expires))
+                else:
+                    c.execute("DELETE FROM flow_model_demand WHERE owner=?",(admission.owner,))
+                admission.observe_wait(key is not None and active+len(selected)>=limit,expires-now)
+            return selected
+
+        if amount<=0:return publish([])
         room=limit-active
         # Work admitted before a service incident may still be draining.
         # Reserve one real pending request per recovery epoch, without
@@ -644,7 +685,6 @@ def claim_group(pools,amount,*,until=None,admission=None):
         offers=[]
         seen=set()
         projected=remote_active
-        expires=now+1.6 if until is None else min(now+1.6,until)
         for pr,key,p,resources,rows,edges,remote in choices:
             if counts[p]<=0 or not seen.isdisjoint(resources):continue
             if remote:
@@ -658,7 +698,7 @@ def claim_group(pools,amount,*,until=None,admission=None):
              JOIN flow_node n USING(id) JOIN job j USING(id) JOIN flow_run r ON r.name=n.run
              WHERE r.state='open' AND j.state='ready' AND n.due<=?""",(now,)))
         c.executemany('INSERT OR REPLACE INTO flow_offer VALUES(?,?,?,?)',offers)
-        if room<=0:return []
+        if room<=0:return publish([])
         for row in external:
             choices.append((tuple(json.loads(row[1])),row[0],None,json.loads(row[3]),None,None,bool(row[2])))
         selected=[]
@@ -687,7 +727,7 @@ def claim_group(pools,amount,*,until=None,admission=None):
             busy.update(resources)
             room-=1
             if room<=0 or len(selected)>=amount:break
-        return selected
+        return publish(selected)
 
 
 class Fleet:
