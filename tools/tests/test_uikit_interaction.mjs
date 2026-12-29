@@ -102,6 +102,77 @@ for (const [change, expected] of [
 }
 console.log("UI_KIT_TOOLBAR_IDENTITY_OK");
 
+{
+  const calls = [];
+  const a = { label: "Alpha", onSelect: () => calls.push("a") };
+  const b = { label: "Beta", onSelect: () => calls.push("b") };
+  const other = { label: "Alpha", onSelect: () => calls.push("other") };
+  const view = render("Command", { id: "cmd", items: [a, a, b], autoFocus: true });
+  const input = view.node("cmd-input");
+  const rows = () => Array.from(view.node("cmd-list").children).filter(row => row.attrs?.role === "option");
+  const selected = () => rows().filter(row => row.attrs.selected).map(row => row.id);
+  const key = key => view.dispatch("cmd-input", "command", { key });
+  const [first, second, beta] = rows();
+  assert.notEqual(first.id, second.id);
+  assert.deepEqual(selected(), [first.id]);
+  for (const row of [second, beta, first]) {
+    key("down");
+    assert.deepEqual(selected(), [row.id]);
+  }
+  for (const row of [beta, second]) {
+    key("up");
+    assert.deepEqual(selected(), [row.id]);
+  }
+  key("enter");
+  view.update({ items: [b, a, a, other] });
+  assert.deepEqual(selected(), [second.id], "reordering keeps the active occurrence");
+  key("down");
+  assert.deepEqual(selected(), [rows()[3].id]);
+  key("enter");
+  key("down");
+  view.update({ items: [other, b, a] });
+  assert.deepEqual(selected(), [beta.id], "a unique object follows its new index");
+  key("enter");
+  assert(view.dispatchEvents({ targetNodeId: rows()[2].id, eventType: "click", phase: "target" }));
+  assert.deepEqual(calls, ["a", "other", "b", "a"]);
+  view.dispatch("cmd-input", "input", { value: "alpha" });
+  assert.deepEqual(selected(), [rows()[0].id]);
+  view.dispatch("cmd-input", "input", { value: "missing" });
+  assert.deepEqual(selected(), []);
+  key("enter");
+  key("escape");
+  assert.deepEqual(selected(), [rows()[0].id]);
+  assert.equal(view.node("cmd-input"), input);
+  assert.equal(input.attrs.value, "");
+  view.queueUpdate({ items: [] });
+  key("enter");
+  assert.deepEqual(selected(), []);
+  assert.deepEqual(calls, ["a", "other", "b", "a"]);
+}
+// The first activation of a host double-click can remove just this occurrence.
+for (const change of ["remove", "reorder", "retain"]) {
+  let calls = 0;
+  const b = { label: "Beta" };
+  const a = {
+    label: "Alpha",
+    onSelect() {
+      calls++;
+      if (calls === 1) {
+        const items = change === "remove" ? [a, b] : change === "reorder" ? [b, a, a] : [a, a, b];
+        view.queueUpdate({ items });
+      }
+    },
+  };
+  const view = render("Command", { id: "cmd", items: [a, a, b] });
+  const options = () => view.node("cmd-list").children.filter(row => row.attrs?.role === "option");
+  const second = options()[1];
+  const click = { targetNodeId: second.id, eventType: "click", phase: "target" };
+  assert(view.dispatchEvents([{ ...click, sequence: 1 }, { ...click, sequence: 2 }]));
+  assert.equal(options().includes(second), change !== "remove");
+  assert.equal(calls, change === "remove" ? 1 : 2);
+}
+console.log("UI_KIT_COMMAND_OCCURRENCES_OK");
+
 for (const options of [{}, { disabled: true }, { loading: true }, { onContextMenu: undefined }]) {
   const actions = [];
   const view = render("Button", {

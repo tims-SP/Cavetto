@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, createUniqueId, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, flush, For, mapArray, onCleanup, Show } from "solid-js";
 import type { Element } from "solid-js";
 import { themes } from "../tokens.js";
 import { Button } from "./base.jsx";
@@ -71,6 +71,8 @@ interface CommandItem {
   label: string;
   onSelect?: (() => unknown) | undefined;
 }
+
+interface CommandRow { item: CommandItem; }
 
 interface CommandProps {
   id?: string | undefined;
@@ -242,28 +244,41 @@ export function Combobox(props: SelectProps) {
 /** UI Kit primitive for the `Command` component. */
 export function Command(props: CommandProps) {
   const [search, setSearch] = createSignal("");
-  const [current, setCurrent] = createSignal<CommandItem>();
+  const [current, setCurrent] = createSignal<CommandRow>();
   const fallback = createUniqueId();
   const id = () => props.id ?? `command-${fallback}`;
   const items = createMemo(() => {
     const q = search().toLowerCase();
     return (props.items ?? []).filter(it => it.label.toLowerCase().includes(q));
   });
-  const active = createMemo(() => items().find(it => it === current()) ?? items()[0]);
-  function choose(item: CommandItem | undefined) {
-    if (item && items().includes(item)) item.onSelect?.();
+  // Give each occurrence its own identity while Solid tracks reordered objects.
+  const rows = mapArray(items, item => ({ item }));
+  const activeIndex = createMemo(() => {
+    const row = current();
+    return row ? Math.max(0, rows().indexOf(row)) : 0;
+  });
+  let mounted = true;
+  onCleanup(() => { mounted = false; });
+  function currentRows() {
+    // A previous action in this host batch may have filtered or closed the list.
+    flush();
+    return mounted ? rows() : undefined;
+  }
+  function choose(row: CommandRow) {
+    if (currentRows()?.includes(row)) row.item.onSelect?.();
   }
   function command(event: { key?: string }) {
-    const list = items();
+    const list = currentRows();
+    if (!list) return;
     if (event.key === "escape") {
       setSearch("");
       setCurrent(undefined);
       props.onCancel?.();
     } else if (event.key === "enter") {
-      choose(active());
+      list[activeIndex()]?.item.onSelect?.();
     } else if (list.length && (event.key === "up" || event.key === "down")) {
-      const index = list.findIndex(item => item === active());
-      setCurrent(list[(index + (event.key === "up" ? -1 : 1) + list.length) % list.length]);
+      const step = event.key === "up" ? -1 : 1;
+      setCurrent(list[(activeIndex() + step + list.length) % list.length]);
     }
   }
   return (
@@ -277,10 +292,10 @@ export function Command(props: CommandProps) {
           setCurrent(undefined);
         }} />
       <scroll id={`${id()}-list`} role="listbox" name="Commands" maxHeight={180}>
-        <For each={items()}>
-          {(it: CommandItem) => (
-            <Button role="option" name={it.label} selected={active() === it}
-              variant={active() === it ? "secondary" : "ghost"} onClick={() => choose(it)}>{it.label}</Button>
+        <For each={rows()}>
+          {(row, index) => (
+            <Button role="option" name={row.item.label} selected={activeIndex() === index()}
+              variant={activeIndex() === index() ? "secondary" : "ghost"} onClick={() => choose(row)}>{row.item.label}</Button>
           )}
         </For>
         <Show when={items().length === 0}><label>No commands found</label></Show>
