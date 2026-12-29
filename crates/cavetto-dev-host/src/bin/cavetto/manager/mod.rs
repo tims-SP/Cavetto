@@ -259,9 +259,9 @@ impl Manager {
                         return self.refresh_after_uninstall(receipt);
                     }
                     self.reload()?;
-                } else if kind.destructive() {
-                    // A reinstall may have replaced the reviewed record. Never
-                    // reuse its row index or offer deletion from the old card.
+                } else {
+                    // Any review can outlive its installation, even when data
+                    // is kept. Re-read by app ID before offering another action.
                     let id = entry.status.id.clone();
                     self.reload_details(&id)?;
                 }

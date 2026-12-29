@@ -133,6 +133,34 @@ fn stale_confirmations_cannot_remove_reinstalled_data_or_a_new_tombstone() -> Re
 }
 
 #[test]
+fn stale_keep_data_uninstall_refreshes_the_retained_record() -> Result<()> {
+    let root = profile();
+    let file = save(&root, "keep");
+    let mut manager = Manager::new(root.clone(), None, None)?;
+    manager.act(Action::Details(0))?;
+    manager.act(Action::Request(Change::Remove(
+        UninstallLevel::RetainAppData,
+    )))?;
+    let confirm = confirm_action(&manager)?;
+    remove(&root);
+    assert!(manager.act(confirm).is_err());
+    let Page::Details {
+        index,
+        pending: None,
+    } = manager.page
+    else {
+        bail!("Expected refreshed details without a pending uninstall");
+    };
+    let status = &manager.library[index].status;
+    assert_eq!(status.id, APP);
+    assert!(!status.installed && status.sandbox_retained);
+    assert!(manager.act(confirm).is_err());
+    assert_eq!(fs::read_to_string(file)?, "keep");
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
 fn rejected_purge_refreshes_the_reinstalled_app_without_reusing_consent() -> Result<()> {
     let root = profile();
     save(&root, "before");
