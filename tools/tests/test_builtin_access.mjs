@@ -1,6 +1,34 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {BuiltinAccess,builtinIdentity,readBuiltinAccess} from "../../platforms/web/cavetto-builtin-access.js";
+import {BuiltinAccess,builtinIdentity,readBuiltinAccess,BoardEditing,BOARD_EDIT_ACCESS,BOARD_EDIT_SNAPSHOT} from "../../platforms/web/cavetto-builtin-access.js";
+test("Board page rejection settles only the next save in the active edit session",async()=>{
+ const binding="a".repeat(64)+"/"+"b".repeat(64);
+ const source={id:"1".repeat(64),entry:{text:"Story"},vm:{},feedRevision:1,board:{version:2,entries:[]}};
+ const rule={version:1,generation:1,binding};
+ const model=new BoardEditing({
+  read:async()=>rule,
+  [BOARD_EDIT_SNAPSHOT]:async()=>({[BOARD_EDIT_ACCESS]:rule,"board.json":source.board}),
+ },()=>binding,()=>source);
+ await model.refresh();
+ const {id,grant}=model.payload();
+ await model.open({id,grant});
+ const {document}=model.payload();
+ const request={id,grant,session:document.session,request:1,revision:null,text:"Draft"};
+ for(const change of [{id:"other"},{grant:"other"},{session:"other"},{request:2}]){
+  model.rejectSave({...request,...change});
+  assert.equal(document.result,undefined);
+ }
+ model.rejectSave(request);
+ assert.deepEqual(document.result,{request:1,status:"failed"});
+ await model.save({...request,request:2,revision:"changed"});
+ model.rejectSave(request);
+ assert.deepEqual(document.result,{request:2,status:"conflict"});
+ model.rejectSave({...request,request:3});
+ assert.deepEqual(document.result,{request:3,status:"conflict"});
+ model.retire();
+ model.rejectSave({...request,request:4});
+ assert.equal(document.result.request,3);
+});
 const roles=["shell","feed-reader","staging-board","file-manager","books"];
 const integrity="sha256-" + "A".repeat(43) + "=";
 const bundle=(role,digit="a")=>({manifest:JSON.stringify({artifact_id:role+":release",artifact_digest:digit.repeat(64),build_profile:"release",artifact_format:"source_js"}),builtinIntegrity:integrity});

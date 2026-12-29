@@ -243,6 +243,30 @@ for (const next of [{id: id(6), grant: "other"}, {...editAccess, grant: "renewed
     boardCursor: view.cursor, boardSequence: current?.boardSequence});
 }
 
+// Losing a projection can remount an existing session with its last result.
+// A fresh draft in that session must not reuse or settle against that result.
+for (const [request, status] of [[1, "failed"], [2, "saved"]] as const) {
+  editState(undefined);
+  const resumed = {...granted, session: "resume-" + status, result: {request, status}};
+  editState({...editAccess, document: resumed});
+  act("board-edit-text", "input", changedText);
+  const sent = act("board-edit-save");
+  assert.deepEqual(sent, {action: "board_save_edit", ...emitted, session: resumed.session, request: request + 1,
+    boardCursor: view.cursor, boardSequence: sent?.boardSequence});
+  editState({...editAccess, document: resumed});
+  assert.equal(act("board-edit-save"), null);
+  editState({...editAccess, document: {...resumed, result: {request: request + 1, status: "failed"}}});
+  assert.ok(textShown("Could not save the article copy."));
+}
+for (const result of [{request: 4, status: "conflict"}, {request: Number.MAX_SAFE_INTEGER, status: "saved"}]) {
+  editState(undefined);
+  editState({...editAccess, document: {...granted, result}});
+  act("board-edit-text", "input", changedText);
+  assert.equal(act("board-edit-save"), null);
+  act("board-edit-close");
+  assert.equal(act("board-edit")?.action, "board_open_edit");
+}
+
 // Two actions can target the same mounted editor before the next render.
 // The first action owns the draft until the editor closes or the write settles.
 {

@@ -4406,7 +4406,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         const view=await boardPage({kind:"use",cursor:action.boardCursor,sequence:action.boardSequence,id:action.id,action:"read"});
         if (!view.accepted || editingSource()?.id !== action.id) throw Error("Editing selection changed");
         if (opening) await boardEditing.open(action); else await boardEditing.save(action);
-      } catch {status="Could not edit this article copy. Check Board editing access and try again.";}
+      } catch {
+        if (owner === 2 && !opening) boardEditing?.rejectSave(action);
+        status="Could not edit this article copy. Check Board editing access and try again.";
+      }
       return publish();
     }
     if (owner===2 && (boardView || action?.boardCursor !== undefined) && ["save_as","remove","read_collected","board_read_excerpt"].includes(action?.action)) {

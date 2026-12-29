@@ -64,9 +64,12 @@ function ArticleDraft(props: {
   const [text, setText] = createSignal(props.initial.text);
   const [base, setBase] = createSignal({ revision: props.initial.revision, text: props.initial.text });
   const [pending, setPending] = createSignal<{ request: number; text: string }>();
-  const [conflicted, setConflicted] = createSignal(false);
+  // A temporary projection failure can remount the same editing session.
+  // Its last receipt still belongs to the host, even though this draft is new.
+  const [conflicted, setConflicted] = createSignal(props.initial.result?.status === "conflict");
   const [notice, setNotice] = createSignal("");
-  let nextRequest = 0;
+  let lastRequest = props.initial.result?.request ?? 0;
+  const exhausted = () => !Number.isSafeInteger(lastRequest) || lastRequest < 0 || lastRequest >= Number.MAX_SAFE_INTEGER;
 
   const current = () => {
     const projection = props.projection();
@@ -76,9 +79,10 @@ function ArticleDraft(props: {
   const invalid = () => boardByteLength(text()) > BOARD_EDIT_BYTES || /[\uD800-\uDFFF]/u.test(text());
   const changed = () => {
     const document = current();
-    return !document || document.revision !== base().revision || document.text !== base().text;
+    return conflicted() || !document || document.revision !== base().revision || document.text !== base().text;
   };
-  const canSave = () => !pending() && !conflicted() && !invalid() && !changed() && text() !== base().text;
+  const canEdit = () => !pending() && !changed() && !exhausted();
+  const canSave = () => canEdit() && !invalid() && text() !== base().text;
 
   createEffect(() => ({ document: current(), attempt: pending(), revision: base().revision }), ({ document, attempt, revision }) => {
     const result = document?.result;
@@ -90,7 +94,6 @@ function ArticleDraft(props: {
       setNotice("Article copy saved.");
     } else if (result.status === "conflict") {
       setConflicted(true);
-      setNotice("The saved copy changed. Reopen the editor to load it.");
     } else {
       setNotice("Could not save the article copy.");
     }
@@ -108,7 +111,7 @@ function ArticleDraft(props: {
     const projection = props.projection();
     const document = current();
     if (!projection || !document || !canSave()) return;
-    const attempt = { request: ++nextRequest, text: text() };
+    const attempt = { request: ++lastRequest, text: text() };
     setPending(attempt);
     setNotice("");
     props.send("board_save_edit", {
@@ -120,17 +123,18 @@ function ArticleDraft(props: {
   return (
     <column id="board-article-editor" width="full" gap={8}>
       <Textarea id="board-edit-text" name="Article copy" height={160} theme={theme().name}
-        value={text()} readOnly={!!pending() || conflicted() || changed()} invalid={invalid()}
-        onInput={value => { if (!pending() && !conflicted() && !changed()) { setText(value); setNotice(""); } }} />
+        value={text()} readOnly={!canEdit()} invalid={invalid()}
+        onInput={value => { if (canEdit()) { setText(value); setNotice(""); } }} />
       <row gap={8} flexWrap={true}>
         <Action id="board-edit-save" primary disabled={!canSave()} onClick={save}>Save article copy</Action>
         <Action id="board-edit-close" quiet disabled={!!pending()} onClick={close}>Close editor</Action>
       </row>
-      <Show when={pending() || invalid() || changed() || notice()}>
+      <Show when={!canEdit() || invalid() || notice()}>
         <label id="board-edit-status" color={theme().muted}>
           {pending() ? "Saving article copy…" :
             invalid() ? "Use valid text up to 16 KiB." :
-            changed() ? "The saved copy changed. Reopen the editor to load it." : notice()}
+            changed() ? "The saved copy changed. Reopen the editor to load it." :
+            exhausted() ? "Reopen the editor to save more changes." : notice()}
         </label>
       </Show>
     </column>

@@ -384,15 +384,25 @@ export class BoardEditing {
       offer.document={session:crypto.randomUUID(),revision:saved?.revision ?? null,text};
     } finally {offer.opening=false;}
   }
-  async save(request) {
+  claimSave(request) {
     const offer=this.offer, document=offer?.document;
     if (!this.valid(offer) || !document || offer.id !== request.id || offer.grant !== request.grant ||
         document.session !== request.session || !Number.isSafeInteger(request.request) ||
-        request.request <= offer.last) throw Error("Editing request expired");
+        request.request !== offer.last + 1) return;
     offer.last=request.request;
+    return document;
+  }
+  rejectSave(request) {
+    // A rejected page operation must settle only its own live draft.
+    const document=this.claimSave(request);
+    if (document) document.result={request:request.request,status:document.result?.status === "conflict" ? "conflict" : "failed"};
+  }
+  async save(request) {
+    const offer=this.offer, document=this.claimSave(request);
+    requireEditScope(document);
     const result=status=>{document.result={request:request.request,status};};
+    if (request.revision !== document.revision || document.result?.status === "conflict") {result("conflict");return;}
     if (!textFits(request.text)) {result("failed");return;}
-    if (request.revision !== document.revision) {result("conflict");return;}
     let raw, conflict=false;
     const guard=()=>this.offer === offer && offer.document === document && this.valid(offer);
     try {
