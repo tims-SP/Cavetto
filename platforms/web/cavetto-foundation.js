@@ -3220,7 +3220,25 @@ export async function foundation(boot, open, wake, validate, resources, localFil
           const projected = {...state, epubVersions:Object.fromEntries(offers.map(([path, value]) => [path, value.version]))};
           if (vms[6].fitsMailbox({message:stateMessage(projected)})) {
             epubOffers = new Map(offers);
-            return projected;
+            state.epubVersions = projected.epubVersions;
+          }
+        }
+        const current = state.current;
+        if (current?.revision && books.annotations && Object.hasOwn(books.annotations, current.revision)) {
+          const slots = books.annotations[current.revision];
+          let previous = null, next = null;
+          for (const key in slots) {
+            if (!Object.hasOwn(slots, key)) continue;
+            const page = Number(key);
+            if (!Number.isSafeInteger(page) || page < 0 || page >= current.passages) continue;
+            if (page < current.position && (previous === null || page > previous)) previous = page;
+            if (page > current.position && (next === null || page < next)) next = page;
+          }
+          if (previous !== null || next !== null) {
+            const annotationWindow = {previous, next};
+            if (vms[6].fitsMailbox({message:stateMessage({
+              ...state, current:{...current, annotationWindow},
+            })})) current.annotationWindow = annotationWindow;
           }
         }
         return state;
