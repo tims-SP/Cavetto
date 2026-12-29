@@ -178,19 +178,30 @@ class Registry:
         actual={r[0] for r in c.execute('SELECT source FROM flow_edge WHERE child=?',(p.name,))}
         if actual!=set(p.after):raise Halt('dependency list changed')
 
-    def blocked(self):
-        with snapshot(self.db) as c:
-            return {r[0]:gates for r in c.execute('SELECT DISTINCT child FROM flow_edge')
-                    if (gates:=requirements(c,r[0]))}
-
-    def prerequisites(self,names,blocked,*,local_only=False):
-        parents=set()
+    @staticmethod
+    def _dependencies(names,read):
+        seen=set()
         examine=list(names)
         while examine:
-            for source,state in blocked.get(examine.pop(),{}).items():
-                if state=='pending' and source not in parents:
-                    parents.add(source)
-                    examine.append(source)
+            name=examine.pop()
+            if name in seen:continue
+            seen.add(name)
+            gates=read(name)
+            if not gates:continue
+            # Keep every reason for waiting, but only pending parents can run.
+            pending=[source for source,state in gates.items() if state=='pending']
+            examine.extend(pending)
+            yield name,gates,pending
+
+    def blocked(self,only=None):
+        with snapshot(self.db) as c:
+            if only is None:
+                return {r[0]:gates for r in c.execute('SELECT DISTINCT child FROM flow_edge')
+                        if (gates:=requirements(c,r[0]))}
+            return {name:gates for name,gates,_ in self._dependencies(only,lambda n:requirements(c,n))}
+
+    def prerequisites(self,names,blocked,*,local_only=False):
+        parents={p for _,_,pending in self._dependencies(names,blocked.get) for p in pending}
         if not parents:return []
         return self.pending(local_only=local_only,only=parents)
 
@@ -397,6 +408,9 @@ class Station:
         if seconds is not None and (not isinstance(seconds,int) or not 0<seconds<=86400):raise ValueError('invalid duration')
         requested=list(dict.fromkeys(names))
         explicit_names=frozenset(requested)
+        # Discovery and caller-supplied routers can inspect the entire queue.
+        # The built-in route may append more requested names on every pass.
+        scope=None if discover or router is not None else requested
         if router is None and self.loader is build:router=Routing()
         if not discover and not self.checks and not requested:raise Halt('no work specified')
         end=None if seconds is None else time.time()+seconds
@@ -480,7 +494,7 @@ class Station:
             if loading or warming or route or self.fleet.pending():return True
             # The last in-flight action may unlock a batch that the fleet
             # never attached. Only count work in this invocation's scope.
-            blocked=self.registry.blocked()
+            blocked=self.registry.blocked(scope)
             unattached=set(requested).difference(self.checks,self.errors,blocked)
             return bool(unattached or available(blocked))
         def refresh(fleet):
@@ -510,7 +524,7 @@ class Station:
                 except Exception as exc:
                     self.errors['*routing']=type(exc).__name__
                 route=None
-            blocked=self.registry.blocked()
+            blocked=self.registry.blocked(scope)
             for key in tuple(unseen):
                 if key not in blocked:
                     timing[key]['unblocked']=elapsed()
@@ -662,7 +676,7 @@ class Station:
                 ok=ok and bool(item['summary']['passed'])
             ok=ok and status['stage']=='done' and bool(states)
             output[name]=item
-        barriers={n:reasons for n,reasons in self.registry.blocked().items() if discover or n in requested}
+        barriers={n:reasons for n,reasons in self.registry.blocked(scope).items() if discover or n in requested}
         if any(n not in output for n in requested):ok=False
         return dict(finished=bool(ok and not self.errors and not barriers and not timed_out),
                     **completion(output,self.errors,barriers,requested,timed_out),

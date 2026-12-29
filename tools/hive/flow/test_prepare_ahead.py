@@ -57,8 +57,8 @@ class SharedPreparation(unittest.TestCase):
         started,release,expired=threading.Event(),threading.Event(),threading.Event()
         complete=threading.Event()
         gates=self.reg.blocked
-        def blocked():
-            pending=gates()
+        def blocked(only=None):
+            pending=gates(only)
             if 'assess' not in pending:complete.set()
             return pending
         order=[]

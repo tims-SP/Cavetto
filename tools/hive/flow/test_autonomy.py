@@ -100,8 +100,10 @@ class AutonomyTests(unittest.TestCase):
         for p in (self.plan('a'),self.plan('b','a'),self.plan('c','a'),
                   self.plan('d','c','b'),self.plan('e'),self.plan('f','e')):
             self.reg.put(p)
-        out=Station(self.reg,self.build).run(['d'])
+        with patch('station.requirements',wraps=requirements) as gates:
+            out=Station(self.reg,self.build).run(['d'])
         self.assertTrue(out['finished'],out)
+        self.assertEqual({call.args[1] for call in gates.call_args_list},{'a','b','c','d'})
         self.assertEqual(self.built[0],'a')
         self.assertEqual(sorted(self.built[1:3]),['b','c'])
         self.assertEqual(self.built[3:],['d'])

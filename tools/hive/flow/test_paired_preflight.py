@@ -293,8 +293,8 @@ class PairedPreflight(unittest.TestCase):
                 wait(finish)
             return self.build(p)
         original = self.reg.blocked
-        def blocked():
-            rows=original()
+        def blocked(only=None):
+            rows=original(only)
             if both.is_set() and 'first' not in rows:ready.set()
             return rows
         def dispatch(*args,**kw):
