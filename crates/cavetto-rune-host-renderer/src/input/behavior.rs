@@ -1091,6 +1091,10 @@ fn slider_follows_fractional_ticks_and_returns_to_the_exact_origin() {
         (-1., 1e40, 1e40, 1e40, Key::Left, -1.),
         (-1., 1e41, 1e41, 1e40, Key::PageDown, -1.),
         (-1e36, 1e36, 0., 1.5e20, Key::Right, 7579362625982038000.),
+        (0., 1.79e308, 1.6e308, 1e308, Key::Left, 1e308),
+        (0., 1.79e308, 1.79e308, 1e308, Key::Left, 1e308),
+        (0., 1.79e308, 1.78e308, 1e307, Key::PageDown, 8e307),
+        (0., 1.79e308, 1.6e308, 1e308, Key::Right, 1.79e308),
     ] {
         let (mut rt, sink) = slider_in_range(min, max, value, step, false);
         key(&mut rt, Key::Tab);

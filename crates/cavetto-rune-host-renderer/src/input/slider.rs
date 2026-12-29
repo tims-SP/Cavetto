@@ -157,9 +157,11 @@ fn stepped(p: SliderProps, delta: i32) -> f64 {
     if delta < 0 && p.value <= p.min - count * p.step {
         return p.min;
     }
-    // For repeating fractions, follow the same indexed ticks as snap. Check
-    // both sides of the interval before trusting a rounded position.
-    if scale == 0. {
+    let phase = (p.value % p.step - p.min % p.step) % p.step;
+    let raw = p.value + ((phase / p.step).round() * p.step - phase);
+    // The nearest tick can overflow even if the preceding one fits. As for
+    // repeating fractions, trust the index only if adjacent ticks bracket value.
+    if scale == 0. || !raw.is_finite() {
         let index = ((p.value - p.min) / p.step).round();
         if index <= MAX_SAFE_INTEGER - count.abs() {
             let direction = count.signum();
@@ -174,10 +176,8 @@ fn stepped(p: SliderProps, delta: i32) -> f64 {
             }
         }
     }
-    // A distant origin can lose even a whole tick in (value - min) / step.
+    // A distant origin can lose a whole tick in (value - min) / step.
     // Keep local remainders for wide integers and ambiguous intervals.
-    let phase = (p.value % p.step - p.min % p.step) % p.step;
-    let raw = p.value + ((phase / p.step).round() * p.step - phase);
     let steps = if ahead(raw) && ahead(clean(raw, scale)) {
         delta - delta.signum()
     } else {

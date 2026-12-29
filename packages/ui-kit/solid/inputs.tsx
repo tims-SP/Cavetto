@@ -308,9 +308,11 @@ export function Slider(props: SliderProps) {
       commit(min);
       return;
     }
-    // Match Rune's indexed ticks for repeating fractions. Only trust the
-    // rounded index if the adjacent ticks actually bracket the current value.
-    if (!scale) {
+    const phase = (value % step - min % step) % step;
+    const raw = value + (Math.round(phase / step) * step - phase);
+    // Match Rune for repeating fractions and overflowing nearest ticks.
+    // Only trust the index if adjacent ticks bracket the current value.
+    if (!scale || !Number.isFinite(raw)) {
       const index = Math.round((value - min) / step);
       if (Number.isSafeInteger(index) && index < Number.MAX_SAFE_INTEGER) {
         const point = (i: number) => min + Math.max(0, i) * step;
@@ -323,8 +325,6 @@ export function Slider(props: SliderProps) {
     }
     // A distant origin can lose even a whole tick in (value - min) / step.
     // Keep local remainders for wide integers and ambiguous intervals.
-    const phase = (value % step - min % step) % step;
-    const raw = value + (Math.round(phase / step) * step - phase);
     const point = clean(raw);
     const next = ahead(raw) && ahead(point) ? point : clean(raw + direction * step);
     commit(Math.min(max, Math.max(min, next)));
