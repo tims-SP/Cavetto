@@ -17,8 +17,28 @@ function render(headers:string[],rows:string[][]) {
   return [line("┌","┬","┐"),row(headers),line("├","┼","┤"),...rows.map(row),line("└","┴","┘")].join("\n");
 }
 function cell(value:unknown) {
-  const depth=value && typeof value==="object" && Object.keys(value).length>2 ? -1 : 0;
-  return display(value,{depth,colors:false,compact:true,breakLength:Infinity,maxArrayLength:3});
+  const keys=value && typeof value==="object" ? Object.keys(value) : [];
+  const depth=keys.length>2 ? -1 : 0;
+  const options={depth,colors:false,compact:true as const,breakLength:Infinity,maxArrayLength:3};
+  if(Array.isArray(value) && Object.getPrototypeOf(value)===Array.prototype &&
+      keys.length===value.length && !(Symbol.for("nodejs.util.inspect.custom") in value) &&
+      !("inspect" in value) && !Object.getOwnPropertySymbols(value).length) {
+    const items:unknown[]=[];
+    for(let i=0;i<value.length;i++) {
+      const d=Object.getOwnPropertyDescriptor(value,i);
+      if(keys[i]!==String(i) || !d || !Object.hasOwn(d,"value") ||
+          (d.value!==null && typeof d.value==="object") || typeof d.value==="function") {
+        return display(value,options);
+      }
+      if(i<3) items.push(d.value);
+    }
+    if(!items.length) return "[]";
+    const fields=items.map(item=>display(item,options));
+    const more=value.length-3;
+    if(more>0) fields.push("... "+more+" more item"+(more===1 ? "" : "s"));
+    return "[ "+fields.join(", ")+" ]";
+  }
+  return display(value,options);
 }
 function record(value:unknown):value is Record<string,unknown> {
   return value!==null && typeof value==="object";
