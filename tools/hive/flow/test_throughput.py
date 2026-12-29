@@ -134,6 +134,26 @@ class ThroughputTest(unittest.TestCase):
         self.assertIn('合计 28', rendered)
         self.assertEqual(path.read_bytes(), before)
 
+    def test_only_registered_codex_durations_contribute_to_the_selected_distribution(self):
+        self.group('work', 'develop')
+        self.group('other', 'review')
+        call = dict(begin=0, end=100, slot=0, provider='Codex CLI', outcome='json', flow_scope=identity([REV, 'work']))
+        rows = [dict(call, end=i, slot=i, outcome=PRIVATE) for i in range(1, 21)]
+        rows.extend([dict(call, begin=20, end=22), dict(call, begin=99.9),
+                     dict(call, outcome='deferred'), dict(call, provider='OpenCode'),
+                     dict(call, flow_scope=identity([REV, 'other'])), dict(call, flow_scope=identity([OTHER, 'work']))])
+        path = self.db.parent / 'usage.jsonl'
+        path.write_text('\n'.join(map(json.dumps, rows)))
+        stats = self.read('work', 'work')
+        self.assertEqual(stats['codex_calls'], dict(count=21, peak=20, p50_seconds=10, p95_seconds=19,
+                                                    longest_seconds=20))
+        self.assertEqual(stats['codex_tokens']['missing'], 22)
+        self.assertNotIn(PRIVATE, json.dumps(stats))
+        self.assertIn('P95 19.0 秒 · 最长 20.0 秒', throughput.render(stats))
+        self.assertEqual(self.read()['codex_calls']['longest_seconds'], 100)
+        with patch('throughput.recorded_calls', side_effect=PermissionError(PRIVATE)):
+            self.assertIsNone(self.read()['codex_calls'])
+
     def test_unscoped_or_unreadable_usage_never_becomes_a_measurement(self):
         self.group('only', 'review')
         path = self.db.parent / 'usage.jsonl'

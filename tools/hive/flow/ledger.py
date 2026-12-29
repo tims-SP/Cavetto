@@ -101,13 +101,14 @@ def recorded_calls(usage,start,stop,*,scopes=None):
 def timing(usage,start=0,*,model=None):
     return call_stats(recorded_calls(usage,start,math.inf),model)
 
-def call_stats(calls,model=None):
+def call_stats(calls,model=None,*,codex_only=False):
     ev=[]; intervals=[];slots=set()
     outcomes=Counter()
     usage=Counter()
     measured=missing=0
     for begin,end,slot,outcome,tag,tokens in calls:
         if model is not None and tag!=model:continue
+        if codex_only and tokens is None:continue
         if tokens:
             usage.update(tokens)
             measured+=1
@@ -124,7 +125,7 @@ def call_stats(calls,model=None):
     intervals.sort()
     def pct(q):return round(intervals[max(0,math.ceil(len(intervals)*q)-1)],1) if intervals else 0
     if measured:usage['total_tokens']=usage['input_tokens']+usage['output_tokens']
-    return dict(peak=peak,calls=len(intervals),p50=pct(.5),p95=pct(.95),slots=len(slots),outcomes=dict(outcomes),
+    return dict(peak=peak,calls=len(intervals),p50=pct(.5),p95=pct(.95),longest=pct(1),slots=len(slots),outcomes=dict(outcomes),
                 codex_tokens=dict(measured=measured,missing=missing,totals=dict(usage) if measured else None))
 
 # Classify the registered job, never a model label, task name or suggested action.

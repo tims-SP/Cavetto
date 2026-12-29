@@ -183,7 +183,7 @@ def report(db, revision=None, *, runs=()):
     data = dict(revision=revision, queue='missing', groups=0, nodes=0, counts=states,
                 attempts=0, retries=0, events=events, leases=leases, regression=checks,
                 opinions=dict(total=0, independent=0, by_role=opinions),
-                codex_tokens=call_stats(())['codex_tokens'])
+                codex_tokens=call_stats(())['codex_tokens'], codex_calls=None)
     if not db.is_file():
         if runs:
             raise Halt(UNKNOWN)
@@ -246,7 +246,14 @@ def report(db, revision=None, *, runs=()):
     scopes = {identity([revision, name]) for name in groups}
     try:
         calls = recorded_calls(db.parent / 'usage.jsonl', 0, now, scopes=scopes)
-        data['codex_tokens'] = call_stats(calls)['codex_tokens']
+        stats = call_stats(calls, codex_only=True)
+        data['codex_tokens'] = stats['codex_tokens']
+        if stats['calls']:
+            # Share only aggregate timing. Outcome strings, task names and
+            # arbitrary log fields do not belong in the public report.
+            data['codex_calls'] = dict(count=stats['calls'], peak=stats['peak'],
+                                       p50_seconds=stats['p50'], p95_seconds=stats['p95'],
+                                       longest_seconds=stats['longest'])
     except OSError:
         pass  # Optional receipts may be unavailable. Never report an unreadable partial sum.
     data.update(queue='observed', groups=len(groups), nodes=sum(states.values()))
@@ -319,6 +326,11 @@ def render(data):
         else:
             lines.append("领取分类记录不完整，无法拆分历史租约。")
         lines.append("以上仅反映队列记录，无法推算主机空闲时间、CPU 利用率或人时。")
+    calls = data.get('codex_calls')
+    if calls:
+        lines.append(f"{scope}可归属的 Codex 调用（至少 0.2 秒）共 {calls['count']} 次，峰值并发 {calls['peak']}"
+                     f" · P50 {calls['p50_seconds']:.1f} 秒 · P95 {calls['p95_seconds']:.1f} 秒"
+                     f" · 最长 {calls['longest_seconds']:.1f} 秒")
     usage = data.get('codex_tokens')
     if usage:
         totals = usage['totals']
