@@ -87,11 +87,14 @@ function articleAccess({directory, name, sha256, bytes}, host, data) {
     } catch {
       return null;
     }
-    return fetch(target, {
+    // The deadline also covers consuming the body and verifying its digest.
+    const lifetime = AbortSignal.any([signal, AbortSignal.timeout(30000)]);
+    const response = fetch(target, {
       method, credentials:"omit", redirect:"error", mode:data ? "cors" : "same-origin", cache:"no-store",
-      referrerPolicy:"no-referrer", signal:AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+      referrerPolicy:"no-referrer", signal:lifetime,
       ...(write ? {headers:{"If-None-Match":"*", "Content-Type":"text/plain;charset=UTF-8"}, body:data} : {}),
     });
+    return {response, signal:lifetime};
   }
 
   // Compare against the snapshot if available, otherwise hash the bounded body.
@@ -102,8 +105,8 @@ function articleAccess({directory, name, sha256, bytes}, host, data) {
     try {
       const pending = request(purpose);
       if (!pending) return purpose === "verify" ? denied : unknown;
-      const response = await pending;
-      if (response.status !== 200 || !response.body) {
+      const response = await pending.response;
+      if (pending.signal.aborted || response.status !== 200 || !response.body) {
         response.body?.cancel().catch(() => {});
         return unknown;
       }
@@ -113,6 +116,7 @@ function articleAccess({directory, name, sha256, bytes}, host, data) {
       try {
         for (;;) {
           const {done, value} = await reader.read();
+          if (pending.signal.aborted) return unknown;
           if (done) break;
           if (value.length > bytes - offset) return unknown;
           if (data && value.some((b, i) => b !== data[offset + i])) return unknown;
@@ -123,7 +127,7 @@ function articleAccess({directory, name, sha256, bytes}, host, data) {
         reader.cancel().catch(() => {});
       }
       if (offset !== bytes || (downloaded && await digest(downloaded.buffer) !== sha256)) return unknown;
-      if (signal.aborted) return unknown;
+      if (pending.signal.aborted) return unknown;
       return {status:purpose === "readback" ? "saved" : "recovered", ...receipt};
     } catch {
       return unknown;
@@ -160,8 +164,9 @@ export async function prepareArticleWebDAV({directory, name, sha256, bytes}, hos
       try {
         const pending = request("create");
         if (!pending) return denied;
-        const response = await pending;
+        const response = await pending.response;
         response.body?.cancel().catch(() => {});
+        if (pending.signal.aborted) return unknown;
         if (response.status === 409 || response.status === 412) return {status:"conflict", file:name};
         if (response.status === 201) return check("readback");
         if ([400, 401, 403, 404, 405, 413, 415, 422].includes(response.status)) return {status:"failed"};
