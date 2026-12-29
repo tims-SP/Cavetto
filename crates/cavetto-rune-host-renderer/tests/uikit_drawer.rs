@@ -193,6 +193,7 @@ fn drawer_from_showcase() {
         (1000., 720.),
         Env::new(false, 1.),
     );
+    rt.poll = Some(|view, _, tx| view.poll(tx));
     let publish = |rt: &mut Runtime<RuneView>, step: &str| {
         for batch in batches[step].as_array().unwrap() {
             shared

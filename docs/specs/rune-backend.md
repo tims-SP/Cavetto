@@ -20,6 +20,8 @@ L4 可以使用同一上游提交的 `rune-headless` 公共行为组件。该依
 
 应用代次与节点 ID 共同标识元素。挂载的应用通过 Core 分配的命名空间隔离。输入法预编辑、选区、撤销和焦点由 Rune 管理。已认可的值与未确认的本地编辑独立，重新挂载后不可继承旧输入。普通控件和弹层的行为见 [交互规范](../design-system/INTERACTION_MODEL.md)。
 
+接收系统返回手势的宿主必须接入 `RuneView::poll`。手势提交后，轮询先刷新场景，再向仍有效的原抽屉发送关闭事件。手动创建 `Runtime` 的离屏交互测试也要注册轮询，仅调用 `frame` 无法代替它。
+
 桌面窗口通过 [Rune 窗口命令](../../crates/cavetto-rune-host-renderer/src/backend/shortcut.rs) 接收系统主修饰键与 K 的组合。编辑框、输入法组合、菜单和对话框优先，按键重复、额外修饰键及控制接口注入不触发搜索。[UiEventSink](../../crates/cavetto-scene-mutation/src/ui_backend.rs::UiEventSink) 默认拒绝。仅工作台会话可接收“打开查找”请求，执行前再次验证窗口代次与已绘制的同一份场景。键值和修饰键留在窗口。命令不生成点击事件或授权凭据，不能确认应用权限、文件选择或启动附加应用。浏览器保留自身快捷键，使用 [工作台](../../apps/foundation/README.md) 的 Find 按钮。
 
 未指定绘制背景时，宿主提供与默认深色文字匹配的白色衬底。程序可以绘制自己的主题。图片组件只接收应用通过正式能力获得的内联资源，不直接读取主机路径或请求网络。[图片适配器](../../crates/cavetto-rune-host-renderer/src/images.rs) 在解码前比对 MIME 和光栅头。PNG、JPEG、WebP、GIF、BMP 和 ICO 只显示首帧，每张上限 8 MiB、边长 4096、8388608 像素。每个 Rune 视图最多保留 128 个条目，共 16 MiB 编码数据、16777216 像素。无效或不支持的源显示替代文字。
