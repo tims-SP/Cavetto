@@ -79,13 +79,37 @@ function fixture(files = [new File()]) {
     maxBytes: 16, timeoutMs: 100,
   });
   return {
-    initial, reads, deliveries, readers, binding, timers,
+    initial, reads, deliveries, readers, binding, timers, zone,
     enumerations: () => enumerations,
     scope(value) { scope = value; },
     advance(ms) { now += ms; },
     drag(type, trusted = true) { return zone.fire(type, {dataTransfer: transfer}, trusted); },
     modal() { return document.body.children.find(dialog => dialog.open && !dialog.removed); },
   };
+}
+
+for (const nested of [false, true]) {
+  test("one drop has one recipient across " + (nested ? "nested zones" : "duplicate bindings"), () => {
+    const f = fixture();
+    const zone = nested ? new Element() : f.zone;
+    if (nested) {
+      zone.ownerDocument = f.zone.ownerDocument;
+      zone.append(f.zone);
+    }
+    bindFileDrop({zone, recipient:() => ({...f.initial, instance:"B"}),
+      deliver:() => assert.fail("second delivery"), maxBytes:16});
+    for (const type of ["dragenter", "drop"]) {
+      const event = f.drag(type);
+      if (nested) zone.dispatchEvent(event);
+    }
+    assert.equal(f.enumerations(), 1);
+    assert.equal(f.timers.size, 1);
+    f.modal().children[1].fire("click", {button:0});
+    f.readers[0].complete();
+    assert.equal(f.deliveries.length, 1);
+    assert.deepEqual(f.deliveries[0].target, f.initial);
+    assert.equal(f.timers.size, 0);
+  });
 }
 
 test("hover never enumerates; only the separate approval consumes the selected file once", () => {

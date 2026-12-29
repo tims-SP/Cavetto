@@ -1,6 +1,8 @@
 // Spec: docs/product/features/FTR-UIK-006-data-content-components.md (FTR-UIK-006)
 // Host boundary. The recipient comes from the currently authorized rendered
 // target, and its generation must advance on revocation or replacement.
+const claimedDrops = new WeakSet();
+
 export function bindFileDrop({zone, recipient, deliver, maxBytes, timeoutMs = 120000}) {
   const document = zone.ownerDocument;
   const view = document.defaultView;
@@ -99,7 +101,9 @@ export function bindFileDrop({zone, recipient, deliver, maxBytes, timeoutMs = 12
     if (!fileEvent(event)) return;
     const entry = hovered;
     hovered = undefined;
-    if (!entry || pending || !active(entry)) return;
+    if (!entry || pending || claimedDrops.has(event) || !active(entry)) return;
+    // One physical drop can reach multiple bindings and ancestor zones.
+    claimedDrops.add(event);
     const files = event.dataTransfer.files;
     if (files?.length !== 1) return;
     const file = files[0];
