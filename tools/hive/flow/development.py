@@ -3,6 +3,7 @@ import ast
 from collections import Counter, defaultdict
 from functools import lru_cache
 import io
+from itertools import islice
 import json
 import re
 from pathlib import Path
@@ -90,6 +91,7 @@ def require_ancestor(revision, since):
 
 def comparison(since, revision):
     """Keep both pinned caller blob IDs from the same diff as the changed paths."""
+    require_ancestor(revision, since)
     try:
         fields = git(N, 'diff', '--no-ext-diff', '--no-textconv', '--no-renames',
                      '--raw', '--no-abbrev', '-z', since, revision, '--').split('\0')
@@ -122,8 +124,11 @@ def changed(groups, revision, rows, since, *, visited=False, parse_registry=None
     """Filter work by registered inputs only. Prior results never carry over."""
     if since is None:
         return groups
-    require_ancestor(revision, since)
-    delta = comparison(since, revision)
+    return _changed(groups, revision, rows, since, comparison(since, revision),
+                    visited=visited, parse_registry=parse_registry)
+
+
+def _changed(groups, revision, rows, since, delta, *, visited, parse_registry, registries=None):
     paths = delta.keys()
     if not groups:
         return groups
@@ -134,7 +139,8 @@ def changed(groups, revision, rows, since, *, visited=False, parse_registry=None
         if len(index) != 2:
             return groups
         try:
-            pair = read_blobs(index, limit=proposal_changes.REGISTRY_BYTES)
+            pair = (read_blobs(index, limit=proposal_changes.REGISTRY_BYTES) if registries is None else
+                    {key: registries[oid] for key, oid in index.items()})
         except (OSError, ValueError):
             return groups
         registry = proposal_changes.changed_inputs(pair[0, path], pair[1, path], groups,
@@ -172,6 +178,34 @@ def changed(groups, revision, rows, since, *, visited=False, parse_registry=None
     return {key: group for key, group in groups.items() if affected(key, group)}
 
 
+def history_changes(comparisons, revision, rows):
+    """Share only exact registry objects within a bounded set of verified diffs."""
+    parse = lru_cache(maxsize=8)(proposal_changes.inputs)
+    commits = iter(comparisons)
+    path = proposal_changes.REGISTRY
+    # At 128 KiB per registry, even 16 disjoint pairs need at most 4 MiB of blob data.
+    while batch := tuple(islice(commits, 16)):
+        if len(batch) == 1:
+            commit, = batch
+            yield commit, changed(comparisons[commit], revision, rows, commit, visited=True, parse_registry=parse)
+            continue
+        deltas = {commit: comparison(commit, revision) for commit in batch}
+        objects = {}
+        for delta in deltas.values():
+            if path in delta:
+                pair = comparison_index(delta, (path,))
+                if len(pair) == 2:
+                    objects.update((oid, oid) for oid in pair.values())
+        try:
+            registries = read_blobs(objects, limit=proposal_changes.REGISTRY_BYTES)
+        except (OSError, ValueError):
+            # Isolate a missing or oversized object. Unreadable pairs still replan.
+            registries = None
+        for commit, delta in deltas.items():
+            yield commit, _changed(comparisons[commit], revision, rows, commit, delta,
+                                   visited=True, parse_registry=parse, registries=registries)
+
+
 def select_inputs(groups, revision, rows, since, prior, *, unchanged=None):
     """Use one comparison per last seen revision, then pin ordinary case names."""
     if not prior:
@@ -202,13 +236,9 @@ def select_inputs(groups, revision, rows, since, prior, *, unchanged=None):
     for key, visit in latest.items():
         if visit['develop'] is not None:
             comparisons[visit['revision']][key] = groups[key]
-    # A single selection may revisit the same registry across many Git revisions.
-    # Reuse only successful parses, never the Git reads or eligibility decisions.
-    parse = lru_cache(maxsize=8)(proposal_changes.inputs)
     skip = {}
-    for commit, subset in comparisons.items():
-        delta = changed(subset, revision, rows, commit, visited=True, parse_registry=parse)
-        skip.update((key, latest[key]) for key in subset if key not in delta)
+    for commit, delta in history_changes(comparisons, revision, rows):
+        skip.update((key, latest[key]) for key in comparisons[commit] if key not in delta)
     if unchanged is not None:
         unchanged.update(skip)
     return {key: group for key, group in groups.items() if key not in skip}

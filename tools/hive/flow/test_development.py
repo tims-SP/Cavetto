@@ -82,6 +82,34 @@ class RegisteredSources(TestCase):
                 commands = [c.args[0][2] for c in read.call_args_list]
                 self.assertEqual(commands, ['--batch-check', '--batch'][:len(replies)])
 
+    def test_history_isolates_an_oversized_registry_and_never_reads_link_targets(self):
+        old, large, link, head = (key * 40 for key in 'abcd')
+        groups = [('A', 'unit', 'target', ('a.ts',))]
+        rows = [dict(id='A', ready='ready', status='部分完成')]
+        path = dev.proposal_changes.REGISTRY
+        registry = f'IMPLEMENTATION = {tuple(groups)!r}\nCALLERS = {{}}\n'.encode()
+        requests = []
+
+        def read(index, *, limit=None):
+            if not index:
+                return {}
+            self.assertEqual(limit, dev.proposal_changes.REGISTRY_BYTES)
+            requests.append(tuple(index.values()))
+            if large.encode() in index.values():
+                raise Halt('invalid or oversized implementation blob')
+            return {key: registry for key in index}
+
+        diffs = []
+        for commit, mode in ((old, '100644'), (large, '100755'), (link, '120000')):
+            diffs.extend([commit, f':{mode} 100644 {commit} {head} M\0{path}\0'])
+        with patch.object(dev, 'IMPLEMENTATION', groups), patch.object(dev, 'git', side_effect=diffs), \
+                patch.object(dev, 'blob_sizes', return_value={'a.ts': 1}), patch.object(dev, 'read_blobs', read):
+            unit = dev.selected(rows, [])
+            visits = dict.fromkeys((old, large, link), unit)
+            self.assertEqual(dict(dev.history_changes(visits, head, rows)), {old: {}, large: unit, link: unit})
+        a, b, d = old.encode(), large.encode(), head.encode()
+        self.assertEqual(requests, [(a, d, b), (a, d), (b, d)])
+
     def test_every_production_unit_fits_without_splitting_files_or_sharing_ownership(self):
         owners = {}
         keys = set()
@@ -602,7 +630,7 @@ CALLERS = {'list': (*SOURCES,)}
             self.assertEqual([call.args[0] for call in parse.call_args_list], [original, updated] * 2)
         reads = [(c.args[0][2], c.kwargs.get('input')) for c in git.call_args_list
                  if c.args[0][:2] == ['git', 'cat-file']]
-        self.assertEqual(reads, [('--batch-check', pair), ('--batch', pair)] * 4)
+        self.assertEqual(reads, [('--batch-check', pair), ('--batch', pair)] * 2)
 
     def test_history_keeps_changes_since_each_visit_and_freezes_only_the_selected_names(self):
         from test_development_summary import inbox
