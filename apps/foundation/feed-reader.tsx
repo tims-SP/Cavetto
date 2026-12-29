@@ -487,7 +487,7 @@ function PassageSearch(props: ReadingPosition & {
 let prepareDelivery: (value: unknown) => unknown = () => null;
 start<FeedState>({ articles: [] }, (state, request) => {
   const [size, setSize] = createSignal(18);
-  type Panel = "titles" | "text" | "source";
+  type Panel = "titles" | "recovery" | "text" | "source";
   const [panel, setPanel] = createSignal<Panel>();
   const toggle = (next: Panel) => setPanel(value => value === next ? undefined : next);
   const feed = () => state().feed;
@@ -559,18 +559,16 @@ start<FeedState>({ articles: [] }, (state, request) => {
     for (const entry of entries) counts.set(entry.id, (counts.get(entry.id) ?? 0) + 1);
     return entries.filter(entry => counts.get(entry.id) === 1);
   });
+  function sameArticle(entry: Article, prior: Article) {
+    return entry === prior || (entry.id === prior.id && entry.title === prior.title
+      && (entry.pages?.length ?? 0) === (prior.pages?.length ?? 0)
+      && (entry.pages ?? []).every((text, page) => text === prior.pages?.[page]));
+  }
   const index = createMemo(() => {
     const current = cursor();
     if (!current) return 0;
     if (current === "missing") return -1;
-    const prior = current.article;
-    const entries = articles();
-    const found = entries.findIndex(entry => entry.id === prior.id);
-    if (found < 0) return -1;
-    const entry = entries[found]!;
-    return entry.title === prior.title
-      && (entry.pages?.length ?? 0) === (prior.pages?.length ?? 0)
-      && (entry.pages ?? []).every((text, page) => text === prior.pages?.[page]) ? found : -1;
+    return articles().findIndex(entry => sameArticle(entry, current.article));
   });
   let seenPayload: FeedState | undefined;
   createEffect(() => ({
@@ -645,12 +643,13 @@ start<FeedState>({ articles: [] }, (state, request) => {
     const entry = articles()[target];
     if (!entry) return;
     if (nextPage < 0 || nextPage >= (entry.pages?.length || 1)) return;
+    if (cursor() === "missing" && (panel() === "titles" || panel() === "recovery")) setPanel(undefined);
     setCursor({ article: entry, page: nextPage, explicit: true });
     if (state().trackProgress) request("read_progress", { id: entry.id, page: nextPage });
   };
   // A press belongs to the article in this source revision, independent of the page.
   const articleKey = (entry: Article) => JSON.stringify([source(), entry.id]);
-  const articleTitles = createMemo(() => panel() === "titles"
+  const articleTitles = createMemo(() => panel() === "titles" || panel() === "recovery"
     ? mediaTitles(articles().map(entry => ({ id: entry.id, name: entry.title })))
     : undefined);
   const collectBinding = createMemo(() => {
@@ -664,9 +663,25 @@ start<FeedState>({ articles: [] }, (state, request) => {
       request("collect", { id: current.id });
     }
   }
-  function beforePickTitle() {
+  // No current article pins this list. Retire its controls if any candidate changes.
+  type Recovery = { source: string; entries: Article[]; busy: boolean };
+  const recovery = createMemo<Recovery | undefined>(previous => {
+    if (cursor() !== "missing" || !articles().length) return;
+    const entries = articles();
+    const key = source();
+    const busy = choosing();
+    if (previous && previous.source === key && previous.busy === busy
+      && previous.entries.length === entries.length
+      && entries.every((entry, i) => sameArticle(entry, previous.entries[i]!))) return previous;
+    return { source: key, entries, busy };
+  });
+  function openFirst(binding: Recovery) {
     flush();
-    return panel() === "titles" && !!article();
+    if (!choosing() && recovery() === binding) select(0, 0);
+  }
+  function canChooseTitle(binding?: Recovery) {
+    flush();
+    return !choosing() && articles().length > 1 && (binding ? recovery() === binding : !!article());
   }
   const move = (delta: number) => {
     const n = articles().length;
@@ -684,6 +699,28 @@ start<FeedState>({ articles: [] }, (state, request) => {
       request("title_anchor", { id: item.id });
     },
   };
+  const titlePanel = (binding?: Recovery): Panel => binding ? "recovery" : "titles";
+  function TitlesButton(props: { recovery?: Recovery }) {
+    return (
+      <Action id="article-titles" compact quiet disabled={choosing()} onClick={() => {
+        if (canChooseTitle(props.recovery)) toggle(titlePanel(props.recovery));
+      }}>
+        {panel() === titlePanel(props.recovery) ? "Close" : "Titles"}
+      </Action>
+    );
+  }
+  function TitleList(props: { recovery?: Recovery }) {
+    return (
+      <Show when={panel() === titlePanel(props.recovery)}>
+        <WorkList id="article" items={articles()} selected={article()} itemKey={articleKey}
+          viewport={props.recovery || feed()?.titleAnchor === undefined ? undefined : titles}
+          title={(entry: Article) => entry.title} placeholder="Search article titles"
+          rowLabel={(entry: Article) => articleTitles()?.get(entry.id)?.row ?? compactListTitle(entry.title)}
+          beforePick={() => canChooseTitle(props.recovery) && panel() === titlePanel(props.recovery)}
+          onPick={(_, target) => select(target, 0)} />
+      </Show>
+    );
+  }
   const fraction = () => articles().length ? (index() + 1) / articles().length : 0;
   return (
     <column id="reader" gap={12} minWidth={0} width="full" flexShrink={0}>
@@ -760,7 +797,17 @@ start<FeedState>({ articles: [] }, (state, request) => {
         }>
           <column gap={8}>
             <label id="article-missing" color={theme().warn}>This article is no longer in the feed.</label>
-            <Action id="article-open-first" onClick={() => select(0, 0)}>Open first article</Action>
+            <Show when={recovery()} keyed>
+              {binding => (
+                <column gap={8} minWidth={0} width="full">
+                  <Action id="article-open-first" disabled={choosing()} onClick={() => openFirst(binding)}>Open first article</Action>
+                  <Show when={articles().length > 1}>
+                    <TitlesButton recovery={binding} />
+                    <TitleList recovery={binding} />
+                  </Show>
+                </column>
+              )}
+            </Show>
           </column>
         </Show>
       }>
@@ -778,17 +825,9 @@ start<FeedState>({ articles: [] }, (state, request) => {
                   </panel>
                 </column>
                 <Action id="article-next" compact onClick={() => move(1)}>Next</Action>
-                <Action id="article-titles" compact quiet disabled={choosing()} onClick={() => toggle("titles")}>
-                  {panel() === "titles" ? "Close" : "Titles"}
-                </Action>
+                <TitlesButton />
               </row>
-              <Show when={panel() === "titles"}>
-                <WorkList id="article" items={articles()} selected={article()} itemKey={articleKey}
-                  viewport={feed()?.titleAnchor === undefined ? undefined : titles}
-                  title={(entry: Article) => entry.title} placeholder="Search article titles"
-                  rowLabel={(entry: Article) => articleTitles()?.get(entry.id)?.row ?? compactListTitle(entry.title)}
-                  beforePick={beforePickTitle} onPick={(_, target) => select(target, 0)} />
-              </Show>
+              <TitleList />
             </column>
           </Show>
           <column width={396} flexGrow={4} flexShrink={1} minWidth={236} gap={12}>
