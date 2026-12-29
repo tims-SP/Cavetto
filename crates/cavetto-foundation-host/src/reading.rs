@@ -19,8 +19,15 @@ fn progress_name(session: bool) -> &'static str {
 const PROGRESS_BYTES: u64 = 4096;
 const PAGE_CHARS: usize = 320;
 const BOARD: &str = "board.json";
-const BOARD_BYTES: u64 = 512 * 1024;
+const BOARD_BYTES: u64 = board_documents::LIMIT as u64;
 const MAX_ENTRIES: usize = 4096;
+
+// A checkpoint or resource lease can only address one article.
+pub(super) fn article_index(articles: &[Article], id: &str) -> Option<usize> {
+    let mut hits = articles.iter().enumerate().filter(|(_, a)| a.id == id);
+    let (index, _) = hits.next()?;
+    hits.next().is_none().then_some(index)
+}
 
 impl super::Workspace {
     fn title_path(&self) -> Option<std::path::PathBuf> {
@@ -38,7 +45,7 @@ impl super::Workspace {
             let bytes = storage::read_index(&self.title_path()?, PROGRESS_BYTES).ok()??;
             serde_json::from_slice(&bytes).ok()
         })?;
-        self.articles.iter().any(|a| a.id == id).then_some(id)
+        article_index(&self.articles, &id).map(|_| id)
     }
 
     // Coalesce visible-range changes in memory. Only checkpoint on orderly
@@ -47,7 +54,7 @@ impl super::Workspace {
         let Some(id) = &self.feed.pending_title else {
             return;
         };
-        if !self.articles.iter().any(|a| &a.id == id) {
+        if article_index(&self.articles, id).is_none() {
             return;
         }
         let Some(path) = self.title_path() else {
@@ -86,12 +93,9 @@ pub(super) struct Position {
 
 impl Position {
     pub(super) fn valid(&self, articles: &[Article]) -> bool {
-        articles
-            .iter()
-            .find(|article| article.id == self.id)
-            .is_some_and(|article| {
-                self.page < article.body.chars().count().div_ceil(PAGE_CHARS).max(1)
-            })
+        article_index(articles, &self.id).is_some_and(|i| {
+            self.page < articles[i].body.chars().count().div_ceil(PAGE_CHARS).max(1)
+        })
     }
 
     pub(super) fn load(dir: &Path, articles: &[Article], session: bool) -> Option<Self> {
@@ -162,19 +166,21 @@ impl BoardState {
 
     pub(super) fn commit_model(&mut self, runtime: &mut Runtime, target: Target, dir: &Path, change: Value) -> Result<(), String> {
         let Self::Snapshot {raw, ..} = self else {return Err("collection unavailable".into())};
-        let expected = raw.clone();
         let path = dir.join(BOARD);
-        let current = storage::read_index(&path, BOARD_BYTES).map_err(|e| e.to_string())?;
-        if current != expected { *self = Self::Unavailable; return Err("collection changed or unavailable".into()); }
-        let next = board_documents::model(runtime, target, expected.as_deref(), Some(change))?;
+        let next = board_documents::model(runtime, target, raw.as_deref(), Some(change))?;
         let projection = Self::projection(Some(next.clone()), &next)?;
-        // As on the legacy path, reread the complete snapshot immediately before
-        // atomic private publication. A restore to [] is a real conflicting edit.
-        if storage::read_index(&path, BOARD_BYTES).map_err(|e| e.to_string())? != expected {
+        // Compare after the staged file is synced. Even a restore to [] is
+        // distinct from a missing collection. Never publish an uncertain view.
+        let committed = storage::write_private_checked(&path, &next, || {
+            if storage::read_index(&path, BOARD_BYTES)? != *raw {
+                return Err(std::io::ErrorKind::AlreadyExists.into());
+            }
+            Ok(())
+        });
+        if committed.is_err() {
             *self = Self::Unavailable;
             return Err("collection changed or unavailable".into());
         }
-        storage::write_private(&path, &next).map_err(|e| e.to_string())?;
         *self = projection;
         Ok(())
     }

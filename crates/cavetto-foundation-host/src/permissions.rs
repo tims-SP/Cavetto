@@ -1434,6 +1434,20 @@ fn board_corruption_does_not_block_reader_or_authorize_replacement() -> Result<(
     assert!(workspace.board.unavailable());
     assert_eq!(fs::read(&index).unwrap(), truncated);
     fs::write(&index, &saved).unwrap();
+    send(&mut workspace, &mut runtime, BOARD, retry.clone())?;
+    storage::block_next_replace(&index);
+    send(
+        &mut workspace,
+        &mut runtime,
+        BOARD,
+        json!({"action":"remove","id":id}),
+    )
+    .expect_err("a failed publication must retire the old view");
+    assert!(workspace.board.unavailable());
+    let backup = index.with_extension("backup");
+    assert_eq!(fs::read(&backup).unwrap(), saved);
+    fs::remove_dir(&index).unwrap();
+    fs::rename(backup, &index).unwrap();
     send(&mut workspace, &mut runtime, BOARD, retry)?;
     send(
         &mut workspace,
@@ -1470,6 +1484,15 @@ fn reader_title_anchor_is_private_and_survives_only_matching_articles() -> Resul
     send(&mut app, &mut runtime, READER, anchor(id))?;
     assert_eq!(app.feed_state()["titleAnchor"], *id);
     assert!(!saved.exists(), "coalesce wheel observations");
+    app.articles.push(articles[1].clone());
+    assert!(app.title_anchor().is_none());
+    app.save_title_anchor();
+    assert!(!saved.exists());
+    assert!(app.read_progress(id.clone(), 0).is_err());
+    assert!(app.apply(&mut runtime, READER, Action::Collect { id: id.clone() }).is_err());
+    assert!(app.board.as_slice().is_empty());
+    app.articles.pop();
+    assert_eq!(app.title_anchor().as_ref(), Some(id));
     app.close(&mut runtime);
     assert_eq!(serde_json::from_slice::<String>(&fs::read(&saved).unwrap()).unwrap(), *id);
     assert!(!private.join("reader-progress.json").exists());
@@ -1537,6 +1560,9 @@ fn only_reader_can_checkpoint_a_current_article_and_valid_page() -> Result<(), S
     assert_eq!(position.id, *id);
     assert_eq!(position.page, 0);
     assert!(Position::load(&private, &articles[..1], false).is_none());
+    let mut repeated = articles.clone();
+    repeated.push(articles[1].clone());
+    assert!(Position::load(&private, &repeated, false).is_none());
     assert_eq!(fs::read(&index).unwrap(), saved);
     workspace.close(&mut runtime);
     fs::write(&index, b"{").unwrap();

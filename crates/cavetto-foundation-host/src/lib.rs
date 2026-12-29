@@ -495,7 +495,7 @@ impl Action {
             }
             // A stale or forged reference must not change the visible
             // revision. Only an admitted business operation gets feedback.
-            (READER, Collect { id }) if workspace.articles.iter().any(|a| &a.id == id) => {
+            (READER, Collect { id }) if reading::article_index(&workspace.articles, id).is_some() => {
                 if workspace.provider_allowed(provider_access::Link::Collect) {
                     Some("Cannot update the board. Check file access and available space.")
                 } else {
@@ -1356,10 +1356,9 @@ impl Workspace {
         let articles: Vec<_> = ids
             .iter()
             .filter_map(|id| {
-                self.articles
-                    .iter()
-                    .find(|article| sharing && id.as_str() == Some(article.id.as_str()))
-                    .map(|article| json!({"id":article.id,"title":article.title}))
+                if !sharing { return None; }
+                let article = &self.articles[reading::article_index(&self.articles, id.as_str()?)?];
+                Some(json!({"id":article.id,"title":article.title}))
             })
             .collect();
         let books = if books_sharing {
@@ -1476,7 +1475,8 @@ impl Workspace {
                                 "chapter":short_chapter,"passage":snapshot["passage"],"metadataTruncated":title_end < title.len() || chapter_end < chapter.len()})}
                                 else {json!({"id":id,"kind":"excerpt","title":"Excerpt unavailable","canRead":false,"canSave":false})};
                         }
-                        let article = self.articles.iter().find(|a| sharing && a.id == *id);
+                        let article = reading::article_index(&self.articles, id)
+                            .filter(|_| sharing).map(|i| &self.articles[i]);
                         let title = article.map_or("Article unavailable", |a| a.title.as_str());
                         json!({"id":id,"title":title,"canRead":article.is_some()})
                     })
@@ -1988,7 +1988,7 @@ impl Workspace {
             let action: Action = serde_json::from_value(request).map_err(|e| e.to_string())?;
             self.check_library_gesture(owner, first, &action)?;
             if let Action::TitleAnchor { id } = action {
-                if owner != READER || !self.articles.iter().any(|article| article.id == id) {
+                if owner != READER || reading::article_index(&self.articles, &id).is_none() {
                     return Err("unknown title or invalid owner".into());
                 }
                 let app = &self.apps[&owner];
@@ -2405,10 +2405,7 @@ impl Workspace {
                 self.status = "Board unavailable. Check the saved collection and retry.".into();
             }
             (READER, Collect { id }) => {
-                let index = self
-                    .articles
-                    .iter()
-                    .position(|a| a.id == id)
+                let index = reading::article_index(&self.articles, &id)
                     .ok_or("operation denied for this provider or task state")?;
                 let board_provider = self.collect_provider()?;
                 let lease = self.core.exchange().collect(
@@ -2431,7 +2428,7 @@ impl Workspace {
             (BOARD, ReadCollected { id })
                 if !self.board.unavailable()
                     && self.board.as_slice().contains(&id)
-                    && self.articles.iter().any(|a| a.id == id)
+                    && reading::article_index(&self.articles, &id).is_some()
                     && self.provider_allowed(provider_access::Link::Collect) =>
             {
                 self.publish_reader(runtime, Some(&id))?;
@@ -2489,7 +2486,7 @@ impl Workspace {
             }
             (BOARD, SaveAs { id }) if self.board.as_slice().contains(&id) => {
                 if self.picker.is_some() {self.cancel();}
-                let Some(index) = self.articles.iter().position(|a| a.id == id) else {
+                let Some(index) = reading::article_index(&self.articles, &id) else {
                     self.status = "Source changed or missing. Reopen the article in Reader.".into();
                     return Ok(());
                 };

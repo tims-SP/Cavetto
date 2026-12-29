@@ -140,7 +140,21 @@ pub(super) fn read_index(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>>
 }
 
 pub fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
-    write_private_checked(path, data, || Ok(()))
+    publish_private(path, data, || Ok(()))
+}
+
+// A checked commit is acknowledged only for the bytes visible at the
+// destination. The caller's snapshot and lease checks run after staging.
+pub(super) fn write_private_checked(
+    path: &Path,
+    data: &[u8],
+    check: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    publish_private(path, data, check)?;
+    if read_index(path, data.len() as u64)?.as_deref() != Some(data) {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    Ok(())
 }
 
 // Keep the index readable for export authorization. Obstruct only the
@@ -155,7 +169,18 @@ pub(super) fn block_next_replace(path: &Path) {
     BLOCK_REPLACE.with(|slot| assert!(slot.replace(Some(path.to_owned())).is_none()));
 }
 
-pub(super) fn write_private_checked(
+#[cfg(test)]
+fn obstruct_replace(path: &Path) {
+    BLOCK_REPLACE.with(|slot| {
+        if slot.borrow().as_deref() == Some(path) {
+            slot.take();
+            fs::rename(path, path.with_extension("backup")).unwrap();
+            fs::create_dir(path).unwrap();
+        }
+    });
+}
+
+fn publish_private(
     path: &Path,
     data: &[u8],
     check: impl FnOnce() -> io::Result<()>,
@@ -165,13 +190,7 @@ pub(super) fn write_private_checked(
     tmp.as_file().sync_all()?;
     check()?;
     #[cfg(test)]
-    BLOCK_REPLACE.with(|slot| {
-        if slot.borrow().as_deref() == Some(path) {
-            slot.take();
-            fs::rename(path, path.with_extension("backup")).unwrap();
-            fs::create_dir(path).unwrap();
-        }
-    });
+    obstruct_replace(path);
     tmp.persist(path)?;
     #[cfg(unix)]
     File::open(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?.sync_all()?;

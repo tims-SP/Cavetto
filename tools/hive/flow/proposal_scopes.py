@@ -260,7 +260,8 @@ LABEL_NAMES = (LABEL_TEXT, (SCENE+'lib.rs', 'pub fn accessible_name('))
 CONTROL_FOCUS = (*LABEL_NAMES, (RUNE+'input.rs', 'fn focusable('), (RUNE+'input.rs', 'fn accessible('),
                  (RUNE+'input.rs', 'fn focus_target('))
 HAS_CONTENT = (UI+'control.ts', 'function hasContent(')
-PRIVATE_WRITE = ((BUNDLED+'storage.rs', 'fn write_private('), (BUNDLED+'storage.rs', 'fn write_private_checked('))
+CHECKED_WRITE = ((BUNDLED+'storage.rs', 'fn write_private_checked('), (BUNDLED+'storage.rs', 'fn publish_private('))
+PRIVATE_WRITE = ((BUNDLED+'storage.rs', 'fn write_private('), *CHECKED_WRITE)
 JS_QUEUE = ((DESKTOP+'js_queue.rs', 'fn replaces('), (DESKTOP+'js_queue.rs', 'fn send('))
 PICKER_TURN = (('crates/cavetto-spidermonkey/src/picker.rs', 'fn direct_button('),
                ('crates/cavetto-spidermonkey/src/picker.rs', 'impl PickerTurn {'))
@@ -522,7 +523,7 @@ CALLERS = {
                        (FOUNDATION, 'if (action?.action === "board_open_edit"'),
                        (FOUNDATION, ('if (layout !== skin || resetLayout) {', '}'))),
     'board.native': ((BUNDLED+'lib.rs', 'fn board_provider_payload('),
-                     (BUNDLED+'storage.rs', 'fn write_private_checked('), (BUNDLED+'storage.rs', 'fn read_index('),
+                     (BUNDLED+'reading.rs', 'fn article_index('), *CHECKED_WRITE, (BUNDLED+'storage.rs', 'fn read_index('),
                      (BUNDLED+'storage.rs', 'fn read_bounded('), (BUNDLED+'storage.rs', 'fn open_regular('),
                      (BUNDLED+'storage.rs', 'fn validate_file(')),
     'files.manager': ((FOUNDATION, 'function startFilesPreview('), (FOUNDATION, 'function bindFilesRead('),

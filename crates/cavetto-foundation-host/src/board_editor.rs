@@ -85,7 +85,7 @@ impl Workspace {
         if !self.board.as_slice().iter().any(|entry| entry == id) {
             return None;
         }
-        self.articles.iter().position(|article| article.id == id)
+        reading::article_index(&self.articles, id)
     }
 
     fn edit_valid(&mut self, edit: &ArticleEdit) -> bool {
@@ -183,15 +183,9 @@ impl Workspace {
         let mut edit = self.article_edit.take().ok_or(provider_storage::DENIED)?;
         let result = (|| {
             if edit.id != id || edit.grant != grant { return Err(provider_storage::DENIED.into()); }
-            let mut document = edit.document.take().ok_or(provider_storage::DENIED)?;
-            if document.session != session {
-                edit.document = Some(document);
-                return Err(provider_storage::DENIED.into());
-            }
-            if request != document.last_request + 1 || request > MAX_REQUEST {
-                edit.document = Some(document);
-                return Err(provider_storage::DENIED.into());
-            }
+            let mut document = edit.document.take_if(|doc| {
+                doc.session == session && request == doc.last_request + 1 && request <= MAX_REQUEST
+            }).ok_or(provider_storage::DENIED)?;
             document.last_request = request;
             let status = if revision != document.revision() || document.result.is_some_and(|(_, status)| status == "conflict") {
                 "conflict"
