@@ -442,3 +442,35 @@ assert.deepEqual(warnings, []);
   observed = undefined;
   assert.deepEqual(warnings, []);
 }
+
+// The prior image is still being edited when a different file is
+// selected for the next import. A late success must not drop the draft.
+for (const via of ["next", "list", "latest"]) {
+  load([], "");
+  load([a, b], a.id);
+  click("image-next", { action: "images_select", id: b.id });
+  if (via === "latest") {
+    receive({ type: "state", value: { items: [a, b], selected: b.id,
+      available: [f.name, g.name], recentImport: g.name } });
+    tick();
+    click("image-file-prev");
+  }
+  click("image-tags");
+  const input = node("image-tag-input");
+  assert.ok(dispatch({ publicId: "image-tag-input", eventType: "input", targetNodeId: input,
+    value: "Stay", inputEpoch: 1 }));
+  tick();
+  click("image-import", { action: "images_import", path: f.name });
+  if (via === "list") {
+    click("image-browse");
+    click("image-source-pick-1");
+  } else click(via === "latest" ? "image-latest" : "image-file-next");
+  load([a, b, f], f.id);
+  click("image-export", { action: "images_export", id: b.id });
+  assert.equal(node("image-tag-input"), input);
+  click("image-tag-add", { action: "images_tag", id: b.id, tag: "Stay" });
+  click("image-import", { action: "images_import", path: g.name });
+  load([a, b, f, g], g.id);
+  click("image-export", { action: "images_export", id: g.id });
+  assert.deepEqual(warnings, []);
+}

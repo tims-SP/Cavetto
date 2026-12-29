@@ -15,6 +15,7 @@ export function createCursor<T>(
   key: (item: T) => string,
   preferred: Accessor<string | null | undefined> = () => undefined,
   pin: "remember" | "listed" = "remember",
+  onFocus?: (target: T | undefined) => void,
 ): Cursor<T> {
   const [highlight, setHighlight] = createSignal<string | undefined>(id =>
     pin === "remember" || list().some(item => key(item) === id) ? id : undefined);
@@ -27,6 +28,7 @@ export function createCursor<T>(
   const item = () => list()[index()];
   function focus(target: T | undefined) {
     setHighlight(target === undefined ? undefined : key(target));
+    onFocus?.(target);
   }
   return {
     item,
@@ -78,6 +80,7 @@ export function createImportCursor(
   available: Accessor<readonly string[] | undefined>,
   imported: Accessor<readonly { name: string }[]>,
   recentImport: Accessor<string | undefined>,
+  onChoose?: (path: string | undefined) => void,
 ): Cursor<string> & { items: Accessor<readonly string[]>; recent: Accessor<string | undefined> } {
   const candidates = createMemo(() => {
     const known = new Set(imported().map(entry => entry.name));
@@ -87,7 +90,8 @@ export function createImportCursor(
     const path = recentImport();
     return path && candidates().includes(path) ? path : undefined;
   });
-  return { ...createCursor(candidates, path => path, recent, "listed"), items: candidates, recent };
+  const cursor = createCursor(candidates, path => path, recent, "listed", path => onChoose?.(path ?? recent()));
+  return { ...cursor, items: candidates, recent };
 }
 
 interface Removal {

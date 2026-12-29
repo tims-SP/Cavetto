@@ -102,7 +102,6 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     return { status: "recovered", file, bytes, sha256, warning };
   });
   const [view, setView] = createSignal<View>("Images");
-  const files = createImportCursor(() => state().available, () => state().items, () => state().recentImport);
   function matches(image: ImageItem, group: View) {
     if (image.hidden) return group === "Hidden";
     return group === "Images" || (group === "Favorites" && image.favorite);
@@ -141,6 +140,13 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     return selected && selected.selectionGeneration + "-" + selected.selectionId;
   });
   let importing: { path: string; ids: string[] } | undefined;
+  const files = createImportCursor(() => state().available, () => state().items, () => state().recentImport, path => {
+    // A manual choice supersedes a pending reveal. Renumbering candidates
+    // in the provider's success snapshot does not.
+    if (!importing || path === importing.path) return;
+    importing = undefined;
+    images.pin();
+  });
   function selectImage(target: ImageItem | undefined, legacy = target !== undefined) {
     removal().cancel();
     importing = undefined;
