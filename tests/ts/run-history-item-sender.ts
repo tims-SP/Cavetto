@@ -45,7 +45,7 @@ function fixture() {
       return publish(row => rows.push(row));
     },
   };
-  return {state, traces, rows, handoff, cancellation, approvalLifetime,
+  return {state, traces, rows, handoff, cancellation, approvalLifetime, consumed,
     send: () => shareSelectedHistoryItem(request, handoff, cancellation.signal)};
 }
 
@@ -193,6 +193,23 @@ test("Board releases stale confirmation when only the history text changes", asy
     if (previous) Object.defineProperty(globalThis, "document", previous);
     else Reflect.deleteProperty(globalThis, "document");
   }
+});
+
+test("a stale approval releases the host hold without cancelling the caller", async () => {
+  const instance = fixture();
+  let held = false;
+  instance.handoff.confirm = async (offer, signal) => {
+    held = true;
+    signal.addEventListener("abort", () => { held = false; }, {once: true});
+    // Another selection can arrive between the host returning approval and the sender resuming.
+    queueMicrotask(() => { instance.state.current = undefined; });
+    return {offer, signal};
+  };
+  assert.equal(await instance.send(), "stale");
+  assert.equal(held, false);
+  assert.equal(instance.cancellation.signal.aborted, false);
+  assert.equal(instance.consumed.size, 0);
+  assert.deepEqual(instance.rows, []);
 });
 
 test("commit edge rechecks exact text, version, selection, both endpoints, grant and revocation", async () => {

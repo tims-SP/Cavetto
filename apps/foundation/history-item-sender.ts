@@ -111,10 +111,11 @@ export async function shareSelectedHistoryItem(
       && sameSelection(live.selected, offer.selection) && live.selected.text === text;
   }
 
+  const confirmation = new AbortController();
   let published = false;
   let open = false;
   try {
-    const approval = await handoff.confirm(offer, signal);
+    const approval = await handoff.confirm(offer, AbortSignal.any([signal, confirmation.signal]));
     if (!isCurrent()) return "stale";
     if (!approval) return "declined";
     const isApproved = () => {
@@ -140,5 +141,7 @@ export async function shareSelectedHistoryItem(
     return signal.aborted ? "stale" : "unavailable";
   } finally {
     open = false;
+    // A selection can change after approval, before commitOnce consumes it.
+    confirmation.abort();
   }
 }
