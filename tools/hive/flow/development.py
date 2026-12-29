@@ -331,6 +331,12 @@ def prompt(job):
 
 
 def validate(answer, source):
+    checked_changes(answer, source)
+    return answer
+
+
+def checked_changes(answer, source):
+    """Validate once and derive the proposed final texts in memory, without writing them."""
     if not isinstance(answer, dict) or answer.get('decision') not in ('implement', 'covered', 'blocked'):
         raise Invalid('expected an implementation decision')
     if len(json.dumps(answer, ensure_ascii=False)) > DRAFT_LIMIT:
@@ -346,11 +352,11 @@ def validate(answer, source):
         if not isinstance(items, list) or any(not isinstance(i, dict) or set(i) != {'file','old','new'} for i in items):
             raise Invalid('expected exact replacements')
         try:
-            exact_replacements(source, items)
+            return exact_replacements(source, items)
         except Invalid:
             # Never leak a failed anchor into the station log.
             raise Invalid('invalid implementation replacements') from None
-    return answer
+    return {}
 
 
 def paired_checks(sample, started, *, blocked=None, observation=None, now=None):

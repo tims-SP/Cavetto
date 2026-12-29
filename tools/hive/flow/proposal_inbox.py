@@ -1,5 +1,6 @@
 """Local, read-only proposal triage. No draft is an executable or a product gate."""
 from collections import Counter, defaultdict
+from difflib import unified_diff
 import json
 import re
 
@@ -170,9 +171,23 @@ def workload(items):
     return summary
 
 
-def implementation(batch, run, pairs, blocked, current, case, *, drafts=False):
+def preview(proposal, source, changes):
+    """Show the net effect of all ordered edits, preserving line endings in JSON."""
+    files = []
+    for path, after in sorted(changes.items()):
+        before = source[path]
+        if before == after:
+            continue
+        lines = unified_diff(before.splitlines(keepends=True), after.splitlines(keepends=True), n=2)
+        # Paths come from the frozen job. Omit the two synthetic file headers.
+        files.append(dict(path=path, before_sha256=digest(before.encode()), after_sha256=digest(after.encode()),
+                          lines=list(lines)[2:]))
+    return dict(finding=proposal['finding'], check=proposal['check'], files=files)
+
+
+def implementation(batch, run, pairs, blocked, current, case, detail):
     """Recheck the same source and receipt without manufacturing a review or a field."""
-    from development import context, prompt as brief, resolve, snapshot as clean, validate as check
+    from development import checked_changes, context, prompt as brief, resolve, snapshot as clean
     active = current and run['state'] == 'open'
     if active:
         resolve(batch)
@@ -189,7 +204,7 @@ def implementation(batch, run, pairs, blocked, current, case, *, drafts=False):
             job = jobs[key]
             if record:
                 require(topic == job[0])
-                check(record['proposal'], job[-1])
+                changes = checked_changes(record['proposal'], job[-1])
                 body = f"{CONTRACT}\n基线 {batch.base} 候选 {batch.revision}\n{brief(job)}"
                 require(digest(body.encode()) == record['prompt'])
             topic = job[0]
@@ -199,14 +214,16 @@ def implementation(batch, run, pairs, blocked, current, case, *, drafts=False):
         if key in blocked:
             step = 'blocked'
         item = dict(case=key, task=topic, develop=decision, next=step if active else 'inactive')
-        if drafts:
+        if detail:
             # Derive review priority and ownership from the pinned catalog and
             # scope. A model's proposed edits never set or expand either one.
             item.update(risk=job[1], paths=sorted(job[-1]))
-        if (case or drafts) and record:
+        if detail == 'diffs' and record:
+            item['untrusted_preview'] = preview(record['proposal'], job[-1], changes)
+        elif (case or detail) and record:
             item['untrusted_drafts'] = {'develop':record['proposal']}
         items.append(item)
-    if drafts:
+    if detail:
         items.sort(key=lambda item: (-item['risk'], item['task'], item['case']))
     if active:
         clean(batch.revision)
@@ -220,22 +237,22 @@ def implementation(batch, run, pairs, blocked, current, case, *, drafts=False):
     return result
 
 
-def _inspect(c, name, case, root, *, drafts=False):
+def _inspect(c, name, case, root, detail):
     batch = Registry.registered(c, name)
-    if drafts and (case is not None or batch.mode != 'develop'):
+    if detail and (case is not None or batch.mode != 'develop'):
         raise Halt('expected one implementation batch without a case filter')
     require(batch.mode in ('develop','proposals'))
     run = c.execute("SELECT revision,base,state FROM flow_run WHERE name=?", (name,)).fetchone()
     require(run and tuple(run[:2]) == (batch.revision, batch.base))
     current = git(N, 'rev-parse', 'HEAD') == batch.revision and not git(N, 'status', '--porcelain')
     active = current and run['state'] == 'open'
-    if (case or drafts) and not active:
+    if (case or detail) and not active:
         raise Halt('private text requires an active batch at the clean current revision')
     pairs, blocked = nodes(c, batch, root)
     if case and label(case) not in pairs:
         raise Halt('unknown proposal case')
     if batch.mode == 'develop':
-        return implementation(batch, run, pairs, blocked, current, case, drafts=drafts)
+        return implementation(batch, run, pairs, blocked, current, case, detail)
     field = Registry.registered(c, batch.observation)
     require((field.mode, field.revision, field.base) == ('test', batch.revision, batch.base))
     if active:
@@ -275,10 +292,13 @@ def _inspect(c, name, case, root, *, drafts=False):
                 workload=workload(items) if active else None, items=items)
 
 
-def inspect_batch(name, case=None, *, drafts=False, db=DB, root=I):
+def inspect_batch(name, case=None, *, drafts=False, diffs=False, db=DB, root=I):
+    if drafts and diffs:
+        raise Halt('choose drafts or diffs')
+    detail = 'diffs' if diffs else 'drafts' if drafts else None
     try:
         with snapshot(db, detached=True) as c:
-            return _inspect(c, name, case, root, drafts=drafts)
+            return _inspect(c, name, case, root, detail)
     except Halt:
         raise
     except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:

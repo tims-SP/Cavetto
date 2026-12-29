@@ -254,6 +254,8 @@ class ProposalInbox(TestCase):
         self.drafts()
         with self.assertRaises(Halt):
             inbox.inspect_batch('dev',drafts=True,root=self.root,db=self.db)
+        with self.assertRaises(Halt):
+            inbox.inspect_batch('dev',diffs=True,root=self.root,db=self.db)
 
     def test_cli_single_case_is_explicit(self):
         import cli

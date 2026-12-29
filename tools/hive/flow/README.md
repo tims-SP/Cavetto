@@ -35,6 +35,7 @@
 ./hive flow proposals reader-work
 ./hive flow proposals reader-work --case reader.update
 ./hive flow proposals reader-work --drafts
+./hive flow proposals reader-work --diffs
 ```
 
 若主控需要在登记前执行本批架构检查，可用 `./hive flow queue reader-work --develop --topic M4-SOURCE --prepare-master` 一次完成。只用新批次名，等待命令成功再启动 `live`。主控在本批定义锁内运行 plan 和 audit，结束后重新核对提交和登记范围。首败留在 `iteration/plans`，未登记的失败批次须排除根因后换新名称。
@@ -63,6 +64,7 @@
 - `plan --batches` 的 `task_count` 统计所列目录任务，`workload` 只统计当前可派的实施范围。指定 `--since` 后，未变化的组不计入这个范围。`queue --develop` 返回实际选定的 `workload`，包含主题筛选和单组补派后的结果。两者均不代表已运行或已完成。
 - `flow proposals` 的 `workload` 以当前有效批次的登记范围分组。`groups` 是选中的实施组数，`tasks` 按交付任务 ID 去重，`by_task` 列出每项的组数和 `next_counts`。指定 `--case` 时只统计所选组，批次不再有效时返回 `null`。`assemble` 表示有建议待集成。修复结果看集成和验证回执，正式进度仍以交付目录为准。
 - 集中复核时可显式传入 `--drafts`。在同一份队列快照中核对各组来源，按目录风险从高到低列出负责的路径和本机草稿。失败组保留状态，不显示调度器错误原文。仅用于当前干净检出的实施批次，不与 `--case` 同用。输出可能含私有源码，留在本地。该命令不修改文件、不再调用模型。
+- 需要按文件集中复核时用 `--diffs`，与 `--case`、`--drafts` 互斥。与整批草稿共用来源和回执校验。在内存中依次计算各组的精确替换，`untrusted_preview` 包含问题、验证建议和最终有变化的文件。每个文件给出原文与预期结果的 SHA-256，`lines` 按统一差异格式保留行号、最多两行相邻上下文和原换行，无文件头。未提交建议的组不显示原文。输出仅供本机复核，含未受信任的源码，不能直接执行。预览不写入工作树、不分配新租约、不计为验收。
 - 选用的改动经过语义复核后按功能组装，在实际组装版本集中构建、调试与回归。实施批次不能作为 `--after` 的通过依据，不能代替独立复核、平台证据、CI 或用户验收。
 
 ### 读懂离线看板

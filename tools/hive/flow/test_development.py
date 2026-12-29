@@ -545,8 +545,26 @@ CALLERS = {'list': (*SOURCES,)}
             with self.subTest(change=change), self.assertRaises(Invalid):
                 dev.validate(dict(self.answer,**change),self.sources)
 
-    def inspect(self, key=None, *, drafts=False):
-        return inspect_batch(self.batch.name,key,drafts=drafts,db=self.db,root=self.root)
+    def inspect(self, key=None, **options):
+        return inspect_batch(self.batch.name,key,db=self.db,root=self.root,**options)
+
+    def test_preview_only_shows_final_changes_and_preserves_utf8_and_missing_newlines(self):
+        from proposal_inbox import preview
+        source = {'a.ts':'中文\r\nold', 'b.ts':'unchanged'}
+        edits = [dict(file='a.ts', old='old', new='intermediate'),
+                 dict(file='b.ts', old='unchanged', new='placeholder'),
+                 dict(file='a.ts', old='intermediate', new='final'),
+                 dict(file='b.ts', old='placeholder', new='unchanged')]
+        proposal = dict(self.answer, edits=edits)
+        changes = dev.checked_changes(proposal, source)
+        result = preview(proposal, source, changes)
+        self.assertEqual(result['files'], [dict(path='a.ts', before_sha256=digest('中文\r\nold'.encode()),
+            after_sha256=digest('中文\r\nfinal'.encode()), lines=['@@ -1,2 +1,2 @@\n',' 中文\r\n','-old','+final'])])
+        self.assertEqual(source, {'a.ts':'中文\r\nold', 'b.ts':'unchanged'})
+        for decision in ('blocked','covered'):
+            other = dict(decision=decision, finding='why', check='how')
+            self.assertEqual(preview(other, source, dev.checked_changes(other, source)),
+                             dict(finding='why', check='how', files=[]))
 
     def test_overlapping_anchor_and_total_response_budget(self):
         anchor = dict(file='demo',old='aa',new='b')
@@ -868,6 +886,21 @@ CALLERS = {'list': (*SOURCES,)}
         self.assertNotIn('untrusted_drafts',late)
         self.assertEqual((ready['risk'],ready['paths']), (4,['app/list.ts']))
         self.assertEqual(ready['untrusted_drafts']['develop'], self.answer)
+        with patch('development.send', side_effect=AssertionError):
+            diffs = self.inspect(diffs=True)
+        self.assertEqual(diffs['workload'], public['workload'])
+        self.assertEqual(diffs['next_counts'], public['next_counts'])
+        self.assertNotIn('untrusted_preview', json.dumps([public,grouped,diffs['items'][0]]))
+        self.assertNotIn('untrusted_drafts', json.dumps(diffs))
+        self.assertNotIn('private error', json.dumps(diffs))
+        preview = diffs['items'][1]['untrusted_preview']
+        self.assertEqual(preview['finding'], self.answer['finding'])
+        self.assertEqual(preview['files'][0]['lines'], ['@@ -1 +1 @@\n','-const value = 1;\n','+const value = 2;\n'])
+        self.assertEqual((self.repo/'app/list.ts').read_text(), self.sources['app/list.ts'])
+        with self.assertRaises(Halt):
+            self.inspect('list',diffs=True)
+        with self.assertRaises(Halt):
+            self.inspect(drafts=True,diffs=True)
         with self.assertRaises(Halt):
             self.inspect('list',drafts=True)
         source = self.repo / 'app/list.ts'
@@ -878,6 +911,8 @@ CALLERS = {'list': (*SOURCES,)}
             self.inspect('list')
         with self.assertRaises(Halt):
             self.inspect(drafts=True)
+        with self.assertRaises(Halt):
+            self.inspect(diffs=True)
         source.write_bytes(self.sources['app/list.ts'].encode())
         path = next((self.root/'logs/flow-artifacts/mixed').glob('*.meta.json'))
         path.write_bytes(path.read_bytes()+b' ')
@@ -886,8 +921,12 @@ CALLERS = {'list': (*SOURCES,)}
         with self.assertRaises(Halt):
             self.inspect(drafts=True)
 
+        with self.assertRaises(Halt):
+            self.inspect(diffs=True)
+
     def test_cli_rejects_mixed_work_and_uses_named_adaptive_budget(self):
         self.assertTrue(cli.parser().parse_args(['proposals','series','--drafts']).drafts)
+        self.assertTrue(cli.parser().parse_args(['proposals','series','--diffs']).diffs)
         with patch('cli.declare') as declare:
             for flag in (['--linux'],['--after','parent'],['--with-focus','other'],
                          ['--revision',self.rev],['--workers','2']):
