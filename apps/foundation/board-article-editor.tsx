@@ -26,7 +26,7 @@ export interface BoardArticleEdit {
   document?: Document;
 }
 
-type Send = (action: string, data: Record<string, unknown>) => void;
+type Send = (action: string, data: Record<string, unknown>) => boolean;
 
 export function BoardArticleEditor(props: {
   projection: () => BoardArticleEdit | undefined;
@@ -111,13 +111,15 @@ function ArticleDraft(props: {
     const projection = props.projection();
     const document = current();
     if (!projection || !document || !canSave()) return;
-    const attempt = { request: ++lastRequest, text: text() };
-    setPending(attempt);
-    setNotice("");
-    props.send("board_save_edit", {
+    const attempt = { request: lastRequest + 1, text: text() };
+    // A removal may already own this drain. Only a queued save gets a receipt.
+    if (!props.send("board_save_edit", {
       id: projection.id, grant: projection.grant, session: document.session,
       revision: base().revision, ...attempt,
-    });
+    })) return;
+    lastRequest = attempt.request;
+    setPending(attempt);
+    setNotice("");
   }
 
   return (

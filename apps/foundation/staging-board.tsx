@@ -46,11 +46,13 @@ const documents = new BoardDocumentTransport(new BoardList());
 let windowSequence=0;
 
 start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
+  // The host drains a single request. Preserve the first write in the batch.
+  function writePending() {
+    return hasPending("board_save_edit") || hasPending("remove");
+  }
   function beforeBoardAction() {
     flush();
-    // The editor already expects a receipt. A later event in this batch
-    // must not overwrite the write before the host drains it.
-    return !hasPending("board_save_edit");
+    return !writePending();
   }
   const [state]=createSignal<BoardState>(previous=>{
     const next=incoming();
@@ -191,7 +193,7 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
     if(view)return view.previous?.kind !== "excerpt" && view.previous?.canRead && view.previous.canSave ? view.previous : undefined;
     const id = lastRequest();
     if (!id || id === item()?.id || state().unavailable) return;
-    return state().items.find(entry => entry.id === id && entry.canRead === true && saveAllowed(entry));
+    return state().items.find(entry => entry.id === id && entry.kind !== "excerpt" && entry.canRead === true && saveAllowed(entry));
   });
   // A host projection can arrive between the rendered click target and the next frame.
   function currentBinding(key: string | undefined) {
@@ -532,7 +534,9 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
               projection={() => editKey() === key ? articleEdit() : undefined}
               send={(action, data) => {
                 const cursor = state().view?.cursor;
-                if (cursor && editKey() === key) boundRequest(action, data, cursor);
+                if (writePending() || !cursor || editKey() !== key) return false;
+                boundRequest(action, data, cursor);
+                return true;
               }} />}
           </Show>
         </Show>
