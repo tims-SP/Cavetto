@@ -496,6 +496,92 @@ Round 4 实际 patch：`cavetto-dev-integrations.patch` 已对固定上游快照
 2. 复用现有 Rune NativeSurface、SurfaceImporter、UiMediaStream 与 Scene mount；平台资源句柄留在宿主、遵循主体授权，不把原生句柄或每帧像素序列化进 Scene。物理 GPU 验证同设备共享、正确 format/modifier、acquire/release fence、多缓冲、释放/崩溃/resize、1080p/4K 输入到呈现 P95/P99。优先 DMA-BUF/既有跨端资源接口，必要时重新评审 opaque FD 的宿主适配。字节帧作为有明确成本的降级路径。
 3. 精简引擎与资源占用并实测受控网页、标准套件、真实应用；关注多语言内容、HTML/CSS/JS、Canvas/WebGL、Worker、网络/存储、可访问性及授权。Linux 试验不是 Windows/macOS/Android/iOS/Web 证明；各端按现有契约独立验收，低内存 profile 不默认包含 Gecko。
 
+## 9.4 浏览器 / WebView：JS 执行与兼容性补充（E24–E25）
+
+**状态：独立 Linux x86_64 Lab 实测；设计候选，不是六端已交付功能。** E21–E23 的原始基线及负结果保留；E24–E25 是后续实验，不能用新一轮的数字替换历史结果。不依赖 Chromium 的 Gecko 路径继续研究，WebView 调用与完整浏览器产品的功能、权限和发行策略分别设计。
+
+### 9.4.1 Gecko 内部 JIT 与其他 JS 引擎的角色（E24）
+
+实际实验复用了 Gecko 原有 JS→WASM JIT 路径，在 Wasmtime 52.0.1 宿主补齐 wasmhost_* 接口的一部分，将动态生成的 WASM 编译为宿主机器码（Cranelift SPEED），并使用客体已有线性内存和函数表。DOM、JS 对象模型和 GC 仍归 Gecko/SpiderMonkey 所有。这不是把普通原生 SpiderMonkey JIT 机器码直接插入 Gecko WASM，也不是把 Gecko 的 JS 引擎替换为 NightMonkey/Hermes/QuickJS。未知导入拒绝执行；当前动态模块 ABI 仅覆盖实验路径，不能据此认定对任意脚本安全、完整或稳定。
+
+| E24 测量路径 | 整数计算 (ms) | 浮点计算 (ms) | JSON (ms) | DOM (ms) | 采样峰值 PSS (MiB) |
+|---|---:|---:|---:|---:|---:|
+| Gecko WASM 无 JIT，5 次重复 | 814 | 408 | 63 | 95 | 436.5 |
+| Gecko WASM JIT，5 次重复 | 35 | 208 | 68 | 126 | 447.5 |
+| Gecko WASM JIT，10 次重复 | 10.5 | 170 | 42 | 95 | 460.5 |
+| 原生 Firefox，10 次重复 | 11 | 3.5 | 24.5 | 47.5 | 473.2 |
+
+以上为原档案三轮试验的中位数口径；客体 Gecko 153.0a1、原生 Firefox 153.0，不同构建版本，软件 GPU 环境；PSS 是采样峰值，不是产品稳定内存。整数热路径已接近原生，但浮点仍约慢 49 倍，JSON 约 1.7 倍、DOM 约 2 倍；首次整数测试仍需 813–931 ms，逐轮动态编译总耗时约 133–335 ms。不能把这一结果外推为浏览器整体性能接近 Firefox。语义探针 39/39 一致，真实 Rune 红绿纹理像素得到验证；E23 的 90 次 rAF 约 53 Hz、纹理发布约 51 Hz 仍属于旧的软件渲染基线，并非 E24 新 JIT 帧率。
+
+- **Gecko 自带 SpiderMonkey 路径：** 保留为浏览器主候选，优先完善内部 JIT 的热路径、浮点代码生成、编译成本、缓存与资源回收。仅在宿主允许运行动态生成代码时启用；无 JIT profile 单独验收。
+- **原生 SpiderMonkey 宿主服务：** E24 的独立 SpiderMonkey 128.14.0 服务纯计算/JSON 为 8.6/4.2/23.7 ms；120 DOM 节点直接操作约 1.0 ms，逐个跨边界约 376.8 ms，批量约 9.1 ms。可研究显式、粗粒度纯计算 provider，不共享任意 GC 指针，也不作为网页脚本默认转发方案。
+- **NightMonkey MIR / componentize-js：** E24 的独立组件已知计算负载 71.1/9.0/25.0 ms。仍适合作为 Cavetto 自有、可预编译的受控模块候选；没有证明其能完整支持网页动态 JS、DOM/WebIDL、跨 Realm 对象及浏览器 GC/事件循环。Hermes、QuickJS-ng 同样保留原应用运行时角色，不拿它们的独立计算跑分推断可作为 Gecko 的即插即用替代。
+
+### 9.4.2 网页标准兼容性（E25）
+
+| 测试 | 原生 Firefox | Gecko WASM 无 JIT | Gecko WASM JIT |
+|---|---:|---:|---:|
+| Test262：155 个正向脚本、308 种严格/非严格执行变体 | 308/308 | 308/308 | 308/308 |
+| WPT：26 个自包含测试文件、2,495 个唯一子测试 | 2,461 通过 / 32 失败 / 2 可选前置条件 | 2,466 / 27 / 2 | 2,465 / 28 / 2 |
+| Can I Use：196 个明确二元 API 探针，非安全上下文对照 | 142 通过 / 54 未通过 | 140 / 56 | 140 / 56 |
+
+Test262 首轮三个环境各 302/308，修复实验驱动问题后才获得以上结果；JIT 路径实际生成动态模块，但不意味着每个断言均走 JIT。WPT 使用原测试与官方 testharness 内联、分组执行；并非完整 WPT 或官方 wptrunner 结果，.any.js 项仅覆盖 window 子集。JIT 与无 JIT 结果一致 2,494/2,495（99.96%）；差异项为隐藏 iframe CSSOM getComputedStyle，重复试验在三个环境均出现失败（各 30 次断言中失败 5/6/7 次），仍需定向排查，不能判为已确认的 JIT 独有回归。不同构建的 CSS 序列化行为也存在差异，不能以子集通过更多推导整体优于原生。
+
+Can I Use 是选定的 API 存在性探针，不是完整行为验证；原生 localhost 安全上下文初测 152 通过，不应和 guest 数据网址直接比较，改用非安全 HTTP 对照后差异缩为 RTCIceTransport、RTCPeerConnection。最初的时间函数导入陷阱由隔离 UTC 适配器部分解决，日期专项三个环境均为 26/30；完整时区、夏令时及真实宿主服务没有通过验证。
+
+后续复用的标准测试来源：[WPT](https://web-platform-tests.org/)、[wpt.fyi](https://wpt.fyi/)（用于同版本/同配置参考）、[Test262](https://github.com/tc39/test262)、[Can I Use test suite](https://tests.caniuse.com/)。真实站点网络导航、HTTPS/安全上下文、CSS/字体/合成的截图 reftest、真实 Worker、存储、WebRTC、媒体解码、WebGL/WebGPU、权限、跨来源隔离及复杂交互仍需逐项验证。当前证据仅表明选定子集具备较好的语义一致性，不能声称完整 HTML/CSS/JS/Web API 兼容。
+
+### 9.4.3 WebView 后端与 Cavetto 的接口归属（后续讨论）
+
+WebView 是应用嵌入网页内容的能力；完整浏览器在其上还涉及地址栏、导航历史、标签页、会话/profile、下载、证书提示、权限与浏览器 UI 等。两者可共享同一后端契约，但不强制共享产品 UI，也不把上层应用 GUI 迁移为网页。
+
+| 候选后端 | 适用情境 | 边界与未验证项 |
+|---|---|---|
+| Gecko WASM + Wasmtime + Rune | 自有浏览器 / 可控网页 provider；支持动态编译的高性能宿主优先 | 无 Chromium 依赖的实验路径；仍需完整宿主服务、隔离与 GPU 对接 |
+| 平台原生系统 WebView（Windows WebView2、macOS/iOS WKWebView、Android System WebView、Linux WebKitGTK/WPE 候选） | 产品需要原生网页能力、平台合规或低维护成本时按平台评估 | 非统一浏览器内核；Windows/Android 默认系统实现可能使用 Chromium；不视为 Gecko 候选的依赖，不保证操作系统视图能够直接导出 GPU 纹理 |
+| Web 端宿主浏览器 HTML / iframe | 原生 Web 平台能力优先 | 遵守 same-origin、CSP、X-Frame-Options 和权限；不能任意读取/截图跨来源 iframe；嵌套 Gecko WASM 有额外运行时成本，不默认部署 |
+| 受限/嵌入式 profile | 资源、动态代码或发行受限时 | 依据产品需求提供受限网页内容或省略 WebView，避免强制装入完整浏览器 |
+
+建议保持现有 Scene / Rune 与平台 Capability Gateway 的归属。显示通路优先研究现有 NativeSurface / SurfaceImporter / UiMediaStream 能力消费外部纹理，并明确句柄所有权、generation、尺寸、颜色空间、GPU 同步 fence、回收与取消；能共享纹理时走 GPU→GPU，无共享支持时显式选择原生视图覆盖或复制上传降级，不能把 CPU 读回或软件 GPU 实验写成物理 GPU 零复制。原生系统视图不依赖私有接口截获合成内容。
+
+后续讨论/API 设计需要覆盖导航与生命周期、页面输入/焦点/IME/无障碍、resize/遮挡/设备丢失、页面到宿主的受控消息、权限审批、存储和 session/profile、网络/证书、剪贴板、下载/文件选择及调试。统一逻辑接口而非统一每个平台的私有图形句柄；Web 内容作为不可信输入，按 origin、能力、资源和生命周期隔离，不向网页无条件暴露底层 API、任意求值或裸句柄。资源计量、动态编译模块限制与回收、取消、失败回退及安全审计完成前不使用实验宿主加载敏感/不可信网页。
+
+验收优先级：① E24 浮点 JIT、首轮编译及长会话资源增长；② 真实 HTTPS、脚本生命周期、网络/Worker/存储与隔离；③ 真实 GPU 外部纹理共享（含 fence/resize/设备丢失）、端到端帧延迟 P95/P99、内存与拷贝次数；④ 选定产品 WebView 工作流及 WPT/Test262 扩面；⑤ Windows/Linux/macOS/Android/iOS/Web 六端分别检查 build/run/render、功能和发行条件。iOS 等受限环境的 JIT 可用性与发行资格单独评估，不以绕过系统限制作为方案。以上为拟验收项而非已实现 API 或任务承诺。
+
+## 9.5 OpenSwiftUI：SwiftUI 风格声明式 GUI 与动画（上游资料研究）
+
+**状态：上游源码/文档调查，尚无 Cavetto 实验、六端构建、WASM 编译或动画测量。** 保留为未来 GUI 设计讨论的候选，不取代已有 SolidJS 2 应用层选型、Rust 响应式核心研究、Scene / Rune / Motion 的职责。
+
+### 9.5.1 是否可以引入 Apple SwiftUI 动画
+
+需要区分三件事：
+
+- Apple 官方 SwiftUI 是 Apple SDK 的公开框架接口；在受支持 Apple 平台上可作为原生能力候选，不意味着其封闭实现可复制、移植或编译为跨端 WASM。若产品确实需要原生 SwiftUI，限定为 Apple 平台、公开 API、独立可选 provider。
+- OpenSwiftUI 是独立的开源 SwiftUI 兼容实现。上游项目明确涵盖状态/属性图、布局、动画、手势、几何以及 Color/Image/Path 等能力；因此可以研究其动画机制，但**引入 OpenSwiftUI 不等于引入 Apple 原版动画代码或保证 Apple UI 的动画、系统转场、弹簧曲线、手势和视觉效果一致**。
+- 上游 [README 平台与功能表](https://github.com/OpenSwiftUIProject/OpenSwiftUI/blob/main/README.md) 显示 Darwin 路径相对完整，Ubuntu 的实现明显受限（Compute 后端主要输出 view graph），Android/Windows 尚非受支持目标，Web 未列为支持平台；非 Darwin 的文本等能力仍不足。[INTEGRATION.md](https://github.com/OpenSwiftUIProject/OpenSwiftUI/blob/main/INTEGRATION.md) 明确说明依赖 Apple 私有 API/框架的完整构建不得用于 App Store 发行。不能因此把整个库当成现成六端发行组件；需独立审计实际依赖、许可及公开 API 可用性，不引入 Apple 私有实现。
+
+| 能力 | Apple SwiftUI（公开 API 参考） | OpenSwiftUI 候选的已知边界 |
+|---|---|---|
+| 状态驱动动画 / Transaction / withAnimation / animation(value:) | 公开语义、可通过官方样例复测 | 有动画体系，具体语义、覆盖率需以样例核对 |
+| Animatable、插值、spring、动画中断及重设目标 | 可参考官方插值和 spring 参数/速度连续性说明 | 不能推断时间曲线、物理参数或中断行为与 Apple 完全相同 |
+| 渐变、阴影、遮罩、裁剪、文本等合成和动画 | 由平台绘制与合成系统共同实现 | 上游兼容缺口文档列出 QuartzCore 路径的部分渐变动画、mesh/shader 与 style-layer 插值、阴影合成及异步裁剪等限制；非 QuartzCore 路径更需验证 |
+| 手势、布局/几何、系统转场 | 结合 Apple 原生布局和系统交互 | 不能把存在手势/布局模块视为原生系统转场或跨端等价 |
+
+参考：[OpenSwiftUI compatibility gaps](https://github.com/OpenSwiftUIProject/OpenSwiftUI/blob/main/Docs/SwiftUICompatibilityGaps.md)、[OpenAttributeGraph](https://github.com/OpenSwiftUIProject/OpenAttributeGraph)、Apple [Animations](https://developer.apple.com/documentation/swiftui/animations)、[Animatable](https://developer.apple.com/documentation/swiftui/animatable)、[Spring](https://developer.apple.com/documentation/swiftui/animation/spring)。上游状态为本次查阅的公开资料，不是固定提交的构建结果。
+
+### 9.5.2 建议讨论的接入层次（不形成新的默认 GUI）
+
+优先探索可复用的声明式状态图/事务、动画参数与插值算法，研究公开 API 子集的 Swift 或 Swift WASM provider；若源码依赖过重，仅参考公开语义而复用现有 Rust/Motion 实现。Swift WASM 的 SDK/标准库、依赖图、跨语言 ABI/WIT、内存生命周期和可发行性必须实际编译验证，不能从普通 Swift WASM 示例推出完整 OpenSwiftUI 可运行。不存在已验证的全库 WASM 接入。
+
+- 上层 SolidJS 2 / 其他已讨论的 GUI 前端仍走现有应用 SDK。若 SwiftUI 风格前端获选，使用同样的 Scene 更新接口，将状态/事务变更转换为批量节点更新，而不是增加平行渲染器。
+- Motion 保持时间轴、动画身份、插值、中断和合成时序的统一归属（或先明确 provider 对应语义再映射）；Rune 保持跨平台绘制。不要同时运行两套动画时钟、布局/渲染或重复计算状态。保留用户自定义视觉风格，不要求复刻 Apple 的产品界面。
+- 原生 SwiftUI provider 仅在确有原生需求且依赖公开 API 时评估；系统视图和 Cavetto 自绘层的合成、输入、无障碍需要同 WebView 一样显式交代，不能承诺任意原生视图直接共享纹理。
+
+### 9.5.3 后续验证建议
+
+先以小型动画/状态探针判断是否值得接入，再用已有三个真实 App（阅读器、暂存板、文件管理器）验证，不先移植整套 UI。用 macOS/iOS 官方公开 SwiftUI 样例作为行为参考，在同一采样时间比较 easing、spring 的位移/速度/超调、改变目标/中断/取消、延迟/重复、Reduce Motion，以及手势驱动、布局变更和几何联动；阈值由参考轨迹、刷新率及产品要求确定。对 Scene revision、命中测试、颜色/合成、交互延迟、掉帧、体积和内存同时取证。再按六端检查从源码到可运行产物的依赖、私有 API 排除与发行资格；没有实际测量前不承诺与 Apple 等效或具有性能优势。若成熟 Motion 已满足需求而新增库只带来重复运行时，则不引入。
+
+
 ## 10. 证据与复现索引
 
 下列文件为已有独立实验档案（原始文件名、SHA-256 及档案内证据）。实验 ZIP 与二进制未上传到公开仓库；复现者需要从原实验档案或相应 CI 制品取得文件。SHA-256 用于核对该实验保存版本，不代表当前六端构建。
@@ -525,8 +611,10 @@ Round 4 实际 patch：`cavetto-dev-integrations.patch` 已对固定上游快照
 | E21 | Cavetto-Gecko-WASM-Provider-Lab-20261229.zip | `5338fa3c95fe2614cd62c0ae953314af540ead0b15f79c7f5f38a9a2757dba4f` | Cavetto-Gecko-WASM-Provider-Lab/REPORT.md、results/wasm-imports.json；浏览器宿主与兼容探针 |
 | E22 | Cavetto-Gecko-Native-Wasmtime-Rune-Lab-20261229.zip | `fd6c8dccc60f70656cf69850d430d19642be41b55dca72912fea6b4002067faf` | REPORT.md、reproduce.sh、results/gecko-animation2-native.log、animation-event-summary.json；本地实际 Wasmtime/Rune 外部纹理与像素证明 |
 | E23 | Cavetto-Gecko-Browser-Performance-Comparison-20261229.zip | `3d6e6a962e76e2d26d5187783c53d2822b6eac69ab43f17140a8497c23601c7c` | browser-compare/REPORT.md、reproduce.sh、results/summary.json、all-wasm-wasm-opt-firefox-nojit-verified.json、逐轮原始日志及修复前失败；本次浏览器性能比较 |
+| E24 | Cavetto-Gecko-JIT-Engine-Comparison-20261229.zip | `5be04843121cf52a5c058bf974c78f52a76525a4882979689d8326fc0296ae84` | REPORT.md、reproduce.sh、results/summary.json、src/upstream_jit.inc、src/bridge.inc、原始逐轮结果；JIT / 独立 JS provider 比较 |
+| E25 | Cavetto-Gecko-Web-Compatibility-Lab-20261229.zip | `19a6dd2e7e1e844474375fe6d74c631d1bc867d72fad09bac0c82c4071d34d5f` | REPORT.md、REPRODUCE.md、results/summary.json、results/wpt-merged-results.json、UPSTREAM-SHA256SUMS、results/rune-test262-native.log、src/native_host.c；网页标准子集兼容性与负结果 |
 
-关联可视化文件：Rune-PocketJS-Frames.html。E11–E20 的归档报告已重新阅读；E21–E23 为用户后续认可的 Gecko 研究与复现证据。此文档登记时未重执行测试。其他编译器/GC/Porffor 相关独立历史研究仍建议在需要专项复核时从原实验档案中检索，不将未阅读实验数据冒充已确认。
+关联可视化文件：Rune-PocketJS-Frames.html。E11–E20 的归档报告已重新阅读；E21–E25 为后续 Gecko 研究与复现证据，其中 E24–E25 的原始实验归档、SHA-256 和报告已核对；本次登记未重执行实验。OpenSwiftUI 为上游公开资料研究，未形成独立实测档案。其他编译器/GC/Porffor 相关独立历史研究仍建议在需要专项复核时从原实验档案中检索，不将未阅读实验数据冒充已确认。
 
 真实宿主 CI 可核查来源（此前实验已记录；CI 制品可能过期）：
 - Core target checks: https://github.com/tims-SP/Cavetto/actions/runs/50926256661
