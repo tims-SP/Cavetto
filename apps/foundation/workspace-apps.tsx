@@ -156,7 +156,7 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
                     <Heading level={3}>{app()?.label}</Heading>
                     <label color={theme().muted} fontSize={13}>{app()?.id + " · v" + app()?.version}</label>
                   </column>
-                  <Show when={!focused() || changed()}>
+                  <Show when={!focused() || (changes() && app()?.publisher && app()?.digest)}>
                     <Action id={"apps-info-" + index} compact onClick={() =>
                       expanded() ? setDetails(undefined) : setDetails({ app: owner, focused: !!focused() })}>
                       {changed() ? "Review changes" : expanded() ? "Close" : "Details"}
