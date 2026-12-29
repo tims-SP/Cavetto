@@ -264,21 +264,68 @@ def validate_parity_doc(doc: dict, path: Path) -> None:
         raise ValueError(f"{path}: parity must cover solid")
 
 
+def validate_ci_reference(report: dict, path: Path, current_run: str, expected_platforms: list[str]) -> None:
+    """A --write-baseline report has no previous comparison, but must be complete on its own."""
+    run, commit = report.get("ci_run_id"), report.get("commit_sha")
+    if (report.get("source_matched") is not True or not isinstance(run, str)
+            or not run.isdecimal() or run == current_run or not isinstance(commit, str)
+            or not re.fullmatch("[0-9a-f]{40}", commit)):
+        raise ValueError(f"{path}: expected independently recorded CI baseline")
+
+    def check_source(record: dict) -> None:
+        if (not isinstance(record, dict) or record.get("commit_sha") != commit
+                or record.get("ci_run_id") != run):
+            raise ValueError(f"{path}: expected independently recorded CI baseline")
+
+    seen = set()
+    for cell in report["cells"]:
+        check_source(cell)
+        if cell.get("status") == "unsupported":
+            raise ValueError(f"{path}: unsupported result in measured baseline cells")
+        seen.add(cell_key(cell))
+    reject_errors(report, path)
+    if (report.get("t4_gpu_present_latency_ms", ...) is not None or report.get("violations") != []
+            or report.get("comparison_status") not in ("unverified", "compared")):
+        raise ValueError(f"{path}: expected a complete standard reference without violations")
+    unsupported = report.get("unsupported", [])
+    if not isinstance(unsupported, list):
+        raise ValueError(f"{path}: invalid unsupported results")
+    for cell in unsupported:
+        check_source(cell)
+        validate_suite_cell(cell, path)
+        if cell.get("status") != "unsupported" or cell_key(cell) in seen:
+            raise ValueError(f"{path}: conflicting unsupported baseline result")
+        seen.add(cell_key(cell))
+    parity = report.get("parity")
+    if parity is not None:
+        check_source(parity)
+        validate_parity_doc(parity, path)
+    elif "linux" in expected_platforms:
+        raise ValueError(f"{path}: missing Linux parity result")
+    validate_targets(report["cells"], expected_platforms, ci_gate=True)
+
+
 def compare_against_baseline(
     cells: list[dict],
     baseline: dict,
     warn_only_latency: bool = False,
+    *,
+    path: Path = Path("baseline"),
+    ci_run_id: str | None = None,
+    expected_platforms: list[str] | None = None,
 ) -> tuple[list[str], list[str]]:
     base_by_key = {}
     for previous in baseline.get("cells", []):
-        validate_suite_cell(previous, Path("baseline"))
+        validate_suite_cell(previous, path)
         if previous.get("status") == "unsupported":
             continue
-        validate_measurements(previous, Path("baseline"))
+        validate_measurements(previous, path)
         key = cell_key(previous)
         if key in base_by_key:
             raise ValueError(f"Duplicate baseline cell {key}")
         base_by_key[key] = previous
+    if ci_run_id is not None:
+        validate_ci_reference(baseline, path, ci_run_id, expected_platforms or [])
     violations: list[str] = []
     warnings: list[str] = []
 
@@ -294,6 +341,9 @@ def compare_against_baseline(
 
         cur_hb = c.get("host_benchmark") or {}
         prev_hb = prev.get("host_benchmark") or {}
+        if ci_run_id is not None and any(cur_hb[field] != prev_hb[field] for field in ("mode", "steps")):
+            violations.append(f"{k}: incomparable host benchmark mode or step count")
+            continue
         if cur_hb.get("mode") != prev_hb.get("mode"):
             warnings.append(f"{k}: host measurement changed from {prev_hb.get('mode')} to {cur_hb.get('mode')}")
         cur_ops = cur_hb.get("matched_op_count")
@@ -471,17 +521,13 @@ def collect(
     comparison = "unverified"
     if baseline_path is not None and baseline_path.exists():
         baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
-        if not isinstance(baseline, dict) or baseline.get("schema") != BASELINE_SCHEMA or not baseline.get("cells"):
+        if (not isinstance(baseline, dict) or baseline.get("schema") != BASELINE_SCHEMA
+                or not isinstance(baseline.get("cells"), list) or not baseline["cells"]):
             raise ValueError(f"{baseline_path}: missing or invalid standard baseline")
-        if ci_gate:
-            run, commit = baseline.get("ci_run_id"), baseline.get("commit_sha")
-            if (baseline.get("source_matched") is not True or not isinstance(run, str)
-                    or not run.isdecimal() or run == ci_run_id or not isinstance(commit, str)
-                    or not re.fullmatch("[0-9a-f]{40}", commit)
-                    or any(not isinstance(cell, dict) or cell.get("commit_sha") != commit
-                           or cell.get("ci_run_id") != run for cell in baseline["cells"])):
-                raise ValueError(f"{baseline_path}: expected independently recorded CI baseline")
-        violations, warnings = compare_against_baseline(cells, baseline, warn_only_latency=warn_only_latency)
+        violations, warnings = compare_against_baseline(
+            cells, baseline, warn_only_latency=warn_only_latency,
+            path=baseline_path, ci_run_id=ci_run_id if ci_gate else None, expected_platforms=expected_platforms,
+        )
         if cells:
             comparison = "failed" if violations else "compared"
     elif baseline_path is not None:

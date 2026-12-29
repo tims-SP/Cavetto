@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+from copy import deepcopy
 import importlib.util
 import json
 import subprocess
@@ -266,15 +267,67 @@ class TestCollectStandardBaseline(unittest.TestCase):
             path = Path(td)
             (path / "current.json").write_text(json.dumps(cell))
             baseline = path / "reference.json"
+            reference = dict(schema=MOD.BASELINE_SCHEMA, cells=[dict(cell, ci_run_id="1")],
+                             source_matched=True, ci_run_id="1", commit_sha="a" * 40,
+                             comparison_status="unverified", t4_gpu_present_latency_ms=None, violations=[])
             for matched, run, recorded in ((False, "1", "1"), (True, "3", "3"), (True, "1", "2")):
-                baseline.write_text(json.dumps(dict(schema=MOD.BASELINE_SCHEMA, cells=[dict(cell, ci_run_id=recorded)],
-                                                    source_matched=matched, ci_run_id=run, commit_sha="a" * 40)))
+                baseline.write_text(json.dumps(dict(reference, cells=[dict(cell, ci_run_id=recorded)],
+                                                    source_matched=matched, ci_run_id=run)))
                 with self.assertRaisesRegex(ValueError, "independently recorded CI baseline"):
                     MOD.collect(path, None, baseline, [], "a" * 40, "3", ci_gate=True)
-            baseline.write_text(json.dumps(dict(schema=MOD.BASELINE_SCHEMA, cells=[dict(cell, ci_run_id="1")],
-                                                source_matched=True, ci_run_id="1", commit_sha="a" * 40)))
+            baseline.write_text(json.dumps(reference))
             report = MOD.collect(path, None, baseline, [], "a" * 40, "3", ci_gate=True)
             self.assertEqual(report["comparison_status"], "compared")
+
+    def test_ci_validates_independently_collected_replays_parity_and_host_proofs(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td)
+            platforms = ["linux", "web"]
+            docs = [web_ci_cell(fw) for fw in ("solid", "uikit", "redux")]
+            for fw, mode in (("solid", "full"), ("solid", "bench"), ("uikit", "full")):
+                cell = dict(make_cell(framework=fw, mode=mode), first_frame_ms=3)
+                if fw == "solid" and mode == "full":
+                    cell["scenario_replay"] = dict(replays=20, events_recorded=20, total_ms=30)
+                docs.append(cell)
+            docs.append(dict(schema=MOD.PARITY_SCHEMA, frameworks=["solid"],
+                             uikit_components=81, t4_gpu_present_latency_ms=None))
+            for run in ("1", "2"):
+                folder = path / run
+                folder.mkdir()
+                for i, doc in enumerate(docs):
+                    (folder / f"{i}.json").write_text(json.dumps(dict(doc, commit_sha="a" * 40, ci_run_id=run)))
+            reference = MOD.collect(path / "1", None, None, platforms, "a" * 40, "1", ci_gate=True)
+            self.assertEqual(reference["comparison_status"], "unverified")
+
+            def compare(report):
+                baseline = path / "reference.json"
+                baseline.write_text(json.dumps(report))
+                return MOD.collect(path / "2", None, baseline, platforms, "a" * 40, "2",
+                                   warn_only_latency=True, ci_gate=True)
+
+            self.assertEqual(compare(reference)["comparison_status"], "compared")
+            for name, change in {
+                "worker": lambda r: r["cells"][0].update(spidermonkey_worker=False),
+                "replay": lambda r: r["cells"][3].pop("scenario_replay"),
+                "coverage": lambda r: r["cells"].pop(4),
+                "missing parity": lambda r: r.pop("parity"),
+                "parity source": lambda r: r["parity"].update(commit_sha="b" * 40),
+                "parity status": lambda r: r["parity"].update(status="failed"),
+                "framework": lambda r: r["cells"][4]["host_benchmark"].update(framework="redux"),
+                "missing T4": lambda r: r.pop("t4_gpu_present_latency_ms"),
+                "measured T4": lambda r: r.update(t4_gpu_present_latency_ms=16),
+                "failed": lambda r: r.update(comparison_status="failed"),
+                "violations": lambda r: r.update(violations=["failed"]),
+                "unsupported": lambda r: r["unsupported"].append(r["cells"][0]),
+            }.items():
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    broken = deepcopy(reference)
+                    change(broken)
+                    compare(broken)
+            for changed in (dict(steps=1), dict(mode="interactive_host_action")):
+                previous = deepcopy(reference)
+                previous["cells"][4]["host_benchmark"].update(changed)
+                self.assertEqual(compare(previous)["comparison_status"], "failed")
 
     def test_rejects_non_null_t4(self):
         with tempfile.TemporaryDirectory() as td:
