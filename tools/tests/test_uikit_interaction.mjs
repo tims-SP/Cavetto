@@ -458,6 +458,28 @@ for (const change of ["remove", "leaf", "select", "expand"]) {
   assert.deepEqual(calls, change === "expand" ? ["r", "r"] : ["r"], change);
 }
 
+for (const change of ["remove", "disable", "clear", "replace", "rename", "retain"]) {
+  const calls = [];
+  const column = { key: "name", header: "Name" };
+  const view = render("DataTable", {
+    id: "table", columns: [column],
+    onSort(key) {
+      calls.push(key);
+      if (change === "remove") view.queueUpdate({ columns: [] });
+      if (change === "disable") view.queueUpdate({ columns: [{ ...column, sortable: false }] });
+      if (change === "clear") view.queueUpdate({ onSort: undefined });
+      if (change === "replace") view.queueUpdate({ onSort: () => calls.push("replacement") });
+      if (change === "rename") view.queueUpdate({ id: "other" });
+    },
+  });
+  doubleClick(view, "table-sort-name");
+  assert.deepEqual(calls, change === "retain" ? ["name", "name"] : ["name"], change);
+  if (change === "replace") {
+    view.click("table-sort-name");
+    assert.deepEqual(calls, ["name", "replacement"]);
+  }
+}
+
 for (const change of ["remove", "clear", "replace", "refresh", "reorder"]) {
   const calls = [];
   const a = { id: 0, name: "old" }, b = { id: "b", name: "peer" };

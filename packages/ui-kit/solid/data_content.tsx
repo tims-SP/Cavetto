@@ -187,10 +187,13 @@ export function DataTable(props: DataTableProps) {
     <column id={props.id} role="grid" gap={4}>
       <row background={palette().secondary} color={palette().secondaryForeground} padding={6} gap={8}>
         <For each={props.columns ?? []}>
-          {column => <panel flex={1}><Show when={Boolean(props.onSort) && column.sortable !== false}
+          {column => <panel flex={1}><Show when={column.sortable === false ? undefined : props.onSort} keyed
             fallback={<label flex={1} fontWeight="bold">{column.header}</label>}>
-            <button id={id() + "-sort-" + tableKey(column.key)} variant="ghost" size="sm"
-              onClick={() => props.onSort?.(column.key)}>{column.header}</button>
+            {sort => {
+              const current = liveChoice(() => column);
+              return <button id={id() + "-sort-" + tableKey(column.key)} variant="ghost" size="sm"
+                onClick={(event: unknown) => { if (current(event)) sort(column.key); }}>{column.header}</button>;
+            }}
           </Show></panel>}
         </For>
       </row>
