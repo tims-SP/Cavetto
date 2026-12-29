@@ -4,13 +4,13 @@
 use super::{flag, RuneView, SceneNode};
 use rune::{El, Key};
 
-fn enabled(view: &RuneView, node: &SceneNode) -> bool {
+fn enabled(node: &SceneNode) -> bool {
     node.name == "input"
         && flag(node, "data-command-input")
         && !flag(node, "disabled")
         && !flag(node, "readOnly")
         && !flag(node, "readonly")
-        && view.scene.has_listener(node.id, "command")
+        && node.listeners.get("command").is_some_and(|l| l.enabled)
 }
 
 /// The options are outside the tab order. Let their ordinary click reach TS
@@ -36,7 +36,7 @@ pub(super) fn keep_query_focus(view: &RuneView, button: &SceneNode) -> bool {
         && list.parent.is_some()
         && list.parent == input.parent
         && scene.same_surface(button.id, input.id)
-        && enabled(view, input)
+        && enabled(input)
 }
 
 pub(super) fn keyboard(
@@ -45,7 +45,7 @@ pub(super) fn keyboard(
     editor: El,
     composing: impl Fn(&mut RuneView) -> bool + 'static,
 ) -> El {
-    if !enabled(view, node) {
+    if !enabled(node) {
         return editor;
     }
     let id = node.id;
@@ -62,6 +62,7 @@ pub(super) fn keyboard(
             || view.inputs.focused != Some(id)
             || generation != view.generation
             || !view.scene.same_snapshot(&origin)
+            || !view.shared.0.lock().scene.node(id).is_some_and(enabled)
         {
             return false;
         }
@@ -242,6 +243,20 @@ mod tests {
                 [Some("down"), Some("enter")]
             );
             assert!(!events.iter().any(|e| e.event_type == "change"));
+        }
+    }
+    #[test]
+    fn retired_command_does_not_swallow_enter_before_refresh() {
+        for op in [
+            json!(["attr", 4, "data-command-input", false]),
+            json!(["event", 4, "command", false]),
+        ] {
+            let (mut rt, sink) = setup(true, false);
+            rt.state.shared.0.lock().scene.apply_batch(&[op]).unwrap();
+            press(&mut rt, Key::Enter);
+            let events = sink.0.lock();
+            assert!(!events.iter().any(|e| e.event_type == "command"));
+            assert!(events.iter().any(|e| e.event_type == "change"));
         }
     }
     #[test]
