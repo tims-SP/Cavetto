@@ -31,13 +31,16 @@ export function ImageTags(props: { tags: readonly string[]; removing: boolean; t
   const editing = () => editor().draft !== undefined;
   const busy = () => !!editor().pending;
   const draft = () => editor().draft ?? "";
-  const edit = (draft?: string) => setEditor(previous => ({ ...previous, draft }));
   const tag = () => draft().trim();
   const error = createMemo(() => tagError(tag(), props.tags));
   const picked = createMemo(() => props.tags.includes("picked"));
   let mounted = true;
   onCleanup(() => { mounted = false; });
   const canAdd = () => !busy() && !!tag() && !error();
+  function edit(draft?: string) {
+    flush();
+    if (mounted && !props.removing) setEditor(previous => ({ ...previous, draft }));
+  }
   // The host toggles membership. An old add must never turn into a removal.
   function toggle(name: string, intent: "add" | "remove" | "draft", index?: number) {
     flush();

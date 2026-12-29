@@ -135,6 +135,18 @@ publish([], "b", "", ["b"]);
 click("image-tags");
 click(add); // B must not inherit A's draft while the controls were hidden.
 typeTag("sand");
+// The removal prompt wins over a late editor event from the same scene batch.
+for (const event of [
+  { publicId: "image-tag-input", eventType: "input", value: "late", inputEpoch: ++inputEpoch },
+  { publicId: "image-tag-cancel", eventType: "click" },
+]) {
+  scene.__cavettoDispatchEvent([
+    { publicId: "image-remove", eventType: "click", targetNodeId: targets.get("image-remove") },
+    { ...event, targetNodeId: targets.get(event.publicId) },
+  ]);
+  check();
+  click("image-remove-cancel");
+}
 click(add, null, stale);
 click(add, { ...save, id: "b", tag: "sand" });
 publish(["lake"], "a");
