@@ -215,6 +215,9 @@ class CoreTargetChecks(unittest.TestCase):
         recovery = dict(task="2a1bc309", outcome="unknown", publication_unchanged=True)
         flow = {"captures": dict.fromkeys(frames), "cache_cleanup": "cli", "provider_access": access,
                 "native_recovery": recovery}
+        first = {"id": "f1234567-0000-4000-8000-000000000001"}
+        retry = {"id": "11112222-0000-4000-8000-000000000002"}
+        flow["task_watch"] = dict(waiting=first, reattached=first, cancelled=first, retry=retry, finished=retry)
         for platform, sequence in (("windows", "nav-board save-as save-archive nav-board nav-apps "
                                                "nav-apps nav-apps nav-board nav-files"),
                                    ("macos", "nav-board save-as save-archive nav-board nav-apps "
@@ -246,6 +249,14 @@ class CoreTargetChecks(unittest.TestCase):
                             dict(recovery, publication_unchanged=False), dict(recovery, publication_unchanged=1)):
                 with self.assertRaisesRegex(ValueError, "native recovery|input sequence"):
                     check_inputs(dict(flow, native_recovery=invalid), platform, name)
+            for previous in (first, retry):
+                label = previous["id"][:8]
+                replay = [[a.replace(recovery["task"], label), rev] for a, rev in flow["actions"]]
+                with self.assertRaisesRegex(ValueError, "ambiguous save task"):
+                    check_inputs(dict(flow, actions=replay, native_recovery=dict(recovery, task=label)),
+                                 platform, name)
+            with self.assertRaisesRegex(ValueError, "missing save task history"):
+                check_inputs(dict(flow, task_watch=None), platform, name)
             for missing in ("activity-follow-2a1bc309", "activity-open-files"):
                 with self.assertRaisesRegex(ValueError, "input sequence"):
                     check_inputs(dict(flow, actions=[a for a in flow["actions"] if a[0] != missing]),

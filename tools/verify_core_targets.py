@@ -109,6 +109,15 @@ def native_recovery_steps(flow):
     require(isinstance(task, str) and re.fullmatch(r"[0-9a-f]{8}", task)
             and recovery.get("outcome") == "unknown" and recovery.get("publication_unchanged") is True,
             "missing or invalid native recovery evidence")
+    # Activity requires a unique eight-character label among recent Files tasks.
+    # This publication follows a cancelled attempt and a separate, successful retry.
+    watch = flow.get("task_watch")
+    require(isinstance(watch, dict), "missing save task history")
+    for phase in ("waiting", "reattached", "cancelled", "retry", "finished"):
+        snapshot = watch.get(phase)
+        prior = snapshot.get("id") if isinstance(snapshot, dict) else None
+        require(isinstance(prior, str) and len(prior) >= 8 and prior[:8] != task,
+                "missing or ambiguous save task history")
     return ["nav-board", "save-as", "save-documents", "nav-activity", "activity-follow-" + task,
             "activity-open-files", "nav-files", "nav-activity", "activity-open-files", "nav-files"]
 
