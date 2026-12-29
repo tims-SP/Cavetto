@@ -37,7 +37,7 @@ def exercise(page, args):
     assert upgrade["capabilities"] == ["file.picker"]
 
     def setup(state):
-        page.evaluate("""async ([state, data, publicKey]) => {
+        return page.evaluate("""async ([state, data, publicKey]) => {
           const {packageReview} = await import("./package-review.js");
           const digest = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
             n => n.toString(16).padStart(2, "0")).join("");
@@ -66,10 +66,12 @@ def exercise(page, args):
             },
             load:async () => decode(data).buffer,
           };
+          const initial = await store.read();
           window.review = packageReview(store, digest, {verify, hostModule:{},
             open:() => {throw Error("A review must never start a VM");}});
           await review.recover();
           if (review.incomplete) throw Error("Catalog unavailable");
+          return initial;
         }""", [state, *sample])
 
     def disclose(selector):
@@ -142,9 +144,18 @@ def exercise(page, args):
     setup("disabled")
     page.evaluate("review.reviewStorage(review.installed[0])")
     assert page.locator("#installed-app").is_hidden()
+
+    def saved_row():
+        return page.evaluate("id => JSON.parse(sessionStorage.getItem(id))", info["id"])
+
+    expected = None
     for state, button in (("granted", "Block"), ("reopen", "Allow")):
         page.reload()
-        setup(state)
+        initial = setup(state)
+        if expected is None:
+            expected = initial
+        else:
+            assert initial == expected
         page.evaluate("review.reviewStorage(review.installed[0])")
         permission = page.locator("#installed-permission")
         permission.wait_for()
@@ -153,13 +164,14 @@ def exercise(page, args):
         permission.click()
         disclose("#installed-app")
         page.locator("#installed-cancel").click()
+        assert saved_row() == expected
         assert permission.inner_text() == button + " private storage"
         permission.click()
         permission.click()
         page.locator("#installed-app").wait_for(state="hidden")
-        row = page.evaluate("id => JSON.parse(sessionStorage.getItem(id))", info["id"])
-        assert row["active"]["storage"] == ("denied" if button == "Block" else "granted")
-        assert "picker" not in json.dumps(row)
+        # Only private storage may change. A legitimate app ID can contain "picker".
+        expected["active"]["storage"] = "denied" if button == "Block" else "granted"
+        assert saved_row() == expected
     assert not page.workers
 
 
