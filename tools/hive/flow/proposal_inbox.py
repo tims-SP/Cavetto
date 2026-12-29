@@ -171,6 +171,28 @@ def workload(items):
     return summary
 
 
+def receipt_progress(items):
+    """A task can be read early only after all its selected groups have replied."""
+    tasks = set()
+    missing = defaultdict(list)
+    changes = defaultdict(list)
+    received = 0
+    for item in sorted(items, key=lambda row: (row['task'], row['case'])):
+        task = item['task']
+        tasks.add(task)
+        # Both a scheduler failure and an explicit model response can be
+        # blocked. Only checked_answer supplied a decision in the latter case.
+        if item['develop'] is None:
+            missing[task].append(item['case'])
+        else:
+            received += 1
+            if item['next'] == 'assemble':
+                changes[task].append(item['case'])
+    complete = sorted(tasks.difference(missing))
+    return dict(received=received, complete_tasks=complete, missing=dict(missing),
+                preview={task:changes[task] for task in complete if task in changes})
+
+
 def preview(proposal, source, changes):
     """Show the net effect of all ordered edits, preserving line endings in JSON."""
     files = []
@@ -230,6 +252,8 @@ def implementation(batch, run, pairs, blocked, current, case, detail):
     result = dict(name=batch.name, revision=batch.revision, mode=batch.mode, state=run['state'],
                   current=current, next_counts=dict(Counter(r['next'] for r in items)),
                   workload=workload(items) if active else None, items=items)
+    if active and case is None:
+        result['receipts'] = receipt_progress(items)
     if batch.since is not None:
         result['since'] = batch.since
     if batch.cases:

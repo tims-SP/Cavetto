@@ -260,6 +260,7 @@ class ImplementationTests(TestCase):
         report = inspect_batch('delta',db=self.db,root=self.root)
         self.assertEqual(report['since'], self.rev)
         self.assertEqual(report['next_counts'], {'await-developer':1})
+        self.assertEqual(report['receipts'], dict(received=0, complete_tasks=[], missing={'A':['list']}, preview={}))
         with patch('cli.declare') as declare, patch('cli.N',self.repo):
             for args in (['queue','new','--since',self.rev], ['plan','--since',self.rev],
                          ['queue','new','--develop','--since',head]):
@@ -839,6 +840,24 @@ CALLERS = {'list': (*SOURCES,)}
             declare(replace(other, name='unclaimed-new'))
         self.assertEqual(self.registry.load(self.batch.name).record(), self.batch.record())
 
+    def test_receipts_group_only_complete_selected_tasks_before_the_slowest_reply(self):
+        from proposal_inbox import receipt_progress
+        rows = [
+            dict(task='B', case='image', develop='implement', next='assemble'),
+            dict(task='A', case='search', develop='implement', next='assemble'),
+            dict(task='B', case='gallery', develop=None, next='await-developer'),
+            dict(task='A', case='filter', develop='blocked', next='blocked'),
+            dict(task='C', case='books', develop='covered', next='covered'),
+            dict(task='A', case='open', develop='implement', next='assemble'),
+        ]
+        expected = dict(received=5, complete_tasks=['A','C'], missing={'B':['gallery']},
+                        preview={'A':['open','search']})
+        self.assertEqual(receipt_progress(rows), expected)
+        self.assertEqual(receipt_progress(rows[::-1]), expected)
+        rows[2].update(develop='covered', next='covered')
+        self.assertEqual(receipt_progress(rows), dict(received=6, complete_tasks=['A','B','C'], missing={},
+                         preview={'A':['open','search'], 'B':['image']}))
+
     def test_real_queue_round_trip_reuses_one_preflight_and_never_executes_an_edit(self):
         self.groups[:] = [('A','list','列表',('app/list.ts',)), ('A','late','其他',('app/current.ts',))]
         self.batch = dev.plan('mixed',self.rev,['A'])
@@ -874,6 +893,8 @@ CALLERS = {'list': (*SOURCES,)}
             'A':dict(groups=2, next_counts={'assemble':1, 'blocked':1})}))
         self.assertEqual(self.inspect('late')['workload'], dict(groups=1, tasks=1, by_task={
             'A':dict(groups=1, next_counts={'blocked':1})}))
+        self.assertEqual(public['receipts'], dict(received=1, complete_tasks=[], missing={'A':['late']}, preview={}))
+        self.assertNotIn('receipts', self.inspect('list'))
         self.assertNotIn('untrusted_drafts',self.inspect('late')['items'][0])
         self.assertNotIn('private',json.dumps(public))
         self.assertEqual(self.inspect('list')['items'][0]['untrusted_drafts']['develop'],self.answer)
@@ -889,6 +910,8 @@ CALLERS = {'list': (*SOURCES,)}
         with patch('development.send', side_effect=AssertionError):
             diffs = self.inspect(diffs=True)
         self.assertEqual(diffs['workload'], public['workload'])
+        self.assertEqual(diffs['receipts'], public['receipts'])
+        self.assertEqual(grouped['receipts'], public['receipts'])
         self.assertEqual(diffs['next_counts'], public['next_counts'])
         self.assertNotIn('untrusted_preview', json.dumps([public,grouped,diffs['items'][0]]))
         self.assertNotIn('untrusted_drafts', json.dumps(diffs))
@@ -907,6 +930,7 @@ CALLERS = {'list': (*SOURCES,)}
         source.write_bytes(b'changed')
         self.assertEqual(self.inspect()['next_counts'],{'inactive':2})
         self.assertIsNone(self.inspect()['workload'])
+        self.assertNotIn('receipts', self.inspect())
         with self.assertRaises(Halt):
             self.inspect('list')
         with self.assertRaises(Halt):
