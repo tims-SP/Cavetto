@@ -196,9 +196,11 @@ class Registry:
     def blocked(self,only=None):
         with snapshot(self.db) as c:
             if only is None:
-                return {r[0]:gates for r in c.execute('SELECT DISTINCT child FROM flow_edge')
+                return {r[0]:gates for r in c.execute('SELECT DISTINCT child FROM flow_edge ORDER BY child')
                         if (gates:=requirements(c,r[0]))}
-            return {name:gates for name,gates,_ in self._dependencies(only,lambda n:requirements(c,n))}
+            # Local review admission follows the same order as discovery.
+            waiting={name:gates for name,gates,_ in self._dependencies(only,lambda n:requirements(c,n))}
+            return dict(sorted(waiting.items()))
 
     def prerequisites(self,names,blocked,*,local_only=False):
         parents={p for _,_,pending in self._dependencies(names,blocked.get) for p in pending}

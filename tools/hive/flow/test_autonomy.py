@@ -157,6 +157,13 @@ class AutonomyTests(unittest.TestCase):
         f,_=self.build(p,'aggregate')
         f.run()
         self.assertEqual(self.reg.blocked(),{'down':{'platform':'incomplete'}})
+        self.reg.put(self.plan('another','platform'))
+        self.reg.put(self.plan('other','platform'))
+        # The router schedules local reviews in gate order, independent of
+        # the order in which overlapping dependencies were visited.
+        for names in (['another','down'],['down','another']):
+            self.assertEqual(list(self.reg.blocked(names).items()),
+                             [(key,{'platform':'incomplete'}) for key in ('another','down')])
         self.assertEqual(self.reg.pending(),[])
         result=Station(self.reg,self.build).run(discover=True)
         self.assertFalse(result['finished'])
