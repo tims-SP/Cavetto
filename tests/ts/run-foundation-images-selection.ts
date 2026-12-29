@@ -191,6 +191,34 @@ click(clear, null, travelClear);
 click("image-remove-cancel");
 click(clear);
 click("image-export", { action: "images_export", id: b.id });
+// A direct reselection or collection edit ends the previous removal, even
+// when the image ID, filename and import candidate are all unchanged.
+const sameName = [collected, { ...collected, id: b.id }];
+loadCollections(sameName, b.id);
+click("image-tags");
+click("image-collection-edit");
+for (const [publicId, value] of [["image-tag-input", "Lake"], ["image-collection-name", "Winter"]] as const) {
+  assert.ok(dispatch({ publicId, eventType: "input", targetNodeId: node(publicId), value, inputEpoch: 1 }));
+  tick();
+}
+for (const [button, expected] of [
+  ["image-collection-add", { action: "images_collection", id: b.id, collection: "Winter", member: true }],
+  ["image-collection-remove-0", { action: "images_collection", id: b.id, collection: "Travel", member: false }],
+  ["image-select", { action: "images_select", id: b.id }],
+] as const) {
+  click("image-remove");
+  const oldConfirm = node("image-remove-confirm");
+  assert.ok(dispatch([button, "image-remove-confirm"].map(publicId => ({
+    publicId, eventType: "click", targetNodeId: node(publicId),
+  }))));
+  tick();
+  assert.deepEqual(JSON.parse(receive({ type: "drain" })), expected, button);
+  loadCollections(sameName, b.id);
+  click("image-remove-confirm", null, oldConfirm);
+}
+click("image-tag-add", { action: "images_tag", id: b.id, tag: "Lake" });
+click("image-remove");
+click("image-remove-confirm", { action: "images_remove", id: b.id });
 console.log("Images named collection membership, filtering and export target passed");
 
 type ShareSelection = { id: string; selectionId: string; selectionGeneration: number; requestId?: string };

@@ -142,6 +142,7 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
   });
   let importing: { path: string; ids: string[] } | undefined;
   function selectImage(target: ImageItem | undefined, legacy = target !== undefined) {
+    removal().cancel();
     importing = undefined;
     if (target) images.pin(target);
     else images.follow();
@@ -199,7 +200,6 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
   function choose(entry: ImageItem, index: number) {
     flush();
     if (visible()[index]?.id !== entry.id) return;
-    removal().cancel();
     selectImage(entry);
   }
   function switchView(group: View) {
@@ -207,7 +207,6 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     const current = item();
     const target = current && matches(current, group)
       ? current : state().items.find(entry => matches(entry, group));
-    removal().cancel();
     setView(group);
     applyFilter(target);
   }
@@ -220,7 +219,6 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     const items = collectionItems(filter);
     const target = items.find(entry => entry.id === displayedId())
       ?? items.find(entry => entry.id === state().selected) ?? items[0];
-    removal().cancel();
     applyFilter(target, filter);
   }
   function applyFilter(target: ImageItem | undefined, name?: string) {
@@ -229,7 +227,6 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     selectImage(target, !!target && target.id !== state().selected);
   }
   function move(step: -1 | 1) {
-    removal().cancel();
     const target = images.move(step);
     if (target) selectImage(target);
   }
@@ -237,6 +234,7 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
   function editTarget(id = displayedId()) {
     const image = item();
     if (!image || image.id !== id) return;
+    removal().cancel();
     importing = undefined;
     images.pin(image);
     return image;
@@ -245,7 +243,6 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     "rotate" | "brightness_up" | "brightness_down" | "hidden" | "favorite") {
     const image = editTarget();
     if (!image) return;
-    removal().cancel();
     request("images_edit", { id: image.id, edit: operation });
   }
   return (
