@@ -1515,6 +1515,23 @@ fn slider_preserves_the_side_of_a_decimal_midpoint_after_scaling() {
 }
 
 #[test]
+fn slider_keeps_exact_ticks_when_the_midpoint_is_not_representable() {
+    use rune::a11y::{Action, ActionData};
+    for (min, step) in [(1., f64::EPSILON), (0., f64::from_bits(1))] {
+        let max = min + 4. * step;
+        let value = min + 2. * step;
+        let (mut rt, sink) = slider_in_range(min, max, min, step, false);
+        assert!(rt.accessibility_action(
+            &node_key(1, 4),
+            Action::SetValue,
+            Some(ActionData::NumericValue(value)),
+        ));
+        rt.frame(1. / 60.);
+        changed_number(&sink, value);
+    }
+}
+
+#[test]
 fn slider_distinguishes_tiny_negative_input_from_the_zero_midpoint() {
     use rune::a11y::{Action, ActionData};
     let half = 2_f64.powi(117);

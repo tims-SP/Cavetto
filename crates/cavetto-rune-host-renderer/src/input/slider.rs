@@ -281,8 +281,14 @@ fn snap(p: SliderProps, value: f64) -> f64 {
             // to the same index. Compare in input units, with ties upward.
             let lower = position.floor();
             let midpoint = (lower + 0.5).mul_add(p.step, p.min);
-            let tick = if value < midpoint { lower } else { lower + 1. };
-            p.min + tick * p.step
+            // Adjacent floats can have a midpoint that rounds back to
+            // the lower tick. An exact tick must survive another snap.
+            let tick = p.min + lower * p.step;
+            if value == tick || value < midpoint {
+                tick
+            } else {
+                p.min + (lower + 1.) * p.step
+            }
         };
         let bounded = raw.clamp(p.min, p.max);
         clean(bounded, decimal_scale(&[p.min, p.max, p.step])).clamp(p.min, p.max)
