@@ -22,15 +22,38 @@ def inputs(source):
     declared = set()
 
     def signature(value):
-        references = {}
-        for part in ast.walk(value):
-            if isinstance(part, ast.Name):
-                references[part.id] = definitions[part.id]
-            elif isinstance(part, ast.Constant) and isinstance(part.value, str):
-                continue
-            elif not isinstance(part, (ast.Tuple, ast.Starred, ast.BinOp, ast.Add, ast.Load)):
-                raise ValueError('unsupported registry expression')
-        return identity([ast.dump(value), references])
+        # Reuse shapes and digests by reference. Even nested aliases and spreads
+        # never expand into a historical value or a new executable expression.
+        if isinstance(value, ast.Name):
+            return definitions[value.id]
+        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+            return str, identity(value.value)
+        if isinstance(value, ast.BinOp) and isinstance(value.op, ast.Add):
+            return str, identity(['+', text(value.left), text(value.right)])
+        if not isinstance(value, ast.Tuple):
+            raise ValueError('unsupported registry expression')
+        kinds, digests = [], []
+        for item in value.elts:
+            if isinstance(item, ast.Starred):
+                kind, digest = '*', identity(['*', excerpts(item.value)])
+            else:
+                kind, digest = signature(item)
+            kinds.append(kind)
+            digests.append(digest)
+        return tuple(kinds), identity(digests)
+
+    def text(value):
+        kind, digest = signature(value)
+        if kind is not str:
+            raise ValueError('expected registry text')
+        return digest
+
+    def excerpts(value):
+        kind, digest = signature(value)
+        pair = (str, str)
+        if not isinstance(kind, tuple) or any(item not in (pair, (str, pair), '*') for item in kind):
+            raise ValueError('invalid caller excerpts')
+        return digest
 
     for index, statement in enumerate(ast.parse(source).body):
         if not index and isinstance(statement, ast.Expr):
@@ -55,16 +78,19 @@ def inputs(source):
                 key = literal(label)
                 if key in owners:
                     raise ValueError('duplicate implementation group')
-                owners[key] = literal(topic), signature(paths)
-                goals[key] = signature(goal)
+                shape, digest = signature(paths)
+                if not isinstance(shape, tuple) or not shape or any(item is not str for item in shape):
+                    raise ValueError('invalid implementation paths')
+                owners[key] = literal(topic), digest
+                goals[key] = text(goal)
         elif name == 'CALLERS':
             if not isinstance(value, ast.Dict):
                 raise ValueError('expected caller groups')
-            for label, excerpts in zip(value.keys, value.values):
+            for label, entries in zip(value.keys, value.values):
                 key = literal(label)
                 if key in callers:
                     raise ValueError('duplicate caller group')
-                callers[key] = signature(excerpts)
+                callers[key] = excerpts(entries)
         else:
             definitions[name] = signature(value)
     if not owners or 'CALLERS' not in declared or not callers.keys() <= owners.keys():

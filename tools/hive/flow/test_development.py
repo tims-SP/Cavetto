@@ -221,6 +221,9 @@ CALLERS = {'list': (*SOURCES,)}
         last = update(source)
         with self.assertRaisesRegex(Halt, 'no changed'):
             dev.plan('skip',last,[],since=same)
+        renamed = update(source.replace('APP', 'PREFIX'))
+        with self.assertRaisesRegex(Halt, 'no changed'):
+            dev.plan('alias',renamed,[],since=last)
         marker = self.root / 'unexpected-execution'
         for old, expected in (
                 (source.replace('选中','行选择'), {'keep'}),
@@ -230,6 +233,8 @@ CALLERS = {'list': (*SOURCES,)}
                 (source + "ANCHOR = 'function other('", {'list','keep'}),
                 (source + f"open({str(marker)!r}, 'w')", {'list','keep'}),
                 (source.replace("(*SOURCES,)", "compute()"), {'list','keep'}),
+                (source.replace("(*SOURCES,)", "('invalid',)"), {'list','keep'}),
+                (source + "UNUSED = APP + ('wrong',)", {'list','keep'}),
                 (source.replace("ANCHOR = 'function read('", "ANCHOR = UNKNOWN"), {'list','keep'}),
                 (source.replace("('A','list'", "('B','list'"), {'list','keep'}),
                 (source.replace("'list': (*SOURCES,)", "'list': (), 'list': ()"), {'list','keep'}),
