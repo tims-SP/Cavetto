@@ -64,12 +64,17 @@ def standalone_bundle(source: Path, *, manifest_digest: str | None = None) -> tu
     return manifest, info
 
 
-def copy_required(source: Path, destination: Path, *, executable: bool = False) -> None:
+def required_size(source: Path) -> int:
     info = source.lstat()
     if not stat.S_ISREG(info.st_mode) or not info.st_size:
         raise ValueError(f"Expected a regular non-empty file: {source}")
+    return info.st_size
+
+
+def copy_required(source: Path, destination: Path, *, executable: bool = False) -> None:
+    size = required_size(source)
     staged = Path(shutil.copy2(source, destination)).stat()
-    if staged.st_size != info.st_size:
+    if staged.st_size != size:
         raise ValueError(f"Incomplete staged file: {source}")
     if executable and os.name != "nt" and not (staged.st_mode & stat.S_IXUSR):
         raise ValueError(f"Expected an executable file on Unix: {source}")
@@ -247,11 +252,16 @@ def _development_archive(target, out):
     name = "Cavetto-" + target + "-dev"
     if target == "android-emulator":
         path = out / (name + ".apk")
-        shutil.copyfile("platforms/mobile/cavetto-dev-host/app/build/outputs/apk/debug/app-debug.apk", path)
+        copy_required(Path("platforms/mobile/cavetto-dev-host/app/build/outputs/apk/debug/app-debug.apk"), path)
     elif target == "ios-simulator":
         path = out / (name + ".tar.gz")
+        app = Path("target/ios-dev-app/CavettoDevHost.app")
+        if app.is_symlink() or not app.is_dir():
+            raise ValueError(f"Expected an iOS simulator application directory: {app}")
+        required_size(app / "Info.plist")
+        required_size(app / "cavetto_dev_host_ios")
         with tarfile.open(path, "w:gz", compresslevel=1) as archive:
-            archive.add("target/ios-dev-app/CavettoDevHost.app", "CavettoDevHost.app")
+            archive.add(app, app.name)
     else:
         root = out / name
         stage(root, target)

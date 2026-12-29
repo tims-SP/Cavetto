@@ -139,6 +139,52 @@ class CoreStageTests(unittest.TestCase):
                             with self.assertRaises(ValueError):
                                 stage(Path(tmp) / "non-executable", platform)
 
+    def test_mobile_development_inputs_are_required_before_publication(self):
+        apk = Path("platforms/mobile/cavetto-dev-host/app/build/outputs/apk/debug/app-debug.apk")
+        apk.parent.mkdir(parents=True)
+        app = Path("target/ios-dev-app/CavettoDevHost.app")
+        app.parent.mkdir(parents=True)
+        out = Path("out")
+        for target, path in (("android-emulator", apk), ("ios-simulator", app)):
+            path.touch()
+            with self.subTest(target=target), self.assertRaises(ValueError):
+                package(target, out)
+            path.unlink()
+        self.assertFalse((out / "SHA256SUMS").exists())
+        apk.write_bytes(b"application")
+        app.mkdir()
+        (app / "Info.plist").write_bytes(b"launch")
+        exe = app / "cavetto_dev_host_ios"
+        exe.touch()
+        with self.assertRaises(ValueError):
+            package("ios-simulator", out)
+        exe.write_bytes(b"binary")
+        exe.chmod(0o755)
+        package("ios-simulator", out)
+        with tarfile.open(out / "Cavetto-ios-simulator-dev.tar.gz") as archive:
+            self.assertEqual(archive.extractfile("CavettoDevHost.app/" + exe.name).read(), b"binary")
+        android = Path("android-out")
+        package("android-emulator", android)
+        self.assertEqual((android / "Cavetto-android-emulator-dev.apk").read_bytes(), b"application")
+
+    @unittest.skipIf(os.name == "nt", "Requires unprivileged symbolic links")
+    def test_mobile_development_outputs_cannot_follow_replaced_inputs(self):
+        source = Path("original")
+        source.mkdir()
+        (source / "binary").write_bytes(b"content")
+        for target, entry, actual in (
+            ("android-emulator", "platforms/mobile/cavetto-dev-host/app/build/outputs/apk/debug/app-debug.apk",
+             source / "binary"),
+            ("ios-simulator", "target/ios-dev-app/CavettoDevHost.app", source),
+        ):
+            with self.subTest(target=target):
+                path = Path(entry)
+                path.parent.mkdir(parents=True)
+                path.symlink_to(actual.resolve(), target_is_directory=actual.is_dir())
+                with self.assertRaises(ValueError):
+                    package(target, Path("out"))
+                self.assertFalse(Path("out/SHA256SUMS").exists())
+
     def test_development_package_only_replaces_its_own_unchanged_output(self):
         out = Path("build")
         out.mkdir()
