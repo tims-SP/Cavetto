@@ -3272,12 +3272,26 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return null;
   }
   let offeredBooks, recoveryError = "";
+  let excerptKeys = [];
   async function bookStatePayload() {
     epubOffers = new Map();
     if (!unavailable.has(indexes.books)) {
       const payload = await checkedBooks(books);
       if (payload) {
-        payload.excerpts = await Promise.all(payload.excerpts.map(async excerpt => ({...excerpt, key: await digest(new TextEncoder().encode(JSON.stringify({title:excerpt.title,chapter:excerpt.chapter,passage:excerpt.passage,revision:excerpt.revision,text:excerpt.text})))})));
+        const previousKeys = excerptKeys, nextKeys = [];
+        payload.excerpts = await Promise.all(payload.excerpts.map(async (excerpt, index) => {
+          const {title, chapter, passage, revision, text} = excerpt;
+          const cached = previousKeys[index];
+          if (cached && cached.title === title && cached.chapter === chapter &&
+              cached.passage === passage && cached.revision === revision && cached.text === text) {
+            nextKeys[index] = cached;
+            return {...excerpt, key:cached.key};
+          }
+          const key = await digest(new TextEncoder().encode(JSON.stringify({title, chapter, passage, revision, text})));
+          nextKeys[index] = {title, chapter, passage, revision, text, key};
+          return {...excerpt, key};
+        }));
+        if (excerptKeys === previousKeys) excerptKeys = nextKeys;
         const state = {...payload, status:bookNotice ?? payload.status, epubImportBusy:Boolean(epubImport),
           canCollect:builtinAccess?.allowed("books_collect") === true,
           ...(builtinAccess ? {sharingSetup:{sharing:builtinAccess.allowed("books_collect") ? "allowed" : "review", status:"Review Books to Board in Apps. Only selected excerpts are shared."}} : {})};
