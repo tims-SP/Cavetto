@@ -257,6 +257,28 @@ fn the_window_poll_keeps_enter_in_its_injected_batch() {
 }
 
 #[test]
+fn an_offset_cannot_redirect_a_named_action_to_a_sibling() {
+    let (mut rt, sink) = fixture(false);
+    let draft = rt.find(&node_key(1, 5)).unwrap();
+    let button = rt.find(&node_key(1, 2)).unwrap();
+    for req in [
+        json!({"targetId":"draft","offset":[button.0-draft.0,button.1-draft.1],"action":"click"}),
+        json!({"targetId":"focus","offset":[draft.0-button.0,draft.1-button.1],"action":"type","value":"wrong"}),
+    ] {
+        let result = drive(&mut rt, req);
+        assert!(result.is_err_and(|s| s.contains("NODE_NOT_ACTIONABLE")));
+        assert!(sink.events.lock().is_empty());
+        assert_eq!(rt.state.inputs.focused, None);
+    }
+    drive(
+        &mut rt,
+        json!({"targetId":"focus","offset":[1.,0.],"action":"click"}),
+    )
+    .unwrap();
+    assert!(sink.events.lock().iter().any(|e| e.event_type == "click"));
+}
+
+#[test]
 fn a_located_key_cannot_activate_an_unrelated_focused_button() {
     let (mut rt, sink) = fixture(false);
     drive(&mut rt, json!({"targetId":"focus","action":"click"})).unwrap();
@@ -689,8 +711,10 @@ fn polls_before_layout_cannot_consume_the_focus_confirmation() {
         generation: 1,
     };
     rt.update(move |view, tx| {
+        let (point, located) = locate(view, &job).unwrap();
         let pending = Pending {
-            point: locate(view, &job).unwrap(),
+            located,
+            point,
             job,
             scene: view.scene.clone(),
             id: Some(5),

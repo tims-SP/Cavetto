@@ -26,6 +26,7 @@ pub(crate) struct Pending {
     job: UiInputJob,
     scene: Scene,
     point: Option<[f32; 2]>,
+    located: Option<u64>,
     id: Option<u64>,
     // Focus changes are reported asynchronously by the window backend.
     wait_focus: Option<FocusChange>,
@@ -37,17 +38,16 @@ impl Pending {
     // A publication can arrive while Rune resolves a pick, focus or scroll.
     // Recheck the shared generation too, before the next visible mutation.
     fn current(&self, view: &RuneView) -> bool {
+        let req = &self.job.req;
+        let named =
+            req.target_id.is_some() || matches!(req.action.as_str(), "key_down" | "dismiss");
         self.job.generation == view.generation
             && self.scene.same_snapshot(&view.scene)
             && view
                 .shared
                 .0
                 .lock()
-                .painted_input_scene(
-                    self.job.generation,
-                    self.job.req.target_id.is_some()
-                        || matches!(self.job.req.action.as_str(), "key_down" | "dismiss"),
-                )
+                .painted_input_scene(self.job.generation, named)
                 .is_ok_and(|visible| visible.same_snapshot(&self.scene))
     }
 }
@@ -90,13 +90,14 @@ fn key_target(view: &RuneView, id: u64) -> Result<(), String> {
     }
 }
 
-fn locate(view: &RuneView, job: &UiInputJob) -> Result<Option<[f32; 2]>, String> {
+fn locate(view: &RuneView, job: &UiInputJob) -> Result<(Option<[f32; 2]>, Option<u64>), String> {
     let host = view.shared.0.lock();
     let req = &job.req;
     let scene = host.painted_input_scene(job.generation, req.target_id.is_some())?;
     if !scene.same_snapshot(&view.scene) {
         return Err("STALE_FRAME: Scene changed before hit testing".into());
     }
+    let mut located = None;
     let pos = if let Some(ref name) = req.target_id {
         let mut nodes = scene
             .nodes()
@@ -110,6 +111,7 @@ fn locate(view: &RuneView, job: &UiInputJob) -> Result<Option<[f32; 2]>, String>
                 "AMBIGUOUS_LOCATOR: multiple nodes match id='{name}'"
             ));
         }
+        located = Some(node.id);
         if req.action == "key_down" {
             key_target(view, node.id)?;
         }
@@ -127,7 +129,7 @@ fn locate(view: &RuneView, job: &UiInputJob) -> Result<Option<[f32; 2]>, String>
     if pos.is_some_and(|p| p.iter().any(|n| !n.is_finite())) {
         return Err("INVALID_ARGUMENT: non-finite point".into());
     }
-    Ok(pos)
+    Ok((pos, located))
 }
 
 fn keyboard(job: &UiInputJob) -> Result<KeyEvent, String> {
@@ -176,8 +178,8 @@ pub(super) fn request(view: &mut RuneView, tx: &mut Tx, job: UiInputJob) {
         let _ = job.reply.send(Err(UiInputPermit::EXPIRED.into()));
         return;
     }
-    let point = match locate(view, &job) {
-        Ok(point) => point,
+    let (point, located) = match locate(view, &job) {
+        Ok(pair) => pair,
         Err(e) => {
             let _ = job.reply.send(Err(e));
             return;
@@ -187,6 +189,7 @@ pub(super) fn request(view: &mut RuneView, tx: &mut Tx, job: UiInputJob) {
         job,
         scene: view.scene.clone(),
         point,
+        located,
         id: None,
         wait_focus: None,
         scroll: None,
@@ -330,12 +333,8 @@ fn route(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
             .id
             .ok_or("INVALID_ARGUMENT: expected a target or a focused field")?;
         let node = view.scene.node(id).ok_or("STALE_FRAME: node retired")?;
-        if node
-            .attrs
-            .get("disabled")
-            .is_some_and(|v| v == true || v == "true")
-        {
-            return Err("NODE_NOT_ACTIONABLE: disabled".into());
+        if !view.scene.input_path(id, pending.located.unwrap_or(id)) {
+            return Err("NODE_NOT_ACTIONABLE: hit outside active target".into());
         }
         let kind = NodeCategory::from_node(&node.kind, &node.name);
         match req.action.as_str() {

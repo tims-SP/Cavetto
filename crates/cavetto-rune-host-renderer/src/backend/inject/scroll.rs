@@ -2,7 +2,6 @@
 //! alone cannot prove that any pixels moved. Keep injected ownership until
 //! both the new offset and any real scroll listener have been observed.
 use super::{finish, node_key, Pending, RuneView, UiInputPermit};
-use cavetto_scene_mutation::contract::extract_public_id;
 use rune::Tx;
 use serde_json::Value;
 
@@ -14,13 +13,10 @@ pub(super) struct Confirmation {
 
 fn viewport(pending: &Pending) -> Option<u64> {
     let id = crate::input::scroll_viewport(&pending.scene, pending.id?)?;
-    if let Some(requested) = pending.job.req.target_id.as_deref() {
-        let viewport = pending.scene.node(id)?;
-        if extract_public_id(&viewport.attrs).as_deref() != Some(requested) {
-            return None;
-        }
-    }
-    Some(id)
+    pending
+        .located
+        .is_none_or(|target| target == id)
+        .then_some(id)
 }
 
 fn delta(pending: &Pending) -> Option<[f32; 2]> {
