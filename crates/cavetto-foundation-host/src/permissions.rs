@@ -1629,8 +1629,9 @@ pub(super) fn dashboard_sources() -> Sources {
 pub(super) fn gesture(app: &Workspace, id: &str, request: Value) -> HostEvent {
     let scene = app.scene();
     let node = scene.find_by_public_id(id).expect("control mounted");
+    // Native input carries both identities. A serialized null is anonymous.
     serde_json::from_value(json!({
-        "event_id": 1, "event_type": "click", "target_node_id": node,
+        "event_id": 1, "event_type": "click", "target_node_id": node, "public_id": id,
         "window_id": "test", "scene_revision": scene.revision(), "phase": "target",
         "value": request, "pointer_capture": false, "sequence": 1, "timestamp_monotonic_ns": 0
     }))

@@ -383,6 +383,10 @@ mod tests {
             let event = gesture(app, id, Value::Null);
             app.dispatch(vm, &[event])
         };
+        let mut anonymous = gesture(&app, "board-edit", Value::Null);
+        anonymous.public_id = None;
+        app.dispatch(&mut runtime, &[anonymous])?;
+        assert!(app.article_edit_payload().unwrap().get("document").is_none());
         click(&mut app, &mut runtime, "board-edit")?;
         let opened = app.article_edit_payload().unwrap()["document"].clone();
         assert!(opened["revision"].is_null());
