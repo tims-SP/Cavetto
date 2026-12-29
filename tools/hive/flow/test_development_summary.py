@@ -57,6 +57,20 @@ class DevelopmentSummaryTests(TestCase):
         self.assertNotIn('held',text)
         self.assertNotIn('absent',text)
 
+    def test_legacy_mode_and_case_only_scheduler_failure_do_not_count_as_batches(self):
+        with patch('proposal_inbox.inspect_batch',return_value={'items':[]}):
+            self.assertRaises(Halt,cli.main,['proposals','legacy','--summary'])
+        single = inbox('failed', ('A','absent',None,'blocked'))
+        self.path.write_text(json.dumps(single))
+        self.assertEqual(historical(self.path),single)
+        # A --case lookup for an early scheduling failure has no private
+        # proposal text either. Only the whole inbox has a receipt summary.
+        for field in ('timing','receipts'):
+            single.pop(field)
+        self.path.write_text(json.dumps(single))
+        self.assertRaises(Halt,historical,self.path)
+        self.read.assert_not_called()
+
     def test_reject_duplicate_batch_and_ambiguous_or_private_history(self):
         self.path.write_text(json.dumps(self.prior))
         self.assertRaises(Halt,summarize,self.current,[self.path,self.path])
@@ -65,7 +79,9 @@ class DevelopmentSummaryTests(TestCase):
         for change in (dict(current=False), dict(state='retired'), dict(mode='proposals'),
                        dict(next_counts={'blocked':3}), dict(receipts={}), dict(workload=None),
                        dict(items=[private]), dict(items=self.prior['items']*2),
-                       dict(cases=['other']), dict(revision='bad'), self.current):
+                       dict(cases=['other']), dict(cases={'ready':1,'other':1,'absent':1}),
+                       dict(workload=dict(self.prior['workload'],groups=3.0)),
+                       dict(timing='private'), dict(since='HEAD'), dict(revision='bad'), self.current):
             self.path.write_text(json.dumps({**self.prior, **change}))
             with self.assertRaises(Halt) as error:
                 historical(self.path)

@@ -5,7 +5,7 @@ from itertools import chain
 from pathlib import Path
 import re
 
-from graph import Halt, label
+from graph import Halt, encode, label
 from ledger import catalog_progress
 from proposal_inbox import receipt_progress, workload
 
@@ -36,12 +36,20 @@ def historical(path):
             expected = {'implement':'assemble', 'blocked':'blocked', 'covered':'covered', None:'blocked'}
             if row['next'] != expected[row['develop']]:
                 raise ValueError
-        if 'cases' in raw and sorted(raw['cases']) != sorted(cases):
+        if 'cases' in raw and raw['cases'] != sorted(cases):
+            raise ValueError
+        if 'since' in raw and not re.fullmatch('[0-9a-f]{40}', raw['since']):
+            raise ValueError
+        if raw.get('timing') is not None and not isinstance(raw['timing'], dict):
+            raise ValueError
+        # A single failed --case has no private text. Without the full
+        # receipt summary it is indistinguishable from a legacy whole run.
+        if 'receipts' not in raw and len(items) == 1 and items[0]['develop'] is None:
             raise ValueError
         counts = dict(Counter(row['next'] for row in items))
-        if (raw['next_counts'] != counts or any(type(v) is not int for v in raw['next_counts'].values())
-                or ('workload' in raw and raw['workload'] != workload(items))
-                or ('receipts' in raw and raw['receipts'] != receipt_progress(items))):
+        if (encode(raw['next_counts']) != encode(counts)
+                or ('workload' in raw and encode(raw['workload']) != encode(workload(items)))
+                or ('receipts' in raw and encode(raw['receipts']) != encode(receipt_progress(items)))):
             raise ValueError
     except (KeyError, TypeError, ValueError, OSError, RecursionError) as exc:
         raise Halt('expected a public, finished development inbox') from exc
@@ -49,7 +57,7 @@ def historical(path):
 
 
 def summarize(current, prior):
-    if current['mode'] != 'develop' or not current['current'] or current['state'] != 'open':
+    if current.get('mode') != 'develop' or not current['current'] or current['state'] != 'open':
         raise Halt('summary requires an active development batch at the clean current revision')
     seen = set()
     tasks = Counter()
