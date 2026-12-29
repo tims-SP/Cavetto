@@ -383,21 +383,38 @@ async function trialBundle(store, approved, token, signal, generation, invoke) {
 function render(view, status, module, epoch, batches, revision, signal, session) {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
-    const stop = () => reject(Error("Trial cancelled"));
-    signal.addEventListener("abort", stop, {once:true});
-    view.onload = async () => {
-      const paint = view.paintTrial;
-      delete view.paintTrial;
+    function detach() {
+      view.onload = view.onerror = null;
+      signal.removeEventListener("abort", stop);
+    }
+    function stop() {
+      detach();
+      reject(Error("Trial cancelled"));
+    }
+    async function load() {
+      // Claim this document once, before painting can yield to another load.
+      if (view.onload !== load) return;
+      view.onload = null;
       try {
         signal.throwIfAborted();
-        resolve(await paint(module, epoch, batches, revision, session, signal));
+        const paint = view.paintTrial;
+        delete view.paintTrial;
+        const frame = await paint(module, epoch, batches, revision, session, signal);
+        detach();
+        resolve(frame);
       } catch { stop(); }
-      finally { signal.removeEventListener("abort", stop); }
-    };
-    view.onerror = stop;
-    view.srcdoc = '<!doctype html><meta charset="utf-8"><script type="module" src="/trial-view.js"></script>';
-    status.after(view);
-    view.scrollIntoView({block:"nearest"});
+    }
+    signal.addEventListener("abort", stop, {once:true});
+    try {
+      view.onload = load;
+      view.onerror = stop;
+      view.srcdoc = '<!doctype html><meta charset="utf-8"><script type="module" src="/trial-view.js"></script>';
+      status.after(view);
+      view.scrollIntoView({block:"nearest"});
+    } catch (error) {
+      detach();
+      reject(error);
+    }
   });
 }
 

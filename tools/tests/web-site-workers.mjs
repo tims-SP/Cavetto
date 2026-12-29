@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {getEventListeners} from "node:events";
 import {readFile} from "node:fs/promises";
 import test from "node:test";
 import {setImmediate} from "node:timers/promises";
@@ -9,7 +10,7 @@ import * as storage from "../../platforms/web/site/app-storage.js";
 
 // Exercise the signed-app dialog and the site's actual Worker bindings.
 // Supply an already verified entry and one completed iframe draw.
-async function installedApp(page, policy = "granted", writeBusiness) {
+async function installedApp(page, policy = "granted", writeBusiness, mount = view => queueMicrotask(view.onload)) {
   const id = "org.example.notes", publisher = "a".repeat(64), digest = "b".repeat(64);
   const info = {id, publisher, digest, name:"Notes", version:1, capabilities:["storage.app"]};
   const installation = crypto.randomUUID();
@@ -24,7 +25,7 @@ async function installedApp(page, policy = "granted", writeBusiness) {
   dialog.close = () => { dialog.open = false; };
   let frame, session;
   dialog.querySelector = name => name === "#installed-close" ? close : name === "iframe" ? frame :
-    name === '[role="status"]' ? {after(view) { frame = view; queueMicrotask(view.onload); }} : new EventTarget();
+    name === '[role="status"]' ? {after(view) { frame = view; mount(view); }} : new EventTarget();
   const document = {querySelector:() => dialog, createElement:() => ({
     async paintTrial(_module, _epoch, _batches, _revision, current) { session = current; return 1; },
     scrollIntoView() {}, remove() {},
@@ -288,6 +289,71 @@ export function siteWorkerTests() {
       assert.equal(app.released(), 1);
       assert.equal(app.item.access.state, "unavailable");
       assert.equal(page.timers.size, 0);
+      page.fire("pagehide");
+    });
+  }
+
+  for (const phase of ["error", "insert", "scroll", "close"]) {
+    test("installed iframe ignores a late load after " + phase, async () => {
+      const page = await open();
+      let frame, load, paints = 0;
+      const app = await installedApp(page, "granted", undefined, view => {
+        frame = view;
+        load = view.onload;
+        if (phase === "error") view.onerror(new Event("error"));
+        if (phase === "insert") throw Error("Cannot insert frame");
+        if (phase === "scroll") view.scrollIntoView = () => { throw Error("Cannot scroll"); };
+      });
+      app.review.launch(app.item);
+      await setImmediate();
+      if (phase === "close") app.close();
+      await setImmediate();
+      assert.equal(app.released(), 1);
+      assert.equal(page.count("stop-vm"), 1);
+      frame.paintTrial = async () => ++paints;
+      await load();
+      assert.equal(paints, 0);
+      assert.equal(typeof frame.paintTrial, "function", "the retired callback must not consume a new paint");
+      assert.equal(frame.onload, null);
+      assert.equal(frame.onerror, null);
+      app.close();
+      page.fire("pagehide");
+    });
+  }
+
+  for (const closing of [false, true]) {
+    test("installed iframe ignores duplicate load while painting before " + (closing ? "close" : "use"), async () => {
+      const page = await open();
+      const draw = Promise.withResolvers();
+      let frame, load, signal;
+      const app = await installedApp(page, "granted", undefined, view => {
+        frame = view;
+        load = view.onload;
+        const paint = view.paintTrial;
+        view.paintTrial = async (...args) => {
+          signal = args[5];
+          await draw.promise;
+          return paint(...args);
+        };
+        queueMicrotask(load);
+      });
+      app.review.launch(app.item);
+      await setImmediate();
+      assert.equal(getEventListeners(signal, "abort").length, 1);
+      await load();
+      await setImmediate();
+      assert.equal(app.released(), 0, "a duplicate load must not stop the painting app");
+      if (closing) app.close();
+      draw.resolve();
+      await setImmediate();
+      assert.equal(app.item.running, !closing);
+      assert.equal(app.released(), closing ? 1 : 0);
+      assert.equal(getEventListeners(signal, "abort").length, 0);
+      assert.equal(frame.onload, null);
+      assert.equal(frame.onerror, null);
+      app.close();
+      await setImmediate();
+      assert.equal(app.released(), 1);
       page.fire("pagehide");
     });
   }
