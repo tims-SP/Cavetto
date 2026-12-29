@@ -604,7 +604,9 @@ CALLERS = {'list': (*SOURCES,)}
                 self.assertEqual(sample.read.call_count, 2 if reserved else 0)
                 self.assertEqual(out.getvalue(), '')
                 expected = dict(mode='parallel' if picked[0] else 'serial', state='failed', seconds=2.5,
-                                blocked_by=['not_reserved'] if not reserved else ['cpu'] if busy else [])
+                                blocked_by=['not_reserved'] if not reserved else ['cpu'] if busy else [],
+                                sample=dict(seconds=.25, cpu=.91 if busy else .1, idle_cores=3.,
+                                            available_bytes=3 << 30, process_room=10) if reserved else None)
                 line, = log.getvalue().splitlines()
                 self.assertTrue(line.startswith('development preflight '))
                 self.assertEqual(json.loads(line.removeprefix('development preflight ')), expected)
@@ -630,20 +632,27 @@ CALLERS = {'list': (*SOURCES,)}
     def test_development_prefers_serial_on_incomplete_or_stale_resource_samples(self):
         from types import SimpleNamespace
         from adaptive import TTL
-        def decide(*, reading=(.50, 2 << 30), idle=2, room=2, age=1, blocked=None):
+        def decide(*, reading=(.50, 2 << 30), idle=2, room=2, age=1, blocked=None, observation=None):
             sample = SimpleNamespace(idle_cores=idle, process_room=room, read=lambda now: reading)
             with patch('development.time.monotonic', return_value=age):
-                return dev.paired_checks(sample, 0, blocked=blocked)
+                return dev.paired_checks(sample, 0, blocked=blocked, observation=observation)
         self.assertTrue(decide())
         for condition in (dict(reading=None), dict(reading=(.71, 4 << 30)), dict(reading=(.2, (2 << 30)-1)),
                           dict(idle=1.99), dict(room=1), dict(room=None), dict(age=TTL), dict(age=0)):
             with self.subTest(**condition):
                 self.assertFalse(decide(**condition))
-        for condition, expected in ((dict(reading=None), ['missing_sample']), (dict(age=TTL), ['sample_age']),
-                                    (dict(reading=(.8,0), idle=1, room=0), ['cpu','idle_cores','memory','process_room'])):
+        for condition, expected, observed in (
+                (dict(reading=None), ['missing_sample'], dict(seconds=1)),
+                (dict(age=TTL), ['sample_age'], dict(seconds=TTL)),
+                (dict(reading=(.8,0), idle=1, room=0), ['cpu','idle_cores','memory','process_room'],
+                 dict(seconds=1, cpu=.8, idle_cores=1, available_bytes=0, process_room=0)),
+                (dict(reading=(.70000001,0), idle=1, room=None), ['cpu','idle_cores','memory','process_room'],
+                 dict(seconds=1, cpu=.70000001, idle_cores=1, available_bytes=0, process_room=None))):
             blocked = []
-            self.assertFalse(decide(**condition, blocked=blocked))
+            observation = {}
+            self.assertFalse(decide(**condition, blocked=blocked, observation=observation))
             self.assertEqual(blocked, expected)
+            self.assertEqual(observation, observed)
 
     def prepare_registration(self):
         from ledger import snapshot

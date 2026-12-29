@@ -353,22 +353,30 @@ def validate(answer, source):
     return answer
 
 
-def paired_checks(sample, started, *, blocked=None):
+def paired_checks(sample, started, *, blocked=None, observation=None):
     """Decide once, after reading the batch. Never delay dispatch to sample."""
     from adaptive import RESERVE, TTL
     now = time.monotonic()
     reading = sample.read(now)
+    elapsed = now - started
+    if observation is not None:
+        observation['seconds'] = elapsed
     # Two independent architecture checks spawn compilers and tests. Allow
     # 512 MiB per process tree in addition to the ordinary model reserve.
-    if not 0 < now - started < TTL:
+    if not 0 < elapsed < TTL:
         reasons = ['sample_age']
     elif reading is None:
         reasons = ['missing_sample']
     else:
-        checks = (('cpu', reading[0] <= .70), ('idle_cores', sample.idle_cores >= 2),
-                  ('memory', reading[1] >= RESERVE + 2 * (512 << 20)),
-                  ('process_room', sample.process_room is not None and sample.process_room >= 2))
+        cpu, available = reading
+        idle, room = sample.idle_cores, sample.process_room
+        checks = (('cpu', cpu <= .70), ('idle_cores', idle >= 2),
+                  ('memory', available >= RESERVE + 2 * (512 << 20)),
+                  ('process_room', room is not None and room >= 2))
         reasons = [key for key, enough in checks if not enough]
+        if observation is not None:
+            # Report only the gate inputs, without rounding a value across its threshold.
+            observation.update(cpu=cpu, idle_cores=idle, available_bytes=available, process_room=room)
     if blocked is not None:
         blocked.extend(reasons)
     return not reasons
@@ -397,7 +405,8 @@ class Development:
         self.jobs = context(p)
         paths = production_paths(self.jobs)
         blocked = ['not_reserved'] if paired is None else []
-        if paired is not None and not paired_checks(sample, started, blocked=blocked):
+        observation = None if paired is None else {}
+        if paired is not None and not paired_checks(sample, started, blocked=blocked, observation=observation):
             paired = None
         base = architecture_base(p.revision, p.base)
         before = time.monotonic()
@@ -410,7 +419,7 @@ class Development:
             # Observe only the call, including any wait for the other report.
             # A diagnostic must not mask a failed preflight or imply approval.
             note = dict(mode='serial' if paired is None else 'parallel', state=state,
-                        seconds=round(time.monotonic() - before, 6), blocked_by=blocked)
+                        seconds=round(time.monotonic() - before, 6), blocked_by=blocked, sample=observation)
             if isinstance(seats, dict):
                 note['seats'] = seats
             stream = sys.stderr
