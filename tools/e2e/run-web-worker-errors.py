@@ -16,19 +16,24 @@ serve = runpy.run_path(str(HERE / "run-web-product.py"))["serve"]
 SLOT = (1 << 20) + 4
 
 
-def command(reply):
+def command(reply, split=None):
     """A no-op, a command that exits after its first result, or a live stdin loop."""
     def section(tag, data):
         assert len(data) < 128
         return bytes([tag, len(data)]) + data
 
     wasi = b"\x16wasi_snapshot_preview1"
-    # Three iovecs: input at 128, result at 28, and a capability request after
-    # the result. The host must send a denial before the first scene can open.
+    # Ask for a capability before the first scene. Write the result in one
+    # or two calls, then read stdin. The input buffer starts at offset 128.
     ask = b'{"capability":{"id":"fixture"}}\n'
-    data = pack("<7I", 128, 1024, 28, len(reply), 0, 28 + len(reply), len(ask)) + reply + ask
+    end = len(reply) if split is None else split
+    data = pack("<9I", 128, 1024, 36, end, 0, 36 + len(reply), len(ask),
+                36 + end, len(reply) - end) + reply + ask
+    assert len(data) <= 128
     read = bytes.fromhex("4100 4100 4101 4110 1000 1a")  # fd_read(0, 0, 1, 16), drop
     write = bytes.fromhex("4101 4108 4101 4110 1001 1a")  # fd_write(1, 8, 1, 16), drop
+    if split is not None:
+        write += bytes.fromhex("4101 411c 4101 4110 1001 1a")  # fd_write(1, 28, 1, 16)
     body = (read
             + bytes.fromhex("418201 2d0000 4121 46 0440")  # if input byte 2 is '!'
             + write + bytes.fromhex("0f 0b")  # return, end if
@@ -43,14 +48,15 @@ def command(reply):
             + section(11, b"\1\0\x41\0\x0b" + bytes([len(data)]) + data))
 
 
-EXERCISE = """async mode => {
+EXERCISE = """async ({mode, malformed}) => {
   const { SpiderMonkeyWorker } = await import("/cavetto-spidermonkey.js");
   const host = new SpiderMonkeyWorker(() => {});
   const workers = [];
   const post = Worker.prototype.postMessage;
-  let inject = false;
+  let inject = false, substitute;
   Worker.prototype.postMessage = function (...args) {
     workers.push({worker:this, receive:this.onmessage});
+    if (substitute) args[0] = {...args[0], module:substitute};
     post.apply(this, args);
     if (inject) this.dispatchEvent(new MessageEvent("messageerror"));
   };
@@ -83,6 +89,12 @@ EXERCISE = """async mode => {
   await send("preserved", input);
   await load("early-exit", {"!exit": true});
   await send("still-live", input);
+  for (const [name, bytes] of Object.entries(malformed)) {
+    substitute = new WebAssembly.Module(Uint8Array.from(bytes));
+    await load(name);
+    substitute = undefined;
+    await send("after-" + name, input);
+  }
   await load("replacement");
   let touched = 0;
   const stale = {data:{get capability() { touched++; return {id:"unused"}; }}};
@@ -91,6 +103,15 @@ EXERCISE = """async mode => {
   await send("reopened", input);
   return {results, touched, detached:!old.onmessage && !old.onerror && !old.onmessageerror};
 }"""
+
+
+REPLY = b'{"batches":[],"revision":1}\n'
+MALFORMED = {
+    "partial": list(command(REPLY + b"{")),
+    "partial-split": list(command(REPLY + b"{", len(REPLY))),
+    "partial-utf8": list(command(REPLY + b"\xe9", len(REPLY))),
+    "duplicate": list(command(REPLY + b'{"batches":[]}\n')),
+}
 
 
 def exercise(browser, site):
@@ -107,8 +128,10 @@ def exercise(browser, site):
                                    'self.dispatchEvent(new MessageEvent("messageerror")); postMessage(null);')
     report = {"browser": browser.version, "pageErrors": []}
     with serve(site, []) as origin:
-        for mode, reply in [("empty", b""), ("invalid", b"null\n"), ("live", b'{"batches":[],"revision":1}\n')]:
-            wasm.write_bytes(command(reply))
+        live = '{"batches":[],"revision":1,"note":"雪"}\n'.encode()
+        for mode, module in [("empty", command(b"")), ("invalid", command(b"null\n")),
+                             ("live", command(live, live.index(b"\xe9") + 1))]:
+            wasm.write_bytes(module)
             page = browser.new_page()
             page.on("pageerror", lambda error: report["pageErrors"].append(error.name))
             page.goto(origin)
@@ -119,7 +142,7 @@ def exercise(browser, site):
                   probe.onmessage = e => { probe.terminate(); resolve(e.data?.error); };
                   probe.onerror = reject;
                 })""")
-            report[mode] = page.evaluate(EXERCISE, mode)
+            report[mode] = page.evaluate(EXERCISE, {"mode": mode, "malformed": MALFORMED})
             page.close()
     return report
 
@@ -134,11 +157,14 @@ def verify(report):
     rows = live["results"]
     assert [row["name"] for row in rows] == [
         "live", "cycle", "bigint", "host-messageerror", "preserved",
-        "early-exit", "still-live", "replacement", "reopened"]
+        "early-exit", "still-live",
+        *(step for name in MALFORMED for step in (name, "after-" + name)),
+        "replacement", "reopened"]
     startup = "Invalid SpiderMonkey Worker startup message"
     failures = {"cycle": startup, "bigint": startup,
                 "host-messageerror": "Invalid SpiderMonkey Worker response",
                 "early-exit": "SpiderMonkey Worker exited unexpectedly"}
+    failures.update(dict.fromkeys(MALFORMED, "Unexpected extra SpiderMonkey startup response"))
     for row in rows:
         name = row["name"]
         assert row["ok"] == (name not in failures) and row["error"] == failures.get(name), row

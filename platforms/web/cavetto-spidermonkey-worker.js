@@ -22,7 +22,7 @@ self.onmessage = async ({data}) => {
   const {module, mailbox} = data;
   let started = false;
   let initial;
-  const input = () => {
+  const input = flushStdout => {
     if (first) {
       const bytes = first;
       first = null;
@@ -31,6 +31,9 @@ self.onmessage = async ({data}) => {
     // Only publish the initial scene when the command is ready for another
     // record. A command that prints once and exits cannot replace a live VM.
     if (initial) {
+      // A partial second record, even an unfinished UTF-8 character, would
+      // otherwise be joined to the next turn after replacing the live VM.
+      if (output || flushStdout()) throw Error("Unexpected extra SpiderMonkey startup response");
       postMessage(initial);
       initial = undefined;
       started = true;

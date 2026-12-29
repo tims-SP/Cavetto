@@ -53,6 +53,9 @@ export function inspectWebHost(hostBytes, videoBytes) {
 export async function instantiateWasi(module, input, write, imports = {}) {
   let instance, offset = 0, bytes = new Uint8Array();
   const decoders = [null, new TextDecoder(), new TextDecoder()];
+  // A record-oriented command can finish decoding stdout before it blocks
+  // for the next input. Other WASI streams can span arbitrary reads.
+  const flushStdout = () => decoders[1].decode();
   const memory = () => instance.exports.memory.buffer;
   const view = () => new DataView(memory());
   const put = (p, n) => view().setUint32(p, n, true);
@@ -67,7 +70,7 @@ export async function instantiateWasi(module, input, write, imports = {}) {
         // Reading from the Worker mailbox can block and publish a turn.
         if (!block.length) continue;
         if (offset === bytes.length && total === 0) {
-          bytes = input();
+          bytes = input(flushStdout);
           offset = 0;
         }
         const slice = bytes.subarray(offset, offset + block.length);
