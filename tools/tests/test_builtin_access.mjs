@@ -372,6 +372,42 @@ test("Board revoke failure pauses this session until the saved grant is explicit
  assert.ok(!model.projection().revokeFailed);
  assert.equal(model.projection().allowed,false);
 });
+test("Board editing resumes after a committed revoke with transient readback failure and a fresh review",async()=>{
+ const binding="a".repeat(64)+"/"+"b".repeat(64),invoker={};
+ const source={id:"2".repeat(64),entry:{text:"Article"},vm:{},feedRevision:1,board:{version:2,entries:[]}};
+ let rule={version:1,generation:1,binding},unreadable=false;
+ const storage={
+  async read(){
+   if(unreadable){unreadable=false;throw Error("read interrupted");}
+   return structuredClone(rule);
+  },
+  async compareAndStore(key,previous,next,limit,guard){
+   assert.ok(guard());assert.deepEqual(previous,rule);
+   rule=structuredClone(next);unreadable=next.binding===null;
+  }
+ };
+ const create=()=>new BoardEditing(storage,()=>binding,()=>source,actor=>actor===invoker);
+ const model=create();await model.refresh();
+ const initial=model.payload().grant;
+ await model.change("revoke",invoker);
+ assert.equal(model.projection().available,false);
+ assert.equal(model.payload(),undefined);
+ await model.refresh();
+ assert.equal(model.projection().available,true);
+ assert.equal(model.projection().allowed,false);
+ await model.change("allow",invoker);
+ assert.ok(model.projection().confirming);
+ assert.equal(model.payload(),undefined);
+ await model.change("confirm",invoker);
+ await model.refresh();
+ assert.deepEqual(rule,{version:1,generation:3,binding});
+ const reopened=create();await reopened.refresh();
+ assert.equal(model.projection().allowed,true);
+ assert.equal(model.projection().revokeFailed,false);
+ assert.deepEqual(model.projection(),reopened.projection());
+ assert.notEqual(model.payload().grant,initial);
+});
+
 test("cancelling Board edit review retires an outstanding read and a guarded write",async()=>{
  const binding="a".repeat(64)+"/"+"b".repeat(64),invoker={};
  let writes=0;

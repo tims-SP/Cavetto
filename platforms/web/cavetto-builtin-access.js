@@ -365,7 +365,8 @@ export class BoardEditing {
     const review=this.review, request={};
     this.review=undefined;
     this.changeRequest=request;
-    const scope=()=>this.changeRequest === request && this.apps(invoker) && this.binding() === binding && permitted();
+    const current=()=>this.changeRequest === request && this.apps(invoker) && this.binding() === binding;
+    const scope=()=>current() && permitted();
     if (revoke) {this.retire();this.paused=true;}
     await this.refresh();
     if (!this.ready || !scope()) throw Error("Editing access is unavailable");
@@ -381,7 +382,8 @@ export class BoardEditing {
     await this.library.compareAndStore(BOARD_EDIT_ACCESS,this.raw,next,EDIT_ACCESS_LIMIT,scope);
     // Do not reopen an older grant while the committed generation is being read back.
     await this.refresh();
-    if (scope() && this.ready && this.rule.generation >= next.generation) this.paused=false;
+    // A new, explicitly confirmed grant can itself match the paused binding.
+    if (current() && this.ready && same(this.rule,next)) this.paused=false;
   }
   valid(offer) {
     if (!offer || !this.ready || this.paused || this.rule.binding !== this.binding() ||
