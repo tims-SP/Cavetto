@@ -11,6 +11,13 @@ pub struct Subscription {
     pub folder: String,
 }
 
+fn valid_labels(title: &str, folder: &str) -> bool {
+    title.chars().count() <= 120
+        && folder.chars().count() <= 80
+        && !title.chars().any(char::is_control)
+        && !folder.chars().any(char::is_control)
+}
+
 /// The application-owned directory, separate from fetched channel contents.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -38,10 +45,7 @@ impl Directory {
         let mut business = BusinessState::default();
         for entry in &self.entries {
             if public_url(&entry.url).as_ref() != Some(&entry.url)
-                || entry.title.chars().count() > 120
-                || entry.folder.chars().count() > 80
-                || entry.title.chars().any(char::is_control)
-                || entry.folder.chars().any(char::is_control)
+                || !valid_labels(&entry.title, &entry.folder)
                 || business.subscriptions.contains_key(&entry.url)
             {
                 return Err("Invalid subscription entry".into());
@@ -86,6 +90,15 @@ pub fn preview_with(bytes: &[u8], current: &Directory) -> Result<Preview, String
         return Err("Choose an OPML file up to 2 MiB".into());
     }
     let imported = Import::inspect(bytes, &current.cache()?)?;
+    // XML character references can preserve controls inside attribute values.
+    // A preview must be usable by the same directory when the user confirms.
+    if imported
+        .entries
+        .values()
+        .any(|(title, folder)| !valid_labels(title, folder))
+    {
+        return Err("Invalid subscription entry".into());
+    }
     Ok(Preview {
         entries: imported
             .entries
@@ -99,6 +112,20 @@ pub fn preview_with(bytes: &[u8], current: &Directory) -> Result<Preview, String
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preview_rejects_labels_that_cannot_be_saved() {
+        for row in [
+            r#"<outline title="Top&#10;story" xmlUrl="https://example.com/feed"/>"#,
+            r#"<outline text="News&#x9;desk"><outline xmlUrl="https://example.com/feed"/></outline>"#,
+        ] {
+            let xml = format!("<opml><body>{row}</body></opml>");
+            assert_eq!(
+                preview(xml.as_bytes()).unwrap_err(),
+                "Invalid subscription entry"
+            );
+        }
+    }
+
     #[test]
     fn local_directory_preview_and_export_reopen_without_fetching() {
         let raw=br#"<opml><body><outline text="Birds"><outline text="News" xmlUrl="https://example.com/feed"/></outline><outline xmlUrl="http://localhost/private"/></body></opml>"#;
