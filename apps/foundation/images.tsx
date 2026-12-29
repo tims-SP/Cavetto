@@ -52,6 +52,9 @@ const SHARE_TOKEN = /^[A-Za-z0-9_-]{1,256}$/;
 
 function ImageCollections(props: {
   names: readonly string[];
+  available: readonly string[];
+  removing: boolean;
+  context: string;
   onDraft: () => void;
   change: (name: string, member: boolean) => void;
 }) {
@@ -65,6 +68,9 @@ function ImageCollections(props: {
     return imageNameError(name()) || (props.names.length >= 16 ? "An image can belong to at most 16 collections." : "");
   });
   const canAdd = () => !!name() && !member() && !error();
+  const [picking, setPicking] = createSignal(false);
+  const choices = createMemo(() => props.removing || props.names.length >= 16 ? [] :
+    props.available.filter(value => !!value && value === value.trim() && !imageNameError(value) && !props.names.includes(value)));
   let mounted = true;
   onCleanup(() => { mounted = false; });
   function edit(value: string) {
@@ -97,6 +103,22 @@ function ImageCollections(props: {
           onClick={() => change(draft())}>
           Add to collection
         </Action>
+        <Show when={choices().length}>
+          <Action id="image-collection-existing" compact quiet onClick={() => setPicking(value => !value)}>
+            {picking() ? "Close existing collections" : "Add to existing collection"}
+          </Action>
+          <Show when={picking() && props.context} keyed>
+            {context => (
+              <WorkList id="image-collection-existing" items={choices()} selected={undefined}
+                itemKey={value => value} title={value => value} placeholder="Find an existing collection"
+                onPick={(value, index) => {
+                  if (!mounted || !open() || !picking() || props.context !== context || choices()[index] !== value) return;
+                  setPicking(false);
+                  props.change(value, true);
+                }} />
+            )}
+          </Show>
+        </Show>
         <For each={props.names}>
           {(name, index) => (
             <Action id={"image-collection-remove-" + index()} compact quiet fullWidth
@@ -407,7 +429,9 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
             </Show>
             <Show when={state().canOrganizeCollections && item()?.id} keyed>
               {id => (
-                <ImageCollections names={item()?.collections ?? []} onDraft={() => keepDraft(id)}
+                <ImageCollections names={item()?.collections ?? []} available={collectionNames()}
+                  removing={removal().pending()} context={JSON.stringify([view(), collection()])}
+                  onDraft={() => keepDraft(id)}
                   change={(collection, member) => editTarget(id)
                     && request("images_collection", { id, collection, member })} />
               )}
