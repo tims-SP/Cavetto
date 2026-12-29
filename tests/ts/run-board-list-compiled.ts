@@ -333,6 +333,38 @@ for (const result of [{request: 4, status: "conflict"}, {request: Number.MAX_SAF
   assert.equal(act("board-edit")?.action, "board_open_edit");
 }
 
+// A previous instance may receive its first receipt only after this
+// instance mounted. Its conflict must retire the new draft as well.
+{
+  const doc = {...granted, session: "late-conflict"};
+  editState({...editAccess, document: doc});
+  act("board-edit-text", "input", changedText);
+  const sent = act("board-edit-save");
+  assert.deepEqual(sent, {action: "board_save_edit", ...emitted, session: doc.session, request: 1,
+    boardCursor: view.cursor, boardSequence: sent?.boardSequence});
+  editState(undefined);
+  editState({...editAccess, document: doc});
+  editState({...editAccess, document: {...doc, result: {request: 7, status: "conflict"}}});
+  assert.ok(!textShown("The saved copy changed. Reopen the editor to load it."));
+  act("board-edit-text", "input", "Newer draft");
+  editState({...editAccess, document: {...doc, result: {request: 1, status: "conflict"}}});
+  assert.equal(act("board-edit-save"), null, "a consumed request cannot be sent twice");
+  assert.ok(textShown("The saved copy changed. Reopen the editor to load it."));
+  act("board-edit-close");
+  assert.equal(act("board-edit")?.action, "board_open_edit");
+}
+
+// A failed old write consumes its own number without discarding new input.
+{
+  const doc = {...granted, session: "late-failure"};
+  editState({...editAccess, document: doc});
+  act("board-edit-text", "input", changedText);
+  editState({...editAccess, document: {...doc, result: {request: 1, status: "failed"}}});
+  const retry = act("board-edit-save");
+  assert.deepEqual(retry, {action: "board_save_edit", ...emitted, session: doc.session, request: 2,
+    boardCursor: view.cursor, boardSequence: retry?.boardSequence});
+}
+
 // Two actions can target the same mounted editor before the next render.
 // The first action owns the draft until the editor closes or the write settles.
 {

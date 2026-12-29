@@ -73,8 +73,8 @@ function ArticleDraft(props: {
   // Its last receipt still belongs to the host, even though this draft is new.
   const [conflicted, setConflicted] = createSignal(props.initial.result?.status === "conflict");
   const [notice, setNotice] = createSignal("");
-  let lastRequest = props.initial.result?.request ?? 0;
-  const exhausted = () => !Number.isSafeInteger(lastRequest) || lastRequest < 0 || lastRequest >= Number.MAX_SAFE_INTEGER;
+  const [lastRequest, setLastRequest] = createSignal(props.initial.result?.request ?? 0);
+  const exhausted = () => !Number.isSafeInteger(lastRequest()) || lastRequest() < 0 || lastRequest() >= Number.MAX_SAFE_INTEGER;
 
   const current = () => {
     const projection = props.projection();
@@ -89,9 +89,20 @@ function ArticleDraft(props: {
   const canEdit = () => !pending() && !changed() && !exhausted();
   const canSave = () => canEdit() && !invalid() && text() !== base().text;
 
-  createEffect(() => ({ document: current(), attempt: pending(), revision: base().revision }), ({ document, attempt, revision }) => {
+  createEffect(() => ({
+    document: current(), attempt: pending(), revision: base().revision,
+    next: exhausted() ? undefined : lastRequest() + 1,
+  }), ({ document, attempt, revision, next }) => {
     const result = document?.result;
-    if (!document || !attempt || result?.request !== attempt.request) return;
+    if (!document || !result) return;
+    // A remounted session can still receive the previous draft's result.
+    // Advance its sequence, but never credit that write to the current text.
+    if (!attempt && next !== undefined && result.request === next) {
+      setLastRequest(result.request);
+      if (result.status !== "failed") setConflicted(true);
+      return;
+    }
+    if (!attempt || result.request !== attempt.request) return;
     setPending(undefined);
     if (result.status === "saved" && document.revision !== null && document.revision !== revision &&
         document.text === attempt.text) {
@@ -116,13 +127,13 @@ function ArticleDraft(props: {
     const projection = props.projection();
     const document = current();
     if (!projection || !document || !canSave()) return;
-    const attempt = { request: lastRequest + 1, text: text() };
+    const attempt = { request: lastRequest() + 1, text: text() };
     // A removal may already own this drain. Only a queued save gets a receipt.
     if (!props.send("board_save_edit", {
       id: projection.id, grant: projection.grant, session: document.session,
       revision: base().revision, ...attempt,
     })) return;
-    lastRequest = attempt.request;
+    setLastRequest(attempt.request);
     setPending(attempt);
     setNotice("");
   }
