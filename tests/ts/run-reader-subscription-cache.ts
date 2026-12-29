@@ -223,21 +223,35 @@ const denied = new Map(idle);
 denied.set(a.sourceId, {sourceId: a.sourceId, url: a.url, phase: "declined"});
 // The review may leave or advance before its result, even with a valid peer.
 const retryAfterEnd = active(a, "retry-after-end");
-for (const refresh of ["failed", "cancelled"] as const) {
-  const rejected = {...success(interrupted, 4, "Rejected"), refresh};
-  for (const reviews of [undefined, reviewRows(b), denied, reviewRows(retryAfterEnd, b)]) {
-    const ended = mergeOnlineSubscriptions(inFlight, frame(rejected, b), retired, reviews);
+const reviewing = new Map(idle);
+reviewing.set(a.sourceId, {sourceId: a.sourceId, url: a.url, phase: "reviewing"});
+function checkRejection(start: OnlineSubscriptionState, reviews?: typeof idle) {
+  for (const refresh of ["failed", "cancelled"] as const) {
+    const rejected = {...success(interrupted, 4, "Rejected"), refresh};
+    const ended = mergeOnlineSubscriptions(start, frame(rejected, b), retired, reviews);
+    assert.deepEqual(ended.sources[0], {...interrupted, refresh});
     const replay = merge(ended, frame(interrupted, b), activeReview);
+    assert.equal(replay.reviewRequests?.has("a"), false);
     const late = merge(replay, recovered);
+    assert.equal(late.committedSources?.size, 0);
     const kept = readSubscriptionCache(consent, late, idle, port);
     assert.deepEqual([writeAttempts, writes], [4, 3], "a late success cannot overwrite a rejected refresh");
     assert.equal(kept.get("a")?.revision, 3);
-    assert.deepEqual(ended.sources[0], {...interrupted, refresh});
-    assert.equal(replay.reviewRequests?.has("a"), false);
     const retrying = merge(late, frame(retryAfterEnd, b), reviewRows(retryAfterEnd, b));
     const done = merge(retrying, frame(success(retryAfterEnd, 4, "Current retry"), b));
     assert.equal(done.committedSources?.size, 1);
   }
+}
+for (const reviews of [undefined, reviewRows(b), denied, reviewRows(retryAfterEnd, b)]) {
+  checkRejection(inFlight, reviews);
+}
+// Lagging source frames can still reject the request, never commit content.
+for (const reviews of [undefined, reviewRows(b), reviewing, reviewRows(retryAfterEnd, b)]) {
+  const gap = mergeOnlineSubscriptions(inFlight, frame(interrupted, b), retired, reviews);
+  const lag = mergeOnlineSubscriptions(gap, frame(interrupted, b), retired, reviews);
+  assert.equal(lag.reviewRequests?.has("a"), false);
+  assert.equal(merge(lag, recovered).committedSources?.size, 0);
+  checkRejection(lag, reviews);
 }
 for (const peer of [b, brokenPeer]) {
   const afterDecline = merge(inFlight, frame(a, peer), denied);

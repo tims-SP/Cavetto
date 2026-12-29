@@ -96,8 +96,7 @@ function isFrame(value: unknown): value is { available: boolean; sources: unknow
   return isRecord(value) && typeof value.available === "boolean" && Array.isArray(value.sources);
 }
 
-// The Host owns the registry, consent, and committed content. Only rows with
-// an unambiguous source identity can become Reader controls.
+// Only unambiguous source rows can become Reader controls.
 export function readOnlineSubscriptions(
   value: unknown,
   recoverConflict?: (source: OnlineSubscriptionSource) => OnlineSubscriptionSource | undefined,
@@ -109,8 +108,13 @@ export function readOnlineSubscriptions(
   const counts = new Map<string, number>();
   for (const source of sources) counts.set(source.sourceId, (counts.get(source.sourceId) ?? 0) + 1);
   const uniqueSources: OnlineSubscriptionSource[] = [];
-  for (const source of sources) {
+  for (let source of sources) {
     if (counts.get(source.sourceId) !== 1) continue;
+    // Only a native registration can supply the site decision.
+    if (source.site !== undefined) {
+      source = { ...source };
+      delete source.site;
+    }
     const articles = uniqueArticles(source.articles);
     if (articles) {
       uniqueSources.push(articles === source.articles ? source : { ...source, articles });
@@ -154,7 +158,7 @@ function mergeReviewedSubscriptions(
   const committedSources = new Set<OnlineSubscriptionSource>();
   const settledBeforeIdle = new Map<string, string>();
 
-  // A lagging review remains stale until the Host replaces that row.
+  // A lagging review stays stale until replaced.
   for (const [id, review] of reviews ?? []) {
     if (review.phase !== "refreshing") continue;
     const before = prior.get(id);
@@ -190,8 +194,7 @@ function mergeReviewedSubscriptions(
   });
   const malformed = previous && (!isFrame(input) || input.sources.length !== current.sources.length);
   if (malformed) {
-    // Only matching rejections may cross a broken frame. A live request
-    // must be independently confirmed by the very same review.
+    // A broken frame can settle a rejection but cannot authorize a refresh.
     for (const source of current.sources.concat(conflicts)) {
       const ended = rejection(prior.get(source.sourceId), source);
       if (ended) prior.set(source.sourceId, ended);
@@ -224,7 +227,7 @@ function mergeReviewedSubscriptions(
       return retainContent(source, before);
     }
     const pending = binding(source, true);
-    // Only the matching rejection can settle a request after its review moves on.
+    // A rejection can arrive after its review.
     if (stale || !pending) {
       const ended = rejection(old, source);
       if (ended) return ended;
@@ -241,6 +244,8 @@ function mergeReviewedSubscriptions(
       reviewRequests.set(sourceId, pending);
       return before;
     }
+    // Keep the ID for a late rejection, without retaining permission to commit.
+    if (refresh === "refreshing" && requestId === before.requestId && review?.phase !== "declined") return before;
     return before.refresh === "refreshing" ? { ...before, refresh: "idle" as const, requestId: null } : before;
   }).filter(source => source !== undefined);
 
@@ -257,16 +262,14 @@ function mergeReviewedSubscriptions(
   return malformed ? { ...state, available: false } : { ...state, available: current.available, committedSources };
 }
 
-// The first frame can restore committed data after reopening. Later frames
-// can advance it only for an observed refresh of the same registration.
+// After restore, only an observed refresh can advance a registration.
 export function mergeOnlineSubscriptions(
   previous: OnlineSubscriptionState | undefined,
   input: unknown,
   retired: ReadonlyMap<string, ReadonlySet<string>>,
   reviews?: ReadonlyMap<string, ResourceReviewSource>,
 ): OnlineSubscriptionState {
-  // The versioned projection leaves legacy availability off. Once a V1
-  // request is observed, dropping that projection must not re-enable V2.
+  // Dropping a V1 review cannot re-enable the legacy projection.
   if (previous?.reviewRequests || (reviews && isRecord(input) && input.available === false)) {
     return mergeReviewedSubscriptions(previous, input, retired, reviews);
   }

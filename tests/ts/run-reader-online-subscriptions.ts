@@ -130,6 +130,13 @@ function checkResourceReviewResults() {
   click("reader-online-next-page");
   assert.equal(text("reader-online-article-body"), "A saved");
 
+  // A site decision belongs to resourceRecords. A legacy row carrying
+  // this extra field must not reset the merge or replace saved content.
+  show({...a, site:"allowed"}, b, idleA, idleB);
+  assert.ok(!find(prefix + "site"));
+  show({...a, refresh:"succeeded", requestId:"unobserved", revision:9,
+    articles:[{id:"same", title:"A", pages:["Unexpected"]}]}, b, idleA, idleB);
+  assert.equal(text("reader-online-article-body"), "A saved");
   const oldReview = node(prefix + "review")[0];
   click(prefix + "review", action("review_subscription"));
   show(a, b, {...reviewA, phase: "reviewing"}, idleB);

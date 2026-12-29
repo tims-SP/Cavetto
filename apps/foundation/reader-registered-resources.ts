@@ -86,11 +86,12 @@ export function registeredSubscriptions(
       || (row.site !== "allowed" && row.site !== "required" && row.site !== "unavailable")) continue;
     const title = entries[0]?.title;
     const empty: OnlineSubscriptionSource = {
-      sourceId, url, site:row.site, title:typeof title === "string" && title ? title : url,
+      sourceId, url, title:typeof title === "string" && title ? title : url,
       authorization:"unauthorized", reviewId:null, refresh:"idle", requestId:null, revision:null, articles:[],
     };
     const decoded = restore(empty, row.snapshot);
     const source = decoded ?? empty;
+    source.site = row.site;
     if (review.phase === "refreshing" && row.site === "allowed") {
       reviewRequests.set(sourceId, review);
       sources.push({...source, refresh:"refreshing", requestId:review.requestId});
