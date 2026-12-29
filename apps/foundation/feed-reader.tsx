@@ -400,6 +400,43 @@ interface ReadingPosition {
   page: number;
 }
 
+// Canonical composition can span several pages. Identical decomposed
+// scalars keep their relative order, even when other marks are reordered.
+function composedHits(pages: readonly string[], raw: string, body: string, term: string, hit: number) {
+  const origins = new Map<string, { pages: number[]; next: number }>();
+  let page = 0;
+  let end = pages[0]?.length ?? 0;
+  let offset = 0;
+  for (const letter of raw) {
+    while (offset >= end && page + 1 < pages.length) end += pages[++page]?.length ?? 0;
+    for (const part of letter.normalize("NFD")) {
+      const origin = origins.get(part);
+      if (origin) origin.pages.push(page);
+      else origins.set(part, { pages: [page], next: 0 });
+    }
+    offset += letter.length;
+  }
+  const found = new Set<number>();
+  offset = 0;
+  for (const letter of raw.normalize("NFC")) {
+    let first: number | undefined;
+    for (const part of letter.normalize("NFD")) {
+      const origin = origins.get(part);
+      if (origin) {
+        const source = origin.pages[origin.next++];
+        first ??= source;
+      }
+    }
+    offset += searchKey(letter).length;
+    if (hit < offset && first !== undefined) {
+      found.add(first);
+      hit = body.indexOf(term, offset);
+      if (hit < 0) break;
+    }
+  }
+  return found;
+}
+
 // Host pages are slices of one continuous body. Search across page breaks,
 // but never join articles or send a copy of the feed to the Scene.
 function findPages(articles: readonly Article[], term: string) {
@@ -407,13 +444,19 @@ function findPages(articles: readonly Article[], term: string) {
   if (!term) return matches;
   articles.forEach(({ pages }, index) => {
     if (!pages) return;
-    const body = searchKey(pages.join(""));
+    const raw = pages.join("");
+    const body = searchKey(raw);
     let hit = body.indexOf(term);
+    if (hit < 0) return;
+    const keys = pages.map(searchKey);
+    if (keys.join("") !== body) {
+      const found = composedHits(pages, raw, body, term, hit);
+      pages.forEach((_, page) => { if (found.has(page)) matches.push({ index, page }); });
+      return;
+    }
     let end = 0;
-    for (let page = 0; page < pages.length && hit >= 0; page++) {
-      const previous = pages[page - 1] ?? "";
-      // Include the seam when a combining mark starts the next page.
-      end += searchKey(previous + pages[page]).length - searchKey(previous).length;
+    for (let page = 0; page < keys.length && hit >= 0; page++) {
+      end += keys[page]?.length ?? 0;
       if (hit < end) {
         matches.push({ index, page });
         hit = body.indexOf(term, end);
