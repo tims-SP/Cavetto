@@ -1703,6 +1703,21 @@ mod overlay_tests {
     use super::*;
 
     #[test]
+    fn slider_bounds_and_value_survive_both_json_hops() {
+        // JSON.stringify uses these spellings at the exponent boundary.
+        let mut wire = r#"{"min":-1e+21,"max":1.0000000000000003e+21,"step":200000,"value":999999999999999900000}"#.to_owned();
+        for _ in 0..2 {
+            let attrs: Map<String, Value> = serde_json::from_str(&wire).unwrap();
+            let slider = parse_slider_props(&attrs).unwrap();
+            assert_eq!(slider.min, -1e21);
+            assert_eq!(slider.max, 1e21 + 262144.);
+            assert_eq!(slider.value, 1e21 - 131072.);
+            assert_eq!(slider.step, 200000.);
+            wire = serde_json::to_string(&attrs).unwrap();
+        }
+    }
+
+    #[test]
     fn slider_requires_a_well_defined_numeric_range() {
         let valid = serde_json::json!({
             "role": "slider", "min": -1.25, "max": 0.75, "step": 0.05, "value": -0.15
