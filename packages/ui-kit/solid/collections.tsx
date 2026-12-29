@@ -302,7 +302,7 @@ export function Command(props: CommandProps) {
     row.item.onSelect?.();
   }
   function command(event: { key?: string }) {
-    const list = currentRows();
+    const list = currentRows(event);
     if (!list) return;
     if (event.key === "escape") {
       setSearch("");
@@ -323,13 +323,15 @@ export function Command(props: CommandProps) {
         value={search()} placeholder={props.placeholder || "Type a command..."}
         onCommand={command}
         onInput={(ev: { value?: string; text?: string }) => {
-          setSearch(ev.value ?? ev.text ?? "");
+          const value = ev.value ?? ev.text;
+          if (typeof value !== "string" || !currentRows(ev)) return;
+          setSearch(value);
           setCurrent(undefined);
         }} />
       <scroll id={`${id()}-list`} role="listbox" name="Commands" maxHeight={180}>
         <For each={rows()}>
           {(row, index) => (
-            <Button role="option" name={row.item.label.trim() ? row.item.label : position(index())}
+            <Button role="option" tabIndex={-1} name={row.item.label.trim() ? row.item.label : position(index())}
               selected={activeIndex() === index()}
               variant={activeIndex() === index() ? "secondary" : "ghost"} onClick={() => choose(row)}>{row.item.label}</Button>
           )}

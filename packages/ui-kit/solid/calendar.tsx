@@ -179,9 +179,11 @@ function calendarState(props: DateProps, dayScope: "page" | "selection",
     month: Month; day: number | null | undefined; requested?: CivilDate;
   }>(previous => {
     const day = legacyDay();
-    // A full date or range hides this selection and retires any outstanding request.
+    // Hiding a still-supplied day preserves its month. Withdrawing the
+    // value retires it, even when a range or full date is currently visible.
     if (previous && (day === undefined || day === previous.day)) {
-      return { month: previous.month, day: previous.day };
+      const retained = day !== undefined || dayValue() === previous.day;
+      return { month: previous.month, day: retained ? previous.day : undefined };
     }
     const requested = previous?.requested;
     if (requested && day === requested.day) return { month: monthOf(requested), day };

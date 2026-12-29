@@ -59,8 +59,20 @@ export function Field(props: FieldProps) {
   );
 }
 
+function textEvents(props: TextInputProps) {
+  const writable = liveChoice(() => !props.disabled && !props.readOnly);
+  function handler(key: "onInput" | "onChange") {
+    return (event: { value?: string; text?: string }) => {
+      const value = event.value ?? event.text;
+      if (typeof value === "string" && writable(event)) props[key]?.(value);
+    };
+  }
+  return { input: handler("onInput"), change: handler("onChange") };
+}
+
 /** UI Kit primitive for the `Input` component. */
 export function Input(props: TextInputProps) {
+  const events = textEvents(props);
   return (
     <input
       id={props.id}
@@ -83,14 +95,15 @@ export function Input(props: TextInputProps) {
       readOnly={!!props.readOnly}
       invalid={!!props.invalid}
       height={props.height}
-      onInput={(ev: { value?: string; text?: string }) => !props.disabled && !props.readOnly && props.onInput?.(ev.value ?? ev.text ?? "")}
-      onChange={(ev: { value?: string; text?: string }) => !props.disabled && !props.readOnly && props.onChange?.(ev.value ?? ev.text ?? "")}
+      onInput={events.input}
+      onChange={events.change}
     />
   );
 }
 
 /** UI Kit primitive for the `Textarea` component. */
 export function Textarea(props: TextInputProps) {
+  const events = textEvents(props);
   return (
     <textarea
       id={props.id}
@@ -113,8 +126,8 @@ export function Textarea(props: TextInputProps) {
       readOnly={!!props.readOnly}
       invalid={!!props.invalid}
       height={props.height || 80}
-      onInput={(ev: { value?: string; text?: string }) => !props.disabled && !props.readOnly && props.onInput?.(ev.value ?? ev.text ?? "")}
-      onChange={(ev: { value?: string; text?: string }) => !props.disabled && !props.readOnly && props.onChange?.(ev.value ?? ev.text ?? "")}
+      onInput={events.input}
+      onChange={events.change}
     />
   );
 }
@@ -139,8 +152,8 @@ function checkState(props: CheckProps) {
   const checked = () => props.checked ?? local();
   const disabled = () => !!props.disabled || (props.checked !== undefined && !props.onCheckedChange);
   const current = liveChoice(checked);
-  function change(requested?: boolean) {
-    const value = current();
+  function change(event: unknown, requested?: boolean) {
+    const value = current(event);
     if (value === undefined || disabled()) return;
     const next = requested ?? !value;
     if (props.checked === undefined) setLocal(next);
@@ -170,8 +183,8 @@ export function Checkbox(props: CheckProps) {
       onBlur={props.onBlur}
       checked={state.checked()}
       disabled={state.disabled()}
-      onChange={(ev: { checked?: boolean }) => state.change(ev.checked)}
-      onClick={() => state.change()}
+      onChange={(ev: { checked?: boolean }) => state.change(ev, ev.checked)}
+      onClick={(ev: unknown) => state.change(ev)}
     />
   );
 }
@@ -197,8 +210,8 @@ export function Switch(props: CheckProps) {
       onBlur={props.onBlur}
       checked={state.checked()}
       disabled={state.disabled()}
-      onChange={(ev: { checked?: boolean }) => state.change(ev.checked)}
-      onClick={() => state.change()}
+      onChange={(ev: { checked?: boolean }) => state.change(ev, ev.checked)}
+      onClick={(ev: unknown) => state.change(ev)}
     />
   );
 }
@@ -278,6 +291,7 @@ export function Slider(props: SliderProps) {
     return { min, max, step, valid, digits, scale, value: Math.max(min, Math.min(max, value)) };
   });
   const disabled = () => !!props.disabled || (props.value !== undefined && !props.onValueChange);
+  const current = liveChoice(() => range().valid && !disabled());
   function commit(next: unknown) {
     const { min, max, valid, value } = range();
     if (!valid || disabled() || typeof next !== "number" || !Number.isFinite(next)
@@ -379,7 +393,8 @@ export function Slider(props: SliderProps) {
           color={colors().primary} value={range().value} min={range().min} max={range().max} step={range().step}
           width={120} height={32} align="center" disabled={disabled()}
           focusable={props.focusable} autoFocus={props.autoFocus} tabIndex={props.tabIndex}
-          onFocus={props.onFocus} onBlur={props.onBlur} onChange={(ev: { value?: unknown }) => commit(ev.value)} />
+          onFocus={props.onFocus} onBlur={props.onBlur}
+          onChange={(ev: { value?: unknown }) => { if (current(ev)) commit(ev.value); }} />
         <label>{String(range().value)}</label>
         <Button id={props.id ? `${props.id}-inc` : undefined} variant="secondary" size="sm" theme={props.theme}
           name={props.name ? `Increase ${props.name}` : "Increase"} label="+"

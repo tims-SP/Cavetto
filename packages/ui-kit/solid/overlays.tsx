@@ -84,6 +84,7 @@ interface ToastProps {
 }
 
 function OverlaySurface(props: OverlaySurfaceProps) {
+  const dismiss = liveChoice(() => props.open ? props.onOpenChange : undefined);
   const colors = () => resolveTheme(props.theme);
   return (
     <Show when={props.open}>
@@ -105,7 +106,7 @@ function OverlaySurface(props: OverlaySurfaceProps) {
         modal={!!props.modal}
         open={true}
         anchorRef={props.anchorRef}
-        onDismiss={() => props.onOpenChange?.(false)}
+        onDismiss={(event: unknown) => dismiss(event)?.(false)}
       >
         {props.children}
       </overlay_scope>
@@ -193,30 +194,33 @@ export function DropdownMenu(props: DropdownMenuProps) {
         dismissOnEscape={props.dismissOnEscape} dismissOnOutside={props.dismissOnOutside}
       >
         <column gap={4} padding={6}>
-          <For each={items()} keyed={item => item.id ?? item}>
-            {item => {
-              const current = liveChoice(item);
-              function select() {
-                const option = current();
-                if (!option || option.disabled) return;
-                // Selection can synchronously replace the menu owner.
-                const onOpenChange = props.onOpenChange;
-                option.onSelect?.();
-                onOpenChange?.(false);
-              }
-              return <Button
-                id={item().id}
-                role={props.role === "listbox" ? "option" : "menuitem"}
-                label={item().label}
-                disabled={!!item().disabled}
-                variant="ghost"
-                theme={props.theme}
-                onClick={select}
-              >
-                {item().label}
-              </Button>;
-            }}
-          </For>
+          {/* Action IDs belong to one panel. Keep anonymous panels mounted across item updates. */}
+          <Show when={props.id || true} keyed>
+            {_owner => <For each={items()} keyed={item => item.id ?? item}>
+              {item => {
+                const current = liveChoice(item);
+                function select(event: unknown) {
+                  const option = current(event);
+                  if (!option || option.disabled) return;
+                  // Selection can synchronously replace the menu owner.
+                  const onOpenChange = props.onOpenChange;
+                  option.onSelect?.();
+                  onOpenChange?.(false);
+                }
+                return <Button
+                  id={item().id}
+                  role={props.role === "listbox" ? "option" : "menuitem"}
+                  label={item().label}
+                  disabled={!!item().disabled}
+                  variant="ghost"
+                  theme={props.theme}
+                  onClick={select}
+                >
+                  {item().label}
+                </Button>;
+              }}
+            </For>}
+          </Show>
           {props.children}
         </column>
       </OverlaySurface>
@@ -258,8 +262,9 @@ export function Drawer(props: Readonly<DrawerProps>): Element {
   const label = () => props.dragLabel?.trim() || "Slide left to close";
   // The host slider owns capture, snapping and cancellation. Only a committed
   // change to the closed stop may dismiss. Never listen at the screen edge.
+  const fromHandle = liveChoice(() => props.open && draggable() ? props.onOpenChange : undefined);
   function commit(event: { value?: unknown }): void {
-    if (event.value === 0 && props.open && draggable()) props.onOpenChange?.(false);
+    if (event.value === 0) fromHandle(event)?.(false);
   }
   return (
     <OverlaySurface

@@ -180,6 +180,25 @@ for (const [year, value, dismiss] of [[2024, 15, false], [2024, 31, true], [2023
   update({ value: 28 });
   assert.equal(node("date").attrs.label, "2024-02-28");
 }
+for (const hidden of [{}, { date: null }, { mode: "range" }]) {
+  const { node, click, update } = render("DatePicker", { year: 2026, month: 1, value: 15, onChange() {} });
+  update({ month: 3 });
+  assert.equal(node("date").attrs.label, "2026-01-15", "paging alone keeps the accepted date");
+  update(hidden);
+  update({ value: undefined });
+  update({ month: 2 });
+  update({ value: 15, date: undefined, mode: "single" });
+  assert.equal(node("date").attrs.label, "2026-02-15");
+  click("date");
+  assert(node("date-calendar-day-15").attrs.selected);
+  click("date-cancel");
+  update({ month: 1, value: 31 });
+  update(hidden);
+  update({ value: undefined });
+  update({ month: 2 });
+  update({ value: 31, date: undefined, mode: "single" });
+  assert.equal(node("date").attrs.label, "Pick a date", "February cannot restore January 31");
+}
 {
   const { node, click, update } = render("DatePicker", { value: 15, onChange() {} }, LocalClock);
   click("date");

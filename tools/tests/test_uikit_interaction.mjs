@@ -546,6 +546,56 @@ for (const [component, slots] of [
   }
   assert.deepEqual(calls, [key, key, "x%uD83C", "x🎨", "x\uFFFD"]);
 }
+// A previous callback can rebind a still-mounted listener in this host batch.
+for (const [component, suffix, eventType, callback, detail, options] of [
+  ["Input", "", "input", "onInput", { value: "笔记", inputEpoch: 1 }],
+  ["Textarea", "", "change", "onChange", { text: "draft" }],
+  ["InputOTP", "", "input", "onChange", { value: "123" }],
+  ["Checkbox", "", "change", "onCheckedChange", { checked: true }],
+  ["Switch", "", "click", "onCheckedChange", {}],
+  ["Slider", "", "change", "onValueChange", { value: 70 }],
+  ["TitleBar", "-min-btn", "click", "onMinimize", {}],
+  ["TopBar", "-back", "click", "onBack", {}, { canGoBack: true }],
+  ["SplitPane", "-grow-btn", "click", "onRatioChange", {}],
+  ["Dialog", "", "dismiss", "onOpenChange", {}, { open: true }],
+  ["Drawer", "-handle", "change", "onOpenChange", { value: 0 }, { open: true }],
+  ["Command", "-input", "command", "onCancel", { key: "escape" }],
+]) {
+  let calls = 0;
+  const view = render(component, { id: "before", ...options, [callback]: () => calls++ });
+  const old = view.node("before" + suffix);
+  view.queueUpdate({ id: "after" });
+  view.dispatchEvents({ ...detail, targetNodeId: old.id, publicId: "before" + suffix, eventType });
+  assert.equal(calls, 0, component + " ignored the previous binding");
+  view.dispatch("after" + suffix, eventType, { ...detail, inputEpoch: 2 });
+  assert.equal(calls, 1, component + " accepted the current binding");
+}
+for (const control of ["Input", "Textarea"]) {
+  const calls = [];
+  const view = render(control, { id: "edit", value: "kept",
+    onInput: value => calls.push(["edit", value]), onChange: value => calls.push(["commit", value]) });
+  view.dispatch("edit", "input", { text: "草稿", inputEpoch: 1 });
+  view.dispatch("edit", "input", { value: "stale", inputEpoch: 1 });
+  view.dispatch("edit", "input");
+  view.dispatch("edit", "change");
+  view.dispatch("edit", "change", { value: "", text: "fallback" });
+  view.queueUpdate({ readOnly: true });
+  view.dispatch("edit", "input", { value: "ignored", inputEpoch: 2 });
+  assert.deepEqual(calls, [["edit", "草稿"], ["commit", ""]]);
+  assert.equal(view.node("edit").attrs.value, "kept");
+}
+for (const change of [{ id: "other" }, { open: false }, { actions: [] }]) {
+  const calls = [];
+  const view = render("ActionSheet", {
+    id: "sheet", open: true, onOpenChange: () => calls.push("old"),
+    actions: [{ id: "action", label: "Choose", onSelect() {
+      calls.push("pick");
+      view.queueUpdate({ ...change, onOpenChange: () => calls.push("new") });
+    } }],
+  });
+  view.click("action");
+  assert.deepEqual(calls, ["pick"], "a retired action cannot dismiss a different sheet");
+}
 console.log("UI_KIT_CHOICE_BATCH_OK");
 
 {
@@ -560,6 +610,7 @@ console.log("UI_KIT_CHOICE_BATCH_OK");
   const key = key => view.dispatch("cmd-input", "command", { key });
   const [first, second, beta] = rows();
   assert.notEqual(first.id, second.id);
+  assert(rows().every(row => row.attrs.tabIndex === -1), "command results leave Tab navigation to the search field");
   assert.deepEqual(selected(), [first.id]);
   assert.equal(input.attrs.name, "Search commands");
   assert.equal(input.attrs.description, "Alpha, 1 of 3");
@@ -645,6 +696,20 @@ for (const change of ["remove", "reorder", "retain"]) {
   assert.equal(options().includes(second), change !== "remove");
   assert.equal(calls, change === "remove" ? 1 : 2);
 }
+{
+  const calls = [];
+  const view = render("Command", { id: "old", items: [
+    { label: "Alpha", onSelect: () => calls.push("A") },
+    { label: "Beta", onSelect: () => calls.push("B") },
+  ] });
+  view.queueUpdate({ id: "search" });
+  view.dispatch("old-input", "input", { value: "beta" });
+  view.dispatch("search-input", "command", { key: "enter" });
+  view.dispatch("search-input", "input", { text: "beta" });
+  view.dispatch("search-input", "input");
+  view.dispatch("search-input", "command", { key: "enter" });
+  assert.deepEqual(calls, ["A", "B"]);
+}
 console.log("UI_KIT_COMMAND_OCCURRENCES_OK");
 
 for (const options of [{}, { disabled: true }, { loading: true }, { onContextMenu: undefined }]) {
@@ -677,6 +742,35 @@ for (const component of ["DropdownMenu", "ContextMenu"]) {
   assert.deepEqual(calls, ["pick", false, "pick", false]);
   doubleClick(view, "pick");
   assert.deepEqual(calls.slice(4), ["pick", false, "pick", false]);
+}
+// The same public action ID can be reused by a different open panel.
+// Only a refresh of the original owner may receive the second activation.
+for (const component of ["ActionSheet", "DropdownMenu", "ContextMenu"]) {
+  const field = component === "ActionSheet" ? "actions" : "items";
+  for (const [id, nextId] of [["old", "new"], ["old", undefined], [undefined, "new"], ["old", "old"], [undefined, undefined]]) {
+    const calls = [];
+    const first = {
+      id: "choose", label: "First",
+      onSelect() {
+        calls.push("first");
+        view.queueUpdate({
+          id: nextId, [field]: [{ id: "choose", label: "Second", onSelect: () => calls.push("second") }],
+          onOpenChange: () => calls.push("close-second"),
+        });
+      },
+    };
+    const view = render(component, {
+      id, open: true, [field]: [first], onOpenChange: () => calls.push("close-first"),
+    });
+    doubleClick(view, "choose");
+    const expected = ["first"];
+    if (component !== "ActionSheet" || id === nextId) expected.push("close-first");
+    if (id === nextId) expected.push("second", "close-second");
+    assert.deepEqual(calls, expected, component + " " + id + " to " + nextId);
+    calls.length = 0;
+    view.click("choose");
+    assert.deepEqual(calls, ["second", "close-second"], component);
+  }
 }
 for (const change of ["remove", "disable", "replace"]) {
   const calls = [];

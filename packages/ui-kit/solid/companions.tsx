@@ -12,6 +12,7 @@ interface TitleBarProps extends ThemeProp {
 }
 /** UI Kit primitive for the `TitleBar` component. */
 export function TitleBar(props: TitleBarProps) {
+  const current = liveChoice(() => props);
   const t = () => themeOf(props);
   return (
     <row
@@ -43,13 +44,13 @@ export function TitleBar(props: TitleBarProps) {
         <Show when={props.showControls || props.onMinimize || props.onMaximize || props.onClose}>
           <row gap={4}>
             <Show when={props.onMinimize}>
-              <button id={props.id ? `${props.id}-min-btn` : undefined} onClick={() => props.onMinimize?.()}>_</button>
+              <button id={props.id ? `${props.id}-min-btn` : undefined} onClick={(event: unknown) => current(event)?.onMinimize?.()}>_</button>
             </Show>
             <Show when={props.onMaximize}>
-              <button id={props.id ? `${props.id}-max-btn` : undefined} onClick={() => props.onMaximize?.()}>[]</button>
+              <button id={props.id ? `${props.id}-max-btn` : undefined} onClick={(event: unknown) => current(event)?.onMaximize?.()}>[]</button>
             </Show>
             <Show when={props.onClose}>
-              <button id={props.id ? `${props.id}-close-btn` : undefined} onClick={() => props.onClose?.()}>x</button>
+              <button id={props.id ? `${props.id}-close-btn` : undefined} onClick={(event: unknown) => current(event)?.onClose?.()}>x</button>
             </Show>
           </row>
         </Show>
@@ -110,6 +111,7 @@ interface SplitPaneProps extends ThemeProp {
 export function SplitPane(props: SplitPaneProps) {
   const t = () => themeOf(props);
   const ratio = () => Math.max(0.15, Math.min(0.85, Number(props.ratio ?? 0.4)));
+  const resize = liveChoice(() => props.onRatioChange);
   const minW = () => Number(props.minPaneWidth ?? 140);
   const isVert = () => props.orientation === "vertical";
   return (
@@ -144,7 +146,7 @@ export function SplitPane(props: SplitPaneProps) {
         <Show when={props.onRatioChange}>
           <button
             id={props.id ? `${props.id}-shrink-btn` : undefined}
-            onClick={() => props.onRatioChange?.(Math.max(0.2, Math.round((ratio() - 0.1) * 100) / 100))}
+            onClick={(event: unknown) => resize(event)?.(Math.max(0.2, Math.round((ratio() - 0.1) * 100) / 100))}
           >
             -
           </button>
@@ -153,7 +155,7 @@ export function SplitPane(props: SplitPaneProps) {
         <Show when={props.onRatioChange}>
           <button
             id={props.id ? `${props.id}-grow-btn` : undefined}
-            onClick={() => props.onRatioChange?.(Math.min(0.8, Math.round((ratio() + 0.1) * 100) / 100))}
+            onClick={(event: unknown) => resize(event)?.(Math.min(0.8, Math.round((ratio() + 0.1) * 100) / 100))}
           >
             +
           </button>
@@ -312,6 +314,7 @@ export function SafeArea(props: SafeAreaProps) {
 interface TopBarProps extends ThemeProp { id?: string | undefined; canGoBack?: boolean | undefined; onBack?: (() => void) | undefined; backLabel?: unknown; title?: unknown; subtitle?: unknown; rightAction?: unknown; children?: unknown; }
 /** UI Kit primitive for the `TopBar` component. */
 export function TopBar(props: TopBarProps) {
+  const back = liveChoice(() => props.canGoBack ? props.onBack : undefined);
   const t = () => themeOf(props);
   return (
     <row
@@ -330,7 +333,7 @@ export function TopBar(props: TopBarProps) {
     >
       <row gap={8} align="center">
         <Show when={props.canGoBack}>
-          <button id={props.id ? `${props.id}-back` : undefined} onClick={() => props.onBack?.()}>
+          <button id={props.id ? `${props.id}-back` : undefined} onClick={(event: unknown) => back(event)?.()}>
             {props.backLabel || "Back"}
           </button>
         </Show>
@@ -439,24 +442,29 @@ export function ActionSheet(props: ActionSheetProps) {
         <label fontSize={12} color={t().mutedForeground}>{props.description}</label>
       </Show>
       <column gap={6}>
-        <For each={props.actions || []} keyed={action => action.id || action}>
-          {(action, index) => {
-            const current = liveChoice(action);
-            return <button
-              id={action().id || (props.id ? `${props.id}-action-${index()}` : undefined)}
-              background={action().variant === "destructive" ? t().destructive : t().secondary}
-              color={action().variant === "destructive" ? t().destructiveForeground : t().secondaryForeground}
-              onClick={(event: unknown) => {
-                const act = current(event);
-                if (!act) return;
-                act.onSelect?.();
-                if (act.closeOnSelect !== false) close();
-              }}
-            >
-              {action().label}
-            </button>;
-          }}
-        </For>
+        {/* Action IDs belong to one panel. Keep anonymous panels mounted across item updates. */}
+        <Show when={props.id || true} keyed>
+          {_owner => <For each={props.actions || []} keyed={action => action.id || action}>
+            {(action, index) => {
+              const current = liveChoice(action);
+              return <button
+                id={action().id || (props.id ? `${props.id}-action-${index()}` : undefined)}
+                background={action().variant === "destructive" ? t().destructive : t().secondary}
+                color={action().variant === "destructive" ? t().destructiveForeground : t().secondaryForeground}
+                onClick={(event: unknown) => {
+                  const act = current(event);
+                  if (!act) return;
+                  // Selection can replace the sheet and its owner synchronously.
+                  const dismiss = act.closeOnSelect === false ? undefined : props.onOpenChange;
+                  act.onSelect?.();
+                  if (dismiss && current(event)) dismiss(false);
+                }}
+              >
+                {action().label}
+              </button>;
+            }}
+          </For>}
+        </Show>
       </column>
       <button id={props.id ? `${props.id}-cancel` : undefined} onClick={close}>
         {hasContent(props.cancelLabel) ? props.cancelLabel : "Cancel"}
