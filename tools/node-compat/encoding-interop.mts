@@ -82,6 +82,28 @@ const script = String.raw`{
       }
       lines.push(attempt(() => make([Symbol()],{endings:"bad"})));
     }
+    // Read iterator methods once, reject malformed results and preserve
+    // user exceptions without closing the iterator on conversion failure.
+    for (const mode of ["valid","invalid","throw","convert"]) {
+      const trace = [], failure = new Error("part");
+      let index = 0;
+      const iterator = {
+        get next() {
+          trace.push("next");
+          return () => {
+            if (index++) return {done:true};
+            if (mode === "invalid") return null;
+            if (mode === "throw") throw failure;
+            return {value:mode === "convert" ? {toString() { throw failure; }} : "ok"};
+          };
+        },
+        return() { trace.push("return"); return {}; },
+      };
+      const source = {get [Symbol.iterator]() { trace.push("iterator"); return () => iterator; }};
+      try { trace.push(new File(source,"x").size); }
+      catch (error) { trace.push(error === failure,error.name,error.code); }
+      lines.push(trace);
+    }
     const order = [];
     function observed(key,value) {
       return {toString() { order.push(key); return value; }};

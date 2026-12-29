@@ -35,21 +35,37 @@ export function isUtf8(input: ArrayBuffer | ArrayBufferView): boolean {
 }
 
 import {storage, type Segment} from "./blob-storage.ts";
+function isObject(value: unknown) {
+  return value !== null && (typeof value === "object" || typeof value === "function");
+}
+
+function invalidSequence(): never {
+  throw Object.assign(new TypeError("Value cannot be converted to sequence."), {code:"ERR_INVALID_ARG_TYPE"});
+}
+
 // Web IDL consumes the sequence and converts text before reading options.
 // Binary parts stay live until the constructor copies their bytes.
 function blobParts(parts: Iterable<Part>): Part[] {
-  const method = parts?.[Symbol.iterator];
-  if (typeof parts === "string" || typeof method !== "function") {
-    throw Object.assign(new TypeError("Value cannot be converted to sequence."), {code:"ERR_INVALID_ARG_TYPE"});
-  }
-  // A custom iterator getter must run only once.
-  return Array.from({[Symbol.iterator]: () => Reflect.apply(method, parts, [])}, (part, index) => {
+  if (!isObject(parts)) invalidSequence();
+  const method = parts[Symbol.iterator];
+  if (typeof method !== "function") invalidSequence();
+  const iterator = Reflect.apply(method, parts, []);
+  const next = isObject(iterator) && iterator.next;
+  if (typeof next !== "function") invalidSequence();
+  // Node reads next once. Conversion failures propagate directly
+  // and leave the iterator open.
+  const result: Part[] = [];
+  for (;;) {
+    const step = Reflect.apply(next, iterator, []);
+    if (!isObject(step)) invalidSequence();
+    if (step.done) return result;
+    const part = step.value;
     if (typeof part === "symbol") {
-      throw Object.assign(new TypeError(`Value[${index}] is a Symbol and cannot be converted to a string.`),
+      throw Object.assign(new TypeError(`Value[${result.length}] is a Symbol and cannot be converted to a string.`),
         {code:"ERR_INVALID_ARG_TYPE"});
     }
-    return part instanceof Blob || part instanceof ArrayBuffer || ArrayBuffer.isView(part) ? part : `${part}`;
-  });
+    result.push(part instanceof Blob || part instanceof ArrayBuffer || ArrayBuffer.isView(part) ? part : `${part}`);
+  }
 }
 
 // Each segment is immutable. File segments revalidate the descriptor on every read.
@@ -57,7 +73,7 @@ export class Blob {
   readonly #type: string;
   constructor(parts: Iterable<Part> = [], options: BlobOptions = {}) {
     const sources = blobParts(parts);
-    if (options != null && typeof options !== "object" && typeof options !== "function") {
+    if (options != null && !isObject(options)) {
       throw Object.assign(new TypeError('The "options" argument must be a dictionary. Received ' + received(options)),
         {code:"ERR_INVALID_ARG_TYPE"});
     }
