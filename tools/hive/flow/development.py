@@ -192,7 +192,7 @@ def linked_contracts(revision, groups):
             documents[match[2]] = match[1].encode('ascii')
     for doc, data in read_blobs(documents).items():
         for line in data.decode('utf-8', errors='replace').splitlines():
-            paths = re.findall(r'\]\(\.\./\.\./([^:)\s]+)(?:::[^)\s]+)?\)', line)
+            paths = re.findall(r'\]\(\.\./\.\./([^:#)\s]+)(?:(?:::|#)[^)\s]+)?\)', line)
             for key in {owners[path] for path in paths if path in owners}:
                 lines[key].append(f'{doc} {line}')
     return lines

@@ -61,8 +61,8 @@ class ImplementationTests(TestCase):
     def test_direct_spec_links_are_pinned_read_only_and_never_split(self):
         spec = self.repo / 'docs/specs/list.md'
         spec.parent.mkdir(parents=True)
-        rule = '保持顺序 [列表](../../app/list.ts::List) 与 [选中项](../../app/current.ts)'
-        spec.write_text(rule + '\n[直接引用](../../app/list.ts)\n[无关文件](../../app/list.tsx)\n')
+        rule = '保持顺序 [列表](../../app/list.ts::List) 与 [选中项](../../app/current.ts#Current)'
+        spec.write_text(rule + '\n[直接引用](../../app/list.ts)\n[无关文件](../../app/list.tsx#List)\n[空锚点](../../app/list.ts#)\n')
         archive = self.repo / 'docs/old.md'
         archive.write_text('历史建议 [列表](../../app/list.ts)\n')
         self.git('add', 'docs')
@@ -73,6 +73,7 @@ class ImplementationTests(TestCase):
         self.assertEqual(body.count(rule), 1)
         self.assertIn('直接引用', body)
         self.assertNotIn('无关文件', body)
+        self.assertNotIn('空锚点', body)
         self.assertNotIn('历史建议', body)
         self.assertEqual(job[-1], self.sources)
         with self.assertRaises(Invalid):
@@ -203,10 +204,14 @@ class ImplementationTests(TestCase):
         second = update('app/other.ts',caller+'// unrelated\n')
         with self.assertRaisesRegex(Halt,'no changed'):
             dev.plan('skip',second,[],since=first)
-        linked = update('docs/specs/input.md','[选择](../../app/current.ts)\n')
+        linked = update('docs/specs/input.md','[选择](../../app/current.ts#Current)\n')
         self.assertEqual(list(dev.context(dev.plan('spec',linked,[],since=second))),['keep'])
+        changed = update('docs/specs/input.md','[更新选择](../../app/current.ts#Current)\n')
+        fresh = dev.context(dev.plan('change',changed,[],since=linked))
+        self.assertEqual(list(fresh),['keep'])
+        self.assertIn('更新选择',fresh['keep'][2])
         removed = update('docs/specs/input.md','[别处](../../app/other.ts)\n')
-        self.assertEqual(list(dev.context(dev.plan('spec2',removed,[],since=linked))),['keep'])
+        self.assertEqual(list(dev.context(dev.plan('spec2',removed,[],since=changed))),['keep'])
         registry = update('tools/hive/flow/proposal_scopes.py','raise AssertionError\n')
         self.assertEqual(set(dev.context(dev.plan('whole',registry,[],since=removed))),{'list','keep'})
 
