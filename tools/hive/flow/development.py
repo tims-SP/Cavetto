@@ -406,7 +406,7 @@ def prepare_master(p, *, coverage=None):
     """Run the controller's own check under the fresh batch definition lock."""
     from field_intake import preflight
     paths = production_paths(context(p, coverage=coverage))
-    preflight(p.name, N, p.revision, architecture_base(p.revision, p.base), paths, master_only=True)
+    return preflight(p.name, N, p.revision, architecture_base(p.revision, p.base), paths, master_only=True)
 
 
 class Development:

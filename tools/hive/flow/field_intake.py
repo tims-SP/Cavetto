@@ -93,18 +93,18 @@ def preflight(name,repo,revision,base,paths,*,paired=None,master_only=False,rech
     if git(repo,'rev-parse','HEAD')!=revision or git(repo,'status','--porcelain'):raise Halt('need clean source snapshot')
     inputs = [*sorted(paths),'docs/product/catalog.json']
     target = SimpleNamespace(revision=revision, base=base, preflight_paths=inputs)
-    if master_only:
-        # The queue command reserves stdout for its machine-readable response.
-        prepare_one(target, repo, name+'-master', inputs, out=2)
-        return
     def check(kind):
         start = monotonic()
         report_seconds = {}
-        report = prepare_one(target, repo, name+'-'+kind, inputs, report_seconds=report_seconds)
+        # The queue command reserves stdout for its machine-readable response.
+        report = prepare_one(target, repo, name+'-'+kind, inputs, report_seconds=report_seconds,
+                             **({'out': 2} if master_only else {}))
         seat = dict(report=report, seconds=round(monotonic()-start, 6))
         if report_seconds:
             seat['report_seconds'] = report_seconds
         return seat
+    if master_only:
+        return check('master')
     if paired is None:
         return dict(master=check('master'), worker=check('worker'))
     # Station reserved both preparation threads for this checkout. Keep the

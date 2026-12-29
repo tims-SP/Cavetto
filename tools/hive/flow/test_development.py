@@ -496,7 +496,10 @@ CALLERS = {'list': (*SOURCES,)}
         with patch('cli.declare', side_effect=self.registry.put), patch('cli.N', self.repo), \
                 patch('cli.Registry', return_value=self.registry), patch('cli.display') as output:
             cli.main(['queue','retry','--develop','--case','keep','--case','keep'])
-        self.assertEqual(output.call_args.args[0]['cases'], ['keep'])
+        registration = output.call_args.args[0]
+        self.assertEqual(registration['cases'], ['keep'])
+        self.assertNotIn('master_check', registration)
+        self.assertGreaterEqual(registration['queue_seconds'], 0)
         self.assertEqual(output.call_args.args[0]['workload'], dict(groups=1,tasks=1,by_task={'A':{'groups':1}}))
         batch = self.registry.load('retry')
         self.assertNotIn('cases', json.loads(self.batch.record()))
@@ -771,6 +774,11 @@ CALLERS = {'list': (*SOURCES,)}
             cli.main(['queue', 'early', '--develop', '--prepare-master'])
             result = json.loads(output.getvalue())
             self.assertTrue(result['master_prepared'])
+            master = result['master_check']
+            self.assertEqual(master['report'], 'generated')
+            self.assertEqual(master['report_seconds'], {'plan': .1, 'audit': .1})
+            self.assertGreaterEqual(master['seconds'], 0)
+            self.assertGreaterEqual(result['queue_seconds'], master['seconds'])
             self.assertEqual(result['workload'], dict(groups=1,tasks=1,by_task={'A':{'groups':1}}))
             self.assertEqual(set(result['context']), {'list'})
             self.assertEqual(result['context']['list']['files'], len(self.sources))

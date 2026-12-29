@@ -302,16 +302,18 @@ def main(args=None):
             if a.workers is not None or a.linux or a.after or a.with_focus or a.revision:
                 raise Halt('--develop uses current production sources with optional --topic, --since and --case')
             from development import plan
+            started=time.monotonic()
             workload={}
             p=plan(a.name,git(N,'rev-parse','HEAD'),a.topic,since=a.since,cases=a.case,workload=workload)
             if a.prepare_master:
-                coverage={}
-                declare(p,prepare_master=True,coverage=coverage)
+                coverage,master_check={},{}
+                declare(p,prepare_master=True,coverage=coverage,master_check=master_check)
             else:
                 declare(p)
+            elapsed=round(time.monotonic()-started,6)
             result=dict(queued=[p.name],revision=p.revision,topics=p.topics,waiting=Registry().blocked(),
-                        workload=workload)
-            if a.prepare_master:result.update(master_prepared=True,context=coverage)
+                        workload=workload,queue_seconds=elapsed)
+            if a.prepare_master:result.update(master_prepared=True,context=coverage,master_check=master_check)
             if p.since is not None:result['since']=p.since
             if p.cases:result['cases']=p.cases
             display(result)
