@@ -218,14 +218,17 @@ function mergeReviewedSubscriptions(
       committedSources.add(source);
       return source;
     }
-    if (staleReviews.has(sourceId)) {
-      const ended = rejection(old, source);
-      if (ended) return ended;
-    } else if (review?.phase === "refreshing" && refresh === "refreshing" && requestId === review.requestId) {
+    const stale = staleReviews.has(sourceId);
+    if (!stale && review?.phase === "refreshing" && refresh === "refreshing" && requestId === review.requestId) {
       reviewRequests.set(sourceId, review);
       return retainContent(source, before);
     }
     const pending = binding(source, true);
+    // Only the matching rejection can settle a request after its review moves on.
+    if (stale || !pending) {
+      const ended = rejection(old, source);
+      if (ended) return ended;
+    }
     if (refresh === "idle" && (!pending || review?.phase !== "refreshing"
       || retired.get(sourceId)?.has(pending.requestId))) {
       return retainContent(source, before);
