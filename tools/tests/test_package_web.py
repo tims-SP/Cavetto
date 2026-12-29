@@ -134,7 +134,7 @@ class StaticWebTests(unittest.TestCase):
                     os.environ["CARGO_TARGET_DIR"] = setting
                 target = self.root / (setting or "target")
                 preview = self.root / (setting or "crates/cavetto-spidermonkey/target")
-                worker = preview / "static-web"
+                worker = target / "wasm32-wasip1" / "cavetto-static-worker"
                 stage = self.root / "stage"
                 stage.mkdir(exist_ok=True)
                 pkg = stage / "pkg"
@@ -147,6 +147,8 @@ class StaticWebTests(unittest.TestCase):
                     path.write_bytes(data)
 
                 def finish(command, *, env, cwd, check):
+                    if command[0] == "wasm-bindgen":
+                        Path(command[command.index("--out-dir") + 1]).mkdir(exist_ok=True)
                     if command[0] == "bash":
                         output = Path(env["CARGO_TARGET_DIR"]) / engine
                         output.parent.mkdir(parents=True, exist_ok=True)
@@ -171,6 +173,20 @@ class StaticWebTests(unittest.TestCase):
                         elif command[0] == "wasm-bindgen":
                             self.assertEqual(Path(command[-1]), target / "wasm32-unknown-unknown/release"
                                              / (package_web.HOST + ".wasm"))
+                    # A valid --out next to Cargo's targets can be named
+                    # static-web. It must stay independent of all build caches.
+                    site = target / "static-web"
+                    self.assertFalse(site.exists())
+
+                    def publish(pkg, dest, *, webdav):
+                        (dest / "index.html").write_bytes((pkg / "cavetto_spidermonkey.wasm").read_bytes())
+
+                    with patch.object(package_web, "stage", side_effect=publish):
+                        package_web.package(site)
+                    self.assertEqual([entry.name for entry in site.iterdir()], ["index.html"])
+                    self.assertEqual((site / "index.html").read_bytes(), b"worker")
+                    (site / "index.html").unlink()
+                    site.rmdir()
                     (worker / engine).unlink()
                     run.side_effect = None
                     with self.assertRaises(FileNotFoundError):

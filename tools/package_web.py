@@ -219,7 +219,9 @@ def build(pkg: Path) -> None:
     target = ROOT / (configured or "target")
     # Preview writes the same example filename with devtools enabled. Cargo's
     # build lock ends before the packager copies the Worker.
-    worker = ROOT / (configured or "crates/cavetto-spidermonkey/target") / "static-web"
+    # Keep compiler output under the WASI target. A caller can publish
+    # the finished site to a sibling such as target/static-web.
+    worker = target / "wasm32-wasip1" / "cavetto-static-worker"
 
     def run(*command: str, **settings: str) -> None:
         env = {**os.environ, "CARGO_TARGET_DIR": str(target), **settings}
