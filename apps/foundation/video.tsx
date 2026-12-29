@@ -160,7 +160,8 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
   });
   function SeekControls(props: { target: { id: string } }) {
     const [draft, setDraft] = createSignal("");
-    const [invalid, setInvalid] = createSignal(false);
+    const [invalidAttempt, setInvalidAttempt] = createSignal<symbol>();
+    const invalid = () => invalidAttempt() !== undefined;
     function ready() {
       flush();
       return seekTarget() === props.target && currentId() === props.target.id && canPlay() && !transition()
@@ -170,21 +171,36 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
     function edit(value: string) {
       if (!ready()) return;
       setDraft(value);
-      setInvalid(false);
+      setInvalidAttempt(undefined);
     }
     function submit(value: string) {
       if (!ready() || value !== draft()) return;
       const position = parseSeekTime(draft().trim());
-      setInvalid(position === undefined);
+      setInvalidAttempt(position === undefined ? Symbol() : undefined);
       if (position !== undefined) send("video_seek", { position });
     }
     const go = createMemo(() => {
       const text = draft();
       return () => submit(text);
     });
+    // Only offer a value that the time field can read back without rounding.
+    const currentTime = createMemo(() => {
+      if (!invalid()) return;
+      const position = state().position;
+      if (!Number.isFinite(position)) return;
+      const value = String(position);
+      if (parseSeekTime(value) === position) return value;
+    });
+    function useCurrentTime(attempt: symbol) {
+      if (!ready() || invalidAttempt() !== attempt) return;
+      const value = currentTime();
+      if (value === undefined) return;
+      setDraft(value);
+      setInvalidAttempt(undefined);
+    }
     function goToStart() {
       if (!ready()) return;
-      setInvalid(false);
+      setInvalidAttempt(undefined);
       send("video_seek", { position: 0 });
     }
     return (
@@ -193,6 +209,11 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
           disabled={!!transition()} invalid={invalid()} onInput={edit} onChange={submit} />
         <Action id="video-seek-submit" compact disabled={!!transition()} onClick={go()}>Go to time</Action>
         <Action id="video-seek-start" compact disabled={!!transition()} onClick={goToStart}>Go to start</Action>
+        <Show when={currentTime() !== undefined && invalidAttempt()} keyed>{attempt => (
+          <Button id="video-seek-current" size="sm" variant="outline" theme={theme().name}
+            name="Use current time" label="Use current time" disabled={!!transition()}
+            onClick={() => useCurrentTime(attempt)} />
+        )}</Show>
         <label id="video-seek-help" width="full" role="status" color={invalid() ? theme().warn : theme().muted} fontSize={13}>
           {(invalid() ? "Invalid time. " : "") + "Use seconds, m:ss or h:mm:ss with optional decimal seconds (0–86400s)."}
         </label>
