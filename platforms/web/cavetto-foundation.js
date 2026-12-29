@@ -3883,14 +3883,17 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       if (edit === "hidden") images.selected = images.items.find(entry => entry.hidden !== item.hidden)?.id ?? id;
       if (edit !== "hidden" && edit !== "favorite") await previewImage(item);
       images.status = "Image updated";
-    } else if (action === "images_tag") {
+    } else if (action === "images_tag" || action === "images_add_tag") {
       const item = images.items.find(entry => entry.id === id);
       if (!item) throw Error("image unavailable");
       if (typeof tag !== "string" || !tag.trim() || /\p{Cc}/u.test(tag) ||
+          (action === "images_add_tag" && /\p{Cs}/u.test(tag)) ||
           new TextEncoder().encode(tag.trim()).byteLength > 32) throw Error("tag must be 1-32 visible UTF-8 bytes");
       const trimmed = tag.trim();
-      if (!item.tags.includes(trimmed) && item.tags.length >= 16) throw new Error("Image supports up to 16 tags");
-      item.tags = item.tags.includes(trimmed) ? item.tags.filter(t => t !== trimmed) : [...item.tags, trimmed];
+      const present = item.tags.includes(trimmed);
+      if (present && action === "images_add_tag") return previous;
+      if (!present && item.tags.length >= 16) throw new Error("Image supports up to 16 tags");
+      item.tags = present ? item.tags.filter(t => t !== trimmed) : [...item.tags, trimmed];
       images.status = "Image tags updated";
       return persistMedia(indexes.images, previous, images,
         "Could not save tags. Your draft is kept. Retry when storage is available.");
