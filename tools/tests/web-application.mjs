@@ -128,7 +128,11 @@ export async function open(block, clock = performance, hooks = {}) {
   stub("pkg/cavetto_rune_web_host", {
     default:() => step("init"), CavettoCaptions:null, parse_local_feed() {},
     parse_local_epub() {}, preview_local_opml() {}, export_local_opml() {},
-    cavetto_web_validate_batches:() => step("validate"), cavetto_web_snapshot:() => "{}",
+    cavetto_web_validate_batches:() => step("validate"),
+    cavetto_web_snapshot() {
+      if (block === "snapshot-panic") window.dispatchEvent(new Event("runepanic"));
+      return "{}";
+    },
     cavetto_web_commit_batch:() => step("commit"),
     cavetto_web_start() {
       step("start");

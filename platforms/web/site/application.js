@@ -317,7 +317,7 @@ function workspaceResources(lifetime, pending) {
         track(bundle("shell.js", signal)),
         track(asset("/welcome.xml", signal).then(response => response.text())),
       ]);
-      const feed = await parseReader({text:xml}, signal);
+      const feed = await track(parseReader({text:xml}, signal));
       return {...shell, feed, feedSource:"welcome", opmlAvailable:canSelectOpml, hasDeck:true, videoEngine:"static"};
     },
   };
@@ -368,14 +368,18 @@ export async function launch(warn, fail, page, retain) {
     const resourceTasks = new Set();
     let runtime;
     const timeout = setTimeout(stop, 45000);
+    async function closeWorkspace() {
+      try { await runtime.closeWorkspace(); }
+      finally {
+        // A queued turn can register work during close, including follow-up cleanup.
+        while (resourceTasks.size) await Promise.allSettled(resourceTasks);
+      }
+    }
     function stop() {
       if (lifetime.signal.aborted) return;
       lifetime.abort();
       clearTimeout(timeout);
-      if (runtime) {
-        const drained = Promise.allSettled(resourceTasks);
-        retain(runtime.closeWorkspace().finally(() => drained));
-      }
+      if (runtime) retain(closeWorkspace());
       for (const {input} of pending.values()) input.free();
       pending.clear();
       if (!running) reject(new Error("The workspace could not start"));
@@ -448,13 +452,15 @@ export async function launch(warn, fail, page, retain) {
     try {
       cavetto_web_start(innerWidth, innerHeight, 1n);
       if (signal.aborted) return stop();
+      const supported = Array.isArray(frame().mediaSlots);
+      if (signal.aborted) return stop();
       runtime = new SpiderMonkeyWorker(
         (batches, reset) => {
           signal.throwIfAborted();
           return cavetto_web_validate_batches(JSON.stringify(batches), reset);
         },
         {
-          supported:Array.isArray(frame().mediaSlots),
+          supported,
           captions:CavettoCaptions,
           frame:() => signal.aborted ? {} : ({snapshot:frame(), canvas:canvas()?.getBoundingClientRect()}),
           report({phase}) {

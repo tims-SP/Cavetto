@@ -123,6 +123,37 @@ test("first-frame timeout offers retry while closing the accepted workspace", as
 coordinatorTests();
 siteWorkerTests();
 
+test("workspace close drains resources registered during shutdown and cleanup", async () => {
+  const page = await open("close");
+  const {track} = page.resources.packageReview();
+  const write = Promise.withResolvers();
+  const cleanup = Promise.withResolvers();
+  page.fire("pagehide");
+  await setImmediate();
+  assert.equal(page.count("close"), 1);
+  track(write.promise);
+  page.finish();
+  await setImmediate();
+  assert.equal(page.count("release"), 0);
+  track(cleanup.promise);
+  write.resolve();
+  await setImmediate();
+  assert.equal(page.count("release"), 0);
+  cleanup.reject(Error("cancelled"));
+  await setImmediate();
+  assert.equal(page.count("release"), 1);
+});
+
+test("a panic while reading initial host support stops before starting a workspace", async () => {
+  const reads = [];
+  const page = await open("snapshot-panic", performance, {resource:path => { reads.push(path); }});
+  assert.equal(page.count("start"), 1);
+  assert.deepEqual(reads, []);
+  assert.equal(page.count("prepare"), 0);
+  assert.equal(page.count("release"), 1);
+  assert.ok(!page.get("#retry").hidden);
+});
+
 test("a failed close keeps recovery visible and does not admit another tab", async () => {
   const page = await open("close");
   page.fire("runepanic");
