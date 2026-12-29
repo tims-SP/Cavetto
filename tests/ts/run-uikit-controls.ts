@@ -42,6 +42,35 @@ test("Select uses the current label once for an unnamed trigger", () => {
   assert.equal(trigger.attrs.description, undefined);
 });
 
+test("Select keeps blank values selectable and a blank label has a live name", () => {
+  const changes: string[] = [];
+  const second = { value: "Left", label: "  " };
+  const view = render("Select", {
+    id: "pick", options: ["", second], onChange: (value: string) => changes.push(value),
+  });
+  const trigger = view.node("pick-trigger");
+  view.click("pick-trigger");
+  const empty = view.node("pick-option-");
+  assert.equal(empty.attrs.name, "Option 1 of 2");
+  assert.equal(view.node("pick-option-Left").attrs.name, "Left");
+  view.update({ options: [second, "", "Other"] });
+  assert.equal(view.node("pick-option-"), empty);
+  assert.equal(empty.attrs.name, "Option 2 of 3");
+  view.click("pick-option-");
+  assert.equal(trigger.attrs.name, "Option 2 of 3");
+  view.update({ name: "Alignment", options: ["", second] });
+  assert.equal(trigger.attrs.name, "Alignment");
+  assert.equal(trigger.attrs.description, "Option 1 of 2");
+  view.click("pick-trigger");
+  assert.equal(view.node("pick-option-").attrs.selected, true);
+  view.click("pick-option-Left");
+  assert.equal(trigger.attrs.description, "Left");
+  view.update({ name: "  " });
+  assert.equal(trigger.attrs.name, "Left");
+  assert.equal(trigger.attrs.description, undefined);
+  assert.deepEqual(changes, ["", "Left"]);
+});
+
 test("Tabs preserves a live target and reads the latest disabled state", () => {
   const changes: string[] = [];
   const first = { value: "a", label: "First" };
@@ -97,6 +126,25 @@ test("BottomTabBar ignores the active tab and keeps identity across badge change
 });
 
 for (const control of ["RadioGroup", "NativeSelect", "ToggleGroup"]) {
+  test(control + " labels unnamed choices without changing their values", () => {
+    const options = control === "ToggleGroup" ? "items" : "options";
+    const empty = { value: "", label: "" };
+    const second = { value: "Right", label: " " };
+    const changes: string[] = [];
+    const view = render(control, {
+      id: "dir", [options]: [empty, second], onValueChange: (value: string) => changes.push(value),
+    });
+    const first = view.node("dir-");
+    assert.equal(first.attrs.name, "Option 1 of 2");
+    assert.equal(view.node("dir-Right").attrs.name, "Right");
+    view.click("dir-");
+    view.update({ [options]: [second, empty] });
+    assert.equal(first.attrs.name, "Option 2 of 2");
+    assert.equal(first.attrs.checked, true);
+    view.click("dir-");
+    assert.deepEqual(changes, [""]);
+  });
+
   test(control + " reuses the radio for its value across option updates", () => {
     const options = control === "ToggleGroup" ? "items" : "options";
     const changes: string[] = [];
@@ -179,6 +227,24 @@ test("InputGroup follows the requested theme and defaults to a dark border", () 
 });
 
 for (const control of ["DropdownMenu", "ContextMenu"]) {
+  test(control + " closes the original owner if a selection immediately replaces the menu", () => {
+    const calls: string[] = [];
+    const menu = render(control, {
+      id: "menu", open: true, onOpenChange: (open: boolean) => calls.push("old " + open),
+      items: [{ id: "pick", label: "First", onSelect() {
+        calls.push("first");
+        menu.update({
+          onOpenChange: (open: boolean) => calls.push("new " + open),
+          items: [{ id: "pick", label: "Second", onSelect: () => calls.push("second") }],
+        });
+      } }],
+    });
+    menu.click("pick");
+    assert.deepEqual(calls, ["first", "old false"]);
+    menu.click("pick");
+    assert.deepEqual(calls, ["first", "old false", "second", "new false"]);
+  });
+
   test(control + " exposes options only inside a listbox", () => {
     const events: (string | boolean)[] = [];
     const menu = render(control, {

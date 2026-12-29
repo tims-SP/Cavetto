@@ -108,6 +108,33 @@ function doubleClick(view, publicId) {
   const event = { eventType: "click", phase: "target", publicId, targetNodeId };
   assert(view.dispatchEvents([{ ...event, sequence: 1 }, { ...event, sequence: 2 }]));
 }
+for (const change of ["disabled", "loading", "clear", "rebind", "retain"]) {
+  const calls = [];
+  const view = render("Button", {
+    id: "save", label: "Save", onClick() {
+      calls.push("save");
+      if (change === "clear") view.queueUpdate({ onClick: undefined });
+      if (change === "rebind") view.queueUpdate({ onClick: () => calls.push("new") });
+      if (change === "disabled" || change === "loading") view.queueUpdate({ [change]: true });
+    },
+  });
+  doubleClick(view, "save");
+  const expected = change === "retain" ? ["save", "save"] : change === "rebind" ? ["save", "new"] : ["save"];
+  assert.deepEqual(calls, expected, change);
+}
+{
+  const calls = [];
+  const view = render("Button", {
+    id: "save", label: "Save", onClick: () => calls.push("save"),
+    onFocus: () => view.queueUpdate({ disabled: true }),
+  });
+  const event = { phase: "target", publicId: "save", targetNodeId: view.node("save").id };
+  view.dispatchEvents([{ ...event, eventType: "focus", sequence: 1 }, { ...event, eventType: "click", sequence: 2 }]);
+  assert.deepEqual(calls, []);
+  view.update({ disabled: false });
+  view.click("save");
+  assert.deepEqual(calls, ["save"]);
+}
 for (const component of ["Checkbox", "Switch"]) {
   const changes = [];
   const onCheckedChange = checked => changes.push(checked);
@@ -484,6 +511,23 @@ console.log("UI_KIT_CHOICE_BATCH_OK");
   key("enter");
   assert.deepEqual(selected(), []);
   assert.deepEqual(calls, ["a", "other", "b", "a", "a"]);
+}
+{
+  const blank = { label: "" }, spaces = { label: "  " }, other = { label: "Two words" };
+  const view = render("Command", { id: "cmd", items: [blank, spaces, other] });
+  const input = view.node("cmd-input");
+  const options = () => view.node("cmd-list").children.filter(row => row.attrs?.role === "option");
+  const [first, second] = options();
+  assert.equal(first.attrs.name, "1 of 3");
+  view.dispatch("cmd-input", "command", { key: "down" });
+  assert.equal(second.attrs.name, "2 of 3");
+  assert.equal(input.attrs.description, second.attrs.name);
+  view.update({ items: [spaces, other, blank] });
+  assert.equal(second.attrs.name, "1 of 3");
+  assert.equal(input.attrs.description, second.attrs.name);
+  view.dispatch("cmd-input", "input", { value: " " });
+  assert.equal(options()[0].attrs.name, "1 of 2");
+  assert.equal(options()[1].attrs.name, "Two words");
 }
 // The first activation of a host double-click can remove just this occurrence.
 for (const change of ["remove", "reorder", "retain"]) {

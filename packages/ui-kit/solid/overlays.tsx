@@ -199,8 +199,10 @@ export function DropdownMenu(props: DropdownMenuProps) {
               function select() {
                 const option = current();
                 if (!option || option.disabled) return;
+                // Selection can synchronously replace the menu owner.
+                const onOpenChange = props.onOpenChange;
                 option.onSelect?.();
-                props.onOpenChange?.(false);
+                onOpenChange?.(false);
               }
               return <Button
                 id={item().id}

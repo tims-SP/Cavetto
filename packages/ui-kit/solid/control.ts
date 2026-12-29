@@ -5,6 +5,11 @@ export function hasContent(value: unknown) {
   return value === 0 || Boolean(value);
 }
 
+/** Preserve the visible label and give an unnamed choice a usable alternative. */
+export function choiceName(label: string, value: string, index: number, count: number) {
+  return label.trim() ? label : value.trim() || `Option ${index + 1} of ${count}`;
+}
+
 // A previous event in this host batch may have changed or unmounted the control.
 export function liveChoice<T>(read: () => T) {
   let mounted = true;

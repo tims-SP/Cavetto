@@ -3,7 +3,7 @@ import { resolveButtonRecipe, resolveCardRecipe, resolveTheme, themes, scales } 
 import type { ButtonSize, ButtonVariant } from "../tokens.js";
 import { emitMotion } from "../../../shared/scene.js";
 import type { SceneNode } from "../../../shared/scene.js";
-import type { ControlProps } from "./control";
+import { liveChoice, type ControlProps } from "./control";
 
 interface BaseProps { id?: string | undefined; children?: unknown; }
 interface ButtonProps extends BaseProps, ControlProps {
@@ -40,6 +40,7 @@ export function Button(props: ButtonProps) {
   const recipe = createMemo(() =>
     resolveButtonRecipe({ variant: props.variant, size: props.size, theme: props.theme })
   );
+  const currentClick = liveChoice(() => props.disabled || props.loading ? undefined : props.onClick);
   return (
     <button
       id={props.id}
@@ -70,7 +71,7 @@ export function Button(props: ButtonProps) {
       radius={recipe().radius}
       stateRecipes={recipe().stateRecipes}
       onContextMenu={props.disabled || props.loading ? undefined : props.onContextMenu}
-      onClick={(ev: unknown) => !props.disabled && !props.loading && props.onClick?.(ev)}
+      onClick={(ev: unknown) => currentClick()?.(ev)}
     >
       {props.loading && props.loadingLabel ? props.loadingLabel : props.children ?? props.label ?? "Button"}
     </button>

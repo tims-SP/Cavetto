@@ -1,7 +1,7 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { resolveTheme, scales } from "../tokens.js";
 import { Button } from "./base.jsx";
-import { hasContent, liveChoice, type ControlProps } from "./control";
+import { choiceName, hasContent, liveChoice, type ControlProps } from "./control";
 
 interface BaseProps { id?: string | undefined; children?: unknown; }
 interface LabelProps extends BaseProps { text?: unknown; selectable?: boolean | undefined; }
@@ -207,15 +207,17 @@ export function Switch(props: CheckProps) {
 function Choices(props: RadioGroupProps) {
   const [local, setLocal] = createSignal<string>();
   const value = () => props.value ?? local();
+  const options = () => props.options ?? [];
   return (
-    <For each={props.options ?? []} keyed={option => option.value}>
-      {option => {
+    <For each={options()} keyed={option => option.value}>
+      {(option, index) => {
         const current = liveChoice(option);
         const selected = () => value() === option().value;
         const disabled = () => props.disabled || option().disabled || (props.value !== undefined && !props.onValueChange);
         return (
           <Button id={props.id ? `${props.id}-${option().value}` : undefined}
-            theme={props.theme} role="radio" name={option().label} size="sm"
+            theme={props.theme} role="radio" size="sm"
+            name={choiceName(option().label, option().value, index(), options().length)}
             checked={selected()} selected={selected()}
             disabled={disabled()}
             variant={selected() ? "default" : "secondary"}
