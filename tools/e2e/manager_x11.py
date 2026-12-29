@@ -330,17 +330,25 @@ def matches_digest(row, expected, env, *, wrapped=False):
         # then trim only blank margins. Tightly framed Shell text needs more zoom.
         ink = ImageOps.invert(line).getbbox()
         if ink and 2 * (ink[3] - ink[1]) < line.height:
-            views = [(line, 2), (line.crop(ink), 3), (line, 3), (line, 4)]
+            views = [(line, 2), (line.crop(ink), 3), (line, 3), (line, 4), (None, 3)]
         else:
             views = [(line, 3), (line, 4), (line, 2)]
     # Binarizing before enlargement can separate narrow neighboring digits.
     binary = line.point(lambda value: 255 if value > 141 else 0)
     for source, scale in (*views, (binary, 2), (binary, 3)):
+        strict = source is None
+        if strict:
+            source = ImageOps.invert(ImageOps.autocontrast(row.convert("L")))
         enlarged = source.resize((source.width * scale, source.height * scale), Image.Resampling.LANCZOS)
+        whitelist = "0123456789abcdef" if strict else "0123456789abcdefILOilo|GS"
         result = ocr(enlarged, env, 6 if wrapped else 7,
-                     options=("-c", "tessedit_char_whitelist=0123456789abcdefILOilo|GS"))
+                     options=("-c", "tessedit_char_whitelist=" + whitelist))
         # The reference must not select among conflicting full readings.
-        value = digits(result)
+        if strict:
+            lines = [line for line in result.splitlines() if line.strip()]
+            value = "".join(lines[0].split()) if len(lines) == 1 else ""
+        else:
+            value = digits(result)
         if re.fullmatch("[0-9a-f]{64}", value):
             return value == expected
     return False
