@@ -4,6 +4,7 @@ import test from "node:test";
 import {setImmediate} from "node:timers/promises";
 import vm from "node:vm";
 import {open} from "./web-application.mjs";
+import {workerWasm} from "./web-worker-fixture.mjs";
 import * as storage from "../../platforms/web/site/app-storage.js";
 
 // Exercise the signed-app dialog and the site's actual Worker bindings.
@@ -91,6 +92,31 @@ async function trialView(initializing, {
 }
 
 export function siteWorkerTests() {
+  test("Reader preserves field markers and trims the same whitespace as native exports", async () => {
+    // Atom content and href after the shared parser, before export and pagination.
+    const story = {id:"a", title:"Tea", link:"https://example.org/", text:"茶".repeat(320)};
+    const other = {...story, id:"b", text:"\ufeff" + story.text};
+    let result;
+    const self = {postMessage(value) { result = structuredClone(value); }};
+    const context = vm.createContext({self, WebAssembly, TextEncoder, crypto});
+    const url = new URL("../../platforms/web/site/reader.js", import.meta.url);
+    const worker = new vm.SourceTextModule(await readFile(url, "utf8"), {context});
+    await worker.link(() => new vm.SyntheticModule(["default", "parse_local_feed"], function() {
+      this.setExport("default", () => {});
+      this.setExport("parse_local_feed", () => JSON.stringify([story, other]));
+    }, {context}));
+    await worker.evaluate();
+    const data = {module:new WebAssembly.Module(workerWasm()), text:"feed"};
+    await self.onmessage({data});
+    assert.equal(result?.length, 2);
+    assert.equal(result[1].text, "Tea\nhttps://example.org/\n\n" + other.text + "\n");
+    assert.deepEqual(result[1].reader.pages, [other.text.slice(0, 320), "茶"]);
+    other.link = "\u0085" + story.link + "\u0085";
+    other.text = "\u0085" + story.text + "\u0085";
+    await self.onmessage({data});
+    assert.equal(result, null, "matching exports are still duplicates despite different feed IDs");
+  });
+
   test("page handoff waits for an installed app's pending private write", async () => {
     const page = await open();
     page.frame();

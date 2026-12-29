@@ -3,6 +3,17 @@
 // or cancelled selection.
 import init, * as host from "./pkg/cavetto_rune_web_host.js";
 
+// Match Rust str::trim in Foundation exports. JS trim drops U+FEFF at field
+// edges and leaves U+0085, changing article identity and page offsets.
+/** @param {string} value */
+function trimField(value) {
+  const space = /\p{White_Space}/u;
+  let start = 0, end = value.length;
+  while (start < end && space.test(value.charAt(start))) start++;
+  while (end > start && space.test(value.charAt(end - 1))) end--;
+  return value.slice(start, end);
+}
+
 /** @param {MessageEvent<{module:WebAssembly.Module,text?:string,mode?:string,catalog?:unknown,name?:string,bytes?:Uint8Array}>} event */
 self.onmessage = async ({data}) => {
   try {
@@ -28,8 +39,8 @@ self.onmessage = async ({data}) => {
     const ids = new Set();
     for (const story of stories) {
       const {title} = story;
-      const link = story.link.trim();
-      const body = story.text.trim();
+      const link = trimField(story.link);
+      const body = trimField(story.text);
       const text = title + "\n" + (link ? link + "\n" : "") + "\n" + body + "\n";
       const bytes = encoder.encode(text);
       if (bytes.byteLength > (256 << 10)) throw new Error("Article too large");
