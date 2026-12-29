@@ -84,6 +84,8 @@ Files folder filters combine with the query. In the Dev CLI, `act excerpt-search
 
 After a verified copy, open **Images**, **Books** or **Video**. The matching app suggests the file as **Latest from Files** only if its own scan lists the exact relative path and it is still a candidate. A manual choice stays selected while available. **Use latest** switches the candidate without adding it. A new file selection clears the previous suggestion, even if cancelled or rejected. Suggestions are local to the running workspace. No selection, library entry or playback is committed by the suggestion.
 
+For an SRT or WebVTT file on Linux or Web, check the subtitle section for the current video. If **Latest from Files** differs from **File to load**, choose **Use latest** to select it. Check the filename, then choose **Load subtitles** or **Replace subtitles**.
+
 An Agent can compare the names of `book-candidate` and `book-origin` using Dev CLI `query --id`. When a manual choice takes priority, activate `book-latest` to return to the suggested file, verify its exact path, then activate `book-import` to add it. For Images and Video use the `image-` and `video-` prefixes. Opening the system chooser still requires a direct user action.
 
 1. Check the candidate path. When several files are available, use **Browse files** to search by name or folder, or step through them with **Previous file** and **Next file**. Selecting a result changes only the candidate. **Cancel** keeps the previous choice. Choose **Import image**, **Import book** or **Add video**. A file already listed under that name is omitted from the candidates.

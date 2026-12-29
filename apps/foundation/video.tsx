@@ -1,7 +1,7 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
 import { createEffect, createMemo, createSignal, flush, mapArray, Show } from "solid-js";
 import { start, Heading, Action, theme } from "./app.tsx";
-import { Input } from "../../packages/ui-kit/solid/index.js";
+import { Button, Input } from "../../packages/ui-kit/solid/index.js";
 import { WorkList } from "./work-list.tsx";
 import { MediaFeedback, MediaImport, RemoveItem } from "./media-workspace.tsx";
 import { createCursor, createImportCursor, createRemoval } from "./media-selection.ts";
@@ -336,6 +336,16 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
               }
               const path = createMemo(candidateFile);
               const loaded = createMemo(() => !!state().subtitle_loaded);
+              const latest = createMemo(() => {
+                const file = state().recentImport;
+                return file && state().subtitle_files?.includes(file) ? file : undefined;
+              });
+              // A newer manual choice or a restored track retires a held suggestion.
+              const latestTarget = createMemo(() => {
+                const file = latest(), candidate = path();
+                return file && file !== candidate
+                  ? { file, candidate, chosen: target.path(), loaded: loaded() } : undefined;
+              });
               // Replacing a restored track needs a new press, even for the same path.
               const loadTarget = createMemo(() => {
                 const file = path();
@@ -378,7 +388,20 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
                       {candidateFile() ? "File to load · " + candidateFile() : "Choose a replacement file."}
                     </label>
                   </Show>
-                  <Show when={captions.count() === 1 && !candidateFile() && captions.item()} keyed>
+                  <Show when={latest()} keyed>{file => (
+                    <row gap={6} align="center" flexWrap={true}>
+                      <label id="video-subtitle-latest" minWidth={0} flexShrink={1} color={theme().muted} fontSize={14}>
+                        {path() === file ? "Latest from Files" : "Latest from Files · " + file}
+                      </label>
+                      <Show when={latestTarget()} keyed>{choice => (
+                        <Button id="video-subtitle-use-latest" size="sm" variant="outline" theme={theme().name}
+                          name="Use latest subtitle from Files" label="Use latest" onClick={() => {
+                            if (latestTarget() === choice) pick(choice.file);
+                          }} />
+                      )}</Show>
+                    </row>
+                  )}</Show>
+                  <Show when={!latest() && captions.count() === 1 && !candidateFile() && captions.item()} keyed>
                     {file => <Action id="caption-pick-0" quiet onClick={() => pick(file)}>{file}</Action>}
                   </Show>
                   <Show when={captions.count() > 1}>
