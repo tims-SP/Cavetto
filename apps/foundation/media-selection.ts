@@ -4,6 +4,7 @@ import { createMemo, createSignal, flush, type Accessor } from "solid-js";
 interface Cursor<T> {
   item: Accessor<T | undefined>;
   count: Accessor<number>;
+  neighbor: (step: -1 | 1) => T | undefined;
   move: (step: -1 | 1) => T | undefined;
   follow: () => void;
   pin: (target?: T) => void;
@@ -26,6 +27,10 @@ export function createCursor<T>(
     return chosen < 0 ? Math.max(0, find(preferred())) : chosen;
   });
   const item = () => list()[index()];
+  function neighbor(step: -1 | 1) {
+    const items = list();
+    return items.length ? items[(index() + step + items.length) % items.length] : undefined;
+  }
   function focus(target: T | undefined) {
     setHighlight(target === undefined ? undefined : key(target));
     onFocus?.(target);
@@ -33,9 +38,9 @@ export function createCursor<T>(
   return {
     item,
     count: () => list().length,
+    neighbor,
     move(step) {
-      const items = list();
-      const next = items.length ? items[(index() + step + items.length) % items.length] : undefined;
+      const next = neighbor(step);
       focus(next);
       return next;
     },

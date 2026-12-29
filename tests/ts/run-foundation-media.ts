@@ -664,9 +664,21 @@ async function verifyHomeSearch() {
     });
     await refresh(paths[3]!);
     suggested.rendered("Latest from Files");
+    const previous = suggested.handle(id + "-file-prev");
+    const next = suggested.handle(id + "-file-next");
     await suggested.click(id + "-import", { action: name + "_import", path: paths[3] });
+
+    // The current path stays visible, but both neighbors have changed.
+    await suggested.load({ [collection]: [], available: [paths[0], paths[3], paths[1]], recentImport: paths[3] });
+    await suggested.click(id + "-file-next", null, next);
+    await suggested.click(id + "-import", { action: name + "_import", path: paths[3] });
+    await suggested.click(id + "-file-prev", null, previous);
+    await suggested.click(id + "-import", { action: name + "_import", path: paths[3] });
+    await refresh(paths[3]!);
     await suggested.click(id + "-file-prev");
+    const latest = suggested.handle(id + "-latest");
     await refresh(paths[4]!);
+    await suggested.click(id + "-latest", null, latest);
     await suggested.click(id + "-import", { action: name + "_import", path: paths[2] });
     await suggested.click(id + "-latest");
     await suggested.click(id + "-import", { action: name + "_import", path: paths[4] });

@@ -30,6 +30,26 @@ export function MediaImport(props: ImportProps) {
   const hint = () => props.available
     ? "All available " + props.id + "s " + (props.id === "video" ? "added." : "imported.")
     : "Open Files to add " + props.id + "s to your library.";
+  function FileStep(options: { step: -1 | 0 | 1; id: string; label: string }) {
+    // The provider can replace a neighbor or the latest suggestion without changing the displayed file.
+    const target = createMemo(() => {
+      const current = props.candidates.item();
+      if (browse() || !current) return;
+      const next = options.step === 0 ? props.candidates.recent() : props.candidates.neighbor(options.step);
+      return next && next !== current ? JSON.stringify([current, next]) : undefined;
+    });
+    function chooseFile(key: string) {
+      flush();
+      if (target() !== key) return;
+      if (options.step === 0) props.candidates.follow();
+      else props.candidates.move(options.step);
+    }
+    return (
+      <Show when={target()} keyed>
+        {key => <Action id={props.id + options.id} compact quiet onClick={() => chooseFile(key)}>{options.label}</Action>}
+      </Show>
+    );
+  }
   function importFile(path: string) {
     flush();
     if (!browse() && props.candidates.item() === path) props.onImport?.();
@@ -53,9 +73,7 @@ export function MediaImport(props: ImportProps) {
             {props.candidates.item() ?? hint()}
           </label>
         </column>
-        <Show when={!browse() && props.candidates.recent() && !latest()}>
-          <Action id={props.id + "-latest"} compact quiet onClick={() => props.candidates.follow()}>Use latest</Action>
-        </Show>
+        <FileStep step={0} id="-latest" label="Use latest" />
         <Show when={!browse() && exports().length}>
           <Action id={props.id + "-exports"} compact quiet onClick={() => setBrowse("exports")}>
             {props.id === "book" ? "Saved articles & excerpts" : "Exported images"}
@@ -66,10 +84,8 @@ export function MediaImport(props: ImportProps) {
             {browse() ? "Cancel" : "Browse files"}
           </Action>
         </Show>
-        <Show when={!browse() && props.candidates.count() > 1}>
-          <Action id={props.id + "-file-prev"} compact quiet onClick={() => props.candidates.move(-1)}>Previous file</Action>
-          <Action id={props.id + "-file-next"} compact quiet onClick={() => props.candidates.move(1)}>Next file</Action>
-        </Show>
+        <FileStep step={-1} id="-file-prev" label="Previous file" />
+        <FileStep step={1} id="-file-next" label="Next file" />
         <Show when={!browse() && props.candidates.item()} keyed>
           {path => (
             <Action id={props.id + "-import"} primary disabled={!props.onImport}
