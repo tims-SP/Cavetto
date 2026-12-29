@@ -288,8 +288,14 @@ class ImplementationTests(TestCase):
         first = update('app/other.ts',caller)
         self.assertEqual(list(dev.context(dev.plan('caller',first,[],since=self.rev))),['list'])
         second = update('app/other.ts',caller+'// unrelated\n')
-        with self.assertRaisesRegex(Halt,'no changed'):
-            dev.plan('skip',second,[],since=first)
+        with patch.object(dev,'CALLERS',{'list':(('app/other.ts','function read('),
+                                                ('app/current.ts','const current ='))}):
+            with patch.object(dev,'read_blobs',wraps=dev.read_blobs) as read:
+                with self.assertRaisesRegex(Halt,'no changed'):
+                    dev.plan('skip',second,[],since=first)
+                self.assertEqual([set(c.args[0]) for c in read.call_args_list], [{'app/other.ts'}]*2)
+            full = dev.caller_text(second,['list'])
+            self.assertEqual(set(full), {'app/other.ts','app/current.ts'})
         linked = update('docs/specs/input.md','[选择](../../app/current.ts#Current)\n')
         self.assertEqual(list(dev.context(dev.plan('spec',linked,[],since=second))),['keep'])
         changed = update('docs/specs/input.md','[更新选择](../../app/current.ts#Current)\n')

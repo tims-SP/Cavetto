@@ -106,7 +106,8 @@ def changed(groups, revision, rows, since):
     before = linked_contracts(since, groups) if specs else {}
     after = linked_contracts(revision, groups) if specs else {}
     neighbors = {k: g for k, g in groups.items() if any(p in paths for p, _ in CALLERS.get(k, ()))}
-    left, right = caller_text(since, neighbors), caller_text(revision, neighbors)
+    left = caller_text(since, neighbors, changed_paths=paths)
+    right = caller_text(revision, neighbors, changed_paths=paths)
 
     def affected(key, group):
         topic, _, files = group
@@ -203,9 +204,11 @@ def linked_contracts(revision, groups):
     return lines
 
 
-def caller_text(revision, groups):
+def caller_text(revision, groups, *, changed_paths=None):
     """Read only registered, regular blobs. Never follow a symlink or use a dirty neighbor."""
     paths = set(source_paths({path for key in groups for path, _ in CALLERS.get(key, ())}))
+    if changed_paths is not None:
+        paths.intersection_update(changed_paths)
     if not paths:
         return {}
     records = git(N, '--literal-pathspecs', 'ls-tree', revision, '--', *sorted(paths))
