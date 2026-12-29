@@ -486,7 +486,9 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
                 <Show when={state().excerpt?.id === item()?.id} fallback={
                   <Action id="board-excerpt-read" onClick={() => readExcerpt(key, "first")}>Read excerpt</Action>
                 }>
-                  <label id="board-excerpt-text" width="full" color={theme().ink}>{state().excerpt?.text}</label>
+                  <Show when={JSON.stringify([state().excerpt?.id, state().excerpt?.offset, state().excerpt?.next, state().excerpt?.total, state().excerpt?.text])} keyed>{_excerpt => (
+                    <label id="board-excerpt-text" width="full" color={theme().ink} selectable>{state().excerpt?.text}</label>
+                  )}</Show>
                   <Show when={(state().excerpt?.offset ?? 0) > 0 || (state().excerpt?.next ?? 0) < (state().excerpt?.total ?? 0)}>
                     <label id="board-excerpt-range" color={theme().muted}>Showing part of the saved excerpt. Continue to read the complete text.</label>
                   </Show>

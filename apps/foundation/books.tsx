@@ -683,7 +683,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
             </column>
             <panel width="full" padding={8} radius={6}
               background={currentAnnotation()?.highlight ? colors().highlight : colors().background}>
-              <label id="book-passage" width="full" fontSize={appearance().size} color={colors().ink}>{state().current?.text || ""}</label>
+              <label id="book-passage" width="full" selectable fontSize={appearance().size} color={colors().ink}>{state().current?.text || ""}</label>
             </panel>
             <Show when={!saved()}>
               <label id="book-view-temporary" role="status" fontSize={14} color={theme().muted}>
@@ -718,9 +718,9 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
                 </column>
               )}</Show>
               <Show when={noteError()}><label id="book-note-error" role="status" color={theme().bad}>{noteError()}</label></Show>
-              <Show when={currentAnnotation()?.note}>
-                <label id="book-note" color={theme().ink}>{currentAnnotation()?.note}</label>
-              </Show>
+              <Show when={currentAnnotation()?.note} keyed>{note => (
+                <label id="book-note" color={theme().ink} selectable>{note}</label>
+              )}</Show>
               <Show when={editor()?.session} keyed>{session => (
                 <column gap={8}>
                   <Input id="book-note-draft" name="Note for this passage" theme={theme().name}
@@ -835,7 +835,9 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
                     Source unavailable. You can still export this excerpt.
                   </label>
                 </Show>
-                <label id="book-excerpt-text" width="full" color={theme().ink}>{selectedNote()?.text}</label>
+                <Show when={JSON.stringify([state().current?.id, selectedNote()?.key, selectedNote()?.title, selectedNote()?.chapter])} keyed>{_source => (
+                  <label id="book-excerpt-text" width="full" color={theme().ink} selectable>{selectedNote()?.text}</label>
+                )}</Show>
                 <row flexWrap={true} gap={6}>
                   <Show when={excerptCount() > 1}>
                     <Action id="book-excerpt-prev" compact onClick={() => moveNote(-1)}>Previous excerpt</Action>
