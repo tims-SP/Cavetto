@@ -171,9 +171,16 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     return found && current && found.id === current.id && found.revision === current.revision &&
       found.query === searchText(query()).trim() ? found : undefined;
   };
-  function findText() {
+  const searching = () => {
+    const scan = currentSearch();
+    return !!scan && !scan.complete && !scan.error;
+  };
+  function findText(page: string, submitted?: string) {
+    flush();
     const current = state().current;
-    if (!current) return;
+    if (!current || pageKey() !== page || searching()) return;
+    // Rune submits the editor text on Enter. Never search a newer draft on its behalf.
+    if (submitted !== undefined && (!submitted.trim() || submitted !== query())) return;
     try {
       const scan = beginBookSearch(current.id, current.revision, ++searchToken, query());
       setSearch(scan);
@@ -589,10 +596,11 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
             </row>
             <column gap={8} minWidth={0}>
               <Input id="book-text-search" name="Search whole book" theme={theme().name}
-                placeholder="Search whole book" value={query()} onInput={changeQuery} />
+                placeholder="Type and press Enter" value={query()} onInput={changeQuery}
+                onChange={value => findText(page, value)} />
               <row gap={8} flexWrap={true}>
-                <Action id="book-find-text" onClick={findText}>Search whole book</Action>
-                <Show when={currentSearch() && !currentSearch()?.complete && !currentSearch()?.error}>
+                <Action id="book-find-text" disabled={searching()} onClick={() => findText(page)}>Search whole book</Action>
+                <Show when={searching()}>
                   <Action id="book-search-cancel" quiet onClick={() => changeQuery(query())}>Cancel search</Action>
                 </Show>
                 <Show when={currentSearch()?.complete && currentSearch()?.matches.length}>
