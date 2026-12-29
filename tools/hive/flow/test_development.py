@@ -184,6 +184,28 @@ class ImplementationTests(TestCase):
             self.assertNotIn('x' * 100, job[2])
             self.assertEqual(job[-1], self.sources)
 
+    def test_caller_budget_shares_one_instruction_after_skips_and_keeps_per_file_labels(self):
+        data = {'oversize': 'x' * 36000, 'one': '首段', 'two': 'second'}
+        for path, text in data.items():
+            (self.repo / path).write_text(text)
+        self.git('add', *data)
+        self.git('commit', '-qm', 'multiple callers')
+        rev = self.git('rev-parse', 'HEAD')
+        refs = [(path, '') for path in data]
+        with patch.object(dev, 'CALLERS', {'list': refs}):
+            batch = dev.plan('references', rev, [])
+            report = {}
+            job = dev.context(batch, coverage=report)['list']
+            prompt = f"{dev.CONTRACT}\n基线 {batch.base} 候选 {rev}\n{dev.prompt(job)}"
+            row = report['list']
+            self.assertEqual(row['bytes_left'], 36000 - len(prompt.encode()))
+            self.assertEqual(row['callers_included'], 2)
+            self.assertEqual([e['path'] for e in row['skipped']], ['oversize'])
+            self.assertEqual(prompt.count('相邻生产代码摘录'), 1)
+            self.assertLess(prompt.index('相邻生产代码摘录'), prompt.index('只读 one'))
+            self.assertIn('只读 one\n首段\n只读 two\nsecond', prompt)
+            self.assertEqual(job[-1], self.sources)
+
     def test_incremental_units_are_frozen_and_never_inherit_previous_results(self):
         self.groups[:] = [('A','list','列表',('app/list.ts',)), ('A','keep','不变',('app/current.ts',))]
         path = self.repo/'app/list.ts'
