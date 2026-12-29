@@ -255,7 +255,9 @@ RENDERER = RUNE+'renderer.rs'
 MANAGER_MODEL = DESKTOP+'bin/cavetto/manager/model.rs'
 SLIDER_PROPS = (SCENE+'contract.rs', 'pub fn parse_slider_props(')
 LIVE_CHOICE = (UI+'control.ts', 'function liveChoice<')
-CONTROL_FOCUS = ((RUNE+'input.rs', 'fn focusable('), (RUNE+'input.rs', 'fn accessible('),
+LABEL_TEXT = (SCENE+'lib.rs', 'pub fn label_text(')
+LABEL_NAMES = (LABEL_TEXT, (SCENE+'lib.rs', 'pub fn accessible_name('))
+CONTROL_FOCUS = (*LABEL_NAMES, (RUNE+'input.rs', 'fn focusable('), (RUNE+'input.rs', 'fn accessible('),
                  (RUNE+'input.rs', 'fn focus_target('))
 HAS_CONTENT = (UI+'control.ts', 'function hasContent(')
 PRIVATE_WRITE = ((BUNDLED+'storage.rs', 'fn write_private('), (BUNDLED+'storage.rs', 'fn write_private_checked('))
@@ -437,9 +439,9 @@ CALLERS = {
     'paint.composite': ((RUNE+'renderer.rs', 'fn subtree_transform('), (VIEW, 'fn render_path(')),
     'paint.renderer': ((RUNE+'input.rs', 'fn interactive('), INPUT_PATH, (VIEW, 'fn view('),
                        (RUNE+'shared_proxy.rs', 'fn source_tree('), (RUNE+'shared_proxy.rs', 'fn project('),
-                       (SCENE+'text.rs', 'fn plain_text_children(')),
+                       (SCENE+'text.rs', 'fn plain_text_children('), LABEL_TEXT),
     'canvas.paint': ((RUNE+'motion.rs', 'fn apply_motion_overrides('),),
-    'text.inline': ((RUNE+'renderer.rs', 'fn element('), (RUNE+'input.rs', 'fn accessible(')),
+    'text.inline': ((RUNE+'renderer.rs', 'fn element('), (RUNE+'input.rs', 'fn accessible('), *LABEL_NAMES),
     'text.fields': (FOCUS, (RUNE+'input.rs', 'fn sync('), INPUT_PATH,
                     (FRAME, 'fn painted_input_scene('), (RUNE+'backend/inject.rs', 'fn target('),
                     (RUNE+'backend.rs', ('options.poll = Some(|view, _, tx| {', '});')),
