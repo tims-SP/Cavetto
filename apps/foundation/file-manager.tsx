@@ -207,7 +207,7 @@ start<FileState>({ files: [] }, (state, request) => {
   // that location and its return point, even if the text is unchanged.
   type Location = { exact: string; key?: string };
   type FileList = { epoch: string | undefined; files: readonly string[] };
-  type Results = { scope: Scope; category: Category; query: string; page: number; list: FileList };
+  type Results = { scope: Scope; category: Category; nameOnly: boolean; query: string; page: number; list: FileList };
   const [filter, setFilter] = createSignal<string | (Location & { from: Results })>("");
   const query = () => {
     const value = filter();
@@ -258,10 +258,16 @@ start<FileState>({ files: [] }, (state, request) => {
   }
   const showCategories = createMemo(() => category() !== "All" ||
     (state().files.length > 1 && state().files.some(file => exportCategory(file) !== undefined)));
-  const active = createMemo(() => Boolean(query()) || scope() !== "All" || category() !== "All");
+  const [nameOnly, setNameOnly] = createSignal(false);
+  const active = createMemo(() => Boolean(query()) || nameOnly() || scope() !== "All" || category() !== "All");
+  function toggleNameOnly() {
+    flush();
+    if (typeof filter() === "string") setNameOnly(value => !value);
+  }
   const clear = () => {
     setScope("All");
     setCategory("All");
+    setNameOnly(false);
     setFilter("");
   };
   const matches = createMemo(() => {
@@ -269,9 +275,10 @@ start<FileState>({ files: [] }, (state, request) => {
     const kind = category();
     const prefix = scopePrefix();
     const q = typeof value === "string" ? searchKey(value.trim()) : "";
+    const basename = typeof value === "string" && nameOnly() && !value.includes("/");
     return state().files.filter(file => file.startsWith(prefix) &&
       (kind === "All" || exportCategory(file) === kind) &&
-      (typeof value === "string" ? !q || searchKey(file).includes(q) : file === value.exact));
+      (typeof value === "string" ? !q || searchKey(basename ? file.slice(file.lastIndexOf("/") + 1) : file).includes(q) : file === value.exact));
   });
   const previewRows = createMemo(() => {
     const frame = state();
@@ -292,7 +299,7 @@ start<FileState>({ files: [] }, (state, request) => {
       (a.epoch || (a.files.length === b.files.length && a.files.every((file, i) => file === b.files[i])))),
   });
   const previewQuery = createMemo(() => ({
-    list: fileList(), scope: scope(), filter: filter(), category: category(),
+    list: fileList(), scope: scope(), filter: filter(), category: category(), nameOnly: nameOnly(),
   }));
   const previewPageCount = createMemo(() => Math.ceil(previewRows().length / previewPageSize));
   type PreviewPage = { query: ReturnType<typeof previewQuery>; page: number; count: number };
@@ -317,7 +324,7 @@ start<FileState>({ files: [] }, (state, request) => {
     const { list, scope, category, filter: current } = binding.query;
     if (!list || previewBinding() !== binding) return;
     const from = typeof current === "string"
-      ? { scope, category, query: current, page: binding.page, list }
+      ? { scope, category, nameOnly: binding.query.nameOnly, query: current, page: binding.page, list }
       : current.from;
     if (from.list !== list) return;
     setScope("All");
@@ -336,12 +343,13 @@ start<FileState>({ files: [] }, (state, request) => {
     const { from } = current;
     setScope(from.scope);
     setCategory(from.category);
+    setNameOnly(from.nameOnly);
     setFilter(from.query);
     if (!from.page) return;
     flush();
     const next = previewBinding();
     if (fileList() !== from.list || filter() !== from.query ||
-        scope() !== from.scope || category() !== from.category) return;
+        scope() !== from.scope || category() !== from.category || nameOnly() !== from.nameOnly) return;
     const page = Math.min(from.page, Math.max(0, next.count - 1));
     if (page !== next.page) setPreviewBinding({ ...next, page });
   }
@@ -659,6 +667,15 @@ start<FileState>({ files: [] }, (state, request) => {
             </Show>
             <Input id="file-search" name="Find files" theme={theme().name} placeholder="Filter by name"
               value={query()} onInput={value => setFilter(value)} />
+            <Show when={typeof filter() === "string"}>
+              <row flexWrap={true} gap={6}>
+                <Action compact id="file-search-name-only" primary={nameOnly()}
+                  onClick={toggleNameOnly}>File name only</Action>
+                <Show when={nameOnly() && query().includes("/")}>
+                  <label color={theme().muted} fontSize={13}>Matching the relative path</label>
+                </Show>
+              </row>
+            </Show>
             <Show when={active()}>
               <FilterSummary id="file" count={matches().length} onClear={clear} />
             </Show>
