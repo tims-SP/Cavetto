@@ -1,6 +1,6 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md, docs/product/features/FTR-ECO-003-article-save.md
 import { createEffect, createMemo, createSignal, flush, For, onCleanup, Show, untrack } from "solid-js";
-import { Input } from "../../packages/ui-kit/solid/index.js";
+import { Button, Input } from "../../packages/ui-kit/solid/index.js";
 import { Action, searchKey, theme } from "./app.tsx";
 
 interface ListProps<T> {
@@ -221,6 +221,65 @@ export function WorkList<T>(props: ListProps<T>) {
         <WindowedRows />
       </Show>
     </column>
+  );
+}
+
+// Mount under the current reading position's key. The displayed number starts at one.
+export function ReadingJump(props: {
+  id: string;
+  unit: "Page" | "Passage";
+  count: number;
+  position: number;
+  disabled?: boolean;
+  onJump: (position: number) => void;
+  children?: unknown;
+}) {
+  const [open, setOpen] = createSignal(false);
+  function Panel() {
+    let mounted = true;
+    onCleanup(() => { mounted = false; });
+    const [draft, setDraft] = createSignal("");
+    const target = createMemo(() => {
+      const text = draft().trim();
+      const number = /^[0-9]+$/.test(text) ? Number(text) : 0;
+      if (Number.isSafeInteger(number) && number >= 1 && number <= props.count) return number - 1;
+    });
+    const invalid = () => !!draft() && target() === undefined;
+    function submit(text: string) {
+      flush();
+      const position = target();
+      if (!mounted || props.disabled || text !== draft() || position === undefined || position === props.position) return;
+      props.onJump(position);
+    }
+    const go = createMemo(() => {
+      const text = draft();
+      return () => submit(text);
+    });
+    return (
+      <column gap={6} minWidth={0} width="full">
+        <Input id={props.id + "-number"} name={props.unit + " number"} theme={theme().name}
+          placeholder={props.unit + " 1–" + props.count} disabled={props.disabled} invalid={invalid()}
+          value={draft()} onInput={setDraft} onChange={submit} />
+        <row gap={6} align="center" flexWrap={true}>
+          <Action id={props.id + "-go"} compact onClick={go()}
+            disabled={props.disabled || target() === undefined || target() === props.position}>Go</Action>
+          <Show when={invalid() || target() === props.position}>
+            <label role="status" fontSize={13} color={theme().muted}>
+              {invalid() ? "Enter a number from 1 to " + props.count : "Already here"}
+            </label>
+          </Show>
+        </row>
+        {props.children}
+      </column>
+    );
+  }
+  return (
+    <>
+      <Button id={props.id} theme={theme().name} size="sm" variant="outline" expanded={open()}
+        name={props.unit === "Page" ? "Go to page" : "Go to passage or bookmark"}
+        label="Go to…" disabled={props.disabled} onClick={() => setOpen(value => !value)} />
+      <Show when={open()}><Panel /></Show>
+    </>
   );
 }
 

@@ -1,7 +1,7 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
 import { createMemo, createSignal, flush, Show } from "solid-js";
 import { start, Heading, Action, theme } from "./app.tsx";
-import { ReadingSize, WorkList } from "./work-list.tsx";
+import { ReadingJump, ReadingSize, WorkList } from "./work-list.tsx";
 import { MediaFeedback, MediaImport, RecoveryStatus, RemoveItem } from "./media-workspace.tsx";
 import { mediaTitles } from "./media-titles.ts";
 import { createCursor, createImportCursor, createRemoval, publicMediaReceipt } from "./media-selection.ts";
@@ -313,7 +313,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
   const chapters = createMemo(() => chapterTargets(state().current));
   const pageKey = createMemo(() => {
     const page = state().current;
-    return page && JSON.stringify([page.id, page.revision, page.position, page.text, chapters()]);
+    return page && JSON.stringify([page.id, page.revision, page.position, page.passages, page.text, chapters()]);
   });
   // A local rejection supersedes the previous host result until the next
   // action updates the status or the reader leaves this passage.
@@ -339,6 +339,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     const marks = current?.bookmarks ?? [];
     const here = current?.position ?? 0;
     return {
+      marks,
       marked: marks.includes(here),
       previous: marks.findLast(mark => mark < here),
       next: marks.find(mark => mark > here),
@@ -402,6 +403,20 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     if (!current || position === undefined || position < 0 || position >= current.passages) return;
     removal().cancel();
     request("books_locate", {id:current.id, revision:current.revision, position});
+  }
+  const canLocate = createMemo(() => {
+    const current = state().current;
+    return !!current?.id && /^[0-9a-f]{64}$/.test(current.revision) &&
+      Number.isSafeInteger(current.passages) && current.passages > 1 &&
+      Number.isSafeInteger(current.position) && current.position >= 0 && current.position < current.passages &&
+      state().shelf.some(entry => entry.id === current.id && !entry.missingCopy &&
+        entry.context === current.revision && entry.passages === current.passages);
+  });
+  function locate(page: string, position: number, bookmarkIndex?: number) {
+    flush();
+    if (pageKey() !== page || !canLocate() || !Number.isSafeInteger(position) || position === state().current?.position) return;
+    if (bookmarkIndex !== undefined && bookmarks().marks[bookmarkIndex] !== position) return;
+    jump(position);
   }
   function turnPage(step: -1 | 1) {
     const current = state().current;
@@ -679,6 +694,16 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
               <Action id="book-excerpt" primary disabled={excerptFull()} onClick={saveExcerpt}>
                 {excerptFull() ? "Excerpt limit reached" : "Save excerpt"}
               </Action>
+              <Show when={canLocate()}>
+                <ReadingJump id="book-jump" unit="Passage" count={state().current?.passages ?? 0}
+                  position={state().current?.position ?? 0} onJump={position => locate(page, position)}>
+                  <Show when={bookmarks().marks.length}>
+                    <WorkList id="book-bookmarks" items={bookmarks().marks} selected={state().current?.position}
+                      itemKey={mark => String(mark)} title={mark => "Passage " + (mark + 1)}
+                      placeholder="Filter bookmarks" onPick={(mark, index) => locate(page, mark, index)} />
+                  </Show>
+                </ReadingJump>
+              </Show>
             </row>
             <Show when={chapters()}>
               <row flexWrap={true} gap={8}>

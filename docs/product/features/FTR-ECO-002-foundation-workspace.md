@@ -56,6 +56,8 @@ Books also exposes **Search whole book** for the current publication, including 
 
 To open an EPUB on the standalone site, use **Files → Import a file…** to copy the file into Home. Open **Books**, select that copy and choose **Import book**. Check the filename in the browser prompt and choose **Allow once**. Declining keeps the shelf unchanged. Only a verified Home copy is eligible. If an older copy lacks version information, import it again under a new name. After a successful import, reopen Books on the same site and browser profile to keep reading offline. The [packaged-site test](../../../tools/e2e/run-web-books-epub-site.py) runs the real decoder and checks both OPFS and IndexedDB.
 
+In a book with multiple passages, choose **Go to…** and enter a passage number starting at 1. Press Enter or choose **Go**. You can also filter your bookmarks and select a passage from the list.
+
 **Next chapter** and **Previous chapter** jump to the start of an adjacent chapter. **Chapter start** returns to the first passage of the current chapter. Books offers these controls where the open publication has multiple chapters with usable boundaries. Older single-section books retain their page and bookmark controls.
 
 Use **Smaller** and **Larger** to change the passage text size, from 14 to 28 px. Select **Page · System** to cycle through Paper, Night and the workspace colors. These preferences apply across books in the same installation. The [application](../../../apps/foundation/book-appearance.ts) interprets the settings independently of the shelf. If saving fails, check the displayed settings before retrying. An older host or unreadable preference document allows temporary changes and leaves the original data untouched.
