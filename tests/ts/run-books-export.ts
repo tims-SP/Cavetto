@@ -231,6 +231,32 @@ for (const mismatch of [false, null]) {
   assert.equal(reopened.message("drain"), null);
 }
 
+// A verified export and later page settings have independent outcomes.
+{
+  const changes: string[] = [];
+  const books = openBooks(batch => changes.push(batch));
+  const receipt = { status: "recovered", warning: "index_update_failed", sha256: "a".repeat(64),
+    file: "Documents/books/excerpt-aaaaaaaaaaaa.md", bytes: 120 };
+  const prior = JSON.stringify({ version: 1, size: 20, tone: "paper" });
+  const value = JSON.stringify({ version: 1, size: 22, tone: "paper" });
+  const load = (status: string, saved: string) => {
+    changes.length = 0;
+    books.message("state", { shelf: [a.shelf], current: a.current, receipt, status,
+      viewPreferences: { version: 1, value: saved } });
+    assert(changes.some(batch => batch.includes(status)), status);
+  };
+  load("Content verified. Original export unconfirmed.", prior);
+  assert(changes.some(batch => batch.includes("book-receipt")));
+  assert(!changes.some(batch => batch.includes("book-action-status")));
+  const change = { action: "store_view_preferences", expected: prior, value };
+  assert.deepEqual(books.click("book-larger"), change);
+  load("Could not confirm view settings. Check the current settings.", prior);
+  assert(changes.some(batch => batch.includes("book-action-status")));
+  assert.deepEqual(books.click("book-larger"), change);
+  load("View settings saved", value);
+  assert(changes.some(batch => batch.includes("22 px")));
+}
+
 const unit = "第一行\r\n第二行 e\u0301 🙂";
 const legacy = { ...first, title: '旧书 "原题" 🙂', chapter: "旧章", revision: "a".repeat(64),
   text: unit.repeat(Math.floor(512 * 1024 / Buffer.byteLength(unit)) + 1) };
