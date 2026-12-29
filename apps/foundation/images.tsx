@@ -159,7 +159,22 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     const group = groupItems();
     return name ? group.filter(entry => entry.collections?.includes(name)) : group;
   }
-  const visible = createMemo(() => collectionItems(collection()));
+  const tagNames = createMemo(() => [...new Set(collectionItems(collection())
+    .flatMap(entry => entry.tags).filter(value => value?.trim()))].sort());
+  const tagScope = createMemo(() => tagNames().length ? JSON.stringify([view(), collection()]) : undefined);
+  const [tag, setTag] = createSignal<string | undefined>(previous => {
+    const names = tagNames();
+    return previous && names.includes(previous) ? previous : undefined;
+  });
+  const [browseTags, setBrowseTags] = createSignal(() => {
+    tagScope();
+    return false;
+  });
+  function filteredItems(name?: string, value?: string) {
+    const items = collectionItems(name);
+    return value ? items.filter(entry => entry.tags.includes(value)) : items;
+  }
+  const visible = createMemo(() => filteredItems(collection(), tag()));
   const titles = createMemo(() => mediaTitles(visible()));
   const images = createCursor(visible, image => image.id, () => state().selected, "listed");
   const item = images.item;
@@ -241,7 +256,9 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     if (!added || receipt) return;
     setView("Images");
     setCollection(undefined);
+    setTag(undefined);
     setBrowseCollections(false);
+    setBrowseTags(false);
     images.follow();
   });
   function choose(entry: ImageItem, index: number) {
@@ -263,14 +280,21 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     const clear = index === undefined;
     if (clear ? collection() !== name : !browseCollections() || collectionNames()[index] !== name) return;
     const filter = clear ? undefined : name;
-    const items = collectionItems(filter);
+    const value = tag();
+    const keep = value && collectionItems(filter).some(entry => entry.tags.includes(value));
+    chooseFilters(filter, keep ? value : undefined);
+  }
+  function chooseFilters(name?: string, value?: string) {
+    const items = filteredItems(name, value);
     const target = items.find(entry => entry.id === displayedId())
       ?? items.find(entry => entry.id === state().selected) ?? items[0];
-    applyFilter(target, filter);
+    applyFilter(target, name, value);
   }
-  function applyFilter(target: ImageItem | undefined, name?: string) {
+  function applyFilter(target: ImageItem | undefined, name?: string, value?: string) {
     setCollection(name);
+    setTag(value);
     setBrowseCollections(false);
+    setBrowseTags(false);
     selectImage(target, !!target && target.id !== state().selected);
   }
   function move(step: -1 | 1) {
@@ -345,6 +369,49 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
           <WorkList id="image-collection-list" items={collectionNames()} selected={collection()}
             itemKey={name => name} title={name => name} placeholder="Find a collection" onPick={chooseCollection} />
         </Show>
+      </Show>
+      <Show when={tagScope()} keyed>
+        {scope => {
+          let mounted = true;
+          onCleanup(() => { mounted = false; });
+          function currentScope() {
+            flush();
+            return mounted && tagScope() === scope;
+          }
+          function chooseTag(value: string, index: number) {
+            if (currentScope() && browseTags() && tagNames()[index] === value) chooseFilters(collection(), value);
+          }
+          return <>
+            <row gap={6} flexWrap={true} align="center">
+              <Action id="image-filter-tags" compact onClick={() => {
+                if (currentScope()) setBrowseTags(value => !value);
+              }}>
+                {browseTags() ? "Close tag list" : "Filter by tag"}
+              </Action>
+              <Show when={tag()} keyed>{value => {
+                let active = true;
+                onCleanup(() => { active = false; });
+                function clearTag(all = false) {
+                  if (!currentScope() || !active || tag() !== value) return;
+                  if (all && (!collection() || !state().canOrganizeCollections)) return;
+                  chooseFilters(all ? undefined : collection());
+                }
+                return <>
+                  <label id="image-current-tag" color={theme().muted}>{value}</label>
+                  <Action id="image-filter-tag-clear" compact quiet onClick={() => clearTag()}>Clear tag</Action>
+                  <Show when={collection()}>
+                    <Action id="image-filters-clear" compact quiet onClick={() => clearTag(true)}>Clear collection and tag</Action>
+                  </Show>
+                </>;
+              }}</Show>
+            </row>
+            <Show when={browseTags()}>
+              <WorkList id="image-filter-tag-list" items={tagNames()} selected={tag()}
+                itemKey={value => value} title={value => value} placeholder="Find a tag"
+                onPick={chooseTag} />
+            </Show>
+          </>;
+        }}
       </Show>
       <MediaImport id="image" candidates={files} available={!!state().available?.length} onImport={importImage} />
       <panel height={1} width="full" background={theme().line} />
@@ -430,7 +497,7 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
             <Show when={state().canOrganizeCollections && item()?.id} keyed>
               {id => (
                 <ImageCollections names={item()?.collections ?? []} available={collectionNames()}
-                  removing={removal().pending()} context={JSON.stringify([view(), collection()])}
+                  removing={removal().pending()} context={JSON.stringify([view(), collection(), tag()])}
                   onDraft={() => keepDraft(id)}
                   change={(collection, member) => editTarget(id)
                     && request("images_collection", { id, collection, member })} />
