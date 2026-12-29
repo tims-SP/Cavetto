@@ -1,6 +1,7 @@
 """Production Web packaging rejects partial, linked and development inputs."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -80,6 +81,46 @@ class StaticWebTests(unittest.TestCase):
             self.skipTest("links unavailable")
         with self.assertRaisesRegex(ValueError, "invalid Web resource"):
             package_web.stage_application(self.root, self.apps, "shell")
+
+    def test_web_build_reads_the_exact_host_verifier_and_worker_targets(self):
+        # No actual compiler. Use distinct files at every possible target,
+        # including a stale preview in the checkout root.
+        for setting in (None, "", "custom build", str(self.root / "absolute")):
+            with self.subTest(setting=setting), patch.dict(os.environ, WASI_SDK_PATH="sdk"):
+                if setting is None:
+                    os.environ.pop("CARGO_TARGET_DIR", None)
+                else:
+                    os.environ["CARGO_TARGET_DIR"] = setting
+                target = self.root / (setting or "target")
+                worker = self.root / (setting or "crates/cavetto-spidermonkey/target")
+                stage = self.root / "stage"
+                stage.mkdir(exist_ok=True)
+                pkg = stage / "pkg"
+                pkg.mkdir(exist_ok=True)
+                verifier = "wasm32-wasip1/release/examples/web_verify_app.wasm"
+                engine = "wasm32-wasip1/debug/examples/web.wasm"
+                for path, data in ((self.root / engine, b"stale debug"), (self.root / verifier, b"stale"),
+                                   (target / verifier, b"verifier"), (worker / engine, b"worker")):
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(data)
+                with patch.object(package_web, "ROOT", self.root), patch.object(package_web.subprocess, "run") as run:
+                    package_web.build(pkg)
+                    self.assertEqual((pkg / "cavetto_spidermonkey.wasm").read_bytes(), b"worker")
+                    self.assertEqual((stage / "web_verify_app.wasm").read_bytes(), b"verifier")
+                    for call in run.call_args_list:
+                        command, = call.args
+                        env = call.kwargs["env"]
+                        if command[0] == "cargo":
+                            self.assertEqual(Path(env["CARGO_TARGET_DIR"]), target)
+                        elif command[0] == "bash":
+                            self.assertEqual(Path(env["CARGO_TARGET_DIR"]), worker)
+                            self.assertEqual((env["CAVETTO_WEB_DEVTOOLS"], env["CAVETTO_NODE_WEB"]), ("0", "0"))
+                        elif command[0] == "wasm-bindgen":
+                            self.assertEqual(Path(command[-1]), target / "wasm32-unknown-unknown/release"
+                                             / (package_web.HOST + ".wasm"))
+                    (worker / engine).unlink()
+                    with self.assertRaises(FileNotFoundError):
+                        package_web.build(pkg)
 
     def test_failed_build_and_existing_output_preserve_work(self):
         with patch.object(package_web, "build", side_effect=ValueError("Build stopped")) as build:

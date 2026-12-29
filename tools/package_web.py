@@ -186,11 +186,16 @@ def bundle_workers(site: Path) -> None:
 
 def build(pkg: Path) -> None:
     """Use separate generated outputs so a Preview never inherits this Host."""
-    def run(*command: str, **settings: str) -> None:
-        subprocess.run(command, cwd=ROOT, env={**os.environ, **settings}, check=True)
+    # Match build-core-web.sh for empty values and resolve relative paths in
+    # the checkout, just like the commands that produce the artifacts.
+    configured = os.environ.get("CARGO_TARGET_DIR")
+    target = ROOT / (configured or "target")
+    worker = ROOT / (configured or "crates/cavetto-spidermonkey/target")
 
-    target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
-    worker = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "crates/cavetto-spidermonkey/target"))
+    def run(*command: str, **settings: str) -> None:
+        env = {**os.environ, "CARGO_TARGET_DIR": str(target), **settings}
+        subprocess.run(command, cwd=ROOT, env=env, check=True)
+
     run("node", "tools/build.mjs", "--all", "--profile=release")
     run("cargo", "build", "--locked", "-p", "cavetto-rune-web-host", "--features", "static-web",
         "--target", "wasm32-unknown-unknown", "--release")
@@ -202,12 +207,12 @@ def build(pkg: Path) -> None:
     run("cargo", "build", "--locked", "-p", "cavetto-core", "--example", "web_verify_app",
         "--target", "wasm32-wasip1", "--release",
         CC_wasm32_wasip1=str(wasi / "clang"), AR_wasm32_wasip1=str(wasi / "llvm-ar"))
-    shutil.copyfile(ROOT / target / "wasm32-wasip1/release/examples/web_verify_app.wasm",
+    shutil.copyfile(target / "wasm32-wasip1/release/examples/web_verify_app.wasm",
                     pkg.parent / "web_verify_app.wasm")
     run("bash", "tools/build-core-web.sh", "web", "--compile-only",
-        CAVETTO_WEB_DEVTOOLS="0", CAVETTO_NODE_WEB="0", CARGO_PROFILE_DEV_OPT_LEVEL="2",
+        CARGO_TARGET_DIR=str(worker), CAVETTO_WEB_DEVTOOLS="0", CAVETTO_NODE_WEB="0", CARGO_PROFILE_DEV_OPT_LEVEL="2",
         CARGO_PROFILE_DEV_DEBUG="0")
-    shutil.copyfile(ROOT / worker / "wasm32-wasip1/debug/examples/web.wasm",
+    shutil.copyfile(worker / "wasm32-wasip1/debug/examples/web.wasm",
                     pkg / "cavetto_spidermonkey.wasm")
     run(sys.executable, "tools/build_media.py", "wasm", "--out", str(pkg / "cavetto_video.wasm"))
 
