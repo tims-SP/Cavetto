@@ -76,8 +76,12 @@ impl Revision {
         self.publisher_key.is_some()
     }
 
+    fn archive_name(&self) -> String {
+        format!("release-{}.bin", self.version)
+    }
+
     fn path(&self, dir: &Path) -> PathBuf {
-        dir.join(format!("release-{}.bin", self.version))
+        dir.join(self.archive_name())
     }
 
     fn verify(&self, dir: &Path) -> Result<Vec<u8>, String> {
@@ -690,8 +694,8 @@ impl InstallStore {
             stage.write_archive(&revision.path(&dir), artifact)?;
         } else {
             publish(&dir, &revision.path(&dir), artifact)?;
+            revision.verify(&dir).map_err(AppError::Store)?;
         }
-        revision.verify(&dir).map_err(AppError::Store)?;
         if record.active.as_ref() != Some(&revision) {
             // Multiple imports before first launch must keep the last
             // confirmed revision rather than a never-activated intermediate.
@@ -727,7 +731,7 @@ impl InstallStore {
             .get_or_insert_with(|| Uuid::new_v4().to_string());
         record.commit(&dir, &data_root).map_err(AppError::Store)?;
         if let Some(staging) = staging {
-            staging.move_to(&destination)?;
+            staging.move_to(&destination, &record.latest)?;
             sync_dir(&self.root)?;
             sync_dir(&self.spaces.system_root)?;
         }
@@ -1069,6 +1073,68 @@ mod tests {
 
     fn install(store: &mut InstallStore, version: u64, bytes: &[u8]) -> Result<(), String> {
         store.install(APP, "trusted", version, 1, bytes, &digest(bytes))
+    }
+
+    fn stage_release(system: &Path) -> io::Result<(first_install::Stage, Revision)> {
+        let release = Revision {
+            version: 1,
+            schema: 1,
+            sha256: digest(b"release"),
+            manifest: None,
+            publisher_key: Some([1; 32]),
+        };
+        let mut stage =
+            first_install::Stage::prepare(system, APP, "publisher", &release.sha256, b"release")?;
+        stage.write_archive(&release.path(stage.path()), b"release")?;
+        Ok((stage, release))
+    }
+
+    #[test]
+    fn first_install_preserves_an_empty_destination_created_during_staging() -> io::Result<()> {
+        let system = tempdir()?;
+        let (stage, release) = stage_release(system.path())?;
+        let destination = system.path().join("existing");
+        fs::create_dir(&destination)?;
+        let before = same_file::Handle::from_path(&destination)?;
+        assert_eq!(
+            stage.move_to(&destination, &release).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(before, same_file::Handle::from_path(&destination)?);
+        Ok(())
+    }
+
+    #[test]
+    fn first_install_only_publishes_the_completed_archive() -> io::Result<()> {
+        let system = tempdir()?;
+        let destination = system.path().join("installed");
+        for replace in [false, true] {
+            let (stage, release) = stage_release(system.path())?;
+            let path = release.path(stage.path());
+            if replace {
+                fs::remove_file(&path)?;
+            } else {
+                fs::write(&path, b"changed")?;
+            }
+            assert!(stage.move_to(&destination, &release).is_err());
+            assert!(!destination.exists());
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let (stage, release) = stage_release(system.path())?;
+            let file = release.path(stage.path());
+            let other = system.path().join("replacement");
+            fs::write(&other, b"release")?;
+            fs::set_permissions(&other, fs::metadata(&file)?.permissions())?;
+            fs::rename(other, &file)?;
+            assert!(stage.move_to(&destination, &release).is_err());
+            assert_eq!(fs::read(file)?, b"release");
+            assert!(!destination.exists());
+        }
+        let (stage, release) = stage_release(system.path())?;
+        stage.move_to(&destination, &release)?;
+        assert_eq!(fs::read(release.path(&destination))?, b"release");
+        Ok(())
     }
 
     #[test]

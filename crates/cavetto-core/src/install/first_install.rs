@@ -7,6 +7,8 @@ pub(super) struct Stage {
     temp: TempDir,
     #[cfg(target_os = "linux")]
     directory: same_file::Handle,
+    #[cfg(target_os = "linux")]
+    archive: Option<same_file::Handle>,
 }
 
 fn staging_dir(system: &Path, prefix: &str) -> io::Result<TempDir> {
@@ -46,6 +48,8 @@ impl Stage {
             temp,
             #[cfg(target_os = "linux")]
             directory,
+            #[cfg(target_os = "linux")]
+            archive: None,
         })
     }
 
@@ -57,15 +61,34 @@ impl Stage {
         #[cfg(target_os = "linux")]
         {
             self.check_directory()?;
-            linux::write_owned_fragment(&mut self.temp, archive, artifact)
+            self.archive = Some(linux::write_owned_fragment(
+                &mut self.temp,
+                archive,
+                artifact,
+            )?);
+            Ok(())
         }
         #[cfg(not(target_os = "linux"))]
         super::publish(self.path(), archive, artifact)
     }
 
-    pub(super) fn move_to(mut self, destination: &Path) -> io::Result<()> {
+    pub(super) fn move_to(
+        mut self,
+        destination: &Path,
+        release: &super::Revision,
+    ) -> io::Result<()> {
         #[cfg(target_os = "linux")]
         self.check_directory()?;
+        // Check the synced archive after committing the staged record.
+        release.verify(self.path()).map_err(io::Error::other)?;
+        #[cfg(target_os = "linux")]
+        {
+            self.check_directory()?;
+            let live = linux::archive_handle(self.directory.as_file(), &release.archive_name())?;
+            if self.archive.as_ref() != Some(&live) {
+                return Err(io::Error::other("staged archive changed"));
+            }
+        }
         rename_new(self.path(), destination)?;
         self.temp.disable_cleanup(true);
         Ok(())
@@ -99,18 +122,6 @@ fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => fs::rename(from, to),
         Err(e) => Err(e),
     }
-}
-
-#[test]
-fn first_install_preserves_an_empty_destination_created_during_staging() -> io::Result<()> {
-    let system = tempfile::tempdir()?;
-    let stage = Stage::prepare(system.path(), "app", "publisher", "digest", b"release")?;
-    let destination = system.path().join("existing");
-    fs::create_dir(&destination)?;
-    let before = same_file::Handle::from_path(&destination)?;
-    assert!(stage.move_to(&destination).is_err());
-    assert_eq!(before, same_file::Handle::from_path(&destination)?);
-    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -190,6 +201,14 @@ mod linux {
             flags | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::empty(),
         )?))
+    }
+
+    pub(super) fn archive_handle(dir: &File, name: &str) -> io::Result<same_file::Handle> {
+        let file = open_file(dir, name, OFlags::PATH)?;
+        if !single_file(&file.metadata()?, dir.metadata()?.uid()) {
+            return Err(io::Error::other("invalid staged archive"));
+        }
+        same_file::Handle::from_file(file)
     }
 
     fn named_id(parent: &File, name: &str, uid: u32) -> Option<Identity> {
@@ -400,7 +419,7 @@ mod linux {
             }))
         }
 
-        fn finish(mut self, archive: &Path, artifact: &[u8]) -> io::Result<()> {
+        fn finish(mut self, archive: &Path, artifact: &[u8]) -> io::Result<same_file::Handle> {
             self.pending.write_all(artifact)?;
             self.pending.sync_all()?;
             if named_id(&self.dir, PENDING, self.uid) != Some(self.pending_id)
@@ -422,7 +441,8 @@ mod linux {
                 ));
             }
             at::unlinkat(&self.dir, OWNER, AtFlags::empty())?;
-            self.dir.sync_all()
+            self.dir.sync_all()?;
+            same_file::Handle::from_file(self.pending)
         }
     }
 
@@ -430,7 +450,7 @@ mod linux {
         temp: &mut TempDir,
         archive: &Path,
         artifact: &[u8],
-    ) -> io::Result<()> {
+    ) -> io::Result<same_file::Handle> {
         // A new stage has no previous transaction whose entries we may replace.
         if fs::read_dir(temp.path())?.next().transpose()?.is_some() {
             return Err(io::ErrorKind::AlreadyExists.into());
@@ -450,7 +470,8 @@ mod linux {
         )?;
         file.write_all(artifact)?;
         file.sync_all()?;
-        dir.sync_all()
+        dir.sync_all()?;
+        same_file::Handle::from_file(file)
     }
 
     #[cfg(test)]
