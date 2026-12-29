@@ -175,7 +175,21 @@ function copyPart(part: Exclude<Part, Blob>, native: boolean): Uint8Array {
   // Construct the source view even at length zero. A transfer detaches its
   // backing store, so accepting an empty replacement would truncate the Blob.
   if (ArrayBuffer.isView(part)) return new Uint8Array(part.buffer, part.byteOffset, part.byteLength).slice();
-  if (typeof part !== "string") return new Uint8Array(part).slice();
+  if (typeof part !== "string") {
+    const source = new Uint8Array(part);
+    const shared = types.isSharedArrayBuffer(part);
+    const slice = part.slice;
+    if (slice !== (shared ? SharedArrayBuffer : ArrayBuffer).prototype.slice) {
+      // Node passes the actual range to an overridden slice. Copy its
+      // result too, since the caller may still own that buffer.
+      return new Uint8Array(Reflect.apply(slice, part, [0, source.byteLength])).slice();
+    }
+    // Node 24's native slice rejects an empty, fixed shared backing store.
+    if (shared && !source.byteLength && !("growable" in part && part.growable)) {
+      throw new TypeError("SharedArrayBuffer subclass returned this from species constructor");
+    }
+    return source.slice();
+  }
   return Buffer.from(native ? part.replace(/\r\n|[\r\n]/g, nativeEOL) : part);
 }
 

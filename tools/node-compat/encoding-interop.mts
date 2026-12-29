@@ -114,6 +114,14 @@ const script = String.raw`{
     const snapshots = [new Blob([shared,plain]), new File([shared,plain],"x")];
     contents.fill(0);
     for (const copy of snapshots) lines.push([copy.size,await copy.text()]);
+    lines.push(attempt(()=>new Blob([new SharedArrayBuffer(0)]).size), new Blob([new ArrayBuffer(0)]).size);
+    class Raw extends ArrayBuffer {
+      get byteLength() { return 0; }
+      slice(start,end) { lines.push([start,end]); return super.slice(start,end); }
+    }
+    const raw = new Raw(2);
+    new Uint8Array(raw).set([65,66]);
+    lines.push(await new Blob([raw]).text());
     const order = [];
     function observed(key,value) {
       return {toString() { order.push(key); return value; }};
