@@ -249,13 +249,9 @@ fn snap(p: SliderProps, value: f64) -> f64 {
     }
     let scale = grid_scale(p);
     let nearest = if let Some((min, step, base, fraction)) = grid(p, scale, value) {
-        // Keep short decimal midpoints such as 0.15. If scaling loses
-        // their neighbors or can no longer represent a half unit, split
-        // the exact product into whole units and a fractional residual.
+        // Split the product where the scaled input loses half units.
         let scaled = value * scale;
-        let (base, fraction) = if !binary_grid(scale)
-            && (scaled.abs() >= WHOLE_TICKS_ONLY || scaled / scale != value)
-        {
+        let (base, fraction) = if !binary_grid(scale) && scaled.abs() >= WHOLE_TICKS_ONLY {
             let whole = scaled.floor();
             let tail = value.mul_add(scale, -whole);
             (whole as i128 + tail.floor() as i128, tail - tail.floor())
@@ -264,7 +260,16 @@ fn snap(p: SliderProps, value: f64) -> f64 {
         };
         let remainder = (base - min).rem_euclid(step);
         let lower = base - remainder;
-        let above_half = 2 * remainder + i128::from(fraction >= 0.5) >= step;
+        // Compare in input units when the doubled midpoint is exact.
+        // Multiplying first moves 0.145 just below 14.5 and can also
+        // collapse a neighboring input onto the midpoint.
+        let middle = 2 * lower + step;
+        let above_half = if !binary_grid(scale) && middle.unsigned_abs() <= MAX_SAFE_INTEGER as u128
+        {
+            value >= middle as f64 / (2. * scale)
+        } else {
+            2 * remainder + i128::from(fraction >= 0.5) >= step
+        };
         let tick = if above_half { lower + step } else { lower };
         tick_value(tick, scale).min(p.max)
     } else {

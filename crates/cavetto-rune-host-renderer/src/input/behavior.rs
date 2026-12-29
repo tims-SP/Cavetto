@@ -1479,6 +1479,12 @@ fn slider_preserves_the_side_of_a_decimal_midpoint_after_scaling() {
     use rune::a11y::{Action, ActionData};
     for (step, input, expected) in [
         (0.1, 0.15, 0.2),
+        (0.01, 0.145_f64.next_down(), 0.14),
+        (0.01, 0.145, 0.15),
+        (0.01, 0.145_f64.next_up(), 0.15),
+        (0.01, (-0.145_f64).next_down(), -0.15),
+        (0.01, -0.145, -0.14),
+        (0.01, (-0.145_f64).next_up(), -0.14),
         (0.1, 0.44999999999999996, 0.4),
         (0.1, 0.45, 0.5),
         (0.1, -0.45, -0.4),
