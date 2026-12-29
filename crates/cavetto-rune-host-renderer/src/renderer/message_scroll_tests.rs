@@ -129,6 +129,33 @@ fn message_growth_follows_pauses_anchors_and_resumes() {
 }
 
 #[test]
+fn an_explicit_space_in_a_mixed_message_still_separates_its_neighbors() {
+    let mut runtime = transcript(false);
+    publish(
+        &mut runtime,
+        &[
+            json!(["create", 20, "element", "row", ""]),
+            json!(["insert", 10, 20, null]),
+            json!(["create", 21, "text", "", "A"]),
+            json!(["insert", 20, 21, null]),
+            json!(["create", 22, "text", "", ""]),
+            json!(["insert", 20, 22, null]),
+            json!(["create", 23, "element", "label", ""]),
+            json!(["attr", 23, "text", "B"]),
+            json!(["insert", 20, 23, null]),
+        ],
+    );
+    let x = |rt: &Runtime<RuneView>| rt.state.shared.0.lock().painted_bounds[&23].x;
+    let start = x(&runtime);
+    for space in [" ", "\u{a0}", "\u{202f}", "\u{3000}"] {
+        publish(&mut runtime, &[json!(["text", 22, space])]);
+        assert!(x(&runtime) > start, "missing space {space:?}");
+    }
+    publish(&mut runtime, &[json!(["text", 22, ""])]);
+    assert_eq!(x(&runtime), start);
+}
+
+#[test]
 fn ordinary_scroll_does_not_follow_message_growth() {
     let mut runtime = transcript(false);
     assert_eq!(position(&runtime), (0., 120.));

@@ -131,7 +131,9 @@ fn element(
 ) -> Option<El> {
     let node = view.scene.node(id)?;
     let category = NodeCategory::from_node(&node.kind, &node.name);
-    if category == NodeCategory::Comment || (node.kind == "text" && node.data.trim().is_empty()) {
+    // Explicit text can be the only spacing between independently laid out
+    // children. Keep the same characters as the joined anonymous text path.
+    if category == NodeCategory::Comment || (node.kind == "text" && node.data.is_empty()) {
         return None;
     }
     let (mut layout, mut visual, overlay, recipe) =
