@@ -265,6 +265,19 @@ const legacy = (before: OnlineSubscriptionState | undefined, source: OnlineSubsc
   mergeOnlineSubscriptions(before, {available: true, sources: [source]}, retired);
 const legacyRequest: OnlineSubscriptionSource = {...active(aDone, "legacy"), authorization: "authorized"};
 const live = legacy(undefined, legacyRequest);
+// A malformed envelope with no rows is not an intentional removal.
+for (const bad of [{sources: []}, {available: "false", sources: []}]) {
+  const gap = mergeOnlineSubscriptions(live, bad, retired);
+  assert.equal(gap.available, false);
+  assert.deepEqual(gap.sources, live.sources);
+  assert.deepEqual(contents(legacy(gap, success(legacyRequest, 2, "Recovered"))), [["a", 2, ["Recovered"]]]);
+  const reviewed = mergeOnlineSubscriptions(inFlight, bad, retired, activeReview);
+  assert.deepEqual(reviewed.sources, inFlight.sources);
+  assert.equal(reviewed.reviewRequests?.get("a")?.requestId, interrupted.requestId);
+  assert.equal(merge(reviewed, recovered).sources[0]?.revision, 4);
+}
+assert.deepEqual(mergeOnlineSubscriptions(live, {available: true, sources: []}, retired).sources, []);
+assert.deepEqual(merge(inFlight, frame()).sources, []);
 const withdrawn = legacy(live, {...legacyRequest, requestId: "other", refresh: "cancelled", authorization: "unauthorized"});
 assert.equal(withdrawn.sources[0]?.authorization, "unauthorized");
 const legacyGap = (row: OnlineSubscriptionSource) =>

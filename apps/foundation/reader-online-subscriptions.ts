@@ -92,13 +92,17 @@ function uniqueArticles(articles: readonly SubscriptionArticle[]): readonly Subs
   return byId.size === articles.length ? articles : [...byId.values()];
 }
 
+function isFrame(value: unknown): value is { available: boolean; sources: unknown[] } {
+  return isRecord(value) && typeof value.available === "boolean" && Array.isArray(value.sources);
+}
+
 // The Host owns the registry, consent, and committed content. Only rows with
 // an unambiguous source identity can become Reader controls.
 export function readOnlineSubscriptions(
   value: unknown,
   recoverConflict?: (source: OnlineSubscriptionSource) => OnlineSubscriptionSource | undefined,
 ): OnlineSubscriptions {
-  if (!isRecord(value) || typeof value.available !== "boolean" || !Array.isArray(value.sources)) {
+  if (!isFrame(value)) {
     return { available: false, sources: [] };
   }
   const sources = value.sources.filter(isSource);
@@ -182,8 +186,7 @@ function mergeReviewedSubscriptions(
     const before = prior.get(source.sourceId);
     if (before && matchesSuccess(source)) return { ...before, refresh: "failed" };
   });
-  const malformed = previous && (!isRecord(input) || !Array.isArray(input.sources)
-    || input.sources.length !== current.sources.length);
+  const malformed = previous && (!isFrame(input) || input.sources.length !== current.sources.length);
   if (malformed) {
     // Only matching rejections may cross a broken frame. A live request
     // must be independently confirmed by the very same review.
@@ -275,7 +278,7 @@ export function mergeOnlineSubscriptions(
     return { ...before, refresh: "failed" };
   });
   if (!previous) return current;
-  if (!isRecord(input) || !Array.isArray(input.sources) || input.sources.length !== current.sources.length) {
+  if (!isFrame(input) || input.sources.length !== current.sources.length) {
     // A broken peer cannot grant access or supply content. A matching
     // terminal failure still settles the request, independently of revocation.
     const settledBeforeIdle = new Map(previous.settledBeforeIdle);
