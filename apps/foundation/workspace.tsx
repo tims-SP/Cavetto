@@ -159,10 +159,17 @@ function Footer(props: ShellProps & { onInstalledSearch: (term: string) => void 
           {props.state.status || "Ready"}
         </label>
       </column>
-      <Show when={props.state.workspace?.section === "home" && props.state.workspace.blockedConnection}>
-        <Action id="shell-connections" compact onClick={() => props.request("workspace", { section: "apps" })}>
-          {props.state.workspace?.blockedConnection === "save" ? "Review saving access" : "Review sharing access"}
-        </Action>
+      <Show when={props.state.workspace?.section === "home" && props.state.workspace.blockedConnection} keyed>
+        {target => (
+          <Action id="shell-connections" compact onClick={() => {
+            const workspace = props.state.workspace;
+            if (workspace?.section === "home" && workspace.blockedConnection === target) {
+              props.request("workspace", { section: "apps" });
+            }
+          }}>
+            {target === "save" ? "Review saving access" : "Review sharing access"}
+          </Action>
+        )}
       </Show>
       <WorkspaceFind state={props.state} request={props.request} onInstalledSearch={props.onInstalledSearch} />
       <Show when={layout()} keyed>

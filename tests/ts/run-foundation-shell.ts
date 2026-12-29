@@ -471,6 +471,10 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   act("activity-open-files", null);
   enter("home", { blockedConnection: "save" });
   assert.ok(created("shell-connections") && contains("Review saving access"));
+  const savingAccess = target("shell-connections");
+  act("shell-connections", { action: "workspace", section: "apps" });
+  enter("home", { blockedConnection: "collect" });
+  act("shell-connections", null, savingAccess);
   act("shell-connections", { action: "workspace", section: "apps" });
   enter("apps", { blockedConnection: "save" });
   act("shell-connections", null);
@@ -756,14 +760,23 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   }));
   enter("activity", { tasks: history });
   assert.ok(contains("2 / 3") && contains("Save · item-8"));
+  const earlierPage = target("activity-prev");
   act("activity-next", null);
   assert.ok(contains("3 / 3") && contains("Save · item-16"));
+  const allSaves = target("activity-prev");
+  act("activity-prev", null, earlierPage);
+  assert.ok(!contains("2 / 3"), "a release from the previous page cannot move the current page");
   act("activity-filter", null);
   assert.ok(contains("1 / 2") && contains("Save · item-1"));
+  const showAll = target("activity-filter");
   act("activity-next", null);
   assert.ok(contains("2 / 2") && contains("Save · item-17"));
+  act("activity-prev", null, allSaves);
+  assert.ok(!contains("1 / 2"), "the other filter cannot change this page");
   act("activity-filter", null);
   assert.ok(contains("3 / 3") && contains("Save · item-16"));
+  act("activity-filter", null, showAll);
+  assert.ok(!contains("2 / 2"), "a stale release cannot invert the new filter");
   act("activity-filter", null);
   assert.ok(contains("2 / 2") && !contains("Save · item-1"), "Issues keep their own page");
   // Opening Files replaces Activity with the home canvas. The host owns the

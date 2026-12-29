@@ -1,5 +1,5 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
-import { createSignal, For, Show } from "solid-js";
+import { createSignal, flush, For, Show } from "solid-js";
 import { Action, applications, Heading, theme } from "./app.tsx";
 import { Apps, type AppsProps } from "./workspace-apps.tsx";
 import { AccessReview, Settings, type ReviewCapability } from "./workspace-settings.tsx";
@@ -172,9 +172,14 @@ function Activity(props: PaneProps & ActivityProps) {
   const filtered = () => (tasks() || []).filter(task => !issues() || warning(task.phase));
   const pages = () => Math.ceil(filtered().length / pageSize);
   const page = () => Math.min(props.activity.current(), Math.max(0, pages() - 1));
-  const turn = (delta: number) => {
+  // Release a press only against the filter and destination that received it.
+  const filterTarget = () => issues() ? "all" : "issues";
+  const pagination = () => pages() > 1 && JSON.stringify([issues(), page(), pages()]);
+  function turn(target: string, delta: number) {
+    flush();
+    if (target !== pagination()) return;
     props.activity.select(Math.max(0, Math.min(page() + delta, pages() - 1)));
-  };
+  }
   return (
     <column gap={14} minWidth={0} flexShrink={0}>
       <Box title="Latest result">
@@ -239,9 +244,16 @@ function Activity(props: PaneProps & ActivityProps) {
           </label>
         }>
           <row gap={8} align="center" flexWrap={true}>
-            <Action id="activity-filter" compact primary={issues()} onClick={props.activity.toggle}>
-              {issues() ? "Show all saves" : "Show issues"}
-            </Action>
+            <Show when={filterTarget()} keyed>
+              {target => (
+                <Action id="activity-filter" compact primary={issues()} onClick={() => {
+                  flush();
+                  if (target === filterTarget()) props.activity.toggle();
+                }}>
+                  {target === "all" ? "Show all saves" : "Show issues"}
+                </Action>
+              )}
+            </Show>
             <label id="activity-count" fontSize={13} color={theme().muted}>
               {filtered().length + (filtered().length === 1 ? " task" : " tasks")}
             </label>
@@ -257,16 +269,18 @@ function Activity(props: PaneProps & ActivityProps) {
                   : undefined} />
             )}
           </For>
-          <Show when={pages() > 1}>
-            <row gap={10} align="center" flexWrap={true}>
-              <Action id="activity-prev" disabled={page() === 0} compact onClick={() => turn(-1)}>
-                Newer
-              </Action>
-              <label id="activity-page" color={theme().muted}>{page() + 1 + " / " + pages()}</label>
-              <Action id="activity-next" disabled={page() + 1 === pages()} compact onClick={() => turn(1)}>
-                Older
-              </Action>
-            </row>
+          <Show when={pagination()} keyed>
+            {target => (
+              <row gap={10} align="center" flexWrap={true}>
+                <Action id="activity-prev" disabled={page() === 0} compact onClick={() => turn(target, -1)}>
+                  Newer
+                </Action>
+                <label id="activity-page" color={theme().muted}>{page() + 1 + " / " + pages()}</label>
+                <Action id="activity-next" disabled={page() + 1 === pages()} compact onClick={() => turn(target, 1)}>
+                  Older
+                </Action>
+              </row>
+            )}
           </Show>
         </Show>
       </Box>
