@@ -17,6 +17,19 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def expected_release(args, path):
+    """Use only an explicitly selected CLI, never a path supplied by the package."""
+    if not args.cli:
+        return None
+    from dev_credentials import control_env
+    from manager_publisher import package
+
+    info = package(args.cli.resolve(strict=True), args.out, control_env(), "verify",
+                   "--package", path.resolve(strict=True), "--public", args.public.resolve(strict=True))
+    return [info["name"], info["id"], str(info["version"]), info["publisher"], info["digest"],
+            ", ".join(info["capabilities"])]
+
+
 def exercise(page, origin, report, args):
     errors = report["errors"]
     requests = report["unexpectedRequests"]
@@ -61,6 +74,7 @@ def exercise(page, origin, report, args):
     baseline = list(page.workers)
     assert len(baseline) == 8 and approve.is_hidden()
     for index, path in enumerate(args.package):
+        expected = expected_release(args, path)
         data = path.read_bytes()
         assert 65 <= len(data) <= (32 << 20) + 64
         if index:
@@ -84,9 +98,19 @@ def exercise(page, origin, report, args):
         fields = details.all_text_contents()
         assert fields[3:5] == [digest(public), digest(data)] and len(fields) == 6
         assert fields[1] == "org.example.notes" and fields[5] == "storage.app"
+        assert fields[0].strip() and fields[2].isascii() and fields[2].isdecimal() and int(fields[2]) > 0
+        if expected is not None:
+            assert fields == expected, "Review differs from the independently verified release"
         assert approve.is_hidden() or "Check the fingerprint" in status.inner_text()
-        report["reviews"].append({"fields": fields, "status": status.inner_text()})
+        report["reviews"].append({"fields": fields, "status": status.inner_text(),
+                                  "cliVerified": expected is not None})
         page.screenshot(path=args.out / f"review-{index}.png")
+        viewport = page.viewport_size
+        page.set_viewport_size({"width": 390, "height": 640})
+        assert details.all_text_contents() == fields
+        assert details.evaluate_all("rows => rows.every(row => row.clientWidth > 0 && row.scrollWidth <= row.clientWidth)")
+        page.screenshot(path=args.out / f"review-{index}-compact.png")
+        page.set_viewport_size(viewport)
         dialog.locator("#package-close").click()
         dialog.wait_for(state="hidden")
         assert page.workers == baseline
@@ -102,6 +126,7 @@ def main():
     for key in ("site", "out", "public"):
         parser.add_argument("--" + key, type=Path, required=True)
     parser.add_argument("--package", action="append", type=Path, required=True, help="signed Notes fixture")
+    parser.add_argument("--cli", type=Path, help="Explicit cavetto-dev binary for independent metadata checks")
     parser.add_argument("--executable", default=shutil.which("chromium"))
     args = parser.parse_args()
     args.out.mkdir(parents=True)

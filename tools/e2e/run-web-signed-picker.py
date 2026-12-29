@@ -86,8 +86,8 @@ def exercise(page, args):
             selection.value.set_files(path)
         page.locator("#package-approve").wait_for()
         fields = page.locator("#package-review dd").all_text_contents()
-        assert fields[1:] == [selected["id"], str(selected["version"]), selected["publisher"],
-                              selected["digest"], ", ".join(selected["capabilities"])]
+        assert fields == [selected["name"], selected["id"], str(selected["version"]), selected["publisher"],
+                          selected["digest"], ", ".join(selected["capabilities"])]
         assert page.locator("#package-deny-storage").is_visible() == (not updating)
         expected = "Trust publisher and install" if updating else "Trust, allow storage and install"
         assert page.locator("#package-approve").inner_text() == expected

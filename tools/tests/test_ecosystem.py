@@ -247,7 +247,7 @@ class DownloadChecks(unittest.TestCase):
             path = self.files / f"Journal {v}.cavetto"
             path.write_bytes(bytes([v]))
             self.events.append(dict(event="published", target="registry", version=v, signed_sha256=sha256(path)))
-            self.infos.append(dict(id=suite.registry.APP, version=v, digest=sha256(path),
+            self.infos.append(dict(id=suite.registry.APP, name="Cavetto 笔记", version=v, digest=sha256(path),
                                    publisher=self.publisher, capabilities=["storage.app"]))
         state = dict(installed=False, enabled=False, highest=3, id=suite.registry.APP, publisher=self.publisher,
                      sandbox_retained=True, version=None, needs_confirmation=False, previous=None, revoked_through=None)
@@ -264,8 +264,8 @@ class DownloadChecks(unittest.TestCase):
 
     def test_download_bytes_receipts_and_cli_metadata_must_agree(self):
         self.check()
-        for field, value in (("id", "other"), ("version", 3), ("publisher", "x"), ("digest", "x"),
-                             ("capabilities", [])):
+        for field, value in (("id", "other"), ("name", "Cavetto"), ("version", 3), ("publisher", "x"),
+                             ("digest", "x"), ("capabilities", [])):
             with self.subTest(field=field), patch.dict(self.infos[1], {field: value}), self.assertRaises(AssertionError):
                 self.check()
         with patch.dict(self.events[-1], {"reason": "offline"}), self.assertRaises(AssertionError):

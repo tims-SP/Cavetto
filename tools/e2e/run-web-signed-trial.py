@@ -291,6 +291,7 @@ def run(args, pw, profile, origin, mode, report):
             page.locator("#package-approve").wait_for(timeout=20000)
             fields = page.locator("#package-review dd").all_text_contents()
             assert fields[1:] == ["org.example.notes", str(version), sha(args.public), sha(package), "storage.app"]
+            assert fields[0].strip() and (not args.ecosystem or fields[0] == "Cavetto 笔记")
             page.screenshot(path=args.out / f"consent-{mode}-{version}.png")
             with page.expect_worker(predicate=lambda w: w.url.endswith("/cavetto-spidermonkey-worker.js")):
                 page.locator("#package-approve").click()

@@ -166,8 +166,9 @@ def verify_downloads(files, events, cli, *, archived=False):
     for version, archive in archives.items():
         require(sha256(archive) == signed[version], "download digest mismatch")
         info = package(cli, files, control_env(), "verify", "--package", archive, "--public", key)
-        require(info["id"] == registry.APP and info["version"] == version and info["publisher"] == publisher
-                and info["digest"] == signed[version] and info["capabilities"] == ["storage.app"],
+        require(info["id"] == registry.APP and info.get("name") == "Cavetto 笔记" and info["version"] == version
+                and info["publisher"] == publisher and info["digest"] == signed[version]
+                and info["capabilities"] == ["storage.app"],
                 "signed download differs from publication")
 
 
