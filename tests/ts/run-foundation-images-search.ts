@@ -15,7 +15,7 @@ for (const [list, excluded, retained] of [
     ui.load([a, b], a.id);
     if (list !== "image") ui.click("image-collections");
     ui.filterAndPick(list, keep ? retained : excluded, 1, keep ? { action: "images_select", id: b.id } : null);
-    ui.click("image-export", { action: "images_export", id: keep ? b.id : a.id });
+    ui.expectExport(keep ? b.id : a.id);
   }
 }
 
@@ -32,7 +32,7 @@ for (const [list, excluded, retained] of [
   view.click("image-next", { action: "images_select", id: "b" });
   view.click("image-next", { action: "images_select", id: "c" });
   for (const [i, id] of controls.entries()) view.click(id, null, targets[i]);
-  view.click("image-export", { action: "images_export", id: "c" });
+  view.expectExport("c");
   view.click("image-rotate", { action: "images_edit", id: "c", edit: "rotate" });
   view.click("image-select", { action: "images_select", id: "c" });
 
@@ -41,7 +41,7 @@ for (const [list, excluded, retained] of [
     pending.load(items, "a");
     pending.queue([b, c], "b");
     pending.click(id);
-    pending.click("image-export", { action: "images_export", id: "b" });
+    pending.expectExport("b");
   }
   // The same ID can become ready just before the old fallback button fires.
   const loaded = open();
@@ -56,7 +56,7 @@ for (const [list, excluded, retained] of [
   const original = stable.node("image-export");
   stable.load([c, { ...b, meta: "new size" }, a], "b");
   assert.equal(stable.node("image-export"), original);
-  stable.click("image-export", { action: "images_export", id: "b" });
+  stable.expectExport("b");
 
   for (const queued of [false, true]) {
     const list = open();
@@ -71,9 +71,9 @@ for (const [list, excluded, retained] of [
       list.load([a, c], "a");
       list.click(id, null, winter);
     }
-    list.click("image-export", { action: "images_export", id: "a" });
+    list.expectExport("a");
     list.click(id, { action: "images_select", id: "c" });
-    list.click("image-export", { action: "images_export", id: "c" });
+    list.expectExport("c");
   }
 
   const rows = open();
@@ -81,7 +81,7 @@ for (const [list, excluded, retained] of [
   rows.queue([a, c], "a");
   rows.click("image-pick-1");
   rows.load(items, "a");
-  rows.click("image-export", { action: "images_export", id: "a" });
+  rows.expectExport("a");
 }
 
 checkPagedLabels();
@@ -91,7 +91,7 @@ ui.load([a, b, hidden], "a", 0);
 ui.search("345 BYTES", 1);
 ui.search("winter", 1);
 assert.ok(ui.rendered.some(batch => batch.includes("345 bytes · lake.png")));
-ui.click("image-export", { action: "images_export", id: "a" });
+ui.expectExport("a");
 const oldShare = ui.node("image-share-board-0-token-a");
 ui.click("image-remove");
 const oldConfirm = ui.node("image-remove-confirm");
@@ -101,7 +101,7 @@ ui.click("image-clear");
 ui.click("image-remove-confirm", null, oldConfirm);
 ui.click("image-share-board-0-token-a", null, oldShare);
 ui.click("image-share-board-1-token-b", { action: "images_share_item", selectionId: "token-b", selectionGeneration: 1 });
-ui.click("image-export", { action: "images_export", id: "b" });
+ui.expectExport("b");
 
 ui.search("harbor", 0);
 ui.click("image-tags");
@@ -115,7 +115,7 @@ reopened.load([a, tagged, hidden], "a");
 reopened.search("harbor", 1);
 reopened.click("image-pick-1", { action: "images_select", id: "b" });
 reopened.click("image-clear");
-reopened.click("image-export", { action: "images_export", id: "b" });
+reopened.expectExport("b");
 
 reopened.click("image-tags");
 reopened.search("harbor", 1);
@@ -131,7 +131,7 @@ library.load([a, b], "a");
 library.click("image-collections");
 library.click("image-collection-list-pick-1", { action: "images_select", id: "b" });
 library.click("image-collection-clear", { action: "images_select", id: "b" });
-library.click("image-export", { action: "images_export", id: "b" });
+library.expectExport("b");
 
 // Returning to the same ID and filename must not revive the first confirmation.
 const navigation = open();
@@ -155,7 +155,7 @@ groups.click("image-remove");
 const favoriteConfirm = groups.node("image-remove-confirm");
 groups.click("image-favorites", { action: "images_select", id: a.id });
 groups.click("image-remove-confirm", null, favoriteConfirm);
-groups.click("image-export", { action: "images_export", id: a.id });
+groups.expectExport(a.id);
 groups.load([favorite, a], b.id);
 groups.click("image-remove");
 groups.click("image-remove-confirm", { action: "images_remove", id: a.id });
@@ -171,7 +171,7 @@ narrowed.input("image-tag-input", "River");
 narrowed.click("image-favorites", { action: "images_select", id: b.id });
 narrowed.expectPreview("second");
 narrowed.click("image-tag-add", { action: "images_tag", id: b.id, tag: "River" });
-narrowed.click("image-export", { action: "images_export", id: b.id });
+narrowed.expectExport(b.id);
 narrowed.click("image-rotate", { action: "images_edit", id: b.id, edit: "rotate" });
 narrowed.click("image-remove");
 narrowed.click("image-remove-confirm", { action: "images_remove", id: b.id });
@@ -200,7 +200,7 @@ const retiredConfirm = confirmed.node("image-remove-confirm");
 confirmed.click("image-favorites");
 confirmed.click("image-remove-confirm", null, retiredConfirm);
 confirmed.expectPreview("second");
-confirmed.click("image-export", { action: "images_export", id: b.id });
+confirmed.expectExport(b.id);
 
 // Identical names, different metadata. A late snapshot still names the other
 // image and reorders both rows before the user confirms the filtered choice.
@@ -219,7 +219,7 @@ for (const [target, remaining, index] of [[a, b, 0], [b, a, 1]] as const) {
   filtered.expectMatches(0);
   filtered.click("image-remove-confirm", null, confirmation);
   filtered.click("image-clear");
-  filtered.click("image-export", { action: "images_export", id: remaining.id });
+  filtered.expectExport(remaining.id);
 }
 
 checkCollectionEdits();

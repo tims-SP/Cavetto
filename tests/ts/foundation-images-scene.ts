@@ -70,6 +70,9 @@ export function open() {
     ]));
     check(expected);
   }
+  function expectExport(id: string) {
+    click("image-export", { action: "images_export", id });
+  }
   function expectPreview(src: string) {
     assert.equal(sources.get(node("image-preview")), src);
   }
@@ -87,5 +90,5 @@ export function open() {
       ([op, , kind, , text]: unknown[]) => op === "create" && kind === "text" && text === name)));
     return name;
   }
-  return { load, queue, node, click, input, search, filterAndPick, expectMatches, expectPreview, rendered, pickName };
+  return { load, queue, node, click, input, search, filterAndPick, expectMatches, expectPreview, expectExport, rendered, pickName };
 }
