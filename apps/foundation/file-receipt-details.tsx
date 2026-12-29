@@ -42,7 +42,7 @@ export function FileReceiptDetails(props: FileReceiptDetailsProps) {
         <column id="file-receipt-details" gap={6}>
           <label id="file-receipt-detail-status" color={theme().ink}>Status · {current.status}</label>
           <Show when={current.file}>
-            {file => <label id="file-receipt-path" color={theme().ink}>{file()}</label>}
+            {file => <label id="file-receipt-path" selectable color={theme().ink}>{file()}</label>}
           </Show>
           <Show when={current.bytes !== undefined}>
             <label id="file-receipt-detail-bytes" color={theme().ink}>Bytes · {current.bytes}</label>
@@ -51,7 +51,7 @@ export function FileReceiptDetails(props: FileReceiptDetailsProps) {
             {digest => (
               <column gap={4}>
                 <label color={theme().ink}>SHA-256</label>
-                <label id="file-digest" color={theme().ink} fontSize={13}>{digest().match(/.{1,16}/g)?.join(" ")}</label>
+                <label id="file-digest" selectable color={theme().ink} fontSize={13}>{digest().match(/.{1,16}/g)?.join(" ")}</label>
               </column>
             )}
           </Show>
