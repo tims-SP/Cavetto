@@ -437,6 +437,27 @@ fn repeated_activation(
     })
 }
 
+fn suppress_repeat(
+    last: &mut Option<(Instant, Option<[f32; 2]>)>,
+    action: Action,
+    received: Instant,
+    point: Option<[f32; 2]>,
+) -> bool {
+    let previous = last.replace((received, point));
+    if !repeated_activation(previous, received, point) {
+        return false;
+    }
+    match action {
+        Action::Approve
+        | Action::Confirm(_)
+        | Action::Registry(registry::Action::Connect | registry::Action::Download) => true,
+        // A freshly painted Cancel or Open can occupy the previous button's
+        // position. Focused keyboard and accessibility actions have no point.
+        Action::CancelReview(_) | Action::Cancel | Action::Open(_) => point.is_some(),
+        _ => false,
+    }
+}
+
 fn serve(
     mut manager: Manager,
     shared: Shared,
@@ -478,16 +499,7 @@ fn serve(
             let Some(action) = actions.get(&input.events[0].target_node_id) else {
                 continue;
             };
-            let point = input.events[0].point;
-            let repeated = repeated_activation(last, input.received, point);
-            last = Some((input.received, point));
-            if matches!(
-                action,
-                Action::Approve
-                    | Action::Confirm(_)
-                    | Action::Registry(registry::Action::Connect | registry::Action::Download)
-            ) && repeated
-            {
+            if suppress_repeat(&mut last, *action, input.received, input.events[0].point) {
                 continue;
             }
             if let Err(error) = manager.act(*action) {

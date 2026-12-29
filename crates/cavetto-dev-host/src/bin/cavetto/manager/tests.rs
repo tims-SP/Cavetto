@@ -390,6 +390,37 @@ fn a_double_click_is_not_a_second_confirmation() {
 }
 
 #[test]
+fn a_second_pointer_click_cannot_cancel_or_open_a_new_target() {
+    let id = ReviewIds::default().issue(()).unwrap().id();
+    let now = Instant::now();
+    let soon = now + Duration::from_millis(150);
+    let later = soon + Duration::from_millis(500);
+    let remove = Action::Request(Change::Remove(UninstallLevel::RetainAppData));
+    let select = Action::Select(InstallationFile::Package);
+    for (first, next, start, end) in [
+        (remove, Action::CancelReview(id), [62., 407.], [62., 407.]),
+        (Action::Library, Action::Open(1), [78., 375.], [78., 375.]),
+        (select, Action::Cancel, [70., 150.], [70., 142.]),
+    ] {
+        let mut last = None;
+        assert!(!suppress_repeat(&mut last, first, now, Some(start)));
+        assert!(suppress_repeat(&mut last, next, soon, Some(end)));
+        assert!(!suppress_repeat(&mut last, next, later, Some(end)));
+        let mut keyboard = None;
+        assert!(!suppress_repeat(&mut keyboard, first, now, None));
+        assert!(!suppress_repeat(&mut keyboard, next, soon, None));
+    }
+    let mut last = Some((now, Some([40., 30.])));
+    let moved = Some([49., 30.]);
+    assert!(!suppress_repeat(&mut last, Action::Open(0), soon, moved));
+    assert!(!suppress_repeat(&mut last, Action::Details(0), soon, moved));
+    let mut keyboard = Some((now, None));
+    for action in [Action::Approve, Action::Confirm(id)] {
+        assert!(suppress_repeat(&mut keyboard, action, soon, None));
+    }
+}
+
+#[test]
 fn a_running_child_must_be_closed_before_removal_and_poll_clears_it() -> Result<()> {
     let root = profile();
     let file = save(&root, "keep");
