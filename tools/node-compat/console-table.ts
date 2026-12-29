@@ -70,20 +70,30 @@ export function tableText(data:unknown,properties?:string[]) {
     }
     return render([iteration,"Values"],values.map((v,i)=>[String(i),cell(v)]));
   }
-  const entries=Object.entries(data);
   const columns: Record<string,boolean>=Object.create(null);
-  const addValues = !properties && entries.some(([,v])=>!record(v));
-  if(properties) {
-    for(const key of properties) columns[key]=true;
-  } else {
-    for(const [,v] of entries) if(record(v)) for(const key of Object.keys(v)) columns[key]=true;
-  }
+  let addValues=false;
+  const rows=Object.keys(data).map(name=>{
+    const v=data[name];
+    const item=record(v) || typeof v==="function" ? v as Record<string,unknown> : undefined;
+    const fields: Record<string,string>=Object.create(null);
+    let value="";
+    if(properties===undefined && item===undefined) {
+      addValues=true;
+      value=cell(v);
+    } else {
+      for(const key of properties ?? Object.keys(item!)) {
+        columns[key]=true;
+        fields[key]=item!==undefined && Object.hasOwn(item,key) ? cell(item[key]) : "";
+      }
+    }
+    return {name,fields,value};
+  });
   const keys=Object.keys(columns);
   const headers=["(index)",...keys];
   if(addValues) headers.push("Values");
-  return render(headers,entries.map(([name,v])=>{
-    const row=[name,...keys.map(k=>record(v) && (properties ? Object.hasOwn(v,k) : Object.prototype.propertyIsEnumerable.call(v,k)) ? cell(v[k]) : "")];
-    if(addValues) row.push(record(v) ? "" : cell(v));
+  return render(headers,rows.map(({name,fields,value})=>{
+    const row=[name,...keys.map(key=>fields[key] ?? "")];
+    if(addValues) row.push(value);
     return row;
   }));
 }
