@@ -4,6 +4,7 @@ import type {BoardDocument, BoardEntry} from "./board-document.ts";
 import {searchKey} from "./search-key.ts";
 
 export const BOARD_PAGE_SIZE = 4;
+export const BOARD_QUERY_LIMIT = 1024;
 const VIEW_BYTES = 64 * 1024;
 export interface BoardCursor {generation:string; data:number; view:number}
 export interface BoardRow {
@@ -176,7 +177,7 @@ export class BoardList {
       else {
         this.sequence=intent.sequence;
         if (intent.kind === "query") {
-          if (!scalar(intent.query) || [...intent.query].length>1024) throw new Error("Board query exceeds its limit");
+          if (!scalar(intent.query) || [...intent.query].length>BOARD_QUERY_LIMIT) throw new Error("Board query exceeds its limit");
           this.query=intent.query;
           this.offset=0;
           this.advance("view");

@@ -3,7 +3,7 @@ import { start, Heading, Action, theme } from "./app.tsx";
 import { WorkList } from "./work-list.tsx";
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import type { BoardCursor, BoardListProjection } from "./board-list.ts";
-import { BoardList } from "./board-list.ts";
+import { BOARD_QUERY_LIMIT, BoardList } from "./board-list.ts";
 import { BoardArticleEditor, type BoardArticleEdit } from "./board-article-editor.tsx";
 import { BoardDocumentTransport } from "./board-document-transport.ts";
 import { receiveFilesTextSnapshot, type FilesTextSnapshot } from "./board-files-share-receiver.ts";
@@ -294,8 +294,12 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
     const {view, unavailable} = state();
     if (!view || unavailable || !view.hasReadable || view.total < 2 || !titles() ||
       source !== querySource(view.cursor)) return;
-    setQuery(value);
-    windowRequest({kind: "query", query: value}, view.cursor);
+    // A code point occupies at most two UTF-16 units. Bound large pastes
+    // before expanding them, and send exactly what remains in the field.
+    const limited = value.length <= BOARD_QUERY_LIMIT ? value
+      : Array.from(value.slice(0, BOARD_QUERY_LIMIT * 2)).slice(0, BOARD_QUERY_LIMIT).join("");
+    setQuery(limited);
+    windowRequest({kind: "query", query: limited}, view.cursor);
   }
   function beforePickTitle() {
     return beforeBoardAction() && !state().unavailable && !state().view && titles() && hasTitles() && total() > 1;
