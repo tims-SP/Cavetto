@@ -107,6 +107,20 @@ export function coordinatorTests() {
     }
   });
 
+  test("WASI joins fragmented responses and withholds a complete record with a trailing fragment", async () => {
+    const run = await workerRecords();
+    const parts = Array.from({length:128}, (_, i) => String(i).padStart(1024, "x"));
+    const prefix = '{"batches":[],"reply":"';
+    const {frames} = await run(null, prefix, ...parts, '"}', "\n", null);
+    assert.deepEqual(frames, [{batches:[], reply:parts.join("")}, {error:"SpiderMonkey Worker exited unexpectedly"}]);
+
+    for (const tail of [['"}\n{'], ['"}', "\n", "{"], ['"}\n{}\n'], ['"}\n', "{}\n"]]) {
+      const turn = await run(null, prefix, "draft", ...tail, null);
+      assert.equal(turn.pending, 1);
+      assert.deepEqual(turn.frames, [{error:"Unexpected extra SpiderMonkey startup response"}]);
+    }
+  });
+
   test("WASI rejects invalid records before publishing a capability or taking input", async () => {
     const run = await workerRecords();
     const ask = '{"capability":{"id":"storage.app"}}\n';

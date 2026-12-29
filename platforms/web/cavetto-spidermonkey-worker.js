@@ -81,14 +81,16 @@ self.onmessage = async ({data}) => {
         diagnostic = (diagnostic + text).slice(-4096);
         return;
       }
-      output += text;
-      const end = output.indexOf("\n");
-      if (end !== -1) {
-        if (pending !== undefined) throw extra();
-        pending = parseRecord(output.slice(0, end));
-        output = output.slice(end + 1);
-        if (output.includes("\n")) throw extra();
+      // The buffered prefix has no newline. Only scan the newly decoded chunk.
+      const end = text.indexOf("\n");
+      if (end === -1) {
+        output += text;
+        return;
       }
+      if (pending !== undefined) throw extra();
+      pending = parseRecord(output + text.slice(0, end));
+      output = text.slice(end + 1);
+      if (output.includes("\n")) throw extra();
     });
     // A live command blocks for its next record until the host terminates it.
     postMessage({error: "SpiderMonkey Worker exited unexpectedly"});
