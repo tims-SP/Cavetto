@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {BuiltinAccess,builtinIdentity,readBuiltinAccess,BoardEditing,BOARD_EDIT_ACCESS,BOARD_EDIT_SNAPSHOT} from "../../platforms/web/cavetto-builtin-access.js";
+import {BuiltinAccess,builtinIdentity,readBuiltinAccess,BoardEditing,BOARD_EDIT_ACCESS,BOARD_EDIT_SNAPSHOT,BOARD_EDITS} from "../../platforms/web/cavetto-builtin-access.js";
 test("Board page rejection settles only the next save in the active edit session",async()=>{
  const binding="a".repeat(64)+"/"+"b".repeat(64);
  const source={id:"1".repeat(64),entry:{text:"Story"},vm:{},feedRevision:1,board:{version:2,entries:[]}};
@@ -29,6 +29,49 @@ test("Board page rejection settles only the next save in the active edit session
  model.rejectSave({...request,request:4});
  assert.equal(document.result.request,3);
 });
+for(const failure of ["initial read","other copy","same copy","new copy"]){
+ test(`Board save distinguishes a retryable ${failure} failure from a changed draft`,async()=>{
+  const binding="a".repeat(64)+"/"+"b".repeat(64);
+  const source={id:"1".repeat(64),entry:{text:"Story"},vm:{},feedRevision:1,board:{version:2,entries:[]}};
+  const rule={version:1,generation:1,binding};
+  const copy=text=>({revision:crypto.randomUUID(),text});
+  let stored=failure==="new copy"?undefined:{version:1,articles:{[source.id]:copy("Saved")}};
+  let first=true,writes=0;
+  const model=new BoardEditing({
+   [BOARD_EDIT_SNAPSHOT]:async()=>({[BOARD_EDIT_ACCESS]:rule,[BOARD_EDITS]:stored,"board.json":source.board}),
+   async read(key){
+    if(key===BOARD_EDIT_ACCESS)return rule;
+    assert.equal(key,BOARD_EDITS);
+    if(first&&failure==="initial read"){first=false;throw Error("Busy");}
+    return structuredClone(stored);
+   },
+   async compareAndStoreAuthorized(key,old,next,limit,guard){
+    assert.equal(key,BOARD_EDITS);assert.deepEqual(old,stored);assert.ok(guard());
+    if(first){
+     first=false;
+     const id=failure==="other copy"?"2".repeat(64):source.id;
+     stored={version:1,articles:{...stored?.articles,[id]:copy("Concurrent")}};
+     throw Error("Changed");
+    }
+    writes++;stored=next;
+   },
+  },()=>binding,()=>source);
+  await model.refresh();
+  const {id,grant}=model.payload();
+  await model.open({id,grant});
+  const {document}=model.payload(), {session,revision}=document;
+  const request={id,grant,session,revision,text:"Draft"};
+  const retry=failure==="initial read"||failure==="other copy";
+  await model.save({...request,request:1});
+  assert.deepEqual(document.result,{request:1,status:retry?"failed":"conflict"});
+  assert.equal(writes,0);assert.equal(document.revision,revision);
+  await model.save({...request,request:2});
+  assert.deepEqual(document.result,{request:2,status:retry?"saved":"conflict"});
+  assert.equal(writes,retry?1:0);
+  assert.equal(stored.articles[id].text,retry?"Draft":"Concurrent");
+  if(failure==="other copy")assert.equal(stored.articles["2".repeat(64)].text,"Concurrent");
+ });
+}
 const roles=["shell","feed-reader","staging-board","file-manager","books"];
 const integrity="sha256-" + "A".repeat(43) + "=";
 const bundle=(role,digit="a")=>({manifest:JSON.stringify({artifact_id:role+":release",artifact_digest:digit.repeat(64),build_profile:"release",artifact_format:"source_js"}),builtinIntegrity:integrity});

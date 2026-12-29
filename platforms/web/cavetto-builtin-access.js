@@ -425,13 +425,13 @@ export class BoardEditing {
     const result=status=>{document.result={request:request.request,status};};
     if (request.revision !== document.revision || document.result?.status === "conflict") {result("conflict");return;}
     if (!textFits(request.text)) {result("failed");return;}
-    let raw, conflict=false;
+    let saved, conflict=false;
     const guard=()=>this.offer === offer && offer.document === document && this.valid(offer);
     try {
       await this.refresh();
       requireEditScope(guard());
-      raw=await this.library.read(BOARD_EDITS,undefined,EDIT_LIMIT);
-      const saved=edits(raw);
+      const raw=await this.library.read(BOARD_EDITS,undefined,EDIT_LIMIT);
+      saved=edits(raw);
       if ((saved.articles[offer.id]?.revision ?? null) !== document.revision) {result("conflict");return;}
       const revision=crypto.randomUUID();
       const next={version:1,articles:{...saved.articles,[offer.id]:{revision,text:request.text}}};
@@ -441,9 +441,13 @@ export class BoardEditing {
       ]);
       document.revision=revision;document.text=request.text;result("saved");
     } catch {
-      if (raw !== undefined || guard()) {
-        try {conflict ||= !same(raw,await this.library.read(BOARD_EDITS,undefined,EDIT_LIMIT));}
-        catch { /* A failed read cannot authorize replacing saved copies. */ }
+      // A failed initial read has no baseline. A sibling copy can also
+      // change the shared file without invalidating this editor's revision.
+      if (saved && !conflict && guard()) {
+        try {
+          const current=edits(await this.library.read(BOARD_EDITS,undefined,EDIT_LIMIT));
+          conflict=!same(saved.articles[offer.id],current.articles[offer.id]);
+        } catch { /* A failed read cannot authorize replacing saved copies. */ }
       }
       result(conflict ? "conflict" : "failed");
     }
