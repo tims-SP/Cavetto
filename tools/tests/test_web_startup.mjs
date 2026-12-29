@@ -245,6 +245,24 @@ test("a stop after the first frame keeps recovery visible while launch settles",
   assert.equal(state.released, true);
 });
 
+test("a stalled workspace import releases the lock and ignores late modules", async () => {
+  const load = Promise.withResolvers();
+  const state = await boot({active: new Worker("activated"), load: load.promise});
+  assert.deepEqual(state.events, ["register"]);
+  assert.equal(state.released, false);
+  assert.equal(state.timers.size, 1);
+  await state.expire();
+  assert.equal(state.released, true);
+  assert.equal(state.timers.size, 0);
+  const retry = state.elements.get("#retry");
+  assert.equal(retry.attrs.has("hidden"), false);
+  load.resolve();
+  await settle();
+  assert.deepEqual(state.events, ["register"]);
+  retry.dispatchEvent(new Event("click"));
+  assert.deepEqual(state.events, ["register", "reload"]);
+});
+
 for (const phase of ["import", "launch"]) {
   const loading = pending => boot({
     active: new Worker("activated"), [phase === "import" ? "load" : "launch"]: pending.promise,

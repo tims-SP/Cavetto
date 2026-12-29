@@ -169,7 +169,15 @@ async function start() {
     }
     await prepareOffline(signal);
     if (signal.aborted) return;
-    const application = await Promise.race([import("./application.js"), hidden]);
+    // launch() cannot bound a stalled download of its own module graph.
+    /** @type {number | undefined} */
+    let timer;
+    /** @type {Promise<never>} */
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("Workspace download timed out")), 60000);
+    });
+    const application = await Promise.race([import("./application.js"), hidden, timeout])
+      .finally(() => clearTimeout(timer));
     if (!application || signal.aborted) return;
     // Offer recovery immediately, but never admit a writer during cleanup.
     let retiring;
