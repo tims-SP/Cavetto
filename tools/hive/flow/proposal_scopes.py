@@ -399,7 +399,7 @@ CALLERS = {
                       (WEB+'cavetto-video-static.js', 'function draw('),
                       (WEB+'cavetto-video-static.js', 'function tick(')),
     'video.static': (PLAYER, *VIDEO_TURNS, (FOUNDATION, 'async function checkpointVideo('), *VIDEO_INPUT,
-                     (WEB+'cavetto-video.js', 'function makePlane('),
+                     (WEB+'cavetto-video.js', 'function optionalOutput('),
                      (WEB+'cavetto-video-worker.js', 'function retire('),
                      (WEB+'cavetto-video-worker.js', 'function seek('),
                      (WEB+'cavetto-video-worker.js', 'async function open('),
