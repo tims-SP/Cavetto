@@ -56,7 +56,15 @@ export function bindFileDrop({zone, recipient, deliver, maxBytes, timeoutMs = 12
   }
 
   function over(event) {
-    if (fileEvent(event)) event.dataTransfer.dropEffect = hovered && active(hovered) ? "copy" : "none";
+    if (!fileEvent(event)) return;
+    const items = event.dataTransfer.items;
+    // Some browsers expose only item kinds until drop. Never open a
+    // File or enumerate the protected FileList to style the cursor.
+    let count = 0;
+    for (let i = 0; items && i < items.length; i++) {
+      if (items[i].kind === "file" && ++count === 2) break;
+    }
+    event.dataTransfer.dropEffect = count < 2 && hovered && active(hovered) ? "copy" : "none";
   }
 
   function leave(event) {
@@ -115,7 +123,10 @@ export function bindFileDrop({zone, recipient, deliver, maxBytes, timeoutMs = 12
     if (typeof dialog.showModal !== "function") return;
     dialog.setAttribute("aria-label", "Allow file attachment");
     const description = document.createElement("p");
-    description.textContent = 'Allow ' + entry.scope.appId + ' to read “' + file.name + '”?';
+    // Isolate each direction independently, including a right-to-left
+    // filename in a left-to-right prompt. Preserve repeated spaces.
+    description.setAttribute("style", "white-space: pre-wrap; overflow-wrap: anywhere");
+    description.textContent = "Allow \u2068" + entry.scope.appId + "\u2069 to read “\u2068" + file.name + "\u2069”?";
     const accept = document.createElement("button");
     accept.textContent = "Allow attachment";
     const decline = document.createElement("button");
