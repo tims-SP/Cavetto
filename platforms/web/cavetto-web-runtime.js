@@ -1596,7 +1596,7 @@ function bootWorker(bundleUrl, candidate, deadline, signal) {
       const msg = settledReady
         ? err?.message || "Runtime Worker crashed"
         : "Could not start the SpiderMonkey Worker. Check the local preview host and application bundle." +
-          (err?.message ? " " + String(err.message).slice(0, 512) : "");
+          (err?.message ? " " + workerStartupDetail(err.message) : "");
       recordHostError({source:"worker-onerror", message:msg, timestampMs:Date.now()});
       if (!settledReady) {
         settledReady = true;
@@ -1751,6 +1751,20 @@ function bootWorker(bundleUrl, candidate, deadline, signal) {
 
     runtimeWorker.postMessage({type: "init", sourceUrl: sourceUrl(bundleUrl), candidate, expiresAt:deadline});
   });
+}
+
+function workerStartupDetail(message) {
+  const detail = String(message);
+  const limit = 512;
+  if (detail.length <= limit) return detail;
+  // Worker stderr ends with the failure. Keep recent complete lines and
+  // preserve the start of the error if that line alone exceeds the limit.
+  const lines = detail.trimEnd().split(/\r?\n/);
+  let latest = lines.pop().slice(0, limit);
+  while (lines.length && lines.at(-1).length + latest.length < limit) {
+    latest = lines.pop() + "\n" + latest;
+  }
+  return latest;
 }
 
 async function runGatewayAndCapabilityChecks(payload = {}) {

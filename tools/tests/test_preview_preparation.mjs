@@ -302,6 +302,25 @@ test("a reported startup error cannot queue telemetry retries after releasing th
   assert.equal(timers.size, 0);
 });
 
+test("Preview keeps the current Worker failure when earlier diagnostics fill the message", async () => {
+  const cause = "Error: Current preview startup failure";
+  const warning = "loading fixture " + "x".repeat(600);
+  for (const [diagnostic, expected] of [
+    [warning + "\n" + cause + "\n", cause],
+    [warning + "\r\n" + cause + "\r\n    at main", cause + "\n    at main"],
+    [cause + "x".repeat(600), cause.padEnd(512, "x")],
+    ["short warning\n" + cause, "short warning\n" + cause],
+  ]) {
+    const { context, running, reports } = await openPreview("worker");
+    context.runtimeWorker.onerror(new Error(diagnostic));
+    await assert.rejects(running, error => {
+      assert.equal(error.message, reports[0].hostErrors[0].message);
+      assert.ok(error.message.endsWith(" " + expected));
+      return true;
+    });
+  }
+});
+
 test("a second Preview start cannot retire the current controller", async () => {
   const { context, pending, running, events, reports } = await openPreview("module");
   await assert.rejects(context.startPreview(), /already active/i);
