@@ -4,11 +4,12 @@ import vm from "node:vm";
 import { debugBundle } from "./foundation-bundle.js";
 
 const { source, file } = debugBundle("books");
-function openBooks() {
+function openBooks(observe?: (batch: string) => void) {
   const nodes = new Map<string, number>();
   const app = vm.createContext({
     console, setTimeout, clearTimeout, queueMicrotask,
     cavettoEmit(batch: string) {
+      observe?.(batch);
       for (const [op, node, attr, value] of JSON.parse(batch)) {
         if (op === "attr" && attr === "id") nodes.set(value, node);
       }
@@ -34,7 +35,11 @@ function openBooks() {
     tick();
     return message("drain");
   }
-  return { message, click, node, queue };
+  function editNote(value: string, inputEpoch: number) {
+    dispatch({ publicId: "book-note-draft", eventType: "input", value, inputEpoch });
+    tick();
+  }
+  return { message, click, node, queue, editNote };
 }
 
 // The Web compatibility test imports the real bytes. Here the host projection
@@ -283,6 +288,41 @@ for (const queued of [false, true]) {
   assert.deepEqual(books.click("book-select"), { action: "books_select", id: last.shelf.id });
 }
 console.log("PASS Books shelf and open button identity");
+
+// A rejected save retains the draft. A confirmed removal must retire it,
+// even when importing the same file returns to the same opening passage.
+for (const keepFirst of [false, true]) {
+  const changes: string[] = [];
+  const books = openBooks(batch => changes.push(batch));
+  const first = { ...a.current, annotation: null };
+  const second = { ...b.current, annotation: null };
+  const remaining = keepFirst ? [a.shelf] : [];
+  const opened = { shelf: [...remaining, b.shelf], current: second };
+  books.message("state", opened);
+  books.click("book-edit-note");
+  books.editNote("x".repeat(4097), 1);
+  assert.equal(books.click("book-save-note"), null);
+  assert(changes.some(batch => batch.includes("book-note-error")));
+  books.editNote("Notes for B", 2);
+  const save = { action: "books_annotation", id: second.id, revision: second.revision,
+    position: 0, expected: null, value: { highlight: false, note: "Notes for B" } };
+  assert.deepEqual(books.click("book-save-note"), save);
+  books.message("state", { ...opened, status: "Could not save changes." });
+  assert.deepEqual(books.click("book-save-note"), save);
+  books.editNote("x".repeat(4097), 3);
+  books.click("book-save-note");
+  books.editNote("Unsent draft", 4);
+  books.click("book-remove");
+  assert.deepEqual(books.click("book-remove-confirm"), { action: "books_remove", id: second.id });
+  changes.length = 0;
+  books.message("state", { shelf: remaining, current: keepFirst ? first : null, available: [b.shelf.name] });
+  assert(!changes.some(batch => batch.includes("book-note-error")), "No error on another book");
+  assert.deepEqual(books.click("book-import"), { action: "books_import", path: b.shelf.name });
+  changes.length = 0;
+  books.message("state", opened);
+  assert.equal(books.click("book-save-note"), null, "Reimport must not accept the removed draft");
+  assert(!changes.some(batch => batch.includes("book-note-draft")));
+}
 
 // The library keeps all excerpts across a book switch. The old C row must
 // not override B's preferred quotation. Fresh clicks still use host indices.

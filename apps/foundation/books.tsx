@@ -82,7 +82,13 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
   const [searchError, setSearchError] = createSignal("");
   const [noteEditor, setNoteEditor] = createSignal<{
     id:string; revision:string; position:number; expected:unknown; draft:string; session:symbol;
-  }>();
+  } | undefined>(draft => {
+    // A retry or a different open page can keep this draft. Reimporting
+    // a removed copy can reuse both its ID and its parsed revision.
+    const shelf = state().shelf;
+    return draft && shelf.some(entry => entry.id === draft.id && (!entry.context || entry.context === draft.revision))
+      ? draft : undefined;
+  });
   const [noteError, setNoteError] = createSignal("");
   const currentAnnotation = createMemo(() => readPassageAnnotation(state().current?.annotation));
   const editor = () => {
@@ -604,9 +610,9 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
                       setNoteError("");
                     }}>Close note</Action>
                   </row>
+                  <Show when={noteError()}><label id="book-note-error" color={theme().bad}>{noteError()}</label></Show>
                 </column>
               )}</Show>
-              <Show when={noteError()}><label id="book-note-error" color={theme().bad}>{noteError()}</label></Show>
             </Show>
             <row flexWrap={true} gap={8}>
               <Show when={(state().current?.position ?? 0) > 0}>
