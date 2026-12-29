@@ -148,12 +148,13 @@ function ArticleDraft(props: {
           <Action id="board-edit-save" primary disabled={!canSave()} onClick={save}>Save article copy</Action>
           <Action id="board-edit-close" quiet disabled={!!pending()} onClick={close}>Close editor</Action>
         </row>
-        <Show when={!canEdit() || invalid() || notice()}>
+        <Show when={!canEdit() || invalid() || notice() || canSave()}>
           <label id="board-edit-status" color={theme().muted}>
             {pending() ? "Saving article copy…" :
               invalid() ? "Use valid text up to 16 KiB." :
               changed() ? "The saved copy changed. Reopen the editor to load it." :
-              exhausted() ? "Reopen the editor to save more changes." : notice()}
+              exhausted() ? "Reopen the editor to save more changes." :
+              notice() || (canSave() ? "Unsaved changes. Closing the editor or switching articles will discard your changes." : "")}
           </label>
         </Show>
       </column>
