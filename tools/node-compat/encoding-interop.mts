@@ -91,12 +91,19 @@ const script = String.raw`{
     const copy = structuredClone({view,buffer},{transfer:[buffer]});
     const transfer = [bytes.length,moved,duplicate,afterError,buffer.byteLength,copy.view.byteOffset,
       copy.view.buffer===copy.buffer,[...copy.view]];
+    // Binary subclasses can expose a logical length distinct from their
+    // backing bytes. Both decoder entry points must use the actual view.
+    class Slice extends Uint8Array { get byteLength() { return 0; } }
+    class Block extends DataView { get byteLength() { return 0; } }
+    const body = Uint8Array.of(0x58,0xe2,0x82,0xac,0x59).buffer;
+    const decodedRange = new TextDecoder().decode(new Slice(body,1,3));
+    const streamedRange = await convert(new TextDecoderStream(),[new Slice(body,1,1),new Block(body,2,2)]);
     const detachedText = await convert(new TextDecoderStream(),[
       Uint8Array.of(0xe2),detached,Uint8Array.of(0x82,0xac),
     ]);
     const alias = Buffer.prototype.writeBigUint64LE===Buffer.prototype.writeBigUInt64LE;
     report({status:"PASS",codecs,state,descriptors,file:[file.name,file.lastModified,file.type,await file.text()],
-      lines,encoded,decoded,transfer,detachedText,alias});
+      lines,encoded,decoded,transfer,detachedText,decodedRange,streamedRange,alias});
   })().catch(e=>report({status:"FAIL",error:String(e),stack:e.stack}));
 }`;
 type Packet = {status:string, codecs:Record<string,unknown>};

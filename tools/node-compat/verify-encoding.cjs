@@ -36,6 +36,7 @@ assert.notEqual(GuestDecoder, NativeDecoder);
 // An empty view does not flush an incomplete character in streaming mode.
 // A detached or out-of-bounds DataView throws when its byteLength is read.
 const source = Uint8Array.of(0x58, 0x82, 0xac, 0x59);
+const fromOtherRealm = require('node:vm').runInNewContext('Uint8Array.of(65, 66).buffer');
 const tail = new DataView(source.buffer, 1, 2);
 const transferred = new ArrayBuffer(4);
 const old = new DataView(transferred, 1, 2);
@@ -45,6 +46,7 @@ const outside = new DataView(shrinking, 1, 2);
 shrinking.resize(1);
 for (const Decoder of [NativeDecoder, GuestDecoder]) {
   const decoder = new Decoder();
+  assert.equal(decoder.decode(fromOtherRealm), 'AB');
   for (const empty of [old, outside, new DataView(source.buffer, 0, 0)]) {
     assert.equal(decoder.decode(empty), '');
     assert.equal(decoder.decode(Uint8Array.of(0xe2), { stream: true }), '');

@@ -3,37 +3,20 @@ import {Buffer} from "node:buffer";
 import {inspect} from "node:util";
 import {ReadableStream} from "web-streams-polyfill";
 import {received} from "./argument-errors.ts";
+import {bufferBytes, typedBytes} from "./byte-view.ts";
 
 type Part = string | ArrayBuffer | ArrayBufferView | Blob;
 type BlobOptions = {type?: string; endings?: "transparent" | "native"};
 const nativeEOL: string = require("./optional.cjs").os.EOL;
-const typed = Object.getPrototypeOf(Uint8Array.prototype);
-const lengthOf = Object.getOwnPropertyDescriptor(typed, "byteLength")!.get!;
-const offsetOf = Object.getOwnPropertyDescriptor(typed, "byteOffset")!.get!;
-const bufferOf = Object.getOwnPropertyDescriptor(typed, "buffer")!.get!;
-const bufferSize = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")!.get!;
-const sharedSize = typeof SharedArrayBuffer === "undefined" ? undefined :
-  Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength")!.get!;
 
 function validationBytes(input: ArrayBuffer | ArrayBufferView): Uint8Array {
-  // Only TypedArrays (including Buffers) and raw buffers are valid here.
-  // Intrinsic getters reject DataView and ignore shadowed byte ranges.
-  let buffer: ArrayBufferLike, offset = 0, length: number;
   try {
-    if (ArrayBuffer.isView(input)) {
-      length = lengthOf.call(input);
-      offset = offsetOf.call(input);
-      buffer = bufferOf.call(input);
-    } else {
-      buffer = input;
-      length = (sharedSize && input instanceof SharedArrayBuffer ? sharedSize : bufferSize).call(input);
-    }
-  } catch {
+    return ArrayBuffer.isView(input) ? typedBytes(input) : bufferBytes(input);
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
     throw Object.assign(new TypeError('The "input" argument must be an instance of ArrayBuffer, Buffer, or TypedArray. Received ' + received(input)),
       {code:"ERR_INVALID_ARG_TYPE"});
   }
-  // Node treats detached inputs as empty for these two validators.
-  return length ? new Uint8Array(buffer, offset, length) : new Uint8Array();
 }
 
 export function isAscii(input: ArrayBuffer | ArrayBufferView): boolean {

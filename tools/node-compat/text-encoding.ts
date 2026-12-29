@@ -3,6 +3,7 @@ import {
   TextEncoder as Encoder, TextDecoder as Decoder, TextEncoderStream as EncodingStream
 } from "@exodus/bytes/encoding.js";
 import {received} from "./argument-errors.ts";
+import {bufferBytes, dataBytes, typedBytes} from "./byte-view.ts";
 
 // Read the intrinsic TypedArray brand across realms. Neither an own
 // Symbol.toStringTag nor a clamped byte view is a Uint8Array destination.
@@ -51,18 +52,16 @@ export class TextEncoder {
   }
 }
 
-const dataViewLength = Object.getOwnPropertyDescriptor(DataView.prototype, "byteLength")!.get!;
-function emptyChunk(input: AllowSharedBufferSource): boolean {
-  // A typed array reports zero length after transfer. The DataView getter
-  // throws if its buffer was detached or shrank past the end of the view.
-  if (ArrayBuffer.isView(input) && typedArrayName.call(input) === undefined) {
-    try { return dataViewLength.call(input) === 0; }
-    catch (error) {
-      if (!(error instanceof TypeError)) throw error;
-      return true;
-    }
+function decoderInput(input: AllowSharedBufferSource): Uint8Array | undefined {
+  if (!ArrayBuffer.isView(input)) return bufferBytes(input);
+  if (typedArrayName.call(input) !== undefined) return typedBytes(input);
+  // Detached or out-of-bounds DataViews throw on byteLength. Decode an
+  // empty chunk so the codec, not the adapter, decides whether to flush.
+  try { return dataBytes(input); }
+  catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    return undefined;
   }
-  return input.byteLength === 0;
 }
 
 export class TextDecoder {
@@ -88,16 +87,17 @@ export class TextDecoder {
   decode(input?: AllowSharedBufferSource, options: TextDecodeOptions | null = {}) {
     const codec = TextDecoder.#get(this);
     const settings = optionsObject(options);
-    if (input !== undefined && !ArrayBuffer.isView(input) && !(input instanceof ArrayBuffer) &&
-        !(typeof SharedArrayBuffer !== "undefined" && input instanceof SharedArrayBuffer)) {
+    let bytes: Uint8Array | undefined;
+    try {
+      if (input !== undefined) bytes = decoderInput(input);
+    } catch (error) {
+      if (!(error instanceof TypeError)) throw error;
       const message = options?.stream ?
         'The "input" argument must be an instance of ArrayBuffer or ArrayBufferView. Received ' + received(input) :
         'The "input" argument must be an instance of SharedArrayBuffer, ArrayBuffer or ArrayBufferView.';
       throw Object.assign(new TypeError(message), {code:"ERR_INVALID_ARG_TYPE"});
     }
-    // The codec must still process an empty chunk to flush a final partial character.
-    if (input !== undefined && emptyChunk(input)) input = undefined;
-    try { return codec.decode(input,settings); }
+    try { return codec.decode(bytes,settings); }
     catch (error) {
       if (!(error instanceof TypeError) || !codec.fatal) throw error;
       throw Object.assign(new TypeError("The encoded data was not valid for encoding "+codec.encoding), {code:"ERR_ENCODING_INVALID_ENCODED_DATA"});
