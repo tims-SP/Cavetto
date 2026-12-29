@@ -71,8 +71,32 @@ test("failed activation warns and releases startup",async()=>{
   await state.advance(worker,"redundant");
   assert.deepEqual(state.events,["register","launch"]);
   assert.match(state.elements.get("#notice span").textContent,/Offline use is unavailable/);
+  assert.match(state.elements.get("#notice span").textContent,/Reopen Cavetto online to retry/);
   assert.equal(state.timers.size,0);
 });
+for (const dismissed of [true, false]) {
+  test(`late first-install failure respects a ${dismissed ? "dismissed" : "newer"} notification`, async () => {
+    const worker = new Worker("installing"), callbacks = {};
+    const state = await boot({installing: worker, onLaunch: value => Object.assign(callbacks, value)});
+    await state.expire();
+    if (dismissed) state.elements.get("#notice button").dispatchEvent(new Event("click"));
+    else callbacks.warn("Could not save this document");
+    const text = state.elements.get("#notice span").textContent;
+    await state.advance(worker, "redundant");
+    assert.equal(state.elements.get("#notice span").textContent, text);
+    assert.equal(state.elements.get("#notice").attrs.has("hidden"), dismissed);
+    assert.deepEqual(state.events, ["register", "launch"]);
+    assert.equal(state.timers.size, 0);
+  });
+}
+test("a failed update keeps the active offline version available", async () => {
+  const worker = new Worker("installing");
+  const state = await boot({active: new Worker("activated"), installing: worker});
+  await state.advance(worker, "redundant");
+  assert.match(state.elements.get("#notice span").textContent, /Update failed. This version is still available/);
+  assert.deepEqual(state.events, ["register", "launch"]);
+});
+
 test("stalled activation has a bounded online fallback",async()=>{
   const worker=new Worker("installing"),state=await boot({installing:worker});
   assert.ok(!state.events.includes("launch"));assert.equal(state.timers.size,1);

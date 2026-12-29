@@ -56,7 +56,7 @@ function prepareOffline(signal) {
     }
     function unavailable() {
       if (signal.aborted || offlineWarning !== undefined) return;
-      warn("Offline use is unavailable. Stay online to reopen Cavetto.");
+      warn("Offline use is unavailable. Reopen Cavetto online to retry setup.");
       offlineWarning = noticeVersion;
       release();
     }
@@ -98,8 +98,10 @@ async function cacheApplication(signal, registered) {
       if (worker.state === "installed") {
         if (registration.active) warn("Update ready. Close all Cavetto tabs and reopen to use it.");
       } else if (worker.state === "redundant") {
-        warn(registration.active ? "Update failed. This version is still available. Reopen online to retry."
-          : "Offline setup failed. Reopen Cavetto online to retry.");
+        // The activation wait owns first-install failures, including after its deadline.
+        if (registration.active && registration.active !== worker) {
+          warn("Update failed. This version is still available. Reopen online to retry.");
+        }
       } else return;
       worker.removeEventListener("statechange", changed);
     };
