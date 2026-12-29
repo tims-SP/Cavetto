@@ -1537,6 +1537,25 @@ fn slider_keeps_exact_ticks_when_the_midpoint_is_not_representable() {
 }
 
 #[test]
+fn slider_preserves_both_sides_of_an_unrepresentable_midpoint() {
+    use rune::a11y::{Action, ActionData};
+    let unit = f64::EPSILON;
+    for min in [1., -1. - 12. * unit] {
+        // The midpoint between ticks 3 and 6 can round to the input at 4.
+        let (mut rt, sink) = slider_in_range(min, min + 12. * unit, min, 3. * unit, false);
+        for (input, tick) in [(4., 3.), (5., 6.)] {
+            assert!(rt.accessibility_action(
+                &node_key(1, 4),
+                Action::SetValue,
+                Some(ActionData::NumericValue(min + input * unit)),
+            ));
+            rt.frame(1. / 60.);
+            changed_number(&sink, min + tick * unit);
+        }
+    }
+}
+
+#[test]
 fn slider_distinguishes_tiny_negative_input_from_the_zero_midpoint() {
     use rune::a11y::{Action, ActionData};
     let half = 2_f64.powi(117);

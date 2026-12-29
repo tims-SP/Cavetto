@@ -281,7 +281,8 @@ fn snap(p: SliderProps, value: f64) -> f64 {
         let tick = if above_half { lower + step } else { lower };
         tick_value(tick, scale).min(p.max)
     } else {
-        let position = (value - p.min) / p.step;
+        let offset = value - p.min;
+        let position = offset / p.step;
         let raw = if position >= WHOLE_TICKS_ONLY {
             value + tick_offset(p, value)
         } else {
@@ -292,7 +293,13 @@ fn snap(p: SliderProps, value: f64) -> f64 {
             // Adjacent floats can have a midpoint that rounds back to
             // the lower tick. An exact tick must survive another snap.
             let tick = p.min + lower * p.step;
-            if value == tick || value < midpoint {
+            // An odd number of ULPs can round the midpoint down onto an
+            // interior value. Only use the relative position to break that
+            // tie when the origin subtraction is exact (Sterbenz's lemma).
+            let rounded_down = value == midpoint
+                && position < lower + 0.5
+                && (p.min == 0. || offset <= value.abs().min(p.min.abs()));
+            if value == tick || value < midpoint || rounded_down {
                 tick
             } else {
                 p.min + (lower + 1.) * p.step
