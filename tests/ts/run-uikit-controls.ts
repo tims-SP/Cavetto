@@ -82,6 +82,23 @@ test("Command keeps its first active occurrence through a queued reorder", () =>
   }
 });
 
+test("Command keeps generated names distinct from literal commands", () => {
+  const literal = "Open, 1 of 4";
+  const labels = ["Open", "Open", literal, "Option " + literal];
+  const view = render("Command", { id: "cmd", items: labels.map(label => ({ label })) });
+  const input = view.node("cmd-input");
+  const names = () => Array.from(view.node("cmd-list").children,
+    (row: { attrs?: { name?: string } }) => row.attrs?.name).filter(Boolean);
+  assert.deepEqual(names(), ["Option Option " + literal, "Open, 2 of 4", literal, "Option " + literal]);
+  assert.equal(input.attrs.description, names()[0]);
+  view.dispatch("cmd-input", "input", { value: "1 of" });
+  assert.deepEqual(names(), [literal, "Option " + literal]);
+  view.dispatch("cmd-input", "command", { key: "escape" });
+  view.update({ items: [{ label: " " }, { label: "1 of 2" }] });
+  assert.deepEqual(names(), ["Option 1 of 2", "1 of 2"]);
+  assert.equal(input.attrs.description, "Option 1 of 2");
+});
+
 test("Command keeps the fallback active when the default becomes available again", () => {
   const calls: string[] = [];
   const first = { label: "First", disabled: false, onSelect: () => calls.push("first") };

@@ -206,6 +206,14 @@ function repeatedLabels<T>(items: readonly T[], read: (item: T) => string) {
   return { seen, duplicates };
 }
 
+function positionedName(label: string, index: number, count: number, seen: ReadonlySet<string>) {
+  const position = `${index + 1} of ${count}`;
+  let name = label.trim() ? `${label}, ${position}` : position;
+  // Positions are unique, but a literal label may already use the generated name.
+  while (seen.has(name.trim())) name = "Option " + name;
+  return name;
+}
+
 function selectDisabled(props: SelectProps) {
   return !!props.disabled || (props.value !== undefined && !props.onValueChange && !props.onChange);
 }
@@ -239,11 +247,7 @@ function SelectMenu(props: SelectProps & { matches?: SelectOption[] }) {
     });
     const { seen, duplicates } = repeatedLabels(rows, row => row.name);
     return new Map(rows.map(({ key, label, name }, index) => {
-      if (duplicates.has(name.trim())) {
-        // Each position is unique, but a literal option can already use its full name.
-        name = `${name.trim()}, ${index + 1} of ${list.length}`;
-        while (seen.has(name)) name = "Option " + name;
-      }
+      if (duplicates.has(name.trim())) name = positionedName(name.trim(), index, list.length, seen);
       return [key, { label, name }];
     }));
   });
@@ -334,12 +338,12 @@ export function Command(props: CommandProps) {
     setSearch(value);
   }
   const emptyLabel = "No commands found";
-  const position = (index: number) => `${index + 1} of ${rows().length}`;
-  const repeated = createMemo(() => repeatedLabels(items(), item => item.label).duplicates);
+  const labels = createMemo(() => repeatedLabels(items(), item => item.label));
   function description(index: number, includePosition: boolean) {
     const label = labelAt(index);
-    if (!label.trim()) return position(index);
-    return includePosition || repeated().has(label.trim()) ? `${label}, ${position(index)}` : label;
+    const { seen, duplicates } = labels();
+    if (!includePosition && label.trim() && !duplicates.has(label.trim())) return label;
+    return positionedName(label, index, rows().length, seen);
   }
   const activeDescription = createMemo(() => {
     const row = active();
