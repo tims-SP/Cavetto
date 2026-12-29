@@ -5,9 +5,9 @@ export async function runWasi(module, input, write) {
 }
 
 // Check the two exports used by runWasi and its I/O without starting the command.
-/** @param {Uint8Array<ArrayBuffer>} bytes */
-export function hasWasiCommandExports(bytes) {
-  const module = new WebAssembly.Module(bytes);
+/** @param {Uint8Array<ArrayBuffer> | WebAssembly.Module} command */
+export function hasWasiCommandExports(command) {
+  const module = command instanceof WebAssembly.Module ? command : new WebAssembly.Module(command);
   const fields = new Map(WebAssembly.Module.exports(module).map(({ name, kind }) => [name, kind]));
   return fields.get("_start") === "function" && fields.get("memory") === "memory";
 }

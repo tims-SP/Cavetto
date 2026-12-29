@@ -144,7 +144,7 @@ for (const reason of ["timeout", "pagehide"]) {
     assert.equal(page.count("engine"), 1);
     assert.equal(page.count("init"), 0);
     assert.equal(page.engine(), cached);
-    assert.equal(await cached, "/pkg/cavetto_spidermonkey.wasm");
+    assert.equal(await cached, page.module);
   });
 }
 

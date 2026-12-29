@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, s
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import {workerWasm} from "./web-worker-fixture.mjs";
 import { alive, launchProject, projectLock, readInfo, retainReady, verifyPreviewBinding } from "../project-dev.mjs";
 import { checkWebBinding, checkWebImports, generatedImports } from "../web-abi.mjs";
 
@@ -155,16 +156,6 @@ test("Web preflight requires Foundation dependencies, the chooser and media adap
     error => error.code === "ENOENT" && path.basename(error.path) === "cavetto_video.wasm");
   assert(!existsSync(path.join(root, ".cavetto")));
 });
-
-// One void function and one memory at index zero in their respective sections.
-function workerWasm(startKind = 0, memoryKind = 2) {
-  return Buffer.from([
-    0, 97, 115, 109, 1, 0, 0, 0,
-    1, 4, 1, 96, 0, 0, 3, 2, 1, 0, 5, 3, 1, 0, 1,
-    7, 19, 2, 6, ...Buffer.from("memory"), memoryKind, 0, 6, ...Buffer.from("_start"), startKind, 0,
-    10, 4, 1, 2, 0, 11,
-  ]);
-}
 
 function assets(t) {
   const root = project(t);

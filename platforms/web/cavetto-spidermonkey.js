@@ -1,6 +1,7 @@
 // One session per generation. Compile the engine once and prepare a new VM
 // before replacing the old generation on a successful full reload.
 import * as localFiles from "./cavetto-local-file.js";
+import {hasWasiCommandExports} from "./cavetto-wasi.js";
 const script = new URL("./cavetto-spidermonkey-worker.js", import.meta.url);
 let engine;
 
@@ -29,6 +30,10 @@ export async function previewRequest(path, options = {}) {
 // compiled module and instantiate their own independent runtime and memory.
 export function prepareEngine(signal) {
   engine ??= WebAssembly.compileStreaming(fetch("/pkg/cavetto_spidermonkey.wasm"))
+    .then(module => {
+      if (!hasWasiCommandExports(module)) throw Error("Expected a SpiderMonkey WASI command with _start and memory");
+      return module;
+    })
     .catch(error => {
       engine = undefined;
       throw error;

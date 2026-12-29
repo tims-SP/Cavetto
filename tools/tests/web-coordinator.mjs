@@ -82,6 +82,21 @@ export function coordinatorTests() {
     });
   }
 
+  for (const fault of ["wrong-start", "wrong-memory"]) {
+    test(`a compilable engine with ${fault} is rejected before startup and evicted for retry`, async () => {
+      const page = await open(fault);
+      assert.equal(page.count("start"), 0);
+      assert.equal(page.get("#retry").hidden, false);
+      assert.equal(page.count("engine"), 1);
+      const retry = page.engine();
+      assert.equal(retry, page.engine());
+      assert.equal(await retry, page.module);
+      assert.equal(page.count("engine"), 2);
+      assert.equal(retry, page.engine());
+      page.fire("pagehide");
+    });
+  }
+
   test("a reload stops waiting for compilation without cancelling the shared engine", async () => {
     const page = await open("engine");
     const cached = page.engine();
@@ -101,7 +116,7 @@ export function coordinatorTests() {
     page.resume();
     await setImmediate();
     assert.equal(page.engine(), cached);
-    assert.equal(await cached, "/pkg/cavetto_spidermonkey.wasm");
+    assert.equal(await cached, page.module);
     assert.equal(page.count("engine"), 1);
     assert.equal(results.length, 2);
     page.fire("pagehide");

@@ -4,12 +4,14 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {setImmediate} from "node:timers/promises";
 import vm from "node:vm";
+import {workerWasm} from "./web-worker-fixture.mjs";
 
 const web = new URL("../../platforms/web/", import.meta.url);
 const source = path => readFile(new URL(path, web), "utf8");
 const start = await source("site/start.js");
 const application = await source("site/application.js");
 const engine = await source("cavetto-spidermonkey.js");
+const wasi = await source("cavetto-wasi.js");
 
 class Element extends EventTarget {
   hidden = true;
@@ -20,6 +22,7 @@ class Element extends EventTarget {
 
 export async function open(block, clock = performance) {
   const window = new EventTarget();
+  const command = new WebAssembly.Module(workerWasm());
   const calls = [];
   const timers = new Set();
   const elements = new Map();
@@ -54,8 +57,14 @@ export async function open(block, clock = performance) {
     }},
     WebAssembly:{Module:WebAssembly.Module, compileStreaming:async response => {
       const {path} = await response;
-      await step(path.includes("rune") ? "compile" : "engine");
-      return path;
+      if (path.includes("rune")) { await step("compile"); return path; }
+      assert.equal(path, "/pkg/cavetto_spidermonkey.wasm");
+      await step("engine");
+      if (calls.filter(name => name === "engine").length === 1) {
+        if (block === "wrong-start") return new WebAssembly.Module(workerWasm(2));
+        if (block === "wrong-memory") return new WebAssembly.Module(workerWasm(0, 0));
+      }
+      return command;
     }},
     fetch:async (path, {signal} = {}) => {
       if (block === "engine-error") {
@@ -126,6 +135,7 @@ export async function open(block, clock = performance) {
   };
   const options = {context, initializeImportMeta(meta) { meta.url = web.href; },
     importModuleDynamically:async name => load(name)};
+  modules.set("./cavetto-wasi.js", new vm.SourceTextModule(wasi, options));
   modules.set("./cavetto-spidermonkey.js", new vm.SourceTextModule(engine, options));
   modules.set("./application.js", new vm.SourceTextModule(application, options));
   for (const module of modules.values()) {
@@ -139,7 +149,7 @@ export async function open(block, clock = performance) {
   return {get, calls, timers, window, resume:delay.resolve,
     wake:() => wake(), readFeed:() => readFeed(),
     openProvider:() => openProvider({manifest:JSON.stringify({artifact_id:"shell:release"})}),
-    engine:load("./cavetto-spidermonkey.js").namespace.prepareEngine,
+    module:command, engine:load("./cavetto-spidermonkey.js").namespace.prepareEngine,
     Coordinator:load("./cavetto-spidermonkey.js").namespace.SpiderMonkeyWorker,
     expirePreparation:() => preparation.abort(Error("preparation expired")),
     timeout:() => download.abort(), finish:closing.resolve, failClose:closing.reject,
