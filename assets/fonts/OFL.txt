@@ -1,9 +1,9 @@
-Cavetto Han Regular 1.000
+Cavetto Han Regular 1.001
 Original font Noto Sans CJK SC Regular 2.004. Original manufacturer Adobe.
 Source https://github.com/notofonts/noto-cjk
 Debian fonts-noto-cjk 1:20240730+repack1-1, NotoSansCJK-Regular.ttc, face index 2.
 Source SHA-256 b76b0433203017ca80401b2ee0dd69350349871c4b19d504c34dbdd80541690a
-Renamed and subset for horizontal Simplified Chinese text and punctuation.
+Renamed and subset for horizontal Simplified Chinese text, punctuation and fullwidth forms.
 Vertical and other regional variants have been removed.
 The modified font is licensed under the SIL Open Font License 1.1.
 

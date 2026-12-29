@@ -23,8 +23,9 @@ Display and runtime
   The automated installation checks use virtual displays. They cannot
   verify your machine's compositor, input devices or graphics hardware.
   The application manager includes Cavetto Han for Simplified Chinese app
-  names (U+4E00 through U+9FEF and selected punctuation). For wider coverage
-  install fonts-noto-cjk. Install zenity for graphical startup errors.
+  names (U+4E00 through U+9FEF, ideographic zero, fullwidth letters and
+  digits, and selected punctuation). For wider coverage install fonts-noto-cjk.
+  Install zenity for graphical startup errors.
   File import uses a desktop portal with a FileChooser provider. Credentials
   need a working Secret Service.
 

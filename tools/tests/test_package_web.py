@@ -76,9 +76,10 @@ class StaticWebTests(unittest.TestCase):
         self.assertEqual(pin["url"], "/fonts/CavettoHan-Regular.otf")
         codes = {cp for first, last in pin["ranges"] for cp in range(first, last + 1)}
         self.assertEqual(codes, package_web.build_han.CHARS)
-        self.assertEqual(len(codes), 21062)
-        self.assertTrue(set(map(ord, "笔记，。")) <= codes)
-        self.assertTrue(codes.isdisjoint(map(ord, "Cavetto 123Ａ１㐀")))
+        self.assertEqual(len(codes), 21125)
+        self.assertTrue(set(map(ord, "笔记，。〇ＡＺａｚ０９")) <= codes)
+        self.assertTrue(codes.isdisjoint(range(128)))
+        self.assertTrue(codes.isdisjoint(map(ord, "㐀é")))
         fonts = self.apps / "fonts"
         self.assertEqual({p.name for p in fonts.iterdir()}, {"CavettoHan-Regular.otf", "OFL.txt"})
         package_web.write_offline_worker(self.apps)

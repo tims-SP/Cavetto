@@ -12,16 +12,17 @@ from pathlib import Path
 
 TTC = "b76b0433203017ca80401b2ee0dd69350349871c4b19d504c34dbdd80541690a"
 COPYRIGHT = "849f4ea9c214fa4ac3593b770c699f387534b11ce671264c1b10d85bdcb5997b"
-OTF = "75bef7674ae5c7fbc34b663b6ffa06b55fe535567c649d13cfa3c42ca0992546"
-OFL = "3545a063adc06a4e03d72d099cafb108d98aed9a7152fb944ab599b8a5751a85"
+OTF = "290f0b554559dbacc12f2bb0870dc859f387b38003c524245668b2c96363727b"
+OFL = "b6537177df1ea4918d7d9e6824b26866bc0dc0dd009693da8f86738092fc3545"
 FAMILY = "Cavetto Han"
 PS_NAME = "CavettoHan-Regular"
 FONT = PS_NAME + ".otf"
-# Default SC glyphs, punctuation and fullwidth symbols only. No Latin letters or digits.
+VERSION = "1.001"
+# Include ideographic zero and fullwidth letters and digits used in mixed names.
+# ASCII stays with the normal UI font.
 RANGES = (
-    (0x4E00, 0x9FEF), (0x3000, 0x3003), (0x3005, 0x3006), (0x3008, 0x3011),
-    (0x3014, 0x301F), (0xFF01, 0xFF0F), (0xFF1A, 0xFF20), (0xFF3B, 0xFF40),
-    (0xFF5B, 0xFF60), (0xFFE0, 0xFFE6),
+    (0x4E00, 0x9FEF), (0x3000, 0x3003), (0x3005, 0x3011), (0x3014, 0x301F),
+    (0xFF01, 0xFF60), (0xFFE0, 0xFFE6),
 )
 CHARS = {cp for start, end in RANGES for cp in range(start, end + 1)}
 CHARS.update(map(ord, "·–—―‘’“”‥…‰′″※〰〻〽"))
@@ -48,12 +49,12 @@ def license_text(font, copyright_text):
     lines = ["" if line == " ." else line.removeprefix(" ") for line in body.splitlines()]
     name = font["name"].getDebugName
     return "\n".join([
-        "Cavetto Han Regular 1.000",
+        f"Cavetto Han Regular {VERSION}",
         "Original font Noto Sans CJK SC Regular 2.004. Original manufacturer Adobe.",
         "Source https://github.com/notofonts/noto-cjk",
         "Debian fonts-noto-cjk 1:20240730+repack1-1, NotoSansCJK-Regular.ttc, face index 2.",
         "Source SHA-256 " + TTC,
-        "Renamed and subset for horizontal Simplified Chinese text and punctuation.",
+        "Renamed and subset for horizontal Simplified Chinese text, punctuation and fullwidth forms.",
         "Vertical and other regional variants have been removed.",
         "The modified font is licensed under the SIL Open Font License 1.1.",
         "", name(0), "Copyright: 2010-2012, Google Corporation", name(7), name(9), name(10),
@@ -65,19 +66,19 @@ def rename(font):
     names = font["name"]
     # Source manufacturer details are in the accompanying notices.
     names.names = [r for r in names.names if r.nameID not in (8, 11)]
-    changes = {1: FAMILY, 3: f"1.000;NONE;{PS_NAME}", 4: FAMILY + " Regular",
-               5: "Version 1.000", 6: PS_NAME,
+    changes = {1: FAMILY, 3: f"{VERSION};NONE;{PS_NAME}", 4: FAMILY + " Regular",
+               5: f"Version {VERSION}", 6: PS_NAME,
                10: "Derived from Noto Sans CJK SC Regular 2.004. " + names.getDebugName(10)}
     for r in names.names:
         if r.nameID in changes:
             r.string = changes[r.nameID].encode(r.getEncoding())
-    font["head"].fontRevision = 1.0
+    font["head"].fontRevision = float(VERSION)
     font["OS/2"].achVendID = "NONE"
     font["OS/2"].setCodePageRanges(set())  # No complete codepage, including CP1252.
     cff = font["CFF "].cff
     cff.fontNames = [PS_NAME]
     top = cff.topDictIndex[0]
-    top.FamilyName, top.FullName, top.CIDFontVersion = FAMILY, FAMILY + " Regular", 1.0
+    top.FamilyName, top.FullName, top.CIDFontVersion = FAMILY, FAMILY + " Regular", float(VERSION)
     for index, fd in enumerate(top.FDArray):
         fd.FontName = f"{PS_NAME}-FD{index}"
 
