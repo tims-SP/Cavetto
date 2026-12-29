@@ -183,17 +183,16 @@ export class BoardList {
           this.advance("view");
         } else if (intent.kind === "move" || intent.kind === "move_readable") {
           if (intent.delta !== -1 && intent.delta !== 1) throw new Error("Invalid Board selection movement");
-          const position=Math.max(0,ids.indexOf(this.selected ?? ""));
+          const from = this.selected;
+          const position = Math.max(0, ids.indexOf(from ?? ""));
           if (intent.kind === "move_readable") {
             for (let step=1;step<rows.length;step++) {
               const candidate=rows[(position+intent.delta*step+rows.length)%rows.length];
               if (candidate?.canRead) {this.selected=candidate.id;break;}
             }
           } else this.selected=ids.length ? ids[(position+intent.delta+ids.length)%ids.length] : undefined;
-          if (hasReadable) {
-            const matched=matching(this.query).findIndex(row=>row.id===this.selected);
-            this.offset=Math.max(0,Math.floor(matched/BOARD_PAGE_SIZE))*BOARD_PAGE_SIZE;
-          } else if (intent.kind === "move") locateSelection = true;
+          // A missing or out-of-filter destination must not reset a manual page.
+          if (this.selected !== from) locateSelection = true;
           this.advance("view");
         } else if (intent.kind === "return_previous") {
           // Only the last save request may cross pages within the current search.
@@ -239,7 +238,8 @@ export class BoardList {
       items:matches.slice(offset,offset+BOARD_PAGE_SIZE),accepted,stale};
     // Only navigation may turn off following. A refreshed title can temporarily
     // disappear from the search, or pass through a manually chosen page.
-    const navigated = accepted && intent.kind !== "refresh" && intent.kind !== "use";
+    const navigated = accepted && intent.kind !== "refresh" && intent.kind !== "use" &&
+      (intent.kind !== "move_readable" || locateSelection);
     if (hasReadable && navigated) {
       this.followSelection = result.items.some(row => row.id === this.selected);
     } else if (locateSelection) this.followSelection = true;

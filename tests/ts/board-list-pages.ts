@@ -12,8 +12,8 @@ export function checkManualPaging(id: ArticleId, document: BoardDocument, contex
   const browse = new BoardList();
   let doc: BoardDocument = {version: 2, entries: document.entries.slice(0, 12)};
   const traversal = new BoardList();
-  const step = (intent: BoardListIntent) => traversal.project(doc, {
-    context: {...context, articles: [0, 3, 9].map(index => ({id: id(index), title: id(index)}))}, intent,
+  const step = (intent: BoardListIntent, readable = [0, 3, 9]) => traversal.project(doc, {
+    context: {...context, articles: readable.map(index => ({id: id(index), title: id(index)}))}, intent,
   }, "readable");
   const first = step({kind: "refresh", focus: id(0)});
   const last = step({kind: "move_readable", cursor: first.cursor, sequence: 1, delta: -1});
@@ -23,6 +23,13 @@ export function checkManualPaging(id: ArticleId, document: BoardDocument, contex
   assert.equal(middle.selected?.id, id(3));
   assert.equal(middle.offset, 0);
   assert.equal(step({kind: "move_readable", cursor: middle.cursor, sequence: 3, delta: 1}).selected?.id, id(9));
+  const only = step({kind: "refresh"}, [9]);
+  const manual = step({kind: "page", cursor: only.cursor, sequence: 4, delta: -1}, [9]);
+  assert.equal(manual.offset, 4);
+  const unchanged = step({kind: "move_readable", cursor: manual.cursor, sequence: 5, delta: 1}, [9]);
+  assert.equal(unchanged.selected?.id, id(9));
+  assert.equal(unchanged.offset, 4, "no other readable item means no page change");
+
   const show = (intent: BoardListIntent, readable = true) => {
     const articles = readable ? doc.entries.map(entry => ({id: entry.id, title: entry.id})) : [];
     return browse.project(doc, {context: {...context, articles}, intent}, "browse");
