@@ -284,6 +284,28 @@ fn snap(p: SliderProps, value: f64) -> f64 {
     };
     // Break ties upward on the short final interval too. Across zero, both
     // distances can round to the same value just below the midpoint.
+    if value <= nearest {
+        return nearest;
+    }
+    // The final gap may be shorter than one tick and use a different
+    // decimal scale. Comparing two rounded distances loses ties such as
+    // 0.95 between 0.9 and 1.0.
+    if p.max - nearest < p.step {
+        let scale = decimal_scale(&[nearest, p.max]);
+        let lo = (nearest * scale).round();
+        let hi = (p.max * scale).round();
+        if scale > 1.
+            && lo.abs() + hi.abs() <= MAX_SAFE_INTEGER
+            && lo / scale == nearest
+            && hi / scale == p.max
+        {
+            return if value >= (lo + hi) / (2. * scale) {
+                p.max
+            } else {
+                nearest
+            };
+        }
+    }
     let to_end = p.max - value;
     let from_tick = value - nearest;
     if to_end < from_tick || (to_end == from_tick && value >= nearest.midpoint(p.max)) {
