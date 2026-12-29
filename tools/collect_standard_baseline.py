@@ -36,9 +36,15 @@ def positive(value: object) -> bool:
     return type(value) in (int, float) and 0 < value < math.inf
 
 
+def reject_errors(data: dict, path: Path) -> None:
+    if data.get("error") or data.get("errors"):
+        raise ValueError(f"{path}: result contains errors")
+
+
 def validate_suite_cell(cell: dict, path: Path) -> None:
     if not isinstance(cell, dict):
         raise ValueError(f"{path}: suite cell must be a JSON object")
+    reject_errors(cell, path)
     if cell.get("schema") != SUITE_SCHEMA:
         raise ValueError(f"{path}: expected schema {SUITE_SCHEMA!r}, got {cell.get('schema')!r}")
     for key in ("platform", "arch", "backend", "framework"):
@@ -64,10 +70,13 @@ def validate_suite_cell(cell: dict, path: Path) -> None:
     if hb is not None:
         if not isinstance(hb, dict) or hb.get("t4_gpu_present_latency_ms", ...) is not None:
             raise ValueError(f"{path}: host_benchmark.t4_gpu_present_latency_ms must stay strictly null")
+        reject_errors(hb, path)
         if type(hb.get("dropped_or_overwritten")) is not int or hb["dropped_or_overwritten"] != 0:
             raise ValueError(f"{path}: dropped_or_overwritten must be 0")
     if smoke is not None and (not isinstance(smoke, dict) or smoke.get("t4_gpu_present_latency_ms") is not None):
         raise ValueError(f"{path}: invalid os_smoke or non-null T4")
+    if smoke is not None:
+        reject_errors(smoke, path)
     if cell.get("status") == "unsupported":
         if not isinstance(cell.get("unsupported_reason"), str) or not cell["unsupported_reason"].strip():
             raise ValueError(f"{path}: unsupported cell needs unsupported_reason")
@@ -129,6 +138,8 @@ def validate_measurements(cell: dict, path: Path) -> None:
     count(hb, "steps")
     mode = hb.get("mode")
     if mode in ("interactive_host_action", "matched_workload_step"):
+        if hb.get("framework") != cell["framework"]:
+            raise ValueError(f"{path}: host_benchmark framework mismatch")
         count(hb, "matched_op_count")
         latency(hb, "host_benchmark")
     elif mode not in ("sdk_host_input_fallback", "sdk_ui_act_fallback") or cell["mode"] == "bench":
@@ -242,6 +253,7 @@ def validate_targets(cells: list[dict], expected_platforms: list[str], *, ci_gat
 def validate_parity_doc(doc: dict, path: Path) -> None:
     if not isinstance(doc, dict) or doc.get("schema") != PARITY_SCHEMA:
         raise ValueError(f"{path}: expected parity schema {PARITY_SCHEMA!r}")
+    reject_errors(doc, path)
     if doc.get("t4_gpu_present_latency_ms", ...) is not None:
         raise ValueError(f"{path}: parity t4_gpu_present_latency_ms must stay null")
     if doc.get("status", "passed") != "passed":

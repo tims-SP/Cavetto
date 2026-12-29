@@ -114,6 +114,18 @@ class TestCollectStandardBaseline(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 self.collect({k: v for k, v in solid.items() if k != key})
 
+    def test_host_measurement_belongs_to_the_framework_and_has_no_errors(self):
+        cell = make_cell(mode="bench")
+        for mode in ("interactive_host_action", "matched_workload_step"):
+            host = dict(cell["host_benchmark"], mode=mode)
+            self.collect(dict(cell, host_benchmark=host))
+            for changes in ({"framework": "redux"}, {"error": "aborted"}):
+                with self.subTest(mode=mode, changes=changes), self.assertRaises(ValueError):
+                    self.collect(dict(cell, host_benchmark={**host, **changes}))
+        for changes in ({"error": "failed"}, {"os_smoke": {"errors": ["missing frame"]}}):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "errors"):
+                self.collect(dict(cell, **changes))
+
     def test_sdk_fallback_must_have_actual_rtt_samples(self):
         cell = make_cell("web", "wasm32")
         frames = [dict(event_sequence=i, store_sequence=2*i, scene_revision=i+6,
