@@ -143,6 +143,16 @@ const script = String.raw`{
     const empty = new SharedArrayBuffer(0);
     Object.defineProperty(empty,"growable",{get() { throw new RangeError("shadow"); }});
     lines.push(attempt(() => new Blob([empty]).size));
+    // Blob parts use the public view range. Byte validators use intrinsic
+    // getters instead. Trace the reads even when the bytes are identical.
+    for (const View of [Uint8Array,DataView]) {
+      const view = new View(Uint8Array.of(48,65,66,48).buffer,1,2);
+      for (const key of ["buffer","byteOffset","byteLength"]) {
+        const value = view[key];
+        Object.defineProperty(view,key,{get() { lines.push(key); return value; }});
+      }
+      lines.push(await new Blob([view]).text());
+    }
     // Returned buffers stay attached until every part has been sliced.
     for (const fail of [true,false]) {
       const owned = Uint8Array.of(65).buffer;
@@ -265,6 +275,19 @@ const script = String.raw`{
     const detachedText = await convert(new TextDecoderStream(),[
       Uint8Array.of(0xe2),detached,Uint8Array.of(0x82,0xac),
     ]);
+    // Only a normal close flushes an unfinished character. Cancel and
+    // abort must settle the pending read without emitting a replacement.
+    for (const action of ["close","cancel","abort"]) {
+      const stream = new TextDecoderStream();
+      const writer = stream.writable.getWriter(), reader = stream.readable.getReader();
+      const reason = new Error("stop");
+      const pending = reader.read().then(({done,value}) => [done,value],e => [e===reason]);
+      await writer.write(Uint8Array.of(0xe2));
+      if (action === "cancel") await reader.cancel(reason);
+      else if (action === "abort") await writer.abort(reason);
+      else await writer.close();
+      lines.push([action,await pending]);
+    }
     const alias = Buffer.prototype.writeBigUint64LE===Buffer.prototype.writeBigUInt64LE;
     report({status:"PASS",codecs,state,descriptors,file:[file.name,file.lastModified,file.type,await file.text()],
       lines,encoded,decoded,transfer,detachedText,decodedRange,invalid,rejected,singleByte,streamedRange,continuedRange,finalRanges,initialText,alias});
