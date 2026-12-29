@@ -331,11 +331,11 @@ export class BoardEditing {
   retire() {this.offer=undefined;}
   projection() {
     const binding=this.binding();
-    const granted=this.ready && Boolean(binding && binding === this.rule.binding);
+    const granted=Boolean(binding && binding === this.rule?.binding);
     const revokeFailed=this.paused && granted;
     return {capability:"board_edit",version:1,caller:"staging-board",provider:"staging-board",
       available:this.ready && Boolean(binding) && !revokeFailed,
-      allowed:granted && !this.paused, revokeFailed,
+      allowed:this.ready && granted && !this.paused, revokeFailed,
       confirming:Boolean(this.review && this.review.binding === binding && same(this.review.raw,this.raw))};
   }
   async change(operation, invoker) {
@@ -344,9 +344,11 @@ export class BoardEditing {
     this.review=undefined;
     this.changeRequest=request;
     const scope=()=>this.changeRequest === request && this.apps(invoker) && Boolean(binding) && this.binding() === binding;
-    if (operation === "revoke") {this.retire();this.paused=true;}
+    const revoke=operation === "revoke";
+    if (revoke) {this.retire();this.paused=true;}
     await this.refresh();
     if (!this.ready || !scope()) throw Error("Editing access is unavailable");
+    if (revoke && this.rule.binding !== binding) return;
     if (operation === "allow") {
       this.review={binding,invoker,raw:this.raw};
       return;

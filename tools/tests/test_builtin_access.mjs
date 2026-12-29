@@ -187,9 +187,9 @@ test("a retired confirmation cannot clear the denial of a new session",async()=>
 test("Board revoke failure pauses this session until the saved grant is explicitly retired",async()=>{
  const binding="a".repeat(64)+"/"+"b".repeat(64),invoker={};
  const source={id:"2".repeat(64),entry:{text:"Article"},vm:{},feedRevision:1,board:{version:2,entries:[]}};
- let rule={version:1,generation:1,binding},writes=0;
+ let rule={version:1,generation:1,binding},writes=0,unreadable=false;
  const storage={
-  async read(){return structuredClone(rule);},
+  async read(){if(unreadable)throw Error("read failed");return structuredClone(rule);},
   async compareAndStore(key,previous,next,limit,guard){
    assert.equal(key,BOARD_EDIT_ACCESS);
    assert.deepEqual(previous,rule);
@@ -213,6 +213,16 @@ test("Board revoke failure pauses this session until the saved grant is explicit
   assert.equal(model.payload(),undefined);
   assert.equal(writes,1);
  }
+ unreadable=true;
+ await model.refresh();
+ assert.equal(model.projection().available,false);
+ assert.equal(model.projection().allowed,false);
+ assert.equal(model.projection().revokeFailed,true);
+ await assert.rejects(model.change("revoke",invoker),/unavailable/);
+ assert.equal(writes,1);
+ assert.equal(model.projection().revokeFailed,true);
+ assert.equal(model.payload(),undefined);
+ unreadable=false;
  const reopened=create();
  await reopened.refresh();
  assert.equal(reopened.projection().allowed,true,"a failed write did not persist a denial");
@@ -225,6 +235,13 @@ test("Board revoke failure pauses this session until the saved grant is explicit
  await model.change("confirm",invoker);
  assert.equal(rule.generation,3);
  assert.notEqual(model.payload().grant,first.grant);
+ // The stored rule may now belong to a different release. Do not erase it on retry.
+ rule={version:1,generation:4,binding:"c".repeat(64)+"/"+"d".repeat(64)};
+ await model.change("revoke",invoker);
+ assert.equal(writes,3);
+ assert.equal(rule.generation,4);
+ assert.ok(!model.projection().revokeFailed);
+ assert.equal(model.projection().allowed,false);
 });
 test("cancelling Board edit review retires an outstanding read and a guarded write",async()=>{
  const binding="a".repeat(64)+"/"+"b".repeat(64),invoker={};

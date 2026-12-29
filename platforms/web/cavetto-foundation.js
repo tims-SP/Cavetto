@@ -4382,7 +4382,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         try {
           await boardEditing.change(change,invoker);
           status=boardEditing.projection().allowed ? "Board editing allowed." : "Board editing is not allowed.";
-        } catch {status="Could not update Board editing access. Check access and retry.";}
+        } catch {status="Could not update Board editing. Retry in Apps.";}
         return publish();
       }
       if (action.action === "dismiss_provider_access") boardEditing?.cancel();
@@ -4393,7 +4393,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         else if (change === "confirm") await builtinAccess.confirm(cap,invoker);
         else await builtinAccess.revoke(cap,invoker);
         status=cap ? "App connection · " + (builtinAccess.allowed(cap) ? "Allowed for these built-in releases" : "Not allowed")
-          : action.action === "retry_builtin_access" ? "Connections reloaded." : "Review dismissed.";
+          : action.action === "retry_builtin_access" ? "Sharing and saving reloaded." : "Review dismissed.";
       } catch {status="Could not confirm access. Check the connection and retry.";}
       return publish();
     }
