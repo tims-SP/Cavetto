@@ -22,7 +22,9 @@ Display and runtime
     RUNE_CPU_FIRST=only cavetto
   The automated installation checks use virtual displays. They cannot
   verify your machine's compositor, input devices or graphics hardware.
-  Install fonts-noto-cjk for Chinese and zenity for graphical startup errors.
+  The application manager includes Cavetto Han for Simplified Chinese app
+  names (U+4E00 through U+9FEF and selected punctuation). For wider coverage
+  install fonts-noto-cjk. Install zenity for graphical startup errors.
   File import uses a desktop portal with a FileChooser provider. Credentials
   need a working Secret Service.
 
@@ -35,11 +37,11 @@ Local video and sound
   device and default ALSA routing, then reopen the video.
 
   The last sections of this packaged README contain the FFmpeg license,
-  instructions for relinking with a modified library and the miniaudio
-  license. The Debian package also puts these separate documents in
+  instructions for relinking with a modified library, the miniaudio license
+  and the Cavetto Han font license. The Debian package puts these documents in
   /usr/share/doc/cavetto. Minimal Debian systems may discard the README
   and separate documents. Check /usr/share/doc/cavetto/copyright for
-  the complete media licenses and relinking instructions. The per-user
+  the complete licenses and relinking instructions. The per-user
   installation keeps this README at
   ~/.local/lib/cavetto-desktop/current/README.txt.
 

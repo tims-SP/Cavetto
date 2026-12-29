@@ -20,9 +20,10 @@ import tomllib
 from urllib.parse import unquote
 
 if __package__:
-    from . import build_media, desktop_assets
+    from . import build_han, build_media, desktop_assets
     from .verify_package import inspect_elf
 else:
+    import build_han
     import build_media
     import desktop_assets
     from verify_package import inspect_elf
@@ -39,10 +40,12 @@ ARCHITECTURES = {"x86_64": "amd64", "aarch64": "arm64"}
 MEDIA_LIBS = ("cavetto_media", "avformat", "avcodec", "swresample", "swscale", "avutil")
 SHARED_MEDIA = re.compile(r"lib(?:avcodec|avformat|avutil|swscale|swresample|avresample|avfilter|"
                           r"avdevice|postproc|mpv|miniaudio|cavetto_media|asound|pulse)(?=[^a-z]|$)", re.I)
-MEDIA_NOTICES = {"FFmpeg.LICENSE.txt": b"GNU LESSER GENERAL PUBLIC LICENSE",
-                 "FFmpeg.RELINK.txt": b"tools/build_media.py",
-                 "miniaudio.LICENSE.txt": b"MIT No Attribution"}
-DEB_DOCUMENTS = ("README", "copyright", *MEDIA_NOTICES)
+FONT_NOTICE = "CavettoHan.LICENSE.txt"
+NOTICES = {"FFmpeg.LICENSE.txt": b"GNU LESSER GENERAL PUBLIC LICENSE",
+           "FFmpeg.RELINK.txt": b"tools/build_media.py",
+           "miniaudio.LICENSE.txt": b"MIT No Attribution",
+           FONT_NOTICE: b"SIL OPEN FONT LICENSE Version 1.1"}
+DEB_DOCUMENTS = ("README", "copyright", *NOTICES)
 ALSA = "libasound2t64 | libasound2"
 
 
@@ -63,7 +66,9 @@ def release_input(name):
 
 
 def verify_inputs(verified_bundle):
-    return desktop_assets.release_assets(ROOT, ROLES, verified_bundle)
+    assets = desktop_assets.release_assets(ROOT, ROLES, verified_bundle)
+    assets[build_han.asset(build_han.FONT)] = build_han.OTF
+    return assets
 
 
 def build_paths():
@@ -177,10 +182,10 @@ def append_notices(readme):
     with tempfile.TemporaryDirectory(dir=readme.parent.parent) as temp:
         run(sys.executable, ROOT / "tools/build_media.py", "notices", "--offline", "--out", temp)
         with readme.open("ab") as output:
-            for name in MEDIA_NOTICES:
-                path = Path(temp) / name
+            for name in NOTICES:
+                path = build_han.asset("OFL.txt") if name == FONT_NOTICE else Path(temp) / name
                 if path.is_symlink() or not path.is_file() or path.stat().st_size > 256 * 1024:
-                    raise ValueError(f"Invalid media notice {name}")
+                    raise ValueError(f"Invalid notice {name}")
                 output.write(f"\n===== BEGIN {name} =====\n".encode() + path.read_bytes()
                              + f"\n===== END {name} =====\n".encode())
     read_notices(readme)
@@ -192,17 +197,18 @@ def _read_guide(readme):
         raise ValueError("Invalid package README")
     guide = rest = readme.read_bytes()
     result = {}
-    for name, marker in MEDIA_NOTICES.items():
+    for name, marker in NOTICES.items():
         before, start, rest = rest.partition(f"\n===== BEGIN {name} =====\n".encode())
         text, end, rest = rest.partition(f"\n===== END {name} =====\n".encode())
         if (not start or not end or (result and before) or marker not in text or b"\x00" in text
+                or (name == FONT_NOTICE and hashlib.sha256(text).hexdigest() != build_han.OFL)
                 or b"\n===== BEGIN " in before or b"\n===== END " in before
                 or b"\n===== BEGIN " in text or b"\n===== END " in text):
-            raise ValueError(f"Missing or malformed media notice {name}")
+            raise ValueError(f"Missing or malformed notice {name}")
         text.decode("utf-8")
         result[name] = text
     if rest:
-        raise ValueError("Unexpected data after media notices")
+        raise ValueError("Unexpected data after notices")
     return guide, result
 
 
@@ -213,7 +219,7 @@ def read_notices(readme):
 def deb_documents(guide):
     """Minimal Debian images often keep only /usr/share/doc/*/copyright."""
     original, notices = _read_guide(guide)
-    combined = b"Cavetto desktop\nThird-party licenses and relinking instructions for embedded media\n"
+    combined = b"Cavetto desktop\nThird-party licenses and FFmpeg relinking instructions\n"
     for name, contents in notices.items():
         combined += b"\n===== " + name.encode("ascii") + b" =====\n" + contents + b"\n"
     return {"README": original, "copyright": combined, **notices}
@@ -245,8 +251,7 @@ def cargo_release(output, target_dir):
             target = event.get("target")
             if not isinstance(target, dict) or not isinstance(target.get("name"), str):
                 raise ValueError("Invalid Cargo target")
-            # Cargo unifies dependency features separately from the host's flags.
-            # Inspect this build's actual dependency, including cached artifacts.
+            # Check Cargo's unified dependency features even on cache hits.
             name = target.get("name")
             if name in required:
                 if name in adapters:
@@ -290,9 +295,7 @@ def cargo_release(output, target_dir):
 
 def build(arch, verified_bundle):
     env = os.environ.copy()
-    # Both Cargo and the asset build run from ROOT, even when invoked from a subdirectory.
-    # RUSTC_WRAPPER does not invalidate cached dependencies. Keep the mapped
-    # desktop separate from regular Cargo builds, including the development CLI.
+    # RUSTC_WRAPPER does not invalidate cached dependencies. Isolate remapped builds.
     target = (ROOT / env.get("CARGO_TARGET_DIR", "target") / "desktop-v1").resolve()
     env["CARGO_TARGET_DIR"] = str(target)
     desktop_assets.configure_mozjs(env, target, "linux-" + arch)
@@ -351,8 +354,7 @@ def stage(root, binary, *, strip=False):
     if strip:
         if digest_file(root / "cavetto") != original:
             raise ValueError("Cargo executable changed while staging")
-        # Only the staged copy is stripped. Keep the original Cargo artifact
-        # for debugging without forcing a rebuild of every dependency.
+        # Keep the original Cargo artifact for debugging.
         run("strip", "--strip-unneeded", root / "cavetto")
     copy(LINUX / "install.py", root / "install", 0o755)
     copy(ICON, root / "cavetto.svg")

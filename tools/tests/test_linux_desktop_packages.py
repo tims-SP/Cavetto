@@ -199,7 +199,10 @@ class LinuxDesktopPackageTests(unittest.TestCase):
 
     def test_desktop_rechecks_source_even_when_the_compiled_bundle_is_unchanged(self):
         shared = self.release_files()
-        self.assertEqual(len(self.desktop_inputs()), 5)
+        assets = self.desktop_inputs()
+        self.assertEqual(len(assets), 6)
+        han = desktop.build_han
+        self.assertEqual(assets[han.asset(han.FONT)], han.OTF)
         shared.write_bytes(b"export default 2")
         with self.assertRaisesRegex(ValueError, "Stale release module in shell"):
             self.desktop_inputs()
@@ -425,9 +428,16 @@ class LinuxDesktopPackageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 desktop.verify_dynamic(text)
 
+    @staticmethod
+    def fixture_notices():
+        values = dict(desktop.NOTICES)
+        values[desktop.FONT_NOTICE] = desktop.build_han.asset("OFL.txt").read_bytes()
+        return values
+
     def test_portable_guide_preserves_notices_and_rejects_changed_sections(self):
         guide = self.file("archive/README.txt", b"Cavetto\n")
-        originals = {name: b"\n" + token + b"\r\nraw" for name, token in desktop.MEDIA_NOTICES.items()}
+        originals = {name: b"\n" + token + b"\r\nraw" for name, token in desktop.NOTICES.items()
+                     if name != desktop.FONT_NOTICE}
 
         def emit(*args):
             self.assertIn("--offline", args)
@@ -437,6 +447,7 @@ class LinuxDesktopPackageTests(unittest.TestCase):
 
         with patch.object(desktop, "run", side_effect=emit):
             desktop.append_notices(guide)
+        originals[desktop.FONT_NOTICE] = self.fixture_notices()[desktop.FONT_NOTICE]
         self.assertEqual(desktop.read_notices(guide), originals)
         data = guide.read_bytes()
         read = Path.read_bytes
@@ -450,6 +461,7 @@ class LinuxDesktopPackageTests(unittest.TestCase):
         with patch.object(Path, "read_bytes", replaced):
             self.assertEqual(desktop.deb_documents(guide)["README"], data)
         for altered in (data[:-8], data + data, data.replace(b"MIT No Attribution", b""),
+                        data.replace(b"Cavetto Han Regular", b"Modified Han Regular"),
                         data.replace(b"tools/build_media.py", b""), data.replace(b"FFmpeg.LICENSE", b"else")):
             guide.write_bytes(altered)
             with self.assertRaises(ValueError):
@@ -462,7 +474,7 @@ class LinuxDesktopPackageTests(unittest.TestCase):
                            ("cavetto.desktop.in", b"[Desktop Entry]\nType=Application\nName=Test\nExec=@EXEC@\n")):
             self.file(root / name, data)
         guide = self.file(root / "README.txt", b"Cavetto\n")
-        for name, token in desktop.MEDIA_NOTICES.items():
+        for name, token in self.fixture_notices().items():
             with guide.open("ab") as stream:
                 stream.write(f"\n===== BEGIN {name} =====\n".encode() + token + f"\n===== END {name} =====\n".encode())
 
@@ -815,7 +827,7 @@ class LinuxDesktopPackageTests(unittest.TestCase):
             for name in desktop.installer.PAYLOAD:
                 (root / name).write_bytes(name.encode())
             with (root / "README.txt").open("ab") as output:
-                for name, token in desktop.MEDIA_NOTICES.items():
+                for name, token in self.fixture_notices().items():
                     output.write(f"\n===== BEGIN {name} =====\n".encode() + token + f"\n===== END {name} =====\n".encode())
             (root / desktop.installer.SUMS).write_text(desktop.sums(root, desktop.installer.PAYLOAD))
 

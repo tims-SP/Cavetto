@@ -53,13 +53,19 @@ impl Default for RuneUiBackend {
 }
 
 impl RuneUiBackend {
-    /// Resolve system font fallbacks for a short, known label before it
+    /// Resolve font fallbacks for a short, known label before it
     /// becomes actionable. Run on the producer thread, never in a paint
     /// callback or under the host state lock. Rune's thread-local measurer
     /// loads missing families synchronously into the shared font cache,
     /// while live windows deliberately draw through a cache miss.
     pub fn prewarm_label(label: &str, size_px: u32, weight: u16) {
         if !label.is_ascii() {
+            // Minimal Linux desktops can lack any Han face. Rune shares and
+            // deduplicates the static bytes across workers and live windows.
+            #[cfg(target_os = "linux")]
+            rune::text::add_static_font(include_bytes!(
+                "../../../assets/fonts/CavettoHan-Regular.otf"
+            ));
             let style = rune::TextStyle::new(size_px as f32, f32::from(weight));
             let _ = rune::text::measure(label, &[], style, None);
         }
