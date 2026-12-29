@@ -9,6 +9,8 @@ use rune::{
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 
+mod software;
+
 const CONTENT_BLUR: u32 = 1;
 // Rune folds fully opaque groups into the parent. The last representable
 // alpha below one keeps an overlapping subtree isolated without changing
@@ -22,6 +24,10 @@ pub(super) struct Filters {
     attached: bool,
     requested: Cell<usize>,
     drawn: Cell<usize>,
+    has_backdrop: Cell<bool>,
+    pub(super) software_drawn: Cell<bool>,
+    pub(super) omitted_nested: Cell<usize>,
+    pub(super) software_failure: Cell<Option<&'static str>>,
     isolated: RefCell<BTreeSet<u64>>,
 }
 
@@ -29,7 +35,15 @@ impl Filters {
     pub(super) fn reset(&self) {
         self.requested.set(0);
         self.drawn.set(0);
+        self.has_backdrop.set(false);
+        self.software_drawn.set(false);
+        self.omitted_nested.set(0);
+        self.software_failure.set(None);
         self.isolated.borrow_mut().clear();
+    }
+
+    pub(super) fn backdrop(&self) {
+        self.has_backdrop.set(true);
     }
 
     pub(super) fn drawn(&self) -> usize {
@@ -110,10 +124,15 @@ type Pixel = [u8; 4];
 struct Painter {
     pixels: Vec<Pixel>,
     scratch: Vec<Pixel>,
+    software_pixels: Vec<u8>,
 }
 
 impl Compositor<RuneView> for Painter {
     fn render(&mut self, frame: &mut Frame<'_, RuneView>) {
+        let filters = &frame.rt.state.filters;
+        filters.software_drawn.set(false);
+        filters.omitted_nested.set(0);
+        filters.software_failure.set(None);
         frame.draw_ui();
     }
 
@@ -122,19 +141,39 @@ impl Compositor<RuneView> for Painter {
     }
 
     fn render_cpu(&mut self, frame: &mut CpuFrame<'_, RuneView>) {
+        let filters = &frame.rt.state.filters;
+        filters.software_drawn.set(false);
+        filters.software_failure.set(None);
+        let nested = if filters.has_backdrop.get() {
+            software::nested_backdrops(frame.rt.instances())
+        } else {
+            0
+        };
+        filters.omitted_nested.set(nested);
+        if nested > 0 && software::ENABLED {
+            let mut pixels = std::mem::take(&mut self.software_pixels);
+            let mut count = 0;
+            let result = software::paint(frame, &mut pixels, &mut self.blur_hook(&mut count));
+            self.software_pixels = pixels;
+            let filters = &frame.rt.state.filters;
+            match result {
+                Ok(()) => {
+                    filters.drawn.set(count);
+                    filters.software_drawn.set(true);
+                    filters.omitted_nested.set(0);
+                    return;
+                }
+                Err(reason) => filters.software_failure.set(Some(reason)),
+            }
+        }
         if frame.rt.state.filters.requested.get() == 0 {
             let _ = frame.draw_ui();
             return;
         }
-        let mut budget = PIXEL_BUDGET;
         let mut count = 0;
         // Rune can retry a failed paint in degraded mode during device loss.
         // Only a completed draw may contribute to the published count.
-        let result = frame.draw_ui_with(&mut |site| {
-            if site.mark == CONTENT_BLUR && self.blur(site, &mut budget) {
-                count += 1;
-            }
-        });
+        let result = frame.draw_ui_with(&mut self.blur_hook(&mut count));
         frame
             .rt
             .state
@@ -152,14 +191,34 @@ impl Compositor<RuneView> for Painter {
 }
 
 impl Painter {
+    fn blur_hook<'a>(
+        &'a mut self,
+        count: &'a mut usize,
+    ) -> impl FnMut(&mut CpuEffectSite<'_>) + 'a {
+        let mut budget = PIXEL_BUDGET;
+        move |site| {
+            if site.mark == CONTENT_BLUR && self.blur(site, &mut budget) {
+                *count += 1;
+            }
+        }
+    }
+
     fn blur(&mut self, site: &mut CpuEffectSite<'_>, budget: &mut usize) -> bool {
         let sigma = site.data[0] * site.scale;
-        let [_, y, w, h] = site.scissor;
+        let [x, y, w, h] = site.scissor;
         let Some(source) = site.backdrop else {
             return false;
         };
+        // The host provides a bounded backdrop. Rune's direct CPU pass can
+        // expose the whole isolated layer instead. Read only the slot.
+        let [left, _, _, _] = source.rect();
+        let Some(offset) = x
+            .checked_sub(left)
+            .and_then(|dx| (dx as usize).checked_mul(4))
+        else {
+            return false;
+        };
         if !site.in_layer
-            || source.rect() != site.scissor
             || site.target.scissor() != site.scissor
             || !sigma.is_finite()
             || sigma <= 0.
@@ -195,12 +254,12 @@ impl Painter {
             return false;
         }
         for row in y..end {
-            let Some(bytes) = source.row(row) else {
+            let Some(bytes) = source
+                .row(row)
+                .and_then(|line| line.get(offset..)?.get(..w as usize * 4))
+            else {
                 return false;
             };
-            if bytes.len() != w as usize * 4 {
-                return false;
-            }
             self.pixels.extend_from_slice(bytes.as_chunks::<4>().0);
         }
         self.scratch.resize(n, [0; 4]);
@@ -437,8 +496,10 @@ mod tests {
         let mut painter = Painter {
             pixels: vec![[0; 4]; 64],
             scratch: vec![[0; 4]; 64],
+            software_pixels: vec![0; 256],
         };
         assert!(!painter.trim_caches(CacheTrim::Rest { all: true }));
+        assert_eq!(painter.software_pixels.capacity(), 0);
         assert_eq!(
             (painter.pixels.capacity(), painter.scratch.capacity()),
             (0, 0)

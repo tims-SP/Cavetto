@@ -457,6 +457,9 @@ fn decorate(view: &RuneView, mut el: El, v: &VisualProps, recipe: &StyleRecipe) 
         el = subtree_transform(view, el, t);
     }
     if let Some(sigma) = v.backdrop_blur {
+        if sigma > 0. {
+            view.filters.backdrop();
+        }
         el = el.backdrop_blur(sigma);
         if let Some(tint) = v.backdrop_tint {
             el = el.fill(srgb(tint));

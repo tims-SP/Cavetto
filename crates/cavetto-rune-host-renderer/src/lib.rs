@@ -201,6 +201,9 @@ impl RuneView {
             "adapted_transforms": self.adapted_transforms.get(),
             "omitted_content_blurs": self.filters.omitted(),
             "cpu_content_blurs": self.filters.drawn(),
+            "cpu_software_effects": self.filters.software_drawn.get(),
+            "cpu_software_failure": self.filters.software_failure.get(),
+            "omitted_nested_backdrop_blurs": self.filters.omitted_nested.get(),
         })
     }
 
