@@ -57,9 +57,11 @@ class Destination:
                 request.close_connection = True
                 return request.connection.shutdown(socket.SHUT_RDWR)
             entry["status"] = int(self.case)
-        elif (method == "GET" and len(self.calls) == 2 and path == self.path and
-              ((self.case == "201" and self.calls[0]["status"] == 201) or
-               (self.case == "drop" and self.rechecking and self.calls[0]["status"] == "drop"))):
+        elif (method == "GET" and path == self.path and
+              ((self.case == "201" and self.calls[0]["status"] == 201 and
+                len(self.calls) == (3 if self.rechecking else 2)) or
+               (self.case == "drop" and self.rechecking and self.calls[0]["status"] == "drop" and
+                len(self.calls) == 2))):
             body = self.data
             entry.update(status=200, bytes=len(body))
         else:
@@ -73,9 +75,10 @@ class Destination:
     def verify(self):
         expected = {"cancel": [], "201": [201, 200], "409": [409], "412": [412], "drop": ["drop"]}
         if self.rechecking:
-            assert self.case == "drop"
-            expected["drop"] = ["drop", 200]
-            assert [call["method"] for call in self.calls] == ["PUT", "GET"]
+            assert self.case in ("201", "drop")
+            expected[self.case].append(200)
+            reads = 2 if self.case == "201" else 1
+            assert [call["method"] for call in self.calls] == ["PUT"] + ["GET"] * reads
         assert [call["status"] for call in self.calls] == expected[self.case], self.calls
         if self.case in ("409", "412"):
             assert self.data == EXISTING
@@ -245,11 +248,12 @@ def assert_absent(view, key):
 
 
 def cancel_another_destination(view, dav, report):
-    # Autumn's upload is unconfirmed. A second article never reaches the writer.
+    # A new session must recheck Autumn, even after a successful write.
+    # A second article never reaches the writer.
     journal = importlib.import_module("run-web-save-recovery").JOURNAL
     before = view.page.evaluate(journal)
     assert before == dict(webdav=1, bytes=len(product.EXPORT), sha256=product.DIGEST,
-                          result={"status": "unknown"}), before
+                          result={"status": STATUS[dav.case]}), before
     view.click("nav-reader", "article-title", "Spring")
     view.click("collect", "board-title", "Spring")
     view.click("save-as", "picker-title", "Spring")
@@ -408,7 +412,7 @@ def exercise(options, browser, case):
     try:
         with TemporaryDirectory() as profile, serve(options.site, dav) as origin:
             session(False)
-            if case == "drop":
+            if case == "drop" or (case == "201" and not options.detach_on_read):
                 session(True)
         dav.verify()
         assert not report["errors"] and not report["blocked"], report

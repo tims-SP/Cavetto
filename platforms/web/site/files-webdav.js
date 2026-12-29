@@ -6,7 +6,7 @@ import { mountSaveLocation } from "./save-location.js";
 import { prepareArticleWebDAV, verifyArticleWebDAV } from "./article-webdav.js";
 
 /**
- * @typedef {{bytes:number, sha256:string}} Version
+ * @typedef {{bytes:number, sha256:string, status:string | null}} Version
  * @typedef {{id:string, label:string}} Destination
  * @typedef {{webdavAccess:"allow"|"revoke", remoteOffer?:Destination, remoteCheck?:Destination}} View
  * @typedef {{status?:string} | null} Receipt
@@ -32,7 +32,7 @@ function pendingVersion(record) {
       !("bytes" in record) || typeof record.bytes !== "number" || !Number.isSafeInteger(record.bytes) ||
       record.bytes < 1 || record.bytes > 262144 ||
       (status !== null && (!status || !["unknown", "recovered", "saved"].includes(status)))) return null;
-  return {sha256:record.sha256, bytes:record.bytes};
+  return {sha256:record.sha256, bytes:record.bytes, status};
 }
 
 /** @param {() => void} changed */
@@ -143,8 +143,9 @@ export function filesWebDAV(changed) {
     restore, project, claim,
     /** @param {unknown} record */
     resumeCheck(record) {
-      const status = previousStatus(record);
-      if (!pending || (status !== null && status !== "unknown") || !this.matches(record, pending)) return;
+      // Saved and recovered entries from a previous session are also
+      // unconfirmed here. A newer outcome for the same bytes is a different entry.
+      if (!pending || !this.matches(record, pending)) return;
       // A fresh candidate invalidates any button from before the chooser.
       return restore(record);
     },
@@ -159,7 +160,8 @@ export function filesWebDAV(changed) {
     /** @param {unknown} record @param {Version} version */
     matches(record, version) {
       const current = pendingVersion(record);
-      return current && current.sha256 === version.sha256 && current.bytes === version.bytes;
+      return current && current.sha256 === version.sha256 && current.bytes === version.bytes &&
+        current.status === version.status;
     },
   };
 }
