@@ -224,6 +224,12 @@ impl RuneView {
         let retired = |id| {
             generation != self.generation
                 || !input::owner(&self.scene, id).same_producer(input::owner(&previous, id))
+                // A replacement editor can reuse the exact Rune key even
+                // when the same producer has retired its local edit session.
+                || previous.node(id).zip(self.scene.node(id)).is_some_and(|(old, new)| {
+                    (old.is_text_field() || new.is_text_field())
+                        && !previous.same_editor_mount(&self.scene, id)
+                })
         };
         if last_press.is_some_and(|id| self.inputs.last_press.is_none() || retired(id))
             || (pressed && self.inputs.pressed_button.is_none())
