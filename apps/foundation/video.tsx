@@ -427,10 +427,12 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
                     <row flexWrap={true} gap={8}>
                       <Show when={captions.count() > 1}>
                         <Show when={neighbor(-1)} keyed>
-                          {file => <Action id="video-caption-prev" compact onClick={() => pick(file)}>Previous subtitle</Action>}
+                          {file => <Button id="video-caption-prev" size="sm" variant="outline" theme={theme().name}
+                            name="Previous subtitle" label="Previous subtitle" onClick={() => pick(file)} />}
                         </Show>
                         <Show when={neighbor(1)} keyed>
-                          {file => <Action id="video-caption-next" compact onClick={() => pick(file)}>Next subtitle</Action>}
+                          {file => <Button id="video-caption-next" size="sm" variant="outline" theme={theme().name}
+                            name="Next subtitle" label="Next subtitle" onClick={() => pick(file)} />}
                         </Show>
                       </Show>
                       <Show when={loadTarget()} keyed>
