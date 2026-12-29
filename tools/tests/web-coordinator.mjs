@@ -20,6 +20,102 @@ async function preview() {
 }
 
 export function coordinatorTests() {
+  test("input expires before first delivery, but a submitted action keeps its own execution budget", async () => {
+    const {page, host, worker, output, at, size} = await preview();
+    const events = [{scene_revision:4}];
+    host.postMessage({type:"dispatch_events", id:1, expiresAt:125, resolveInput() {
+      at(125);
+      return events;
+    }});
+    host.postMessage({type:"dispatch_events", id:2, events, expiresAt:150, dispatchUntilMs:Date.now() - 1});
+    await setImmediate();
+    assert.equal(Atomics.load(size, 0), 0);
+    assert.deepEqual(output.map(frame => [frame.id, frame.ok]), [[1,false],[2,false]]);
+    assert.equal(page.count("stop-vm"), 0);
+    host.postMessage({type:"dispatch_events", id:3, events, expiresAt:150});
+    await setImmediate();
+    assert.ok(Atomics.exchange(size, 0, 0) > 0);
+    assert.equal(page.lastDelay(), 5000);
+    at(151);
+    await worker.onmessage({data:{batches:[[]], revision:5}});
+    await setImmediate();
+    assert.deepEqual(output.slice(2).map(frame => frame.type), ["emit","cmd_result"]);
+    assert.equal(output.at(-1).data.proof.revision, 5);
+  });
+
+  for (const response of ["batch", "capability"]) {
+    test("a late input " + response + " cannot beat a delayed VM timeout", async () => {
+      const {page, host, worker, output, at, size} = await preview();
+      host.postMessage({type:"dispatch_events", id:1, events:[{scene_revision:4}]});
+      await setImmediate();
+      assert.ok(Atomics.exchange(size, 0, 0) > 0);
+      const receive = worker.onmessage;
+      const pending = response === "capability" && receive({data:{capability:{id:"unused"}}});
+      at(5100);
+      if (pending) await pending;
+      else await receive({data:{batches:[[]], revision:5}});
+      await setImmediate();
+      assert.equal(Atomics.load(size, 0), 0);
+      assert.deepEqual(output.map(frame => [frame.type,frame.ok]), [["cmd_result",false]]);
+      assert.match(output[0].error, /deadline/);
+      assert.equal(page.count("stop-vm"), 1);
+      assert.equal(host.mailboxUsage.reservedBytes, 0);
+      host.postMessage({type:"hot_reload", id:2, candidate:{}});
+      await setImmediate();
+      assert.equal(output.at(-1).ok, true);
+    });
+  }
+
+  test("a reload expiring during Worker construction never sends boot or replaces the live VM", async () => {
+    let now = 100;
+    let expire = false;
+    const page = await open(undefined, {now:() => now}, {
+      createWorker() { if (expire) now = 125; },
+    });
+    page.fire("pagehide");
+    const host = new page.Coordinator(() => {});
+    const output = [];
+    host.onmessage = ({data}) => output.push(data);
+    host.postMessage({type:"init", candidate:{}});
+    await setImmediate();
+    const worker = page.vmWorker();
+    const bytes = host.mailboxUsage.reservedBytes;
+    output.length = 0;
+    expire = true;
+    host.postMessage({type:"hot_reload", candidate:{}, id:1, expiresAt:125});
+    await setImmediate();
+    assert.deepEqual(output.map(frame => [frame.id,frame.ok]), [[1,false]]);
+    assert.match(output[0].error, /expired|timed out|deadline/);
+    assert.equal(page.vmWorker(), worker);
+    assert.equal(host.mailboxUsage.reservedBytes, bytes);
+    host.postMessage({type:"dispatch_events", id:2, events:[{scene_revision:4}]});
+    await setImmediate();
+    await worker.onmessage({data:{batches:[], revision:4}});
+    await setImmediate();
+    assert.equal(output.at(-1).ok, true);
+  });
+
+  test("a delayed action and an independent poll both publish while queued input expires", async () => {
+    let now = 100;
+    const page = await open("action", {now:() => now});
+    page.frame();
+    await setImmediate();
+    const initial = page.count("commit");
+    page.click();
+    await setImmediate();
+    page.click();
+    page.wake();
+    now = 10100;
+    page.resume();
+    await setImmediate();
+    assert.equal(page.count("resolve"), 1);
+    assert.equal(page.count("action"), 1);
+    assert.equal(page.count("poll"), 1);
+    assert.equal(page.count("commit"), initial + 2);
+    assert.equal(page.count("free"), 2);
+    page.fire("pagehide");
+  });
+
   for (const phase of ["compile", "init", "prepare"]) {
     test(`pagehide while waiting for ${phase} never publishes the incoming workspace`, async () => {
       const page = await open(phase);

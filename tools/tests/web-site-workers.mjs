@@ -4,6 +4,69 @@ import {setImmediate} from "node:timers/promises";
 import {open} from "./web-application.mjs";
 
 export function siteWorkerTests() {
+  for (const failure of ["shell", "welcome"]) {
+    test("startup " + failure + " failure aborts and drains the other response body before release", async () => {
+      const sibling = Promise.withResolvers();
+      let pending;
+      let integrity;
+      const page = await open(undefined, performance, {
+        resource(path, options) {
+          const shell = path === "/apps/shell.js.json";
+          if (shell) integrity = options.integrity;
+          const read = () => {
+            if (failure === (shell ? "shell" : "welcome")) {
+              if (shell) return {manifest:'{"artifact_id":"wrong:release"}', source:""};
+              throw new Error("Welcome unavailable");
+            }
+            pending = options.signal;
+            return sibling.promise;
+          };
+          return {ok:true, json:read, text:read};
+        },
+      });
+      assert.equal(integrity, "integrity");
+      assert.equal(pending.aborted, true);
+      assert.equal(page.get("#retry").hidden, false);
+      assert.equal(page.count("commit"), 0);
+      assert.equal(page.count("release"), 0);
+      sibling.reject(pending.reason);
+      await setImmediate();
+      assert.equal(page.count("release"), 1);
+      assert.equal(page.count("prepare"), 0);
+    });
+  }
+
+  test("runtime bundle retirement waits for the body as well as workspace close", async () => {
+    const body = Promise.withResolvers();
+    let loading = false;
+    let signal;
+    const page = await open("close", performance, {
+      resource(path, options) {
+        if (loading) return {ok:true, json() {
+          signal = options.signal;
+          return body.promise;
+        }};
+      },
+    });
+    page.frame();
+    await setImmediate();
+    await assert.rejects(page.resources.bundle("unknown.js"), /Unknown application/);
+    loading = true;
+    const reading = assert.rejects(page.resources.bundle("shell.js"), {name:"AbortError"});
+    await setImmediate();
+    page.fire("pagehide");
+    await setImmediate();
+    assert.equal(signal.aborted, true);
+    assert.equal(page.count("close"), 1);
+    page.finish();
+    await setImmediate();
+    assert.equal(page.count("release"), 0);
+    body.reject(signal.reason);
+    await reading;
+    await setImmediate();
+    assert.equal(page.count("release"), 1);
+  });
+
   test("engine failure retires the pending Rune download before the workspace lock is released", async () => {
     const page = await open("engine-error");
     assert.deepEqual(page.calls, ["cancel-download", "release"]);

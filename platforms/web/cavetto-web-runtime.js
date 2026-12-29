@@ -1917,6 +1917,7 @@ function checkedInputScene(payload, geometry = false) {
 function dispatchControlEvents(payload, events) {
   return recordingDelivery("agent", () => callWorker("dispatch_events", {
     events,
+    dispatchUntilMs:payload.dispatchUntilMs,
     resolveInput() {
       checkedInputScene(payload);
       return events;

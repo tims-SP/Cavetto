@@ -278,8 +278,8 @@ async function cavetto_web_verify_app(bytes, key, signal) {
   }
 }
 
-// Reader selections and package checks can outlive the command that started
-// them. The page owns their cancellation and waits for their Worker cleanup.
+// Reads and Worker tasks can outlive the command that started them. The
+// page owns their cancellation and waits for cleanup before releasing its lock.
 function workspaceResources(lifetime, pending) {
   const active = deadline => deadline ? AbortSignal.any([deadline, lifetime]) : lifetime;
   function track(task) {
@@ -302,7 +302,7 @@ function workspaceResources(lifetime, pending) {
     packageReview:(store, digest, open) => packageReview(store, digest, {
       verify:(bytes, key) => track(cavetto_web_verify_app(bytes, key, lifetime)), open, hostModule,
     }),
-    bundle:(name, deadline) => bundle(name, active(deadline)),
+    bundle:(name, deadline) => track(bundle(name, active(deadline))),
     parseFeed:(text, deadline) => track(parseReader({text}, active(deadline))),
     parseLocalEpub:epub ? (name, bytes, deadline) =>
       track(parseLocalEpub(name, bytes, active(deadline))) : undefined,
@@ -311,9 +311,10 @@ function workspaceResources(lifetime, pending) {
     exportOpml:(catalog, name, deadline) => track(parseReader({mode:"export-opml", catalog, name}, active(deadline))),
     async open(deadline) {
       const signal = active(deadline);
+      // If one read fails, the other response body may still be draining.
       const [shell, xml] = await Promise.all([
-        bundle("shell.js", signal),
-        asset("/welcome.xml", signal).then(response => response.text()),
+        track(bundle("shell.js", signal)),
+        track(asset("/welcome.xml", signal).then(response => response.text())),
       ]);
       const feed = await parseReader({text:xml}, signal);
       return {...shell, feed, feedSource:"welcome", opmlAvailable:canSelectOpml, hasDeck:true, videoEngine:"static"};
@@ -363,7 +364,7 @@ export async function launch(warn, fail, page, retain) {
     const pending = new Map();
     const lifetime = new AbortController();
     const signal = AbortSignal.any([page, lifetime.signal]);
-    const workerTasks = new Set();
+    const resourceTasks = new Set();
     let runtime;
     const timeout = setTimeout(stop, 45000);
     function stop() {
@@ -371,7 +372,7 @@ export async function launch(warn, fail, page, retain) {
       lifetime.abort();
       clearTimeout(timeout);
       if (runtime) {
-        const drained = Promise.allSettled(workerTasks);
+        const drained = Promise.allSettled(resourceTasks);
         retain(runtime.closeWorkspace().finally(() => drained));
       }
       for (const {input} of pending.values()) input.free();
@@ -458,7 +459,7 @@ export async function launch(warn, fail, page, retain) {
             }
           },
         },
-        {...workspaceResources(signal, workerTasks),
+        {...workspaceResources(signal, resourceTasks),
           bindHomeFileRead:homeFileReadGate(signal),
           createImageShareAdapter, confirmBoardItemShare,
           confirmFilesBoardShare:(offer, publish) => confirmBoardShare({...offer, kind:"file-text"}, publish)},

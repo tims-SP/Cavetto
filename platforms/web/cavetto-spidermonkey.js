@@ -193,14 +193,10 @@ async function openVM(boot, deadline, mailboxes, provider = false, wake) {
   }
   function turn(send, timeout, expiresAt) {
     if (lifetime.signal.aborted) return Promise.reject(Error("Application Worker stopped. Reload the preview."));
-    let delay = timeout;
-    let turnDeadline;
-    if (Number.isFinite(expiresAt)) {
-      const now = performance.now();
-      if (now >= expiresAt) return Promise.reject(Error("Worker command expired in the queue"));
-      turnDeadline = Math.min(now + timeout, expiresAt);
-      delay = Math.ceil(turnDeadline - now);
-    }
+    const now = performance.now();
+    const turnDeadline = Math.min(now + timeout, Number.isFinite(expiresAt) ? expiresAt : Infinity);
+    if (now >= turnDeadline) return Promise.reject(new Error("Worker command expired in the queue"));
+    const delay = Math.ceil(turnDeadline - now);
     return new Promise((resolve, reject) => {
       // A provider can be retired while its Worker is still waiting on stdin.
       // Closing detaches the Worker, so no response will settle that turn.
@@ -210,7 +206,7 @@ async function openVM(boot, deadline, mailboxes, provider = false, wake) {
       function current() {
         if (lifetime.signal.aborted || worker.onmessage !== receive) return false;
         // A message or capability completion may run before the timeout task.
-        if (turnDeadline === undefined || performance.now() < turnDeadline) return true;
+        if (performance.now() < turnDeadline) return true;
         expire();
         return false;
       }
@@ -261,7 +257,7 @@ async function openVM(boot, deadline, mailboxes, provider = false, wake) {
   try {
     size = new Int32Array(mailbox, 0, 1);
     worker = new Worker(script, {type: "module"});
-    initial = await turn(() => worker.postMessage({module, boot:application, mailbox}), startup);
+    initial = await turn(() => worker.postMessage({module, boot:application, mailbox}), startup, deadline);
     if (maySelect && initial.pickerProtocol !== 1) {
       throw Error("Update the Web Preview kit. This application requires a file picker Worker.");
     }
@@ -441,9 +437,12 @@ export class SpiderMonkeyWorker {
     if (this.#resources && type !== "dispatch_events" && !(type === "init" && !this.#vm)) {
       throw new Error("UNSUPPORTED_CAPABILITY: this page only accepts application input");
     }
-    if (Number.isFinite(command.expiresAt) && performance.now() >= command.expiresAt) {
-      throw Error("Worker command expired in the queue");
+    function checkQueueDeadline() {
+      if (Number.isFinite(command.expiresAt) && performance.now() >= command.expiresAt) {
+        throw new Error("Worker command expired in the queue");
+      }
     }
+    checkQueueDeadline();
     let turn;
     let payloadData;
     if (type === "init" || type === "hot_reload") {
@@ -482,6 +481,14 @@ export class SpiderMonkeyWorker {
       if (events.some(event => event.scene_revision !== this.#revision)) {
         throw Error("Stale input revision");
       }
+      // Resolving a local input can spend the remaining queue budget. The
+      // bridge also supplies its own wall-clock deadline for control input.
+      checkQueueDeadline();
+      if (Number.isFinite(command.dispatchUntilMs) && Date.now() >= command.dispatchUntilMs) {
+        throw new Error("Stale Web input command");
+      }
+      // Once dispatched, the app may already have changed state. Each VM
+      // turn keeps its execution limit, including later independent polls.
       try {
         turn = await this.#vm.dispatch(events, command.gesture);
       } catch (error) {

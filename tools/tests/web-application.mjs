@@ -20,7 +20,7 @@ class Element extends EventTarget {
   removeAttribute() { this.hidden = false; }
 }
 
-export async function open(block, clock = performance) {
+export async function open(block, clock = performance, hooks = {}) {
   const window = new EventTarget();
   const command = new WebAssembly.Module(workerWasm());
   const calls = [];
@@ -72,7 +72,12 @@ export async function open(block, clock = performance) {
       }
       return command;
     }},
-    fetch:async (path, {signal} = {}) => {
+    fetch:async (path, options = {}) => {
+      const {signal} = options;
+      if (path === "/welcome.xml" || path.startsWith("/apps/")) {
+        const response = hooks.resource?.(path, options);
+        if (response) return response;
+      }
       if (block === "engine-error") {
         if (path.includes("spidermonkey")) throw Error("missing engine");
         return new Promise((_, reject) => signal.addEventListener("abort", () => {
@@ -85,6 +90,10 @@ export async function open(block, clock = performance) {
       })};
     },
     Worker:class extends EventTarget {
+      constructor() {
+        super();
+        hooks.createWorker?.();
+      }
       postMessage({text, boot, mode, key, mailbox}) {
         if (boot) {
           vmWorker = this;
