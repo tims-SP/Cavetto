@@ -4382,7 +4382,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         try {
           await boardEditing.change(change,invoker);
           status=boardEditing.projection().allowed ? "Board editing allowed." : "Board editing is not allowed.";
-        } catch {status="Could not update Board editing. Retry in Apps.";}
+        } catch {status="Could not update Board editing. Check access in Apps.";}
         return publish();
       }
       if (action.action === "dismiss_provider_access") boardEditing?.cancel();
