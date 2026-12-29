@@ -100,7 +100,7 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
             </row>
           </Show>
         </Show>
-        <Show when={!focused() && !matching().length}>
+        <Show when={!focused() && !matching().length && !props.state.workspace?.catalogLoading}>
           <label id="apps-no-match" color={theme().muted}>No matching apps.</label>
         </Show>
         <For each={matching()}>
