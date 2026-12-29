@@ -37,6 +37,8 @@ type ActiveReview = Extract<ResourceReviewSource, { phase: "refreshing" }>;
 
 export interface OnlineSubscriptionState extends OnlineSubscriptions {
   readonly reviewRequests?: ReadonlyMap<string, ActiveReview>;
+  /** Superseded rows still present in the current review projection cannot offer actions. */
+  readonly staleReviews?: ReadonlyMap<string, ActiveReview>;
   /** One settled request per registration through idle and the next refresh. Never persisted. */
   readonly settledBeforeIdle?: ReadonlyMap<string, string>;
   readonly committedSources?: ReadonlySet<OnlineSubscriptionSource>;
@@ -142,109 +144,109 @@ function mergeReviewedSubscriptions(
   retired: ReadonlyMap<string, ReadonlySet<string>>,
   reviews: ReadonlyMap<string, ResourceReviewSource> | undefined,
 ): OnlineSubscriptionState {
-  const previousSources = new Map(previous?.sources.map(source => [source.sourceId, source]));
+  const prior = new Map(previous?.sources.map(row => [row.sourceId, row]));
   const reviewRequests = new Map<string, ActiveReview>();
+  const staleReviews = new Map<string, ActiveReview>();
   const committedSources = new Set<OnlineSubscriptionSource>();
-  function lastSettled(source: OnlineSubscriptionSource) {
-    const prior = previousSources.get(source.sourceId);
-    if (prior?.url !== source.url) return;
-    if (currentReview(source)?.phase === "declined" && prior.requestId) return prior.requestId;
-    return previousSettlement(previous, prior);
-  }
-  // A terminal row carries its own ID. Keep the last one while the row
-  // displays idle or a new request, only for the same registered URL.
-  function settlements(rows: readonly OnlineSubscriptionSource[]) {
-    const result = new Map<string, string>();
-    for (const source of rows) {
-      if (source.refresh !== "idle" && source.refresh !== "refreshing") continue;
-      const settled = lastSettled(source);
-      if (settled) result.set(source.sourceId, settled);
+  const settledBeforeIdle = new Map<string, string>();
+
+  // A lagging review remains stale until the Host replaces that row.
+  for (const [id, review] of reviews ?? []) {
+    if (review.phase !== "refreshing") continue;
+    const before = prior.get(id);
+    const stale = previous?.staleReviews?.get(id);
+    const repeated = stale?.url === review.url && stale.requestId === review.requestId;
+    if (retired.get(id)?.has(review.requestId) || (before?.url === review.url &&
+        (previousSettlement(previous, before) === review.requestId || repeated))) {
+      staleReviews.set(id, review);
     }
-    return result;
   }
-  function currentReview(source: OnlineSubscriptionSource) {
-    const review = reviews?.get(source.sourceId);
-    return review?.url === source.url ? review : undefined;
+  // Only a valid result frame may use an earlier, proven retry binding.
+  function binding(source: OnlineSubscriptionSource, allowStale = false) {
+    const { sourceId, url } = source;
+    const request = previous?.reviewRequests?.get(sourceId);
+    const review = reviews?.get(sourceId);
+    if (request?.url !== url || review?.url !== url) return;
+    if (review.phase === "idle") return request;
+    if (review.phase !== "refreshing") return;
+    if (review.requestId === request.requestId) return request;
+    if (allowStale && staleReviews.has(sourceId) && !retired.get(sourceId)?.has(request.requestId)) return request;
   }
-  function pendingReview(source: OnlineSubscriptionSource, review: ResourceReviewSource | undefined) {
-    const request = previous?.reviewRequests?.get(source.sourceId);
-    if (request?.url !== source.url || !review || review.phase === "declined" || review.phase === "reviewing"
-      || (review.phase === "refreshing" && review.requestId !== request.requestId)) return;
-    return request;
-  }
-  function retainActiveRequest(source: OnlineSubscriptionSource) {
-    const review = currentReview(source);
-    const pending = pendingReview(source, review);
-    if (!pending || review?.phase !== "refreshing" || retired.get(source.sourceId)?.has(pending.requestId)) return false;
-    reviewRequests.set(source.sourceId, pending);
-    return true;
+  function matchesSuccess(source: OnlineSubscriptionSource) {
+    if (source.refresh !== "succeeded" || !source.requestId || retired.get(source.sourceId)?.has(source.requestId)) return false;
+    const before = prior.get(source.sourceId);
+    return before?.refresh === "refreshing" && before.url === source.url && before.requestId === source.requestId
+      && binding(source, true)?.requestId === source.requestId && advancesRevision(source, before);
   }
   const current = readOnlineSubscriptions(input, source => {
-    const before = previousSources.get(source.sourceId);
-    const pending = pendingReview(source, currentReview(source));
-    if (before && pending && source.refresh === "succeeded" && source.requestId === pending.requestId
-      && !retired.get(source.sourceId)?.has(pending.requestId) && advancesRevision(source, before)) {
-      return { ...before, refresh: "failed" };
-    }
+    const before = prior.get(source.sourceId);
+    if (before && matchesSuccess(source)) return { ...before, refresh: "failed" };
   });
-  if (previous && (!isRecord(input) || !Array.isArray(input.sources) || input.sources.length !== current.sources.length)) {
-    // Keep the previous content and registration. A matching rejection must
-    // settle the row too, or replayed progress can rebind the same request.
+  const malformed = previous && (!isRecord(input) || !Array.isArray(input.sources)
+    || input.sources.length !== current.sources.length);
+  if (malformed) {
+    // Only matching rejections may cross a broken frame. A live request
+    // must be independently confirmed by the very same review.
     for (const source of current.sources) {
-      const ended = rejection(previousSources.get(source.sourceId), source);
-      if (ended) previousSources.set(source.sourceId, ended);
+      const ended = rejection(prior.get(source.sourceId), source);
+      if (ended) prior.set(source.sourceId, ended);
     }
-    const sources = [...previousSources.values()];
-    for (const source of sources) {
-      if (source.refresh === "refreshing") retainActiveRequest(source);
+    for (const source of prior.values()) {
+      if (source.refresh !== "refreshing" || reviews?.get(source.sourceId)?.phase !== "refreshing") continue;
+      const request = binding(source);
+      if (request && !retired.get(source.sourceId)?.has(request.requestId)) {
+        reviewRequests.set(source.sourceId, request);
+      }
     }
-    return { available: false, sources, reviewRequests, settledBeforeIdle: settlements(sources) };
   }
-  const sources = current.sources.map(source => {
-    const prior = previousSources.get(source.sourceId);
-    const review = currentReview(source);
-    if (!review && reviews?.has(source.sourceId)) {
-      const pending = prior && pendingReview(prior, currentReview(prior));
-      if (pending) reviewRequests.set(source.sourceId, pending);
-      return prior;
+  const sources = malformed ? [...prior.values()] : current.sources.map(source => {
+    const { sourceId, url, refresh, requestId } = source;
+    const old = prior.get(sourceId);
+    const review = reviews?.get(sourceId);
+    if (review && review.url !== url) {
+      const request = old && binding(old);
+      if (request) reviewRequests.set(sourceId, request);
+      return old;
     }
-    const before = prior?.url === source.url ? prior : { ...source, refresh: "idle" as const, requestId: null };
-    const retiredIds = retired.get(source.sourceId);
-    if (review?.phase === "refreshing") {
-      if (retiredIds?.has(review.requestId) || lastSettled(source) === review.requestId) {
-        // A stale review can accompany the retry's own terminal result.
-        // Only a replay of the older progress should leave the retry active.
-        const ended = rejection(previousSources.get(source.sourceId), source);
-        if (ended) return ended;
-        const active = previous?.reviewRequests?.get(source.sourceId);
-        if (active?.url === source.url && active.requestId !== review.requestId && !retiredIds?.has(active.requestId)) {
-          reviewRequests.set(source.sourceId, active);
-          return before;
-        }
-      } else if (source.refresh === "refreshing" && source.requestId === review.requestId) {
-        reviewRequests.set(source.sourceId, review);
+    const before = old?.url === url ? old : { ...source, refresh: "idle" as const, requestId: null };
+    if (matchesSuccess(source)) {
+      committedSources.add(source);
+      return source;
+    }
+    if (staleReviews.has(sourceId)) {
+      const ended = rejection(old, source);
+      if (ended) return ended;
+    } else if (review?.phase === "refreshing" && refresh === "refreshing" && requestId === review.requestId) {
+      reviewRequests.set(sourceId, review);
+      return retainContent(source, before);
+    }
+    const pending = binding(source, true);
+    if (refresh === "idle" && (!pending || review?.phase !== "refreshing"
+      || retired.get(sourceId)?.has(pending.requestId))) {
+      return retainContent(source, before);
+    }
+    if (pending) {
+      if (requestId === pending.requestId && (refresh === "failed" || refresh === "cancelled")) {
         return retainContent(source, before);
       }
-    }
-    if (source.refresh === "idle") return retainActiveRequest(source) ? before : retainContent(source, before);
-    const pending = pendingReview(source, review);
-    if (pending) {
-      if (source.requestId === pending.requestId) {
-        if (source.refresh === "failed" || source.refresh === "cancelled") return retainContent(source, before);
-        if (source.refresh === "succeeded" && !retiredIds?.has(pending.requestId)
-          && advancesRevision(source, before)) {
-          committedSources.add(source);
-          return source;
-        }
-      }
-      // The review row drops its ID on idle; a stale result must not
-      // consume the binding before the matching terminal row arrives.
-      reviewRequests.set(source.sourceId, pending);
+      // An unmatched result cannot consume the retry's original binding.
+      reviewRequests.set(sourceId, pending);
       return before;
     }
     return before.refresh === "refreshing" ? { ...before, refresh: "idle" as const, requestId: null } : before;
   }).filter(source => source !== undefined);
-  return { available: current.available, sources, reviewRequests, committedSources, settledBeforeIdle: settlements(sources) };
+
+  // A terminal row carries its own ID through the next idle or retry.
+  for (const { sourceId, url, refresh } of sources) {
+    const old = prior.get(sourceId);
+    if (old?.url !== url || (refresh !== "idle" && refresh !== "refreshing")) continue;
+    const review = reviews?.get(sourceId);
+    const settled = review?.url === url && review.phase === "declined" && old.requestId
+      ? old.requestId : previousSettlement(previous, old);
+    if (settled) settledBeforeIdle.set(sourceId, settled);
+  }
+  const state = { sources, reviewRequests, staleReviews, settledBeforeIdle };
+  return malformed ? { ...state, available: false } : { ...state, available: current.available, committedSources };
 }
 
 // The first frame can restore committed data after reopening. Later frames

@@ -136,10 +136,16 @@ function OnlineSubscriptionPanel(props: {
   function canReview(source: OnlineSubscriptionSource, review: ResourceReviewSource) {
     return review.phase === "declined" || (review.phase === "idle" && !hasActiveRefresh(source));
   }
+  function actionableReview(source: OnlineSubscriptionSource) {
+    const review = props.resourceReview?.get(source.sourceId);
+    if (review?.url !== source.url || props.value.staleReviews?.get(source.sourceId) === review) return;
+    // The result may settle before its own review row leaves "refreshing".
+    if (review.phase === "refreshing" && review.requestId === source.requestId && source.refresh !== "refreshing") return;
+    return review;
+  }
   function send(source: OnlineSubscriptionSource, review: ResourceReviewSource, action: OnlineSubscriptionAction) {
     flush();
-    if (props.pending || !props.value.sources.includes(source)
-      || props.resourceReview?.get(source.sourceId) !== review || review.url !== source.url) return;
+    if (props.pending || !props.value.sources.includes(source) || actionableReview(source) !== review) return;
     if (props.transferBusy && action.action !== "cancel_subscription_refresh") return;
     if (action.action === "review_subscription" &&
       (!canReview(source, review) || (source.site !== undefined && source.site !== "allowed"))) return;
@@ -248,10 +254,6 @@ function OnlineSubscriptionPanel(props: {
       <For each={props.value.sources}>{source => {
         const sourceId = source.sourceId;
         const prefix = "reader-online-" + encodeURIComponent(sourceId);
-        const resource = () => {
-          const review = props.resourceReview?.get(sourceId);
-          return review?.url === source.url ? review : undefined;
-        };
         return (
           <column id={prefix} gap={4} width="full">
             <label color={theme().ink}>{source.title + " · " + source.url}</label>
@@ -264,7 +266,7 @@ function OnlineSubscriptionPanel(props: {
                 <Action id={prefix + "-read-saved"} compact onClick={() => read(source)}>Read saved articles</Action>
               </Show>
             </Show>
-            <Show when={resource()} keyed>{review => (
+            <Show when={actionableReview(source)} keyed>{review => (
               <row gap={8} flexWrap={true}>
                 <Show when={review.phase === "declined"}>
                   <label id={prefix + "-review-state"} role="status">Access declined</label>

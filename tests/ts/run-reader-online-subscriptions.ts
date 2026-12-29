@@ -219,6 +219,44 @@ function checkResourceReviewResults() {
   click("reader-online-close-reading");
   click("reader-online-south-read-saved");
   assert.equal(text("reader-online-article-body"), "New arrival");
+
+  // The result and review tables can advance independently. A delayed review
+  // cannot cancel the previous request or keep its successor waiting forever.
+  const lagging = {...refreshingB, requestId: refresh.requestId};
+  const current = {...refresh, requestId: "south-current"};
+  const active = {...refreshingB, requestId: current.requestId};
+  const story = {id: "front", title: "Current", pages: ["Current article"]};
+  const result = {...current, refresh: "succeeded" as const, revision: 9, articles: [story]};
+  show(committedA, current, idleA, active);
+  const cancel = node("reader-online-south-cancel")[0];
+  show(committedA, result, idleA, lagging);
+  assert.equal(text("reader-online-article-body"), "Current article");
+  assert.equal(text("reader-online-south-refresh-state"), "Refresh complete");
+  assert.ok(!find("reader-online-south-cancel") && !find("reader-online-south-revoke"));
+  click("reader-online-south-cancel", null, cancel);
+  show(committedA, {...result, revision: 10, articles: b.articles}, idleA, lagging);
+  assert.equal(text("reader-online-article-body"), "Current article", "the request settles only once");
+  assert.ok(!find("reader-online-south-cancel"));
+  show(committedA, result, idleA, idleB);
+  click("reader-online-south-review", {action: "review_subscription", sourceId: b.sourceId});
+
+  const conflicting = {...current, requestId: "south-conflicting"};
+  show(committedA, conflicting, idleA, {...active, requestId: conflicting.requestId});
+  show(committedA, {...conflicting, refresh: "succeeded", revision: 10,
+    articles: [story, {...story, pages: ["Different article"]}]}, idleA, active);
+  assert.equal(text("reader-online-south-refresh-state"), "Refresh failed");
+  assert.equal(text("reader-online-article-body"), "Current article");
+  assert.ok(!find("reader-online-south-cancel"));
+
+  for (const refresh of ["succeeded", "failed", "cancelled"] as const) {
+    const requestId = "south-terminal-" + refresh;
+    const review = {...active, requestId};
+    show(committedA, {...current, requestId}, idleA, review);
+    const held = node("reader-online-south-cancel")[0];
+    show(committedA, {...result, requestId, refresh, revision: 11}, idleA, review);
+    assert.ok(!find("reader-online-south-cancel"), "a terminal result retires its own cancel action");
+    click("reader-online-south-cancel", null, held);
+  }
 }
 
 function checkRegisteredDirectory() {

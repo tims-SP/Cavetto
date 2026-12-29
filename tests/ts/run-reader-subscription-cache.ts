@@ -308,4 +308,52 @@ for (const refresh of ["failed", "cancelled"] as const) {
   const review = legacy(late, {...a, authorization: "reviewing", reviewId: "review-again"});
   assert.equal(legacy(review, {...a, authorization: "authorized"}).sources[0]?.authorization, "authorized");
 }
+// A stale review only identifies a past request. The observed retry, its
+// exact registration and a newer valid revision are all required to commit.
+{
+  const retry = active(aDone, "bound-retry");
+  const waiting = merge(completed, frame(retry, b), reviewRows(retry, b));
+  const lagging = reviewRows(aRequest, b);
+  const latest = success(retry, 5, "Current retry");
+  const attempts = writeAttempts;
+  for (const late of [aRequest, success(aRequest, 6, "Old"), success(retry, 1, "Equal"),
+    success(active(a, "unrelated"), 6, "Other")]) {
+    const ignored = merge(waiting, frame(late, b), lagging);
+    assert.equal(ignored.reviewRequests?.get("a")?.requestId, retry.requestId);
+    assert.equal(ignored.committedSources?.size, 0);
+    assert.deepEqual(contents(ignored), contents(waiting));
+  }
+  for (const review of [denied, reviewRows(b), reviewRows(active(a, "unknown"), b),
+    reviewRows(active(replacement, "request-a"), b)]) {
+    assert.equal(merge(waiting, frame(latest, b), review).committedSources?.size, 0);
+  }
+  const damaged = merge(waiting, frame(latest, brokenPeer), lagging);
+  assert.deepEqual(contents(damaged), contents(waiting));
+  assert.equal(merge(damaged, frame(latest, b)).committedSources?.size, 0);
+  const conflict = merge(waiting, frame({...latest, articles: invalid.articles}, b), lagging);
+  assert.equal(conflict.sources[0]?.refresh, "failed");
+  assert.equal(conflict.reviewRequests?.has("a"), false);
+  assert.deepEqual(contents(conflict), contents(waiting));
+  readSubscriptionCache(consent, merge(conflict, frame(latest, b)), idle, port);
+  retired.set("a", new Set(["bound-retry"]));
+  readSubscriptionCache(consent, merge(waiting, frame(latest, b), lagging), lagging, port);
+  assert.equal(writeAttempts, attempts, "neither a conflict nor a cancelled retry may write");
+  retired.set("a", new Set(["request-a"]));
+  const afterCancel = merge(refreshing, frame(retry, b), reviewRows(retry, b));
+  assert.equal(merge(afterCancel, frame(latest, b), lagging).committedSources?.size, 1,
+    "a locally cancelled request can lag behind its retry without a terminal row");
+  retired.delete("a");
+
+  const done = merge(waiting, frame(latest, b), lagging);
+  assert.equal(done.reviewRequests?.has("a"), false);
+  assert.equal(done.committedSources?.size, 1);
+  assert.equal(readSubscriptionCache(revoked, done, lagging, port).size, 0);
+  assert.equal(writeAttempts, attempts);
+  const saved = readSubscriptionCache(consent, done, lagging, port);
+  assert.equal(saved.get("a")?.articles[0]?.pages[0], "Current retry");
+  const replay = merge(done, frame(success(retry, 6, "Late"), b), lagging);
+  readSubscriptionCache(consent, replay, lagging, port);
+  assert.equal(writeAttempts, attempts + 1);
+  assert.deepEqual(contents(replay), contents(done));
+}
 console.log("Reader source cache permission projection, request matching and reopen isolation passed (TS data port)");
