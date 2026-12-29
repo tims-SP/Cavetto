@@ -22,10 +22,15 @@ export function searchText(value: string): string {
 }
 
 export function beginBookSearch(id: string, revision: string, token: number, query: string): BookSearchState {
-  const key = searchText(query).trim();
+  const normalized = searchText(query).trim();
+  // Supplementary characters occupy two UTF-16 units. Bound allocation
+  // before counting the 256 Unicode scalars (at most 1024 UTF-8 bytes).
+  const key = normalized.length <= 512 ? [...normalized] : undefined;
   if (!id || !/^[0-9a-f]{64}$/.test(revision) || !Number.isSafeInteger(token) || token < 1 ||
-      !key || key.length > 256) throw Error("Enter up to 256 characters to search this book.");
-  return {id, revision, token, query:key, total:0, next:0, within:0, matches:[], tail:"", origins:[], pendingMarks:[], complete:false, error:""};
+      !key?.length || key.length > 256 || /[\uD800-\uDFFF]/u.test(normalized)) {
+    throw Error("Enter up to 256 characters to search this book.");
+  }
+  return {id, revision, token, query:normalized, total:0, next:0, within:0, matches:[], tail:"", origins:[], pendingMarks:[], complete:false, error:""};
 }
 
 // A phrase spanning a fragment boundary can add an earlier passage.

@@ -4068,7 +4068,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     } else if (owner === 6 && action === "books_search") {
       const {revision, token, query} = request;
       if (unavailable.has("books.json") || books.current !== id || typeof query !== "string" ||
-          !query || query.length > 256 || !Number.isSafeInteger(token) || token < 1) throw Error("invalid book search");
+          !query || query.length > 512 || [...query].length > 256 || /[\uD800-\uDFFF]/u.test(query) ||
+          !Number.isSafeInteger(token) || token < 1) throw Error("invalid book search");
       const record = books.shelf.find(item => item.id === id);
       bookReadChunk(record, id, revision, 0);
       const scan = {id, revision, token, query, offset:0, within:0, snapshot:books, record, actor:vms[6]};
