@@ -528,6 +528,8 @@ CALLERS = {
     'files.remote': ((FOUNDATION, 'function startSave('), (FOUNDATION, 'function observe('),
                      (FOUNDATION, 'function lastSave('),
                      (FOUNDATION, 'const controls = {save_remote:'), (FOUNDATION, 'if (index === 3) {'),
+                     (FOUNDATION, ('} else if (owner === 3 && picker && !task && !importTask &&',
+                                   '} else if (owner === 3 && !task && action === "cleanup_caches") {')),
                      (APP+'file-manager.tsx', 'function publicReceipt('),
                      (APP+'file-manager.tsx', ('const publicResult = createMemo(() => {', '});')),
                      (APP+'file-manager.tsx', ('const check = createMemo(() => {', '});')),
