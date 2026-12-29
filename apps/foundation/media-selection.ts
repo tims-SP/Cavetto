@@ -61,17 +61,15 @@ export function publicMediaReceipt(receipt?: Record<string, unknown> | null): Re
 }
 
 export function receiptText(receipt?: Record<string, unknown> | null): string {
-  receipt = publicMediaReceipt(receipt);
-  const file = typeof receipt.file === "string" ? receipt.file : "";
-  if (receipt?.status === "saved") {
-    const bytes = typeof receipt.bytes === "number" ? " · " + receipt.bytes + " B" : "";
-    return (file ? "Saved to " + file : "Saved") + bytes;
+  const { status, file, bytes, reason } = publicMediaReceipt(receipt);
+  if (status === "saved") {
+    return (file ? "Saved to " + file : "Saved") + (typeof bytes === "number" ? " · " + bytes + " B" : "");
   }
-  if (receipt?.status === "conflict") return file ? "Existing file · " + file : "No changes made.";
-  if (receipt?.status === "failed") return receipt.reason === "source_unavailable"
+  if (status === "conflict") return file ? "Existing file · " + file : "No changes made.";
+  if (status === "failed") return reason === "source_unavailable"
     ? "Restore the original image or remove the entry and import it again."
     : "Check folder access and available space.";
-  if (receipt?.status === "unknown") return "Check Files before exporting again.";
+  if (status === "unknown") return "Check Files before exporting again.";
   return "";
 }
 

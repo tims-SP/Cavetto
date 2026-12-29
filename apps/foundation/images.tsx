@@ -60,10 +60,11 @@ function ImageCollections(props: {
   const canAdd = () => !!name() && !props.names.includes(name()) && props.names.length < 16;
   let mounted = true;
   onCleanup(() => { mounted = false; });
-  function change(collection: string, member: boolean) {
+  function change(value: string, index?: number) {
     flush();
-    if (!mounted || (member ? !canAdd() || name() !== collection : !props.names.includes(collection))) return;
-    props.change(collection, member);
+    const add = index === undefined;
+    if (!mounted || !open() || (add ? !canAdd() || name() !== value : props.names[index] !== value)) return;
+    props.change(value, add);
   }
   return (
     <column gap={6} minWidth={0}>
@@ -74,13 +75,13 @@ function ImageCollections(props: {
         <Input id="image-collection-name" name="Collection name" theme={theme().name} placeholder="Collection name"
           value={draft()} onInput={value => setDraft(value)} />
         <Action id="image-collection-add" compact disabled={!canAdd()}
-          onClick={() => change(name(), true)}>
+          onClick={() => change(name())}>
           Add to collection
         </Action>
         <For each={props.names}>
           {(name, index) => (
             <Action id={"image-collection-remove-" + index()} compact quiet fullWidth
-              onClick={() => change(name, false)}>
+              onClick={() => change(name, index())}>
               {"Remove from " + name}
             </Action>
           )}

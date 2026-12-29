@@ -39,9 +39,10 @@ export function ImageTags(props: { tags: readonly string[]; removing: boolean; t
   onCleanup(() => { mounted = false; });
   const canAdd = () => !busy() && !!tag() && !error();
   // The host toggles membership. An old add must never turn into a removal.
-  function toggle(name: string, intent: "add" | "remove" | "draft") {
+  function toggle(name: string, intent: "add" | "remove" | "draft", index?: number) {
     flush();
     if (!mounted || props.removing || busy() || props.tags.includes(name) !== (intent === "remove")) return;
+    if (index !== undefined && (!editing() || props.tags[index] !== name)) return;
     if (intent === "draft" && (!canAdd() || tag() !== name)) return;
     if (intent === "add" && props.tags.length >= 16) return;
     setEditor({ draft: editor().draft, pending: { tag: name, fromDraft: intent === "draft" } });
@@ -77,7 +78,7 @@ export function ImageTags(props: { tags: readonly string[]; removing: boolean; t
         <For each={props.tags}>
           {(name, index) => (
             <Action id={"image-tag-remove-" + index()} compact quiet fullWidth disabled={busy()}
-              onClick={() => toggle(name, "remove")}>
+              onClick={() => toggle(name, "remove", index())}>
               {"Remove · " + name}
             </Action>
           )}

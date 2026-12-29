@@ -6,9 +6,16 @@ import { debugBundle } from "./foundation-bundle.js";
 
 const nodes = new Map<string, number>();
 const warnings: string[] = [];
+interface HostInput {
+  publicId: string;
+  eventType: string;
+  targetNodeId: number;
+  value?: string;
+  inputEpoch?: number;
+}
 interface Controls {
   __cavettoReceive?: (message: { type: string; value?: unknown }) => string;
-  __cavettoDispatchEvent?: (event: { publicId: string; eventType: string; targetNodeId: number; value?: string; inputEpoch?: number }) => boolean;
+  __cavettoDispatchEvent?: (event: HostInput | HostInput[]) => boolean;
   __cavettoTick?: () => void;
 }
 
@@ -325,3 +332,31 @@ load([a, b, f], f.id);
 click("image-export", { action: "images_export", id: f.id });
 assert.deepEqual(warnings, []);
 console.log("Images distinguish conflicts and interim snapshots from a newly imported selection");
+
+// An earlier removal can shift a still-existing name into a different slot
+// between hit testing and dispatch. Closing the editor also retires the action.
+for (const kind of ["tag", "collection"]) {
+  const edit = kind === "tag" ? "image-tags" : "image-collection-edit";
+  const close = kind === "tag" ? "image-tag-cancel" : edit;
+  const remove = "image-" + kind + "-remove-";
+  const queue = (names: string[]) => receive({ type: "state", value: {
+    items: [{ ...a, tags: names, collections: names }], selected: a.id, canOrganizeCollections: true,
+  } });
+  queue(["Winter", "Travel"]);
+  tick();
+  click(edit);
+  queue(["Travel"]);
+  click(remove + "1");
+  const events = [close, remove + "0"].map(publicId => ({
+    publicId, eventType: "click", targetNodeId: node(publicId),
+  }));
+  assert.ok(dispatch(events));
+  tick();
+  assert.equal(JSON.parse(receive({ type: "drain" })), null, kind + " editor closed");
+  click(edit);
+  queue(["Travel"]);
+  click(remove + "0", kind === "tag"
+    ? { action: "images_tag", id: a.id, tag: "Travel" }
+    : { action: "images_collection", id: a.id, collection: "Travel", member: false });
+}
+assert.deepEqual(warnings, []);
