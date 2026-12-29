@@ -88,6 +88,8 @@ fn main() -> ExitCode {
         }
     } else { source };
     let ui_backend = Arc::new(RuneUiBackend::new());
+    #[cfg(target_os = "linux")]
+    RuneUiBackend::register_han_fallback();
     let init = match start_host_with_node_selection(
         source,
         args.framework.clone(),
