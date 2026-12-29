@@ -31,10 +31,10 @@ function content(node, control, inputs) {
   }
 }
 
-// Accessibility roles and names are application-defined. Pair the actual
-// Scene kinds with only the bounds from this completed Rune draw.
+// Pair actual Scene kinds with this Rune draw's bounds. Rune omits fully
+// transparent nodes after sampling Motion, which can override attrs.opacity.
 function visible(node, control, box, inputs) {
-  if (!node || !control || control.states?.visible === false || node.attrs?.opacity === 0) return false;
+  if (!node || !control || control.states?.visible === false) return false;
   if (control.bounds && content(node, control, inputs)) {
     const {x, y, width, height} = control.bounds;
     const left = Math.max(0, x), right = Math.min(innerWidth, x + width);

@@ -55,7 +55,9 @@ async function installedApp(page, policy = "granted", writeBusiness) {
 
 // Exercise the disposable iframe's callbacks with generated Rune bindings
 // represented by one drawable scene. The parent stays open throughout.
-async function trialView(initializing, {rejectBatch, scene = {type:"text", text:"visible"}} = {}) {
+async function trialView(initializing, {
+  rejectBatch, scene = {type:"text", text:"visible"}, root = {bounds:{x:1, y:1, width:8, height:8}},
+} = {}) {
   const window = new EventTarget();
   const frameElement = {getBoundingClientRect:() => ({left:0, top:0})};
   const context = vm.createContext({
@@ -73,7 +75,7 @@ async function trialView(initializing, {rejectBatch, scene = {type:"text", text:
     },
     cavetto_web_snapshot:tree => JSON.stringify({
       frameSeq:tree ? 1 : 0, generation:42, sceneRevision:revision,
-      sceneSnapshot:scene, gcp:{root:{bounds:{x:1, y:1, width:8, height:8}}},
+      sceneSnapshot:scene, gcp:{root},
     }),
   };
   const url = new URL("../../platforms/web/site/trial-view.js", import.meta.url);
@@ -145,6 +147,23 @@ export function siteWorkerTests() {
     view.window.__cavettoWebHostOnFrame(1n, 2n, true);
     assert.equal(await Promise.race([proof, setImmediate("pending")]), "rejected");
     assert.equal(view.revision(), 1);
+  });
+
+  test("trial uses painted bounds after a fade, independent of the initial opacity", async () => {
+    const bounds = {x:1, y:1, width:8, height:8};
+    for (const [opacity, painted] of [[0, true], [1, false], [0, false]]) {
+      const scene = {type:"fragment", children:[{type:"element", name:"label", attrs:{opacity, text:"Note"}}]};
+      // The fragment still has bounds. Rune omits the label's bounds when
+      // transparent, even though its semantic visibility state stays true.
+      const root = {bounds, children:[{states:{visible:true}, bounds:painted ? bounds : null}]};
+      const view = await trialView(undefined, {scene, root});
+      const proof = view.paint().then(() => "accepted", () => "rejected");
+      await setImmediate();
+      view.window.__cavettoWebHostOnFrame(1n, 2n, true);
+      await setImmediate();
+      view.window.dispatchEvent(new Event("pagehide"));
+      assert.equal(await proof, painted ? "accepted" : "rejected");
+    }
   });
 
   for (const [name, attrs, children, paints] of [
