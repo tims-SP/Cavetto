@@ -117,6 +117,14 @@ export function SplitPane(props: SplitPaneProps) {
   const t = () => themeOf(props);
   const ratio = () => Math.max(0.15, Math.min(0.85, Number(props.ratio ?? 0.4)));
   const resize = liveChoice(() => props.onRatioChange);
+  // The owner may display a wider range than the buttons can request.
+  const atLimit = (step: number) => step < 0 ? ratio() <= 0.2 : ratio() >= 0.8;
+  function adjust(event: unknown, step: number) {
+    const change = resize(event);
+    if (!change || atLimit(step)) return;
+    const next = Math.round((ratio() + step) * 100) / 100;
+    change(Math.max(0.2, Math.min(0.8, next)));
+  }
   const minW = () => Number(props.minPaneWidth ?? 140);
   const isVert = () => props.orientation === "vertical";
   return (
@@ -151,7 +159,8 @@ export function SplitPane(props: SplitPaneProps) {
         <Show when={props.onRatioChange}>
           <button
             id={props.id ? `${props.id}-shrink-btn` : undefined}
-            onClick={(event: unknown) => resize(event)?.(Math.max(0.2, Math.round((ratio() - 0.1) * 100) / 100))}
+            minWidth={24} minHeight={24} name="Shrink primary pane" disabled={atLimit(-0.1)}
+            onClick={(event: unknown) => adjust(event, -0.1)}
           >
             -
           </button>
@@ -160,7 +169,8 @@ export function SplitPane(props: SplitPaneProps) {
         <Show when={props.onRatioChange}>
           <button
             id={props.id ? `${props.id}-grow-btn` : undefined}
-            onClick={(event: unknown) => resize(event)?.(Math.min(0.8, Math.round((ratio() + 0.1) * 100) / 100))}
+            minWidth={24} minHeight={24} name="Grow primary pane" disabled={atLimit(0.1)}
+            onClick={(event: unknown) => adjust(event, 0.1)}
           >
             +
           </button>

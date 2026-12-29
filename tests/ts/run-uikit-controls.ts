@@ -415,6 +415,32 @@ test("InputOTP exposes the input's focus, disabled state and accessible metadata
   assert.equal(input.attrs.value, "A");
 });
 
+test("SplitPane rejects requests past each limit without reversing direction", () => {
+  const changes: number[] = [];
+  const split = render("SplitPane", {
+    id: "panes", ratio: 0.15, onRatioChange: (ratio: number) => changes.push(ratio),
+  });
+  const shrink = split.node("panes-shrink-btn");
+  const grow = split.node("panes-grow-btn");
+  split.click("panes-shrink-btn");
+  assert.deepEqual(changes, []);
+  assert.equal(shrink.attrs.disabled, true);
+  assert.equal(shrink.attrs.name, "Shrink primary pane");
+  assert.equal(grow.attrs.name, "Grow primary pane");
+  assert.ok(shrink.attrs.minWidth >= 24 && grow.attrs.minHeight >= 24);
+  split.click("panes-grow-btn");
+  split.update({ ratio: 0.85 });
+  split.click("panes-grow-btn");
+  assert.equal(grow.attrs.disabled, true);
+  split.click("panes-shrink-btn");
+  assert.deepEqual(changes, [0.25, 0.75]);
+  split.update({ ratio: 0.75 });
+  split.click("panes-grow-btn");
+  split.queueUpdate({ ratio: 0.8 });
+  split.click("panes-grow-btn");
+  assert.deepEqual(changes, [0.25, 0.75, 0.8]);
+});
+
 test("InputGroup follows the requested theme and defaults to a dark border", () => {
   const group = render("InputGroup", { id: "group", prefix: "@", suffix: ".ui" });
   const row = group.node("group");
