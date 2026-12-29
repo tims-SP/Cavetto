@@ -146,6 +146,9 @@ function Canvas(props: ShellProps) {
 }
 
 function Footer(props: ShellProps & { onInstalledSearch: (term: string) => void }) {
+  // A press is valid only for the layout change shown when it began.
+  const layout = () => props.deck ? "standard" : props.state.rail ? "tabs" : "sidebar";
+  const pane = () => props.state.skin === "deck" ? "columns" : "deck";
   return (
     <row id="shell-footer" gap={6} align="center" flexWrap={true} flexShrink={0}>
       <column minWidth={0} flex={1} gap={2}>
@@ -162,16 +165,17 @@ function Footer(props: ShellProps & { onInstalledSearch: (term: string) => void 
         </Action>
       </Show>
       <WorkspaceFind state={props.state} request={props.request} onInstalledSearch={props.onInstalledSearch} />
-      <Action id="skin-switch" quiet compact onClick={() => props.deck
-        ? props.request("switch_skin", { skin: "columns" })
-        : props.request("switch_skin")}>
-        {props.deck ? "Standard Shell" : props.state.rail ? "Top tabs" : "Sidebar"}
-      </Action>
-      <Show when={!props.deck}>
-        <Action id="skin-deck" compact onClick={() =>
-          props.request("switch_skin", { skin: props.state.skin === "deck" ? "columns" : "deck" })}>
-          {props.state.skin === "deck" ? "Single pane" : "Split deck"}
-        </Action>
+      <Show when={layout()} keyed>
+        {target => <Action id="skin-switch" quiet compact onClick={() => {
+          if (target !== layout()) return;
+          if (props.deck) props.request("switch_skin", { skin: "columns" });
+          else props.request("switch_skin");
+        }}>{target === "standard" ? "Standard Shell" : target === "tabs" ? "Top tabs" : "Sidebar"}</Action>}
+      </Show>
+      <Show when={!props.deck && pane()} keyed>
+        {skin => <Action id="skin-deck" compact onClick={() => {
+          if (!props.deck && skin === pane()) props.request("switch_skin", { skin });
+        }}>{skin === "columns" ? "Single pane" : "Split deck"}</Action>}
       </Show>
     </row>
   );

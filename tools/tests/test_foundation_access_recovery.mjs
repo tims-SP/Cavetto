@@ -52,6 +52,27 @@ async function open(t, role) {
   };
 }
 
+test("a pending footer press cannot reverse a newly published workspace layout", async t => {
+  const shell = await open(t, "shell");
+  const publish = (skin, rail) => shell.publish({ selected: "reader", skin, rail });
+  const id = key => shell.node(key).id;
+  publish("columns", false);
+  const footer = id("shell-footer"), single = id("skin-deck"), sidebar = id("skin-switch");
+  publish("columns", true);
+  assert.equal(id("skin-deck"), single);
+  shell.press("skin-switch", null, sidebar);
+  shell.press("skin-switch", { action: "switch_skin" });
+  publish("deck", true);
+  shell.press("skin-deck", null, single);
+  shell.press("skin-deck", { action: "switch_skin", skin: "columns" });
+  const split = id("skin-deck");
+  publish("columns", false);
+  shell.press("skin-deck", null, split);
+  shell.press("skin-deck", { action: "switch_skin", skin: "deck" });
+  assert.equal(id("shell-footer"), footer);
+  shell.idle();
+});
+
 test("Apps waits for the host decision and retires a prior Reader sharing review", async t => {
   const shell = await open(t, "shell");
   function publish(allowed, confirming = false) {
