@@ -99,8 +99,12 @@ def preflight(name,repo,revision,base,paths,*,paired=None,master_only=False,rech
         return
     def check(kind):
         start = monotonic()
-        report = prepare_one(target, repo, name+'-'+kind, inputs)
-        return dict(report=report, seconds=round(monotonic()-start, 6))
+        report_seconds = {}
+        report = prepare_one(target, repo, name+'-'+kind, inputs, report_seconds=report_seconds)
+        seat = dict(report=report, seconds=round(monotonic()-start, 6))
+        if report_seconds:
+            seat['report_seconds'] = report_seconds
+        return seat
     if paired is None:
         return dict(master=check('master'), worker=check('worker'))
     # Station reserved both preparation threads for this checkout. Keep the

@@ -502,7 +502,8 @@ class PairedPreflight(unittest.TestCase):
     def check_pair(self, error=None):
         arrived = threading.Barrier(2)
         calls, completed = [], []
-        def check(target,repo,key,paths):
+        def check(target,repo,key,paths,*,report_seconds):
+            report_seconds['audit'] = 10 if key.endswith('-master') else 20
             calls.append((target.revision,target.base,key,paths))
             arrived.wait(4)
             if key==error:
@@ -521,6 +522,8 @@ class PairedPreflight(unittest.TestCase):
                 receipts = job.result(timeout=6)
                 self.assertEqual(receipts['master']['report'], 'reused')
                 self.assertEqual(receipts['worker']['report'], 'generated')
+                self.assertEqual(receipts['master']['report_seconds'], {'audit': 10})
+                self.assertEqual(receipts['worker']['report_seconds'], {'audit': 20})
                 self.assertTrue(all(item['seconds'] >= 0 for item in receipts.values()))
             self.assertCountEqual(completed,[n for n in ('large-master','large-worker') if n!=error])
         self.assertCountEqual(calls, [('e'*40,'a'*40,name,['a','b','docs/product/catalog.json'])
@@ -539,7 +542,7 @@ class PairedPreflight(unittest.TestCase):
             self.assertFalse(master_done())
             polls.append(True)
             return len(polls) == 2
-        def check(target, repo, key, paths):
+        def check(target, repo, key, paths, *, report_seconds):
             if key.endswith('-master'):
                 arrived.set()
                 self.assertTrue(joined.wait(3))
@@ -558,7 +561,7 @@ class PairedPreflight(unittest.TestCase):
         def unexpected(master_done):
             self.fail('preflight stopped for another sample')
         for failure in (False, True):
-            def check(target, repo, key, paths):
+            def check(target, repo, key, paths, *, report_seconds):
                 if failure:
                     raise Halt('failed master')
                 return 'reused'
@@ -570,7 +573,9 @@ class PairedPreflight(unittest.TestCase):
                     with self.assertRaisesRegex(Halt, 'failed master'):
                         task.result(timeout=4)
                 else:
-                    self.assertEqual(task.result(timeout=4)['worker']['report'], 'reused')
+                    receipt = task.result(timeout=4)['worker']
+                    self.assertEqual(receipt['report'], 'reused')
+                    self.assertNotIn('report_seconds', receipt)
                 self.assertEqual([c.args[2] for c in prepare.call_args_list],
                                  ['large-master'] if failure else ['large-master', 'large-worker'])
 

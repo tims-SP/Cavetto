@@ -759,6 +759,8 @@ CALLERS = {'list': (*SOURCES,)}
             seats = json.loads(log.getvalue().removeprefix('development preflight '))['seats']
             self.assertEqual(set(seats), {'master', 'worker'})
             self.assertTrue(all(row['seconds'] >= 0 for row in seats.values()))
+            for seat in seats.values():
+                self.assertEqual(seat['report_seconds'], {'plan': .1, 'audit': .1})
             return [seats[k]['report'] for k in ('master', 'worker')]
 
         with patch('matrix.run_logged', side_effect=self.record_check) as check:

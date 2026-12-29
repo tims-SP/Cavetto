@@ -15,7 +15,9 @@ import matrix
 # process group must stop writing before a retry archives the same directory.
 PREFLIGHT_SECONDS = 1200
 
-def complete(folder,p):
+HEADER_SECONDS = re.compile(r'[ \t]*([0-9]{1,6}(?:\.[0-9]{1,6})?)[ \t]*s[ \t]*\r?(?:\n|\Z)')
+
+def complete(folder,p,*,report_seconds=None):
     """Only accept a complete report from the pinned tree and expected baseline."""
     items=[folder/k for k in ('work-sha','plan','audit')]
     if folder.is_symlink() or any(f.is_symlink() or not f.is_file() for f in items):return False
@@ -29,16 +31,24 @@ def complete(folder,p):
             reports=dict(plan=digest(plan_bytes),audit=digest(audit_bytes))
             if json.loads(marker.read_text())!=dict(seat=folder.name,paths=paths,reports=reports):return False
         plan=plan_bytes.decode()
-        if not plan.startswith('plan '+p.base+' -> worktree '):return False
+        plan_start = 'plan '+p.base+' -> worktree '
+        if not plan.startswith(plan_start):return False
         body=json.loads(plan[plan.index('{'):])
         if not isinstance(body,dict) or not all(isinstance(body.get(k),list)
             for k in ('direct','consumers','components','contracts','features','tasks')):return False
         audit=audit_bytes.decode()
     except (ValueError,OSError,RecursionError):return False
-    if not audit.startswith('工作树 '+p.revision+' 基线 '+p.base+' '):return False
+    audit_start = '工作树 '+p.revision+' 基线 '+p.base+' '
+    if not audit.startswith(audit_start):return False
     if re.search(r'(?m)^(?:FAIL|ERROR|isolation incomplete|not ok)(?:\s|$)',audit):return False
-    return (len(re.findall(r'(?m)^本次检查退出码 ',audit))==1 and
-            bool(re.fullmatch(r'本次检查退出码 [02](?: .*)?',audit.rstrip().splitlines()[-1])))
+    if len(re.findall(r'(?m)^本次检查退出码 ',audit))!=1:return False
+    if not re.fullmatch(r'本次检查退出码 [02](?: .*)?',audit.rstrip().splitlines()[-1]):return False
+    # Read only the checked bytes. Missing timings in older reports are fine.
+    if report_seconds is not None:
+        for name, text, prefix in (('plan',plan,plan_start),('audit',audit,audit_start)):
+            if match := HEADER_SECONDS.match(text, len(prefix)):
+                report_seconds[name] = float(match[1])
+    return True
 
 def check_folder(folder,p):
     if folder.is_symlink() or not folder.is_dir():raise Halt('unexpected previous preflight')
@@ -47,10 +57,10 @@ def check_folder(folder,p):
     marker=folder/'work-sha'
     if marker.exists() and marker.read_text().strip()!=p.revision:raise Halt('foreign preflight')
 
-def prepare_one(p,repo,key,paths,*,out=None):
+def prepare_one(p,repo,key,paths,*,out=None,report_seconds=None):
     """Caller holds the source lock. Preserve the first attempt even if retry fails."""
     folder=I/'plans'/label(key)
-    if complete(folder,p):return 'reused'
+    if complete(folder,p,report_seconds=report_seconds):return 'reused'
     if folder.exists() or folder.is_symlink():
         check_folder(folder,p)
         old=I/'logs'/'preflight-retries'/key
@@ -65,7 +75,7 @@ def prepare_one(p,repo,key,paths,*,out=None):
         raise sp.TimeoutExpired(cmd,PREFLIGHT_SECONDS)
     if rc:
         raise sp.CalledProcessError(rc,cmd)
-    if not complete(folder,p):raise Halt('unfinished preflight')
+    if not complete(folder,p,report_seconds=report_seconds):raise Halt('unfinished preflight')
     return 'generated'
 
 def prepare_focus(source,revision,base,worker,paths):

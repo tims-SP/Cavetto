@@ -258,13 +258,23 @@ class AssessmentTest(unittest.TestCase):
         for line,accepted in [('incomplete',False),('本次检查退出码 3',False),('本次检查退出码 2',True),
                               ('本次检查退出码 0',True),('isolation incomplete not ok 1\n本次检查退出码 2',False)]:
             (folder/'audit').write_text(header+line)
-            self.assertEqual(complete(folder,self.p),accepted)
+            durations = {}
+            self.assertEqual(complete(folder,self.p,report_seconds=durations),accepted)
+            self.assertEqual(durations, {'plan': .2, 'audit': .1} if accepted else {})
         for line in ['本次检查退出码 0\ninterrupted','本次检查退出码 0\n本次检查退出码 2','本次检查退出码 20']:
             (folder/'audit').write_text(header+line)
             self.assertFalse(complete(folder,self.p))
 
         (folder/'audit').write_text(header+'本次检查退出码 2 待人工复核')
         self.assertTrue(complete(folder,self.p))
+        for field in ['','unknown','inf','3e10', '7s extra', '-1s','0.2s\n9s']:
+            (folder/'plan').write_text(plan.replace('0.2s',field))
+            durations = {}
+            self.assertTrue(complete(folder,self.p,report_seconds=durations))
+            expected = {'audit': .1}
+            if field == '0.2s\n9s':
+                expected['plan'] = .2
+            self.assertEqual(durations, expected)
         (folder/'plan').write_text(plan[:-1])
         self.assertFalse(complete(folder,self.p))
 
