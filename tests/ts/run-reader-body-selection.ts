@@ -27,15 +27,15 @@ async function state(revision: number) {
   receive!({ type: "state", value: payload(revision) });
   await tick!();
 }
-function body() {
-  const id = ops.find(op => op[0] === "attr" && op[2] === "id" && op[3] === "article-body")?.[1];
+function body(publicId = "article-body") {
+  const id = ops.find(op => op[0] === "attr" && op[2] === "id" && op[3] === publicId)?.[1];
   assert.equal(typeof id, "number", "new body identity");
   assert.ok(ops.some(op => op[0] === "attr" && op[1] === id && op[2] === "selectable" && op[3] === true));
   return id;
 }
-function replaced(previous: unknown) {
+function replaced(previous: unknown, publicId = "article-body") {
   assert.ok(ops.some(op => op[0] === "remove" && op[2] === previous), "retire old selection node");
-  const next = body();
+  const next = body(publicId);
   assert.notEqual(next, previous);
   return next;
 }
@@ -56,4 +56,33 @@ await state(2);
 current = replaced(current);
 await state(2);
 assert.ok(!ops.some(op => op[0] === "remove" && op[2] === current), "stable source preserves selection");
+
+const savedBody = "reader-online-article-body";
+const subscription = async (revision: number) => {
+  const url = "https://example.invalid/news";
+  const registration = { sourceId: "north", url };
+  const snapshot = { version: 1, url, revision, articles };
+  const feed = {
+    ...payload(2).feed,
+    opml: { available: true, catalog: { version: 1, entries: [{ url, title: "News", folder: "" }] } },
+    resourceReview: { version: 1, sources: [{ ...registration, phase: "idle" }] },
+    resourceRecords: { version: 1, entries: [{ ...registration, site: "allowed", snapshot }] },
+  };
+  ops.length = 0;
+  receive({ type: "state", value: { articles, feed } });
+  await tick();
+};
+await subscription(1);
+await click("reader-source-menu");
+await click("reader-online-north-read-saved");
+current = body(savedBody);
+await click("reader-online-next-article");
+current = replaced(current, savedBody);
+await click("reader-online-next-page");
+current = replaced(current, savedBody);
+await subscription(1);
+assert.ok(!ops.some(op => (op[0] === "remove" && op[2] === current)
+  || (op[0] === "attr" && op[2] === "id" && op[3] === savedBody)), "saved article echo preserves selection");
+await subscription(2);
+assert.notEqual(body(savedBody), current, "new saved revision retires selection");
 console.log("Reader body identity: article, page, source invalidation and stable echoes passed (no OS clipboard claim)");

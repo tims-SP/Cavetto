@@ -232,7 +232,9 @@ function OnlineSubscriptionPanel(props: {
                 }}>Close saved articles</Action>
             </row>
             <label id="reader-online-article-title" width="full" fontWeight="bold">{current().article.title}</label>
-            <label id="reader-online-article-body" width="full" selectable>{current().article.pages[current().page] ?? ""}</label>
+            <Show when={JSON.stringify([current().article.id, current().page])} keyed>{_body => (
+              <label id="reader-online-article-body" width="full" selectable>{current().article.pages[current().page] ?? ""}</label>
+            )}</Show>
             <row gap={8} flexWrap={true}>
               <Action id="reader-online-previous-article" compact disabled={current().index === 0}
                 onClick={() => move(binding, -1, 0)}>Previous article</Action>
