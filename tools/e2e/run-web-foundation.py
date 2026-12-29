@@ -162,6 +162,24 @@ def drive(options, browser, *, host, cli, boots, **_):
         until(lambda: (absent_at("find-input") or 0) > empty, "Escape dismisses search", timeout=20)
         _, dismissed = node("home", minimum=empty + 1)
         click("workspace-find", "find-reader")
+        page.keyboard.type("s")
+        multiple = until(lambda: filtered("s", "find-apps", "find-home", "Apps"),
+                         "more than one matching page", timeout=20)
+        page.keyboard.press("Tab")
+        until(lambda: focused("find-apps", multiple), "first result focus", timeout=20)
+        page.keyboard.press("Tab")
+
+        def highlighted():
+            current = focused("find-settings", multiple + 1)
+            if not current or not current[0]["states"].get("selected"):
+                return None
+            other = canvas.read("find-apps", current[1])
+            if other and other[1] == current[1] and other[0]["states"].get("selected") is False:
+                return current[1]
+            return None
+
+        tabbed = until(highlighted, "highlight follows Tab without opening a page", timeout=20)
+        canvas.snapshot("find-tab")
         click("find-close", "home")
         assert not canvas.read("find-input")
         click("workspace-find", "find-input")
@@ -182,7 +200,8 @@ def drive(options, browser, *, host, cli, boots, **_):
         assert not canvas.read("home-recent")
         canvas.report["find"] = {"viewport": [320, 568], "empty": True, "escape": True,
                                  "close": True, "keyboard": ["Tab", "Enter"], "opened": "settings",
-                                 "revisions": {"empty": empty, "dismissed": dismissed, "filtered": settings,
+                                 "revisions": {"empty": empty, "dismissed": dismissed, "tabbed": tabbed,
+                                               "filtered": settings,
                                                "focused": selected, "opened": opened}}
 
     def settings_routes():

@@ -178,6 +178,25 @@ for (const bundle of ["shell", "shell-deck"] as const) {
   step("find-installed", "click");
   assert.equal(byId("find-input")?.value, "");
   key("enter", { action: "workspace", section: "home" });
+
+  requestFind(19);
+  type("r");
+  assert.deepEqual(active(), ["find-control"]);
+  step("find-reader", "focus");
+  assert.deepEqual(active(), ["find-reader"], "Tab updates the highlighted result without opening it");
+  // Returning to the query keeps the last focused result for Enter.
+  key("enter", { action: "reader" });
+
+  requestFind(20);
+  type("r");
+  send("find-reader", "focus", {});
+  step("find-reader", "click", {}, { action: "reader" });
+  requestFind(21);
+  type("r");
+  edit("board");
+  step("find-reader", "focus");
+  assert.deepEqual(active(), ["find-board"], "a filtered result cannot take the highlight");
+  key("enter", { action: "board" });
 }
 
 console.log("WORKSPACE_FIND_KEYS_OK: shell and shell-deck");

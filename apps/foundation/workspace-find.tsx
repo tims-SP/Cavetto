@@ -116,6 +116,10 @@ export function WorkspaceFind(props: PaneProps & { onInstalledSearch: (term: str
               <column width={120} minWidth={0}>
                 <Button id={"find-" + item.id} role="option" theme={theme().name} name={item.label}
                   selected={active() === item} variant={active() === item ? "default" : "secondary"}
+                  onFocus={() => {
+                    flush();
+                    if (open() && results().includes(item)) setCurrent(item);
+                  }}
                   onClick={() => { flush(); visit(item); }}>{item.label}</Button>
               </column>
             )}
