@@ -52,8 +52,14 @@ export class TextEncoder {
   }
 }
 
-function decoderInput(input: AllowSharedBufferSource): Uint8Array | undefined {
+function decoderInput(input: AllowSharedBufferSource, exposed: boolean): Uint8Array | undefined {
   if (!ArrayBuffer.isView(input)) return bufferBytes(input);
+  // Node 24 reopens views by their exposed range for streaming UTF-8.
+  // If the range is unreadable, keep the pending bytes until flush.
+  if (exposed) {
+    try { return new Uint8Array(input.buffer, input.byteOffset, input.byteLength); }
+    catch { return undefined; }
+  }
   if (typedArrayName.call(input) !== undefined) return typedBytes(input);
   // Detached or out-of-bounds DataViews throw on byteLength. Decode an
   // empty chunk so the codec, not the adapter, decides whether to flush.
@@ -86,18 +92,19 @@ export class TextDecoder {
   get [Symbol.toStringTag]() { return "TextDecoder"; }
   decode(input?: AllowSharedBufferSource, options: TextDecodeOptions | null = {}) {
     const codec = TextDecoder.#get(this);
-    const settings = optionsObject(options);
+    optionsObject(options);
+    const stream = !!options?.stream;
     let bytes: Uint8Array | undefined;
     try {
-      if (input !== undefined) bytes = decoderInput(input);
+      if (input !== undefined) bytes = decoderInput(input, stream && codec.encoding === "utf-8");
     } catch (error) {
       if (!(error instanceof TypeError)) throw error;
-      const message = options?.stream ?
+      const message = stream ?
         'The "input" argument must be an instance of ArrayBuffer or ArrayBufferView. Received ' + received(input) :
         'The "input" argument must be an instance of SharedArrayBuffer, ArrayBuffer or ArrayBufferView.';
       throw Object.assign(new TypeError(message), {code:"ERR_INVALID_ARG_TYPE"});
     }
-    try { return codec.decode(bytes,settings); }
+    try { return codec.decode(bytes,{stream}); }
     catch (error) {
       if (!(error instanceof TypeError) || !codec.fatal) throw error;
       throw Object.assign(new TypeError("The encoded data was not valid for encoding "+codec.encoding), {code:"ERR_ENCODING_INVALID_ENCODED_DATA"});
