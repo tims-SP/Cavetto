@@ -189,10 +189,10 @@ export class BuiltinAccess {
     const binding=this.binding(capability);
     return !this.closed && !this.paused && !this.changing.has(capability) && !this.uncertain.has(capability) && !this.denied.has(capability) && Boolean(binding && same(this.doc.rules[capability].grant,binding.pair));
   }
-  projection() {
+  projection(invoker = this.pending?.invoker) {
     const links=capabilities.map(capability => ({capability,version:1,caller:BUILTIN_LINKS[capability][0],provider:BUILTIN_LINKS[capability][1],
       available:!this.closed && !this.paused && !this.changing.has(capability) && Boolean(this.binding(capability)),allowed:this.allowed(capability),
-      confirming:Boolean(this.pending?.capability === capability && this.ui(this.pending.invoker,this.pending) &&
+      confirming:Boolean(this.pending?.capability === capability && this.pending.invoker === invoker && this.ui(invoker,this.pending) &&
         this.matchesBinding(capability,this.pending.binding) && same(this.doc.rules[capability],this.pending.rule))}));
     return {available:links.some(link => link.available),unreadable:this.paused && !this.revocation,builtin:true,retryRevoke:this.revocation,retryAvailable:!this.closed && !this.revocation,links};
   }
@@ -335,14 +335,15 @@ export class BoardEditing {
   }
   cancel() {this.review=this.changeRequest=undefined;}
   retire() {this.offer=undefined;}
-  projection() {
+  projection(invoker = this.review?.invoker) {
     const binding=this.binding();
     const granted=Boolean(binding && binding === this.rule?.binding);
     const revokeFailed=this.paused && granted;
     return {capability:"board_edit",version:1,caller:"staging-board",provider:"staging-board",
       available:this.ready && Boolean(binding) && !revokeFailed,
       allowed:this.ready && granted && !this.paused, revokeFailed,
-      confirming:Boolean(this.review && this.review.binding === binding && same(this.review.raw,this.raw))};
+      confirming:Boolean(this.review && this.review.invoker === invoker && this.apps(invoker) &&
+        this.review.binding === binding && same(this.review.raw,this.raw))};
   }
   async change(operation, invoker) {
     const binding=this.binding();

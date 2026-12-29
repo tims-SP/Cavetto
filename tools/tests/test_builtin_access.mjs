@@ -86,6 +86,21 @@ test("read failure retires authority until explicit successful reload",async()=>
  h.data.failRead=true;await assert.rejects(h.model.check(token));assert.equal(h.model.projection().unreadable,true);
  h.data.failRead=false;await assert.rejects(h.model.capture("books_collect"));await h.model.reload();assert.equal(h.model.allowed("books_collect"),true);await assert.rejects(h.model.check(token));
 });
+test("a replacement Shell never inherits confirmation, even before a layout switch commits",async()=>{
+ const h=harness();await h.model.initialize();
+ const invoker=h.apps(),replacement={};
+ const editor=new BoardEditing({read:async()=>undefined},
+  ()=>"a".repeat(64)+"/"+"b".repeat(64),()=>undefined,actor=>actor===h.context.actors.shell);
+ await editor.change("allow",invoker);
+ await h.model.review("books_collect",invoker);
+ for(const actor of [invoker,replacement,invoker]){
+  assert.equal(editor.projection(actor).confirming,actor===invoker);
+  assert.equal(h.model.projection(actor).links.find(link=>link.capability==="books_collect").confirming,actor===invoker);
+ }
+ h.context.actors.shell=replacement;
+ assert.equal(editor.projection().confirming,false);
+ assert.equal(h.model.projection().links.some(link=>link.confirming),false);
+});
 test("an old review cannot retarget a new release or VM during an awaited write",async()=>{
  const h=harness();await h.model.initialize();const invoker=h.apps();await h.model.review("books_collect",invoker);const stored=structuredClone(h.data.value);
  h.context.identities.books=builtinIdentity("books",bundle("books","b"));await assert.rejects(h.model.confirm("books_collect",invoker));assert.deepEqual(h.data.value,stored);

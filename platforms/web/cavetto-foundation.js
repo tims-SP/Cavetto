@@ -3015,11 +3015,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     }
     return lastTask ? [{id:"latest", ...lastTask}] : [];
   }
-  function projection(mounted, shell, shellManifest) {
-    const access=builtinAccess?.projection();
+  function projection(mounted, shell, shellManifest, shellVm) {
+    const access=builtinAccess?.projection(shellVm);
     if (access) {
       access.links=access.links.filter(link => link.capability !== "collect");
-      if (boardEditing) access.links.push(boardEditing.projection());
+      if (boardEditing) access.links.push(boardEditing.projection(shellVm));
     }
     const apps = vms.map((vm, index) => {
       const manifest = index === 0 ? shellManifest : manifests[index];
@@ -3386,7 +3386,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         throw Error("Incompatible workspace skin");
       }
       if (workspace) {
-        shellState.workspace = projection(mounted, nextShell, manifest);
+        shellState.workspace = projection(mounted, nextShell, manifest, candidate ?? vms[0]);
       }
       const pending = [candidate
         ? candidate.dispatch({message:{type:"state", value:shellState}})
@@ -3424,6 +3424,9 @@ export async function foundation(boot, open, wake, validate, resources, localFil
           manifests[0] = manifest;
           if (builtinBundles) builtinBundles[0] = bundle;
           currentShell = nextShell;
+          // A failed layout change must leave the current Shell's review intact.
+          boardEditing?.cancel();
+          builtinAccess?.cancel();
           previous.close();
         }
         skin = layout;
