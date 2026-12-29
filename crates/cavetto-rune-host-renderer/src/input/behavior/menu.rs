@@ -54,8 +54,23 @@ fn menu_word_search_moves_without_activating_and_skips_disabled_rows() {
 
 #[test]
 fn returning_to_the_same_menu_row_starts_a_new_prefix() {
-    for away in [None, Some(5)] {
+    for away in [None, Some(5), Some(8)] {
         let (mut rt, sink) = commands();
+        rt.update(|view, _| {
+            view.shared
+                .0
+                .lock()
+                .scene
+                .apply_batch(&[
+                    json!(["event", 7, "focus", true]),
+                    json!(["event", 7, "blur", true]),
+                ])
+                .unwrap();
+            assert!(view.refresh(false));
+        });
+        rt.frame(0.);
+        // Install listeners before typing. Changing the scene mid-search
+        // would reset the prefix independently of the focus transition.
         key(&mut rt, Key::Text("m".into()));
         assert_eq!(rt.state.inputs.focused, Some(7));
         rt.update(|_, tx| match away {
@@ -63,14 +78,25 @@ fn returning_to_the_same_menu_row_starts_a_new_prefix() {
             None => tx.blur(),
         });
         rt.frame(0.);
-        assert_eq!(rt.state.inputs.focused, away);
+        // The open menu traps focus. After a blur Rune focuses the first
+        // enabled item by the next frame, even without an explicit target.
+        assert_eq!(rt.state.inputs.focused, Some(away.unwrap_or(5)));
         rt.update(|_, tx| tx.focus(node_key(1, 7), true));
         rt.frame(0.);
         assert_eq!(rt.state.inputs.focused, Some(7));
         // A stale "mi" would only match the disabled Missing row.
         key(&mut rt, Key::Text("i".into()));
         assert_eq!(rt.state.inputs.focused, Some(5), "after {away:?}");
-        assert!(sink.0.lock().is_empty());
+        let events = sink.0.lock();
+        let transitions: Vec<_> = events
+            .iter()
+            .map(|event| (event.target_node_id, event.event_type.as_str()))
+            .collect();
+        assert_eq!(
+            transitions,
+            [(7, "focus"), (7, "blur"), (7, "focus"), (7, "blur")],
+            "only focus changes, no activation or dismissal after {away:?}"
+        );
     }
 }
 
