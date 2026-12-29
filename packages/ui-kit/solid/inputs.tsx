@@ -457,7 +457,7 @@ export function InputOTP(props: InputOTPProps) {
   return (
     <Input
       id={props.id}
-      name={props.name || placeholder() || "One-time code"}
+      name={props.name?.trim() ? props.name : props.placeholder?.trim() ? props.placeholder : "One-time code"}
       description={props.description}
       theme={props.theme}
       disabled={props.disabled}

@@ -439,14 +439,21 @@ test("InputOTP updates its hint with the same limit used for pasted code points"
   const view = render("InputOTP", { id: "code", onChange: (value: string) => changes.push(value) });
   const input = view.node("code");
   assert.equal(input.attrs.placeholder, "000000");
+  assert.equal(input.attrs.name, "One-time code");
   view.update({ maxLength: 4 });
+  assert.equal(input.attrs.name, "One-time code");
   assert.equal(input.attrs.placeholder, "0000");
   view.dispatch("code", "input", { value: "A😀BCD" });
   view.update({ maxLength: 2.5, placeholder: "PIN", name: "Device code" });
   assert.equal(input.attrs.placeholder, "PIN");
   assert.equal(input.attrs.name, "Device code");
-  view.update({ placeholder: undefined });
+  view.update({ name: undefined });
+  assert.equal(input.attrs.name, "PIN");
+  view.update({ name: "  ", placeholder: " " });
+  assert.equal(input.attrs.name, "One-time code");
+  view.update({ name: undefined, placeholder: undefined });
   assert.equal(input.attrs.placeholder, "00");
+  assert.equal(input.attrs.name, "One-time code");
   view.dispatch("code", "input", { value: "😀AB" });
   for (const maxLength of [0, -1, Number.MAX_SAFE_INTEGER]) {
     view.update({ maxLength, name: undefined });
@@ -477,7 +484,8 @@ test("InputOTP exposes the input's focus, disabled state and accessible metadata
   otp.update({ disabled: true, focusable: false, name: "", description: undefined });
   assert.equal(input.attrs.disabled, true);
   assert.equal(input.attrs.focusable, false);
-  assert.equal(input.attrs.name, "000000");
+  assert.equal(input.attrs.name, "One-time code");
+  assert.equal(input.attrs.placeholder, "000000");
   assert.equal(input.attrs.description, undefined);
   otp.dispatch("otp", "input", { value: "ignored" });
   otp.update({ disabled: false, focusable: true, placeholder: "Code", theme: "dark" });
