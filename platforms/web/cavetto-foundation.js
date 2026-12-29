@@ -2392,6 +2392,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   // Preserve the last admitted save separately, without its path or stop ID.
   let lastTask = receipt ? {phase:receipt.status, bytes:receipt.bytes} : null;
   let active = 1, picker = null, revision = 0, lastFrameWithoutHome = 0;
+  let frameProof;
   // Session-only launcher history. Passive mounts and automatic transitions
   // after collecting an article or saving a file do not count as launches.
   let recent = [];
@@ -3454,8 +3455,9 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       const nodeTotal = mounted.reduce((sum, idx) => sum + vms[idx].nodes, vms[0].nodes) - mounts.length;
       // Home keeps its VM when absent. A shell-only frame ends the prior reset confirmation.
       if (!mounted.includes(4)) lastFrameWithoutHome = revision + 1;
-      return {batches:[packet], revision:++revision, engine:vms[0].initial.engine,
+      frameProof = {revision:++revision, engine:vms[0].initial.engine,
         nodes:nodeTotal, instances:vms.filter((_, index) => !stopped(index)).length, storage:library.backend};
+      return {...frameProof, batches:[packet]};
     } catch (error) {
       candidate?.close();
       throw error;
@@ -4358,6 +4360,13 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     collect(owner, await vms[owner].dispatch(local));
     const action = await message(owner, {type:"drain"});
     if (closed) throw Error("Retired workspace");
+    if (owner === 1 && events.length === 1 && events[0].event_type === "rangechange" &&
+        (!action || action.action === "title_anchor")) {
+      // A layout observation is not navigation. Keep the current input
+      // revision for queued wheel events unless a VM changed the scene.
+      if (action) await apply(owner, action);
+      return changes.some(batches => batches.length) ? publish() : {...frameProof, batches:[]};
+    }
     if (owner === 6 && epubImport && events.some(event =>
       event.event_type === "click" && event.public_id !== "book-import")) cancelEpubImport();
     if (action?.action === "books_import" && (owner !== 6 || events.length !== 1 ||
