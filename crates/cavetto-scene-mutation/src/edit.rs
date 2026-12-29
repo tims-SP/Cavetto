@@ -153,30 +153,25 @@ impl Scene {
             return false;
         };
         let id = first.target_node_id;
-        let Some(field) = self.node(id) else {
-            return false;
+        // An edit must have been possible at capture as well as on delivery.
+        // Check the outer slot too, even where listener propagation stops.
+        let writable = |scene: &Scene| {
+            scene.input_path(id, id)
+                && scene.node(id).is_some_and(|field| {
+                    let attrs = &field.attrs;
+                    matches!(field.name.as_str(), "input" | "textarea")
+                        && epoch > attrs.get("inputEpoch").and_then(Value::as_u64).unwrap_or(0)
+                        && attrs.get("focusable") != Some(&Value::Bool(false))
+                        && !["readOnly", "readonly"]
+                            .iter()
+                            .any(|k| attrs.get(*k).is_some_and(|v| v == true || v == "true"))
+                })
         };
         if origin.revision() >= self.revision()
-            || !Arc::ptr_eq(&self.data.producer, &origin.data.producer)
-            || !matches!(field.name.as_str(), "input" | "textarea")
+            || !self.same_producer(origin)
             || first.phase != EventPhase::Target
-            || epoch
-                <= field
-                    .attrs
-                    .get("inputEpoch")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0)
-            // Listeners stop at the surface boundary, but a disabled or
-            // hidden slot in the outer shell also blocks the mounted field.
-            || !origin.input_path(id, id)
-            || !self.input_path(id, id)
-            || field.attrs.get("focusable") == Some(&Value::Bool(false))
-            || ["readOnly", "readonly"].iter().any(|k| {
-                field
-                    .attrs
-                    .get(*k)
-                    .is_some_and(|v| v == true || v == "true")
-            })
+            || !writable(origin)
+            || !writable(self)
         {
             return false;
         }
@@ -328,6 +323,29 @@ mod tests {
                 .apply_batch(&[json!(["attr", 2, key, null])])
                 .unwrap();
             assert_blocked_edit(&blocked, &restored, 3);
+        }
+    }
+
+    #[test]
+    fn queued_edits_require_a_writable_origin_and_a_newer_epoch() {
+        for (attr, before, after) in [
+            ("readOnly", json!(true), json!(false)),
+            ("readonly", json!("true"), json!("false")),
+            ("focusable", json!(false), json!(true)),
+            ("inputEpoch", json!(3), json!(2)),
+        ] {
+            let mut origin = form();
+            origin
+                .apply_batch(&[json!(["attr", 3, attr, before])])
+                .unwrap();
+            let mut current = origin.clone();
+            current
+                .apply_batch(&[json!(["attr", 3, attr, after])])
+                .unwrap();
+            let mut chain = edit(&origin, 3);
+            let untouched = chain.clone();
+            assert!(!current.accept_native_input(&origin, &mut chain), "{attr}");
+            assert_eq!(chain, untouched);
         }
     }
 

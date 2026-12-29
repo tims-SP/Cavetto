@@ -625,6 +625,72 @@ fn retained_editor_callbacks_expire_on_permission_changes() {
 }
 
 #[test]
+fn retained_input_cannot_cross_a_disabled_ancestor() {
+    for restore in [false, true] {
+        let (mut rt, sink) = runtime();
+        key(&mut rt, Key::Tab);
+        rt.paste("first");
+        rt.frame(0.);
+        sink.0.lock().clear();
+        rt.paste("late");
+        publish_before_rebuild(&mut rt.state, json!(["attr", 1, "disabled", true]));
+        if restore {
+            publish_before_rebuild(&mut rt.state, json!(["attr", 1, "disabled", false]));
+        }
+        rt.frame(0.);
+        assert_eq!(rt.state.inputs.fields[&2].edit.text, "first", "{restore}");
+        assert!(sink.0.lock().is_empty());
+    }
+}
+
+#[test]
+fn unbound_editor_cannot_follow_a_new_surface_producer() {
+    let mut shell = Scene::default();
+    shell
+        .apply_batch(&[
+            json!(["create", 1, "fragment", "", ""]),
+            json!(["create", 2, "element", "column", ""]),
+            json!(["attr", 2, "id", "editor"]),
+            json!(["insert", 1, 2, null]),
+        ])
+        .unwrap();
+    let provider = || {
+        let mut scene = Scene::default();
+        scene
+            .apply_batch(&[
+                json!(["create", 1, "fragment", "", ""]),
+                json!(["create", 2, "element", "input", ""]),
+                json!(["attr", 2, "width", 180]),
+                json!(["attr", 2, "height", 42]),
+                json!(["insert", 1, 2, null]),
+            ])
+            .unwrap();
+        scene
+    };
+    let (mut rt, _) = runtime();
+    let publish = |rt: &mut Runtime<RuneView>, source: &Scene, revision| {
+        let scene = shell
+            .mount_surfaces(&[("editor", source, 1)], revision)
+            .unwrap();
+        rt.update(|view, tx| {
+            view.shared.0.lock().scene = scene;
+            assert!(view.poll(tx));
+        });
+        rt.frame(0.);
+    };
+    let origin = provider();
+    publish(&mut rt, &origin, 2);
+    key(&mut rt, Key::Tab);
+    rt.paste("draft");
+    rt.frame(0.);
+    let id = (1 << 32) | 2;
+    publish(&mut rt, &origin, 3);
+    assert_eq!(rt.state.inputs.fields[&id].edit.text, "draft");
+    publish(&mut rt, &provider(), 4);
+    assert_eq!(rt.state.inputs.fields[&id].edit.text, "");
+}
+
+#[test]
 fn an_unpolled_permission_change_cannot_mutate_the_retained_editor() {
     for (attr, value) in [
         ("label", json!("Renamed")),

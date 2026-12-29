@@ -44,7 +44,9 @@ fn same_field(previous: &Scene, current: &Scene, node: &SceneNode) -> bool {
         && old.parent == node.parent
         && extract_public_id(&old.attrs) == extract_public_id(&node.attrs)
         && (previous.same_input_binding(current, id)
-            || (!previous.has_listener(id, "input") && !current.has_listener(id, "input")))
+            || (!previous.has_listener(id, "input")
+                && !current.has_listener(id, "input")
+                && super::owner(previous, id).same_producer(super::owner(current, id))))
 }
 
 impl Field {
@@ -63,9 +65,6 @@ impl Field {
     }
 
     fn reconcile(&mut self, node: &SceneNode, previous: &SceneNode) {
-        if !enabled(node) || read_only(node) {
-            self.edit.cancel_composition();
-        }
         let text = value(node);
         if let Some(ack) = epoch(node) {
             // A preceding keystroke may be acknowledged well after a newer one.
@@ -103,8 +102,15 @@ impl InputState {
             };
             // Rune's retained callbacks carry the previous edit policy. Keep
             // the editor for selection and undo, but retire those callbacks.
-            if enabled(old) != enabled(node) || read_only(old) != read_only(node) {
+            let reachable = scene.input_path(*id, *id);
+            if enabled(old) != enabled(node)
+                || read_only(old) != read_only(node)
+                || self.scene.input_path(*id, *id) != reachable
+            {
                 field.binding = next_binding();
+            }
+            if !reachable || !enabled(node) || read_only(node) {
+                field.edit.cancel_composition();
             }
             field.reconcile(node, old);
             true
@@ -129,7 +135,7 @@ impl Binding {
     // The owner can publish before Rune polls. Reject a retired editor
     // before lending out its model: declining the emitted event is too late.
     fn current(self, view: &RuneView, node: &SceneNode) -> bool {
-        if !enabled(node) {
+        if !enabled(node) || !view.scene.input_path(self.id, self.id) {
             return false;
         }
         let scene = {
@@ -162,7 +168,7 @@ impl Binding {
         let Some(node) = view.scene.node(self.id) else {
             return;
         };
-        if !enabled(node) || read_only(node) {
+        if read_only(node) || !self.current(view, node) {
             return;
         }
         let Some(field) = view.inputs.fields.get_mut(&self.id) else {
