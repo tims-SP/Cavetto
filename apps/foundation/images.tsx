@@ -1,5 +1,5 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
-import { createMemo, createSignal, flush, For, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, flush, For, onCleanup, Show } from "solid-js";
 import { start, Heading, Action, theme } from "./app.tsx";
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { WorkList } from "./work-list.tsx";
@@ -109,7 +109,7 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
   const groupItems = createMemo(() => state().items.filter(entry => matches(entry, view())));
   const collectionNames = createMemo(() => [...new Set(groupItems().flatMap(entry => entry.collections ?? []))].sort());
   const [collection, setCollection] = createSignal<string | undefined>(previous => {
-    // Track membership even before the first manual choice so the last removal clears the filter.
+    // Drop a filter when its last member leaves.
     const names = collectionNames();
     return previous && names.includes(previous) ? previous : undefined;
   });
@@ -126,8 +126,6 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     const image = item();
     return image && (titles().get(image.id)?.detail ?? image.name);
   };
-  // Keep the same controls across thumbnail refreshes, but retire both the
-  // listener and its confirmation when the displayed image or candidate changes.
   const displayedId = createMemo(() => item()?.id);
   const [selectionGeneration, setSelectionGeneration] = createSignal(0);
   const shareSelection = createMemo(() => {
@@ -141,18 +139,19 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     const selected = shareSelection();
     return selected && selected.selectionGeneration + "-" + selected.selectionId;
   });
+  let importing: { path: string; ids: string[] } | undefined;
   function selectImage(target: ImageItem | undefined, legacy = target !== undefined) {
-    // Keep actions on the requested image across late replies and changes to the visible group.
+    importing = undefined;
     if (target) images.pin(target);
     else images.follow();
     const id = target?.id;
-    // Count gestures even when the same image remains visible.
+    // Reselection renews the token.
     const generation = selectionGeneration() + 1;
     setSelectionGeneration(generation);
     if (state().imageSharing) request("images_select", { id: id ?? null, selectionGeneration: generation });
     else if (legacy) request("images_select", { id });
   }
-  // Key only the controls, so switching images keeps the list filter and page.
+  // Keep the list mounted across selections.
   function ImageAction(props: Parameters<typeof Action>[0] & { onClick: () => void }) {
     return (
       <Show when={displayedId()} keyed>
@@ -180,12 +179,22 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     const path = files.item();
     if (!path) return;
     removal().cancel();
+    importing = { path, ids: state().items.map(row => row.id) };
+    request("images_import", { path });
+  }
+  // Ignore unrelated projections.
+  createEffect(state, ({ selected, items, receipt, available }) => {
+    if (!importing) return;
+    const { path, ids } = importing;
+    const added = items.some(row => row.id === selected && row.name === path && !ids.includes(row.id));
+    if (!added && available?.includes(path) && receipt?.status !== "conflict") return;
+    importing = undefined;
+    if (!added || receipt) return;
     setView("Images");
     setCollection(undefined);
     setBrowseCollections(false);
     images.follow();
-    request("images_import", { path });
-  }
+  });
   function choose(entry: ImageItem, index: number) {
     flush();
     if (visible()[index]?.id !== entry.id) return;
@@ -195,15 +204,12 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
   function switchView(group: View) {
     flush();
     const current = item();
-    // Narrow to the displayed favorite, including a selection awaiting the
-    // provider. Returning to the full library still starts at its first image.
+    // Keep a displayed favorite.
     const target = group === "Favorites" && current && matches(current, group)
       ? current : state().items.find(entry => matches(entry, group));
     removal().cancel();
     setView(group);
-    setCollection(undefined);
-    setBrowseCollections(false);
-    selectImage(target, !!target && target.id !== state().selected);
+    applyFilter(target);
   }
   function chooseCollection(name: string, index: number) {
     flush();
@@ -214,10 +220,12 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
   function selectCollection(name?: string) {
     if (name !== undefined && !collectionNames().includes(name)) return;
     const items = collectionItems(name);
-    // A selection can be pinned before the provider publishes its new ID.
     const target = items.find(entry => entry.id === displayedId())
       ?? items.find(entry => entry.id === state().selected) ?? items[0];
     removal().cancel();
+    applyFilter(target, name);
+  }
+  function applyFilter(target: ImageItem | undefined, name?: string) {
     setCollection(name);
     setBrowseCollections(false);
     selectImage(target, !!target && target.id !== state().selected);
@@ -227,10 +235,11 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     const target = images.move(step);
     if (target) selectImage(target);
   }
-  // Keep edits on this member even when its collection filter clears.
+  // Keep editing when a filter clears.
   function editTarget(id = displayedId()) {
     const image = item();
     if (!image || image.id !== id) return;
+    importing = undefined;
     images.pin(image);
     return image;
   }

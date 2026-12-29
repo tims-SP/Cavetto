@@ -23,15 +23,15 @@ function check(expected: unknown = null) {
 }
 
 // Each host publication replaces the entire snapshot, including unchanged tags.
-function queue(tags: string[], selected = "a", status = "") {
-  const items = ["a", "b"].map(id => ({
+function queue(tags: string[], selected = "a", status = "", listed = ["a", "b"]) {
+  const items = listed.map(id => ({
     id, name: id + ".jpg", edits: {}, tags: id === "a" ? [...tags] : [],
   }));
   scene.__cavettoReceive({ type: "state", value: { items, selected, status } });
 }
 
-function publish(tags: string[], selected = "a", status = "") {
-  queue(tags, selected, status);
+function publish(tags: string[], selected = "a", status = "", listed?: string[]) {
+  queue(tags, selected, status, listed);
   check();
 }
 
@@ -128,15 +128,23 @@ click(add, { ...save, tag: "trees" });
 const stale = targets.get(add);
 click("image-remove");
 publish(["lake"], "b");
+// A late selection cannot retarget the removal or the editor pinned by a tag edit.
+click("image-export", { action: "images_export", id: "a" });
+click("image-remove-confirm", { action: "images_remove", id: "a" });
+publish([], "b", "", ["b"]);
 click("image-tags");
 click(add); // B must not inherit A's draft while the controls were hidden.
 typeTag("sand");
 click(add, null, stale);
 click(add, { ...save, id: "b", tag: "sand" });
 publish(["lake"], "a");
+click("image-export", { action: "images_export", id: "b" });
+click("image-prev", { action: "images_select", id: "a" });
 click("image-tags");
 click(add);
 for (const update of [queue, publish]) {
+  // Removing a pinned image retires its controls even before the next tick.
+  publish([], "a", "", ["a"]);
   publish([]);
   const attach = targets.get("image-tag");
   update(["picked"]);
@@ -146,7 +154,7 @@ for (const update of [queue, publish]) {
   update([]);
   click("image-tag", null, detach);
   const forA = targets.get("image-tag");
-  update([], "b");
+  update([], "b", "", ["b"]);
   click("image-tag", null, forA);
   const forB = targets.get("image-tag");
   update([], "b", "Library refreshed");

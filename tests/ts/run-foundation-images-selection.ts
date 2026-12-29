@@ -260,3 +260,68 @@ click("image-pick-1", null, newMiddle);
 click("image-pick-2", { action: "images_select", id: middle.id });
 assert.deepEqual(warnings, []);
 console.log("Images retire replaced row listeners across filters and reordering");
+
+// The selected image and import candidate are independent. A failed selection
+// write can leave the provider on A while the user works with B.
+const f = image("f"), g = image("g");
+load([a, b], a.id);
+click("image-next", { action: "images_select", id: b.id });
+load([a, b], a.id, "Could not save changes. Check available storage and try again.");
+click("image-export", { action: "images_export", id: b.id });
+click("image-tags");
+const tagEditor = node("image-tag-input");
+assert.ok(dispatch({ publicId: "image-tag-input", eventType: "input", targetNodeId: tagEditor,
+  value: "River", inputEpoch: 1 }));
+tick();
+for (const status of ["Could not read the selected file.", "Image already imported"]) {
+  click("image-import", { action: "images_import", path: f.name });
+  load([b, a], a.id, status);
+  click("image-export", { action: "images_export", id: b.id });
+  assert.equal(node("image-tag-input"), tagEditor);
+}
+click("image-tag-add", { action: "images_tag", id: b.id, tag: "River" });
+click("image-import", { action: "images_import", path: f.name });
+load([b, a, f], f.id);
+click("image-export", { action: "images_export", id: f.id });
+click("image-import", { action: "images_import", path: g.name });
+click("image-next", { action: "images_select", id: b.id });
+load([b, a, f, g], g.id);
+click("image-export", { action: "images_export", id: b.id });
+assert.deepEqual(warnings, []);
+
+// A conflict in the hidden library must not switch to the public list.
+load([a, hidden], a.id);
+click("image-hidden-library", { action: "images_select", id: b.id });
+load([a, hidden], b.id);
+click("image-import", { action: "images_import", path: f.name });
+load([a, hidden], b.id, "Image already imported");
+click("image-export", { action: "images_export", id: b.id });
+click("image-import", { action: "images_import", path: f.name });
+load([a, hidden, f], f.id);
+click("image-export", { action: "images_export", id: f.id });
+assert.deepEqual(warnings, []);
+console.log("Images retain the displayed selection and draft until a matching import succeeds");
+
+// A duplicate is never confirmation of a new image, even if a refreshed
+// provider happens to return the candidate's path with its original selection.
+load([a, b], a.id);
+click("image-next", { action: "images_select", id: b.id });
+click("image-import", { action: "images_import", path: f.name });
+receive({ type: "state", value: { items: [{ ...a, name: f.name }, b], selected: a.id,
+  available: [f.name], receipt: { status: "conflict", reason: "image already imported" } } });
+tick();
+click("image-export", { action: "images_export", id: b.id });
+
+// An intervening projection without the imported image cannot acknowledge it.
+load([a], a.id);
+load([a, b], a.id);
+click("image-next", { action: "images_select", id: b.id });
+click("image-import", { action: "images_import", path: f.name });
+load([a, b], a.id);
+receive({ type: "state", value: { items: [b, a], selected: a.id, available: [f.name],
+  receipt: { status: "saved" } } });
+tick();
+load([a, b, f], f.id);
+click("image-export", { action: "images_export", id: f.id });
+assert.deepEqual(warnings, []);
+console.log("Images distinguish conflicts and interim snapshots from a newly imported selection");
