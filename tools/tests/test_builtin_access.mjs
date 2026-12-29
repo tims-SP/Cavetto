@@ -215,6 +215,46 @@ test("retry refuses a regressed, rewritten or missing policy until current data 
   assert.equal(h.model.allowed("save"),true);
  }
 });
+test("a stopped endpoint cannot prevent revocation or leave its old lease usable",async()=>{
+ const h=harness();await h.model.initialize();
+ const lease=await h.model.capture("save");
+ const write=h.model.store.writeDenial;
+ h.model.store.writeDenial=(...args)=>{
+  delete h.context.actors["file-manager"];
+  return write(...args);
+ };
+ await h.model.revoke("save",h.apps());
+ assert.deepEqual(h.data.intent.denied,["save"]);
+ assert.equal(h.data.value.rules.save.grant,null);
+ assert.equal(h.model.valid(lease),false);
+ const reopened=harness(h.data.value,h.data.intent);await reopened.model.initialize();
+ assert.equal(reopened.model.allowed("save"),false);
+ assert.equal(reopened.model.allowed("collect"),true);
+});
+
+test("Apps can finish a pending revocation after a built-in release changes",async()=>{
+ for(const [capability,role] of [["save","file-manager"],["books_collect","books"]]){
+  const h=harness();await h.model.initialize();
+  if(!h.model.allowed(capability))await h.allow(capability);
+  h.data.failWrite=true;
+  await assert.rejects(h.model.revoke(capability,h.apps()),/write failed/);
+  const retry=harness(h.data.value,h.data.intent);
+  retry.context.identities[role]=builtinIdentity(role,bundle(role,"c"));
+  await retry.model.initialize();
+  assert.equal(retry.model.projection().retryRevoke,capability);
+  assert.equal(retry.model.allowed(capability),false);
+  await retry.model.revoke(capability,retry.apps());
+  assert.equal(retry.data.value.rules[capability].grant,null);
+  assert.deepEqual(retry.data.intent.denied,[capability]);
+  assert.equal(retry.model.projection().retryRevoke,undefined);
+  assert.equal(retry.model.allowed("collect"),true);
+  const reverted=harness(retry.data.value,retry.data.intent);await reverted.model.initialize();
+  assert.equal(reverted.model.allowed(capability),false);
+  await retry.allow(capability);
+  assert.equal(retry.model.allowed(capability),true);
+ }
+});
+
 test("restoring a connection rechecks both VMs before clearing a durable denial",async()=>{
  for(const role of ["staging-board","file-manager"]){
   const h=harness();await h.model.initialize();
