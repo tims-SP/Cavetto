@@ -1612,6 +1612,7 @@ impl VideosState {
         });
         if cfg!(target_os = "linux") {
             payload["subtitle_visibility"] = json!(true);
+            payload["seeking"] = json!(self.seeking());
         }
         payload
     }

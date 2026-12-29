@@ -19,6 +19,11 @@ pub(super) const LOCAL_PLAYBACK: bool = cfg!(any(
     target_os = "ios"
 ));
 
+enum FrameRequest {
+    Open,
+    Seek,
+}
+
 pub(super) struct Playback {
     player: Player,
     stream: UiMediaStream,
@@ -29,7 +34,7 @@ pub(super) struct Playback {
     next_position: Instant,
     last_checkpoint: Instant,
     captions_pending: bool,
-    awaiting_frame: bool,
+    awaiting_frame: Option<FrameRequest>,
     pending_pause: Option<(bool, Instant)>,
 }
 
@@ -47,9 +52,15 @@ impl VideosState {
     }
 
     pub(super) fn opening(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| {
+            s.awaiting_frame.is_some() || matches!(s.pending_pause, Some((false, _)))
+        })
+    }
+
+    pub(super) fn seeking(&self) -> bool {
         self.session
             .as_ref()
-            .is_some_and(|s| s.awaiting_frame || matches!(s.pending_pause, Some((false, _))))
+            .is_some_and(|s| matches!(s.awaiting_frame, Some(FrameRequest::Seek)))
     }
 
     pub(super) fn pausing(&self) -> bool {
@@ -134,7 +145,7 @@ impl VideosState {
                 next_position: now,
                 last_checkpoint: now,
                 captions_pending: false,
-                awaiting_frame: true,
+                awaiting_frame: Some(FrameRequest::Open),
                 pending_pause: None,
             });
         }
@@ -165,7 +176,7 @@ impl VideosState {
     pub(super) fn send_seek(&mut self, position: f64) -> Result<(), String> {
         if let Some(session) = &mut self.session {
             session.player.seek(position)?;
-            session.awaiting_frame = true;
+            session.awaiting_frame = Some(FrameRequest::Seek);
             session.started = Instant::now();
             session.next_sample = session.started;
             session.caption = None;
@@ -267,7 +278,8 @@ impl VideosState {
             return Ok(false);
         }
         let acknowledged = session.pending_pause.take().is_some();
-        let first_frame = std::mem::take(&mut session.awaiting_frame);
+        let request = session.awaiting_frame.take();
+        let first_frame = request.is_some();
         let was_playing = self.playing;
         self.playing = !paused;
         let mut changed = first_frame || acknowledged || self.playing != was_playing;
@@ -286,7 +298,12 @@ impl VideosState {
                 changed = true;
             }
         }
-        if changed && (!self.playing || session.last_checkpoint.elapsed() >= Duration::from_secs(5))
+        // An explicit seek becomes durable at the first accepted frame.
+        // Ordinary progress continues to use the periodic checkpoint.
+        if changed
+            && (!self.playing
+                || matches!(request, Some(FrameRequest::Seek))
+                || session.last_checkpoint.elapsed() >= Duration::from_secs(5))
         {
             session.last_checkpoint = now;
             self.save(business)?;
