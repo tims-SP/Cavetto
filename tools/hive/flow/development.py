@@ -206,6 +206,17 @@ def history_changes(comparisons, revision, rows):
                                    visited=True, parse_registry=parse, registries=registries)
 
 
+def first_parent_order(revision):
+    """Prove nearby ancestry in one bounded walk. Other pairs still need merge-base."""
+    try:
+        chain = git(N, 'rev-list', '--first-parent', '--max-count=512', revision, '--').splitlines()
+    except RuntimeError:
+        return {}
+    if not chain or chain[0] != revision or len(set(chain)) != len(chain):
+        return {}
+    return {commit: index for index, commit in enumerate(chain)}
+
+
 def select_inputs(groups, revision, rows, since, prior, *, unchanged=None):
     """Use one comparison per last seen revision, then pin ordinary case names."""
     if not prior:
@@ -215,7 +226,7 @@ def select_inputs(groups, revision, rows, since, prior, *, unchanged=None):
     from development_summary import historical
     latest = {}
     seen = set()
-    previous = None
+    previous = order = None
     for source in prior:
         run = historical(source)
         commit, name = run['revision'], run['name']
@@ -223,7 +234,10 @@ def select_inputs(groups, revision, rows, since, prior, *, unchanged=None):
             raise Halt('duplicate development batch')
         seen.add((commit, name))
         if previous and previous != commit:
-            require_ancestor(commit, previous)
+            if order is None:
+                order = first_parent_order(revision)
+            if previous not in order or commit not in order or order[previous] < order[commit]:
+                require_ancestor(commit, previous)
         previous = commit
         for row in run['items']:
             key = row['case']
@@ -231,7 +245,8 @@ def select_inputs(groups, revision, rows, since, prior, *, unchanged=None):
                 # A later missing reply must remain eligible even after an
                 # earlier successful visit to the very same inputs.
                 latest[key] = dict(name=name, revision=commit, task=row['task'], develop=row['develop'])
-    require_ancestor(revision, previous)
+    if not order or previous not in order:
+        require_ancestor(revision, previous)
     comparisons = defaultdict(dict)
     for key, visit in latest.items():
         if visit['develop'] is not None:

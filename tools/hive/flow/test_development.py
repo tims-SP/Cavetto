@@ -20,6 +20,34 @@ from station import Plan, Registry
 
 
 class RegisteredSources(TestCase):
+    def test_history_batches_only_proven_first_parent_pairs(self):
+        from test_development_summary import inbox
+        old, middle, side, head = (key * 40 for key in 'abcd')
+        chain = '\n'.join((head, middle, old))
+
+        def select(*commits):
+            with TemporaryDirectory() as root:
+                files = []
+                for i, commit in enumerate(commits):
+                    row = inbox('prior'+str(i), ('A', 'unit', 'covered', 'covered'))
+                    files.append(Path(root)/row['name'])
+                    files[-1].write_text(json.dumps(dict(row, revision=commit)))
+                return dev.select_inputs({}, head, [], None, files)
+
+        def linear(repo, op, *args):
+            return chain if op == 'rev-list' else args[-1]
+
+        with patch.object(dev, 'git', side_effect=linear) as git:
+            self.assertEqual(select(old, middle, middle), {})
+        git.assert_called_once_with(dev.N, 'rev-list', '--first-parent', '--max-count=512', head, '--')
+        for walk, tip in ((chain, side), (head, middle), (RuntimeError(), middle)):
+            with self.subTest(walk=walk), patch.object(dev, 'git', side_effect=[walk, old, tip]) as git:
+                self.assertEqual(select(old, tip), {})
+                self.assertEqual([c.args[1:] for c in git.call_args_list[1:]],
+                                 [('merge-base', tip, old), ('merge-base', head, tip)])
+        with patch.object(dev, 'git', side_effect=[chain, old]), self.assertRaisesRegex(Halt, 'ancestor'):
+            select(middle, old)
+
     def test_history_checks_whole_topics_only_for_compared_units(self):
         revision = dev.git(dev.N, 'rev-parse', 'HEAD')
         groups = [('A', 'unit', 'target', ('README.md',)),
