@@ -512,7 +512,8 @@ function acceptInput(node,ev){
 // Numeric ids identify listener registrations. A bubble can originate on a
 // descendant without a handler of its own. Recheck the live path because a
 // preceding callback may have detached a node or removed a registration.
-function activePath(target,current){
+function activePath(target,current,publicId){
+  if(publicId!=null&&publicId!==(current?.attrs?.id||current?.attrs?.testId||current?.attrs?.testid))return false;
   let found=false;
   for(let node=target;node;node=node.parent){
     const attrs=node.attrs;
@@ -522,6 +523,10 @@ function activePath(target,current){
     if(node===root)return found;
   }
   return false;
+}
+// A control may flush queued state before acting on an event that was already dispatched.
+export function isCurrentEvent(event){
+  return activePath(event?.target,event?.currentTarget??event?.target,event?.publicId??event?.public_id);
 }
 export function dispatchHostEvent(payload){
   const list=Array.isArray(payload)?payload:[payload];
@@ -555,8 +560,7 @@ export function dispatchHostEvent(payload){
     if(ev.phase!=="bubble"||lastTarget!==target||lastType!==evType)stopped=false;
     lastTarget=target;
     lastType=evType;
-    if(stopped||!activePath(target,node))continue;
-    if(publicId!=null&&publicId!==(node.attrs?.id||node.attrs?.testId||node.attrs?.testid))continue;
+    if(stopped||!activePath(target,node,publicId))continue;
     const handlers=node.listeners?.[evType];
     if(!handlers||handlers.size===0)continue;
     if(evType==="input"&&!acceptInput(node,ev)){stopped=true;continue;}
@@ -581,7 +585,7 @@ export function dispatchEvent(id,type="click"){
   if(!node)throw Error("Event target not found: "+id);
   const handlers=node.listeners?.[type];
   if(!handlers||handlers.size===0)throw Error("No event listener for "+type);
-  for(const callback of [...handlers])callback({type,target:node});
+  for(const callback of [...handlers])callback({type,target:node,publicId:id});
 }
 export function getText(node){return node.type==="text"?node.data:node.children.map(getText).join("");}
 export function snapshot(node=root){

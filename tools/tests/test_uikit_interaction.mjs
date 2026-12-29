@@ -135,6 +135,34 @@ for (const change of ["disabled", "loading", "clear", "rebind", "retain"]) {
   view.click("save");
   assert.deepEqual(calls, ["save"]);
 }
+// A focus or the first click can replace a public target without unmounting its numeric node.
+for (const first of ["focus", "click"]) {
+  for (const change of ["id", "remove", "disabled", "hidden", "rebind"]) {
+    for (const second of ["click", "contextmenu"]) {
+      const calls = [];
+      const update = () => {
+        if (change === "hidden") view.setProp(button.parent, "hidden", true);
+        view.queueUpdate({
+          id: change === "id" ? "delete" : change === "remove" ? undefined : "save",
+          disabled: change === "disabled",
+          onClick: () => calls.push("new"),
+          onContextMenu: ev => calls.push(ev.type),
+        });
+      };
+      const view = render("Button", {
+        id: "save", label: "Save", onFocus: update,
+        onClick() { calls.push("save"); update(); }, onContextMenu() { calls.push("old"); },
+      });
+      const button = view.node("save");
+      const event = { phase: "target", public_id: "save", target_node_id: button.id };
+      view.dispatchEvents([{ ...event, event_type: first, sequence: 1 }, { ...event, event_type: second, sequence: 2 }]);
+      const expected = first === "click" ? ["save"] : [];
+      if (change === "rebind") expected.push(second === "click" ? "new" : "contextmenu");
+      assert.deepEqual(calls, expected, [first, change, second].join(" "));
+    }
+  }
+}
+
 for (const component of ["Checkbox", "Switch"]) {
   const changes = [];
   const onCheckedChange = checked => changes.push(checked);

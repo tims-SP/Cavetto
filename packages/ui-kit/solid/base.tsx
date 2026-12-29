@@ -1,7 +1,7 @@
 import { createMemo, For, onSettled, Show } from "solid-js";
 import { resolveButtonRecipe, resolveCardRecipe, resolveTheme, themes, scales } from "../tokens.js";
 import type { ButtonSize, ButtonVariant } from "../tokens.js";
-import { emitMotion } from "../../../shared/scene.js";
+import { emitMotion, isCurrentEvent } from "../../../shared/scene.js";
 import type { SceneNode } from "../../../shared/scene.js";
 import { liveChoice, type ControlProps } from "./control";
 
@@ -40,7 +40,11 @@ export function Button(props: ButtonProps) {
   const recipe = createMemo(() =>
     resolveButtonRecipe({ variant: props.variant, size: props.size, theme: props.theme })
   );
-  const currentClick = liveChoice(() => props.disabled || props.loading ? undefined : props.onClick);
+  const enabled = liveChoice(() => !props.disabled && !props.loading);
+  const active = (event: unknown) => enabled() && isCurrentEvent(event);
+  const contextMenu: ButtonProps["onContextMenu"] = event => {
+    if (active(event)) props.onContextMenu?.(event);
+  };
   return (
     <button
       id={props.id}
@@ -70,8 +74,8 @@ export function Button(props: ButtonProps) {
       fontSize={recipe().fontSize}
       radius={recipe().radius}
       stateRecipes={recipe().stateRecipes}
-      onContextMenu={props.disabled || props.loading ? undefined : props.onContextMenu}
-      onClick={(ev: unknown) => currentClick()?.(ev)}
+      onContextMenu={props.disabled || props.loading || !props.onContextMenu ? undefined : contextMenu}
+      onClick={(event: unknown) => { if (active(event)) props.onClick?.(event); }}
     >
       {props.loading && props.loadingLabel ? props.loadingLabel : props.children ?? props.label ?? "Button"}
     </button>
