@@ -91,9 +91,12 @@ export function filesWebDAV(changed) {
   function claim(id, picker, receipt, gesture) {
     const candidate = picker || (receipt?.status === "unknown" && pending);
     if (!candidate || !offer || offer.candidate !== candidate || offer.id !== id ||
-        offer.grant.signal !== ui.current?.signal || offer.grant.signal.aborted || !gesture?.()) return null;
+        offer.grant.signal !== ui.current?.signal || offer.grant.signal.aborted) return null;
+    // Files disables the picker on confirmation. Retire this offer even if
+    // the gesture expired so publish sends new choices instead of skipping a duplicate.
     const {grant} = offer;
     offer = null;
+    if (!gesture?.()) return null;
     const verify = picker ? null : pending;
     const purposes = verify ? ["verify"] : ["create", "readback"];
     function live() {

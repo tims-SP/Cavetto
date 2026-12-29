@@ -226,6 +226,17 @@ def article(view, dav, report):
     consent(view)
     click = view.click
     click("save-remote", "save-remote-confirm")
+    if dav.case == "201" and not report["detachOnRead"]:
+        # Shift-click reaches Files but cannot authorize a transfer. Require a
+        # fresh choice and confirmation without leaving the article picker.
+        view.page.keyboard.down("Shift")
+        try:
+            click("save-remote-confirm", "save-remote")
+        finally:
+            view.page.keyboard.up("Shift")
+        assert_absent(view, "save-remote-confirm")
+        view.node("save-cancel")
+        click("save-remote", "save-remote-confirm")
     assert not dav.calls, dav.calls
     if dav.case == "cancel":
         click("save-remote-back", "save-remote")
