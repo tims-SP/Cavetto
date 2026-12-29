@@ -74,6 +74,24 @@ const script = String.raw`{
       }
     }
     lines.push(attempt(()=>new Blob([],{endings:"lf"})),attempt(()=>new File([],"notes.txt",{endings:null})));
+    // Both constructors convert text parts before validating the options
+    // dictionary. The File timestamp is read and converted before its name.
+    for (const make of [(parts, opts) => new Blob(parts,opts), (parts, opts) => new File(parts,"x",opts)]) {
+      for (const opts of [null, "", 1, true, [], () => {}, {type:null}, {type:Symbol()}]) {
+        lines.push(attempt(() => make(["x"],opts).type));
+      }
+      lines.push(attempt(() => make([Symbol()],{endings:"bad"})));
+    }
+    const order = [];
+    function observed(key,value) {
+      return {toString() { order.push(key); return value; }};
+    }
+    const ordered = new File([observed("part","a\rb")],observed("name","x"),{
+      get endings() { order.push("get endings"); return observed("endings","native"); },
+      get type() { order.push("get type"); return observed("type","TEXT/PLAIN"); },
+      get lastModified() { order.push("get time"); return observed("time","7"); },
+    });
+    lines.push([order,ordered.name,ordered.lastModified,ordered.type,[...await ordered.bytes()]]);
     const encoded = await convert(new TextEncoderStream(),["a\ud83d","\ude00","\ud800"]);
     const decoded = await convert(new TextDecoderStream(),[Uint8Array.of(239),Uint8Array.of(187,191,226),Uint8Array.of(130,172)]);
     const {port1,port2} = new MessageChannel();

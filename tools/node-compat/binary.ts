@@ -35,23 +35,40 @@ export function isUtf8(input: ArrayBuffer | ArrayBufferView): boolean {
 }
 
 import {storage, type Segment} from "./blob-storage.ts";
+// Web IDL consumes the sequence and converts text before reading options.
+// Binary parts stay live until the constructor copies their bytes.
+function blobParts(parts: Iterable<Part>): Part[] {
+  const method = parts?.[Symbol.iterator];
+  if (typeof parts === "string" || typeof method !== "function") {
+    throw Object.assign(new TypeError("Value cannot be converted to sequence."), {code:"ERR_INVALID_ARG_TYPE"});
+  }
+  // A custom iterator getter must run only once.
+  return Array.from({[Symbol.iterator]: () => Reflect.apply(method, parts, [])}, (part, index) => {
+    if (typeof part === "symbol") {
+      throw Object.assign(new TypeError(`Value[${index}] is a Symbol and cannot be converted to a string.`),
+        {code:"ERR_INVALID_ARG_TYPE"});
+    }
+    return part instanceof Blob || part instanceof ArrayBuffer || ArrayBuffer.isView(part) ? part : `${part}`;
+  });
+}
+
 // Each segment is immutable. File segments revalidate the descriptor on every read.
 export class Blob {
   readonly #type: string;
   constructor(parts: Iterable<Part> = [], options: BlobOptions = {}) {
-    if (typeof parts === "string" || !parts?.[Symbol.iterator]) {
-      throw Object.assign(new TypeError("Expected iterable blob parts"), {code: "ERR_INVALID_ARG_TYPE"});
+    const sources = blobParts(parts);
+    if (options != null && typeof options !== "object" && typeof options !== "function") {
+      throw Object.assign(new TypeError('The "options" argument must be a dictionary. Received ' + received(options)),
+        {code:"ERR_INVALID_ARG_TYPE"});
     }
-    const {endings = "transparent", type} = options ?? {};
+    const {endings = "transparent", type = ""} = options ?? {};
     const mode = `${endings}`;
     if (mode !== "transparent" && mode !== "native") {
       throw Object.assign(new TypeError("The property 'options.endings' is invalid. Received " + inspect(mode)),
         {code:"ERR_INVALID_ARG_VALUE"});
     }
-    const mime = String(type ?? "");
-    this.#type = /[^ -~]/.test(mime) ? "" : mime.toLowerCase();
     const segments: Segment[] = [];
-    for (const part of parts) {
+    for (const part of sources) {
       if (part instanceof Blob) {
         for (const segment of storage.get(part)!) segments.push(segment);
       } else {
@@ -59,6 +76,8 @@ export class Blob {
         segments.push({file:false,size:bytes.length,read:(offset,n)=>bytes.subarray(offset,offset+n)});
       }
     }
+    const mime = `${type}`;
+    this.#type = /[^ -~]/.test(mime) ? "" : mime.toLowerCase();
     storage.set(this,segments);
   }
   get size() { return storage.get(this)!.reduce((sum,item)=>sum+item.size,0); }
@@ -145,9 +164,10 @@ export class File extends Blob {
   constructor(parts: Iterable<Part>, name: string, options: BlobOptions & {lastModified?: number} = {}) {
     if (arguments.length < 2) throw Object.assign(new TypeError('The "fileBits" and "fileName" arguments must be specified'), {code:"ERR_MISSING_ARGS"});
     super(parts, options);
-    this.#name = `${name}`.replace(/[\uD800-\uDFFF]/gu,"\uFFFD");
     const modified = options?.lastModified;
-    this.#lastModified = modified === undefined ? Date.now() : +modified || 0;
+    const time = modified === undefined ? Date.now() : +modified;
+    this.#lastModified = Number.isNaN(time) ? 0 : time;
+    this.#name = `${name}`.replace(/[\uD800-\uDFFF]/gu,"\uFFFD");
   }
   get name() { return this.#name; }
   get lastModified() { return this.#lastModified; }
