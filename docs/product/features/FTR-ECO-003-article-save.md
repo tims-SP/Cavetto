@@ -89,6 +89,8 @@ Run `tools/e2e/run-web-remote-article.py --site site --out evidence` with an opt
 
 Native Hosts export under the app's private library. Browser Hosts use origin-private files (OPFS) and Web Locks where both are present. On browsers without these APIs the local library uses an IndexedDB object store with unique file keys, transactional inserts and independent read-back. Files labels the backend. An IndexedDB entry is a library object, not an OS-visible download. State belongs to the current browser origin and profile. Quota, private browsing and site-data removal can limit retention. Do not silently fall back to volatile storage after a write error.
 
+In the browser, reopen **Files** to check the latest local copy if the file was written but the first read-back did not confirm it. This requires the same session, access and recorded outcome. A matching copy shows **Original save unconfirmed**. The check does not repeat the save or change the task history.
+
 The [workspace](../../../apps/foundation/workspace.tsx) requests a 180 ms destination indicator for the standard layout and 160 ms for Deck. The Host applies [Motion](../../specs/motion.md) values. Verify their effect through observed frames on each target. Keep provider tracks scoped to the mounted owner.
 
 ## Acceptance

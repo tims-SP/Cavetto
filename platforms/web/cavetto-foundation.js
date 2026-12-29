@@ -502,10 +502,12 @@ async function migrateLegacyHome(root, home) {
 
 // Keep one confirmed request per library, independent of the active article.
 // Recovery is read-only. Finding the expected bytes never proves authorship.
-async function lastSave(library, remote) {
+const localRecovery = new WeakMap();
+async function lastSave(library, remote, recovery) {
   try {
     const record = await library.read(LAST_SAVE, null);
     if (record === null) return null;
+    if (recovery && (!recovery.current() || Object.hasOwn(record, "webdav"))) return {status:"unknown"};
     if (record.webdav === 1) return remote?.restore(record) ?? {status:"unknown"};
     const {folder, sha256, bytes, result} = record;
     if (!Object.values(FOLDERS).includes(folder) || typeof sha256 !== "string" ||
@@ -526,8 +528,28 @@ async function lastSave(library, remote) {
       (result?.status === "unknown" && !Array.isArray(result) && Object.keys(result).length === 1);
     if (!unconfirmed && (result?.status !== "saved" || result.file !== file ||
         result.sha256 !== sha256 || result.bytes !== bytes)) return {status:"unknown"};
+    async function authorized() {
+      if (!recovery.current()) return false;
+      if (recovery.preview) return true;
+      const policy = await library.read(BUILTIN_ACCESS_KEY, undefined, BUILTIN_ACCESS_LIMIT);
+      return recovery.current() && recovery.condition?.(policy) === true;
+    }
+    function sameJournal(current) {
+      return current != null && !Object.hasOwn(current, "webdav") &&
+        current.folder === folder && current.kind === record.kind &&
+        current.sha256 === sha256 && current.bytes === bytes &&
+        current.result?.status === "unknown" && !Array.isArray(current.result) &&
+        Object.keys(current.result).length === 1 && Object.hasOwn(current.result, "status");
+    }
+    if (recovery) {
+      if (!unconfirmed || !sameJournal(record) || recovery.file !== file ||
+          recovery.sha256 !== sha256 || recovery.bytes !== bytes ||
+          !await authorized() || !recovery.current()) return {status:"unknown"};
+    }
     const actual = await library.contents(file, bytes);
     if (actual?.byteLength === bytes && await digest(actual) === sha256) {
+      if (recovery && (!recovery.current() || !sameJournal(await library.read(LAST_SAVE, null)) ||
+          !await authorized() || !recovery.current())) return {status:"unknown"};
       return {status:unconfirmed ? "recovered" : "saved", file, sha256, bytes};
     }
   } catch {
@@ -538,7 +560,7 @@ async function lastSave(library, remote) {
 
 // Files owns the cancellation boundary. A view can detach and later read
 // the latest snapshot. Only the current generation can observe its task.
-function startSave(library, folder, record, id, wake, remote, transfer, authority) {
+function startSave(library, folder, record, id, wake, remote, transfer, authority, recoveryScope) {
   const controller = new AbortController();
   const totalBytes = transfer?.verify?.bytes ?? new TextEncoder().encode(record.text).length;
   const task = {
@@ -597,14 +619,17 @@ function startSave(library, folder, record, id, wake, remote, transfer, authorit
       remote?.restore(transfer ? intent : null);
     }
     try {
-      let result;
+      let result, published = false;
       if (cancelled()) {
         result = {status:"cancelled"};
       } else {
         // No await between the final cancellation check and committing.
         // From here only a verified storage outcome can settle the task.
         update("committing", totalBytes);
-        const reading = () => update("verifying");
+        const reading = () => {
+          published = true;
+          update("verifying");
+        };
         if (authority) requireScopeGuard(authority.scopeGuard);
         result = transfer ? await transfer.send(data, reading)
           : authority ? await library.saveAuthorized(folder, data, reading, authority)
@@ -614,6 +639,11 @@ function startSave(library, folder, record, id, wake, remote, transfer, authorit
         const journal = {...intent, result:transfer ? {status:result.status} : result};
         await library.store(LAST_SAVE, journal);
         if (transfer) remote.restore(journal);
+        // The backend entered read-back and the final unknown was journaled.
+        // An intent alone cannot distinguish a conflict from a published copy.
+        else if (published && recoveryScope && result.status === "unknown") {
+          localRecovery.set(result, {...recoveryScope, id, file:data.file, sha256:data.sha256, bytes:totalBytes});
+        }
       }
       return result;
     } catch {
@@ -3594,15 +3624,43 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     if (section === "apps" && next !== "apps") builtinAccess?.cancel();
     section = next;
   }
+  function previewSaveScope() {
+    return resources.localSavePreview === true && !boot.installation && !builtinAccess && workspace;
+  }
   // The task row is historical. Only the live Files receipt attests to a
   // local copy. Never contact a remote destination while navigating.
-  async function checkLocalCopy() {
+  async function checkLocalCopy(reopen = false) {
     const prior = receipt;
-    if (task || picker || !prior?.file || !["saved", "recovered"].includes(prior.status)) return;
-    const current = await lastSave(library, remote);
-    if (receipt !== prior || task || picker || closed) return;
-    if (current?.file === prior.file && current.sha256 === prior.sha256 &&
-        current.bytes === prior.bytes && current.status === prior.status) return;
+    if (task || picker || closed) return;
+    const target = localRecovery.get(prior);
+    if (target) {
+      // Only reopening Files can upgrade an unconfirmed result. Once shown,
+      // revalidate that same copy on every ordinary receipt check as well.
+      if (prior.status === "unknown" && !reopen) return;
+      const admitted = lastTask;
+      const current = () => !closed && !task && !picker && receipt === prior &&
+        lastTask === admitted && admitted?.phase === "unknown" && sequence === target.id &&
+        vms[2] === target.sender && vms[3] === target.receiver &&
+        target.sender?.signal?.aborted === false && target.receiver?.signal?.aborted === false &&
+        (target.preview ? previewSaveScope() : builtinAccess?.valid(target.lease) === true);
+      const verified = current() && await lastSave(library, null, {...target, current});
+      if (receipt !== prior || task || picker || closed) return;
+      if (current() && verified?.status === "recovered") {
+        if (prior.status === "unknown") {
+          receipt = verified;
+          localRecovery.set(receipt, target);
+          status = "Content verified. Original save unconfirmed.";
+        }
+        return;
+      }
+      if (prior.status === "unknown") return;
+    } else {
+      if (!prior?.file || !["saved", "recovered"].includes(prior.status)) return;
+      const current = await lastSave(library, remote);
+      if (receipt !== prior || task || picker || closed) return;
+      if (current?.file === prior.file && current.sha256 === prior.sha256 &&
+          current.bytes === prior.bytes && current.status === prior.status) return;
+    }
     receipt = {status:"unknown"};
     status = "Save result unknown. Check Files.";
   }
@@ -3611,7 +3669,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     // previous task or its journal. Only Files can offer that check again.
     const prior = receipt;
     if (!remote || prior?.status !== "cancelled" || lastTask?.phase !== "unknown") {
-      return checkLocalCopy();
+      return checkLocalCopy(true);
     }
     if (task || picker || closed) return;
     let record;
@@ -3846,7 +3904,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         receipt = {status:"failed", reason:status};
         return;
       }
-      task = startSave(library, FOLDERS[action], source, ++sequence, wake, remote, transfer, authority);
+      const preview = !offer.sourceLease && previewSaveScope();
+      const recoveryScope = !transfer && (authority || preview) ? {
+        sender:vms[2], receiver:vms[3], lease:offer.sourceLease, condition:authority?.condition, preview,
+      } : null;
+      task = startSave(library, FOLDERS[action], source, ++sequence, wake, remote, transfer, authority, recoveryScope);
       archiveLastTask();
       status = "Saving…";
     } else if (owner === 3 && !task && action === "cleanup_caches") {

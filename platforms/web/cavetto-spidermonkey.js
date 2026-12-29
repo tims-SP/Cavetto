@@ -70,6 +70,7 @@ export function prepareEngine(signal) {
 // Only the embedding page chooses the source of packages and Reader data.
 // An application manifest and Worker messages cannot select another host.
 const previewResources = {
+  localSavePreview:true,
   canSelectFeed: ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname) &&
     ["http:", "https:"].includes(location.protocol),
   async bundle(name, signal) {
