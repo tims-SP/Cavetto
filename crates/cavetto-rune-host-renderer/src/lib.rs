@@ -39,6 +39,14 @@ use web_time::Instant;
 
 type SharedHost = Arc<(Mutex<UiHostState>, Condvar)>;
 
+// A refresh can retire the layout before Rune delivers its draw callback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DrawState {
+    AwaitingView,
+    Built(Instant),
+    Presented,
+}
+
 /// UI-thread state. Never retain a lock over user code, layout, or a call back
 /// into the owner of the JS VM.
 pub struct RuneView {
@@ -63,7 +71,7 @@ pub struct RuneView {
     adapted_transforms: Cell<usize>,
     filters: compositor::Filters,
     started: Instant,
-    rendered: Cell<Option<Instant>>,
+    rendered: Cell<DrawState>,
     entering_generation: Cell<Option<u64>>,
     event_seq: Cell<u64>,
     #[cfg(not(target_family = "wasm"))]
@@ -103,7 +111,7 @@ impl RuneView {
             adapted_transforms: Cell::new(0),
             filters: compositor::Filters::default(),
             started: Instant::now(),
-            rendered: Cell::new(None),
+            rendered: Cell::new(DrawState::AwaitingView),
             entering_generation: Cell::new(None),
             event_seq: Cell::new(0),
             #[cfg(not(target_family = "wasm"))]
@@ -255,6 +263,7 @@ impl RuneView {
             self.lists.sync(&scene, generation);
             self.generation = generation;
             self.scene = scene;
+            self.rendered.set(DrawState::AwaitingView);
         }
         if !force
             && !changed
@@ -370,7 +379,7 @@ pub fn view(state: &RuneView, cx: &mut rune::Cx<RuneView>) -> rune::El {
     state.adapted_transforms.set(0);
     state.filters.reset();
     let now = Instant::now();
-    state.rendered.set(Some(now));
+    state.rendered.set(DrawState::Built(now));
     // Record the actual start of the new view without taking a shared lock
     // for steady-state draws or restarting the clock on a later redraw.
     if state.entering_generation.replace(Some(state.generation)) != Some(state.generation) {
@@ -432,6 +441,9 @@ pub fn frame_drawn_with_viewports(
         out.clear();
     }
     let state = &rt.state;
+    if state.rendered.get() == DrawState::AwaitingView {
+        return;
+    }
     let now = Instant::now();
     let prefix = format!("cvt-{}-", state.generation);
     let mut bounds = BTreeMap::new();
@@ -564,7 +576,10 @@ pub fn frame_drawn_with_viewports(
         }
         return;
     }
-    let built = state.rendered.take();
+    let built = match state.rendered.replace(DrawState::Presented) {
+        DrawState::Built(entry) => Some(entry),
+        _ => None,
+    };
     let rev = state.scene.revision();
     host.last_paint_gap_us = host
         .last_paint_at

@@ -197,6 +197,59 @@ fn blank_click_blurs_without_faking_a_listener_or_bypassing_misses() {
 }
 
 #[test]
+fn a_refresh_before_the_draw_receipt_waits_for_the_new_layout() {
+    for replace_window in [false, true] {
+        let (mut rt, _) = fixture(true);
+        let shared = rt.state.shared.clone();
+        let mut out = Vec::new();
+        crate::frame_drawn_with_viewports(&rt, Some(&mut out));
+        assert!(out.iter().any(|row| row.node == 3));
+        let old = {
+            let mut host = shared.0.lock();
+            let old = (
+                host.frame_seq,
+                host.painted_scene_rev,
+                host.painted_generation,
+            );
+            if replace_window {
+                host.generation += 1;
+            }
+            host.scene
+                .apply_batch(&[json!(["attr", 2, "label", "Replaced"])])
+                .unwrap();
+            old
+        };
+        rt.update(|view, _| assert!(view.refresh(false)));
+        // A late delivery still carries layout from the previous view.
+        crate::frame_drawn_with_viewports(&rt, Some(&mut out));
+        assert!(out.is_empty());
+        {
+            let host = shared.0.lock();
+            assert_eq!(
+                (
+                    host.frame_seq,
+                    host.painted_scene_rev,
+                    host.painted_generation
+                ),
+                old
+            );
+        }
+        rt.frame(0.);
+        crate::frame_drawn_with_viewports(&rt, Some(&mut out));
+        assert!(out.iter().any(|row| row.node == 3));
+        {
+            let host = shared.0.lock();
+            assert_eq!(host.frame_seq, old.0 + 1);
+            assert_eq!(host.painted_scene_rev, host.scene.revision());
+            assert_eq!(host.painted_generation, host.generation);
+        }
+        // Rune can repaint a cached view without rebuilding the element tree.
+        crate::frame_drawn(&rt);
+        assert_eq!(shared.0.lock().frame_seq, old.0 + 2);
+    }
+}
+
+#[test]
 fn retired_draw_cannot_publish_viewports_or_consume_the_pending_frame() {
     let (rt, _) = fixture(true);
     let mut out = Vec::new();
