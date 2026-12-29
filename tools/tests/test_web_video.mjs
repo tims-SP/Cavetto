@@ -839,6 +839,47 @@ test("a delayed audio resume cannot restart pulls from the paused epoch", async 
   assert.deepEqual(h.paints, [9, 7]);
 });
 
+for (const restored of [false, true]) {
+  test("an unpainted seek to the last instant cannot erase progress, restore " + restored, async t => {
+    const h = setup(t, "browser");
+    const writes = [];
+    const {applyVideos, consumePlayback} = videoActions(h.player, (key, state) => {
+      assert.equal(key, "videos.json");
+      writes.push(state.positions.a);
+    });
+    const target = 19.99;
+    const saved = restored ? target : 9.99;
+    let state = {current:"a", playlist:[{id:"a"}, {id:"b"}], positions:{a:saved, b:2}, subtitles:{}};
+    await h.play("a", restored ? saved : 0);
+    if (restored) h.video.fire("loadedmetadata");
+    else {
+      h.video.deliver(0);
+      h.elapse(10);
+      h.video.time(saved);
+    }
+    state = await consumePlayback(state);
+    if (!restored) {
+      h.video.time(10.4);
+      state = await applyVideos(state, {action:"video_seek", position:target});
+    }
+    // The remaining 10 ms can elapse before the next compositor turn.
+    h.video.fire("seeked");
+    h.video.currentTime = h.video.duration;
+    h.video.ended = h.video.paused = true;
+    h.video.fire("ended");
+    state = await consumePlayback(state);
+    assert.equal(h.player.active, false);
+    assert.equal(state.positions.a, saved);
+    assert.match(state.status, /No playable video frame/);
+    assert.equal(writes.at(-1), saved);
+    state = await applyVideos(state, {action:"video_next"});
+    assert.equal(state.current, "b");
+    state = await applyVideos(state, {action:"video_previous"});
+    assert.equal(state.positions.a, saved);
+    assert.ok(writes.every(position => position === saved));
+  });
+}
+
 test("a queued ending cannot retire a native movie that has sought away", async t => {
   const h = setup(t, "browser");
   await h.play();

@@ -72,7 +72,7 @@ function browserDecoder(canvas, sink) {
   if (!ctx) throw Error(failed);
   const video = document.createElement("video");
   const lifetime = new AbortController();
-  let url, callback, paintRequest, playRequest, presented = 0;
+  let url, callback, paintRequest, playRequest, presented = 0, framesBeforeSeek;
   let awaitingSeek = false, restoring = false, frameSeen = false, loaded = false;
   let mutedForSeek = false;
   video.disableRemotePlayback = true;
@@ -105,6 +105,7 @@ function browserDecoder(canvas, sink) {
   function seekTo(target) {
     unobserve();
     awaitingSeek = true;
+    framesBeforeSeek = presented;
     // A playing element can resume its audio before the new canvas picture.
     if (presented && !video.paused && !video.muted) video.muted = mutedForSeek = true;
     video.currentTime = target;
@@ -185,7 +186,10 @@ function browserDecoder(canvas, sink) {
   });
   listen("ended", () => {
     // The media task can arrive after a seek took us away from the end.
-    if (video.ended && !video.seeking) sink.ended();
+    if (!video.ended || video.seeking) return;
+    // The last instant can elapse before the replacement picture is drawn.
+    if (presented === framesBeforeSeek) sink.failed("No playable video frame at this position.");
+    else sink.ended();
   });
   listen("error", () => sink.failed(failed));
   return {
