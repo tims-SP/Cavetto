@@ -56,7 +56,17 @@ impl InputState {
     // sync discards a commit on Scene replacement. Rune still decides
     // whether the focused editor or the topmost overlay receives Escape.
     pub(super) fn flush_back(&mut self, tx: &mut rune::Tx) {
-        if std::mem::take(&mut self.committed_back) {
+        if !self.committed_back {
+            return;
+        }
+        // A physical event ahead of this key can publish another overlay
+        // in a second poll of the same frame. Recheck after it drains.
+        if tx.input_waiting() || tx.frame_id() == 0 {
+            if tx.window_visible() {
+                tx.wake_after(std::time::Duration::ZERO);
+            }
+        } else {
+            self.committed_back = false;
             tx.send_key(rune::KeyEvent {
                 key: rune::Key::Escape,
                 mods: rune::Mods::NONE,

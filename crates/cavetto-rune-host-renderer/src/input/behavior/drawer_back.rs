@@ -99,6 +99,54 @@ fn old_commit_cannot_dismiss_a_new_modal() {
 }
 
 #[test]
+fn a_committed_back_still_dismisses_an_unchanged_drawer_after_a_click() {
+    let (mut rt, sink) = start_drawer_back();
+    assert!(rt.back_gesture(Back::Committed));
+    key(&mut rt, Key::Enter);
+    assert_eq!(sink.0.lock().len(), 1);
+    rt.frame(0.);
+    rt.frame(0.);
+    let events = sink.0.lock();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].event_type, "click");
+    assert_eq!(events[1].target_node_id, 4);
+    assert_eq!(events[1].event_type, "dismiss");
+}
+
+#[test]
+fn a_committed_back_cannot_follow_the_click_ahead_of_it_into_a_modal() {
+    let (mut rt, sink) = start_drawer_back();
+    assert!(rt.back_gesture(Back::Committed));
+    // A queued button action publishes its dialog in a follow-up poll
+    // in the same frame, before Rune routes injected keys.
+    rt.poll = Some(|view, _, tx| {
+        if view.event_seq.get() > 0 && view.scene.node(6).is_none() {
+            view.shared
+                .0
+                .lock()
+                .scene
+                .apply_batch(&next_modal())
+                .unwrap();
+        }
+        view.poll(tx)
+    });
+    key(&mut rt, Key::Enter);
+    rt.frame(0.);
+    assert_eq!(rt.state.inputs.focused, Some(7));
+    {
+        let events = sink.0.lock();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].target_node_id, 3);
+        assert_eq!(events[0].event_type, "click");
+    }
+    key(&mut rt, Key::Escape);
+    let events = sink.0.lock();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[1].target_node_id, 6);
+    assert_eq!(events[1].event_type, "dismiss");
+}
+
+#[test]
 fn a_committed_drawer_back_cannot_close_the_next_modal() {
     let (mut rt, sink) = start_drawer_back();
     assert!(rt.back_gesture(Back::Committed));
