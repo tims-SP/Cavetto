@@ -169,6 +169,29 @@ async function save(id) {
   assert.equal(scope.picker.id, id);
   return (await scope.providerPayload(3)).picker;
 }
+// A destination for articles must not receive a Board excerpt or a
+// delayed confirmation from the previous article's Files picker.
+await save(first);
+let claims = 0;
+scope.remote = {
+  project(candidate, receipt, busy) {
+    return candidate && !busy ? {remoteOffer:{id:"prior", label:"Site folder"}} : {};
+  },
+  claim() { claims++; return null; },
+};
+assert.equal((await scope.providerPayload(3)).remoteOffer.id, "prior");
+const excerpt = {id:"excerpt:" + last, title:"Passage", sourceRecord:{kind:"excerpt"}};
+scope.picker = excerpt;
+const localOnly = await scope.providerPayload(3);
+await scope.apply(3, {action:"save_remote", id:"prior"}, () => true);
+assert.equal(localOnly.picker, excerpt.title);
+assert.equal(localOnly.remoteOffer, undefined);
+assert.equal(localOnly.remoteCheck, undefined);
+assert.equal(claims, 0);
+assert.equal(scope.picker, excerpt);
+assert.equal(scope.task, null);
+scope.remote = null;
+
 await save(first);
 const expired = scope.picker.sourceLease;
 await builtinAccess.revoke("save", actors.shell);
@@ -199,3 +222,16 @@ assert.equal(scope.picker, null);
 assert.equal(scope.receipt.status, "cancelled");
 await assert.rejects(scope.apply(3, {action: "documents"}), /Operation denied/);
 assert.equal(scope.task, null);
+
+// Direct app launches leave the review exactly like section navigation.
+Object.assign(scope, {section:"apps", workspace:true, sections:["apps"], NAMES:["", "reader", "board"]});
+await builtinAccess.revoke("save", actors.shell);
+const confirming = () => builtinAccess.projection(actors.shell).links.find(link => link.capability === "save").confirming;
+for (const app of ["reader", "board"]) {
+  await builtinAccess.review("save", actors.shell);
+  assert.equal(confirming(), true);
+  assert.equal(await scope.apply(0, {action:app}), app);
+  await scope.apply(0, {action:"workspace", section:"apps"});
+  assert.equal(confirming(), false);
+  assert.equal(builtinAccess.allowed("save"), false);
+}

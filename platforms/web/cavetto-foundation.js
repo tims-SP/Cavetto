@@ -587,10 +587,13 @@ function startSave(library, folder, record, id, wake, remote, transfer, authorit
     if (verify) {
       const current = await library.read(LAST_SAVE, null);
       if (cancelled()) return {status:"cancelled"};
-      if (!remote.matches(current, verify)) return {status:"unknown"};
+      if (!remote.matches(current, verify)) {
+        remote.restore(null);
+        return {status:"unknown"};
+      }
     } else {
       await library.store(LAST_SAVE, intent);
-      if (transfer) remote.restore(intent);
+      remote?.restore(transfer ? intent : null);
     }
     try {
       let result;
@@ -2689,7 +2692,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         !vms.some((vm, index) => stopped(index) && vm.signal.reason === error)) return null;
     // Publish the live shell's pending mutations together with the corrected
     // projection. Never replay the user action or send it to a replacement VM.
-    section = "control";
+    changeSection("control");
     return publish();
   }
   function companionFor(primary, layout = skin) {
@@ -3261,7 +3264,9 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     }
     if (index === 3) {
       const data = {files:[], picker:picker?.displayTitle ?? picker?.title, task:snapshot, receipt, backend:library.backend,
-        ...remote?.project(picker, receipt, task || importTask),
+        // A Board excerpt has a separate local filename. Never offer an
+        // article upload or a previous receipt check while choosing it.
+        ...remote?.project(picker?.sourceRecord ? null : picker, picker ? null : receipt, task || importTask),
         canImportFiles:!importTask && !task && !picker, canOpenHome:false, importStatus};
       if (filesPreviewOnly && filesFrame) data.files = filesFrame.files;
       else {
@@ -3451,6 +3456,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     receipt = {status:"cancelled"};
     status = "Save cancelled";
   }
+  function changeSection(next) {
+    // Opening a built-in app leaves Apps even without a section command.
+    if (section === "apps" && next !== "apps") builtinAccess?.cancel();
+    section = next;
+  }
   // The task row is historical. Only the live Files receipt attests to a
   // local copy. Never contact a remote destination while navigating.
   async function checkLocalCopy() {
@@ -3468,14 +3478,13 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     if (owner === 0 && workspace && action === "workspace" && sections.includes(request.section)) {
       if (picker) cancel();
       if (request.section === "activity" || request.section === "home") await checkLocalCopy();
-      if(section === "apps" && request.section !== "apps") builtinAccess?.cancel();
-      section = request.section;
+      changeSection(request.section);
       if (section === "home") active = 4;
     } else if (owner === 0 && action === "appearance") {
       await appearance(request.theme);
     } else if (owner === 4 && workspace && active === 4 && section === "home" &&
         action === "open_workspace_app" && NAMES.includes(request.app) && request.app && request.app !== "home") {
-      if (failedProviders().includes(request.app)) section = "apps";
+      if (failedProviders().includes(request.app)) changeSection("apps");
       else {
         if (request.app === "files") await checkLocalCopy();
         active = NAMES.indexOf(request.app);
@@ -3495,13 +3504,13 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         status = "Could not open the saved library. Restore the index and retry.";
       } else {
         if (picker) cancel();
-        section = "home";
+        changeSection("home");
         active = NAMES.indexOf(request.app);
         status = "Library recovered.";
       }
     } else if (owner === 0 && NAMES.includes(action) && action) {
       if (picker) cancel();
-      section = "home";
+      changeSection("home");
       if (action === "files" || action === "home") await checkLocalCopy();
       active = NAMES.indexOf(action);
       if (action !== "home") return action;
@@ -3531,7 +3540,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       && board.includes(id) && entries.has(id)) {
       await updateReader(id);
       if (picker) cancel();
-      section = "home";
+      changeSection("home");
       active = 1;
       return "reader";
     } else if (owner === 1 && action === "collect" && entries.has(id)) {
@@ -3655,7 +3664,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     } else if (owner === 3 && picker && !task && !importTask &&
         (Object.hasOwn(FOLDERS, action) || action === "save_remote")) {
       const offer = picker;
-      const transfer = action === "save_remote" && remote?.claim(id, offer, receipt, gesture);
+      const transfer = action === "save_remote" && !offer.sourceRecord && remote?.claim(id, offer, receipt, gesture);
       if (action === "save_remote" && !transfer) return;
       picker = null;
       const source=offer.sourceRecord || entries.get(offer.id);

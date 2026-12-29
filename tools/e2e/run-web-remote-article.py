@@ -4,6 +4,7 @@ import argparse
 from contextlib import closing, contextmanager, suppress
 from http.client import HTTPConnection, RemoteDisconnected
 from http.server import ThreadingHTTPServer
+import hashlib
 import importlib
 import json
 from pathlib import Path
@@ -239,6 +240,50 @@ def article(view, dav, report):
     dav.verify()
 
 
+def assert_absent(view, key):
+    assert not view.page.evaluate(product.LOOKUP, dict(snapshot=view.snapshot_fn, id=key, text="", after=-1)), key
+
+
+def local_after_recheck(view, report):
+    # A later local write with failed read-back must not offer the old GET.
+    recovery = importlib.import_module("run-web-save-recovery")
+    page = view.page
+    page.evaluate(recovery.PROBE % Path(product.SAVED).name)
+    view.click("nav-board", "board-title", "Autumn")
+    view.click("save-as", "picker-title", "Autumn")
+    view.node("save-remote")
+    page.evaluate("window.saveProbe.armed = true")
+    item = view.click("save-documents", "file-receipt", "Save unconfirmed")
+    receipt = report["localReadback"] = json.loads(item["value"])
+    assert receipt == {"status": "unknown"} and page.evaluate("window.saveProbe.faults") == 1
+    record = page.evaluate(recovery.JOURNAL)
+    assert record == recovery.INTENT, record
+    view.node("file-webdav-access", "Revoke WebDAV access")
+    assert_absent(view, "file-check-remote")
+
+
+def local_excerpt(view, report):
+    # Keep the tab's real WebDAV grant after cancelling an article upload.
+    recovery = importlib.import_module("run-web-save-recovery")
+    page = view.page
+    page.set_viewport_size({"width": 1400, "height": 1500})
+    view.click("nav-board", "board-title", "Autumn")
+    recovery.collect_excerpt(view)
+    view.click("save-as", "picker-title", recovery.BOOK)
+    view.node("file-webdav-access", "Revoke WebDAV access")
+    for key in ("save-remote", "save-remote-confirm", "file-check-remote"):
+        assert_absent(view, key)
+    item = view.click("save-archive", "file-receipt")
+    receipt = report["localExcerpt"] = json.loads(item["value"])
+    digest = hashlib.sha256(recovery.EXCERPT).hexdigest()
+    path = f"Archive/excerpt-{digest[:16]}.txt"
+    assert receipt == dict(status="saved", file=path, bytes=len(recovery.EXCERPT), sha256=digest), receipt
+    record = page.evaluate(recovery.JOURNAL)
+    assert record == dict(folder="Archive", kind="excerpt", bytes=len(recovery.EXCERPT),
+                          sha256=digest, result=receipt), record
+    assert recovery.read_export(page, path) == list(recovery.EXCERPT)
+
+
 def launch(browser, profile, origin, executable):
     # The loopback server refuses to proxy. Only this origin bypasses it.
     host = origin.split("/")[2]
@@ -311,6 +356,12 @@ def exercise(options, browser, case):
             else:
                 article(view, dav, report)
             page.screenshot(path=out / ("reopened.png" if reopen else "receipt.png"))
+            if case == "cancel":
+                local_excerpt(view, report)
+                page.screenshot(path=out / "local-excerpt.png")
+            elif reopen and not options.detach_on_read:
+                local_after_recheck(view, report)
+                page.screenshot(path=out / "local-readback.png")
             dav.verify()
             assert not report["errors"] and not report["blocked"], report
             page.close()
