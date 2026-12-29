@@ -396,9 +396,12 @@ fn a_second_pointer_click_cannot_cancel_or_open_a_new_target() {
     let soon = now + Duration::from_millis(150);
     let later = soon + Duration::from_millis(500);
     let remove = Action::Request(Change::Remove(UninstallLevel::RetainAppData));
+    let access = Action::Access(Permission::Storage);
     let select = Action::Select(InstallationFile::Package);
     for (first, next, start, end) in [
         (remove, Action::CancelReview(id), [62., 407.], [62., 407.]),
+        (Action::CancelReview(id), remove, [62., 407.], [62., 407.]),
+        (Action::Confirm(id), access, [210., 342.], [210., 342.]),
         (Action::Library, Action::Open(1), [78., 375.], [78., 375.]),
         (select, Action::Cancel, [70., 150.], [70., 142.]),
     ] {
@@ -414,6 +417,8 @@ fn a_second_pointer_click_cannot_cancel_or_open_a_new_target() {
     let moved = Some([49., 30.]);
     assert!(!suppress_repeat(&mut last, Action::Open(0), soon, moved));
     assert!(!suppress_repeat(&mut last, Action::Details(0), soon, moved));
+    assert!(!suppress_repeat(&mut last, remove, soon, Some([40., 30.])));
+    assert!(!suppress_repeat(&mut last, access, soon, None));
     let mut keyboard = Some((now, None));
     for action in [Action::Approve, Action::Confirm(id)] {
         assert!(suppress_repeat(&mut keyboard, action, soon, None));

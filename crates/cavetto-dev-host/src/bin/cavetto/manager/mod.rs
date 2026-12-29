@@ -451,9 +451,13 @@ fn suppress_repeat(
         Action::Approve
         | Action::Confirm(_)
         | Action::Registry(registry::Action::Connect | registry::Action::Download) => true,
-        // A freshly painted Cancel or Open can occupy the previous button's
-        // position. Focused keyboard and accessibility actions have no point.
-        Action::CancelReview(_) | Action::Cancel | Action::Open(_) => point.is_some(),
+        // The same point can cancel a review or reopen it on the settings
+        // page. Keyboard and accessibility actions have no pointer position.
+        Action::CancelReview(_)
+        | Action::Cancel
+        | Action::Open(_)
+        | Action::Request(_)
+        | Action::Access(_) => point.is_some(),
         _ => false,
     }
 }
