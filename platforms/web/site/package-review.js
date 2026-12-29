@@ -644,6 +644,12 @@ export function packageReview(store, digest, {verify, open, hostModule, track = 
       const name = describe("Application", info.name);
       if (usesHan) name.className = "signed-name";
       describe("ID", info.id);
+      if (current?.active) {
+        describe("Installed version", String(current.active.version));
+        if (validStorage(current.active)) {
+          describe("Installed private storage", current.active.storage.replace("_", " "));
+        }
+      }
       describe("Version", String(info.version));
       describe("Publisher fingerprint (SHA-256)", info.publisher);
       describe("Package digest (SHA-256)", info.digest);
@@ -887,7 +893,7 @@ export function packageReview(store, digest, {verify, open, hostModule, track = 
       if (signal.aborted) return;
       // The previous display is not evidence of the current grant. Only the
       // same live installation can receive a failed review result.
-      if ((reviewOnly || decision) && review.installed.includes(item)) {
+      if ((reviewOnly || decision || item.access?.state === "checking") && review.installed.includes(item)) {
         accessState("unavailable");
       }
       permission.hidden = cancel.hidden = true;
