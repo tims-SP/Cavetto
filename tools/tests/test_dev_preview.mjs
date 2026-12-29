@@ -9,7 +9,8 @@ import { workerWasm } from "./web-worker-fixture.mjs";
 import { previewChange, previewPlan } from "../dev-preview.mjs";
 import { projectLock, retainReady } from "../project-dev.mjs";
 import { instantiateWasi, runWasi, verifyVideoReactor } from "../../platforms/web/cavetto-wasi.js";
-import { chooseLocalFile, projectPicker, readLocalFeed, validateFeedText } from "../../platforms/web/cavetto-local-file.js";
+import { chooseLocalFile, fileGesture, projectPicker, readLocalFeed, trackFileGestures,
+  validateFeedText } from "../../platforms/web/cavetto-local-file.js";
 
 test("empty WASI iovecs do not wait for stdin or consume a turn", async t => {
   const memory = new WebAssembly.Memory({initial:1});
@@ -166,6 +167,82 @@ test("File choice opens once when showPicker silently consumes the gesture", asy
   FileInput.prototype.click = () => { throw new DOMException("Blocked", "NotAllowedError"); };
   assert.deepEqual(await chooseLocalFile(() => true).result, {code:"DENIED"});
   assert.equal(removed, 3);
+});
+
+function pickerPage(t) {
+  class Element extends EventTarget {
+    closest() { return this; }
+    showModal() { this.open = true; }
+    close() { this.open = false; }
+    click() {}
+    remove() {}
+    fire(type) {
+      const event = new Event(type);
+      Object.defineProperty(event, "isTrusted", {value:true});
+      Object.defineProperty(event, "eventPhase", {value:Event.AT_TARGET});
+      this.dispatchEvent(Object.assign(event, {button:0, isPrimary:true}));
+    }
+  }
+  const window = new Element();
+  const nodes = new Map();
+  const document = {
+    visibilityState:"visible", createElement:() => new Element(), body:{appendChild() {}},
+    getElementById(id) {
+      if (!nodes.has(id)) nodes.set(id, new Element());
+      return nodes.get(id);
+    },
+  };
+  const browser = {window, self:window, top:window, document, navigator:{userActivation:{isActive:true}}};
+  for (const [key, value] of Object.entries(browser)) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, {configurable:true, value});
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, key, original);
+      else delete globalThis[key];
+    });
+  }
+  return {window, document};
+}
+
+test("a denied file gesture cannot be reused after returning to the tab", t => {
+  const {window, document} = pickerPage(t);
+  trackFileGestures();
+  let grant;
+  window.addEventListener("click", () => {
+    grant = fileGesture([{event_type:"click", phase:"target"}]);
+  });
+  window.fire("pointerdown");
+  window.fire("click");
+  document.visibilityState = "hidden";
+  assert.equal(grant(), false);
+  document.visibilityState = "visible";
+  assert.equal(grant(), false);
+  window.fire("pointerdown");
+  window.fire("click");
+  assert.equal(grant(), true);
+  assert.equal(grant(), false);
+});
+
+test("a cancelled chooser cannot close the next generation's recipient dialog", async t => {
+  const {document} = pickerPage(t);
+  const dialog = document.getElementById("cavetto-picker-dialog");
+  const start = app => {
+    const controller = new AbortController();
+    t.after(() => controller.abort());
+    const picker = projectPicker(app, async () => ({ok:true}), () => {}, controller.signal);
+    picker.accept(JSON.stringify({picker:{kind:"feed", requestId:1}}));
+    return controller;
+  };
+  const old = start("org.example.old");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(dialog.open);
+  document.getElementById("cavetto-picker-open").fire("click");
+  assert.equal(dialog.open, false);
+  start("org.example.new");
+  old.abort();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(document.getElementById("cavetto-picker-app").textContent, "org.example.new");
+  assert.ok(dialog.open);
 });
 
 test("Project choices cannot be replayed or delivered into a later generation", async () => {

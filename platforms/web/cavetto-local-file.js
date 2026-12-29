@@ -43,12 +43,10 @@ export function fileGesture(events) {
   claimedNumber = token.number;
   let used = false;
   return () => {
-    if (used || gestureNumber !== token.number || document.visibilityState !== "visible" ||
-        !navigator.userActivation?.isActive) {
-      return false;
-    }
+    if (used) return false;
     used = true;
-    return true;
+    return gestureNumber === token.number && document.visibilityState === "visible" &&
+      !!navigator.userActivation?.isActive;
   };
 }
 
@@ -121,8 +119,11 @@ function confirmRecipient(appId, signal) {
     let choice;
     const on = (node, type, callback) => node.addEventListener(type, callback, {signal:events.signal});
     const finish = result => {
+      if (events.signal.aborted) return;
       events.abort();
-      if (dialog.open) dialog.close();
+      // After handing off to the native chooser the dialog may be reused
+      // before this choice's cancellation callback runs.
+      if (!choice && dialog.open) dialog.close();
       resolve(result);
     };
     on(signal, "abort", () => {
