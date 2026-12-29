@@ -665,9 +665,14 @@ test("a sparse video holds a late audio track until it can be scheduled", async 
   const sound = [6.5, 6.625].map(time => ({
     type:"audio", pts:time * us, bytes:new Float32Array(2 * 6000).buffer,
   }));
-  h.post({type:"batch", packets:[{...picture(0, 42), end:7 * us}, ...sound], done:true});
+  h.post({type:"batch", packets:[{...picture(0, 42), end:us}, ...sound], done:true});
   h.tick(0);
   assert.deepEqual(h.paints, [42]);
+  assert.deepEqual(starts, []);
+  device.currentTime = 1.3;
+  h.tick(1.3);
+  assert.equal(h.caption, String(1.25 * us));
+  assert.equal(h.player.take().position, .999999);
   assert.deepEqual(starts, []);
   device.currentTime = 2;
   h.tick(2);

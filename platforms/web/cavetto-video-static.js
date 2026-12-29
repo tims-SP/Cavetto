@@ -181,8 +181,8 @@ export function staticDecoder(canvas, sink) {
         const videoEnd = frameEnd > cursor ? frameEnd : cursor + US;
         const end = duration <= 0 ? frameEnd ?? cursor :
           hasAudio ? Math.min(duration, videoEnd) : duration;
-        const sounding = audio && audio.currentTime < soundUntil;
-        if (!next && (frames.length || sounding || now < frameEnd || (done && !hasAudio && now < end))) {
+        const pendingAudio = audio && (sound.length || audio.currentTime < soundUntil);
+        if (!next && (frames.length || pendingAudio || now < frameEnd || (done && !hasAudio && now < end))) {
           sink.progress(now);
         }
         if (done && !frames.length && !sound.length && !scheduled.size && now >= end) {
