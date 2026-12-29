@@ -217,8 +217,8 @@ BOARD = APP+'staging-board.tsx'
 EDITOR = APP+'board-article-editor.tsx'
 BUILTIN_ACCESS = WEB+'cavetto-builtin-access.js'
 FEEDS = 'crates/cavetto-host-feeds/src/lib.rs'
-VIDEO_HOST = ((FOUNDATION, 'async function applyVideos('), (FOUNDATION, 'async function consumePlayback('),
-              (FOUNDATION, 'async function videoPayload('))
+VIDEO_TURNS = ((FOUNDATION, 'async function applyVideos('), (FOUNDATION, 'async function consumePlayback('))
+VIDEO_HOST = (*VIDEO_TURNS, (FOUNDATION, 'async function videoPayload('))
 PLAYER = (WEB+'cavetto-video.js', 'export function createBrowserPlayer(')
 VIDEO_INPUT = ((APP+'video.tsx', 'function togglePlayback('), (APP+'video.tsx', 'function seek('))
 BUNDLED_APP = BUNDLED+'lib.rs'
@@ -292,7 +292,7 @@ CALLERS = {
                      (RUNE+'virtual_list.rs', 'fn from_node('), LIVE_CHOICE),
     'video.controls': (*VIDEO_HOST, PLAYER),
     'video.browser': (*VIDEO_HOST, *VIDEO_INPUT),
-    'video.static': (PLAYER, *VIDEO_HOST, *VIDEO_INPUT),
+    'video.static': (PLAYER, *VIDEO_TURNS, (FOUNDATION, 'async function checkpointVideo('), *VIDEO_INPUT),
     'ui.context': ((RUNE+'input.rs', 'fn context_action('), INPUT_PATH),
     'ui.motion': ((SCENE+'motion.rs', ''), (RUNE+'motion.rs', 'fn ingest('),
                   ('shared/scene.js', 'export function emitMotion('),
