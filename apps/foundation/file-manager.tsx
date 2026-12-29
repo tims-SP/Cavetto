@@ -43,6 +43,7 @@ interface FileState {
   listError?: string;
   filePreviewEpoch?: string;
   filePreview?: { file: string; text: string };
+  fileDownload?: string;
   filePreviewStatus?: string;
   fileSharing?: { generation: number; blocked: boolean; selection?: string; status?: string };
   task?: FileTask;
@@ -333,6 +334,13 @@ start<FileState>({ files: [] }, (state, request) => {
                   flush();
                   if (state().fileSharing?.selection === id) request("share_home_export", {id});
                 }}>Share to Board…</Action>
+              )}</Show>
+              <Show when={state().fileDownload} keyed>{id => (
+                <Action id={`files-download-${id}`} onClick={() => {
+                  flush();
+                  const frame = state();
+                  if (frame.filePreview === preview && frame.fileDownload === id) request("download_home_preview", {id});
+                }}>Download preview…</Action>
               )}</Show>
               <Action id="file-preview-close" quiet onClick={() => request("close_home_preview")}>Close preview</Action>
             </row>
