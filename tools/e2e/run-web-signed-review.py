@@ -79,7 +79,7 @@ def read_name(page, watch, name):
         assert first["loaded"] and "Cavetto Han" in first["family"]
         assert any(font["isCustomFont"] and font["familyName"] == "Cavetto Han" and
                    font["glyphCount"] > 0 for font in fonts)
-    if name.isascii():
+    else:
         assert first["family"] == "monospace" and not any(font["isCustomFont"] for font in fonts)
     return samples
 

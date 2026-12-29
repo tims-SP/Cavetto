@@ -603,7 +603,9 @@ export function packageReview(store, digest, {verify, open, hostModule}) {
       if (current?.active?.digest === info.digest) return reset("This release is already installed.");
       const snapshot = JSON.stringify(current);
       const characters = Array.from(info.name, c => c.codePointAt(0));
-      const usesHan = characters.some(covered);
+      // Shared punctuation such as curly quotes must not make the Han face
+      // a prerequisite for reviewing an otherwise Latin name.
+      const usesHan = characters.some(cp => covered(cp) && /\p{Unified_Ideograph}/u.test(String.fromCodePoint(cp)));
       if (usesHan && !nameFace) {
         key.hidden = true;
         status.textContent = "Preparing the app name. Close to cancel.";
@@ -637,7 +639,7 @@ export function packageReview(store, digest, {verify, open, hostModule}) {
       approve.textContent = asksStorage ? "Trust, allow storage and install" : "Trust publisher and install";
       denyStorage.hidden = !asksStorage;
       status.textContent = "Check the fingerprint against the publisher’s trusted record before installing." +
-        (characters.some(cp => cp > 127 && !covered(cp)) ? " If you can’t read the full app name, close this window." : "") +
+        (characters.some(cp => cp > 127 && (!usesHan || !covered(cp))) ? " If you can’t read the full app name, close this window." : "") +
         (current?.retained ? " Saved private data will be restored. Choose its access again." : "") +
         (asksStorage ? " Allowing storage lets this version read and save private app data, including data from earlier versions." : "") +
         (picker ? picker + " Choosing the package and key gives the app no access to your files." : "") +
