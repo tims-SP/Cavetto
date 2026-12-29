@@ -70,7 +70,35 @@ function decoderInput(input: AllowSharedBufferSource, exposed: boolean): Uint8Ar
   }
 }
 
+// A final UTF-8 view takes Node's one-shot path only at a character
+// boundary. The codec owns all buffered bytes. For choosing the input
+// range, at most three trailing bytes can affect the next call.
+type Utf8Prefix = {lead: number; missing: number};
+
+function utf8Prefix(bytes: Uint8Array | undefined, previous?: Utf8Prefix): Utf8Prefix | undefined {
+  if (!bytes?.length) return previous;
+  let lead = previous?.lead ?? 0;
+  let missing = previous?.missing ?? 0;
+  for (let i = Math.max(0, bytes.length - 3); i < bytes.length; i++) {
+    const byte = bytes[i];
+    if (byte === undefined) return;
+    if (byte >= 0xc2 && byte <= 0xf4) {
+      lead = byte;
+      missing = byte < 0xe0 ? 1 : byte < 0xf0 ? 2 : 3;
+    } else {
+      // Overlong forms, surrogates and code points above U+10FFFF
+      // are already invalid. They cannot continue in the next chunk.
+      const min = lead === 0xe0 ? 0xa0 : lead === 0xf0 ? 0x90 : 0x80;
+      const max = lead === 0xed ? 0x9f : lead === 0xf4 ? 0x8f : 0xbf;
+      missing = missing && byte >= min && byte <= max ? missing - 1 : 0;
+      lead = 0;
+    }
+  }
+  return missing ? {lead, missing} : undefined;
+}
+
 export class TextDecoder {
+  #prefix: Utf8Prefix | undefined;
   readonly #codec: globalThis.TextDecoder;
   constructor(label = "utf-8", options: TextDecoderOptions | null = {}) {
     const settings = optionsObject(options);
@@ -97,7 +125,8 @@ export class TextDecoder {
     // the options object without reading stream, even on invalid input.
     const windows = codec.encoding === "windows-1252";
     const stream = !windows && !!options?.stream;
-    const exposed = windows || (stream && codec.encoding === "utf-8");
+    const utf8 = codec.encoding === "utf-8";
+    const exposed = windows || (utf8 && (stream || !!this.#prefix));
     let bytes: Uint8Array | undefined;
     try {
       if (input !== undefined) bytes = decoderInput(input, exposed);
@@ -109,8 +138,12 @@ export class TextDecoder {
         'The "'+arg+'" argument must be an instance of SharedArrayBuffer, ArrayBuffer or ArrayBufferView.';
       throw Object.assign(new TypeError(message), {code:"ERR_INVALID_ARG_TYPE"});
     }
-    try { return codec.decode(bytes,{stream}); }
-    catch (error) {
+    try {
+      const text = codec.decode(bytes,{stream});
+      this.#prefix = utf8 && stream ? utf8Prefix(bytes, this.#prefix) : undefined;
+      return text;
+    } catch (error) {
+      this.#prefix = undefined;
       if (!(error instanceof TypeError) || !codec.fatal) throw error;
       throw Object.assign(new TypeError("The encoded data was not valid for encoding "+codec.encoding), {code:"ERR_ENCODING_INVALID_ENCODED_DATA"});
     }

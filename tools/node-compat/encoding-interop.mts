@@ -118,12 +118,30 @@ const script = String.raw`{
     const continuedRange = await convert(new TextDecoderStream(),[
       new Prefix(body,1,3),new Block(body,1,1),new DataView(body,2,2),
     ]);
+    // A final decode still uses the streaming range if the previous
+    // call left a valid partial character, including a split BOM.
+    const finalRanges = [];
+    for (const fatal of [false,true]) {
+      for (const View of [Uint8Array,DataView]) {
+        class End extends View { get byteLength() { return 2; } }
+        for (const [head,tail] of [
+          [[65,0xe2],[0x82,0xac,65]], [[0xf0,0x9f],[0x98,0x80,65]],
+          [[0xef],[0xbb,0xbf,65]], [[0xed,0xa0],[66,67,65]], [[65],[66,67,65]],
+        ]) {
+          const d = new TextDecoder("utf8",{fatal});
+          finalRanges.push([attempt(()=>d.decode(Uint8Array.from(head),{stream:true})),
+            d.decode(new Uint8Array(),{stream:true}),
+            attempt(()=>d.decode(new End(Uint8Array.from(tail).buffer))),
+            d.decode(new End(Uint8Array.of(66,67,68).buffer))]);
+        }
+      }
+    }
     const detachedText = await convert(new TextDecoderStream(),[
       Uint8Array.of(0xe2),detached,Uint8Array.of(0x82,0xac),
     ]);
     const alias = Buffer.prototype.writeBigUint64LE===Buffer.prototype.writeBigUInt64LE;
     report({status:"PASS",codecs,state,descriptors,file:[file.name,file.lastModified,file.type,await file.text()],
-      lines,encoded,decoded,transfer,detachedText,decodedRange,invalid,rejected,singleByte,streamedRange,continuedRange,alias});
+      lines,encoded,decoded,transfer,detachedText,decodedRange,invalid,rejected,singleByte,streamedRange,continuedRange,finalRanges,alias});
   })().catch(e=>report({status:"FAIL",error:String(e),stack:e.stack}));
 }`;
 type Packet = {status:string, codecs:Record<string,unknown>};
