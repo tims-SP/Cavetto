@@ -68,9 +68,11 @@ IMPLEMENTATION = (
     ('M4-SOURCE', 'reader.update', '本地来源增删和资源审核，异常、撤权与迟到刷新不得替换当前条目或丢失有效刷新',
      (APP+'reader-online-subscriptions.ts', APP+'reader-registered-resources.ts', APP+'reader-resource-review.ts', APP+'reader-subscription-cache.ts', APP+'reader-subscriptions.ts',)),
     ('M1-SELECTION', 'gallery.selection', '切换筛选、候选与多选后保留预览、标签草稿和操作对象的一致性',
-     (APP+'images.tsx', APP+'image-tags.tsx', APP+'media-selection.ts',)),
+     (APP+'images.tsx', APP+'image-tags.tsx',)),
+    ('M1-SELECTION', 'media.import', '图库、书架和视频共用的手动候选、最新文件与移除确认，区分主动切换和列表刷新，保持预览与文件身份一致',
+     (APP+'media-selection.ts', APP+'media-workspace.tsx',)),
     ('M1-SELECTION', 'media.share', '从历史和图库发送副本时确保选择、文件名及异步保存回执仍属于同一项',
-     (APP+'history-item-sender.ts', APP+'image-item-sender.ts', APP+'media-titles.ts', APP+'media-workspace.tsx',)),
+     (APP+'history-item-sender.ts', APP+'image-item-sender.ts', APP+'media-titles.ts',)),
     ('M1-SELECTION', 'gallery.transfer', '图片移除、替换及共享失败后旧动作不得影响下一张图片或误报导出',
      (WEB+'cavetto-image-sharing.ts',)),
     ('M1-FIND', 'workspace.find', '查找快捷键、选中标记与焦点变化时的导航、取消和重新打开行为',
@@ -261,6 +263,9 @@ FILES_SHARE = ((FOUNDATION, 'function startFilesShare('), (FOUNDATION, 'function
                (FOUNDATION, 'if (action?.action === "share_home_export"'))
 FEED_READER = APP+'feed-reader.tsx'
 BOOKS = APP+'books.tsx'
+IMAGES = APP+'images.tsx'
+MEDIA_CURSOR = APP+'media-selection.ts'
+MEDIA_WORKSPACE = APP+'media-workspace.tsx'
 WEB_RUNTIME = WEB+'cavetto-web-runtime.js'
 SITE_APP = WEB+'site/application.js'
 SITE_PACKAGES = WEB+'site/package-review.js'
@@ -312,7 +317,23 @@ CALLERS = {
                           (APP+'work-list.tsx', 'function bindPick(index: number,'),
                           (WEB+'cavetto-image-sharing.ts', ('if (name === "images_select") {', '}')),
                           (APP+'app.tsx', 'export function Action('), ('shared/scene.js', 'function activePath('),
-                          ('shared/scene.js', 'export function isCurrentEvent(')),
+                          ('shared/scene.js', 'export function isCurrentEvent('),
+                          (MEDIA_CURSOR, 'function createCursor<'), (MEDIA_CURSOR, 'function createImportCursor('),
+                          (MEDIA_CURSOR, 'function createRemoval('), (MEDIA_CURSOR, 'function publicMediaReceipt('),
+                          (MEDIA_WORKSPACE, 'function importFile('), (MEDIA_WORKSPACE, 'function choose('),
+                          (MEDIA_WORKSPACE, ('<Show when={!browse() && props.candidates.recent() && !latest()}>', '</Show>')),
+                          (MEDIA_WORKSPACE, ('<Show when={!browse() && props.candidates.count() > 1}>', '</Show>'))),
+    'media.import': ((IMAGES, 'function importImage('), (IMAGES, 'function selectImage('),
+                     (IMAGES, ('const files = createImportCursor(() => state().available, () => state().items, () => state().recentImport, path => {', '});')),
+                     (IMAGES, ('createEffect(state, ({ selected, items, receipt, available }) => {', '});')),
+                     (IMAGES, 'function editTarget('), (BOOKS, 'function importBook('), (BOOKS, 'function pickBook('),
+                     (BOOKS, 'function move('), (APP+'video.tsx', 'function importVideo('),
+                     (APP+'video.tsx', 'function move('), (APP+'video.tsx', 'function choose('),
+                     (FOUNDATION, ('if (action === "images_import") {', '} else if (action === "images_select") {')),
+                     (FOUNDATION, ('if (action === "books_import") {', '} else if (action === "books_select") {')),
+                     (FOUNDATION, 'function applyVideos('),
+                     (APP+'work-list.tsx', 'function pickKey('), (APP+'work-list.tsx', 'function bindPick(index: number,'),
+                     (FOUNDATION, 'function mediaExportReceipt('), (FOUNDATION, 'function recoverMediaExport(')),
     'gallery.transfer': (*IMAGE_BINDING, ITEM_INTAKE, (FOUNDATION, 'function applyImages('),
                          (APP+'image-item-sender.ts', 'function createImageItemSender('),
                          (FOUNDATION, 'async function imagePayload('),
@@ -324,6 +345,10 @@ CALLERS = {
                          (APP+'images.tsx', ('<Show when={shareKey()} keyed>{key => (', ')}</Show>'))),
     'media.share': (*IMAGE_BINDING, ITEM_INTAKE, (WEB+'cavetto-image-sharing.ts', 'function createImageShareAdapter('),
                     (FOUNDATION, 'const imageExportPath = id =>'),
+                    (MEDIA_WORKSPACE, 'function MediaFeedback('), (MEDIA_WORKSPACE, 'function RecoveryStatus('),
+                    (MEDIA_CURSOR, 'function publicMediaReceipt('), (MEDIA_CURSOR, 'function receiptText('),
+                    (FOUNDATION, 'function mediaExportReceipt('), (FOUNDATION, 'function rememberMediaExport('),
+                    (FOUNDATION, 'function recoverMediaExport('),
                     (WEB+'cavetto-board-item-intake.js', ('bindHistory({lifetime, current, gesture}) {', '},'))),
     'reader.update': ((FEED_READER, ('const onlineSubscriptions = createMemo<OnlineSubscriptionState>(previous => {',
                                       '});')),
