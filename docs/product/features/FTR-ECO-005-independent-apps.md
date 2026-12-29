@@ -30,6 +30,19 @@ For a confirmed Linux app declaring `notifications`, close the app and choose **
 
 If a confirmed archive is lost or damaged, the manager reports an incomplete list while keeping intact applications available. Choose the original signed file and a separately trusted public key. Only a matching release offers **Repair app**. A different version, changed confirmation, redirected file or damaged record must fail closed. The [local recovery command](../../../crates/cavetto-dev-cli/README.md#恢复损坏的已安装包) uses the same verification and replacement path. A repair must preserve disabled status and the highest version even after an explicit rollback.
 
+## Registry compatibility review
+
+The [Server proposal in PR #162](https://github.com/tims-SP/Cavetto/blob/1b907f782b1ead945151994fafbbfc2261372af6/docs/UNIFIED_SERVER_WEB_EVOLUTION_PLAN.zh-CN.md) describes a shared service for embedded Native and foreground CLI use, with optional Web hosting. Whether it will serve signed application releases remains open. Its versioned service API leaves the release protocol and data migration unspecified.
+
+| Area | Current controlled registry | Decision needed before migration |
+| --- | --- | --- |
+| Identity | The [listener](../../../crates/cavetto-dev-cli/src/registry/server.rs::serve) accepts separate read and publish credentials. A desktop invitation grants read access for one listener. | How would an authenticated session obtain and lose these scopes while the operator and recipient retain independent publisher pins? |
+| Storage | The [store](../../../crates/cavetto-dev-cli/src/registry/store.rs::Store) holds an exclusive lease and rebuilds the catalog from signed packages on startup. | Who owns the release archive, and how would a host switch preserve every digest while leaving installation records, grants and user files with the client? |
+| Publication | The [client](../../../crates/cavetto-registry-client/src/transport.rs::Client) lists releases at `GET /v1/apps` and uses `POST` and `GET` on `/v1/apps/{id}/{version}` to publish and download. | Can existing clients retain these routes, the digest receipt and safe retries after an interrupted upload? How would an incompatible client learn this before writing? |
+| Updates | The manager filters the catalog locally. [Core](../../specs/runtime-and-core.md) owns installation review, trial recovery and the highest selected version. | If the service advertises updates, how will clients refresh stale selections and keep local confirmation, offline launch and downgrade protection? |
+
+The [Linux integration run](../../evidence/rune-linux-2026-12-28/registry/README.md) covered restart, conflicting releases and recovery after directory sync failure. The [manager run](../../evidence/rune-linux-2026-12-28/registry/window-b.json) covered selection, cancellation and retry. Both used loopback. For a proposed migration, compare the same signed releases before and after switching hosts in an isolated copy. Repeat the client workflows after switching back and check the installed version and retained data. Remote deployment and embedding need separate evidence.
+
 ## Acceptance
 
 Follow the [publisher and registry instructions](../../../crates/cavetto-dev-cli/README.md#本机受控分发服务) using distinct publisher, registry and user directories. Exercise a fresh SDK project with [the Linux distribution runner](../../../tools/e2e/run-registry.py). Record the actual package digests, visible state, user input and responses at each transition.
