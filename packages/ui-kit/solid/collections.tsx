@@ -143,6 +143,16 @@ export function Accordion(props: AccordionProps) {
   );
 }
 
+// A previous event in this host batch may have changed or unmounted the row.
+function liveChoice<T>(read: () => T) {
+  let mounted = true;
+  onCleanup(() => { mounted = false; });
+  return () => {
+    flush();
+    return mounted ? read() : undefined;
+  };
+}
+
 /** UI Kit primitive for the `Tabs` component. */
 export function Tabs(props: TabsProps) {
   const [local, setLocal] = createSignal<string>();
@@ -155,20 +165,21 @@ export function Tabs(props: TabsProps) {
     <column id={props.id} gap={6}>
       <row role="tablist" name={props.name} gap={4} flexWrap={true}>
         <For each={items()} keyed={item => item.value}>
-          {item => (
-            <Button role="tab" theme={props.theme} size="sm" disabled={item().disabled}
+          {item => {
+            const current = liveChoice(item);
+            function select() {
+              const tab = current();
+              if (!tab || tab.disabled || active() === tab.value) return;
+              if (props.value === undefined) setLocal(tab.value);
+              props.onValueChange?.(tab.value);
+            }
+            return <Button role="tab" theme={props.theme} size="sm" disabled={item().disabled}
               id={props.id ? `${props.id}-${item().value}` : undefined}
               selected={active() === item().value} variant={active() === item().value ? "default" : "secondary"}
-              onClick={() => {
-                const { value } = item();
-                if (active() === value) return;
-                if (props.value === undefined) setLocal(value);
-                props.onValueChange?.(value);
-              }}
-            >
+              onClick={select}>
               {item().label}
-            </Button>
-          )}
+            </Button>;
+          }}
         </For>
       </row>
       {items().find((it) => it.value === active())?.content}
@@ -190,8 +201,8 @@ export function Select(props: SelectProps) {
     const current = options().find(o => optionValue(o) === value());
     return current !== undefined ? optionLabel(current) : (props.placeholder || "Select…");
   });
-  function choose(option: SelectOption) {
-    if (disabled() || optionDisabled(option)) return;
+  function choose(option: SelectOption | undefined) {
+    if (option === undefined || !open() || disabled() || optionDisabled(option)) return;
     const next = optionValue(option);
     setOpen(false);
     if (props.value === undefined) setLocal(next);
@@ -210,15 +221,16 @@ export function Select(props: SelectProps) {
           </Button>
         }>
         <For each={options()} keyed={optionValue}>
-          {option => (
-            <Button id={props.id ? `${props.id}-option-${optionValue(option())}` : undefined}
+          {option => {
+            const current = liveChoice(option);
+            return <Button id={props.id ? `${props.id}-option-${optionValue(option())}` : undefined}
               role="option" theme={props.theme} name={optionLabel(option())}
               selected={value() === optionValue(option())} disabled={optionDisabled(option())}
               variant={value() === optionValue(option()) ? "default" : "ghost"}
-              onClick={() => choose(option())}>
+              onClick={() => choose(current())}>
               {(value() === optionValue(option()) ? "✓ " : "") + optionLabel(option())}
-            </Button>
-          )}
+            </Button>;
+          }}
         </For>
       </DropdownMenu>
     </column>
@@ -257,13 +269,7 @@ export function Command(props: CommandProps) {
     const row = current();
     return row ? Math.max(0, rows().indexOf(row)) : 0;
   });
-  let mounted = true;
-  onCleanup(() => { mounted = false; });
-  function currentRows() {
-    // A previous action in this host batch may have filtered or closed the list.
-    flush();
-    return mounted ? rows() : undefined;
-  }
+  const currentRows = liveChoice(rows);
   function choose(row: CommandRow) {
     if (currentRows()?.includes(row)) row.item.onSelect?.();
   }

@@ -102,6 +102,65 @@ for (const [change, expected] of [
 }
 console.log("UI_KIT_TOOLBAR_IDENTITY_OK");
 
+// A host double-click targets the same visible node twice before the next tick.
+function doubleClick(view, publicId) {
+  const targetNodeId = view.node(publicId).id;
+  const event = { eventType: "click", phase: "target", publicId, targetNodeId };
+  assert(view.dispatchEvents([{ ...event, sequence: 1 }, { ...event, sequence: 2 }]));
+}
+for (const change of ["local", "accept", "disable", "remove", "retain"]) {
+  const a = { value: "a", label: "Alpha" }, b = { value: "b", label: "Beta" };
+  const calls = [];
+  const view = render("Tabs", {
+    id: "tabs", items: [a, b], value: change === "local" ? undefined : "a",
+    onValueChange(value) {
+      calls.push(value);
+      if (change === "accept") view.queueUpdate({ value });
+      if (change === "disable") view.queueUpdate({ items: [a, { ...b, disabled: true }] });
+      if (change === "remove") view.queueUpdate({ items: [a] });
+      if (change === "retain") view.queueUpdate({ items: [b, a] });
+    },
+  });
+  const target = view.node("tabs-b");
+  doubleClick(view, "tabs-b");
+  // A parent retaining A still gets both requests on the live, reordered B.
+  assert.deepEqual(calls, change === "retain" ? ["b", "b"] : ["b"], change);
+  if (change === "remove") assert.equal(view.node("tabs-b"), undefined);
+  else {
+    assert.equal(view.node("tabs-b"), target);
+    assert.equal(target.attrs.disabled, change === "disable");
+    assert.equal(target.attrs.selected, change === "local" || change === "accept");
+  }
+}
+for (const controlled of [false, true]) {
+  const calls = [];
+  const view = render("Select", {
+    id: "pick", options: ["a", "b"], value: controlled ? "a" : undefined,
+    onValueChange: value => calls.push(["value", value]),
+    onChange: value => calls.push(["change", value]),
+  });
+  view.click("pick-trigger");
+  doubleClick(view, "pick-option-b");
+  assert.deepEqual(calls, [["value", "b"], ["change", "b"]]);
+  assert.equal(view.node("pick-trigger").attrs.expanded, false);
+  view.click("pick-trigger");
+  assert.equal(view.node("pick-option-b").attrs.selected, !controlled);
+  const option = view.node("pick-option-b");
+  view.queueUpdate({ options: [{ value: "b", label: "Beta", disabled: true }, "a"] });
+  view.click("pick-option-b");
+  assert.equal(view.node("pick-option-b"), option);
+  assert.equal(option.attrs.disabled, true);
+  assert.equal(option.attrs.name, "Beta");
+  assert.equal(calls.length, 2, "a disabled row cannot commit after a reorder");
+  view.update({ options: ["a", "b"] });
+  view.queueUpdate({ options: ["a"] });
+  view.click("pick-option-b");
+  assert.equal(calls.length, 2, "the removed option cannot close the menu or commit");
+  view.click("pick-option-a");
+  assert.deepEqual(calls.slice(2), [["value", "a"], ["change", "a"]]);
+}
+console.log("UI_KIT_CHOICE_BATCH_OK");
+
 {
   const calls = [];
   const a = { label: "Alpha", onSelect: () => calls.push("a") };
