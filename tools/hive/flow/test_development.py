@@ -32,6 +32,7 @@ class RegisteredSources(TestCase):
                     self.assertNotIn(path, owners)
                     owners[path] = key
                 self.assertEqual(set(dev.read_source(dev.N, paths)), set(paths))
+                self.assertFalse(set(paths).intersection(path for path, _ in dev.CALLERS.get(key, ())))
         self.assertTrue(keys)
         self.assertFalse(set(dev.CALLERS) - keys)
 

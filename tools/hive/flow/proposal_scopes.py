@@ -280,7 +280,7 @@ CALLERS = {
                   (RUNE+'input/slider.rs', 'pub(super) fn enabled('), SLIDER_PROPS,
                   LIVE_CHOICE, HAS_CONTENT, (UI+'base.tsx', 'function Button('), ('shared/scene.js', 'function activePath(')),
     'ui.choices': ((RUNE+'input/command.rs', 'fn keyboard('), (UI+'base.tsx', 'function Button('),
-                   LIVE_CHOICE, ('shared/scene.js', 'function activePath(')),
+                   ('shared/scene.js', 'function activePath(')),
     'ui.companions': (LIVE_CHOICE, HAS_CONTENT, ('shared/scene.js', 'function activePath('),
                       (UI+'base.tsx', 'function Button(')),
     'ui.navigation': ((RUNE+'input/drag.rs', 'fn attach('), (SCENE+'edit.rs', 'fn same_drag_binding('),
