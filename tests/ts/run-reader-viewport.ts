@@ -106,4 +106,13 @@ await range(0, 4);
 await range(2, 6, "id-5");
 await range(0, 4, "id-0");
 await send("collect", "click", undefined, { action: "collect", id: "id-0" });
+// A still-visible pick takes priority over the previous, unacknowledged page.
+await send("article-later");
+reveal(5);
+await send("article-pick-2", "click", undefined, { action: "read_progress", id: "id-2", page: 0 });
+reveal(2);
+await range(3, 6);
+assert.equal(ops.length, 0, "ignore the superseded page");
+await range(0, 4);
+await send("collect", "click", undefined, { action: "collect", id: "id-2" });
 console.log("Reader title viewport: 12 titles, reverse ranges, filter clear, reopen and bidirectional controls passed (compiled component only)");

@@ -61,6 +61,15 @@ export function open() {
     assert.ok(scene.__cavettoDispatchEvent({ publicId, eventType: "input", value, inputEpoch: ++inputEpoch }));
     check();
   }
+  function filterAndPick(list: string, value: string, index: number, expected: unknown) {
+    const search = list + "-search", pick = list + "-pick-" + index;
+    assert.ok(scene.__cavettoDispatchEvent([
+      { publicId: search, targetNodeId: node(search), phase: "target", sequence: 1,
+        eventType: "input", value, inputEpoch: ++inputEpoch },
+      { publicId: pick, targetNodeId: node(pick), phase: "target", sequence: 2, eventType: "click" },
+    ]));
+    check(expected);
+  }
   function expectPreview(src: string) {
     assert.equal(sources.get(node("image-preview")), src);
   }
@@ -78,5 +87,5 @@ export function open() {
       ([op, , kind, , text]: unknown[]) => op === "create" && kind === "text" && text === name)));
     return name;
   }
-  return { load, queue, node, click, input, search, expectMatches, expectPreview, rendered, pickName };
+  return { load, queue, node, click, input, search, filterAndPick, expectMatches, expectPreview, rendered, pickName };
 }

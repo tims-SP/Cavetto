@@ -240,7 +240,7 @@ CALLERS = {
     'board.intake': (ITEM_INTAKE, *IMAGE_BINDING, (WEB+'site/application.js', 'function boardShareConfirmation('),
                      (FOUNDATION, 'function liveBoardRecipient('), (FOUNDATION, 'function boardItemBlob(')),
     'gallery.selection': ((APP+'work-list.tsx', 'function pickKey('),
-                          (APP+'work-list.tsx', 'function choose(index: number,'),
+                          (APP+'work-list.tsx', 'function bindPick(index: number,'),
                           (WEB+'cavetto-image-sharing.ts', ('if (name === "images_select") {', '}'))),
     'gallery.transfer': (*IMAGE_BINDING, ITEM_INTAKE, (FOUNDATION, 'function applyImages('),
                          (APP+'image-item-sender.ts', 'function createImageItemSender(')),

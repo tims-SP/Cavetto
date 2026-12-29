@@ -1,5 +1,5 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md, docs/product/features/FTR-ECO-003-article-save.md
-import { createEffect, createMemo, createSignal, For, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, flush, For, onCleanup, Show, untrack } from "solid-js";
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { Action, searchKey, theme } from "./app.tsx";
 
@@ -92,13 +92,18 @@ export function WorkList<T>(props: ListProps<T>) {
     const item = props.items[index];
     return item === undefined ? undefined : `pick-${props.itemKey(item)}`;
   }
-  function choose(index: number, key: string) {
-    // Apply pending updates before validating the slot or clearing a manual page.
-    if (props.beforePick?.() === false) return;
-    const item = props.items[index];
-    if (item === undefined || !rows().includes(index) || pickKey(index) !== key) return;
-    setPage(undefined);
-    props.onPick(item, index);
+  function bindPick(index: number, key: string) {
+    let mounted = true;
+    onCleanup(() => { mounted = false; });
+    return () => {
+      // An earlier input in the batch can retire this button or filter its row out.
+      flush();
+      if (!mounted || props.beforePick?.() === false) return;
+      const item = props.items[index];
+      if (item === undefined || !rows().includes(index) || pickKey(index) !== key) return;
+      setPage(undefined);
+      props.onPick(item, index);
+    };
   }
   function Rows() {
     return (
@@ -111,11 +116,12 @@ export function WorkList<T>(props: ListProps<T>) {
                 fontWeight="semibold" color={theme().ink}>{label(index)}</label>
             </row>
           }>
-            {key => (
-              <Action id={props.id + "-pick-" + index} fullWidth quiet onClick={() => choose(index, key)}>
+            {key => {
+              const choose = bindPick(index, key);
+              return <Action id={props.id + "-pick-" + index} fullWidth quiet onClick={choose}>
                 {label(index)}
-              </Action>
-            )}
+              </Action>;
+            }}
           </Show>
         )}
       </For>
@@ -139,7 +145,9 @@ export function WorkList<T>(props: ListProps<T>) {
     let measured = false;
     let previous = untrack(selected);
     createEffect(selected, index => {
-      if (index !== previous && index >= 0 && (index < visible.start || index >= visible.end)) {
+      // A newer selection supersedes a pending page jump even inside the old viewport.
+      if (index !== previous && index >= 0 &&
+          (untrack(requested) !== undefined || index < visible.start || index >= visible.end)) {
         setJump(index);
       }
       previous = index;

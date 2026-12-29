@@ -6,6 +6,19 @@ import { checkImageLabels, checkPagedLabels } from "./foundation-image-labels.js
 
 checkImageLabels();
 
+// A queued filter and the original row click can arrive together.
+for (const [list, excluded, retained] of [
+  ["image", "120", "345"], ["image-collection-list", "Travel", "Winter"],
+] as const) {
+  for (const keep of [false, true]) {
+    const ui = open();
+    ui.load([a, b], a.id);
+    if (list !== "image") ui.click("image-collections");
+    ui.filterAndPick(list, keep ? retained : excluded, 1, keep ? { action: "images_select", id: b.id } : null);
+    ui.click("image-export", { action: "images_export", id: keep ? b.id : a.id });
+  }
+}
+
 // A queued projection may arrive between hit testing and dispatch. An action
 // already in flight has a listener, while a detached numeric target must not.
 {
