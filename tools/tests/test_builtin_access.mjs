@@ -412,6 +412,53 @@ test("Board revoke failure pauses this session until the saved grant is explicit
  assert.ok(!model.projection().revokeFailed);
  assert.equal(model.projection().allowed,false);
 });
+for (const after of ["stopped","replaced"]) {
+ test(`Board can finish a pending revocation after the endpoint is ${after}`,async()=>{
+  const binding="a".repeat(64)+"/"+"b".repeat(64),invoker={};
+  let live=binding,rule={version:1,generation:3,binding},writes=0;
+  const store={
+   async read(){return structuredClone(rule);},
+   async compareAndStore(key,previous,next,limit,guard){
+    assert.equal(key,BOARD_EDIT_ACCESS);assert.deepEqual(previous,rule);
+    assert.ok(guard());
+    if(++writes===1)throw Error("save interrupted");
+    rule=structuredClone(next);
+   }
+  };
+  const create=()=>new BoardEditing(store,()=>live,()=>undefined,actor=>actor===invoker);
+  const model=create();await model.refresh();
+  await assert.rejects(model.change("revoke",invoker),/save interrupted/);
+  live=after==="stopped"?undefined:"c".repeat(64)+"/"+"d".repeat(64);
+  await model.refresh();
+  assert.equal(model.projection().revokeFailed,true);
+  await assert.rejects(model.change("allow",invoker),/unavailable/);
+  await assert.rejects(model.change("revoke",{}),/unavailable/);
+  assert.equal(writes,1);
+  await model.change("revoke",invoker);
+  assert.equal(model.projection().revokeFailed,false);
+  assert.deepEqual(rule,{version:1,generation:4,binding:null});
+  live=binding;
+  const reopened=create();await reopened.refresh();
+  assert.equal(reopened.projection().allowed,false);
+ });
+}
+
+test("a stale Board revoke cannot clear a grant replaced during readback",async()=>{
+ const binding="a".repeat(64)+"/"+"b".repeat(64),invoker={};
+ let rule={version:1,generation:2,binding},writes=0;
+ const model=new BoardEditing({
+  async read(){return structuredClone(rule);},
+  async compareAndStore(){writes++;}
+ },()=>binding,()=>undefined,actor=>actor===invoker);
+ await model.refresh();
+ assert.equal(model.projection().allowed,true);
+ rule={version:1,generation:3,binding};
+ await model.change("revoke",invoker);
+ assert.equal(writes,0);
+ assert.equal(model.projection().revokeFailed,false);
+ assert.equal(model.projection().allowed,false);
+});
+
 test("Board editing resumes after a committed revoke with transient readback failure and a fresh review",async()=>{
  const binding="a".repeat(64)+"/"+"b".repeat(64),invoker={};
  const source={id:"2".repeat(64),entry:{text:"Article"},vm:{},feedRevision:1,board:{version:2,entries:[]}};

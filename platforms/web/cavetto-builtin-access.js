@@ -330,7 +330,7 @@ function edits(raw) {
 export class BoardEditing {
   constructor(library, binding, selection, apps) {
     this.library=library; this.binding=binding; this.selection=selection; this.apps=apps;
-    this.ready=false; this.paused=false; this.offer=undefined; this.review=undefined;
+    this.ready=false; this.paused=null; this.offer=undefined; this.review=undefined;
   }
   async refresh() {
     try {
@@ -346,11 +346,11 @@ export class BoardEditing {
   }
   cancel() {this.review=this.changeRequest=undefined;}
   retire() {this.offer=undefined;}
-  revokeFailed(binding) {return this.paused && Boolean(binding && binding === this.rule?.binding);}
+  revokeFailed() {return !!this.paused && same(this.paused,this.rule);}
   projection(invoker = this.review?.invoker) {
     const binding=this.binding();
     const granted=Boolean(binding && binding === this.rule?.binding);
-    const revokeFailed=this.revokeFailed(binding);
+    const revokeFailed=this.revokeFailed();
     return {capability:"board_edit",version:1,caller:"staging-board",provider:"staging-board",
       available:this.ready && Boolean(binding) && !revokeFailed,
       allowed:this.ready && granted && !this.paused, revokeFailed,
@@ -358,19 +358,20 @@ export class BoardEditing {
         this.review.binding === binding && same(this.review.raw,this.raw))};
   }
   async change(operation, invoker) {
-    const binding=this.binding(), revoke=operation === "revoke";
-    // A stale grant request must not supersede the retry that is retiring this grant.
-    const permitted=()=>revoke || !this.revokeFailed(binding);
-    if (!binding || !this.apps(invoker) || !["allow","confirm","revoke"].includes(operation) || !permitted()) throw Error("Editing access is unavailable");
+    const binding=this.binding(), revoke=operation === "revoke", previous=this.rule;
+    // A revoke targets the displayed rule even when its endpoint is no longer live.
+    const permitted=()=>revoke || !this.revokeFailed();
+    if (!(revoke ? previous?.binding : binding) || !this.apps(invoker) ||
+        !["allow","confirm","revoke"].includes(operation) || !permitted()) throw Error("Editing access is unavailable");
     const review=this.review, request={};
     this.review=undefined;
     this.changeRequest=request;
-    const current=()=>this.changeRequest === request && this.apps(invoker) && this.binding() === binding;
+    const current=()=>this.changeRequest === request && this.apps(invoker) && (revoke || this.binding() === binding);
     const scope=()=>current() && permitted();
-    if (revoke) {this.retire();this.paused=true;}
+    if (revoke) {this.retire();this.paused=previous;}
     await this.refresh();
     if (!this.ready || !scope()) throw Error("Editing access is unavailable");
-    if (revoke && this.rule.binding !== binding) return;
+    if (revoke && !same(previous,this.rule)) return;
     if (operation === "allow") {
       this.review={binding,invoker,raw:this.raw};
       return;
@@ -383,7 +384,7 @@ export class BoardEditing {
     // Do not reopen an older grant while the committed generation is being read back.
     await this.refresh();
     // A new, explicitly confirmed grant can itself match the paused binding.
-    if (current() && this.ready && same(this.rule,next)) this.paused=false;
+    if (current() && this.ready && same(this.rule,next)) this.paused=null;
   }
   valid(offer) {
     if (!offer || !this.ready || this.paused || this.rule.binding !== this.binding() ||
