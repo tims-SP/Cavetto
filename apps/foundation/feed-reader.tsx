@@ -275,6 +275,10 @@ function OnlineSubscriptionPanel(props: {
                 }}>Close saved articles</Action>
             </row>
             <label id="reader-online-article-title" width="full" fontWeight="bold">{current().article.title}</label>
+            <label id="reader-online-reading-position" color={theme().muted} fontSize={13}>
+              {"Article " + (current().index + 1) + " of " + current().source.articles.length +
+                " · Page " + (current().page + 1) + " of " + Math.max(1, current().article.pages.length)}
+            </label>
             <PassageSearch prefix="reader-online-" name="Search saved article text" articles={current().source.articles}
               index={current().index} page={current().page} select={(index, page) => move(binding, index, page)}
               open={searching()} onOpenChange={setSearching} disabled={false} />
@@ -290,6 +294,13 @@ function OnlineSubscriptionPanel(props: {
                 onClick={() => move(binding, current().index, current().page - 1)}>Back a page</Action>
               <Action id="reader-online-next-page" compact disabled={current().page + 1 >= current().article.pages.length}
                 onClick={() => move(binding, current().index, current().page + 1)}>Next page</Action>
+              <Show when={current().article.pages.length > 1 && current().article.id} keyed>{id => (
+                <ReadingJump id="reader-online-jump" unit="Page" count={current().article.pages.length}
+                  position={current().page} onJump={page => {
+                    const entry = saved();
+                    if (entry?.article.id === id) move(binding, entry.index, page);
+                  }} />
+              )}</Show>
             </row>
           </column>
         )}</Show>;
