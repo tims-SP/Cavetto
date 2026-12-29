@@ -430,9 +430,13 @@ fn context_action(view: &RuneView, node: &SceneNode, mut el: El) -> El {
     // capture or choosing a target on Rune's behalf.
     let masked = crate::renderer::rounded_clips(view, id).next().is_some();
     if masked {
+        let origin = scene.clone();
         el = el.on_any_press(move |view: &mut RuneView, button, p, tx| {
             tx.live_only();
-            if button != rune::PointerButton::Secondary {
+            if button != rune::PointerButton::Secondary
+                || view.generation != generation
+                || !view.scene.same_snapshot(&origin)
+            {
                 return;
             }
             view.inputs.secondary_starts.remove(&id);

@@ -87,6 +87,10 @@ impl Field {
 
 impl InputState {
     pub(super) fn sync_fields(&mut self, scene: &Scene) {
+        let mut next_binding = || {
+            self.next_binding += 1;
+            self.next_binding
+        };
         self.fields.retain(|id, field| {
             let Some(node) = scene.node(*id) else {
                 return false;
@@ -97,15 +101,19 @@ impl InputState {
             let Some(old) = self.scene.node(*id) else {
                 return false;
             };
+            // Rune's retained callbacks carry the previous edit policy. Keep
+            // the editor for selection and undo, but retire those callbacks.
+            if enabled(old) != enabled(node) || read_only(old) != read_only(node) {
+                field.binding = next_binding();
+            }
             field.reconcile(node, old);
             true
         });
         for node in scene.nodes().values() {
             if node.kind == "element" && matches!(node.name.as_str(), "input" | "textarea") {
-                self.fields.entry(node.id).or_insert_with(|| {
-                    self.next_binding += 1;
-                    Field::mount(node, self.next_binding)
-                });
+                self.fields
+                    .entry(node.id)
+                    .or_insert_with(|| Field::mount(node, next_binding()));
             }
         }
     }

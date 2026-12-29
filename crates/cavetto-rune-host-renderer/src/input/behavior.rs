@@ -79,6 +79,12 @@ fn key(rt: &mut Runtime<RuneView>, key: Key) {
     rt.frame(1. / 60.);
 }
 
+// Change the published Scene while Rune still holds the last frame's callbacks.
+fn publish_before_rebuild(view: &mut RuneView, op: serde_json::Value) {
+    view.shared.0.lock().scene.apply_batch(&[op]).unwrap();
+    assert!(view.refresh(false));
+}
+
 #[test]
 fn rune_keyboard_and_ime_reach_scene_listeners() {
     let (mut rt, sink) = runtime();
@@ -551,6 +557,51 @@ fn composed_menu_anchors_and_restores_focus_inside_the_requesting_application() 
         show(&mut rt, &app, 3);
         assert_eq!(rt.state.inputs.focused, Some(prefix | 2));
     }
+}
+
+#[test]
+fn retained_editor_callbacks_expire_on_permission_changes() {
+    for (kind, attr, blocked, restore) in [
+        ("input", "readOnly", true, false),
+        ("textarea", "readonly", true, true),
+        ("input", "disabled", true, true),
+        ("textarea", "focusable", false, true),
+    ] {
+        let (mut rt, sink) = runtime_with_entry(kind);
+        key(&mut rt, Key::Tab);
+        rt.paste("draft");
+        rt.frame(0.);
+        sink.0.lock().clear();
+        let field = rt.state.inputs.fields.get_mut(&2).unwrap();
+        field.edit.set_selection(1, 3);
+        let epoch = field.epoch;
+        assert!(field.pending);
+
+        // Restoring write access must not revive the old callback.
+        rt.paste("stale");
+        publish_before_rebuild(&mut rt.state, json!(["attr", 2, attr, blocked]));
+        if restore {
+            publish_before_rebuild(&mut rt.state, json!(["attr", 2, attr, !blocked]));
+        }
+        rt.frame(0.);
+        let field = &rt.state.inputs.fields[&2];
+        assert_eq!(field.edit.text, "draft", "{attr}");
+        assert_eq!((field.edit.anchor, field.edit.focus), (1, 3), "{attr}");
+        assert_eq!(field.epoch, epoch, "{attr}");
+        assert!(field.pending);
+        assert!(sink.0.lock().is_empty(), "{attr}");
+    }
+}
+
+#[test]
+fn queued_edit_survives_an_unrelated_scene_update() {
+    let (mut rt, sink) = runtime();
+    key(&mut rt, Key::Tab);
+    rt.paste("still writable");
+    publish_before_rebuild(&mut rt.state, json!(["attr", 3, "label", "Renamed"]));
+    rt.frame(0.);
+    assert_eq!(rt.state.inputs.fields[&2].edit.text, "still writable");
+    assert_eq!(sink.0.lock().len(), 1);
 }
 
 #[test]

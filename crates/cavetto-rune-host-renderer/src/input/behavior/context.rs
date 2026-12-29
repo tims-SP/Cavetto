@@ -1,5 +1,5 @@
 //! The host's secondary gesture handling must never synthesize an activation.
-use super::{key, node_key, runtime, Events, RuneView, Runtime};
+use super::{key, node_key, publish_before_rebuild, runtime, Events, RuneView, Runtime};
 use rune::{Key, KeyEvent, Mods, TouchPhase};
 use serde_json::{json, Value};
 
@@ -164,11 +164,9 @@ fn a_cancelled_secondary_press_must_not_retarget_the_next_generation() {
     assert_menu(&sink, 3);
 }
 
-#[test]
-fn context_pointer_respects_a_translated_rounded_clip_but_keyboard_keeps_its_anchor() {
-    let (mut rt, sink) = runtime();
+fn rounded_menu(rt: &mut Runtime<RuneView>) -> (f32, f32) {
     change(
-        &mut rt,
+        rt,
         &[
             json!(["create", 4, "element", "panel", ""]),
             json!(["attr", 4, "width", 100]),
@@ -181,7 +179,38 @@ fn context_pointer_respects_a_translated_rounded_clip_but_keyboard_keeps_its_anc
             json!(["event", 3, "contextmenu", true]),
         ],
     );
-    let (x, y) = rt.find(&node_key(1, 3)).unwrap();
+    rt.find(&node_key(1, 3)).unwrap()
+}
+
+#[test]
+fn stale_secondary_down_cannot_add_or_clear_current_press_origins() {
+    let (mut rt, sink) = runtime();
+    let (x, y) = rounded_menu(&mut rt);
+    rt.secondary_down(x, y);
+    // The old Rune tree still has a masked button. The new scene no longer
+    // has a mask, so consulting its geometry would accept the old down.
+    publish_before_rebuild(&mut rt.state, json!(["attr", 4, "clip", false]));
+    rt.frame(0.);
+    assert!(rt.state.inputs.secondary_starts.is_empty());
+    assert!(sink.0.lock().is_empty());
+
+    let (mut rt, sink) = runtime();
+    let (x, y) = rounded_menu(&mut rt);
+    // Global observers also see presses outside the button. An old one
+    // must not remove the next generation's valid origin at the same id.
+    rt.secondary_down(x + 80., y);
+    rt.state.shared.0.lock().generation = 2;
+    assert!(rt.state.refresh(false));
+    rt.state.inputs.secondary_starts.insert(3);
+    rt.frame(0.);
+    assert!(rt.state.inputs.secondary_starts.contains(&3));
+    assert!(sink.0.lock().is_empty());
+}
+
+#[test]
+fn context_pointer_respects_a_translated_rounded_clip_but_keyboard_keeps_its_anchor() {
+    let (mut rt, sink) = runtime();
+    let (x, y) = rounded_menu(&mut rt);
     // One point inside the rectangular bounds, outside the painted radius.
     let corner = (x - 49., y - 15.);
     for start in [corner, (x, y)] {
