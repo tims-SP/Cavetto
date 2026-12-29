@@ -175,11 +175,17 @@ await save(first);
 let claims = 0;
 scope.remote = {
   project(candidate, receipt, busy) {
-    return candidate && !busy ? {remoteOffer:{id:"prior", label:"Site folder"}} : {};
+    if (busy) return {};
+    const destination = {id:"prior", label:"Site folder"};
+    if (candidate) return {remoteOffer:destination};
+    return receipt?.status === "unknown" ? {remoteCheck:destination} : {};
   },
   claim() { claims++; return null; },
 };
 assert.equal((await scope.providerPayload(3)).remoteOffer.id, "prior");
+scope.picker = null;
+scope.receipt = {status:"unknown"};
+assert.equal((await scope.providerPayload(3)).remoteCheck.id, "prior");
 const excerpt = {id:"excerpt:" + last, title:"Passage", sourceRecord:{kind:"excerpt"}};
 scope.picker = excerpt;
 const localOnly = await scope.providerPayload(3);
@@ -191,6 +197,7 @@ assert.equal(claims, 0);
 assert.equal(scope.picker, excerpt);
 assert.equal(scope.task, null);
 scope.remote = null;
+scope.receipt = null;
 
 await save(first);
 const expired = scope.picker.sourceLease;
