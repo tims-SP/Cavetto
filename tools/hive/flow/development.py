@@ -1,4 +1,5 @@
 """Production-only batches. Existing receipts, leases and independent gates still apply."""
+import ast
 import io
 import json
 import re
@@ -217,6 +218,20 @@ def excerpt(text, anchor):
     if not anchor:
         return text
     lines = text.splitlines(keepends=True)
+    if isinstance(anchor, str) and anchor.startswith('def '):
+        # Include just the named module-level definition, without importing a
+        # build script or mistaking text inside a string for another function.
+        try:
+            body = ast.parse(text).body
+        except (SyntaxError, ValueError, RecursionError):
+            return ''
+        matches = [node for node in body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                   and anchor == f'def {node.name}(']
+        if len(matches) != 1:
+            return ''
+        node = matches[0]
+        start = node.decorator_list[0] if node.decorator_list else node
+        return ''.join(lines[start.lineno - 1:node.end_lineno])
     if isinstance(anchor, tuple):
         opening, closing = anchor
         hits = [i for i, line in enumerate(lines) if line.strip() == opening]

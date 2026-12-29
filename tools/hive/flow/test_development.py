@@ -298,6 +298,16 @@ CALLERS = {'list': (*SOURCES,)}
         (self.repo/'app/current.ts').write_text('const current = 2;')
         self.assertEqual(cases(changed, update(source)), {'list','keep'})
 
+    def test_python_caller_is_one_complete_definition_without_importing_the_module(self):
+        anchor = 'def bundle('
+        body = '@check\ndef bundle(\n    path,\n):\n    return path.with_suffix(".json")\n'
+        adjacent = 'class Other:\n    def bundle(self): pass\n'
+        module = 'raise RuntimeError()\nlabel = "def bundle("\n' + body + adjacent
+        self.assertEqual(dev.excerpt(module, anchor), body)
+        self.assertEqual(dev.excerpt(module + 'async def bundle(): pass\n', anchor), '')
+        self.assertEqual(dev.excerpt(adjacent, anchor), '')
+        self.assertEqual(dev.excerpt(module + 'def missing(', anchor), '')
+
     def test_markup_caller_requires_the_full_aligned_block_and_tracks_only_its_body(self):
         path = 'app/other.ts'
         marks = ('<Show when={choice()} keyed>', '</Show>')
