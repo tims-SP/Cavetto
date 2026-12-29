@@ -39,11 +39,18 @@ TRIPLES = {"windows": {"x86_64": "x86_64-pc-windows-msvc"},
 
 def release_assets(verified_bundle):
     """Read only the exact Foundation slots from bundled.rs, including the alternate skin."""
-    assets = [ROOT / "apps/foundation/welcome.xml"]
+    scripts = {role: ROOT / "dist" / (role + ".js") for role in ROLES}
+    paths = [ROOT / "apps/foundation/welcome.xml"]
+    for script in scripts.values():
+        paths.extend((script, script.with_suffix(".js.manifest.json")))
+    if any(p.resolve() != p or not p.is_file() or not p.stat().st_size for p in paths):
+        raise ValueError("Missing or redirected desktop resources")
+    assets = {p: build_media.digest(p) for p in paths}
     modules = {}
-    for role in ROLES:
-        script = ROOT / "dist" / (role + ".js")
+    for role, script in scripts.items():
         manifest, info = verified_bundle(script)
+        if manifest != script.with_suffix(".js.manifest.json") or info["artifact_digest"] != assets[script]:
+            raise ValueError(f"Changed desktop release for {role}")
         expected = {"framework": role, "artifact_id": role + ":release", "build_profile": "release",
                     "artifact_format": "source_js", "sourcemap_file": None}
         if any(info.get(k) != v for k, v in expected.items()):
@@ -62,10 +69,9 @@ def release_assets(verified_bundle):
                 raise ValueError(f"Stale desktop module {name}")
         if f"apps/foundation/{role}.tsx" not in seen:
             raise ValueError(f"Missing entry for {role}")
-        assets.extend((script, manifest))
-    if any(p.resolve() != p or not p.is_file() or not p.stat().st_size for p in assets):
-        raise ValueError("Missing or redirected desktop resources")
-    return {p: build_media.digest(p) for p in assets}
+    if any(p.resolve() != p or build_media.digest(p) != digest for p, digest in assets.items()):
+        raise ValueError("Changed desktop release inputs")
+    return assets
 
 
 def check_embedded(exe, assets):
@@ -353,6 +359,15 @@ def output_lock(out, purpose="output"):
         yield
 
 
+def publish_file(source, destination):
+    # Windows rename fails on collision. On POSIX publish a complete file
+    # exclusively, leaving its staging name for TemporaryDirectory to remove.
+    if os.name == "nt":
+        source.rename(destination)
+    else:
+        os.link(source, destination)
+
+
 def package(system, out, verified_bundle, universal=False, signed_from=None, signer=None):
     if (signed_from is None) != (signer is None):
         raise ValueError("Signed packaging requires both a source and an independent publisher identity")
@@ -416,9 +431,10 @@ def package(system, out, verified_bundle, universal=False, signed_from=None, sig
             if out.is_symlink() or any(out.iterdir()):
                 raise ValueError("Desktop output directory changed")
             staged = archive.lstat()
-            delivered = archive.rename(out / archive.name)
+            delivered = out / archive.name
+            publish_file(archive, delivered)
             try:
-                (result / "SHA256SUMS").rename(out / "SHA256SUMS")
+                publish_file(result / "SHA256SUMS", out / "SHA256SUMS")
             except OSError as error:
                 # Leave an unexpectedly replaced or changed file alone.
                 try:

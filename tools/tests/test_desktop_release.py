@@ -216,6 +216,20 @@ class DesktopBuildTest(unittest.TestCase):
                 image.write_bytes(invalid)
                 with self.assertRaises(ValueError):
                     desktop.check_embedded(image, assets)
+            for raced in (asset, asset.with_name("shell.js.manifest.json")):
+                with self.subTest(replaced=raced.name):
+                    original = raced.read_bytes()
+
+                    def replaced_after_verification(path):
+                        result = verified_bundle(path)
+                        raced.write_bytes(original + b" ")
+                        return result
+
+                    try:
+                        with self.assertRaisesRegex(ValueError, "Changed desktop release"):
+                            desktop.release_assets(replaced_after_verification)
+                    finally:
+                        raced.write_bytes(original)
             entry.write_bytes(b"edited")
             with self.assertRaisesRegex(ValueError, "Stale"):
                 desktop.release_assets(verified_bundle)
@@ -404,7 +418,7 @@ class DesktopBuildTest(unittest.TestCase):
         manifest = self.root / "crates/cavetto-dev-host/Cargo.toml"
         manifest.parent.mkdir(parents=True)
         manifest.write_text(f'[package]\nversion = "{version}"\n', encoding="utf-8")
-        rename = Path.rename
+        publish = desktop.publish_file
         for system, arch, header, extension in (
                 ("windows", "x86_64", pe(), "zip"),
                 ("macos", "arm64", macho(0x0100000C), "tar.gz")):
@@ -422,7 +436,7 @@ class DesktopBuildTest(unittest.TestCase):
                 def fail_output_move(source, destination):
                     if destination == sums:
                         raise OSError("injected desktop output move failure")
-                    return rename(source, destination)
+                    return publish(source, destination)
 
                 def replace_archive_then_fail(source, destination):
                     if destination == sums:
@@ -439,7 +453,7 @@ class DesktopBuildTest(unittest.TestCase):
                       patch.object(desktop, "release_assets", return_value={}),
                       patch.object(desktop, "build", return_value=input_binary),
                       patch.object(desktop, "inspect_launch")):
-                    with patch.object(Path, "rename", fail_output_move):
+                    with patch.object(desktop, "publish_file", fail_output_move):
                         with self.assertRaisesRegex(OSError, "injected desktop output move failure"):
                             desktop.package(system, out, None)
                     self.assertEqual(list(out.iterdir()), [])
@@ -448,7 +462,7 @@ class DesktopBuildTest(unittest.TestCase):
                     self.assertRegex(sidecar.name, r"^\.cavetto-desktop-[0-9a-f]+-[0-9a-f]+\.lock$")
                     self.assertEqual(sidecar.stat().st_size, 0)
                     self.assertTrue(os.path.samestat(out.stat(), original_output))
-                    with patch.object(Path, "rename", replace_archive_then_fail):
+                    with patch.object(desktop, "publish_file", replace_archive_then_fail):
                         with self.assertRaisesRegex(OSError, "injected desktop output move failure"):
                             desktop.package(system, out, None)
                     self.assertEqual(archive.read_bytes(), b"another writer's archive")
@@ -463,7 +477,7 @@ class DesktopBuildTest(unittest.TestCase):
                             os.utime(archive, ns=(before.st_atime_ns, before.st_mtime_ns))
                         return fail_output_move(source, destination)
 
-                    with patch.object(Path, "rename", overwrite_then_fail):
+                    with patch.object(desktop, "publish_file", overwrite_then_fail):
                         with self.assertRaisesRegex(OSError, "injected desktop output move failure"):
                             desktop.package(system, out, None)
                     self.assertEqual(archive.read_bytes()[:4], b"edit")
@@ -478,7 +492,7 @@ class DesktopBuildTest(unittest.TestCase):
                                 raise PermissionError("rollback denied")
                             return original(path, *args, **kwargs)
 
-                        with (self.subTest(cleanup=action), patch.object(Path, "rename", fail_output_move),
+                        with (self.subTest(cleanup=action), patch.object(desktop, "publish_file", fail_output_move),
                               patch.object(Path, action, deny_cleanup)):
                             with self.assertRaisesRegex(OSError, "injected desktop output move failure") as error:
                                 desktop.package(system, out, None)
@@ -487,11 +501,27 @@ class DesktopBuildTest(unittest.TestCase):
                         self.assertFalse(sums.exists())
                         archive.unlink()
 
+                    for raced in (archive, sums):
+                        def competing_writer(source, destination):
+                            if destination == raced:
+                                raced.write_bytes(b"new output from another process")
+                            return publish(source, destination)
+
+                        with self.subTest(conflict=raced.name), patch.object(desktop, "publish_file", competing_writer):
+                            try:
+                                with self.assertRaises(FileExistsError):
+                                    desktop.package(system, out, None)
+                                self.assertEqual(list(out.iterdir()), [raced])
+                                self.assertEqual(raced.read_bytes(), b"new output from another process")
+                            finally:
+                                archive.unlink(missing_ok=True)
+                                sums.unlink(missing_ok=True)
+
                     reached_move, allow_move = Event(), Event()
 
                     def hold_failing_writer(source, destination):
                         if not current_thread().name.startswith("desktop-owner"):
-                            return rename(source, destination)
+                            return publish(source, destination)
                         if destination == archive:
                             reached_move.set()
                             if not allow_move.wait(10):
@@ -499,7 +529,7 @@ class DesktopBuildTest(unittest.TestCase):
                         return fail_output_move(source, destination)
 
                     alias = self.root / "crates" / ".." / system
-                    with (patch.object(Path, "rename", hold_failing_writer),
+                    with (patch.object(desktop, "publish_file", hold_failing_writer),
                           ThreadPoolExecutor(1, thread_name_prefix="desktop-owner") as worker):
                         owner = worker.submit(desktop.package, system, out, None)
                         try:
