@@ -494,6 +494,27 @@ async function verifyVideo() {
   const a = { id: "a", name: "a.mp4", title: "A" };
   const b = { id: "b", name: "b.mp4", title: "B" };
   const state = { available, position: 0, playing: false, playback: "local", subtitle_capable: true, subtitle_files: ["a.srt", "b.vtt"] };
+  // Playhead ticks clone the list. A host switch can then replace the
+  // highlighted video without changing its index in the playlist.
+  const paged = open("video");
+  const clips = Array.from({length: 7}, (_, index) => ({
+    id: String(index), name: "clip-" + index + ".mp4", title: "Clip " + index,
+  }));
+  await paged.load({ ...state, playlist: clips, current: "0" });
+  await paged.click("video-later");
+  const fifth = paged.handle("video-pick-5");
+  await paged.load({ ...state, playlist: structuredClone(clips), current: "0", position: 1 });
+  await paged.click("video-pick-5", null, fifth);
+  paged.rendered("In playlist · clip-5.mp4");
+  await paged.click("video-earlier");
+  await paged.load({ ...state, playlist: clips.toSpliced(5, 1, b), current: b.id });
+  paged.handle("video-selected");
+  await paged.click("video-earlier");
+  await paged.click("video-next");
+  await paged.click("video-prev");
+  paged.handle("video-selected");
+  paged.clean();
+
   const active = open("video");
   await active.load({ ...state, playlist: [a], current: a.id, surface: true, caption: "字幕", playing: true });
   active.checkTransportLayout();

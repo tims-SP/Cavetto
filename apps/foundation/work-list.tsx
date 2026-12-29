@@ -47,7 +47,8 @@ export function FilterSummary(props: { id: string; count: number; onClear: () =>
 // never open, remove, pause or replace the item in the adjacent workspace.
 export function WorkList<T>(props: ListProps<T>) {
   const [query, setQuery] = createSignal("");
-  const [page, setPage] = createSignal<{ offset: number; selected: number }>();
+  type Selection = { index: number; key: string | undefined };
+  const [page, setPage] = createSignal<{ offset: number; owner: Selection }>();
   const matches = createMemo(() => {
     const target = searchKey(query().trim());
     const indices: number[] = [];
@@ -62,10 +63,18 @@ export function WorkList<T>(props: ListProps<T>) {
     return indices;
   });
   const selected = () => props.selected === undefined ? -1 : props.items.indexOf(props.selected);
+  // Host updates may clone every row or replace one without moving its index.
+  // Keep a manual page only for an uninterrupted selection of the same row.
+  const selection = createMemo<Selection>(previous => {
+    const index = selected();
+    const item = props.items[index];
+    const key = item === undefined ? undefined : props.itemKey?.(item);
+    return previous?.index === index && previous.key === key ? previous : { index, key };
+  });
   const last = () => Math.max(0, Math.ceil(matches().length / PAGE_SIZE) - 1);
   const offset = createMemo(() => {
     const manual = page();
-    if (manual && manual.selected === selected()) return Math.min(last(), manual.offset);
+    if (manual && manual.owner === selection()) return Math.min(last(), manual.offset);
     return Math.max(0, Math.floor(matches().indexOf(selected()) / PAGE_SIZE));
   });
   const scrolling = () => !!props.viewport && !query().trim() && last() > 0;
@@ -76,7 +85,7 @@ export function WorkList<T>(props: ListProps<T>) {
     setQuery(value);
   }
   function turn(delta: number) {
-    setPage({ offset: Math.max(0, Math.min(last(), offset() + delta)), selected: selected() });
+    setPage({ offset: Math.max(0, Math.min(last(), offset() + delta)), owner: selection() });
   }
   function label(index: number) {
     const item = props.items[index];
