@@ -232,7 +232,7 @@ class Registry:
             return [r[0] for r in rows if (not local_only or json.loads(r[1])['mode'] in ('test','acceptance','manager'))
                     and not requirements(c,r[0])]
 
-def declare(plan, *, prepare_master=False):
+def declare(plan, *, prepare_master=False, coverage=None):
     if prepare_master and plan.mode!='develop':raise Halt('master preparation requires development')
     scoped(plan)
     with exclusive('definition-'+plan.name):
@@ -244,7 +244,7 @@ def declare(plan, *, prepare_master=False):
                 raise Halt('choose a fresh batch name')
             if prepare_master:
                 from development import prepare_master as check_master
-                check_master(plan)
+                check_master(plan, coverage=coverage)
                 # Do not publish a plan if the checkout or its contract changed during the audit.
                 scoped(plan)
         return reg.put(plan,adopt=plan.mode=='focus')

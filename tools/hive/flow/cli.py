@@ -288,11 +288,12 @@ def main(args=None):
             from development import plan
             p=plan(a.name,git(N,'rev-parse','HEAD'),a.topic,since=a.since,cases=a.case)
             if a.prepare_master:
-                declare(p,prepare_master=True)
+                coverage={}
+                declare(p,prepare_master=True,coverage=coverage)
             else:
                 declare(p)
             result=dict(queued=[p.name],revision=p.revision,topics=p.topics,waiting=Registry().blocked())
-            if a.prepare_master:result['master_prepared']=True
+            if a.prepare_master:result.update(master_prepared=True,context=coverage)
             if p.since is not None:result['since']=p.since
             if p.cases:result['cases']=p.cases
             display(result)

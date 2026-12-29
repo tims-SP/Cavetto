@@ -85,7 +85,9 @@ class ImplementationTests(TestCase):
         self.git('add', 'docs')
         self.git('commit', '-qm', 'link current behavior')
         rev = self.git('rev-parse', 'HEAD')
-        job = dev.context(dev.plan('linked', rev, []))['list']
+        report = {}
+        job = dev.context(dev.plan('linked', rev, []), coverage=report)['list']
+        self.assertEqual((report['list']['spec_lines'], report['list']['spec_included']), (2, 2))
         body = dev.prompt(job)
         self.assertEqual(body.count(rule), 1)
         self.assertIn('直接引用', body)
@@ -102,7 +104,8 @@ class ImplementationTests(TestCase):
         self.assertIn('直接引用', dev.linked_contracts(rev, groups)['list'][1])
         self.git('commit', '-qam', 'large linked specification')
         full = dev.plan('overflow', self.git('rev-parse', 'HEAD'), [])
-        fallback = dev.context(full)['list']
+        fallback = dev.context(full, coverage=report)['list']
+        self.assertEqual((report['list']['spec_lines'], report['list']['spec_included']), (2, 0))
         self.assertNotIn(rule, dev.prompt(fallback))
         self.assertEqual(fallback[-1], self.sources)
 
@@ -159,9 +162,22 @@ class ImplementationTests(TestCase):
         self.git('commit', '-qm', 'optional neighbors')
         rev = self.git('rev-parse', 'HEAD')
         refs = [('big', ''), ('ambiguous', 'fn read('), ('incomplete', 'fn read('),
-                ('link', ''), ('removed', ''), ('small', '')]
+                ('link', ''), ('removed', ''), ('app/list.ts', ''), ('small', '')]
         with patch.object(dev, 'CALLERS', {'list': refs}):
-            job = dev.context(dev.plan('references', rev, []))['list']
+            batch = dev.plan('references', rev, [])
+            report = {}
+            job = dev.context(batch, coverage=report)['list']
+            self.assertEqual(job, dev.context(batch)['list'])
+            row = report['list']
+            prompt = f"{dev.CONTRACT}\n基线 {batch.base} 候选 {rev}\n{dev.prompt(job)}"
+            self.assertEqual(row['bytes_left'], 36000 - len(prompt.encode()))
+            self.assertEqual((row['files'], row['callers'], row['callers_included']), (2, 7, 1))
+            self.assertGreater(row['skipped'][0]['extra_bytes'], 0)
+            self.assertEqual([(e['position'], e['path'], e['reason']) for e in row['skipped']],
+                             [(i, refs[i-1][0], reason) for i, reason in
+                              enumerate(['budget'] + 4*['unavailable'] + ['editable'], 1)])
+            self.assertNotIn('neighbor_data', json.dumps(report))
+            self.assertNotIn('fn read(', json.dumps(report))
             self.assertEqual(job[2].count('neighbor_data'), 1)
             self.assertNotIn('fn read(', job[2])
             self.assertNotIn('x' * 100, job[2])
@@ -611,7 +627,11 @@ CALLERS = {'list': (*SOURCES,)}
             with self.assertRaisesRegex(Halt, 'requires queue --develop'):
                 cli.main(['queue', 'early', '--prepare-master'])
             cli.main(['queue', 'early', '--develop', '--prepare-master'])
-            self.assertTrue(json.loads(output.getvalue())['master_prepared'])
+            result = json.loads(output.getvalue())
+            self.assertTrue(result['master_prepared'])
+            self.assertEqual(set(result['context']), {'list'})
+            self.assertEqual(result['context']['list']['files'], len(self.sources))
+            self.assertGreater(result['context']['list']['bytes_left'], 0)
             self.assertEqual(check.call_count, 1)
             self.assertEqual(check.call_args.args[0][1], 'early-master')
             self.assertEqual(check.call_args.kwargs['out'], 2)
