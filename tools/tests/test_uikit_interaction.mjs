@@ -124,6 +124,23 @@ console.log("UI_KIT_TOOLBAR_IDENTITY_OK");
   assert.equal(tab.attrs.name, "history");
 }
 
+{
+  const first = { value: "a", label: 0 };
+  const second = { value: "b", label: " 0 " };
+  const third = { value: "c", name: "0", label: "Custom" };
+  const literal = { value: "d", label: "0, 1 of 4" };
+  const view = render("Tabs", { id: "group", items: [first, second, third, literal] });
+  const tab = view.node("group-a");
+  const names = (...keys) => keys.map(key => view.node("group-" + key).attrs.name);
+  assert.deepEqual(names("a", "b", "c", "d"), ["Option 0, 1 of 4", "0, 2 of 4", "0, 3 of 4", "0, 1 of 4"]);
+  view.update({ items: [second, first] });
+  assert.equal(view.node("group-a"), tab);
+  assert.equal(tab.attrs.selected, true);
+  assert.deepEqual(names("b", "a"), ["0, 1 of 2", "0, 2 of 2"]);
+  view.update({ items: [second] });
+  assert.deepEqual(names("b"), [" 0 "]);
+}
+
 // A host double-click targets the same visible node twice before the next tick.
 function doubleClick(view, publicId) {
   const targetNodeId = view.node(publicId).id;

@@ -153,6 +153,24 @@ export function Tabs(props: TabsProps) {
   // The JSX getter can create live panel nodes. Evaluate it under this
   // component's owner, once per options change, never inside a click callback.
   const items = createMemo(() => props.items ?? []);
+  // Read each label once for both rendering and the accessible name.
+  // Rich labels can create live nodes and need their own reactive owner.
+  const labels = mapArray(items, item => createMemo(() => item.label));
+  const names = createMemo(() => {
+    const list = items();
+    const text = labels();
+    const raw = list.map((item, index) => {
+      if (item.name?.trim()) return item.name;
+      const label = text[index]!();
+      if (typeof label === "number") return String(label);
+      if (label != null && typeof label !== "string") return undefined;
+      return choiceName(label ?? "", item.value, index, list.length);
+    });
+    const { seen, duplicates } = repeatedLabels(raw, name => name ?? "");
+    return raw.map((name, index) => name !== undefined && duplicates.has(name.trim())
+      ? positionedName(name.trim(), index, list.length, seen)
+      : name);
+  });
   const [local, setLocal] = createSignal<string | undefined>(previous => {
     if (props.value !== undefined) return undefined;
     const options = items();
@@ -166,26 +184,17 @@ export function Tabs(props: TabsProps) {
         <For each={items()} keyed={item => item.value}>
           {(item, index) => {
             const current = liveChoice(item);
-            const label = createMemo(() => item().label);
-            function tabName() {
-              const name = item().name;
-              if (name?.trim()) return name;
-              const value = label();
-              if (typeof value === "number") return String(value);
-              if (value != null && typeof value !== "string") return undefined;
-              return choiceName(value ?? "", item().value, index(), items().length);
-            }
             function select() {
               const tab = current();
               if (!tab || tab.disabled || readOnly() || active() === tab.value) return;
               if (props.value === undefined) setLocal(tab.value);
               props.onValueChange?.(tab.value);
             }
-            return <Button role="tab" name={tabName()} theme={props.theme} size="sm" disabled={readOnly() || item().disabled}
+            return <Button role="tab" name={names()[index()]} theme={props.theme} size="sm" disabled={readOnly() || item().disabled}
               id={props.id ? `${props.id}-${item().value}` : undefined}
               selected={active() === item().value} variant={active() === item().value ? "default" : "secondary"}
               onClick={select}>
-              {label()}
+              {labels()[index()]!()}
             </Button>;
           }}
         </For>
