@@ -628,7 +628,8 @@ start<FeedState>({ articles: [] }, (state, request) => {
   const pages = () => article()?.pages || [];
   // A selection belongs to this source, article and page, even when text matches.
   const bodyBinding = createMemo(() => JSON.stringify([source(), article()?.id, page(), pages()[page()] ?? ""]));
-  const resume = () => {
+  type Resume = { source: string; article: Article; page: number };
+  const resume = createMemo<Resume | undefined>(previous => {
     const { progress } = state();
     const entries = articles();
     const current = cursor();
@@ -637,8 +638,19 @@ start<FeedState>({ articles: [] }, (state, request) => {
     const length = entries[target]?.pages?.length || 1;
     if (target < 0 || !Number.isSafeInteger(progress.page) || progress.page < 0
       || progress.page >= length || (target === index() && progress.page === page())) return;
-    return { index: target, page: progress.page };
-  };
+    const entry = entries[target];
+    if (!entry) return;
+    const key = source();
+    if (previous && previous.source === key && previous.page === progress.page
+      && sameArticle(entry, previous.article)) return previous;
+    return { source: key, article: entry, page: progress.page };
+  });
+  function continueReading(binding: Resume) {
+    flush();
+    if (resume() !== binding) return;
+    const target = articles().findIndex(entry => sameArticle(entry, binding.article));
+    if (target >= 0) select(target, binding.page);
+  }
   const select = (target: number, nextPage: number) => {
     const entry = articles()[target];
     if (!entry) return;
@@ -731,8 +743,8 @@ start<FeedState>({ articles: [] }, (state, request) => {
             {panel() === "source" ? "Close" : "Source"}
           </Action>
         </Show>
-        <Show when={resume()}>
-          {saved => <Action id="article-resume" onClick={() => select(saved().index, saved().page)}>
+        <Show when={resume()} keyed>
+          {saved => <Action id="article-resume" onClick={() => continueReading(saved)}>
             Continue reading
           </Action>}
         </Show>
