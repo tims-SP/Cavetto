@@ -42,6 +42,12 @@ pub(super) struct FileStamp {
 }
 
 impl FileStamp {
+    // Discovery can fall back to reading the archive. Reusing an earlier
+    // observation requires an actual modification time on both samples.
+    pub(super) fn matches_with_mtime(&self, other: &Self) -> bool {
+        self.modified.is_some() && self == other
+    }
+
     pub(super) fn read(path: &Path) -> io::Result<Self> {
         let meta = path.symlink_metadata()?;
         if !meta.is_file() {
@@ -158,8 +164,7 @@ impl AppCatalog {
         let archive = FileStamp::read(&file)?;
         let cached = previous.rows.get(&record.app).filter(|old| {
             self.root == previous.root
-                && archive.modified.is_some()
-                && old.archive == archive
+                && archive.matches_with_mtime(&old.archive)
                 && old.info.publisher == record.publisher
                 && old.selection == revision
                 && old.verified_at.elapsed() < RECHECK
@@ -184,6 +189,23 @@ impl AppCatalog {
             verified_at,
         }))
     }
+}
+
+#[test]
+fn matching_stamps_require_a_known_modification_time() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let mut first = FileStamp::read(file.path()).unwrap();
+    let mut next = FileStamp::read(file.path()).unwrap();
+    first.modified = Some(SystemTime::UNIX_EPOCH);
+    next.modified = first.modified;
+    assert!(first.matches_with_mtime(&next));
+    next.bytes += 1;
+    assert!(!first.matches_with_mtime(&next));
+    next.bytes = first.bytes;
+    next.modified = None;
+    assert!(!first.matches_with_mtime(&next));
+    first.modified = None;
+    assert!(!first.matches_with_mtime(&next));
 }
 
 #[test]
