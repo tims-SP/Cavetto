@@ -55,7 +55,11 @@ def parser():
     command('show','查看单个任务的依据、依赖和尝试记录').add_argument('task')
     s=command('proposals','只读核对实施草稿或提案、复核和同版回归，默认隐藏模型原文')
     s.add_argument('name',help='提案批次名')
+    s.add_argument('--prior-inbox',action='append',default=[],metavar='FILE',
+                   help='汇总时加入明确指定的历史实施批次公开快照，可重复指定')
+    s.add_argument('--json',action='store_true',help='以 JSON 输出摘要，普通提案查询默认已是 JSON')
     detail=s.add_mutually_exclusive_group()
+    detail.add_argument('--summary',action='store_true',help='按任务显示实施组的回执、可提前复核的建议和目录进度')
     detail.add_argument('--case',help='显式查看当前干净提交的单项本机草稿，内容未经执行')
     detail.add_argument('--drafts',action='store_true',help='仅限当前实施批次，按风险一次读取已核对来源的本机草稿，不执行改动')
     detail.add_argument('--diffs',action='store_true',help='只读预览本机实施草稿的净差异、上下文与文件摘要')
@@ -218,7 +222,16 @@ def main(args=None):
     if a.action=='show':display(inspect_task(a.task));return 0
     if a.action=='proposals':
         from proposal_inbox import inspect_batch
-        display(inspect_batch(a.name,a.case,drafts=a.drafts,diffs=a.diffs))
+        if a.prior_inbox and not a.summary:
+            raise Halt('--prior-inbox requires --summary')
+        data=inspect_batch(a.name,a.case,drafts=a.drafts,diffs=a.diffs)
+        if a.summary:
+            from development_summary import summarize, render
+            data=summarize(data,a.prior_inbox)
+            if not a.json:
+                print(render(data))
+                return 0
+        display(data)
         return 0
     if a.action=='decisions':
         from decisions import inbox,preflight_reviews

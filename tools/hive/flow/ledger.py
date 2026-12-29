@@ -236,6 +236,12 @@ def _read_catalog(repo,sha):
     tasks.sort(key=lambda v:(v['ready']!='ready',-v['risk'],-len(v['unlocks']),-v['critical'],-v['downstream'],v['id']))
     return tasks,sha,index,raw['features']
 
+def catalog_progress(revision):
+    """Count product status at the inspected commit, independently of agent replies."""
+    pending, _, index, _ = _read_catalog(N, revision)
+    return dict(total=len(index), verified=len(index)-len(pending), pending=len(pending),
+                by_readiness=dict(Counter(row['ready'] for row in pending)))
+
 def task_changes(repo,since,revision):
     """Compare full declarations too. The ranked view omits evidence and limits."""
     prior,_,old,_=_read_catalog(repo,since)

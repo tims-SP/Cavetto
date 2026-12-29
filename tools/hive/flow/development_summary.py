@@ -1,0 +1,111 @@
+"""Read the current implementation inbox and explicitly selected public snapshots."""
+from collections import Counter, defaultdict
+import json
+from itertools import chain
+from pathlib import Path
+import re
+
+from graph import Halt, label
+from ledger import catalog_progress
+from proposal_inbox import receipt_progress, workload
+
+
+def historical(path):
+    """Validate the public projection only. No queue access or receipt reuse across checkouts."""
+    from engine import unique_object
+    try:
+        source = Path(path)
+        if not source.is_file():
+            raise ValueError
+        raw = json.loads(source.read_text(encoding='utf-8'), object_pairs_hook=unique_object)
+        if (raw['mode'] != 'develop' or raw['state'] != 'open' or raw['current'] is not True
+                or not re.fullmatch('[0-9a-f]{40}', raw['revision'])
+                or set(raw) - {'name','revision','mode','state','current','items','next_counts',
+                               'workload','receipts','timing','cases','since'}):
+            raise ValueError
+        label(raw['name'])
+        items = raw['items']
+        if not isinstance(items, list) or not items:
+            raise ValueError
+        cases = set()
+        for row in items:
+            if (set(row) != {'case','task','develop','next'} or label(row['case']) in cases
+                    or not re.fullmatch('[A-Z0-9-]{1,60}', row['task'])):
+                raise ValueError
+            cases.add(row['case'])
+            expected = {'implement':'assemble', 'blocked':'blocked', 'covered':'covered', None:'blocked'}
+            if row['next'] != expected[row['develop']]:
+                raise ValueError
+        if 'cases' in raw and sorted(raw['cases']) != sorted(cases):
+            raise ValueError
+        counts = dict(Counter(row['next'] for row in items))
+        if (raw['next_counts'] != counts or any(type(v) is not int for v in raw['next_counts'].values())
+                or ('workload' in raw and raw['workload'] != workload(items))
+                or ('receipts' in raw and raw['receipts'] != receipt_progress(items))):
+            raise ValueError
+    except (KeyError, TypeError, ValueError, OSError, RecursionError) as exc:
+        raise Halt('expected a public, finished development inbox') from exc
+    return raw
+
+
+def summarize(current, prior):
+    if current['mode'] != 'develop' or not current['current'] or current['state'] != 'open':
+        raise Halt('summary requires an active development batch at the clean current revision')
+    seen = set()
+    tasks = Counter()
+    groups = Counter()
+    replies = Counter()
+    distinct = defaultdict(set)
+    registered = 0
+    for batch in chain((current,), map(historical, prior)):
+        key = batch['revision'], batch['name']
+        if key in seen:
+            raise Halt('duplicate development batch')
+        seen.add(key)
+        tasks.update({r['task'] for r in batch['items']})
+        for row in batch['items']:
+            registered += 1
+            if row['develop'] is not None:
+                group = row['task'], row['case']
+                groups[group] += 1
+                replies[row['next']] += 1
+                distinct[row['next']].add(group)
+    received = sum(groups.values())
+    totals = dict(batches=len(seen), task_appearances=sum(tasks.values()), tasks=len(tasks),
+                  registered=registered, received=received, distinct_groups=len(groups),
+                  repeat_replies=received-len(groups), next_counts=dict(replies),
+                  distinct_by_next={k:len(v) for k,v in distinct.items()})
+    totals['mean_tasks'] = round(sum(tasks.values()) / len(seen), 2)
+    totals['mean_replies'] = round(received / len(seen), 2)
+    return dict(name=current['name'], revision=current['revision'], workload=current['workload'],
+                receipts=current['receipts'], timing=current['timing'], catalog=catalog_progress(current['revision']),
+                prior_snapshots=len(prior), totals=totals)
+
+
+def render(data):
+    work, progress, clock = data['workload'], data['receipts'], data['timing']
+    totals, product = data['totals'], data['catalog']
+    lines = [f"{data['name']}  {data['revision']}",
+             f"本批 {work['tasks']} 项任务，{work['groups']} 组，收到 {progress['received']} 组回复，"
+             f"{len(progress['complete_tasks'])} 项任务回复已齐"]
+    for task, cases in progress['preview'].items():
+        lines.append(f"可复核建议  {task}  {', '.join(cases)}")
+    for task, cases in progress['missing'].items():
+        lines.append(f"缺少回复  {task}  {', '.join(cases)}")
+    if clock:
+        lines.append(f"登记到首次领取 {clock['registered_to_first_claim_seconds']} 秒，"
+                     f"首次领取到最后回复 {clock['first_claim_to_last_reply_seconds']} 秒，"
+                     f"共 {clock['elapsed_seconds']} 秒")
+    if data['prior_snapshots']:
+        lines.append(f"另含 {data['prior_snapshots']} 份指定的历史快照，未重新验证历史证据")
+    lines.append(f"共 {totals['batches']} 批，{totals['task_appearances']} 次任务覆盖，"
+                 f"{totals['tasks']} 项不同任务，{totals['received']} 次回复，"
+                 f"{totals['distinct_groups']} 个不同组，{totals['repeat_replies']} 次重复覆盖")
+    if data['prior_snapshots']:
+        lines.append(f"含当前批次，平均每批覆盖 {totals['mean_tasks']} 项任务，已收 {totals['mean_replies']} 组回复")
+    for step, title in [('assemble','待组装建议'), ('covered','已有覆盖'), ('blocked','受阻回复')]:
+        lines.append(f"{title} {totals['next_counts'].get(step,0)} 次，涉及 "
+                     f"{totals['distinct_by_next'].get(step,0)} 组")
+    lines.append(f"当前产品目录已验证 {product['verified']}/{product['total']}，"
+                 f"待验证 {product['pending']} 项。回复和建议不计入验收。")
+    return '\n'.join(lines)

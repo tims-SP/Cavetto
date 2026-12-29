@@ -1,0 +1,76 @@
+"""Group returns, repeat coverage and catalog verification are independent."""
+from collections import Counter
+from contextlib import redirect_stdout
+from io import StringIO
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+
+import cli
+from development_summary import historical, render, summarize
+from graph import Halt
+from proposal_inbox import receipt_progress, workload
+
+
+def inbox(name, *rows):
+    items = [dict(task=task, case=key, develop=answer, next=step) for task,key,answer,step in rows]
+    return dict(name=name, revision='a'*40, mode='develop', state='open', current=True,
+                items=items, next_counts=dict(Counter(v['next'] for v in items)),
+                receipts=receipt_progress(items), workload=workload(items), timing=None)
+
+
+class DevelopmentSummaryTests(TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name)/'prior.json'
+        self.current = inbox('today', ('A','ready','implement','assemble'),
+                             ('B','held','implement','assemble'), ('B','open',None,'await-developer'))
+        self.prior = inbox('before', ('A','ready','blocked','blocked'),
+                           ('C','other','covered','covered'), ('C','absent',None,'blocked'))
+        self.product = dict(total=4, verified=1, pending=3, by_readiness={'ready':3})
+        self.read = self.enterContext(patch('development_summary.catalog_progress',return_value=self.product))
+
+    def test_partial_handoff_and_distinct_groups_from_public_snapshots(self):
+        old = {k:v for k,v in self.prior.items() if k not in ('workload','receipts','timing')}
+        self.path.write_text(json.dumps(old))
+        out = StringIO()
+        with patch('proposal_inbox.inspect_batch',return_value=self.current) as inspect, redirect_stdout(out):
+            self.assertEqual(cli.main(['proposals','today','--summary','--json','--prior-inbox',str(self.path)]),0)
+        inspect.assert_called_once_with('today',None,drafts=False,diffs=False)
+        self.read.assert_called_once_with(self.current['revision'])
+        result = json.loads(out.getvalue())
+        self.assertEqual(result['catalog'], self.product)
+        self.assertEqual(result['receipts']['preview'], {'A':['ready']})
+        self.assertEqual(result['receipts']['missing'], {'B':['open']})
+        self.assertIsNone(result['timing'])
+        self.assertEqual(result['totals'], dict(
+            batches=2, task_appearances=4, tasks=3, registered=6, received=4, distinct_groups=3,
+            repeat_replies=1, mean_tasks=2, mean_replies=2,
+            next_counts={'blocked':1,'assemble':2,'covered':1},
+            distinct_by_next={'blocked':1,'assemble':2,'covered':1}))
+        text = render(result)
+        self.assertIn('1/4',text)
+        self.assertIn('ready',text)
+        self.assertNotIn('held',text)
+        self.assertNotIn('absent',text)
+
+    def test_reject_duplicate_batch_and_ambiguous_or_private_history(self):
+        self.path.write_text(json.dumps(self.prior))
+        self.assertRaises(Halt,summarize,self.current,[self.path,self.path])
+        self.assertRaises(Halt,summarize,dict(self.current,current=False),[])
+        private = dict(self.prior['items'][0], untrusted_preview={'finding':'private'})
+        for change in (dict(current=False), dict(state='retired'), dict(mode='proposals'),
+                       dict(next_counts={'blocked':3}), dict(receipts={}), dict(workload=None),
+                       dict(items=[private]), dict(items=self.prior['items']*2),
+                       dict(cases=['other']), dict(revision='bad'), self.current):
+            self.path.write_text(json.dumps({**self.prior, **change}))
+            with self.assertRaises(Halt) as error:
+                historical(self.path)
+            self.assertNotIn('private', str(error.exception))
+        self.path.write_text('{"name":"a","name":"b"}')
+        self.assertRaises(Halt,historical,self.path)
+        self.assertRaises(Halt,cli.main,['proposals','today','--prior-inbox',str(self.path)])
+        self.read.assert_not_called()
