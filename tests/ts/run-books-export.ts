@@ -336,6 +336,31 @@ console.log("PASS Books shelf and open button identity");
   assert(!attached.has(books.node("book-note-error")), "Corrected note still reports a size error");
 }
 
+// An unhighlighted note clears to a null slot. Repeating Save after
+// confirmation is a no-op, but the old editor cannot overwrite a new note.
+{
+  const changes: string[] = [];
+  const books = openBooks(batch => changes.push(batch));
+  const before = { highlight: false, note: "Remove this" };
+  const load = (annotation: typeof before | null) =>
+    books.message("state", { shelf: [a.shelf], current: { ...a.current, annotation } });
+  load(before);
+  books.click("book-edit-note");
+  books.editNote("", 1);
+  assert.deepEqual(books.click("book-save-note"), { action: "books_annotation",
+    id: a.current.id, revision: a.current.revision, position: 0, expected: before, value: null });
+  load(null);
+  changes.length = 0;
+  assert.equal(books.click("book-save-note"), null);
+  assert(!changes.some(batch => batch.includes("book-note-error")), "Confirmed deletion reported a conflict");
+  books.click("book-edit-note");
+  assert.equal(books.click("book-save-note"), null, "An empty note must not write another null slot");
+  load({ highlight: false, note: "New note" });
+  changes.length = 0;
+  assert.equal(books.click("book-save-note"), null);
+  assert(changes.some(batch => batch.includes("book-note-error")), "Newer notes still require reopening");
+}
+
 // A rejected save retains the draft. A confirmed removal must retire it,
 // even when importing the same file returns to the same opening passage.
 for (const keepFirst of [false, true]) {

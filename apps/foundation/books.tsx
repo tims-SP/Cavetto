@@ -131,12 +131,12 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     if (!draft) return;
     const prior = readPassageAnnotation(draft.expected);
     if (!prior) return;
-    const desired = {highlight:prior.highlight, note:draft.draft};
-    const confirmed = state().current?.annotation ?? null;
-    if (JSON.stringify(desired) === JSON.stringify(confirmed)) {
+    const annotation = currentAnnotation();
+    if (annotation?.highlight === prior.highlight && annotation.note === draft.draft) {
       setNoteError("");
       return;
     }
+    const confirmed = state().current?.annotation ?? null;
     if (JSON.stringify(confirmed) !== JSON.stringify(draft.expected)) {
       setNoteError("This passage changed. Close and reopen the note before saving.");
       return;
