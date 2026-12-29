@@ -204,7 +204,7 @@ function size(bytes: number) {
 start<FileState>({ files: [] }, (state, request) => {
   // Only a receipt identifies one exact path. Editing the field returns to
   // ordinary, normalized substring search, even if the text is unchanged.
-  const [filter, setFilter] = createSignal<string | { exact: string }>("");
+  const [filter, setFilter] = createSignal<string | { exact: string; key: string }>("");
   const query = () => {
     const value = filter();
     return typeof value === "string" ? value : value.exact;
@@ -272,7 +272,9 @@ start<FileState>({ files: [] }, (state, request) => {
   // task and the exact public value already emitted on the status node.
   const receiptKey = createMemo(() => publicResult().key);
   createEffect(receiptKey, (key, previous) => {
-    if (key !== previous) setReceiptDetails(undefined);
+    if (key === previous) return;
+    setReceiptDetails(undefined);
+    setFilter(value => typeof value === "string" || value.key === key ? value : "");
   });
   const receiptPath = createMemo(() => {
     const result = receipt();
@@ -290,7 +292,7 @@ start<FileState>({ files: [] }, (state, request) => {
     const path = receiptPath();
     if (!path || !listed() || state().listError) return;
     setScope("All");
-    setFilter({ exact: path });
+    setFilter({ exact: path, key });
   }
   return (
     <column id="files" minWidth={0} gap={14} flexShrink={0} width="full">

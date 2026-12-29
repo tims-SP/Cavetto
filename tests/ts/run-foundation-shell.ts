@@ -1168,7 +1168,9 @@ function verifyFiles() {
   assert.ok(contains(saved.file) && contains("Matches · 1"));
   input("file-search", saved.file.slice(0, -1), 7);
   assert.ok(contains("Matches · 3"), "editing the located path restores normal substring matching");
-  update({ files, receipt: recovered });
+  const more = saved.file + ".old";
+  update({ files: [...files, more], receipt: recovered });
+  assert.ok(contains("Matches · 4"), "a receipt change must preserve a manual query");
   act("file-receipt-toggle", null);
   assert.ok(created("file-receipt-locate"), "same digest in another folder needs its own receipt");
   act("file-receipt-locate", null);
@@ -1177,6 +1179,7 @@ function verifyFiles() {
   assert.ok(contains("This path is no longer listed in Home."));
   act("file-receipt-locate", null);
   update({ files, receipt: { status: "conflict", file: saved.file } });
+  assert.ok(contains(files.join("\n")), "a new result retires only the old exact location");
   assert.ok(created("file-recovery") && contains("The existing file was not verified. On Board, choose Save as… to try again."));
   act("file-receipt-toggle", null);
   assert.ok(created("file-receipt-locate") && !created("file-digest"));
@@ -1184,6 +1187,7 @@ function verifyFiles() {
   act("file-receipt-locate", null);
   assert.ok(contains(saved.file));
   update({ files, receipt: { status: "unknown" } });
+  assert.ok(contains(files.join("\n")), "failure cannot leave an old exact filter active");
   act("file-receipt-toggle", null);
   assert.ok(!created("file-receipt-locate"));
   assert.deepEqual(warnings, []);
