@@ -2,7 +2,7 @@
 /**
  * L3 Unified TypeScript Suite:
  * 1. Verifies 81-component UI Kit export & Settings/Redux scene contract parity.
- * 2. Verifies reactive benchmark workload (`dist/solid.debug.js`) semantic tree & timing gates.
+ * 2. Verifies reactive benchmark workload (`dist/solid.js`) semantic tree & timing gates.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
