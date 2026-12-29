@@ -1,6 +1,6 @@
 // Spec: docs/specs/node-compat.md
 import {
-  TextEncoder as Encoder, TextDecoder as Decoder, TextEncoderStream as EncodingStream
+  TextEncoder as Encoder, TextDecoder as Decoder, TextEncoderStream as EncodingStream, normalizeEncoding
 } from "@exodus/bytes/encoding.js";
 import {received} from "./argument-errors.ts";
 import {bufferBytes, dataBytes, typedBytes} from "./byte-view.ts";
@@ -75,6 +75,17 @@ function decoderInput(input: AllowSharedBufferSource, exposed: boolean): Uint8Ar
 // range, at most three trailing bytes can affect the next call.
 type Utf8Prefix = {lead: number; missing: number};
 
+function isUtf8Lead(byte: number) {
+  return byte >= 0xc2 && byte <= 0xf4;
+}
+
+function continuesUtf8(lead: number, byte: number): boolean {
+  // Exclude overlong forms, surrogates and code points above U+10FFFF.
+  const min = lead === 0xe0 ? 0xa0 : lead === 0xf0 ? 0x90 : 0x80;
+  const max = lead === 0xed ? 0x9f : lead === 0xf4 ? 0x8f : 0xbf;
+  return byte >= min && byte <= max;
+}
+
 function utf8Prefix(bytes: Uint8Array | undefined, previous?: Utf8Prefix): Utf8Prefix | undefined {
   if (!bytes?.length) return previous;
   let lead = previous?.lead ?? 0;
@@ -82,29 +93,57 @@ function utf8Prefix(bytes: Uint8Array | undefined, previous?: Utf8Prefix): Utf8P
   for (let i = Math.max(0, bytes.length - 3); i < bytes.length; i++) {
     const byte = bytes[i];
     if (byte === undefined) return;
-    if (byte >= 0xc2 && byte <= 0xf4) {
+    if (isUtf8Lead(byte)) {
       lead = byte;
       missing = byte < 0xe0 ? 1 : byte < 0xf0 ? 2 : 3;
     } else {
-      // Overlong forms, surrogates and code points above U+10FFFF
-      // are already invalid. They cannot continue in the next chunk.
-      const min = lead === 0xe0 ? 0xa0 : lead === 0xf0 ? 0x90 : 0x80;
-      const max = lead === 0xed ? 0x9f : lead === 0xf4 ? 0x8f : 0xbf;
-      missing = missing && byte >= min && byte <= max ? missing - 1 : 0;
+      missing = missing && continuesUtf8(lead, byte) ? missing - 1 : 0;
       lead = 0;
     }
   }
   return missing ? {lead, missing} : undefined;
 }
 
+// Node 24 decodes a pending character and the remaining buffer separately.
+// Until the first non-empty decode returns, both pieces may start with a BOM.
+function initialUtf8(text: string, bytes?: Uint8Array, pending?: Utf8Prefix): string {
+  const start = text.charCodeAt(0) === 0xfeff ? 1 : 0;
+  if (pending && bytes && text.length > 1) {
+    let boundary = (text.codePointAt(0) ?? 0) > 0xffff ? 2 : 1;
+    // An invalid continuation can emit both a replacement for the pending
+    // character and one more code unit before decoding the remaining buffer.
+    for (let i = 0; i < pending.missing; i++) {
+      const byte = bytes[i];
+      if (byte === undefined || isUtf8Lead(byte)) break;
+      if (!continuesUtf8(i === 0 ? pending.lead : 0, byte)) {
+        boundary = 2;
+        break;
+      }
+    }
+    if (text.charCodeAt(boundary) === 0xfeff) return text.slice(start, boundary) + text.slice(boundary + 1);
+  }
+  return text.slice(start);
+}
+
 export class TextDecoder {
   #prefix: Utf8Prefix | undefined;
+  #bomSeen = false;
+  readonly #ignoreBOM: boolean;
   readonly #codec: globalThis.TextDecoder;
   constructor(label = "utf-8", options: TextDecoderOptions | null = {}) {
-    const settings = optionsObject(options);
+    const settings: TextDecoderOptions = optionsObject(options);
     const name = `${label}`;
+    // Keep the codec responsible for buffering. Only UTF-8 needs Node's
+    // BOM handling, which can reset independently of a pending character.
+    if (normalizeEncoding(name) === "utf-8") {
+      const {fatal, ignoreBOM} = settings;
+      this.#ignoreBOM = !!ignoreBOM;
+      this.#codec = new Decoder(name, {fatal: !!fatal, ignoreBOM: true});
+      return;
+    }
     try {
       this.#codec = new Decoder(name,settings);
+      this.#ignoreBOM = this.#codec.ignoreBOM;
     } catch (error) {
       if (!(error instanceof RangeError)) throw error;
       throw Object.assign(new RangeError('The "'+name+'" encoding is not supported'), {code:"ERR_ENCODING_NOT_SUPPORTED"});
@@ -116,7 +155,7 @@ export class TextDecoder {
   }
   get encoding() { return TextDecoder.#get(this).encoding; }
   get fatal() { return TextDecoder.#get(this).fatal; }
-  get ignoreBOM() { return TextDecoder.#get(this).ignoreBOM; }
+  get ignoreBOM() { TextDecoder.#get(this); return this.#ignoreBOM; }
   get [Symbol.toStringTag]() { return "TextDecoder"; }
   decode(input?: AllowSharedBufferSource, options: TextDecodeOptions | null = {}) {
     const codec = TextDecoder.#get(this);
@@ -126,7 +165,11 @@ export class TextDecoder {
     const windows = codec.encoding === "windows-1252";
     const stream = !windows && !!options?.stream;
     const utf8 = codec.encoding === "utf-8";
-    const exposed = windows || (utf8 && (stream || !!this.#prefix));
+    const pending = this.#prefix;
+    const exposed = windows || (utf8 && (stream || !!pending));
+    const initial = utf8 && !this.#ignoreBOM && !this.#bomSeen;
+    // A final call resets BOM recognition even if input validation throws.
+    if (!stream) this.#bomSeen = false;
     let bytes: Uint8Array | undefined;
     try {
       if (input !== undefined) bytes = decoderInput(input, exposed);
@@ -140,7 +183,11 @@ export class TextDecoder {
     }
     try {
       const text = codec.decode(bytes,{stream});
-      this.#prefix = utf8 && stream ? utf8Prefix(bytes, this.#prefix) : undefined;
+      this.#prefix = utf8 && stream ? utf8Prefix(bytes, pending) : undefined;
+      if (initial && text) {
+        this.#bomSeen = stream;
+        return initialUtf8(text, bytes, pending);
+      }
       return text;
     } catch (error) {
       this.#prefix = undefined;
@@ -149,7 +196,8 @@ export class TextDecoder {
     }
   }
   [custom](depth: number, options: {showHidden?: boolean}) {
-    const {encoding, fatal, ignoreBOM} = TextDecoder.#get(this);
+    const {encoding, fatal} = TextDecoder.#get(this);
+    const ignoreBOM = this.#ignoreBOM;
     if (depth < 0) return "[TextDecoder]";
     const entries = ["encoding: '"+encoding+"'","fatal: "+fatal,"ignoreBOM: "+ignoreBOM];
     if (!options.showHidden) return "TextDecoder { "+entries.join(", ")+" }";

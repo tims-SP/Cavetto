@@ -154,12 +154,30 @@ const script = String.raw`{
         }
       }
     }
+    // A rejected final call can reset BOM handling without discarding
+    // the split code point. A rejected streaming call keeps both states.
+    const bom = [0xef,0xbb,0xbf];
+    const initialText = [];
+    for (const ignoreBOM of [false,true]) {
+      for (const stream of [false,true]) {
+        const d = new TextDecoder("utf8",{ignoreBOM});
+        initialText.push([d.ignoreBOM,d.decode(Uint8Array.of(65,0xef),{stream:true}),
+          attempt(()=>d.decode(null,{stream})),d.decode(Uint8Array.of(0xbb,0xbf,...bom))]);
+      }
+      for (const [first,last] of [
+        [[0xef],[0xbb,0xbf]], [[0xf0,0x9f],[0x98,0x80]], [[0xe0],[0x80]],
+      ]) {
+        const d = new TextDecoder("utf-8",{ignoreBOM});
+        initialText.push([d.decode(Uint8Array.from(first),{stream:true}),
+          d.decode(Uint8Array.of(...last,...bom,...bom),{stream:true}),d.decode(Uint8Array.from(bom))]);
+      }
+    }
     const detachedText = await convert(new TextDecoderStream(),[
       Uint8Array.of(0xe2),detached,Uint8Array.of(0x82,0xac),
     ]);
     const alias = Buffer.prototype.writeBigUint64LE===Buffer.prototype.writeBigUInt64LE;
     report({status:"PASS",codecs,state,descriptors,file:[file.name,file.lastModified,file.type,await file.text()],
-      lines,encoded,decoded,transfer,detachedText,decodedRange,invalid,rejected,singleByte,streamedRange,continuedRange,finalRanges,alias});
+      lines,encoded,decoded,transfer,detachedText,decodedRange,invalid,rejected,singleByte,streamedRange,continuedRange,finalRanges,initialText,alias});
   })().catch(e=>report({status:"FAIL",error:String(e),stack:e.stack}));
 }`;
 type Packet = {status:string, codecs:Record<string,unknown>};
