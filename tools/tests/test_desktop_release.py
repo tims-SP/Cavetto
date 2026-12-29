@@ -1,5 +1,6 @@
 """Archive and header fixtures only. No simulated desktop or platform signing."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -296,13 +297,14 @@ class DesktopBuildTest(unittest.TestCase):
                 self.assertIn("--offline", notices.call_args.args[0])
                 out = self.root / system
                 out.mkdir()
-                unpacked = desktop.archive_and_unpack(root, system, self.root / (system + ".archive"), out)
+                archive = self.root / (system + ".archive")
+                unpacked, checksum = desktop.archive_and_unpack(root, system, archive, out)
+                self.assertEqual(checksum, desktop.build_media.digest(archive))
                 report = verify.verify_desktop_dir(unpacked, system, [arch])
                 self.assertEqual(report["binary_bytes"], len(header))
                 self.assertEqual((unpacked / desktop.EXE[system]).read_bytes(), header)
 
     def test_macos_release_rejects_truncated_gzip_before_handoff(self):
-        from contextlib import contextmanager
         from unittest.mock import patch
         from tools import desktop_release as desktop
 
@@ -514,26 +516,105 @@ class DesktopBuildTest(unittest.TestCase):
                     # Both errors released the lock. Custom packages/ is not a build tree.
                     desktop.package(system, self.target / "packages", None)
 
+    @contextmanager
+    def publication_fixture(self, system, arch, header, version="1.2.3"):
+        from tools import desktop_release as desktop
+        from unittest.mock import patch
+
+        manifest = self.root / "crates/cavetto-dev-host/Cargo.toml"
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        manifest.write_text(f'[package]\nversion = "{version}"\n', encoding="utf-8")
+        binary = self.root / "input"
+        binary.write_bytes(header)
+        with (patch.object(desktop, "ROOT", self.root),
+              patch.dict(desktop.HOSTS, {system: sys.platform}),
+              patch.object(desktop.subprocess, "check_output",
+                           return_value=f"host: {desktop.TRIPLES[system][arch]}\n"),
+              patch.object(desktop.subprocess, "run"), patch.object(desktop, "release_assets", return_value={}),
+              patch.object(desktop, "build", return_value=binary), patch.object(desktop, "inspect_launch")):
+            yield
+
+    def test_desktop_publication_checks_the_archive_inspected_and_the_generated_receipt(self):
+        from tools import desktop_release as desktop
+        from unittest.mock import patch
+
+        check = desktop.desktop_assets.package_files
+        lock = desktop.output_lock
+
+        def change_after_extraction(folder):
+            files = check(folder)
+            if fault == "extraction":
+                for archive in self.root.glob("*/output/Cavetto-*"):
+                    archive.write_bytes(b"changed during verification")
+            return files
+
+        @contextmanager
+        def during_lock(folder, purpose="output"):
+            with lock(folder, purpose):
+                if purpose == "output" and fault != "extraction":
+                    staged, = self.root.glob(f"*/output/{fault}")
+                    staged.write_bytes(b"changed before publication")
+                yield
+
+        for system, arch, header in (("windows", "x86_64", pe()), ("macos", "arm64", macho(0x0100000C))):
+            for index, fault in enumerate(("extraction", "Cavetto-*", "SHA256SUMS")):
+                with (self.subTest(system=system, fault=fault), self.publication_fixture(system, arch, header),
+                      patch.object(desktop.desktop_assets, "package_files", change_after_extraction),
+                      patch.object(desktop, "output_lock", during_lock)):
+                    out = self.root / f"{system}-{index}"
+                    out.mkdir()
+                    with self.assertRaisesRegex(ValueError, "changed after verification"):
+                        desktop.package(system, out, None)
+                    self.assertEqual(list(out.iterdir()), [])
+
+    def test_interrupt_after_publication_keeps_only_another_writers_files(self):
+        from tools import desktop_release as desktop
+        from unittest.mock import patch
+
+        # Interrupt after the filesystem operation, before the caller can record success.
+        method = "rename" if os.name == "nt" else "link"
+        move = getattr(os, method)
+        for system, arch, header in (("windows", "x86_64", pe()), ("macos", "arm64", macho(0x0100000C))):
+            for receipt in (False, True):
+                for replaced in (False, True):
+                    out = self.root / f"{system}-{receipt}-{replaced}"
+                    out.mkdir()
+
+                    def interrupted(source, destination, *args, **kwargs):
+                        move(source, destination, *args, **kwargs)
+                        if destination.parent == out and (destination.name == "SHA256SUMS") == receipt:
+                            if replaced:
+                                other = self.root / "other"
+                                other.write_bytes(b"other writer")
+                                other.replace(destination)
+                            raise KeyboardInterrupt("after publication")
+
+                    with (self.subTest(system=system, receipt=receipt, replaced=replaced),
+                          self.publication_fixture(system, arch, header), patch.object(os, method, interrupted)):
+                        with self.assertRaisesRegex(KeyboardInterrupt, "after publication"):
+                            desktop.package(system, out, None)
+                        if replaced:
+                            remaining, = out.iterdir()
+                            self.assertEqual(remaining.name == "SHA256SUMS", receipt)
+                            self.assertEqual(remaining.read_bytes(), b"other writer")
+                        else:
+                            self.assertEqual(list(out.iterdir()), [])
+
     def test_failed_output_move_keeps_desktop_archive_retryable(self):
         from tools import desktop_release as desktop
         from unittest.mock import patch
 
         version = "1.2.3"
-        manifest = self.root / "crates/cavetto-dev-host/Cargo.toml"
-        manifest.parent.mkdir(parents=True)
-        manifest.write_text(f'[package]\nversion = "{version}"\n', encoding="utf-8")
-        publish = desktop.publish_file
+        assets = desktop.desktop_assets
+        publish = assets.publish_file
         for system, arch, header, extension in (
                 ("windows", "x86_64", pe(), "zip"),
                 ("macos", "arm64", macho(0x0100000C), "tar.gz")):
             with self.subTest(system=system):
-                input_binary = self.root / "input"
-                input_binary.write_bytes(header)
                 out = self.root / system
                 out.mkdir()
                 out.chmod(0o750)
                 original_output = out.stat()
-                original_members = set(self.root.iterdir())
                 archive = out / f"Cavetto-{version}-{system}-{arch}-unsigned.{extension}"
                 sums = out / "SHA256SUMS"
 
@@ -549,15 +630,9 @@ class DesktopBuildTest(unittest.TestCase):
                         replacement.replace(archive)
                     return fail_output_move(source, destination)
 
-                with (patch.object(desktop, "ROOT", self.root),
-                      patch.dict(desktop.HOSTS, {system: sys.platform}),
-                      patch.object(desktop.subprocess, "check_output",
-                                   return_value=f"host: {desktop.TRIPLES[system][arch]}\n"),
-                      patch.object(desktop.subprocess, "run"),
-                      patch.object(desktop, "release_assets", return_value={}),
-                      patch.object(desktop, "build", return_value=input_binary),
-                      patch.object(desktop, "inspect_launch")):
-                    with patch.object(desktop, "publish_file", fail_output_move):
+                with self.publication_fixture(system, arch, header, version):
+                    original_members = set(self.root.iterdir())
+                    with patch.object(assets, "publish_file", fail_output_move):
                         with self.assertRaisesRegex(OSError, "injected desktop output move failure"):
                             desktop.package(system, out, None)
                     self.assertEqual(list(out.iterdir()), [])
@@ -569,7 +644,7 @@ class DesktopBuildTest(unittest.TestCase):
                     # An audit hook can reject a filesystem operation with a
                     # non-OS exception. Preserve the primary failure on cleanup.
                     failed = ValueError("checksum publication refused")
-                    digest = desktop.build_media.digest
+                    digest = assets.digest
 
                     def refuse_sums(source, destination):
                         if destination == sums:
@@ -582,8 +657,8 @@ class DesktopBuildTest(unittest.TestCase):
                         return digest(path)
 
                     for cleanup in (False, True):
-                        with (self.subTest(cleanup=cleanup), patch.object(desktop, "publish_file", refuse_sums),
-                              patch.object(desktop.build_media, "digest", fail_cleanup if cleanup else digest)):
+                        with (self.subTest(cleanup=cleanup), patch.object(assets, "publish_file", refuse_sums),
+                              patch.object(assets, "digest", fail_cleanup if cleanup else digest)):
                             try:
                                 with self.assertRaises(ValueError) as error:
                                     desktop.package(system, out, None)
@@ -594,7 +669,7 @@ class DesktopBuildTest(unittest.TestCase):
                                     self.assertIn("checksum unavailable", str(getattr(failed, "__notes__", ())))
                             finally:
                                 archive.unlink(missing_ok=True)
-                    with patch.object(desktop, "publish_file", replace_archive_then_fail):
+                    with patch.object(assets, "publish_file", replace_archive_then_fail):
                         with self.assertRaisesRegex(OSError, "injected desktop output move failure"):
                             desktop.package(system, out, None)
                     self.assertEqual(archive.read_bytes(), b"another writer's archive")
@@ -609,7 +684,7 @@ class DesktopBuildTest(unittest.TestCase):
                             os.utime(archive, ns=(before.st_atime_ns, before.st_mtime_ns))
                         return fail_output_move(source, destination)
 
-                    with patch.object(desktop, "publish_file", overwrite_then_fail):
+                    with patch.object(assets, "publish_file", overwrite_then_fail):
                         with self.assertRaisesRegex(OSError, "injected desktop output move failure"):
                             desktop.package(system, out, None)
                     self.assertEqual(archive.read_bytes()[:4], b"edit")
@@ -624,7 +699,7 @@ class DesktopBuildTest(unittest.TestCase):
                                 raise PermissionError("rollback denied")
                             return original(path, *args, **kwargs)
 
-                        with (self.subTest(cleanup=action), patch.object(desktop, "publish_file", fail_output_move),
+                        with (self.subTest(cleanup=action), patch.object(assets, "publish_file", fail_output_move),
                               patch.object(Path, action, deny_cleanup)):
                             with self.assertRaisesRegex(OSError, "injected desktop output move failure") as error:
                                 desktop.package(system, out, None)
@@ -639,7 +714,7 @@ class DesktopBuildTest(unittest.TestCase):
                                 raced.write_bytes(b"new output from another process")
                             return publish(source, destination)
 
-                        with self.subTest(conflict=raced.name), patch.object(desktop, "publish_file", competing_writer):
+                        with self.subTest(conflict=raced.name), patch.object(assets, "publish_file", competing_writer):
                             try:
                                 with self.assertRaises(FileExistsError):
                                     desktop.package(system, out, None)
@@ -661,7 +736,7 @@ class DesktopBuildTest(unittest.TestCase):
                         return fail_output_move(source, destination)
 
                     alias = self.root / "crates" / ".." / system
-                    with (patch.object(desktop, "publish_file", hold_failing_writer),
+                    with (patch.object(assets, "publish_file", hold_failing_writer),
                           ThreadPoolExecutor(1, thread_name_prefix="desktop-owner") as worker):
                         owner = worker.submit(desktop.package, system, out, None)
                         try:

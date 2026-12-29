@@ -21,12 +21,12 @@ import tomllib
 import zipfile
 
 if __package__:
-    from .desktop_assets import output_lock, publish_file
+    from .desktop_assets import output_lock
     from . import build_media, desktop_assets, verify_mozjs_prebuilt as mozjs, verify_package
 else:
     import build_media
     import desktop_assets
-    from desktop_assets import output_lock, publish_file
+    from desktop_assets import output_lock
     import verify_mozjs_prebuilt as mozjs
     import verify_package
 
@@ -203,11 +203,14 @@ def archive_and_unpack(root, system, output, work):
         with zipfile.ZipFile(output, "x", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
             for path in sorted(original):
                 archive.write(root / path, Path(root.name) / path)
-        with zipfile.ZipFile(output) as archive:
-            archive.extractall(work)
     else:
         with tarfile.open(output, "x:gz", compresslevel=6) as archive:
             archive.add(root, root.name)
+    checksum = build_media.digest(output)
+    if system == "windows":
+        with zipfile.ZipFile(output) as archive:
+            archive.extractall(work)
+    else:
         try:
             with gzip.open(output, "rb") as compressed:
                 with tarfile.open(fileobj=compressed, mode="r:") as archive:
@@ -220,7 +223,7 @@ def archive_and_unpack(root, system, output, work):
     unpacked = work / root.name
     if desktop_assets.package_files(unpacked) != original:
         raise ValueError("Archive differs from staged desktop")
-    return unpacked
+    return unpacked, checksum
 
 
 def verify_signer(root, system, signer):
@@ -350,36 +353,18 @@ def package(system, out, verified_bundle, universal=False, signed_from=None, sig
         result.mkdir()
         trust = "unsigned" if signed_from is None else "signed"
         archive = result / f"Cavetto-{version}-{system}-{arch}-{trust}.{extension}"
-        unpacked = archive_and_unpack(root, system, archive, Path(work))
+        unpacked, digest = archive_and_unpack(root, system, archive, Path(work))
         verify_package.verify_desktop_dir(unpacked, system, arches)
         check_embedded(unpacked / EXE[system], assets)
         if signer is not None:
             verify_signer(unpacked, system, signer)
         inspect_launch(unpacked, system, arches, version, Path(work))
-        digest = build_media.digest(archive)
-        (result / "SHA256SUMS").write_bytes(f"{digest}  {archive.name}\n".encode("ascii"))
+        files = {archive.name: digest}
+        manifest = result / "SHA256SUMS"
+        manifest.write_bytes(desktop_assets.checksums(files).encode("ascii"))
         out.mkdir(exist_ok=True)
         with output_lock(out):
             if out.is_symlink() or any(out.iterdir()):
                 raise ValueError("Desktop output directory changed")
-            staged = archive.lstat()
-            delivered = out / archive.name
-            publish_file(archive, delivered)
-            try:
-                publish_file(result / "SHA256SUMS", out / "SHA256SUMS")
-            except BaseException as error:
-                # Leave an unexpectedly replaced or changed file alone.
-                try:
-                    current = delivered.lstat()
-                    if (os.path.samestat(staged, current)
-                            and current.st_size == staged.st_size
-                            and current.st_mtime_ns == staged.st_mtime_ns
-                            and build_media.digest(delivered) == digest
-                            and os.path.samestat(staged, delivered.lstat())):
-                        delivered.unlink()
-                except FileNotFoundError:
-                    pass
-                except Exception as cleanup:
-                    error.add_note(f"Could not remove the incomplete desktop archive: {cleanup}")
-                raise
+            desktop_assets.publish_update(out, result, files, manifest)
         print(out / archive.name, digest)

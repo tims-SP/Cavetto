@@ -797,6 +797,49 @@ class LinuxDesktopPackageTests(unittest.TestCase):
                     self.assertEqual(list(out.iterdir()), [old])
                     self.assertEqual(old.read_bytes(), b"previous")
 
+    def test_interrupted_publication_restores_only_unchanged_members(self):
+        assets = desktop.desktop_assets
+        names = ("Cavetto-1.0.0-linux-x86_64.tar.gz", "cavetto_1.0.0+local1.ab_amd64.deb")
+        receipt = desktop.installer.SUMS
+
+        def populate(folder, version):
+            for name in names:
+                (folder / name).write_bytes(version + name.encode())
+            files = {name: desktop.digest_file(folder / name) for name in names}
+            (folder / receipt).write_text(assets.checksums(files), encoding="ascii")
+            return files
+
+        for update, edited in ((False, False), (True, False), (True, True)):
+            for name in (*names, receipt):
+                with self.subTest(update=update, interrupted=name, edited=edited):
+                    out = self.root / f"out-{update}-{edited}-{name}"
+                    out.mkdir()
+                    (out / "other.deb").write_bytes(b"other release")
+                    if update:
+                        populate(out, b"old")
+                    expected = {path: path.read_bytes() for path in out.iterdir()}
+                    stage = self.root / f"stage-{update}-{edited}-{name}"
+                    stage.mkdir()
+                    files = populate(stage, b"new")
+                    method = "replace" if update else "link"
+                    move = getattr(os, method)
+
+                    def interrupted(source, destination, *args, **kwargs):
+                        move(source, destination, *args, **kwargs)
+                        if source == stage / name and destination == out / name:
+                            if edited:
+                                # A second writer can change bytes without changing size or mtime.
+                                before = destination.stat()
+                                expected[destination] = b"!" + destination.read_bytes()[1:]
+                                destination.write_bytes(expected[destination])
+                                os.utime(destination, ns=(before.st_atime_ns, before.st_mtime_ns))
+                            raise KeyboardInterrupt("after publication")
+
+                    with (assets.output_lock(out), patch.object(os, method, interrupted),
+                          self.assertRaisesRegex(KeyboardInterrupt, "after publication")):
+                        assets.publish_update(out, stage, files, stage / receipt, r"[^/]+")
+                    self.assertEqual({p: p.read_bytes() for p in out.iterdir()}, expected)
+
     def test_desktop_publication_keeps_older_builds_and_refuses_foreign_collisions(self):
         out = self.root / "packages"
         archive = "Cavetto-1.0.0-linux-x86_64.tar.gz"

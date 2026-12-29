@@ -177,44 +177,65 @@ def checksums(files):
     return "".join(f"{files[name]}  {name}\n" for name in sorted(files))
 
 
-def publish_update(out, staged, files, manifest, allowed):
-    """Update an existing desktop release, publishing its checksums last.
-
-    Other builds may share the directory. Only replace members that still
-    match the previous receipt. Leave older unlisted packages intact.
-    """
-    receipt = out / manifest.name
-    prior = {}
+def _previous_receipt(receipt, allowed):
     if receipt.is_symlink():
         raise ValueError("Redirected desktop checksums")
-    if receipt.exists():
-        if not receipt.is_file() or receipt.stat().st_size > 4096:
-            raise ValueError("Invalid desktop checksums")
-        raw = receipt.read_bytes()
-        for line in raw.decode("ascii").splitlines():
-            checksum, _, name = line.partition("  ")
-            if (not re.fullmatch("[0-9a-f]{64}", checksum) or not re.fullmatch(allowed, name)
-                    or name in prior):
-                raise ValueError("Unexpected desktop checksums")
-            prior[name] = checksum
-        if not prior:
-            raise ValueError("Empty desktop checksums")
-        prior[receipt.name] = hashlib.sha256(raw).hexdigest()
+    if not receipt.exists():
+        return {}
+    if not receipt.is_file() or receipt.stat().st_size > 4096:
+        raise ValueError("Invalid desktop checksums")
+    raw = receipt.read_bytes()
+    prior = {}
+    for line in raw.decode("ascii").splitlines():
+        checksum, _, name = line.partition("  ")
+        if (not re.fullmatch("[0-9a-f]{64}", checksum) or not re.fullmatch(allowed, name)
+                or name in prior):
+            raise ValueError("Unexpected desktop checksums")
+        prior[name] = checksum
+    if not prior:
+        raise ValueError("Empty desktop checksums")
+    prior[receipt.name] = hashlib.sha256(raw).hexdigest()
+    return prior
 
-    # The caller captured artifact digests before inspecting the packages.
-    # Reconstruct the expected receipt from those digests, never from later files.
+
+def _rollback(attempts, error):
+    """Only undo our own unchanged output. An interrupted call may not have landed."""
+    for target, incoming, original, checksum in reversed(attempts):
+        try:
+            try:
+                current = target.lstat()
+            except FileNotFoundError:
+                continue
+            if (os.path.samestat(current, incoming) and current.st_size == incoming.st_size
+                    and current.st_mtime_ns == incoming.st_mtime_ns and digest(target) == checksum
+                    and os.path.samestat(incoming, target.lstat())):
+                if original is None:
+                    target.unlink()
+                else:
+                    original.replace(target)
+        except Exception as cleanup:
+            error.add_note(f"Could not restore desktop output {target}: {cleanup}")
+
+
+def publish_update(out, staged, files, manifest, allowed=None):
+    """Publish verified archives first, checksums last, under the output lock.
+
+    Create exclusively unless an update pattern permits replacing a file
+    still matching the previous receipt. Leave unlisted packages intact.
+    """
+    prior = _previous_receipt(out / manifest.name, allowed) if allowed is not None else {}
     verified = {**files, manifest.name: hashlib.sha256(checksums(files).encode("ascii")).hexdigest()}
-    published = []
+    attempts = []
     try:
         for name, checksum in verified.items():
             source, target = staged / name, out / name
-            original = None
             incoming = source.lstat()
             if source.is_symlink() or not source.is_file() or digest(source) != checksum:
                 raise ValueError(f"Desktop package changed after verification: {name}")
-            if target.is_symlink():
+            original = None
+            if allowed is not None and target.is_symlink():
                 raise ValueError(f"Redirected desktop output: {name}")
-            if target.exists():
+            if allowed is not None and target.exists():
                 if not target.is_file():
                     raise ValueError(f"Invalid desktop output: {name}")
                 previous = digest(target)
@@ -226,21 +247,16 @@ def publish_update(out, staged, files, manifest, allowed):
                 os.link(target, original)
                 if original.is_symlink() or digest(original) != previous or not original.samefile(target):
                     raise ValueError(f"Desktop output changed while publishing: {name}")
+            # A signal can interrupt Python after the syscall but before it returns.
+            attempts.append((target, incoming, original, checksum))
+            if original is not None:
                 source.replace(target)
             else:
-                publish_file(source, target)
-            published.append((target, incoming, original, checksum))
+                try:
+                    publish_file(source, target)
+                except FileExistsError:
+                    attempts.pop()  # The exclusive operation lost a race.
+                    raise
     except BaseException as error:
-        for target, incoming, original, checksum in reversed(published):
-            try:
-                current = target.lstat()
-                if (os.path.samestat(current, incoming) and current.st_size == incoming.st_size
-                        and current.st_mtime_ns == incoming.st_mtime_ns and digest(target) == checksum
-                        and os.path.samestat(incoming, target.lstat())):
-                    if original is None:
-                        target.unlink()
-                    else:
-                        original.replace(target)
-            except Exception as cleanup:
-                error.add_note(f"Could not restore desktop output {target}: {cleanup}")
+        _rollback(attempts, error)
         raise
