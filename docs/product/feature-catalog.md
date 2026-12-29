@@ -82,7 +82,7 @@ Cavetto Motion 维护时钟、过渡、目标身份与演示场景。换代和�
 
 ### 应用运行时、权限与调度
 
-Core 分配应用身份和代次，SpiderMonkey 在受限执行环境中运行同一应用。网关在调用和异步结果交付时核对主体、权限与生命周期。 后续选型方向（未切换现行 SpiderMonkey）：统一应用包、现有 Cavetto ABI、模块资源及执行语义，按产品 profile 选必要运行时；高性能优先评估 Wasmtime 与通用 JS 的 Hermes HBC guest，低资源额外 profile 优先 WAMR AOT + QuickJS-ng，Web 优先浏览器原生 WASM 与按信任边界选择 JS 路径。可移植 C/Rust 核心使用 wasm32、批量/类型化调用与 SIMD；WASI/特性按目标验证，AOT 只作目标专用可信派生物。保留已工作路径直到真实业务和产品验收；共用已编译代码但实例状态隔离，计量按 App 聚合 CPU、内存、宿主资源。普通 AOT 的可靠抢占不能从解释器验证推得。详见[选型及实验依据](../research/WASM_RUNTIME_AND_DEVTOOLS_SELECTION.zh-CN.md)。
+Core 分配应用身份和代次，SpiderMonkey 在受限执行环境中运行同一应用。网关在调用和异步结果交付时核对主体、权限与生命周期。 后续选型方向（未切换现行 SpiderMonkey）：统一应用包、现有 Cavetto ABI、模块资源及执行语义，按产品 profile 选必要运行时；高性能优先评估 Wasmtime 与通用 JS 的 Hermes HBC guest，低资源额外 profile 优先 WAMR AOT + QuickJS-ng，Web 优先浏览器原生 WASM 与按信任边界选择 JS 路径。可移植 C/Rust 核心使用 wasm32、批量/类型化调用与 SIMD；WASI/特性按目标验证，AOT 只作目标专用可信派生物。保留已工作路径直到真实业务和产品验收；共用已编译代码但实例状态隔离，计量按 App 聚合 CPU、内存、宿主资源。普通 AOT 的可靠抢占不能从解释器验证推得。详见[选型及实验依据](../research/WASM_RUNTIME_AND_DEVTOOLS_SELECTION.zh-CN.md)。 同一模块机制并不要求统一平台 API；通用与平台专用 WASM 可声明各自版本化 WIT 接口，按目标解析与加载；按已验证 runtime 选择 Component Model 或 Core WASM 类型化适配。
 
 关联任务 `M1-RUNE`、`M2-WORKER`、`M2-BOOT`、`M1-REMOUNT`、`M1-EVENTS`、`M1-DEBUG`、`M1-PROFILE`、`M2-SM`、`M1-STARTUP`、`M1-SCHED`、`M3-NODE`、`M1-WARM`、`M8-PORTS`、`M1-CFG`、`M2-SESSIONS`、`M2-EDIT`、`M2-RELOAD`、`M2-MAPS`、`M6-E2E`、`M7-RELEASE`、`M8-WINDOWS`、`M8-MACOS`、`M8-ANDROID`、`M8-IOS`、`M8-WEB`、`M9-FINAL`
 
@@ -172,18 +172,18 @@ file.picker 要求声明、有效授权和本次真实用户动作。只给当�
 
 ### 系统能力、网络和凭据
 
-网关将宿主支持、用户授权和应用声明分开。探测不可用时说明原因。网络范围按主体检查，凭据不得随诊断、子进程或页面泄露。 后续原生能力模块化方向：C/Rust 原生库的可移植核心、能力状态机及数据转换可编译为 WASM 库，通过现有 import/export 和 Provider 契约复用；实际 OS API、驱动、权限及句柄保留目标宿主原生 Provider。复用 Platform Core、Capability Gateway、ProviderRegistry 与现有动态权限；代码可共享、应用状态及授权仍隔离。平台能力依赖解析、真实 API、撤权和聚合配额待产品验收；模拟 Provider 与 rlib 交叉编译不计为真实六端能力。
+网关将宿主支持、用户授权和应用声明分开。探测不可用时说明原因。网络范围按主体检查，凭据不得随诊断、子进程或页面泄露。 后续原生能力模块化方向：C/Rust 原生库的可移植核心、能力状态机及数据转换可编译为 WASM 库，通过现有 import/export 和 Provider 契约复用；实际 OS API、驱动、权限及句柄保留目标宿主原生 Provider。复用 Platform Core、Capability Gateway、ProviderRegistry 与现有动态权限；代码可共享、应用状态及授权仍隔离。平台能力依赖解析、真实 API、撤权和聚合配额待产品验收；模拟 Provider 与 rlib 交叉编译不计为真实六端能力。 六端可各自提供一个或多个平台专用 WASM 模块及独立 WIT package/world，不强制 API 对称；共享生成工具、依赖、授权和资源语义，只有实际共同语义才抽象。复用现有 native SDK bindings 与 Gateway；E26 独立实验不计生产验收。详见[模块系统与生成机制](../research/WASM_RUNTIME_AND_DEVTOOLS_SELECTION.zh-CN.md)。
 
 关联任务 `M8-PORTS`、`M5-SERVER`、`M1-SCOPE`、`M1-SAVE`、`M1-SECRETS`、`M2-SESSIONS`、`M3-STORAGE`、`M3-PICKER`、`M4-APPS`、`M4-SOURCE`、`M5-SIGN`、`M5-REVIEW`、`M5-CATALOG`、`M5-OWNERSHIP`、`M5-MANAGER`、`M6-E2E`、`M7-RELEASE`、`M8-WINDOWS`、`M8-MACOS`、`M8-ANDROID`、`M8-IOS`、`M8-WEB`、`M9-FINAL`
 
 | 平台 | 落地路径 | 宿主适配 | 现有证据 | 未验证项 |
 | --- | --- | --- | --- | --- |
-| Windows | 原生网关接系统后端；同源可移植能力模块按需编为 WASM；平台 SDK 保持既有宿主实现 | 凭据管理器、系统代理与证书库 | 待验证 | 无账户、受管策略、断网与权限撤销；实际 WASM 能力模块链接、授权与撤销、取消及 Provider 选择验证 |
-| macOS | 原生网关接系统后端；同源可移植能力模块按需编为 WASM；平台 SDK 保持既有宿主实现 | Keychain、用户授权、系统证书库和沙箱权限 | 待验证 | 钥匙串锁定、签名身份变化与网络约束；实际 WASM 能力模块链接、授权与撤销、取消及 Provider 选择验证 |
-| Linux | 沿用网关和服务探测；同源可移植能力模块按需编为 WASM；平台 SDK 保持既有宿主实现 | Secret Service、D-Bus、系统信任库与显式网络范围 | 待验证 | 无桌面服务、凭据解锁、代理和断网；实际 WASM 能力模块链接、授权与撤销、取消及 Provider 选择验证 |
-| Android | 绑定应用生命周期；同源可移植能力模块按需编为 WASM；平台 SDK 保持既有宿主实现 | Android Keystore、运行时授权与网络安全配置 | 待验证 | 设备锁定、后台限制与密钥失效；实际 WASM 能力模块链接、授权与撤销、取消及 Provider 选择验证 |
-| iOS | 按签名和应用容器隔离；同源可移植能力模块按需编为 WASM；平台 SDK 保持既有宿主实现 | Keychain、ATS 和系统授权 | 待验证 | 数据保护、签名变化和离线队列；实际 WASM 能力模块链接、授权与撤销、取消及 Provider 选择验证 |
-| Web | 运行在浏览器沙箱；同源可移植能力模块按需编为 WASM；平台 SDK 保持既有宿主实现 | 同源、CORS、权限策略与明确不可用的系统密钥能力 | 待验证 | 跨域、撤权、隐私模式和静态产品；实际 WASM 能力模块链接、授权与撤销、取消及 Provider 选择验证 |
+| Windows | 原生网关接系统后端；通用及平台专用 WASM 按需加载，后者允许独立 WIT；真实平台 SDK 由对应宿主提供 | 凭据管理器、系统代理与证书库 | 待验证 | 无账户、受管策略、断网与权限撤销；实际 WASM 能力模块链接、授权与撤销、取消及 Provider 选择验证 |
+| macOS | 原生网关接系统后端；通用及平台专用 WASM 按需加载，后者允许独立 WIT；真实平台 SDK 由对应宿主提供 | Keychain、用户授权、系统证书库和沙箱权限 | 待验证 | 钥匙串锁定、签名身份变化与网络约束；实际 WASM 能力模块链接、授权与撤销、取消及 Provider 选择验证 |
+| Linux | 沿用网关和服务探测；通用及平台专用 WASM 按需加载，后者允许独立 WIT；真实平台 SDK 由对应宿主提供 | Secret Service、D-Bus、系统信任库与显式网络范围 | 待验证 | 无桌面服务、凭据解锁、代理和断网；实际 WASM 能力模块链接、授权与撤销、取消及 Provider 选择验证 |
+| Android | 绑定应用生命周期；通用及平台专用 WASM 按需加载，后者允许独立 WIT；真实平台 SDK 由对应宿主提供 | Android Keystore、运行时授权与网络安全配置 | 待验证 | 设备锁定、后台限制与密钥失效；实际 WASM 能力模块链接、授权与撤销、取消及 Provider 选择验证 |
+| iOS | 按签名和应用容器隔离；通用及平台专用 WASM 按需加载，后者允许独立 WIT；真实平台 SDK 由对应宿主提供 | Keychain、ATS 和系统授权 | 待验证 | 数据保护、签名变化和离线队列；实际 WASM 能力模块链接、授权与撤销、取消及 Provider 选择验证 |
+| Web | 运行在浏览器沙箱；通用及平台专用 WASM 按需加载，后者允许独立 WIT；真实平台 SDK 由对应宿主提供 | 同源、CORS、权限策略与明确不可用的系统密钥能力 | 待验证 | 跨域、撤权、隐私模式和静态产品；实际 WASM 能力模块链接、授权与撤销、取消及 Provider 选择验证 |
 
 ### 应用签名、版本选择与安装恢复
 
@@ -217,7 +217,7 @@ file.picker 要求声明、有效授权和本次真实用户动作。只给当�
 
 ### 公开 SDK、UI Kit、构建与调试映射
 
-同一 Solid 和 TypeScript 工程、公开 SDK、命令行、构建清单和调试映射。应用调用能力前检查支持范围，平台差异由宿主报告。 后续保留 esbuild 为 JS/TS/npm 打包入口；可移植 C/Rust WASM 库及能力模块共用 SDK ABI、依赖和授权契约；版本化 HBC/AOT 只是可选派生物。仅经实际收益与兼容性验证后采用静态 JS/TS 编译和其他专用编译器。
+同一 Solid 和 TypeScript 工程、公开 SDK、命令行、构建清单和调试映射。应用调用能力前检查支持范围，平台差异由宿主报告。 后续保留 esbuild 为 JS/TS/npm 打包入口；可移植 C/Rust WASM 库及能力模块共用 SDK ABI、依赖和授权契约；版本化 HBC/AOT 只是可选派生物。仅经实际收益与兼容性验证后采用静态 JS/TS 编译和其他专用编译器。 平台专用接口按实际能力选择原生 SDK 声明、生成独立 WIT、guest 绑定和宿主注册，优先扩展现有 cavetto-dev；不引入第二套 SDK/CLI。生成与验收区分签名提取、类型投影、编译和运行。
 
 关联任务 `M2-BOOT`、`M1-BEHAVIOR`、`M1-CONTEXT`、`M8-PORTS`、`M2-EDIT`、`M2-RELOAD`、`M2-MAPS`、`M3-SDK`、`M3-TOOLS`、`M3-STORAGE`、`M3-PICKER`、`M6-E2E`、`M7-RELEASE`、`M8-WINDOWS`、`M8-MACOS`、`M8-ANDROID`、`M8-IOS`、`M8-WEB`、`M9-FINAL`
 
