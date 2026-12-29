@@ -205,6 +205,11 @@ function OnlineSubscriptionPanel(props: {
     return { source, sourceKey, article, index, page, binding };
   });
   const stories = createMemo(() => allSaved(props.value.sources));
+  const storyKey = ({ source, article }: SavedStory) => JSON.stringify([source.sourceId, source.url, article.id]);
+  const storyTitle = ({ source, article }: SavedStory) => source.title + " · " + article.title;
+  const storyTitles = createMemo(() => mediaTitles(stories().map(row => ({
+    id: storyKey(row), name: storyTitle(row),
+  }))));
   const directory = createMemo(() => stories().length ? JSON.stringify(props.value.sources.map(
     source => [source.sourceId, source.url, source.revision],
   )) : undefined);
@@ -248,8 +253,8 @@ function OnlineSubscriptionPanel(props: {
       <Show when={directory()} keyed>{binding => (
         <column width="full" gap={6}>
           <Heading level={3}>All saved articles</Heading>
-          <WorkList id="reader-all-saved" items={stories()} selected={selection()}
-            title={row => row.source.title + " · " + row.article.title}
+          <WorkList id="reader-all-saved" items={stories()} selected={selection()} itemKey={storyKey}
+            title={storyTitle} rowLabel={row => storyTitles().get(storyKey(row))?.row ?? compactListTitle(storyTitle(row))}
             keywords={row => [row.source.url]} placeholder="Search saved titles or sources"
             onPick={row => {
               flush();
