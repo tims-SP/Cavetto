@@ -775,6 +775,9 @@ CALLERS = {'list': (*SOURCES,)}
         note = json.loads(log.getvalue().removeprefix('development preflight '))
         self.assertEqual(note['state'], 'returned')
         self.assertGreaterEqual(note['seconds'], 0)
+        self.assertEqual(set(note['context']), {'list'})
+        self.assertEqual(note['context']['list']['files'], 2)
+        self.assertNotIn('const value', log.getvalue())
         with patch('field_intake.preflight'), redirect_stderr(StringIO()) as log, \
                 patch.object(dev, 'snapshot', side_effect=[None, Halt('moved')]), patch.object(dev, 'Flow') as pool:
             with self.assertRaisesRegex(Halt, 'moved'):
@@ -872,7 +875,9 @@ CALLERS = {'list': (*SOURCES,)}
         def reports():
             with redirect_stderr(StringIO()) as log:
                 dev.Development(batch, self.registry)
-            seats = json.loads(log.getvalue().removeprefix('development preflight '))['seats']
+            note = json.loads(log.getvalue().removeprefix('development preflight '))
+            self.assertEqual(note['context'], result['context'])
+            seats = note['seats']
             self.assertEqual(set(seats), {'master', 'worker'})
             self.assertTrue(all(row['seconds'] >= 0 for row in seats.values()))
             for seat in seats.values():

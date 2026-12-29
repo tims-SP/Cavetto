@@ -465,7 +465,8 @@ class Development:
             sample = Sampler()
             started = time.monotonic()
             sample.read(started)
-        self.jobs = context(p)
+        coverage = {}
+        self.jobs = context(p, coverage=coverage)
         paths = production_paths(self.jobs)
         blocked = ['not_reserved'] if paired is None else []
         observation = None if paired is None else {}
@@ -505,6 +506,8 @@ class Development:
                 note['resample'] = retries
                 if staggered:
                     note['mode'] = 'staggered'
+            if state == 'returned':
+                note['context'] = coverage
             if isinstance(seats, dict):
                 note['seats'] = seats
             stream = sys.stderr
