@@ -97,6 +97,54 @@ test("Select uses the current label once for an unnamed trigger", () => {
   assert.equal(trigger.attrs.description, undefined);
 });
 
+test("Select distinguishes matching labels as options move or become unique", () => {
+  const changes: string[] = [];
+  const a = { value: "a", label: "North" };
+  const b = { value: "b", label: "North" };
+  const view = render("Select", {
+    id: "pick", options: [a, b], onChange: (value: string) => changes.push(value),
+  });
+  const trigger = view.node("pick-trigger");
+  view.click("pick-trigger");
+  assert.equal(view.node("pick-option-a").attrs.name, "North, 1 of 2");
+  assert.equal(view.node("pick-option-b").attrs.name, "North, 2 of 2");
+  view.click("pick-option-b");
+  assert.equal(trigger.attrs.name, "North, 2 of 2");
+  assert.equal(trigger.children[0].data, "North ⌄");
+  view.click("pick-trigger");
+  const selected = view.node("pick-option-b");
+  view.update({ name: "Region", options: [b, "South", a] });
+  assert.equal(view.node("pick-option-b"), selected);
+  assert.equal(selected.attrs.selected, true);
+  assert.equal(selected.attrs.name, "North, 1 of 3");
+  assert.equal(trigger.attrs.name, "Region");
+  assert.equal(trigger.attrs.description, selected.attrs.name);
+  view.click("pick-option-a");
+  assert.equal(trigger.attrs.description, "North, 3 of 3");
+  view.update({ options: [a, { ...b, label: "East" }] });
+  assert.equal(trigger.attrs.description, "North");
+  assert.deepEqual(changes, ["b", "a"]);
+});
+
+test("Combobox uses the same position for a filtered duplicate and the selected value", () => {
+  const view = render("Combobox", {
+    id: "region", name: "Region", options: [
+      "West", { value: "a", label: "North" }, { value: "b", label: "North" },
+    ],
+  });
+  const input = view.node("region").children.find((node: { attrs?: { role?: string } }) =>
+    node.attrs?.role === "textbox");
+  view.dispatchEvents({ targetNodeId: input.id, eventType: "input", value: "north", inputEpoch: 1 });
+  view.click("region-select-trigger");
+  assert.equal(view.node("region-select-option-West"), undefined);
+  assert.equal(view.node("region-select-option-b").attrs.name, "North, 3 of 3");
+  view.click("region-select-option-b");
+  const trigger = view.node("region-select-trigger");
+  assert.equal(trigger.attrs.description, "North, 3 of 3");
+  view.dispatchEvents({ targetNodeId: input.id, eventType: "input", value: "west", inputEpoch: 2 });
+  assert.equal(trigger.attrs.description, "North, 3 of 3");
+});
+
 test("Select keeps blank values selectable and a blank label has a live name", () => {
   const changes: string[] = [];
   const second = { value: "Left", label: "  " };

@@ -195,6 +195,17 @@ export function Tabs(props: TabsProps) {
   );
 }
 
+function repeatedLabels<T>(items: readonly T[], read: (item: T) => string) {
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const item of items) {
+    const label = read(item).trim();
+    if (seen.has(label)) duplicates.add(label);
+    else seen.add(label);
+  }
+  return duplicates;
+}
+
 function selectDisabled(props: SelectProps) {
   return !!props.disabled || (props.value !== undefined && !props.onValueChange && !props.onChange);
 }
@@ -218,18 +229,26 @@ function SelectMenu(props: SelectProps & { matches?: SelectOption[] }) {
     const name = props.name;
     return name?.trim() ? name : undefined;
   });
+  // Keep the trigger and filtered rows in sync by naming each option in the full list.
+  const choices = createMemo(() => {
+    const list = props.options ?? [];
+    const rows = list.map((option, index) => {
+      const key = optionValue(option);
+      const label = optionLabel(option);
+      return { key, label, name: choiceName(label, key, index, list.length) };
+    });
+    const repeated = repeatedLabels(rows, row => row.name);
+    return new Map(rows.map(({ key, label, name }, index) => [key, {
+      label,
+      name: repeated.has(name.trim()) ? `${name.trim()}, ${index + 1} of ${list.length}` : name,
+    }]));
+  });
   const selection = createMemo(() => {
-    // Filtering narrows the menu, not the selected value.
-    const list = props.options || [];
     const selected = value();
-    const index = list.findIndex(option => optionValue(option) === selected);
-    const option = list[index];
-    if (option === undefined) {
-      const label = props.placeholder || "Select…";
-      return { label, name: label.trim() ? label : "Select…" };
-    }
-    const label = optionLabel(option);
-    return { label, name: choiceName(label, optionValue(option), index, list.length) };
+    const choice = selected === undefined ? undefined : choices().get(selected);
+    if (choice) return choice;
+    const label = props.placeholder || "Select…";
+    return { label, name: label.trim() ? label : "Select…" };
   });
   function choose(option: SelectOption | undefined) {
     if (option === undefined || !open() || disabled() || optionDisabled(option)) return;
@@ -252,11 +271,11 @@ function SelectMenu(props: SelectProps & { matches?: SelectOption[] }) {
           </Button>
         }>
         <For each={options()} keyed={optionValue}>
-          {(option, index) => {
+          {option => {
             const current = liveChoice(option);
             return <Button id={props.id ? `${props.id}-option-${optionValue(option())}` : undefined}
               role="option" theme={props.theme}
-              name={choiceName(optionLabel(option()), optionValue(option()), index(), options().length)}
+              name={choices().get(optionValue(option()))?.name}
               selected={value() === optionValue(option())} disabled={optionDisabled(option())}
               variant={value() === optionValue(option()) ? "default" : "ghost"}
               onClick={() => choose(current())}>
@@ -312,16 +331,7 @@ export function Command(props: CommandProps) {
   }
   const emptyLabel = "No commands found";
   const position = (index: number) => `${index + 1} of ${rows().length}`;
-  const repeated = createMemo(() => {
-    const seen = new Set<string>();
-    const duplicates = new Set<string>();
-    for (const item of items()) {
-      const label = item.label.trim();
-      if (seen.has(label)) duplicates.add(label);
-      else seen.add(label);
-    }
-    return duplicates;
-  });
+  const repeated = createMemo(() => repeatedLabels(items(), item => item.label));
   function description(index: number, includePosition: boolean) {
     const label = labelAt(index);
     if (!label.trim()) return position(index);
