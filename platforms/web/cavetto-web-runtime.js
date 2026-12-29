@@ -1523,7 +1523,13 @@ function callWorker(type, payload = {}, timeoutMs = 10000) {
       reject(new Error(`Timed out waiting for Runtime Worker '${type}'`));
     }, timeoutMs);
     workerWaiters.set(id, { resolve, reject, timer });
-    runtimeWorker.postMessage({ type, id, ...payload, expiresAt:performance.now() + timeoutMs });
+    try {
+      runtimeWorker.postMessage({ type, id, ...payload, expiresAt:performance.now() + timeoutMs });
+    } catch (error) {
+      clearTimeout(timer);
+      workerWaiters.delete(id);
+      reject(error);
+    }
   });
 }
 

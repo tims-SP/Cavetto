@@ -108,6 +108,20 @@ function section(first, next) {
   assert.ok(from >= 0 && to > from, first);
   return runtime.slice(from, to);
 }
+test("a synchronous Worker send failure leaves no waiter or timer", async () => {
+  const timers = new Set(), workerWaiters = new Map();
+  const reason = Error("transport closed");
+  const call = new vm.Script(section("function callWorker(", "function handleCapabilityCallFromWorker(")
+    + "\ncallWorker").runInNewContext({
+    workerWaiters, workerCmdSeq:1, performance:{now:() => 0},
+    runtimeWorker:{postMessage() { throw reason; }},
+    setTimeout(fn) { timers.add(fn); return fn; }, clearTimeout(fn) { timers.delete(fn); },
+  });
+  await assert.rejects(call("hot_reload"), error => error === reason);
+  assert.equal(workerWaiters.size, 0);
+  assert.equal(timers.size, 0);
+});
+
 const owner = new vm.Script([
   section("function recordHostError(", "function escapeHtml("),
   section("function flushTelemetrySoon(", "function prepareTelemetry("),

@@ -107,6 +107,38 @@ export function coordinatorTests() {
     page.fire("pagehide");
   });
 
+  test("closing a provider retires the pending turn and its timer immediately", async () => {
+    const page = await open();
+    const worker = await page.openProvider();
+    const count = page.timers.size;
+    const reason = Error("workspace retired");
+    let failed;
+    const turn = worker.send({input:true}).catch(error => { failed = error; });
+    assert.equal(page.timers.size, count + 1);
+    worker.close(reason);
+    worker.close();
+    await setImmediate();
+    assert.equal(failed, reason);
+    assert.equal(page.timers.size, count);
+    await turn;
+    page.fire("pagehide");
+  });
+
+  test("a shorter command deadline also bounds validation before committing a reload", async () => {
+    let now = 100;
+    const page = await open(undefined, {now:() => now});
+    const host = new page.Coordinator(() => { now = 125; });
+    const output = [];
+    host.onmessage = ({data}) => output.push(data);
+    host.postMessage({type:"hot_reload", id:4, candidate:{}, expiresAt:125});
+    await setImmediate();
+    assert.deepEqual(output.map(d => [d.type, d.id, d.ok]), [["cmd_result", 4, false]]);
+    assert.match(output[0].error, /timed out|expired/);
+    assert.ok(host.mailboxUsage.peakBytes > 0);
+    assert.equal(host.mailboxUsage.reservedBytes, 0);
+    page.fire("pagehide");
+  });
+
   for (const phase of ["poll", "action", "recovery"]) {
     test(`retiring a coordinator drains an in-flight ${phase} without publishing its result`, async () => {
       const page = await open(phase);

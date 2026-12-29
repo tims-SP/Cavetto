@@ -18,7 +18,7 @@ class Element extends EventTarget {
   removeAttribute() { this.hidden = false; }
 }
 
-export async function open(block) {
+export async function open(block, clock = performance) {
   const window = new EventTarget();
   const calls = [];
   const timers = new Set();
@@ -44,7 +44,7 @@ export async function open(block) {
     isSecureContext:true, crossOriginIsolated:true, innerWidth:800, innerHeight:600,
     AbortSignal:{any:AbortSignal.any, timeout:ms => ms === 60000 ? download.signal :
       block === "engine" ? preparation.signal : AbortSignal.timeout(ms)},
-    AbortController, performance, queueMicrotask, URL, location:{reload:() => step("reload")},
+    AbortController, performance:clock, queueMicrotask, URL, TextEncoder, location:{reload:() => step("reload")},
     setTimeout(fn) { timers.add(fn); return fn; }, clearTimeout(fn) { timers.delete(fn); },
     navigator:{platform:"Linux", storage:{getDirectory() {}}, locks:{
       async request(_, options, run) {
@@ -69,15 +69,15 @@ export async function open(block) {
         manifest:JSON.stringify({artifact_id:"shell:release"}), source:"",
       })};
     },
-    Worker:class {
-      postMessage({text}) {
+    Worker:class extends EventTarget {
+      postMessage({text, boot}) {
         if (text === "feed") this.parsing = true;
-        else this.onmessage({data:[]});
+        else this.onmessage({data:boot ? turn : []});
       }
       terminate() { if (this.parsing) step("cancel-feed"); }
     },
   });
-  let wake;
+  let wake, openProvider;
   const turn = {revision:4, instances:8, batches:[[]]};
   const modules = new Map();
   function stub(name, exports) {
@@ -101,6 +101,7 @@ export async function open(block) {
   stub("cavetto-local-file", {fileGesture() {}, trackFileGestures() {}});
   stub("cavetto-foundation", {async foundation(_boot, _open, notify, _validate, resources) {
     wake = notify;
+    openProvider = _open;
     readFeed = () => resources.parseFeed("feed", AbortSignal.timeout(6500));
     await step(block === "pending-close" ? block : "prepare");
     return {
@@ -137,6 +138,7 @@ export async function open(block) {
   await setImmediate();
   return {get, calls, timers, window, resume:delay.resolve,
     wake:() => wake(), readFeed:() => readFeed(),
+    openProvider:() => openProvider({manifest:JSON.stringify({artifact_id:"shell:release"})}),
     engine:load("./cavetto-spidermonkey.js").namespace.prepareEngine,
     Coordinator:load("./cavetto-spidermonkey.js").namespace.SpiderMonkeyWorker,
     expirePreparation:() => preparation.abort(Error("preparation expired")),

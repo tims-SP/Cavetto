@@ -185,13 +185,15 @@ async function openVM(boot, deadline, mailboxes, provider = false, wake) {
   function turn(send, timeout) {
     if (lifetime.signal.aborted) return Promise.reject(Error("Application Worker stopped. Reload the preview."));
     return new Promise((resolve, reject) => {
-      const fail = message => {
-        clearTimeout(timer);
-        const error = Error(message);
-        close(error);
-        reject(error);
-      };
+      // A provider can be retired while its Worker is still waiting on stdin.
+      // Closing detaches the Worker, so no response will settle that turn.
+      const fail = message => close(Error(message));
       const timer = setTimeout(() => fail("SpiderMonkey execution deadline exceeded"), timeout);
+      const stopped = () => {
+        clearTimeout(timer);
+        reject(lifetime.signal.reason);
+      };
+      lifetime.signal.addEventListener("abort", stopped, {once:true});
       worker.onerror = e => fail(e.message);
       const invalidResponse = () => fail("Invalid SpiderMonkey Worker response");
       worker.addEventListener("messageerror", invalidResponse, {signal:lifetime.signal});
@@ -211,13 +213,14 @@ async function openVM(boot, deadline, mailboxes, provider = false, wake) {
           }
           return;
         }
-        clearTimeout(timer);
-        worker.removeEventListener("messageerror", invalidResponse);
-        if (data.error) fail(data.error);
-        else if (data.dev_error) reject(Error(data.dev_error));
-        else if (!Array.isArray(data.batches) || !data.batches.every(Array.isArray)) {
-          fail("Application Workers may only submit local mutation batches");
+        if (data.error) return fail(data.error);
+        if (!data.dev_error && (!Array.isArray(data.batches) || !data.batches.every(Array.isArray))) {
+          return fail("Application Workers may only submit local mutation batches");
         }
+        clearTimeout(timer);
+        lifetime.signal.removeEventListener("abort", stopped);
+        worker.removeEventListener("messageerror", invalidResponse);
+        if (data.dev_error) reject(Error(data.dev_error));
         else resolve(data);
       };
       try {
@@ -395,7 +398,8 @@ export class SpiderMonkeyWorker {
     // command deadline and leave the bridge on an older generation.
     const budget = command.type === "hot_reload" && Number.isFinite(command.prepareUntilMs)
       ? Math.min(30000, command.prepareUntilMs - Date.now()) : 30000;
-    const expires = performance.now() + budget;
+    const expires = Math.min(performance.now() + budget,
+      Number.isFinite(command.expiresAt) ? command.expiresAt : Infinity);
     this.#queued++;
     this.#queue = this.#queue.then(() => this.#handle(command, expires)).catch(error => {
       if (this.#closing) return;
@@ -424,7 +428,9 @@ export class SpiderMonkeyWorker {
       try {
         if (this.#closing) throw Error("Workspace retired");
         this.#validate(next.initial.batches, true);
-        if (type === "hot_reload" && performance.now() > expires) {
+        // Activation commits the project ticket. A successful acknowledgement
+        // must still install that generation if preparation time has elapsed.
+        if (type === "hot_reload" && performance.now() >= expires) {
           throw Error("Application reload preparation timed out");
         }
         await next.activate?.();
