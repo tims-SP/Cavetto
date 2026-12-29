@@ -305,14 +305,18 @@ class DesktopBuildTest(unittest.TestCase):
         from tools import desktop_release as desktop
         from unittest.mock import patch
 
-        for system, platform in desktop.HOSTS.items():
-            for out in (self.target.parent, self.target):
+        for system, arch, universal in (("windows", "x86_64", False), ("macos", "arm64", True)):
+            triple = desktop.TRIPLES[system][arch]
+            release = self.target / desktop.TRIPLES[system]["x86_64"] / "release"
+            for out in (self.target.parent, self.target, self.target / "release", release.parent,
+                        release, release / "deps", self.target / "mozjs-prebuilt"):
                 with (self.subTest(system=system, out=out),
-                      patch.object(desktop.sys, "platform", platform),
-                      patch.object(desktop.subprocess, "check_output") as probe):
-                    with self.assertRaisesRegex(ValueError, "output cannot contain the build directory"):
-                        desktop.package(system, out, None)
-                    probe.assert_not_called()
+                      patch.object(desktop.sys, "platform", desktop.HOSTS[system]),
+                      patch.object(desktop.subprocess, "check_output", return_value=f"host: {triple}\n"),
+                      patch.object(desktop.subprocess, "run") as prepare):
+                    with self.assertRaisesRegex(ValueError, "Desktop output overlaps the build directory"):
+                        desktop.package(system, out, None, universal)
+                    prepare.assert_not_called()
                     self.assertEqual(list(self.target.parent.iterdir()), [])
 
     def test_desktop_build_owns_all_slices_until_staging_finishes(self):
@@ -389,7 +393,8 @@ class DesktopBuildTest(unittest.TestCase):
                     with self.assertRaisesRegex(OSError, "build failed"):
                         desktop.package(system, other, None)
                 with self.assertRaises(AtStage):
-                    desktop.package(system, other, None)  # Both errors released the lock.
+                    # Both errors released the lock. Custom packages/ is not a build tree.
+                    desktop.package(system, self.target / "packages", None)
 
     def test_failed_output_move_keeps_desktop_archive_retryable(self):
         from tools import desktop_release as desktop
