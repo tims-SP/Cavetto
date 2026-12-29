@@ -10107,7 +10107,6 @@
         "apps/foundation/books.tsx",
         "apps/foundation/home.tsx",
         "apps/foundation/images.tsx",
-        "apps/foundation/image-tags.tsx",
         "apps/foundation/shell-deck.tsx",
         "apps/foundation/shell.tsx",
         "apps/foundation/src/feed.rs",
@@ -19304,7 +19303,8 @@
         "evidence": [
           "d3570cc · 测试客户端 12 个原型方法缺少公开声明，UI Kit 正则检查误报。",
           "67d302a · CLI 18 项与 Clippy 通过。真实二进制 c65f6bfc 向关闭管道退出 0，写入 /dev/full 报错退出 1，目标不存在回报原因。doctor 已移除旧后端目录检查。",
-          "786a52ad、c0122519 · docs/evidence/rune-linux-2026-12-28/test-sdk/README.md。已安装 SDK 通过声明、控制、观察和错误回执检查，Linux 两轮各 20 次进程重启。Linux 与 Chromium 各自的 SDK、CLI 和 MCP 同会话对照 27 项，复跑一致，另有两端共 24 项输出冲突、无效入参与重试。Windows 等其他宿主无新增结论。"
+          "786a52ad、c0122519 · docs/evidence/rune-linux-2026-12-28/test-sdk/README.md。已安装 SDK 通过声明、控制、观察和错误回执检查，Linux 两轮各 20 次进程重启。Linux 与 Chromium 各自的 SDK、CLI 和 MCP 同会话对照 27 项，复跑一致，另有两端共 24 项输出冲突、无效入参与重试。Windows 等其他宿主无新增结论。",
+          "19d9f7a9 · docs/evidence/rune-linux-2026-12-28/standard-pair/README.md。同一安装包在 Chromium 预览控制 Redux、Solid 和 UIKit，每组 10 个动作。宿主、驱动和 SDK 版本分列，仅记录该组实测。"
         ],
         "limits": "只计安装后的公开 SDK 验收。Linux 窗口截图和 Web 画布读回来源分列。重启回放、暂停调试、源码调试、独立 VM 离线回放分别取证。跨接口 Golden 仍需补齐。",
         "next": "保留历史调试与离线回放决策。在相同样本上继续核对 Golden、CLI、MCP 和已安装 SDK 的来源和输出拒绝。",
