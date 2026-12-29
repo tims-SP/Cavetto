@@ -54,6 +54,10 @@ function commitBatches(batches, reset) {
   return receipt;
 }
 
+// Rune can still deliver callbacks while a view is being removed.
+function discardInput(_, input) { input.free(); }
+function discardFrame() {}
+
 // Use the same revision-bound LocalInput handles as the main Web page.
 // Queue resolution with the matching Worker turn so rapid editor input is
 // rebased against the most recently committed scene, never another instance.
@@ -66,9 +70,7 @@ function interactive(session, revision) {
   const fail = () => session.stop();
   addEventListener("runepanic", fail, {once:true, signal:session.signal});
   addEventListener("pagehide", fail, {once:true, signal:session.signal});
-  // A discarded iframe may never run the queued promise continuations.
-  session.signal.addEventListener("abort", () => pending.forEach(release), {once:true});
-  window.__cavettoWebHostOnEvents = (_, input) => {
+  function receive(_, input) {
     if (session.signal.aborted || pending.size >= 32) {
       input.free();
       if (!session.signal.aborted) fail();
@@ -86,35 +88,42 @@ function interactive(session, revision) {
       if (turn.batches.length) revision = commitBatches(turn.batches, false).sceneRevision;
       if (revision !== turn.revision) fail();
     }).catch(fail).finally(() => release(input));
-  };
+  }
+  window.__cavettoWebHostOnEvents = receive;
+  // A discarded iframe may never run the queued promise continuations.
+  session.signal.addEventListener("abort", () => {
+    if (window.__cavettoWebHostOnEvents === receive) window.__cavettoWebHostOnEvents = discardInput;
+    pending.forEach(release);
+  }, {once:true});
   document.body.inert = false;
   document.body.style.pointerEvents = "auto";
 }
 
 function paint(module, epoch, batches, revision, session, signal) {
   let fail, settled = false;
-  let frameCheck;
+  let frameCheck, onFrame;
   function cancelCheck() {
     if (frameCheck !== undefined) cancelAnimationFrame(frameCheck);
     frameCheck = undefined;
   }
-  return new Promise((resolve, reject) => {
-    fail = () => {
-      settled = true;
-      reject(Error("No current trial frame"));
-    };
-    if (signal?.aborted) return fail();
-    signal?.addEventListener("abort", fail, {once:true});
-    addEventListener("runepanic", fail, {once:true});
-    addEventListener("pagehide", fail, {once:true});
-    draw(resolve).catch(reject);
-  }).finally(() => {
+  // The parent removes the iframe in the same turn as abort.
+  function finish(complete, value) {
+    if (settled) return;
     settled = true;
     cancelCheck();
     signal?.removeEventListener("abort", fail);
     removeEventListener("runepanic", fail);
     removeEventListener("pagehide", fail);
-    window.__cavettoWebHostOnFrame = () => {};
+    if (onFrame && window.__cavettoWebHostOnFrame === onFrame) window.__cavettoWebHostOnFrame = discardFrame;
+    complete(value);
+  }
+  return new Promise((resolve, reject) => {
+    fail = () => finish(reject, Error("No current trial frame"));
+    if (signal?.aborted) return fail();
+    signal?.addEventListener("abort", fail, {once:true});
+    addEventListener("runepanic", fail, {once:true});
+    addEventListener("pagehide", fail, {once:true});
+    draw(frame => finish(resolve, frame)).catch(error => finish(reject, error));
   });
 
   async function draw(resolve) {
@@ -135,8 +144,8 @@ function paint(module, epoch, batches, revision, session, signal) {
       }
     }
     let lastFrame = 0;
-    window.__cavettoWebHostOnEvents = (_, input) => input.free();
-    window.__cavettoWebHostOnFrame = (seq, rev, hasBounds) => {
+    window.__cavettoWebHostOnEvents = discardInput;
+    onFrame = (seq, rev, hasBounds) => {
       if (settled || Number(seq) <= lastFrame) return;
       lastFrame = Number(seq);
       if (!hasBounds || Number(rev) !== revision) return cancelCheck();
@@ -159,6 +168,7 @@ function paint(module, epoch, batches, revision, session, signal) {
         } catch { fail(); }
       });
     };
+    window.__cavettoWebHostOnFrame = onFrame;
     cavetto_web_start(innerWidth, innerHeight, BigInt(epoch));
     lastFrame = JSON.parse(cavetto_web_snapshot(false)).frameSeq;
     const receipt = commitBatches(batches, true);

@@ -393,6 +393,61 @@ export function siteWorkerTests() {
     });
   }
 
+  test("closing a loading iframe cancels the pending draw before removing it", async () => {
+    const page = await open();
+    const pending = new Map();
+    const view = await trialView(undefined, {animation:{
+      request(fn) { pending.set(0, fn); return 0; },
+      cancel(id) { pending.delete(id); },
+    }});
+    let removed;
+    const app = await installedApp(page, "granted", undefined, frame => {
+      frame.paintTrial = (_module, _epoch, _batches, _revision, session, signal) => view.paint(session, signal);
+      frame.remove = () => {
+        removed ??= [pending.size, getEventListeners(view.window, "pagehide").length,
+          getEventListeners(view.window, "runepanic").length];
+      };
+      queueMicrotask(frame.onload);
+    });
+    app.review.launch(app.item);
+    await setImmediate();
+    const draw = view.window.__cavettoWebHostOnFrame;
+    draw(1n, 2n, true);
+    assert.equal(pending.size, 1);
+    app.close();
+    assert.deepEqual(removed, [0, 0, 0]);
+    assert.notEqual(view.window.__cavettoWebHostOnFrame, draw);
+    draw(2n, 2n, true);
+    assert.equal(pending.size, 0);
+    await setImmediate();
+    assert.equal(app.released(), 1);
+    assert.equal(page.count("stop-vm"), 1);
+    page.fire("pagehide");
+  });
+
+  test("retiring the iframe detaches only its own input callback", async () => {
+    for (const replaced of [false, true]) {
+      const view = await trialView();
+      const session = new AbortController();
+      const proof = view.paint({signal:session.signal, stop:() => session.abort()});
+      await setImmediate();
+      view.window.__cavettoWebHostOnFrame(1n, 2n, true);
+      assert.equal(await proof, 1);
+      const receive = view.window.__cavettoWebHostOnEvents;
+      const next = () => {};
+      if (replaced) view.window.__cavettoWebHostOnEvents = next;
+      view.window.dispatchEvent(new Event("runepanic"));
+      assert.equal(session.signal.aborted, true);
+      if (replaced) assert.equal(view.window.__cavettoWebHostOnEvents, next);
+      else {
+        assert.notEqual(view.window.__cavettoWebHostOnEvents, receive);
+        let freed = 0;
+        view.window.__cavettoWebHostOnEvents("", {free() { freed++; }});
+        assert.equal(freed, 1);
+      }
+    }
+  });
+
   test("leaving an installed app iframe stops queued inputs and retires a late reply", async () => {
     const view = await trialView();
     const session = new AbortController();
