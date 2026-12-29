@@ -1,5 +1,5 @@
 //! A real Rune focus group, with separate focus and activation assertions.
-use super::{key, open_choices, Events, RuneView};
+use super::{key, node_key, open_choices, Events, RuneView};
 use rune::{Key, Runtime};
 use serde_json::json;
 use std::sync::Arc;
@@ -50,6 +50,28 @@ fn menu_word_search_moves_without_activating_and_skips_disabled_rows() {
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].event_type, "click");
     assert_eq!(events[0].target_node_id, 8);
+}
+
+#[test]
+fn returning_to_the_same_menu_row_starts_a_new_prefix() {
+    for away in [None, Some(5)] {
+        let (mut rt, sink) = commands();
+        key(&mut rt, Key::Text("m".into()));
+        assert_eq!(rt.state.inputs.focused, Some(7));
+        rt.update(|_, tx| match away {
+            Some(id) => tx.focus(node_key(1, id), true),
+            None => tx.blur(),
+        });
+        rt.frame(0.);
+        assert_eq!(rt.state.inputs.focused, away);
+        rt.update(|_, tx| tx.focus(node_key(1, 7), true));
+        rt.frame(0.);
+        assert_eq!(rt.state.inputs.focused, Some(7));
+        // A stale "mi" would only match the disabled Missing row.
+        key(&mut rt, Key::Text("i".into()));
+        assert_eq!(rt.state.inputs.focused, Some(5), "after {away:?}");
+        assert!(sink.0.lock().is_empty());
+    }
 }
 
 #[test]

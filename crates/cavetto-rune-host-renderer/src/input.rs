@@ -521,6 +521,7 @@ fn focus_target(view: &RuneView, node: &SceneNode, el: El) -> El {
                 return_focus::focus_changed(view, id);
                 view.inputs.focused = Some(id);
             } else if view.inputs.focused == Some(id) {
+                view.inputs.menu_search.blur(id);
                 view.inputs.focused = None;
             }
             view.emit(id, if focused { "focus" } else { "blur" }, |_| {});
