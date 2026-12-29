@@ -203,9 +203,12 @@ function size(bytes: number) {
 }
 
 start<FileState>({ files: [] }, (state, request) => {
-  // Only a receipt identifies one exact path. Editing the field returns to
-  // ordinary, normalized substring search, even if the text is unchanged.
-  const [filter, setFilter] = createSignal<string | { exact: string; key: string }>("");
+  // A receipt or visible preview can locate one exact path. Typing replaces
+  // that location and its return point, even if the text is unchanged.
+  type Location = { exact: string; key?: string };
+  type FileList = { epoch: string | undefined; files: readonly string[] };
+  type Results = { scope: Scope; category: Category; query: string; page: number; list: FileList };
+  const [filter, setFilter] = createSignal<string | (Location & { from: Results })>("");
   const query = () => {
     const value = filter();
     return typeof value === "string" ? value : value.exact;
@@ -281,9 +284,15 @@ start<FileState>({ files: [] }, (state, request) => {
   });
   const previewPageSize = 32;
   const previewsFirst = createMemo(() => matches().length > previewPageSize);
-  const previewEpoch = createMemo(() => state().filePreviewEpoch);
+  // Linux may publish a listing without a preview epoch. Unrelated status
+  // changes preserve its identity, but a failed or replaced list retires it.
+  const fileList = createMemo<FileList | undefined>(() => state().listError ? undefined :
+    { epoch: state().filePreviewEpoch, files: state().files }, {
+    equals: (a, b) => a === b || !!(a && b && a.epoch === b.epoch &&
+      (a.epoch || (a.files.length === b.files.length && a.files.every((file, i) => file === b.files[i])))),
+  });
   const previewQuery = createMemo(() => ({
-    epoch: previewEpoch(), scope: scope(), filter: filter(), category: category(),
+    list: fileList(), scope: scope(), filter: filter(), category: category(),
   }));
   const previewPageCount = createMemo(() => Math.ceil(previewRows().length / previewPageSize));
   type PreviewPage = { query: ReturnType<typeof previewQuery>; page: number; count: number };
@@ -304,6 +313,41 @@ start<FileState>({ files: [] }, (state, request) => {
     if (previewBinding() !== binding || page < 0 || page >= binding.count) return;
     setPreviewBinding({ ...binding, page });
   }
+  function findFile(target: Location, binding: PreviewPage) {
+    const { list, scope, category, filter: current } = binding.query;
+    if (!list || previewBinding() !== binding) return;
+    const from = typeof current === "string"
+      ? { scope, category, query: current, page: binding.page, list }
+      : current.from;
+    if (from.list !== list) return;
+    setScope("All");
+    setCategory("All");
+    setFilter({ ...target, from });
+  }
+  const resultsBinding = () => {
+    const current = filter();
+    if (typeof current === "string" || current.from.list !== fileList()) return;
+    return previewBinding();
+  };
+  function restoreResults(binding: PreviewPage) {
+    flush();
+    const current = binding.query.filter;
+    if (typeof current === "string" || resultsBinding() !== binding) return;
+    const { from } = current;
+    setScope(from.scope);
+    setCategory(from.category);
+    setFilter(from.query);
+    if (!from.page) return;
+    flush();
+    const next = previewBinding();
+    if (fileList() !== from.list || filter() !== from.query ||
+        scope() !== from.scope || category() !== from.category) return;
+    const page = Math.min(from.page, Math.max(0, next.count - 1));
+    if (page !== next.page) setPreviewBinding({ ...next, page });
+  }
+  createEffect(fileList, list => {
+    setFilter(value => typeof value !== "string" && value.from.list !== list ? "" : value);
+  });
   function PreviewResult() {
     return (
       <>
@@ -340,6 +384,12 @@ start<FileState>({ files: [] }, (state, request) => {
                   const frame = state();
                   if (frame.filePreview === preview && frame.fileDownload === id) request("download_home_preview", {id});
                 }}>Download preview…</Action>
+              )}</Show>
+              <Show when={!!fileList()?.epoch && state().files.includes(preview.file) && previewBinding()} keyed>{binding => (
+                <Action id="file-preview-locate" quiet onClick={() => {
+                  flush();
+                  if (state().filePreview === preview) findFile({ exact: preview.file }, binding);
+                }}>Show this file</Action>
               )}</Show>
               <Action id="file-preview-close" quiet onClick={() => request("close_home_preview")}>Close preview</Action>
             </row>
@@ -385,7 +435,7 @@ start<FileState>({ files: [] }, (state, request) => {
   createEffect(receiptKey, (key, previous) => {
     if (key === previous) return;
     setReceiptDetails(undefined);
-    setFilter(value => typeof value === "string" || value.key === key ? value : "");
+    setFilter(value => typeof value !== "string" && "key" in value && value.key !== key ? "" : value);
   });
   const receiptPath = createMemo(() => {
     const result = receipt();
@@ -397,14 +447,12 @@ start<FileState>({ files: [] }, (state, request) => {
   const hasDetails = () => !!verifiedDigest() || !!receiptPath();
   const expanded = () => hasDetails() && receiptDetails() === receiptKey();
   const listed = () => !!receiptPath() && state().files.includes(receiptPath() ?? "");
-  function locate(key: string) {
+  function locate(key: string, binding: PreviewPage) {
     flush();
     if (!expanded() || receiptKey() !== key) return;
     const path = receiptPath();
     if (!path || !listed() || state().listError) return;
-    setScope("All");
-    setCategory("All");
-    setFilter({ exact: path, key });
+    findFile({ exact: path, key }, binding);
   }
   return (
     <column id="files" data-files-local-check="reopen" minWidth={0} gap={14} flexShrink={0} width="full">
@@ -548,7 +596,9 @@ start<FileState>({ files: [] }, (state, request) => {
                   <label role="status" color={theme().warn} fontSize={13}>This path is no longer listed in Home.</label>
                 }>
                   <row gap={8} flexWrap={true}>
-                    <Action id="file-receipt-locate" compact onClick={() => locate(key)}>Find in Home</Action>
+                    <Show when={previewBinding()} keyed>{binding => (
+                      <Action id="file-receipt-locate" compact onClick={() => locate(key, binding)}>Find in Home</Action>
+                    )}</Show>
                   </row>
                   <Show when={receipt()?.status === "conflict" || receiptPath()?.includes("/article-") || receiptPath()?.includes("/excerpt-")}>
                     <label color={theme().muted} fontSize={13}>
@@ -595,6 +645,9 @@ start<FileState>({ files: [] }, (state, request) => {
               <Action compact id="file-scope-imports" primary={scope() === "Imports"} onClick={() => setScope("Imports")}>Imports</Action>
               <Action compact id="file-scope-documents" primary={scope() === "Documents"} onClick={() => setScope("Documents")}>Documents</Action>
               <Action compact id="file-scope-archive" primary={scope() === "Archive"} onClick={() => setScope("Archive")}>Archive</Action>
+              <Show when={resultsBinding()} keyed>{binding => (
+                <Action compact quiet id="file-return-results" onClick={() => restoreResults(binding)}>Back to results</Action>
+              )}</Show>
             </row>
             <Show when={showCategories()}>
               <row flexWrap={true} gap={6}>
