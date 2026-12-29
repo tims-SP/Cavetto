@@ -165,6 +165,28 @@ fn confirm(
     bail!("No usable frame. The application update could not be confirmed")
 }
 
+fn show_trial(
+    shared: &(Mutex<SharedHostState>, Condvar),
+    wake: &Receiver<()>,
+    window: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    // The scope also joins the observer when the window unwinds. Close
+    // before that join and pair notification with the observer's wait.
+    struct WindowExit<'a> {
+        shared: &'a (Mutex<SharedHostState>, Condvar),
+        wake: &'a Receiver<()>,
+    }
+    impl Drop for WindowExit<'_> {
+        fn drop(&mut self) {
+            self.wake.close();
+            let _state = self.shared.0.lock();
+            self.shared.1.notify_all();
+        }
+    }
+    let _exit = WindowExit { shared, wake };
+    window()
+}
+
 fn trial_result(window: Result<()>, confirmation: std::thread::Result<Result<()>>) -> Result<()> {
     // A failed join must not replace the window's startup or session error.
     window?;
@@ -190,12 +212,7 @@ pub(super) fn launch(
                     .context("Could not confirm the new application version")
             })
         });
-        let result = show(init, title);
-        wake.close();
-        {
-            let _state = shared.0.lock();
-            shared.1.notify_all();
-        }
+        let result = show_trial(shared, wake, || show(init, title));
         let confirmation = observer.join();
         // The VM and its installation lease outlive the whole window, even if
         // the confirmation thread released the profile transaction early.
@@ -387,6 +404,21 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+
+    #[test]
+    fn a_panicking_window_closes_the_trial_before_late_confirmation() {
+        let now = Instant::now();
+        let (_sender, wake) = async_channel::bounded(1);
+        let shared = (Mutex::new(frame(now, "button")), Condvar::new());
+        let window = std::thread::scope(|scope| {
+            scope
+                .spawn(|| show_trial(&shared, &wake, || panic!("interrupted window")))
+                .join()
+        });
+        assert!(window.is_err());
+        assert!(wake.is_closed());
+        assert!(confirm(&shared, &wake, now, || panic!("late confirmation")).is_err());
     }
 
     #[test]
