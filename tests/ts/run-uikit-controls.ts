@@ -163,6 +163,32 @@ test("Tabs preserves a live target and reads the latest disabled state", () => {
   assert.deepEqual(changes, ["b", "b"]);
 });
 
+test("Tabs keeps the accessible name of a custom tab with its current item", () => {
+  const changes: string[] = [];
+  const home = { value: "home", label: "Home" };
+  const tabs = render("Tabs", {
+    id: "pages", items: [home], onValueChange: (value: string) => changes.push(value),
+  });
+  const icon = tabs.createElement("image");
+  const search = { value: "find", label: icon, name: "Search" };
+  tabs.update({ items: [home, { ...search, disabled: true }] });
+  const tab = tabs.node("pages-find");
+  assert.equal(tab.attrs.name, "Search");
+  assert.equal(tab.children[0], icon);
+  tabs.click("pages-find");
+  assert.deepEqual(changes, []);
+  tabs.update({ items: [{ ...search, name: "Find in page" }, home] });
+  assert.equal(tabs.node("pages-find"), tab);
+  assert.equal(tab.attrs.name, "Find in page");
+  tabs.click("pages-find");
+  assert.equal(tab.attrs.selected, true);
+  assert.deepEqual(changes, ["find"]);
+  tabs.update({ items: [{ ...search, label: "Find", name: "  " }] });
+  assert.equal(tab.attrs.name, "Find");
+  tabs.update({ items: [{ value: "find", label: ["Full", " text"] }] });
+  assert.equal(tab.attrs.name, undefined, "rich text can supply the name from its children");
+});
+
 test("Tabs keeps an uncontrolled fallback when an unavailable option returns", () => {
   const first = { value: "", label: "First" };
   const second = { value: "b", label: "Second" };

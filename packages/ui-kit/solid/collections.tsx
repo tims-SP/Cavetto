@@ -28,6 +28,8 @@ interface AccordionProps {
 
 interface TabItem {
   label: unknown;
+  /** Accessible name for an icon or other custom label. */
+  name?: string | undefined;
   value: string;
   disabled?: boolean | undefined;
   content?: unknown;
@@ -166,6 +168,8 @@ export function Tabs(props: TabsProps) {
             const current = liveChoice(item);
             const label = createMemo(() => item().label);
             function tabName() {
+              const name = item().name;
+              if (name?.trim()) return name;
               const value = label();
               if (typeof value === "number") return String(value);
               if (value != null && typeof value !== "string") return undefined;
