@@ -66,23 +66,22 @@ def cargo_binary(output, binary):
         ("cavetto_spidermonkey", "cavetto-spidermonkey", "lib.rs", []),
         ("cavetto_foundation_host", "cavetto-foundation-host", "lib.rs", []),
         ("cavetto_host_video", "cavetto-host-video", "lib.rs", None),
-        ("cavetto", "cavetto-dev-host", "bin/cavetto.rs", ["bundled-desktop", "spidermonkey"]),
+        ("cavetto_dev_host", "cavetto-dev-host", "lib.rs", desktop_assets.HOST_FEATURES),
+        ("cavetto", "cavetto-dev-host", "bin/cavetto.rs", desktop_assets.HOST_FEATURES),
     ):
         selected = [e for e in artifacts if e["target"]["name"] == name]
         if len(selected) != 1:
             raise ValueError(f"Expected one Cargo desktop artifact for {name}")
         record = selected[0]
         source = ROOT / "crates" / crate
-        actual = record.get("features")
         manifest = record.get("manifest_path")
         src = record["target"].get("src_path")
         if (not isinstance(manifest, str) or Path(manifest) != source / "Cargo.toml"
                 or not isinstance(src, str) or Path(src) != source / "src" / entry
                 or (name != "cavetto" and record["target"].get("kind") != ["lib"])):
             raise ValueError(f"Unexpected Cargo desktop source for {name}")
-        if features is not None and (not isinstance(actual, list) or len(actual) != len(features)
-                                     or any(item not in actual for item in features)):
-            raise ValueError(f"Unexpected Cargo desktop features for {name}")
+        if features is not None:
+            desktop_assets.check_cargo_features(record, features)
         if name == "cavetto_host_video":
             scripts = [e for e in records if e["reason"] == "build-script-executed"
                        and e["package_id"] == record["package_id"]]
@@ -301,6 +300,7 @@ def package(system, out, verified_bundle, universal=False, signed_from=None, sig
     desktop_assets.check_output(ROOT, ROLES, out)
     if signed_from is not None:
         desktop_assets.check_overlap(out, (signed_from,), "signed source directory")
+        desktop_assets.check_output(ROOT, ROLES, signed_from)
     rust = subprocess.check_output(["rustc", "-vV"], text=True)
     host = next(line.removeprefix("host: ") for line in rust.splitlines() if line.startswith("host: "))
     arches = [arch for arch, triple in TRIPLES[system].items() if triple == host]

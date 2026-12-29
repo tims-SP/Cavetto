@@ -284,7 +284,8 @@ class LinuxDesktopPackageTests(unittest.TestCase):
         source = self.file(engine / "src/lib.rs", b"pub struct Runtime;")
         return {
             "reason": "compiler-artifact", "package_id": "path+" + engine.as_uri() + "#0.1.0",
-            "manifest_path": str(manifest), "features": [], "fresh": True,
+            "manifest_path": str(manifest), "fresh": True,
+            "features": ["spidermonkey", "bundled-desktop"] if crate == "cavetto-dev-host" else [],
             "target": {"name": crate.replace("-", "_"), "kind": ["lib"], "crate_types": ["lib"],
                        "src_path": str(source)},
         }
@@ -309,11 +310,12 @@ class LinuxDesktopPackageTests(unittest.TestCase):
         artifact = self.cargo_artifact(self.root, target)
         engine = self.adapter_artifact(self.root, "cavetto-spidermonkey")
         foundation = self.adapter_artifact(self.root, "cavetto-foundation-host")
+        host = self.adapter_artifact(self.root, "cavetto-dev-host")
         video, links = self.video_artifacts(self.root, target)
         done = {"reason": "build-finished", "success": True}
 
         def check(*components):
-            rows = (engine, foundation, *components, artifact, done)
+            rows = (engine, foundation, host, *components, artifact, done)
             return desktop.cargo_release("\n".join(map(json.dumps, rows)), target)
 
         with patch.object(desktop, "ROOT", self.root):
@@ -515,7 +517,8 @@ class LinuxDesktopPackageTests(unittest.TestCase):
             artifact["fresh"] = configured is None
             events = "\n".join(json.dumps(e, ensure_ascii=False)
                                for e in (library, self.adapter_artifact(project, "cavetto-spidermonkey"),
-                                         self.adapter_artifact(project, "cavetto-foundation-host"), artifact, other,
+                                         self.adapter_artifact(project, "cavetto-foundation-host"),
+                                         self.adapter_artifact(project, "cavetto-dev-host"), artifact, other,
                                          *self.video_artifacts(project, target), done))
             with (self.subTest(target=configured), patch.dict(os.environ, env, clear=True),
                   patch.object(desktop, "ROOT", project), patch.object(desktop, "verify_inputs"),
@@ -523,6 +526,9 @@ class LinuxDesktopPackageTests(unittest.TestCase):
                   patch.object(subprocess, "run") as run):
                 run.return_value.stdout = events
                 binary, _ = desktop.build("x86_64", verified_bundle)
+                assets = run.call_args_list[0]
+                self.assertEqual(assets.args[0], ["node", "tools/build.mjs", "--foundation"])
+                self.assertEqual(assets.kwargs["cwd"], project)
                 self.assertEqual(run.call_args.kwargs["cwd"], project)
                 self.assertEqual(run.call_args.kwargs["env"]["CARGO_TARGET_DIR"], str(target))
                 self.assertIn("--message-format=json-render-diagnostics", run.call_args.args[0])
@@ -533,13 +539,14 @@ class LinuxDesktopPackageTests(unittest.TestCase):
         artifact = self.cargo_artifact(self.root, target)
         engine = self.adapter_artifact(self.root, "cavetto-spidermonkey")
         foundation = self.adapter_artifact(self.root, "cavetto-foundation-host")
+        host = self.adapter_artifact(self.root, "cavetto-dev-host")
         done = {"reason": "build-finished", "success": True}
         with patch.object(desktop, "ROOT", self.root):
             for messages in ([], [done], [artifact], [artifact, {"reason": "build-finished"}],
                              [artifact, {**done, "success": False}], [artifact, artifact, done],
                              [done, artifact], [artifact, done, done], [None, done]):
                 with self.subTest(events=messages), self.assertRaises(ValueError):
-                    desktop.cargo_release("\n".join(map(json.dumps, [engine, foundation, *messages])), target)
+                    desktop.cargo_release("\n".join(map(json.dumps, [engine, foundation, host, *messages])), target)
             with self.assertRaises(ValueError):
                 desktop.cargo_release("not-json\n" + json.dumps(done), target)
 
@@ -548,40 +555,43 @@ class LinuxDesktopPackageTests(unittest.TestCase):
         artifact = self.cargo_artifact(self.root, target)
         engine = self.adapter_artifact(self.root, "cavetto-spidermonkey")
         foundation = self.adapter_artifact(self.root, "cavetto-foundation-host")
+        host = self.adapter_artifact(self.root, "cavetto-dev-host")
         done = {"reason": "build-finished", "success": True}
         with patch.object(desktop, "ROOT", self.root):
             def check(*dependencies):
                 rows = (*dependencies, *self.video_artifacts(self.root, target), artifact, done)
                 return desktop.cargo_release("\n".join(map(json.dumps, rows)), target)
 
-            for adapter, other in ((engine, foundation), (foundation, engine)):
+            for adapter in (engine, foundation, host):
+                peers = [row for row in (engine, foundation, host) if row is not adapter]
                 for fresh in (True, False):
                     current = {**adapter, "fresh": fresh}
-                    self.assertEqual(check(current, other), target / "release/cavetto")
-                    for features in (["devtools"], ["node-compat"], None, ""):
+                    self.assertEqual(check(current, *peers), target / "release/cavetto")
+                    for features in (["devtools"], ["node-compat"], [*adapter["features"], "control-server"], None, ""):
                         with (self.subTest(crate=adapter["package_id"], features=features, fresh=fresh),
                               self.assertRaisesRegex(ValueError, "features")):
-                            check({**current, "features": features}, other)
+                            check({**current, "features": features}, *peers)
                 with self.assertRaisesRegex(ValueError, "Incomplete"):
-                    check(other)
+                    check(*peers)
                 with self.assertRaisesRegex(ValueError, "Ambiguous"):
-                    check(adapter, other, adapter)
+                    check(adapter, *peers, adapter)
                 with self.assertRaisesRegex(ValueError, "source"):
-                    check({**adapter, "manifest_path": other["manifest_path"]}, other)
+                    check({**adapter, "manifest_path": peers[0]["manifest_path"]}, *peers)
                 with self.assertRaisesRegex(ValueError, "source"):
-                    check({**adapter, "target": {**adapter["target"], "src_path": other["target"]["src_path"]}}, other)
+                    check({**adapter, "target": {**adapter["target"], "src_path": peers[0]["target"]["src_path"]}}, *peers)
             with self.assertRaisesRegex(ValueError, "control server"):
-                check(engine, foundation, {"reason": "compiler-artifact", "target": {"name": "cavetto_dev_mcp"}})
+                check(engine, foundation, host, {"reason": "compiler-artifact", "target": {"name": "cavetto_dev_mcp"}})
 
     def test_release_metadata_binds_executable_to_profile_features_and_entry(self):
         target = self.root / "target"
         artifact = self.cargo_artifact(self.root, target)
         engine = self.adapter_artifact(self.root, "cavetto-spidermonkey")
         foundation = self.adapter_artifact(self.root, "cavetto-foundation-host")
+        host = self.adapter_artifact(self.root, "cavetto-dev-host")
         done = {"reason": "build-finished", "success": True}
 
         def check(**overrides):
-            rows = (engine, foundation, {**artifact, **overrides}, done)
+            rows = (engine, foundation, host, {**artifact, **overrides}, done)
             return desktop.cargo_release("\n".join(map(json.dumps, rows)), target)
 
         with patch.object(desktop, "ROOT", self.root):
@@ -799,6 +809,13 @@ class LinuxDesktopPackageTests(unittest.TestCase):
         def command(*args, **kwargs):
             if args[0] == "desktop-file-validate":
                 return ""
+            if args[0] == "dpkg-deb" and "--build" in args:
+                metadata = args[-2] / "DEBIAN"
+                if fault == "control depends":
+                    control = metadata / "control"
+                    control.write_bytes(control.read_bytes().replace(b"Depends: libc6", b"Depends: libc6, zlib1g"))
+                elif fault == "control script":
+                    self.file(metadata / "postinst", b"#!/bin/sh\nexit 0\n").chmod(0o755)
             return run(*args, **kwargs)
 
         with (patch.object(desktop, "ROOT", self.root), patch.dict(os.environ, SOURCE_DATE_EPOCH="10"),
@@ -812,7 +829,7 @@ class LinuxDesktopPackageTests(unittest.TestCase):
                                        "between cavetto", "between README.txt", "between cavetto.desktop.in",
                                        "staged bin/cavetto", "staged *.svg", "staged *.desktop",
                                        "staged README", "staged copyright", "staged FFmpeg.LICENSE.txt",
-                                       "lock *.deb", "lock *.tar.gz", "lock SHA256SUMS")):
+                                       "control depends", "control script", "lock *.deb", "lock *.tar.gz", "lock SHA256SUMS")):
                 out = self.root / str(n)
                 old = self.file(out / "old.deb", b"previous")
                 if fault == "none":
@@ -827,6 +844,8 @@ class LinuxDesktopPackageTests(unittest.TestCase):
                         self.assertIn("Debian package differs", str(error.exception))
                     if fault.startswith("between "):
                         self.assertIn("Changed Debian input", str(error.exception))
+                    if fault.startswith("control "):
+                        self.assertIn("Debian control", str(error.exception))
                     self.assertEqual(list(out.iterdir()), [old])
                     self.assertEqual(old.read_bytes(), b"previous")
 

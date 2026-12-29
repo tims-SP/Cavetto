@@ -4,12 +4,36 @@ from contextlib import chdir
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from tools.package_core import launcher, stage, verified_bundle
+
+
+@unittest.skipUnless(sys.platform == "linux", "Linux desktop packaging")
+class LinuxPackageEntryTests(unittest.TestCase):
+    def test_module_entry_uses_package_local_linux_builders(self):
+        from tools import linux_desktop
+
+        # A package caller need not add tools/ itself to the module search path.
+        with patch.dict(sys.modules, linux_desktop=None):
+            sys.modules.pop("tools.package_core", None)
+            for flags in (["--dev-kit"], ["--release"], ["--release", "--deb"]):
+                with (self.subTest(flags=flags),
+                      patch.object(sys, "argv", ["package_core", "linux", *flags, "--out", "build"]),
+                      patch.object(linux_desktop, "package_devkit") as devkit,
+                      patch.object(linux_desktop, "package") as release):
+                    entry = runpy.run_module("tools.package_core", run_name="__main__")
+                    if "--dev-kit" in flags:
+                        devkit.assert_called_once_with(Path("build"), entry["stage_web_assets"])
+                        release.assert_not_called()
+                    else:
+                        release.assert_called_once_with(Path("build"), "--deb" in flags, entry["standalone_bundle"])
+                        devkit.assert_not_called()
 
 
 class WebPackageTests(unittest.TestCase):

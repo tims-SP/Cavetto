@@ -249,17 +249,22 @@ class DesktopBuildTest(unittest.TestCase):
         def parse(records):
             return desktop.cargo_binary("\n".join(map(json.dumps, records)), binary)
         foundation = artifact("cavetto_foundation_host", "cavetto-foundation-host", "lib.rs", [], "lib")
-        rows = [engine, media, linked, app, foundation, done]
+        host = artifact("cavetto_dev_host", "cavetto-dev-host", "lib.rs", ["bundled-desktop", "spidermonkey"], "lib")
+        rows = [engine, media, linked, app, foundation, host, done]
         self.assertEqual(parse(rows), binary)
+        for invalid in ([], [host, host], [dict(host, features=[*host["features"], "devtools"])],
+                        [dict(host, target=dict(host["target"], src_path=app["target"]["src_path"]))]):
+            with self.subTest(host=invalid), self.assertRaisesRegex(ValueError, "cavetto_dev_host"):
+                parse([engine, media, linked, app, foundation, *invalid, done])
         target = foundation["target"]
         for invalid in ([], [foundation, foundation], [dict(foundation, manifest_path=engine["manifest_path"])],
                         [dict(foundation, target=dict(target, src_path=engine["target"]["src_path"]))],
                         [dict(foundation, target=dict(target, kind=["bin"]))],
                         *([dict(foundation, features=value)] for value in (["devtools"], ["node-compat"], None, ""))):
             with self.subTest(foundation=invalid), self.assertRaises(ValueError):
-                parse([engine, media, linked, app, *invalid, done])
+                parse([engine, media, linked, app, *invalid, host, done])
         for index, invalid in ((0, dict(engine, features=["devtools"])), (2, dict(linked, linked_libs=[])),
-                               (3, dict(app, executable="cavetto-dev-host.exe")), (5, dict(done, success=False))):
+                               (3, dict(app, executable="cavetto-dev-host.exe")), (6, dict(done, success=False))):
             with self.subTest(index=index), self.assertRaises(ValueError):
                 parse([*rows[:index], invalid, *rows[index+1:]])
 
@@ -479,6 +484,8 @@ class DesktopBuildTest(unittest.TestCase):
         source.mkdir()
         receipt = source / "README.txt"
         receipt.write_bytes(b"publisher copy")
+        (self.root / "dist").mkdir()
+        (self.root / "packages/cavetto-test-sdk").mkdir(parents=True)
         alias = self.root / "alias"
         outputs = [source / "nested/output", self.root / "SIGNED/child"]
         try:
@@ -494,6 +501,10 @@ class DesktopBuildTest(unittest.TestCase):
                 for out in outputs:
                     with self.subTest(system=system, out=out), self.assertRaisesRegex(ValueError, "signed"):
                         desktop.package(system, out, None, signed_from=source, signer="publisher")
+                for name in ("dist", "alias/../dist", "packages/cavetto-test-sdk"):
+                    with self.subTest(system=system, source=name), self.assertRaisesRegex(ValueError, "Foundation"):
+                        desktop.package(system, self.root / "packages-out", None,
+                                        signed_from=self.root / name, signer="publisher")
                 prepare.assert_not_called()
                 self.assertEqual(list(source.iterdir()), [receipt])
                 self.assertEqual(receipt.read_bytes(), b"publisher copy")
@@ -517,6 +528,7 @@ class DesktopBuildTest(unittest.TestCase):
                       patch.object(desktop.subprocess, "check_output", return_value=f"host: {triple}\n"),
                       patch.object(desktop.subprocess, "run", side_effect=Preparing) as prepare):
                     for name in ("dist", "alias/../dist", "dist/shell.js", "Dist/SHELL.JS",
+                                 "packages/cavetto-test-sdk",
                                  "dist/shell-deck.js.manifest.json", "dist/books.js.manifest.json/child"):
                         with self.subTest(name=name), self.assertRaisesRegex(ValueError, "overlaps the Foundation"):
                             desktop.package(system, self.root / name, None, **signing)
@@ -868,7 +880,9 @@ class DesktopBuildTest(unittest.TestCase):
                                         capture_output=True, cwd=self.root, timeout=10)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(f"native {system} build host".encode(), result.stderr)
-        for args in (["macos", "--release", "--deb"], ["windows", "--universal"], ["web", "--release"]):
+        for args in (["macos", "--release", "--deb"], ["windows", "--universal"], ["web", "--release"],
+                     ["windows", "--dev-kit"], ["linux", "--dev-kit", "--deb"],
+                     ["linux", "--release", "--signed-from", "signed", "--signer", "publisher"]):
             result = subprocess.run([sys.executable, command, *args, "--out", output],
                                     capture_output=True, cwd=self.root, timeout=10)
             self.assertEqual(result.returncode, 2)

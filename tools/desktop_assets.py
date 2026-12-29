@@ -16,6 +16,15 @@ else:
 
 ROLES = ("shell", "shell-deck", "feed-reader", "staging-board", "file-manager",
          "home", "images", "books", "video")
+HOST_FEATURES = ("bundled-desktop", "spidermonkey")
+
+
+def check_cargo_features(record, expected):
+    """Check the features Cargo actually enabled, independent of their order."""
+    actual = record.get("features")
+    if (not isinstance(actual, list) or len(actual) != len(expected)
+            or any(feature not in actual for feature in expected)):
+        raise ValueError(f"Unexpected Cargo desktop features for {record['target']['name']}")
 
 
 def configure_mozjs(env, target, key):
@@ -102,7 +111,9 @@ def check_overlap(out, reserved, label):
 
 
 def check_output(root, roles, out):
-    assets = (root / name for _, script, manifest in bundle_names(roles) for name in (script, manifest))
+    # tools/build.mjs also emits this SDK entry on a Foundation-only build.
+    assets = [root / "packages/cavetto-test-sdk/index.mjs"]
+    assets.extend(root / name for _, script, manifest in bundle_names(roles) for name in (script, manifest))
     check_overlap(out, assets, "Foundation build")
 
 

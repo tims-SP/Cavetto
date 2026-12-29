@@ -19,9 +19,13 @@ import tempfile
 import tomllib
 from urllib.parse import unquote
 
-import build_media
-import desktop_assets
-from verify_package import inspect_elf
+if __package__:
+    from . import build_media, desktop_assets
+    from .verify_package import inspect_elf
+else:
+    import build_media
+    import desktop_assets
+    from verify_package import inspect_elf
 
 ROOT = Path(__file__).resolve().parents[1]
 LINUX = ROOT / "platforms/linux"
@@ -218,7 +222,8 @@ def deb_documents(guide):
 def cargo_release(output, target_dir):
     """Bind the package to Cargo's actual desktop binary from this successful build."""
     artifact = None
-    required = ("cavetto_spidermonkey", "cavetto_foundation_host")
+    required = {"cavetto_spidermonkey": (), "cavetto_foundation_host": (),
+                "cavetto_dev_host": desktop_assets.HOST_FEATURES}
     adapters = set()
     video = None
     scripts = []
@@ -238,7 +243,7 @@ def cargo_release(output, target_dir):
             scripts.append(event)
         elif event.get("reason") == "compiler-artifact":
             target = event.get("target")
-            if not isinstance(target, dict):
+            if not isinstance(target, dict) or not isinstance(target.get("name"), str):
                 raise ValueError("Invalid Cargo target")
             # Cargo unifies dependency features separately from the host's flags.
             # Inspect this build's actual dependency, including cached artifacts.
@@ -246,19 +251,19 @@ def cargo_release(output, target_dir):
             if name in required:
                 if name in adapters:
                     raise ValueError(f"Ambiguous {name} adapters in Cargo messages")
-                if (target.get("kind") != ["lib"] or target.get("crate_types") != ["lib"]
-                        or event.get("features") != []):
-                    raise ValueError(f"Expected a minimal {name} library without development features")
+                if target.get("kind") != ["lib"] or target.get("crate_types") != ["lib"]:
+                    raise ValueError(f"Expected a Cargo library for {name}")
+                desktop_assets.check_cargo_features(event, required[name])
                 check_crate(event, name.replace("_", "-"), "src/lib.rs")
                 adapters.add(name)
-            if target.get("name") == "cavetto_host_video":
+            if name == "cavetto_host_video":
                 if video is not None or target.get("kind") != ["lib"] or target.get("crate_types") != ["lib"]:
                     raise ValueError("Unexpected or duplicate Cargo video adapter")
                 check_crate(event, "cavetto-host-video", "src/lib.rs")
                 video = event
-            if target.get("name") == "cavetto_dev_mcp":
+            if name == "cavetto_dev_mcp":
                 raise ValueError("Unexpected development control server in the desktop build")
-            if target.get("name") != "cavetto" or target.get("kind") != ["bin"]:
+            if name != "cavetto" or target.get("kind") != ["bin"]:
                 continue
             if artifact is not None:
                 raise ValueError("Ambiguous Cavetto desktop binaries in Cargo messages")
@@ -270,10 +275,7 @@ def cargo_release(output, target_dir):
     target = artifact["target"]
     if target.get("crate_types") != ["bin"] or target.get("required-features") != ["bundled-desktop"]:
         raise ValueError("Cargo desktop artifact comes from an unexpected source")
-    features = artifact.get("features")
-    if (not isinstance(features, list) or len(features) != 2
-            or "bundled-desktop" not in features or "spidermonkey" not in features):
-        raise ValueError("Unexpected Cargo desktop features")
+    desktop_assets.check_cargo_features(artifact, desktop_assets.HOST_FEATURES)
     # target.test describes test support. Only profile.test identifies a test build.
     profile = artifact.get("profile")
     if (not isinstance(profile, dict) or profile.get("test") is not False
@@ -295,7 +297,7 @@ def build(arch, verified_bundle):
     target = (ROOT / env.get("CARGO_TARGET_DIR", "target") / "desktop-v1").resolve()
     env["CARGO_TARGET_DIR"] = str(target)
     desktop_assets.configure_mozjs(env, target, "linux-" + arch)
-    subprocess.run(["node", "tools/build.mjs", "--all"], cwd=ROOT, check=True, env=env)
+    subprocess.run(["node", "tools/build.mjs", "--foundation"], cwd=ROOT, check=True, env=env)
     assets = verify_inputs(verified_bundle)
     target.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target) as directory:
@@ -457,7 +459,7 @@ def write_deb(payload, destination, arch, version, revision, epoch, verified):
         control.parent.mkdir()
         dependencies = deb_dependencies(work, binary)
         installed_size = sum((p.stat().st_size + 1023) // 1024 for p in root.rglob("*"))
-        control.write_text(
+        control_bytes = (
             f"Package: cavetto\nVersion: {version}+{revision}\n"
             f"Architecture: {ARCHITECTURES[arch]}\nSection: utils\nPriority: optional\n"
             "Maintainer: Cavetto contributors <noreply@github.com>\n"
@@ -466,9 +468,9 @@ def write_deb(payload, destination, arch, version, revision, epoch, verified):
             "zenity, gnome-keyring, xdg-utils, xdg-desktop-portal\n"
             "Homepage: https://github.com/tims-SP/Cavetto\n"
             "Description: Cavetto desktop workspace\n"
-            " Local reader, staging board, file library and signed applications.\n",
-            encoding="utf-8",
-        )
+            " Local reader, staging board, file library and signed applications.\n"
+        ).encode("utf-8")
+        control.write_bytes(control_bytes)
         for path in [root, *root.rglob("*")]:
             path.chmod(0o755 if path.is_dir() or path == binary else 0o644)
         run("dpkg-deb", "--root-owner-group", "-Zgzip", "-z6", "--build", root, destination, timeout=600,
@@ -476,6 +478,10 @@ def write_deb(payload, destination, arch, version, revision, epoch, verified):
         checksum = digest_file(destination)
         if run("dpkg-deb", "-f", destination, "Architecture") != ARCHITECTURES[arch]:
             raise ValueError("Wrong Debian package architecture")
+        metadata = work / "metadata"
+        run("dpkg-deb", "-e", destination, metadata)
+        if desktop_assets.package_files(metadata) != {Path("control"): hashlib.sha256(control_bytes).hexdigest()}:
+            raise ValueError("Debian control archive differs from the staged desktop")
         extracted = work / "unpacked"
         run("dpkg-deb", "-x", destination, extracted)
         installed = extracted / "usr/bin/cavetto"

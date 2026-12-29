@@ -293,12 +293,20 @@ if __name__ == "__main__":
             parser.error("--signed-from and --signer require each other and windows or macos --release")
     if args.universal and (not args.release or args.target != "macos"):
         parser.error("--universal requires macos --release")
-    if args.dev_kit:
-        if args.target != "linux" or args.deb:
-            parser.error("--dev-kit requires linux without --deb")
-        import linux_desktop
-        linux_desktop.package_devkit(args.out, stage_web_assets)
-    elif args.release and args.target in ("windows", "macos"):
+    if args.dev_kit and (args.target != "linux" or args.deb):
+        parser.error("--dev-kit requires linux without --deb")
+    if args.dev_kit or (args.release and args.target == "linux"):
+        if __package__:
+            from . import linux_desktop
+        else:
+            import linux_desktop
+        if args.dev_kit:
+            linux_desktop.package_devkit(args.out, stage_web_assets)
+        else:
+            linux_desktop.package(args.out, args.deb, standalone_bundle)
+    elif args.release:
+        if args.target not in ("windows", "macos"):
+            parser.error("--release requires a desktop target")
         if args.deb:
             parser.error("--deb requires linux --release")
         if __package__:
@@ -307,11 +315,6 @@ if __name__ == "__main__":
             import desktop_release
         desktop_release.package(args.target, args.out, standalone_bundle, args.universal,
                                 args.signed_from, args.signer)
-    elif args.release:
-        if args.target != "linux":
-            parser.error("--release requires a desktop target")
-        import linux_desktop
-        linux_desktop.package(args.out, args.deb, standalone_bundle)
     elif args.deb:
         parser.error("--deb requires linux --release")
     else:
