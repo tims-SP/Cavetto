@@ -21,6 +21,8 @@ const hidden = new Promise(resolve => window.addEventListener("pagehide", () => 
   resolve(undefined);
 }, {once:true}));
 retry.addEventListener("click", () => location.reload(), {once:true, signal});
+// Until this module loads, the HTML link is the only way to retry inside the app.
+document.querySelector("#startup-help")?.setAttribute("hidden", "");
 element("#notice button").addEventListener("click", () => notice.setAttribute("hidden", ""));
 
 /** @param {string} message */

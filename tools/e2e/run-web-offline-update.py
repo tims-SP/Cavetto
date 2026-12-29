@@ -101,7 +101,20 @@ def main():
             context, page = session(False)
             try:
                 with product.serve(site, report["requests"]) as origin:
-                    page.goto(origin)
+                    # The HTML can arrive even when the later module request fails.
+                    # Test before installing the worker so no cache can repair this load.
+                    blocked = ("**/start.js", "**/site.css")
+                    for path in blocked:
+                        page.route(path, lambda route: route.abort("internetdisconnected"))
+                    response = page.goto(origin)
+                    assert response.status == 200 and not response.from_service_worker
+                    retry = page.get_by_role("link", name="Try again")
+                    assert retry.is_visible() and page.is_hidden("#retry") and not page.workers
+                    page.screenshot(path=args.out / "startup-without-script.png")
+                    step("startup recovery without script or style")
+                    for path in blocked:
+                        page.unroute(path)
+                    retry.click()
                     ready("A")
                     step("A installed")
                     page.evaluate("async () => { await caches.open('cavetto-web-v1-keep'); }")
@@ -129,6 +142,7 @@ def main():
                     assert page.reload().from_service_worker
                     page.locator("#retry").wait_for()
                     assert not page.workers and "Could not open" in page.inner_text("#status")
+                    assert not page.get_by_role("link", name="Try again").is_visible()
                     context.set_offline(False)
                     page.locator("#retry").click()
                     ready("A")

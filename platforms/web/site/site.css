@@ -20,6 +20,7 @@ html, body {
 #startup img { border-radius: 22%; }
 #startup h1 { margin: .5rem 0; font-weight: 600; letter-spacing: -.04em; }
 #startup p { margin: 0 0 1rem; color: #caccbe; }
+#startup a { color: #a8c5ae; }
 #notice:not([hidden]) {
   position: fixed;
   z-index: 10002;
