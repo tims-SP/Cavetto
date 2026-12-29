@@ -40,6 +40,45 @@ for (const component of ["Checkbox", "Switch"]) {
   });
 }
 
+test("Command keeps its first active occurrence through a queued reorder", () => {
+  for (const start of ["initial", "search", "escape"]) {
+    const calls: string[] = [];
+    const alpha = { label: "Alpha", onSelect: () => calls.push("alpha") };
+    const beta = { label: "Beta", onSelect: () => calls.push("beta") };
+    const view = render("Command", { id: "cmd", items: [alpha, beta] });
+    const key = (key: string) => view.dispatch("cmd-input", "command", { key });
+    const input = view.node("cmd-input");
+    if (start !== "initial") key("down");
+    if (start === "search") view.dispatch("cmd-input", "input", { value: "a" });
+    if (start === "escape") key("escape");
+    assert.equal(input.attrs.description, "Alpha, 1 of 2", start);
+    view.queueUpdate({ items: [beta, alpha] });
+    key("enter");
+    assert.deepEqual(calls, ["alpha"], start);
+    assert.equal(view.node("cmd-input"), input);
+    assert.equal(input.attrs.description, "Alpha, 2 of 2", start);
+  }
+});
+
+test("Command keeps the fallback active when the default becomes available again", () => {
+  const calls: string[] = [];
+  const first = { label: "First", disabled: false, onSelect: () => calls.push("first") };
+  const next = { label: "Next", onSelect: () => calls.push("next") };
+  const view = render("Command", { id: "cmd", items: [first, next] });
+  const input = view.node("cmd-input");
+  first.disabled = true;
+  view.update({ items: [first, next] });
+  assert.equal(input.attrs.description, "Next, 2 of 2");
+  first.disabled = false;
+  view.update({ items: [first, next] });
+  assert.equal(input.attrs.description, "Next, 2 of 2");
+  assert.deepEqual(calls, []);
+  view.dispatch("cmd-input", "command", { key: "enter" });
+  view.dispatch("cmd-input", "command", { key: "up" });
+  view.dispatch("cmd-input", "command", { key: "enter" });
+  assert.deepEqual(calls, ["next", "first"]);
+});
+
 test("Select uses the current label once for an unnamed trigger", () => {
   const view = render("Select", {
     id: "pick", name: "", options: ["First", "Second"], placeholder: "Choose a row",

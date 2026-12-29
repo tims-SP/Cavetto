@@ -278,7 +278,6 @@ export function Combobox(props: SelectProps) {
 /** UI Kit primitive for the `Command` component. */
 export function Command(props: CommandProps) {
   const [search, setSearch] = createSignal("");
-  const [current, setCurrent] = createSignal<CommandRow>();
   const fallback = createUniqueId();
   const id = () => props.id ?? `command-${fallback}`;
   const items = createMemo(() => {
@@ -291,15 +290,16 @@ export function Command(props: CommandProps) {
   const labelAt = (index: number) => items()[index]?.label ?? "";
   const disabled = (index: number) => !!items()[index]?.disabled;
   const enabled = createMemo(() => rows().filter((_, index) => !disabled(index)));
-  // Keep Enter on the visible fallback even if a removed choice returns.
-  createEffect(enabled, list => {
-    setCurrent(row => row && !list.includes(row) ? list[0] : row);
+  // The first enabled occurrence is active even before keyboard or pointer input.
+  const [active, setActive] = createSignal<CommandRow | undefined>(previous => {
+    const list = enabled();
+    return previous && list.includes(previous) ? previous : list[0];
   });
-  const activeIndex = createMemo(() => {
-    const row = current();
-    return row ? Math.max(0, enabled().indexOf(row)) : 0;
-  });
-  const active = () => enabled()[activeIndex()];
+  function resetSearch(value: string) {
+    // An unchanged query does not recompute the list, so pin its first row now.
+    setActive(value === search() ? enabled()[0] : undefined);
+    setSearch(value);
+  }
   const emptyLabel = "No commands found";
   const position = (index: number) => `${index + 1} of ${rows().length}`;
   const activeDescription = createMemo(() => {
@@ -312,22 +312,21 @@ export function Command(props: CommandProps) {
   const currentRows = liveChoice(enabled);
   function choose(row: CommandRow) {
     if (!currentRows()?.includes(row)) return;
-    setCurrent(row);
+    setActive(row);
     row.item.onSelect?.();
   }
   function command(event: { key?: string }) {
     const list = currentRows(event);
     if (!list) return;
+    const row = active();
     if (event.key === "escape") {
-      setSearch("");
-      setCurrent(undefined);
+      resetSearch("");
       props.onCancel?.();
-    } else if (event.key === "enter") {
-      const item = list[activeIndex()]?.item;
-      if (item && !item.disabled) item.onSelect?.();
-    } else if (list.length && (event.key === "up" || event.key === "down")) {
+    } else if (row && event.key === "enter") {
+      if (!row.item.disabled) row.item.onSelect?.();
+    } else if (row && (event.key === "up" || event.key === "down")) {
       const step = event.key === "up" ? -1 : 1;
-      setCurrent(list[(activeIndex() + step + list.length) % list.length]);
+      setActive(list[(list.indexOf(row) + step + list.length) % list.length]);
     }
   }
   return (
@@ -340,8 +339,7 @@ export function Command(props: CommandProps) {
         onInput={(ev: { value?: string; text?: string }) => {
           const value = ev.value ?? ev.text;
           if (typeof value !== "string" || !currentRows(ev)) return;
-          setSearch(value);
-          setCurrent(undefined);
+          resetSearch(value);
         }} />
       <scroll id={`${id()}-list`} role="listbox" name="Commands" maxHeight={180}>
         <For each={rows()}>
