@@ -214,22 +214,22 @@ function pickerPage(t) {
     close() { this.open = false; }
     click() {}
     remove() {}
-    fire(type) {
+    fire(type, fields) {
       const event = new Event(type);
       Object.defineProperty(event, "isTrusted", {value:true});
       Object.defineProperty(event, "eventPhase", {value:Event.AT_TARGET});
-      this.dispatchEvent(Object.assign(event, {button:0, isPrimary:true}));
+      this.dispatchEvent(Object.assign(event, {button:0, isPrimary:true}, fields));
     }
   }
   const window = new Element();
   const nodes = new Map();
-  const document = {
+  const document = Object.assign(new Element(), {
     visibilityState:"visible", createElement:() => new Element(), body:{appendChild() {}},
     getElementById(id) {
       if (!nodes.has(id)) nodes.set(id, new Element());
       return nodes.get(id);
     },
-  };
+  });
   const browser = {window, self:window, top:window, document, navigator:{userActivation:{isActive:true}}};
   for (const [key, value] of Object.entries(browser)) {
     const original = Object.getOwnPropertyDescriptor(globalThis, key);
@@ -259,6 +259,33 @@ test("a denied file gesture cannot be reused after returning to the tab", t => {
   window.fire("click");
   assert.equal(grant(), true);
   assert.equal(grant(), false);
+});
+
+test("queued file gestures expire across page handoff, hidden tabs and pointer cancellation", t => {
+  const {window, document} = pickerPage(t);
+  trackFileGestures();
+  const claim = () => fileGesture([{event_type:"click", phase:"target"}]);
+  let grant;
+  window.addEventListener("click", () => { grant = claim(); });
+  for (const type of ["visibilitychange", "pagehide", "pointercancel"]) {
+    window.fire("pointerdown");
+    window.fire("click");
+    const queued = grant;
+    if (type === "visibilitychange") {
+      document.visibilityState = "hidden";
+      document.fire(type);
+      document.visibilityState = "visible";
+      document.fire(type);
+    } else window.fire(type);
+    assert.equal(queued(), false, type);
+    window.fire("click");
+    assert.equal(grant, undefined, type);
+  }
+  for (const key of ["Enter", " "]) {
+    window.fire("keydown", {key});
+    window.fire("click");
+    assert.equal(grant(), true);
+  }
 });
 
 test("a cancelled chooser cannot close the next generation's recipient dialog", async t => {

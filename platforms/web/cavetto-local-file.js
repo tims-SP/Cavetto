@@ -9,11 +9,19 @@ let activeChooser;
 let gestureNumber = 0;
 let claimedNumber = 0;
 
+function retireGesture(event) {
+  if (event.type === "visibilitychange" && document.visibilityState === "visible") return;
+  // Invalidate both a queued claim and a trailing click from the same input.
+  latestInput = undefined;
+  claimedNumber = ++gestureNumber;
+}
+
 function rememberInput(event) {
   latestInput = undefined;
-  if (event.isTrusted && (event.type === "pointerdown" || event.type === "pointercancel" ||
-      (event.type === "keydown" && !event.repeat))) gestureNumber++;
-  if (!event.isTrusted || event.defaultPrevented || event.repeat || event.isComposing ||
+  if (!event.isTrusted) return;
+  if (event.type === "pointercancel") return retireGesture(event);
+  if (event.type === "pointerdown" || (event.type === "keydown" && !event.repeat)) gestureNumber++;
+  if (event.defaultPrevented || event.repeat || event.isComposing ||
       event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
   if (event.type === "pointerup") {
     if (event.button !== 0 || !event.isPrimary) return;
@@ -26,6 +34,8 @@ function rememberInput(event) {
 }
 
 export function trackFileGestures() {
+  window.addEventListener("pagehide", retireGesture);
+  document.addEventListener("visibilitychange", retireGesture);
   for (const type of ["pointerdown", "pointerup", "pointercancel", "click", "keydown", "keyup"]) {
     window.addEventListener(type, rememberInput, {capture:true});
   }
