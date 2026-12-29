@@ -1,11 +1,11 @@
 // Spec: docs/product/features/FTR-ECO-003-article-save.md (FTR-ECO-003)
 import { start, Heading, Action, searchKey, theme } from "./app.tsx";
-import { FilterSummary, ReadingJump, ReadingSize, WorkList } from "./work-list.tsx";
-import { Input } from "../../packages/ui-kit/solid/index.js";
+import { compactListTitle, FilterSummary, ReadingJump, ReadingSize, WorkList } from "./work-list.tsx";
+import { Button, Input } from "../../packages/ui-kit/solid/index.js";
 import { Animated } from "../../packages/ui-kit/solid/motion.jsx";
 import { For, Show, createEffect, createMemo, createSignal, flush } from "solid-js";
 
-import { planSubscriptions, type SubscriptionDirectory, type SubscriptionPreview } from "./reader-subscriptions.ts";
+import { planSubscriptions, type Subscription, type SubscriptionDirectory, type SubscriptionPreview } from "./reader-subscriptions.ts";
 import {
   mergeOnlineSubscriptions, type OnlineSubscriptionAction, type OnlineSubscriptionSource,
   type OnlineSubscriptionState, type OnlineSubscriptions, type SubscriptionRefresh,
@@ -20,6 +20,38 @@ interface OpmlState {
   catalog: SubscriptionDirectory;
   preview?: SubscriptionPreview | null;
   status?: string;
+}
+
+// The saved directory is independent of the import preview and online article cache.
+function SavedDirectory(props: { entries: readonly Subscription[] }) {
+  const [open, setOpen] = createSignal(false);
+  const [picked, pick] = createSignal<string>();
+  const key = (entry: Subscription) => JSON.stringify([entry.url, entry.title, entry.folder]);
+  const selected = createMemo(() => {
+    const choice = picked();
+    if (open() && choice) return props.entries.find(entry => key(entry) === choice);
+  });
+  return (
+    <column gap={6} minWidth={0} width="full">
+      <Button id="reader-directory" label="Browse directory" name="Browse saved OPML directory" expanded={open()} theme={theme().name}
+        size="sm" variant="outline" onClick={() => setOpen(value => !value)} />
+      <Show when={open()}>
+        <WorkList id="reader-directory" items={props.entries} selected={selected()} itemKey={key}
+          title={entry => entry.title} keywords={entry => [entry.folder, entry.url]}
+          rowLabel={entry => compactListTitle((props.entries.indexOf(entry) + 1) + " · " + entry.title)}
+          placeholder="Find a name, folder or URL" onPick={entry => pick(key(entry))} />
+        <Show when={selected() && picked()} keyed>{_key => (
+          <column gap={4} minWidth={0} width="full">
+            <label id="reader-directory-title" selectable width="full" color={theme().ink}>{selected()?.title}</label>
+            <Show when={selected()?.folder}>
+              <label id="reader-directory-folder" selectable width="full" color={theme().muted}>{selected()?.folder}</label>
+            </Show>
+            <label id="reader-directory-url" selectable width="full" color={theme().ink}>{selected()?.url}</label>
+          </column>
+        )}</Show>
+      </Show>
+    </column>
+  );
 }
 
 function SubscriptionPanel(props: {
@@ -68,6 +100,9 @@ function SubscriptionPanel(props: {
           </column>
         )}</Show>
         <Show when={!!props.value?.catalog.entries.length}>
+          <Show when={!props.value?.unavailable}>
+            <SavedDirectory entries={props.value?.catalog.entries ?? []} />
+          </Show>
           <row align="center" gap={8} flexWrap={true}>
             <Input id="reader-opml-name" name="OPML export filename" value={name()} onInput={setName} theme={theme().name} />
             <Action id="reader-export-opml" compact disabled={props.pending || !!props.value?.unavailable}
