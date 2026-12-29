@@ -142,7 +142,7 @@ function browserDecoder(canvas, sink) {
         }
         ctx.drawImage(video, 0, 0);
         presented++;
-        sink.frame(Math.round(time * US));
+        sink.frame(Math.round(time * US), video.paused);
       } catch {
         sink.failed(failed);
         return;
@@ -287,7 +287,7 @@ export function createBrowserPlayer({media, engine, owner, wake, open}) {
     }
   }
   function sinkFor(s) {
-    function sample(pts, painted) {
+    function sample(pts, painted, paused) {
       if (session !== s || !Number.isSafeInteger(pts) || !seconds(pts / US)) return;
       const opening = s.phase === "opening";
       const seeking = s.seeking;
@@ -301,14 +301,17 @@ export function createBrowserPlayer({media, engine, owner, wake, open}) {
         clearTimeout(s.timer);
         s.confirmed = true;
         s.seeking = false;
-        if (opening) s.phase = "playing";
+        // A native pause can arrive between seeked and the replacement
+        // picture. Publish its state with that picture, never the old clock.
+        if (seeking && paused) s.phase = "paused";
+        else if (opening) s.phase = "playing";
       }
       // Timed text can follow audio past the final seekable picture.
       s.position = painted ? pts / US : position(s);
       publish(s, s.phase === "playing" ? "Playing" : "Paused", seeking || performance.now() - s.saved >= 5000);
     }
     return {
-      frame:pts => sample(pts, true),
+      frame:(pts, paused) => sample(pts, true, paused),
       progress:pts => sample(pts, false),
       paused(pts) {
         if (session !== s || !s.confirmed || s.seeking) return;

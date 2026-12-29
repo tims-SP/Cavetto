@@ -177,6 +177,27 @@ for (const delivery of ["before", "after"]) {
   });
 }
 
+test("a native pause during a seek is confirmed with the replacement picture", async t => {
+  const h = setup(t, "browser");
+  await h.play();
+  const {player, video} = h;
+  video.deliver(0);
+  player.take();
+  player.seek(10);
+  video.fire("seeked");
+  h.tick(.01);
+  video.pause();
+  video.fire("pause");
+  assert.equal(player.state.seeking, true);
+  assert.equal(player.take(), null);
+  h.tick(.03);
+  assert.equal(player.state.playing, false);
+  assert.deepEqual(player.take(), {id:"a", status:"Paused", position:10, save:true});
+  assert.deepEqual(h.paints, [0, 10]);
+  await h.play();
+  assert.equal(player.state.playing, true);
+});
+
 test("a held browser picture advances cues and saves, but time alone cannot confirm a seek", async t => {
   const h = setup(t, "browser");
   await h.play();

@@ -110,6 +110,26 @@ def check_open(browser, engine, fixture):
         page.close()
 
 
+def check_native_pause(browser, fixture):
+    page = player_page(browser, "browser", fixture, 0)
+    page.get_by_role("button").click()
+    page.wait_for_function("player.state.playing")
+    page.evaluate("""() => {
+      player.take();
+      const video = document.querySelector("video");
+      video.addEventListener("pause", () => window.paused = true, {once:true});
+      video.addEventListener("seeked", () => requestAnimationFrame(() => video.pause()), {once:true});
+      player.seek(10);
+    }""")
+    page.wait_for_function("window.paused && !player.state.seeking")
+    result = page.evaluate("({active:player.active, playing:player.state.playing, receipt:player.take()})")
+    assert result["active"] and not result["playing"], result
+    receipt = result["receipt"]
+    assert receipt["status"] == "Paused" and receipt["save"] and abs(receipt["position"] - 10) < .35, result
+    print("browser native pause", json.dumps(result), flush=True)
+    page.close()
+
+
 def check(browser, engine, fixture):
     page = player_page(browser, engine, fixture)
     play = page.get_by_role("button")
@@ -158,6 +178,7 @@ def main():
         if args.static:
             check(browser, "static", clip)
         check_open(browser, "browser", sparse)
+        check_native_pause(browser, sparse)
         if args.static:
             check_open(browser, "static", sparse)
         browser.close()
