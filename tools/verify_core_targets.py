@@ -102,6 +102,17 @@ def screenshot(z, stem, metadata, system=False, operations=None, *, source=None)
     return reply
 
 
+def native_recovery_steps(flow):
+    """Bind the Activity follow control to the interrupted task observed after restart."""
+    recovery = flow.get("native_recovery")
+    task = recovery.get("task") if isinstance(recovery, dict) else None
+    require(isinstance(task, str) and re.fullmatch(r"[0-9a-f]{8}", task)
+            and recovery.get("outcome") == "unknown" and recovery.get("publication_unchanged") is True,
+            "missing or invalid native recovery evidence")
+    return ["nav-board", "save-as", "save-documents", "nav-activity", "activity-follow-" + task,
+            "activity-open-files", "nav-files", "nav-activity", "activity-open-files", "nav-files"]
+
+
 def check_inputs(flow, target, name):
     """Check routed controls and capture identities, not only coincidentally equal counts."""
     desktop = target != "web" and target not in MOBILE
@@ -133,7 +144,7 @@ def check_inputs(flow, target, name):
                       "nav-board save-as save-documents").split())
         if signed:
             frames.update({"06-updated", "07-rolled-back", "08-recovered"})
-            steps.extend(["nav-files", "nav-files"])
+            steps.extend(native_recovery_steps(flow) if desktop else ["nav-files", "nav-files"])
         elif desktop or target == "web":
             frames.add("05-changed")
             steps.append("nav-files")

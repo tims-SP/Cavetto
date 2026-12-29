@@ -203,14 +203,18 @@ class CoreTargetChecks(unittest.TestCase):
                  "skin-deck nav-reader article-next article-prev skin-deck nav-board "
                  "skin-switch nav-reader nav-board save-as save-cancel save-as save-documents skin-switch "
                  "nav-reader nav-board save-as skin-switch save-stop nav-board save-as save-documents "
-                 "nav-files nav-files nav-board save-as save-documents nav-board nav-files ").split()
+                 "nav-board save-as save-documents nav-activity activity-follow-2a1bc309 activity-open-files "
+                 "nav-files nav-activity activity-open-files nav-files nav-board save-as save-documents "
+                 "nav-board nav-files").split()
         frames = ("00-home 00-apps 00-activity 00-control 00-settings-light motion-turn motion-reverse "
                   "01-reader 02-board 02-deck 03-sidebar 04-picker task-waiting task-cancelled 05-saved "
                   "06-updated 07-rolled-back 08-recovered 09-access-denied").split()
         denied = ["Not allowed", "Not allowed"]
         access = dict(updated=denied, rolled_back=denied, reinstalled=denied,
                       rpc_denied="HOST_ACTION_FAILED", native_presses=[], restored=None)
-        flow = {"captures": dict.fromkeys(frames), "cache_cleanup": "cli", "provider_access": access}
+        recovery = dict(task="2a1bc309", outcome="unknown", publication_unchanged=True)
+        flow = {"captures": dict.fromkeys(frames), "cache_cleanup": "cli", "provider_access": access,
+                "native_recovery": recovery}
         for platform, sequence in (("windows", "nav-board save-as save-archive nav-board nav-apps "
                                                "nav-apps nav-apps nav-board nav-files"),
                                    ("macos", "nav-board save-as save-archive nav-board nav-apps "
@@ -238,6 +242,18 @@ class CoreTargetChecks(unittest.TestCase):
                 check_inputs(flow, platform, name)
             flow["captures"]["10-access-restored"] = None
             check_inputs(flow, platform, name)
+            for invalid in (None, {}, dict(recovery, task="abcd1234"), dict(recovery, outcome="saved"),
+                            dict(recovery, publication_unchanged=False), dict(recovery, publication_unchanged=1)):
+                with self.assertRaisesRegex(ValueError, "native recovery|input sequence"):
+                    check_inputs(dict(flow, native_recovery=invalid), platform, name)
+            for missing in ("activity-follow-2a1bc309", "activity-open-files"):
+                with self.assertRaisesRegex(ValueError, "input sequence"):
+                    check_inputs(dict(flow, actions=[a for a in flow["actions"] if a[0] != missing]),
+                                 platform, name)
+            with self.assertRaisesRegex(ValueError, "native recovery"):
+                malformed = [[a.replace("2a1bc309", "zzzzzzzz"), rev] for a, rev in flow["actions"]]
+                check_inputs(dict(flow, actions=malformed, native_recovery=dict(recovery, task="zzzzzzzz")),
+                             platform, name)
             for change in (dict(updated=access["restored"]), dict(rolled_back=None),
                            dict(reinstalled=[]), dict(rpc_denied="OK"), dict(restored=denied),
                            dict(native_presses=presses[::-1]),
