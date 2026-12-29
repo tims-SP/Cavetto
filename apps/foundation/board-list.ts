@@ -237,12 +237,12 @@ export class BoardList {
     const result:BoardListProjection={cursor:{generation,data:this.data,view:this.view},sequence:this.sequence,total:rows.length,matched:matches.length,
       offset,pages,query:this.query,hasReadable,...(selected ? {selected} : {}),position,
       items:matches.slice(offset,offset+BOARD_PAGE_SIZE),accepted,stale};
-    // Passive reorders can move the selection through a manual page. Only
-    // navigation or explicit focus should start following it again.
+    // Only navigation may turn off following. A refreshed title can temporarily
+    // disappear from the search, or pass through a manually chosen page.
     const navigated = accepted && intent.kind !== "refresh" && intent.kind !== "use";
-    if (locateSelection || (hasReadable && navigated)) {
-      this.followSelection = !hasReadable || result.items.some(row => row.id === this.selected);
-    }
+    if (hasReadable && navigated) {
+      this.followSelection = result.items.some(row => row.id === this.selected);
+    } else if (locateSelection) this.followSelection = true;
     const previous=matches.find(row=>row.id===this.previous && row.id!==this.selected);
     if (previous) result.previous=previous;
     if (boardByteLength(JSON.stringify(result))>VIEW_BYTES) throw new Error("Board page exceeds its projection limit");

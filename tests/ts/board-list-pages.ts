@@ -58,8 +58,8 @@ export function checkFilteredRemoval(id: ArticleId, context: BoardListContext) {
     id: id(index), title: (index < 10 && index % 2 === 0 ? "Report " : "Note ") + index,
   }));
   let doc: BoardDocument = {version: 2, entries: articles.map(({id}) => ({kind: "article", id}))};
-  function show(intent: BoardListIntent) {
-    const visible = articles.filter(item => doc.entries.some(entry => entry.id === item.id));
+  function show(intent: BoardListIntent, withheld?: string) {
+    const visible = articles.filter(item => item.id !== withheld && doc.entries.some(entry => entry.id === item.id));
     return filtered.project(doc, {context: {...context, articles: visible}, intent}, "filtered");
   }
   let result = show({kind: "refresh"});
@@ -67,6 +67,17 @@ export function checkFilteredRemoval(id: ArticleId, context: BoardListContext) {
   result = show({kind: "page", cursor: result.cursor, sequence: 2, delta: 1});
   assert.deepEqual(result.items.map(item => item.id), [id(8)]);
   result = show({kind: "select", cursor: result.cursor, sequence: 3, id: id(8)});
+  const beforeSwitch = result.cursor;
+  result = show({kind: "refresh"}, id(8));
+  assert.equal(result.offset, 0);
+  assert.equal(result.query, "Report");
+  assert.equal(result.selected?.canRead, false);
+  assert.equal(result.selected?.title, "Article unavailable");
+  assert.deepEqual(result.items.map(item => item.id), [0, 2, 4, 6].map(id));
+  result = show({kind: "refresh"});
+  assert.equal(result.offset, 4, "when a matching title returns, resume following the selection");
+  assert.equal(result.items[0]?.id, id(8));
+  assert.equal(show({kind: "use", cursor: beforeSwitch, sequence: 4, id: id(8), action: "read"}).stale, true);
   const beforeRemoval = result.cursor;
   assert.equal(show({kind: "use", cursor: beforeRemoval, sequence: 4, id: id(8), action: "remove"}).accepted, true);
   const latest = changeBoardDocument(writeBoardDocument(doc), {type: "remove", key: "article:" + id(1)});
