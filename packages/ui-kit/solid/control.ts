@@ -1,5 +1,10 @@
 import { flush, onCleanup } from "solid-js";
 
+// Optional display slots accept numeric content, including zero.
+export function hasContent(value: unknown) {
+  return value === 0 || Boolean(value);
+}
+
 // A previous event in this host batch may have changed or unmounted the control.
 export function liveChoice<T>(read: () => T) {
   let mounted = true;

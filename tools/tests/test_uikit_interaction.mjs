@@ -225,6 +225,71 @@ for (const change of ["remove", "clear", "replace", "refresh", "reorder"]) {
     assert.equal(view.node("table-vlist").attrs.height, 90);
   }
 }
+// A close request can be accepted or ignored by the owner. A retained ID
+// should invoke its current handler, even inside a single host batch.
+for (const [change, expected] of [
+  ["accept", ["first", false]], ["retain", ["first", false, "first", false]],
+  ["replace", ["first", "new"]], ["remove", ["first"]], ["anonymous", ["first"]],
+]) {
+  const calls = [];
+  const first = {
+    id: change === "anonymous" ? undefined : "item", label: "First",
+    closeOnSelect: change === "accept" || change === "retain",
+    onSelect() {
+      calls.push("first");
+      if (change === "remove") view.queueUpdate({ actions: [] });
+      if (change === "replace" || change === "anonymous") {
+        view.queueUpdate({ actions: [{ ...first, label: "New", onSelect: () => calls.push("new") }] });
+      }
+    },
+  };
+  const view = render("ActionSheet", {
+    id: "sheet", open: true, actions: [first],
+    onOpenChange(open) {
+      calls.push(open);
+      if (change === "accept") view.queueUpdate({ open });
+    },
+  });
+  doubleClick(view, first.id || "sheet-action-0");
+  assert.deepEqual(calls, expected, change);
+}
+for (const [component, id] of [["ActionSheet", "sheet-cancel"], ["BottomSheet", "sheet-close"]]) {
+  const calls = [];
+  const view = render(component, {
+    id: "sheet", open: true, onOpenChange(open) { calls.push(open); view.queueUpdate({ open }); },
+  });
+  doubleClick(view, id);
+  assert.deepEqual(calls, [false]);
+  assert.equal(view.node("sheet"), undefined);
+  view.update({ open: true });
+  view.click(id);
+  assert.deepEqual(calls, [false, false]);
+}
+for (const [component, slots] of [
+  ["Field", ["label", "description", "error"]], ["InputGroup", ["prefix", "suffix"]], ["Questionnaire", ["title"]],
+]) {
+  const values = value => Object.fromEntries(slots.map(slot => [slot, value]));
+  const view = render(component, { id: "form", ...values(0) });
+  for (const value of [0, false, 1, 0]) {
+    view.update(values(value));
+    const labels = Array.from(view.node("form").children)
+      .filter(node => node.name === "label").map(node => node.children[0].data);
+    assert.deepEqual(labels, value === false ? [] : slots.map(() => String(value)), component);
+  }
+}
+{
+  const key = "x🎨".slice(0, 2);
+  const calls = [];
+  const view = render("DataTable", {
+    id: "table", rows: [key, "x%uD83C", "x🎨", "x\uFFFD"].map(id => ({ id })),
+    columns: [{ key, header: "Column" }],
+    onRowSelect: id => calls.push(id), onSort: id => calls.push(id),
+  });
+  for (const suffix of ["sort-x%uD83C", "row-x%uD83C", "row-x%25uD83C", "row-x%F0%9F%8E%A8", "row-x%EF%BF%BD"]) {
+    assert(view.click("table-" + suffix));
+  }
+  assert.deepEqual(calls, [key, key, "x%uD83C", "x🎨", "x\uFFFD"]);
+}
 console.log("UI_KIT_CHOICE_BATCH_OK");
 
 {

@@ -1,7 +1,7 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { resolveTheme, themes, scales } from "../tokens.js";
 import { Button } from "./base.jsx";
-import type { ControlProps } from "./control";
+import { hasContent, type ControlProps } from "./control";
 
 interface BaseProps { id?: string | undefined; children?: unknown; }
 interface LabelProps extends BaseProps { text?: unknown; selectable?: boolean | undefined; }
@@ -42,14 +42,14 @@ export function Field(props: FieldProps) {
   const colors = () => resolveTheme(props.theme);
   return (
     <column id={props.id} gap={4} color={props.theme ? colors().foreground : undefined}>
-      <Show when={props.label}>
+      <Show when={hasContent(props.label)}>
         <Label>{props.label}</Label>
       </Show>
       {props.children}
-      <Show when={props.description}>
+      <Show when={hasContent(props.description)}>
         <label fontSize={11} color={colors().mutedForeground}>{props.description}</label>
       </Show>
-      <Show when={props.error}>
+      <Show when={hasContent(props.error)}>
         <label fontSize={11} color={colors().errorText}>{props.error}</label>
       </Show>
     </column>
@@ -120,11 +120,11 @@ export function Textarea(props: TextInputProps) {
 export function InputGroup(props: InputGroupProps) {
   return (
     <row id={props.id} gap={4} borderColor={themes.dark.border} borderWidth={1} radius={6} padding={4}>
-      <Show when={props.prefix}>
+      <Show when={hasContent(props.prefix)}>
         <label>{props.prefix}</label>
       </Show>
       {props.children}
-      <Show when={props.suffix}>
+      <Show when={hasContent(props.suffix)}>
         <label>{props.suffix}</label>
       </Show>
     </row>
@@ -406,7 +406,7 @@ export function InputOTP(props: InputOTPProps) {
 export function Questionnaire(props: BaseProps & { title?: unknown }) {
   return (
     <column id={props.id} role="form" gap={8}>
-      <Show when={props.title}>
+      <Show when={hasContent(props.title)}>
         <label fontWeight="bold">{props.title}</label>
       </Show>
       {props.children}

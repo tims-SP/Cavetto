@@ -147,6 +147,16 @@ export function Table(props: TableProps) {
   );
 }
 
+// UTF-16 slices can end in an unpaired surrogate. Keep normal URI keys
+// unchanged and distinct from the literal percent sign in a "%u" escape.
+function tableKey(key: string) {
+  const unpaired = /[\uD800-\uDFFF]/u;
+  if (!unpaired.test(key)) return encodeURIComponent(key);
+  return Array.from(key, ch => unpaired.test(ch)
+    ? "%u" + ch.charCodeAt(0).toString(16).toUpperCase()
+    : encodeURIComponent(ch)).join("");
+}
+
 /** UI Kit primitive for the `DataTable` component. */
 export function DataTable(props: DataTableProps) {
   const id = () => props.id || "data-table";
@@ -179,7 +189,7 @@ export function DataTable(props: DataTableProps) {
         <For each={props.columns ?? []}>
           {column => <panel flex={1}><Show when={Boolean(props.onSort) && column.sortable !== false}
             fallback={<label flex={1} fontWeight="bold">{column.header}</label>}>
-            <button id={id() + "-sort-" + encodeURIComponent(column.key)} variant="ghost" size="sm"
+            <button id={id() + "-sort-" + tableKey(column.key)} variant="ghost" size="sm"
               onClick={() => props.onSort?.(column.key)}>{column.header}</button>
           </Show></panel>}
         </For>
@@ -196,11 +206,11 @@ export function DataTable(props: DataTableProps) {
               </Show></panel>}
             </For>;
             return <panel height={rowHeight()}><Show when={props.onRowSelect} keyed fallback={
-              <row id={id() + "-row-" + encodeURIComponent(key)} padding={4} gap={8}><Cells/></row>
+              <row id={id() + "-row-" + tableKey(key)} padding={4} gap={8}><Cells/></row>
             }>
               {select => {
                 const current = liveChoice(item);
-                return <button id={id() + "-row-" + encodeURIComponent(key)} padding={4} gap={8}
+                return <button id={id() + "-row-" + tableKey(key)} padding={4} gap={8}
                   height={rowHeight()} selected={selected(key)}
                   background={selected(key) ? palette().secondary : palette().background}
                   color={palette().foreground} onClick={() => {

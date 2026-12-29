@@ -1,5 +1,5 @@
-import { For, Show } from "solid-js";
-import { liveChoice } from "./control";
+import { For, Show, type Element } from "solid-js";
+import { hasContent, liveChoice } from "./control";
 import { scales, resolveTheme } from "../tokens.js";
 
 interface ThemeProp { theme?: string | undefined; }
@@ -394,99 +394,96 @@ export function BottomTabBar(props: BottomTabBarProps) {
 }
 
 interface SheetAction { id?: string | undefined; label?: unknown; variant?: string | undefined; closeOnSelect?: boolean | undefined; onSelect?: (() => void) | undefined; }
-interface ActionSheetProps extends ThemeProp { id?: string | undefined; open?: boolean | undefined; title?: unknown; description?: unknown; cancelLabel?: unknown; actions?: SheetAction[] | undefined; onOpenChange?: ((open: boolean) => void) | undefined; }
-/** UI Kit primitive for the `ActionSheet` component. */
-export function ActionSheet(props: ActionSheetProps) {
+interface SheetProps extends ThemeProp {
+  id?: string | undefined; open?: boolean | undefined; title?: unknown; description?: unknown;
+  onOpenChange?: ((open: boolean) => void) | undefined;
+}
+
+function sheet(props: SheetProps, content: (close: () => void) => Element) {
   const t = () => themeOf(props);
   return (
     <column id={props.id ? `${props.id}-root` : undefined}>
       <Show when={props.open}>
-        <overlay_scope
-          id={props.id}
-          overlayScope="sheet"
-          background={t().popover}
-          color={t().popoverForeground}
-          modal={true}
-          open={true}
-          dismissOnEscape={true}
-          dismissOnOutside={true}
-          onDismiss={() => props.onOpenChange?.(false)}
-        >
-          <column gap={8} padding={12} minWidth={280}>
-            <Show when={props.title}>
-              <label fontSize={15} fontWeight="semibold">{props.title}</label>
-            </Show>
-            <Show when={props.description}>
-              <label fontSize={12} color={t().mutedForeground}>{props.description}</label>
-            </Show>
-            <column gap={6}>
-              <For each={props.actions || []}>
-                {(act: SheetAction, idx: () => number) => (
-                  <button
-                    id={act.id || (props.id ? `${props.id}-action-${idx()}` : undefined)}
-                    background={act.variant === "destructive" ? t().destructive : t().secondary}
-                    color={act.variant === "destructive" ? t().destructiveForeground : t().secondaryForeground}
-                    onClick={() => {
-                      act.onSelect?.();
-                      if (act.closeOnSelect !== false) props.onOpenChange?.(false);
-                    }}
-                  >
-                    {act.label}
-                  </button>
-                )}
-              </For>
-            </column>
-            <button
-              id={props.id ? `${props.id}-cancel` : undefined}
-              onClick={() => props.onOpenChange?.(false)}
-            >
-              {props.cancelLabel || "Cancel"}
-            </button>
-          </column>
-        </overlay_scope>
+        {_open => {
+          const current = liveChoice(() => props.onOpenChange);
+          const close = () => current()?.(false);
+          return <overlay_scope
+            id={props.id}
+            overlayScope="sheet"
+            background={t().popover}
+            color={t().popoverForeground}
+            modal={true}
+            open={true}
+            dismissOnEscape={true}
+            dismissOnOutside={true}
+            onDismiss={close}
+          >
+            {content(close)}
+          </overlay_scope>;
+        }}
       </Show>
     </column>
   );
 }
 
-interface BottomSheetProps extends ThemeProp { id?: string | undefined; open?: boolean | undefined; title?: unknown; description?: unknown; snapHeight?: number | undefined; children?: unknown; onOpenChange?: ((open: boolean) => void) | undefined; }
+interface ActionSheetProps extends SheetProps { cancelLabel?: unknown; actions?: SheetAction[] | undefined; }
+/** UI Kit primitive for the `ActionSheet` component. */
+export function ActionSheet(props: ActionSheetProps) {
+  const t = () => themeOf(props);
+  return sheet(props, close => (
+    <column gap={8} padding={12} minWidth={280}>
+      <Show when={hasContent(props.title)}>
+        <label fontSize={15} fontWeight="semibold">{props.title}</label>
+      </Show>
+      <Show when={hasContent(props.description)}>
+        <label fontSize={12} color={t().mutedForeground}>{props.description}</label>
+      </Show>
+      <column gap={6}>
+        <For each={props.actions || []} keyed={action => action.id || action}>
+          {(action, index) => {
+            const current = liveChoice(action);
+            return <button
+              id={action().id || (props.id ? `${props.id}-action-${index()}` : undefined)}
+              background={action().variant === "destructive" ? t().destructive : t().secondary}
+              color={action().variant === "destructive" ? t().destructiveForeground : t().secondaryForeground}
+              onClick={() => {
+                const act = current();
+                if (!act) return;
+                act.onSelect?.();
+                if (act.closeOnSelect !== false) close();
+              }}
+            >
+              {action().label}
+            </button>;
+          }}
+        </For>
+      </column>
+      <button id={props.id ? `${props.id}-cancel` : undefined} onClick={close}>
+        {hasContent(props.cancelLabel) ? props.cancelLabel : "Cancel"}
+      </button>
+    </column>
+  ));
+}
+
+interface BottomSheetProps extends SheetProps { snapHeight?: number | undefined; children?: unknown; }
 /** UI Kit primitive for the `BottomSheet` component. */
 export function BottomSheet(props: BottomSheetProps) {
   const t = () => themeOf(props);
-  return (
-    <column id={props.id ? `${props.id}-root` : undefined}>
-      <Show when={props.open}>
-        <overlay_scope
-          id={props.id}
-          overlayScope="sheet"
-          background={t().popover}
-          color={t().popoverForeground}
-          modal={true}
-          open={true}
-          dismissOnEscape={true}
-          dismissOnOutside={true}
-          onDismiss={() => props.onOpenChange?.(false)}
-        >
-          <column gap={8} padding={12} minWidth={320} minHeight={props.snapHeight || 200}>
-            <row justify="center">
-              <panel width={40} height={4} radius={9999} background={t().border} />
-            </row>
-            <row justify="between" align="center">
-              <label fontSize={15} fontWeight="semibold">{props.title || "Sheet"}</label>
-              <button
-                id={props.id ? `${props.id}-close` : undefined}
-                onClick={() => props.onOpenChange?.(false)}
-              >
-                Close
-              </button>
-            </row>
-            <Show when={props.description}>
-              <label fontSize={12} color={t().mutedForeground}>{props.description}</label>
-            </Show>
-            {props.children}
-          </column>
-        </overlay_scope>
+  return sheet(props, close => (
+    <column gap={8} padding={12} minWidth={320} minHeight={props.snapHeight || 200}>
+      <row justify="center">
+        <panel width={40} height={4} radius={9999} background={t().border} />
+      </row>
+      <row justify="between" align="center">
+        <label fontSize={15} fontWeight="semibold">{hasContent(props.title) ? props.title : "Sheet"}</label>
+        <button id={props.id ? `${props.id}-close` : undefined} onClick={close}>
+          Close
+        </button>
+      </row>
+      <Show when={hasContent(props.description)}>
+        <label fontSize={12} color={t().mutedForeground}>{props.description}</label>
       </Show>
+      {props.children}
     </column>
-  );
+  ));
 }
