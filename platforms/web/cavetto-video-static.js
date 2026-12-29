@@ -59,7 +59,7 @@ export function staticDecoder(canvas, sink) {
   function pull() {
     if (reading || closed || done || !received || (paused && (!pendingFrame || frames.length)) ||
         !hasCredit() ||
-        (audio && anchor && soundUntil - audio.currentTime > 1)) return;
+        (audio && anchor && (sound.length || soundUntil - audio.currentTime > 1))) return;
     reading = true;
     const credit = {frames:paused ? 1 : 8 - frames.length, bytes:QUEUE_LIMIT - bytes};
     worker.postMessage({type:"pull", epoch, credit});
@@ -97,12 +97,15 @@ export function staticDecoder(canvas, sink) {
   function schedule(packet) {
     // One transferable packet contains interleaved f32 L,R pairs. Schedule
     // against the shared origin, trimming already elapsed samples on a stall.
-    const pcm = new Float32Array(packet.bytes);
     const at = anchor.at + (packet.pts - anchor.pts) / US;
+    // Sparse pictures can expose a later track before its first sample
+    // fits the scheduling window. Keep its PCM in the bounded input queue.
+    if (at - audio.currentTime > 5) return false;
+    const pcm = new Float32Array(packet.bytes);
     const elapsed = Math.max(0, audio.currentTime - at);
     const count = pcm.length / 2;
-    if (elapsed >= count / RATE) return;
-    if (at - audio.currentTime > 5 || scheduled.size >= 256) throw Error(failure);
+    if (elapsed >= count / RATE) return true;
+    if (scheduled.size >= 256) throw Error(failure);
     const buffer = audio.createBuffer(2, count, RATE);
     const left = buffer.getChannelData(0), right = buffer.getChannelData(1);
     for (let i = 0; i < count; i++) {
@@ -122,6 +125,7 @@ export function staticDecoder(canvas, sink) {
     item.start(Math.max(at, audio.currentTime), elapsed);
     soundUntil = Math.max(soundUntil, at + buffer.duration);
     samples += count;
+    return true;
   }
   function draw(frame) {
     const {width, height, pts} = frame;
@@ -152,10 +156,9 @@ export function staticDecoder(canvas, sink) {
           return;
         }
         anchor = {pts:frames[0].pts, at:clock() + (audio ? .05 : 0)};
-        if (!paused && audio) for (const packet of sound) schedule(packet);
-        sound.length = soundBytes = 0;
       }
       if (anchor) {
+        while (sound.length && schedule(sound[0])) soundBytes -= sound.shift().bytes.byteLength;
         const now = mediaTime();
         let next;
         while (frames.length && ((!next && pendingFrame) || frames[0].pts <= now)) {
@@ -178,7 +181,7 @@ export function staticDecoder(canvas, sink) {
         if (!next && (frames.length || sounding || now < frameEnd || (done && !hasAudio && now < end))) {
           sink.progress(now);
         }
-        if (done && !frames.length && !scheduled.size && now >= end) {
+        if (done && !frames.length && !sound.length && !scheduled.size && now >= end) {
           sink.ended();
           return;
         }
@@ -200,8 +203,8 @@ export function staticDecoder(canvas, sink) {
       frames.push(packet);
       bytes += packet.bytes.byteLength;
     } else if (packet.type === "audio") {
-      if (audio && anchor && !paused) schedule(packet);
-      else if (audio && !paused) {
+      if (audio && !paused) {
+        if (anchor && !sound.length && schedule(packet)) return;
         // A long audio-only prefix cannot grow the input queue forever.
         while (sound.length >= 128 || soundBytes + packet.bytes.byteLength > SOUND_LIMIT) {
           soundBytes -= sound.shift().bytes.byteLength;

@@ -617,6 +617,34 @@ for (const [end, stored] of [[6 * us, 5.2], [us, .999999], [undefined, 0]]) {
   });
 }
 
+test("a sparse video holds a late audio track until it can be scheduled", async t => {
+  const starts = [];
+  const device = {
+    state:"running", currentTime:0, async close() {},
+    createAnalyser:() => ({connect() {}, disconnect() {}, getFloatTimeDomainData() {}}),
+    createBuffer:(_, length, rate) => ({duration:length / rate, getChannelData:() => new Float32Array(length)}),
+    createBufferSource:() => ({connect() {}, disconnect() {}, start(at) { starts.push(at); }, stop() {}}),
+  };
+  const h = setup(t, "static", device);
+  await h.play();
+  h.post({type:"ready", duration:8 * us, audio:true});
+  const sound = [6.5, 6.625].map(time => ({
+    type:"audio", pts:time * us, bytes:new Float32Array(2 * 6000).buffer,
+  }));
+  h.post({type:"batch", packets:[{...picture(0, 42), end:7 * us}, ...sound], done:true});
+  h.tick(0);
+  assert.deepEqual(h.paints, [42]);
+  assert.deepEqual(starts, []);
+  device.currentTime = 2;
+  h.tick(2);
+  assert.deepEqual(starts, [6.55, 6.675]);
+  device.currentTime = 6.6;
+  h.tick(6.6);
+  assert.equal(h.player.state.playing, true);
+  assert.equal(h.caption, String(6.55 * us));
+  assert.equal(starts.length, 2);
+});
+
 test("a long picture still plays to its end without an audio device", async t => {
   const h = setup(t, "static");
   await h.play();
