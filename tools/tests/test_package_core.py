@@ -128,6 +128,14 @@ class BundleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Cannot read"):
             verified_bundle(self.source)
 
+    def test_duplicate_release_fields_never_default_to_the_last_value(self):
+        for duplicate in ('"build_profile":"debug","build_profile":"release"',
+                          '"artifact_digest":"other"',
+                          '"modules":[{"digest":"old","digest":"new"}]'):
+            self.manifest.write_text("{" + duplicate + "," + json.dumps(self.metadata)[1:])
+            with self.subTest(duplicate=duplicate), self.assertRaisesRegex(ValueError, "Duplicate"):
+                verified_bundle(self.source)
+
     def test_missing_or_invalid_manifest(self):
         for data in (None, b"{", b"null", b"[]", b"{}"):
             with self.subTest(data=data):

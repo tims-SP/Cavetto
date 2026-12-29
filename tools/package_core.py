@@ -12,10 +12,10 @@ import tempfile
 import zipfile
 
 if __package__:
-    from .package_web import MODULES as WEB_MODULES, stage_runtime_assets
+    from .package_web import MODULES as WEB_MODULES, stage_runtime_assets, unique_fields
     from .rune_web_assets import video_assets
 else:
-    from package_web import MODULES as WEB_MODULES, stage_runtime_assets
+    from package_web import MODULES as WEB_MODULES, stage_runtime_assets, unique_fields
     from rune_web_assets import video_assets
 
 DESKTOP = ("windows", "linux", "macos")
@@ -30,7 +30,7 @@ def verified_bundle(source: Path, *, manifest_digest: str | None = None) -> tupl
         raw = manifest.read_bytes()
         if manifest_digest is not None and hashlib.sha256(raw).hexdigest() != manifest_digest:
             raise ValueError(f"Changed bundle manifest for {source}")
-        metadata = json.loads(raw)
+        metadata = json.loads(raw, object_pairs_hook=unique_fields)
         if not isinstance(metadata, dict) or not source.is_file() or source.stat().st_size == 0:
             raise ValueError(f"Invalid JavaScript bundle or manifest for {source}")
         if metadata.get("artifact_digest") != hashlib.sha256(source.read_bytes()).hexdigest():
