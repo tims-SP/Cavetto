@@ -288,6 +288,21 @@ export function createBrowserPlayer({media, engine, owner, wake, open}) {
   const Decoder = engine === "static" ? staticDecoder : browserDecoder;
   const Captions = media?.captions;
   let session = null, pending = null, denied = false;
+  const hiddenSubtitles = new Set();
+
+  function subtitlesHidden(id) {
+    return hiddenSubtitles.has(id);
+  }
+  function setSubtitlesHidden(id, hidden) {
+    if (hidden) hiddenSubtitles.add(id);
+    else hiddenSubtitles.delete(id);
+    // A paused picture may have no further samples until playback resumes.
+    if (session && session.id === id) session.text.hidden = hidden || !session.text.textContent;
+  }
+  function resetSubtitleVisibility() {
+    hiddenSubtitles.clear();
+    if (session) session.text.hidden = !session.text.textContent;
+  }
 
   function supported() {
     return Boolean(compatible && media?.supported && !denied && !lifetime.signal.aborted);
@@ -331,7 +346,7 @@ export function createBrowserPlayer({media, engine, owner, wake, open}) {
     const value = s.captions?.text_at(pts) ?? "";
     if (s.text.textContent !== value) {
       s.text.textContent = value;
-      s.text.hidden = !value;
+      s.text.hidden = !value || subtitlesHidden(s.id);
     }
   }
   function sinkFor(s) {
@@ -443,6 +458,7 @@ export function createBrowserPlayer({media, engine, owner, wake, open}) {
         opening:session?.phase === "opening", audio_missing:Boolean(session?.decoder.audioMissing)};
     },
     start, stop, place,
+    subtitlesHidden, setSubtitlesHidden, resetSubtitleVisibility,
     pause() {
       if (!supported()) throw Error(unsupported);
       const s = session;
@@ -496,11 +512,13 @@ export function createBrowserPlayer({media, engine, owner, wake, open}) {
     },
     revoke() {
       denied = true;
+      hiddenSubtitles.clear();
       stop("Playback access was revoked.");
       wake();
     },
     close() {
       lifetime.abort();
+      hiddenSubtitles.clear();
       stop();
       pending = null;
     },

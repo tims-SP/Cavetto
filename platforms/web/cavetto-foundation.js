@@ -3290,6 +3290,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       ...videoCatalog, current, position:videos.positions[current] || 0, ...player.state,
       playback:player.supported ? "browser" : "unsupported", surface:player.supported,
       subtitle_capable:player.captions,
+      ...(player.captions ? {subtitle_hidden:Boolean(current && player.subtitlesHidden(current))} : {}),
       subtitle_loaded:Boolean(current && Object.hasOwn(videos.subtitles, current)),
       subtitle_invalid:invalidTrack(videos, current), status:videos.status, receipt:videos.receipt,
     };
@@ -3577,7 +3578,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         books = value;
         recoveryError = "";
       }
-      if (request.app === "video") videos = value;
+      if (request.app === "video") {
+        videos = value;
+        if (!unavailable.has(key)) player.resetSubtitleVisibility();
+      }
       if (unavailable.has(key) && key !== indexes.books) {
         status = "Could not open the saved library. Restore the index and retry.";
       } else {
@@ -4313,8 +4317,16 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     });
   }
 
-  async function applyVideos(previous, {action, path, id, position, text, gesture}) {
+  async function applyVideos(previous, {action, path, id, position, text, gesture, hidden}) {
     const current = previous.playlist.find(item => item.id === previous.current);
+    if (action === "video_subtitle_visibility") {
+      if (player.captions && current && current.id === id &&
+          Object.hasOwn(previous.subtitles, id) && !invalidTrack(previous, id) &&
+          typeof hidden === "boolean" && hidden === !player.subtitlesHidden(id)) {
+        player.setSubtitlesHidden(id, hidden);
+      }
+      return previous;
+    }
     if (action === "video_play") {
       if (!current) throw Error("Select a video first.");
       const subtitles = invalidTrack(previous, current.id) ? null : previous.subtitles[current.id];
@@ -4382,7 +4394,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         videos.status = "Subtitles loaded";
       }
       const saved = await persistMedia("videos.json", previous, videos);
-      if (saved === videos) player.setCaptions(videos.subtitles[current.id]);
+      if (saved === videos) {
+        player.setCaptions(videos.subtitles[current.id]);
+        if (action === "video_subtitle_clear") player.setSubtitlesHidden(current.id, false);
+      }
       return saved;
     } else if (action === "video_remove") {
       const idx = videos.playlist.findIndex(item => item.id === id);
@@ -4394,7 +4409,9 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     } else {
       throw new Error("Operation denied for this provider");
     }
-    return persistMedia("videos.json", previous, videos);
+    const saved = await persistMedia("videos.json", previous, videos);
+    if (saved === videos && action === "video_remove") player.setSubtitlesHidden(id, false);
+    return saved;
   }
 
   async function dispatch(events, gesture) {
