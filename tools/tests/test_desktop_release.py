@@ -367,8 +367,9 @@ class DesktopBuildTest(unittest.TestCase):
                 out = self.root / system
                 out.mkdir()
                 archive = self.root / (system + ".archive")
-                unpacked, checksum = desktop.archive_and_unpack(root, system, archive, out)
+                unpacked, checksum, original = desktop.archive_and_unpack(root, system, archive, out)
                 self.assertEqual(checksum, desktop.build_media.digest(archive))
+                self.assertEqual(original, desktop.desktop_assets.package_files(unpacked))
                 report = verify.verify_desktop_dir(unpacked, system, [arch])
                 self.assertEqual(report["binary_bytes"], len(header))
                 self.assertEqual((unpacked / desktop.EXE[system]).read_bytes(), header)
@@ -637,7 +638,7 @@ class DesktopBuildTest(unittest.TestCase):
         from unittest.mock import patch
 
         check = desktop.desktop_assets.package_files
-        lock = desktop.output_lock
+        lock = desktop.desktop_assets.output_lock
 
         def change_after_extraction(folder):
             files = check(folder)
@@ -658,12 +659,46 @@ class DesktopBuildTest(unittest.TestCase):
             for index, fault in enumerate(("extraction", "Cavetto-*", "SHA256SUMS")):
                 with (self.subTest(system=system, fault=fault), self.publication_fixture(system, arch, header),
                       patch.object(desktop.desktop_assets, "package_files", change_after_extraction),
-                      patch.object(desktop, "output_lock", during_lock)):
+                      patch.object(desktop.desktop_assets, "output_lock", during_lock)):
                     out = self.root / f"{system}-{index}"
                     out.mkdir()
                     with self.assertRaisesRegex(ValueError, "changed after verification"):
                         desktop.package(system, out, None)
                     self.assertEqual(list(out.iterdir()), [])
+
+    def test_desktop_checks_the_launched_tree_and_final_published_bytes(self):
+        from tools import desktop_release as desktop
+        from unittest.mock import patch
+
+        publish = desktop.desktop_assets.publish_file
+
+        def launch(root, system, *_):
+            if fault == "launch":
+                (root / desktop.EXE[system]).write_bytes(b"changed during check")
+
+        def race(source, destination):
+            publish(source, destination)
+            if destination.name == "SHA256SUMS" and fault != "launch":
+                archive, = destination.parent.glob("Cavetto-*")
+                other = self.root / "other"
+                other.write_bytes(b"another writer")
+                other.replace(archive if fault == "archive" else destination)
+
+        for system, arch, header in (("windows", "x86_64", pe()), ("macos", "arm64", macho(0x0100000C))):
+            for fault in ("launch", "archive", "receipt"):
+                with (self.subTest(system=system, fault=fault), self.publication_fixture(system, arch, header),
+                      patch.object(desktop, "inspect_launch", launch),
+                      patch.object(desktop.desktop_assets, "publish_file", race)):
+                    out = self.root / f"{system}-{fault}"
+                    out.mkdir()
+                    with self.assertRaisesRegex(ValueError, "changed"):
+                        desktop.package(system, out, None)
+                    if fault == "launch":
+                        self.assertEqual(list(out.iterdir()), [])
+                    else:
+                        remaining, = out.iterdir()
+                        self.assertEqual(remaining.name == "SHA256SUMS", fault == "receipt")
+                        self.assertEqual(remaining.read_bytes(), b"another writer")
 
     def test_interrupt_after_publication_keeps_only_another_writers_files(self):
         from tools import desktop_release as desktop

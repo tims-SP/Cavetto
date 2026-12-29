@@ -7,11 +7,12 @@ from pathlib import Path
 import runpy
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.package_core import launcher, stage, verified_bundle
+from tools.package_core import launcher, package, stage, verified_bundle
 
 
 @unittest.skipUnless(sys.platform == "linux", "Linux desktop packaging")
@@ -138,6 +139,67 @@ class CoreStageTests(unittest.TestCase):
                             with self.assertRaises(ValueError):
                                 stage(Path(tmp) / "non-executable", platform)
 
+    def test_development_package_only_replaces_its_own_unchanged_output(self):
+        out = Path("build")
+        out.mkdir()
+        unrelated = out / "notes.txt"
+        unrelated.write_bytes(b"keep")
+        archive = out / "Cavetto-linux-dev.tar.gz"
+        receipt = out / "SHA256SUMS"
+        for binary in (b"first", b"replacement"):
+            self.host.write_bytes(binary)
+            package("linux", out)
+            with tarfile.open(archive) as packed:
+                self.assertEqual(packed.extractfile("Cavetto-linux-dev/bin/cavetto-dev-host").read(), binary)
+            checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
+            self.assertEqual(receipt.read_bytes(), f"{checksum}  {archive.name}\n".encode())
+        previous = receipt.read_bytes()
+        archive.write_bytes(b"user edit")
+        with self.assertRaises(ValueError):
+            package("linux", out)
+        self.assertEqual(archive.read_bytes(), b"user edit")
+        self.assertEqual(receipt.read_bytes(), previous)
+        self.assertEqual(unrelated.read_bytes(), b"keep")
+
+    def test_development_package_preserves_desktop_and_devkit_receipts(self):
+        for name in ("Cavetto-1.0.0-linux-x86_64.tar.gz", "Cavetto-DevKit-linux-x86_64.tar.gz"):
+            with self.subTest(name=name):
+                out = Path(name.split(".tar")[0])
+                out.mkdir()
+                archive = out / name
+                archive.write_bytes(b"previous")
+                previous = f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {name}\n".encode()
+                (out / "SHA256SUMS").write_bytes(previous)
+                with self.assertRaises(ValueError):
+                    package("linux", out)
+                self.assertEqual({p.name: p.read_bytes() for p in out.iterdir()},
+                                 {name: b"previous", "SHA256SUMS": previous})
+
+    @unittest.skipUnless(os.name == "posix", "POSIX symbolic links")
+    def test_redirected_development_directory_is_rejected_before_staging(self):
+        target = Path("user")
+        target.mkdir()
+        out = Path("distribution")
+        out.symlink_to(target, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "Redirected"):
+            package("linux", out)
+        self.assertEqual(list(target.iterdir()), [])
+
+    @unittest.skipUnless(os.name == "posix", "POSIX symbolic links")
+    def test_development_package_does_not_write_through_redirected_files(self):
+        for name in ("Cavetto-linux-dev.tar.gz", "SHA256SUMS"):
+            with self.subTest(name=name):
+                out = Path("redirect-" + name)
+                out.mkdir()
+                target = Path("notes.txt").absolute()
+                target.write_bytes(b"keep")
+                (out / name).symlink_to(target)
+                with self.assertRaises((ValueError, FileExistsError)):
+                    package("linux", out)
+                self.assertEqual(target.read_bytes(), b"keep")
+                self.assertEqual(list(out.iterdir()), [out / name])
+                self.assertTrue((out / name).is_symlink())
+
     def test_core_requires_the_release_for_each_launch_slot(self):
         stage(Path("ok"), "linux")
         self.assertEqual(Path("ok/dist/shell.js").read_bytes(), b"shell")
@@ -225,6 +287,14 @@ class BundleTests(unittest.TestCase):
         self.metadata["artifact_digest"] = hashlib.sha256(b"").hexdigest()
         self.save()
         with self.assertRaisesRegex(ValueError, "Invalid JavaScript"):
+            verified_bundle(self.source)
+
+    def test_empty_source_map_cannot_be_verified_by_its_own_digest(self):
+        source_map = self.source.with_suffix(".js.map")
+        source_map.write_bytes(b"")
+        self.metadata.update(sourcemap_file=source_map.name, sourcemap_digest=hashlib.sha256(b"").hexdigest())
+        self.save()
+        with self.assertRaisesRegex(ValueError, "source map"):
             verified_bundle(self.source)
 
     def test_map_must_be_next_to_its_exact_bundle(self):

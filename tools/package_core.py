@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -12,9 +13,11 @@ import tempfile
 import zipfile
 
 if __package__:
+    from . import desktop_assets
     from .package_web import MODULES as WEB_MODULES, stage_runtime_assets, unique_fields
     from .rune_web_assets import video_assets
 else:
+    import desktop_assets
     from package_web import MODULES as WEB_MODULES, stage_runtime_assets, unique_fields
     from rune_web_assets import video_assets
 
@@ -39,8 +42,8 @@ def verified_bundle(source: Path, *, manifest_digest: str | None = None) -> tupl
         if map_name is not None:
             if map_name != source.name + ".map":
                 raise ValueError(f"Unexpected source map path for {source}")
-            actual = hashlib.sha256(source.with_name(map_name).read_bytes()).hexdigest()
-            if metadata.get("sourcemap_digest") != actual:
+            source_map = source.with_name(map_name).read_bytes()
+            if not source_map or metadata.get("sourcemap_digest") != hashlib.sha256(source_map).hexdigest():
                 raise ValueError(f"Invalid source map digest for {source}")
         elif metadata.get("sourcemap_digest") is not None:
             raise ValueError(f"Missing source map path for {source}")
@@ -240,8 +243,7 @@ def stage(root, target):
         encoding="utf-8")
 
 
-def package(target, out):
-    out.mkdir(parents=True, exist_ok=True)
+def _development_archive(target, out):
     name = "Cavetto-" + target + "-dev"
     if target == "android-emulator":
         path = out / (name + ".apk")
@@ -251,23 +253,30 @@ def package(target, out):
         with tarfile.open(path, "w:gz", compresslevel=1) as archive:
             archive.add("target/ios-dev-app/CavettoDevHost.app", "CavettoDevHost.app")
     else:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory) / name
-            stage(root, target)
-            if target == "windows":
-                path = out / (name + ".zip")
-                with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as archive:
-                    for file in root.rglob("*"):
-                        if file.is_file():
-                            archive.write(file, file.relative_to(directory))
-            else:
-                path = out / (name + ".tar.gz")
-                with tarfile.open(path, "w:gz", compresslevel=1) as archive:
-                    archive.add(root, name)
-    with path.open("rb") as file:
-        digest = hashlib.file_digest(file, "sha256").hexdigest()
-    (out / "SHA256SUMS").write_text(f"{digest}  {path.name}\n", encoding="ascii")
-    print(path, digest)
+        root = out / name
+        stage(root, target)
+        if target == "windows":
+            path = out / (name + ".zip")
+            with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as archive:
+                for file in root.rglob("*"):
+                    if file.is_file():
+                        archive.write(file, file.relative_to(out))
+        else:
+            path = out / (name + ".tar.gz")
+            with tarfile.open(path, "w:gz", compresslevel=1) as archive:
+                archive.add(root, name)
+    return path
+
+
+def package(target, out):
+    destination = desktop_assets.development_output(out)
+    with tempfile.TemporaryDirectory(dir=destination) as directory:
+        archive = _development_archive(target, Path(directory))
+        digest = desktop_assets.digest(archive)
+        # Allow rerunning this target, without trusting another distribution's receipt.
+        desktop_assets.publish_packages(destination, archive.parent, {archive.name: digest},
+                                        allowed=re.escape(archive.name))
+        print(out / archive.name, digest)
 
 
 if __name__ == "__main__":

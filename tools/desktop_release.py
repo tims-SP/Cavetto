@@ -21,12 +21,10 @@ import tomllib
 import zipfile
 
 if __package__:
-    from .desktop_assets import output_lock
     from . import build_media, desktop_assets, verify_mozjs_prebuilt as mozjs, verify_package
 else:
     import build_media
     import desktop_assets
-    from desktop_assets import output_lock
     import verify_mozjs_prebuilt as mozjs
     import verify_package
 
@@ -208,7 +206,7 @@ def archive_and_unpack(root, system, output, work):
     unpacked = work / root.name
     if desktop_assets.package_files(unpacked) != original:
         raise ValueError("Archive differs from staged desktop")
-    return unpacked, checksum
+    return unpacked, checksum, original
 
 
 def verify_signer(root, system, signer):
@@ -323,7 +321,7 @@ def package(system, out, verified_bundle, universal=False, signed_from=None, sig
     with tempfile.TemporaryDirectory(dir=out.parent) as temp, tempfile.TemporaryDirectory() as work:
         root = Path(temp) / ("Cavetto.app" if system == "macos" else "Cavetto")
         # Cargo releases its own lock before copyfile or lipo reads the checked binaries.
-        with output_lock(target, "build") if target is not None else nullcontext():
+        with desktop_assets.output_lock(target, "build") if target is not None else nullcontext():
             subprocess.run(["node", "tools/build.mjs", "--foundation"], cwd=ROOT, check=True)
             assets = release_assets(verified_bundle)
             if target is not None:
@@ -340,18 +338,12 @@ def package(system, out, verified_bundle, universal=False, signed_from=None, sig
         result.mkdir()
         trust = "unsigned" if signed_from is None else "signed"
         archive = result / f"Cavetto-{version}-{system}-{arch}-{trust}.{extension}"
-        unpacked, digest = archive_and_unpack(root, system, archive, Path(work))
+        unpacked, digest, original = archive_and_unpack(root, system, archive, Path(work))
         verify_package.verify_desktop_dir(unpacked, system, arches)
         check_embedded(unpacked / EXE[system], assets)
         if signer is not None:
             verify_signer(unpacked, system, signer)
         inspect_launch(unpacked, system, arches, version, Path(work))
-        files = {archive.name: digest}
-        manifest = result / "SHA256SUMS"
-        manifest.write_bytes(desktop_assets.checksums(files).encode("ascii"))
-        out.mkdir(exist_ok=True)
-        with output_lock(out):
-            if out.is_symlink() or any(out.iterdir()):
-                raise ValueError("Desktop output directory changed")
-            desktop_assets.publish_update(out, result, files, manifest)
+        desktop_assets.check_launched_files(unpacked, original)
+        desktop_assets.publish_packages(out, result, {archive.name: digest})
         print(out / archive.name, digest)

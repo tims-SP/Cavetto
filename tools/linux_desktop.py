@@ -401,6 +401,7 @@ def check_archive(archive, name, arch, version, verified):
             raise ValueError("Portable package differs from the verified desktop")
         read_notices(release / "README.txt")
         verify_binary(release / "cavetto", arch, version, temp)
+        desktop_assets.check_launched_files(release, verified)
 
 
 def deb_dependencies(directory, binary):
@@ -421,6 +422,27 @@ def deb_dependencies(directory, binary):
     # Rune loads its window system, fonts and optional GPU drivers on demand.
     return (depends + ", libwayland-client0, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libxcb1, "
             "libfontconfig1, libfreetype6, fonts-dejavu-core | fonts-liberation")
+
+
+def write_deb_control(root, binary, arch, version, revision):
+    control = root / "DEBIAN/control"
+    # dpkg-shlibdeps locates the package root by walking up to DEBIAN/.
+    control.parent.mkdir()
+    dependencies = deb_dependencies(root.parent, binary)
+    installed_size = sum((p.stat().st_size + 1023) // 1024 for p in root.rglob("*"))
+    control_bytes = (
+        f"Package: cavetto\nVersion: {version}+{revision}\n"
+        f"Architecture: {ARCHITECTURES[arch]}\nSection: utils\nPriority: optional\n"
+        "Maintainer: Cavetto contributors <noreply@github.com>\n"
+        f"Installed-Size: {installed_size}\nDepends: {dependencies}\n"
+        f"Recommends: libvulkan1, mesa-vulkan-drivers | vulkan-icd, fonts-noto-cjk, {ALSA}, "
+        "zenity, gnome-keyring, xdg-utils, xdg-desktop-portal\n"
+        "Homepage: https://github.com/tims-SP/Cavetto\n"
+        "Description: Cavetto desktop workspace\n"
+        " Local reader, staging board, file library and signed applications.\n"
+    ).encode("utf-8")
+    control.write_bytes(control_bytes)
+    return control_bytes
 
 
 def write_deb(payload, destination, arch, version, revision, epoch, verified):
@@ -454,23 +476,7 @@ def write_deb(payload, destination, arch, version, revision, epoch, verified):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
         run("desktop-file-validate", entry)
-        control = root / "DEBIAN/control"
-        # dpkg-shlibdeps locates the package root by walking up to DEBIAN/.
-        control.parent.mkdir()
-        dependencies = deb_dependencies(work, binary)
-        installed_size = sum((p.stat().st_size + 1023) // 1024 for p in root.rglob("*"))
-        control_bytes = (
-            f"Package: cavetto\nVersion: {version}+{revision}\n"
-            f"Architecture: {ARCHITECTURES[arch]}\nSection: utils\nPriority: optional\n"
-            "Maintainer: Cavetto contributors <noreply@github.com>\n"
-            f"Installed-Size: {installed_size}\nDepends: {dependencies}\n"
-            f"Recommends: libvulkan1, mesa-vulkan-drivers | vulkan-icd, fonts-noto-cjk, {ALSA}, "
-            "zenity, gnome-keyring, xdg-utils, xdg-desktop-portal\n"
-            "Homepage: https://github.com/tims-SP/Cavetto\n"
-            "Description: Cavetto desktop workspace\n"
-            " Local reader, staging board, file library and signed applications.\n"
-        ).encode("utf-8")
-        control.write_bytes(control_bytes)
+        control_bytes = write_deb_control(root, binary, arch, version, revision)
         for path in [root, *root.rglob("*")]:
             path.chmod(0o755 if path.is_dir() or path == binary else 0o644)
         run("dpkg-deb", "--root-owner-group", "-Zgzip", "-z6", "--build", root, destination, timeout=600,
@@ -489,6 +495,7 @@ def write_deb(payload, destination, arch, version, revision, epoch, verified):
             raise ValueError("Debian package differs from the staged desktop")
         run("desktop-file-validate", extracted / entry.relative_to(root))
         verify_binary(installed, arch, version, work)
+        desktop_assets.check_launched_files(extracted, expected)
         return checksum
 
 
@@ -508,8 +515,7 @@ def package_devkit(out, stage_web_assets):
     if platform.system() != "Linux" or arch not in ARCHITECTURES:
         raise ValueError("Build the development kit on native x86_64 or aarch64 Linux")
     epoch = int(os.environ.get("SOURCE_DATE_EPOCH") or run("git", "log", "-1", "--format=%ct"))
-    out = out.resolve()
-    out.mkdir(parents=True, exist_ok=True)
+    out = desktop_assets.development_output(out)
     if any(out.iterdir()):
         raise ValueError("Choose an empty directory for the development kit")
     with tempfile.TemporaryDirectory(dir=out) as directory:
@@ -532,11 +538,9 @@ def package_devkit(out, stage_web_assets):
         (root / installer.SUMS).write_text(sums(root, paths), encoding="utf-8")
         archive = work / f"Cavetto-DevKit-linux-{arch}.tar.gz"
         write_archive(root, archive, epoch)
-        manifest = work / installer.SUMS
-        manifest.write_text(sums(work, [archive.name]), encoding="ascii")
-        for path in (archive, manifest):
-            path.replace(out / path.name)
-            print(out / path.name)
+        desktop_assets.publish_packages(out, work, {archive.name: digest_file(archive)})
+        print(out / archive.name)
+        print(out / installer.SUMS)
 
 
 def package(out, deb, verified_bundle):
@@ -580,10 +584,7 @@ def _assemble(out, deb, verified_bundle, arch, binary, *, media, assets):
             files[filename] = write_deb(root, work / filename, arch, version, revision, epoch, verified)
         if media_sources() != media:
             raise ValueError("Media sources changed during desktop packaging")
-        manifest = work / installer.SUMS
-        manifest.write_text(desktop_assets.checksums(files), encoding="ascii")
         allowed = r"Cavetto-[0-9.]+-linux-\w+\.tar\.gz|cavetto_[0-9.]+\+local[0-9a-f.]+_\w+\.deb"
-        with desktop_assets.output_lock(out):
-            desktop_assets.publish_update(out, work, files, manifest, allowed)
-        for name in (*files, manifest.name):
+        desktop_assets.publish_packages(out, work, files, allowed=allowed)
+        for name in (*files, installer.SUMS):
             print(out / name)

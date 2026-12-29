@@ -131,6 +131,37 @@ class LinuxDesktopPackageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "executable development tool"):
             desktop.stage_devkit_bins(source, stage, arch)
 
+    def test_devkit_rechecks_its_empty_output_after_staging(self):
+        self.file("packages/cavetto-sdk/README.md", b"kit")
+
+        def pack(*args):
+            self.assertEqual(args[:2], ("npm", "pack"))
+            with tarfile.open(args[-1] / "cavetto-sdk-1.tgz", "w:gz") as sdk:
+                for name in ("package/package.json", "package/dist/cli.mjs", "package/dist/notes.tsx"):
+                    member = tarfile.TarInfo(name)
+                    member.size = 2
+                    sdk.addfile(member, io.BytesIO(b"{}"))
+            if collision:
+                (out / collision).write_bytes(b"another writer")
+
+        archive = "Cavetto-DevKit-linux-x86_64.tar.gz"
+        for collision in ("", archive, "SHA256SUMS", "notes.txt"):
+            with (self.subTest(collision=collision), patch.object(desktop, "ROOT", self.root),
+                  patch.object(desktop.platform, "machine", return_value="x86_64"),
+                  patch.dict(os.environ, SOURCE_DATE_EPOCH="1"), patch.object(desktop, "run", pack),
+                  patch.object(desktop, "stage_devkit_bins"), patch.object(desktop, "append_notices")):
+                out = self.root / ("output-" + collision)
+                if collision:
+                    with self.assertRaises((ValueError, FileExistsError)):
+                        desktop.package_devkit(out, lambda _, root: root.mkdir())
+                    self.assertEqual({p.name: p.read_bytes() for p in out.iterdir()},
+                                     {collision: b"another writer"})
+                else:
+                    desktop.package_devkit(out, lambda _, root: root.mkdir())
+                    self.assertEqual((out / "SHA256SUMS").read_text(), desktop.sums(out, [archive]))
+                    with tarfile.open(out / archive) as kit:
+                        self.assertIn("cavetto-dev/SHA256SUMS", kit.getnames())
+
     def test_devkit_staging_failure_keeps_previous_outputs(self):
         def fail(_, root):
             root.mkdir()
@@ -786,6 +817,11 @@ class LinuxDesktopPackageTests(unittest.TestCase):
                 path.write_bytes(b"changed archive")
             return result
 
+        def launch(path, *_):
+            kind = "deb" if path.parent.name == "bin" else "portable"
+            if fault == "launch " + kind:
+                path.write_bytes(b"changed by resource check")
+
         def copying(source, target, *args, **kwargs):
             copy(source, target, *args, **kwargs)
             if fault == "during copy" and target.name == "cavetto":
@@ -821,7 +857,7 @@ class LinuxDesktopPackageTests(unittest.TestCase):
         with (patch.object(desktop, "ROOT", self.root), patch.dict(os.environ, SOURCE_DATE_EPOCH="10"),
               patch.object(desktop, "media_sources", return_value={}), patch.object(desktop, "stage", stage),
               patch.object(desktop, "verify_inputs", return_value={}),
-              patch.object(desktop, "verify_binary"), patch.object(desktop, "deb_dependencies", dependencies),
+              patch.object(desktop, "verify_binary", launch), patch.object(desktop, "deb_dependencies", dependencies),
               patch.object(desktop, "run", command), patch.object(desktop, "copy", copying),
               patch.object(desktop, "write_archive", pack), patch.object(desktop, "check_archive", inspect),
               patch.object(desktop.desktop_assets, "output_lock", publishing)):
@@ -829,7 +865,8 @@ class LinuxDesktopPackageTests(unittest.TestCase):
                                        "between cavetto", "between README.txt", "between cavetto.desktop.in",
                                        "staged bin/cavetto", "staged *.svg", "staged *.desktop",
                                        "staged README", "staged copyright", "staged FFmpeg.LICENSE.txt",
-                                       "control depends", "control script", "lock *.deb", "lock *.tar.gz", "lock SHA256SUMS")):
+                                       "control depends", "control script", "launch portable", "launch deb",
+                                       "lock *.deb", "lock *.tar.gz", "lock SHA256SUMS")):
                 out = self.root / str(n)
                 old = self.file(out / "old.deb", b"previous")
                 if fault == "none":

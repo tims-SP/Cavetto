@@ -137,6 +137,12 @@ def package_files(directory):
     return files
 
 
+def check_launched_files(directory, expected):
+    """A resource check must leave the inspected distribution unchanged."""
+    if package_files(directory) != expected:
+        raise ValueError("Desktop package changed during launch verification")
+
+
 def release_assets(root, roles, verified_bundle):
     """Verify one set of inputs and bind the byte checks in the packaged image."""
     paths = [release_input(root, "apps/foundation/welcome.xml")]
@@ -256,6 +262,31 @@ def _rollback(attempts, error):
             error.add_note(f"Could not restore desktop output {target}: {cleanup}")
 
 
+def development_output(out):
+    if out.is_symlink():
+        raise ValueError("Redirected development output directory")
+    directory = out.resolve()
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory
+
+
+def publish_packages(out, staged, files, *, allowed=None):
+    """Keep new distributions separate and update only recognized prior packages."""
+    manifest = staged / "SHA256SUMS"
+    manifest.write_bytes(checksums(files).encode("ascii"))
+    out.mkdir(exist_ok=True)
+    with output_lock(out):
+        # The DevKit stages inside its otherwise empty destination.
+        if out.is_symlink() or (allowed is None and any(path != staged for path in out.iterdir())):
+            raise ValueError("Desktop output directory changed")
+        publish_update(out, staged, files, manifest, allowed)
+
+
+def _check_output_file(path, checksum):
+    if path.is_symlink() or not path.is_file() or digest(path) != checksum:
+        raise ValueError(f"Desktop package changed after verification: {path.name}")
+
+
 def publish_update(out, staged, files, manifest, allowed=None):
     """Publish verified archives first, checksums last, under the output lock.
 
@@ -269,8 +300,7 @@ def publish_update(out, staged, files, manifest, allowed=None):
         for name, checksum in verified.items():
             source, target = staged / name, out / name
             incoming = source.lstat()
-            if source.is_symlink() or not source.is_file() or digest(source) != checksum:
-                raise ValueError(f"Desktop package changed after verification: {name}")
+            _check_output_file(source, checksum)
             original = None
             if allowed is not None and target.is_symlink():
                 raise ValueError(f"Redirected desktop output: {name}")
@@ -296,6 +326,10 @@ def publish_update(out, staged, files, manifest, allowed=None):
                 except FileExistsError:
                     attempts.pop()  # The exclusive operation lost a race.
                     raise
+        # A writer outside the lock can replace a published member while
+        # the other files are moving. Check the actual destinations as a set.
+        for name, checksum in verified.items():
+            _check_output_file(out / name, checksum)
     except BaseException as error:
         _rollback(attempts, error)
         raise
