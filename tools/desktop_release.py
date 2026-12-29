@@ -70,6 +70,7 @@ def cargo_binary(output, binary):
         raise ValueError("Unexpected desktop control server")
     for name, crate, entry, features in (
         ("cavetto_spidermonkey", "cavetto-spidermonkey", "lib.rs", []),
+        ("cavetto_foundation_host", "cavetto-foundation-host", "lib.rs", []),
         ("cavetto_host_video", "cavetto-host-video", "lib.rs", None),
         ("cavetto", "cavetto-dev-host", "bin/cavetto.rs", ["bundled-desktop", "spidermonkey"]),
     ):
@@ -78,10 +79,16 @@ def cargo_binary(output, binary):
             raise ValueError(f"Expected one Cargo desktop artifact for {name}")
         record = selected[0]
         source = ROOT / "crates" / crate
-        if (Path(record["manifest_path"]) != source / "Cargo.toml"
-                or Path(record["target"]["src_path"]) != source / "src" / entry
-                or (features is not None and sorted(record["features"]) != features)):
-            raise ValueError(f"Wrong source or features for {name}")
+        actual = record.get("features")
+        manifest = record.get("manifest_path")
+        src = record["target"].get("src_path")
+        if (not isinstance(manifest, str) or Path(manifest) != source / "Cargo.toml"
+                or not isinstance(src, str) or Path(src) != source / "src" / entry
+                or (name != "cavetto" and record["target"].get("kind") != ["lib"])):
+            raise ValueError(f"Unexpected Cargo desktop source for {name}")
+        if features is not None and (not isinstance(actual, list) or len(actual) != len(features)
+                                     or any(item not in actual for item in features)):
+            raise ValueError(f"Unexpected Cargo desktop features for {name}")
         if name == "cavetto_host_video":
             scripts = [e for e in records if e["reason"] == "build-script-executed"
                        and e["package_id"] == record["package_id"]]

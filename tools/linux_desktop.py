@@ -225,7 +225,8 @@ def deb_documents(guide):
 def cargo_release(output, target_dir):
     """Bind the package to Cargo's actual desktop binary from this successful build."""
     artifact = None
-    engine = None
+    required = ("cavetto_spidermonkey", "cavetto_foundation_host")
+    adapters = set()
     video = None
     scripts = []
     finished = False
@@ -248,14 +249,15 @@ def cargo_release(output, target_dir):
                 raise ValueError("Invalid Cargo target")
             # Cargo unifies dependency features separately from the host's flags.
             # Inspect this build's actual dependency, including cached artifacts.
-            if target.get("name") == "cavetto_spidermonkey":
-                if engine is not None:
-                    raise ValueError("Ambiguous SpiderMonkey adapters in Cargo messages")
+            name = target.get("name")
+            if name in required:
+                if name in adapters:
+                    raise ValueError(f"Ambiguous {name} adapters in Cargo messages")
                 if (target.get("kind") != ["lib"] or target.get("crate_types") != ["lib"]
                         or event.get("features") != []):
-                    raise ValueError("Expected a minimal SpiderMonkey adapter without development features")
-                check_crate(event, "cavetto-spidermonkey", "src/lib.rs")
-                engine = event
+                    raise ValueError(f"Expected a minimal {name} library without development features")
+                check_crate(event, name.replace("_", "-"), "src/lib.rs")
+                adapters.add(name)
             if target.get("name") == "cavetto_host_video":
                 if video is not None or target.get("kind") != ["lib"] or target.get("crate_types") != ["lib"]:
                     raise ValueError("Unexpected or duplicate Cargo video adapter")
@@ -268,7 +270,7 @@ def cargo_release(output, target_dir):
             if artifact is not None:
                 raise ValueError("Ambiguous Cavetto desktop binaries in Cargo messages")
             artifact = event
-    if not finished or artifact is None or engine is None:
+    if not finished or artifact is None or len(adapters) != len(required):
         raise ValueError("Incomplete Cargo desktop build receipt")
 
     check_crate(artifact, "cavetto-dev-host", "src/bin/cavetto.rs")

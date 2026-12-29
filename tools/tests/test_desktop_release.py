@@ -183,10 +183,18 @@ class DesktopBuildTest(unittest.TestCase):
         done = {"reason": "build-finished", "success": True}
         def parse(records):
             return desktop.cargo_binary("\n".join(map(json.dumps, records)), binary)
-        rows = [engine, media, linked, app, done]
+        foundation = artifact("cavetto_foundation_host", "cavetto-foundation-host", "lib.rs", [], "lib")
+        rows = [engine, media, linked, app, foundation, done]
         self.assertEqual(parse(rows), binary)
+        target = foundation["target"]
+        for invalid in ([], [foundation, foundation], [dict(foundation, manifest_path=engine["manifest_path"])],
+                        [dict(foundation, target=dict(target, src_path=engine["target"]["src_path"]))],
+                        [dict(foundation, target=dict(target, kind=["bin"]))],
+                        *([dict(foundation, features=value)] for value in (["devtools"], ["node-compat"], None, ""))):
+            with self.subTest(foundation=invalid), self.assertRaises(ValueError):
+                parse([engine, media, linked, app, *invalid, done])
         for index, invalid in ((0, dict(engine, features=["devtools"])), (2, dict(linked, linked_libs=[])),
-                               (3, dict(app, executable="cavetto-dev-host.exe")), (4, dict(done, success=False))):
+                               (3, dict(app, executable="cavetto-dev-host.exe")), (5, dict(done, success=False))):
             with self.subTest(index=index), self.assertRaises(ValueError):
                 parse([*rows[:index], invalid, *rows[index+1:]])
 

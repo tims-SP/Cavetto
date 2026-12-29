@@ -257,14 +257,14 @@ class LinuxDesktopPackageTests(unittest.TestCase):
             "filenames": [str(binary)], "executable": str(binary), "fresh": False,
         }
 
-    def engine_artifact(self, project):
-        engine = project / "crates/cavetto-spidermonkey"
-        manifest = self.file(engine / "Cargo.toml", b'[package]\nname = "cavetto-spidermonkey"\nversion = "0.1.0"')
+    def adapter_artifact(self, project, crate):
+        engine = project / "crates" / crate
+        manifest = self.file(engine / "Cargo.toml", f'[package]\nname = "{crate}"\nversion = "0.1.0"'.encode())
         source = self.file(engine / "src/lib.rs", b"pub struct Runtime;")
         return {
             "reason": "compiler-artifact", "package_id": "path+" + engine.as_uri() + "#0.1.0",
             "manifest_path": str(manifest), "features": [], "fresh": True,
-            "target": {"name": "cavetto_spidermonkey", "kind": ["lib"], "crate_types": ["lib"],
+            "target": {"name": crate.replace("-", "_"), "kind": ["lib"], "crate_types": ["lib"],
                        "src_path": str(source)},
         }
 
@@ -286,12 +286,13 @@ class LinuxDesktopPackageTests(unittest.TestCase):
     def test_cargo_media_link_requires_local_crate_and_static_artifacts(self):
         target = self.root / "target"
         artifact = self.cargo_artifact(self.root, target)
-        engine = self.engine_artifact(self.root)
+        engine = self.adapter_artifact(self.root, "cavetto-spidermonkey")
+        foundation = self.adapter_artifact(self.root, "cavetto-foundation-host")
         video, links = self.video_artifacts(self.root, target)
         done = {"reason": "build-finished", "success": True}
 
         def check(*components):
-            rows = (engine, *components, artifact, done)
+            rows = (engine, foundation, *components, artifact, done)
             return desktop.cargo_release("\n".join(map(json.dumps, rows)), target)
 
         with patch.object(desktop, "ROOT", self.root):
@@ -446,7 +447,8 @@ class LinuxDesktopPackageTests(unittest.TestCase):
             artifact = self.cargo_artifact(project, target)
             artifact["fresh"] = configured is None
             events = "\n".join(json.dumps(e, ensure_ascii=False)
-                               for e in (library, self.engine_artifact(project), artifact, other,
+                               for e in (library, self.adapter_artifact(project, "cavetto-spidermonkey"),
+                                         self.adapter_artifact(project, "cavetto-foundation-host"), artifact, other,
                                          *self.video_artifacts(project, target), done))
             with (self.subTest(target=configured), patch.dict(os.environ, env, clear=True),
                   patch.object(desktop, "ROOT", project), patch.object(desktop, "verify_inputs"),
@@ -462,51 +464,57 @@ class LinuxDesktopPackageTests(unittest.TestCase):
     def test_success_exit_does_not_substitute_for_complete_cargo_metadata(self):
         target = self.root / "target"
         artifact = self.cargo_artifact(self.root, target)
-        engine = self.engine_artifact(self.root)
+        engine = self.adapter_artifact(self.root, "cavetto-spidermonkey")
+        foundation = self.adapter_artifact(self.root, "cavetto-foundation-host")
         done = {"reason": "build-finished", "success": True}
         with patch.object(desktop, "ROOT", self.root):
             for messages in ([], [done], [artifact], [artifact, {"reason": "build-finished"}],
                              [artifact, {**done, "success": False}], [artifact, artifact, done],
                              [done, artifact], [artifact, done, done], [None, done]):
                 with self.subTest(events=messages), self.assertRaises(ValueError):
-                    desktop.cargo_release("\n".join(map(json.dumps, [engine, *messages])), target)
+                    desktop.cargo_release("\n".join(map(json.dumps, [engine, foundation, *messages])), target)
             with self.assertRaises(ValueError):
                 desktop.cargo_release("not-json\n" + json.dumps(done), target)
 
     def test_dependency_features_are_checked_even_when_the_desktop_flags_are_correct(self):
         target = self.root / "target"
         artifact = self.cargo_artifact(self.root, target)
-        engine = self.engine_artifact(self.root)
+        engine = self.adapter_artifact(self.root, "cavetto-spidermonkey")
+        foundation = self.adapter_artifact(self.root, "cavetto-foundation-host")
         done = {"reason": "build-finished", "success": True}
         with patch.object(desktop, "ROOT", self.root):
             def check(*dependencies):
                 rows = (*dependencies, *self.video_artifacts(self.root, target), artifact, done)
                 return desktop.cargo_release("\n".join(map(json.dumps, rows)), target)
 
-            for fresh in (True, False):
-                self.assertEqual(check({**engine, "fresh": fresh}), target / "release/cavetto")
-                for features in (["devtools"], ["node-compat"], None, ""):
-                    with self.subTest(features=features, fresh=fresh), self.assertRaisesRegex(ValueError, "features"):
-                        check({**engine, "fresh": fresh, "features": features})
-            with self.assertRaisesRegex(ValueError, "Incomplete"):
-                check()
-            with self.assertRaisesRegex(ValueError, "Ambiguous"):
-                check(engine, engine)
-            with self.assertRaisesRegex(ValueError, "source"):
-                check({**engine, "manifest_path": artifact["manifest_path"]})
-            with self.assertRaisesRegex(ValueError, "source"):
-                check({**engine, "target": {**engine["target"], "src_path": artifact["target"]["src_path"]}})
+            for adapter, other in ((engine, foundation), (foundation, engine)):
+                for fresh in (True, False):
+                    current = {**adapter, "fresh": fresh}
+                    self.assertEqual(check(current, other), target / "release/cavetto")
+                    for features in (["devtools"], ["node-compat"], None, ""):
+                        with (self.subTest(crate=adapter["package_id"], features=features, fresh=fresh),
+                              self.assertRaisesRegex(ValueError, "features")):
+                            check({**current, "features": features}, other)
+                with self.assertRaisesRegex(ValueError, "Incomplete"):
+                    check(other)
+                with self.assertRaisesRegex(ValueError, "Ambiguous"):
+                    check(adapter, other, adapter)
+                with self.assertRaisesRegex(ValueError, "source"):
+                    check({**adapter, "manifest_path": other["manifest_path"]}, other)
+                with self.assertRaisesRegex(ValueError, "source"):
+                    check({**adapter, "target": {**adapter["target"], "src_path": other["target"]["src_path"]}}, other)
             with self.assertRaisesRegex(ValueError, "control server"):
-                check(engine, {"reason": "compiler-artifact", "target": {"name": "cavetto_dev_mcp"}})
+                check(engine, foundation, {"reason": "compiler-artifact", "target": {"name": "cavetto_dev_mcp"}})
 
     def test_release_metadata_binds_executable_to_profile_features_and_entry(self):
         target = self.root / "target"
         artifact = self.cargo_artifact(self.root, target)
-        engine = self.engine_artifact(self.root)
+        engine = self.adapter_artifact(self.root, "cavetto-spidermonkey")
+        foundation = self.adapter_artifact(self.root, "cavetto-foundation-host")
         done = {"reason": "build-finished", "success": True}
 
         def check(**overrides):
-            rows = (engine, {**artifact, **overrides}, done)
+            rows = (engine, foundation, {**artifact, **overrides}, done)
             return desktop.cargo_release("\n".join(map(json.dumps, rows)), target)
 
         with patch.object(desktop, "ROOT", self.root):
