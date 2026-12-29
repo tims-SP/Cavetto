@@ -1091,13 +1091,92 @@ test("a failed close message cannot strand the decoder or block a new movie", as
   assert.equal(h.player.take().id, "b");
 });
 
+const mediaWorker = readFileSync(new URL("../../platforms/web/cavetto-video-worker.js", import.meta.url), "utf8");
+const workerBody = mediaWorker.slice(mediaWorker.indexOf("const MAX_FILE"));
+
+// The decoder's output slot is reused on every read. Transfer the real
+// buffers across the fixture boundary so a second use would see a detach.
+async function packetStream(packets) {
+  const self = {close() {}};
+  const memory = new WebAssembly.Memory({initial:1});
+  let current, reply;
+  const reactor = {
+    memory, _initialize() {}, cv_open:() => 1, cv_close() {}, cv_duration_us:() => 10 * us,
+    cv_has_audio:() => 1, cv_seek() { current = undefined; return 0; },
+    cv_next() {
+      current = packets.shift();
+      if (!current) return 0;
+      new Uint8Array(memory.buffer, 16, current.length).fill(current.pts);
+      return current.kind;
+    },
+    cv_data:() => 16, cv_len:() => current.length, cv_pts_us:() => current.pts,
+    cv_width:() => current.length / 4, cv_height:() => 1, cv_video_end_us:() => current.pts + 1,
+  };
+  vm.runInNewContext(workerBody, {
+    self, AbortController, Blob, FileReaderSync:class {}, fetch:async () => ({ok:true}),
+    WebAssembly:{compileStreaming() {}}, verifyVideoReactor() {}, instantiateWasi:async () => ({exports:reactor}),
+    postMessage(data, transfer = []) {
+      reply = structuredClone(data, {transfer});
+      assert.ok(transfer.every(buffer => buffer.byteLength === 0));
+    },
+  });
+  async function send(data) {
+    reply = undefined;
+    await self.onmessage({data});
+    return reply;
+  }
+  assert.equal((await send({type:"open", epoch:1, blob:new Blob(["fixture"]), target:0})).type, "ready");
+  return {send, pull:(bytes, epoch = 1) => send({type:"pull", epoch, credit:{frames:8, bytes}})};
+}
+
+test("a media batch defers the first packet beyond credit without skipping or duplicating it", async () => {
+  const {pull} = await packetStream([
+    {kind:2, length:8, pts:1}, {kind:1, length:12, pts:2}, {kind:1, length:12, pts:3},
+  ]);
+  const first = await pull(16);
+  assert.deepEqual(first.packets.map(packet => packet.type), ["audio"]);
+  assert.equal(first.nextBytes, 12);
+  assert.equal(first.done, false);
+  const short = await pull(8);
+  assert.deepEqual(short.packets, []);
+  assert.equal(short.nextBytes, 12);
+  const exact = await pull(12);
+  assert.equal(exact.packets.length, 1);
+  assert.equal(exact.packets[0].end, 3);
+  const last = await pull(16);
+  assert.equal(last.done, true);
+  assert.deepEqual([first, exact, last].map(batch => new Uint8Array(batch.packets[0].bytes)[0]), [1, 2, 3]);
+});
+
+test("a seek discards a borrowed decoder packet before reading the new epoch", async () => {
+  const {pull, send} = await packetStream([{kind:1, length:12, pts:1}, {kind:1, length:12, pts:2}]);
+  assert.equal((await pull(8)).nextBytes, 12);
+  assert.equal((await send({type:"seek", target:2, epoch:2})).type, "continue");
+  const batch = await pull(32, 2);
+  assert.deepEqual(batch.packets.map(packet => packet.pts), [2]);
+  assert.equal(batch.done, true);
+});
+
+test("a full picture queue waits for a draw instead of polling or waiting for more audio", async t => {
+  const h = setup(t, "static", {state:"running", currentTime:0, async close() {},
+    createAnalyser:() => ({connect() {}, disconnect() {}, getFloatTimeDomainData() {}})});
+  await h.play();
+  h.post({type:"ready", duration:5 * us, audio:true});
+  const frame = {type:"video", pts:0, width:3840, height:2160, bytes:new ArrayBuffer(3840 * 2160 * 4)};
+  h.post({type:"batch", packets:[frame], nextBytes:frame.bytes.byteLength});
+  assert.deepEqual(h.commands.map(command => command.type), ["open", "pull"]);
+  h.tick(0);
+  assert.equal(h.paints.length, 1);
+  assert.equal(h.commands.length, 3);
+  assert.equal(h.commands.at(-1).credit.bytes, 32 << 20);
+});
+
 test("closing a media Worker during download aborts the fetch and discards a late response", async () => {
-  const source = readFileSync(new URL("../../platforms/web/cavetto-video-worker.js", import.meta.url), "utf8");
   const response = Promise.withResolvers();
   const sent = [];
   let signal, closed = 0, compiled = 0;
   const self = {close() { closed++; }};
-  vm.runInNewContext(source.slice(source.indexOf("const MAX_FILE")), {
+  vm.runInNewContext(workerBody, {
     self, AbortController, Blob, FileReaderSync:class {}, postMessage:value => sent.push(value),
     fetch:(_url, options) => { signal = options.signal; return response.promise; },
     WebAssembly:{compileStreaming() { compiled++; }},

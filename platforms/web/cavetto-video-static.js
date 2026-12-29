@@ -40,7 +40,7 @@ export function staticDecoder(canvas, sink) {
   const frames = [], sound = [], scheduled = new Set();
   let epoch = 0, received = false, done = false, reading = false, closed = false;
   let paused = false, pendingFrame = false, anchor, cursor = 0, duration = -1, raf, bufferingAt;
-  let bytes = 0, soundBytes = 0, soundUntil = 0, hasAudio = false, frameEnd;
+  let bytes = 0, nextBytes = 0, soundBytes = 0, soundUntil = 0, hasAudio = false, frameEnd;
   let decoded = 0, presented = 0, dropped = 0, samples = 0, peak = 0;
   const clock = () => audio?.currentTime ?? performance.now() / 1000;
   const mediaTime = () => !anchor || paused ? cursor :
@@ -53,9 +53,12 @@ export function staticDecoder(canvas, sink) {
     return Math.max(cursor, Math.min(mediaTime(), end - 1, duration > 0 ? duration - 1 : Infinity));
   }
 
+  // Drawing a picture frees credit. Until then another pull would return
+  // the same deferred packet size, and audio behind it cannot prebuffer.
+  const hasCredit = () => frames.length < 8 && bytes < QUEUE_LIMIT && nextBytes <= QUEUE_LIMIT - bytes;
   function pull() {
     if (reading || closed || done || !received || (paused && (!pendingFrame || frames.length)) ||
-        frames.length >= 8 || bytes >= QUEUE_LIMIT ||
+        !hasCredit() ||
         (audio && anchor && soundUntil - audio.currentTime > 1)) return;
     reading = true;
     const credit = {frames:paused ? 1 : 8 - frames.length, bytes:QUEUE_LIMIT - bytes};
@@ -83,7 +86,7 @@ export function staticDecoder(canvas, sink) {
     silence();
     anchor = null;
     bufferingAt = null;
-    frames.length = bytes = 0;
+    frames.length = bytes = nextBytes = 0;
     frameEnd = undefined;
     done = reading = false;
     pendingFrame = true;
@@ -139,7 +142,7 @@ export function staticDecoder(canvas, sink) {
         // of stereo PCM before starting, but do not block a paused seek,
         // a late audio track or a full queue of large pictures.
         bufferingAt ??= performance.now();
-        if (!paused && audio && hasAudio && !done && frames.length < 8 && bytes < QUEUE_LIMIT &&
+        if (!paused && audio && hasAudio && !done && hasCredit() &&
             soundBytes < RATE * 2 * Float32Array.BYTES_PER_ELEMENT / 8 && performance.now() - bufferingAt < 250) {
           pull();
           raf = requestAnimationFrame(tick);
@@ -220,6 +223,7 @@ export function staticDecoder(canvas, sink) {
         hasAudio = data.audio;
       } else if (data.type === "batch") {
         for (const packet of data.packets) enqueue(packet);
+        nextBytes = data.nextBytes ?? 0;
         done = data.done;
       } else if (data.type === "video" || data.type === "audio") {
         enqueue(data);
