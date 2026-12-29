@@ -278,6 +278,98 @@ fn an_offset_cannot_redirect_a_named_action_to_a_sibling() {
     assert!(sink.events.lock().iter().any(|e| e.event_type == "click"));
 }
 
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn control_clicks_respect_both_painted_arcs_before_focus() {
+    let mut host = UiHostState {
+        generation: 1,
+        ..Default::default()
+    };
+    host.scene
+        .apply_batch(&[
+            json!(["create", 1, "fragment", "", ""]),
+            json!(["create", 2, "element", "panel", ""]),
+            json!(["attr", 2, "width", 96]),
+            json!(["attr", 2, "height", 96]),
+            json!(["attr", 2, "clip", true]),
+            json!(["attr", 2, "radius", 48]),
+            json!(["attr", 2, "transform2d", {"translateX":24,"translateY":10}]),
+            json!(["insert", 1, 2, null]),
+            json!(["create", 3, "element", "panel", ""]),
+            json!(["attr", 3, "width", 64]),
+            json!(["attr", 3, "height", 64]),
+            json!(["attr", 3, "overflow", "hidden"]),
+            json!(["attr", 3, "cornerRadii", [32, 0, 32, 0]]),
+            json!(["insert", 2, 3, null]),
+            json!(["create", 4, "element", "button", ""]),
+            json!(["attr", 4, "width", 64]),
+            json!(["attr", 4, "height", 64]),
+            json!(["attr", 4, "id", "masked"]),
+            json!(["attr", 4, "background", "#ff0000"]),
+            json!(["event", 4, "click", true]),
+            json!(["insert", 3, 4, null]),
+            json!(["create", 5, "element", "button", ""]),
+            json!(["attr", 5, "id", "keep"]),
+            json!(["attr", 5, "width", 96]),
+            json!(["attr", 5, "height", 32]),
+            json!(["event", 5, "click", true]),
+            json!(["event", 5, "blur", true]),
+            json!(["insert", 1, 5, null]),
+        ])
+        .unwrap();
+    let shared = Arc::new((Mutex::new(host), Condvar::new()));
+    let sink = Arc::new(Sink::default());
+    let view = RuneView::new(shared, sink.clone());
+    let mut rt = Runtime::new(view, crate::view, (128., 144.), Env::new(false, 1.));
+    rt.set_renderer_kind(rune::RendererKind::Cpu);
+    rt.frame(0.);
+    crate::frame_drawn(&rt);
+    let frame = rt.capture_subtree_pixels(renderer::SURFACE_KEY).unwrap();
+    drive(&mut rt, json!({"action":"click","targetId":"keep"})).unwrap();
+    assert_eq!(rt.state.inputs.focused, Some(5));
+    sink.events.lock().clear();
+    sink.native.store(0, Ordering::SeqCst);
+
+    // Same points as the physical press test. Each white point is cut by
+    // only one ancestor. A rejected click must not blur the previous owner.
+    for (x, y, visible) in [
+        (40, 18, false),
+        (84, 70, false),
+        (84, 16, true),
+        (56, 42, true),
+    ] {
+        let i = 4 * (128 * y + x);
+        let rgb = if visible { [255, 0, 0] } else { [255; 3] };
+        assert_eq!(&frame.rgba()[i..i + 3], &rgb);
+        for req in [
+            json!({"action":"click","point":[x,y]}),
+            json!({"action":"click","targetId":"masked","offset":[x as f32 - 56., y as f32 - 42.]}),
+        ] {
+            let result = drive(&mut rt, req);
+            if visible {
+                let reply = result.unwrap();
+                assert_eq!(reply.routed_node_id, Some(4));
+                assert_eq!(reply.resolved_point, Some([x as f32, y as f32]));
+                let clicks: Vec<_> = sink
+                    .events
+                    .lock()
+                    .iter()
+                    .filter(|e| e.event_type == "click")
+                    .map(|e| e.target_node_id)
+                    .collect();
+                assert_eq!(clicks, [4]);
+                assert_eq!(rt.state.inputs.focused, Some(4));
+                sink.events.lock().clear();
+            } else {
+                assert!(matches!(result, Err(e) if e.starts_with("NODE_NOT_ACTIONABLE")));
+                assert!(sink.events.lock().is_empty());
+                assert_eq!(rt.state.inputs.focused, Some(5));
+            }
+            assert_eq!(sink.native.load(Ordering::SeqCst), 0);
+        }
+    }
+}
+
 #[test]
 fn a_located_key_cannot_activate_an_unrelated_focused_button() {
     let (mut rt, sink) = fixture(false);

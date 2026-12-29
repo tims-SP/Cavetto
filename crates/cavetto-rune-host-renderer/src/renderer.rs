@@ -13,7 +13,7 @@ mod custom_paint;
 #[cfg(test)]
 mod message_scroll_tests;
 mod rounded_clip;
-pub(super) use rounded_clip::{if_inside_rounded_clips, rounded_clips};
+pub(super) use rounded_clip::{check_rounded_clips, if_inside_rounded_clips, rounded_clips};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Type {
@@ -514,27 +514,23 @@ fn subtree_transform(view: &RuneView, el: El, mut t: Transform2DSpec) -> El {
     }
 }
 
-// CpuPainter drops general affine layers during rasterization, while Rune
-// can still use the full affine for hit testing. Project the transform once
-// for both: translation, positive uniform scales and exact quarter turns
-// are supported. Preserve collapsed geometry as non-interactive.
+// CpuPainter drops general affine layers, so project paint and hits together.
+// Test the original angle before a half turn can round away a fractional part.
 fn cpu_transform(view: &RuneView, el: El, t: Transform2DSpec) -> El {
-    let angle = if t.rotate_deg % 90. == 0. {
-        t.rotate_deg
-    } else {
-        0.
-    };
-    let scale = if t.scale_x == t.scale_y && t.scale_x > 0. {
+    let quarter = t.rotate_deg % 90. == 0.;
+    let uniform = t.scale_x == t.scale_y;
+    let exact = quarter && uniform && t.skew_x_deg == 0. && t.skew_y_deg == 0.;
+    let mut angle = if quarter { t.rotate_deg } else { 0. };
+    let scale = if exact && t.scale_x < 0. {
+        // Equal negative axes turn the subtree 180° about the same origin.
+        angle = (angle + 180.) % 360.;
+        -t.scale_x
+    } else if uniform && t.scale_x > 0. {
         t.scale_x
     } else {
         1.
     };
-    if angle != t.rotate_deg
-        || scale != t.scale_x
-        || scale != t.scale_y
-        || t.skew_x_deg != 0.
-        || t.skew_y_deg != 0.
-    {
+    if !exact {
         view.adapted_transforms
             .set(view.adapted_transforms.get() + 1);
     }

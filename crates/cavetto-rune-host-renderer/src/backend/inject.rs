@@ -33,6 +33,10 @@ pub(crate) struct Pending {
 }
 
 impl Pending {
+    fn reject(&self, message: &str) {
+        let _ = self.job.reply.send(Err(message.into()));
+    }
+
     // A publication can arrive while Rune resolves a pick, focus or scroll.
     // Recheck the shared generation too, before the next visible mutation.
     fn current(&self, view: &RuneView) -> bool {
@@ -177,65 +181,73 @@ pub(super) fn request(view: &mut RuneView, tx: &mut Tx, job: UiInputJob) {
     };
     if let Some([x, y]) = point {
         let interactive = pending.job.req.action != "scroll";
-        // The Scene can exceed the viewport. Read Rune's actual window
-        // and pick against the same drawn frame.
+        // Clip the pick to the window, even for a larger Scene.
         let viewport = Rc::new(Cell::new(None));
         let visible = viewport.clone();
         tx.read_layout("cavetto-surface", move |_: &mut RuneView, rect, tx| {
             visible.set(rect);
             tx.live_only();
         });
-        tx.element_at_with(
-            x,
-            y,
-            Pick::new().interactive(interactive),
-            move |view: &mut RuneView, picked, tx| {
-                if !interactive {
-                    // A scroll pick only schedules another live read.
-                    tx.live_only();
+        let pick = Pick::new().interactive(interactive);
+        tx.element_at_with(x, y, pick, move |view: &mut RuneView, picked, tx| {
+            if !interactive {
+                // A scroll pick only schedules another live read.
+                tx.live_only();
+            }
+            if !pending.job.permit.pending() {
+                return pending.reject(UiInputPermit::EXPIRED);
+            }
+            let inside = viewport.get().is_some_and(|[left, top, width, height]| {
+                (left..left + width).contains(&x) && (top..top + height).contains(&y)
+            });
+            if !inside {
+                return pending.reject("NODE_NOT_ACTIONABLE: outside the visible window");
+            }
+            let prefix = format!("cvt-{}-", view.generation);
+            pending.id = picked.as_ref().and_then(|hit| {
+                if interactive {
+                    let key = hit.key()?;
+                    key.strip_prefix(&prefix)
+                        .and_then(|id| id.parse().ok())
+                        .or_else(|| input::editor_owner(view, &prefix, key))
+                } else {
+                    // Unkeyed generated labels and sparse list placeholders
+                    // still have a keyed Scene ancestor on the visible path.
+                    hit.path()
+                        .rsplit('/')
+                        .find_map(|key| key.strip_prefix(&prefix)?.parse().ok())
                 }
-                if !pending.job.permit.pending() {
-                    let _ = pending.job.reply.send(Err(UiInputPermit::EXPIRED.into()));
-                    return;
-                }
-                let inside = viewport.get().is_some_and(|[left, top, width, height]| {
-                    (left..left + width).contains(&x) && (top..top + height).contains(&y)
-                });
-                if !inside {
-                    let _ = pending
-                        .job
-                        .reply
-                        .send(Err("NODE_NOT_ACTIONABLE: outside the visible window".into()));
-                    return;
-                }
-                let prefix = format!("cvt-{}-", view.generation);
-                pending.id = picked.as_ref().and_then(|hit| {
-                    if interactive {
-                        let key = hit.key()?;
-                        key.strip_prefix(&prefix)
-                            .and_then(|id| id.parse().ok())
-                            .or_else(|| input::editor_owner(view, &prefix, key))
-                    } else {
-                        // Unkeyed generated labels and sparse list placeholders
-                        // still have a keyed Scene ancestor on the visible path.
-                        hit.path()
-                            .rsplit('/')
-                            .find_map(|key| key.strip_prefix(&prefix)?.parse().ok())
-                    }
-                });
-                let anonymous_click = pending.job.req.action == "click"
-                    && pending.job.req.target_id.is_none()
-                    && picked.is_none();
-                if pending.id.is_none() && !anonymous_click {
-                    let _ = pending
-                        .job
-                        .reply
-                        .send(Err("NODE_NOT_ACTIONABLE: no visible hit target".into()));
-                    return;
-                }
+            });
+            let anonymous_click = pending.job.req.action == "click"
+                && pending.job.req.target_id.is_none()
+                && picked.is_none();
+            if let (Some(id), Some(hit)) = (pending.id, picked) {
+                renderer::check_rounded_clips(
+                    view,
+                    id,
+                    [x, y],
+                    tx,
+                    Some((pick, hit)),
+                    move |view, tx, inside| {
+                        if !pending.job.permit.pending() {
+                            return pending.reject(UiInputPermit::EXPIRED);
+                        }
+                        if !inside {
+                            return pending.reject(if pending.current(view) {
+                                "NODE_NOT_ACTIONABLE: outside visible clip"
+                            } else {
+                                "STALE_FRAME: target changed"
+                            });
+                        }
+                        route(view, tx, pending);
+                    },
+                );
+            } else if anonymous_click {
                 route(view, tx, pending);
-            },
-        );
+            } else {
+                pending.reject("NODE_NOT_ACTIONABLE: no visible hit target");
+            }
+        });
     } else {
         pending.id = view.inputs.focused;
         route(view, tx, pending);
@@ -244,28 +256,16 @@ pub(super) fn request(view: &mut RuneView, tx: &mut Tx, job: UiInputJob) {
 
 fn route(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
     if view.pending.borrow().is_some() || view.injected.borrow().is_some() {
-        let _ = pending
-            .job
-            .reply
-            .send(Err("BUSY: input still pending".into()));
-        return;
+        return pending.reject("BUSY: input still pending");
     }
     if !pending.current(view) {
-        let _ = pending
-            .job
-            .reply
-            .send(Err("STALE_FRAME: target changed".into()));
-        return;
+        return pending.reject("STALE_FRAME: target changed");
     }
     match backdrop::route(view, &pending) {
-        Err(error) => {
-            let _ = pending.job.reply.send(Err(error.into()));
-            return;
-        }
+        Err(error) => return pending.reject(error),
         Ok(Some(backdrop)) => {
             if !pending.job.permit.try_begin() {
-                let _ = pending.job.reply.send(Err(UiInputPermit::EXPIRED.into()));
-                return;
+                return pending.reject(UiInputPermit::EXPIRED);
             }
             view.injected.replace(Some(Vec::new()));
             pending.id = Some(backdrop.id);
@@ -469,7 +469,7 @@ fn flush_key(view: &RuneView, tx: &mut Tx, mut pending: Pending, key: PendingKey
                 }
                 return frame != 0;
             };
-            let _ = pending.job.reply.send(Err(error.into()));
+            pending.reject(error);
         }
     }
     false

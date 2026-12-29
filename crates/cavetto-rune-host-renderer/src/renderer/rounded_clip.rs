@@ -63,6 +63,22 @@ pub(crate) fn if_inside_rounded_clips(
     tx: &mut Tx,
     commit: impl FnOnce(&mut RuneView, [f32; 2]) + 'static,
 ) {
+    check_rounded_clips(view, id, point, tx, None, move |view, _, inside| {
+        if inside {
+            commit(view, point);
+        }
+    });
+}
+
+// A control pick, unlike a physical press, needs a reply even on a miss.
+pub(crate) fn check_rounded_clips(
+    view: &mut RuneView,
+    id: u64,
+    point: [f32; 2],
+    tx: &mut Tx,
+    original: Option<(rune::Pick, rune::Picked)>,
+    done: impl FnOnce(&mut RuneView, &mut Tx, bool) + 'static,
+) {
     let generation = view.generation;
     let mut masks = Vec::new();
     for (mask, corners) in rounded_clips(view, id) {
@@ -78,22 +94,41 @@ pub(crate) fn if_inside_rounded_clips(
         masks.push((key, corners, size));
     }
     if masks.is_empty() {
-        return commit(view, point);
+        return done(view, tx, true);
     }
+    // Reads queued from a pick can run on the next turn. A scroll can
+    // change the hit without changing the Scene. Recheck it with the masks.
+    let matched = original.map(|(pick, original)| {
+        tx.live_only();
+        tx.wake_after(std::time::Duration::ZERO);
+        let matched = Rc::new(Cell::new(false));
+        let result = matched.clone();
+        tx.element_at_with(
+            point[0],
+            point[1],
+            pick,
+            move |_: &mut RuneView, hit, tx| {
+                result.set(hit.as_ref() == Some(&original));
+                tx.live_only();
+            },
+        );
+        matched
+    });
     let scene = view.scene.clone();
     tx.elements_at(point[0], point[1], move |view: &mut RuneView, hits, tx| {
-        tx.live_only();
-        if generation == view.generation
+        let inside = generation == view.generation
+            && matched.as_ref().is_none_or(|hit| hit.get())
             && view.scene.same_snapshot(&scene)
             && masks.iter().all(|(key, corners, size)| {
                 hits.iter()
                     .find(|hit| hit.key() == Some(key.as_str()))
                     .zip(size.get())
                     .is_some_and(|(hit, size)| contains(hit.local(), size, *corners))
-            })
-        {
-            commit(view, point);
+            });
+        if matched.is_none() || !inside {
+            tx.live_only();
         }
+        done(view, tx, inside);
     });
 }
 

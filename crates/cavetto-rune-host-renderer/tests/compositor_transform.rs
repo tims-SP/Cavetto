@@ -358,3 +358,108 @@ fn moving_parent_preserves_sample_and_retires_the_old_target() {
     }
     assert_eq!(motion.lock().tracks["slide"].state, TrackState::Cancelled);
 }
+
+#[test]
+fn cpu_equal_negative_axes_keep_the_pivot_clipped_bounds_and_clicks() {
+    // A 20×12 target occupies the top left of a 40×24 panel. About its
+    // centre, -2 with offset (64,40) maps (x,y) to (124-2x,76-2y).
+    // The fixed 108×80 viewport clips its right edge, or bottom after a turn.
+    let half_turn = [84., 52., 24., 24.];
+    let fallback = [64., 40., 20., 12.];
+    for (transform, expected) in [
+        (json!({"translate":[64,40],"scale":-2}), half_turn),
+        (
+            json!({"translate":[64,40],"scale":2,"rotateDeg":180}),
+            half_turn,
+        ),
+        (
+            json!({"translate":[100,64],"scale":[-2,-2],"origin":{"x":8,"y":4,"unit":"px"}}),
+            half_turn,
+        ),
+        (
+            json!({"translate":[108,52],"scaleX":-2,"scaleY":-2,"rotateDeg":-360090,"origin":"top-left"}),
+            [84., 52., 24., 28.],
+        ),
+        // In f32, 180 + 0.000001 rounds to 180. This is still a fractional turn.
+        (
+            json!({"translate":[64,40],"scale":-2,"rotateDeg":0.000001}),
+            fallback,
+        ),
+        (json!({"translate":[64,40],"scale":[-2,-3]}), fallback),
+        (json!({"translate":[64,40],"scaleX":-2}), fallback),
+        (
+            json!({"translate":[64,40],"scale":-2,"skewYDeg":15}),
+            fallback,
+        ),
+    ] {
+        let mut host = UiHostState {
+            generation: 1,
+            ..Default::default()
+        };
+        host.scene
+            .apply_batch(&[
+                json!(["create", 1, "fragment", "", ""]),
+                json!(["create", 2, "element", "panel", ""]),
+                json!(["attr", 2, "width", 108]),
+                json!(["attr", 2, "height", 80]),
+                json!(["attr", 2, "overflow", "hidden"]),
+                json!(["insert", 1, 2, null]),
+                json!(["create", 3, "element", "panel", ""]),
+                json!(["attr", 3, "width", 40]),
+                json!(["attr", 3, "height", 24]),
+                json!(["attr", 3, "transform2d", transform]),
+                json!(["insert", 2, 3, null]),
+                json!(["create", 4, "element", "panel", ""]),
+                json!(["attr", 4, "width", 20]),
+                json!(["attr", 4, "height", 12]),
+                json!(["attr", 4, "background", "#ff0000"]),
+                json!(["event", 4, "click", true]),
+                json!(["insert", 3, 4, null]),
+            ])
+            .unwrap();
+        let shared = Arc::new((Mutex::new(host), Condvar::new()));
+        let clicks = Arc::new(Clicks::default());
+        let state = RuneView::new(shared.clone(), clicks.clone());
+        let mut rt = Runtime::new(state, view, (240., 144.), Env::new(false, 1.));
+        rt.set_renderer_kind(RendererKind::Cpu);
+        rt.frame(0.);
+        frame_drawn(&rt);
+
+        let adapted = expected == fallback;
+        assert_eq!(
+            rt.state.render_path()["adapted_transforms"],
+            usize::from(adapted),
+            "{transform}"
+        );
+        let bounds = shared
+            .0
+            .lock()
+            .painted_bounds
+            .get(&4)
+            .map(|b| [b.x, b.y, b.width, b.height])
+            .unwrap();
+        for (actual, target) in bounds.into_iter().zip(expected) {
+            assert!((actual - target).abs() < 0.01, "{transform}: {bounds:?}");
+        }
+        let pixels = rt.capture_subtree_pixels("cavetto-surface").unwrap();
+        let (width, _) = pixels.size();
+        for (x, y, hit) in [
+            (72, 46, adapted),
+            (96, 64, !adapted),
+            (116, 64, false),
+            (96, 86, false),
+        ] {
+            let i = 4 * (width as usize * y + x);
+            let rgb = if hit { [255, 0, 0] } else { [255; 3] };
+            assert_eq!(&pixels.rgba()[i..i + 3], rgb, "{transform} at {x},{y}");
+            rt.pointer_down(x as f32, y as f32);
+            rt.pointer_up(x as f32, y as f32);
+            rt.frame(0.);
+            assert_eq!(
+                clicks.take_targets(),
+                if hit { vec![4] } else { vec![] },
+                "{transform} at {x},{y}"
+            );
+        }
+    }
+}
