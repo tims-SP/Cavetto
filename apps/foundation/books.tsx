@@ -43,6 +43,7 @@ interface BookCurrent {
   text: string;
   bookmarks?: number[];
   annotation?: unknown;
+  annotationWindow?: { previous?: number | null; next?: number | null } | null;
   annotationLegacy?: boolean;
 }
 
@@ -439,6 +440,21 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     if (bookmarkIndex !== undefined && bookmarks().marks[bookmarkIndex] !== position) return;
     jump(position);
   }
+  // The host supplies only the adjacent saved positions. Use one-based numbers
+  // as the button keys so a note at offset zero is still a visible destination.
+  const annotationNumbers = createMemo(() => {
+    const current = state().current;
+    if (!current?.annotationWindow || !canLocate()) return;
+    const {previous, next} = current.annotationWindow;
+    if (previous == null && next == null) return;
+    if (previous != null && (!Number.isSafeInteger(previous) || previous < 0 || previous >= current.position)) return;
+    if (next != null && (!Number.isSafeInteger(next) || next <= current.position || next >= current.passages)) return;
+    return {previous: previous == null ? undefined : previous + 1, next: next == null ? undefined : next + 1};
+  });
+  function locateAnnotation(page: string, direction: "previous" | "next", number: number) {
+    flush();
+    if (annotationNumbers()?.[direction] === number) locate(page, number - 1);
+  }
   const returnableDraft = createMemo(() => {
     const draft = otherDraft(), current = state().current;
     if (draft && current && canLocate() && draft.id === current.id && draft.revision === current.revision &&
@@ -745,6 +761,21 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
               <Show when={canLocate()}>
                 <ReadingJump id="book-jump" unit="Passage" count={state().current?.passages ?? 0}
                   position={state().current?.position ?? 0} onJump={position => locate(page, position)}>
+                  <Show when={annotationNumbers()}>
+                    <label fontSize={13} color={theme().muted}>Notes and highlights</label>
+                    <row gap={6} flexWrap={true}>
+                      <Show when={annotationNumbers()?.previous} keyed>{number => (
+                        <Button id="book-annotation-prev" size="sm" variant="outline" theme={theme().name}
+                          name={"Previous note or highlight, passage " + number} label={"Previous · " + number}
+                          onClick={() => locateAnnotation(page, "previous", number)} />
+                      )}</Show>
+                      <Show when={annotationNumbers()?.next} keyed>{number => (
+                        <Button id="book-annotation-next" size="sm" variant="outline" theme={theme().name}
+                          name={"Next note or highlight, passage " + number} label={"Next · " + number}
+                          onClick={() => locateAnnotation(page, "next", number)} />
+                      )}</Show>
+                    </row>
+                  </Show>
                   <Show when={bookmarks().marks.length}>
                     <WorkList id="book-bookmarks" items={bookmarks().marks} selected={state().current?.position}
                       itemKey={mark => String(mark)} title={mark => "Passage " + (mark + 1)}
