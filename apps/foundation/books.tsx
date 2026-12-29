@@ -80,7 +80,9 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     return undefined;
   });
   const [searchError, setSearchError] = createSignal("");
-  const [noteEditor, setNoteEditor] = createSignal<{id:string; revision:string; position:number; expected:unknown; draft:string}>();
+  const [noteEditor, setNoteEditor] = createSignal<{
+    id:string; revision:string; position:number; expected:unknown; draft:string; session:symbol;
+  }>();
   const [noteError, setNoteError] = createSignal("");
   const currentAnnotation = createMemo(() => readPassageAnnotation(state().current?.annotation));
   const editor = () => {
@@ -88,10 +90,14 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     return draft && current && draft.id === current.id && draft.revision === current.revision &&
       draft.position === current.position ? draft : undefined;
   };
-  function editNote() {
+  function editNote(page: string) {
+    flush();
+    if (pageKey() !== page) return;
     const current = state().current, annotation = currentAnnotation();
     if (!current || !annotation) return;
-    setNoteEditor({id:current.id, revision:current.revision, position:current.position,
+    // Edit can be pressed again on the same passage after a saved annotation
+    // arrives. Only that explicit action starts a new draft and input binding.
+    setNoteEditor({session:Symbol(), id:current.id, revision:current.revision, position:current.position,
       expected:current.annotation ?? null, draft:annotation.note});
     setNoteError("");
   }
@@ -108,8 +114,13 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     const current = state().current, annotation = currentAnnotation();
     if (current && annotation) storeAnnotation(!annotation.highlight, annotation.note, current.annotation ?? null);
   }
-  function saveNote() {
+  function currentEditor(session: symbol) {
+    flush();
     const draft = editor();
+    return draft?.session === session ? draft : undefined;
+  }
+  function saveNote(session: symbol) {
+    const draft = currentEditor(session);
     if (!draft) return;
     const prior = readPassageAnnotation(draft.expected);
     if (!prior) return;
@@ -515,7 +526,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
                 : "Open a book to start reading."}
             </label>
           }>
-            {_page => (
+            {page => (
               <column width="full" minWidth={0} gap={16}>
             <row align="center" justify="between" gap={8} flexWrap={true}>
               <ReadingSize id="book" size={appearance().size} onChange={size => changeAppearance({ size })} />
@@ -573,21 +584,28 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
                 <Action id="book-highlight" onClick={toggleHighlight}>
                   {currentAnnotation()?.highlight ? "Clear highlight" : "Highlight passage"}
                 </Action>
-                <Action id="book-edit-note" quiet onClick={editNote}>Edit passage note</Action>
+                <Action id="book-edit-note" quiet onClick={() => editNote(page)}>Edit passage note</Action>
               </row>
               <Show when={currentAnnotation()?.note}>
                 <label id="book-note" color={theme().ink}>{currentAnnotation()?.note}</label>
               </Show>
-              <Show when={editor()}>
+              <Show when={editor()?.session} keyed>{session => (
                 <column gap={8}>
                   <Input id="book-note-draft" name="Note for this passage" theme={theme().name}
-                    value={editor()?.draft ?? ""} onInput={value => {const draft = editor(); if (draft) setNoteEditor({...draft, draft:value});}} />
+                    value={editor()?.draft ?? ""} onInput={value => {
+                      const draft = editor();
+                      if (draft?.session === session) setNoteEditor({...draft, draft:value});
+                    }} />
                   <row gap={8} flexWrap={true}>
-                    <Action id="book-save-note" onClick={saveNote}>Save note</Action>
-                    <Action id="book-cancel-note" quiet onClick={() => {setNoteEditor(undefined); setNoteError("");}}>Close note</Action>
+                    <Action id="book-save-note" onClick={() => saveNote(session)}>Save note</Action>
+                    <Action id="book-cancel-note" quiet onClick={() => {
+                      if (!currentEditor(session)) return;
+                      setNoteEditor(undefined);
+                      setNoteError("");
+                    }}>Close note</Action>
                   </row>
                 </column>
-              </Show>
+              )}</Show>
               <Show when={noteError()}><label id="book-note-error" color={theme().bad}>{noteError()}</label></Show>
             </Show>
             <row flexWrap={true} gap={8}>

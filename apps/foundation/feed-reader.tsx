@@ -508,6 +508,7 @@ start<FeedState>({ articles: [] }, (state, request) => {
   type Cursor = { article: Article; page: number; explicit: boolean };
   const [cursor, setCursor] = createSignal<Cursor | "missing">();
   const source = () => (feed()?.source ?? "embedded") + "/" + (feed()?.revision ?? 0);
+  const [passageSource, setPassageSource] = createSignal(Symbol());
   let previousSource = source();
   // Ambiguous identities cannot address a checkpoint or a collection.
   // Use one filtered sequence for recovery, navigation and the title picker.
@@ -537,6 +538,16 @@ start<FeedState>({ articles: [] }, (state, request) => {
     if (payload !== seenPayload) {
       const prior = seenPayload;
       seenPayload = payload;
+      // A picker can issue a new revision for the same local document. The
+      // index already checks the current article's identity, title and pages.
+      const changed = previousSource !== key;
+      const reopened = changed && prior?.feed?.source === "local" && payload.feed?.source === "local"
+        && current && current !== "missing" && position >= 0
+        && prior.articles.length === payload.articles.length
+        && prior.articles.every((entry, i) => entry.id === payload.articles[i]?.id);
+      // A new list can retain the visible article. Retire queued search input
+      // with its list, keeping the field through ordinary passage navigation.
+      if (changed && current && !reopened) setPassageSource(Symbol());
       const openId = payload.openArticle;
       if (openId) {
         const match = entries.find(entry => entry.id === openId);
@@ -556,13 +567,7 @@ start<FeedState>({ articles: [] }, (state, request) => {
           return;
         }
       }
-      // A picker may issue a new revision for the same local document.
-      // The index already checks the current ID is unique and its title and
-      // pages still match. A different list or order must still start fresh.
-      if (previousSource !== key && prior?.feed?.source === "local" && payload.feed?.source === "local"
-        && current && current !== "missing" && position >= 0
-        && prior.articles.length === payload.articles.length
-        && prior.articles.every((entry, i) => entry.id === payload.articles[i]?.id)) {
+      if (reopened) {
         previousSource = key;
         return;
       }
@@ -746,8 +751,10 @@ start<FeedState>({ articles: [] }, (state, request) => {
               {article()?.title || ""}
             </label>
             {/* Keep the title above the search field in a narrow split pane. */}
-            <PassageSearch articles={articles()} index={index()} page={page()} select={select}
-              disabled={choosing()} open={panel() === "text"} onOpenChange={open => setPanel(open ? "text" : undefined)} />
+            <Show when={passageSource()} keyed>{_source => (
+              <PassageSearch articles={articles()} index={index()} page={page()} select={select}
+                disabled={choosing()} open={panel() === "text"} onOpenChange={open => setPanel(open ? "text" : undefined)} />
+            )}</Show>
             <row justify="between" align="center" flexWrap={true} gap={8}>
               <ReadingSize id="article" size={size()} onChange={setSize} />
               {/* Retire held presses across a storage or sharing decision, keeping the reading cursor. */}

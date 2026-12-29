@@ -41,11 +41,17 @@ function open(app: "images" | "books" | "video" | "feed-reader" | "staging-board
       await tick();
       return reply as unknown;
     },
-    async search(publicId: string, value: string, inputEpoch: number, expected: unknown = null) {
+    async search(publicId: string, value: string, inputEpoch: number, expected: unknown = null, targetNodeId?: number) {
       batches.length = 0;
-      dispatch({ publicId, eventType: "input", value, inputEpoch });
+      dispatch({ publicId, eventType: "input", value, inputEpoch, targetNodeId });
       await tick();
       assert.deepEqual(JSON.parse(receive({ type: "drain" })), expected);
+    },
+    queueState(value: unknown) {
+      receive({ type: "state", value });
+    },
+    queueClick(publicId: string) {
+      dispatch({ publicId, eventType: "click" });
     },
     async load(value: unknown) {
       batches.length = 0;
@@ -139,6 +145,30 @@ async function verifyPassages() {
   await reader.click("passage-next", { action: "read_progress", id: "c", page: 1 });
   await reader.click("article-find");
   await reader.click("passage-prev");
+  reader.clean();
+}
+
+async function verifyPassageSource() {
+  const reader = open("feed-reader");
+  const source = (revision: number, second: string) => ({
+    articles: ["harbor", second].map(id => ({ id, title: id, pages: [id] })),
+    trackProgress: true, feed: { source: "local", revision },
+  });
+  await reader.load(source(1, "river"));
+  const field = reader.handle("passage-search");
+  await reader.search("passage-search", "river", 1, null, field);
+  await reader.load(source(2, "river"));
+  await reader.click("passage-next", { action: "read_progress", id: "river", page: 0 });
+  await reader.search("passage-search", "harbor", 2, null, field);
+  await reader.click("passage-next", { action: "read_progress", id: "harbor", page: 0 });
+  // A different feed can still contain the same visible article.
+  reader.queueState(source(3, "lake"));
+  await reader.search("passage-search", "lake", 3, null, field);
+  await reader.click("passage-next");
+  await reader.search("passage-search", "lake", 4, null, field);
+  await reader.click("passage-next");
+  await reader.search("passage-search", "lake", 5);
+  await reader.click("passage-next", { action: "read_progress", id: "lake", page: 0 });
   reader.clean();
 }
 
@@ -1011,6 +1041,7 @@ await verifyCaptionsLookup();
 await verifyHomeSearch();
 await verifyReading();
 await verifyPassages();
+await verifyPassageSource();
 await verifyCandidateRemoval("image");
 await verifyCandidateRemoval("video");
 await verifyImages();
@@ -1152,12 +1183,41 @@ console.log("Foundation media control contracts passed");
   await books.click("book-highlight", {action:"books_annotation", id, revision, position:1, expected:null, value:highlighted});
   await books.load({...value, current:{...current, annotation:highlighted}});
   await books.click("book-edit-note");
+  const field = books.handle("book-note-draft");
+  await books.search("book-note-draft", "讨", 199, null, field);
+  await books.search("book-note-draft", "讨论", 200, null, field);
+  books.rendered("讨论");
   await books.search("book-note-draft", "讨论🙂", 201);
   const annotation = {highlight:true, note:"讨论🙂"};
   await books.click("book-save-note", {action:"books_annotation", id, revision, position:1, expected:highlighted, value:annotation});
   await books.load({...value, current:{...current, annotation}});
   await books.click("book-save-note");
+  await books.click("book-edit-note");
+  await books.search("book-note-draft", "late input", 202, null, field);
+  await books.click("book-save-note");
+  let epoch = 202;
+  for (const stale of ["book-save-note", "book-cancel-note"]) {
+    await books.search("book-note-draft", "discarded draft", ++epoch);
+    books.queueClick("book-edit-note");
+    await books.click(stale);
+    const fresh = books.handle("book-note-draft");
+    await books.search("book-note-draft", "fresh draft", ++epoch, null, fresh);
+    await books.click("book-save-note", {action:"books_annotation", id, revision, position:1, expected:annotation,
+      value:{highlight:true, note:"fresh draft"}});
+  }
   await books.load({...value, current:{...current, id:"f".repeat(16), revision:"f".repeat(64), annotation:null}});
+  await books.click("book-save-note");
+  // A receipt can arrive before the next Edit click on the same passage.
+  await books.load({...value, current:{...current, annotation}});
+  const updated = {highlight:true, note:"fresh draft"};
+  books.queueState({...value, current:{...current, annotation:updated}});
+  await books.click("book-edit-note");
+  await books.search("book-note-draft", "next draft", ++epoch);
+  await books.click("book-save-note", {action:"books_annotation", id, revision, position:1, expected:updated,
+    value:{highlight:true, note:"next draft"}});
+  books.queueState({...value, current:{...current, position:0}});
+  await books.click("book-edit-note");
+  await books.search("book-note-draft", "wrong passage", ++epoch);
   await books.click("book-save-note");
   books.clean();
 }
