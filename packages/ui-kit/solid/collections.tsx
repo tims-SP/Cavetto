@@ -147,6 +147,7 @@ export function Accordion(props: AccordionProps) {
 /** UI Kit primitive for the `Tabs` component. */
 export function Tabs(props: TabsProps) {
   const [local, setLocal] = createSignal<string>();
+  const readOnly = () => props.value !== undefined && !props.onValueChange;
   // The JSX getter can create live panel nodes. Evaluate it under this
   // component's owner, once per options change, never inside a click callback.
   const items = createMemo(() => props.items ?? []);
@@ -160,11 +161,11 @@ export function Tabs(props: TabsProps) {
             const current = liveChoice(item);
             function select() {
               const tab = current();
-              if (!tab || tab.disabled || active() === tab.value) return;
+              if (!tab || tab.disabled || readOnly() || active() === tab.value) return;
               if (props.value === undefined) setLocal(tab.value);
               props.onValueChange?.(tab.value);
             }
-            return <Button role="tab" theme={props.theme} size="sm" disabled={item().disabled}
+            return <Button role="tab" theme={props.theme} size="sm" disabled={readOnly() || item().disabled}
               id={props.id ? `${props.id}-${item().value}` : undefined}
               selected={active() === item().value} variant={active() === item().value ? "default" : "secondary"}
               onClick={select}>

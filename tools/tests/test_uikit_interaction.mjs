@@ -108,6 +108,78 @@ function doubleClick(view, publicId) {
   const event = { eventType: "click", phase: "target", publicId, targetNodeId };
   assert(view.dispatchEvents([{ ...event, sequence: 1 }, { ...event, sequence: 2 }]));
 }
+for (const component of ["Checkbox", "Switch"]) {
+  const changes = [];
+  const onCheckedChange = checked => changes.push(checked);
+  const view = render(component, { id: "flag", label: "Pin", onCheckedChange });
+  const flag = view.node("flag");
+  assert.equal(flag.attrs.checked, false);
+  view.click("flag");
+  assert.equal(flag.attrs.checked, true);
+  view.click("flag");
+  assert.deepEqual(changes, [true, false], component);
+  assert.equal(flag.attrs.checked, false);
+  view.dispatch("flag", "change", { checked: true });
+  assert.equal(flag.attrs.checked, true);
+  view.update({ disabled: true });
+  view.dispatch("flag", "change", { checked: false });
+  view.click("flag");
+  assert.equal(flag.attrs.checked, true);
+  assert.deepEqual(changes, [true, false, true]);
+  view.update({ disabled: false, checked: false, onCheckedChange: undefined });
+  assert.equal(flag.attrs.disabled, true);
+  view.update({ onCheckedChange });
+  assert.equal(flag.attrs.disabled, false);
+  view.click("flag");
+  assert.equal(flag.attrs.checked, false, "the parent still owns the value");
+  assert.deepEqual(changes, [true, false, true, true]);
+  view.update({ checked: true });
+  assert.equal(view.node("flag"), flag);
+  assert.equal(flag.attrs.checked, true);
+}
+{
+  const calls = [];
+  const items = [{ value: "a", label: "Alpha" }, { value: "b", label: "Beta" }];
+  const view = render("Tabs", { id: "tabs", value: "a", items });
+  const other = view.node("tabs-b");
+  assert.equal(other.attrs.disabled, true);
+  view.click("tabs-b");
+  assert.equal(view.node("tabs-a").attrs.selected, true);
+  view.update({ onValueChange: value => calls.push(value) });
+  assert.equal(other.attrs.disabled, false);
+  view.click("tabs-b");
+  assert.deepEqual(calls, ["b"]);
+  assert.equal(other.attrs.selected, false);
+  view.update({ value: undefined, onValueChange: undefined });
+  view.click("tabs-b");
+  assert.equal(other.attrs.selected, true);
+}
+for (const component of ["Checkbox", "Switch", "Toggle"]) {
+  const toggle = component === "Toggle";
+  for (const disable of [false, true]) {
+    const calls = [];
+    const view = render(component, {
+      id: "pinned",
+      [toggle ? "onPressedChange" : "onCheckedChange"](value) {
+        calls.push(value);
+        if (disable) view.queueUpdate({ disabled: true });
+      },
+    });
+    doubleClick(view, "pinned");
+    assert.deepEqual(calls, disable ? [true] : [true, false], component);
+    assert.equal(view.node("pinned").attrs[toggle ? "selected" : "checked"], disable);
+  }
+}
+for (const component of ["RadioGroup", "NativeSelect", "ToggleGroup"]) {
+  const calls = [];
+  const view = render(component, {
+    id: "size", [component === "ToggleGroup" ? "items" : "options"]: [{ value: "m", label: "Medium" }],
+    onValueChange: value => calls.push(value),
+  });
+  doubleClick(view, "size-m");
+  assert.deepEqual(calls, ["m"], component);
+  assert.equal(view.node("size-m").attrs.checked, true);
+}
 for (const change of ["local", "accept", "disable", "remove", "retain"]) {
   const a = { value: "a", label: "Alpha" }, b = { value: "b", label: "Beta" };
   const calls = [];

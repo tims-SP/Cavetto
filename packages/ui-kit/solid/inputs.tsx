@@ -1,7 +1,7 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { resolveTheme, themes, scales } from "../tokens.js";
 import { Button } from "./base.jsx";
-import { hasContent, type ControlProps } from "./control";
+import { hasContent, liveChoice, type ControlProps } from "./control";
 
 interface BaseProps { id?: string | undefined; children?: unknown; }
 interface LabelProps extends BaseProps { text?: unknown; selectable?: boolean | undefined; }
@@ -131,8 +131,24 @@ export function InputGroup(props: InputGroupProps) {
   );
 }
 
+function checkState(props: CheckProps) {
+  const [local, setLocal] = createSignal(false);
+  const checked = () => props.checked ?? local();
+  const disabled = () => !!props.disabled || (props.checked !== undefined && !props.onCheckedChange);
+  const current = liveChoice(checked);
+  function change(requested?: boolean) {
+    const value = current();
+    if (value === undefined || disabled()) return;
+    const next = requested ?? !value;
+    if (props.checked === undefined) setLocal(next);
+    props.onCheckedChange?.(next);
+  }
+  return { checked, disabled, change };
+}
+
 /** UI Kit primitive for the `Checkbox` component. */
 export function Checkbox(props: CheckProps) {
+  const state = checkState(props);
   return (
     <checkbox
       id={props.id}
@@ -149,16 +165,17 @@ export function Checkbox(props: CheckProps) {
       tabIndex={props.tabIndex}
       onFocus={props.onFocus}
       onBlur={props.onBlur}
-      checked={!!props.checked}
-      disabled={!!props.disabled}
-      onChange={(ev: { checked?: boolean }) => !props.disabled && props.onCheckedChange?.(ev.checked ?? !props.checked)}
-      onClick={() => !props.disabled && props.onCheckedChange?.(!props.checked)}
+      checked={state.checked()}
+      disabled={state.disabled()}
+      onChange={(ev: { checked?: boolean }) => state.change(ev.checked)}
+      onClick={() => state.change()}
     />
   );
 }
 
 /** UI Kit primitive for the `Switch` component. */
 export function Switch(props: CheckProps) {
+  const state = checkState(props);
   return (
     <switch
       id={props.id}
@@ -175,10 +192,10 @@ export function Switch(props: CheckProps) {
       tabIndex={props.tabIndex}
       onFocus={props.onFocus}
       onBlur={props.onBlur}
-      checked={!!props.checked}
-      disabled={!!props.disabled}
-      onChange={(ev: { checked?: boolean }) => !props.disabled && props.onCheckedChange?.(ev.checked ?? !props.checked)}
-      onClick={() => !props.disabled && props.onCheckedChange?.(!props.checked)}
+      checked={state.checked()}
+      disabled={state.disabled()}
+      onChange={(ev: { checked?: boolean }) => state.change(ev.checked)}
+      onClick={() => state.change()}
     />
   );
 }
@@ -190,16 +207,19 @@ function Choices(props: RadioGroupProps) {
   return (
     <For each={props.options ?? []} keyed={option => option.value}>
       {option => {
+        const current = liveChoice(option);
         const selected = () => value() === option().value;
+        const disabled = () => props.disabled || option().disabled || (props.value !== undefined && !props.onValueChange);
         return (
           <Button id={props.id ? `${props.id}-${option().value}` : undefined}
             theme={props.theme} role="radio" name={option().label} size="sm"
             checked={selected()} selected={selected()}
-            disabled={props.disabled || option().disabled || (props.value !== undefined && !props.onValueChange)}
+            disabled={disabled()}
             variant={selected() ? "default" : "secondary"}
             onClick={() => {
-              if (selected()) return;
-              const next = option().value;
+              const item = current();
+              if (!item || disabled() || selected()) return;
+              const next = item.value;
               if (props.value === undefined) setLocal(next);
               props.onValueChange?.(next);
             }}>
@@ -368,12 +388,16 @@ export function Slider(props: SliderProps) {
 export function Toggle(props: ToggleProps) {
   const [local, setLocal] = createSignal(false);
   const pressed = () => props.pressed ?? local();
+  const current = liveChoice(pressed);
+  const disabled = () => props.disabled || (props.pressed !== undefined && !props.onPressedChange);
   return (
     <Button {...props}
-      disabled={props.disabled || (props.pressed !== undefined && !props.onPressedChange)}
+      disabled={disabled()}
       selected={pressed()} variant={pressed() ? "default" : "secondary"}
       onClick={() => {
-        const next = !pressed();
+        const value = current();
+        if (value === undefined || disabled()) return;
+        const next = !value;
         if (props.pressed === undefined) setLocal(next);
         props.onPressedChange?.(next);
       }}
