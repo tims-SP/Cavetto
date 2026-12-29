@@ -2,6 +2,7 @@
 import { start, Heading, Action, searchKey, theme } from "./app.tsx";
 import { compactListTitle, FilterSummary, ReadingJump, ReadingSize, WorkList } from "./work-list.tsx";
 import { mediaTitles } from "./media-titles.ts";
+import { foldSearchWidth } from "./search-key.ts";
 import { Button, Input } from "../../packages/ui-kit/solid/index.js";
 import { Animated } from "../../packages/ui-kit/solid/motion.jsx";
 import { For, Show, createEffect, createMemo, createSignal, flush } from "solid-js";
@@ -424,11 +425,12 @@ interface ReadingPosition {
 // Canonical composition can span several pages. Identical decomposed
 // scalars keep their relative order, even when other marks are reordered.
 function composedHits(pages: readonly string[], raw: string, body: string, term: string, hit: number) {
+  const letters = foldSearchWidth(raw);
   const origins = new Map<string, { pages: number[]; next: number }>();
   let page = 0;
   let end = pages[0]?.length ?? 0;
   let offset = 0;
-  for (const letter of raw) {
+  for (const letter of letters) {
     while (offset >= end && page + 1 < pages.length) end += pages[++page]?.length ?? 0;
     for (const part of letter.normalize("NFD")) {
       const origin = origins.get(part);
@@ -439,7 +441,7 @@ function composedHits(pages: readonly string[], raw: string, body: string, term:
   }
   const found = new Set<number>();
   offset = 0;
-  for (const letter of raw.normalize("NFC")) {
+  for (const letter of letters.normalize("NFC")) {
     let first: number | undefined;
     for (const part of letter.normalize("NFD")) {
       const origin = origins.get(part);

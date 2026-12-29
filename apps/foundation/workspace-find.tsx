@@ -126,9 +126,11 @@ export function WorkspaceFind(props: PaneProps & { onInstalledSearch: (term: str
             if (!open()) return;
             const value = event.value ?? event.text ?? "";
             if (value === query()) return;
-            // Solid batches this input turn. The memo still reflects the old query.
+            // Committing the same search in a different width or case must
+            // preserve the result chosen with the arrow keys.
+            const changed = searchKey(value.trim()) !== searchKey(query().trim());
             setQuery(value);
-            setCurrent(matches(value)[0]);
+            if (changed) setCurrent(matches(value)[0]);
           }} />
         <Show when={!active() && results().length}>
           <label id="find-unavailable" role="status" width="full" color={theme().muted}>
