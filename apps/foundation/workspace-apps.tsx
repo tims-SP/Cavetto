@@ -16,6 +16,31 @@ function sameRelease(selected: Installed, current: Installed) {
     && selected.publisher === current.publisher && selected.digest === current.digest;
 }
 
+function releaseChanges(selected: Installed, current: Installed) {
+  const lines: string[] = [];
+  if (selected.version !== current.version) lines.push(`Version · v${selected.version} → v${current.version}`);
+  if (selected.publisher !== current.publisher) {
+    lines.push(!current.publisher ? "Publisher key unavailable" :
+      selected.publisher ? "Publisher key changed" : "Publisher key now available");
+  }
+  if (selected.digest !== current.digest) {
+    lines.push(!current.digest ? "Package digest unavailable" :
+      selected.digest ? "Package digest changed" : "Package digest now available");
+  }
+  const before = selected.capabilities;
+  const after = current.capabilities;
+  if (!before || !after || !selected.publisher || !selected.digest || !current.publisher || !current.digest) {
+    lines.push("Declared capabilities cannot be compared.");
+  } else {
+    const added = after.filter(id => !before.includes(id));
+    const removed = before.filter(id => !after.includes(id));
+    if (added.length) lines.push("Newly declared · " + added.join(", "));
+    if (removed.length) lines.push("No longer declared · " + removed.join(", "));
+    if (!added.length && !removed.length) lines.push("Declared capabilities are unchanged.");
+  }
+  return lines.join("\n");
+}
+
 function InstalledApps(props: PaneProps & { initialQuery?: string }) {
   const [query, setQuery] = createSignal(untrack(() => props.initialQuery ?? ""));
   // Keep the inspected release while the native manager changes the live catalog.
@@ -116,6 +141,12 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
               return !!(current && selected && sameRelease(selected, current));
             };
             const changed = () => !!focused() && !expanded();
+            const changes = createMemo(() => {
+              const selected = focused();
+              const current = app();
+              if (selected && current && selected.id === current.id && changed() &&
+                  !props.state.workspace?.catalogLoading) return releaseChanges(selected, current);
+            });
             const canLaunch = () => !changed() && !props.state.workspace?.catalogLoading && !app()?.running
               && app()?.enabled && !!app()?.publisher && !!app()?.digest;
             const row = (owner: Installed) => (
@@ -143,6 +174,11 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
                       props.request("launch_installed", { id: owner.id })}>Open</Action>
                   </Show>
                 </row>
+                <Show when={changes()}>{summary => (
+                  <label id={"apps-changes-" + index} width="full" fontSize={13} color={theme().ink}>
+                    {summary()}
+                  </label>
+                )}</Show>
                 <Show when={expanded()}>
                   <column id={"apps-details-" + index} minWidth={0} gap={8} padding={12} radius={10}
                     background={theme().group}>
