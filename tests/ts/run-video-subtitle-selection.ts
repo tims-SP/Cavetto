@@ -9,12 +9,14 @@ const b = { id: "b", name: "b.mp4", title: "B" };
 function open() {
   const nodes = new Map<string, number>();
   const texts = new Map<number, string>();
+  const names = new Map<number, string>();
   let timeNode: number | undefined;
   const scene = vm.createContext({
     console, queueMicrotask, setTimeout, clearTimeout, performance,
     cavettoEmit(batch: string) {
       for (const [op, node, attr, value, text] of JSON.parse(batch)) {
         if (op === "attr" && attr === "id") nodes.set(value, node);
+        if (op === "attr" && attr === "name") names.set(node, value);
         if (op === "insert" && node === nodes.get("video-position")) timeNode = attr;
         if (op === "create" && attr === "text") texts.set(node, text);
         if (op === "text") texts.set(node, attr);
@@ -50,7 +52,7 @@ function open() {
     assert.ok(timeNode, "video-position text node");
     assert.equal(texts.get(timeNode), text);
   }
-  return { show, queue, click, node, rendered };
+  return { show, queue, click, node, rendered, name: (id: string) => names.get(node(id)) };
 }
 
 const video = open();
@@ -254,6 +256,22 @@ for (const update of ["show", "queue"] as const) {
     switched.click("video-select", select(b.id));
   }
 }
+// Two different paths can have the same compact prefix. Keep their buttons
+// distinguishable even when a position tick reorders the playlist.
+const paths = open();
+const prefix = "Imports/Wildlife expedition uncut episode 2025 - ";
+const north = { id: "north", name: prefix + "North.mp4", title: "North.mp4" };
+const south = { id: "south", name: prefix + "South.mp4", title: "South.mp4" };
+paths.show(a.id, { playlist: [a, north, south] });
+const northName = paths.name("video-pick-1");
+const southName = paths.name("video-pick-2");
+assert.notEqual(northName, southName);
+assert.ok(northName?.endsWith("North.mp4") && southName?.endsWith("South.mp4"));
+paths.show(a.id, { position: 4, playlist: [a, south, north] });
+assert.equal(paths.name("video-pick-1"), southName);
+assert.equal(paths.name("video-pick-2"), northName);
+paths.click("video-pick-1");
+paths.click("video-select", select(south.id));
 console.log("VIDEO_SELECT_TARGET_OK");
 
 for (const update of ["show", "queue"] as const) {

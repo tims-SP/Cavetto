@@ -4,6 +4,7 @@ import { start, Heading, Action, theme } from "./app.tsx";
 import { WorkList } from "./work-list.tsx";
 import { MediaFeedback, MediaImport, RemoveItem } from "./media-workspace.tsx";
 import { createCursor, createImportCursor, createRemoval } from "./media-selection.ts";
+import { mediaTitles } from "./media-titles.ts";
 
 interface VideoItem {
   id: string;
@@ -41,6 +42,7 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
   const playlist = createMemo(() => hasPlaylist()
     ? createCursor(() => state().playlist, video => video.id, () => state().current)
     : undefined);
+  const titles = createMemo(() => mediaTitles(state().playlist));
   const candidate = () => playlist()?.item();
   const current = () => state().playlist.find(video => video.id === state().current);
   // Bind Select to both IDs, independent of object replacement on position ticks.
@@ -236,6 +238,7 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
             <Show when={state().playlist.length > 1}>
               <WorkList id="video" items={state().playlist} selected={candidate()}
                 itemKey={entry => entry.id} title={(entry: VideoItem) => entry.name}
+                rowLabel={entry => titles().get(entry.id)?.row ?? entry.name}
                 placeholder="Search videos" onPick={choose} />
               <row flexWrap={true} gap={6}>
                 <Action id="video-prev" compact onClick={() => move(-1)}>Previous item</Action>

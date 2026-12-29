@@ -8,7 +8,7 @@ interface MediaTitle {
 }
 
 // Rank collisions in the current library view, independently of search, paging and host order.
-export function mediaTitles(items: readonly { id: string; name: string; meta: string }[]) {
+export function mediaTitles(items: readonly { id: string; name: string; meta?: string }[]) {
   const names = new Set<string>();
   const duplicateNames = new Set<string>();
   for (const { name } of items) {
