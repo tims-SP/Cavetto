@@ -136,6 +136,17 @@ fn confirm(
     deadline: Instant,
     commit: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
+    // The window thread cannot observe a failed join until show() returns.
+    // If confirmation unwinds, wake that loop just as for a failed write.
+    struct CloseOnPanic<'a>(&'a Receiver<()>);
+    impl Drop for CloseOnPanic<'_> {
+        fn drop(&mut self) {
+            if std::thread::panicking() {
+                self.0.close();
+            }
+        }
+    }
+    let _close = CloseOnPanic(wake);
     let (lock, frames) = shared;
     let mut state = lock.lock();
     while !wake.is_closed() {
@@ -376,6 +387,22 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+
+    #[test]
+    fn a_panicking_confirmation_still_wakes_the_window() {
+        let now = Instant::now();
+        let (_sender, wake) = async_channel::bounded(1);
+        let shared = (Mutex::new(frame(now, "button")), Condvar::new());
+        let confirmation = std::thread::scope(|scope| {
+            scope
+                .spawn(|| confirm(&shared, &wake, now, || panic!("interrupted commit")))
+                .join()
+        });
+        assert!(confirmation.is_err());
+        assert!(wake.is_closed());
+        assert!(shared.0.try_lock().is_some());
+        assert!(trial_result(Ok(()), confirmation).is_err());
     }
 
     #[test]
