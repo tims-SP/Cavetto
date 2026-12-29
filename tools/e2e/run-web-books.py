@@ -131,6 +131,8 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(prefix='cavetto-profil
    assert node(button)['revision']==current['revision']
    if button=='book-find-text':assert not node('book-text-matches')['name']
    if button=='book-save-note':
+    assert node('book-note-unsaved')['name']=='Unsaved note changes'
+    assert node('book-status')['name']=='Earlier annotation saved. This note has unsaved edits.'
     saved=page.evaluate('''async()=>{const lib=await (await import('/cavetto-foundation.js')).openLibrary();
       try{return await lib.read('books.json',null,64*1024*1024);}finally{lib.close?.();}}''')
     assert value not in json.dumps(saved),saved

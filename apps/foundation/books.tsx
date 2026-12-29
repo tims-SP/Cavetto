@@ -110,6 +110,10 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     const draft = noteEditor();
     return draft && draftPage(draft) ? draft : undefined;
   };
+  const hasUnsavedNote = createMemo(() => {
+    const draft = editor(), confirmed = currentAnnotation();
+    return !!draft && !!confirmed && draft.draft !== confirmed.note;
+  });
   function editNote(page: string) {
     flush();
     if (pageKey() !== page) return;
@@ -312,7 +316,13 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     hostStatus();
     return "";
   });
-  const actionStatus = () => noteError() ? "Annotation not saved" : hostStatus();
+  const actionStatus = () => {
+    if (noteError()) return "Annotation not saved";
+    const status = hostStatus();
+    // A highlight and a saved note share the same host acknowledgement.
+    return hasUnsavedNote() && status === "Passage annotations saved"
+      ? "Earlier annotation saved. This note has unsaved edits." : status;
+  };
   const noteKey = () => {
     const note = selectedNote();
     return note && JSON.stringify([state().current?.revision, note.index, note.revision, note.passage, note.text]);
@@ -644,7 +654,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
                       setNoteEditor(undefined);
                       setNoteError("");
                     }}>Close note</Action>
-                    <Show when={editor()?.draft !== currentAnnotation()?.note}>
+                    <Show when={hasUnsavedNote()}>
                       <label id="book-note-unsaved" role="status" color={theme().muted}>Unsaved note changes</label>
                     </Show>
                   </row>

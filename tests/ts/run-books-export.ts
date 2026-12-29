@@ -320,14 +320,24 @@ console.log("PASS Books shelf and open button identity");
 {
   const changes: string[] = [];
   const books = openBooks(batch => changes.push(batch));
-  const load = (note: string) => books.message("state", {
-    shelf: [a.shelf], current: { ...a.current, annotation: { highlight: true, note } },
-    status: "Passage annotations saved",
+  const saved = "Passage annotations saved";
+  const unsaved = "Earlier annotation saved. This note has unsaved edits.";
+  const load = (note: string, status = saved) => books.message("state", {
+    status, shelf: [a.shelf], current: { ...a.current, annotation: { highlight: true, note } },
   });
   load("");
+  const status = books.node("book-status");
+  const text = changes.flatMap(batch => JSON.parse(batch)).find(
+    ([op, parent]) => op === "insert" && parent === status)[2];
+  const wrote = (value: string) => changes.some(batch => JSON.parse(batch).some(
+    ([op, id, content]: [string, number, string]) => op === "text" && id === text && content === value));
+  assert(wrote(saved));
   books.click("book-edit-note");
   assert(!changes.some(batch => batch.includes("book-note-unsaved")));
+  assert(!wrote(unsaved));
+  changes.length = 0;
   books.editNote("Draft", 1);
+  assert(wrote(unsaved), "Do not present a previous highlight as confirmation of the new draft");
   const label = books.node("book-note-unsaved");
   changes.length = 0;
   const removed = () => changes.some(batch => JSON.parse(batch).some(
@@ -337,8 +347,15 @@ console.log("PASS Books shelf and open button identity");
     value: { highlight: true, note: "Draft" } });
   load("");
   assert(!removed());
+  assert(!wrote(saved));
+  load("", "Cannot update this book");
+  assert(wrote("Cannot update this book"));
+  load("");
+  assert(wrote(unsaved));
+  assert(!wrote(saved));
   load("Draft");
   assert(removed());
+  assert(wrote(saved));
 }
 
 // A confirmed Save lets this editor keep typing. Only that submitted
