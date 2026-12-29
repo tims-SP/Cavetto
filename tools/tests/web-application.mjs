@@ -36,7 +36,7 @@ export async function open(block, clock = performance) {
   const download = new AbortController();
   const preparation = new AbortController();
   const closing = Promise.withResolvers();
-  let readFeed, siteResources;
+  let readFeed, siteResources, vmWorker, lastDelay;
   let fault;
   const step = name => {
     calls.push(name);
@@ -49,7 +49,7 @@ export async function open(block, clock = performance) {
     AbortSignal:{any:AbortSignal.any, timeout:ms => ms === 60000 ? download.signal :
       block === "engine" ? preparation.signal : AbortSignal.timeout(ms)},
     AbortController, performance:clock, queueMicrotask, URL, TextEncoder, Uint8Array, location:{reload:() => step("reload")},
-    setTimeout(fn) { timers.add(fn); return fn; }, clearTimeout(fn) { timers.delete(fn); },
+    setTimeout(fn, ms) { lastDelay = ms; timers.add(fn); return fn; }, clearTimeout(fn) { timers.delete(fn); },
     navigator:{platform:"Linux", storage:{getDirectory() {}}, locks:{
       async request(_, options, run) {
         assert.equal(options.ifAvailable, true);
@@ -85,7 +85,11 @@ export async function open(block, clock = performance) {
       })};
     },
     Worker:class extends EventTarget {
-      postMessage({text, boot, mode, key}) {
+      postMessage({text, boot, mode, key, mailbox}) {
+        if (boot) {
+          vmWorker = this;
+          this.mailbox = mailbox;
+        }
         this.operation = mode || (key ? "verify" : text === "feed" ? "feed" : undefined);
         if (this.operation) {
           step("begin-" + this.operation);
@@ -93,6 +97,7 @@ export async function open(block, clock = performance) {
         } else this.onmessage({data:boot ? turn : []});
       }
       terminate() {
+        if (this.mailbox) step("stop-vm");
         if (this.operation) {
           step("cancel-" + this.operation);
           workers.delete(this.operation);
@@ -163,6 +168,7 @@ export async function open(block, clock = performance) {
   await entry.evaluate();
   await setImmediate();
   return {get, calls, timers, window, resources:siteResources, resume:delay.resolve,
+    vmWorker:() => vmWorker, lastDelay:() => lastDelay,
     wake:() => wake(), readFeed:() => readFeed(),
     reply:(name, data) => workers.get(name).onmessage({data}),
     openProvider:() => openProvider({manifest:JSON.stringify({artifact_id:"shell:release"})}),

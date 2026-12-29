@@ -187,13 +187,33 @@ async function openVM(boot, deadline, mailboxes, provider = false, wake) {
       return {status:"error", error:String(error)};
     }
   }
-  function turn(send, timeout) {
+  function afterTurn({data}) {
+    // The command can still report an exit or a broken record after its reply.
+    if (data?.error) close(Error(data.error));
+  }
+  function turn(send, timeout, expiresAt) {
     if (lifetime.signal.aborted) return Promise.reject(Error("Application Worker stopped. Reload the preview."));
+    let delay = timeout;
+    let turnDeadline;
+    if (Number.isFinite(expiresAt)) {
+      const now = performance.now();
+      if (now >= expiresAt) return Promise.reject(Error("Worker command expired in the queue"));
+      turnDeadline = Math.min(now + timeout, expiresAt);
+      delay = Math.ceil(turnDeadline - now);
+    }
     return new Promise((resolve, reject) => {
       // A provider can be retired while its Worker is still waiting on stdin.
       // Closing detaches the Worker, so no response will settle that turn.
       const fail = message => close(Error(message));
-      const timer = setTimeout(() => fail("SpiderMonkey execution deadline exceeded"), timeout);
+      const expire = () => fail("SpiderMonkey execution deadline exceeded");
+      const timer = setTimeout(expire, delay);
+      function current() {
+        if (lifetime.signal.aborted || worker.onmessage !== receive) return false;
+        // A message or capability completion may run before the timeout task.
+        if (turnDeadline === undefined || performance.now() < turnDeadline) return true;
+        expire();
+        return false;
+      }
       const stopped = () => {
         clearTimeout(timer);
         reject(lifetime.signal.reason);
@@ -202,14 +222,14 @@ async function openVM(boot, deadline, mailboxes, provider = false, wake) {
       worker.onerror = e => fail(e.message);
       const invalidResponse = () => fail("Invalid SpiderMonkey Worker response");
       worker.addEventListener("messageerror", invalidResponse, {signal:lifetime.signal});
-      worker.onmessage = async ({data}) => {
-        if (lifetime.signal.aborted) return;
+      async function receive({data}) {
+        if (!current()) return;
         if (!data) return invalidResponse();
         if (data.capability) {
           // The same Worker thread is blocked in WASI stdin. Only a complete
           // reply wakes it. Leave the original turn deadline in force.
           const capabilityReply = await capability(data.capability);
-          if (!lifetime.signal.aborted) {
+          if (current()) {
             try {
               post({capabilityReply});
             } catch (error) {
@@ -222,12 +242,14 @@ async function openVM(boot, deadline, mailboxes, provider = false, wake) {
         if (!data.dev_error && (!Array.isArray(data.batches) || !data.batches.every(Array.isArray))) {
           return fail("Application Workers may only submit local mutation batches");
         }
+        worker.onmessage = afterTurn;
         clearTimeout(timer);
         lifetime.signal.removeEventListener("abort", stopped);
         worker.removeEventListener("messageerror", invalidResponse);
         if (data.dev_error) reject(Error(data.dev_error));
         else resolve(data);
-      };
+      }
+      worker.onmessage = receive;
       try {
         send();
       } catch (error) {
@@ -273,8 +295,8 @@ async function openVM(boot, deadline, mailboxes, provider = false, wake) {
         }
       }
     } : undefined,
-    send(payload, timeout = 5000) {
-      return turn(() => post(payload), timeout);
+    send(payload, timeout = 5000, expiresAt) {
+      return turn(() => post(payload), timeout, expiresAt);
     },
     async dispatch(events, gesture) {
       if (!picker || !active || !gesture?.()) return this.send(events, 5000);
@@ -484,7 +506,7 @@ export class SpiderMonkeyWorker {
               : type === "install_host_override"
                 ? command.config ?? {}
                 : { id: command.overrideId ?? command.id ?? "" };
-      turn = await this.#vm.send({ dev_call: type, argument }, 8000);
+      turn = await this.#vm.send({ dev_call: type, argument }, 8000, command.expiresAt);
       payloadData = turn.reply ? JSON.parse(turn.reply) : {};
     } else if (type === "eval_source" || type === "apply_hmr_module") {
       if (!this.#vm?.send) throw Error(`Unsupported SpiderMonkey Worker command: ${type}`);
@@ -493,7 +515,7 @@ export class SpiderMonkeyWorker {
           eval_source: String(command.source || ""),
           url: String(sourceUrl || "cavetto://dev-eval.js"),
         },
-        10000
+        10000, command.expiresAt
       );
       payloadData = { ok: true, raw: turn.reply };
     } else if (type === "storage_usage") {

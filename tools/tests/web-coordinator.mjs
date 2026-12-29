@@ -3,6 +3,22 @@ import test from "node:test";
 import {setImmediate} from "node:timers/promises";
 import {open} from "./web-application.mjs";
 
+async function preview() {
+  let now = 100;
+  const page = await open(undefined, {now:() => now});
+  page.fire("pagehide");
+  const host = new page.Coordinator(() => {});
+  const output = [];
+  host.onmessage = ({data}) => output.push(data);
+  host.postMessage({type:"init", candidate:{}});
+  await setImmediate();
+  assert.deepEqual(output.map(frame => frame.type), ["emit", "ready"]);
+  output.length = 0;
+  const worker = page.vmWorker();
+  const size = new Int32Array(worker.mailbox, 0, 1);
+  return {page, host, worker, size, output, at(value) { now = value; }};
+}
+
 export function coordinatorTests() {
   for (const phase of ["compile", "init", "prepare"]) {
     test(`pagehide while waiting for ${phase} never publishes the incoming workspace`, async () => {
@@ -137,6 +153,80 @@ export function coordinatorTests() {
     assert.equal(page.timers.size, count);
     await turn;
     page.fire("pagehide");
+  });
+
+  test("development calls spend their original budget in the queue and still accept timely replies", async () => {
+    const {page, host, worker, output, at} = await preview();
+    host.postMessage({type:"eval_source", id:1});
+    host.postMessage({type:"read_providers", id:2, expiresAt:115});
+    host.postMessage({type:"install_host_override", id:3, expiresAt:125});
+    await setImmediate();
+    assert.equal(page.lastDelay(), 10000);
+    at(115);
+    await worker.onmessage({data:{dev_error:"script failed"}});
+    await setImmediate();
+    assert.deepEqual(output.map(d => [d.id, d.ok]), [[1,false],[2,false]]);
+    assert.match(output[1].error, /expired in the queue/);
+    assert.equal(page.lastDelay(), 10);
+    at(124);
+    await worker.onmessage({data:{batches:[[]], revision:5, reply:'{"value":1}'}});
+    await setImmediate();
+    assert.deepEqual(output.slice(2).map(d => d.type), ["emit","cmd_result"]);
+    assert.equal(output[3].data.value, 1);
+    assert.equal(page.count("stop-vm"), 0);
+    worker.onmessage({data:{error:"Incomplete SpiderMonkey response before input"}});
+    assert.equal(page.count("stop-vm"), 1);
+    assert.equal(host.mailboxUsage.reservedBytes, 0);
+    assert.equal(output.length, 4);
+  });
+
+  for (const type of ["read_providers", "apply_hmr_module"]) {
+    test(`a late ${type} reply cannot publish a scene before its delayed timer runs`, async () => {
+      const {page, host, worker, output, at} = await preview();
+      host.postMessage({type, id:1, expiresAt:125});
+      await setImmediate();
+      const receive = worker.onmessage;
+      at(125);
+      await receive({data:{batches:[[]], revision:5, reply:"{}"}});
+      await setImmediate();
+      assert.deepEqual(output.map(d => [d.type, d.ok]), [["cmd_result",false]]);
+      assert.match(output[0].error, /deadline/);
+      assert.equal(host.mailboxUsage.reservedBytes, 0);
+      assert.equal(page.count("stop-vm"), 1);
+      host.postMessage({type:"hot_reload", id:2, candidate:{}});
+      await setImmediate();
+      assert.equal(output.at(-1).ok, true);
+      await receive({data:{get capability() { assert.fail("retired Worker inspected a reply"); }}});
+      assert.equal(page.count("stop-vm"), 1);
+    });
+  }
+
+  test("a capability reply cannot outlive a failed or expired development turn", async () => {
+    const {page, host, worker, output, size, at} = await preview();
+    const request = {data:{capability:{id:"unavailable"}}};
+    host.postMessage({type:"edit_provider", id:1});
+    await setImmediate();
+    assert.equal(page.lastDelay(), 8000);
+    assert.ok(Atomics.exchange(size, 0, 0) > 0);
+    const receive = worker.onmessage;
+    const late = receive(request);
+    await receive({data:{dev_error:"script failed"}});
+    await late;
+    assert.equal(Atomics.load(size, 0), 0);
+    host.postMessage({type:"eval_source", id:2, expiresAt:125});
+    await setImmediate();
+    assert.ok(Atomics.exchange(size, 0, 0) > 0);
+    await receive({data:{get capability() { assert.fail("previous turn handled a request"); }}});
+    await worker.onmessage(request);
+    assert.ok(Atomics.exchange(size, 0, 0) > 0, "a timely capability reply wakes stdin");
+    const pending = worker.onmessage(request);
+    at(125);
+    await pending;
+    await setImmediate();
+    assert.equal(Atomics.load(size, 0), 0);
+    assert.deepEqual(output.map(d => [d.id, d.ok]), [[1,false],[2,false]]);
+    assert.match(output[1].error, /deadline/);
+    assert.equal(host.mailboxUsage.reservedBytes, 0);
   });
 
   for (const workspace of [false, true]) {
