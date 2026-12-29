@@ -145,6 +145,21 @@ async function cacheApplication(signal, registered) {
   });
 }
 
+// Match openLibrary's storage choice without opening a database or prompting.
+// Browsers can deny even the getter when site data is disabled.
+function workspaceLocks() {
+  try {
+    const locks = navigator.locks;
+    if (typeof locks?.request !== "function") return;
+    const directory = navigator.storage?.getDirectory;
+    if (directory ? typeof directory === "function" : typeof globalThis.indexedDB?.open === "function") {
+      return locks;
+    }
+  } catch {
+    // Use the storage recovery message below, including for SecurityError.
+  }
+}
+
 async function start() {
   if (!globalThis.isSecureContext || !globalThis.crossOriginIsolated || typeof SharedArrayBuffer !== "function" ||
       typeof globalThis.WebAssembly?.compileStreaming !== "function" || self !== top) {
@@ -156,14 +171,14 @@ async function start() {
     fail("Cavetto needs Web Workers and modern abort signals. Update your browser and try again.");
     return;
   }
-  // Foundation can use IndexedDB on WebKit even when StorageManager is absent.
-  if (!navigator.locks || (!navigator.storage?.getDirectory && !globalThis.indexedDB)) {
+  const locks = workspaceLocks();
+  if (!locks) {
     fail("This browser needs Web Locks and private site storage. Allow site data and try again.");
     return;
   }
   // Foundation coordinates individual file saves. Keep its in-memory indexes
   // single-writer too, including while a tab is hidden or in the background.
-  await navigator.locks.request("cavetto-web-workspace", {ifAvailable:true}, async lock => {
+  await locks.request("cavetto-web-workspace", {ifAvailable:true}, async lock => {
     if (signal.aborted) return;
     if (!lock) {
       fail("Cavetto is open in another tab. Close that tab before opening this workspace here.");

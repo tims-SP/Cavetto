@@ -4,8 +4,8 @@ import {Worker, boot, openPreview, settle} from "./web-startup.mjs";
 
 for (const [backend, storage, indexedDB] of [
   ["OPFS alone", {getDirectory() {}}, undefined],
-  ["IndexedDB without OPFS", {}, {}],
-  ["IndexedDB without StorageManager", undefined, {}],
+  ["IndexedDB without OPFS", {}, {open() {}}],
+  ["IndexedDB without StorageManager", undefined, {open() {}}],
 ]) {
   test(`workspace accepts ${backend} and holds its writer lock until pagehide`, async () => {
     const state = await boot({active: new Worker("activated"), navigator: {storage}, indexedDB});
@@ -40,7 +40,13 @@ for (const [missing, options] of [
   ["both storage backends", {navigator: {storage: {}}}],
   ["StorageManager and IndexedDB", {navigator: {storage: undefined}}],
   ["Web Locks with OPFS", {navigator: {locks: undefined}}],
-  ["Web Locks with IndexedDB", {navigator: {storage: undefined, locks: undefined}, indexedDB: {}}],
+  ["Web Locks with IndexedDB", {navigator: {storage: undefined, locks: undefined}, indexedDB: {open() {}}}],
+  ["a callable Web Locks request", {navigator: {locks: {request: true}}}],
+  ["a callable OPFS directory", {navigator: {storage: {getDirectory: true}}}],
+  ["a callable IndexedDB open", {navigator: {storage: undefined}, indexedDB: {}}],
+  ["permission to inspect OPFS", {navigator: {storage: {
+    get getDirectory() { throw new DOMException("Site data denied", "SecurityError"); },
+  }}}],
   ["isolation with IndexedDB", {navigator: {storage: undefined}, indexedDB: {}, isolated: false}],
   ["isolation indicator", {noIsolationProperty: true}],
 ]) {
