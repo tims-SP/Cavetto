@@ -419,7 +419,8 @@ class LinuxDesktopPackageTests(unittest.TestCase):
 
         with (patch.object(desktop, "deb_dependencies", return_value="libc6"),
               patch.object(desktop, "verify_binary"), patch.object(desktop, "run", side_effect=run)):
-            desktop.write_deb(root, archive, arch, "1.0.0", "local1", 1700000000)
+            desktop.write_deb(root, archive, arch, "1.0.0", "local1", 1700000000,
+                              desktop.desktop_assets.package_files(root))
         return root, archive
 
     @unittest.skipUnless(shutil.which("dpkg-deb"), "Debian package parser required")
@@ -722,6 +723,80 @@ class LinuxDesktopPackageTests(unittest.TestCase):
             self.assertIn(name, deps)
         self.assertNotIn("libvulkan1", deps)
 
+    @unittest.skipUnless(shutil.which("dpkg-deb"), "Debian package parser required")
+    def test_both_packages_remain_bound_to_the_initial_payload_until_publication(self):
+        from contextlib import contextmanager
+
+        binary = self.file("release/cavetto", b"desktop")
+        self.file("crates/cavetto-dev-host/Cargo.toml", b'[package]\nversion = "1.0.0"\n')
+        run, copy = desktop.run, desktop.copy
+        archive, check = desktop.write_archive, desktop.check_archive
+        lock = desktop.desktop_assets.output_lock
+
+        def stage(root, *args, **kwargs):
+            root.mkdir()
+            for name in desktop.installer.PAYLOAD:
+                (root / name).write_bytes(name.encode())
+            with (root / "README.txt").open("ab") as output:
+                for name, token in desktop.MEDIA_NOTICES.items():
+                    output.write(f"\n===== BEGIN {name} =====\n".encode() + token + f"\n===== END {name} =====\n".encode())
+            (root / desktop.installer.SUMS).write_text(desktop.sums(root, desktop.installer.PAYLOAD))
+
+        def pack(root, destination, epoch):
+            if fault == "portable":
+                (root / "cavetto").write_bytes(b"replacement")
+                (root / desktop.installer.SUMS).write_text(desktop.sums(root, desktop.installer.PAYLOAD))
+            archive(root, destination, epoch)
+            if fault == "between":
+                (root / "cavetto").write_bytes(b"replacement")
+
+        def inspect(path, *args, **kwargs):
+            result = check(path, *args, **kwargs)
+            if fault == "after check":
+                path.write_bytes(b"changed archive")
+            return result
+
+        def copying(source, target, *args, **kwargs):
+            copy(source, target, *args, **kwargs)
+            if fault == "during copy" and target.name == "cavetto":
+                target.write_bytes(b"unverified Debian binary")
+
+        @contextmanager
+        def publishing(out):
+            with lock(out):
+                if fault.startswith("lock "):
+                    staged, = (p for p in out.iterdir() if p.is_dir())
+                    pending, = staged.glob(fault.removeprefix("lock "))
+                    pending.write_bytes(b"changed while waiting")
+                yield
+
+        def command(*args, **kwargs):
+            if args[0] == "desktop-file-validate":
+                return ""
+            return run(*args, **kwargs)
+
+        with (patch.object(desktop, "ROOT", self.root), patch.dict(os.environ, SOURCE_DATE_EPOCH="10"),
+              patch.object(desktop, "media_sources", return_value={}), patch.object(desktop, "stage", stage),
+              patch.object(desktop, "verify_inputs", return_value={}),
+              patch.object(desktop, "verify_binary"), patch.object(desktop, "deb_dependencies", return_value="libc6"),
+              patch.object(desktop, "run", command), patch.object(desktop, "copy", copying),
+              patch.object(desktop, "write_archive", pack), patch.object(desktop, "check_archive", inspect),
+              patch.object(desktop.desktop_assets, "output_lock", publishing)):
+            for n, fault in enumerate(("none", "portable", "between", "during copy", "after check",
+                                       "lock *.deb", "lock *.tar.gz", "lock SHA256SUMS")):
+                out = self.root / str(n)
+                old = self.file(out / "old.deb", b"previous")
+                if fault == "none":
+                    desktop._assemble(out, True, None, "x86_64", binary, media={}, assets={})
+                    self.assertEqual(len(packages.checksums(out)), 2)
+                    continue
+                with self.subTest(fault=fault):
+                    with self.assertRaises(ValueError):
+                        desktop._assemble(out, fault not in ("portable", "after check", "lock *.tar.gz"),
+                                          None, "x86_64", binary, media={}, assets={})
+                    self.assertEqual(list(out.iterdir()), [old])
+                    self.assertEqual(old.read_bytes(), b"previous")
+
     def test_desktop_publication_keeps_older_builds_and_refuses_foreign_collisions(self):
         out = self.root / "packages"
         archive = "Cavetto-1.0.0-linux-x86_64.tar.gz"
@@ -734,11 +809,15 @@ class LinuxDesktopPackageTests(unittest.TestCase):
                 root.mkdir()
                 (root / "cavetto").write_bytes(data)
 
+            def deb_fixture(_, path, *args):
+                path.write_bytes(b"deb")
+                return desktop.digest_file(path)
+
             with (patch.object(desktop, "ROOT", self.root), patch.dict(os.environ, SOURCE_DATE_EPOCH="10"),
                   patch.object(desktop, "media_sources", return_value={}), patch.object(desktop, "stage", stage),
-                  patch.object(desktop, "verify_inputs", return_value={}), patch.object(desktop, "verify_embedded"),
+                  patch.object(desktop, "verify_inputs", return_value={}),
                   patch.object(desktop, "check_archive"),
-                  patch.object(desktop, "write_deb", side_effect=lambda _, path, *args: path.write_bytes(b"deb"))):
+                  patch.object(desktop, "write_deb", deb_fixture)):
                 desktop._assemble(out, deb, None, "x86_64", binary, media={}, assets={})
 
         assemble(b"first", True)

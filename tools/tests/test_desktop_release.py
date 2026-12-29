@@ -224,6 +224,22 @@ class DesktopBuildTest(unittest.TestCase):
                 image.write_bytes(invalid)
                 with self.assertRaises(ValueError):
                     desktop.check_embedded(image, assets)
+            welcome = entry.with_name("welcome.xml")
+            original_digest = desktop.desktop_assets.digest
+
+            def truncate_before_hash(path):
+                if path == welcome:
+                    path.write_bytes(b"")
+                return original_digest(path)
+
+            with (self.subTest(empty="after stat"), patch.object(desktop.desktop_assets, "digest", truncate_before_hash),
+                  self.assertRaises(ValueError)):
+                desktop.release_assets(verified_bundle)
+            with self.subTest(empty="initial"), self.assertRaises(ValueError):
+                desktop.release_assets(verified_bundle)
+            with self.subTest(empty="embedded"), self.assertRaises(ValueError):
+                desktop.check_embedded(image, {welcome: original_digest(welcome)})
+            welcome.write_bytes(b"<feed/>")
             for raced in (asset, asset.with_name("shell.js.manifest.json")):
                 with self.subTest(replaced=raced.name):
                     original = raced.read_bytes()
@@ -550,6 +566,34 @@ class DesktopBuildTest(unittest.TestCase):
                     self.assertRegex(sidecar.name, r"^\.cavetto-desktop-[0-9a-f]+-[0-9a-f]+\.lock$")
                     self.assertEqual(sidecar.stat().st_size, 0)
                     self.assertTrue(os.path.samestat(out.stat(), original_output))
+                    # An audit hook can reject a filesystem operation with a
+                    # non-OS exception. Preserve the primary failure on cleanup.
+                    failed = ValueError("checksum publication refused")
+                    digest = desktop.build_media.digest
+
+                    def refuse_sums(source, destination):
+                        if destination == sums:
+                            raise failed
+                        return publish(source, destination)
+
+                    def fail_cleanup(path):
+                        if path == archive:
+                            raise ValueError("checksum unavailable")
+                        return digest(path)
+
+                    for cleanup in (False, True):
+                        with (self.subTest(cleanup=cleanup), patch.object(desktop, "publish_file", refuse_sums),
+                              patch.object(desktop.build_media, "digest", fail_cleanup if cleanup else digest)):
+                            try:
+                                with self.assertRaises(ValueError) as error:
+                                    desktop.package(system, out, None)
+                                self.assertIs(error.exception, failed)
+                                self.assertEqual(archive.exists(), cleanup)
+                                self.assertFalse(sums.exists())
+                                if cleanup:
+                                    self.assertIn("checksum unavailable", str(getattr(failed, "__notes__", ())))
+                            finally:
+                                archive.unlink(missing_ok=True)
                     with patch.object(desktop, "publish_file", replace_archive_then_fail):
                         with self.assertRaisesRegex(OSError, "injected desktop output move failure"):
                             desktop.package(system, out, None)

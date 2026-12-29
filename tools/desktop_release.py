@@ -5,7 +5,6 @@ archive, outside the checkout, before making either the archive or checksum visi
 """
 from contextlib import nullcontext
 import gzip
-import hashlib
 import json
 import mmap
 import os
@@ -45,9 +44,6 @@ def release_assets(verified_bundle):
 
 def check_embedded(exe, assets):
     with exe.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as image:
-        for marker in (b"cavetto-debugger-inspector.js", b"__cavettoDebugEvalWithPermit"):
-            if image.find(marker) != -1:
-                raise ValueError("Unexpected desktop debugger")
         regions = [(0, len(image))]
         magic = int.from_bytes(image[:4], "big")
         if magic in (0xCAFEBABE, 0xCAFEBABF):
@@ -56,11 +52,7 @@ def check_embedded(exe, assets):
             arches = verify_package._macho_slices(stream, len(image))
             stride, fmt = (20, ">II") if magic == 0xCAFEBABE else (32, ">QQ")
             regions = [struct.unpack_from(fmt, image, 16 + i * stride) for i in range(len(arches))]
-        for path, digest in assets.items():
-            contents = path.read_bytes()
-            if (path.resolve() != path or hashlib.sha256(contents).hexdigest() != digest
-                    or any(image.find(contents, start, start + size) < 0 for start, size in regions)):
-                raise ValueError(f"Missing or changed desktop resource {path.name}")
+        desktop_assets.check_embedded(image, assets, regions)
 
 
 def cargo_binary(output, binary):
@@ -375,7 +367,7 @@ def package(system, out, verified_bundle, universal=False, signed_from=None, sig
             publish_file(archive, delivered)
             try:
                 publish_file(result / "SHA256SUMS", out / "SHA256SUMS")
-            except OSError as error:
+            except BaseException as error:
                 # Leave an unexpectedly replaced or changed file alone.
                 try:
                     current = delivered.lstat()
@@ -387,7 +379,7 @@ def package(system, out, verified_bundle, universal=False, signed_from=None, sig
                         delivered.unlink()
                 except FileNotFoundError:
                     pass
-                except OSError as cleanup:
+                except Exception as cleanup:
                     error.add_note(f"Could not remove the incomplete desktop archive: {cleanup}")
                 raise
         print(out / archive.name, digest)

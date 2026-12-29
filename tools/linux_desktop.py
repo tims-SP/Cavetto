@@ -48,13 +48,11 @@ def run(*args, cwd=ROOT, env=None, timeout=120):
                           stdout=subprocess.PIPE, timeout=timeout).stdout.strip()
 
 
-def digest_file(path):
-    with path.open("rb") as file:
-        return hashlib.file_digest(file, "sha256").hexdigest()
+digest_file = build_media.digest
 
 
 def sums(directory, names):
-    return "".join(f"{digest_file(directory / name)}  {name}\n" for name in sorted(names))
+    return desktop_assets.checksums({name: digest_file(directory / name) for name in names})
 
 
 def release_input(name):
@@ -92,21 +90,13 @@ def remap_build_paths(env, directory):
 def verify_embedded(binary, assets):
     """Check the actual packaged bytes, including each manifest and the offline feed."""
     with binary.open("rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as image:
-        # The inspector is a script compiled into the adapter. Stripping symbols
-        # must not hide an accidental development build in the staged payload.
-        for marker in (b"cavetto-debugger-inspector.js", b"__cavettoDebugEvalWithPermit"):
-            if image.find(marker) >= 0:
-                raise ValueError("SpiderMonkey debugger present in the desktop payload")
+        desktop_assets.check_embedded(image, assets, [(0, len(image))])
         # The pinned SpiderMonkey archive can have the same CI home directory.
         # Check this build's source, toolchain and cache roots, not the entire account.
         for path, label in build_paths().items():
             if label != "home" and image.find(os.fsencode(path) + b"/") >= 0:
                 raise ValueError(f"Private {label} build path in the desktop payload")
-        for path, expected in assets.items():
-            data = path.read_bytes()
-            if (not data or path.resolve() != path or hashlib.sha256(data).hexdigest() != expected
-                    or image.find(data) < 0):
-                raise ValueError(f"Missing or stale embedded release asset: {path.name}")
+        return hashlib.sha256(image).hexdigest()
 
 
 def check_crate(artifact, crate, source_path):
@@ -416,10 +406,12 @@ def extract_archive(archive, name, temp):
     return temp / name
 
 
-def check_archive(archive, name, arch, version):
+def check_archive(archive, name, arch, version, verified):
     with tempfile.TemporaryDirectory() as directory:
         temp = Path(directory)
         release = extract_archive(archive, name, temp)
+        if desktop_assets.package_files(release) != verified:
+            raise ValueError("Portable package differs from the verified desktop")
         read_notices(release / "README.txt")
         verify_binary(release / "cavetto", arch, version, temp)
 
@@ -444,22 +436,25 @@ def deb_dependencies(directory, binary):
             "libfontconfig1, libfreetype6, fonts-dejavu-core | fonts-liberation")
 
 
-def write_deb(payload, destination, arch, version, revision, epoch):
+def write_deb(payload, destination, arch, version, revision, epoch, verified):
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
         root = work / "package"
         binary = root / "usr/bin/cavetto"
         entry = root / "usr/share/applications" / installer.ENTRY
         icon = root / "usr/share/icons/hicolor/scalable/apps" / (installer.APP + ".svg")
-        copy(payload / "cavetto", binary, 0o755)
-        copy(payload / "cavetto.svg", icon)
+        for name, path in (("cavetto", binary), ("cavetto.svg", icon),
+                           ("README.txt", work / "README.txt"), ("cavetto.desktop.in", work / "entry")):
+            copy(payload / name, path, 0o755 if path == binary else 0o644)
+            if digest_file(path) != verified[Path(name)]:
+                raise ValueError(f"Changed Debian input: {name}")
         docs = root / "usr/share/doc/cavetto"
         docs.mkdir(parents=True)
-        documents = deb_documents(payload / "README.txt")
+        documents = deb_documents(work / "README.txt")
         for name, data in documents.items():
             (docs / name).write_bytes(data)
         entry.parent.mkdir(parents=True)
-        entry.write_text((payload / "cavetto.desktop.in").read_text("utf-8")
+        entry.write_text((work / "entry").read_text("utf-8")
                          .replace("@EXEC@", "/usr/bin/cavetto"), encoding="utf-8")
         run("desktop-file-validate", entry)
         control = root / "DEBIAN/control"
@@ -485,6 +480,7 @@ def write_deb(payload, destination, arch, version, revision, epoch):
         expected = {path.relative_to(root): digest_file(path) for path in shipped}
         run("dpkg-deb", "--root-owner-group", "-Zgzip", "-z6", "--build", root, destination, timeout=600,
             env={**os.environ, "SOURCE_DATE_EPOCH": str(epoch)})
+        checksum = digest_file(destination)
         if run("dpkg-deb", "-f", destination, "Architecture") != ARCHITECTURES[arch]:
             raise ValueError("Wrong Debian package architecture")
         extracted = work / "unpacked"
@@ -494,6 +490,7 @@ def write_deb(payload, destination, arch, version, revision, epoch):
             raise ValueError("Debian package differs from the staged desktop")
         run("desktop-file-validate", extracted / entry.relative_to(root))
         verify_binary(installed, arch, version, work)
+        return checksum
 
 
 def stage_devkit_bins(source, root, arch):
@@ -571,20 +568,21 @@ def _assemble(out, deb, verified_bundle, arch, binary, *, media, assets):
         stage(root, binary, strip=True)
         if verify_inputs(verified_bundle) != assets:
             raise ValueError("Foundation assets changed during the desktop build")
-        verify_embedded(root / "cavetto", assets)
+        verified = desktop_assets.package_files(root)
+        if verify_embedded(root / "cavetto", assets) != verified[Path("cavetto")]:
+            raise ValueError("Desktop binary changed during verification")
         archive = work / (name + ".tar.gz")
         write_archive(root, archive, epoch)
-        check_archive(archive, name, arch, version)
-        files = [archive.name]
+        files = {archive.name: digest_file(archive)}
+        check_archive(archive, name, arch, version, verified)
         if deb:
-            revision = f"local{epoch}.{digest_file(archive)[:10]}"
+            revision = f"local{epoch}.{files[archive.name][:10]}"
             filename = f"cavetto_{version}+{revision}_{ARCHITECTURES[arch]}.deb"
-            write_deb(root, work / filename, arch, version, revision, epoch)
-            files.append(filename)
+            files[filename] = write_deb(root, work / filename, arch, version, revision, epoch, verified)
         if media_sources() != media:
             raise ValueError("Media sources changed during desktop packaging")
         manifest = work / installer.SUMS
-        manifest.write_text(sums(work, files), encoding="ascii")
+        manifest.write_text(desktop_assets.checksums(files), encoding="ascii")
         allowed = r"Cavetto-[0-9.]+-linux-\w+\.tar\.gz|cavetto_[0-9.]+\+local[0-9a-f.]+_\w+\.deb"
         with desktop_assets.output_lock(out):
             desktop_assets.publish_update(out, work, files, manifest, allowed)

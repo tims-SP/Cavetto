@@ -108,6 +108,8 @@ def release_assets(root, roles, verified_bundle):
     if any(not p.stat().st_size for p in paths):
         raise ValueError("Missing or redirected desktop resources")
     assets = {p: digest(p) for p in paths}
+    if hashlib.sha256(b"").hexdigest() in assets.values():
+        raise ValueError("Empty desktop resource")
     modules = {}
     for role, (source, expected_manifest) in slots.items():
         manifest, info = verified_bundle(source, manifest_digest=assets[expected_manifest])
@@ -127,6 +129,18 @@ def release_assets(root, roles, verified_bundle):
     if any(p.resolve() != p or digest(p) != original for p, original in assets.items()):
         raise ValueError("Changed desktop release inputs")
     return assets
+
+
+def check_embedded(image, assets, regions):
+    """Require actual release bytes in each executable slice, even after stripping."""
+    for marker in (b"cavetto-debugger-inspector.js", b"__cavettoDebugEvalWithPermit"):
+        if image.find(marker) >= 0:
+            raise ValueError("Unexpected desktop debugger")
+    for path, expected in assets.items():
+        data = path.read_bytes()
+        if (not data or path.resolve() != path or hashlib.sha256(data).hexdigest() != expected
+                or any(image.find(data, start, start + size) < 0 for start, size in regions)):
+            raise ValueError(f"Missing or stale embedded release asset: {path.name}")
 
 
 @contextmanager
@@ -159,6 +173,10 @@ def publish_file(source, destination):
         os.link(source, destination)
 
 
+def checksums(files):
+    return "".join(f"{files[name]}  {name}\n" for name in sorted(files))
+
+
 def publish_update(out, staged, files, manifest, allowed):
     """Update an existing desktop release, publishing its checksums last.
 
@@ -183,12 +201,17 @@ def publish_update(out, staged, files, manifest, allowed):
             raise ValueError("Empty desktop checksums")
         prior[receipt.name] = hashlib.sha256(raw).hexdigest()
 
+    # The caller captured artifact digests before inspecting the packages.
+    # Reconstruct the expected receipt from those digests, never from later files.
+    verified = {**files, manifest.name: hashlib.sha256(checksums(files).encode("ascii")).hexdigest()}
     published = []
     try:
-        for name in (*files, manifest.name):
+        for name, checksum in verified.items():
             source, target = staged / name, out / name
             original = None
-            incoming, checksum = source.stat(), digest(source)
+            incoming = source.lstat()
+            if source.is_symlink() or not source.is_file() or digest(source) != checksum:
+                raise ValueError(f"Desktop package changed after verification: {name}")
             if target.is_symlink():
                 raise ValueError(f"Redirected desktop output: {name}")
             if target.exists():
@@ -207,7 +230,7 @@ def publish_update(out, staged, files, manifest, allowed):
             else:
                 publish_file(source, target)
             published.append((target, incoming, original, checksum))
-    except (OSError, ValueError) as error:
+    except BaseException as error:
         for target, incoming, original, checksum in reversed(published):
             try:
                 current = target.lstat()
@@ -218,6 +241,6 @@ def publish_update(out, staged, files, manifest, allowed):
                         target.unlink()
                     else:
                         original.replace(target)
-            except OSError as cleanup:
+            except Exception as cleanup:
                 error.add_note(f"Could not restore desktop output {target}: {cleanup}")
         raise
