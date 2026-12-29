@@ -98,7 +98,7 @@ def inputs(source):
     return owners, {key: (goal, callers.get(key)) for key, goal in goals.items()}
 
 
-def changed_inputs(repo, since, revision, groups, *, visited=False):
+def changed_inputs(repo, since, revision, groups, *, visited=False, parse_registry=None):
     """Compare registered inputs and account for changes in topic availability."""
     def read(commit):
         if blob_sizes(commit, {REGISTRY})[REGISTRY] > 128 * 1024:
@@ -107,7 +107,7 @@ def changed_inputs(repo, since, revision, groups, *, visited=False):
         source = data.decode('utf-8')
         if any(re.search(r'coding[:=]', line) for line in source.splitlines()[:2]):
             raise ValueError('explicit registry encoding')
-        return inputs(source)
+        return (inputs if parse_registry is None else parse_registry)(source)
 
     try:
         previous, before = read(since)

@@ -1,6 +1,7 @@
 """Production-only batches. Existing receipts, leases and independent gates still apply."""
 import ast
 from collections import Counter, defaultdict
+from functools import lru_cache
 import io
 import json
 import re
@@ -87,7 +88,7 @@ def require_ancestor(revision, since):
         raise Halt('implementation comparison must be an ancestor')
 
 
-def changed(groups, revision, rows, since, *, visited=False):
+def changed(groups, revision, rows, since, *, visited=False, parse_registry=None):
     """Filter work by registered inputs only. Prior results never carry over."""
     if since is None:
         return groups
@@ -101,7 +102,8 @@ def changed(groups, revision, rows, since, *, visited=False):
         return groups
     registry = set()
     if proposal_changes.REGISTRY in paths:
-        registry = proposal_changes.changed_inputs(N, since, revision, groups, visited=visited)
+        registry = proposal_changes.changed_inputs(N, since, revision, groups, visited=visited,
+                                                   parse_registry=parse_registry)
         if registry == groups.keys():
             return groups
     prior, revised = rows, set()
@@ -161,9 +163,12 @@ def select_inputs(groups, revision, rows, since, prior, *, unchanged=None):
     for key, visit in latest.items():
         if visit['develop'] is not None:
             comparisons[visit['revision']][key] = groups[key]
+    # A single selection may revisit the same registry across many Git revisions.
+    # Reuse only successful parses, never the Git reads or eligibility decisions.
+    parse = lru_cache(maxsize=8)(proposal_changes.inputs)
     skip = {}
     for commit, subset in comparisons.items():
-        delta = changed(subset, revision, rows, commit, visited=True)
+        delta = changed(subset, revision, rows, commit, visited=True, parse_registry=parse)
         skip.update((key, latest[key]) for key in subset if key not in delta)
     if unchanged is not None:
         unchanged.update(skip)

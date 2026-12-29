@@ -505,6 +505,30 @@ CALLERS = {'list': (*SOURCES,)}
         with self.assertRaises(Halt):
             dev.plan('mixed',self.rev,['A','B'])
 
+    def test_registry_reuse_is_by_content_and_limited_to_one_history_selection(self):
+        from test_development_summary import inbox
+        self.groups[:] = [('A', 'list', '列表', ('app/list.ts',)), ('A', 'keep', '选中', ('app/current.ts',))]
+        registry = self.repo / dev.proposal_changes.REGISTRY
+        registry.parent.mkdir(parents=True)
+        original = f'IMPLEMENTATION = {tuple(self.groups)!r}\nCALLERS = {{}}\n'
+        registry.write_text(original)
+        self.git('add', '.')
+        history = []
+        for case in ('list', 'keep'):
+            self.git('commit', '-qm', case, '--allow-empty')
+            path = self.root / (case + '.json')
+            path.write_text(json.dumps(dict(inbox(case, ('A', case, 'covered', 'covered')),
+                                            revision=self.git('rev-parse', 'HEAD'))))
+            history.append(path)
+        updated = original.replace('列表', '新列表')
+        registry.write_text(updated)
+        self.git('commit', '-qam', 'change only the list goal')
+        head = self.git('rev-parse', 'HEAD')
+        with patch.object(dev.proposal_changes, 'inputs', wraps=dev.proposal_changes.inputs) as parse:
+            for name in ('first', 'again'):
+                self.assertEqual(dev.plan(name, head, [], prior=history).cases, ['list'])
+            self.assertEqual([call.args[0] for call in parse.call_args_list], [original, updated] * 2)
+
     def test_history_keeps_changes_since_each_visit_and_freezes_only_the_selected_names(self):
         from test_development_summary import inbox
         self.groups[:] = [('A','list','列表',('app/list.ts',)), ('A','keep','选中',('app/current.ts',))]
