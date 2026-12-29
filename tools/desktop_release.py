@@ -58,8 +58,8 @@ def cargo_binary(output, binary):
     if not records or records[-1].get("reason") != "build-finished" or records[-1].get("success") is not True:
         raise ValueError("Incomplete Cargo desktop build")
     artifacts = [e for e in records if e["reason"] == "compiler-artifact"]
-    if any(e["target"]["name"] == "cavetto_dev_mcp" for e in artifacts):
-        raise ValueError("Unexpected desktop control server")
+    for artifact in artifacts:
+        desktop_assets.check_release_target(artifact["target"]["name"])
     for name, crate, entry, features in (
         ("cavetto_spidermonkey", "cavetto-spidermonkey", "lib.rs", []),
         ("cavetto_foundation_host", "cavetto-foundation-host", "lib.rs", []),
@@ -87,8 +87,10 @@ def cargo_binary(output, binary):
             if len(scripts) != 1 or not libs.issubset(scripts[0]["linked_libs"]):
                 raise ValueError("Missing static media libraries")
     profile = record["profile"]
+    filenames = record.get("filenames")
     if (record["target"]["kind"] != ["bin"] or profile["test"] or profile["debug_assertions"]
             or profile["opt_level"] != "3" or record.get("executable") != str(binary)
+            or not isinstance(filenames, list) or filenames.count(str(binary)) != 1
             or not binary.is_file() or binary.resolve() != binary):
         raise ValueError("Unexpected Cargo desktop executable")
     return binary

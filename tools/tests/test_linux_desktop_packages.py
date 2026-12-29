@@ -276,6 +276,20 @@ class LinuxDesktopPackageTests(unittest.TestCase):
             with self.subTest(modules=modules), self.assertRaises(ValueError):
                 self.desktop_inputs()
 
+    def test_release_cannot_import_the_test_sdk_even_with_a_matching_digest(self):
+        self.release_files()
+        path = self.root / "dist/images.js.manifest.json"
+        info = json.loads(path.read_text())
+        for package in ("packages/cavetto-test-sdk", "node_modules/@cavetto/test-sdk"):
+            name = f"{package}/index.mjs"
+            source = self.root / name
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_bytes(b"export const test = true;")
+            module = {"module_id": name, "digest": desktop.digest_file(source)}
+            path.write_text(json.dumps({**info, "modules": [*info["modules"], module]}))
+            with self.subTest(module=name), self.assertRaisesRegex(ValueError, "test SDK"):
+                self.desktop_inputs()
+
     def test_desktop_rejects_path_aliases_and_linked_directories(self):
         shared = self.release_files()
         with patch.object(desktop, "ROOT", self.root):
@@ -612,6 +626,9 @@ class LinuxDesktopPackageTests(unittest.TestCase):
                     check({**adapter, "target": {**adapter["target"], "src_path": peers[0]["target"]["src_path"]}}, *peers)
             with self.assertRaisesRegex(ValueError, "control server"):
                 check(engine, foundation, host, {"reason": "compiler-artifact", "target": {"name": "cavetto_dev_mcp"}})
+            for tool in ("cavetto-dev", "cavetto-dev-host", "cavetto-web-bridge"):
+                with self.subTest(tool=tool), self.assertRaisesRegex(ValueError, "development"):
+                    check(engine, foundation, host, {"reason": "compiler-artifact", "target": {"name": tool}})
 
     def test_release_metadata_binds_executable_to_profile_features_and_entry(self):
         target = self.root / "target"

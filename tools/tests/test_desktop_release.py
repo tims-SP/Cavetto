@@ -244,7 +244,8 @@ class DesktopBuildTest(unittest.TestCase):
         linked = {"reason": "build-script-executed", "package_id": media["package_id"],
                   "linked_libs": ["static=" + lib for lib in ("cavetto_media", *desktop.build_media.LIBS)]}
         app = artifact("cavetto", "cavetto-dev-host", "bin/cavetto.rs", ["spidermonkey", "bundled-desktop"], "bin")
-        app.update(profile={"opt_level": "3", "test": False, "debug_assertions": False}, executable=str(binary))
+        app.update(profile={"opt_level": "3", "test": False, "debug_assertions": False}, executable=str(binary),
+                   filenames=[str(binary), str(binary.with_suffix(".pdb"))])
         done = {"reason": "build-finished", "success": True}
         def parse(records):
             return desktop.cargo_binary("\n".join(map(json.dumps, records)), binary)
@@ -252,6 +253,12 @@ class DesktopBuildTest(unittest.TestCase):
         host = artifact("cavetto_dev_host", "cavetto-dev-host", "lib.rs", ["bundled-desktop", "spidermonkey"], "lib")
         rows = [engine, media, linked, app, foundation, host, done]
         self.assertEqual(parse(rows), binary)
+        for filenames in (None, [], [str(binary.with_suffix(".pdb"))], [str(binary)] * 2, str(binary)):
+            with self.subTest(filenames=filenames), self.assertRaisesRegex(ValueError, "executable"):
+                parse([*rows[:3], dict(app, filenames=filenames), *rows[4:]])
+        for tool in ("cavetto-dev", "cavetto-dev-host", "cavetto-web-bridge"):
+            with self.subTest(tool=tool), self.assertRaisesRegex(ValueError, "development"):
+                parse([*rows[:-1], {"reason": "compiler-artifact", "target": {"name": tool}}, done])
         for invalid in ([], [host, host], [dict(host, features=[*host["features"], "devtools"])],
                         [dict(host, target=dict(host["target"], src_path=app["target"]["src_path"]))]):
             with self.subTest(host=invalid), self.assertRaisesRegex(ValueError, "cavetto_dev_host"):

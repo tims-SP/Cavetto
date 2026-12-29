@@ -17,6 +17,12 @@ else:
 ROLES = ("shell", "shell-deck", "feed-reader", "staging-board", "file-manager",
          "home", "images", "books", "video")
 HOST_FEATURES = ("bundled-desktop", "spidermonkey")
+DEVKIT_BINARIES = ("cavetto-dev", "cavetto-dev-host", "cavetto-web-bridge")
+
+
+def check_release_target(name):
+    if name == "cavetto_dev_mcp" or name in DEVKIT_BINARIES:
+        raise ValueError(f"Unexpected development tool or control server in desktop build: {name}")
 
 
 def check_cargo_features(record, expected):
@@ -81,6 +87,8 @@ def verify_modules(root, role, modules, digests):
         name = module.get("module_id") if isinstance(module, dict) else None
         if not isinstance(name, str) or name in seen:
             raise ValueError(f"Invalid or duplicate release module in {role}: {name!r}")
+        if name.startswith("packages/cavetto-test-sdk/") or "/node_modules/@cavetto/test-sdk/" in "/" + name:
+            raise ValueError(f"Unexpected test SDK module in {role}: {name}")
         seen.add(name)
         if name not in digests:
             digests[name] = digest(release_input(root, name))

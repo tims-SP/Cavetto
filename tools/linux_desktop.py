@@ -261,8 +261,7 @@ def cargo_release(output, target_dir):
                     raise ValueError("Unexpected or duplicate Cargo video adapter")
                 check_crate(event, "cavetto-host-video", "src/lib.rs")
                 video = event
-            if name == "cavetto_dev_mcp":
-                raise ValueError("Unexpected development control server in the desktop build")
+            desktop_assets.check_release_target(name)
             if name != "cavetto" or target.get("kind") != ["bin"]:
                 continue
             if artifact is not None:
@@ -500,7 +499,7 @@ def write_deb(payload, destination, arch, version, revision, epoch, verified):
 
 
 def stage_devkit_bins(source, root, arch):
-    for name in ("cavetto-dev", "cavetto-dev-host", "cavetto-web-bridge"):
+    for name in desktop_assets.DEVKIT_BINARIES:
         path = source / name
         if not stat.S_ISREG(path.lstat().st_mode) or not os.access(path, os.X_OK):
             raise ValueError(f"Expected executable development tool: {path}")
