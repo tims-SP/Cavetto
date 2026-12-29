@@ -222,19 +222,18 @@ pub(crate) fn toggle(node: &SceneNode) -> El {
     if !checked {
         return box_el.border(1.5, neutral);
     }
-    let stroke = |length: f32| rune::el().size(length, 2.).radius(1.).fill(ink);
-    box_el
-        .fill(active)
-        .child(
-            stroke(6.)
-                .absolute(2.5, 9.5)
-                .rotate(std::f32::consts::FRAC_PI_4),
-        )
-        .child(
-            stroke(11.)
-                .absolute(5.5, 8.)
-                .rotate(-std::f32::consts::FRAC_PI_4),
-        )
+    // Keep the check decorative and drawable on the ordinary CPU path,
+    // including offscreen captures without a window compositor.
+    let mark = rune::Shape::new()
+        .segment([4., 9.], [7.4, 12.2], 2., rune::LineCap::Round, ink)
+        .segment([7.4, 12.2], [14., 5.8], 2., rune::LineCap::Round, ink);
+    box_el.fill(active).child(
+        rune::canvas(mark)
+            .absolute(0., 0.)
+            .size(18., 18.)
+            .inert()
+            .a11y_hidden(),
+    )
 }
 
 fn accessible(node: &SceneNode, mut el: El) -> El {

@@ -25,6 +25,11 @@ pub(super) struct Filters {
     requested: Cell<usize>,
     drawn: Cell<usize>,
     has_backdrop: Cell<bool>,
+    pub(super) allow_affine: Cell<bool>,
+    viewport: Cell<Option<(u32, u32, u32)>>,
+    retry_projection: Cell<bool>,
+    pub(super) awaiting_draw: Cell<bool>,
+    pub(super) rejected: Cell<Option<&'static str>>,
     pub(super) software_drawn: Cell<bool>,
     pub(super) omitted_nested: Cell<usize>,
     pub(super) software_failure: Cell<Option<&'static str>>,
@@ -35,6 +40,8 @@ impl Filters {
     pub(super) fn reset(&self) {
         self.requested.set(0);
         self.has_backdrop.set(false);
+        self.retry_projection.set(false);
+        self.allow_affine.set(false);
         self.isolated.borrow_mut().clear();
         self.reset_draw();
     }
@@ -50,6 +57,33 @@ impl Filters {
 
     pub(super) fn backdrop(&self) {
         self.has_backdrop.set(true);
+    }
+
+    pub(super) fn begin_view(&self, cx: &rune::Cx<RuneView>) -> rune::RendererKind {
+        self.reset();
+        let kind = cx.renderer_kind();
+        if !self.attached || !software::ENABLED {
+            return kind;
+        }
+        if kind.is_gpu() && self.rejected.get().is_none() && !self.awaiting_draw.get() {
+            return kind;
+        }
+        let (w, h) = cx.window_size();
+        let scale = cx.env().scale;
+        let key = (w.to_bits(), h.to_bits(), scale.to_bits());
+        if self.viewport.replace(Some(key)) != Some(key) {
+            self.rejected.set(None);
+        }
+        // A failed CPU pass stays projected across Motion samples until
+        // the Scene, viewport, DPR or actual renderer changes.
+        if self.rejected.get().is_some() || self.awaiting_draw.get() {
+            return rune::RendererKind::Cpu;
+        }
+        self.allow_affine.set(software::fits((
+            (w * scale).round() as u32,
+            (h * scale).round() as u32,
+        )));
+        kind
     }
 
     pub(super) fn drawn(&self) -> usize {
@@ -138,6 +172,13 @@ impl Compositor<RuneView> for Painter {
         frame.rt.state.filters.reset_draw();
         self.software_pixels = Vec::new();
         frame.draw_ui();
+        if frame.rt.state.filters.rejected.take().is_some()
+            || frame.rt.state.filters.awaiting_draw.get()
+        {
+            // Restore unprojected geometry on the next real GPU view.
+            frame.rt.invalidate();
+            frame.request_redraw();
+        }
     }
 
     fn supports_cpu(&self) -> bool {
@@ -146,6 +187,10 @@ impl Compositor<RuneView> for Painter {
 
     fn render_cpu(&mut self, frame: &mut CpuFrame<'_, RuneView>) {
         let filters = &frame.rt.state.filters;
+        if filters.retry_projection.get() {
+            retry_projection(frame);
+            return;
+        }
         filters.reset_draw();
         let nested = if filters.has_backdrop.get() {
             software::nested_backdrops(frame.rt.instances())
@@ -153,7 +198,20 @@ impl Compositor<RuneView> for Painter {
             0
         };
         filters.omitted_nested.set(nested);
-        if nested > 0 && software::ENABLED {
+        // Look at the submitted layers, including a GPU-built view when
+        // device loss hands this same frame to the CPU compositor.
+        let affine = software::ENABLED
+            && frame
+                .rt
+                .instances()
+                .iter()
+                .any(|i| i.is_affine_layer() || i.is_perspective_layer());
+        let new_scene = filters.awaiting_draw.get() && filters.rejected.get().is_none();
+        let rejected = filters.rejected.get();
+        let backdrop = software::ENABLED && nested > 0;
+        // Actual matrices always take priority over the view's intended
+        // projection, including when a new Scene arrives during recovery.
+        if affine || backdrop {
             let mut pixels = std::mem::take(&mut self.software_pixels);
             let mut count = 0;
             let result = software::paint(frame, &mut pixels, &mut self.blur_hook(&mut count));
@@ -163,20 +221,41 @@ impl Compositor<RuneView> for Painter {
                 Ok(()) => {
                     filters.drawn.set(count);
                     filters.software_drawn.set(true);
+                    filters.software_failure.set(rejected);
                     filters.omitted_nested.set(0);
+                    if new_scene {
+                        frame.rt.invalidate();
+                        frame.request_redraw();
+                    }
+                    return;
+                }
+                Err(reason) if affine => {
+                    // The built tree carries the full matrix. Never let
+                    // Rune drop it for paint while leaving it in the hit tree.
+                    filters.rejected.set(Some(reason));
+                    retry_projection(frame);
                     return;
                 }
                 Err(reason) => filters.software_failure.set(Some(reason)),
             }
         }
-        if frame.rt.state.filters.requested.get() == 0 {
-            let _ = frame.draw_ui();
-            return;
+        if let Some(reason) = rejected {
+            frame.rt.state.filters.software_failure.set(Some(reason));
         }
         let mut count = 0;
         // Rune can retry a failed paint in degraded mode during device loss.
         // Only a completed draw may contribute to the published count.
-        let result = frame.draw_ui_with(&mut self.blur_hook(&mut count));
+        let result = if frame.rt.state.filters.requested.get() == 0 {
+            frame.draw_ui()
+        } else {
+            frame.draw_ui_with(&mut self.blur_hook(&mut count))
+        };
+        // A replacement Scene can arrive before the projected draw. Give
+        // it one usable frame, then reassess without the old failure.
+        if result.is_ok() && new_scene {
+            frame.rt.invalidate();
+            frame.request_redraw();
+        }
         frame
             .rt
             .state
@@ -191,6 +270,31 @@ impl Compositor<RuneView> for Painter {
         }
         false // This compositor owns no GPU resources.
     }
+}
+
+// A CPU frame without a draw is still presented. Replace it with the
+// host's white base and withhold input and draw receipts until Rune has
+// rebuilt the projected view through its regular event loop.
+fn retry_projection(frame: &mut CpuFrame<'_, RuneView>) {
+    let height = frame.size.1;
+    let mut target = frame.target_mut();
+    for y in 0..height {
+        if let Some(row) = target.row_mut(y) {
+            row.fill(255);
+        }
+    }
+    let filters = &frame.rt.state.filters;
+    let (w, h) = frame.rt.viewport();
+    let scale = frame.rt.env().scale;
+    filters
+        .viewport
+        .set(Some((w.to_bits(), h.to_bits(), scale.to_bits())));
+    filters.software_failure.set(filters.rejected.get());
+    filters.retry_projection.set(true);
+    filters.awaiting_draw.set(true);
+    frame.rt.state.rendered.set(super::DrawState::AwaitingView);
+    frame.rt.invalidate();
+    frame.request_redraw();
 }
 
 impl Painter {

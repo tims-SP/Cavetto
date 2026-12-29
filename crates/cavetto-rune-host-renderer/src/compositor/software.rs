@@ -15,7 +15,7 @@ pub(super) const ENABLED: bool = cfg!(any(target_os = "linux", target_arch = "wa
 const MAX_PIXELS: u64 = 8_388_608;
 const MAX_SIDE: u32 = 8192;
 
-fn fits((width, height): (u32, u32)) -> bool {
+pub(super) fn fits((width, height): (u32, u32)) -> bool {
     width.min(height) > 0
         && width.max(height) <= MAX_SIDE
         && u64::from(width) * u64::from(height) <= MAX_PIXELS
@@ -96,6 +96,19 @@ pub(super) fn paint(
     let instances = flat
         .as_ref()
         .map_or(buffers.instances, |p| p.instances.as_slice());
+    let mut remaining = MAX_PIXELS;
+    // Include rotations and nested isolated groups, not just affine records.
+    for layer in instances.iter().filter(|i| i.kind() == Some(Kind::Layer)) {
+        let [x, y, w, h] = layer.rect;
+        let width = ((x + w).ceil() - x.floor()) as u32;
+        let height = ((y + h).ceil() - y.floor()) as u32;
+        if width.max(height) > MAX_SIDE {
+            return Err("layer_budget");
+        }
+        remaining = remaining
+            .checked_sub(u64::from(width) * u64::from(height))
+            .ok_or("layer_budget")?;
+    }
     let backdrops = bounded_backdrops(instances)?;
     let scene = cpu_boot::Scene::new(instances, buffers.atlas, buffers.images, frame.size, clear)
         .srgb_blend(srgb)

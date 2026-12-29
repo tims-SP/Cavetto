@@ -526,19 +526,23 @@ fn subtree_transform(view: &RuneView, el: El, mut t: Transform2DSpec) -> El {
         // Empty paint prevents pointer hits but Rune can still tab to descendants.
         return el.scale(0.).inert();
     }
-    if gpu {
+    let exact_cpu = t.rotate_deg % 90. == 0.
+        && t.scale_x == t.scale_y
+        && t.skew_x_deg == 0.
+        && t.skew_y_deg == 0.;
+    if gpu || (!exact_cpu && view.filters.allow_affine.get()) {
         transform(el, t, sx, sy)
     } else {
-        cpu_transform(view, el, t)
+        cpu_transform(view, el, t, exact_cpu)
     }
 }
 
-// CpuPainter drops general affine layers, so project paint and hits together.
+// The default CPU painter drops general affine layers. Project paint and
+// hits together when no bounded software pass can consume those layers.
 // Test the original angle before a half turn can round away a fractional part.
-fn cpu_transform(view: &RuneView, el: El, t: Transform2DSpec) -> El {
+fn cpu_transform(view: &RuneView, el: El, t: Transform2DSpec, exact: bool) -> El {
     let quarter = t.rotate_deg % 90. == 0.;
     let uniform = t.scale_x == t.scale_y;
-    let exact = quarter && uniform && t.skew_x_deg == 0. && t.skew_y_deg == 0.;
     let mut angle = if quarter { t.rotate_deg } else { 0. };
     let scale = if exact && t.scale_x < 0. {
         // Equal negative axes turn the subtree 180° about the same origin.

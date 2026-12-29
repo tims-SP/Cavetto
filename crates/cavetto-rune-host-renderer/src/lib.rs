@@ -290,6 +290,7 @@ impl RuneView {
             self.lists.sync(&scene, generation);
             self.generation = generation;
             self.scene = scene;
+            self.filters.rejected.set(None);
             self.rendered.set(DrawState::AwaitingView);
         }
         if !force
@@ -306,6 +307,9 @@ impl RuneView {
     }
 
     fn events(&self, id: u64, event: &str) -> Vec<HostEvent> {
+        if self.filters.awaiting_draw.get() {
+            return Vec::new();
+        }
         let frame = {
             let host = self.shared.0.lock();
             if host.generation != self.generation {
@@ -401,10 +405,9 @@ pub fn view(state: &RuneView, cx: &mut rune::Cx<RuneView>) -> rune::El {
     }
     // Rune invalidates views reading these values when a GPU becomes
     // available. Always rebuild from the original immutable Scene.
-    state.painter.set(cx.renderer_kind());
+    state.painter.set(state.filters.begin_view(cx));
     state.tier.set(cx.render_tier());
     state.adapted_transforms.set(0);
-    state.filters.reset();
     let now = Instant::now();
     state.rendered.set(DrawState::Built(now));
     // Record the actual start of the new view without taking a shared lock
@@ -591,6 +594,7 @@ pub fn frame_drawn_with_viewports(
         }
         return;
     }
+    state.filters.awaiting_draw.set(false);
     let built = match state.rendered.replace(DrawState::Presented) {
         DrawState::Built(entry) => Some(entry),
         _ => None,
