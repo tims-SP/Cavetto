@@ -177,7 +177,8 @@ async function openPreview(pause, locks) {
     cavetto_web_start() { events.push("host"); }, initPreviewHud: noop,
     frameSnapshot: () => ({ frameSeq: 1, sceneRevision: 1, boundsByNode: { root: {} } }),
     SpiderMonkeyWorker: class {
-      postMessage() {
+      postMessage(command) {
+        this.command = command;
         events.push("worker");
         if (pause !== "worker") ready();
         if (pause === "poll") paint();
@@ -193,6 +194,23 @@ async function openPreview(pause, locks) {
   await turn();
   return { context, pending, connection, running, events, timers, reports, ready, paint };
 }
+
+test("preloaded Preview passes the original startup deadline to the worker", async () => {
+  const {context, pending, running} = await openPreview("module");
+  context.performance.now = () => 140;
+  context.cavetto_web_start = () => { context.performance.now = () => 190; };
+  pending.resolve();
+  await turn();
+  try {
+    const {type, expiresAt, candidate} = context.runtimeWorker.command;
+    assert.equal(type, "init");
+    assert.equal(candidate.source, "bundle");
+    assert.equal(expiresAt, 30140);
+  } finally {
+    context.window.dispatchEvent(new Event("pagehide"));
+    await running;
+  }
+});
 
 const startupHud = new vm.Script(section("function updatePreviewHud(", "function inspectorNodeId("));
 for (const change of ["none", "frame", "revision"]) {

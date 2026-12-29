@@ -1570,7 +1570,7 @@ function bootWorker(bundleUrl, candidate, deadline, signal) {
   sharedU8 = new Uint8Array(sharedBuffer);
   runtimeWorker = new SpiderMonkeyWorker((batches, reset) => {
     signal.throwIfAborted();
-    if (!workerReady && deadline != null && performance.now() > deadline) {
+    if (!workerReady && deadline != null && performance.now() >= deadline) {
       throw new Error("Preview initialization timed out");
     }
     cavetto_web_validate_batches(JSON.stringify(batches), reset);
@@ -1749,7 +1749,7 @@ function bootWorker(bundleUrl, candidate, deadline, signal) {
       }
     };
 
-    runtimeWorker.postMessage({type: "init", sourceUrl: sourceUrl(bundleUrl), candidate});
+    runtimeWorker.postMessage({type: "init", sourceUrl: sourceUrl(bundleUrl), candidate, expiresAt:deadline});
   });
 }
 
