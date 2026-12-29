@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from tools.package_core import launcher, stage, verified_bundle
 
@@ -54,6 +55,8 @@ class CoreStageTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.enterContext(chdir(temp.name))
+        self.enterContext(patch.dict(os.environ))
+        os.environ.pop("CARGO_TARGET_DIR", None)
         self.host = Path("target/debug/cavetto-dev-host")
         self.host.parent.mkdir(parents=True)
         for binary in (self.host, self.host.with_name("cavetto-dev")):
@@ -73,6 +76,43 @@ class CoreStageTests(unittest.TestCase):
                 "framework": app, "artifact_format": "source_js",
                 "artifact_digest": digest, "code_revision": "rev-" + digest[:12],
             }))
+
+    def test_core_stages_only_the_configured_debug_tools(self):
+        for platform in ("linux", "macos", "windows", "web"):
+            host = "cavetto-web-bridge" if platform == "web" else "cavetto-dev-host"
+            suffix = ".exe" if platform == "windows" else ""
+            names = ["cavetto-dev" + suffix, host + suffix]
+            for setting in (None, "", "separate build", str(Path.cwd() / "absolute")):
+                with (self.subTest(platform=platform, setting=setting), patch.dict(os.environ),
+                      patch("tools.package_core._require_video"), patch("tools.package_core.stage_web_assets"),
+                      tempfile.TemporaryDirectory() as tmp):
+                    if setting is not None:
+                        os.environ["CARGO_TARGET_DIR"] = setting
+                    bindir = Path(setting or "target") / "debug"
+                    bindir.mkdir(parents=True, exist_ok=True)
+                    for name in names:
+                        old = Path("target/debug") / name
+                        old.write_bytes(b"stale")
+                        old.chmod(0o755)
+                        (bindir / name).write_bytes(name.encode())
+                        (bindir / name).chmod(0o755)
+                    root = Path(tmp) / "kit"
+                    stage(root, platform)
+                    self.assertEqual({p.name: p.read_bytes() for p in (root / "bin").iterdir()},
+                                     {name: name.encode() for name in names})
+                    if setting:
+                        (bindir / names[1]).unlink()
+                        with self.assertRaises(FileNotFoundError):
+                            stage(Path(tmp) / "missing", platform)
+                        (bindir / names[1]).write_bytes(b"")
+                        with self.assertRaises(ValueError):
+                            stage(Path(tmp) / "empty", platform)
+                        if platform != "windows" and os.name == "posix":
+                            host_file = bindir / names[1]
+                            host_file.write_bytes(b"not executable")
+                            host_file.chmod(0o644)
+                            with self.assertRaises(ValueError):
+                                stage(Path(tmp) / "non-executable", platform)
 
     def test_core_requires_the_release_for_each_launch_slot(self):
         stage(Path("ok"), "linux")

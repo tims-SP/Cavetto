@@ -56,7 +56,8 @@ class MacOSPackageTests(unittest.TestCase):
         previous = Path.cwd()
         try:
             os.chdir(self.source)
-            package_core.stage(self.roots['core'], 'macos')
+            with patch.dict(os.environ, CARGO_TARGET_DIR=str(self.source / "target")):
+                package_core.stage(self.roots['core'], 'macos')
         finally:
             os.chdir(previous)
         package_interactive.stage('macos', self.roots['interactive'], self.source)

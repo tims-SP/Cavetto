@@ -210,8 +210,9 @@ def stage(root, target):
     extension = ".exe" if target == "windows" else ""
     host = "cavetto-web-bridge" if target == "web" else "cavetto-dev-host"
     (root / "bin").mkdir(parents=True, exist_ok=True)
+    debug = Path(os.environ.get("CARGO_TARGET_DIR") or "target") / "debug"
     for binary in ("cavetto-dev", host):
-        copy_required(Path("target/debug") / (binary + extension), root / "bin", executable=target != "windows")
+        copy_required(debug / (binary + extension), root / "bin", executable=target != "windows")
     (root / "apps/foundation").mkdir(parents=True, exist_ok=True)
     copy_required(Path("apps/foundation/welcome.xml"), root / "apps/foundation")
     for app in ("shell", "shell-deck", "feed-reader", "staging-board", "file-manager", "home", "images", "books", "video", "uikit-showcase"):
