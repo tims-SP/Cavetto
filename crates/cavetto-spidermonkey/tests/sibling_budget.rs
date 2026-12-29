@@ -111,9 +111,30 @@ fn observer(
     })
 }
 
+// Isolate port timing from shared Linux disk latency. Each of the 32 saves
+// still uses the real gateway, file sync, rename and directory sync.
+fn scheduling_root() -> tempfile::TempDir {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        match tempfile::Builder::new()
+            .prefix("cavetto-sibling-")
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir_in("/dev/shm")
+        {
+            Ok(dir) => {
+                eprintln!("sibling storage under /dev/shm");
+                return dir;
+            }
+            Err(err) => eprintln!("using default temporary storage: {err}"),
+        }
+    }
+    tempfile::tempdir().unwrap()
+}
+
 #[test]
 fn foreground_saves_during_peer_budget_and_survives_retirement() -> Result<(), String> {
-    let root = tempfile::tempdir().unwrap();
+    let root = scheduling_root();
     let mut rt = Runtime::new(root.path().into(), Duration::from_secs(3))?;
     let load = bundle("load", LOAD)?;
     let editor = bundle("editor", EDITOR)?;
