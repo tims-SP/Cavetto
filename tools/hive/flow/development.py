@@ -1,6 +1,6 @@
 """Production-only batches. Existing receipts, leases and independent gates still apply."""
 import ast
-from collections import Counter
+from collections import Counter, defaultdict
 import io
 import json
 import re
@@ -76,15 +76,23 @@ def available(revision, rows, requested=()):
     return {k:v for k,v in groups.items() if v[0] not in issues}, issues
 
 
+def require_ancestor(revision, since):
+    if not isinstance(since, str) or not re.fullmatch('[a-f0-9]{40}', since):
+        raise Halt('expected the full implementation comparison commit')
+    try:
+        common = git(N, 'merge-base', revision, since)
+    except RuntimeError as exc:
+        raise Halt('cannot read implementation comparison') from exc
+    if common != since:
+        raise Halt('implementation comparison must be an ancestor')
+
+
 def changed(groups, revision, rows, since):
     """Filter work by registered inputs only. Prior results never carry over."""
     if since is None:
         return groups
-    if not isinstance(since, str) or not re.fullmatch('[a-f0-9]{40}', since):
-        raise Halt('expected the full implementation comparison commit')
+    require_ancestor(revision, since)
     try:
-        if git(N, 'merge-base', revision, since) != since:
-            raise Halt('implementation comparison must be an ancestor')
         paths = set(git(N, 'diff', '--no-ext-diff', '--no-textconv', '--no-renames',
                         '--name-only', '-z', since, revision, '--').split('\0'))
     except RuntimeError as exc:
@@ -123,6 +131,45 @@ def changed(groups, revision, rows, since):
     return {key: group for key, group in groups.items() if affected(key, group)}
 
 
+def select_inputs(groups, revision, rows, since, prior, *, unchanged=None):
+    """Use one comparison per last seen revision, then pin ordinary case names."""
+    if not prior:
+        return changed(groups, revision, rows, since)
+    if since is not None:
+        raise Halt('choose --since or --prior-inbox')
+    from development_summary import historical
+    latest = {}
+    seen = set()
+    previous = None
+    for source in prior:
+        run = historical(source)
+        commit, name = run['revision'], run['name']
+        if (commit, name) in seen:
+            raise Halt('duplicate development batch')
+        seen.add((commit, name))
+        if previous and previous != commit:
+            require_ancestor(commit, previous)
+        previous = commit
+        for row in run['items']:
+            key = row['case']
+            if key in groups and row['task'] == groups[key][0]:
+                # A later missing reply must remain eligible even after an
+                # earlier successful visit to the very same inputs.
+                latest[key] = dict(name=name, revision=commit, task=row['task'], develop=row['develop'])
+    require_ancestor(revision, previous)
+    comparisons = defaultdict(dict)
+    for key, visit in latest.items():
+        if visit['develop'] is not None:
+            comparisons[visit['revision']][key] = groups[key]
+    skip = {}
+    for commit, subset in comparisons.items():
+        delta = changed(subset, revision, rows, commit)
+        skip.update((key, latest[key]) for key in subset if key not in delta)
+    if unchanged is not None:
+        unchanged.update(skip)
+    return {key: group for key, group in groups.items() if key not in skip}
+
+
 def restrict(groups, cases):
     """Apply a named subset only after checking the whole topic and comparison."""
     if not isinstance(cases, (tuple, list)) or not all(isinstance(key, str) for key in cases):
@@ -135,7 +182,7 @@ def restrict(groups, cases):
     return {key: group for key, group in groups.items() if key in keys}
 
 
-def plan(name, revision, topics, *, since=None, cases=(), workload=None):
+def plan(name, revision, topics, *, since=None, cases=(), workload=None, prior=(), unchanged=None):
     import engine
     import investigate
     import proposals
@@ -144,13 +191,13 @@ def plan(name, revision, topics, *, since=None, cases=(), workload=None):
     groups, issues = available(revision, rows, topics)
     if not groups:
         raise Halt(next(iter(issues.values())))
-    groups = restrict(changed(groups, revision, rows, since), cases)
+    groups = restrict(select_inputs(groups, revision, rows, since, prior, unchanged=unchanged), cases)
     if not groups:
         raise Halt('no changed implementation inputs')
     scripts = [Path(f).read_text() for f in (
         __file__, engine.__file__, investigate.__file__, proposals.__file__, proposal_changes.__file__)]
     callers = {key: CALLERS[key] for key in groups if key in CALLERS}
-    keys = sorted(groups) if cases else ()
+    keys = sorted(groups) if cases or prior else ()
     contract = identity([scripts, CONTRACT, groups, callers, architecture_base(revision, BASE), since, keys])
     owners = Counter(row[0] for row in groups.values())
     if workload is not None:

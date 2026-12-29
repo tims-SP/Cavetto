@@ -35,6 +35,8 @@ def automatic_options(args,groups):
                 group_proposals=args.group_proposals)
 
 def comparison(parser):
+    parser.add_argument('--prior-inbox',action='append',default=[],metavar='FILE',
+                        help='按从旧到新指定的公开实施快照逐组排除输入未变的已回复组，不能与 --since 混用')
     parser.add_argument('--since',metavar='COMMIT',help='按祖先提交的完整编号筛选有输入变化的实施组，保留当前版验收范围')
 
 def parser():
@@ -156,6 +158,10 @@ def print_batches(plan):
     labels={'diagnose':'验收排错','verify':'集中验证','analyze':'确认不确定性','implement':'业务实施'}
     print('提交',plan['revision'],'共',len(plan['batches']),'批',plan['task_count'],'项，回归入口不代表验收通过')
     if 'since' in plan:print('实施范围对照',plan['since'])
+    if 'unchanged' in plan:
+        print('输入未变，保留原回复供处理',len(plan['unchanged']),'组')
+        for key,visit in sorted(plan['unchanged'].items()):
+            print('  ',visit['task'],key,visit['develop'],visit['name'],visit['revision'])
     work=plan['workload']
     print('可派实施',work['groups'],'组，涉及',work['tasks'],'项交付任务')
     for i,b in enumerate(plan['batches'],1):
@@ -208,8 +214,9 @@ def main(args=None):
         return 0
     if a.action=='plan':
         if a.since is not None and not a.batches:raise Halt('--since requires plan --batches')
+        if a.prior_inbox and not a.batches:raise Halt('--prior-inbox requires plan --batches')
         if a.batches:
-            batches=batch_plan(ready=a.ready,since=a.since)
+            batches=batch_plan(ready=a.ready,since=a.since,prior=a.prior_inbox)
             if a.json:display(batches)
             else:print_batches(batches)
             return 0
@@ -296,6 +303,7 @@ def main(args=None):
     names=[]
     if a.action in ('queue','run'):
         if getattr(a,'since',None) is not None and not a.develop:raise Halt('--since requires queue --develop')
+        if getattr(a,'prior_inbox',None) and not a.develop:raise Halt('--prior-inbox requires queue --develop')
         if getattr(a,'case',None) and not a.develop:raise Halt('--case requires queue --develop')
         if getattr(a,'prepare_master',False) and not a.develop:raise Halt('--prepare-master requires queue --develop')
         if getattr(a,'develop',False):
@@ -304,7 +312,9 @@ def main(args=None):
             from development import plan
             started=time.monotonic()
             workload={}
-            p=plan(a.name,git(N,'rev-parse','HEAD'),a.topic,since=a.since,cases=a.case,workload=workload)
+            unchanged={}
+            p=plan(a.name,git(N,'rev-parse','HEAD'),a.topic,since=a.since,cases=a.case,workload=workload,
+                   prior=a.prior_inbox,unchanged=unchanged)
             if a.prepare_master:
                 coverage,master_check={},{}
                 declare(p,prepare_master=True,coverage=coverage,master_check=master_check)
@@ -314,6 +324,7 @@ def main(args=None):
             result=dict(queued=[p.name],revision=p.revision,topics=p.topics,waiting=Registry().blocked(),
                         workload=workload,queue_seconds=elapsed)
             if a.prepare_master:result.update(master_prepared=True,context=coverage,master_check=master_check)
+            if a.prior_inbox:result['unchanged']=unchanged
             if p.since is not None:result['since']=p.since
             if p.cases:result['cases']=p.cases
             display(result)

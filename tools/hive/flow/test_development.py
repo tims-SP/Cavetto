@@ -491,6 +491,63 @@ CALLERS = {'list': (*SOURCES,)}
         with self.assertRaises(Halt):
             dev.plan('mixed',self.rev,['A','B'])
 
+    def test_history_keeps_changes_since_each_visit_and_freezes_only_the_selected_names(self):
+        from test_development_summary import inbox
+        self.groups[:] = [('A','list','列表',('app/list.ts',)), ('A','keep','选中',('app/current.ts',))]
+        first, second = self.root/'earlier.json', self.root/'later.json'
+        first.write_text(json.dumps(dict(inbox('earlier',('A','list','covered','covered'),
+                                               ('A','keep','implement','assemble')), revision=self.rev)))
+        (self.repo/'app/list.ts').write_text('const value = 3;\n')
+        self.git('commit','-qam','list changed between visits')
+        middle = self.git('rev-parse','HEAD')
+        second.write_text(json.dumps(dict(inbox('later',('A','keep','blocked','blocked')), revision=middle)))
+        self.git('commit','-q','--allow-empty','-m','no production change')
+        head = self.git('rev-parse','HEAD')
+        args = ['--prior-inbox',str(first),'--prior-inbox',str(second)]
+        with patch('cli.declare', side_effect=self.registry.put), patch('cli.N',self.repo), \
+                patch('cli.Registry',return_value=self.registry), patch('cli.display') as output:
+            cli.main(['queue','history','--develop',*args])
+        selection = output.call_args.args[0]
+        self.assertEqual(selection['unchanged'], {
+            'keep':dict(name='later', task='A', develop='blocked', revision=middle)})
+        self.assertEqual(selection['cases'], ['list'])
+        self.assertEqual(selection['workload']['groups'], 1)
+        with patch('cli.declare') as declare, patch('cli.N',self.repo):
+            for command in (['plan', *args], ['queue','bad',*args],
+                            ['queue','bad','--develop','--since',self.rev,*args],
+                            ['queue','bad','--develop','--case','keep',*args]):
+                with self.assertRaises(Halt):
+                    cli.main(command)
+            declare.assert_not_called()
+        for invalid in ([second, first], [first, first]):
+            with self.assertRaises(Halt):
+                dev.plan('invalid',head,[],prior=invalid)
+        first.unlink()
+        second.unlink()
+        batch = self.registry.load('history')
+        dev.resolve(batch)
+        self.assertEqual(list(dev.context(batch)), ['list'])
+        self.assertNotIn('earlier',batch.record())
+        self.assertEqual(inspect_batch('history',db=self.db,root=self.root,summary=True)['receipts']['received'],0)
+
+    def test_prior_reply_must_match_the_owner_and_cannot_hide_a_missing_retry(self):
+        from test_development_summary import inbox
+        first, second = self.root/'first.json', self.root/'second.json'
+        def put(path, task, decision, step):
+            row = inbox(path.stem,(task,'list',decision,step))
+            path.write_text(json.dumps(dict(row,revision=self.rev)))
+        put(first,'A','implement','assemble')
+        with self.assertRaisesRegex(Halt,'no changed'):
+            dev.plan('unchanged',self.rev,[],prior=[first])
+        put(second,'A',None,'blocked')
+        self.assertEqual(dev.plan('retry',self.rev,[],prior=[first,second]).cases,['list'])
+        put(second,'B','covered','covered')
+        self.assertEqual(dev.plan('renamed',self.rev,[],prior=[second]).cases,['list'])
+        self.assertEqual(dev.plan('unknown',self.rev,[],cases=['list']).cases,['list'])
+        second.write_text('{"untrusted_drafts":[]}')
+        with self.assertRaises(Halt):
+            dev.plan('bad',self.rev,[],prior=[second])
+
     def test_named_retry_keeps_whole_topic_checks_and_only_prepares_its_own_source(self):
         self.groups[:] = [('A','list','列表',('app/list.ts',)), ('A','keep','不变',('app/current.ts',))]
         with patch('cli.declare', side_effect=self.registry.put), patch('cli.N', self.repo), \

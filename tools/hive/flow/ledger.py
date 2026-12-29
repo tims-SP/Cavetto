@@ -264,14 +264,16 @@ def implementation_workload(counts):
                 by_task={key: dict(groups=counts[key]) for key in sorted(counts)})
 
 
-def batch_plan(*,ready=False,since=None):
+def batch_plan(*,ready=False,since=None,prior=()):
     """Project a single pinned plan, without changing the catalog rows used by execution."""
     from field_suite import CASES
     tasks,revision,index,features=_read_catalog(N,None)
-    from development import ready_topics, available, changed
+    from development import ready_topics, available, select_inputs
     units=defaultdict(dict)
     groups,issues=available(revision,tasks) if ready_topics(tasks) else ({},{})
-    for unit,(owner,goal,files) in changed(groups,revision,tasks,since).items():
+    unchanged={}
+    selected=select_inputs(groups,revision,tasks,since,prior,unchanged=unchanged)
+    for unit,(owner,goal,files) in selected.items():
         units[owner][unit]=dict(goal=goal,paths=files)
     by_feature={f['id']:f for f in features}
     topics={t['id'] for t in tasks if not ready or t['ready']=='ready'}
@@ -311,6 +313,7 @@ def batch_plan(*,ready=False,since=None):
     workload=implementation_workload({key:len(values) for key,values in units.items() if key in topics})
     result=dict(revision=revision,task_count=len(topics),batches=list(groups.values()),workload=workload)
     if since is not None:result['since']=since
+    if prior:result['unchanged']=unchanged
     return result
 
 def evidence(c,key):

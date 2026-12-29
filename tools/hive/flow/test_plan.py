@@ -65,6 +65,25 @@ class PlanTests(unittest.TestCase):
             self.assertEqual(filtered['task_count'],plan['task_count'])
             self.assertEqual(filtered['workload'],dict(groups=0,tasks=0,by_task={}))
 
+    def test_history_filters_only_implementation_and_keeps_pending_and_regression_rows(self):
+        import development
+        from test_development_summary import inbox
+        groups={'first':('A','first',('a.ts',)), 'second':('A','second',('b.ts',))}
+        snapshot=inbox('prior',('A','first','covered','covered'))
+        with patch.object(development,'ready_topics',return_value={'A'}), \
+                patch.object(development,'available',return_value=(groups,{})), \
+                patch('development_summary.historical',return_value=snapshot), \
+                patch('development.require_ancestor'), patch('development.changed',return_value={}):
+            plan=self.run_plan('--batches','--ready','--prior-inbox','prior.json','--json')
+            text=self.run_plan('--batches','--ready','--prior-inbox','prior.json')
+        self.assertEqual(plan['task_count'],len(self.run_plan('--ready','--json')))
+        self.assertEqual(plan['workload']['groups'],1)
+        self.assertEqual(plan['unchanged']['first']['name'],'prior')
+        group=next(b for b in plan['batches'] if 'A' in b['implementation'])
+        self.assertEqual(list(group['implementation']['A']),['second'])
+        self.assertEqual(group['regressions']['A'],['first','second'])
+        self.assertIn('first covered prior',text)
+
     def test_original_rows_are_preserved_and_each_pending_task_occurs_once(self):
         old=self.run_plan('--json')
         self.assertEqual(self.reads,['rev-parse','show'])
