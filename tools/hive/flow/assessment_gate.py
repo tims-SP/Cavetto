@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from dataclasses import replace
 from graph import I,identity,Halt,label
 from workshop import exclusive
-from agents import git
+from agents import git,digest
 from certify import checkout
 from field_suite import architecture_base,select
 import matrix
@@ -21,18 +21,20 @@ def complete(folder,p):
     if folder.is_symlink() or any(f.is_symlink() or not f.is_file() for f in items):return False
     try:
         if items[0].read_text().strip()!=p.revision:return False
+        plan_bytes, audit_bytes = (item.read_bytes() for item in items[1:])
         paths=getattr(p,'preflight_paths',None)
         if paths is not None:
             marker=folder/'scope'
             if marker.is_symlink() or not marker.is_file():return False
-            if marker.read_bytes()!=b''.join(os.fsencode(f)+b'\0' for f in (folder.name,*paths)):return False
-        plan=items[1].read_text()
+            reports=dict(plan=digest(plan_bytes),audit=digest(audit_bytes))
+            if json.loads(marker.read_text())!=dict(seat=folder.name,paths=paths,reports=reports):return False
+        plan=plan_bytes.decode()
         if not plan.startswith('plan '+p.base+' -> worktree '):return False
         body=json.loads(plan[plan.index('{'):])
         if not isinstance(body,dict) or not all(isinstance(body.get(k),list)
             for k in ('direct','consumers','components','contracts','features','tasks')):return False
-        audit=items[2].read_text()
-    except (ValueError,OSError):return False
+        audit=audit_bytes.decode()
+    except (ValueError,OSError,RecursionError):return False
     if not audit.startswith('工作树 '+p.revision+' 基线 '+p.base+' '):return False
     if re.search(r'(?m)^(?:FAIL|ERROR|isolation incomplete|not ok)(?:\s|$)',audit):return False
     return (len(re.findall(r'(?m)^本次检查退出码 ',audit))==1 and

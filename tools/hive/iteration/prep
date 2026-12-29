@@ -15,6 +15,12 @@ rc=0
 python3 -B tools/architecture_check.py audit --base "$BASE" >"$d/audit" 2>&1 || rc=$?
 if [[ "$rc" != 0 && "$rc" != 2 ]]; then head -7 "$d/audit";exit "$rc";fi
 if [[ "$rc" == 2 ]];then grep -q '^review ' "$d/audit";fi
-# Bind the finished report to its seat and exact ordered plan inputs.
-printf '%s\0' "$label" "$@" >"$d/scope"
+# A partial restore can mix reports from two seats on the same commit.
+python3 -B - "$d" "$label" "$@" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+folder = Path(sys.argv[1])
+reports = {key: hashlib.sha256((folder/key).read_bytes()).hexdigest() for key in ('plan', 'audit')}
+(folder/'scope').write_text(json.dumps(dict(seat=sys.argv[2], paths=sys.argv[3:], reports=reports)))
+PY
 echo "$label $rc"

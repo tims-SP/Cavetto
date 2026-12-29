@@ -599,9 +599,10 @@ CALLERS = {'list': (*SOURCES,)}
         folder.mkdir(parents=True)
         data = dict.fromkeys(('direct','consumers','components','contracts','features','tasks'), [])
         (folder/'work-sha').write_text(self.rev)
-        (folder/'scope').write_bytes(b''.join(s.encode()+b'\0' for s in [seat,*paths]))
         (folder/'plan').write_text('plan '+env['BASE']+' -> worktree  0.1s\n'+json.dumps(data))
         (folder/'audit').write_text('工作树 '+self.rev+' 基线 '+env['BASE']+' 0.1s\n本次检查退出码 2')
+        reports = {k:digest((folder/k).read_bytes()) for k in ('plan','audit')}
+        (folder/'scope').write_text(json.dumps(dict(seat=seat,paths=paths,reports=reports)))
         return 0
 
     def test_queue_master_is_scoped_and_worker_remains_independent_on_resume(self):
@@ -634,6 +635,13 @@ CALLERS = {'list': (*SOURCES,)}
                 saved = self.root/'logs/preflight-retries/early-master'/str(i)/'scope'
                 self.assertIn(text.encode(), saved.read_bytes())
             self.assertEqual(check.call_count, 3)
+            for report in ('plan','audit'):
+                # A different timing still passes all format and version checks.
+                path = self.root/'plans/early-master'/report
+                path.write_bytes(path.read_bytes().replace(b'0.1s', b'0.2s'))
+                dev.Development(batch, self.registry)
+                self.assertEqual(check.call_args.args[0][1], 'early-master')
+            self.assertEqual(check.call_count, 5)
 
     def test_queue_never_publishes_failed_or_superseded_master_inputs(self):
         from station import declare
