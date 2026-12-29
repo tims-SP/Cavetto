@@ -145,6 +145,14 @@ function verify(shell: "shell" | "shell-deck") {
       click("files", { action: "files" });
     }
   }
+  load("home");
+  assert.ok(created("shell-workspace"), "Home starts at the top of its own canvas");
+  load("home", { status: "Updated" });
+  assert.ok(!created("shell-workspace"), "Home updates retain its scroll");
+  load("files");
+  assert.ok(created("shell-workspace"), "Files starts without Home's outer scroll");
+  load("files", { status: "Updated" });
+  assert.ok(!created("shell-workspace") && !created("app-surface"));
   assert.deepEqual(warnings, [], shell + " should not read reactive props outside a tracking scope");
 }
 

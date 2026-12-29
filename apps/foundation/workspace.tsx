@@ -107,30 +107,34 @@ function Canvas(props: ShellProps) {
       <Show when={!home() && !props.deck}>
         <AppSwitcher deck={props.deck} state={props.state} request={props.request} />
       </Show>
-      {/* A rail moves the main axis from vertical to horizontal. Zero the
-          main-axis basis only, keeping the actual drawing area stretched. */}
-      <row id="shell-workspace" flex={1} minWidth={0} minHeight={0} gap={12}
-        width={home() ? "full" : rail() ? 0 : undefined} height={rail() ? undefined : 0}
-        maxWidth={home() ? 1190 : undefined}
-        align={home() ? "start" : "stretch"} flexWrap={split()} overflow={split() ? "scroll" : undefined}>
-        {/* Home forms one continuous canvas, including a wrapped Board.
-            Split applications retain independent scroll positions. */}
-        <column minWidth={split() ? 254 : 0} minHeight={split() && !home() ? 162 : 0}
-          gap={home() ? 12 : 0} width={split() ? (home() ? 430 : 260) : undefined} flexGrow={2} flexShrink={1}>
-          <Surface id="app-surface" />
-          <Show when={home() && props.state.workspace}>
-            <RecentSaves state={props.state} request={props.request} />
-          </Show>
-        </column>
-        <Show when={split()}>
-          <column width={home() ? 294 : 260} minWidth={254} minHeight={162} flexGrow={1} flexShrink={1} gap={12}>
-            <Surface id="aux-surface" />
-            <Show when={home() && props.state.workspace}>
-              <SessionSummary state={props.state} request={props.request} />
+      {/* Home and a wrapped deck need independent outer scroll offsets.
+          A rail flips the main axis. Only zero the basis on that axis. */}
+      <Show when={home() ? "home" : "apps"} keyed>
+        {mode => (
+          <row id="shell-workspace" flex={1} minWidth={0} minHeight={0} gap={12}
+            width={mode === "home" ? "full" : rail() ? 0 : undefined} height={rail() ? undefined : 0}
+            maxWidth={mode === "home" ? 1190 : undefined}
+            align={mode === "home" ? "start" : "stretch"} flexWrap={split()} overflow={split() ? "scroll" : undefined}>
+            {/* Home forms one continuous canvas, including a wrapped Board.
+                Split applications retain independent scroll positions. */}
+            <column minWidth={split() ? 254 : 0} minHeight={split() && !home() ? 162 : 0}
+              gap={home() ? 12 : 0} width={split() ? (home() ? 430 : 260) : undefined} flexGrow={2} flexShrink={1}>
+              <Surface id="app-surface" />
+              <Show when={home() && props.state.workspace}>
+                <RecentSaves state={props.state} request={props.request} />
+              </Show>
+            </column>
+            <Show when={split()}>
+              <column width={home() ? 294 : 260} minWidth={254} minHeight={162} flexGrow={1} flexShrink={1} gap={12}>
+                <Surface id="aux-surface" />
+                <Show when={home() && props.state.workspace}>
+                  <SessionSummary state={props.state} request={props.request} />
+                </Show>
+              </column>
             </Show>
-          </column>
-        </Show>
-      </row>
+          </row>
+        )}
+      </Show>
       <Show when={!home() && props.deck}>
         <column id="shell-dock" flexShrink={0}>
           <AppSwitcher deck={props.deck} state={props.state} request={props.request} />
