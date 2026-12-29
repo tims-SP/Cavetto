@@ -251,7 +251,7 @@ pub(crate) fn is_modal(spec: &OverlaySpec) -> bool {
     spec.modal || matches!(spec.scope, OverlayIntent::Menu | OverlayIntent::Modal)
 }
 
-fn current_dismissal(view: &RuneView, id: u64) -> bool {
+pub(super) fn current_dismissal(view: &RuneView, id: u64) -> bool {
     // Control input is already bound to its painted target by Pending::current.
     #[cfg(not(target_family = "wasm"))]
     if view.injected.borrow().is_some() {

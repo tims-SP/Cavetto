@@ -292,6 +292,30 @@ fn a_shell_scope_cannot_impersonate_a_mounted_provider() {
 }
 
 #[test]
+fn a_retired_scope_cannot_request_a_return_before_the_next_poll() {
+    for key in [Key::Escape, Key::Enter] {
+        let mut c = Case::new();
+        c.key(Key::Enter);
+        c.event(BUTTON, "click");
+        c.mount(true, false, 1);
+        if key == Key::Enter {
+            c.key(Key::Tab);
+            assert_eq!(c.rt.state.inputs.focused, Some(PICKER + 1));
+        }
+        let next = c
+            .shell
+            .mount_surfaces(&[("main", &c.origin, 2)], 3)
+            .unwrap();
+        c.rt.state.shared.0.lock().scene = next;
+        c.key(key);
+        c.rt.update(|view, tx| assert!(view.poll(tx)));
+        c.rt.frame(0.);
+        assert_ne!(c.rt.state.inputs.focused, Some(BUTTON));
+        assert!(!c.events.0.lock().iter().any(|(_, name)| name == "dismiss"));
+    }
+}
+
+#[test]
 fn a_new_focus_after_dismiss_wins_even_before_the_next_publication() {
     let mut c = Case::new();
     c.key(Key::Enter);

@@ -76,6 +76,14 @@ pub(crate) fn track_focus_return(view: &RuneView, node: &SceneNode, mut el: El) 
     let props = parse_focus_props(&node.attrs);
     let snapshot = view.scene.clone();
     let generation = view.generation;
+    let id = node.id;
+    // A newer surface may be published before the next Rune poll. A stale
+    // callback must neither request a return nor cancel the new route.
+    let current = move |view: &RuneView| {
+        view.generation == generation
+            && view.scene.same_snapshot(&snapshot)
+            && super::overlay::current_dismissal(view, id)
+    };
     if props.restore_focus == Some(true)
         && mounted(&view.scene, node.id)
         && node.children.len() == 1
@@ -87,11 +95,17 @@ pub(crate) fn track_focus_return(view: &RuneView, node: &SceneNode, mut el: El) 
                 && view.scene.has_listener(id, "click")
                 && view.scene.input_path(id, node.id)
         }) {
+            let pressed = current.clone();
             el = el
-                .on_any_press(|view: &mut RuneView, _, _, _| {
-                    view.inputs.returning = State::default();
+                .on_any_press(move |view: &mut RuneView, _, _, _| {
+                    if pressed(view) {
+                        view.inputs.returning = State::default();
+                    }
                 })
                 .on_key_preview(move |view: &mut RuneView, event, _| {
+                    if !current(view) {
+                        return false;
+                    }
                     let mods = event.mods;
                     let activation = event.key == Key::Enter;
                     if activation
@@ -101,11 +115,8 @@ pub(crate) fn track_focus_return(view: &RuneView, node: &SceneNode, mut el: El) 
                         && !mods.cmd
                         && !mods.logo
                         && view.inputs.focused == Some(id)
-                        && view.generation == generation
-                        && view.scene.same_snapshot(&snapshot)
-                        && single(&view.scene)
                     {
-                        view.inputs.returning.activate(&snapshot, generation, id);
+                        view.inputs.returning.activate(&view.scene, generation, id);
                     } else {
                         view.inputs.returning.cancel_pending();
                     }
@@ -113,7 +124,7 @@ pub(crate) fn track_focus_return(view: &RuneView, node: &SceneNode, mut el: El) 
                 });
         }
     } else if scope(&view.scene, node) {
-        let id = node.id;
+        let closing = current.clone();
         // A keyboard button can request closing this exact scope. A direct
         // navigation back without a dismiss/activation must not inherit focus.
         el = el.on_key_preview(move |view: &mut RuneView, event, _| {
@@ -124,8 +135,7 @@ pub(crate) fn track_focus_return(view: &RuneView, node: &SceneNode, mut el: El) 
                 && !m.alt
                 && !m.cmd
                 && !m.logo
-                && view.generation == generation
-                && view.scene.same_snapshot(&snapshot)
+                && closing(view)
                 && view.inputs.focused.is_some_and(|button| {
                     view.scene.input_path(button, id)
                         && view
@@ -139,7 +149,6 @@ pub(crate) fn track_focus_return(view: &RuneView, node: &SceneNode, mut el: El) 
             }
             false
         });
-        let snapshot = view.scene.clone();
         // No modal trap or portal: adjacent panes retain their input paths.
         if view
             .inputs
@@ -147,10 +156,7 @@ pub(crate) fn track_focus_return(view: &RuneView, node: &SceneNode, mut el: El) 
             .is_none_or(|focused| view.scene.input_path(focused, id))
         {
             el = el.on_escape(move |view: &mut RuneView, _| {
-                if view.generation == generation
-                    && view.scene.same_snapshot(&snapshot)
-                    && single(&view.scene)
-                    && view.scene.input_path(id, id)
+                if current(view)
                     && view
                         .inputs
                         .focused
