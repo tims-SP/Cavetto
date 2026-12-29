@@ -52,7 +52,7 @@ function makePlane(engine) {
   Object.assign(text.style, {position:"absolute", left:"50%", bottom:"5%", transform:"translateX(-50%)",
     boxSizing:"border-box", maxWidth:"93%", maxHeight:"90%", whiteSpace:"pre-line", overflow:"hidden",
     overflowWrap:"anywhere", padding:"2px 6px", color:"white", backgroundColor:"rgba(0,0,0,.8)",
-    textAlign:"center", font:"500 16px/1.25 system-ui, sans-serif"});
+    textAlign:"center", font:'500 16px/1.25 system-ui, "Cavetto Caption Han", sans-serif'});
   text.hidden = true;
   plane.append(canvas, text);
   return {plane, canvas, text};
@@ -293,15 +293,22 @@ export function createBrowserPlayer({media, engine, owner, wake, open}) {
   function subtitlesHidden(id) {
     return hiddenSubtitles.has(id);
   }
+  let captionFontRequested = false;
+  function showCaption(s, value = s.text.textContent) {
+    s.text.hidden = !value || subtitlesHidden(s.id);
+    if (!s.text.hidden && !s.plane.hidden && !captionFontRequested) {
+      captionFontRequested = optionalOutput(() => Captions.prepare_visible_caption?.(value)) === true;
+    }
+  }
   function setSubtitlesHidden(id, hidden) {
     if (hidden) hiddenSubtitles.add(id);
     else hiddenSubtitles.delete(id);
     // A paused picture may have no further samples until playback resumes.
-    if (session && session.id === id) session.text.hidden = hidden || !session.text.textContent;
+    if (session && session.id === id) showCaption(session);
   }
   function resetSubtitleVisibility() {
     hiddenSubtitles.clear();
-    if (session) session.text.hidden = !session.text.textContent;
+    if (session) showCaption(session);
   }
 
   function supported() {
@@ -340,13 +347,16 @@ export function createBrowserPlayer({media, engine, owner, wake, open}) {
   }
   function place() {
     const s = session;
-    if (s) s.plane.hidden = !placeVideo(s.plane, media.frame(), s.generation, owner);
+    if (!s) return;
+    const wasHidden = s.plane.hidden;
+    s.plane.hidden = !placeVideo(s.plane, media.frame(), s.generation, owner);
+    if (wasHidden && !s.plane.hidden) showCaption(s);
   }
   function displayCaption(s, pts) {
     const value = s.captions?.text_at(pts) ?? "";
     if (s.text.textContent !== value) {
       s.text.textContent = value;
-      s.text.hidden = !value || subtitlesHidden(s.id);
+      showCaption(s, value);
     }
   }
   function sinkFor(s) {

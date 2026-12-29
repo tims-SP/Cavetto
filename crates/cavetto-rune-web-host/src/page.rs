@@ -32,6 +32,15 @@ impl CavettoCaptions {
             .map_err(|_| JsValue::from_str("Invalid timed captions"))
     }
 
+    /// Only the trusted player, when a cue becomes visible, calls this.
+    pub fn prepare_visible_caption(text: &str) -> bool {
+        if !needs_han(text) {
+            return false;
+        }
+        js_request_caption_han(cfg!(feature = "static-web"));
+        true
+    }
+
     pub fn text_at(&self, position_us: f64) -> Option<String> {
         if !(0.0..=86_400_000_000.0).contains(&position_us) || position_us.fract() != 0.0 {
             return None;
@@ -54,17 +63,23 @@ extern "C" {
 extern "C" {
     #[wasm_bindgen(js_name = requestHan)]
     fn js_request_han(static_web: bool, done: JsValue);
+    #[wasm_bindgen(js_name = requestCaptionHan)]
+    fn js_request_caption_han(static_web: bool);
 }
 
 // Match the bundled Han subset in tools/build_han.py. Punctuation already
 // covered by Inter (in particular · and …) must not fetch a second face.
-fn request_han(text: &str) -> bool {
-    if text.is_ascii() || !text.chars().any(|ch| {
+fn needs_han(text: &str) -> bool {
+    !text.is_ascii() && text.chars().any(|ch| {
         matches!(ch as u32,
             0x4E00..=0x9FEF | 0x3000..=0x3003 | 0x3005..=0x3011 |
             0x3014..=0x301F | 0xFF01..=0xFF60 | 0xFFE0..=0xFFE6 |
             0x203B | 0x3030 | 0x303B | 0x303D)
-    }) {
+    })
+}
+
+fn request_han(text: &str) -> bool {
+    if !needs_han(text) {
         return false;
     }
     // Fonts belong to the page. A generation change during this request
