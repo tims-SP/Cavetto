@@ -456,7 +456,7 @@ CALLERS = {
                        (SCENE+'ui_backend.rs', "/// Subscribe for this window's initial host generation."),
                        ('crates/cavetto-dev-host/src/lib.rs', 'fn window_focus_handler(')),
     'rune.frame': (PUBLISH, (RUNE+'motion.rs', 'fn stale_publication(')),
-    'rune.dispatch': ((FRAME, 'fn painted_input_scene('), INPUT_PATH,
+    'rune.dispatch': ((FRAME, 'fn painted_input_scene('), (FRAME, 'pub fn anchored_point('), INPUT_PATH,
                       (RUNE+'input.rs', 'fn scroll_viewport('), (SCENE+'ui_backend/permit.rs', 'pub fn pending('),
                       (SCENE+'ui_backend/permit.rs', 'pub fn try_begin('), (DESKTOP+'lib.rs', 'let dispatch = reply_rx'),
                       (RUNE+'backend.rs', ('Work::Published => window.update_if(|view, tx| {', '}),')),
