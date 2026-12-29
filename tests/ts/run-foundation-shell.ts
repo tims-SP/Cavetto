@@ -876,6 +876,10 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   const firstReview = target("activity-review-board");
   enter("activity", { ...review, tasks: [{ ...failed }] });
   act("activity-review-board", { action: "board" }, firstReview);
+  // A failure may be withdrawn in the same tick as the release.
+  receive({ type: "state", value: { selected: "home", skin: bundle === "shell" ? "columns" : "deck",
+    workspace: { ...workspace, ...review, section: "activity", latestSave: { status: "saved" } } } });
+  act("activity-review-board", null, firstReview);
   enter("activity", { ...review, tasks: [{ ...failed, revision: 133 }] });
   act("activity-review-board", null, firstReview);
   act("activity-review-board", { action: "board" });

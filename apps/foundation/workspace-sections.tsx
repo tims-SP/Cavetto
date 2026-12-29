@@ -132,8 +132,7 @@ export function RecentSaves(props: PaneProps) {
   );
 }
 
-// Only the two page numbers and the filter survive a change of section.
-// The visible history, selected task and actions always come from the host.
+// Only pagination and filters persist. The host owns task selection.
 export function createActivityPages() {
   const [allPage, setAllPage] = createSignal(0);
   const [issuesPage, setIssuesPage] = createSignal(0);
@@ -157,8 +156,7 @@ function Activity(props: PaneProps & ActivityProps) {
   const filesAvailable = () => canOpenApplication(props.state, "files");
   const watch = () => props.state.workspace?.activityWatch;
   const selected = () => tasks()?.find(task => task.id === watch()?.selected);
-  // History has no delegation or destination. Only offer navigation.
-  // Board must obtain a new Save as request, and Files owns confirmation.
+  // History can reopen Board. A new save still needs confirmation in Files.
   const reviewTarget = () => {
     const task = selected();
     const rows = tasks();
@@ -238,6 +236,7 @@ function Activity(props: PaneProps & ActivityProps) {
           {target => (
             <row gap={10} flexWrap={true} align="center">
               <Action id="activity-review-board" compact onClick={() => {
+                flush();
                 if (reviewTarget() === target) props.request("board");
               }}>Review on Board</Action>
               <label minWidth={180} flex={1} color={theme().muted} fontSize={13}>
@@ -357,8 +356,7 @@ export function WorkspaceSection(props: AppsProps & ActivityProps) {
     props.request("workspace", { section: "apps" });
   }
 
-  // Rune stores scroll by the mounted node. A page change needs its own
-  // scroll container. Fresh activity, permission or theme data does not.
+  // Key scroll by page so live task and permission updates keep the offset.
   return (
     <Show when={props.state.workspace?.section} keyed>
       {section => (
