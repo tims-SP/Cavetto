@@ -13,6 +13,8 @@ use serde_json::Value;
 
 const KNOB: f32 = 16.;
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.;
+// At 2^52 an f64 index no longer distinguishes a half step from a whole one.
+const WHOLE_TICKS_ONLY: f64 = 4_503_599_627_370_496.;
 
 pub(super) fn track(node: &SceneNode) -> bool {
     category(node) == NodeCategory::Row
@@ -119,6 +121,21 @@ fn tick_value(units: i128, scale: f64) -> f64 {
     format!("{units}e-{digits}").parse().unwrap_or(value)
 }
 
+// Keep the phase near the current value, even when (value - min) loses
+// a tick. Match the integer grid and UI Kit by resolving ties upward.
+fn local_tick(p: SliderProps, value: f64) -> f64 {
+    let phase = (value % p.step - p.min % p.step) % p.step;
+    let fraction = phase / p.step;
+    let offset = if fraction >= 0.5 {
+        p.step
+    } else if fraction < -0.5 {
+        -p.step
+    } else {
+        0.
+    };
+    value + (offset - phase)
+}
+
 // Move from the controlled value to the next tick in the requested direction.
 // The absolute target alone loses this information when an arrow and End
 // both land at the same clamped endpoint. Page keys move ten ticks.
@@ -178,13 +195,12 @@ fn stepped(p: SliderProps, delta: i32) -> f64 {
     if delta < 0 && p.value <= p.min - count * p.step {
         return p.min;
     }
-    let phase = (p.value % p.step - p.min % p.step) % p.step;
-    let raw = p.value + ((phase / p.step).round() * p.step - phase);
+    let raw = local_tick(p, p.value);
     // The nearest tick can overflow even if the preceding one fits. As for
     // repeating fractions, trust the index only if adjacent ticks bracket value.
     if scale == 0. || !raw.is_finite() {
         let index = ((p.value - p.min) / p.step).round();
-        if index <= MAX_SAFE_INTEGER - count.abs() {
+        if index < WHOLE_TICKS_ONLY {
             let direction = count.signum();
             let tick = |i: f64| p.min + i.max(0.) * p.step;
             let first = if ahead(tick(index)) {
@@ -225,8 +241,13 @@ fn snap(p: SliderProps, value: f64) -> f64 {
         tick_value(tick, scale).min(p.max)
     } else {
         let ticks = ((value - p.min) / p.step).round();
-        let raw = (p.min + ticks * p.step).clamp(p.min, p.max);
-        clean(raw, decimal_scale(&[p.min, p.max, p.step])).clamp(p.min, p.max)
+        let raw = if ticks >= WHOLE_TICKS_ONLY {
+            local_tick(p, value)
+        } else {
+            p.min + ticks * p.step
+        };
+        let bounded = raw.clamp(p.min, p.max);
+        clean(bounded, decimal_scale(&[p.min, p.max, p.step])).clamp(p.min, p.max)
     };
     if (p.max - value) < (nearest - value).abs() {
         p.max

@@ -985,6 +985,29 @@ fn slider_assistive_steps_are_directional_but_set_value_uses_the_nearest_tick() 
 }
 
 #[test]
+fn slider_uses_local_fractional_ticks_when_the_origin_is_distant() {
+    use rune::a11y::{Action, ActionData};
+    let extent = 9_007_199_254_740_992.;
+    let step = 1. + f64::EPSILON;
+    // Starting at -2^53, (2^53 - 2) steps land on -2*EPSILON.
+    // The following two ticks are 1-EPSILON and 2.
+    for (action, data, expected) in [
+        (Action::Increment, None, 1. - f64::EPSILON),
+        (Action::Decrement, None, -2. * f64::EPSILON),
+        (Action::SetValue, Some(ActionData::NumericValue(3.)), 3.),
+    ] {
+        let (mut rt, sink) = slider_in_range(-extent, extent, 0., step, false);
+        assert!(rt.accessibility_action(&node_key(1, 4), action, data));
+        rt.frame(1. / 60.);
+        changed_number(&sink, expected);
+    }
+    let (mut rt, sink) = slider_in_range(-extent, extent, 0., step, false);
+    key(&mut rt, Key::Tab);
+    key(&mut rt, Key::Right);
+    changed_number(&sink, 1. - f64::EPSILON);
+}
+
+#[test]
 fn slider_steps_to_the_adjacent_fractional_tick_even_at_large_indices() {
     let base = 1_125_899_906_842_624.;
     for (value, command, expected) in [

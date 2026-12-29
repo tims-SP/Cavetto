@@ -321,7 +321,8 @@ export function Slider(props: SliderProps) {
     // Only trust the index if adjacent ticks bracket the current value.
     if (!scale || !Number.isFinite(raw)) {
       const index = Math.round((value - min) / step);
-      if (Number.isSafeInteger(index) && index < Number.MAX_SAFE_INTEGER) {
+      // At 2^52 an index loses half steps. Use the local phase as Rune does.
+      if (index < 2 ** 52) {
         const point = (i: number) => min + Math.max(0, i) * step;
         const first = ahead(point(index)) ? index : index + direction;
         if (ahead(point(first)) && !ahead(point(first - direction))) {
