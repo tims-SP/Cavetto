@@ -221,7 +221,8 @@ function Activity(props: PaneProps & ActivityProps) {
       <Box title="Save history">
         <Show when={watch()?.error}>
           <label id="activity-watch-error" color={theme().warn} role="status" width="full">
-            Could not follow this save. Select a task in the current list.
+            {selected() ? "Could not update this save. Leave and reopen Activity to check again."
+              : "Could not follow this save. Select a task in the current list."}
           </label>
         </Show>
         <Show when={selected()}>

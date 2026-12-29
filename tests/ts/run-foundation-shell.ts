@@ -866,6 +866,12 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   const failed = { ...watched, phase: "failed", revision: 132 };
   const review = { tasks: [failed], latestSave: { status: "failed" },
     activityWatch: { ...activityWatch, selected: failed.id } };
+  enter("activity", { ...review, activityWatch: { ...review.activityWatch, error: true } });
+  assert.ok(created("activity-watch-error") && contains("Could not update this save. Leave and reopen Activity to check again."));
+  act("activity-follow-a1b2c3d4", null);
+  act("activity-review-board", null);
+  enter("activity", { ...review, activityWatch: { ...activityWatch, error: true } });
+  assert.ok(contains("Could not follow this save. Select a task in the current list."));
   enter("activity", review);
   const firstReview = target("activity-review-board");
   enter("activity", { ...review, tasks: [{ ...failed }] });
@@ -1167,6 +1173,7 @@ function verifyFiles() {
   assert.ok(contains("This path is no longer listed in Home."));
   act("file-receipt-locate", null);
   update({ files, receipt: { status: "conflict", file: saved.file } });
+  assert.ok(created("file-recovery") && contains("The existing file was not verified. On Board, choose Save as… to try again."));
   act("file-receipt-toggle", null);
   assert.ok(created("file-receipt-locate") && !created("file-digest"));
   assert.ok(contains("The existing file was not verified. Check its contents before using it."));

@@ -114,6 +114,7 @@ function verify({ file, source }: { file: string; source: string }) {
     const receipt = { status, file: local, bytes: 42, sha256: digest, reason: diagnostic };
     update({ files: [local], receipt });
     assert.ok(contains(message) && !contains("Check remote copy"));
+    assert.equal(contains("On Board, choose Save as…"), status === "conflict");
     assert.equal(contains("Verified · 42 bytes"), status === "saved");
     click("file-receipt-toggle");
     assert.equal(contains("file-digest"), status === "saved" || status === "recovered");
@@ -189,6 +190,7 @@ function verify({ file, source }: { file: string; source: string }) {
     click(confirm, { action: "save_remote", id: offer.id });
     update({ receipt: { status, reason: "Save access expired or denied", file: diagnostic, id: offer.id } });
     assert.ok(contains(message) && !contains("Export complete") && !contains("file-receipt-toggle"));
+    if (status === "conflict") assert.ok(contains("not verified") && contains("On Board, choose Save as…"));
     click(confirm);
   }
   update({ receipt: { status: "failed", reason: diagnostic } });

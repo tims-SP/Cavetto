@@ -121,6 +121,7 @@ function receiptValue(result?: SaveReceipt) {
 // A new attempt starts on Board, with no retained write grant.
 function recovery(result?: SaveReceipt) {
   if (result?.status === "cancelled") return "To try again, select the item on Board and choose Save as…";
+  if (result?.status === "conflict") return "The existing file was not verified. On Board, choose Save as… to try again.";
   if (result?.status !== "failed") return;
   return failureHelp(result.reason) ?? "Check your files first. To try again, select the article on Board and choose Save as…";
 }
