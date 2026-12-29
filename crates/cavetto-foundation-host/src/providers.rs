@@ -1455,6 +1455,16 @@ impl VideosState {
     }
 
     fn commit(&mut self, business: &Path, mut next: Self) -> Result<(), String> {
+        if next.current != self.current {
+            // Save the departing video's confirmed position atomically with
+            // the new selection. Removal must also remove its checkpoint.
+            if let Some((id, position)) = self
+                .playback_checkpoint()
+                .filter(|(id, _)| next.playlist.iter().any(|item| &item.id == id))
+            {
+                next.positions.insert(id, position);
+            }
+        }
         next.save(business)?;
         next.invalid_subtitles
             .retain(|id| next.subtitles.contains_key(id));

@@ -76,16 +76,25 @@ impl VideosState {
         self.playing = false;
     }
 
+    // The decoder may have acknowledged a paused seek or finished since
+    // the last host sample. A pending seek still has no usable position.
+    pub(super) fn playback_checkpoint(&self) -> Option<(String, f64)> {
+        let state = self.session.as_ref()?.player.status();
+        let position = state.checkpoint_position()?;
+        Some((
+            self.current.clone()?,
+            if state.finished { 0.0 } else { position },
+        ))
+    }
+
     /// Requires a still-authorized business directory. On revocation the
     /// owner calls stop instead, without writing to the retired sandbox.
     pub fn checkpoint_and_stop(&mut self, business: &Path) -> Result<(), String> {
-        let Some(session) = &self.session else {
+        if self.session.is_none() {
             return Ok(());
-        };
-        if let (Some(id), Some(position)) =
-            (&self.current, session.player.status().checkpoint_position())
-        {
-            self.positions.insert(id.clone(), position);
+        }
+        if let Some((id, position)) = self.playback_checkpoint() {
+            self.positions.insert(id, position);
         }
         self.stop();
         self.save(business)
