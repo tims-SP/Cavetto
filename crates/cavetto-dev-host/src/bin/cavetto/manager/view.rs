@@ -292,6 +292,17 @@ impl Tree {
             let card = self.card(parent);
             self.text(card, "Unverified listing", 14, DIM);
             self.listing(card, offer, library);
+            if !browser.eligible() {
+                self.text(
+                    parent,
+                    "This release is no longer an available update.",
+                    15,
+                    DIM,
+                );
+                let row = self.row(parent);
+                self.button(row, "Back", Action::Registry(Browse::Back), Tone::Normal);
+                return;
+            }
             self.text(parent, "Get the publisher’s public key from an independent source. Never choose a private signing key.", 15, DIM);
             if browser.has_key() {
                 self.text(

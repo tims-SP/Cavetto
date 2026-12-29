@@ -136,6 +136,16 @@ impl Browser {
         self.list()?.get(self.selected?)
     }
 
+    // Keep showing the original selection after an inventory refresh. Never
+    // reinterpret its index as another row or download a retired update.
+    pub fn eligible(&self) -> bool {
+        self.selected.is_some_and(|index| {
+            self.updates
+                .as_ref()
+                .is_none_or(|rows| rows.contains(&index))
+        })
+    }
+
     pub fn has_key(&self) -> bool {
         self.key.is_some()
     }
@@ -148,7 +158,7 @@ impl Browser {
         !self.busy()
             && match kind {
                 InstallationFile::RegistryAccess => self.selected.is_none(),
-                InstallationFile::PublisherKey => self.selected.is_some(),
+                InstallationFile::PublisherKey => self.eligible(),
                 InstallationFile::Package => false,
             }
     }
@@ -222,6 +232,7 @@ impl Browser {
                 self.selected = None;
             }
             Action::Download => {
+                ensure!(self.eligible(), "Select an available release.");
                 let entry = self.choice().context("Select a release.")?.clone();
                 let key = self
                     .key
@@ -258,8 +269,10 @@ impl Browser {
             }
             Reply::Download(download, key) => {
                 ensure!(
-                    self.choice()
-                        .is_some_and(|entry| entry.matches(&download.info))
+                    self.eligible()
+                        && self
+                            .choice()
+                            .is_some_and(|entry| entry.matches(&download.info))
                         && self.key.as_ref() == Some(&key),
                     "The selection changed. Download the release again."
                 );

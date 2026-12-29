@@ -499,11 +499,23 @@ fn updates_preserve_catalog_identity_and_never_reuse_a_key() -> Result<()> {
     assert_eq!(browser.page().next().unwrap().1.version, 3);
     browser.act(Action::Choose(4))?;
     browser.select(InstallationFile::PublisherKey, &key)?;
+    browser.act(Action::Download)?;
+    let download = fixture.request(&format!("/v1/apps/{APP}/3"))?;
     refreshed[0].status.highest = 5;
+    browser.set_updates(&refreshed, true)?;
+    respond(download, "application/octet-stream", &bytes)?;
+    let Err(error) = fixture.finish(&mut browser) else {
+        bail!("A retired update reached package review.")
+    };
+    assert!(error.to_string().contains("selection changed"));
+    assert!(!browser.busy());
     let rejected = browser.toggle_updates(&refreshed).unwrap_err();
     assert_eq!(rejected.to_string(), "Return to the catalog first.");
     assert_eq!(browser.choice().unwrap().version, 3);
     assert!(browser.has_key());
+    assert!(!browser.accepts(InstallationFile::PublisherKey));
+    assert!(browser.act(Action::Download).is_err());
+    assert!(!browser.busy());
     browser.act(Action::Back)?;
     assert!(!browser.has_key());
     assert_eq!(browser.start(), 0);
