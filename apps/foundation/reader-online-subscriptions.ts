@@ -266,8 +266,10 @@ export function mergeOnlineSubscriptions(
     return mergeReviewedSubscriptions(previous, input, retired, reviews);
   }
   const sources = new Map(previous?.sources.map(source => [source.sourceId, source]));
+  const conflicts: OnlineSubscriptionSource[] = [];
   const current = readOnlineSubscriptions(input, source => {
-    if (!isRecord(input) || input.available !== true) return;
+    conflicts.push(source);
+    if (!isFrame(input) || !input.available) return;
     const before = sources.get(source.sourceId);
     if (!before || before.url !== source.url || before.refresh !== "refreshing" || source.refresh !== "succeeded"
       || before.authorization !== "authorized" || source.authorization !== "authorized"
@@ -279,10 +281,10 @@ export function mergeOnlineSubscriptions(
   });
   if (!previous) return current;
   if (!isFrame(input) || input.sources.length !== current.sources.length) {
-    // A broken peer cannot grant access or supply content. A matching
-    // terminal failure still settles the request, independently of revocation.
+    // Even a row with conflicting articles can revoke access or reject
+    // its own request. No content or grant may cross a broken frame.
     const settledBeforeIdle = new Map(previous.settledBeforeIdle);
-    for (const source of current.sources) {
+    for (const source of current.sources.concat(conflicts)) {
       const before = sources.get(source.sourceId);
       if (before?.url !== source.url) continue;
       const ended = rejection(before, source);

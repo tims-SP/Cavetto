@@ -283,7 +283,16 @@ assert.equal(withdrawn.sources[0]?.authorization, "unauthorized");
 const legacyGap = (row: OnlineSubscriptionSource) =>
   mergeOnlineSubscriptions(live, {available: true, sources: [row, brokenPeer]}, retired);
 assert.equal(legacyGap(replacement).sources[0]?.authorization, "authorized", "a foreign URL cannot revoke a grant");
-for (const denied of [withdrawn, legacy(live, a), legacyGap(a)]) {
+const collision: OnlineSubscriptionSource = {...legacyRequest, authorization: "unauthorized", articles: invalid.articles};
+const conflictingDenial = legacy(live, collision);
+assert.equal(conflictingDenial.available, false);
+assert.deepEqual(contents(conflictingDenial), contents(live));
+for (const sources of [[collision, collision], [{...collision, url: replacement.url}]]) {
+  const ambiguous = mergeOnlineSubscriptions(live, {available: true, sources}, retired);
+  assert.equal(ambiguous.available, false);
+  assert.deepEqual(ambiguous.sources, live.sources, "revocation requires one matching registration");
+}
+for (const denied of [withdrawn, legacy(live, a), legacyGap(a), conflictingDenial]) {
   assert.equal(denied.sources[0]?.authorization, "unauthorized");
   const replay = legacy(denied, legacyRequest);
   const late = legacy(replay, success(legacyRequest, 2, "Revoked bytes"));
@@ -307,6 +316,14 @@ for (const refresh of ["failed", "cancelled"] as const) {
   const retry = active(legacyRequest, "retry-after-gap");
   const settled = legacy(legacy(replayed, retry), success(retry, 3, "New response"));
   assert.equal(settled.sources[0]?.articles[0]?.pages[0], "New response");
+  const rejected = legacy(live, {...collision, refresh});
+  assert.equal(rejected.available, false);
+  assert.equal(rejected.sources[0]?.authorization, "unauthorized");
+  assert.equal(rejected.sources[0]?.refresh, refresh);
+  assert.deepEqual(contents(rejected), contents(live));
+  const unrelated = legacy(live, {...collision, requestId: "other", refresh});
+  assert.equal(unrelated.sources[0]?.authorization, "unauthorized");
+  assert.equal(unrelated.sources[0]?.refresh, "refreshing");
   const revoked = legacyGap({...terminal, authorization: "unauthorized"});
   assert.equal(revoked.sources[0]?.authorization, "unauthorized");
   assert.equal(revoked.sources[0]?.refresh, refresh);
