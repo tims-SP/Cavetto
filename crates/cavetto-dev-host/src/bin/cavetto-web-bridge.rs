@@ -15,7 +15,7 @@ mod scroll;
 mod telemetry;
 
 use clap::Parser;
-use cavetto_runtime::protocol::{HostInputOutcome, HostInputRequest, InputAnchor, RecordingInputMode};
+use cavetto_runtime::protocol::{HostInputOutcome, HostInputRequest, RecordingInputMode};
 use cavetto_runtime::{
     CavettoRuntime, DebugTargetDescriptor, HostDriver, OperationStage,
     OperationTracker, SessionState, StageStatus,
@@ -601,20 +601,8 @@ impl HostDriver for WebProxyHostDriver {
                     b.width, b.height
                 ));
             }
-            let (ax, ay) = match req.anchor {
-                InputAnchor::Center => (b.x + b.width * 0.5, b.y + b.height * 0.5),
-                InputAnchor::TopLeft => (b.x + 1.0, b.y + 1.0),
-                InputAnchor::Top => (b.x + b.width * 0.5, b.y + 1.0),
-                InputAnchor::TopRight => (b.x + b.width - 1.0, b.y + 1.0),
-                InputAnchor::Left => (b.x + 1.0, b.y + b.height * 0.5),
-                InputAnchor::Right => (b.x + b.width - 1.0, b.y + b.height * 0.5),
-                InputAnchor::BottomLeft => (b.x + 1.0, b.y + b.height - 1.0),
-                InputAnchor::Bottom => (b.x + b.width * 0.5, b.y + b.height - 1.0),
-                InputAnchor::BottomRight => (b.x + b.width - 1.0, b.y + b.height - 1.0),
-            };
-            let [ox, oy] = req.offset.unwrap_or([0.0, 0.0]);
             geometry = json!({"node":nid, "bounds":b});
-            Some([ax + ox, ay + oy])
+            Some(req.anchored_point(b))
         } else {
             req.point
         };

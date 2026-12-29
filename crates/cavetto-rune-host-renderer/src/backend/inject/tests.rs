@@ -1,7 +1,7 @@
 //! Control-pipeline unit tests on a Rune Runtime. The painted Scene fields
 //! below are fixtures for admission checks, never native presentation evidence.
 use super::*;
-use cavetto_scene_mutation::contract::HostEvent;
+use cavetto_scene_mutation::contract::{BoundsRect, HostEvent};
 use cavetto_scene_mutation::ui_backend::{UiEventSink, UiHostState, UiInputRequest};
 use parking_lot::{Condvar, Mutex};
 use rune::{Env, Runtime};

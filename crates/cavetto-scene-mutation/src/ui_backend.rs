@@ -118,6 +118,28 @@ pub struct UiInputRequest {
     pub allow_ambiguous: bool,
 }
 
+impl UiInputRequest {
+    /// Resolve the requested offset from a positive painted rectangle.
+    /// Use the midpoint for edges narrower than two logical pixels.
+    pub fn anchored_point(&self, b: &BoundsRect) -> [f32; 2] {
+        use UiInputAnchor as Anchor;
+        let dx = 1_f32.min(b.width * 0.5);
+        let dy = 1_f32.min(b.height * 0.5);
+        let x = match self.anchor {
+            Anchor::Left | Anchor::TopLeft | Anchor::BottomLeft => dx,
+            Anchor::Right | Anchor::TopRight | Anchor::BottomRight => b.width - dx,
+            _ => b.width * 0.5,
+        };
+        let y = match self.anchor {
+            Anchor::Top | Anchor::TopLeft | Anchor::TopRight => dy,
+            Anchor::Bottom | Anchor::BottomLeft | Anchor::BottomRight => b.height - dy,
+            _ => b.height * 0.5,
+        };
+        let [ox, oy] = self.offset.unwrap_or_default();
+        [b.x + x + ox, b.y + y + oy]
+    }
+}
+
 pub struct UiDispatchResult {
     /// Private recording data: exact events sent to the JS sink, never an RPC receipt.
     pub delivered_events: Vec<crate::contract::HostEvent>,
@@ -670,6 +692,40 @@ impl UiBackendHost for NullUiBackend {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn named_points_keep_thin_controls_in_bounds_before_applying_offsets() {
+        let mut req: UiInputRequest = serde_json::from_value(json!({"action":"click"})).unwrap();
+        let mut rect = BoundsRect {
+            x: 12.,
+            y: 8.,
+            width: 0.5,
+            height: 1.,
+            coordinate_space: "window-logical".into(),
+            scale_factor: Some(2.),
+        };
+        use UiInputAnchor::*;
+        for anchor in [
+            TopLeft,
+            Top,
+            TopRight,
+            Left,
+            Center,
+            Right,
+            BottomLeft,
+            Bottom,
+            BottomRight,
+        ] {
+            req.anchor = anchor;
+            assert_eq!(req.anchored_point(&rect), [12.25, 8.5]);
+        }
+        rect.width = 10.;
+        rect.height = 16.;
+        req.offset = Some([-2., 0.5]);
+        assert_eq!(req.anchored_point(&rect), [19., 23.5]);
+        req.anchor = TopLeft;
+        assert_eq!(req.anchored_point(&rect), [11., 9.5]);
+    }
 
     #[test]
     fn collapsed_layout_is_current_and_observable_but_not_actionable() {

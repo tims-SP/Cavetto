@@ -3,10 +3,8 @@
 //! at an exact revision, never as authority from a physical user gesture.
 use super::{RuneView, UiInputJob};
 use crate::{input, node_key, renderer};
-use cavetto_scene_mutation::contract::{extract_public_id, BoundsRect, NodeCategory};
-use cavetto_scene_mutation::ui_backend::{
-    UiDispatchResult, UiInputAnchor as Anchor, UiInputPermit,
-};
+use cavetto_scene_mutation::contract::{extract_public_id, NodeCategory};
+use cavetto_scene_mutation::ui_backend::{UiDispatchResult, UiInputPermit};
 use cavetto_scene_mutation::Scene;
 use rune::{Key, KeyEvent, Mods, Pick, Tx};
 use serde_json::Value;
@@ -67,22 +65,6 @@ impl FocusChange {
     }
 }
 
-fn point(b: &BoundsRect, anchor: Anchor) -> [f32; 2] {
-    let dx = 1_f32.min(b.width * 0.5);
-    let dy = 1_f32.min(b.height * 0.5);
-    let x = match anchor {
-        Anchor::Left | Anchor::TopLeft | Anchor::BottomLeft => dx,
-        Anchor::Right | Anchor::TopRight | Anchor::BottomRight => b.width - dx,
-        _ => b.width * 0.5,
-    };
-    let y = match anchor {
-        Anchor::Top | Anchor::TopLeft | Anchor::TopRight => dy,
-        Anchor::Bottom | Anchor::BottomLeft | Anchor::BottomRight => b.height - dy,
-        _ => b.height * 0.5,
-    };
-    [b.x + x, b.y + y]
-}
-
 fn key_target(view: &RuneView, id: u64) -> Result<(), String> {
     match view.inputs.focused {
         Some(f) if view.scene.input_path(f, id) => Ok(()),
@@ -120,9 +102,7 @@ fn locate(view: &RuneView, job: &UiInputJob) -> Result<(Option<[f32; 2]>, Option
             .get(&node.id)
             .filter(|b| b.width > 0. && b.height > 0.)
             .ok_or_else(|| format!("ELEMENT_NOT_LAID_OUT: id='{name}'"))?;
-        let [x, y] = point(bounds, req.anchor);
-        let [dx, dy] = req.offset.unwrap_or_default();
-        Some([x + dx, y + dy])
+        Some(req.anchored_point(bounds))
     } else {
         req.point
     };
