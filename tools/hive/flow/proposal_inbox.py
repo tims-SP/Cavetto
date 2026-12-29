@@ -7,7 +7,7 @@ import re
 from graph import I, Halt, label
 from agents import N, digest, git
 from investigate import CONTRACT
-from ledger import DB, catalog, check_links, implementation_workload, snapshot
+from ledger import DB, catalog, check_links, implementation_workload, snapshot, valid_time
 from proposals import CASES, SCOPES, description, plan, prompt, read_source, validate
 from rechecks import details
 from station import Registry
@@ -193,6 +193,48 @@ def receipt_progress(items):
                 preview={task:changes[task] for task in complete if task in changes})
 
 
+def receipt_timing(c, name, items):
+    """Observe a whole verified batch, including any waits and retries before its last reply."""
+    if not items or any(item['develop'] is None for item in items):
+        return None
+    owners = {name + ':' + item['case']: item['task'] for item in items}
+    registered, = c.execute('SELECT created FROM flow_plan WHERE name=?', (name,)).fetchone()
+    if not valid_time(registered) or registered < 0:
+        return None
+    first = None
+    last = registered
+    claims, finished, ready = {}, set(), {}
+    sql = """SELECT e.id, e.at, e.state, e.attempt, j.attempt
+             FROM event e JOIN flow_node n USING(id) JOIN job j USING(id)
+             WHERE n.run=? ORDER BY e.rowid"""
+    for key, at, state, attempt, final in c.execute(sql, (name,)):
+        # Only use clocks in queue order. A pause can return an attempt to
+        # ready and reuse its number. A terminal reply needs a matching lease.
+        if key not in owners or key in finished or not valid_time(at) or at < last:
+            return None
+        last = at
+        if state == 'running':
+            if key in claims or type(attempt) is not int or attempt < 1:
+                return None
+            if first is None:
+                first = at
+            claims[key] = attempt
+        else:
+            claimed = claims.pop(key, None)
+            if state == 'done':
+                if claimed is None or claimed != attempt or attempt != final:
+                    return None
+                finished.add(key)
+                ready[owners[key]] = at
+    if finished != owners.keys():
+        return None
+    elapsed = last - registered
+    return dict(registered_to_first_claim_seconds=round(first - registered, 3),
+                first_claim_to_last_reply_seconds=round(last - first, 3),
+                elapsed_seconds=round(elapsed, 3),
+                ready_before_end_seconds={task:round(last - ready[task], 3) for task in sorted(ready)})
+
+
 def preview(proposal, source, changes):
     """Show the net effect of all ordered edits, preserving line endings in JSON."""
     files = []
@@ -276,7 +318,10 @@ def _inspect(c, name, case, root, detail):
     if case and label(case) not in pairs:
         raise Halt('unknown proposal case')
     if batch.mode == 'develop':
-        return implementation(batch, run, pairs, blocked, current, case, detail)
+        report = implementation(batch, run, pairs, blocked, current, case, detail)
+        if active and case is None:
+            report['timing'] = receipt_timing(c, name, report['items'])
+        return report
     field = Registry.registered(c, batch.observation)
     require((field.mode, field.revision, field.base) == ('test', batch.revision, batch.base))
     if active:

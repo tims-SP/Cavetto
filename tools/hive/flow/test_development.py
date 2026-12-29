@@ -858,6 +858,45 @@ CALLERS = {'list': (*SOURCES,)}
         self.assertEqual(receipt_progress(rows), dict(received=6, complete_tasks=['A','B','C'], missing={},
                          preview={'A':['open','search'], 'B':['image']}))
 
+    def test_receipt_window_uses_the_last_group_of_each_task_and_one_batch_clock(self):
+        import sqlite3
+        from proposal_inbox import receipt_timing
+        connection = sqlite3.connect(':memory:')
+        self.addCleanup(connection.close)
+        connection.executescript("""
+            CREATE TABLE flow_plan(name, created);
+            CREATE TABLE flow_node(id, run);
+            CREATE TABLE job(id, attempt);
+            CREATE TABLE event(id, at, state, attempt);
+            INSERT INTO flow_plan VALUES ('work', 100);
+            INSERT INTO flow_node VALUES ('work:a','work'),('work:b','work'),('work:c','work'),('other:a','other');
+            INSERT INTO job VALUES ('work:a',1),('work:b',1),('work:c',2),('other:a',1);
+            INSERT INTO event VALUES ('other:a',0,'running',1),('work:a',104,'ready',0),
+                ('work:a',110,'running',1),('work:b',110,'running',1),('work:c',111,'running',1),
+                ('work:a',113,'done',1),('work:b',115,'ready',1),('work:c',116,'ready',1),
+                ('work:c',116,'running',2),('work:b',117,'running',1),('work:b',124,'done',1),
+                ('work:c',130,'done',2),('other:a',500,'done',1);
+        """)
+        items = [dict(case='c',task='B',develop='blocked'), dict(case='b',task='A',develop='covered'),
+                 dict(case='a',task='A',develop='implement')]
+
+        def timing():
+            return receipt_timing(connection, 'work', items)
+
+        self.assertEqual(timing(), dict(registered_to_first_claim_seconds=10,
+                                        first_claim_to_last_reply_seconds=20, elapsed_seconds=30,
+                                        ready_before_end_seconds={'A':6, 'B':0}))
+        items[0]['develop'] = None
+        self.assertIsNone(timing())
+        items[0]['develop'] = 'blocked'
+        for damage in ("UPDATE event SET at=123 WHERE at=130", "UPDATE event SET at='bad' WHERE at=110",
+                       "DELETE FROM event WHERE at=117", "UPDATE job SET attempt=1 WHERE id='work:c'",
+                       "DELETE FROM event WHERE at=124", "INSERT INTO event VALUES ('work:a',140,'done',1)"):
+            with self.subTest(damage=damage):
+                connection.execute(damage)
+                self.assertIsNone(timing())
+                connection.rollback()
+
     def test_real_queue_round_trip_reuses_one_preflight_and_never_executes_an_edit(self):
         self.groups[:] = [('A','list','列表',('app/list.ts',)), ('A','late','其他',('app/current.ts',))]
         self.batch = dev.plan('mixed',self.rev,['A'])
@@ -894,6 +933,8 @@ CALLERS = {'list': (*SOURCES,)}
         self.assertEqual(self.inspect('late')['workload'], dict(groups=1, tasks=1, by_task={
             'A':dict(groups=1, next_counts={'blocked':1})}))
         self.assertEqual(public['receipts'], dict(received=1, complete_tasks=[], missing={'A':['late']}, preview={}))
+        self.assertIsNone(public['timing'])
+        self.assertNotIn('timing', self.inspect('list'))
         self.assertNotIn('receipts', self.inspect('list'))
         self.assertNotIn('untrusted_drafts',self.inspect('late')['items'][0])
         self.assertNotIn('private',json.dumps(public))
@@ -930,6 +971,7 @@ CALLERS = {'list': (*SOURCES,)}
         source.write_bytes(b'changed')
         self.assertEqual(self.inspect()['next_counts'],{'inactive':2})
         self.assertIsNone(self.inspect()['workload'])
+        self.assertNotIn('timing', self.inspect())
         self.assertNotIn('receipts', self.inspect())
         with self.assertRaises(Halt):
             self.inspect('list')
