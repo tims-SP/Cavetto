@@ -1,6 +1,7 @@
 import { type Element, For, Show } from "solid-js";
 import { resolveTheme, scales } from "../tokens.js";
 import { Button } from "./base.jsx";
+import { liveChoice } from "./control";
 
 interface DismissProps {
   theme?: string | undefined;
@@ -193,24 +194,26 @@ export function DropdownMenu(props: DropdownMenuProps) {
       >
         <column gap={4} padding={6}>
           <For each={items()} keyed={item => item.id ?? item}>
-            {item => (
-              <Button
+            {item => {
+              const current = liveChoice(item);
+              function select() {
+                const option = current();
+                if (!option || option.disabled) return;
+                option.onSelect?.();
+                props.onOpenChange?.(false);
+              }
+              return <Button
                 id={item().id}
                 role={props.role === "listbox" ? "option" : "menuitem"}
                 label={item().label}
                 disabled={!!item().disabled}
                 variant="ghost"
                 theme={props.theme}
-                onClick={() => {
-                  const current = item();
-                  if (current.disabled) return;
-                  current.onSelect?.();
-                  props.onOpenChange?.(false);
-                }}
+                onClick={select}
               >
                 {item().label}
-              </Button>
-            )}
+              </Button>;
+            }}
           </For>
           {props.children}
         </column>

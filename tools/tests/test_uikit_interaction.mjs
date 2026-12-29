@@ -523,6 +523,37 @@ for (const options of [{}, { disabled: true }, { loading: true }, { onContextMen
     assert.equal(actions.at(-1), "click");
   }
 }
+for (const component of ["DropdownMenu", "ContextMenu"]) {
+  const calls = [];
+  const item = { id: "pick", label: "Pick", onSelect: () => calls.push("pick") };
+  const view = render(component, {
+    id: "menu", open: true, items: [item],
+    onOpenChange(open) { calls.push(open); view.queueUpdate({ open }); },
+  });
+  doubleClick(view, "pick");
+  assert.deepEqual(calls, ["pick", false], component);
+  assert.equal(view.node("menu"), undefined);
+  // A controlled owner can reopen the menu and ignore subsequent close requests.
+  view.update({ open: true, onOpenChange: open => calls.push(open) });
+  view.click("pick");
+  assert.deepEqual(calls, ["pick", false, "pick", false]);
+  doubleClick(view, "pick");
+  assert.deepEqual(calls.slice(4), ["pick", false, "pick", false]);
+}
+for (const change of ["remove", "disable", "replace"]) {
+  const calls = [];
+  const item = {
+    id: "pick", label: "Pick",
+    onSelect() {
+      calls.push("pick");
+      const next = { ...item, disabled: change === "disable", onSelect: () => calls.push("new") };
+      view.queueUpdate({ items: change === "remove" ? [] : [next] });
+    },
+  };
+  const view = render("DropdownMenu", { open: true, items: [item], onOpenChange: open => calls.push(open) });
+  doubleClick(view, "pick");
+  assert.deepEqual(calls, change === "replace" ? ["pick", false, "new", false] : ["pick", false], change);
+}
 console.log("UI_KIT_CONTEXT_MENU_OK");
 
 for (const [component, padding] of [["Tooltip", 6], ["Popover", 12], ["HoverCard", 12]]) {
