@@ -227,6 +227,28 @@ test("Home keeps a reset across status and skin updates but drops it after leavi
   home.idle();
 });
 
+test("Home keeps editing the selected widget after an unconfirmed layout save", async t => {
+  const home = await open(t, "home");
+  const files = { id: 1, provider: "Files", contract: 1, size: "Standard", hidden: false };
+  const news = { ...files, id: 5, provider: "News" };
+  const layout = { primary: true, next_id: 6, visit: "7", placements: [files, news] };
+  home.publish(layout);
+  home.press("home-edit");
+  home.press("home-next");
+  home.press("home-reset");
+  const old = home.node("home-reset-confirm").id;
+  home.press("home-reset-confirm", { action: "home_reset" });
+  home.publish({ ...layout, status: "Could not confirm layout save." });
+  assert.equal(home.node("home-reset-confirm"), null);
+  home.press("home-reset-confirm", null, old);
+  home.press("home-resize", { action: "home_edit", edit: "resize", id: 5 });
+  home.press("home-reset");
+  home.press("home-reset-confirm", { action: "home_reset" });
+  home.publish({ ...layout, next_id: 3, placements: [files, { ...news, id: 2 }] });
+  home.press("home-resize", { action: "home_edit", edit: "resize", id: 1 });
+  home.idle();
+});
+
 test("Home restores the canvas and recent apps without reopening an unconfirmed reset", async t => {
   const home = await open(t, "home");
   const layout = { primary: true, next_id: 2, recent: ["books"], placements: [

@@ -154,7 +154,7 @@ function checkState(props: CheckProps) {
   const current = liveChoice(checked);
   function change(event: unknown, requested?: boolean) {
     const value = current(event);
-    if (value === undefined || disabled()) return;
+    if (value === undefined || disabled() || requested === value) return;
     const next = requested ?? !value;
     if (props.checked === undefined) setLocal(next);
     props.onCheckedChange?.(next);
@@ -447,10 +447,17 @@ export function NativeSelect(props: RadioGroupProps) {
 
 /** UI Kit primitive for the `InputOTP` component. */
 export function InputOTP(props: InputOTPProps) {
+  const limit = () => Math.max(0, Math.trunc(props.maxLength ?? 6));
+  const placeholder = createMemo(() => {
+    if (props.placeholder) return props.placeholder;
+    // Bound only the generated hint, never the caller's code length.
+    const length = limit();
+    return length <= 64 ? "0".repeat(length) : "";
+  });
   return (
     <Input
       id={props.id}
-      name={props.name}
+      name={props.name || placeholder() || "One-time code"}
       description={props.description}
       theme={props.theme}
       disabled={props.disabled}
@@ -460,11 +467,8 @@ export function InputOTP(props: InputOTPProps) {
       onFocus={props.onFocus}
       onBlur={props.onBlur}
       value={props.value}
-      placeholder={props.placeholder || "000000"}
-      onInput={(v: string) => {
-        const limit = Math.max(0, props.maxLength ?? 6);
-        props.onChange?.(Array.from(String(v)).slice(0, limit).join(""));
-      }}
+      placeholder={placeholder()}
+      onInput={(v: string) => props.onChange?.(Array.from(v).slice(0, limit()).join(""))}
     />
   );
 }

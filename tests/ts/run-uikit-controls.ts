@@ -24,6 +24,22 @@ for (const control of ["Checkbox", "Switch", "Toggle", "Button"]) {
   });
 }
 
+for (const component of ["Checkbox", "Switch"]) {
+  test(component + " ignores a checked value already applied earlier in the batch", () => {
+    const changes: boolean[] = [];
+    const view = render(component, {
+      id: "flag", checked: false, onCheckedChange: (checked: boolean) => changes.push(checked),
+    });
+    view.queueUpdate({ checked: true });
+    view.dispatch("flag", "change", { checked: true });
+    assert.deepEqual(changes, []);
+    view.dispatch("flag", "change", { checked: false });
+    assert.equal(view.node("flag").attrs.checked, true);
+    view.click("flag");
+    assert.deepEqual(changes, [false, false]);
+  });
+}
+
 test("Select uses the current label once for an unnamed trigger", () => {
   const view = render("Select", {
     id: "pick", name: "", options: ["First", "Second"], placeholder: "Choose a row",
@@ -184,6 +200,30 @@ test("InputOTP applies the current code point limit without owning the displayed
   assert.equal(otp.node("otp").attrs.value, "A");
   otp.update({ value: "B" });
   assert.equal(otp.node("otp").attrs.value, "B");
+});
+
+test("InputOTP updates its hint with the same limit used for pasted code points", () => {
+  const changes: string[] = [];
+  const view = render("InputOTP", { id: "code", onChange: (value: string) => changes.push(value) });
+  const input = view.node("code");
+  assert.equal(input.attrs.placeholder, "000000");
+  view.update({ maxLength: 4 });
+  assert.equal(input.attrs.placeholder, "0000");
+  view.dispatch("code", "input", { value: "A😀BCD" });
+  view.update({ maxLength: 2.5, placeholder: "PIN", name: "Device code" });
+  assert.equal(input.attrs.placeholder, "PIN");
+  assert.equal(input.attrs.name, "Device code");
+  view.update({ placeholder: undefined });
+  assert.equal(input.attrs.placeholder, "00");
+  view.dispatch("code", "input", { value: "😀AB" });
+  for (const maxLength of [0, -1, Number.MAX_SAFE_INTEGER]) {
+    view.update({ maxLength, name: undefined });
+    assert.equal(input.attrs.placeholder, "");
+    assert.equal(input.attrs.name, "One-time code");
+    view.dispatch("code", "input", { value: "1234567" });
+  }
+  assert.deepEqual(changes, ["A😀BC", "😀A", "", "", "1234567"]);
+  assert.equal(input.attrs.value, "");
 });
 
 test("InputOTP exposes the input's focus, disabled state and accessible metadata", () => {

@@ -225,7 +225,9 @@ for (const component of ["Checkbox", "Switch"]) {
   assert.deepEqual(changes, [true, false], component);
   assert.equal(flag.attrs.checked, false);
   view.dispatch("flag", "change", { checked: true });
+  view.dispatch("flag", "change", { checked: true });
   assert.equal(flag.attrs.checked, true);
+  assert.deepEqual(changes, [true, false, true]);
   view.update({ disabled: true });
   view.dispatch("flag", "change", { checked: false });
   view.click("flag");
@@ -614,6 +616,11 @@ console.log("UI_KIT_CHOICE_BATCH_OK");
   assert(rows().every(row => row.attrs.tabIndex === -1), "command results leave Tab navigation to the search field");
   assert.deepEqual(selected(), [first.id]);
   assert.equal(input.attrs.name, "Search commands");
+  view.update({ placeholder: "  " });
+  assert.equal(input.attrs.name, "Search commands");
+  view.update({ placeholder: "Find a command" });
+  assert.equal(input.attrs.name, "Find a command");
+  view.update({ placeholder: undefined });
   assert.equal(input.attrs.description, "Alpha, 1 of 3");
   for (const [row, description] of [[second, "Alpha, 2 of 3"], [beta, "Beta, 3 of 3"], [first, "Alpha, 1 of 3"]]) {
     key("down");

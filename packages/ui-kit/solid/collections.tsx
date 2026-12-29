@@ -327,7 +327,7 @@ export function Command(props: CommandProps) {
   }
   return (
     <column id={id()} gap={6} borderColor={themes.dark.border} borderWidth={1} radius={8} padding={8}>
-      <input id={`${id()}-input`} role="textbox" name={props.placeholder || "Search commands"}
+      <input id={`${id()}-input`} role="textbox" name={props.placeholder?.trim() ? props.placeholder : "Search commands"}
         description={activeDescription()}
         data-command-input={true} autoFocus={props.autoFocus}
         value={search()} placeholder={props.placeholder || "Type a command..."}

@@ -214,7 +214,7 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, send) => {
               <Action id="home-reset-cancel" compact onClick={() => setPendingReset(false)}>Cancel</Action>
               <Action id="home-reset-confirm" compact danger onClick={() => {
                 if (!pendingReset()) return;
-                setSelection(undefined);
+                // A failed save republishes the same layout. Let the returned IDs decide selection.
                 request("home_reset");
               }}>Restore default widgets</Action>
             </Show>
