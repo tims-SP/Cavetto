@@ -56,13 +56,14 @@ async function installedApp(page, policy = "granted", writeBusiness) {
 // Exercise the disposable iframe's callbacks with generated Rune bindings
 // represented by one drawable scene. The parent stays open throughout.
 async function trialView(initializing, {
-  rejectBatch, scene = {type:"text", text:"visible"}, plainTextRuns,
+  rejectBatch, scene = {type:"text", text:"visible"}, plainTextRuns, animation,
   root = {instanceId:"scene:1:rev:2", bounds:{x:1, y:1, width:8, height:8}},
 } = {}) {
   const window = new EventTarget();
   const frameElement = {getBoundingClientRect:() => ({left:0, top:0})};
   const context = vm.createContext({
-    window, frameElement, innerWidth:64, innerHeight:64, requestAnimationFrame:queueMicrotask,
+    window, frameElement, innerWidth:64, innerHeight:64,
+    requestAnimationFrame:animation?.request ?? queueMicrotask, cancelAnimationFrame:animation?.cancel,
     addEventListener:window.addEventListener.bind(window), removeEventListener:window.removeEventListener.bind(window),
     document:{body:{style:{}}, visibilityState:"visible", querySelector:() => ({})},
     parent:{document:{elementFromPoint:() => frameElement}},
@@ -75,7 +76,7 @@ async function trialView(initializing, {
       return JSON.stringify({ok:revision !== rejectBatch, nodeCount:1, sceneRevision:revision});
     },
     cavetto_web_snapshot:tree => JSON.stringify({
-      frameSeq:tree ? 1 : 0, generation:42, sceneRevision:revision,
+      frameSeq:tree ? animation?.seq ?? 1 : 0, generation:42, sceneRevision:revision,
       sceneSnapshot:scene, gcp:{root}, plainTextRuns,
     }),
   };
@@ -164,6 +165,40 @@ export function siteWorkerTests() {
       await setImmediate();
       view.window.dispatchEvent(new Event("pagehide"));
       assert.equal(await proof, painted ? "accepted" : "rejected");
+    }
+  });
+
+  test("trial checks the latest draw even when Rune advances before every animation callback", async () => {
+    for (const phase of ["draw", "abort", "empty", "replaced"]) {
+      const pending = new Map();
+      let next = 0;
+      const animation = {seq:1,
+        request(fn) { const id = next++; pending.set(id, fn); return id; },
+        cancel(id) { pending.delete(id); },
+      };
+      const view = await trialView(undefined, {animation});
+      const trial = new AbortController();
+      const proof = view.paint(undefined, trial.signal).catch(() => "rejected");
+      await setImmediate();
+      view.window.__cavettoWebHostOnFrame(1n, 2n, true);
+      assert.equal(pending.size, 1);
+      const tick = [...pending.keys()];
+      if (phase === "abort") trial.abort();
+      else {
+        animation.seq = 2;
+        view.window.__cavettoWebHostOnFrame(2n, phase === "replaced" ? 3n : 2n, phase !== "empty");
+      }
+      await setImmediate();
+      if (phase !== "draw") assert.equal(pending.size, 0);
+      for (const id of tick) {
+        const check = pending.get(id);
+        pending.delete(id);
+        check?.();
+      }
+      await setImmediate();
+      view.window.dispatchEvent(new Event("pagehide"));
+      assert.equal(await proof, phase === "draw" ? 2 : "rejected");
+      assert.equal(pending.size, 0);
     }
   });
 

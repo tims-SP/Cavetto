@@ -93,6 +93,11 @@ function interactive(session, revision) {
 
 function paint(module, epoch, batches, revision, session, signal) {
   let fail, settled = false;
+  let frameCheck;
+  function cancelCheck() {
+    if (frameCheck !== undefined) cancelAnimationFrame(frameCheck);
+    frameCheck = undefined;
+  }
   return new Promise((resolve, reject) => {
     fail = () => {
       settled = true;
@@ -105,6 +110,7 @@ function paint(module, epoch, batches, revision, session, signal) {
     draw(resolve).catch(reject);
   }).finally(() => {
     settled = true;
+    cancelCheck();
     signal?.removeEventListener("abort", fail);
     removeEventListener("runepanic", fail);
     removeEventListener("pagehide", fail);
@@ -131,16 +137,20 @@ function paint(module, epoch, batches, revision, session, signal) {
     let lastFrame = 0;
     window.__cavettoWebHostOnEvents = (_, input) => input.free();
     window.__cavettoWebHostOnFrame = (seq, rev, hasBounds) => {
-      if (Number(seq) <= lastFrame) return;
+      if (settled || Number(seq) <= lastFrame) return;
       lastFrame = Number(seq);
-      if (!hasBounds || Number(rev) !== revision) return;
-      requestAnimationFrame(() => {
+      if (!hasBounds || Number(rev) !== revision) return cancelCheck();
+      // Rune can draw again before this callback on every animation tick.
+      // Check the newest matching frame without postponing the check.
+      if (frameCheck !== undefined) return;
+      frameCheck = requestAnimationFrame(() => {
+        frameCheck = undefined;
         if (settled) return;
         try {
           if (!frameElement || document.visibilityState !== "visible") return fail();
           const snap = JSON.parse(cavetto_web_snapshot(true));
           if (snap.generation !== epoch || snap.sceneRevision !== revision ||
-              snap.frameSeq !== Number(seq) || !document.querySelector("canvas[data-rune-canvas]")) return;
+              snap.frameSeq !== lastFrame || !document.querySelector("canvas[data-rune-canvas]")) return;
           const runs = new Set(snap.plainTextRuns);
           if (visible(snap.sceneSnapshot, snap.gcp?.root, frameElement.getBoundingClientRect(), inputs, runs)) {
             if (session && !session.signal.aborted) interactive(session, revision);
