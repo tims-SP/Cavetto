@@ -124,6 +124,29 @@ export function coordinatorTests() {
     page.fire("pagehide");
   });
 
+  for (const workspace of [false, true]) {
+    test(`an expired init closes the ${workspace ? "workspace" : "VM"} before publishing a ready frame`, async () => {
+      let now = 100;
+      const page = await open(undefined, {now:() => now});
+      const resources = workspace ? {open:async () => ({feed:true})} : undefined;
+      const host = new page.Coordinator(() => { now += workspace ? 30000 : 25; }, null, resources);
+      const output = [], errors = [];
+      host.onmessage = ({data}) => output.push(data.type);
+      host.onerror = error => errors.push(error.message);
+      host.postMessage({type:"init", candidate:{}, expiresAt:workspace ? undefined : 125});
+      await setImmediate();
+      assert.deepEqual(output, []);
+      assert.equal(errors.length, 1);
+      assert.match(errors[0], /deadline|timed out|expired/);
+      if (workspace) assert.equal(page.count("close"), 1);
+      else assert.ok(host.mailboxUsage.peakBytes > 0);
+      assert.equal(host.mailboxUsage.reservedBytes, 0);
+      if (workspace) await host.closeWorkspace();
+      assert.equal(page.count("close"), workspace ? 1 : 0);
+      page.fire("pagehide");
+    });
+  }
+
   test("a shorter command deadline also bounds validation before committing a reload", async () => {
     let now = 100;
     const page = await open(undefined, {now:() => now});

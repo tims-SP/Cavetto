@@ -430,8 +430,8 @@ export class SpiderMonkeyWorker {
         this.#validate(next.initial.batches, true);
         // Activation commits the project ticket. A successful acknowledgement
         // must still install that generation if preparation time has elapsed.
-        if (type === "hot_reload" && performance.now() >= expires) {
-          throw Error("Application reload preparation timed out");
+        if (performance.now() >= expires) {
+          throw Error(type === "init" ? "Application initialization timed out" : "Application reload preparation timed out");
         }
         await next.activate?.();
         if (this.#closing) throw Error("Workspace retired");
