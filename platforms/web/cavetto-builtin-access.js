@@ -346,10 +346,11 @@ export class BoardEditing {
   }
   cancel() {this.review=this.changeRequest=undefined;}
   retire() {this.offer=undefined;}
+  revokeFailed(binding) {return this.paused && Boolean(binding && binding === this.rule?.binding);}
   projection(invoker = this.review?.invoker) {
     const binding=this.binding();
     const granted=Boolean(binding && binding === this.rule?.binding);
-    const revokeFailed=this.paused && granted;
+    const revokeFailed=this.revokeFailed(binding);
     return {capability:"board_edit",version:1,caller:"staging-board",provider:"staging-board",
       available:this.ready && Boolean(binding) && !revokeFailed,
       allowed:this.ready && granted && !this.paused, revokeFailed,
@@ -357,13 +358,14 @@ export class BoardEditing {
         this.review.binding === binding && same(this.review.raw,this.raw))};
   }
   async change(operation, invoker) {
-    const binding=this.binding();
-    if (!binding || !this.apps(invoker) || !["allow","confirm","revoke"].includes(operation)) throw Error("Editing access is unavailable");
+    const binding=this.binding(), revoke=operation === "revoke";
+    // A stale grant request must not supersede the retry that is retiring this grant.
+    const permitted=()=>revoke || !this.revokeFailed(binding);
+    if (!binding || !this.apps(invoker) || !["allow","confirm","revoke"].includes(operation) || !permitted()) throw Error("Editing access is unavailable");
     const review=this.review, request={};
     this.review=undefined;
     this.changeRequest=request;
-    const scope=()=>this.changeRequest === request && this.apps(invoker) && this.binding() === binding;
-    const revoke=operation === "revoke";
+    const scope=()=>this.changeRequest === request && this.apps(invoker) && this.binding() === binding && permitted();
     if (revoke) {this.retire();this.paused=true;}
     await this.refresh();
     if (!this.ready || !scope()) throw Error("Editing access is unavailable");

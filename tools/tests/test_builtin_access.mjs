@@ -313,6 +313,10 @@ test("Board revoke failure pauses this session until the saved grant is explicit
    assert.deepEqual(previous,rule);
    assert.equal(guard(),true);
    if (++writes===1) throw Error("storage unavailable");
+   if (writes===2) {
+    await assert.rejects(model.change("allow",invoker),/unavailable/);
+    assert.ok(guard(),"a stale request cannot cancel the pending revoke");
+   }
    rule=structuredClone(next);
   },
  };
@@ -322,6 +326,13 @@ test("Board revoke failure pauses this session until the saved grant is explicit
  const first=model.payload();
  assert.ok(first.grant);
  await assert.rejects(model.change("revoke",invoker),/storage unavailable/);
+ for (const action of ["allow","confirm"]) {
+  await assert.rejects(model.change(action,invoker),/unavailable|expired/);
+  assert.equal(model.projection().confirming,false);
+  assert.equal(model.projection().revokeFailed,true);
+  assert.equal(writes,1);
+  assert.equal(model.payload(),undefined);
+ }
  for(const refresh of [false,true]){
   if(refresh) await model.refresh();
   const link=model.projection();
