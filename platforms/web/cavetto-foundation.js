@@ -3269,7 +3269,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       return vms[6].fitsMailbox({message:stateMessage(state)}) ? state : null;
     }
     // Name-only candidates get their own scan allowance and cannot displace importable files.
-    return (epubs.length ? project([...supported, ...epubs].sort()) : null) ?? project(supported);
+    const full = (epubs.length ? project([...supported, ...epubs].sort()) : null) ?? project(supported);
+    return !full && projections && supported.length ? project([]) : full;
   }
   async function previousBooks() {
     try {
@@ -3283,13 +3284,24 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   }
   let offeredBooks, recoveryError = "";
   let excerptKeys = [];
+  const fitsBooks = state => vms[6].fitsMailbox({message:stateMessage(state)});
+  function oversizedBookView(shelf) {
+    // A presentation limit is not evidence of a damaged index. Keep the
+    // shelf navigable when a single open publication does not fit.
+    const status = "This view is too large to display. Your saved library is unchanged.";
+    const list = {shelf, status};
+    if (fitsBooks(list)) return list;
+    const notice = {shelf:[], status};
+    if (fitsBooks(notice)) return notice;
+    throw Error("Books mailbox cannot receive a status message");
+  }
   async function bookStatePayload() {
     epubOffers = new Map();
     if (!unavailable.has(indexes.books)) {
       const payload = await checkedBooks(books, shelfProjections);
       if (payload) {
         const previousKeys = excerptKeys, nextKeys = [];
-        payload.excerpts = await Promise.all(payload.excerpts.map(async (excerpt, index) => {
+        const excerpts = await Promise.all(payload.excerpts.map(async (excerpt, index) => {
           const {title, chapter, passage, revision, text} = excerpt;
           const cached = previousKeys[index];
           if (cached && cached.title === title && cached.chapter === chapter &&
@@ -3302,34 +3314,26 @@ export async function foundation(boot, open, wake, validate, resources, localFil
           return {...excerpt, key};
         }));
         if (excerptKeys === previousKeys) excerptKeys = nextKeys;
-        const state = {...payload, status:bookNotice ?? payload.status, epubImportBusy:Boolean(epubImport),
+        const state = {...payload, excerpts, status:bookNotice ?? payload.status, epubImportBusy:Boolean(epubImport),
           canCollect:builtinAccess?.allowed("books_collect") === true,
           ...(builtinAccess ? {sharingSetup:{sharing:builtinAccess.allowed("books_collect") ? "allowed" : "review", status:"Review Books to Board in Apps. Only selected excerpts are shared."}} : {})};
-        // Keep optional metadata outside the shelf's admission budget.
+        // Try one complete projection before sizing individual additions.
+        // Each mailbox check serializes the entire message, even for a keystroke.
+        const current = state.current;
         const starts = books.shelf.find(item => item.id === books.current)?.chapters?.map(pair => pair[0]);
-        if (starts && state.current && vms[6].fitsMailbox({message:stateMessage({
-          ...state, current:{...state.current, chapterStarts:starts},
-        })})) state.current.chapterStarts = starts;
         // Re-read even after an interrupted publication or a transient read failure.
         // Only the app interprets the opaque document.
         const value = await library.read("books.view.json", undefined, 4096).catch(() => null);
-        if (value === undefined || typeof value === "string") {
-          const viewPreferences = {version:1, value:value ?? null};
-          if (vms[6].fitsMailbox({message:stateMessage({...state, viewPreferences})})) {
-            state.viewPreferences = viewPreferences;
-          }
-        }
+        const viewPreferences = value === undefined || typeof value === "string"
+          ? {version:1, value:value ?? null} : undefined;
+        let offers, epubVersions;
         if (epubRead && !stopped(6)) {
           const candidates = await Promise.all(payload.available.filter(path => supportedImport(path, ["epub"]))
             .map(async path => [path, await library.homeVersion(path).catch(() => undefined)]));
-          const offers = candidates.filter(([, value]) => value && value.bytes <= BOOK_LIMIT);
-          const projected = {...state, epubVersions:Object.fromEntries(offers.map(([path, value]) => [path, value.version]))};
-          if (vms[6].fitsMailbox({message:stateMessage(projected)})) {
-            epubOffers = new Map(offers);
-            state.epubVersions = projected.epubVersions;
-          }
+          offers = candidates.filter(([, value]) => value && value.bytes <= BOOK_LIMIT);
+          epubVersions = Object.fromEntries(offers.map(([path, value]) => [path, value.version]));
         }
-        const current = state.current;
+        let annotationWindow;
         if (current?.revision && books.annotations && Object.hasOwn(books.annotations, current.revision)) {
           const slots = books.annotations[current.revision];
           let previous = null, next = null;
@@ -3340,15 +3344,40 @@ export async function foundation(boot, open, wake, validate, resources, localFil
             if (page < current.position && (previous === null || page > previous)) previous = page;
             if (page > current.position && (next === null || page < next)) next = page;
           }
-          if (previous !== null || next !== null) {
-            const annotationWindow = {previous, next};
-            if (vms[6].fitsMailbox({message:stateMessage({
-              ...state, current:{...current, annotationWindow},
-            })})) current.annotationWindow = annotationWindow;
+          if (previous !== null || next !== null) annotationWindow = {previous, next};
+        }
+        const complete = {...state, viewPreferences, epubVersions,
+          current:current && {...current, chapterStarts:starts, annotationWindow}};
+        if (fitsBooks(complete)) {
+          if (offers) epubOffers = new Map(offers);
+          return complete;
+        }
+        // Import suggestions and derived sharing keys must not crowd out
+        // a saved passage, its receipts or the user's draft. Never offer
+        // an EPUB version without its filename, or share keyless quotations.
+        if (!fitsBooks(state)) {
+          state.available = [];
+          delete state.recentImport;
+          offers = undefined;
+          if (!fitsBooks(state)) {
+            state.excerpts = excerpts.map(({key, ...excerpt}) => excerpt);
+            if (state.sharingSetup) delete state.sharingSetup.status;
+            if (!fitsBooks(state)) return oversizedBookView(state.shelf);
           }
         }
+        // Preserve the original priority when only some additions fit.
+        if (starts && current && fitsBooks({...state, current:{...current, chapterStarts:starts}})) current.chapterStarts = starts;
+        if (viewPreferences && fitsBooks({...state, viewPreferences})) state.viewPreferences = viewPreferences;
+        if (offers && fitsBooks({...state, epubVersions})) {
+          state.epubVersions = epubVersions;
+          epubOffers = new Map(offers);
+        }
+        if (annotationWindow && fitsBooks({...state, current:{...current, annotationWindow}})) current.annotationWindow = annotationWindow;
         return state;
       }
+      // checkedBooks stores only structurally valid snapshots.
+      const valid = shelfProjections.get(books);
+      if (valid) return oversizedBookView(valid.shelf);
       unavailable.add(indexes.books);
     }
     status = "Books needs attention.";
