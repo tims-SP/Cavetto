@@ -1078,6 +1078,28 @@ fn slider_steps_beyond_the_scaled_integer_limit_and_keeps_page_distance() {
 }
 
 #[test]
+fn slider_follows_fractional_ticks_and_returns_to_the_exact_origin() {
+    let third = 1. / 3.;
+    let sixth = 1. / 6.;
+    for (min, max, value, step, keypress, expected) in [
+        (0., 1., 1., third, Key::Left, 2. * third),
+        (0., 1., 2. * third, third, Key::Left, third),
+        (0., 1., third, third, Key::Right, 2. * third),
+        (-1., 1., 1., sixth, Key::PageDown, -1. + 2. * sixth),
+        (-1., 1., -1., sixth, Key::PageUp, -1. + 10. * sixth),
+        (-1., 1e40, 1e18, 1e40, Key::Left, -1.),
+        (-1., 1e40, 1e40, 1e40, Key::Left, -1.),
+        (-1., 1e41, 1e41, 1e40, Key::PageDown, -1.),
+        (-1e36, 1e36, 0., 1.5e20, Key::Right, 7579362625982038000.),
+    ] {
+        let (mut rt, sink) = slider_in_range(min, max, value, step, false);
+        key(&mut rt, Key::Tab);
+        key(&mut rt, keypress);
+        changed_number(&sink, expected);
+    }
+}
+
+#[test]
 fn slider_drag_snaps_relative_to_a_large_integer_origin() {
     for (min, max, value, step, expected) in [
         (-1e16, 1e16, 2., 3., -1.),

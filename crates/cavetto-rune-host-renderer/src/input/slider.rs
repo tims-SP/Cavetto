@@ -152,8 +152,30 @@ fn stepped(p: SliderProps, delta: i32) -> f64 {
             return tick_value(target, scale).clamp(p.min, p.max);
         }
     }
-    // Compare local remainders outside the exact decimal range. A distant
-    // origin can lose even a whole tick in (value - min) / step.
+    // Subtracting a very large step from the first tick can erase the origin.
+    let count = f64::from(delta);
+    if delta < 0 && p.value <= p.min - count * p.step {
+        return p.min;
+    }
+    // For repeating fractions, follow the same indexed ticks as snap. Check
+    // both sides of the interval before trusting a rounded position.
+    if scale == 0. {
+        let index = ((p.value - p.min) / p.step).round();
+        if index <= MAX_SAFE_INTEGER - count.abs() {
+            let direction = count.signum();
+            let tick = |i: f64| p.min + i.max(0.) * p.step;
+            let first = if ahead(tick(index)) {
+                index
+            } else {
+                index + direction
+            };
+            if ahead(tick(first)) && !ahead(tick(first - direction)) {
+                return tick(first + (count - direction)).clamp(p.min, p.max);
+            }
+        }
+    }
+    // A distant origin can lose even a whole tick in (value - min) / step.
+    // Keep local remainders for wide integers and ambiguous intervals.
     let phase = (p.value % p.step - p.min % p.step) % p.step;
     let raw = p.value + ((phase / p.step).round() * p.step - phase);
     let steps = if ahead(raw) && ahead(clean(raw, scale)) {

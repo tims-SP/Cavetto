@@ -63,6 +63,9 @@ function render(control, props, controlled = false, initialOpen = false) {
 }
 
 for (const [min, max, value, button, expected, step = 0.1] of [
+  [-1, 1e40, 1e18, "−", -1, 1e40],
+  [-1, 1e40, 1e40, "−", -1, 1e40],
+  [-1e36, 1e36, 0, "+", 7579362625982038000, 1.5e20],
   [0, 1e15 + 4, 1e15, "+", 1e15 + 0.2, 0.3],
   [0, 1e15 + 4, 1e15, "−", 1e15 - 0.1, 0.3],
   [0, 1e15 + 4, 1e15 + 0.2, "+", 1e15 + 0.5, 0.3],
@@ -141,6 +144,15 @@ for (const [min, max, value, button, expected, step = 0.1] of [
     assert.equal(view.text(), before, "controlled value waits for the parent");
   });
 }
+
+test("Uncontrolled Slider traverses thirds in both directions without a phantom tick", () => {
+  const changes = [];
+  const view = render("Slider", {
+    min: 0, max: 1, step: 1 / 3, onValueChange: next => changes.push(next),
+  });
+  for (const button of ["−", "−", "−", "+", "+", "+"]) view.click(button);
+  assert.deepEqual(changes, [2 / 3, 1 / 3, 0, 1 / 3, 2 / 3, 1]);
+});
 
 test("Uncontrolled Slider steps back from its own update across a wide integer range", () => {
   const changes = [];

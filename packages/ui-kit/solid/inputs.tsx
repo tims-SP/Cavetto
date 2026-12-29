@@ -303,8 +303,26 @@ export function Slider(props: SliderProps) {
       commit(Math.min(max, Math.max(min, next)));
       return;
     }
+    // Subtracting a very large step from the first tick can erase the origin.
+    if (direction < 0 && value <= min + step) {
+      commit(min);
+      return;
+    }
+    // Match Rune's indexed ticks for repeating fractions. Only trust the
+    // rounded index if the adjacent ticks actually bracket the current value.
+    if (!scale) {
+      const index = Math.round((value - min) / step);
+      if (Number.isSafeInteger(index) && index < Number.MAX_SAFE_INTEGER) {
+        const point = (i: number) => min + Math.max(0, i) * step;
+        const first = ahead(point(index)) ? index : index + direction;
+        if (ahead(point(first)) && !ahead(point(first - direction))) {
+          commit(Math.min(max, point(first)));
+          return;
+        }
+      }
+    }
     // A distant origin can lose even a whole tick in (value - min) / step.
-    // Compare local remainders outside the exact decimal range.
+    // Keep local remainders for wide integers and ambiguous intervals.
     const phase = (value % step - min % step) % step;
     const raw = value + (Math.round(phase / step) * step - phase);
     const point = clean(raw);
