@@ -494,29 +494,36 @@ fn decorate(view: &RuneView, mut el: El, v: &VisualProps, recipe: &StyleRecipe) 
     el
 }
 
+// Use the signed remainder so tiny negative skews survive reduction.
+// Tangent repeats every half turn. Keep the angle near zero before using
+// radians, including for motion samples spanning many turns.
+fn skew_angle(degrees: f32) -> f64 {
+    let angle = f64::from(degrees) % 180.;
+    if angle.abs() > 90. {
+        angle - 180_f64.copysign(angle)
+    } else {
+        angle
+    }
+}
+
 fn subtree_transform(view: &RuneView, el: El, mut t: Transform2DSpec) -> El {
     // Reduce only this paint sample. Converting many turns to f32 radians
     // first can move an exact quarter turn outside Rune's CPU tolerance.
     t.rotate_deg %= 360.;
-    // Whole half turns have zero shear. Remove them before tangent and
-    // before deciding whether CPU paint and hit testing need adaptation.
-    if t.skew_x_deg % 180. == 0. {
-        t.skew_x_deg = 0.;
-    }
-    if t.skew_y_deg % 180. == 0. {
-        t.skew_y_deg = 0.;
-    }
-
-    // Test skew * scale before the CPU fallback drops either component.
-    // Neither rotation nor the pivot or translation affects invertibility.
-    let sx = t.skew_x_deg.to_radians().tan();
-    let sy = t.skew_y_deg.to_radians().tan();
+    let x = skew_angle(t.skew_x_deg);
+    let y = skew_angle(t.skew_y_deg);
+    // A right angle has no tangent. Complementary skews collapse one
+    // axis since tan(x) * tan(y) = 1. Compare the angles before rounding
+    // either tangent or their sum to f32, even for the CPU fallback.
+    let singular = x.abs() == 90. || y.abs() == 90. || (x + y).abs() == 90.;
+    let sx = x.to_radians().tan() as f32;
+    let sy = y.to_radians().tan() as f32;
     let linear = TransformMatrix2d {
         rotation_scale: [[t.scale_x, sx * t.scale_y], [sy * t.scale_x, t.scale_y]],
         translation: [0., 0.],
     };
     let gpu = view.painter.get().is_gpu();
-    if linear.inverse_apply([0., 0.]).is_none() {
+    if singular || linear.inverse_apply([0., 0.]).is_none() {
         if !gpu {
             view.adapted_transforms
                 .set(view.adapted_transforms.get() + 1);
@@ -524,10 +531,7 @@ fn subtree_transform(view: &RuneView, el: El, mut t: Transform2DSpec) -> El {
         // Empty paint prevents pointer hits but Rune can still tab to descendants.
         return el.scale(0.).inert();
     }
-    let exact_cpu = t.rotate_deg % 90. == 0.
-        && t.scale_x == t.scale_y
-        && t.skew_x_deg == 0.
-        && t.skew_y_deg == 0.;
+    let exact_cpu = t.rotate_deg % 90. == 0. && t.scale_x == t.scale_y && x == 0. && y == 0.;
     if gpu || (!exact_cpu && view.filters.allow_affine.get()) {
         transform(el, t, sx, sy)
     } else {
