@@ -100,7 +100,10 @@ export class Blob {
         const bytes = typeof part === "string"
           ? Buffer.from(mode === "native" ? part.replace(/\r\n|[\r\n]/g, nativeEOL) : part)
           : takeBytes(part);
-        segments.push({file:false,size:bytes.length,read:(offset,n)=>bytes.subarray(offset,offset+n)});
+        // Keep segment reads independent of a typed array's species.
+        const {buffer, byteOffset} = bytes;
+        segments.push({file:false, size:bytes.length,
+          read:(offset,n) => new Uint8Array(buffer,byteOffset + offset,n)});
       }
     }
     const mime = `${type}`;
@@ -203,7 +206,7 @@ function takeBytes(bytes: Uint8Array): Uint8Array {
   // backing store as Node does, and snapshot shared or non-movable data.
   const {buffer} = bytes;
   if (transfer && types.isArrayBuffer(buffer)) return new Uint8Array(transfer.call(buffer));
-  return bytes.slice();
+  return new Uint8Array(bytes);
 }
 
 export class File extends Blob {

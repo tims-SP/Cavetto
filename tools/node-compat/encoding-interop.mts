@@ -161,6 +161,17 @@ const script = String.raw`{
         lines.push(await copy.text());
       } catch (error) { lines.push(error.name,owned.detached,other.detached); }
     }
+    // A slice crossing the chunk boundary must retain the same private
+    // bytes after subsequent reads and writes to the caller's views.
+    const block = new Uint8Array(new SharedArrayBuffer(65540));
+    block.fill(65);
+    block.set([66,67,68],65535);
+    const frame = new Blob(["!",block.subarray(1,65539),"?"]);
+    const tail = frame.slice(65534);
+    block.fill(0);
+    lines.push([...(await frame.bytes()).slice(65534)]);
+    (await tail.bytes()).fill(0);
+    lines.push([tail.size,await tail.text(),await tail.slice(1,4).text()]);
     const order = [];
     function observed(key,value) {
       return {toString() { order.push(key); return value; }};
