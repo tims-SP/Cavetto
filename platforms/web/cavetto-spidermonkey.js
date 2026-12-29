@@ -110,8 +110,12 @@ async function prepare(url, deadline, wake, validate, candidate, media, resource
     // Initial providers share the generation deadline. Opening a new Shell
     // after startup is a separate operation with its own bounded turn.
     let starting = true;
-    const open = (bundle, options) => openVM(bundle, starting ? deadline : performance.now() + 8000,
-      mailboxes, {provider:true, signal:options?.signal});
+    const open = (bundle, options) => {
+      // The workspace cannot close providers it hasn't received yet. Let
+      // page retirement cancel their first turn as well as the bundle reads.
+      const signal = resources?.providerSignal?.(options?.signal) ?? options?.signal;
+      return openVM(bundle, starting ? deadline : performance.now() + 8000, mailboxes, {provider:true, signal});
+    };
     const workspace = await foundation(boot, open, wake, validate, resources ?? previewResources, localFiles, media);
     starting = false;
     return workspace;

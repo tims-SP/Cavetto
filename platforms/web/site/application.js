@@ -299,6 +299,7 @@ function workspaceResources(lifetime, pending) {
     boardArticleEdit:true,
     canSelectFeed:true,
     filesWebDAV,
+    providerSignal:active,
     packageReview:(store, digest, open) => packageReview(store, digest, {
       verify:(bytes, key, signal) => track(cavetto_web_verify_app(bytes, key, active(signal))),
       open, hostModule, track,

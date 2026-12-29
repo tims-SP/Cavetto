@@ -99,7 +99,7 @@ export async function open(block, clock = performance, hooks = {}) {
           vmWorker = this;
           this.mailbox = mailbox;
           this.storage = boot.storage;
-          if (block === "provider-boot") return;
+          if (block === "provider-boot" || block === "workspace-boot") return;
         }
         this.operation = mode || (key ? "verify" : text === "feed" ? "feed" : undefined);
         if (this.operation) {
@@ -148,6 +148,7 @@ export async function open(block, clock = performance, hooks = {}) {
     openProvider = _open;
     siteResources = resources;
     readFeed = () => resources.parseFeed("feed", AbortSignal.timeout(6500));
+    if (block === "workspace-boot") await _open(_boot);
     await step(block === "pending-close" ? block : "prepare");
     return {
       initial:turn, mediaFrame:() => step("frame"),

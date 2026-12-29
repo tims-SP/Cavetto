@@ -7,6 +7,20 @@ import {siteWorkerTests} from "./web-site-workers.mjs";
 import {coordinatorTests} from "./web-coordinator.mjs";
 
 for (const reason of ["pagehide", "runepanic"]) {
+  test(`${reason} cancels a built-in provider still waiting for its first reply`, async () => {
+    const page = await open("workspace-boot");
+    const worker = page.vmWorker();
+    assert.ok(worker.mailbox);
+    assert.equal(page.count("release"), 0);
+    page.fire(reason);
+    await setImmediate();
+    assert.deepEqual(page.calls.slice(-2), ["stop-vm", "release"]);
+    assert.equal(page.count("commit"), 0);
+    assert.equal(page.timers.size, 0);
+    assert.equal(worker.onmessage, null);
+    assert.equal(page.get("#retry").hidden, reason === "pagehide");
+  });
+
   test(`${reason} retires pending input, late batches and queued frames`, async () => {
     const page = await open("action");
     assert.equal(page.count("commit"), 1);
