@@ -211,12 +211,15 @@ impl RuneView {
         // caller. Its old focus must not veto a verified keyboard return.
         let retire_focus = focused.is_some_and(retired);
         if retire_focus {
-            self.inputs.retired_focus = focused;
+            self.inputs.retired_focus.set(focused);
             self.inputs.focused = None;
         }
         if let Some(id) = input::return_focus::returning_button(self) {
-            // Preserve a newer explicit focus request. Only the verified
-            // returning path may avoid the old producer's pending blur.
+            // Rune sends no focus change for an identical path. Keep the
+            // verified target until a real blur or explicit move supersedes it.
+            if retire_focus && focused == Some(id) {
+                self.inputs.focused = Some(id);
+            }
             tx.return_focus(input::focus_key(self, id), true);
         } else if retire_focus || (busy && self.inputs.focused.is_none()) {
             tx.blur();
@@ -599,6 +602,8 @@ pub fn frame_drawn_with_viewports(
     }
     host.focused_node = focus;
     host.painted_focused = focus;
+    // A retained path had no focus callback. Its next blur is its own.
+    state.inputs.retired_focus.set(None);
     if host.first_frame_ms.is_none() && !host.painted_bounds.is_empty() {
         host.first_frame_ms = host
             .started_at

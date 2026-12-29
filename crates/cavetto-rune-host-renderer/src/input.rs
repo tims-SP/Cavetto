@@ -47,7 +47,7 @@ pub(crate) struct InputState {
     next_binding: u64,
     pub(crate) focused: Option<u64>,
     pub(super) last_press: Option<u64>,
-    pub(super) retired_focus: Option<u64>,
+    pub(super) retired_focus: std::cell::Cell<Option<u64>>,
     pub(super) pressed_button: Option<u64>,
 }
 
@@ -515,9 +515,12 @@ fn focus_target(view: &RuneView, node: &SceneNode, el: El) -> El {
             }
             // Rune can deliver the old path's blur to the new binding.
             // Discard only that notification, never its next focus cycle.
-            if view.inputs.retired_focus == Some(id) {
-                view.inputs.retired_focus = None;
+            if view.inputs.retired_focus.get() == Some(id) {
+                view.inputs.retired_focus.set(None);
                 if !focused {
+                    if view.inputs.focused == Some(id) {
+                        view.inputs.focused = None;
+                    }
                     return;
                 }
             }
