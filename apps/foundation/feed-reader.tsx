@@ -1,6 +1,6 @@
 // Spec: docs/product/features/FTR-ECO-003-article-save.md (FTR-ECO-003)
 import { start, Heading, Action, searchKey, theme } from "./app.tsx";
-import { FilterSummary, ReadingSize, WorkList } from "./work-list.tsx";
+import { FilterSummary, ReadingJump, ReadingSize, WorkList } from "./work-list.tsx";
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { Animated } from "../../packages/ui-kit/solid/motion.jsx";
 import { For, Show, createEffect, createMemo, createSignal, flush } from "solid-js";
@@ -786,6 +786,12 @@ start<FeedState>({ articles: [] }, (state, request) => {
                   onClick={() => select(index(), page() + 1)}>
                   {"Next page · " + (page() + 1) + " / " + pages().length}
                 </Action>
+                <Show when={bodyBinding()} keyed>{binding => (
+                  <ReadingJump id="article-jump" unit="Page" count={pages().length} position={page()}
+                    disabled={choosing()} onJump={target => {
+                      if (bodyBinding() === binding && !choosing() && article()) select(index(), target);
+                    }} />
+                )}</Show>
               </Show>
             </row>
             <Show when={bodyBinding()} keyed>{_binding => (
