@@ -394,6 +394,18 @@ CALLERS = {'list': (*SOURCES,)}
         self.assertEqual(dev.excerpt(adjacent, anchor), '')
         self.assertEqual(dev.excerpt(module + 'def missing(', anchor), '')
 
+    def test_python_branch_includes_every_cli_arm_but_ignores_strings_and_ambiguous_routes(self):
+        anchor = 'if args.dev_kit:'
+        body = ('    if args.dev_kit:\n        development()\n'
+                '    elif args.release:\n        release(standalone)\n'
+                '    else:\n        local()\n')
+        script = ('raise RuntimeError()\nlabel = """\nif args.dev_kit:\n"""\n'
+                  'if __name__ == "__main__":\n' + body + '    cleanup()\n')
+        self.assertEqual(dev.excerpt(script, anchor), body)
+        self.assertEqual(dev.excerpt(script + body, anchor), '')
+        self.assertEqual(dev.excerpt(script + 'if incomplete:', anchor), '')
+        self.assertEqual(dev.excerpt(script, 'if args.release:'), '')
+
     def test_markup_caller_requires_the_full_aligned_block_and_tracks_only_its_body(self):
         path = 'app/other.ts'
         marks = ('<Show when={choice()} keyed>', '</Show>')

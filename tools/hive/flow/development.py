@@ -218,23 +218,29 @@ def caller_text(revision, groups):
 
 
 def excerpt(text, anchor):
-    """Quote the file, one anchored function, or a pair of exact markup lines."""
+    """Quote a file, function, complete Python branch or paired markup lines."""
     if not anchor:
         return text
     lines = text.splitlines(keepends=True)
-    if isinstance(anchor, str) and anchor.startswith('def '):
-        # Include just the named module-level definition, without importing a
-        # build script or mistaking text inside a string for another function.
+    definition = isinstance(anchor, str) and anchor.startswith('def ')
+    branch = isinstance(anchor, str) and anchor.startswith('if ') and anchor.endswith(':')
+    if definition or branch:
+        # Match Python syntax without importing build scripts. An if node
+        # owns all of its elif/else arms, including platform-specific routing.
         try:
-            body = ast.parse(text).body
+            tree = ast.parse(text)
         except (SyntaxError, ValueError, RecursionError):
             return ''
-        matches = [node for node in body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-                   and anchor == f'def {node.name}(']
+        if branch:
+            matches = [node for node in ast.walk(tree) if isinstance(node, ast.If)
+                       and lines[node.lineno - 1].strip() == anchor]
+        else:
+            matches = [node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                       and anchor == f'def {node.name}(']
         if len(matches) != 1:
             return ''
         node = matches[0]
-        start = node.decorator_list[0] if node.decorator_list else node
+        start = node.decorator_list[0] if definition and node.decorator_list else node
         return ''.join(lines[start.lineno - 1:node.end_lineno])
     if isinstance(anchor, tuple):
         opening, closing = anchor
