@@ -1940,10 +1940,13 @@ export function bookReadChunk(record, id, revision, offset, within = 0) {
       !Number.isSafeInteger(offset) || offset < 0 || offset >= record.passages.length ||
       !Number.isSafeInteger(within) || within < 0) throw Error("stale book read");
   const passages = [];
-  let bytes = 0, position = offset, cursor = within;
-  const decoder = new TextDecoder("utf-8", {fatal:true});
+  let bytes = 0, position = offset, cursor = within, encoded;
+  const encoder = new TextEncoder();
+  // Fragments are already parsed text. U+FEFF at a cut belongs to the
+  // passage and must count toward both ends of the UTF-8 read cursor.
+  const decoder = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true});
   while (position < record.passages.length && passages.length < 16 && bytes < 16 * 1024) {
-    const encoded = new TextEncoder().encode(record.passages[position]);
+    encoded ??= encoder.encode(record.passages[position]);
     if (cursor >= encoded.length || (cursor > 0 && (encoded[cursor] & 0xc0) === 0x80)) throw Error("invalid book read cursor");
     let end = Math.min(cursor + Math.min(4096, 16 * 1024 - bytes), encoded.length);
     while (end < encoded.length && end > cursor && (encoded[end] & 0xc0) === 0x80) end--;
@@ -1952,7 +1955,7 @@ export function bookReadChunk(record, id, revision, offset, within = 0) {
     passages.push({position, offset:cursor, text:decoder.decode(encoded.subarray(cursor, end)), end:finished});
     bytes += end - cursor;
     cursor = end;
-    if (finished) { position++; cursor = 0; }
+    if (finished) { position++; cursor = 0; encoded = undefined; }
   }
   return {offset, within, total:record.passages.length, next:position, nextWithin:cursor, passages};
 }
