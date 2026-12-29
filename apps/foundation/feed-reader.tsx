@@ -416,6 +416,9 @@ function PassageSearch(props: ReadingPosition & {
             placeholder={props.open ? "Search article text" : "Article text"} value={query()} onInput={text => {
               if (!props.open) props.onOpenChange(true);
               setQuery(text);
+            }} onChange={text => {
+              if (!props.open || props.disabled || text !== query() || !text.trim()) return;
+              move(true);
             }} />
         </column>
         {/* When the focused action leaves this row, Rune hands focus to its surviving field. */}
