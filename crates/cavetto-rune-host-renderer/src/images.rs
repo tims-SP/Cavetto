@@ -239,6 +239,14 @@ impl Images {
             self.retry.set(false);
             return;
         }
+        // A decode may have failed before the first overflow. Its slot can
+        // serve a visible miss even when every resident is still on screen.
+        if entries.len() == MAX_IMAGES
+            && self.recovery.get().is_none()
+            && entries.values().any(|entry| entry.raster.is_none())
+        {
+            self.recovery.set(Some(Recovery::default()));
+        }
         // A frame at the hard limit must settle, even if its visible images
         // alone exceed that limit. Retry after releasing actual residents or
         // changing the batch of missing rows on a fast scroll reversal.
@@ -335,16 +343,16 @@ impl Images {
         if (self.recovery.get().is_some() || !priority.is_empty()) && !priority.contains(&node.id) {
             return None;
         }
-        // Invalid sources also cache a negative result to avoid re-parsing
-        // them every frame. Their slots must yield to a valid raster.
+        // Only a reservation from the completed layout may displace a
+        // negative entry. Prefetched siblings can still be clipped.
         let replace = if entries.len() >= MAX_IMAGES {
-            let Some(id) = entries
-                .iter()
-                .find_map(|(id, e)| e.raster.is_none().then_some(*id))
-            else {
-                self.constrained.set(true);
+            self.constrained.set(true);
+            if priority.is_empty() {
                 return None;
-            };
+            }
+            let id = entries
+                .iter()
+                .find_map(|(id, e)| e.raster.is_none().then_some(*id))?;
             Some(id)
         } else {
             None

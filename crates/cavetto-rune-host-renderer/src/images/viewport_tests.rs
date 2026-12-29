@@ -234,6 +234,10 @@ fn invalid_sources_cannot_exhaust_the_raster_slots() {
     for id in 3..next {
         assert!(images.get(&scene, scene.node(id).unwrap()).is_none());
     }
+    // A saturated layout must establish visibility before borrowing a slot.
+    assert!(images.get(&scene, scene.node(next).unwrap()).is_none());
+    images.drawn(&scene, 3..=next);
+    assert!(images.priority.borrow().contains(&next));
     assert!(images.get(&scene, scene.node(next).unwrap()).is_some());
     assert!(images.entries.borrow().len() <= MAX_IMAGES);
 }
@@ -651,6 +655,50 @@ fn failed_snapshot_scene() -> Scene {
     let mut scene = Scene::default();
     scene.apply_batch(&batch).unwrap();
     scene
+}
+
+#[test]
+fn overflow_after_a_settled_failure_only_retries_visible_rasters() {
+    let bad = 3 + MAX_IMAGES as u64 - 1;
+    let extra = bad + 1;
+    for (left, src, resident) in [
+        (32, header_only_png(3), extra),
+        (170, header_only_png(3), bad),
+        (32, "data:image/png;base64,AA==".to_owned(), bad),
+    ] {
+        // Exactly 128 rows finish before the first overflow. No earlier
+        // allocation miss has activated the viewport recovery pass.
+        let mut scene = failed_snapshot_scene();
+        scene
+            .apply_batch(&[
+                json!(["remove", 2, extra + 1]),
+                json!(["attr", extra, "hidden", true]),
+                json!(["attr", extra, "src", src]),
+                json!(["attr", extra, "left", left]),
+            ])
+            .unwrap();
+        let mut rt = runtime(scene);
+        settle(&mut rt);
+        assert!(!rt.state.images.constrained());
+        assert!(rt.state.images.entries.borrow()[&bad].raster.is_none());
+
+        rt.update(|state, tx| {
+            state
+                .shared
+                .0
+                .lock()
+                .scene
+                .apply_batch(&[json!(["attr", extra, "hidden", false])])
+                .unwrap();
+            assert!(state.refresh(false));
+            tx.instant();
+        });
+        settle(&mut rt);
+        let entries = rt.state.images.entries.borrow();
+        assert_eq!(entries.len(), MAX_IMAGES);
+        assert!(entries[&resident].raster.is_none());
+        assert!((3..bad).all(|id| entries[&id].raster.as_ref().unwrap().0.is_ready()));
+    }
 }
 
 #[test]
