@@ -23,33 +23,29 @@ interface ImageOffer extends ImageSelection, ImageBinding {
   readonly selectionGeneration: number;
 }
 
-interface ConfirmedImage {
-  readonly offer: ImageOffer;
-  /** Version verified against the captured image by the host. */
-  readonly version: string;
+interface Snapshot {
   readonly snapshotId: string;
   readonly mediaType: "image/png";
   readonly image: Blob;
 }
 
-interface ImageDelivery {
+interface ConfirmedImage extends Snapshot {
+  readonly offer: ImageOffer;
+  readonly version: string;
+}
+
+interface ImageDelivery extends Snapshot {
   readonly kind: "image-item";
-  readonly snapshotId: string;
-  readonly mediaType: "image/png";
-  readonly image: Blob;
 }
 
 interface ImageItemSenderHost {
   readonly lifetime: AbortSignal;
-  /** Metadata only. Resolve the authorized object version and exact live Board instance. */
+  /** Only authorized version and live Board metadata. */
   readBinding(selectionId: string): ImageBinding | undefined;
-  /** Independently confirm this exact offer and capture its one verified PNG. */
+  /** Confirm this offer and verify the captured PNG version. */
   confirm(offer: ImageOffer, signal: AbortSignal): Promise<ConfirmedImage | undefined>;
-  /**
-   * Reverify the captured object at the destination commit. Deliver only to
-   * offer.recipient and call claim() at that point, without yielding between
-   * a successful claim and delivery. A failed claim forbids delivery.
-   */
+  /** At commit recheck the snapshot and call claim(). Only on success,
+   * deliver to offer.recipient without yielding. Cancellation ends at claim. */
   deliver(offer: ImageOffer, item: ImageDelivery, claim: () => boolean, signal: AbortSignal): Promise<boolean>;
 }
 
@@ -69,25 +65,27 @@ function sameBinding(current: ImageBinding | undefined, offer: ImageOffer): bool
 export function createImageItemSender(host: ImageItemSenderHost) {
   let selectionGeneration = 0;
   let selection: (ImageSelection & { readonly selectionGeneration: number }) | undefined;
-  let pending: AbortController | undefined;
-  // An unconfirmed delivery may already have committed. Its ID cannot be sent again.
+  let pending: { controller: AbortController; claimed: boolean } | undefined;
+  // Even unconfirmed deliveries consume the ID.
   const attempted = new Set<string>();
 
   function retire(reason: "stale" | "cancelled") {
     const old = pending;
     pending = undefined;
-    old?.abort(reason);
+    old?.controller.abort(reason);
   }
 
   return {
-    /** Call on every selection action, including clearing or reselecting the same item. */
+    /** Include clearing and reselecting the same item. */
     select(item?: ImageSelection) {
       selectionGeneration++;
       selection = item && { selectionId: item.selectionId, version: item.version, selectionGeneration };
       retire("stale");
     },
     cancel() {
+      if (!pending || pending.claimed) return false;
       retire("cancelled");
+      return true;
     },
     async send(): Promise<SendResult> {
       if (pending) return "busy";
@@ -96,7 +94,8 @@ export function createImageItemSender(host: ImageItemSenderHost) {
 
       const controller = new AbortController();
       const signal = AbortSignal.any([controller.signal, host.lifetime]);
-      pending = controller;
+      const operation = { controller, claimed: false };
+      pending = operation;
       const retired = () => controller.signal.reason === "cancelled" ? "cancelled" : "stale";
       try {
         const binding = host.readBinding(selected.selectionId);
@@ -110,7 +109,7 @@ export function createImageItemSender(host: ImageItemSenderHost) {
             generation: binding.recipient.generation,
           }),
         });
-        const current = () => pending === controller && selection === selected && !signal.aborted
+        const current = () => pending === operation && selection === selected && !signal.aborted
           && sameBinding(host.readBinding(selected.selectionId), offer);
         if (!current()) return retired();
 
@@ -123,7 +122,7 @@ export function createImageItemSender(host: ImageItemSenderHost) {
           || image.size <= PNG_HEADER.length || image.size > IMAGE_LIMIT) return "invalid-snapshot";
         if (confirmed.version !== offer.version) return "stale";
 
-        // Preserve only the selected immutable contents, never a File name or handle.
+        // Strip the File name and handle.
         const snapshot = image.slice(0, image.size, mediaType);
         const header = new Uint8Array(await snapshot.slice(0, PNG_HEADER.length).arrayBuffer());
         if (!current()) return retired();
@@ -131,21 +130,20 @@ export function createImageItemSender(host: ImageItemSenderHost) {
         if (attempted.has(snapshotId)) return "duplicate";
         attempted.add(snapshotId);
 
-        let claimed = false;
         const claim = () => {
-          if (claimed || !current()) return false;
-          claimed = true;
+          if (operation.claimed || !current()) return false;
+          operation.claimed = true;
           return true;
         };
         const delivered = await host.deliver(offer, Object.freeze({
           kind: "image-item", snapshotId, mediaType, image: snapshot,
         }), claim, signal);
-        if (delivered && claimed) return "sent";
+        if (delivered && operation.claimed) return "sent";
         return current() ? "unconfirmed" : retired();
       } catch {
         return signal.aborted ? retired() : "unconfirmed";
       } finally {
-        if (pending === controller) pending = undefined;
+        if (pending === operation) pending = undefined;
         controller.abort();
       }
     },

@@ -104,7 +104,7 @@ export function createImageShareAdapter(host: ShareHost): ImageShareAdapter {
         return host.confirm(offer, signal, { id: operation.selection.source.id, gesture: operation.gesture });
       }
     },
-    deliver: (offer, item, claim, signal) => host.deliver(offer, item, claim, signal),
+    deliver: host.deliver.bind(host),
   });
 
   function invalidate() {
@@ -178,9 +178,11 @@ export function createImageShareAdapter(host: ShareHost): ImageShareAdapter {
       if (name === "images_cancel_share") {
         if (!pending || action.requestId !== pending.requestId || button !== "image-share-board-cancel-" + key + "-" + pending.requestId
           || !hasFields(action, "action", "selectionId", "selectionGeneration", "requestId")) return "rejected";
-        pending = undefined;
-        outcome = "cancelled";
-        sender.cancel();
+        const operation = pending;
+        if (sender.cancel() && pending === operation) {
+          pending = undefined;
+          outcome = "cancelled";
+        }
         return "handled";
       }
       if (pending || typeof gesture !== "function" || button !== "image-share-board-" + key

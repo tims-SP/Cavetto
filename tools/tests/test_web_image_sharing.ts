@@ -19,7 +19,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function fixture() {
+function fixture(receipt?: Promise<boolean>) {
   const owner = new AbortController();
   const initial: Source = { id: "image-a", version: "image-a-v1",
     recipient: { instance: {}, generation: 7 }, authorizationGeneration: 4 };
@@ -30,6 +30,7 @@ function fixture() {
   const duplicateClaims: boolean[] = [];
   const completed = deferred<void>();
   const committing = deferred<void>();
+  const claimed = deferred<void>();
   const adapter = createImageShareAdapter({
     lifetime: owner.signal,
     readSelection: () => state.source,
@@ -50,7 +51,8 @@ function fixture() {
       if (!claim()) return false;
       deliveries.push(image);
       duplicateClaims.push(claim());
-      return true;
+      claimed.resolve();
+      return receipt ?? true;
     },
     wake: completed.resolve,
   });
@@ -67,7 +69,7 @@ function fixture() {
     return current;
   }
   return { adapter, selection, state, initial, owner, confirmations, deliveries, duplicateClaims, completed,
-    committing, approve };
+    committing, claimed, approve };
 }
 
 const click = (public_id: string) => ({ public_id, phase: "target", event_type: "click", origin_node_id: null });
@@ -128,6 +130,31 @@ test("an expired input gesture produces no confirmation or delivery", async () =
   assert.equal(adapter.projection()?.outcome, "cancelled");
   assert.deepEqual(confirmations, []);
   assert.deepEqual(deliveries, []);
+});
+
+test("cancelling after Board claims the image leaves the outcome to the storage receipt", async () => {
+  for (const saved of [true, false]) {
+    const receipt = deferred<boolean>();
+    const { adapter, selection, approve, deliveries, claimed, completed } = fixture(receipt.promise);
+    const { action, button } = share(selection());
+    assert.equal(await adapter.dispatch(5, [click(button)], action, trusted), "handled");
+    const { requestId } = selection();
+    assert.ok(requestId);
+    approve(0);
+    await claimed.promise;
+    const cancel = { ...action, action: "images_cancel_share", requestId };
+    const key = button.replace("image-share-board-", "image-share-board-cancel-") + "-" + requestId;
+    assert.equal(await adapter.dispatch(5, [click(key)], cancel), "handled");
+    assert.equal(adapter.projection()?.outcome, undefined);
+    assert.equal(selection().requestId, requestId);
+    assert.equal(await adapter.dispatch(5, [click(button)], action, trusted), "rejected");
+    receipt.resolve(saved);
+    await completed.promise;
+    assert.equal(adapter.projection()?.outcome, saved ? "sent" : "unconfirmed");
+    assert.equal(selection().requestId, undefined);
+    assert.equal(deliveries.length, 1);
+    assert.equal(await adapter.dispatch(5, [click(key)], cancel), "rejected");
+  }
 });
 
 test("cancellation binds to the currently projected request and late consent delivers nothing", async () => {
