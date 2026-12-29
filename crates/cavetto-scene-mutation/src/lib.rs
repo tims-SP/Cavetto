@@ -307,6 +307,11 @@ pub struct SceneNode {
 }
 
 impl SceneNode {
+    /// An editable element can retain native editor state without a listener.
+    pub fn is_text_field(&self) -> bool {
+        self.kind == "element" && matches!(self.name.as_str(), "input" | "textarea")
+    }
+
     /// Text displayed for a label, preserving its original attribute type.
     pub fn label_text(&self) -> Option<Cow<'_, str>> {
         match self.attrs.get("label")? {
@@ -527,17 +532,31 @@ impl SceneData {
                             == contract::NodeCategory::Button
                     })) =>
             {
-                if *enabled {
+                let field = self.nodes.get(id).filter(|node| node.is_text_field());
+                // Detaching a real listener starts a fresh local edit session.
+                // Repeating an already disabled registration is a no-op.
+                if *enabled || field.is_some_and(|node| node.listeners.contains_key(event)) {
                     self.input_bindings.insert(*id, Arc::new(()));
-                } else {
+                } else if field.is_none() {
                     self.input_bindings.remove(id);
                 }
             }
             Mutation::Remove { id, .. } | Mutation::Insert { id, .. } => {
-                for bindings in [&mut self.input_bindings, &mut self.drag_bindings] {
-                    if let Some(binding) = bindings.get_mut(id) {
+                // Reordering a local editor among siblings keeps its draft.
+                // Existing listener and drag identities still retire on moves.
+                if let Some(binding) = self.input_bindings.get_mut(id) {
+                    let reorder = matches!(mutation, Mutation::Insert { parent, .. }
+                        if self.nodes.get(id).is_some_and(|node| {
+                            node.parent == Some(*parent)
+                                && node.is_text_field()
+                                && !node.listeners.contains_key("input")
+                        }));
+                    if !reorder {
                         *binding = Arc::new(());
                     }
+                }
+                if let Some(binding) = self.drag_bindings.get_mut(id) {
+                    *binding = Arc::new(());
                 }
             }
             _ => {}
@@ -558,19 +577,20 @@ impl SceneData {
                 if kind == "fragment" && self.root.is_none() {
                     self.root = Some(*id);
                 }
-                self.nodes.insert(
-                    *id,
-                    Arc::new(SceneNode {
-                        id: *id,
-                        kind: kind.clone(),
-                        name: name.clone(),
-                        data: text.clone(),
-                        attrs: Map::new(),
-                        parent: None,
-                        children: vec![],
-                        listeners: BTreeMap::new(),
-                    }),
-                );
+                let node = SceneNode {
+                    id: *id,
+                    kind: kind.clone(),
+                    name: name.clone(),
+                    data: text.clone(),
+                    attrs: Map::new(),
+                    parent: None,
+                    children: vec![],
+                    listeners: BTreeMap::new(),
+                };
+                if node.is_text_field() {
+                    self.input_bindings.insert(*id, Arc::new(()));
+                }
+                self.nodes.insert(*id, Arc::new(node));
             }
             Mutation::Insert { parent, id, before } => {
                 let parent = *parent;

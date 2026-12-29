@@ -3,7 +3,6 @@
 //! An old callback must never address a newly mounted field with the same ID.
 
 use super::{flag, InputState, RuneView};
-use cavetto_scene_mutation::contract::extract_public_id;
 use cavetto_scene_mutation::{Scene, SceneNode};
 use rune::{text_input, Color, El, TextEdit, TextStyle};
 use serde_json::Value;
@@ -32,21 +31,6 @@ fn read_only(node: &SceneNode) -> bool {
 
 fn enabled(node: &SceneNode) -> bool {
     !flag(node, "disabled") && node.attrs.get("focusable") != Some(&Value::Bool(false))
-}
-
-fn same_field(previous: &Scene, current: &Scene, node: &SceneNode) -> bool {
-    let id = node.id;
-    let Some(old) = previous.node(id) else {
-        return false;
-    };
-    old.kind == node.kind
-        && old.name == node.name
-        && old.parent == node.parent
-        && extract_public_id(&old.attrs) == extract_public_id(&node.attrs)
-        && (previous.same_input_binding(current, id)
-            || (!previous.has_listener(id, "input")
-                && !current.has_listener(id, "input")
-                && super::owner(previous, id).same_producer(super::owner(current, id))))
 }
 
 impl Field {
@@ -94,7 +78,7 @@ impl InputState {
             let Some(node) = scene.node(*id) else {
                 return false;
             };
-            if !same_field(&self.scene, scene, node) {
+            if !self.scene.same_editor_mount(scene, *id) {
                 return false;
             }
             let Some(old) = self.scene.node(*id) else {
@@ -116,7 +100,7 @@ impl InputState {
             true
         });
         for node in scene.nodes().values() {
-            if node.kind == "element" && matches!(node.name.as_str(), "input" | "textarea") {
+            if node.is_text_field() {
                 self.fields
                     .entry(node.id)
                     .or_insert_with(|| Field::mount(node, next_binding()));
@@ -151,7 +135,7 @@ impl Binding {
         scene.node(self.id).is_some_and(|next| {
             enabled(next)
                 && read_only(node) == read_only(next)
-                && same_field(&view.scene, &scene, next)
+                && view.scene.same_editor_mount(&scene, self.id)
                 && scene.input_path(self.id, self.id)
         })
     }

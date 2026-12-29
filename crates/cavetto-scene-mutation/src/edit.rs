@@ -17,6 +17,20 @@ impl Scene {
             && self.same_binding(other, id)
     }
 
+    /// The same mounted editor, including local-only text fields. This is an
+    /// identity check for retaining drafts and undo, never a dispatch permit.
+    pub fn same_editor_mount(&self, other: &Self, id: u64) -> bool {
+        self.same_binding(other, id)
+            && self.node(id).zip(other.node(id)).is_some_and(|(a, b)| {
+                a.is_text_field()
+                    && b.is_text_field()
+                    && a.name == b.name
+                    && a.parent == b.parent
+                    && extract_public_id(&a.attrs) == extract_public_id(&b.attrs)
+                    && a.listeners.get("input") == b.listeners.get("input")
+            })
+    }
+
     /// A clickable button on the same mount. This checks identity only.
     /// The caller must also check generation, visibility and focus policy.
     /// It never permits replaying or retargeting a click.
