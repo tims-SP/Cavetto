@@ -251,7 +251,9 @@ export function Chart(props: ChartProps): Element {
     const data = points();
     const max = data.reduce((high, point) => Math.max(high, point.value), 122);
     return data.map(({ index, value }) => {
-      const height = value * (122 / max);
+      // The renderer uses f32 and omits zero-height rectangles. Keep each
+      // selectable positive value visible even at extreme scale ratios.
+      const height = Math.max(1, value * (122 / max));
       return {
         kind: "rect", x: 12 + index * 38, y: 130 - height, w: 26, h: height,
         color: { r: 0.51, g: 0.616, b: 0.537, a: 1.0 },

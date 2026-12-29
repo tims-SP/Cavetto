@@ -58,7 +58,13 @@ test("Chart empty and invalid values do not invent bars or non-finite geometry",
   assert.equal(bars[0].x, 164, "invalid slots retain their positions");
   assert.equal(bars[0].h, 61);
   assert.equal(bars[1].h, 122);
-  for (const bar of commands(mount({ values: [Number.MIN_VALUE, Number.MAX_VALUE] }))) {
+  const extreme = mount({ values: [Number.MIN_VALUE, Number.MAX_VALUE] });
+  const [small, large] = commands(extreme);
+  assert.equal(Math.fround(small.h), 1);
+  assert.equal(Math.fround(small.y), 129);
+  assert.equal(Math.fround(large.h), 122);
+  assert.equal(extreme.node("chart-test-point-1").attrs.name, "Point 1: 5e-324");
+  for (const bar of commands(extreme)) {
     for (const key of ["x", "y", "w", "h", "radius"]) assert(Number.isFinite(bar[key]), key);
   }
 });
