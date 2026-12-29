@@ -69,13 +69,14 @@ function provider(bundle: "shell" | "shell-deck" | "feed-reader" | "staging-boar
 
 function verify(shell: "shell" | "shell-deck") {
   const { operations, warnings, update, act, contains, target, created } = provider(shell);
-  const workspace = operations.find(op => op[0] === "attr" && op[2] === "id" && op[3] === "shell-workspace")?.[1];
-  assert.ok(workspace);
+  const homeWorkspace = target("shell-workspace");
   const load = (selected: string, extra: Record<string, unknown> = {}) =>
     update({ rail: false, skin: "columns", selected, ...extra });
   const click = (name: string, expected: Record<string, string>) => act("nav-" + name, expected);
 
   load("reader");
+  const workspace = target("shell-workspace");
+  assert.notEqual(workspace, homeWorkspace);
   const original = target("nav-images");
   click("images", { action: "images" });
   load("reader", { unavailable: ["images", "video"], disabled: ["books"] });
