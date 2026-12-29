@@ -75,19 +75,22 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
   const [openSharedFile, setOpenSharedFile] = createSignal<string>();
   const selectedSharedFile = () => sharedFiles().find(row => row.snapshotId === openSharedFile());
   const [query,setQuery]=createSignal("");
+  // A view echo keeps the same editor. A different collection retires its
+  // callbacks, including input that was queued before the UI Kit flushed.
+  const querySource = (cursor?: BoardCursor) => cursor && JSON.stringify([cursor.generation, cursor.data]);
   let pendingQuery=0;
   let pendingQueryData:string | undefined;
   const sequence=()=>{windowSequence=Math.max(windowSequence,state().view?.sequence ?? 0)+1;return windowSequence;};
   const windowRequest=(intent:Record<string,unknown>,cursor=state().view?.cursor)=>{
     if (!cursor) return;
     const next=sequence();
-    if(intent.kind === "query") {pendingQuery=next;pendingQueryData=cursor.generation+"/"+cursor.data;}
+    if(intent.kind === "query") {pendingQuery=next;pendingQueryData=querySource(cursor);}
     request("board_window",{intent:{...intent,cursor,sequence:next}});
   };
   createEffect(()=>state().view,view=>{
     // Withdrawing the view can drop an in-flight query without changing the document.
     if (!view || view.sequence >= pendingQuery ||
-      (pendingQueryData !== undefined && pendingQueryData !== view.cursor.generation + "/" + view.cursor.data)) {
+      (pendingQueryData !== undefined && pendingQueryData !== querySource(view.cursor))) {
       pendingQuery = 0;
       pendingQueryData = undefined;
       setQuery(view?.query ?? "");
@@ -274,13 +277,11 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
     const binding = currentNavigation();
     if (binding?.cursor && titles() && hasTitles()) windowRequest({kind: "page", delta}, binding.cursor);
   }
-  function search(value: string) {
-    // A previous keystroke may advance the view within the same collection.
-    const before = state().view?.cursor;
+  function search(value: string, source: string) {
     if (!beforeBoardAction()) return;
     const {view, unavailable} = state();
-    if (!before || !view || unavailable || !view.hasReadable || view.total < 2 || !titles() ||
-      before.generation !== view.cursor.generation || before.data !== view.cursor.data) return;
+    if (!view || unavailable || !view.hasReadable || view.total < 2 || !titles() ||
+      source !== querySource(view.cursor)) return;
     setQuery(value);
     windowRequest({kind: "query", query: value}, view.cursor);
   }
@@ -408,9 +409,11 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
                       itemKey={entry => entry.id} title={referenceTitle} placeholder="Search collected titles"
                       beforePick={beforePickTitle} onPick={choose} />
                   }>
-                    <Input id="board-search" name="Search collected titles" theme={theme().name}
-                      placeholder="Search collected titles" value={query()}
-                      onInput={search} />
+                    <Show when={querySource(state().view?.cursor)} keyed>{source => (
+                      <Input id="board-search" name="Search collected titles" theme={theme().name}
+                        placeholder="Search collected titles" value={query()}
+                        onInput={value => search(value, source)} />
+                    )}</Show>
                     <label id="board-list-count" role="status" color={theme().muted}>
                       {"Matches · " + (state().view?.matched ?? 0)}
                     </label>
