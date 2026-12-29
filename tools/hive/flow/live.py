@@ -1,6 +1,7 @@
 """Run the named foreground station with a temporary interactive model session."""
 import argparse,sys,json,os,contextlib,sqlite3
 from pathlib import Path
+from time import monotonic
 from graph import I,LIMIT,Halt,Flow
 from capacity import ADAPTIVE_MAX
 from station import Station,Registry
@@ -56,7 +57,26 @@ def auto_throughput(db, plan, pipeline, batches):
         raise Halt('incomplete automatic selection')
     return report(db, plan['revision'], runs=tuple(batches))
 
+def _startup_timing(started, unlocking, unlocked, probe_seconds, configuring):
+    """Report durations only. Registry loading and preflight inside Station.run are separate."""
+    stream = sys.stderr
+    if stream is None:
+        return
+    ready = monotonic()
+    note = dict(seconds=round(ready - started, 6),
+                setup_seconds=round(unlocking - started, 6),
+                unlock_seconds=round(unlocked - unlocking, 6),
+                probe_seconds=None if probe_seconds is None else round(probe_seconds, 6),
+                admission_seconds=round(configuring - unlocked - (probe_seconds or 0), 6),
+                station_seconds=round(ready - configuring, 6))
+    try:
+        stream.write('live startup ' + json.dumps(note) + '\n')
+        stream.flush()
+    except (OSError, ValueError):
+        pass
+
 def main(argv=None):
+    started = monotonic()
     p=argparse.ArgumentParser()
     p.add_argument('names',nargs='*')
     p.add_argument('--feed',action='store_true')
@@ -160,12 +180,17 @@ def main(argv=None):
         if not review_selection['reviews']:
             if args.board:publish()
             return 2
+    unlocking = monotonic()
     session.unlock()
     try:
+        unlocked = monotonic()
+        probe_seconds = None
         from model_session import name as provider_name
         if provider_name == 'codex':
             from engine import probe_provider
+            probing = monotonic()
             probe_provider()
+            probe_seconds = monotonic() - probing
         if args.auto:
             # The model prompt may span a branch change, pause or completed
             # dependency. Re-select on the same revision before reserving.
@@ -189,6 +214,7 @@ def main(argv=None):
             if not (names or args.discover or args.settings or args.feed):
                 if args.board:publish()
                 return 2 if selected.get('remaining') else 0
+        configuring = monotonic()
         station=Station()
         if args.auto_capacity:
             from adaptive import Admission
@@ -209,6 +235,7 @@ def main(argv=None):
             from dependency_cache import Foreground
             from routing import Routing
             active=station.cache=Foreground(active or Routing())
+        _startup_timing(started, unlocking, unlocked, probe_seconds, configuring)
         result=station.run(names,discover=args.discover,resume=args.resume,router=active,
                            seconds=args.seconds,publish=publish if args.board else None,
                            **({'initial':plan} if args.auto and args.workers==LIMIT else {}),

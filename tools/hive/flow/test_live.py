@@ -1,9 +1,50 @@
+import json
 import unittest
-from unittest.mock import patch
+from io import StringIO
+from unittest.mock import Mock, patch
 from types import SimpleNamespace
 from live import admission,main
 from graph import LIMIT
 from refill import Pipeline
+
+class StartupTimingTests(unittest.TestCase):
+    def test_only_relative_startup_times_reach_stderr_before_dispatch(self):
+        plan = dict(names=['private-batch'], revision='a' * 40)
+        for provider, seconds in (('codex', 4), ('other', None)):
+            now = 123456.
+            def spend(delay, value=None):
+                nonlocal now
+                now += delay
+                return value
+            def select(**options):
+                return spend(8 if options.get('apply') else 1, plan)
+            with patch('live.monotonic', side_effect=lambda: now), patch('model_session.name', provider), \
+                    patch('live.session') as session, patch('engine.probe_provider', side_effect=lambda: spend(4)), \
+                    patch('frontier.autonomous', side_effect=select), patch('live.Station') as station, \
+                    patch('sys.stderr', StringIO()) as log, patch('sys.stdout', StringIO()) as output:
+                session.PROVIDER, session.MODEL = 'private-provider', 'private-model'
+                session.unlock.side_effect = lambda: spend(2)
+                station.side_effect = lambda: spend(16, station.return_value)
+                station.return_value.cache = None
+                def run(*args, **kwargs):
+                    self.assertTrue(log.getvalue().startswith('live startup '))
+                    return spend(32, dict(batches={}, errors={}, waiting={}, finished=True, timed_out=False))
+                station.return_value.run.side_effect = run
+                self.assertEqual(main(['--auto', '1', '--no-auto-capacity']), 0)
+            self.assertEqual(json.loads(log.getvalue().removeprefix('live startup ')), dict(
+                seconds=27 + (seconds or 0), setup_seconds=1, unlock_seconds=2, probe_seconds=seconds,
+                admission_seconds=8, station_seconds=16))
+            self.assertEqual(output.getvalue(), 'auto ' + json.dumps(plan) + '\nprivate-provider private-model attached\n{}\n')
+            session.close.assert_called_once()
+
+    def test_startup_diagnostics_cannot_hide_dispatch_failure(self):
+        with patch('live.session') as session, patch('engine.probe_provider'), patch('builtins.print'), \
+                patch('live.Station') as station:
+            station.return_value.run.side_effect = RuntimeError('dispatch failed')
+            for stream in (None, Mock(write=Mock(side_effect=BrokenPipeError)), Mock(flush=Mock(side_effect=ValueError))):
+                with patch('sys.stderr', stream), self.assertRaisesRegex(RuntimeError, 'dispatch failed'):
+                    main(['example', '--no-auto-capacity'])
+            self.assertEqual(session.close.call_count, 3)
 
 class AdmissionTests(unittest.TestCase):
     def test_codex_preflight_failure_does_not_reserve_or_dispatch(self):
