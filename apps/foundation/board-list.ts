@@ -155,6 +155,7 @@ export class BoardList {
     const matching=(query:string)=>hasReadable
       ? rows.filter(row=>normalized(searchTitles.get(row.id) ?? row.title).includes(normalized(query.trim())))
       : [];
+    const previousOffset = this.offset;
     let stale=false;
     let accepted=true;
     if (intent.kind === "refresh") {
@@ -239,6 +240,7 @@ export class BoardList {
     // Only navigation may turn off following. A refreshed title can temporarily
     // disappear from the search, or pass through a manually chosen page.
     const navigated = accepted && intent.kind !== "refresh" && intent.kind !== "use" &&
+      (intent.kind !== "page" || this.offset !== previousOffset) &&
       (intent.kind !== "move_readable" || locateSelection);
     if (hasReadable && navigated) {
       this.followSelection = result.items.some(row => row.id === this.selected);

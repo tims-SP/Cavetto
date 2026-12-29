@@ -56,6 +56,24 @@ export function checkManualPaging(id: ArticleId, document: BoardDocument, contex
   page = show({kind: "refresh"});
   assert.equal(page.offset, 0, "explicit selection resumes following the article");
   assert.equal(page.items[3]?.id, id(4));
+
+  // An extra Next on the last page consumes the cursor without leaving that page.
+  doc = {version: 2, entries: document.entries.slice(0, 12)};
+  page = show({kind: "refresh", focus: id(7)});
+  page = show({kind: "page", cursor: page.cursor, sequence: 5, delta: 1});
+  assert.equal(page.offset, 8);
+  doc = readBoardDocument(changeBoardDocument(writeBoardDocument(doc), {type: "collect", entry: {kind: "article", id: id(10)}}));
+  page = show({kind: "refresh"});
+  assert.equal(page.items[0]?.id, id(7));
+  const end = page.cursor;
+  page = show({kind: "page", cursor: end, sequence: 6, delta: 1});
+  assert.equal(page.accepted, true);
+  assert.equal(page.offset, 8);
+  assert.equal(show({kind: "page", cursor: end, sequence: 7, delta: -1}).stale, true);
+  doc = readBoardDocument(changeBoardDocument(writeBoardDocument(doc), {type: "remove", key: "article:" + id(0)}));
+  page = show({kind: "refresh"});
+  assert.equal(page.selected?.id, id(7));
+  assert.equal(page.offset, 8, "clipped navigation does not enable following");
 }
 
 // A second writer can remove an earlier row before Board publishes its own removal.
