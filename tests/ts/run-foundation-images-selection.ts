@@ -53,6 +53,9 @@ const click = (publicId: string, expected: unknown = null, stale?: number) => {
   assert.deepEqual(dispatchAction(publicId, stale), expected, publicId);
 };
 
+const expectExport = ({ id }: { id: string }) => click("image-export", { action: "images_export", id });
+const expectImport = ({ name }: { name: string }) => click("image-import", { action: "images_import", path: name });
+
 function image(id: string) {
   return { id, name: "Imports/" + id + ".png", meta: "2 × 2", edits: { brightness: 0 },
     tags: [], labels: "", favorite: false, hidden: false, preview: "" };
@@ -66,9 +69,9 @@ const load = (items: ReturnType<typeof image>[], selected: string, status = "") 
 };
 
 load(others, "c");
-click("image-import", { action: "images_import", path: a.name });
+expectImport(a);
 load([...others, a], a.id);
-click("image-import", { action: "images_import", path: b.name });
+expectImport(b);
 load([...others, a, b], b.id);
 const oldRemove = node("image-remove");
 click("image-earlier");
@@ -79,7 +82,7 @@ click("image-remove");
 const cancelled = node("image-remove-confirm");
 click("image-remove-cancel");
 click("image-remove-confirm", null, cancelled);
-click("image-export", { action: "images_export", id: a.id });
+expectExport(a);
 
 // An old confirmation cannot accept or cancel the new image's prompt.
 click("image-remove");
@@ -107,16 +110,16 @@ assert.equal(node("image-remove-confirm"), stable, "same image keeps its confirm
 click("image-remove-confirm", { action: "images_remove", id: a.id });
 load([b, a, ...others], b.id, "Could not save changes. Check available storage and try again.");
 click("image-remove-confirm", null, stable);
-click("image-export", { action: "images_export", id: a.id });
+expectExport(a);
 click("image-remove");
 click("image-remove-confirm", null, stable);
 click("image-remove-confirm", { action: "images_remove", id: a.id });
 load([b, ...others], b.id, "Image removed");
-click("image-export", { action: "images_export", id: b.id });
+expectExport(b);
 click("image-file-prev");
-click("image-import", { action: "images_import", path: a.name });
+expectImport(a);
 load([b, ...others, a], a.id);
-click("image-export", { action: "images_export", id: a.id });
+expectExport(a);
 assert.deepEqual(warnings, []);
 console.log("Images selection, stale removal, recovery and reimport passed");
 
@@ -168,10 +171,10 @@ loadCollections([collected, b], b.id);
 click("image-collections");
 click("image-collection-list-pick-0", { action: "images_select", id: a.id });
 loadCollections([collected, b], a.id);
-click("image-export", { action: "images_export", id: a.id });
+expectExport(a);
 click("image-collection-clear");
 click("image-next", { action: "images_select", id: b.id });
-click("image-export", { action: "images_export", id: b.id });
+expectExport(b);
 // Both clicks targeted Travel's scene. Clearing that filter must not undo
 // the preceding choice of Winter, even before the next host tick.
 const seasons = [collected, { ...b, collections: ["Winter"] }];
@@ -186,13 +189,13 @@ assert.ok(dispatch(["image-collection-list-pick-1", clear].map(publicId => ({
 }))));
 tick();
 assert.deepEqual(JSON.parse(receive({ type: "drain" })), { action: "images_select", id: b.id });
-click("image-export", { action: "images_export", id: b.id });
+expectExport(b);
 loadCollections(seasons, b.id);
 click("image-remove");
 click(clear, null, travelClear);
 click("image-remove-cancel");
 click(clear);
-click("image-export", { action: "images_export", id: b.id });
+expectExport(b);
 // A direct reselection or collection edit ends the previous removal, even
 // when the image ID, filename and import candidate are all unchanged.
 const sameName = [collected, { ...collected, id: b.id }];
@@ -288,11 +291,11 @@ click("image-collection-remove-0", { action: "images_collection", id: b.id, coll
 loadCollections([collected, b], b.id);
 click("image-select", { action: "images_select", id: a.id });
 loadCollections([collected, b], a.id);
-click("image-export", { action: "images_export", id: a.id });
+expectExport(a);
 click("image-collection-edit");
 click("image-collection-remove-0", { action: "images_collection", id: a.id, collection: "Travel", member: false });
 loadCollections([a, b], a.id);
-click("image-export", { action: "images_export", id: a.id });
+expectExport(a);
 click("image-next", { action: "images_select", id: b.id });
 assert.deepEqual(warnings, []);
 console.log("Images retained the opened preview after the last collection membership was removed");
@@ -307,11 +310,11 @@ load([{ ...near }, { ...middle, meta: "updated" }, { ...far }], near.id);
 assert.equal(node("image-pick-1"), oldMiddle, "a metadata refresh keeps the same mounted image");
 click("image-favorites");
 click("image-pick-1", null, oldMiddle);
-click("image-export", { action: "images_export", id: near.id });
+expectExport(near);
 click("image-pick-1", { action: "images_select", id: far.id });
 load([near, middle, far], far.id);
 click("image-favorites");
-click("image-export", { action: "images_export", id: far.id });
+expectExport(far);
 click("image-pick-0", { action: "images_select", id: near.id });
 click("image-pick-1", null, oldMiddle);
 const newMiddle = node("image-pick-1");
@@ -327,38 +330,38 @@ const f = image("f"), g = image("g");
 load([a, b], a.id);
 click("image-next", { action: "images_select", id: b.id });
 load([a, b], a.id, "Could not save changes. Check available storage and try again.");
-click("image-export", { action: "images_export", id: b.id });
+expectExport(b);
 click("image-tags");
 const tagEditor = node("image-tag-input");
 assert.ok(dispatch({ publicId: "image-tag-input", eventType: "input", targetNodeId: tagEditor,
   value: "River", inputEpoch: 1 }));
 tick();
 for (const status of ["Could not read the selected file.", "Image already imported"]) {
-  click("image-import", { action: "images_import", path: f.name });
+  expectImport(f);
   load([b, a], a.id, status);
-  click("image-export", { action: "images_export", id: b.id });
+  expectExport(b);
   assert.equal(node("image-tag-input"), tagEditor);
 }
 click("image-tag-add", { action: "images_tag", id: b.id, tag: "River" });
-click("image-import", { action: "images_import", path: f.name });
+expectImport(f);
 load([b, a, f], f.id);
-click("image-export", { action: "images_export", id: f.id });
-click("image-import", { action: "images_import", path: g.name });
+expectExport(f);
+expectImport(g);
 click("image-next", { action: "images_select", id: b.id });
 load([b, a, f, g], g.id);
-click("image-export", { action: "images_export", id: b.id });
+expectExport(b);
 assert.deepEqual(warnings, []);
 
 // A conflict in the hidden library must not switch to the public list.
 load([a, hidden], a.id);
 click("image-hidden-library", { action: "images_select", id: b.id });
 load([a, hidden], b.id);
-click("image-import", { action: "images_import", path: f.name });
+expectImport(f);
 load([a, hidden], b.id, "Image already imported");
-click("image-export", { action: "images_export", id: b.id });
-click("image-import", { action: "images_import", path: f.name });
+expectExport(b);
+expectImport(f);
 load([a, hidden, f], f.id);
-click("image-export", { action: "images_export", id: f.id });
+expectExport(f);
 assert.deepEqual(warnings, []);
 console.log("Images retain the displayed selection and draft until a matching import succeeds");
 
@@ -366,23 +369,23 @@ console.log("Images retain the displayed selection and draft until a matching im
 // provider happens to return the candidate's path with its original selection.
 load([a, b], a.id);
 click("image-next", { action: "images_select", id: b.id });
-click("image-import", { action: "images_import", path: f.name });
+expectImport(f);
 receive({ type: "state", value: { items: [{ ...a, name: f.name }, b], selected: a.id,
   available: [f.name], receipt: { status: "conflict", reason: "image already imported" } } });
 tick();
-click("image-export", { action: "images_export", id: b.id });
+expectExport(b);
 
 // An intervening projection without the imported image cannot acknowledge it.
 load([a], a.id);
 load([a, b], a.id);
 click("image-next", { action: "images_select", id: b.id });
-click("image-import", { action: "images_import", path: f.name });
+expectImport(f);
 load([a, b], a.id);
 receive({ type: "state", value: { items: [b, a], selected: a.id, available: [f.name],
   receipt: { status: "saved" } } });
 tick();
 load([a, b, f], f.id);
-click("image-export", { action: "images_export", id: f.id });
+expectExport(f);
 assert.deepEqual(warnings, []);
 console.log("Images distinguish conflicts and interim snapshots from a newly imported selection");
 
@@ -460,18 +463,18 @@ for (const via of ["next", "list", "latest"]) {
   assert.ok(dispatch({ publicId: "image-tag-input", eventType: "input", targetNodeId: input,
     value: "Stay", inputEpoch: 1 }));
   tick();
-  click("image-import", { action: "images_import", path: f.name });
+  expectImport(f);
   if (via === "list") {
     click("image-browse");
     click("image-source-pick-1");
   } else click(via === "latest" ? "image-latest" : "image-file-next");
   load([a, b, f], f.id);
-  click("image-export", { action: "images_export", id: b.id });
+  expectExport(b);
   assert.equal(node("image-tag-input"), input);
   click("image-tag-add", { action: "images_tag", id: b.id, tag: "Stay" });
-  click("image-import", { action: "images_import", path: g.name });
+  expectImport(g);
   load([a, b, f, g], g.id);
-  click("image-export", { action: "images_export", id: g.id });
+  expectExport(g);
   assert.deepEqual(warnings, []);
 }
 
@@ -485,22 +488,22 @@ for (const kind of ["collection", "tag"]) {
   }
   show([b], b.id);
   if (kind === "collection") click("image-collection-edit");
-  click("image-import", { action: "images_import", path: f.name });
+  expectImport(f);
   if (kind === "tag") click("image-tags");
   const publicId = kind === "tag" ? "image-tag-input" : "image-collection-name";
   const targetNodeId = node(publicId);
   assert.ok(dispatch({ publicId, eventType: "input", targetNodeId, value: "Brook", inputEpoch: 1 }));
   tick();
   show([b, f], f.id);
-  click("image-export", { action: "images_export", id: b.id });
+  expectExport(b);
   assert.equal(node(publicId), targetNodeId);
   if (kind === "tag") click("image-tag-add", { action: "images_tag", id: b.id, tag: "Brook" });
   else click("image-collection-add", { action: "images_collection", id: b.id, collection: "Brook", member: true });
-  click("image-import", { action: "images_import", path: g.name });
+  expectImport(g);
   // A repeated notification of the existing draft is not a later edit.
   assert.ok(dispatch({ publicId, eventType: "input", targetNodeId, value: "Brook", inputEpoch: 2 }));
   tick();
   show([b, f, g], g.id);
-  click("image-export", { action: "images_export", id: g.id });
+  expectExport(g);
   assert.deepEqual(warnings, []);
 }
