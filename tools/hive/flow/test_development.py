@@ -579,6 +579,84 @@ CALLERS = {'list': (*SOURCES,)}
             self.assertFalse(decide(**condition, blocked=blocked))
             self.assertEqual(blocked, expected)
 
+    def prepare_registration(self):
+        from ledger import snapshot
+        (self.root / 'locks').mkdir(exist_ok=True)
+        for module in ('station', 'assessment_gate'):
+            self.enterContext(patch(module+'.I', self.root))
+        self.enterContext(patch('station.Registry', return_value=self.registry))
+        self.enterContext(patch('station.snapshot', lambda db=self.db: snapshot(db)))
+        self.enterContext(patch('station.scoped', side_effect=dev.resolve))
+        self.enterContext(patch('cli.N', self.repo))
+        self.enterContext(patch('cli.Registry', return_value=self.registry))
+
+    def record_check(self, cmd, *, cwd, env, out, timeout):
+        _, seat, *paths = cmd
+        self.assertEqual(cwd, self.repo)
+        self.assertEqual(env['BASE'], 'a'*40)
+        self.assertEqual(paths, [*sorted(self.sources), 'docs/product/catalog.json'])
+        folder = self.root/'plans'/seat
+        folder.mkdir(parents=True)
+        data = dict.fromkeys(('direct','consumers','components','contracts','features','tasks'), [])
+        (folder/'work-sha').write_text(self.rev)
+        (folder/'scope').write_bytes(b''.join(s.encode()+b'\0' for s in [seat,*paths]))
+        (folder/'plan').write_text('plan '+env['BASE']+' -> worktree  0.1s\n'+json.dumps(data))
+        (folder/'audit').write_text('工作树 '+self.rev+' 基线 '+env['BASE']+' 0.1s\n本次检查退出码 2')
+        return 0
+
+    def test_queue_master_is_scoped_and_worker_remains_independent_on_resume(self):
+        self.prepare_registration()
+        with patch('matrix.run_logged', side_effect=self.record_check) as check, redirect_stdout(StringIO()) as output:
+            with self.assertRaisesRegex(Halt, 'requires queue --develop'):
+                cli.main(['queue', 'early', '--prepare-master'])
+            cli.main(['queue', 'early', '--develop', '--prepare-master'])
+            self.assertTrue(json.loads(output.getvalue())['master_prepared'])
+            self.assertEqual(check.call_count, 1)
+            self.assertEqual(check.call_args.args[0][1], 'early-master')
+            self.assertEqual(check.call_args.kwargs['out'], 2)
+            with self.assertRaisesRegex(Halt, 'fresh batch'):
+                cli.main(['queue','early','--develop','--prepare-master'])
+            self.assertEqual(check.call_count, 1)
+        batch = self.registry.load('early')
+        with patch('matrix.run_logged', return_value=1) as fail, patch.object(dev, 'Flow') as build:
+            with self.assertRaises(subprocess.CalledProcessError):
+                dev.Development(batch, self.registry)
+            self.assertEqual(fail.call_args.args[0][1], 'early-worker')
+            build.assert_not_called()
+        with patch('matrix.run_logged', side_effect=self.record_check) as check:
+            dev.Development(batch, self.registry)
+            self.assertEqual([c.args[0][1] for c in check.call_args_list], ['early-worker'])
+            for i, text in enumerate(('wrong-path', 'early-worker'), 1):
+                marker = self.root/'plans/early-master/scope'
+                marker.write_bytes(marker.read_bytes().replace(b'app/list.ts' if i==1 else b'early-master', text.encode()))
+                dev.Development(batch, self.registry)
+                self.assertEqual(check.call_args.args[0][1], 'early-master')
+                saved = self.root/'logs/preflight-retries/early-master'/str(i)/'scope'
+                self.assertIn(text.encode(), saved.read_bytes())
+            self.assertEqual(check.call_count, 3)
+
+    def test_queue_never_publishes_failed_or_superseded_master_inputs(self):
+        from station import declare
+        self.prepare_registration()
+        for mode in ('failed', 'changed'):
+            plan = replace(self.batch, name=mode)
+            def prepare(*args, **kw):
+                self.record_check(*args, **kw)
+                if mode == 'failed':
+                    return 1
+                self.groups[0] = ('A', 'list', 'other goal', tuple(self.sources))
+                return 0
+            with patch('matrix.run_logged', side_effect=prepare):
+                with self.assertRaises(subprocess.CalledProcessError if mode == 'failed' else Halt):
+                    declare(plan, prepare_master=True)
+            with self.assertRaisesRegex(Halt, 'unknown plan'):
+                self.registry.load(mode)
+            self.assertTrue((self.root/'plans'/(mode+'-master')/'audit').is_file())
+            self.assertFalse((self.root/'plans'/(mode+'-worker')).exists())
+        self.groups[0] = ('A','list','列表与选中项保持一致',tuple(self.sources))
+        with self.assertRaisesRegex(Halt, 'fresh batch'):
+            declare(replace(self.batch, name='failed'))
+
     def test_only_registered_implementation_can_resume_with_existing_preflight(self):
         from ledger import snapshot
         from station import declare

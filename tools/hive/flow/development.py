@@ -354,6 +354,17 @@ def paired_checks(sample, started, *, blocked=None):
     return not reasons
 
 
+def production_paths(jobs):
+    return {path for *_, files in jobs.values() for path in files}
+
+
+def prepare_master(p):
+    """Run the controller's own check under the fresh batch definition lock."""
+    from field_intake import preflight
+    paths = production_paths(context(p))
+    preflight(p.name, N, p.revision, architecture_base(p.revision, p.base), paths, master_only=True)
+
+
 class Development:
     def __init__(self, p, registry, *, paired=None):
         from field_intake import preflight
@@ -364,7 +375,7 @@ class Development:
             started = time.monotonic()
             sample.read(started)
         self.jobs = context(p)
-        paths = {path for *_, files in self.jobs.values() for path in files}
+        paths = production_paths(self.jobs)
         blocked = ['not_reserved'] if paired is None else []
         if paired is not None and not paired_checks(sample, started, blocked=blocked):
             paired = None

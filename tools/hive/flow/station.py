@@ -232,15 +232,21 @@ class Registry:
             return [r[0] for r in rows if (not local_only or json.loads(r[1])['mode'] in ('test','acceptance','manager'))
                     and not requirements(c,r[0])]
 
-def declare(plan):
+def declare(plan, *, prepare_master=False):
+    if prepare_master and plan.mode!='develop':raise Halt('master preparation requires development')
     scoped(plan)
     with exclusive('definition-'+plan.name):
         reg=Registry()
         if plan.mode in ('test','acceptance','assess','develop'):
             with snapshot() as c:
                 known=c.execute('SELECT 1 FROM flow_plan WHERE name=?',(plan.name,)).fetchone()
-            if not known and has_workspace(I,plan.name):
+            if (prepare_master and known) or (not known and has_workspace(I,plan.name)):
                 raise Halt('choose a fresh batch name')
+            if prepare_master:
+                from development import prepare_master as check_master
+                check_master(plan)
+                # Do not publish a plan if the checkout or its contract changed during the audit.
+                scoped(plan)
         return reg.put(plan,adopt=plan.mode=='focus')
 
 def replayable(p,db=DB):

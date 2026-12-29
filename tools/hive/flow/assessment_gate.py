@@ -21,6 +21,11 @@ def complete(folder,p):
     if folder.is_symlink() or any(f.is_symlink() or not f.is_file() for f in items):return False
     try:
         if items[0].read_text().strip()!=p.revision:return False
+        paths=getattr(p,'preflight_paths',None)
+        if paths is not None:
+            marker=folder/'scope'
+            if marker.is_symlink() or not marker.is_file():return False
+            if marker.read_bytes()!=b''.join(os.fsencode(f)+b'\0' for f in (folder.name,*paths)):return False
         plan=items[1].read_text()
         if not plan.startswith('plan '+p.base+' -> worktree '):return False
         body=json.loads(plan[plan.index('{'):])
@@ -35,12 +40,12 @@ def complete(folder,p):
 
 def check_folder(folder,p):
     if folder.is_symlink() or not folder.is_dir():raise Halt('unexpected previous preflight')
-    for k in ('work-sha','plan','audit'):
+    for k in ('work-sha','plan','audit','scope'):
         if (folder/k).is_symlink():raise Halt('unexpected preflight link')
     marker=folder/'work-sha'
     if marker.exists() and marker.read_text().strip()!=p.revision:raise Halt('foreign preflight')
 
-def prepare_one(p,repo,key,paths):
+def prepare_one(p,repo,key,paths,*,out=None):
     """Caller holds the source lock. Preserve the first attempt even if retry fails."""
     folder=I/'plans'/label(key)
     if complete(folder,p):return
@@ -52,7 +57,7 @@ def prepare_one(p,repo,key,paths):
         while (old/str(index)).exists() or (old/str(index)).is_symlink():index+=1
         folder.rename(old/str(index))
     cmd = [I/'prep',key,*paths]
-    rc = matrix.run_logged(cmd, cwd=repo, out=None, timeout=PREFLIGHT_SECONDS,
+    rc = matrix.run_logged(cmd, cwd=repo, out=out, timeout=PREFLIGHT_SECONDS,
                            env=dict(os.environ,N=str(repo),BASE=p.base))
     if rc == 124:
         raise sp.TimeoutExpired(cmd,PREFLIGHT_SECONDS)

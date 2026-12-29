@@ -87,12 +87,17 @@ def sample(lines,limit=52,*,case=None):
     if not selected:selected.update(range(1,min(limit,len(lines))+1))
     return {n:lines[n-1][:138] for n in sorted(selected)}
 
-def preflight(name,repo,revision,base,paths,*,paired=None):
+def preflight(name,repo,revision,base,paths,*,paired=None,master_only=False):
     from assessment_gate import prepare_one
     if git(repo,'rev-parse','HEAD')!=revision or git(repo,'status','--porcelain'):raise Halt('need clean source snapshot')
-    target = SimpleNamespace(revision=revision, base=base)
+    inputs = [*sorted(paths),'docs/product/catalog.json']
+    target = SimpleNamespace(revision=revision, base=base, preflight_paths=inputs)
+    if master_only:
+        # The queue command reserves stdout for its machine-readable response.
+        prepare_one(target, repo, name+'-master', inputs, out=2)
+        return
     def check(kind):
-        prepare_one(target, repo, name+'-'+kind, [*sorted(paths),'docs/product/catalog.json'])
+        prepare_one(target, repo, name+'-'+kind, inputs)
     if paired is None:
         check('master')
         check('worker')

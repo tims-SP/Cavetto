@@ -97,6 +97,8 @@ def parser():
                 comparison(s)
                 s.add_argument('--case',action='append',default=[],metavar='UNIT',
                     help='仅派发指定的已登记实施组，可重复。须在 --topic 和 --since 选定的范围内')
+                s.add_argument('--prepare-master',action='store_true',
+                    help='仅用于新建 --develop 批次，在登记前完成主控架构预检，live 仍独立检查实施席')
                 variant.add_argument('--develop',action='store_true',
                     help='按生产模块连续实施。默认选全部已注册就绪范围，可用 --topic 限定；用 live 执行')
             variant.add_argument('--focus',action='store_true',help='只使用本机注册的独立研判任务集')
@@ -279,13 +281,18 @@ def main(args=None):
     if a.action in ('queue','run'):
         if getattr(a,'since',None) is not None and not a.develop:raise Halt('--since requires queue --develop')
         if getattr(a,'case',None) and not a.develop:raise Halt('--case requires queue --develop')
+        if getattr(a,'prepare_master',False) and not a.develop:raise Halt('--prepare-master requires queue --develop')
         if getattr(a,'develop',False):
             if a.workers is not None or a.linux or a.after or a.with_focus or a.revision:
                 raise Halt('--develop uses current production sources with optional --topic, --since and --case')
             from development import plan
             p=plan(a.name,git(N,'rev-parse','HEAD'),a.topic,since=a.since,cases=a.case)
-            declare(p)
+            if a.prepare_master:
+                declare(p,prepare_master=True)
+            else:
+                declare(p)
             result=dict(queued=[p.name],revision=p.revision,topics=p.topics,waiting=Registry().blocked())
+            if a.prepare_master:result['master_prepared']=True
             if p.since is not None:result['since']=p.since
             if p.cases:result['cases']=p.cases
             display(result)

@@ -15,4 +15,6 @@ rc=0
 python3 -B tools/architecture_check.py audit --base "$BASE" >"$d/audit" 2>&1 || rc=$?
 if [[ "$rc" != 0 && "$rc" != 2 ]]; then head -7 "$d/audit";exit "$rc";fi
 if [[ "$rc" == 2 ]];then grep -q '^review ' "$d/audit";fi
+# Bind the finished report to its seat and exact ordered plan inputs.
+printf '%s\0' "$label" "$@" >"$d/scope"
 echo "$label $rc"
