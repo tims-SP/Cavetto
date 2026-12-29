@@ -671,6 +671,7 @@ CALLERS = {
                          ('tools/node-compat/argument-errors.ts', ''), ('tools/node-compat/stream-consumers.ts', ''),
                          ('tools/node-compat/blob-storage.ts', ''), ('tools/node-compat/binary.ts', 'export function isUtf8(')),
     'node.byte_validation': (('tools/node-compat/argument-errors.ts', ''), ('tools/node-compat/stream-consumers.ts', ''),
+                             ('tools/node-compat/optional.cjs', ''),
                              ('tools/node-compat/blob-storage.ts', ''), ('tools/node-compat/file-blob.ts', ''),
                              ('tools/node-compat/text-encoding.ts', 'export class TextDecoder {'),
                              ('tools/node-compat/host-globals.cjs', 'exports.installEncoding = () =>')),
