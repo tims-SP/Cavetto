@@ -203,7 +203,7 @@ function repeatedLabels<T>(items: readonly T[], read: (item: T) => string) {
     if (seen.has(label)) duplicates.add(label);
     else seen.add(label);
   }
-  return duplicates;
+  return { seen, duplicates };
 }
 
 function selectDisabled(props: SelectProps) {
@@ -237,11 +237,15 @@ function SelectMenu(props: SelectProps & { matches?: SelectOption[] }) {
       const label = optionLabel(option);
       return { key, label, name: choiceName(label, key, index, list.length) };
     });
-    const repeated = repeatedLabels(rows, row => row.name);
-    return new Map(rows.map(({ key, label, name }, index) => [key, {
-      label,
-      name: repeated.has(name.trim()) ? `${name.trim()}, ${index + 1} of ${list.length}` : name,
-    }]));
+    const { seen, duplicates } = repeatedLabels(rows, row => row.name);
+    return new Map(rows.map(({ key, label, name }, index) => {
+      if (duplicates.has(name.trim())) {
+        // Each position is unique, but a literal option can already use its full name.
+        name = `${name.trim()}, ${index + 1} of ${list.length}`;
+        while (seen.has(name)) name = "Option " + name;
+      }
+      return [key, { label, name }];
+    }));
   });
   const selection = createMemo(() => {
     const selected = value();
@@ -331,7 +335,7 @@ export function Command(props: CommandProps) {
   }
   const emptyLabel = "No commands found";
   const position = (index: number) => `${index + 1} of ${rows().length}`;
-  const repeated = createMemo(() => repeatedLabels(items(), item => item.label));
+  const repeated = createMemo(() => repeatedLabels(items(), item => item.label).duplicates);
   function description(index: number, includePosition: boolean) {
     const label = labelAt(index);
     if (!label.trim()) return position(index);

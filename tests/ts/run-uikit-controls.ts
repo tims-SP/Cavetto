@@ -167,6 +167,33 @@ test("Combobox uses the same position for a filtered duplicate and the selected 
   assert.equal(trigger.attrs.description, "North, 3 of 3");
 });
 
+test("Combobox reserves literal option names before adding positions", () => {
+  const a = { value: "a", label: "North" };
+  const b = { value: "b", label: "North" };
+  const literal = { value: "c", label: "North, 1 of 4" };
+  const changes: string[] = [];
+  const view = render("Combobox", {
+    id: "region", options: [a, b, literal, "West"], onChange: (value: string) => changes.push(value),
+  });
+  const input = view.node("region").children.find((node: { attrs?: { role?: string } }) =>
+    node.attrs?.role === "textbox");
+  view.click("region-select-trigger");
+  const first = view.node("region-select-option-a");
+  const name = first.attrs.name;
+  assert.notEqual(name, literal.label);
+  assert.equal(view.node("region-select-option-c").attrs.name, literal.label);
+  assert.equal(view.node("region-select-option-b").attrs.name, "North, 2 of 4");
+  assert.equal(first.children[0].data, "North");
+  view.dispatchEvents({ targetNodeId: input.id, eventType: "input", value: "north", inputEpoch: 1 });
+  assert.equal(view.node("region-select-option-a").attrs.name, name);
+  view.click("region-select-option-a");
+  const trigger = view.node("region-select-trigger");
+  assert.equal(trigger.attrs.name, name);
+  view.update({ options: [literal, b, a, "West"] });
+  assert.equal(trigger.attrs.name, "North, 3 of 4");
+  assert.deepEqual(changes, ["a"]);
+});
+
 test("Select keeps blank values selectable and a blank label has a live name", () => {
   const changes: string[] = [];
   const second = { value: "Left", label: "  " };
