@@ -1,11 +1,11 @@
 // Spec: docs/specs/node-compat.md
 import {Buffer} from "node:buffer";
-import {inspect} from "node:util";
+import {inspect, types} from "node:util";
 import {ReadableStream} from "web-streams-polyfill";
 import {received} from "./argument-errors.ts";
 import {bufferBytes, typedBytes} from "./byte-view.ts";
 
-type Part = string | ArrayBuffer | ArrayBufferView | Blob;
+type Part = string | ArrayBufferLike | ArrayBufferView | Blob;
 type BlobOptions = {type?: string; endings?: "transparent" | "native"};
 const nativeEOL: string = require("./optional.cjs").os.EOL;
 
@@ -39,6 +39,11 @@ function isObject(value: unknown) {
   return value !== null && (typeof value === "object" || typeof value === "function");
 }
 
+// Test stored Blob identity without walking a text part's prototype chain.
+function isBlob(part: Part): part is Blob {
+  return typeof part === "object" && part !== null && storage.has(part);
+}
+
 function invalidSequence(): never {
   throw Object.assign(new TypeError("Value cannot be converted to sequence."), {code:"ERR_INVALID_ARG_TYPE"});
 }
@@ -64,7 +69,8 @@ function blobParts(parts: Iterable<Part>): Part[] {
       throw Object.assign(new TypeError(`Value[${result.length}] is a Symbol and cannot be converted to a string.`),
         {code:"ERR_INVALID_ARG_TYPE"});
     }
-    result.push(part instanceof Blob || part instanceof ArrayBuffer || ArrayBuffer.isView(part) ? part : `${part}`);
+    const binary = isBlob(part) || ArrayBuffer.isView(part) || types.isAnyArrayBuffer(part);
+    result.push(binary ? part : `${part}`);
   }
 }
 
@@ -85,7 +91,7 @@ export class Blob {
     }
     const segments: Segment[] = [];
     for (const part of sources) {
-      if (part instanceof Blob) {
+      if (isBlob(part)) {
         for (const segment of storage.get(part)!) segments.push(segment);
       } else {
         const bytes = copyPart(part, mode === "native");
@@ -168,10 +174,9 @@ export class Blob {
 function copyPart(part: Exclude<Part, Blob>, native: boolean): Uint8Array {
   // Construct the source view even at length zero. A transfer detaches its
   // backing store, so accepting an empty replacement would truncate the Blob.
-  if (part instanceof ArrayBuffer) return new Uint8Array(part).slice();
   if (ArrayBuffer.isView(part)) return new Uint8Array(part.buffer, part.byteOffset, part.byteLength).slice();
-  const text = String(part);
-  return Buffer.from(native ? text.replace(/\r\n|[\r\n]/g, nativeEOL) : text);
+  if (typeof part !== "string") return new Uint8Array(part).slice();
+  return Buffer.from(native ? part.replace(/\r\n|[\r\n]/g, nativeEOL) : part);
 }
 
 export class File extends Blob {

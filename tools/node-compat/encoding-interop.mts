@@ -104,6 +104,16 @@ const script = String.raw`{
       catch (error) { trace.push(error === failure,error.name,error.code); }
       lines.push(trace);
     }
+    // Snapshot shared bytes. A text part need not allow prototype inspection.
+    const shared = new SharedArrayBuffer(3);
+    const contents = new Uint8Array(shared);
+    contents.set([65,66,67]);
+    const plain = new Proxy({toString() { return "!"; }}, {
+      getPrototypeOf() { throw new RangeError("prototype"); },
+    });
+    const snapshots = [new Blob([shared,plain]), new File([shared,plain],"x")];
+    contents.fill(0);
+    for (const copy of snapshots) lines.push([copy.size,await copy.text()]);
     const order = [];
     function observed(key,value) {
       return {toString() { order.push(key); return value; }};
