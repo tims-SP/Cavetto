@@ -152,7 +152,7 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
   const [collection, setCollection] = createSignal<string | undefined>(previous => {
     // Drop a filter when its last member leaves.
     const names = collectionNames();
-    return previous && names.includes(previous) ? previous : undefined;
+    return state().canOrganizeCollections && previous && names.includes(previous) ? previous : undefined;
   });
   const [browseCollections, setBrowseCollections] = createSignal(false);
   function collectionItems(name?: string) {
