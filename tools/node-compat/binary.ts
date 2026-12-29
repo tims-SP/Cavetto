@@ -9,7 +9,10 @@ type Part = string | ArrayBufferLike | ArrayBufferView | Blob;
 type BlobOptions = {type?: string; endings?: "transparent" | "native"};
 const nativeEOL: string = require("./optional.cjs").os.EOL;
 
-function validationBytes(input: ArrayBuffer | ArrayBufferView): Uint8Array {
+// Validators accept raw shared storage and typed arrays, but reject DataView.
+type ValidationInput = ArrayBufferLike | NodeJS.TypedArray;
+
+function validationBytes(input: ValidationInput): Uint8Array {
   try {
     return ArrayBuffer.isView(input) ? typedBytes(input) : bufferBytes(input);
   } catch (error) {
@@ -19,11 +22,11 @@ function validationBytes(input: ArrayBuffer | ArrayBufferView): Uint8Array {
   }
 }
 
-export function isAscii(input: ArrayBuffer | ArrayBufferView): boolean {
+export function isAscii(input: ValidationInput): boolean {
   return validationBytes(input).every(byte => byte < 128);
 }
 
-export function isUtf8(input: ArrayBuffer | ArrayBufferView): boolean {
+export function isUtf8(input: ValidationInput): boolean {
   const bytes = validationBytes(input);
   try {
     new TextDecoder("utf-8", {fatal: true}).decode(bytes);
