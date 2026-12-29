@@ -433,7 +433,15 @@ impl Desktop {
     ) -> Result<(), String> {
         let request = workspace.take_desktop_request();
         result?;
+        // Navigation can leave and reopen Apps between two ticks. Retire
+        // the previous visit before another gesture can reuse its snapshot.
+        if self.scanning.is_some() && !workspace.apps_visible() {
+            self.scan_schedule.request(Instant::now());
+        }
         let Some(request) = request else {
+            if self.selection.is_some() && !workspace.installed_access_visible() {
+                return self.refresh(workspace, rt, None);
+            }
             return Ok(());
         };
         if !user_click {

@@ -1,5 +1,5 @@
-//! Opt-in isolated Xvfb test. Use the reserved .invalid domain so a
-//! confirmed request exercises failure without contacting a feed server.
+//! Native desktop review gestures. The opt-in Xvfb test uses a reserved
+//! .invalid domain to exercise failure without contacting a feed server.
 use super::*;
 use crate::{sm_host::desktop::resource_confirmation::tests::TestDirectory, BundleSource};
 use cavetto_core::storage::StorageSpaces;
@@ -110,6 +110,42 @@ fn answer(
         thread::sleep(Duration::from_millis(15));
     }
     assert!(desktop.pending_resource_review().is_none());
+    Ok(())
+}
+
+#[test]
+fn revisiting_apps_between_ticks_retires_earlier_reviews_and_scans() -> Result<(), String> {
+    use crate::sm_host::desktop::Selection;
+    let dir = TestDirectory(std::env::temp_dir().join(format!("visit-{}", Uuid::new_v4())));
+    fs::create_dir(&dir.0).unwrap();
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/evidence/rune-linux-2026-12-20/ecosystem-signed/downloads");
+    let installed = cavetto_core::Core::open_apps(&dir.0)
+        .unwrap()
+        .import_app(
+            &fs::read(fixture.join("Journal 1.cavetto")).unwrap(),
+            &fs::read(fixture.join("publisher.pub")).unwrap(),
+        )
+        .unwrap();
+    let spaces = StorageSpaces::unified(&dir.0);
+    let mut rt = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let mut app = Workspace::start_with_spaces(&mut rt, crate::bundled::sources(None)?, spaces)?;
+    let mut desktop = Desktop::new(Some(&BundleSource::Bundled { feed: None }), &dir.0);
+    desktop.project(&mut app, &mut rt)?;
+    click(&mut desktop, &mut app, &mut rt, "nav-apps", true)?;
+    assert!(app.apps_visible());
+    desktop.selection = Some(Selection::new(&installed, "storage.app".into()));
+    assert!(desktop.scan_schedule.start_if_due(Instant::now()));
+    desktop.scanning = Some(thread::spawn(|| Ok((Default::default(), Vec::new()))));
+    click(&mut desktop, &mut app, &mut rt, "nav-home", true)?;
+    assert!(!app.apps_visible());
+    assert!(desktop.selection.is_none());
+    click(&mut desktop, &mut app, &mut rt, "nav-apps", true)?;
+    assert!(app.apps_visible());
+    assert!(!desktop.scan_schedule.can_publish(true));
+    assert!(desktop.scan_schedule.start_if_due(Instant::now()));
+    desktop.scanning.take().unwrap().join().unwrap().unwrap();
+    app.close(&mut rt);
     Ok(())
 }
 
