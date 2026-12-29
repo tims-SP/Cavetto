@@ -434,7 +434,6 @@ pub fn frame_drawn_with_viewports(
     }
     let state = &rt.state;
     let now = Instant::now();
-    let built = state.rendered.take();
     let prefix = format!("cvt-{}-", state.generation);
     let mut bounds = BTreeMap::new();
     let mut local = BTreeMap::new();
@@ -445,7 +444,6 @@ pub fn frame_drawn_with_viewports(
             presented += 1;
         }
     });
-    state.drawn_nodes.set(presented);
     let mut focus = None;
     let scale = rt.env().scale;
     let mut snapshots = Vec::new();
@@ -553,20 +551,21 @@ pub fn frame_drawn_with_viewports(
             },
         );
     }
-    state.images.drawn(&state.scene, bounds.keys().copied());
-    state.effects.set(effects);
-    state.drawn_proxies.set(proxies);
-    if !snapshots.is_empty() {
-        let mut motion = state.motion.lock();
-        for snap in snapshots {
-            motion.update_layout_snapshot(snap);
-        }
-    }
+    // The view may retire even while layout is being observed. Commit all
+    // draw effects against the same generation check as the geometry.
+    let image_ids = state
+        .images
+        .constrained()
+        .then(|| bounds.keys().copied().collect::<Vec<_>>());
     let painted = bounds.clone();
     let mut host = state.shared.0.lock();
     if state.generation != host.generation {
+        if let Some(out) = viewports {
+            out.clear();
+        }
         return;
     }
+    let built = state.rendered.take();
     let rev = state.scene.revision();
     host.last_paint_gap_us = host
         .last_paint_at
@@ -617,6 +616,19 @@ pub fn frame_drawn_with_viewports(
             scene_revision: rev,
         });
     drop(host);
+    state.drawn_nodes.set(presented);
+    state.effects.set(effects);
+    state.drawn_proxies.set(proxies);
+    // Image eviction and Motion must stay outside the shared host lock.
+    if let Some(ids) = image_ids {
+        state.images.drawn(&state.scene, ids.into_iter());
+    }
+    if !snapshots.is_empty() {
+        let mut motion = state.motion.lock();
+        for snap in snapshots {
+            motion.update_layout_snapshot(snap);
+        }
+    }
     state.shared.1.notify_all();
     drop(retired);
     // Only acknowledge after the new geometry is visible to readers. This

@@ -197,6 +197,40 @@ fn blank_click_blurs_without_faking_a_listener_or_bypassing_misses() {
 }
 
 #[test]
+fn retired_draw_cannot_publish_viewports_or_consume_the_pending_frame() {
+    let (rt, _) = fixture(true);
+    let mut out = Vec::new();
+    // A newer revision in the same generation does not change what was drawn.
+    let drawn_revision = rt.state.scene.revision();
+    {
+        let mut host = rt.state.shared.0.lock();
+        host.scene
+            .apply_batch(&[json!(["attr", 2, "label", "New label"])])
+            .unwrap();
+        assert_ne!(host.scene.revision(), drawn_revision);
+    }
+    crate::frame_drawn_with_viewports(&rt, Some(&mut out));
+    assert!(out.iter().any(|row| row.node == 3));
+    assert_eq!(rt.state.shared.0.lock().painted_scene_rev, drawn_revision);
+    assert!(rt.state.drawn_nodes.get() > 0);
+
+    // Reuse the caller's buffer when the old window receives a late draw.
+    let (retired, _) = fixture(true);
+    let view = &retired.state;
+    let built = view.rendered.get();
+    let seq = {
+        let mut host = view.shared.0.lock();
+        host.generation += 1;
+        host.frame_seq
+    };
+    crate::frame_drawn_with_viewports(&retired, Some(&mut out));
+    assert!(out.is_empty());
+    assert_eq!(view.shared.0.lock().frame_seq, seq);
+    assert_eq!(view.rendered.get(), built);
+    assert_eq!(view.drawn_nodes.get(), 0);
+}
+
+#[test]
 fn scroll_uses_the_live_viewport_and_its_actual_listener() {
     for listen in [true, false] {
         let (mut rt, sink) = fixture(listen);

@@ -183,12 +183,16 @@ impl Images {
         }
     }
 
+    pub(super) fn constrained(&self) -> bool {
+        self.constrained.get()
+    }
+
     /// Reserve slots from the offscreen layout without publishing window
     /// evidence. Only a saturated snapshot needs this additional traversal.
     #[cfg(not(target_family = "wasm"))]
     pub(super) fn reserve_snapshot(rt: &rune::Runtime<super::RuneView>) -> bool {
         let images = &rt.state.images;
-        if !images.constrained.get() {
+        if !images.constrained() {
             return false;
         }
         let prefix = format!("cvt-{}-", rt.state.generation);
@@ -206,7 +210,7 @@ impl Images {
     /// sibling that is still in the viewport. Only overloaded views pay for
     /// this scan, and only actual image IDs may reserve a slot.
     pub(super) fn drawn(&self, scene: &Scene, visible: impl Iterator<Item = u64> + Clone) {
-        if !self.constrained.get() {
+        if !self.constrained() {
             return;
         }
         let mut entries = self.entries.borrow_mut();
