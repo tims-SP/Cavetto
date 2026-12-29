@@ -170,6 +170,27 @@ click("image-export", { action: "images_export", id: a.id });
 click("image-collection-clear");
 click("image-next", { action: "images_select", id: b.id });
 click("image-export", { action: "images_export", id: b.id });
+// Both clicks targeted Travel's scene. Clearing that filter must not undo
+// the preceding choice of Winter, even before the next host tick.
+const seasons = [collected, { ...b, collections: ["Winter"] }];
+loadCollections(seasons, b.id);
+click("image-collections");
+click("image-collection-list-pick-0", { action: "images_select", id: a.id });
+loadCollections(seasons, a.id);
+click("image-collections");
+const clear = "image-collection-clear", travelClear = node(clear);
+assert.ok(dispatch(["image-collection-list-pick-1", clear].map(publicId => ({
+  publicId, eventType: "click", targetNodeId: node(publicId),
+}))));
+tick();
+assert.deepEqual(JSON.parse(receive({ type: "drain" })), { action: "images_select", id: b.id });
+click("image-export", { action: "images_export", id: b.id });
+loadCollections(seasons, b.id);
+click("image-remove");
+click(clear, null, travelClear);
+click("image-remove-cancel");
+click(clear);
+click("image-export", { action: "images_export", id: b.id });
 console.log("Images named collection membership, filtering and export target passed");
 
 type ShareSelection = { id: string; selectionId: string; selectionGeneration: number; requestId?: string };

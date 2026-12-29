@@ -211,19 +211,17 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     setView(group);
     applyFilter(target);
   }
-  function chooseCollection(name: string, index: number) {
+  function chooseCollection(name: string, index?: number) {
     flush();
-    if (browseCollections() && state().canOrganizeCollections && collectionNames()[index] === name) {
-      selectCollection(name);
-    }
-  }
-  function selectCollection(name?: string) {
-    if (name !== undefined && !collectionNames().includes(name)) return;
-    const items = collectionItems(name);
+    if (!state().canOrganizeCollections) return;
+    const clear = index === undefined;
+    if (clear ? collection() !== name : !browseCollections() || collectionNames()[index] !== name) return;
+    const filter = clear ? undefined : name;
+    const items = collectionItems(filter);
     const target = items.find(entry => entry.id === displayedId())
       ?? items.find(entry => entry.id === state().selected) ?? items[0];
     removal().cancel();
-    applyFilter(target, name);
+    applyFilter(target, filter);
   }
   function applyFilter(target: ImageItem | undefined, name?: string) {
     setCollection(name);
@@ -290,10 +288,10 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
           <Action id="image-collections" compact onClick={() => setBrowseCollections(value => !value)}>
             {browseCollections() ? "Close collection list" : "Collections"}
           </Action>
-          <Show when={collection()}>
-            <label id="image-current-collection" color={theme().muted}>{collection()}</label>
-            <Action id="image-collection-clear" compact quiet onClick={() => selectCollection()}>Clear collection</Action>
-          </Show>
+          <Show when={collection()} keyed>{name => <>
+            <label id="image-current-collection" color={theme().muted}>{name}</label>
+            <Action id="image-collection-clear" compact quiet onClick={() => chooseCollection(name)}>Clear collection</Action>
+          </>}</Show>
         </row>
         <Show when={browseCollections()}>
           <WorkList id="image-collection-list" items={collectionNames()} selected={collection()}
