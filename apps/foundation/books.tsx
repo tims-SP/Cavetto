@@ -617,6 +617,9 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
                       setNoteEditor(undefined);
                       setNoteError("");
                     }}>Close note</Action>
+                    <Show when={editor()?.draft !== currentAnnotation()?.note}>
+                      <label id="book-note-unsaved" role="status" color={theme().muted}>Unsaved note changes</label>
+                    </Show>
                   </row>
                   <Show when={noteError()}><label id="book-note-error" color={theme().bad}>{noteError()}</label></Show>
                 </column>

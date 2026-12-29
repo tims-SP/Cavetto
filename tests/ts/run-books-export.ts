@@ -315,6 +315,32 @@ for (const queued of [false, true]) {
 }
 console.log("PASS Books shelf and open button identity");
 
+// A saved highlight is not a note receipt. Keep the edited note marked
+// until the matching text comes back, even after an explicit Save.
+{
+  const changes: string[] = [];
+  const books = openBooks(batch => changes.push(batch));
+  const load = (note: string) => books.message("state", {
+    shelf: [a.shelf], current: { ...a.current, annotation: { highlight: true, note } },
+    status: "Passage annotations saved",
+  });
+  load("");
+  books.click("book-edit-note");
+  assert(!changes.some(batch => batch.includes("book-note-unsaved")));
+  books.editNote("Draft", 1);
+  const label = books.node("book-note-unsaved");
+  changes.length = 0;
+  const removed = () => changes.some(batch => JSON.parse(batch).some(
+    ([op, , child]: [string, number, number]) => op === "remove" && child === label));
+  assert.deepEqual(books.click("book-save-note"), { action: "books_annotation",
+    id: a.current.id, revision: a.current.revision, position: 0, expected: { highlight: true, note: "" },
+    value: { highlight: true, note: "Draft" } });
+  load("");
+  assert(!removed());
+  load("Draft");
+  assert(removed());
+}
+
 // Reverting an oversized edit to the saved text clears its warning without another write.
 {
   const attached = new Set<number>();
