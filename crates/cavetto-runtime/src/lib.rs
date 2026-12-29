@@ -391,6 +391,17 @@ impl cavetto_control::ControlTarget for CavettoRuntime {
     }
 }
 
+// A missing locator must not turn into an implicit click on the focused
+// control or the middle of a canvas. Both control entry points use this rule.
+fn validate_input_locator(input: &HostInputRequest) -> Result<(), &'static str> {
+    if input.target_id.is_none() && input.point.is_none()
+        && !matches!(input.action.as_str(), "key_down" | "dismiss")
+    {
+        return Err("host.input requires targetId or point");
+    }
+    Ok(())
+}
+
 impl CavettoRuntime {
     pub fn new(
         session: SessionState,
@@ -1312,16 +1323,8 @@ impl CavettoRuntime {
                         false,
                     ));
                 }
-                if input_req.target_id.is_none() && input_req.point.is_none() {
-                    let needs_locator = !matches!(input_req.action.as_str(), "key_down" | "dismiss");
-                    if needs_locator {
-                        return Err((
-                            "INVALID_ARGUMENT",
-                            "host.input requires targetId or point".into(),
-                            false,
-                        ));
-                    }
-                }
+                validate_input_locator(&input_req)
+                    .map_err(|e| ("INVALID_ARGUMENT", e.into(), false))?;
 
                 let recording = self.recording.input_recording(&s_snapshot).filter(|_| {
                     self.host.recording_input_mode() != protocol::RecordingInputMode::Managed
@@ -5192,7 +5195,9 @@ impl CavettoRuntime {
                             scroll_delta: None,
                             allow_ambiguous: false,
                         };
-                        self.host.dispatch_host_input(&req)
+                        validate_input_locator(&req)
+                            .map_err(String::from)
+                            .and_then(|()| self.host.dispatch_host_input(&req))
                     };
                     match res {
                         Ok(outcome) => {

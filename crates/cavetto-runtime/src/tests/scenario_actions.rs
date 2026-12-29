@@ -164,6 +164,38 @@ fn run_phase(root: &std::path::Path, phase: &str) {
 }
 
 #[test]
+fn scenario_requires_the_same_locator_as_direct_host_input() {
+    let host = Arc::new(MockHost::new(true));
+    let (_dir, rt) = make_runtime_with_host(host.clone());
+    let epoch = acquire(&rt);
+    let run = |steps: Value| call(&rt, "scenario.run", json!({
+        "scenario_id":"locator", "scenario_version":"1", "description":"input must be located",
+        "lifecycle_policy":"reuse_session", "steps":steps,
+        "assertions":[{"assertion_id":"present","kind":"element_exists","target_id":"status","expected":true}]
+    }), epoch);
+    for action in ["click", "double_click", "pointer_down", "pointer_move", "pointer_up",
+                   "type", "input", "toggle", "change", "scroll"] {
+        let direct = call(&rt, "host.input", json!({"action":action}), epoch);
+        assert_eq!(direct["error"]["code"], "INVALID_ARGUMENT", "{direct}");
+        let result = run(json!([{"action":action}, {"action":"click","target_id":"save-btn"}]));
+        assert_eq!(result["data"]["outcome"], "failed", "{result}");
+        let steps = result["data"]["steps"].as_array().unwrap();
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0]["status"], "failed");
+        assert_eq!(steps[0]["message"], direct["error"]["message"]);
+        assert!(host.gesture_dispatch_times.lock().is_empty());
+        assert_eq!(*host.clicks.lock(), 0);
+    }
+
+    let result = run(json!([
+        {"action":"key_down","value":"Enter"}, {"action":"dismiss"},
+        {"action":"pointer_down","target_id":"save-btn"}, {"action":"pointer_up","point":[50,35]}
+    ]));
+    assert_eq!(result["data"]["outcome"], "passed", "{result}");
+    assert_eq!(host.gesture_dispatch_times.lock().len(), 4);
+}
+
+#[test]
 fn missing_route_and_unconfirmed_click_never_change_history() {
     let host = Arc::new(MockHost::new(true));
     let (_dir, rt) = make_runtime_with_host(host.clone());
