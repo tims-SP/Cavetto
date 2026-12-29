@@ -14,10 +14,10 @@ const retry = element("#retry");
 const notice = element("#notice");
 let noticeVersion = 0;
 // A launch or application callback may settle after this page has left.
-const lifetime = new AbortController();
-const {signal} = lifetime;
+const lifetime = typeof AbortController === "function" ? new AbortController() : undefined;
+const signal = lifetime?.signal;
 const hidden = new Promise(resolve => window.addEventListener("pagehide", () => {
-  lifetime.abort();
+  lifetime?.abort();
   resolve(undefined);
 }, {once:true}));
 retry.addEventListener("click", () => location.reload(), {once:true, signal});
@@ -27,7 +27,7 @@ element("#notice button").addEventListener("click", () => notice.setAttribute("h
 
 /** @param {string} message */
 function warn(message) {
-  if (signal.aborted) return;
+  if (signal?.aborted) return;
   noticeVersion++;
   element("#notice span").textContent = message;
   notice.removeAttribute("hidden");
@@ -35,7 +35,7 @@ function warn(message) {
 
 /** @param {string} [message] */
 function fail(message = "Could not open Cavetto. Check the connection and available site storage, then try again.") {
-  if (signal.aborted || !retry.hasAttribute("hidden")) return;
+  if (signal?.aborted || !retry.hasAttribute("hidden")) return;
   startup.removeAttribute("hidden");
   statusLine.textContent = message;
   retry.removeAttribute("hidden");
@@ -43,7 +43,8 @@ function fail(message = "Could not open Cavetto. Check the connection and availa
 
 // Give registration and activation separate deadlines. A timeout lets the
 // online workspace start, but the installation can still finish in this tab.
-function prepareOffline() {
+/** @param {AbortSignal} signal */
+function prepareOffline(signal) {
   return new Promise(resolve => {
     /** @type {number | undefined} */
     let offlineWarning;
@@ -60,7 +61,7 @@ function prepareOffline() {
       release();
     }
     signal.addEventListener("abort", release, {once:true});
-    cacheApplication(() => {
+    cacheApplication(signal, () => {
       if (offlineWarning !== undefined) return;
       clearTimeout(timeout);
       timeout = setTimeout(unavailable, 8000);
@@ -72,8 +73,11 @@ function prepareOffline() {
   });
 }
 
-/** @param {() => void} registered */
-async function cacheApplication(registered) {
+/**
+ * @param {AbortSignal} signal
+ * @param {() => void} registered
+ */
+async function cacheApplication(signal, registered) {
   if (!navigator.serviceWorker) throw new Error("Offline storage unavailable");
   const registration = await navigator.serviceWorker.register("/offline.js", {updateViaCache:"none"});
   signal.throwIfAborted();
@@ -140,12 +144,12 @@ async function cacheApplication(registered) {
 }
 
 async function start() {
-  if (!isSecureContext || !crossOriginIsolated || typeof SharedArrayBuffer !== "function" ||
+  if (!globalThis.isSecureContext || !globalThis.crossOriginIsolated || typeof SharedArrayBuffer !== "function" ||
       typeof globalThis.WebAssembly?.compileStreaming !== "function" || self !== top) {
     fail("Open Cavetto directly on a secure site with browser isolation enabled. The host must serve COOP and COEP headers.");
     return;
   }
-  if (typeof Worker !== "function" || typeof AbortSignal.any !== "function" ||
+  if (!signal || typeof Worker !== "function" || typeof globalThis.AbortSignal?.any !== "function" ||
       typeof AbortSignal.timeout !== "function" || typeof signal.throwIfAborted !== "function") {
     fail("Cavetto needs Web Workers and modern abort signals. Update your browser and try again.");
     return;
@@ -163,7 +167,7 @@ async function start() {
       fail("Cavetto is open in another tab. Close that tab before opening this workspace here.");
       return;
     }
-    await prepareOffline();
+    await prepareOffline(signal);
     if (signal.aborted) return;
     const application = await Promise.race([import("./application.js"), hidden]);
     if (!application || signal.aborted) return;

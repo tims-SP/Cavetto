@@ -48,6 +48,7 @@ async function boot(options={}) {
     setTimeout(run,_delay){const id=++timerId;timers.set(id,run);return id;},
     clearTimeout(id){timers.delete(id);}
   });
+  if (options.noIsolationProperty) delete context.crossOriginIsolated;
   const application=new vm.SyntheticModule(["launch"],function(){
     this.setExport("launch", async (warn, fail) => {
       events.push("launch");
@@ -83,12 +84,19 @@ for (const [backend, storage, indexedDB] of [
 }
 
 test("missing worker or cancellation support fails before registration", async () => {
-  for (const globals of [{Worker:undefined}, {AbortSignal:{any:AbortSignal.any}}, {AbortSignal:{}}]) {
+  for (const globals of [
+    {Worker:undefined}, {AbortController:undefined}, {AbortSignal:undefined},
+    {AbortSignal:{any:AbortSignal.any}}, {AbortSignal:{}},
+  ]) {
     const state = await boot({globals});
     assert.deepEqual(state.events, []);
     assert.equal(state.released, false);
     assert.match(state.elements.get("#status").textContent, /Update your browser/);
-    assert.equal(state.elements.get("#retry").attrs.has("hidden"), false);
+    const retry = state.elements.get("#retry");
+    assert.equal(retry.attrs.has("hidden"), false);
+    retry.dispatchEvent(new Event("click"));
+    retry.dispatchEvent(new Event("click"));
+    assert.deepEqual(state.events, ["reload"]);
   }
 });
 
@@ -98,12 +106,13 @@ for (const [missing, options] of [
   ["Web Locks with OPFS", {navigator: {locks: undefined}}],
   ["Web Locks with IndexedDB", {navigator: {storage: undefined, locks: undefined}, indexedDB: {}}],
   ["isolation with IndexedDB", {navigator: {storage: undefined}, indexedDB: {}, isolated: false}],
+  ["isolation indicator", {noIsolationProperty: true}],
 ]) {
   test(`workspace rejects missing ${missing} before registration`, async () => {
     const state = await boot({...options, active: new Worker("activated")});
     assert.deepEqual(state.events, []);
     assert.equal(state.elements.get("#startup").attrs.has("hidden"), false);
-    assert.match(state.elements.get("#status").textContent, options.isolated === false
+    assert.match(state.elements.get("#status").textContent, options.isolated === false || options.noIsolationProperty
       ? /browser isolation/ : /Web Locks and private site storage/);
     assert.equal(state.elements.get("#retry").attrs.has("hidden"), false);
     assert.equal(state.timers.size, 0);
