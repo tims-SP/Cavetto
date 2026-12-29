@@ -51,6 +51,20 @@ export class TextEncoder {
   }
 }
 
+const dataViewLength = Object.getOwnPropertyDescriptor(DataView.prototype, "byteLength")!.get!;
+function emptyChunk(input: AllowSharedBufferSource): boolean {
+  // A typed array reports zero length after transfer. The DataView getter
+  // throws if its buffer was detached or shrank past the end of the view.
+  if (ArrayBuffer.isView(input) && typedArrayName.call(input) === undefined) {
+    try { return dataViewLength.call(input) === 0; }
+    catch (error) {
+      if (!(error instanceof TypeError)) throw error;
+      return true;
+    }
+  }
+  return input.byteLength === 0;
+}
+
 export class TextDecoder {
   readonly #codec: globalThis.TextDecoder;
   constructor(label = "utf-8", options: TextDecoderOptions | null = {}) {
@@ -81,9 +95,8 @@ export class TextDecoder {
         'The "input" argument must be an instance of SharedArrayBuffer, ArrayBuffer or ArrayBufferView.';
       throw Object.assign(new TypeError(message), {code:"ERR_INVALID_ARG_TYPE"});
     }
-    // SpiderMonkey rejects constructing a new view over detached storage.
-    // Node treats a detached byte source as an empty chunk.
-    if (input !== undefined && !input.byteLength) input = undefined;
+    // The codec must still process an empty chunk to flush a final partial character.
+    if (input !== undefined && emptyChunk(input)) input = undefined;
     try { return codec.decode(input,settings); }
     catch (error) {
       if (!(error instanceof TypeError) || !codec.fatal) throw error;

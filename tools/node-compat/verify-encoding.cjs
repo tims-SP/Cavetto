@@ -5,7 +5,7 @@
 const assert = require('node:assert/strict');
 const { reference_node_version: version } = require('./builtin-registry.json');
 assert.equal(process.versions.node, version);
-const { Buffer: reference, TextEncoder: NativeEncoder } = globalThis;
+const { Buffer: reference, TextEncoder: NativeEncoder, TextDecoder: NativeDecoder } = globalThis;
 const nativeFrom = reference.from;
 const nativeDecode = reference.prototype.toString;
 require('./encoding-smoke.cjs');
@@ -28,9 +28,36 @@ try {
 } finally {
   fs.rmSync(directory, { recursive: true, force: true });
 }
-const { Buffer: guest, TextEncoder: GuestEncoder } = globalThis;
+const { Buffer: guest, TextEncoder: GuestEncoder, TextDecoder: GuestDecoder } = globalThis;
 assert.notEqual(guest, reference);
 assert.notEqual(GuestEncoder, NativeEncoder);
+assert.notEqual(GuestDecoder, NativeDecoder);
+
+// An empty view does not flush an incomplete character in streaming mode.
+// A detached or out-of-bounds DataView throws when its byteLength is read.
+const source = Uint8Array.of(0x58, 0x82, 0xac, 0x59);
+const tail = new DataView(source.buffer, 1, 2);
+const transferred = new ArrayBuffer(4);
+const old = new DataView(transferred, 1, 2);
+structuredClone(transferred, { transfer: [transferred] });
+const shrinking = new ArrayBuffer(4, { maxByteLength: 8 });
+const outside = new DataView(shrinking, 1, 2);
+shrinking.resize(1);
+for (const Decoder of [NativeDecoder, GuestDecoder]) {
+  const decoder = new Decoder();
+  for (const empty of [old, outside, new DataView(source.buffer, 0, 0)]) {
+    assert.equal(decoder.decode(empty), '');
+    assert.equal(decoder.decode(Uint8Array.of(0xe2), { stream: true }), '');
+    assert.equal(decoder.decode(empty, { stream: true }), '');
+    assert.equal(decoder.decode(tail), '€');
+    assert.equal(decoder.decode(Uint8Array.of(0xe2), { stream: true }), '');
+    assert.equal(decoder.decode(empty), '\ufffd');
+    const fatal = new Decoder('utf-8', { fatal: true });
+    fatal.decode(Uint8Array.of(0xe2), { stream: true });
+    assert.throws(() => fatal.decode(empty), { name: 'TypeError', code: 'ERR_ENCODING_INVALID_ENCODED_DATA' });
+  }
+}
+
 assert.equal(reference.from, nativeFrom);
 assert.equal(reference.prototype.toString, nativeDecode);
 const encoder = new GuestEncoder();

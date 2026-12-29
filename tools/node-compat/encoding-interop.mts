@@ -77,13 +77,17 @@ const script = String.raw`{
     const duplicate = attempt(()=>structuredClone(buffer,{transfer:[buffer,buffer]}));
     const afterError = buffer.byteLength;
     const view = new Uint8Array(buffer,1,2);
+    const detached = new DataView(buffer,1,2);
     view[1] = 23;
     const copy = structuredClone({view,buffer},{transfer:[buffer]});
     const transfer = [bytes.length,moved,duplicate,afterError,buffer.byteLength,copy.view.byteOffset,
       copy.view.buffer===copy.buffer,[...copy.view]];
+    const detachedText = await convert(new TextDecoderStream(),[
+      Uint8Array.of(0xe2),detached,Uint8Array.of(0x82,0xac),
+    ]);
     const alias = Buffer.prototype.writeBigUint64LE===Buffer.prototype.writeBigUInt64LE;
     report({status:"PASS",codecs,state,descriptors,file:[file.name,file.lastModified,file.type,await file.text()],
-      encoded,decoded,transfer,alias});
+      encoded,decoded,transfer,detachedText,alias});
   })().catch(e=>report({status:"FAIL",error:String(e),stack:e.stack}));
 }`;
 type Packet = {status:string, codecs:Record<string,unknown>};
