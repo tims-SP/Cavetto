@@ -137,6 +137,13 @@ export function filesWebDAV(changed) {
 
   return {
     restore, project, claim,
+    /** @param {unknown} record */
+    resumeCheck(record) {
+      const status = previousStatus(record);
+      if (!pending || (status !== null && status !== "unknown") || !this.matches(record, pending)) return;
+      // A fresh candidate invalidates any button from before the chooser.
+      return restore(record);
+    },
     /** @param {unknown} id @param {Gesture | undefined} gesture */
     setAccess(id, gesture) {
       if (gesture && id === (ui.current ? "revoke" : "allow")) ui.request(gesture);

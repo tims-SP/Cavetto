@@ -244,12 +244,43 @@ def assert_absent(view, key):
     assert not view.page.evaluate(product.LOOKUP, dict(snapshot=view.snapshot_fn, id=key, text="", after=-1)), key
 
 
+def cancel_another_destination(view, dav, report):
+    # Autumn's upload is unconfirmed. A second article never reaches the writer.
+    journal = importlib.import_module("run-web-save-recovery").JOURNAL
+    before = view.page.evaluate(journal)
+    assert before == dict(webdav=1, bytes=len(product.EXPORT), sha256=product.DIGEST,
+                          result={"status": "unknown"}), before
+    view.click("nav-reader", "article-title", "Spring")
+    view.click("collect", "board-title", "Spring")
+    view.click("save-as", "picker-title", "Spring")
+    view.node("save-remote")
+    assert_absent(view, "file-check-remote")
+    view.click("save-cancel", "shell-status", "Save cancelled")
+    view.click("nav-files", "file-check-remote", "Check remote copy")
+    item, _ = view.node("file-receipt", "Save unconfirmed")
+    report["afterChooserCancel"] = json.loads(item["value"])
+    assert report["afterChooserCancel"] == {"status": "unknown"}
+    assert view.page.evaluate(journal) == before
+    view.click("file-webdav-access", "file-webdav-access", "Choose WebDAV folder")
+    assert_absent(view, "file-check-remote")
+    consent(view)
+    view.node("file-check-remote")
+    dav.verify()
+
+
 def local_after_recheck(view, report):
+    # The completed read supersedes the unknown result, even though it was
+    # read-only and left the original upload journal unchanged.
+    view.click("nav-board", "board-title", "Spring")
+    view.click("save-as", "picker-title", "Spring")
+    assert json.loads(cancel_picker(view)["value"]) == {"status": "cancelled"}
+    assert_absent(view, "file-check-remote")
     # A later local write with failed read-back must not offer the old GET.
     recovery = importlib.import_module("run-web-save-recovery")
     page = view.page
     page.evaluate(recovery.PROBE % Path(product.SAVED).name)
-    view.click("nav-board", "board-title", "Autumn")
+    view.click("nav-board", "board-title", "Spring")
+    view.click("board-next", "board-title", "Autumn")
     view.click("save-as", "picker-title", "Autumn")
     view.node("save-remote")
     page.evaluate("window.saveProbe.armed = true")
@@ -337,6 +368,7 @@ def exercise(options, browser, case):
                 consent(view)
                 view.node("file-check-remote")
                 dav.verify()
+                cancel_another_destination(view, dav, report)
                 cancel_recheck(view, dav, report)
                 dav.rechecking = dav.confirming = True
                 try:

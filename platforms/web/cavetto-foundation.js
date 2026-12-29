@@ -3483,6 +3483,20 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     receipt = {status:"unknown"};
     status = "Save result unknown. Check Files.";
   }
+  async function reopenFiles() {
+    // Cancelling a destination choice replaces the visible receipt, not the
+    // previous task or its journal. Only Files can offer that check again.
+    const prior = receipt;
+    if (!remote || prior?.status !== "cancelled" || lastTask?.phase !== "unknown") {
+      return checkLocalCopy();
+    }
+    if (task || picker || closed) return;
+    let record;
+    try { record = await library.read(LAST_SAVE, null); }
+    catch { return; } // Keep the cancellation visible if storage is unavailable.
+    if (receipt !== prior || task || picker || closed) return;
+    receipt = remote.resumeCheck(record) ?? prior;
+  }
   async function apply(owner, request, gesture) {
     const {action, id, edit, provider} = request;
     if (owner === 0 && workspace && action === "workspace" && sections.includes(request.section)) {
@@ -3496,7 +3510,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         action === "open_workspace_app" && NAMES.includes(request.app) && request.app && request.app !== "home") {
       if (failedProviders().includes(request.app)) changeSection("apps");
       else {
-        if (request.app === "files") await checkLocalCopy();
+        if (request.app === "files") await reopenFiles();
         active = NAMES.indexOf(request.app);
         return request.app;
       }
@@ -3521,7 +3535,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     } else if (owner === 0 && NAMES.includes(action) && action) {
       if (picker) cancel();
       changeSection("home");
-      if (action === "files" || action === "home") await checkLocalCopy();
+      if (action === "files") await reopenFiles();
+      else if (action === "home") await checkLocalCopy();
       active = NAMES.indexOf(action);
       if (action !== "home") return action;
     } else if (owner === 1 && ["open_opml","confirm_opml","cancel_opml","export_opml"].includes(action)) {
