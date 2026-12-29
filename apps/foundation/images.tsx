@@ -3,7 +3,7 @@ import { createEffect, createMemo, createSignal, flush, For, onCleanup, Show } f
 import { start, Heading, Action, theme } from "./app.tsx";
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { WorkList } from "./work-list.tsx";
-import { ImageTags } from "./image-tags.tsx";
+import { imageNameError, ImageTags } from "./image-tags.tsx";
 import { mediaTitles } from "./media-titles.ts";
 import { MediaFeedback, MediaImport, RecoveryStatus, RemoveItem } from "./media-workspace.tsx";
 import { createCursor, createImportCursor, createRemoval, publicMediaReceipt } from "./media-selection.ts";
@@ -58,7 +58,13 @@ function ImageCollections(props: {
   const [open, setOpen] = createSignal(false);
   const [draft, setDraft] = createSignal("");
   const name = () => draft().trim();
-  const canAdd = () => !!name() && !props.names.includes(name()) && props.names.length < 16;
+  const member = () => props.names.includes(name());
+  const error = createMemo(() => {
+    if (!name()) return draft() ? "Enter a collection name." : "";
+    if (member()) return "";
+    return imageNameError(name()) || (props.names.length >= 16 ? "An image can belong to at most 16 collections." : "");
+  });
+  const canAdd = () => !!name() && !member() && !error();
   let mounted = true;
   onCleanup(() => { mounted = false; });
   function edit(value: string) {
@@ -69,9 +75,12 @@ function ImageCollections(props: {
   }
   function change(value: string, index?: number) {
     flush();
-    const add = index === undefined;
-    if (!mounted || !open() || (add ? !canAdd() || name() !== value : props.names[index] !== value)) return;
-    props.change(value, add);
+    if (!mounted || !open()) return;
+    if (index === undefined) {
+      if (value === draft() && canAdd()) props.change(name(), true);
+    } else if (props.names[index] === value) {
+      props.change(value, false);
+    }
   }
   return (
     <column gap={6} minWidth={0}>
@@ -79,10 +88,13 @@ function ImageCollections(props: {
         {open() ? "Close collections" : "Edit collections"}
       </Action>
       <Show when={open()}>
-        <Input id="image-collection-name" name="Collection name" theme={theme().name} placeholder="Collection name"
-          value={draft()} onInput={edit} />
+        <Input id="image-collection-name" name="Collection name" theme={theme().name} placeholder="Name · Enter to add"
+          value={draft()} invalid={!!error()} onInput={edit} onChange={value => change(value)} />
+        <Show when={error()}>
+          <label id="image-collection-error" role="status" width="full" color={theme().bad} fontSize={13}>{error()}</label>
+        </Show>
         <Action id="image-collection-add" compact disabled={!canAdd()}
-          onClick={() => change(name())}>
+          onClick={() => change(draft())}>
           Add to collection
         </Action>
         <For each={props.names}>

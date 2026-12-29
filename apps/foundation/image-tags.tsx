@@ -7,10 +7,14 @@ function tagError(tag: string, tags: readonly string[]) {
   if (tags.length >= 16) return "Remove a tag before adding another.";
   if (!tag) return "";
   if (tags.includes(tag)) return "This tag is already on the image.";
-  if (/[\p{Cc}\p{Cs}]/u.test(tag)) return "Use text without control characters.";
+  return imageNameError(tag);
+}
+
+export function imageNameError(name: string) {
+  if (/[\p{Cc}\p{Cs}]/u.test(name)) return "Use text without control characters.";
   // The standalone VM does not require a global TextEncoder.
   let bytes = 0;
-  for (const character of tag) {
+  for (const character of name) {
     const code = character.codePointAt(0) ?? 0;
     bytes += code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4;
     if (bytes > 32) return "Use at most 32 UTF-8 bytes.";
