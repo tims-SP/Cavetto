@@ -205,8 +205,7 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
   function switchView(group: View) {
     flush();
     const current = item();
-    // Keep a displayed favorite.
-    const target = group === "Favorites" && current && matches(current, group)
+    const target = current && matches(current, group)
       ? current : state().items.find(entry => matches(entry, group));
     removal().cancel();
     setView(group);

@@ -375,8 +375,11 @@ async function verifyImages() {
   await images.click("image-favorites");
   images.rendered("Favorites · 1");
   await images.click("image-remove");
-  await images.click("image-favorites", { action: "images_select", id: a.id });
+  const retired = images.handle("image-remove-confirm");
+  await images.click("image-favorites");
+  await images.click("image-remove-confirm", null, retired);
   await images.click("image-remove-confirm");
+  await images.click("image-export", { action: "images_export", id: b.id });
   images.clean();
 }
 

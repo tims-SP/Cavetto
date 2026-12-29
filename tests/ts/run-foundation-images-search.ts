@@ -146,19 +146,31 @@ navigation.click("image-remove-cancel", null, firstCancel);
 navigation.click("image-remove-confirm", null, firstConfirm);
 navigation.click("image-remove-confirm", { action: "images_remove", id: b.id });
 
-// Returning to All images requests A. A late Favorites snapshot still names B and reorders both rows.
+// Widening the list cancels removal even though B remains selected. After an
+// explicit pick of A, a late Favorites snapshot still names B and reorders both rows.
 const groups = open();
 const favorite = { ...b, favorite: true };
 groups.load([a, favorite], b.id);
 groups.click("image-favorites");
 groups.click("image-remove");
 const favoriteConfirm = groups.node("image-remove-confirm");
-groups.click("image-favorites", { action: "images_select", id: a.id });
+groups.click("image-favorites");
 groups.click("image-remove-confirm", null, favoriteConfirm);
+groups.expectExport(b.id);
+groups.click("image-pick-0", { action: "images_select", id: a.id });
 groups.expectExport(a.id);
 groups.load([favorite, a], b.id);
 groups.click("image-remove");
 groups.click("image-remove-confirm", { action: "images_remove", id: a.id });
+
+// Narrowing away from A must still select B. Widening keeps B but renews
+// its sharing token, even while the provider still reports A.
+const sharing = open();
+sharing.load([a, favorite], a.id, 0);
+sharing.click("image-favorites", { action: "images_select", id: b.id, selectionGeneration: 1 });
+sharing.click("image-favorites", { action: "images_select", id: b.id, selectionGeneration: 2 });
+sharing.load([a, favorite], b.id, 2);
+sharing.click("image-share-board-2-token-b", { action: "images_share_item", selectionId: "token-b", selectionGeneration: 2 });
 
 // Narrowing the library must keep a displayed favorite even before its
 // selection reaches the provider. The tag draft belongs to that same image.
@@ -201,6 +213,21 @@ confirmed.click("image-favorites");
 confirmed.click("image-remove-confirm", null, retiredConfirm);
 confirmed.expectPreview("second");
 confirmed.expectExport(b.id);
+
+// A fresh projection of the same image keeps its draft. Moving to another
+// image with the same filename must still retire that editor.
+confirmed.click("image-tags");
+confirmed.input("image-tag-input", "Lake");
+const favoriteEditor = confirmed.node("image-tag-input");
+confirmed.load(structuredClone(paired), b.id);
+confirmed.click("image-favorites");
+assert.equal(confirmed.node("image-tag-input"), favoriteEditor);
+confirmed.expectPreview("second");
+const addTag = confirmed.node("image-tag-add");
+confirmed.click("image-tag-add", { action: "images_tag", id: b.id, tag: "Lake" });
+confirmed.click("image-pick-0", { action: "images_select", id: a.id });
+confirmed.click("image-tag-add", null, addTag);
+confirmed.expectExport(a.id);
 
 // Identical names, different metadata. A late snapshot still names the other
 // image and reorders both rows before the user confirms the filtered choice.
