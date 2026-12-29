@@ -621,7 +621,7 @@ pub fn frame_drawn_with_viewports(
     state.drawn_proxies.set(proxies);
     // Image eviction and Motion must stay outside the shared host lock.
     if let Some(ids) = image_ids {
-        state.images.drawn(&state.scene, ids.into_iter());
+        state.images.drawn(&state.scene, ids.iter().copied());
     }
     if !snapshots.is_empty() {
         let mut motion = state.motion.lock();
