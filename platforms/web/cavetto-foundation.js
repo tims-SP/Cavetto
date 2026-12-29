@@ -2394,6 +2394,13 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   // Dismissing a picker changes the Files result, but never starts a task.
   // Preserve the last admitted save separately, without its path or stop ID.
   let lastTask = receipt ? {phase:receipt.status, bytes:receipt.bytes} : null;
+  const olderSaves = [];
+  let historySequence = 0;
+  function archiveLastTask() {
+    if (!lastTask) return;
+    olderSaves.unshift({id:"h" + (++historySequence).toString(36), ...lastTask});
+    if (olderSaves.length > 49) olderSaves.pop();
+  }
   let active = 1, picker = null, revision = 0, lastFrameWithoutHome = 0;
   let frameProof;
   // Session-only launcher history. Passive mounts and automatic transitions
@@ -3044,13 +3051,14 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return section === "activity" || (workspace && section === "home" && active === 4);
   }
   function activity() {
-    // Files keeps the full receipt. Browser storage only retains the latest save.
+    // Files keeps the full receipt. Older rows live only in this session.
     if (!showsSaves()) return [];
+    const older = olderSaves.slice(0, section === "home" ? 2 : 49);
     if (task) {
       const { phase, totalBytes, preparedBytes } = task.snapshot;
-      return [{id:"current", phase, bytes:totalBytes, prepared:preparedBytes}];
+      return [{id:"current", phase, bytes:totalBytes, prepared:preparedBytes}, ...older];
     }
-    return lastTask ? [{id:"latest", ...lastTask}] : [];
+    return lastTask ? [{id:"latest", ...lastTask}, ...older] : [];
   }
   function projection(mounted, shell, shellManifest, shellVm) {
     const access=builtinAccess?.projection(shellVm);
@@ -3719,6 +3727,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       const transfer = remote.claim(id, null, receipt, gesture);
       if (!transfer?.verify) return;
       task = startSave(library, null, null, ++sequence, wake, remote, transfer);
+      archiveLastTask();
       status = "Checking remote copy…";
     } else if (owner === 3 && picker && !task && !importTask &&
         (Object.hasOwn(FOLDERS, action) || action === "save_remote")) {
@@ -3745,6 +3754,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         return;
       }
       task = startSave(library, FOLDERS[action], source, ++sequence, wake, remote, transfer, authority);
+      archiveLastTask();
       status = "Saving…";
     } else if (owner === 3 && !task && action === "cleanup_caches") {
       try {
