@@ -592,8 +592,12 @@ mod tests {
             c.key(Key::Enter);
             c.event(PICKER + 1, "click");
             let outer = std::mem::replace(&mut c.away, provider(true));
+            // The innermost provider reuses the entire numeric focus path.
             c.away
                 .apply_batch(&[
+                    json!(["create", 4, "element", "row", ""]),
+                    json!(["insert", 2, 4, null]),
+                    json!(["insert", 4, 3, null]),
                     json!(["attr", 2, "focusable", true]),
                     json!(["attr", 2, "tabIndex", -1]),
                 ])
