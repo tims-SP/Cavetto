@@ -6,7 +6,7 @@ import { MediaFeedback, MediaImport, RecoveryStatus, RemoveItem } from "./media-
 import { mediaTitles } from "./media-titles.ts";
 import { createCursor, createImportCursor, createRemoval, publicMediaReceipt } from "./media-selection.ts";
 
-import { Input } from "../../packages/ui-kit/solid/index.js";
+import { Button, Input } from "../../packages/ui-kit/solid/index.js";
 import { acceptBookChunk, beginBookSearch, searchText } from "./book-search.ts";
 import type { BookSearchState } from "./book-search.ts";
 import { formatBookExport } from "./source-excerpt.ts";
@@ -114,13 +114,26 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     const draft = editor(), confirmed = currentAnnotation();
     return !!draft && !!confirmed && draft.draft !== confirmed.note;
   });
-  function editNote(page: string) {
+  // Away from the editor only its own confirmed value can describe an unsaved change.
+  const otherDraft = createMemo(() => {
+    const draft = noteEditor();
+    if (draft && !draftPage(draft) && draft.draft !== readPassageAnnotation(draft.expected)?.note) return draft;
+  });
+  function editNote(page: string, discard?: symbol) {
     flush();
-    if (pageKey() !== page) return;
+    if (pageKey() !== page || (discard !== undefined && replaceNote() !== discard)) return;
     const current = state().current, annotation = currentAnnotation();
     if (!current || !annotation) return;
-    // Edit can be pressed again on the same passage after a saved annotation
-    // arrives. Only that explicit action starts a new draft and input binding.
+    if (otherDraft() && discard === undefined) {
+      setReplaceNote(Symbol());
+      return;
+    }
+    const draft = editor();
+    if (draft && (hasUnsavedNote() || draft.submitted !== undefined)) {
+      // Retire held inputs and buttons without rebasing a draft on somebody else's annotation.
+      setNoteEditor({...draft, session:Symbol()});
+      return;
+    }
     setNoteEditor({session:Symbol(), id:current.id, revision:current.revision, position:current.position,
       expected:current.annotation ?? null, draft:annotation.note});
     setNoteError("");
@@ -315,6 +328,14 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     const page = state().current;
     return page && JSON.stringify([page.id, page.revision, page.position, page.passages, page.text, chapters()]);
   });
+  // Repeating the same projection can allocate a fresh annotation object.
+  const replacementTarget = createMemo(() => otherDraft() ? JSON.stringify(state().current?.annotation ?? null) : undefined);
+  const [replaceNote, setReplaceNote] = createSignal<symbol | undefined>(() => {
+    pageKey();
+    otherDraft();
+    replacementTarget();
+    return undefined;
+  });
   // A local rejection supersedes the previous host result until the next
   // action updates the status or the reader leaves this passage.
   const hostStatus = createMemo(() => state().status);
@@ -418,6 +439,11 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     if (bookmarkIndex !== undefined && bookmarks().marks[bookmarkIndex] !== position) return;
     jump(position);
   }
+  const returnableDraft = createMemo(() => {
+    const draft = otherDraft(), current = state().current;
+    if (draft && current && canLocate() && draft.id === current.id && draft.revision === current.revision &&
+        Number.isSafeInteger(draft.position) && draft.position >= 0 && draft.position < current.passages) return draft;
+  });
   function turnPage(step: -1 | 1) {
     const current = state().current;
     if (current) jump(current.position + step);
@@ -657,8 +683,24 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
                 <Action id="book-highlight" onClick={toggleHighlight}>
                   {currentAnnotation()?.highlight ? "Clear highlight" : "Highlight passage"}
                 </Action>
-                <Action id="book-edit-note" quiet onClick={() => editNote(page)}>Edit passage note</Action>
+                <Show when={!replaceNote()}>
+                  <Action id="book-edit-note" quiet onClick={() => editNote(page)}>Edit passage note</Action>
+                </Show>
               </row>
+              <Show when={replaceNote()} keyed>{token => (
+                <column gap={6}>
+                  <label id="book-note-replace" role="status" color={theme().warn}>
+                    Another passage has an unsaved note. Discard that draft to edit here?
+                  </label>
+                  <row gap={8} flexWrap={true}>
+                    <Action id="book-keep-draft" onClick={() => {
+                      flush();
+                      if (replaceNote() === token) setReplaceNote(undefined);
+                    }}>Keep draft</Action>
+                    <Action id="book-discard-draft" danger onClick={() => editNote(page, token)}>Discard and edit</Action>
+                  </row>
+                </column>
+              )}</Show>
               <Show when={noteError()}><label id="book-note-error" role="status" color={theme().bad}>{noteError()}</label></Show>
               <Show when={currentAnnotation()?.note}>
                 <label id="book-note" color={theme().ink}>{currentAnnotation()?.note}</label>
@@ -691,6 +733,12 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
               <Show when={(state().current?.position ?? 0) + 1 < (state().current?.passages ?? 0)}>
                 <Action id="book-page-next" onClick={() => turnPage(1)}>Next page</Action>
               </Show>
+              <Show when={returnableDraft()} keyed>{draft => (
+                <Button id="book-return-draft" size="sm" variant="outline" theme={theme().name}
+                  label={"Return to draft · " + (draft.position + 1)} onClick={() => {
+                    if (returnableDraft() === draft) locate(page, draft.position);
+                  }} />
+              )}</Show>
               <Action id="book-excerpt" primary disabled={excerptFull()} onClick={saveExcerpt}>
                 {excerptFull() ? "Excerpt limit reached" : "Save excerpt"}
               </Action>
