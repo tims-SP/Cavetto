@@ -1,21 +1,15 @@
 //! Spec: docs/specs/rune-backend.md. CPU content filters consume only an
 //! isolated Rune layer. The default GPU path retains its native layer blur.
 use crate::RuneView;
-use cavetto_scene_mutation::Scene;
 use rune::{
     compose::{CacheTrim, Compositor, CpuEffectSite, CpuFrame, Frame},
     effect, App, AppSpec, El,
 };
-use std::cell::{Cell, RefCell};
-use std::collections::BTreeSet;
+use std::cell::Cell;
 
 mod software;
 
 const CONTENT_BLUR: u32 = 1;
-// Rune folds fully opaque groups into the parent. The last representable
-// alpha below one keeps an overlapping subtree isolated without changing
-// its rounded 8-bit coverage. Do not report this as an app opacity request.
-const ISOLATE: f32 = 1.0_f32.next_down();
 const MAX_SIGMA: f32 = 64.0;
 const PIXEL_BUDGET: usize = 2_097_152;
 
@@ -33,7 +27,6 @@ pub(super) struct Filters {
     pub(super) software_drawn: Cell<bool>,
     pub(super) omitted_nested: Cell<usize>,
     pub(super) software_failure: Cell<Option<&'static str>>,
-    isolated: RefCell<BTreeSet<u64>>,
 }
 
 impl Filters {
@@ -42,7 +35,6 @@ impl Filters {
         self.has_backdrop.set(false);
         self.retry_projection.set(false);
         self.allow_affine.set(false);
-        self.isolated.borrow_mut().clear();
         self.reset_draw();
     }
 
@@ -94,46 +86,10 @@ impl Filters {
         self.requested.get().saturating_sub(self.drawn())
     }
 
-    pub(super) fn group_opacity(&self, scene: &Scene, node: u64, mut alpha: f32) -> f32 {
-        if alpha >= 1. || alpha <= 0. {
-            return alpha;
-        }
-        let layers = self.isolated.borrow();
-        if layers.is_empty() {
-            return alpha;
-        }
-        // Rune reports the product over the painted ancestry. Undo each
-        // synthetic factor for descendants as well as the filtered node.
-        for id in std::iter::successors(Some(node), |&id| scene.node(id)?.parent).take(129) {
-            if layers.contains(&id) {
-                alpha = (alpha / ISOLATE).min(1.);
-                if alpha >= 1. {
-                    break;
-                }
-            }
-        }
-        alpha
-    }
-
-    pub(super) fn blur(
-        &self,
-        mut el: El,
-        sigma: f32,
-        accepts_children: bool,
-        node: Option<u64>,
-        group_opacity: Option<f32>,
-    ) -> El {
+    pub(super) fn blur(&self, el: El, sigma: f32, accepts_children: bool) -> El {
         self.requested.set(self.requested.get() + 1);
         if !self.attached || !accepts_children || !(0. < sigma && sigma <= MAX_SIGMA) {
             return el;
-        }
-        // layer_opacity calls multiply. Never perturb an app's own fade, or
-        // include the adapter's isolation in a later Motion snapshot.
-        if !group_opacity.is_some_and(|alpha| alpha < 1.) {
-            el = el.layer_opacity(ISOLATE);
-            if let Some(node) = node {
-                self.isolated.borrow_mut().insert(node);
-            }
         }
         // An absolute, non-interactive slot runs after the subtree. Bleed
         // accounts for transparent pixels out to the filter's support.
@@ -144,7 +100,7 @@ impl Filters {
             .h_full()
             .effect_data([sigma, bleed, 0., 0.])
             .effect_bleed(bleed);
-        el.child(filter)
+        el.layer_isolated(true).child(filter)
     }
 }
 
@@ -492,41 +448,54 @@ mod tests {
     use super::*;
 
     #[test]
-    fn isolation_does_not_steal_an_app_fade_or_persist_across_views() {
-        let filters = Filters {
-            attached: true,
-            ..Default::default()
-        };
-        for (id, opacity) in [(1, None), (2, Some(ISOLATE)), (3, Some(0.5))] {
-            let _ = filters.blur(rune::el(), 5., true, Some(id), opacity);
+    fn explicit_isolation_preserves_app_opacity_through_nested_groups() {
+        use rune::{col, Color, Env, Runtime};
+
+        let mut rt = Runtime::new(
+            (
+                Filters {
+                    attached: true,
+                    ..Default::default()
+                },
+                1.0_f32,
+            ),
+            |(filters, opacity), _| {
+                filters.reset();
+                let child = col()
+                    .key("inner")
+                    .size(12., 12.)
+                    .fill(Color::srgb(0xff0000));
+                let parent = col()
+                    .key("outer")
+                    .size(24., 24.)
+                    .layer_opacity(*opacity)
+                    .child(filters.blur(child, 1., true));
+                col().child(filters.blur(parent, 1., true))
+            },
+            (32., 32.),
+            Env::new(false, 1.),
+        );
+        rt.set_renderer_kind(rune::RendererKind::Cpu);
+        for alpha in [1.0, 1.0_f32.next_down(), 0.5, 1.0] {
+            rt.update(|state, tx| {
+                state.1 = alpha;
+                tx.instant();
+            });
+            rt.frame(0.);
+            assert_eq!(
+                rt.instances().iter().filter(|i| i.layer_isolated()).count(),
+                2
+            );
+            let nodes = rt.elements();
+            for key in ["outer", "inner"] {
+                let node = nodes
+                    .iter()
+                    .find(|el| el.key.as_deref() == Some(key))
+                    .unwrap();
+                assert_eq!(node.layer_opacity, alpha);
+            }
+            assert_eq!(rt.state.0.omitted(), 2);
         }
-        let mut scene = Scene::default();
-        assert_eq!(filters.group_opacity(&scene, 1, ISOLATE), 1.);
-        assert_eq!(filters.group_opacity(&scene, 2, ISOLATE), ISOLATE);
-        assert_eq!(filters.group_opacity(&scene, 3, 0.5), 0.5);
-        assert_eq!(filters.omitted(), 3);
-        use serde_json::json;
-        scene
-            .apply_batch(&[
-                json!(["create", 1, "fragment", "", ""]),
-                json!(["create", 2, "element", "panel", ""]),
-                json!(["create", 3, "element", "panel", ""]),
-                json!(["create", 4, "element", "panel", ""]),
-                json!(["create", 5, "element", "panel", ""]),
-                json!(["insert", 1, 2, null]),
-                json!(["insert", 1, 3, null]),
-                json!(["insert", 1, 4, null]),
-                json!(["insert", 4, 5, null]),
-            ])
-            .unwrap();
-        assert_eq!(filters.group_opacity(&scene, 2, ISOLATE * ISOLATE), ISOLATE);
-        assert_eq!(filters.group_opacity(&scene, 3, ISOLATE * 0.5), 0.5);
-        assert_eq!(filters.group_opacity(&scene, 4, ISOLATE), 1.);
-        let _ = filters.blur(rune::el(), 4., true, Some(4), None);
-        assert_eq!(filters.group_opacity(&scene, 5, ISOLATE * ISOLATE), 1.);
-        filters.reset();
-        assert_eq!(filters.group_opacity(&scene, 1, ISOLATE), ISOLATE);
-        assert_eq!(filters.omitted(), 0);
     }
 
     #[test]
@@ -646,7 +615,7 @@ mod tests {
                         .size(20., 20.)
                         .fill(Color::srgb(0xff0000))
                         .child(col().size(10., 20.).fill(Color::srgb(0x0000ff)));
-                    root = root.child(filters.blur(card, blur, true, None, None));
+                    root = root.child(filters.blur(card, blur, true));
                 }
                 root
             },

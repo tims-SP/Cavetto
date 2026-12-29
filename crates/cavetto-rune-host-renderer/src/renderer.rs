@@ -283,13 +283,7 @@ fn element(
                     | NodeCategory::Button
                     | NodeCategory::CustomPaint
             ) && layout.overflow != Some(OverflowProp::Scroll);
-            view.filters.blur(
-                el,
-                sigma,
-                container,
-                (!projecting).then_some(id),
-                visual.group_opacity,
-            )
+            view.filters.blur(el, sigma, container)
         };
     }
     if layout.overflow == Some(OverflowProp::Scroll)

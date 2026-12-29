@@ -528,9 +528,7 @@ pub fn frame_drawn_with_viewports(
             focus = Some(id);
         }
         let [x, y, width, height] = el.rect;
-        let group_opacity = state
-            .filters
-            .group_opacity(&state.scene, id, el.layer_opacity);
+        let group_opacity = el.layer_opacity;
         let painted = painted_rect(&el, viewport);
         local.insert(id, rect(el.rect));
         if node.attrs.contains_key("sharedId")
