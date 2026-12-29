@@ -588,6 +588,38 @@ for (const enabled of [false, true]) {
   });
 }
 
+test("Preview preserves digit keys and rejects non-string keys before dispatch", async () => {
+  const { page, replies } = await measureInput({ enabled: false });
+  const keys = [];
+  page.document = { activeElement: null };
+  page.KeyboardEvent = class extends Event {
+    constructor(type, init) {
+      super(type, init);
+      this.key = init.key;
+    }
+  };
+  page.inputCanvas().dispatchEvent = event => keys.push([event.type, event.key]);
+  page.sleep = async () => {};
+  async function press(value) {
+    await page.handleBridgeCommand({ cmd_id: "key", cmd_type: "host_input", payload: {
+      action: "key_down", value, dispatchUntilMs: Date.now() + 10000,
+      origin: { pageBootId: "fixture", generation: 1, sceneRevision: 2 },
+    } });
+    return replies.at(-1);
+  }
+  for (const bad of [1, false, []]) {
+    const reply = await press(bad);
+    assert.deepEqual(keys, []);
+    assert.equal(reply.ok, false);
+    assert.match(reply.error, /INVALID_ARGUMENT/);
+  }
+  for (const [value, name] of [["1", "1"], [undefined, "Enter"], [null, "Enter"]]) {
+    const reply = await press(value);
+    assert.equal(reply.ok, true, reply.error);
+    assert.deepEqual(keys.splice(0), [["keydown", name], ["keyup", name]]);
+  }
+});
+
 const inFlightMark = ["cavetto.preview.input", {
   forInput: 1, pageBootId: "fixture", generation: 1, revision: 2, frame: 13,
 }];

@@ -2144,7 +2144,9 @@ async function handleBridgeCommand(cmd) {
           }
           await insertEditorText(payload, cap);
         } else if (action === "key_down") {
-          dispatchKeyName(typeof payload?.value === "string" ? payload.value : "Enter");
+          const name = payload?.value ?? "Enter";
+          if (typeof name !== "string") throw Error("INVALID_ARGUMENT: expected a key name");
+          dispatchKeyName(name);
         } else if (action === "dismiss") {
           if (pt) {
             dispatchPointer("pointermove", "mousemove", 0, 0);

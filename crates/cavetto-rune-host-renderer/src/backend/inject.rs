@@ -83,6 +83,13 @@ fn point(b: &BoundsRect, anchor: Anchor) -> [f32; 2] {
     [b.x + x, b.y + y]
 }
 
+fn key_target(view: &RuneView, id: u64) -> Result<(), String> {
+    match view.inputs.focused {
+        Some(f) if view.scene.input_path(f, id) => Ok(()),
+        _ => Err("NODE_NOT_ACTIONABLE: key target outside focus path".into()),
+    }
+}
+
 fn locate(view: &RuneView, job: &UiInputJob) -> Result<Option<[f32; 2]>, String> {
     let host = view.shared.0.lock();
     let req = &job.req;
@@ -103,6 +110,9 @@ fn locate(view: &RuneView, job: &UiInputJob) -> Result<Option<[f32; 2]>, String>
                 "AMBIGUOUS_LOCATOR: multiple nodes match id='{name}'"
             ));
         }
+        if req.action == "key_down" {
+            key_target(view, node.id)?;
+        }
         let bounds = host
             .painted_bounds
             .get(&node.id)
@@ -121,20 +131,12 @@ fn locate(view: &RuneView, job: &UiInputJob) -> Result<Option<[f32; 2]>, String>
 }
 
 fn keyboard(job: &UiInputJob) -> Result<KeyEvent, String> {
-    let value = job
-        .req
-        .value
-        .as_ref()
-        .and_then(Value::as_str)
-        .unwrap_or("enter");
-    let modifier = |name| {
-        job.req
-            .modifiers
-            .as_ref()
-            .and_then(|v| v.get(name))
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
+    let value = match &job.req.value {
+        None => "enter",
+        Some(Value::String(key)) => key.as_str(),
+        _ => return Err("INVALID_ARGUMENT: expected a key name".into()),
     };
+    let modifier = |name: &str| job.req.modifiers.as_ref().is_some_and(|v| v[name] == true);
     let ctrl = modifier("ctrl") || modifier("control");
     let logo = modifier("platform") || modifier("meta");
     let mods = Mods {
@@ -192,9 +194,8 @@ pub(super) fn request(view: &mut RuneView, tx: &mut Tx, job: UiInputJob) {
     };
     if let Some([x, y]) = point {
         let interactive = pending.job.req.action != "scroll";
-        // The painted Scene can have a small root, margins or scrollable
-        // content larger than the window. Only Rune knows the actual viewport.
-        // Both reads are queued together against the same drawn frame.
+        // The Scene can exceed the viewport. Read Rune's actual window
+        // and pick against the same drawn frame.
         let viewport = Rc::new(Cell::new(None));
         let visible = viewport.clone();
         tx.read_layout("cavetto-surface", move |_: &mut RuneView, rect, tx| {
@@ -308,6 +309,10 @@ fn route(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
         };
         if req.action == "key_down" {
             let key = keyboard(&pending.job)?;
+            if let (Some(_), Some(id)) = (pending.point, pending.id) {
+                key_target(view, id)?;
+            }
+            pending.id = view.inputs.focused;
             pending.key = Some(PendingKey::Waiting(key, view.inputs.focused));
             return Ok(true);
         }
@@ -421,7 +426,7 @@ pub(super) fn poll(view: &mut RuneView, tx: &mut Tx) -> bool {
         .borrow()
         .as_ref()
         .is_some_and(|p| matches!(p.key, Some(PendingKey::Sent(_))));
-    // Keep the original Scene installed until Rune has drained this key.
+    // Drain keys against the original Scene.
     (!sent && view.poll(tx)) || dispatched
 }
 
@@ -542,10 +547,13 @@ fn finish(view: &RuneView, pending: Pending, operation: Result<(), String>) {
             return Err(UiInputPermit::UNKNOWN.into());
         }
         let mut js_replies = Vec::new();
-        // Focusing an editor may blur another listener first. It still
-        // routes to the requested editor, not to the previous listener.
-        let id = pending
-            .id
+        // Escape dismisses the overlay. An edit may blur a different field first.
+        let dismissal = matches!(pending.job.req.action.as_str(), "key_down" | "dismiss");
+        let id = events
+            .iter()
+            .find(|e| dismissal && e.event_type == "dismiss")
+            .map(|e| e.target_node_id)
+            .or(pending.id)
             .or_else(|| events.first().map(|e| e.target_node_id));
         let delivered_events = events.clone();
         if !events.is_empty() {

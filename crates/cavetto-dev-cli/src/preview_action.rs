@@ -9,6 +9,10 @@ use serde_json::{json, Value};
 pub(super) fn input_value(action: &str, raw: &str) -> Value {
     match action {
         "type" | "input" => json!(raw),
+        // Preserve a bare digit as a key, including JSON-quoted key names.
+        "key_down" => serde_json::from_str::<String>(raw)
+            .map(Value::String)
+            .unwrap_or_else(|_| json!(raw)),
         _ => serde_json::from_str(raw).unwrap_or_else(|_| json!(raw)),
     }
 }
@@ -246,6 +250,14 @@ mod tests {
         }
         assert_eq!(input_value("scroll", "-195"), json!(-195));
         assert_eq!(input_value("scroll", "[0,42]"), json!([0, 42]));
+    }
+
+    #[test]
+    fn digit_keys_keep_their_name_in_host_input() {
+        for raw in ["0", "1", "9", " ", "Enter", "中"] {
+            assert_eq!(input_value("key_down", raw), json!(raw));
+        }
+        assert_eq!(input_value("key_down", r#""1""#), json!("1"));
     }
 
     #[test]

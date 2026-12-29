@@ -257,6 +257,71 @@ fn the_window_poll_keeps_enter_in_its_injected_batch() {
 }
 
 #[test]
+fn a_located_key_cannot_activate_an_unrelated_focused_button() {
+    let (mut rt, sink) = fixture(false);
+    drive(&mut rt, json!({"targetId":"focus","action":"click"})).unwrap();
+    sink.events.lock().clear();
+    let draft = rt.find(&node_key(1, 5)).unwrap();
+    let focus = rt.find(&node_key(1, 2)).unwrap();
+    let across = [focus.0 - draft.0, focus.1 - draft.1];
+    for params in [
+        json!({"targetId":"draft","offset":across,"action":"key_down","value":"enter"}),
+        json!({"targetId":"draft","action":"key_down","value":"enter"}),
+        json!({"point":draft,"action":"key_down","value":"enter"}),
+    ] {
+        let result = window_input(&mut rt, params);
+        for _ in 0..3 {
+            rt.frame(0.);
+            crate::frame_drawn(&rt);
+        }
+        let receipt = result.try_recv().expect("located key must resolve");
+        assert!(matches!(receipt, Err(e) if e.starts_with("NODE_NOT_ACTIONABLE")));
+        assert!(sink.events.lock().is_empty());
+        assert_eq!(rt.state.inputs.focused, Some(2));
+    }
+    let result = window_input(
+        &mut rt,
+        json!({"targetId":"focus","action":"key_down","value":"enter"}),
+    );
+    for _ in 0..3 {
+        rt.frame(0.);
+        crate::frame_drawn(&rt);
+    }
+    let receipt = result.try_recv().unwrap().unwrap();
+    assert_eq!(receipt.routed_public_id.as_deref(), Some("focus"));
+    assert_eq!(receipt.focus_node_id, Some(2));
+    assert_eq!(receipt.delivered_events.len(), 1);
+    assert_eq!(receipt.delivered_events[0].target_node_id, 2);
+    assert_eq!(sink.events.lock().len(), 1);
+    assert_eq!(sink.native.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_non_string_key_is_not_an_implicit_enter() {
+    let (mut rt, sink) = fixture(false);
+    drive(&mut rt, json!({"targetId":"focus","action":"click"})).unwrap();
+    sink.events.lock().clear();
+    for value in [json!(1), json!(false), json!([])] {
+        let reply = window_input(&mut rt, json!({"action":"key_down","value":value}));
+        for _ in 0..2 {
+            rt.frame(0.);
+            crate::frame_drawn(&rt);
+        }
+        assert!(matches!(reply.try_recv(), Ok(Err(e)) if e.starts_with("INVALID_ARGUMENT")));
+        assert!(sink.events.lock().is_empty());
+    }
+    let reply = window_input(&mut rt, json!({"action":"key_down"}));
+    for _ in 0..2 {
+        rt.frame(0.);
+        crate::frame_drawn(&rt);
+    }
+    let receipt = reply.try_recv().unwrap().unwrap();
+    assert_eq!(receipt.routed_public_id.as_deref(), Some("focus"));
+    assert_eq!(receipt.delivered_events.len(), 1);
+    assert_eq!(receipt.delivered_events[0].event_type, "click");
+}
+
+#[test]
 fn user_input_has_priority_over_a_key_waiting_for_the_window() {
     let (mut rt, sink) = fixture(false);
     drive(&mut rt, json!({"targetId":"focus","action":"click"})).unwrap();
@@ -721,6 +786,9 @@ fn modal_background_keeps_focus_and_applies_the_declared_outside_press_policy() 
         assert_eq!(receipt.delivered_events.len(), 1);
         assert_eq!(receipt.delivered_events[0].event_type, "dismiss");
         assert_eq!(receipt.delivered_events[0].target_node_id, 6);
+        assert_eq!(receipt.routed_node_id, Some(6));
+        assert_eq!(receipt.routed_public_id.as_deref(), Some("confirm"));
+        assert_eq!(receipt.focus_node_id, Some(7));
         assert_eq!(sink.native.load(Ordering::SeqCst), 0);
     }
 }
