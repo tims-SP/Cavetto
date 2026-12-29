@@ -326,7 +326,7 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
 export class SpiderMonkeyWorker {
   #mailboxes = new Mailboxes();
   #vm;
-  #inputEpoch = Symbol();
+  #epoch = Symbol();
   #revision;
   #queue = Promise.resolve();
   #queued = 0;
@@ -433,7 +433,7 @@ export class SpiderMonkeyWorker {
       ? Math.min(30000, command.prepareUntilMs - Date.now()) : 30000;
     const expires = Math.min(performance.now() + budget,
       Number.isFinite(command.expiresAt) ? command.expiresAt : Infinity);
-    const epoch = this.#inputEpoch;
+    const epoch = this.#epoch;
     this.#queued++;
     this.#queue = this.#queue.then(() => this.#handle(command, expires, epoch)).catch(error => {
       if (this.#closing) return;
@@ -454,6 +454,11 @@ export class SpiderMonkeyWorker {
       }
     }
     checkQueueDeadline();
+    // Only lifecycle commands can target a new VM. Provider IDs, storage
+    // actions and even an identical scene revision belong to the old one.
+    if (type !== "init" && type !== "hot_reload" && epoch !== this.#epoch) {
+      throw Error(type === "dispatch_events" ? "Stale input revision" : "Stale Worker generation");
+    }
     let turn;
     let payloadData;
     if (type === "init" || type === "hot_reload") {
@@ -483,16 +488,15 @@ export class SpiderMonkeyWorker {
       }
       if (this.#vm) {
         this.#vm.close();
+        // Mark the swap before notifying the host. Initial boot and failed
+        // preparation leave queued work on its original generation.
+        this.#epoch = Symbol();
         this.#send({type:"reset_scene"});
-        // Scene revisions can repeat after a swap. Initial input may queue
-        // during boot, so invalidate it only when replacing an existing VM.
-        this.#inputEpoch = Symbol();
       }
       this.#vm = next;
       turn = next.initial;
     } else if (type === "dispatch_events") {
       if (!this.#vm) throw Error("Worker not initialized");
-      if (epoch !== this.#inputEpoch) throw Error("Stale input revision");
       const events = command.resolveInput ? command.resolveInput() : command.events;
       if (events.some(event => event.scene_revision !== this.#revision)) {
         throw Error("Stale input revision");

@@ -189,6 +189,39 @@ export function coordinatorTests() {
     assert.equal(output.at(-1).ok, true);
   });
 
+  test("queued development and storage commands never follow a replacement VM", async () => {
+    const {page, host, output} = await preview();
+    const commands = ["edit_provider", "dispatch_store_action", "install_host_override", "remove_host_override",
+      "eval_source", "apply_hmr_module", "storage_cleanup", "storage_usage", "read_providers"];
+    host.postMessage({type:"hot_reload", id:"reload", candidate:{}});
+    for (const type of commands) host.postMessage({type, id:type});
+    await setImmediate();
+    const worker = page.vmWorker();
+    const size = new Int32Array(worker.mailbox, 0, 1);
+    assert.equal(Atomics.load(size, 0), 0);
+    const replies = output.filter(frame => frame.type === "cmd_result");
+    assert.deepEqual(replies.map(frame => [frame.id, frame.ok]),
+      [["reload", true], ...commands.map(id => [id, false])]);
+    assert.ok(replies.slice(1).every(frame => /Stale Worker generation/.test(frame.error)));
+    host.postMessage({type:"edit_provider", id:"current"});
+    await setImmediate();
+    assert.ok(Atomics.exchange(size, 0, 0) > 0);
+    await worker.onmessage({data:{batches:[], revision:4, reply:"{}"}});
+    await setImmediate();
+    assert.deepEqual([output.at(-1).id, output.at(-1).ok], ["current", true]);
+  });
+
+  test("failed reload keeps queued commands bound to the original VM", async () => {
+    const {host, worker, size, output} = await preview();
+    host.postMessage({type:"hot_reload", id:1, expiresAt:0, candidate:{}});
+    host.postMessage({type:"read_providers", id:2});
+    await setImmediate();
+    assert.ok(Atomics.exchange(size, 0, 0) > 0);
+    await worker.onmessage({data:{batches:[], revision:4, reply:"{}"}});
+    await setImmediate();
+    assert.deepEqual(output.map(frame => [frame.id, frame.ok]), [[1, false], [2, true]]);
+  });
+
   test("a reload expiring during Worker construction never sends boot or replaces the live VM", async () => {
     let now = 100;
     let expire = false;
