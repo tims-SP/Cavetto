@@ -47,7 +47,7 @@ function cell(value:unknown) {
   return "[ "+fields.join(", ")+" ]";
 }
 function record(value:unknown):value is Record<string,unknown> {
-  return value!==null && typeof value==="object";
+  return value!==null && (typeof value==="object" || typeof value==="function");
 }
 const mapCursor=Object.getPrototypeOf(new Map().entries());
 const setCursor=Object.getPrototypeOf(new Set().values());
@@ -56,7 +56,7 @@ export function tableText(data:unknown,properties?:string[]) {
   if(properties!==undefined && !Array.isArray(properties)) {
     throw Object.assign(new TypeError('The "properties" argument must be an instance of Array'),{code:"ERR_INVALID_ARG_TYPE"});
   }
-  if(!record(data)) return data;
+  if(!record(data) || typeof data==="function") return data;
   const proto=Object.getPrototypeOf(data);
   const iteration="(iteration index)";
   if(data instanceof Map) {
@@ -74,19 +74,21 @@ export function tableText(data:unknown,properties?:string[]) {
   let addValues=false;
   const rows=Object.keys(data).map(name=>{
     const v=data[name];
-    const item=record(v) || typeof v==="function" ? v as Record<string,unknown> : undefined;
+    const item=record(v) ? v : undefined;
     const fields: Record<string,string>=Object.create(null);
-    let value="";
-    if(properties===undefined && item===undefined) {
-      addValues=true;
-      value=cell(v);
-    } else {
-      for(const key of properties ?? Object.keys(item!)) {
-        columns[key]=true;
-        fields[key]=item!==undefined && Object.hasOwn(item,key) ? cell(item[key]) : "";
+    let keys=properties;
+    if(keys===undefined) {
+      if(item===undefined) {
+        addValues=true;
+        return {name,fields,value:cell(v)};
       }
+      keys=Object.keys(item);
     }
-    return {name,fields,value};
+    for(const key of keys) {
+      columns[key]=true;
+      fields[key]=item!==undefined && Object.hasOwn(item,key) ? cell(item[key]) : "";
+    }
+    return {name,fields,value:""};
   });
   const keys=Object.keys(columns);
   const headers=["(index)",...keys];
