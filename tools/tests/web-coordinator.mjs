@@ -447,6 +447,26 @@ export function coordinatorTests() {
     page.fire("pagehide");
   });
 
+  for (const fault of ["messageerror", "unsolicited reply"]) {
+    test("an idle Worker retires on " + fault + " before accepting another input", async () => {
+      const {page, host, worker, output, size} = await preview();
+      if (fault === "messageerror") worker.dispatchEvent(new Event("messageerror"));
+      else worker.onmessage({data:{batches:[[]], revision:5}});
+      assert.equal(page.count("stop-vm"), 1);
+      assert.equal(host.mailboxUsage.reservedBytes, 0);
+      assert.deepEqual(output, []);
+      host.postMessage({type:"dispatch_events", id:1, events:[{scene_revision:4}]});
+      await setImmediate();
+      assert.equal(Atomics.load(size, 0), 0);
+      assert.deepEqual(output.map(d => [d.id, d.ok]), [[1,false]]);
+      host.postMessage({type:"hot_reload", id:2, candidate:{}});
+      await setImmediate();
+      assert.equal(output.at(-1).ok, true);
+      assert.ok(host.mailboxUsage.reservedBytes > 0);
+      assert.equal(page.count("stop-vm"), 1);
+    });
+  }
+
   test("development calls spend their original budget in the queue and still accept timely replies", async () => {
     const {page, host, worker, output, at} = await preview();
     host.postMessage({type:"eval_source", id:1});

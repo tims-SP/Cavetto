@@ -190,9 +190,14 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
       return {status:"error", error:String(error)};
     }
   }
+  const fail = message => close(new Error(message));
+  const invalidResponse = () => fail("Invalid SpiderMonkey Worker response");
   function afterTurn({data}) {
-    // The command can still report an exit or a broken record after its reply.
-    if (data?.error) close(Error(data.error));
+    // After the reply the command must block on stdin. Only a terminal
+    // error is expected here, and any other message also retires the VM.
+    if (worker?.onmessage !== afterTurn) return;
+    if (data?.error) fail(data.error);
+    else invalidResponse();
   }
   function turn(send, timeout, expiresAt) {
     if (lifetime.signal.aborted) return Promise.reject(Error("Application Worker stopped. Reload the preview."));
@@ -203,7 +208,6 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
     return new Promise((resolve, reject) => {
       // A provider can be retired while its Worker is still waiting on stdin.
       // Closing detaches the Worker, so no response will settle that turn.
-      const fail = message => close(Error(message));
       const expire = () => fail("SpiderMonkey execution deadline exceeded");
       const timer = setTimeout(expire, delay);
       function current() {
@@ -218,9 +222,6 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
         reject(lifetime.signal.reason);
       };
       lifetime.signal.addEventListener("abort", stopped, {once:true});
-      worker.onerror = e => fail(e.message);
-      const invalidResponse = () => fail("Invalid SpiderMonkey Worker response");
-      worker.addEventListener("messageerror", invalidResponse, {signal:lifetime.signal});
       async function receive({data}) {
         if (!current()) return;
         if (!data) return invalidResponse();
@@ -244,7 +245,6 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
         worker.onmessage = afterTurn;
         clearTimeout(timer);
         lifetime.signal.removeEventListener("abort", stopped);
-        worker.removeEventListener("messageerror", invalidResponse);
         if (data.dev_error) reject(Error(data.dev_error));
         else resolve(data);
       }
@@ -264,6 +264,8 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
   try {
     size = new Int32Array(mailbox, 0, 1);
     worker = new Worker(script, {type: "module"});
+    worker.onerror = e => fail(e.message);
+    worker.addEventListener("messageerror", invalidResponse, {signal:lifetime.signal});
     initial = await turn(() => worker.postMessage({module, boot:application, mailbox}), startup, deadline);
     if (maySelect && initial.pickerProtocol !== 1) {
       throw Error("Update the Web Preview kit. This application requires a file picker Worker.");
