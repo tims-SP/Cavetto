@@ -3,7 +3,25 @@
 // session. Only the host has access to this binding and its private snapshot.
 const encoder = new TextEncoder();
 const maxBusiness = 32 << 20; // Core migration::stage byte budget
-const bytes = value => encoder.encode(JSON.stringify(value)).byteLength;
+
+function exceeds(value, limit) {
+  const text = JSON.stringify(value);
+  // Each UTF-16 code unit needs one to three bytes in UTF-8.
+  if (text === undefined || text.length * 3 <= limit) return false;
+  if (text.length > limit) return true;
+  if (!/[^\x00-\x7f]/.test(text)) return false;
+
+  const buffer = new Uint8Array(64 << 10);
+  for (let offset = 0; offset < text.length;) {
+    // One extra code unit keeps a pair intact at the slice boundary.
+    const {read, written} = encoder.encodeInto(text.slice(offset, offset + buffer.length + 1), buffer);
+    limit -= written;
+    if (limit < 0) return true;
+    offset += read;
+  }
+  return false;
+}
+
 const validKey = key => typeof key === "string" && key.length > 0 &&
   key.length <= 256 && encoder.encode(key).length <= 256;
 const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -45,10 +63,10 @@ async function readValues(store, record) {
   }
   const saved = await store.readBusiness(record.id, installation, previous.slot, maxBusiness);
   const expected = identity({...record, installation}, previous);
-  if (!object(saved) || !object(saved.values) || bytes(saved) > maxBusiness ||
+  if (!object(saved) || !object(saved.values) || exceeds(saved, maxBusiness) ||
       Object.keys(expected).some(k => saved[k] !== expected[k]) ||
       Object.keys(saved.values).some(key => !validKey(key) ||
-        bytes({key, value:saved.values[key]}) > 65536)) throw Error("Invalid private app data");
+        exceeds({key, value:saved.values[key]}, 65536))) throw Error("Invalid private app data");
   return Object.assign(Object.create(null), saved.values);
 }
 
@@ -96,14 +114,14 @@ export async function appStorage(store, record, info, signal) {
     pending = new Promise(resolve => { done = resolve; });
     try {
       const {action, args} = request;
-      if (!object(args) || !validKey(args.key) || bytes(args) > 65536 ||
+      if (!object(args) || !validKey(args.key) || exceeds(args, 65536) ||
           (action === "set" && !Object.hasOwn(args, "value")) ||
           !await current() || stopped() || worker.aborted) return denied();
       const key = args.key;
       if (action === "get") return {key, value:structuredClone(values[key] ?? null)};
       const next = {...values, [key]:structuredClone(args.value)};
       const data = {...snapshot, values:next};
-      if (bytes(data) > maxBusiness) return {status:"error"};
+      if (exceeds(data, maxBusiness)) return {status:"error"};
       if (!candidate) {
         await save(data);
         // Publication has already succeeded. A lost reply must not let the
@@ -131,7 +149,7 @@ export async function appStorage(store, record, info, signal) {
       retired = true;
       // Even unchanged values may no longer fit when the new epoch has more digits.
       const data = {...snapshot, values};
-      if (bytes(data) > maxBusiness) throw Error("Private app data exceeds storage limit");
+      if (exceeds(data, maxBusiness)) throw Error("Private app data exceeds storage limit");
       await save(data);
       signal.throwIfAborted();
     },

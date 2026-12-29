@@ -165,6 +165,25 @@ test("invalid operations, byte limits, special keys and corrupt snapshots", asyn
   await assert.rejects(host.start());
 });
 
+test("storage limits count the serialized UTF-8 bytes and leave the lease usable on failure", async () => {
+  const host = workspace();
+  await seed(host);
+  const stable = await host.start();
+  const key = "界".repeat(84) + "😀"; // 256 bytes
+  assert.deepEqual(await set(stable, "", key + "a"), denied);
+  assert.deepEqual(await set(stable, "", ""), denied);
+  assert.deepEqual(await set(stable, 1n, key), {status:"error"});
+  assert.deepEqual(await set(stable, "", key), {key, ok:true});
+  for (const tail of ["a", "é", "界", "😀", "\ud800", "\n"]) {
+    const size = Buffer.byteLength(JSON.stringify({key, value:tail}));
+    const exact = "x".repeat(65536 - size) + tail;
+    assert.deepEqual(await set(stable, exact, key), {key, ok:true});
+    assert.deepEqual(await set(stable, exact + "x", key), denied);
+    assert.equal((await get(stable, key)).value, exact);
+  }
+  assert.equal((await get(await host.start(), key)).value, (await get(stable, key)).value);
+});
+
 test("a stable commit survives a lost reply and the next write on the same lease", async t => {
   for (const interruption of ["retired caller", "selection read failed"]) {
     await t.test(interruption, async () => {
