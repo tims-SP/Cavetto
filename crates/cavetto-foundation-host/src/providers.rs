@@ -1291,7 +1291,7 @@ impl BooksState {
                 "start": offset(chapter),
                 "next": offset(chapter + 1),
             }));
-            json!({
+            let mut current = json!({
                 "id": record.id,
                 "revision": context,
                 "title": book.title,
@@ -1305,7 +1305,18 @@ impl BooksState {
                 "annotation": self.annotations.get(context.as_str()).and_then(|slots| slots.get(&position)).cloned().or_else(|| self.annotations.get(&record.id).and_then(|slots| slots.get(&position)).map(|_| json!({"legacyContextUnavailable":true}))),
                 "annotationLegacy": self.annotations.get(context.as_str()).and_then(|slots| slots.get(&position)).is_none() &&
                     self.annotations.get(&record.id).and_then(|slots| slots.get(&position)).is_some(),
-            })
+            });
+            if cfg!(target_os = "linux") {
+                if let Some(slots) = self.annotations.get(context.as_str()) {
+                    let len = book.passages.len();
+                    let previous = slots.range(..position.min(len)).next_back().map(|(&index, _)| index);
+                    let next = slots.range(position.saturating_add(1).min(len)..len).next().map(|(&index, _)| index);
+                    if previous.is_some() || next.is_some() {
+                        current["annotationWindow"] = json!({"previous": previous, "next": next});
+                    }
+                }
+            }
+            current
         });
         let excerpts: Vec<_> = self
             .excerpts
