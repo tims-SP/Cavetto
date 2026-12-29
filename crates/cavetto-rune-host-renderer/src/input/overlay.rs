@@ -86,6 +86,12 @@ fn predictive_back(view: &RuneView, id: u64, panel: El, offset: Live<[f32; 2]>) 
             }
             let previews = &mut view.inputs.drawer_preview;
             if matches!(event, Back::Started { .. }) {
+                // Android can start again without sending a terminal event.
+                // Retire only the system preview, even if IME now owns Back.
+                if let Some(DrawerPreview::Back(previous)) = previews.get(&id) {
+                    previous.snap([0., 0.]);
+                    previews.remove(&id);
+                }
                 if tx.text_focused() || previews.contains_key(&id) {
                     return false;
                 }

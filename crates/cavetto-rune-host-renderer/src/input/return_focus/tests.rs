@@ -563,6 +563,27 @@ fn moving_within_the_picker_retires_only_the_pending_return() {
 }
 
 #[test]
+fn a_later_key_on_the_same_button_retires_only_the_pending_return() {
+    for dismiss_again in [false, true] {
+        let mut c = Case::new();
+        c.key(Key::Enter);
+        c.event(BUTTON, "click");
+        c.mount(true, false, 1);
+        c.key(Key::Tab);
+        c.key(Key::Enter);
+        c.event(PICKER + 1, "click");
+        c.key(Key::Left);
+        assert_eq!(c.rt.state.inputs.focused, Some(PICKER + 1));
+        if dismiss_again {
+            c.key(Key::Escape);
+            c.event(PICKER, "dismiss");
+        }
+        c.mount(false, false, 1);
+        assert_eq!(c.rt.state.inputs.focused == Some(BUTTON), dismiss_again);
+    }
+}
+
+#[test]
 fn enter_on_a_focused_scope_button_returns_to_the_trigger() {
     let mut c = Case::new();
     c.key(Key::Enter);

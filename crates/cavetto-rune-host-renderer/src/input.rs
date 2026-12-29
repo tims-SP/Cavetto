@@ -494,6 +494,9 @@ fn focus_target(view: &RuneView, node: &SceneNode, el: El) -> El {
     }
     if category(node) == NodeCategory::Button {
         el = context_action(view, node, el);
+        if command::keep_query_focus(view, node) {
+            el = el.preserve_focus_on_press(true);
+        }
     }
     if !disabled && !focusable(node) {
         return el.focusable(false);

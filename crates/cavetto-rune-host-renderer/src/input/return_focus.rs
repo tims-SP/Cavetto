@@ -128,14 +128,18 @@ pub(crate) fn track_focus_return(view: &RuneView, node: &SceneNode, mut el: El) 
         // A keyboard button can request closing this exact scope. A direct
         // navigation back without a dismiss/activation must not inherit focus.
         el = el.on_key_preview(move |view: &mut RuneView, event, _| {
+            if !closing(view) {
+                return false;
+            }
+            // An activation can leave the scope open. Another key supersedes
+            // it even when focus never moves. Escape has its own handler.
             let m = event.mods;
-            if event.key == Key::Enter
+            let activation = event.key == Key::Enter
                 && !m.shift
                 && !m.ctrl
                 && !m.alt
                 && !m.cmd
                 && !m.logo
-                && closing(view)
                 && view.inputs.focused.is_some_and(|button| {
                     view.scene.input_path(button, id)
                         && view
@@ -143,10 +147,8 @@ pub(crate) fn track_focus_return(view: &RuneView, node: &SceneNode, mut el: El) 
                             .node(button)
                             .is_some_and(|node| category(node) == NodeCategory::Button)
                         && view.scene.has_listener(button, "click")
-                })
-            {
-                request_return(view, id);
-            }
+                });
+            set_return_requested(view, id, activation);
             false
         });
         // No modal trap or portal: adjacent panes retain their input paths.
@@ -162,7 +164,7 @@ pub(crate) fn track_focus_return(view: &RuneView, node: &SceneNode, mut el: El) 
                         .focused
                         .is_none_or(|focused| view.scene.input_path(focused, id))
                 {
-                    request_return(view, id);
+                    set_return_requested(view, id, true);
                     view.emit(id, "dismiss", |_| {});
                 }
             });
@@ -171,7 +173,7 @@ pub(crate) fn track_focus_return(view: &RuneView, node: &SceneNode, mut el: El) 
     el
 }
 
-fn request_return(view: &mut RuneView, id: u64) {
+fn set_return_requested(view: &mut RuneView, id: u64, requested: bool) {
     let Some(origin) = view.inputs.returning.origins.last_mut() else {
         return;
     };
@@ -180,7 +182,7 @@ fn request_return(view: &mut RuneView, id: u64) {
         .as_ref()
         .is_some_and(|(away, scope)| *scope == id && owner(&view.scene, id).same_snapshot(away))
     {
-        origin.requested = true;
+        origin.requested = requested;
     }
 }
 

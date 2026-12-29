@@ -42,6 +42,25 @@ fn start_drawer_back() -> (Runtime<RuneView>, Arc<Events>) {
 }
 
 #[test]
+fn a_new_start_resets_an_open_drawer_without_dismissing_it() {
+    let (mut rt, sink) = start_drawer_back();
+    assert!(matches!(
+        rt.state.inputs.drawer_preview.get(&4),
+        Some(crate::input::overlay::DrawerPreview::Back(offset)) if offset.get()[0] < 0.
+    ));
+    assert!(rt.back_gesture(START));
+    rt.frame(0.);
+    assert!(matches!(
+        rt.state.inputs.drawer_preview.get(&4),
+        Some(crate::input::overlay::DrawerPreview::Back(offset)) if offset.get() == [0., 0.]
+    ));
+    assert!(rt.back_gesture(Back::Cancelled));
+    rt.frame(0.);
+    assert!(rt.state.inputs.drawer_preview.is_empty());
+    assert!(sink.0.lock().is_empty());
+}
+
+#[test]
 fn old_commit_cannot_dismiss_a_new_modal() {
     let (mut rt, sink) = start_drawer_back();
     publish(

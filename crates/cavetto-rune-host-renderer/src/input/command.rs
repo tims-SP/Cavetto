@@ -1,8 +1,43 @@
-//! Command-only key routing. Filtering and active-item state belong to TS.
+//! Command-only input routing. Filtering and active-item state belong to TS.
 //! Ordinary editors retain Rune's text editing, submission and IME behavior.
 
 use super::{flag, RuneView, SceneNode};
 use rune::{El, Key};
+
+fn enabled(view: &RuneView, node: &SceneNode) -> bool {
+    node.name == "input"
+        && flag(node, "data-command-input")
+        && !flag(node, "disabled")
+        && !flag(node, "readOnly")
+        && !flag(node, "readonly")
+        && view.scene.has_listener(node.id, "command")
+}
+
+/// The options are outside the tab order. Let their ordinary click reach TS
+/// without ending an in-progress query or stealing another control's focus.
+pub(super) fn keep_query_focus(view: &RuneView, button: &SceneNode) -> bool {
+    if !button
+        .attrs
+        .get("role")
+        .is_some_and(|role| role == "option")
+        || super::parse_focus_props(&button.attrs).tab_index != Some(-1)
+    {
+        return false;
+    }
+    let scene = &view.scene;
+    let Some(input) = view.inputs.focused.and_then(|id| scene.node(id)) else {
+        return false;
+    };
+    let Some(list) = button.parent.and_then(|id| scene.node(id)) else {
+        return false;
+    };
+    list.name == "scroll"
+        && list.attrs.get("role").is_some_and(|role| role == "listbox")
+        && list.parent.is_some()
+        && list.parent == input.parent
+        && scene.same_surface(button.id, input.id)
+        && enabled(view, input)
+}
 
 pub(super) fn keyboard(
     view: &RuneView,
@@ -10,13 +45,7 @@ pub(super) fn keyboard(
     editor: El,
     composing: impl Fn(&mut RuneView) -> bool + 'static,
 ) -> El {
-    if node.name != "input"
-        || !flag(node, "data-command-input")
-        || flag(node, "disabled")
-        || flag(node, "readOnly")
-        || flag(node, "readonly")
-        || !view.scene.has_listener(node.id, "command")
-    {
+    if !enabled(view, node) {
         return editor;
     }
     let id = node.id;
@@ -155,6 +184,65 @@ mod tests {
         );
         assert!(!events.iter().any(|e| e.event_type == "change"));
         assert_eq!(rt.state.inputs.focused, Some(4));
+    }
+    #[test]
+    fn clicking_a_command_result_keeps_the_editor_for_the_next_query() {
+        for case in ["ordinary", "unbound", "other", "command"] {
+            let (mut rt, sink) = setup(case != "ordinary", false);
+            publish(
+                &mut rt,
+                &[
+                    json!(["event", 4, "command", case != "unbound"]),
+                    json!(["create", 7, "element", "column", ""]),
+                    json!(["insert", 1, 7, null]),
+                    json!(["create", 5, "element", "scroll", ""]),
+                    json!(["attr", 5, "role", "listbox"]),
+                    json!(["attr", 5, "width", 200]),
+                    json!(["attr", 5, "height", 90]),
+                    json!(["create", 6, "element", "button", ""]),
+                    json!(["attr", 6, "role", "option"]),
+                    json!(["attr", 6, "tabIndex", -1]),
+                    json!(["attr", 6, "label", "Alpha"]),
+                    json!(["attr", 6, "width", 130]),
+                    json!(["attr", 6, "height", 40]),
+                    json!(["event", 6, "click", true]),
+                    json!(["insert", 5, 6, null]),
+                    json!(["insert", if case == "other" { 7 } else { 1 }, 5, null]),
+                ],
+            );
+            frame_drawn(&mut rt);
+            let (x, y) = rt.find(&crate::node_key(1, 6)).unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(1. / 60.);
+            frame_drawn(&mut rt);
+            assert!(sink
+                .0
+                .lock()
+                .iter()
+                .any(|e| e.target_node_id == 6 && e.event_type == "click"));
+            if case != "command" {
+                assert_eq!(rt.state.inputs.focused, Some(6));
+                continue;
+            }
+            assert_eq!(rt.state.inputs.focused, Some(4));
+            press(&mut rt, Key::Text("x".into()));
+            press(&mut rt, Key::Down);
+            press(&mut rt, Key::Enter);
+            let events = sink.0.lock();
+            assert!(events
+                .iter()
+                .any(|e| e.event_type == "input" && e.text.as_deref() == Some("x")));
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|e| e.event_type == "command")
+                    .map(|e| e.key.as_deref())
+                    .collect::<Vec<_>>(),
+                [Some("down"), Some("enter")]
+            );
+            assert!(!events.iter().any(|e| e.event_type == "change"));
+        }
     }
     #[test]
     fn ordinary_input_and_modified_keys_keep_rune_behavior() {
