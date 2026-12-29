@@ -6,7 +6,7 @@ import re
 from graph import I, Halt, label
 from agents import N, digest, git
 from investigate import CONTRACT
-from ledger import DB, catalog, check_links, snapshot
+from ledger import DB, catalog, check_links, implementation_workload, snapshot
 from proposals import CASES, SCOPES, description, plan, prompt, read_source, validate
 from rechecks import details
 from station import Registry
@@ -164,10 +164,10 @@ def workload(items):
     counts = defaultdict(Counter)
     for row in items:
         counts[row['task']][row['next']] += 1
-    return dict(groups=len(items), tasks=len(counts), by_task={
-        task: dict(groups=sum(steps.values()), next_counts=dict(steps))
-        for task, steps in sorted(counts.items())
-    })
+    summary = implementation_workload({task: sum(steps.values()) for task, steps in counts.items()})
+    for task, steps in counts.items():
+        summary['by_task'][task]['next_counts'] = dict(steps)
+    return summary
 
 
 def implementation(batch, run, pairs, blocked, current, case, *, drafts=False):

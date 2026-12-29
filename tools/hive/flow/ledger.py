@@ -236,6 +236,12 @@ def task_changes(repo,since,revision):
     _,_,current,_=_read_catalog(repo,revision)
     return prior,{key for key,task in current.items() if old.get(key)!=task}
 
+def implementation_workload(counts):
+    """Distinguish the selected implementation groups from their catalog tasks."""
+    return dict(groups=sum(counts.values()), tasks=len(counts),
+                by_task={key: dict(groups=counts[key]) for key in sorted(counts)})
+
+
 def batch_plan(*,ready=False,since=None):
     """Project a single pinned plan, without changing the catalog rows used by execution."""
     from field_suite import CASES
@@ -280,7 +286,8 @@ def batch_plan(*,ready=False,since=None):
         if key in issues:batch['implementation_issues'][key]=issues[key]
         if key in registered:batch['regressions'][key]=registered[key]
         else:batch['missing_regressions'].append(key)
-    result=dict(revision=revision,task_count=len(topics),batches=list(groups.values()))
+    workload=implementation_workload({key:len(values) for key,values in units.items() if key in topics})
+    result=dict(revision=revision,task_count=len(topics),batches=list(groups.values()),workload=workload)
     if since is not None:result['since']=since
     return result
 

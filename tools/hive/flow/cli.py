@@ -151,6 +151,8 @@ def print_batches(plan):
     labels={'diagnose':'验收排错','verify':'集中验证','analyze':'确认不确定性','implement':'业务实施'}
     print('提交',plan['revision'],'共',len(plan['batches']),'批',plan['task_count'],'项，回归入口不代表验收通过')
     if 'since' in plan:print('实施范围对照',plan['since'])
+    work=plan['workload']
+    print('可派实施',work['groups'],'组，涉及',work['tasks'],'项交付任务')
     for i,b in enumerate(plan['batches'],1):
         state={'ready':'可启动','dependencies':'待前置','environment':'缺平台'}[b['ready']]
         if b['ready']=='dependencies' and b['environment']:state+='、缺平台'
@@ -286,13 +288,15 @@ def main(args=None):
             if a.workers is not None or a.linux or a.after or a.with_focus or a.revision:
                 raise Halt('--develop uses current production sources with optional --topic, --since and --case')
             from development import plan
-            p=plan(a.name,git(N,'rev-parse','HEAD'),a.topic,since=a.since,cases=a.case)
+            workload={}
+            p=plan(a.name,git(N,'rev-parse','HEAD'),a.topic,since=a.since,cases=a.case,workload=workload)
             if a.prepare_master:
                 coverage={}
                 declare(p,prepare_master=True,coverage=coverage)
             else:
                 declare(p)
-            result=dict(queued=[p.name],revision=p.revision,topics=p.topics,waiting=Registry().blocked())
+            result=dict(queued=[p.name],revision=p.revision,topics=p.topics,waiting=Registry().blocked(),
+                        workload=workload)
             if a.prepare_master:result.update(master_prepared=True,context=coverage)
             if p.since is not None:result['since']=p.since
             if p.cases:result['cases']=p.cases

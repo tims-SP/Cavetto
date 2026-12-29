@@ -239,7 +239,9 @@ class ImplementationTests(TestCase):
         path.write_text('const value = 3;\n')
         self.git('commit','-qam','change only the list')
         head = self.git('rev-parse','HEAD')
-        batch = dev.plan('delta',head,['A'],since=self.rev)
+        work = {}
+        batch = dev.plan('delta',head,['A'],since=self.rev,workload=work)
+        self.assertEqual(work, dict(groups=1, tasks=1, by_task={'A': {'groups':1}}))
         self.registry.put(batch)
         stored = self.registry.load('delta')
         self.assertEqual(stored.since, self.rev)
@@ -476,6 +478,7 @@ CALLERS = {'list': (*SOURCES,)}
                 patch('cli.Registry', return_value=self.registry), patch('cli.display') as output:
             cli.main(['queue','retry','--develop','--case','keep','--case','keep'])
         self.assertEqual(output.call_args.args[0]['cases'], ['keep'])
+        self.assertEqual(output.call_args.args[0]['workload'], dict(groups=1,tasks=1,by_task={'A':{'groups':1}}))
         batch = self.registry.load('retry')
         self.assertNotIn('cases', json.loads(self.batch.record()))
         self.assertEqual(batch.cases, ['keep'])
@@ -688,6 +691,7 @@ CALLERS = {'list': (*SOURCES,)}
             cli.main(['queue', 'early', '--develop', '--prepare-master'])
             result = json.loads(output.getvalue())
             self.assertTrue(result['master_prepared'])
+            self.assertEqual(result['workload'], dict(groups=1,tasks=1,by_task={'A':{'groups':1}}))
             self.assertEqual(set(result['context']), {'list'})
             self.assertEqual(result['context']['list']['files'], len(self.sources))
             self.assertGreater(result['context']['list']['bytes_left'], 0)

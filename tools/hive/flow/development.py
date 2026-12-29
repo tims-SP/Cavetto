@@ -1,5 +1,6 @@
 """Production-only batches. Existing receipts, leases and independent gates still apply."""
 import ast
+from collections import Counter
 import io
 import json
 import re
@@ -14,7 +15,7 @@ from delivery import proof
 from engine import exact_replacements
 from field_suite import architecture_base
 from investigate import BASE, CONTRACT, check_context, send
-from ledger import catalog, task_changes
+from ledger import catalog, implementation_workload, task_changes
 import proposal_changes
 from proposal_scopes import CALLERS, IMPLEMENTATION
 from proposals import SOURCE_BYTES, blob_index, blob_sizes, read_source, source_paths
@@ -133,7 +134,7 @@ def restrict(groups, cases):
     return {key: group for key, group in groups.items() if key in keys}
 
 
-def plan(name, revision, topics, *, since=None, cases=()):
+def plan(name, revision, topics, *, since=None, cases=(), workload=None):
     import engine
     import investigate
     import proposals
@@ -150,7 +151,10 @@ def plan(name, revision, topics, *, since=None, cases=()):
     callers = {key: CALLERS[key] for key in groups if key in CALLERS}
     keys = sorted(groups) if cases else ()
     contract = identity([scripts, CONTRACT, groups, callers, architecture_base(revision, BASE), since, keys])
-    return Plan(name, revision, 'develop', topics=sorted({g[0] for g in groups.values()}),
+    owners = Counter(row[0] for row in groups.values())
+    if workload is not None:
+        workload.update(implementation_workload(owners))
+    return Plan(name, revision, 'develop', topics=sorted(owners),
                 contract=contract, since=since, cases=keys)
 
 

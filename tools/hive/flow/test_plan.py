@@ -50,6 +50,21 @@ class PlanTests(unittest.TestCase):
             self.assertEqual(cli.main(['plan',*options]),0)
         return json.loads(out.getvalue()) if '--json' in options else out.getvalue()
 
+    def test_workload_counts_only_dispatchable_groups_and_distinct_owners(self):
+        import development
+        groups={'first':('A','first',('a.ts',)), 'second':('A','second',('b.ts',)),
+                'third':('B','third',('c.ts',))}
+        with patch.object(development,'ready_topics',return_value={'A','B','Z'}), \
+                patch.object(development,'available',return_value=(groups,{'Z':'unavailable'})):
+            plan=self.run_plan('--batches','--json')
+            self.assertEqual(plan['workload'],dict(groups=3,tasks=2,by_task={'A':{'groups':2},'B':{'groups':1}}))
+            self.assertGreater(plan['task_count'],2)
+            self.assertIn('可派实施 3 组，涉及 2 项交付任务',self.run_plan('--batches'))
+            with patch.object(development,'changed',return_value={}):
+                filtered=self.run_plan('--batches','--json','--since','b'*40)
+            self.assertEqual(filtered['task_count'],plan['task_count'])
+            self.assertEqual(filtered['workload'],dict(groups=0,tasks=0,by_task={}))
+
     def test_original_rows_are_preserved_and_each_pending_task_occurs_once(self):
         old=self.run_plan('--json')
         self.assertEqual(self.reads,['rev-parse','show'])
@@ -99,7 +114,7 @@ class PlanTests(unittest.TestCase):
     def test_empty_ready_plan_does_not_invent_regression_work(self):
         self.rows[:]=[task('done','已验证'),task('device','已阻塞'),task('wait',after=['device'])]
         self.assertEqual(self.run_plan('--batches','--ready','--json'),
-                         dict(revision=self.sha,task_count=0,batches=[]))
+                         dict(revision=self.sha,task_count=0,batches=[],workload=dict(groups=0,tasks=0,by_task={})))
         self.assertEqual(self.reads,['rev-parse','show'])
         self.rows[:]=[task('done','已验证')]
         self.assertIn('0 批 0 项',self.run_plan('--batches'))
