@@ -185,6 +185,24 @@ fn scene_motion_replaces_path_segments_while_retaining_stroke() {
 }
 
 #[test]
+fn short_static_paths_do_not_share_the_animated_paths_cost() {
+    let color = json!({"r":0,"g":0,"b":0,"a":1});
+    let start = json!({"op":"move_to","x":1,"y":1});
+    let line = json!({"op":"line_to","x":2,"y":2});
+    let mut items = vec![json!({"kind":"path","color":color,"ops":[start,line]}); 64];
+    let mut ops = vec![line; 64];
+    ops[0] = start;
+    items.push(json!({"kind":"path","color":color,"ops":ops}));
+    let mut motion = vec![PathSegment::LineTo { x: 3., y: 3. }; 64];
+    motion[0] = PathSegment::MoveTo { x: 1., y: 1. };
+    let visual = VisualProps {
+        motion_path: Some(motion),
+        ..Default::default()
+    };
+    assert!(draw(&items, &visual).is_some());
+}
+
+#[test]
 fn malformed_geometry_and_excessive_work_fail_before_drawing() {
     let visual = VisualProps::default();
     let c = json!({"r":0,"g":0,"b":0,"a":1});
@@ -196,13 +214,13 @@ fn malformed_geometry_and_excessive_work_fail_before_drawing() {
     .is_none());
     let ops = vec![json!({"op":"close"}); MAX_OPS / 2 + 1];
     let path = json!({"kind":"path","color":c,"ops":ops});
-    assert!(draw(&[path.clone(), path], &visual).is_none());
+    let paths = [path.clone(), path];
+    assert!(draw(&paths, &visual).is_none());
     let visual = VisualProps {
         motion_path: Some(vec![PathSegment::Close; MAX_OPS / 2 + 1]),
         ..Default::default()
     };
-    let path = json!({"kind":"path","color":c});
-    assert!(draw(&[path.clone(), path], &visual).is_none());
+    assert!(draw(&paths, &visual).is_none());
     let text =
         json!({"kind":"text","color":c,"x":0,"y":0,"size":12,"text":"z".repeat(MAX_TEXT_BYTES+1)});
     assert!(draw(&[text], &visual).is_none());

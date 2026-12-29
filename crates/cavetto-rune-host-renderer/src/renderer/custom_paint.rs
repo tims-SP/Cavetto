@@ -59,13 +59,8 @@ fn draw(items: &[Value], visual: &VisualProps) -> Option<El> {
     let mut shape = Shape::new();
     for raw in items {
         let count = raw.get("ops").and_then(Value::as_array).map_or(0, Vec::len);
-        let path = raw.get("kind").and_then(Value::as_str) == Some("path");
-        let motion = if path {
-            visual.motion_path.as_deref()
-        } else {
-            None
-        };
-        remaining_ops = remaining_ops.checked_sub(count.max(motion.map_or(0, <[_]>::len)))?;
+        // A motion sample only replaces a path of the same length.
+        remaining_ops = remaining_ops.checked_sub(count)?;
         remaining_text = remaining_text
             .checked_sub(raw.get("text").and_then(Value::as_str).map_or(0, str::len))?;
         if !bounded(raw)
@@ -143,7 +138,7 @@ fn draw(items: &[Value], visual: &VisualProps) -> Option<El> {
             } => {
                 // The sampled channel belongs to the canvas, which can
                 // also contain unrelated paths. Match every command kind.
-                let p = match motion.filter(|segments| {
+                let p = match visual.motion_path.as_deref().filter(|segments| {
                     ops.len() == segments.len()
                         && ops.iter().zip(*segments).all(|(op, segment)| {
                             std::mem::discriminant(op)

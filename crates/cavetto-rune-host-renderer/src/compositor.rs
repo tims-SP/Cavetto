@@ -210,7 +210,14 @@ impl Painter {
 }
 
 fn narrow_weight(variance: f32) -> u32 {
-    (variance * 0.5 * 65_536.).round() as u32
+    let side = (variance * 0.5 * 65_536.).round() as u32;
+    // Both neighbours together can change a channel by at most
+    // 2 * 255 * side before the fixed-point rounding in narrow_transpose.
+    if side <= 32_767 / (2 * 255) {
+        0
+    } else {
+        side
+    }
 }
 
 // Three separable box filters approximate a Gaussian. Each axis of a
@@ -494,6 +501,15 @@ mod tests {
         assert_eq!(left, 0);
         assert_eq!(recovered[16 * 96 + 15], [255, 0, 0, 255]);
         assert_eq!(recovered[16 * 96 + 79], pixels[16 * 96 + 15]);
+        // The largest side weight that cannot change an eight-bit channel
+        // must leave both remaining slots available, just like zero.
+        let (unchanged, draws, left) = paint(0.0442, 2 * SLOT);
+        assert_eq!(draws, [false, true, true]);
+        assert_eq!(left, 0);
+        assert_eq!(unchanged, recovered);
+        let mut dot = [[255; 4]];
+        assert!(filter(&mut dot, &mut [[0; 4]], 1, 1, 0.0445));
+        assert!(dot[0][3] < 255);
         let (_, draws, left) = paint(1., SLOT - 1);
         assert_eq!(draws, [false; 3]);
         assert_eq!(left, SLOT - 1);
