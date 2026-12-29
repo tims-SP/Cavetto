@@ -276,9 +276,9 @@ export function Slider(props: SliderProps) {
     const min = numeric(props.min ?? 0);
     const max = numeric(props.max ?? 100);
     const step = props.step ?? 5;
-    const value = numeric(props.value ?? local());
+    const value = props.value === undefined ? Math.max(min, Math.min(max, local())) : numeric(props.value);
     const valid = [min, max, step, value, max - min].every(Number.isFinite)
-      && min < max && step > 0 && min + step > min && max - step < max;
+      && min < max && min <= value && value <= max && step > 0 && min + step > min && max - step < max;
     const digits = Math.max(decimalPlaces(min), decimalPlaces(step));
     let scale = digits <= 15 ? 10 ** digits : 0;
     // Match Rune's bounded integer grid. A common binary unit preserves
@@ -288,7 +288,7 @@ export function Slider(props: SliderProps) {
       const unit = 2 ** (Math.floor(Math.log2(extent)) - 116);
       if (Number.isFinite(1 / unit) && min % unit === 0 && step % unit === 0) scale = 1 / unit;
     }
-    return { min, max, step, valid, digits, scale, value: Math.max(min, Math.min(max, value)) };
+    return { min, max, step, valid, digits, scale, value };
   });
   const disabled = () => !!props.disabled || (props.value !== undefined && !props.onValueChange);
   const current = liveChoice(() => range().valid && !disabled());

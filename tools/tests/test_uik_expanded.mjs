@@ -167,6 +167,15 @@ for (const [min, max, value, button, expected, step = 0.1] of [
   });
 }
 
+test("Slider rejects an out-of-range controlled value instead of showing a different endpoint", () => {
+  for (const value of [-1, 101]) {
+    const changes = [];
+    const view = render("Slider", { min: 0, max: 100, value, onValueChange: v => changes.push(v) });
+    assert.match(view.text(), /Invalid slider range/);
+    assert.deepEqual(changes, []);
+  }
+});
+
 test("Uncontrolled Slider traverses thirds in both directions without a phantom tick", () => {
   const changes = [];
   const view = render("Slider", {
