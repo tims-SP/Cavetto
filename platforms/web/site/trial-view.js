@@ -10,9 +10,19 @@ function content(node, control, inputs) {
   const ink = value => typeof value === "string" && value.trim().length > 0;
   if (node.type === "text") return ink(node.text);
   if (node.type !== "element") return false;
-  switch (node.name.toLowerCase()) {
-    case "button": case "btn": case "label": case "text": case "span": case "paragraph": case "p":
-      return ink(a.text) || ink(a.label) || node.children?.some(c => ink(c.text));
+  const name = node.name.toLowerCase();
+  switch (name) {
+    case "button": case "btn": case "label": case "text": case "span": case "paragraph": case "p": {
+      // Rune joins plain fragments. Mixed children use their own bounds,
+      // and even a comment suppresses the parent's fallback text.
+      if (node.children?.length) {
+        return node.children.every(c => c.type === "text" || c.type === "comment") &&
+          node.children.some(c => c.type === "text" && ink(c.text));
+      }
+      const label = typeof a.label === "string" || Number.isFinite(a.label) ? String(a.label) : undefined;
+      const text = typeof a.text === "string" ? a.text : undefined;
+      return ink(name === "button" || name === "btn" ? label ?? text : text ?? label);
+    }
     case "image": case "img": return ink(a.src) || ink(a.alt);
     case "input": case "textarea":
       return ink(a.value) || ink(a.placeholder) || inputs.has(control.instanceId);
@@ -35,6 +45,16 @@ function visible(node, control, box, inputs) {
   }
   const children = (node.children ?? []).filter(c => c.type !== "comment");
   return children.some((child, index) => visible(child, control.children?.[index], box, inputs));
+}
+
+function commitBatches(batches, reset) {
+  cavetto_web_validate_batches(JSON.stringify(batches), reset);
+  let receipt;
+  for (const batch of batches) {
+    receipt = JSON.parse(cavetto_web_commit_batch(JSON.stringify(batch)));
+    if (receipt?.ok !== true) throw Error("Scene commit failed");
+  }
+  return receipt;
 }
 
 // Use the same revision-bound LocalInput handles as the main Web page.
@@ -66,14 +86,7 @@ function interactive(session, revision) {
       if (!events.length || events.some(event => event.scene_revision !== revision)) return;
       const turn = await session.dispatch(events);
       if (session.signal.aborted || !frameElement) return;
-      if (turn.batches.length) {
-        cavetto_web_validate_batches(JSON.stringify(turn.batches), false);
-        for (const batch of turn.batches) {
-          const receipt = JSON.parse(cavetto_web_commit_batch(JSON.stringify(batch)));
-          if (!receipt.ok) throw Error("Scene commit failed");
-          revision = receipt.sceneRevision;
-        }
-      }
+      if (turn.batches.length) revision = commitBatches(turn.batches, false).sceneRevision;
       if (revision !== turn.revision) fail();
     }).catch(fail).finally(() => release(input));
   };
@@ -140,10 +153,8 @@ function paint(module, epoch, batches, revision, session, signal) {
     };
     cavetto_web_start(innerWidth, innerHeight, BigInt(epoch));
     lastFrame = JSON.parse(cavetto_web_snapshot(false)).frameSeq;
-    cavetto_web_validate_batches(JSON.stringify(batches), true);
-    let receipt;
-    for (const batch of batches) receipt = JSON.parse(cavetto_web_commit_batch(JSON.stringify(batch)));
-    if (!receipt?.ok || !receipt.nodeCount || !revision || receipt.sceneRevision !== revision) fail();
+    const receipt = commitBatches(batches, true);
+    if (!receipt?.nodeCount || !revision || receipt.sceneRevision !== revision) fail();
   }
 }
 

@@ -55,7 +55,7 @@ async function installedApp(page, policy = "granted", writeBusiness) {
 
 // Exercise the disposable iframe's callbacks with generated Rune bindings
 // represented by one drawable scene. The parent stays open throughout.
-async function trialView(initializing) {
+async function trialView(initializing, {rejectBatch, scene = {type:"text", text:"visible"}} = {}) {
   const window = new EventTarget();
   const frameElement = {getBoundingClientRect:() => ({left:0, top:0})};
   const context = vm.createContext({
@@ -67,10 +67,13 @@ async function trialView(initializing) {
   let revision = 0;
   const bindings = {
     default:() => initializing, cavetto_web_start() {}, cavetto_web_validate_batches() {},
-    cavetto_web_commit_batch:() => JSON.stringify({ok:true, nodeCount:1, sceneRevision:++revision}),
+    cavetto_web_commit_batch:() => {
+      revision++;
+      return JSON.stringify({ok:revision !== rejectBatch, nodeCount:1, sceneRevision:revision});
+    },
     cavetto_web_snapshot:tree => JSON.stringify({
       frameSeq:tree ? 1 : 0, generation:42, sceneRevision:revision,
-      sceneSnapshot:{type:"text", text:"visible"}, gcp:{root:{bounds:{x:1, y:1, width:8, height:8}}},
+      sceneSnapshot:scene, gcp:{root:{bounds:{x:1, y:1, width:8, height:8}}},
     }),
   };
   const url = new URL("../../platforms/web/site/trial-view.js", import.meta.url);
@@ -134,6 +137,34 @@ export function siteWorkerTests() {
     assert.equal(await Promise.race([proof, setImmediate("pending")]), "rejected");
     assert.equal(view.revision(), 0);
   });
+
+  test("trial stops at the first rejected batch even if the next batch could paint", async () => {
+    const view = await trialView(undefined, {rejectBatch:1});
+    const proof = view.paint().then(() => "accepted", () => "rejected");
+    await setImmediate();
+    view.window.__cavettoWebHostOnFrame(1n, 2n, true);
+    assert.equal(await Promise.race([proof, setImmediate("pending")]), "rejected");
+    assert.equal(view.revision(), 1);
+  });
+
+  for (const [name, attrs, children, paints] of [
+    ["button", {label:"", text:"ignored"}, [], false],
+    ["text", {text:" ", label:"ignored"}, [], false],
+    ["button", {label:"ignored"}, [{type:"comment"}], false],
+    ["label", {text:"ignored"}, [{type:"element", name:"row"}], false],
+    ["btn", {label:0}, [], true],
+    ["text", {}, [{type:"comment"}, {type:"text", text:"visible"}], true],
+  ]) {
+    test("trial follows painted " + name + " text precedence " + JSON.stringify(attrs), async () => {
+      const view = await trialView(undefined, {scene:{type:"element", name, attrs, children}});
+      const proof = view.paint().then(() => "accepted", () => "rejected");
+      await setImmediate();
+      view.window.__cavettoWebHostOnFrame(1n, 2n, true);
+      await setImmediate();
+      view.window.dispatchEvent(new Event("pagehide"));
+      assert.equal(await proof, paints ? "accepted" : "rejected");
+    });
+  }
 
   for (const phase of ["verification", "provider-boot"]) {
     test("closing the installed app during " + phase + " promptly retires the Worker and unlocks selection", async () => {
