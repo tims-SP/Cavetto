@@ -157,12 +157,14 @@ export function Tabs(props: TabsProps) {
     <column id={props.id} gap={6}>
       <row role="tablist" name={props.name} gap={4} flexWrap={true}>
         <For each={items()} keyed={item => item.value}>
-          {item => {
+          {(item, index) => {
             const current = liveChoice(item);
             const label = createMemo(() => item().label);
             function tabName() {
               const value = label();
-              return typeof value === "string" || typeof value === "number" ? String(value) : undefined;
+              if (typeof value === "number") return String(value);
+              if (value != null && typeof value !== "string") return undefined;
+              return choiceName(value ?? "", item().value, index(), items().length);
             }
             function select() {
               const tab = current();

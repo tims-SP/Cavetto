@@ -1,4 +1,5 @@
 import { flush, onCleanup } from "solid-js";
+import { isCurrentEvent } from "../../../shared/scene.js";
 
 // Optional display slots accept numeric content, including zero.
 export function hasContent(value: unknown) {
@@ -14,9 +15,10 @@ export function choiceName(label: string, value: string, index: number, count: n
 export function liveChoice<T>(read: () => T) {
   let mounted = true;
   onCleanup(() => { mounted = false; });
-  return () => {
+  return (event?: unknown) => {
     flush();
-    return mounted ? read() : undefined;
+    // A keyed item can remain mounted while its ID or an ancestor changes.
+    return mounted && (event === undefined || isCurrentEvent(event)) ? read() : undefined;
   };
 }
 

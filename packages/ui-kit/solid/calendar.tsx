@@ -287,8 +287,8 @@ function DayButton(props: GridProps & { date: CivilDate }) {
       selected={selected()} autoFocus={focusOnOpen()} disabled={state.blocked(props.date)}
       theme={props.options.theme} background={recipe().background} color={recipe().color}
       stateRecipes={recipe().stateRecipes}
-      onClick={() => {
-        const date = current();
+      onClick={(event: unknown) => {
+        const date = current(event);
         if (date && state.choose(date)) props.onPick?.();
       }}>
       {String(props.date.day)}

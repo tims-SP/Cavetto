@@ -89,7 +89,9 @@ test("Tabs preserves a live target and reads the latest disabled state", () => {
   assert.equal(tabs.node("pages-b").attrs.name, "0");
   assert.equal(tabs.node("pages-b").children[0].data, "0");
   tabs.update({ items: [{ ...second, label: "" }, first] });
-  assert.equal(tabs.node("pages-b").attrs.name, undefined);
+  assert.equal(tabs.node("pages-b").attrs.name, "b", "a blank tab still needs a keyboard label");
+  assert.equal(tabs.node("pages-b").id, targetNodeId);
+  assert.equal(tabs.node("pages-b").children.map((child: { data?: string }) => child.data).join(""), "");
   tabs.click("pages-a");
   tabs.dispatch("pages-b", "click", { targetNodeId });
   assert.equal(tabs.node("pages-a").attrs.selected, true);

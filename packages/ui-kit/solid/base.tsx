@@ -1,7 +1,7 @@
 import { createMemo, For, onSettled, Show } from "solid-js";
 import { resolveButtonRecipe, resolveCardRecipe, resolveTheme, themes, scales } from "../tokens.js";
 import type { ButtonSize, ButtonVariant } from "../tokens.js";
-import { emitMotion, isCurrentEvent } from "../../../shared/scene.js";
+import { emitMotion } from "../../../shared/scene.js";
 import type { SceneNode } from "../../../shared/scene.js";
 import { liveChoice, type ControlProps } from "./control";
 
@@ -40,8 +40,7 @@ export function Button(props: ButtonProps) {
   const recipe = createMemo(() =>
     resolveButtonRecipe({ variant: props.variant, size: props.size, theme: props.theme })
   );
-  const enabled = liveChoice(() => !props.disabled && !props.loading);
-  const active = (event: unknown) => enabled() && isCurrentEvent(event);
+  const active = liveChoice(() => !props.disabled && !props.loading);
   const contextMenu: ButtonProps["onContextMenu"] = event => {
     if (active(event)) props.onContextMenu?.(event);
   };

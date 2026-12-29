@@ -213,8 +213,8 @@ export function DataTable(props: DataTableProps) {
                 return <button id={id() + "-row-" + tableKey(key)} padding={4} gap={8}
                   height={rowHeight()} selected={selected(key)}
                   background={selected(key) ? palette().secondary : palette().background}
-                  color={palette().foreground} onClick={() => {
-                    const record = current();
+                  color={palette().foreground} onClick={(event: unknown) => {
+                    const record = current(event);
                     if (record) select(record.key, record.row);
                   }}>
                   <row gap={8}><Cells/></row>

@@ -80,8 +80,8 @@ export function Toolbar(props: ToolbarProps) {
       <For each={props.items || []} keyed={item => item.id ?? item}>
         {item => {
           const current = liveChoice(item);
-          function select() {
-            const tool = current();
+          function select(event: unknown) {
+            const tool = current(event);
             if (tool && !tool.disabled) tool.onSelect?.(tool);
           }
           return (
@@ -258,8 +258,8 @@ export function TreeView(props: TreeViewProps) {
                 id={props.id ? `${props.id}-toggle-${row().item.id}` : undefined}
                 name={`${row().isExp ? "Collapse" : "Expand"} ${row().item.label}`}
                 expanded={row().isExp}
-                onClick={() => {
-                  const entry = current();
+                onClick={(event: unknown) => {
+                  const entry = current(event);
                   if (entry?.hasKids) props.onToggle?.(entry.item.id);
                 }}
               >
@@ -272,8 +272,8 @@ export function TreeView(props: TreeViewProps) {
               name={row().item.label}
               expanded={row().hasKids ? row().isExp : undefined}
               selected={props.selectedId === row().item.id}
-              onClick={() => {
-                const item = current()?.item;
+              onClick={(event: unknown) => {
+                const item = current(event)?.item;
                 if (item) props.onSelect?.(item.id);
               }}
             >
@@ -379,8 +379,8 @@ export function BottomTabBar(props: BottomTabBarProps) {
             flex={1}
             background={props.activeId === item().id ? t().primary : t().secondary}
             color={props.activeId === item().id ? t().primaryForeground : t().secondaryForeground}
-            onClick={() => {
-              const tab = current();
+            onClick={(event: unknown) => {
+              const tab = current(event);
               if (tab && props.activeId !== tab.id) props.onChange?.(tab.id);
             }}
           >
@@ -406,7 +406,7 @@ function sheet(props: SheetProps, content: (close: () => void) => Element) {
       <Show when={props.open}>
         {_open => {
           const current = liveChoice(() => props.onOpenChange);
-          const close = () => current()?.(false);
+          const close = (event?: unknown) => current(event)?.(false);
           return <overlay_scope
             id={props.id}
             overlayScope="sheet"
@@ -446,8 +446,8 @@ export function ActionSheet(props: ActionSheetProps) {
               id={action().id || (props.id ? `${props.id}-action-${index()}` : undefined)}
               background={action().variant === "destructive" ? t().destructive : t().secondary}
               color={action().variant === "destructive" ? t().destructiveForeground : t().secondaryForeground}
-              onClick={() => {
-                const act = current();
+              onClick={(event: unknown) => {
+                const act = current(event);
                 if (!act) return;
                 act.onSelect?.();
                 if (act.closeOnSelect !== false) close();

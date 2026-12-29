@@ -102,6 +102,20 @@ for (const [change, expected] of [
 }
 console.log("UI_KIT_TOOLBAR_IDENTITY_OK");
 
+{
+  const view = render("Tabs", { id: "tabs", items: [
+    { value: "profile", label: "  " }, { value: "history" },
+    { value: "", label: "" }, { value: "zero", label: 0 },
+  ] });
+  assert.equal(view.node("tabs-profile").attrs.name, "profile");
+  assert.equal(view.node("tabs-history").attrs.name, "history");
+  assert.equal(view.node("tabs-").attrs.name, "Option 3 of 4");
+  assert.equal(view.node("tabs-zero").attrs.name, "0");
+  view.update({ items: [{ value: "", label: "" }, { value: "history", label: " History " }] });
+  assert.equal(view.node("tabs-").attrs.name, "Option 1 of 2");
+  assert.equal(view.node("tabs-history").attrs.name, " History ");
+}
+
 // A host double-click targets the same visible node twice before the next tick.
 function doubleClick(view, publicId) {
   const targetNodeId = view.node(publicId).id;
@@ -470,6 +484,22 @@ for (const [change, expected] of [
   });
   doubleClick(view, first.id || "sheet-action-0");
   assert.deepEqual(calls, expected, change);
+}
+{
+  const calls = [];
+  const first = { label: "First", onSelect: () => calls.push("first") };
+  const next = { label: "Next", onSelect: () => calls.push("next") };
+  const view = render("ActionSheet", {
+    id: "sheet", open: true, actions: [first, next], onOpenChange: value => calls.push(value),
+  });
+  const original = view.node("sheet-action-0");
+  view.queueUpdate({ actions: [next, first] });
+  view.dispatchEvents({ eventType: "click", publicId: "sheet-action-0", targetNodeId: original.id });
+  assert.equal(view.node("sheet-action-1"), original);
+  assert.deepEqual(calls, [], "a moved action cannot run or request close for its old ID");
+  view.click("sheet-action-0");
+  view.click("sheet-action-1");
+  assert.deepEqual(calls, ["next", false, "first", false]);
 }
 for (const [component, id] of [["ActionSheet", "sheet-cancel"], ["BottomSheet", "sheet-close"]]) {
   const calls = [];
