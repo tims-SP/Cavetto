@@ -145,6 +145,10 @@ def exercise(page, args):
     page.evaluate("review.reviewStorage(review.installed[0])")
     assert page.locator("#installed-app").is_hidden()
 
+    def check_row(actual, expected):
+        # JSON distinguishes a Boolean from the numbers 0 and 1.
+        assert json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True)
+
     def saved_row():
         return page.evaluate("id => JSON.parse(sessionStorage.getItem(id))", info["id"])
 
@@ -155,7 +159,7 @@ def exercise(page, args):
         if expected is None:
             expected = initial
         else:
-            assert initial == expected
+            check_row(initial, expected)
         page.evaluate("review.reviewStorage(review.installed[0])")
         permission = page.locator("#installed-permission")
         permission.wait_for()
@@ -164,14 +168,14 @@ def exercise(page, args):
         permission.click()
         disclose("#installed-app")
         page.locator("#installed-cancel").click()
-        assert saved_row() == expected
+        check_row(saved_row(), expected)
         assert permission.inner_text() == button + " private storage"
         permission.click()
         permission.click()
         page.locator("#installed-app").wait_for(state="hidden")
         # Only private storage may change. A legitimate app ID can contain "picker".
         expected["active"]["storage"] = "denied" if button == "Block" else "granted"
-        assert saved_row() == expected
+        check_row(saved_row(), expected)
     assert not page.workers
 
 
