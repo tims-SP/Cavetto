@@ -110,6 +110,13 @@ def exercise(pw, executable, profile, site, storage, out):
         report["steps"].append(dict(click=key, target=dest, result=result))
         return result
 
+        def import_png(name, data):
+            click("nav-files", "files-import")
+            click("files-import", "files-import-status", "Imported",
+                  dict(name=name, mimeType="image/png", buffer=data))
+            click("nav-images", "image-candidate", name)
+            click("image-import", "image-name", name)
+
     def files():
         result = page.evaluate(FILES)
         assert result["backend"] == storage
@@ -140,15 +147,20 @@ def exercise(pw, executable, profile, site, storage, out):
             stream = BytesIO()
             source.save(stream, "PNG")
             original = stream.getvalue()
-            click("nav-files", "files-import")
-            click("files-import", "files-import-status", "Imported",
-                  dict(name="Grid.png", mimeType="image/png", buffer=original))
-            click("nav-images", "image-candidate", "Grid.png")
-            click("image-import", "image-name", "Grid.png")
+            # Return from a narrower list with the second image still selected.
+            other = BytesIO()
+            Image.new("RGB", (1, 1), "white").save(other, "PNG")
+            import_png("Anchor.png", other.getvalue())
+            import_png("Grid.png", original)
+            click("image-favorite", "image-favorite", "Unfavorite")
+            click("image-favorites", "image-favorites", "All images")
+            click("image-favorites", "image-favorites", "Favorites")
+            node("image-name", "Grid.png")
             first = json.loads(click("image-export", "image-receipt", "Saved to")["value"])
             old = files()
             assert first["file"] == "Documents/images/image-" + sha(original)[:16] + ".png"
-            assert set(old) == {"Imports/Grid.png", first["file"]}
+            assert set(old) == {"Imports/Anchor.png", "Imports/Grid.png", first["file"]}
+            assert old["Imports/Anchor.png"] == other.getvalue()
             assert old["Imports/Grid.png"] == original
             check_png(first, old, source)
             page.evaluate("async () => !!await navigator.serviceWorker.ready")
