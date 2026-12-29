@@ -99,7 +99,7 @@ def inputs(source):
 
 
 def changed_inputs(repo, since, revision, groups):
-    """Unrecognized registries and changes to topic availability require a full pass."""
+    """Revisit every group whose topic could have changed availability."""
     def read(commit):
         if blob_sizes(commit, {REGISTRY})[REGISTRY] > 128 * 1024:
             raise ValueError('oversized registry')
@@ -114,6 +114,14 @@ def changed_inputs(repo, since, revision, groups):
         current, after = read(revision)
     except (KeyError, ValueError, SyntaxError, RecursionError, OSError, subprocess.CalledProcessError):
         return set(groups)
-    if previous != current or not groups.keys() <= current.keys():
+    if any(key not in current or current[key][0] != group[0] for key, group in groups.items()):
         return set(groups)
-    return {key for key in groups if before[key] != after[key]}
+    # Source size and missing files block a whole topic. Moving a group or
+    # changing its files can unblock its old siblings as well as its new ones.
+    affected = set()
+    for key in previous.keys() | current.keys():
+        if previous.get(key) != current.get(key):
+            for registry in (previous, current):
+                if key in registry:
+                    affected.add(registry[key][0])
+    return {key for key in groups if current[key][0] in affected or before.get(key) != after[key]}

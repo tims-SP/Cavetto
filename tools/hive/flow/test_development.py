@@ -195,6 +195,34 @@ class ImplementationTests(TestCase):
         registry = update('tools/hive/flow/proposal_scopes.py','raise AssertionError\n')
         self.assertEqual(set(dev.context(dev.plan('whole',registry,[],since=removed))),{'list','keep'})
 
+    def test_ownership_replans_both_topics_without_repeating_an_unrelated_topic(self):
+        self.rows.extend(dict(self.rows[0], id=topic) for topic in ('B', 'C'))
+        self.groups[:] = [('A', 'list', '列表', ('app/list.ts',)),
+                          ('B', 'keep', '选择', ('app/current.ts',)),
+                          ('B', 'move', '迁移', ('app/move.ts',)),
+                          ('C', 'other', '独立', ('app/other.ts',))]
+        for key in ('move', 'other'):
+            (self.repo / f'app/{key}.ts').write_text('export const item = 1;')
+        registry = self.repo / dev.proposal_changes.REGISTRY
+        registry.parent.mkdir(parents=True)
+
+        def update(groups):
+            registry.write_text(f'IMPLEMENTATION = {tuple(groups)!r}\nCALLERS = {{}}\n')
+            self.git('add', '.')
+            self.git('commit', '-qm', 'implementation owners')
+            return self.git('rev-parse', 'HEAD')
+
+        prior = list(self.groups)
+        prior[2] = ('A', *prior[2][1:])
+        first = update(prior)
+        moved = update(self.groups)
+        self.assertEqual(set(dev.context(dev.plan('move', moved, [], since=first))), {'list', 'keep', 'move'})
+        self.assertEqual(set(dev.context(dev.plan('only', moved, ['A'], since=first))), {'list'})
+        removed = update([*self.groups[:2], self.groups[3]])
+        (self.repo / 'app/other.ts').write_text('export const item = 2;')
+        restored = update(self.groups)
+        self.assertEqual(set(dev.context(dev.plan('add', restored, [], since=removed))), {'keep', 'move', 'other'})
+
     def test_registry_comparison_tracks_aliases_goals_and_source_changes_together(self):
         self.groups[:] = [('A','list','列表',('app/list.ts',)), ('A','keep','选中',('app/current.ts',))]
         self.enterContext(patch.object(dev,'CALLERS',{'list':(('app/other.ts','function read('),)}))
