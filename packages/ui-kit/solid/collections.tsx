@@ -197,7 +197,8 @@ function selectDisabled(props: SelectProps) {
 
 /** UI Kit primitive for the `Select` component. */
 export function Select(props: SelectProps) {
-  return <SelectMenu {...props} />;
+  // Keep the public Select as the owner of its dropdown and options.
+  return SelectMenu(props);
 }
 
 function SelectMenu(props: SelectProps & { matches?: SelectOption[] }) {
