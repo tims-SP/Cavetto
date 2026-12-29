@@ -351,6 +351,31 @@ for (const component of ["RadioGroup", "NativeSelect", "ToggleGroup"]) {
 
 {
   const options = [{ value: "a", label: "Alpha" }, { value: "b", label: "Beta" }];
+  const chosen = [];
+  const combo = render("Combobox", { id: "filter", name: "Environment", options,
+    onValueChange: next => chosen.push(next) });
+  const trigger = combo.node("filter-select-trigger");
+  const input = combo.node("filter").children.find(n => n.attrs?.role === "textbox");
+  const search = (value, inputEpoch) =>
+    combo.dispatchEvents({targetNodeId: input.id, eventType: "input", value, inputEpoch});
+  combo.click("filter-select-trigger");
+  combo.click("filter-select-option-a");
+  assert.equal(trigger.attrs.description, "Alpha");
+  search("bet", 1);
+  assert.equal(trigger.attrs.description, "Alpha");
+  combo.click("filter-select-trigger");
+  assert.equal(combo.node("filter-select-option-a"), undefined);
+  assert.ok(combo.node("filter-select-option-b"));
+  search("missing", 2);
+  assert.equal(trigger.attrs.disabled, true);
+  assert.equal(trigger.attrs.description, "Alpha");
+  assert.deepEqual(chosen, ["a"]);
+  combo.update({ options: options.slice(1), placeholder: "Pick" });
+  assert.equal(trigger.attrs.description, "Pick");
+}
+
+{
+  const options = [{ value: "a", label: "Alpha" }, { value: "b", label: "Beta" }];
   const view = render("Select", { id: "env", name: "Environment", value: "a", options });
   const trigger = view.node("env-trigger");
   assert.equal(trigger.attrs.name, "Environment");

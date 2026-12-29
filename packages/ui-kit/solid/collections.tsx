@@ -197,12 +197,16 @@ function selectDisabled(props: SelectProps) {
 
 /** UI Kit primitive for the `Select` component. */
 export function Select(props: SelectProps) {
+  return <SelectMenu {...props} />;
+}
+
+function SelectMenu(props: SelectProps & { matches?: SelectOption[] }) {
   const [open, setOpen] = createSignal(false);
   const [local, setLocal] = createSignal<string>();
   const fallback = createUniqueId();
   const trigger = () => `${props.id ?? "select-" + fallback}-trigger`;
   const value = () => props.value ?? local();
-  const options = () => props.options || [];
+  const options = () => props.matches ?? props.options ?? [];
   const disabled = () => selectDisabled(props) || options().every(optionDisabled);
   createEffect(disabled, blocked => { if (blocked) setOpen(false); });
   const explicitName = createMemo(() => {
@@ -210,7 +214,8 @@ export function Select(props: SelectProps) {
     return name?.trim() ? name : undefined;
   });
   const selection = createMemo(() => {
-    const list = options();
+    // Filtering narrows the menu, not the selected value.
+    const list = props.options || [];
     const selected = value();
     const index = list.findIndex(option => optionValue(option) === selected);
     const option = list[index];
@@ -270,7 +275,7 @@ export function Combobox(props: SelectProps) {
     <column id={props.id} gap={4}>
       <Input value={query()} disabled={selectDisabled(props)} theme={props.theme} name={props.name}
         placeholder={props.placeholder || "Filter..."} onInput={setQuery} />
-      <Select {...props} id={props.id ? `${props.id}-select` : undefined} options={filtered()} />
+      <SelectMenu {...props} id={props.id ? `${props.id}-select` : undefined} matches={filtered()} />
     </column>
   );
 }
