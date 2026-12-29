@@ -554,6 +554,7 @@ for (const [component, suffix, eventType, callback, detail, options] of [
   ["Checkbox", "", "change", "onCheckedChange", { checked: true }],
   ["Switch", "", "click", "onCheckedChange", {}],
   ["Slider", "", "change", "onValueChange", { value: 70 }],
+  ["Item", "", "click", "onClick", {}],
   ["TitleBar", "-min-btn", "click", "onMinimize", {}],
   ["TopBar", "-back", "click", "onBack", {}, { canGoBack: true }],
   ["SplitPane", "-grow-btn", "click", "onRatioChange", {}],
@@ -749,6 +750,26 @@ for (const change of ["remove", "reorder", "retain"]) {
   const staleClick = { targetNodeId: options()[3].id, eventType: "click", phase: "target" };
   view.dispatchEvents([{ ...enter, sequence: 1 }, { ...enter, sequence: 2 }, { ...staleClick, sequence: 3 }]);
   assert.deepEqual(calls, ["a", "b", "b", "once"]);
+}
+{
+  const calls = [];
+  const a = { label: "Alpha", onSelect: () => calls.push("a") };
+  const b = { label: "Beta", onSelect: () => calls.push("b") };
+  const view = render("Command", { id: "cmd", items: [a, b] });
+  const key = key => view.dispatch("cmd-input", "command", { key });
+  key("down");
+  assert.equal(view.node("cmd-input").attrs.description, "Beta, 2 of 2");
+  b.disabled = true;
+  view.update({ items: [a, b] });
+  assert.equal(view.node("cmd-input").attrs.description, "Alpha, 1 of 2");
+  // A command which is enabled again cannot silently retake Enter.
+  b.disabled = false;
+  view.update({ items: [a, b] });
+  assert.equal(view.node("cmd-input").attrs.description, "Alpha, 1 of 2");
+  key("enter");
+  key("down");
+  key("enter");
+  assert.deepEqual(calls, ["a", "b"]);
 }
 console.log("UI_KIT_COMMAND_OCCURRENCES_OK");
 

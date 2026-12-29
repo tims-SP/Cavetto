@@ -188,8 +188,10 @@ export function Empty(props: EmptyProps) {
 
 /** UI Kit primitive for the `Item` component. */
 export function Item(props: ItemProps) {
+  const current = liveChoice(() => props.onClick);
+  const click = (event: unknown) => current(event)?.(event);
   return (
-    <row id={props.id} padding={8} gap={8} onClick={props.onClick}>
+    <row id={props.id} padding={8} gap={8} onClick={props.onClick ? click : undefined}>
       {props.children ?? <label>{props.label}</label>}
     </row>
   );

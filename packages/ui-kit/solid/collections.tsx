@@ -286,6 +286,10 @@ export function Command(props: CommandProps) {
   // Refresh disabled state even when the owner reuses every item in place.
   const disabled = (index: number) => !!items()[index]?.disabled;
   const enabled = createMemo(() => rows().filter((_, index) => !disabled(index)));
+  // Keep Enter on the visible fallback even if a removed choice returns.
+  createEffect(enabled, list => {
+    setCurrent(row => row && !list.includes(row) ? list[0] : row);
+  });
   const activeIndex = createMemo(() => {
     const row = current();
     return row ? Math.max(0, enabled().indexOf(row)) : 0;
