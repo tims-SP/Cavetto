@@ -203,15 +203,19 @@ function size(bytes: number) {
 }
 
 start<FileState>({ files: [] }, (state, request) => {
-  // A receipt or visible preview can locate one exact path. Typing replaces
-  // that location and its return point, even if the text is unchanged.
+  // Browsing the located file's folder drops the exact match but keeps the
+  // return point. Typing replaces both, even if the text is unchanged.
   type Location = { exact: string; key?: string };
   type FileList = { epoch: string | undefined; files: readonly string[] };
   type Results = { scope: Scope; category: Category; nameOnly: boolean; query: string; page: number; list: FileList };
-  const [filter, setFilter] = createSignal<string | (Location & { from: Results })>("");
+  const [filter, setFilter] = createSignal<string | { target?: Location; from: Results }>("");
+  const location = () => {
+    const value = filter();
+    return typeof value === "string" ? undefined : value.target;
+  };
   const query = () => {
     const value = filter();
-    return typeof value === "string" ? value : value.exact;
+    return typeof value === "string" ? value : value.target?.exact ?? "";
   };
   const [receiptDetails, setReceiptDetails] = createSignal<string>();
   // A one-use grant may disappear before its result arrives. A matching
@@ -259,10 +263,10 @@ start<FileState>({ files: [] }, (state, request) => {
   const showCategories = createMemo(() => category() !== "All" ||
     (state().files.length > 1 && state().files.some(file => exportCategory(file) !== undefined)));
   const [nameOnly, setNameOnly] = createSignal(false);
-  const active = createMemo(() => Boolean(query()) || nameOnly() || scope() !== "All" || category() !== "All");
+  const active = createMemo(() => Boolean(filter()) || nameOnly() || scope() !== "All" || category() !== "All");
   function toggleNameOnly() {
     flush();
-    if (typeof filter() === "string") setNameOnly(value => !value);
+    if (!location()) setNameOnly(value => !value);
   }
   const clear = () => {
     setScope("All");
@@ -278,7 +282,8 @@ start<FileState>({ files: [] }, (state, request) => {
     const basename = typeof value === "string" && nameOnly() && !value.includes("/");
     return state().files.filter(file => file.startsWith(prefix) &&
       (kind === "All" || exportCategory(file) === kind) &&
-      (typeof value === "string" ? !q || searchKey(basename ? file.slice(file.lastIndexOf("/") + 1) : file).includes(q) : file === value.exact));
+      (typeof value !== "string" && value.target ? file === value.target.exact :
+        !q || searchKey(basename ? file.slice(file.lastIndexOf("/") + 1) : file).includes(q)));
   });
   const previewRows = createMemo(() => {
     const frame = state();
@@ -329,13 +334,29 @@ start<FileState>({ files: [] }, (state, request) => {
     if (from.list !== list) return;
     setScope("All");
     setCategory("All");
-    setFilter({ ...target, from });
+    setFilter({ target, from });
   }
   const resultsBinding = () => {
     const current = filter();
     if (typeof current === "string" || current.from.list !== fileList()) return;
     return previewBinding();
   };
+  function locatedFolder(binding: PreviewPage) {
+    const current = binding.query.filter;
+    if (typeof current === "string" || !current.target) return;
+    const path = current.target.exact;
+    if (path.startsWith("Documents/")) return "Documents";
+    if (path.startsWith("Archive/")) return "Archive";
+  }
+  function browseFolder(binding: PreviewPage) {
+    flush();
+    const current = binding.query.filter;
+    const folder = locatedFolder(binding);
+    if (typeof current === "string" || !folder || resultsBinding() !== binding) return;
+    setScope(folder);
+    setCategory("All");
+    setFilter({ from: current.from });
+  }
   function restoreResults(binding: PreviewPage) {
     flush();
     const current = binding.query.filter;
@@ -448,7 +469,7 @@ start<FileState>({ files: [] }, (state, request) => {
   createEffect(receiptKey, (key, previous) => {
     if (key === previous) return;
     setReceiptDetails(undefined);
-    setFilter(value => typeof value !== "string" && "key" in value && value.key !== key ? "" : value);
+    setFilter(value => typeof value !== "string" && value.target?.key !== undefined && value.target.key !== key ? "" : value);
   });
   const receiptPath = createMemo(() => {
     const result = receipt();
@@ -658,9 +679,12 @@ start<FileState>({ files: [] }, (state, request) => {
               <Action compact id="file-scope-imports" primary={scope() === "Imports"} onClick={() => setScope("Imports")}>Imports</Action>
               <Action compact id="file-scope-documents" primary={scope() === "Documents"} onClick={() => setScope("Documents")}>Documents</Action>
               <Action compact id="file-scope-archive" primary={scope() === "Archive"} onClick={() => setScope("Archive")}>Archive</Action>
-              <Show when={resultsBinding()} keyed>{binding => (
+              <Show when={resultsBinding()} keyed>{binding => <>
+                <Show when={locatedFolder(binding)} keyed>{folder => (
+                  <Action compact id="file-browse-folder" onClick={() => browseFolder(binding)}>Browse {folder}</Action>
+                )}</Show>
                 <Action compact quiet id="file-return-results" onClick={() => restoreResults(binding)}>Back to results</Action>
-              )}</Show>
+              </>}</Show>
             </row>
             <Show when={showCategories()}>
               <row flexWrap={true} gap={6}>
@@ -672,7 +696,7 @@ start<FileState>({ files: [] }, (state, request) => {
             </Show>
             <Input id="file-search" name="Find files" theme={theme().name} placeholder="Filter by name"
               value={query()} onInput={value => setFilter(value)} />
-            <Show when={typeof filter() === "string"}>
+            <Show when={!location()}>
               <row flexWrap={true} gap={6}>
                 <Action compact id="file-search-name-only" primary={nameOnly()}
                   onClick={toggleNameOnly}>File name only</Action>
