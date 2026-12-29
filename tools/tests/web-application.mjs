@@ -25,6 +25,7 @@ export async function open(block, clock = performance) {
   const command = new WebAssembly.Module(workerWasm());
   const calls = [];
   const timers = new Set();
+  const workers = new Map();
   const elements = new Map();
   const get = key => {
     if (!elements.has(key)) elements.set(key, new Element());
@@ -35,7 +36,7 @@ export async function open(block, clock = performance) {
   const download = new AbortController();
   const preparation = new AbortController();
   const closing = Promise.withResolvers();
-  let readFeed;
+  let readFeed, siteResources;
   let fault;
   const step = name => {
     calls.push(name);
@@ -47,7 +48,7 @@ export async function open(block, clock = performance) {
     isSecureContext:true, crossOriginIsolated:true, innerWidth:800, innerHeight:600,
     AbortSignal:{any:AbortSignal.any, timeout:ms => ms === 60000 ? download.signal :
       block === "engine" ? preparation.signal : AbortSignal.timeout(ms)},
-    AbortController, performance:clock, queueMicrotask, URL, TextEncoder, location:{reload:() => step("reload")},
+    AbortController, performance:clock, queueMicrotask, URL, TextEncoder, Uint8Array, location:{reload:() => step("reload")},
     setTimeout(fn) { timers.add(fn); return fn; }, clearTimeout(fn) { timers.delete(fn); },
     navigator:{platform:"Linux", storage:{getDirectory() {}}, locks:{
       async request(_, options, run) {
@@ -57,7 +58,12 @@ export async function open(block, clock = performance) {
     }},
     WebAssembly:{Module:WebAssembly.Module, compileStreaming:async response => {
       const {path} = await response;
-      if (path.includes("rune")) { await step("compile"); return path; }
+      if (path.includes("rune")) {
+        await step("compile");
+        const parsers = ["preview_local_opml", "export_local_opml"];
+        if (block === "parsers") parsers.push("parse_local_epub");
+        return new WebAssembly.Module(workerWasm(0, 2, parsers));
+      }
       assert.equal(path, "/pkg/cavetto_spidermonkey.wasm");
       await step("engine");
       if (calls.filter(name => name === "engine").length === 1) {
@@ -79,11 +85,19 @@ export async function open(block, clock = performance) {
       })};
     },
     Worker:class extends EventTarget {
-      postMessage({text, boot}) {
-        if (text === "feed") this.parsing = true;
-        else this.onmessage({data:boot ? turn : []});
+      postMessage({text, boot, mode, key}) {
+        this.operation = mode || (key ? "verify" : text === "feed" ? "feed" : undefined);
+        if (this.operation) {
+          step("begin-" + this.operation);
+          workers.set(this.operation, this);
+        } else this.onmessage({data:boot ? turn : []});
       }
-      terminate() { if (this.parsing) step("cancel-feed"); }
+      terminate() {
+        if (this.operation) {
+          step("cancel-" + this.operation);
+          workers.delete(this.operation);
+        }
+      }
     },
   });
   let wake, openProvider;
@@ -97,6 +111,7 @@ export async function open(block, clock = performance) {
   stub("apps/releases", {default:{"shell.js":"integrity"}});
   stub("pkg/cavetto_rune_web_host", {
     default:() => step("init"), CavettoCaptions:null, parse_local_feed() {},
+    parse_local_epub() {}, preview_local_opml() {}, export_local_opml() {},
     cavetto_web_validate_batches:() => step("validate"), cavetto_web_snapshot:() => "{}",
     cavetto_web_commit_batch:() => step("commit"),
     cavetto_web_start() {
@@ -105,12 +120,13 @@ export async function open(block, clock = performance) {
     },
   });
   stub("files-webdav", {filesWebDAV:null});
-  stub("package-review", {packageReview:null});
+  stub("package-review", {packageReview:(_store, _digest, bindings) => bindings});
   stub("cavetto-image-sharing", {createImageShareAdapter:null});
   stub("cavetto-local-file", {fileGesture() {}, trackFileGestures() {}});
   stub("cavetto-foundation", {async foundation(_boot, _open, notify, _validate, resources) {
     wake = notify;
     openProvider = _open;
+    siteResources = resources;
     readFeed = () => resources.parseFeed("feed", AbortSignal.timeout(6500));
     await step(block === "pending-close" ? block : "prepare");
     return {
@@ -146,8 +162,9 @@ export async function open(block, clock = performance) {
   await entry.link(load);
   await entry.evaluate();
   await setImmediate();
-  return {get, calls, timers, window, resume:delay.resolve,
+  return {get, calls, timers, window, resources:siteResources, resume:delay.resolve,
     wake:() => wake(), readFeed:() => readFeed(),
+    reply:(name, data) => workers.get(name).onmessage({data}),
     openProvider:() => openProvider({manifest:JSON.stringify({artifact_id:"shell:release"})}),
     module:command, engine:load("./cavetto-spidermonkey.js").namespace.prepareEngine,
     Coordinator:load("./cavetto-spidermonkey.js").namespace.SpiderMonkeyWorker,

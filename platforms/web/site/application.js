@@ -254,15 +254,18 @@ async function parseLocalEpub(name, bytes, signal) {
 
 // Private to the production host. Transfer only the review copies, never
 // an installation handle or a VM command. Terminate even a stalled verifier.
-/** @param {Uint8Array} bytes @param {Uint8Array} key */
-async function cavetto_web_verify_app(bytes, key) {
+/** @param {Uint8Array} bytes @param {Uint8Array} key @param {AbortSignal} signal */
+async function cavetto_web_verify_app(bytes, key, signal) {
+  signal.throwIfAborted();
   if (!(bytes instanceof Uint8Array) || !(key instanceof Uint8Array) || key.byteLength !== 32 ||
       bytes.byteLength <= 64 || bytes.byteLength > (32 << 20) + 64) throw Error("Invalid release input");
   const worker = new Worker("./verify-app.js", {type:"module"});
   const failed = () => Error("Could not verify the selected application");
-  let timer;
+  let timer, abort;
   try {
     return await new Promise((resolve, reject) => {
+      abort = () => reject(signal.reason);
+      signal.addEventListener("abort", abort, {once:true});
       timer = setTimeout(() => reject(failed()), 15000);
       worker.onerror = worker.onmessageerror = () => reject(failed());
       worker.onmessage = ({data}) => data ? resolve(data) : reject(failed());
@@ -270,43 +273,53 @@ async function cavetto_web_verify_app(bytes, key) {
     });
   } finally {
     clearTimeout(timer);
+    if (abort) signal.removeEventListener("abort", abort);
     worker.terminate();
   }
 }
 
-const resources = {
-  boardArticleEdit:true,
-  canSelectFeed:true,
-  filesWebDAV,
-  packageReview:(store, digest, open) => packageReview(store, digest, {
-    verify:cavetto_web_verify_app, open, hostModule,
-  }),
-  bundle,
-  parseFeed:(text,signal) => parseReader({text},signal),
-  get parseLocalEpub() {
-    if (!(hostModule instanceof WebAssembly.Module) || typeof hostBindings.parse_local_epub !== "function") return undefined;
-    const available = WebAssembly.Module.exports(hostModule)
-      .some(entry => entry.kind === "function" && entry.name === "parse_local_epub");
-    return available ? parseLocalEpub : undefined;
-  },
-  get canSelectOpml() {
-    if (!(hostModule instanceof WebAssembly.Module)) return false;
-    const exports=new Set(WebAssembly.Module.exports(hostModule).map(entry=>entry.name));
-    return typeof hostBindings.preview_local_opml === "function" && typeof hostBindings.export_local_opml === "function"
-      && exports.has("preview_local_opml") && exports.has("export_local_opml");
-  },
-  previewOpml:(text,catalog,signal) => parseReader({mode:"preview-opml",text,catalog},signal),
-  exportOpml:(catalog,name,signal) => parseReader({mode:"export-opml",catalog,name},signal),
-  /** @param {AbortSignal} signal */
-  async open(signal) {
-    const [shell, xml] = await Promise.all([
-      bundle("shell.js", signal),
-      asset("/welcome.xml", signal).then(response => response.text()),
-    ]);
-    const feed = await parseReader({text:xml}, signal);
-    return {...shell, feed, feedSource:"welcome", opmlAvailable:resources.canSelectOpml, hasDeck:true, videoEngine:"static"};
-  },
-};
+// Reader selections and package checks can outlive the command that started
+// them. The page owns their cancellation and waits for their Worker cleanup.
+function workspaceResources(lifetime, pending) {
+  const active = deadline => deadline ? AbortSignal.any([deadline, lifetime]) : lifetime;
+  function track(task) {
+    pending.add(task);
+    const done = () => pending.delete(task);
+    task.then(done, done);
+    return task;
+  }
+  const functions = new Set(hostModule instanceof WebAssembly.Module
+    ? WebAssembly.Module.exports(hostModule).filter(entry => entry.kind === "function").map(entry => entry.name)
+    : []);
+  const canSelectOpml = typeof hostBindings.preview_local_opml === "function" &&
+    typeof hostBindings.export_local_opml === "function" &&
+    functions.has("preview_local_opml") && functions.has("export_local_opml");
+  const epub = typeof hostBindings.parse_local_epub === "function" && functions.has("parse_local_epub");
+  return {
+    boardArticleEdit:true,
+    canSelectFeed:true,
+    filesWebDAV,
+    packageReview:(store, digest, open) => packageReview(store, digest, {
+      verify:(bytes, key) => track(cavetto_web_verify_app(bytes, key, lifetime)), open, hostModule,
+    }),
+    bundle:(name, deadline) => bundle(name, active(deadline)),
+    parseFeed:(text, deadline) => track(parseReader({text}, active(deadline))),
+    parseLocalEpub:epub ? (name, bytes, deadline) =>
+      track(parseLocalEpub(name, bytes, active(deadline))) : undefined,
+    canSelectOpml,
+    previewOpml:(text, catalog, deadline) => track(parseReader({mode:"preview-opml", text, catalog}, active(deadline))),
+    exportOpml:(catalog, name, deadline) => track(parseReader({mode:"export-opml", catalog, name}, active(deadline))),
+    async open(deadline) {
+      const signal = active(deadline);
+      const [shell, xml] = await Promise.all([
+        bundle("shell.js", signal),
+        asset("/welcome.xml", signal).then(response => response.text()),
+      ]);
+      const feed = await parseReader({text:xml}, signal);
+      return {...shell, feed, feedSource:"welcome", opmlAvailable:canSelectOpml, hasDeck:true, videoEngine:"static"};
+    },
+  };
+}
 
 /**
  * The only application input is Rune's live, revision-bound DOM event.
@@ -350,14 +363,17 @@ export async function launch(warn, fail, page, retain) {
     const pending = new Map();
     const lifetime = new AbortController();
     const signal = AbortSignal.any([page, lifetime.signal]);
-    const active = deadline => AbortSignal.any([deadline, signal]);
+    const workerTasks = new Set();
     let runtime;
     const timeout = setTimeout(stop, 45000);
     function stop() {
       if (lifetime.signal.aborted) return;
       lifetime.abort();
       clearTimeout(timeout);
-      if (runtime) retain(runtime.closeWorkspace());
+      if (runtime) {
+        const drained = Promise.allSettled(workerTasks);
+        retain(runtime.closeWorkspace().finally(() => drained));
+      }
       for (const {input} of pending.values()) input.free();
       pending.clear();
       if (!running) reject(new Error("The workspace could not start"));
@@ -442,10 +458,7 @@ export async function launch(warn, fail, page, retain) {
             }
           },
         },
-        {...resources,
-          open:deadline => resources.open(active(deadline)),
-          bundle:(name, deadline) => bundle(name, active(deadline)),
-          parseFeed:(text, deadline) => resources.parseFeed(text, active(deadline)),
+        {...workspaceResources(signal, workerTasks),
           bindHomeFileRead:homeFileReadGate(signal),
           createImageShareAdapter, confirmBoardItemShare,
           confirmFilesBoardShare:(offer, publish) => confirmBoardShare({...offer, kind:"file-text"}, publish)},
