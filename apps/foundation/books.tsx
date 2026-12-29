@@ -546,7 +546,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     recovery()?.pick(entry.id);
   }
   const desk = () => (
-    <column id="books" data-books-sharing="v2" data-books-excerpt-export="v1" gap={15} width="full" minWidth={0} flexShrink={0}>
+    <column id="books" data-books-sharing="v2" data-books-excerpt-export="v1" data-books-draft-echo="v1" gap={15} width="full" minWidth={0} flexShrink={0}>
       <row align="center" justify="between" flexWrap={true} gap={8}>
         <Heading>E-book reader</Heading>
         <label id="book-count" color={theme().muted} fontSize={14}>{"Books · " + shelf.count()}</label>

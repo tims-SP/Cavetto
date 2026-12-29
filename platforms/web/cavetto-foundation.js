@@ -3542,8 +3542,14 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   // identical picker state would replace its confirmation before it can be
   // used. A new request, a grant change or a remount must still invalidate it.
   let lastOfferFrame = null;
-  async function publish(layout = skin, {resetLayout = false, filesPreviewOnly = false} = {}) {
-    observe();
+  // A controlled editor sends its own value and inputEpoch. An opted-in
+  // Books VM does not need an identical second state round trip for that
+  // edit. Keep every provider read, access check and Shell publication.
+  async function publish(layout = skin, {resetLayout = false, filesPreviewOnly = false, bookEdit = false} = {}) {
+    const draftEcho = vms[6]?.bookDraftEcho;
+    const priorBookFrame = draftEcho?.frame;
+    if (draftEcho) draftEcho.frame = null;
+    const changed = observe();
     if (!VALID_SKINS.has(layout)) throw Error("Unknown shell layout");
     const shellOnly = section !== "home";
     if (!shellOnly && stopped(active)) throw vms[active].signal.reason;
@@ -3605,8 +3611,14 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       const pending = [candidate
         ? candidate.dispatch({message:{type:"state", value:shellState}})
         : state(0, shellState)];
-      let nextOfferFrame = null;
+      let nextOfferFrame = null, nextBookFrame;
       for (const [i, payload] of providerStates.entries()) {
+        if (mounted[i] === 6 && mounted.length === 1 && draftEcho && !stopped(6) &&
+            !candidate && payload?.current && !epubImport && !bookScan) {
+          nextBookFrame = {snapshot:books, value:JSON.stringify(stateMessage(payload))};
+          if (bookEdit && !changed && priorBookFrame?.snapshot === books &&
+              priorBookFrame.value === nextBookFrame.value) continue;
+        }
         if (mounted[i] === 3 && payload?.remoteOffer) {
           nextOfferFrame = {vm:vms[3], value:JSON.stringify(payload)};
           if (!candidate && lastOfferFrame?.vm === vms[3] &&
@@ -3661,6 +3673,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       }
       frameProof = {revision:++revision, engine:vms[0].initial.engine,
         nodes:nodeTotal, instances:vms.filter((_, index) => !stopped(index)).length, storage:library.backend};
+      if (draftEcho) draftEcho.frame = nextBookFrame;
       return {...frameProof, batches:[packet]};
     } catch (error) {
       candidate?.close();
@@ -4602,6 +4615,25 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return saved;
   }
 
+  function echoesBookEdit(events, action) {
+    const [event] = events;
+    if (events.length !== 1 || event.phase !== "target" || event.origin_node_id != null ||
+        event.event_type !== "input" || typeof event.text !== "string" || event.value !== event.text ||
+        !Number.isSafeInteger(event.input_epoch) || event.input_epoch < 1) return false;
+    if (event.public_id === "book-text-search") {
+      if (action?.action !== "books_cancel_search" || Object.keys(action).length !== 1) return false;
+    } else if (event.public_id !== "book-note-draft" || action != null) return false;
+    let epoch, value;
+    for (const batch of changes[6]) for (const op of batch) {
+      if (!Array.isArray(op) || (op[0] === "remove" && op[2] === event.target_node_id)) return false;
+      if (op[1] !== event.target_node_id) continue;
+      if (op[0] !== "attr") return false;
+      if (op[2] === "inputEpoch") epoch = op[3];
+      else if (op[2] === "value") value = op[3];
+      else return false;
+    }
+    return epoch === event.input_epoch && value === event.text;
+  }
   async function dispatch(events, gesture) {
     if (closed) throw Error("Retired workspace");
     const owner = Math.floor(events[0].target_node_id / NAMESPACE);
@@ -4619,6 +4651,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       return {...event, target_node_id:event.target_node_id % NAMESPACE,
         origin_node_id:origin == null ? undefined : origin % NAMESPACE, scene_revision:vms[owner].revision};
     });
+    const cleanBookTurn = owner === 6 && vms[6].bookDraftEcho?.frame && !changes.some(batches => batches.length);
     collect(owner, await vms[owner].dispatch(local));
     const action = await message(owner, {type:"drain"});
     if (closed) throw Error("Retired workspace");
@@ -4829,7 +4862,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     }
     const opened = action && await apply(owner, action, gesture);
     if (epubImport && !booksVisible()) cancelEpubImport();
-    const turn = await publish();
+    const bookEdit = cleanBookTurn && echoesBookEdit(local, action);
+    const turn = await publish(skin, {bookEdit});
     if (workspace && opened && !failedProviders().includes(opened)) {
       recent = [opened, ...recent.filter(name => name !== opened)].slice(0, 3);
     }
@@ -4868,6 +4902,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     await restoreBoard();
     builtinBundles=bundles;
     const identities=Object.fromEntries(APPS.map((role,index)=>[role,builtinIdentity(role,bundles[index])]));
+    if (identities.books && !boot.installation && vms[6].initial.batches.some(batch =>
+      batch.some(op => op[0] === "attr" && op[2] === "data-books-draft-echo" && op[3] === "v1"))) {
+      vms[6].bookDraftEcho = {frame:null};
+    }
     bindBooksRead(identities.books, vms[6]);
     bindFilesRead(identities["file-manager"], vms[3]);
     if (profile === "release" && !boot.installation && identities["staging-board"]) {
