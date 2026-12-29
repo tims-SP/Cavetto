@@ -5,6 +5,7 @@ const RATE = 48000;
 const US = 1000000;
 const QUEUE_LIMIT = 32 << 20;
 const SOUND_LIMIT = 2 << 20;
+const PREROLL_BYTES = RATE * 2 * Float32Array.BYTES_PER_ELEMENT / 8;
 const failure = "Cannot decode this video. Check the file and supported codecs.";
 const engineError = "Could not start the built-in video decoder. Repair the Web package.";
 
@@ -57,8 +58,10 @@ export function staticDecoder(canvas, sink) {
   // the same deferred packet size, and audio behind it cannot prebuffer.
   const hasCredit = () => frames.length < 8 && bytes < QUEUE_LIMIT && nextBytes <= QUEUE_LIMIT - bytes;
   function pull() {
+    // Once the first picture and its preroll are ready, more pulls can
+    // evict the opening samples before the first animation tick.
     if (reading || closed || done || !received || (paused && (!pendingFrame || frames.length)) ||
-        !hasCredit() ||
+        !hasCredit() || (!anchor && frames.length && soundBytes >= PREROLL_BYTES) ||
         (audio && anchor && (sound.length || soundUntil - audio.currentTime > 1))) return;
     reading = true;
     const credit = {frames:paused ? 1 : 8 - frames.length, bytes:QUEUE_LIMIT - bytes};
@@ -105,7 +108,8 @@ export function staticDecoder(canvas, sink) {
     const elapsed = Math.max(0, audio.currentTime - at);
     const count = pcm.length / 2;
     if (elapsed >= count / RATE) return true;
-    if (scheduled.size >= 256) throw Error(failure);
+    // Short Opus packets can fill every source in less than one second.
+    if (scheduled.size >= 256) return false;
     const buffer = audio.createBuffer(2, count, RATE);
     const left = buffer.getChannelData(0), right = buffer.getChannelData(1);
     for (let i = 0; i < count; i++) {
@@ -150,7 +154,7 @@ export function staticDecoder(canvas, sink) {
         // a late audio track or a full queue of large pictures.
         bufferingAt ??= performance.now();
         if (!paused && audio && hasAudio && !done && hasCredit() &&
-            soundBytes < RATE * 2 * Float32Array.BYTES_PER_ELEMENT / 8 && performance.now() - bufferingAt < 250) {
+            soundBytes < PREROLL_BYTES && performance.now() - bufferingAt < 250) {
           pull();
           raf = requestAnimationFrame(tick);
           return;

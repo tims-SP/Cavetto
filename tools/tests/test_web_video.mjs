@@ -617,6 +617,40 @@ for (const [end, stored] of [[6 * us, 5.2], [us, .999999], [undefined, 0]]) {
   });
 }
 
+test("short Opus packets wait for a free audio source without closing the movie", async t => {
+  const sources = [];
+  const device = {
+    state:"running", currentTime:0, async close() {},
+    createAnalyser:() => ({connect() {}, disconnect() {}, getFloatTimeDomainData() {}}),
+    createBuffer:(_, length, rate) => ({duration:length / rate, getChannelData:() => new Float32Array(length)}),
+    createBufferSource:() => ({connect() {}, disconnect() {}, start() { sources.push(this); }, stop() {}}),
+  };
+  const h = setup(t, "static", device);
+  await h.play();
+  h.post({type:"ready", duration:us, audio:true});
+  // A 2.5ms Opus frame is 120 samples per channel at 48 kHz.
+  const packets = Array.from({length:257}, (_, i) => ({
+    type:"audio", pts:i * 2500, bytes:new Float32Array(2 * 120).buffer,
+  }));
+  packets.unshift({...picture(0, 7), end:us});
+  function deliver() {
+    const batch = packets.splice(0, 16);
+    h.post({type:"batch", packets:batch, done:!packets.length});
+  }
+  // A fast decoder can fill the prebuffer before the first animation tick.
+  for (let i = 0; i < 4; i++) deliver();
+  assert.equal(h.commands.filter(command => command.type === "pull").length, 4);
+  h.tick(0);
+  assert.equal(sources.length, 63);
+  while (packets.length) deliver();
+  assert.equal(h.player.state.playing, true);
+  assert.equal(sources.length, 256);
+  device.currentTime = .053;
+  sources[0].onended();
+  h.tick(.053);
+  assert.equal(sources.length, 257);
+});
+
 test("a sparse video holds a late audio track until it can be scheduled", async t => {
   const starts = [];
   const device = {
