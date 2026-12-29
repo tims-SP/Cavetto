@@ -224,7 +224,7 @@ def main(args=None):
         from proposal_inbox import inspect_batch
         if a.prior_inbox and not a.summary:
             raise Halt('--prior-inbox requires --summary')
-        data=inspect_batch(a.name,a.case,drafts=a.drafts,diffs=a.diffs)
+        data=inspect_batch(a.name,a.case,drafts=a.drafts,diffs=a.diffs,summary=a.summary)
         if a.summary:
             from development_summary import summarize, render
             data=summarize(data,a.prior_inbox)

@@ -303,12 +303,35 @@ def implementation(batch, run, pairs, blocked, current, case, detail):
     return result
 
 
-def _inspect(c, name, case, root, detail):
+def registered_summary(c, batch):
+    """The scheduler may still be preparing the registered plan. No leases or answers yet."""
+    from development import context, resolve, snapshot as clean
+    # A missing run for existing jobs is not an empty queue. Never fall
+    # back from an incomplete receipt or a stale run to a fresh plan.
+    if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_node'").fetchone():
+        require(not c.execute("SELECT 1 FROM flow_node WHERE run=? LIMIT 1", (batch.name,)).fetchone())
+    for table in ('job','event'):
+        require(not c.execute(f"SELECT 1 FROM {table} WHERE id GLOB ? LIMIT 1",
+                              (batch.name + ':*',)).fetchone())
+    resolve(batch)
+    jobs = context(batch)
+    items = [dict(case=key, task=job[0], develop=None, next='await-dispatch')
+             for key, job in sorted(jobs.items())]
+    clean(batch.revision)
+    return dict(name=batch.name, revision=batch.revision, mode=batch.mode, state='registered',
+                current=True, items=items, next_counts={'await-dispatch':len(items)},
+                workload=workload(items), receipts=receipt_progress(items), timing=None)
+
+
+def _inspect(c, name, case, root, detail, summary):
     batch = Registry.registered(c, name)
     if detail and (case is not None or batch.mode != 'develop'):
         raise Halt('expected one implementation batch without a case filter')
     require(batch.mode in ('develop','proposals'))
-    run = c.execute("SELECT revision,base,state FROM flow_run WHERE name=?", (name,)).fetchone()
+    has_runs = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_run'").fetchone()
+    run = has_runs and c.execute("SELECT revision,base,state FROM flow_run WHERE name=?", (name,)).fetchone()
+    if summary and batch.mode == 'develop' and run is None:
+        return registered_summary(c, batch)
     require(run and tuple(run[:2]) == (batch.revision, batch.base))
     current = git(N, 'rev-parse', 'HEAD') == batch.revision and not git(N, 'status', '--porcelain')
     active = current and run['state'] == 'open'
@@ -361,13 +384,15 @@ def _inspect(c, name, case, root, detail):
                 workload=workload(items) if active else None, items=items)
 
 
-def inspect_batch(name, case=None, *, drafts=False, diffs=False, db=DB, root=I):
+def inspect_batch(name, case=None, *, drafts=False, diffs=False, summary=False, db=DB, root=I):
+    if summary and (case is not None or drafts or diffs):
+        raise Halt('expected a whole public batch for summary')
     if drafts and diffs:
         raise Halt('choose drafts or diffs')
     detail = 'diffs' if diffs else 'drafts' if drafts else None
     try:
         with snapshot(db, detached=True) as c:
-            return _inspect(c, name, case, root, detail)
+            return _inspect(c, name, case, root, detail, summary)
     except Halt:
         raise
     except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:

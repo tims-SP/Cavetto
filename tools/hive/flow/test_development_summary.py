@@ -39,7 +39,7 @@ class DevelopmentSummaryTests(TestCase):
         out = StringIO()
         with patch('proposal_inbox.inspect_batch',return_value=self.current) as inspect, redirect_stdout(out):
             self.assertEqual(cli.main(['proposals','today','--summary','--json','--prior-inbox',str(self.path)]),0)
-        inspect.assert_called_once_with('today',None,drafts=False,diffs=False)
+        inspect.assert_called_once_with('today',None,drafts=False,diffs=False,summary=True)
         self.read.assert_called_once_with(self.current['revision'])
         result = json.loads(out.getvalue())
         self.assertEqual(result['catalog'], self.product)

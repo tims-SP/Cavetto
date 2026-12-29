@@ -858,6 +858,44 @@ CALLERS = {'list': (*SOURCES,)}
             declare(replace(other, name='unclaimed-new'))
         self.assertEqual(self.registry.load(self.batch.name).record(), self.batch.record())
 
+    def test_registered_summary_precedes_dispatch_without_creating_a_run(self):
+        from development_summary import render, summarize
+        from ledger import snapshot
+        def counts():
+            with snapshot(self.db) as db:
+                return {table:db.execute('SELECT count(*) FROM '+table).fetchone()[0]
+                        for table in ('flow_run','flow_node','job','event') if db.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()}
+        before = counts()
+        with patch('field_intake.preflight') as prepare, patch('development.send') as send:
+            registered = self.inspect(summary=True)
+        self.assertEqual(counts(), before)
+        prepare.assert_not_called()
+        send.assert_not_called()
+        self.assertEqual(registered['state'],'registered')
+        self.assertEqual(registered['next_counts'], {'await-dispatch':1})
+        self.assertIsNone(registered['timing'])
+        with patch('development_summary.catalog_progress',return_value=dict(verified=1,total=2,pending=1)):
+            result = summarize(registered,[])
+        self.assertIn('尚未派发',render(result))
+        self.assertEqual(result['totals']['received'],0)
+        self.assertEqual(result['receipts']['missing'], {'A':['list']})
+        self.assertEqual(result['totals']['registered'],1)
+        for kw in ({}, {'diffs':True}, {'drafts':True}, {'summary':True,'key':'list'}):
+            self.assertRaises(Halt,self.inspect,**kw)
+        (self.repo/'app/list.ts').write_text('changed')
+        self.assertRaises(Halt,self.inspect,summary=True)
+        self.git('restore','app/list.ts')
+        with patch('field_intake.preflight'):
+            dev.Development(self.batch,self.registry)
+        live = self.inspect(summary=True)
+        self.assertEqual(live,self.inspect())
+        self.assertEqual(live['state'],'open')
+        self.assertEqual(live['next_counts'], {'await-developer':1})
+        with self.registry.pool.transaction() as db:
+            db.execute("DELETE FROM flow_run WHERE name=?", (self.batch.name,))
+        self.assertRaises(Halt,self.inspect,summary=True)
+
     def test_receipts_group_only_complete_selected_tasks_before_the_slowest_reply(self):
         from proposal_inbox import receipt_progress
         rows = [

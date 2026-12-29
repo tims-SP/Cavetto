@@ -57,8 +57,8 @@ def historical(path):
 
 
 def summarize(current, prior):
-    if current.get('mode') != 'develop' or not current['current'] or current['state'] != 'open':
-        raise Halt('summary requires an active development batch at the clean current revision')
+    if current.get('mode') != 'develop' or not current['current'] or current['state'] not in ('registered','open'):
+        raise Halt('summary requires a current development batch at the clean current revision')
     seen = set()
     tasks = Counter()
     groups = Counter()
@@ -85,7 +85,8 @@ def summarize(current, prior):
                   distinct_by_next={k:len(v) for k,v in distinct.items()})
     totals['mean_tasks'] = round(sum(tasks.values()) / len(seen), 2)
     totals['mean_replies'] = round(received / len(seen), 2)
-    return dict(name=current['name'], revision=current['revision'], workload=current['workload'],
+    return dict(name=current['name'], revision=current['revision'], state=current['state'],
+                workload=current['workload'],
                 receipts=current['receipts'], timing=current['timing'], catalog=catalog_progress(current['revision']),
                 prior_snapshots=len(prior), totals=totals)
 
@@ -96,10 +97,13 @@ def render(data):
     lines = [f"{data['name']}  {data['revision']}",
              f"本批 {work['tasks']} 项任务，{work['groups']} 组，收到 {progress['received']} 组回复，"
              f"{len(progress['complete_tasks'])} 项任务回复已齐"]
+    if data['state'] == 'registered':
+        lines.append('已登记，尚未派发。当前没有执行记录，无法据此判断预检结果。')
     for task, cases in progress['preview'].items():
         lines.append(f"可复核建议  {task}  {', '.join(cases)}")
     for task, cases in progress['missing'].items():
-        lines.append(f"缺少回复  {task}  {', '.join(cases)}")
+        status = '待派发' if data['state'] == 'registered' else '缺少回复'
+        lines.append(f"{status}  {task}  {', '.join(cases)}")
     if clock:
         lines.append(f"登记到首次领取 {clock['registered_to_first_claim_seconds']} 秒，"
                      f"首次领取到最后回复 {clock['first_claim_to_last_reply_seconds']} 秒，"
