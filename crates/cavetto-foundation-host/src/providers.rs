@@ -616,6 +616,14 @@ impl ImagesState {
     }
 
     pub fn tag(&mut self, business: &Path, id: &str, tag: &str) -> Result<(), String> {
+        self.update_tag(business, id, tag, false).map(|_| ())
+    }
+
+    pub fn add_tag(&mut self, business: &Path, id: &str, tag: &str) -> Result<bool, String> {
+        self.update_tag(business, id, tag, true)
+    }
+
+    fn update_tag(&mut self, business: &Path, id: &str, tag: &str, add_only: bool) -> Result<bool, String> {
         let tag = tag.trim();
         if tag.is_empty() || tag.len() > 32 || tag.chars().any(char::is_control) {
             return Err("tag must be 1-32 visible characters".into());
@@ -623,6 +631,9 @@ impl ImagesState {
         let mut next = self.clone();
         let record = next.find_mut(id)?;
         if let Some(index) = record.tags.iter().position(|item| item == tag) {
+            if add_only {
+                return Ok(false);
+            }
             record.tags.remove(index);
         } else {
             if record.tags.len() >= 16 {
@@ -631,7 +642,8 @@ impl ImagesState {
             record.tags.push(tag.to_owned());
         }
         next.status = "Image tags updated".into();
-        self.commit(business, next)
+        self.commit(business, next)?;
+        Ok(true)
     }
 
     pub fn export(&mut self, core: &Core, business: &Path, id: &str) -> Result<(), String> {

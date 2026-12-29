@@ -416,6 +416,10 @@ enum Action {
         id: String,
         tag: String,
     },
+    ImagesAddTag {
+        id: String,
+        tag: String,
+    },
     ImagesExport {
         id: String,
     },
@@ -523,7 +527,7 @@ impl Action {
             (IMAGES, ImagesImport { .. } | ImagesSelect { .. }) => {
                 Some("Cannot open this image. Check its format and file access.")
             }
-            (IMAGES, ImagesTag { .. }) => {
+            (IMAGES, ImagesTag { .. } | ImagesAddTag { .. }) => {
                 Some("Could not save tags. Your draft is kept. Retry when storage is available.")
             }
             (IMAGES, ImagesEdit { .. } | ImagesRemove { .. }) => {
@@ -2319,6 +2323,7 @@ impl Workspace {
             _ => None,
         };
         let operation = self.storage_for_action(owner, &action)?;
+        let add_tag_only = matches!(&action, ImagesAddTag { .. });
         match (owner, action) {
             (SHELL, DismissProviderAccess {}) if self.apps_visible() => {
                 self.status = "Access unchanged.".into();
@@ -2696,17 +2701,25 @@ impl Workspace {
                 self.media.images.edit(&business, &cache, &id, &edit)?;
                 self.status = format!("Images · {}", self.media.images.status);
             }
-            (IMAGES, ImagesTag { id, tag }) => {
+            (IMAGES, ImagesTag { id, tag } | ImagesAddTag { id, tag }) => {
                 let business = self.core.data_dir(&self.apps[&IMAGES].subject)?;
-                if let Err(error) = self.media.images.tag(&business, &id, &tag) {
-                    self.media.images.status = "Could not save tags. Your draft is kept. Retry when storage is available.".into();
-                    self.status = format!("Images · {}", self.media.images.status);
-                    if let Err(publication) = self.publish(runtime) {
-                        return Err(format!("{error}; could not publish failure notice: {publication}"));
+                let result = if add_tag_only {
+                    self.media.images.add_tag(&business, &id, &tag)
+                } else {
+                    self.media.images.tag(&business, &id, &tag).map(|()| true)
+                };
+                match result {
+                    Ok(true) => self.status = format!("Images · {}", self.media.images.status),
+                    Ok(false) => {}
+                    Err(error) => {
+                        self.media.images.status = "Could not save tags. Your draft is kept. Retry when storage is available.".into();
+                        self.status = format!("Images · {}", self.media.images.status);
+                        if let Err(publication) = self.publish(runtime) {
+                            return Err(format!("{error}; could not publish failure notice: {publication}"));
+                        }
+                        return Err(error);
                     }
-                    return Err(error);
                 }
-                self.status = format!("Images · {}", self.media.images.status);
             }
             (IMAGES, ImagesExport { id }) => {
                 let business = self.core.data_dir(&self.apps[&IMAGES].subject)?;
