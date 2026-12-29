@@ -7,13 +7,41 @@ import re
 import sys
 
 if __package__:
+    from . import verify_mozjs_prebuilt as mozjs
     from .build_media import digest
 else:
+    import verify_mozjs_prebuilt as mozjs
     from build_media import digest
 
 
 ROLES = ("shell", "shell-deck", "feed-reader", "staging-board", "file-manager",
          "home", "images", "books", "video")
+
+
+def configure_mozjs(env, target, key):
+    """Keep desktop builds on the pinned archive, including offline."""
+    manifest = mozjs.load_manifest()
+    if key not in manifest["targets"]:
+        # Linux arm64 and Intel macOS use the locked source crate.
+        env.pop("MOZJS_ARCHIVE", None)
+        env["MOZJS_FROM_SOURCE"] = "1"
+        return
+
+    entry = manifest["targets"][key]
+    if entry["kind"] != "prebuilt":
+        raise ValueError(f"Expected a desktop prebuilt for {key}")
+    name = entry["asset"]
+    override = env.get("MOZJS_ARCHIVE")
+    archive = Path(override).resolve() if override else target / "mozjs-prebuilt" / name
+    if archive.name != name:
+        raise ValueError(f"Expected pinned SpiderMonkey archive {name}")
+    local = override or env.get("CARGO_NET_OFFLINE") == "true"
+    check = mozjs.verify_archives if local else mozjs.fetch_archives
+    report = check(manifest, archive.parent, targets=[key])
+    if not report["ok"]:
+        raise ValueError(", ".join(report["errors"]))
+    env["MOZJS_ARCHIVE"] = str(archive)
+    env.pop("MOZJS_FROM_SOURCE", None)
 
 
 def release_input(root, name):

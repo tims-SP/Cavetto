@@ -494,6 +494,15 @@ class LinuxDesktopPackageTests(unittest.TestCase):
             self.assertIn(content, combined)
         packages.remove_deb(arguments, self.root, env)
 
+    def test_offline_build_requires_cached_spidermonkey_before_building(self):
+        env = {"CARGO_NET_OFFLINE": "true", "CARGO_TARGET_DIR": str(self.root)}
+        with (patch.dict(os.environ, env, clear=True),
+              patch.object(desktop.desktop_assets.mozjs, "_download_to", side_effect=AssertionError("offline fetch")),
+              patch.object(subprocess, "run") as run):
+            with self.assertRaisesRegex(ValueError, "missing artifact for linux-x86_64"):
+                desktop.build("x86_64", verified_bundle)
+            run.assert_not_called()
+
     def test_target_directory_uses_cargo_working_directory(self):
         project = self.root / "nested" / "源码 100%\u2028测试"
         library = {"reason": "compiler-artifact", "target": {"name": "cavetto", "kind": ["lib"]}}
@@ -510,7 +519,7 @@ class LinuxDesktopPackageTests(unittest.TestCase):
                                          *self.video_artifacts(project, target), done))
             with (self.subTest(target=configured), patch.dict(os.environ, env, clear=True),
                   patch.object(desktop, "ROOT", project), patch.object(desktop, "verify_inputs"),
-                  patch.object(desktop.mozjs, "load_manifest", return_value={"targets": {}}),
+                  patch.object(desktop.desktop_assets.mozjs, "load_manifest", return_value={"targets": {}}),
                   patch.object(subprocess, "run") as run):
                 run.return_value.stdout = events
                 binary, _ = desktop.build("x86_64", verified_bundle)

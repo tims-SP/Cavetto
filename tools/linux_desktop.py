@@ -21,7 +21,6 @@ from urllib.parse import unquote
 
 import build_media
 import desktop_assets
-import verify_mozjs_prebuilt as mozjs
 from verify_package import inspect_elf
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -295,25 +294,7 @@ def build(arch, verified_bundle):
     # desktop separate from regular Cargo builds, including the development CLI.
     target = (ROOT / env.get("CARGO_TARGET_DIR", "target") / "desktop-v1").resolve()
     env["CARGO_TARGET_DIR"] = str(target)
-    pin = "linux-" + arch
-    manifest = mozjs.load_manifest()
-    if pin in manifest["targets"]:
-        entry = manifest["targets"][pin]
-        if archive := env.get("MOZJS_ARCHIVE"):
-            path = Path(archive).resolve()
-            if path.name != entry["asset"]:
-                raise ValueError(f"Expected pinned SpiderMonkey archive {entry['asset']}")
-        else:
-            path = target / "mozjs-prebuilt" / entry["asset"]
-            mozjs.fetch_archives(manifest, path.parent, targets=[pin])
-        report = mozjs.verify_archives(manifest, path.parent, targets=[pin])
-        if not report["ok"]:
-            raise ValueError(", ".join(report["errors"]))
-        env["MOZJS_ARCHIVE"] = str(path)
-        env.pop("MOZJS_FROM_SOURCE", None)
-    else:
-        env.pop("MOZJS_ARCHIVE", None)
-        env["MOZJS_FROM_SOURCE"] = "1"
+    desktop_assets.configure_mozjs(env, target, "linux-" + arch)
     subprocess.run(["node", "tools/build.mjs", "--all"], cwd=ROOT, check=True, env=env)
     assets = verify_inputs(verified_bundle)
     target.mkdir(parents=True, exist_ok=True)

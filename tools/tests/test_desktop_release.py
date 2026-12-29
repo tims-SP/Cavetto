@@ -1,6 +1,7 @@
 """Archive and header fixtures only. No simulated desktop or platform signing."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -183,6 +184,49 @@ class DesktopBuildTest(unittest.TestCase):
         self.target = self.root / "cargo" / "desktop-v1"
         self.target.parent.mkdir()
         self.enterContext(patch.dict(os.environ, CARGO_TARGET_DIR=str(self.target.parent)))
+
+    def test_desktop_respects_offline_cache_and_explicit_archive(self):
+        from unittest import mock
+        from tools import desktop_assets
+        from tools import verify_mozjs_prebuilt as vmp
+
+        manifest = vmp.load_manifest()
+        with (tempfile.TemporaryDirectory() as tmp,
+              mock.patch.object(vmp, "load_manifest", return_value=manifest),
+              mock.patch.object(vmp, "_download_to", side_effect=AssertionError("unexpected download"))):
+            target = Path(tmp).resolve()
+            cache = target / "mozjs-prebuilt"
+            cache.mkdir()
+            for key in ("linux-x86_64", "macos-aarch64", "windows-x86_64"):
+                with self.subTest(key=key):
+                    entry = manifest["targets"][key]
+                    payload = key.encode()
+                    entry["sha256"] = hashlib.sha256(payload).hexdigest()
+                    cached = cache / entry["asset"]
+                    cached.write_bytes(payload)
+                    env = {"CARGO_NET_OFFLINE": "true", "MOZJS_FROM_SOURCE": "1"}
+                    desktop_assets.configure_mozjs(env, target, key)
+                    self.assertEqual(env, {"CARGO_NET_OFFLINE": "true", "MOZJS_ARCHIVE": str(cached)})
+
+                    explicit = target / entry["asset"]
+                    explicit.write_bytes(b"incorrect")
+                    env = {"MOZJS_ARCHIVE": str(explicit)}
+                    with self.assertRaisesRegex(ValueError, "sha256 mismatch"):
+                        desktop_assets.configure_mozjs(env, target, key)
+                    explicit.write_bytes(payload)
+                    desktop_assets.configure_mozjs(env, target, key)
+                    self.assertEqual(env["MOZJS_ARCHIVE"], str(explicit))
+                    explicit.unlink()
+                    with self.assertRaisesRegex(ValueError, "missing artifact"):
+                        desktop_assets.configure_mozjs(env, target, key)
+
+    def test_desktop_without_a_prebuilt_drops_inherited_archive(self):
+        from tools import desktop_assets
+
+        for key in ("linux-aarch64", None):
+            env = {"MOZJS_ARCHIVE": "another-platform.tar.gz"}
+            desktop_assets.configure_mozjs(env, Path("target"), key)
+            self.assertEqual(env, {"MOZJS_FROM_SOURCE": "1"})
 
     def test_cargo_receipt_rejects_devtools_or_missing_static_media(self):
         from tools import desktop_release as desktop

@@ -106,26 +106,8 @@ def build(system, arch, assets, *, target=None):
     if target is None:
         target = build_target()
     env = dict(os.environ, CARGO_TARGET_DIR=str(target), PYTHON=sys.executable)
-    manifest = mozjs.load_manifest()
     key = next((name for name, value in mozjs.TARGET_TRIPLES.items() if value == triple), None)
-    if key:
-        entry = manifest["targets"][key]
-        archive = target / "mozjs-prebuilt" / entry["asset"]
-        if env.get("MOZJS_ARCHIVE"):
-            archive = Path(env["MOZJS_ARCHIVE"]).resolve()
-            if archive.name != entry["asset"]:
-                raise ValueError(f"Expected {entry['asset']}")
-        elif env.get("CARGO_NET_OFFLINE") != "true":
-            mozjs.fetch_archives(manifest, archive.parent, targets=[key])
-        report = mozjs.verify_archives(manifest, archive.parent, targets=[key])
-        if not report["ok"]:
-            raise ValueError(", ".join(report["errors"]))
-        env["MOZJS_ARCHIVE"] = str(archive)
-        env.pop("MOZJS_FROM_SOURCE", None)
-    else:
-        # No x86_64 Darwin archive is pinned. Use Cargo's locked source crate.
-        env.pop("MOZJS_ARCHIVE", None)
-        env["MOZJS_FROM_SOURCE"] = "1"
+    desktop_assets.configure_mozjs(env, target, key)
     args = ["cargo", "build", "--locked", "--release", "--message-format=json-render-diagnostics",
             "-p", "cavetto-dev-host", "--target", triple, "--bin", "cavetto",
             "--no-default-features", "--features", "bundled-desktop"]
