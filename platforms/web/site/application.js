@@ -367,22 +367,31 @@ export async function launch(warn, fail, page, retain) {
     const lifetime = new AbortController();
     const signal = AbortSignal.any([page, lifetime.signal]);
     const resourceTasks = new Set();
+    const cleanupFailures = [];
     let runtime;
     const timeout = setTimeout(stop, 45000);
+    function releaseInput(id) {
+      const request = pending.get(id);
+      if (!request) return;
+      // The binding consumes its handle even if the underlying drop traps.
+      pending.delete(id);
+      try { request.input.free(); }
+      catch (error) { cleanupFailures.push(error); }
+      return request;
+    }
     async function closeWorkspace() {
+      for (const id of pending.keys()) releaseInput(id);
       try { await runtime.closeWorkspace(); }
-      finally {
-        // A queued turn can register work during close, including follow-up cleanup.
-        while (resourceTasks.size) await Promise.allSettled(resourceTasks);
-      }
+      catch (error) { cleanupFailures.push(error); }
+      // A queued turn can register work during close, including follow-up cleanup.
+      while (resourceTasks.size) await Promise.allSettled(resourceTasks);
+      if (cleanupFailures.length) throw cleanupFailures[0];
     }
     function stop() {
       if (lifetime.signal.aborted) return;
       lifetime.abort();
       clearTimeout(timeout);
       if (runtime) retain(closeWorkspace());
-      for (const {input} of pending.values()) input.free();
-      pending.clear();
       if (!running) reject(new Error("The workspace could not start"));
       else if (!page.aborted) fail("Cavetto stopped. Reopen the workspace to recover your saved changes.");
     }
@@ -489,9 +498,8 @@ export async function launch(warn, fail, page, retain) {
         ready = data.proof.revision;
         checkFrame();
       } else if (data.type === "cmd_result") {
-        const request = pending.get(data.id);
-        request?.input.free();
-        pending.delete(data.id);
+        const request = releaseInput(data.id);
+        if (cleanupFailures.length) return stop();
         if (!data.ok && !data.providerStopped) {
           warn(request?.stale
             ? "The view changed. Your last action was not applied. Check your input and try again."

@@ -94,6 +94,48 @@ test("a live input commits once and releases its handle before pagehide", async 
   assert.equal(page.count("release"), 1);
 });
 
+test("a failed input release retires the workspace without retrying the same handle", async () => {
+  const page = await open("close");
+  page.frame();
+  await setImmediate();
+  page.failOn("free");
+  page.click();
+  await setImmediate();
+  assert.equal(page.count("free"), 1);
+  assert.equal(page.count("close"), 1);
+  assert.equal(page.get("#retry").hidden, false);
+  page.fire("pagehide");
+  await setImmediate();
+  assert.equal(page.count("release"), 0);
+  page.finish();
+  await setImmediate();
+  assert.equal(page.count("free"), 1);
+  assert.equal(page.count("release"), 1);
+});
+
+test("a failed input release during panic still frees later handles and drains the turn", async () => {
+  const page = await open("action");
+  page.frame();
+  await setImmediate();
+  page.click();
+  await setImmediate();
+  let freed = 0;
+  page.window.__cavettoWebHostOnEvents("[]", {free() { freed++; }});
+  page.failOn("free");
+  page.fire("runepanic");
+  assert.equal(freed, 1);
+  assert.equal(page.get("#retry").hidden, false);
+  page.fire("pagehide");
+  await setImmediate();
+  assert.equal(page.count("close"), 1);
+  assert.equal(page.count("release"), 0);
+  page.resume();
+  await setImmediate();
+  assert.equal(page.count("free"), 1);
+  assert.equal(freed, 1);
+  assert.equal(page.count("release"), 1);
+});
+
 for (const reason of ["timeout", "runepanic", "pagehide then timeout"]) {
   test(`${reason} keeps ownership until the preparing candidate closes`, async () => {
     const page = await open("prepare");
