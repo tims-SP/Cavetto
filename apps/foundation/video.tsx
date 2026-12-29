@@ -1,6 +1,7 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
 import { createEffect, createMemo, createSignal, flush, mapArray, Show } from "solid-js";
 import { start, Heading, Action, theme } from "./app.tsx";
+import { Input } from "../../packages/ui-kit/solid/index.js";
 import { WorkList } from "./work-list.tsx";
 import { MediaFeedback, MediaImport, RemoveItem } from "./media-workspace.tsx";
 import { createCursor, createImportCursor, createRemoval } from "./media-selection.ts";
@@ -35,7 +36,23 @@ interface VideoState {
   receipt?: Record<string, unknown> | null;
 }
 
-start<VideoState>({ playlist: [], available: [], current: null, position: 0, playing: false }, (state, send) => {
+function parseSeekTime(value: string): number | undefined {
+  if (!/^\d+(?::[0-5]\d){0,2}(?:\.\d+)?$/.test(value)) return;
+  const [whole, fraction] = value.split(".");
+  if (whole === undefined) return;
+  let position = 0;
+  for (const part of whole.split(":")) {
+    position = position * 60 + Number(part);
+    if (!Number.isFinite(position) || position > 86400) return;
+  }
+  if (fraction !== undefined) {
+    if (position === 86400 && /[1-9]/.test(fraction)) return;
+    position += Number("0." + fraction);
+  }
+  return position;
+}
+
+start<VideoState>({ playlist: [], available: [], current: null, position: 0, playing: false }, (state, send, hasPending) => {
   const files = createImportCursor(() => state().available, () => state().playlist, () => state().recentImport);
   // An empty projection retires any pinned row, even if the same ID returns.
   const hasPlaylist = createMemo(() => state().playlist.length > 0);
@@ -118,6 +135,52 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
     if (id !== currentId() || transition()) return;
     const position = Math.max(0, Math.min(86400, state().position + delta));
     if (position !== state().position) request("video_seek", { position });
+  }
+  const seekId = createMemo(() => canPlay() ? current()?.id : undefined);
+  const seekTarget = createMemo(() => {
+    const id = seekId();
+    return id ? { id } : undefined;
+  });
+  function SeekControls(props: { target: { id: string } }) {
+    const [draft, setDraft] = createSignal("");
+    const [invalid, setInvalid] = createSignal(false);
+    function ready() {
+      flush();
+      return seekTarget() === props.target && currentId() === props.target.id && canPlay() && !transition()
+        && !["video_seek", "video_select", "video_next", "video_previous", "video_import",
+          "video_remove", "video_play", "video_pause", "video_subtitle_file", "video_subtitle_clear"].some(hasPending);
+    }
+    function edit(value: string) {
+      if (!ready()) return;
+      setDraft(value);
+      setInvalid(false);
+    }
+    function submit(value: string) {
+      if (!ready() || value !== draft()) return;
+      const position = parseSeekTime(draft().trim());
+      setInvalid(position === undefined);
+      if (position !== undefined) send("video_seek", { position });
+    }
+    const go = createMemo(() => {
+      const text = draft();
+      return () => submit(text);
+    });
+    function goToStart() {
+      if (!ready()) return;
+      setInvalid(false);
+      send("video_seek", { position: 0 });
+    }
+    return (
+      <row id="video-seek-controls" gap={6} minWidth={0} align="center" flexWrap={true}>
+        <Input id="video-seek-time" name="Seek time" theme={theme().name} placeholder="1:30:00" value={draft()}
+          disabled={!!transition()} invalid={invalid()} onInput={edit} onChange={submit} />
+        <Action id="video-seek-submit" compact disabled={!!transition()} onClick={go()}>Go to time</Action>
+        <Action id="video-seek-start" compact disabled={!!transition()} onClick={goToStart}>Go to start</Action>
+        <label id="video-seek-help" width="full" role="status" color={invalid() ? theme().warn : theme().muted} fontSize={13}>
+          {(invalid() ? "Invalid time. " : "") + "Use seconds, m:ss or h:mm:ss with optional decimal seconds (0–86400s)."}
+        </label>
+      </row>
+    );
   }
   function PlaylistStep(props: { step: -1 | 1 }) {
     // A refresh can reorder the neighbors without changing the playing item.
@@ -218,6 +281,9 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
                 <label id="video-audio-unavailable" color={theme().muted}>No audio output available. Reconnect your audio device and reopen this video.</label>
               </Show>
             </row>
+            <Show when={seekTarget()} keyed>
+              {target => <SeekControls target={target} />}
+            </Show>
           </column>
         </Show>
         <column width={270} flexGrow={1} flexShrink={1} minWidth={214} radius={12}
