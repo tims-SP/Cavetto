@@ -94,8 +94,15 @@ def main():
                 assert not page.workers and page.evaluate("crossOriginIsolated")
 
             def update(text):
-                page.evaluate("async () => (await navigator.serviceWorker.ready).update().then(() => true)")
-                page.locator("#notice span").filter(has_text=text).wait_for(timeout=60000)
+                registration = page.evaluate_handle("() => navigator.serviceWorker.ready")
+                try:
+                    registration.evaluate("async r => { await r.update(); }")
+                    page.locator("#notice span").filter(has_text=text).wait_for(timeout=60000)
+                    # A prior failed attempt may have left this same notice visible.
+                    # Wait for the current install (including failed-cache cleanup).
+                    page.wait_for_function("r => !r.installing", arg=registration, timeout=60000)
+                finally:
+                    registration.dispose()
 
             first = publish("A")
             context, page = session(False)
@@ -158,9 +165,10 @@ def main():
                             send(handler, source, target)
 
                     with patch.object(SimpleHTTPRequestHandler, "copyfile", transfer):
-                        update("Update failed")
-                    assert page.evaluate("async k => await caches.has(k)", first)
-                    assert not page.evaluate("async k => await caches.has(k)", failed)
+                        for _ in range(2):  # Retry with the first failure notice still visible.
+                            update("Update failed")
+                            assert page.evaluate("async k => await caches.has(k)", first)
+                            assert not page.evaluate("async k => await caches.has(k)", failed)
                     step("incomplete update rejected")
                     page.close()
                     context.close()
