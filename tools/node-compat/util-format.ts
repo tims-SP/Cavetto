@@ -536,6 +536,8 @@ function stringValue(value:unknown, options:InspectOptions) {
   if (typeof value==="number" || typeof value==="bigint") return numeric(value,options);
   if (value===null || typeof value!=="object" || Symbol.toPrimitive in value && !(value instanceof Date)) return String(value);
   const convert = value.toString;
+  // Node treats an own converter as explicit even if it reuses a built-in.
+  if (typeof convert==="function" && Object.hasOwn(value,"toString")) return String(value);
   if (typeof convert==="function" && convert!==Object.prototype.toString &&
       convert!==Array.prototype.toString && convert!==Date.prototype.toString &&
       !ArrayBuffer.isView(value)) return String(value);
