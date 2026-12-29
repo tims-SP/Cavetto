@@ -459,6 +459,15 @@ test("Board revoke failure pauses this session until the saved grant is explicit
   assert.equal(model.payload(),undefined);
   assert.equal(writes,1);
  }
+ const original=rule;
+ for (const generation of [0,original.generation]) {
+  rule={version:1,generation,binding:null};
+  await model.refresh();
+  assert.equal(model.projection().available,false);
+  assert.equal(model.projection().revokeFailed,true);
+  assert.equal(model.payload(),undefined);
+ }
+ rule=original;
  unreadable=true;
  await model.refresh();
  assert.equal(model.projection().available,false);
@@ -541,6 +550,67 @@ test("a stale Board revoke cannot clear a grant replaced during readback",async(
  assert.equal(model.projection().revokeFailed,false);
  assert.equal(model.projection().allowed,false);
 });
+
+for (const observed of ["denial","replacement"]) {
+ test(`Board handles a stale revoke when the next rule observed is a ${observed}`,async()=>{
+  const binding="a".repeat(64)+"/"+"b".repeat(64),first={},second={};
+  const source={id:"2".repeat(64),entry:{text:"Article"},vm:{},feedRevision:1,board:{version:2,entries:[]}};
+  let rule={version:1,generation:1,binding};
+  const writes=[];
+  const store={
+   async read(){return structuredClone(rule);},
+   async [BOARD_EDIT_SNAPSHOT](){return {[BOARD_EDIT_ACCESS]:structuredClone(rule),"board.json":source.board};},
+   async compareAndStore(key,previous,next,limit,guard){
+    assert.equal(key,BOARD_EDIT_ACCESS);
+    assert.deepEqual(previous,rule);
+    assert.ok(guard());
+    writes.push(next.binding);
+    rule=structuredClone(next);
+   },
+  };
+  const create=shell=>new BoardEditing(store,()=>binding,()=>source,actor=>actor===shell);
+  const local=create(first),other=create(second);
+  await local.refresh();
+  const old=local.payload();
+  await local.open(old);
+  const draft=local.payload().document;
+  await other.refresh();
+  await other.change("revoke",second);
+  if (observed==="denial") {
+   await local.change("revoke",first);
+   assert.equal(local.payload(),undefined);
+   assert.equal(local.projection(first).revokeSaved,false);
+  }
+  await other.change("allow",second);
+  await other.change("confirm",second);
+  if (observed==="replacement") await local.change("revoke",first);
+  await local.refresh();
+  assert.deepEqual(writes,[null,binding],"the stale revoke must not overwrite either newer decision");
+  assert.equal(local.projection(first).revokeFailed,false);
+  if (observed==="denial") {
+   assert.equal(local.projection(first).allowed,true);
+   const current=local.payload();
+   assert.notEqual(current.grant,old.grant);
+   assert.equal(current.document,undefined);
+   await assert.rejects(local.open(old),/expired/);
+   await local.open(current);
+   assert.notEqual(local.payload().document.session,draft.session);
+  } else {
+   assert.equal(local.payload(),undefined);
+   assert.equal(local.projection(first).allowed,false);
+   assert.equal(local.projection(second).revokeSaved,false);
+   assert.equal(local.projection(first).revokeSaved,true);
+   await local.change("allow",first);
+   assert.equal(local.projection(first).revokeSaved,false);
+   local.cancel();
+   assert.equal(local.projection(first).revokeSaved,true);
+   await local.change("revoke",first);
+   assert.deepEqual(writes,[null,binding,null]);
+   assert.equal(local.payload(),undefined);
+   assert.equal(local.projection(first).revokeSaved,false);
+  }
+ });
+}
 
 test("Board editing resumes after a committed revoke with transient readback failure and a fresh review",async()=>{
  const binding="a".repeat(64)+"/"+"b".repeat(64),invoker={};

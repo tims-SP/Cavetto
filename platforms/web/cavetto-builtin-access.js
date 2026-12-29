@@ -350,6 +350,8 @@ export class BoardEditing {
       if (this.rule && (rule.generation < this.rule.generation ||
           (rule.generation === this.rule.generation && !same(rule,this.rule)))) throw Error("Editing access changed without a new generation");
       this.raw=raw; this.rule=rule; this.ready=true;
+      // A recorded denial retires this tab's pending revoke. A replacement grant alone does not.
+      if (rule.binding === null) this.paused=null;
     } catch {
       this.ready=false;
     }
@@ -360,14 +362,14 @@ export class BoardEditing {
   revokeFailed() {return !!this.paused && same(this.paused,this.rule);}
   projection(invoker = this.review?.invoker) {
     const binding=this.binding();
-    const granted=Boolean(binding && binding === this.rule?.binding);
+    const allowed=this.ready && !this.paused && Boolean(binding && binding === this.rule?.binding);
     const revokeFailed=this.revokeFailed();
     const confirming=Boolean(this.review && this.review.invoker === invoker && this.apps(invoker) &&
       this.review.binding === binding && same(this.review.raw,this.raw));
     return {capability:"board_edit",version:1,caller:"staging-board",provider:"staging-board",
       available:this.ready && Boolean(binding) && !revokeFailed,
-      allowed:this.ready && granted && !this.paused, revokeFailed, confirming,
-      revokeSaved:Boolean(this.ready && !granted && !confirming && !revokeFailed && this.rule?.binding && invoker && this.apps(invoker))};
+      allowed, revokeFailed, confirming,
+      revokeSaved:Boolean(this.ready && !allowed && !confirming && !revokeFailed && this.rule?.binding && invoker && this.apps(invoker))};
   }
   async change(operation, invoker) {
     const binding=this.binding(), revoke=operation === "revoke", previous=this.rule;
