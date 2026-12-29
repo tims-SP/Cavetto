@@ -42,16 +42,22 @@ function visible(node, control, box, inputs) {
 // rebased against the most recently committed scene, never another instance.
 function interactive(session, revision) {
   let queue = Promise.resolve();
-  let pending = 0;
+  const pending = new Set();
+  const release = input => {
+    if (pending.delete(input)) input.free();
+  };
   const fail = () => session.stop();
-  addEventListener("runepanic", fail, {once:true});
+  addEventListener("runepanic", fail, {once:true, signal:session.signal});
+  addEventListener("pagehide", fail, {once:true, signal:session.signal});
+  // A discarded iframe may never run the queued promise continuations.
+  session.signal.addEventListener("abort", () => pending.forEach(release), {once:true});
   window.__cavettoWebHostOnEvents = (_, input) => {
-    if (session.signal.aborted || pending >= 32) {
+    if (session.signal.aborted || pending.size >= 32) {
       input.free();
       if (!session.signal.aborted) fail();
       return;
     }
-    pending++;
+    pending.add(input);
     queue = queue.then(async () => {
       if (session.signal.aborted) return;
       let events;
@@ -69,35 +75,46 @@ function interactive(session, revision) {
         }
       }
       if (revision !== turn.revision) fail();
-    }).catch(fail).finally(() => {
-      input.free();
-      pending--;
-    });
+    }).catch(fail).finally(() => release(input));
   };
   document.body.inert = false;
   document.body.style.pointerEvents = "auto";
 }
 
-async function paint(module, epoch, batches, revision, session) {
-  await init({module_or_path:module});
-  if (!frameElement || !document.body || !innerWidth || !innerHeight) throw Error("Missing view");
-  document.body.style.cssText = "margin:0;overflow:hidden;pointer-events:none";
-  document.body.inert = true;
-  const inputs = new Set();
-  // GCP lists input as a possible action even on unbound fields. Only a
-  // real input binding makes an otherwise empty editor usable.
-  for (const batch of batches) {
-    for (const [op, id, event, enabled] of batch) {
-      if (op !== "event" || event !== "input") continue;
-      const instance = "scene:" + id + ":rev:" + revision;
-      if (enabled === true) inputs.add(instance);
-      else inputs.delete(instance);
-    }
-  }
+function paint(module, epoch, batches, revision, session) {
   let fail, settled = false;
   return new Promise((resolve, reject) => {
-    fail = () => reject(Error("No current trial frame"));
+    fail = () => {
+      settled = true;
+      reject(Error("No current trial frame"));
+    };
     addEventListener("runepanic", fail, {once:true});
+    addEventListener("pagehide", fail, {once:true});
+    draw(resolve).catch(reject);
+  }).finally(() => {
+    settled = true;
+    removeEventListener("runepanic", fail);
+    removeEventListener("pagehide", fail);
+    window.__cavettoWebHostOnFrame = () => {};
+  });
+
+  async function draw(resolve) {
+    await init({module_or_path:module});
+    if (settled) return;
+    if (!frameElement || !document.body || !innerWidth || !innerHeight) throw Error("Missing view");
+    document.body.style.cssText = "margin:0;overflow:hidden;pointer-events:none";
+    document.body.inert = true;
+    const inputs = new Set();
+    // GCP lists input as a possible action even on unbound fields. Only a
+    // real input binding makes an otherwise empty editor usable.
+    for (const batch of batches) {
+      for (const [op, id, event, enabled] of batch) {
+        if (op !== "event" || event !== "input") continue;
+        const instance = "scene:" + id + ":rev:" + revision;
+        if (enabled === true) inputs.add(instance);
+        else inputs.delete(instance);
+      }
+    }
     let lastFrame = 0;
     window.__cavettoWebHostOnEvents = (_, input) => input.free();
     window.__cavettoWebHostOnFrame = (seq, rev, hasBounds) => {
@@ -124,11 +141,7 @@ async function paint(module, epoch, batches, revision, session) {
     let receipt;
     for (const batch of batches) receipt = JSON.parse(cavetto_web_commit_batch(JSON.stringify(batch)));
     if (!receipt?.ok || !receipt.nodeCount || !revision || receipt.sceneRevision !== revision) fail();
-  }).finally(() => {
-    settled = true;
-    removeEventListener("runepanic", fail);
-    window.__cavettoWebHostOnFrame = () => {};
-  });
+  }
 }
 
 if (frameElement) frameElement.paintTrial = paint;

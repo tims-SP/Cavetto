@@ -1,9 +1,86 @@
 import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
 import test from "node:test";
 import {setImmediate} from "node:timers/promises";
+import vm from "node:vm";
 import {open} from "./web-application.mjs";
 
+// Exercise the disposable iframe's callbacks with generated Rune bindings
+// represented by one drawable scene. The parent stays open throughout.
+async function trialView(initializing) {
+  const window = new EventTarget();
+  const frameElement = {getBoundingClientRect:() => ({left:0, top:0})};
+  const context = vm.createContext({
+    window, frameElement, innerWidth:64, innerHeight:64, requestAnimationFrame:queueMicrotask,
+    addEventListener:window.addEventListener.bind(window), removeEventListener:window.removeEventListener.bind(window),
+    document:{body:{style:{}}, visibilityState:"visible", querySelector:() => ({})},
+    parent:{document:{elementFromPoint:() => frameElement}},
+  });
+  let revision = 0;
+  const bindings = {
+    default:() => initializing, cavetto_web_start() {}, cavetto_web_validate_batches() {},
+    cavetto_web_commit_batch:() => JSON.stringify({ok:true, nodeCount:1, sceneRevision:++revision}),
+    cavetto_web_snapshot:tree => JSON.stringify({
+      frameSeq:tree ? 1 : 0, generation:42, sceneRevision:revision,
+      sceneSnapshot:{type:"text", text:"visible"}, gcp:{root:{bounds:{x:1, y:1, width:8, height:8}}},
+    }),
+  };
+  const url = new URL("../../platforms/web/site/trial-view.js", import.meta.url);
+  const view = new vm.SourceTextModule(await readFile(url, "utf8"), {context});
+  await view.link(() => new vm.SyntheticModule(Object.keys(bindings), function() {
+    for (const [key, value] of Object.entries(bindings)) this.setExport(key, value);
+  }, {context}));
+  await view.evaluate();
+  return {window, paint:session => frameElement.paintTrial(null, 42, [[], []], 2, session),
+    revision:() => revision};
+}
+
 export function siteWorkerTests() {
+  for (const phase of ["initialization", "first draw"]) {
+    test("leaving the trial iframe during " + phase + " rejects the proof", async () => {
+      const init = Promise.withResolvers();
+      const view = await trialView(init.promise);
+      const proof = view.paint().then(() => "accepted", () => "rejected");
+      if (phase === "first draw") init.resolve();
+      await setImmediate();
+      const committed = phase === "first draw" ? 2 : 0;
+      assert.equal(view.revision(), committed);
+      view.window.dispatchEvent(new Event("pagehide"));
+      assert.equal(await Promise.race([proof, setImmediate("pending")]), "rejected");
+      init.resolve();
+      await setImmediate();
+      assert.equal(view.revision(), committed);
+    });
+  }
+
+  test("leaving an installed app iframe stops queued inputs and retires a late reply", async () => {
+    const view = await trialView();
+    const session = new AbortController();
+    const turn = Promise.withResolvers();
+    let dispatched = 0;
+    const proof = view.paint({signal:session.signal, stop:() => session.abort(),
+      dispatch() { dispatched++; return turn.promise; }});
+    await setImmediate();
+    view.window.__cavettoWebHostOnFrame(1n, 2n, true);
+    assert.equal(await proof, 1);
+    const freed = [];
+    for (const id of [1, 2]) {
+      view.window.__cavettoWebHostOnEvents("", {
+        resolve:() => '[{"scene_revision":2}]', free:() => freed.push(id),
+      });
+    }
+    await setImmediate();
+    assert.equal(dispatched, 1);
+    view.window.dispatchEvent(new Event("pagehide"));
+    assert.equal(session.signal.aborted, true);
+    assert.deepEqual(freed, [1, 2]);
+    turn.resolve({revision:3, batches:[[]]});
+    await setImmediate();
+    assert.equal(view.revision(), 2);
+    assert.equal(dispatched, 1);
+    assert.deepEqual(freed, [1, 2]);
+  });
+
   for (const fault of ["init", "missing proof", "invalid revision"]) {
     test("startup retires the coordinator on " + fault, async () => {
       const page = await open("compile");
