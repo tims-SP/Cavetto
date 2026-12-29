@@ -182,7 +182,9 @@ function mergeReviewedSubscriptions(
     return before?.refresh === "refreshing" && before.url === source.url && before.requestId === source.requestId
       && binding(source, true)?.requestId === source.requestId && advancesRevision(source, before);
   }
+  const conflicts: OnlineSubscriptionSource[] = [];
   const current = readOnlineSubscriptions(input, source => {
+    conflicts.push(source);
     const before = prior.get(source.sourceId);
     if (before && matchesSuccess(source)) return { ...before, refresh: "failed" };
   });
@@ -190,7 +192,7 @@ function mergeReviewedSubscriptions(
   if (malformed) {
     // Only matching rejections may cross a broken frame. A live request
     // must be independently confirmed by the very same review.
-    for (const source of current.sources) {
+    for (const source of current.sources.concat(conflicts)) {
       const ended = rejection(prior.get(source.sourceId), source);
       if (ended) prior.set(source.sourceId, ended);
     }

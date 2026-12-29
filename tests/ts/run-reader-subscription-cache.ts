@@ -153,6 +153,8 @@ for (const rejected of [
   {...interrupted, refresh: "failed" as const}, {...interrupted, refresh: "cancelled" as const},
   {...success(interrupted, 4, "Rejected"), refresh: "failed" as const, title: "Changed", authorization: "authorized" as const},
   {...success(interrupted, 4, "Conflict"), articles: invalid.articles},
+  {...success(interrupted, 4, "Broken"), articles: invalid.articles, refresh: "failed" as const},
+  {...success(interrupted, 4, "Broken"), articles: invalid.articles, refresh: "cancelled" as const},
 ]) {
   for (const reviews of [activeReview, idle]) {
     const gap = merge(inFlight, frame(rejected, brokenPeer), reviews);
