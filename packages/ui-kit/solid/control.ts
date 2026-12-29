@@ -1,3 +1,15 @@
+import { flush, onCleanup } from "solid-js";
+
+// A previous event in this host batch may have changed or unmounted the control.
+export function liveChoice<T>(read: () => T) {
+  let mounted = true;
+  onCleanup(() => { mounted = false; });
+  return () => {
+    flush();
+    return mounted ? read() : undefined;
+  };
+}
+
 /** Shared focus and accessible metadata for controls that can receive input. */
 export interface ControlProps {
   name?: string | undefined;

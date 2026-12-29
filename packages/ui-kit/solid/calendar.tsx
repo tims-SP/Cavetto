@@ -1,4 +1,5 @@
-import { createEffect, createMemo, createSignal, createUniqueId, flush, For, onCleanup, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, For, Show, untrack } from "solid-js";
+import { liveChoice } from "./control";
 import { resolveButtonRecipe, resolveTheme } from "../tokens.js";
 import { Button } from "./base.jsx";
 import { Dialog } from "./overlays.jsx";
@@ -134,13 +135,7 @@ function monthRows(page: Month, start: number) {
 function calendarState(props: DateProps, dayScope: "page" | "selection",
   dayValue: () => number | null | undefined, onDay: () => ((day: number) => void) | undefined,
   pickerOpen?: () => boolean) {
-  let mounted = true;
-  onCleanup(() => { mounted = false; });
-  function gridActive() {
-    // An earlier click in this batch may have changed the page or range, or closed the picker.
-    flush();
-    return mounted && (!pickerOpen || pickerOpen());
-  }
+  const gridActive = () => !pickerOpen || pickerOpen();
   const now = new Date();
   const rangeMode = () => props.mode === "range";
   // A mode change can reveal either local value without remounting the control.
@@ -276,6 +271,7 @@ interface GridProps {
 
 function DayButton(props: GridProps & { date: CivilDate }) {
   const state = props.state;
+  const current = liveChoice(() => props.date);
   const selected = createMemo(() => state.isSelected(props.date));
   const focusOnOpen = () => {
     const active = state.selected();
@@ -291,7 +287,10 @@ function DayButton(props: GridProps & { date: CivilDate }) {
       selected={selected()} autoFocus={focusOnOpen()} disabled={state.blocked(props.date)}
       theme={props.options.theme} background={recipe().background} color={recipe().color}
       stateRecipes={recipe().stateRecipes}
-      onClick={() => { if (state.choose(props.date)) props.onPick?.(); }}>
+      onClick={() => {
+        const date = current();
+        if (date && state.choose(date)) props.onPick?.();
+      }}>
       {String(props.date.day)}
     </button>
   );
@@ -300,6 +299,7 @@ function DayButton(props: GridProps & { date: CivilDate }) {
 function MonthGrid(props: GridProps) {
   const options = props.options;
   const state = props.state;
+  const current = liveChoice(() => state);
   const colors = () => resolveTheme(options.theme);
   const zh = () => options.locale === "zh-CN";
   const start = createMemo(() => options.weekStartsOn ?? (zh() ? 1 : 0));
@@ -321,11 +321,11 @@ function MonthGrid(props: GridProps) {
       <row align="center" justify="between">
         <Button id={props.id + "-prev"} name={zh() ? "上个月" : "Previous month"}
           variant="secondary" theme={options.theme} size="sm" label="‹"
-          disabled={!state.canPage(-1)} onClick={() => state.move(-1)} />
+          disabled={!state.canPage(-1)} onClick={() => current()?.move(-1)} />
         <label id={props.id + "-month"} fontWeight="semibold">{title()}</label>
         <Button id={props.id + "-next"} name={zh() ? "下个月" : "Next month"}
           variant="secondary" theme={options.theme} size="sm" label="›"
-          disabled={!state.canPage(1)} onClick={() => state.move(1)} />
+          disabled={!state.canPage(1)} onClick={() => current()?.move(1)} />
       </row>
       <row gap={2}>
         <For each={headers()}>{(label: string) =>

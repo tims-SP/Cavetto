@@ -159,6 +159,72 @@ for (const controlled of [false, true]) {
   view.click("pick-option-a");
   assert.deepEqual(calls.slice(2), [["value", "a"], ["change", "a"]]);
 }
+for (const change of ["accept", "remove", "retain", "reorder"]) {
+  const a = { id: "a", label: "Alpha" }, b = { id: "b", label: "Beta" };
+  const calls = [];
+  const view = render("BottomTabBar", {
+    id: "bar", items: [a, b], activeId: "a",
+    onChange(id) {
+      calls.push(id);
+      if (change === "accept") view.queueUpdate({ activeId: id });
+      if (change === "remove") view.queueUpdate({ items: [a] });
+      if (change === "reorder") view.queueUpdate({ items: [b, a] });
+    },
+  });
+  doubleClick(view, "bar-b");
+  assert.deepEqual(calls, change === "accept" || change === "remove" ? ["b"] : ["b", "b"], change);
+}
+
+for (const change of ["remove", "leaf", "select", "expand"]) {
+  const calls = [];
+  const root = { id: "r", label: "Root" };
+  function notify(id) {
+    calls.push(id);
+    if (change === "expand") view.queueUpdate({ expandedIds: calls.length === 1 ? [id] : [] });
+    else view.queueUpdate({ items: change === "leaf" ? [root] : [] });
+  }
+  const view = render("TreeView", {
+    id: "tree", items: [{ ...root, children: [{ id: "child", label: "Child" }] }],
+    onToggle: notify, onSelect: notify,
+  });
+  doubleClick(view, change === "select" ? "tree-item-r" : "tree-toggle-r");
+  assert.deepEqual(calls, change === "expand" ? ["r", "r"] : ["r"], change);
+}
+
+for (const change of ["remove", "clear", "replace", "refresh", "reorder"]) {
+  const calls = [];
+  const a = { id: 0, name: "old" }, b = { id: "b", name: "peer" };
+  const view = render("DataTable", {
+    id: "table", columns: [{ key: "name", header: "Name" }], rows: [a, b],
+    onRowSelect(key, row) {
+      assert.equal(key, 0);
+      calls.push(row.name);
+      if (change === "remove") view.queueUpdate({ rows: [b] });
+      if (change === "clear") view.queueUpdate({ onRowSelect: undefined });
+      if (change === "replace") view.queueUpdate({ onRowSelect: () => calls.push("replacement") });
+      if (change === "refresh") view.queueUpdate({ rows: [{ ...a, name: "new" }, b] });
+      if (change === "reorder") view.queueUpdate({ rows: [b, a] });
+    },
+  });
+  doubleClick(view, "table-row-0");
+  const expected = change === "refresh" ? ["old", "new"] : change === "reorder" ? ["old", "old"] : ["old"];
+  assert.deepEqual(calls, expected, change);
+  if (change === "replace") {
+    view.click("table-row-0");
+    assert.deepEqual(calls, ["old", "replacement"]);
+  }
+}
+
+{
+  const view = render("DataTable", { id: "table", rows: [{ id: 1 }], height: 90, onRowSelect() {} });
+  for (const height of [0, -1, 0.5, NaN, Infinity, Number.MAX_VALUE, 1, 25.5]) {
+    view.update({ rowHeight: height });
+    const expected = height === 1 || height === 25.5 ? height : 28;
+    assert.equal(view.node("table-vlist").attrs.itemHeight, expected);
+    assert.equal(view.node("table-row-1").attrs.height, expected);
+    assert.equal(view.node("table-vlist").attrs.height, 90);
+  }
+}
 console.log("UI_KIT_CHOICE_BATCH_OK");
 
 {

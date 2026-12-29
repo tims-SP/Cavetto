@@ -453,4 +453,21 @@ for (const control of ["DatePicker", "Calendar"]) {
   assert(!context.node("controlled-dialog"));
 }
 
+{
+  const days = [];
+  const view = render("Calendar", {
+    year: 2024, month: 2, weekStartsOn: 0,
+    onDateChange(date) {
+      days.push(date.day);
+      view.queueUpdate({ weekStartsOn: 1 });
+    },
+  });
+  const day = "date-day-29";
+  const original = view.node(day).id;
+  doubleClick(view, day);
+  assert.notEqual(view.node(day).id, original);
+  assert.deepEqual(days, [29]);
+  view.click(day);
+  assert.deepEqual(days, [29, 29]);
+}
 console.log("UI_KIT_CALENDAR_CIVIL_DATE_OK");

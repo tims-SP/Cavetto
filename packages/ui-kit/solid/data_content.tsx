@@ -2,7 +2,7 @@ import { createMemo, createSignal, For, Show, type Element } from "solid-js";
 import { themes } from "../tokens.js";
 import { Button } from "./base.jsx";
 import { Slider } from "./inputs.jsx";
-import type { ControlProps } from "./control";
+import { liveChoice, type ControlProps } from "./control";
 
 interface BaseProps { id?: string | undefined; children?: unknown; }
 interface ScrollAreaProps extends BaseProps { height?: number | string | undefined; width?: number | string | undefined; }
@@ -151,7 +151,11 @@ export function Table(props: TableProps) {
 export function DataTable(props: DataTableProps) {
   const id = () => props.id || "data-table";
   const palette = () => themes[props.theme ?? "dark"];
-  const rowHeight = () => props.rowHeight ?? 28;
+  const rowHeight = createMemo(() => {
+    const height = props.rowHeight ?? 28;
+    const step = Math.fround(height);
+    return Number.isFinite(step) && step >= 1 ? height : 28;
+  });
   const selected = (key: string) => props.selectedRowId !== undefined && String(props.selectedRowId) === key;
   const RenderCell = (cell: { render: (row: () => TableRow) => Element; row: () => TableRow }) => cell.render(cell.row);
   // Iterate stable keys, not newly allocated row objects. Applications own
@@ -194,12 +198,18 @@ export function DataTable(props: DataTableProps) {
             return <panel height={rowHeight()}><Show when={props.onRowSelect} keyed fallback={
               <row id={id() + "-row-" + encodeURIComponent(key)} padding={4} gap={8}><Cells/></row>
             }>
-              {select => <button id={id() + "-row-" + encodeURIComponent(key)} padding={4} gap={8}
-                height={rowHeight()} selected={selected(key)}
-                background={selected(key) ? palette().secondary : palette().background}
-                color={palette().foreground} onClick={() => select(item().key, item().row)}>
-                <row gap={8}><Cells/></row>
-              </button>}
+              {select => {
+                const current = liveChoice(item);
+                return <button id={id() + "-row-" + encodeURIComponent(key)} padding={4} gap={8}
+                  height={rowHeight()} selected={selected(key)}
+                  background={selected(key) ? palette().secondary : palette().background}
+                  color={palette().foreground} onClick={() => {
+                    const record = current();
+                    if (record) select(record.key, record.row);
+                  }}>
+                  <row gap={8}><Cells/></row>
+                </button>;
+              }}
             </Show></panel>;
           }}
         </For>

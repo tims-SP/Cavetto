@@ -1,4 +1,5 @@
-import { createEffect, createMemo, createSignal, createUniqueId, flush, For, mapArray, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, For, mapArray, Show } from "solid-js";
+import { liveChoice } from "./control";
 import type { Element } from "solid-js";
 import { themes } from "../tokens.js";
 import { Button } from "./base.jsx";
@@ -141,16 +142,6 @@ export function Accordion(props: AccordionProps) {
       </For>
     </column>
   );
-}
-
-// A previous event in this host batch may have changed or unmounted the row.
-function liveChoice<T>(read: () => T) {
-  let mounted = true;
-  onCleanup(() => { mounted = false; });
-  return () => {
-    flush();
-    return mounted ? read() : undefined;
-  };
 }
 
 /** UI Kit primitive for the `Tabs` component. */

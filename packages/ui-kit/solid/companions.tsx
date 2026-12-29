@@ -1,4 +1,5 @@
-import { flush, For, onCleanup, Show } from "solid-js";
+import { For, Show } from "solid-js";
+import { liveChoice } from "./control";
 import { scales, resolveTheme } from "../tokens.js";
 
 interface ThemeProp { theme?: string | undefined; }
@@ -78,14 +79,10 @@ export function Toolbar(props: ToolbarProps) {
     >
       <For each={props.items || []} keyed={item => item.id ?? item}>
         {item => {
-          let mounted = true;
-          onCleanup(() => { mounted = false; });
+          const current = liveChoice(item);
           function select() {
-            // A previous click in the same host batch may have changed this tool.
-            flush();
-            if (!mounted) return;
-            const current = item();
-            if (!current.disabled) current.onSelect?.(current);
+            const tool = current();
+            if (tool && !tool.disabled) tool.onSelect?.(tool);
           }
           return (
             <button
@@ -248,8 +245,9 @@ export function TreeView(props: TreeViewProps) {
     >
       {/* Rune keeps focus by numeric node while the button is visible. */}
       <For each={rows()} keyed={row => row.item.id}>
-        {row => (
-          <row
+        {row => {
+          const current = liveChoice(row);
+          return <row
             id={props.id ? `${props.id}-row-${row().item.id}` : undefined}
             padding={[2, 6, 2, 6 + row().depth * 14]}
             gap={4}
@@ -260,7 +258,10 @@ export function TreeView(props: TreeViewProps) {
                 id={props.id ? `${props.id}-toggle-${row().item.id}` : undefined}
                 name={`${row().isExp ? "Collapse" : "Expand"} ${row().item.label}`}
                 expanded={row().isExp}
-                onClick={() => props.onToggle?.(row().item.id)}
+                onClick={() => {
+                  const entry = current();
+                  if (entry?.hasKids) props.onToggle?.(entry.item.id);
+                }}
               >
                 {row().isExp ? "v" : ">"}
               </button>
@@ -271,12 +272,15 @@ export function TreeView(props: TreeViewProps) {
               name={row().item.label}
               expanded={row().hasKids ? row().isExp : undefined}
               selected={props.selectedId === row().item.id}
-              onClick={() => props.onSelect?.(row().item.id)}
+              onClick={() => {
+                const item = current()?.item;
+                if (item) props.onSelect?.(item.id);
+              }}
             >
               {row().item.label}
             </button>
-          </row>
-        )}
+          </row>;
+        }}
       </For>
     </column>
   );
@@ -366,8 +370,9 @@ export function BottomTabBar(props: BottomTabBarProps) {
       radius={scales.radius.md}
     >
       <For each={props.items || []} keyed={item => item.id}>
-        {item => (
-          <button
+        {item => {
+          const current = liveChoice(item);
+          return <button
             id={props.id ? `${props.id}-${item().id}` : undefined}
             role="tab"
             selected={props.activeId === item().id}
@@ -375,14 +380,14 @@ export function BottomTabBar(props: BottomTabBarProps) {
             background={props.activeId === item().id ? t().primary : t().secondary}
             color={props.activeId === item().id ? t().primaryForeground : t().secondaryForeground}
             onClick={() => {
-              const { id } = item();
-              if (props.activeId !== id) props.onChange?.(id);
+              const tab = current();
+              if (tab && props.activeId !== tab.id) props.onChange?.(tab.id);
             }}
           >
             {item().badge !== null && item().badge !== undefined
               ? `${item().label} (${item().badge})` : item().label}
-          </button>
-        )}
+          </button>;
+        }}
       </For>
     </row>
   );
