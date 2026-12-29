@@ -301,6 +301,20 @@ class DesktopBuildTest(unittest.TestCase):
                 self.assertFalse(fresh.exists())
             launch.assert_not_called()
 
+    def test_build_never_populates_its_own_release_output(self):
+        from tools import desktop_release as desktop
+        from unittest.mock import patch
+
+        for system, platform in desktop.HOSTS.items():
+            for out in (self.target.parent, self.target):
+                with (self.subTest(system=system, out=out),
+                      patch.object(desktop.sys, "platform", platform),
+                      patch.object(desktop.subprocess, "check_output") as probe):
+                    with self.assertRaisesRegex(ValueError, "output cannot contain the build directory"):
+                        desktop.package(system, out, None)
+                    probe.assert_not_called()
+                    self.assertEqual(list(self.target.parent.iterdir()), [])
+
     def test_desktop_build_owns_all_slices_until_staging_finishes(self):
         from tools import desktop_release as desktop
         from unittest.mock import patch

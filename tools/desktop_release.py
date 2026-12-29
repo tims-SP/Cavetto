@@ -360,6 +360,9 @@ def package(system, out, verified_bundle, universal=False, signed_from=None, sig
         raise ValueError(f"A native {system} build host is required")
     if out.is_symlink() or (out.exists() and any(out.iterdir())):
         raise ValueError("Choose an empty desktop output directory")
+    target = build_target() if signed_from is None else None
+    if target is not None and target.is_relative_to(out.resolve()):
+        raise ValueError("Desktop output cannot contain the build directory")
     rust = subprocess.check_output(["rustc", "-vV"], text=True)
     host = next(line.removeprefix("host: ") for line in rust.splitlines() if line.startswith("host: "))
     arches = [arch for arch, triple in TRIPLES[system].items() if triple == host]
@@ -370,7 +373,6 @@ def package(system, out, verified_bundle, universal=False, signed_from=None, sig
             raise ValueError("Universal acceptance requires an Apple Silicon build host with Rosetta")
         arches.append("x86_64")
     version = tomllib.loads((ROOT / "crates/cavetto-dev-host/Cargo.toml").read_text("utf-8"))["package"]["version"]
-    target = build_target() if signed_from is None else None
     if target is not None:
         target.mkdir(parents=True, exist_ok=True)
     out.parent.mkdir(parents=True, exist_ok=True)
