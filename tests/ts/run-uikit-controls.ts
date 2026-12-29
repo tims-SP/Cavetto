@@ -281,6 +281,37 @@ test("Tabs keeps an uncontrolled fallback when an unavailable option returns", (
   }
 });
 
+test("Disabled companion choices ignore pending activation and leave the sheet open", () => {
+  const changes: Array<string | boolean> = [];
+  const item = { id: "sync", label: "Sync", onSelect: () => changes.push("sync") };
+  const blocked = { ...item, disabled: true };
+  const bar = render("BottomTabBar", {
+    id: "bar", items: [item], onChange: (id: string) => changes.push(id),
+  });
+  const sheet = render("ActionSheet", {
+    id: "sheet", open: true, actions: [item], onOpenChange: (open: boolean) => changes.push(open),
+  });
+  const tab = bar.node("bar-sync");
+  const action = sheet.node("sync");
+  bar.queueUpdate({ items: [blocked] });
+  sheet.queueUpdate({ actions: [blocked] });
+  bar.click("bar-sync");
+  sheet.click("sync");
+  assert.deepEqual(changes, []);
+  assert.equal(tab.attrs.disabled, true);
+  assert.equal(action.attrs.disabled, true);
+  for (const button of [tab, action, sheet.node("sheet-cancel")]) {
+    assert.ok(button.attrs.minWidth >= 24 && button.attrs.minHeight >= 24, button.attrs.id);
+  }
+  bar.update({ items: [item] });
+  sheet.update({ actions: [item] });
+  assert.equal(bar.node("bar-sync"), tab);
+  assert.equal(sheet.node("sync"), action);
+  bar.click("bar-sync");
+  sheet.click("sync");
+  assert.deepEqual(changes, ["sync", "sync", false]);
+});
+
 test("BottomTabBar ignores the active tab and keeps identity across badge changes", () => {
   const changes: string[] = [];
   const home = { id: "home", label: "Home" };

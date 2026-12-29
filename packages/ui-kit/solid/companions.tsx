@@ -370,7 +370,7 @@ export function TopBar(props: TopBarProps) {
   );
 }
 
-interface TabItem { id: string; label: string; badge?: string | number | null | undefined; }
+interface TabItem { id: string; label: string; badge?: string | number | null | undefined; disabled?: boolean | undefined; }
 interface BottomTabBarProps extends ThemeProp { id?: string | undefined; items?: TabItem[] | undefined; activeId?: string | undefined; onChange?: ((id: string) => void) | undefined; }
 /** UI Kit primitive for the `BottomTabBar` component. */
 export function BottomTabBar(props: BottomTabBarProps) {
@@ -396,13 +396,15 @@ export function BottomTabBar(props: BottomTabBarProps) {
           return <button
             id={props.id ? `${props.id}-${item().id}` : undefined}
             role="tab"
+            minWidth={24} minHeight={24}
+            disabled={!!item().disabled}
             selected={props.activeId === item().id}
             flex={1}
             background={props.activeId === item().id ? t().primary : t().secondary}
             color={props.activeId === item().id ? t().primaryForeground : t().secondaryForeground}
             onClick={(event: unknown) => {
               const tab = current(event);
-              if (tab && props.activeId !== tab.id) props.onChange?.(tab.id);
+              if (tab && !tab.disabled && props.activeId !== tab.id) props.onChange?.(tab.id);
             }}
           >
             {item().badge !== null && item().badge !== undefined
@@ -414,7 +416,14 @@ export function BottomTabBar(props: BottomTabBarProps) {
   );
 }
 
-interface SheetAction { id?: string | undefined; label?: unknown; variant?: string | undefined; closeOnSelect?: boolean | undefined; onSelect?: (() => void) | undefined; }
+interface SheetAction {
+  id?: string | undefined;
+  label?: unknown;
+  variant?: string | undefined;
+  disabled?: boolean | undefined;
+  closeOnSelect?: boolean | undefined;
+  onSelect?: (() => void) | undefined;
+}
 interface SheetProps extends ThemeProp {
   id?: string | undefined; open?: boolean | undefined; title?: unknown; description?: unknown;
   onOpenChange?: ((open: boolean) => void) | undefined;
@@ -467,11 +476,13 @@ export function ActionSheet(props: ActionSheetProps) {
               const current = liveChoice(action);
               return <button
                 id={action().id || (props.id ? `${props.id}-action-${index()}` : undefined)}
+                minWidth={24} minHeight={24}
+                disabled={!!action().disabled}
                 background={action().variant === "destructive" ? t().destructive : t().secondary}
                 color={action().variant === "destructive" ? t().destructiveForeground : t().secondaryForeground}
                 onClick={(event: unknown) => {
                   const act = current(event);
-                  if (!act) return;
+                  if (!act || act.disabled) return;
                   // Selection can replace the sheet and its owner synchronously.
                   const dismiss = act.closeOnSelect === false ? undefined : props.onOpenChange;
                   act.onSelect?.();
@@ -484,7 +495,7 @@ export function ActionSheet(props: ActionSheetProps) {
           </For>}
         </Show>
       </column>
-      <button id={props.id ? `${props.id}-cancel` : undefined} onClick={close}>
+      <button id={props.id ? `${props.id}-cancel` : undefined} minWidth={24} minHeight={24} onClick={close}>
         {hasContent(props.cancelLabel) ? props.cancelLabel : "Cancel"}
       </button>
     </column>
