@@ -485,8 +485,7 @@ fn focus_target(view: &RuneView, node: &SceneNode, el: El) -> El {
         }
         el = el.aria_disabled(true);
     }
-    // Only a terminal text run carries Rune's read-only selection state.
-    // Explicit child elements keep their own hit targets, focus and bounds.
+    // Keep hit testing and focus on child elements of selectable text.
     if category(node) == NodeCategory::Text
         && node.kind == "element"
         && node.attrs.get("selectable").is_some_and(|v| v == true)
@@ -513,14 +512,12 @@ fn focus_target(view: &RuneView, node: &SceneNode, el: El) -> El {
             if view.generation != generation || view.scene.node(id).is_none() {
                 return;
             }
-            // Rune can deliver the old path's blur to the new binding.
-            // Discard only that notification, never its next focus cycle.
-            if view.inputs.retired_focus.get() == Some(id) {
-                view.inputs.retired_focus.set(None);
+            // Never forward the old path's blur to its new owner.
+            let retired = &view.inputs.retired_focus;
+            if retired.get() == Some(id) {
+                retired.set(None);
                 if !focused {
-                    if view.inputs.focused == Some(id) {
-                        view.inputs.focused = None;
-                    }
+                    view.inputs.focused = view.inputs.focused.filter(|&n| n != id);
                     return;
                 }
             }
