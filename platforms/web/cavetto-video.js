@@ -484,6 +484,7 @@ export function createBrowserPlayer({media, engine, owner, wake, open}) {
       if (!s) return false;
       // Only a new picture can confirm the requested clock.
       if (s.seeking || !s.confirmed || !["playing", "paused"].includes(s.phase)) throw Error("Wait for playback.");
+      s.position = position(s);
       s.seeking = true;
       const failure = "Could not seek to the requested position.";
       timeout(s, 10000, failure);
