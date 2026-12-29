@@ -2888,6 +2888,15 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       try {
         if (opmlUnavailable || !opmlPreview || request.token !== opmlPreview.token) throw Error("Preview retired");
         await validateOpml(request.catalog);
+        // As on native, the app may reorder or select a subset of new rows,
+        // but the preview cannot remove or relabel a saved subscription.
+        const includes = (rows, entry) => rows.some(row => row.url === entry.url
+          && row.title === entry.title && row.folder === entry.folder);
+        const proposed = request.catalog.entries, saved = opmlCatalog.entries;
+        if (!saved.every(row => includes(proposed, row))
+            || !proposed.every(row => includes(saved, row) || includes(opmlPreview.entries, row))) {
+          throw Error("Subscriptions do not match the selected file");
+        }
         await library.compareAndStore(OPML_KEY,opmlSaved,request.catalog,OPML_LIMIT);
         opmlSaved=opmlCatalog=JSON.parse(JSON.stringify(request.catalog)); opmlPreview=null;
         opmlStatus="Subscriptions saved. No feeds were fetched; your current article is unchanged.";

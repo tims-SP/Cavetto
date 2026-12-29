@@ -3,6 +3,7 @@
 // isolated state fixtures, not OPFS, native persistence or WASM acceptance.
 import assert from "node:assert/strict";
 import vm from "node:vm";
+import { readFileSync } from "node:fs";
 import { debugBundle } from "./foundation-bundle.js";
 import type { SubscriptionDirectory, SubscriptionPreview } from "../../apps/foundation/reader-subscriptions.js";
 
@@ -195,5 +196,39 @@ for (const id of ["reader-cancel-opml", "reader-confirm-opml"]) {
   assert.notEqual(node(id)[0], held);
   await click(id, id === "reader-cancel-opml" ? {action: "cancel_opml"}
     : {action: "confirm_opml", token: "replacement", catalog: pair});
+}
+
+// Exercise the Web confirmation boundary with the same saved and preview
+// entries. The real L2 parser and storage are covered by the packaged host.
+{
+  const host = readFileSync("platforms/web/cavetto-foundation.js", "utf8");
+  function section(start: string, end: string) {
+    const from = host.indexOf("  async function " + start + "(");
+    const to = host.indexOf("  async function " + end + "(", from);
+    assert(from >= 0 && to > from);
+    return host.slice(from, to);
+  }
+  const source = section("validateOpml", "restoreOpml") + section("applyOpml", "poll") + "\napplyOpml";
+  for (const [entries, token, expected] of [
+    [[b, a], "current", true], [[a, c], "current", true], [[a, b], "retired", false],
+    [[], "current", false], [[b], "current", false], [[a, {...b, title: "Changed"}], "current", false],
+    [[a, {...b, folder: "Other"}], "current", false], [[a, {...b, url: a.url + "/other"}], "current", false],
+    [[{...a, title: "Changed"}, b], "current", false],
+  ] as const) {
+    const writes: SubscriptionDirectory[] = [];
+    const apply = vm.runInNewContext(source, {
+      canOpenOpml: true, task: null, feedTask: null, opmlTask: null, opmlBusy: false, opmlUnavailable: false,
+      opmlPreview: {token: "current", entries: [b, c]}, opmlSaved: original, opmlCatalog: original,
+      OPML_KEY: "reader-subscriptions.json", OPML_LIMIT: 262144,
+      library: {compareAndStore(_key: string, previous: unknown, next: SubscriptionDirectory) {
+        assert.equal(previous, original);
+        writes.push(next);
+      }},
+      updateReader() {}, resources: {exportOpml() {}}, AbortSignal,
+    });
+    const catalog = {version: 1, entries};
+    await apply({action: "confirm_opml", token, catalog});
+    assert.deepEqual(writes, expected ? [catalog] : []);
+  }
 }
 console.log("Reader OPML duplicate, failed-confirmation recovery, bounded retry, stale target and reopen/export wiring passed (compiled App/state fixtures only)");
