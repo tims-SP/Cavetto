@@ -18,7 +18,12 @@ function tagError(tag: string, tags: readonly string[]) {
   return "";
 }
 
-export function ImageTags(props: { tags: readonly string[]; removing: boolean; toggle: (tag: string) => void }) {
+export function ImageTags(props: {
+  tags: readonly string[];
+  removing: boolean;
+  onDraft: () => void;
+  toggle: (tag: string) => void;
+}) {
   type Editor = { draft: string | undefined; pending?: { tag: string; fromDraft: boolean } };
   // Editing or closing the draft cannot retract the toggle sent to this image's host.
   const [editor, setEditor] = createSignal<Editor>(previous => {
@@ -39,7 +44,9 @@ export function ImageTags(props: { tags: readonly string[]; removing: boolean; t
   const canAdd = () => !busy() && !!tag() && !error();
   function edit(draft?: string) {
     flush();
-    if (mounted && !props.removing) setEditor(previous => ({ ...previous, draft }));
+    if (!mounted || props.removing) return;
+    if (draft !== undefined && draft !== (editor().draft ?? "")) props.onDraft();
+    setEditor(previous => ({ ...previous, draft }));
   }
   // The host toggles membership. An old add must never turn into a removal.
   function toggle(name: string, intent: "add" | "remove" | "draft", index?: number) {

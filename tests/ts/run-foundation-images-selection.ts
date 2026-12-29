@@ -474,3 +474,33 @@ for (const via of ["next", "list", "latest"]) {
   click("image-export", { action: "images_export", id: g.id });
   assert.deepEqual(warnings, []);
 }
+
+// A draft changed after an import starts still belongs to the displayed
+// image. Cover an editor left open before import as well as a new editor.
+for (const kind of ["collection", "tag"]) {
+  load([], "");
+  function show(items: ReturnType<typeof image>[], selected: string) {
+    receive({ type: "state", value: { items, selected, available: [f.name, g.name], canOrganizeCollections: true } });
+    tick();
+  }
+  show([b], b.id);
+  if (kind === "collection") click("image-collection-edit");
+  click("image-import", { action: "images_import", path: f.name });
+  if (kind === "tag") click("image-tags");
+  const publicId = kind === "tag" ? "image-tag-input" : "image-collection-name";
+  const targetNodeId = node(publicId);
+  assert.ok(dispatch({ publicId, eventType: "input", targetNodeId, value: "Brook", inputEpoch: 1 }));
+  tick();
+  show([b, f], f.id);
+  click("image-export", { action: "images_export", id: b.id });
+  assert.equal(node(publicId), targetNodeId);
+  if (kind === "tag") click("image-tag-add", { action: "images_tag", id: b.id, tag: "Brook" });
+  else click("image-collection-add", { action: "images_collection", id: b.id, collection: "Brook", member: true });
+  click("image-import", { action: "images_import", path: g.name });
+  // A repeated notification of the existing draft is not a later edit.
+  assert.ok(dispatch({ publicId, eventType: "input", targetNodeId, value: "Brook", inputEpoch: 2 }));
+  tick();
+  show([b, f, g], g.id);
+  click("image-export", { action: "images_export", id: g.id });
+  assert.deepEqual(warnings, []);
+}

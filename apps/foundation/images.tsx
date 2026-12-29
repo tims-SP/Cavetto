@@ -52,6 +52,7 @@ const SHARE_TOKEN = /^[A-Za-z0-9_-]{1,256}$/;
 
 function ImageCollections(props: {
   names: readonly string[];
+  onDraft: () => void;
   change: (name: string, member: boolean) => void;
 }) {
   const [open, setOpen] = createSignal(false);
@@ -60,6 +61,12 @@ function ImageCollections(props: {
   const canAdd = () => !!name() && !props.names.includes(name()) && props.names.length < 16;
   let mounted = true;
   onCleanup(() => { mounted = false; });
+  function edit(value: string) {
+    flush();
+    if (!mounted || !open() || value === draft()) return;
+    props.onDraft();
+    setDraft(value);
+  }
   function change(value: string, index?: number) {
     flush();
     const add = index === undefined;
@@ -73,7 +80,7 @@ function ImageCollections(props: {
       </Action>
       <Show when={open()}>
         <Input id="image-collection-name" name="Collection name" theme={theme().name} placeholder="Collection name"
-          value={draft()} onInput={value => setDraft(value)} />
+          value={draft()} onInput={edit} />
         <Action id="image-collection-add" compact disabled={!canAdd()}
           onClick={() => change(name())}>
           Add to collection
@@ -245,6 +252,10 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     images.pin(image);
     return image;
   }
+  // Typing after an import request takes precedence over its eventual reveal.
+  function keepDraft(id: string) {
+    if (importing) editTarget(id);
+  }
   function edit(operation: keyof Omit<ImageItem["edits"], "rotation" | "brightness"> |
     "rotate" | "brightness_up" | "brightness_down" | "hidden" | "favorite") {
     const image = editTarget();
@@ -377,12 +388,12 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
             <Show when={item()?.id} keyed>
               {id => (
                 <ImageTags tags={item()?.tags ?? []} removing={removal().pending()}
-                  toggle={tag => editTarget(id) && request("images_tag", { id, tag })} />
+                  onDraft={() => keepDraft(id)} toggle={tag => editTarget(id) && request("images_tag", { id, tag })} />
               )}
             </Show>
             <Show when={state().canOrganizeCollections && item()?.id} keyed>
               {id => (
-                <ImageCollections names={item()?.collections ?? []}
+                <ImageCollections names={item()?.collections ?? []} onDraft={() => keepDraft(id)}
                   change={(collection, member) => editTarget(id)
                     && request("images_collection", { id, collection, member })} />
               )}
