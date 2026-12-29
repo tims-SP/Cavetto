@@ -149,6 +149,29 @@ test("Board storage recovery restores the mounted selection without moving Reade
   board.idle();
 });
 
+test("Home keeps a reset across status and skin updates but drops it after leaving the canvas", async t => {
+  const home = await open(t, "home");
+  const layout = { primary: true, next_id: 3, visit: "0", placements: [
+    { id: 1, provider: "Files", contract: 1, size: "Standard", hidden: false },
+    { id: 2, provider: "News", contract: 1, size: "Standard", hidden: false },
+  ] };
+  home.publish(layout);
+  home.press("home-edit");
+  home.press("home-next");
+  home.press("home-reset");
+  const old = home.node("home-reset-confirm").id;
+  home.publish({ ...layout, skin: "deck", status: "Ready" });
+  assert.equal(home.node("home-reset-confirm").id, old);
+  home.publish({ ...layout, visit: "3" });
+  assert.equal(home.node("home-reset-confirm")?.id, undefined);
+  assert.ok(home.node("home-editor"));
+  home.press("home-reset");
+  home.press("home-reset-confirm", null, old);
+  home.press("home-reset-cancel");
+  home.press("home-hide", { action: "home_edit", edit: "hide", id: 2 });
+  home.idle();
+});
+
 test("Home restores the canvas and recent apps without reopening an unconfirmed reset", async t => {
   const home = await open(t, "home");
   const layout = { primary: true, next_id: 2, recent: ["books"], placements: [

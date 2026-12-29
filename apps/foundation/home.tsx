@@ -18,6 +18,7 @@ interface HomeState {
   storageDenied?: boolean;
   notice?: string;
   primary?: boolean;
+  visit?: string;
   recent?: readonly string[];
   skin?: string;
   unavailable?: readonly string[];
@@ -42,10 +43,10 @@ function target(item: Placement) {
 start<HomeState>({ placements: [], next_id: 1 }, (state, send) => {
   const [editing, setEditing] = createSignal(false);
   // The host republishes after every click, including the first reset click.
-  // Keep the prompt across identical layouts, never across a replacement.
+  // A return to the same layout after an unmount is a new visit.
   const resetScope = createMemo(() => {
-    const { primary, next_id, placements } = state();
-    return JSON.stringify([primary, next_id, placements]);
+    const { visit, primary, next_id, placements } = state();
+    return JSON.stringify([visit, primary, next_id, placements]);
   });
   const [pendingReset, setPendingReset] = createSignal<boolean>(() => {
     resetScope();

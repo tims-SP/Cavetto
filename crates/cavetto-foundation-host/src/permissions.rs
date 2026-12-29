@@ -1892,6 +1892,27 @@ fn workspace_requests_require_the_exact_live_shell_button_and_verified_catalog(
 }
 
 #[test]
+fn home_visit_changes_only_after_an_absent_frame() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, dashboard_sources(), dir.path().join("library"))?;
+    let initial = app.home_state();
+    assert!(initial["visit"].is_string());
+    app.publish(&mut runtime)?;
+    assert_eq!(app.home_state()["visit"], initial["visit"]);
+    app.open_section(workspace::Section::Apps)?;
+    app.publish(&mut runtime)?;
+    app.open_app(HOME)?;
+    app.publish(&mut runtime)?;
+    let resumed = app.home_state();
+    assert_ne!(resumed["visit"], initial["visit"]);
+    assert_eq!(resumed["placements"], initial["placements"]);
+    app.publish(&mut runtime)?;
+    assert_eq!(app.home_state()["visit"], resumed["visit"]);
+    Ok(())
+}
+
+#[test]
 fn home_recent_is_bounded_and_only_names_same_session_live_explicit_launches() -> Result<(), String>
 {
     let dir = tempfile::tempdir().unwrap();

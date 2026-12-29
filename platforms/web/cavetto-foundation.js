@@ -2379,7 +2379,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   // Dismissing a picker changes the Files result, but never starts a task.
   // Preserve the last admitted save separately, without its path or stop ID.
   let lastTask = receipt ? {phase:receipt.status, bytes:receipt.bytes} : null;
-  let active = 1, picker = null, revision = 0;
+  let active = 1, picker = null, revision = 0, lastFrameWithoutHome = 0;
   // Session-only launcher history. Passive mounts and automatic transitions
   // after collecting an article or saving a file do not count as launches.
   let recent = [];
@@ -3044,7 +3044,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   function homePayload(layout) {
     const primary = workspace && active === 4;
     return {placements:home.placements, next_id:home.next_id, status:status.startsWith("Home") ? status : homeNotice,
-      primary, ...(primary ? {skin:layout, recent} : {}), unavailable:[], disabled:[], failed:failedProviders(),
+      primary, visit:String(lastFrameWithoutHome), ...(primary ? {skin:layout, recent} : {}),
+      unavailable:[], disabled:[], failed:failedProviders(),
       notice:homeNotice, providers:["news","files"]};
   }
   async function imagePayload() {
@@ -3435,6 +3436,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       lastOfferFrame = nextOfferFrame;
       for (const batches of changes) batches.length = 0;
       const nodeTotal = mounted.reduce((sum, idx) => sum + vms[idx].nodes, vms[0].nodes) - mounts.length;
+      // Home keeps its VM when absent. A shell-only frame ends the prior reset confirmation.
+      if (!mounted.includes(4)) lastFrameWithoutHome = revision + 1;
       return {batches:[packet], revision:++revision, engine:vms[0].initial.engine,
         nodes:nodeTotal, instances:vms.filter((_, index) => !stopped(index)).length, storage:library.backend};
     } catch (error) {

@@ -1826,6 +1826,11 @@ impl Workspace {
             self.core
                 .presentation()
                 .compose_active(self.apps[&SHELL].mount, &bindings, next_rev)?;
+        // An unmounted Home receives no state until the next visit. Only a
+        // successful frame without its surface ends the current visit.
+        if !bindings.iter().any(|(_, _, ns)| usize::from(*ns) == HOME) {
+            self.dashboard.last_frame_without_home = next_rev;
+        }
         Ok(())
     }
 

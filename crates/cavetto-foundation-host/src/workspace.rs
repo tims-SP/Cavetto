@@ -180,6 +180,7 @@ pub(super) struct ActivityWatch {
 #[derive(Default)]
 pub(super) struct Dashboard {
     pub(super) section: Section,
+    pub(super) last_frame_without_home: u64,
     pub(super) activity: ActivityWatch,
     prefs: Preferences,
     prefs_error: bool,
@@ -948,6 +949,7 @@ impl Workspace {
         let mut value = self.home.payload();
         let primary = self.primary_home();
         value["primary"] = json!(primary);
+        value["visit"] = json!(self.dashboard.last_frame_without_home.to_string());
         if primary {
             let recent = self.dashboard.recent.iter().filter_map(|&(index, target)| {
                 let app = self.apps.get(&index)?;
