@@ -420,6 +420,12 @@ enum Action {
         id: String,
         tag: String,
     },
+    #[cfg(target_os = "linux")]
+    ImagesCollection {
+        id: String,
+        collection: String,
+        member: bool,
+    },
     ImagesExport {
         id: String,
     },
@@ -529,6 +535,10 @@ impl Action {
             }
             (IMAGES, ImagesTag { .. } | ImagesAddTag { .. }) => {
                 Some("Could not save tags. Your draft is kept. Retry when storage is available.")
+            }
+            #[cfg(target_os = "linux")]
+            (IMAGES, ImagesCollection { .. }) => {
+                Some("Could not save collections. Reload the workspace if the library changed, then retry.")
             }
             (IMAGES, ImagesEdit { .. } | ImagesRemove { .. }) => {
                 Some("Cannot update this image. Check the selection and free space.")
@@ -2719,6 +2729,13 @@ impl Workspace {
                         }
                         return Err(error);
                     }
+                }
+            }
+            #[cfg(target_os = "linux")]
+            (IMAGES, ImagesCollection { id, collection, member }) => {
+                let business = self.core.data_dir(&self.apps[&IMAGES].subject)?;
+                if self.media.images.set_collection(&business, &id, &collection, member)? {
+                    self.status = format!("Images · {}", self.media.images.status);
                 }
             }
             (IMAGES, ImagesExport { id }) => {

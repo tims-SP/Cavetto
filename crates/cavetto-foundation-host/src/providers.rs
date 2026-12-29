@@ -387,6 +387,17 @@ struct ImageRecord {
     favorite: bool,
     hidden: bool,
     tags: Vec<String>,
+    #[cfg_attr(not(target_os = "linux"), serde(skip))]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    collections: Vec<String>,
+}
+
+#[cfg(target_os = "linux")]
+fn valid_image_collection(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 32
+        && name.trim_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}') == name
+        && !name.chars().any(char::is_control)
 }
 
 impl ImageRecord {
@@ -429,6 +440,13 @@ impl ImagesState {
         for item in &state.items {
             item.asset(dir)?;
             validate_media_name(&item.name, IMAGE_EXTENSIONS)?;
+            #[cfg(target_os = "linux")]
+            if item.collections.len() > 16
+                || item.collections.iter().any(|name| !valid_image_collection(name))
+                || item.collections.iter().collect::<BTreeSet<_>>().len() != item.collections.len()
+            {
+                return Err("invalid saved image collections".into());
+            }
             if item.tags.len() > 16
                 || item.tags.iter().any(|tag| {
                     tag.trim().is_empty() || tag.len() > 32 || tag.chars().any(char::is_control)
@@ -464,7 +482,11 @@ impl ImagesState {
     fn entry(record: &ImageRecord) -> ImageEntry {
         ImageEntry {
             albums: Default::default(),
-            collections: Default::default(),
+            collections: if cfg!(target_os = "linux") {
+                record.collections.iter().cloned().collect()
+            } else {
+                Default::default()
+            },
             tags: record.tags.iter().cloned().collect(),
             favorite: record.favorite,
             hidden: record.hidden,
@@ -545,6 +567,7 @@ impl ImagesState {
             favorite: false,
             hidden: false,
             tags: Vec::new(),
+            collections: Vec::new(),
         };
         let mut next = self.clone();
         next.preview = Some(Self::prepare_preview(&record, &data, Some(cache))?);
@@ -613,6 +636,38 @@ impl ImagesState {
         }
         next.status = "Image updated".into();
         self.commit(business, next)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn set_collection(
+        &mut self,
+        business: &Path,
+        id: &str,
+        collection: &str,
+        member: bool,
+    ) -> Result<bool, String> {
+        let names = &self.find(id)?.collections;
+        if !valid_image_collection(collection) {
+            return Err("invalid image collection name".into());
+        }
+        if names.iter().any(|name| name == collection) == member {
+            return Ok(false);
+        }
+        if member && names.len() >= 16 {
+            return Err("image supports up to 16 collections".into());
+        }
+        let mut next = self.clone();
+        let names = &mut next.find_mut(id)?.collections;
+        if member {
+            names.push(collection.to_owned());
+            next.status = "Image added to collection".into();
+        } else {
+            names.retain(|name| name != collection);
+            next.status = "Image removed from collection".into();
+        }
+        next.save(business)?;
+        *self = next;
+        Ok(true)
     }
 
     pub fn tag(&mut self, business: &Path, id: &str, tag: &str) -> Result<(), String> {
@@ -684,7 +739,7 @@ impl ImagesState {
             .iter()
             .map(|item| {
                 let entry = Self::entry(item);
-                json!({
+                let mut payload = json!({
                     "id": item.id,
                     "name": item.name,
                     "meta": item.meta,
@@ -694,10 +749,18 @@ impl ImagesState {
                     "hidden": item.hidden,
                     "tags": item.tags,
                     "labels": entry.labels(),
-                })
+                });
+                if cfg!(target_os = "linux") {
+                    payload["collections"] = json!(item.collections);
+                }
+                payload
             })
             .collect();
-        json!({"items":items, "available":available, "selected":self.selected, "status":self.status, "receipt":self.receipt})
+        let mut payload = json!({"items":items, "available":available, "selected":self.selected, "status":self.status, "receipt":self.receipt});
+        if cfg!(target_os = "linux") {
+            payload["canOrganizeCollections"] = json!(true);
+        }
+        payload
     }
 }
 
