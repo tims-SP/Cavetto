@@ -154,6 +154,12 @@ for (const delivery of ["before", "after"]) {
     }
     video.fire("seeked");
     if (delivery === "after") late(.1);
+    assert.equal(player.state.seeking, true);
+    assert.deepEqual(h.paints, [0]);
+    h.tick(.01);
+    assert.equal(player.take(), null, "seeked can still expose the old pixels");
+    if (delivery === "after") video.deliver(6);
+    h.tick(.03);
     assert.deepEqual(player.take(), {id:"a", status:"Playing", position:6, save:true});
     assert.equal(h.caption, String(6 * us));
     assert.deepEqual(h.paints, [0, 6]);
@@ -161,6 +167,11 @@ for (const delivery of ["before", "after"]) {
     video.fire("pause");
     player.seek(3);
     video.fire("seeked");
+    h.tick(.04);
+    assert.equal(player.state.seeking, true);
+    assert.deepEqual(h.paints, [0, 6]);
+    h.tick(.06);
+    assert.deepEqual(h.paints, [0, 6, 3]);
     assert.deepEqual(player.take(), {id:"a", status:"Paused", position:3, save:true});
     assert.equal(h.caption, String(3 * us));
   });
@@ -187,6 +198,7 @@ test("a held browser picture advances cues and saves, but time alone cannot conf
   assert.equal(player.take(), null);
   assert.equal(h.caption, String(5.25 * us));
   video.fire("seeked");
+  video.deliver(9);
   assert.equal(player.take().position, 9);
   player.pause();
   video.fire("pause");
@@ -294,6 +306,8 @@ test("a re-presented picture cannot move the clock back to its start after a see
   video.deliver(0);
   player.seek(10.25);
   video.fire("seeked");
+  h.tick(.01);
+  h.tick(.03);
   assert.equal(player.take().position, 10.25);
   video.currentTime = 10.28;
   video.deliver(10);

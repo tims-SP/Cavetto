@@ -65,7 +65,7 @@ function browserDecoder(canvas, sink) {
   const ctx = canvas.getContext("2d");
   const video = document.createElement("video");
   const lifetime = new AbortController();
-  let url, callback, firstPaint, playRequest, presented = 0;
+  let url, callback, paintRequest, playRequest, presented = 0;
   let awaitingSeek = false, restoring = false, frameSeen = false, loaded = false;
   video.disableRemotePlayback = true;
   video.disablePictureInPicture = true;
@@ -91,8 +91,8 @@ function browserDecoder(canvas, sink) {
   }
   function unobserve() {
     if (callback != null) video.cancelVideoFrameCallback(callback);
-    if (firstPaint != null) cancelAnimationFrame(firstPaint);
-    firstPaint = callback = null;
+    if (paintRequest != null) cancelAnimationFrame(paintRequest);
+    paintRequest = callback = null;
   }
   function seekTo(target) {
     unobserve();
@@ -105,15 +105,25 @@ function browserDecoder(canvas, sink) {
       observe();
     }
   }
-  function restorePicture() {
-    // A frame can cover the target without starting there. If its notification
-    // preceded seeked, sample the current image in the next rendering turn
-    // after both events. Never reuse the notification's old timestamp.
-    if (presented || restoring || awaitingSeek || !loaded || !frameSeen || firstPaint != null) return;
-    firstPaint = requestAnimationFrame(() => {
-      firstPaint = null;
-      if (!presented && !video.paused && !video.ended) paint();
+  function nextPaint(run) {
+    const handle = requestAnimationFrame(() => {
+      if (paintRequest !== handle) return;
+      paintRequest = null;
+      run();
     });
+    paintRequest = handle;
+  }
+  function schedulePaint() {
+    if (restoring || awaitingSeek || !frameSeen || paintRequest != null || (!presented && !loaded)) return;
+    const before = presented;
+    const ready = () => {
+      if (presented === before && !video.ended && (before > 0 || !video.paused)) paint();
+    };
+    // seeked can run just before animation callbacks, while drawImage still
+    // sees the old picture. Give the compositor a full turn to replace it.
+    // A frame notification can win this race, but is optional when paused.
+    if (before) nextPaint(() => nextPaint(ready));
+    else nextPaint(ready);
   }
   function paint() {
     // A zero frame can arrive before loadedmetadata tells us whether
@@ -145,7 +155,7 @@ function browserDecoder(canvas, sink) {
   listen("playing", observe);
   listen("loadeddata", () => {
     loaded = true;
-    restorePicture();
+    if (!presented) schedulePaint();
   });
   listen("timeupdate", () => {
     // A held picture may span many cues and checkpoints without another frame callback.
@@ -154,12 +164,9 @@ function browserDecoder(canvas, sink) {
     }
   });
   listen("seeked", () => {
-    // The target callback may precede readable pixels or never arrive when
-    // paused. Sample the readable frame and clock together after the seek.
-    if (video.seeking) return;
+    if (video.seeking || !awaitingSeek) return;
     awaitingSeek = false;
-    if (!presented) restorePicture();
-    else if (!video.ended) paint();
+    if (!video.ended) schedulePaint();
     if (!video.paused && !video.ended) observe();
   });
   listen("pause", () => {
