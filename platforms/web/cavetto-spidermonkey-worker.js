@@ -21,25 +21,25 @@ self.onmessage = async ({data}) => {
   }
   const {module, mailbox} = data;
   let started = false;
-  let initial;
+  let pending;
+  const startup = () => !started && Array.isArray(pending?.batches);
+  const extra = () => Error(startup() ? "Unexpected extra SpiderMonkey startup response" :
+    "Unexpected extra SpiderMonkey response before input");
   const input = flushStdout => {
     if (first) {
       const bytes = first;
       first = null;
       return bytes;
     }
-    // Capability replies and later turns also start a new record. Never
-    // consume their input with partial JSON or UTF-8 from the previous one.
-    if (output || flushStdout()) {
-      throw Error(initial ? "Unexpected extra SpiderMonkey startup response" :
-        "Incomplete SpiderMonkey response before input");
+    // The next read is the record boundary. Until then another write can
+    // invalidate a turn, even a capability request that would change storage.
+    if (pending === undefined || output || flushStdout()) {
+      if (startup()) throw extra();
+      throw Error("Incomplete SpiderMonkey response before input");
     }
-    // A command that prints once and exits cannot replace a live VM.
-    if (initial) {
-      postMessage(initial);
-      initial = undefined;
-      started = true;
-    }
+    if (startup()) started = true;
+    postMessage(pending);
+    pending = undefined;
     while (!Atomics.load(size, 0)) Atomics.wait(size, 0, 0);
     const frame = new Uint8Array(mailbox, 4, Atomics.load(size, 0));
     const bytes = frame.slice();
@@ -56,14 +56,12 @@ self.onmessage = async ({data}) => {
         return;
       }
       output += text;
-      while (output.includes("\n")) {
-        const end = output.indexOf("\n");
-        const record = JSON.parse(output.slice(0, end));
-        if (initial) throw Error("Unexpected extra SpiderMonkey startup response");
-        // Capability exchanges before startup and all later turns stay immediate.
-        if (!started && Array.isArray(record?.batches)) initial = record;
-        else postMessage(record);
+      const end = output.indexOf("\n");
+      if (end !== -1) {
+        if (pending !== undefined) throw extra();
+        pending = JSON.parse(output.slice(0, end));
         output = output.slice(end + 1);
+        if (output.includes("\n")) throw extra();
       }
     });
     // A live command blocks for its next record until the host terminates it.

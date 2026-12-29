@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import "./test_preview_preparation.mjs";
+import { workerWasm } from "./web-worker-fixture.mjs";
 import { previewChange, previewPlan } from "../dev-preview.mjs";
 import { projectLock, retainReady } from "../project-dev.mjs";
 import { instantiateWasi, runWasi, verifyVideoReactor } from "../../platforms/web/cavetto-wasi.js";
@@ -54,12 +55,23 @@ test("WASI reactor initialization stays with the caller", async t => {
   assert.equal(initialize.mock.callCount(), 1);
 });
 
+test("a WASI command needs memory and an entry point even without stream I/O", async t => {
+  const instantiate = t.mock.method(WebAssembly, "instantiate");
+  for (const bytes of [workerWasm(0, 0), workerWasm(2)]) {
+    const module = new WebAssembly.Module(bytes);
+    await assert.rejects(runWasi(module, null, null), /WASI command with _start and memory/);
+  }
+  assert.equal(instantiate.mock.callCount(), 0);
+});
+
 test("WASI command completion finishes each UTF-8 stream without hiding a trap", async t => {
+  const command = new WebAssembly.Module(workerWasm());
+  const trap = new WebAssembly.Module(workerWasm());
   const memory = new WebAssembly.Memory({initial:1});
   const view = new DataView(memory.buffer);
   const output = ["", "", ""];
   const write = (fd, text) => { output[fd] += text; };
-  t.mock.method(WebAssembly, "instantiate", async (trap, {wasi_snapshot_preview1:wasi}) => ({
+  t.mock.method(WebAssembly, "instantiate", async (module, {wasi_snapshot_preview1:wasi}) => ({
     exports:{memory, _start() {
       function send(fd, ...chunks) {
         let cursor = 64;
@@ -75,15 +87,15 @@ test("WASI command completion finishes each UTF-8 stream without hiding a trap",
       send(1, [34, 0xe9]);
       send(2, [0xe6], [0xb0, 0xb4, 0xe6]);
       send(1, [0x9b], [0xaa, 34, 0xe9, 0x9b]);
-      if (trap) wasi.proc_exit(1);
+      if (module === trap) wasi.proc_exit(1);
     }},
   }));
-  await runWasi(false, null, write);
+  await runWasi(command, null, write);
   assert.equal(output[1], '"雪"\ufffd');
   assert.equal(output[2], "水\ufffd");
   assert.throws(() => JSON.parse(output[1]), SyntaxError);
   output.fill("");
-  await assert.rejects(runWasi(true, null, write), /WASI exit 1/);
+  await assert.rejects(runWasi(trap, null, write), /WASI exit 1/);
   assert.deepEqual(output, ["", '"雪"', "水"]);
 });
 

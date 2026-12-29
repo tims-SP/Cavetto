@@ -1,5 +1,6 @@
 // Restricted WASI Preview 1 imports. No ambient file, network or environment access.
 export async function runWasi(module, input, write) {
+  if (!hasWasiCommandExports(module)) throw Error("Expected a WASI command with _start and memory");
   const {instance, decoders} = await createWasi(module, input, write);
   instance.exports._start();
   // A normal return ends both streams. Do not silently drop an incomplete

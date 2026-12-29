@@ -115,13 +115,25 @@ PARTIAL = {
     for suffix, tail in (("-json", b"{"), ("-utf8", b"\xe9"))
 }
 
-# The command only checks the first input. Offer the next record immediately
-# after each response and observe whether a broken turn consumed it.
-BOUNDARY = """bytes => new Promise((resolve, reject) => {
+DUPLICATE = {
+    "capability": list(command(REPLY, ask_tail=b'{"capability":{}}\n')),
+    "turn": list(command(REPLY + b'{"batches":[]}\n', len(REPLY), after_start=True)),
+}
+
+
+# A malformed capability must not publish a request, even if its reply was
+# already waiting. For later turns only valid records should receive input.
+BOUNDARY = """({bytes, prefill}) => new Promise((resolve, reject) => {
   const worker = new Worker("/cavetto-spidermonkey-worker.js", {type:"module"});
   const mailbox = new SharedArrayBuffer(8);
   const size = new Int32Array(mailbox, 0, 1);
   const frames = [];
+  const offer = () => {
+    new Uint8Array(mailbox, 4).set([123, 125, 10]);
+    Atomics.store(size, 0, 3);
+    Atomics.notify(size, 0);
+  };
+  if (prefill) offer();
   worker.onerror = reject;
   worker.onmessage = ({data}) => {
     if (data.error || frames.length >= 3) {
@@ -130,9 +142,7 @@ BOUNDARY = """bytes => new Promise((resolve, reject) => {
       return;
     }
     frames.push(data.capability ? "capability" : "turn");
-    new Uint8Array(mailbox, 4).set([123, 125, 10]);
-    Atomics.store(size, 0, 3);
-    Atomics.notify(size, 0);
+    offer();
   };
   worker.postMessage({module:new WebAssembly.Module(Uint8Array.from(bytes)), mailbox, boot:{}});
 })"""
@@ -168,7 +178,11 @@ def exercise(browser, site):
             page.goto(origin)
             assert page.evaluate("crossOriginIsolated")
             if mode == "empty":
-                report["partial"] = {name: page.evaluate(BOUNDARY, data) for name, data in PARTIAL.items()}
+                for kind, cases in (("partial", PARTIAL), ("duplicate", DUPLICATE)):
+                    report[kind] = {
+                        name: page.evaluate(BOUNDARY, {"bytes": data, "prefill": name.startswith("capability")})
+                        for name, data in cases.items()
+                    }
                 report["workerError"] = page.evaluate("""() => new Promise((resolve, reject) => {
                   const probe = new Worker("/probe.js", {type:"module"});
                   probe.onmessage = e => { probe.terminate(); resolve(e.data?.error); };
@@ -181,9 +195,12 @@ def exercise(browser, site):
 
 def verify(report):
     assert report["workerError"] == "Invalid SpiderMonkey Worker startup message"
-    for name, row in report["partial"].items():
-        frames = ["capability"] if name.startswith("capability") else ["capability", "turn", "turn"]
-        assert row == {"frames": frames, "pending": 3, "error": "Incomplete SpiderMonkey response before input"}, row
+    for kind, prefix in (("partial", "Incomplete"), ("duplicate", "Unexpected extra")):
+        for name, row in report[kind].items():
+            capability = name.startswith("capability")
+            assert row == {"frames": [] if capability else ["capability", "turn"],
+                           "pending": 3 if capability else 0,
+                           "error": f"{prefix} SpiderMonkey response before input"}, row
     for mode, error in (("empty", "SpiderMonkey Worker exited unexpectedly"),
                         ("invalid", "Invalid SpiderMonkey Worker response")):
         row, = report[mode]["results"]
