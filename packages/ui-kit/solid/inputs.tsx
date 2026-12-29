@@ -263,10 +263,10 @@ export function Slider(props: SliderProps) {
       return direction > 0 ? point > value : point < value;
     }
     function units(n: number) {
-      // Match the renderer's bounded decimal grid. Large integer inputs are
-      // already exact binary integers, even when their product is rounded.
-      if (!scale || Math.abs(n) >= 1e21) return;
+      // Bound the scaled units like the renderer. Integer inputs are
+      // exact even when printed in exponent notation.
       const scaled = Math.round(n * scale);
+      if (!scale || Math.abs(scaled) >= 1e36) return;
       if (Number.isSafeInteger(scaled)) return scaled / scale === n ? BigInt(scaled) : undefined;
       if (Number.isInteger(n)) return BigInt(n) * BigInt(scale);
       // Scaling can erase the last digits of the shortest decimal spelling.

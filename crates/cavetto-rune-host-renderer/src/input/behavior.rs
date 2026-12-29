@@ -1079,26 +1079,43 @@ fn slider_steps_beyond_the_scaled_integer_limit_and_keeps_page_distance() {
 
 #[test]
 fn slider_drag_snaps_relative_to_a_large_integer_origin() {
-    for cancel in [true, false] {
-        let (mut rt, sink) = slider_in_range(-1e16, 1e16, 2., 3., false);
-        let (x, y) = rt.find(&node_key(1, 4)).unwrap();
-        // Start outside the thumb so the pointer selects an absolute position.
-        rt.pointer_down(x - 60., y);
-        rt.pointer_move(x, y);
-        rt.frame(1. / 60.);
-        assert_eq!(rt.state.inputs.slider_preview.get(&4), Some(&-1.));
-        assert!(sink.0.lock().is_empty());
-        if cancel {
-            key(&mut rt, Key::Escape);
-        }
-        rt.pointer_up(x, y);
-        rt.frame(1. / 60.);
-        assert!(rt.state.inputs.slider_preview.is_empty());
-        if cancel {
+    for (min, max, value, step, expected) in [
+        (-1e16, 1e16, 2., 3., -1.),
+        (-1e21, 1e21 + 262144., 0., 200000., 200000.),
+        (-1e21, 1e21 - 262144., 0., 200000., -200000.),
+    ] {
+        for cancel in [true, false] {
+            let (mut rt, sink) = slider_in_range(min, max, value, step, false);
+            let (x, y) = rt.find(&node_key(1, 4)).unwrap();
+            // Start outside the thumb so the pointer selects an absolute position.
+            rt.pointer_down(x - 60., y);
+            rt.pointer_move(x, y);
+            rt.frame(1. / 60.);
+            assert_eq!(rt.state.inputs.slider_preview.get(&4), Some(&expected));
             assert!(sink.0.lock().is_empty());
-        } else {
-            changed_number(&sink, -1.);
+            if cancel {
+                key(&mut rt, Key::Escape);
+            }
+            rt.pointer_up(x, y);
+            rt.frame(1. / 60.);
+            assert!(rt.state.inputs.slider_preview.is_empty());
+            if cancel {
+                assert!(sink.0.lock().is_empty());
+            } else {
+                changed_number(&sink, expected);
+            }
         }
+    }
+    for (value, command, expected) in [
+        (1e21 - 262144., Key::Left, 1e21 - 393216.),
+        (-1e21 + 262144., Key::Right, -1e21 + 393216.),
+        (0., Key::PageUp, 2_000_000.),
+        (0., Key::PageDown, -2_000_000.),
+    ] {
+        let (mut rt, sink) = slider_in_range(-1e21, 1e21 + 262144., value, 200000., false);
+        key(&mut rt, Key::Tab);
+        key(&mut rt, command);
+        changed_number(&sink, expected);
     }
     for (command, expected) in [(Key::Left, -1.), (Key::Right, 2.), (Key::PageUp, 29.)] {
         let (mut rt, sink) = slider_in_range(-1e16, 1e16, 0., 3., false);

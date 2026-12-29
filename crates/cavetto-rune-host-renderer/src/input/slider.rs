@@ -57,14 +57,14 @@ fn clean(raw: f64, scale: f64) -> f64 {
 }
 
 // Origin, spacing, whole position and remaining fraction of one decimal unit.
-// Below JS's exponent cutoff (10^21), 15 fractional digits and ten steps
-// fit in i128. A rounded f64 product can still lose the last decimal units.
+// Bound the scaled units so a distance and ten steps fit in i128.
+// Large integers need no decimal parsing, even in exponent notation.
 fn grid(p: SliderProps, scale: f64, value: f64) -> Option<(i128, i128, i128, f64)> {
     let units = |n: f64| {
-        if scale == 0. || n.abs() >= 1e21 {
+        let scaled = (n * scale).round();
+        if scale == 0. || scaled.abs() >= 1e36 {
             return None;
         }
-        let scaled = (n * scale).round();
         if scaled.abs() <= MAX_SAFE_INTEGER {
             return (scaled / scale == n).then_some(scaled as i128);
         }
