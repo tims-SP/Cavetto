@@ -1,9 +1,12 @@
 // Spec: docs/specs/node-compat.md
 import {Buffer} from "node:buffer";
+import {inspect} from "node:util";
 import {ReadableStream} from "web-streams-polyfill";
 import {received} from "./argument-errors.ts";
 
 type Part = string | ArrayBuffer | ArrayBufferView | Blob;
+type BlobOptions = {type?: string; endings?: "transparent" | "native"};
+const nativeEOL: string = require("./optional.cjs").os.EOL;
 const typed = Object.getPrototypeOf(Uint8Array.prototype);
 const lengthOf = Object.getOwnPropertyDescriptor(typed, "byteLength")!.get!;
 const offsetOf = Object.getOwnPropertyDescriptor(typed, "byteOffset")!.get!;
@@ -52,18 +55,24 @@ import {storage, type Segment} from "./blob-storage.ts";
 // Each segment is immutable. File segments revalidate the descriptor on every read.
 export class Blob {
   readonly #type: string;
-  constructor(parts: Iterable<Part> = [], options: {type?: string} = {}) {
+  constructor(parts: Iterable<Part> = [], options: BlobOptions = {}) {
     if (typeof parts === "string" || !parts?.[Symbol.iterator]) {
       throw Object.assign(new TypeError("Expected iterable blob parts"), {code: "ERR_INVALID_ARG_TYPE"});
     }
-    const type = String(options.type ?? "");
-    this.#type = /[^ -~]/.test(type) ? "" : type.toLowerCase();
+    const {endings = "transparent", type} = options ?? {};
+    const mode = `${endings}`;
+    if (mode !== "transparent" && mode !== "native") {
+      throw Object.assign(new TypeError("The property 'options.endings' is invalid. Received " + inspect(mode)),
+        {code:"ERR_INVALID_ARG_VALUE"});
+    }
+    const mime = String(type ?? "");
+    this.#type = /[^ -~]/.test(mime) ? "" : mime.toLowerCase();
     const segments: Segment[] = [];
     for (const part of parts) {
       if (part instanceof Blob) {
         for (const segment of storage.get(part)!) segments.push(segment);
       } else {
-        const bytes = copyPart(part);
+        const bytes = copyPart(part, mode === "native");
         segments.push({file:false,size:bytes.length,read:(offset,n)=>bytes.subarray(offset,offset+n)});
       }
     }
@@ -138,22 +147,23 @@ export class Blob {
   }
 }
 
-function copyPart(part: Exclude<Part, Blob>): Uint8Array {
+function copyPart(part: Exclude<Part, Blob>, native: boolean): Uint8Array {
   // Construct the source view even at length zero. A transfer detaches its
   // backing store, so accepting an empty replacement would truncate the Blob.
   if (part instanceof ArrayBuffer) return new Uint8Array(part).slice();
   if (ArrayBuffer.isView(part)) return new Uint8Array(part.buffer, part.byteOffset, part.byteLength).slice();
-  return Buffer.from(String(part));
+  const text = String(part);
+  return Buffer.from(native ? text.replace(/\r\n|[\r\n]/g, nativeEOL) : text);
 }
 
 export class File extends Blob {
   readonly #name: string;
   readonly #lastModified: number;
-  constructor(parts: Iterable<Part>, name: string, options: {type?: string; lastModified?: number} = {}) {
+  constructor(parts: Iterable<Part>, name: string, options: BlobOptions & {lastModified?: number} = {}) {
     if (arguments.length < 2) throw Object.assign(new TypeError('The "fileBits" and "fileName" arguments must be specified'), {code:"ERR_MISSING_ARGS"});
     super(parts, options);
     this.#name = `${name}`.replace(/[\uD800-\uDFFF]/gu,"\uFFFD");
-    const modified = options.lastModified;
+    const modified = options?.lastModified;
     this.#lastModified = modified === undefined ? Date.now() : +modified || 0;
   }
   get name() { return this.#name; }

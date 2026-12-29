@@ -65,6 +65,15 @@ const script = String.raw`{
       descriptors[type.name+"."+key] = [typeof prop.get,prop.enumerable,prop.configurable];
     }
     const file = structuredClone(new File(["€"],"x\ud800",{type:"TEXT/PLAIN",lastModified:7}));
+    // Convert string parts independently, leaving bytes and embedded Blobs untouched.
+    const parts = ["a\rb\r\nc\nd\r", "\ne", Uint8Array.of(13,10), new Blob(["f\r\n"])];
+    const lines = [];
+    for (const options of [{}, {endings:"transparent"}, {endings:"native"}]) {
+      for (const value of [new Blob(parts,options),new File(parts,"notes.txt",options)]) {
+        lines.push([...await value.bytes()]);
+      }
+    }
+    lines.push(attempt(()=>new Blob([],{endings:"lf"})),attempt(()=>new File([],"notes.txt",{endings:null})));
     const encoded = await convert(new TextEncoderStream(),["a\ud83d","\ude00","\ud800"]);
     const decoded = await convert(new TextDecoderStream(),[Uint8Array.of(239),Uint8Array.of(187,191,226),Uint8Array.of(130,172)]);
     const {port1,port2} = new MessageChannel();
@@ -87,7 +96,7 @@ const script = String.raw`{
     ]);
     const alias = Buffer.prototype.writeBigUint64LE===Buffer.prototype.writeBigUInt64LE;
     report({status:"PASS",codecs,state,descriptors,file:[file.name,file.lastModified,file.type,await file.text()],
-      encoded,decoded,transfer,detachedText,alias});
+      lines,encoded,decoded,transfer,detachedText,alias});
   })().catch(e=>report({status:"FAIL",error:String(e),stack:e.stack}));
 }`;
 type Packet = {status:string, codecs:Record<string,unknown>};
