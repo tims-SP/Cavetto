@@ -206,6 +206,33 @@ class ImplementationTests(TestCase):
             self.assertIn('只读 one\n首段\n只读 two\nsecond', prompt)
             self.assertEqual(job[-1], self.sources)
 
+    def test_consecutive_excerpts_name_the_last_visible_file_across_skips(self):
+        first, second = 'apps/first-view.ts', 'apps/second-view.ts'
+        data = {first: 'function start() {\n}\nfunction stop() {\n}\n',
+                second: 'function load() {\n}\nfunction huge() {\n' + 'x' * 36000 + '\n}\n'}
+        (self.repo / 'apps').mkdir()
+        for path, text in data.items():
+            (self.repo / path).write_text(text)
+        self.git('add', *data)
+        self.git('commit', '-qm', 'repeated references')
+        rev = self.git('rev-parse', 'HEAD')
+        refs = [(first, 'function start('), (second, 'function huge('), (first, 'function stop('),
+                (second, 'function load('), (first, 'function start(')]
+        with patch.object(dev, 'CALLERS', {'list': refs}):
+            batch = dev.plan('references', rev, [])
+            report = {}
+            job = dev.context(batch, coverage=report)['list']
+            prompt = f"{dev.CONTRACT}\n基线 {batch.base} 候选 {rev}\n{dev.prompt(job)}"
+            row = report['list']
+            self.assertEqual(row['bytes_left'], 36000 - len(prompt.encode()))
+            self.assertEqual([x['position'] for x in row['skipped']], [2])
+            self.assertEqual(row['callers_included'], 4)
+            self.assertEqual(prompt.count('同文件摘录'), 1)
+            self.assertIn('同文件摘录\nfunction stop(', prompt)
+            self.assertIn(f'只读 {second}\nfunction load(', prompt)
+            self.assertEqual(prompt.count(f'只读 {first}\nfunction start('), 2)
+            self.assertNotIn('function huge(', prompt)
+
     def test_incremental_units_are_frozen_and_never_inherit_previous_results(self):
         self.groups[:] = [('A','list','列表',('app/list.ts',)), ('A','keep','不变',('app/current.ts',))]
         path = self.repo/'app/list.ts'
