@@ -49,6 +49,24 @@ class ServiceTest(unittest.TestCase):
             dict(unblocked=0,warmup=None,checkout=dict(submitted=0,started=0,ended=1.25,
                                                     attached=1.375,state='attached'))])
 
+    def test_wait_for_first_checkout_before_reading_gates_again(self):
+        from concurrent.futures import wait
+        from threading import Event
+        self.reg.put(self.plan('single'))
+        release=Event()
+        before_wait=[]
+        def build(p):
+            if not release.wait(4):raise Halt('checkout did not get a turn')
+            return self.build(p)
+        def observe(*args,**kwargs):
+            before_wait.append(gates.call_count)
+            release.set()
+            return wait(*args,**kwargs)
+        with patch.object(self.reg,'blocked',wraps=self.reg.blocked) as gates,patch('station.wait',observe):
+            result=Station(self.reg,build).run(['single'])
+        self.assertTrue(result['finished'],result)
+        self.assertEqual(before_wait[0],1)
+
     def test_paired_timing_separates_queue_cutoff_from_preparation(self):
         self.reg.put(self.plan('late-source'))
         expired=[]

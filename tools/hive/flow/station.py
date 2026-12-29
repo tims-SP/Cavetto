@@ -645,9 +645,12 @@ class Station:
                     if route:route.cancel()
                     for f in loading.values():f.cancel()
                     break
-                before=set(self.checks)
-                refresh(self.fleet)
-                if expired() or before!=set(self.checks):continue
+                # An empty fleet just refreshed the queue. While the first
+                # checkout is pending, wait for it before scanning again.
+                if self.checks or not loading or scope is None:
+                    before=set(self.checks)
+                    refresh(self.fleet)
+                    if expired() or before!=set(self.checks):continue
                 if loading or warming or route:
                     wait((*loading.values(),*warming.values(),*([route] if route else [])),timeout=.4,return_when=FIRST_COMPLETED)
                     continue
