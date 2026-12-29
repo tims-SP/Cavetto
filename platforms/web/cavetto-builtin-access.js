@@ -198,10 +198,17 @@ export class BuiltinAccess {
     return !this.closed && !this.paused && !this.changing.has(capability) && !this.uncertain.has(capability) && !this.denied.has(capability) && Boolean(binding && same(this.doc.rules[capability].grant,binding.pair));
   }
   projection(invoker = this.pending?.invoker) {
-    const links=capabilities.map(capability => ({capability,version:1,caller:BUILTIN_LINKS[capability][0],provider:BUILTIN_LINKS[capability][1],
-      available:!this.closed && !this.paused && !this.changing.has(capability) && Boolean(this.binding(capability)),allowed:this.allowed(capability),
-      confirming:Boolean(this.pending?.capability === capability && this.pending.invoker === invoker && this.ui(invoker,this.pending) &&
-        this.matchesBinding(capability,this.pending.binding) && same(this.doc.rules[capability],this.pending.rule))}));
+    const pending=this.pending;
+    const links=capabilities.map(capability => {
+      const [caller,provider]=BUILTIN_LINKS[capability];
+      const binding=this.binding(capability), rule=this.doc.rules[capability];
+      const ready=!this.closed && !this.paused && !this.changing.has(capability);
+      const confirming=Boolean(pending?.capability === capability && pending.invoker === invoker && this.ui(invoker,pending) &&
+        this.matchesBinding(capability,pending.binding) && same(rule,pending.rule));
+      const revokeSaved=ready && !confirming && !this.revocation && capability !== "collect" && !this.uncertain.has(capability) &&
+        rule.grant !== null && !same(rule.grant,binding?.pair) && this.ui(invoker);
+      return {capability,version:1,caller,provider,available:ready && Boolean(binding),allowed:this.allowed(capability),confirming,revokeSaved};
+    });
     return {available:links.some(link => link.available),unreadable:this.paused && !this.revocation,builtin:true,retryRevoke:this.revocation,retryAvailable:!this.closed && !this.revocation,links};
   }
   async review(capability, invoker) {
@@ -355,11 +362,12 @@ export class BoardEditing {
     const binding=this.binding();
     const granted=Boolean(binding && binding === this.rule?.binding);
     const revokeFailed=this.revokeFailed();
+    const confirming=Boolean(this.review && this.review.invoker === invoker && this.apps(invoker) &&
+      this.review.binding === binding && same(this.review.raw,this.raw));
     return {capability:"board_edit",version:1,caller:"staging-board",provider:"staging-board",
       available:this.ready && Boolean(binding) && !revokeFailed,
-      allowed:this.ready && granted && !this.paused, revokeFailed,
-      confirming:Boolean(this.review && this.review.invoker === invoker && this.apps(invoker) &&
-        this.review.binding === binding && same(this.review.raw,this.raw))};
+      allowed:this.ready && granted && !this.paused, revokeFailed, confirming,
+      revokeSaved:Boolean(this.ready && !granted && !confirming && !revokeFailed && this.rule?.binding && invoker && this.apps(invoker))};
   }
   async change(operation, invoker) {
     const binding=this.binding(), revoke=operation === "revoke", previous=this.rule;

@@ -313,7 +313,6 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
           const books = link.capability === "books_collect";
           const editing = link.capability === "board_edit";
           const failedEdit = editing && link.revokeFailed;
-          const retrying = () => !link.allowed && (failedEdit || retry() === link.capability);
           const canChange = () => !failedEdit && link.available !== false && (editing || access()?.available);
           const prefix = "provider-" + link.capability + "-";
           const choice = saveChoice(link);
@@ -322,7 +321,14 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
           const releaseVersion = "releaseVersion" in link ? link.releaseVersion : undefined;
           const generation = "generation" in link ? link.generation : undefined;
           const mountedFiles = choice && link.provider === "file-manager";
-          const canRevoke = () => collect || access()?.links.filter(row => row.capability === "save" && row.allowed).length === 1;
+          function revokeLabel() {
+            if (link.allowed) {
+              const unique = collect || access()?.links.filter(row => row.capability === "save" && row.allowed).length === 1;
+              return canChange() && !link.confirming && unique && "Revoke";
+            }
+            if (failedEdit || retry() === link.capability) return "Retry revocation";
+            return access()?.builtin && link.revokeSaved && !link.confirming && "Revoke saved access";
+          }
           let decided = false;
           function decide() {
             // A second press in this review must not replace the queued decision.
@@ -334,10 +340,9 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
           function ask(change: "allow" | "confirm" | "revoke") {
             flush();
             if (!mounted || !visibleLinks().includes(link)) return;
-            if (!(change === "revoke" && retrying()) && (!canChange()
-              || (change === "allow" && (link.allowed || link.confirming))
-              || (change === "confirm" && (!link.confirming || link.allowed))
-              || (change === "revoke" && (!link.allowed || !canRevoke())))) return;
+            if (change === "revoke") {
+              if (!revokeLabel()) return;
+            } else if (!canChange() || link.allowed || (change === "confirm" ? !link.confirming : link.confirming)) return;
             if (change === "confirm" && !decide()) return;
             props.request("provider_access", {
               capability: link.capability,
@@ -367,19 +372,13 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
                 <label id={prefix + "status"} color={theme().ink} fontSize={13}>
                   {connectionStatus(link)}
                 </label>
-                <Show when={retrying()}>
-                  <Action id={prefix + "revoke"} compact danger onClick={() => ask("revoke")}>Retry revocation</Action>
+                <Show when={revokeLabel()} keyed>
+                  {label => <Action id={prefix + "revoke"} compact danger onClick={() => ask("revoke")}>{label}</Action>}
                 </Show>
-                <Show when={canChange() && !link.confirming}>
-                  <Show when={link.allowed} fallback={
-                    <Action id={prefix + "allow"} compact onClick={() => ask("allow")}>
-                      {choice ? "Review " + recipient : "Review access"}
-                    </Action>
-                  }>
-                    <Show when={canRevoke()}>
-                      <Action id={prefix + "revoke"} compact danger onClick={() => ask("revoke")}>Revoke</Action>
-                    </Show>
-                  </Show>
+                <Show when={canChange() && !link.confirming && !link.allowed}>
+                  <Action id={prefix + "allow"} compact onClick={() => ask("allow")}>
+                    {choice ? "Review " + recipient : "Review access"}
+                  </Action>
                 </Show>
               </row>
               <Show when={failedEdit}>
@@ -428,7 +427,7 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
           );
         }}
       </For>
-      <Show when={!access()?.available && !access()?.unreadable && !retry()}>
+      <Show when={!access()?.available && !access()?.unreadable && !retry() && !visibleLinks().some(link => link.revokeSaved)}>
         <label id="provider-access-readonly" color={theme().muted} fontSize={13}>
           Changing access requires a trusted desktop session.
         </label>

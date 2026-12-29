@@ -263,6 +263,35 @@ test("retry refuses a regressed, rewritten or missing policy until current data 
   assert.equal(h.model.allowed("save"),true);
  }
 });
+test("Apps can revoke a saved grant without a live matching release", async () => {
+  for (const [capability, role] of [["save", "file-manager"], ["books_collect", "books"]]) {
+    const h = harness();
+    await h.model.initialize();
+    if (!h.model.allowed(capability)) await h.allow(capability);
+    const actor = h.apps();
+    const link = invoker => h.model.projection(invoker).links.find(row => row.capability === capability);
+    assert.ok(!link(actor).revokeSaved);
+    h.context.identities[role] = builtinIdentity(role, bundle(role, "c"));
+    assert.ok(link(actor).available && !link(actor).allowed && link(actor).revokeSaved);
+    assert.ok(!link({}).revokeSaved);
+    await h.model.review(capability, actor);
+    assert.ok(link(actor).confirming && !link(actor).revokeSaved);
+    h.model.cancel();
+    delete h.context.actors[role];
+    assert.ok(h.model.projection(actor).available && !link(actor).available && link(actor).revokeSaved);
+    delete h.context.actors["staging-board"];
+    const stopped = h.model.projection(actor);
+    assert.ok(!stopped.available && !stopped.retryRevoke && link(actor).revokeSaved);
+    assert.ok(!stopped.links.find(row => row.capability === "collect").revokeSaved);
+    await h.model.revoke(capability, actor);
+    assert.ok(!link(actor).revokeSaved);
+    const reopened = harness(h.data.value, h.data.intent);
+    await reopened.model.initialize();
+    assert.equal(reopened.model.allowed(capability), false);
+    assert.equal(reopened.model.allowed("collect"), true);
+  }
+});
+
 test("a stopped endpoint cannot prevent revocation or leave its old lease usable",async()=>{
  const h=harness();await h.model.initialize();
  const lease=await h.model.capture("save");
@@ -475,10 +504,16 @@ for (const after of ["stopped","replaced"]) {
   };
   const create=()=>new BoardEditing(store,()=>live,()=>undefined,actor=>actor===invoker);
   const model=create();await model.refresh();
+  const unavailable=after==="stopped"?undefined:"c".repeat(64)+"/"+"d".repeat(64);
+  live=unavailable;
+  assert.ok(model.projection(invoker).revokeSaved);
+  assert.ok(!model.projection({}).revokeSaved);
+  live=binding;
   await assert.rejects(model.change("revoke",invoker),/save interrupted/);
-  live=after==="stopped"?undefined:"c".repeat(64)+"/"+"d".repeat(64);
+  live=unavailable;
   await model.refresh();
   assert.equal(model.projection().revokeFailed,true);
+  assert.ok(!model.projection(invoker).revokeSaved);
   await assert.rejects(model.change("allow",invoker),/unavailable/);
   await assert.rejects(model.change("revoke",{}),/unavailable/);
   assert.equal(writes,1);

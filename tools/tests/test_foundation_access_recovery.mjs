@@ -112,6 +112,40 @@ test("Apps waits for the host decision and retires a prior Reader sharing review
   shell.press("provider-collect-revoke", request("revoke"));
 });
 
+test("Apps offers saved Web revocation separately from review and failed writes", async t => {
+  const shell = await open(t, "shell");
+  const publish = (links, policy = {}) => shell.publish({
+    selected: "home", skin: "columns", workspace: {
+      section: "apps", platform: "web", installed: [], apps: [],
+      access: { builtin: true, available: false, unreadable: false, links, ...policy },
+    },
+  });
+  const saved = { version: 1, available: false, allowed: false, confirming: false, revokeSaved: true };
+  const save = { ...saved, capability: "save", caller: "staging-board", provider: "file-manager" };
+  const books = { ...saved, capability: "books_collect", caller: "books", provider: "staging-board" };
+  const edit = { ...saved, capability: "board_edit", caller: "staging-board", provider: "staging-board" };
+  const request = capability => ({ action: "provider_access", capability, change: "revoke" });
+  publish([save, books, edit]);
+  assert.ok(!shell.node("provider-revoke-failed"));
+  assert.ok(!shell.node("provider-access-readonly"));
+  const old = shell.node("provider-save-revoke").id;
+  for (const { capability } of [save, books, edit]) {
+    const prefix = "provider-" + capability + "-";
+    assert.ok(!shell.node(prefix + "allow"));
+    assert.ok(!shell.node(prefix + "confirm"));
+    shell.press(prefix + "revoke", request(capability));
+  }
+  publish([{ ...save, available: true }, books], { available: true });
+  shell.press("provider-save-revoke", null, old);
+  shell.press("provider-books_collect-revoke", request("books_collect"));
+  shell.press("provider-save-allow", { action: "provider_access", capability: "save", change: "allow" });
+  publish([{ ...save, revokeSaved: false }]);
+  assert.ok(!shell.node("provider-save-revoke"));
+  publish([{ ...save, revokeSaved: false }], { retryRevoke: "save" });
+  assert.ok(shell.node("provider-revoke-failed"));
+  shell.press("provider-save-revoke", request("save"));
+});
+
 test("Board storage recovery restores the mounted selection without moving Reader", async t => {
   const reader = await open(t, "feed-reader");
   const board = await open(t, "staging-board");

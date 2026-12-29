@@ -51,10 +51,12 @@ export interface Connection {
   available?: boolean;
   confirming: boolean;
   revokeFailed?: boolean;
+  revokeSaved?: boolean;
 }
 
 export function connectionStatus(link: Connection) {
   if (link.capability === "board_edit" && link.revokeFailed) return "Editing paused";
+  if (link.revokeSaved) return "Saved access inactive";
   return link.allowed ? "Allowed" : "Not allowed";
 }
 
