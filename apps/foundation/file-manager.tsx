@@ -1,6 +1,6 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md, docs/product/features/FTR-ECO-003-article-save.md
 import { start, Heading, Action, searchKey, theme } from "./app.tsx";
-import { createEffect, createMemo, createSignal, flush, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, flush, For, onCleanup, Show } from "solid-js";
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { FilterSummary } from "./work-list.tsx";
 import { FileReceiptDetails } from "./file-receipt-details.tsx";
@@ -375,35 +375,40 @@ start<FileState>({ files: [] }, (state, request) => {
             }}>{sharing.blocked ? "Enable Board sharing prompts" : "Block Files sharing with Board"}</Action>
           </column>
         )}</Show>
-        <Show when={state().filePreview} keyed>{preview => (
-          <column id="file-preview" gap={8} minWidth={0}>
+        <Show when={state().filePreview} keyed>{preview => {
+          let mounted = true;
+          onCleanup(() => { mounted = false; });
+          function currentPreview() {
+            flush();
+            const frame = state();
+            if (mounted && frame.filePreview === preview) return frame;
+          }
+          return <column id="file-preview" gap={8} minWidth={0}>
             <Heading level={3}>Read-only preview</Heading>
             <label id="file-preview-path" selectable>{preview.file}</label>
             <row gap={8} flexWrap={true}>
               <Show when={state().fileSharing?.selection} keyed>{id => (
                 <Action id={`files-share-board-${id}`} onClick={() => {
-                  flush();
-                  if (state().fileSharing?.selection === id) request("share_home_export", {id});
+                  if (currentPreview()?.fileSharing?.selection === id) request("share_home_export", {id});
                 }}>Share to Board…</Action>
               )}</Show>
               <Show when={state().fileDownload} keyed>{id => (
                 <Action id={`files-download-${id}`} onClick={() => {
-                  flush();
-                  const frame = state();
-                  if (frame.filePreview === preview && frame.fileDownload === id) request("download_home_preview", {id});
+                  if (currentPreview()?.fileDownload === id) request("download_home_preview", {id});
                 }}>Download preview…</Action>
               )}</Show>
               <Show when={!!fileList()?.epoch && state().files.includes(preview.file) && previewBinding()} keyed>{binding => (
                 <Action id="file-preview-locate" quiet onClick={() => {
-                  flush();
-                  if (state().filePreview === preview) findFile({ exact: preview.file }, binding);
+                  if (currentPreview()) findFile({ exact: preview.file }, binding);
                 }}>Show this file</Action>
               )}</Show>
-              <Action id="file-preview-close" quiet onClick={() => request("close_home_preview")}>Close preview</Action>
+              <Action id="file-preview-close" quiet onClick={() => {
+                if (currentPreview()) request("close_home_preview");
+              }}>Close preview</Action>
             </row>
             <label id="file-preview-text" selectable width="full">{preview.text}</label>
-          </column>
-        )}</Show>
+          </column>;
+        }}</Show>
       </>
     );
   }
