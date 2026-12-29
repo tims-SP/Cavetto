@@ -82,6 +82,7 @@ fn is_image(scene: &Scene, id: u64) -> bool {
 
 struct Entry {
     node: Arc<SceneNode>,
+    source_hash: Option<u64>,
     bytes: usize,
     pixels: u64,
     raster: Option<(Image, [u32; 2])>,
@@ -92,8 +93,49 @@ struct Entry {
 // entry. Remember how far this layout got, not an unbounded list of failures.
 #[derive(Clone, Copy, Default)]
 struct Recovery {
+    order: Option<u64>,
     layout: u64,
     next: usize,
+}
+
+impl Recovery {
+    fn update(
+        &mut self,
+        scene: &Scene,
+        entries: &mut BTreeMap<u64, Entry>,
+        rows: impl Iterator<Item = u64> + Clone,
+    ) -> bool {
+        let mut layout = DefaultHasher::new();
+        for id in rows.clone() {
+            id.hash(&mut layout);
+        }
+        // A repaint without a new publication or scroll reuses every source.
+        let order = layout.finish();
+        if self.order.replace(order) == Some(order) {
+            return false;
+        }
+        // A label change replaces a Scene node just like a source change.
+        // Compare the actual sources, reusing hashes sync already validated.
+        for id in rows {
+            let fingerprint = || {
+                let mut hash = DefaultHasher::new();
+                source(&scene.nodes()[&id]).hash(&mut hash);
+                hash.finish()
+            };
+            let value = match entries.get_mut(&id) {
+                Some(entry) => *entry.source_hash.get_or_insert_with(fingerprint),
+                None => fingerprint(),
+            };
+            value.hash(&mut layout);
+        }
+        let previous = self.layout;
+        self.layout = layout.finish();
+        if self.layout == previous {
+            return false;
+        }
+        self.next = 0;
+        true
+    }
 }
 
 /// Only retain sources encountered while rendering, never scan a virtual
@@ -125,6 +167,8 @@ impl Images {
         if reset {
             self.constrained.set(false);
             self.recovery.set(None);
+        } else if let Some(scan) = self.recovery.get_mut() {
+            scan.order = None;
         }
         // A row can unmount between layout and the requested repaint.
         // Do not block returning rows on a reservation nobody can claim.
@@ -253,18 +297,11 @@ impl Images {
         let mut recovery = self.recovery.get();
         let mut provisional = false;
         if let Some(scan) = &mut recovery {
-            // A scroll can change just the missing rows. A source replacement
-            // can keep the same ID but changes the immutable Scene node.
-            let mut layout = DefaultHasher::new();
-            for id in visible.clone().filter(|&id| is_image(scene, id)) {
-                id.hash(&mut layout);
-                Arc::as_ptr(&scene.nodes()[&id]).hash(&mut layout);
-            }
-            let layout = layout.finish();
+            let rows = visible.clone().filter(|&id| is_image(scene, id));
+            let changed = scan.update(scene, &mut entries, rows);
             let pending = entries.values().any(|entry| entry.pending);
-            if scan.layout != layout {
-                *scan = Recovery { layout, next: 0 };
-                self.recovery.set(recovery);
+            self.recovery.set(Some(*scan));
+            if changed {
                 priority.clear();
                 // A scroll or source change can release space while unrelated
                 // images decode. Spend only the free budget on this first pass.
@@ -362,6 +399,7 @@ impl Images {
         };
         let mut entry = Entry {
             node: scene.nodes().get(&node.id)?.clone(),
+            source_hash: None,
             bytes: 0,
             pixels: 0,
             raster: None,

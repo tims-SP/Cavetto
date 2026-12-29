@@ -467,6 +467,41 @@ fn clipped_prefetch_cannot_recycle_a_failed_visible_decode() {
 }
 
 #[test]
+fn changing_alt_text_cannot_starve_recovery_after_two_bad_decodes() {
+    for change in [3, 3 + MAX_IMAGES as u64 - 1] {
+        let (mut scene, mut images, target) = failed_gallery(2);
+        // Both a resident and a displaced failure can have live labels.
+        // Neither changes the visible sources or their order.
+        for frame in 0..12 {
+            if frame % 2 == 0 {
+                scene
+                    .apply_batch(&[json!(["attr", change, "alt", format!("row {frame}")])])
+                    .unwrap();
+                images.sync(&scene, false);
+            }
+            for id in 3..=target {
+                drop(images.get(&scene, scene.node(id).unwrap()));
+            }
+            images.drawn(&scene, 3..=target);
+            images.settle_offscreen();
+            if !images.completed() {
+                break;
+            }
+        }
+        let entries = images.entries.borrow();
+        assert_eq!(entries.len(), MAX_IMAGES);
+        assert!(
+            entries
+                .get(&target)
+                .and_then(|entry| entry.raster.as_ref())
+                .is_some_and(|(image, _)| image.is_ready()),
+            "changing the label of row {change} starved the last raster"
+        );
+        assert!(!images.retry.get());
+    }
+}
+
+#[test]
 fn exhausted_failures_settle_and_release_the_slot_when_the_view_changes() {
     let (mut scene, mut images, target) = failed_gallery(MAX_IMAGES + 1);
     settle_visible(&mut images, &scene, 3..target);
