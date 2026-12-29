@@ -766,6 +766,19 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   const tasks = Array.from({ length: 9 }, (_, n) => ({
     id: "save-" + n, phase: n === 8 ? "conflict" : "saved", bytes: n + 1,
   }));
+  // A publication and a release from the previous page can share one host turn.
+  for (const id of ["activity-open-files", "activity-next", "activity-filter"]) {
+    enter("home");
+    enter("activity", { tasks });
+    const pressed = target(id);
+    const next = id === "activity-filter" ? { section: "activity", tasks: [] } : { section: "settings", tasks };
+    receive({ type: "state", value: { selected: "home", skin: bundle === "shell" ? "columns" : "deck",
+      workspace: { ...workspace, ...next } } });
+    act(id, null, pressed);
+    enter("activity", { tasks });
+    assert.ok(contains("9 tasks") && contains("1 / 2"), id + " must not change a hidden page");
+  }
+  enter("home");
   enter("activity", { tasks, latestSave: { status: "unknown" } });
   assert.ok(contains("Check Files") && contains("9 tasks") && contains("1 / 2"));
   assert.ok(!contains("Save · save-8"));
@@ -872,6 +885,11 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   act("activity-review-board", null);
   enter("activity", { ...review, activityWatch: { ...activityWatch, error: true } });
   assert.ok(contains("Could not follow this save. Select a task in the current list."));
+  enter("activity", review);
+  const departedReview = target("activity-review-board");
+  receive({ type: "state", value: { selected: "home", skin: bundle === "shell" ? "columns" : "deck",
+    workspace: { ...workspace, ...review, section: "settings" } } });
+  act("activity-review-board", null, departedReview);
   enter("activity", review);
   const firstReview = target("activity-review-board");
   enter("activity", { ...review, tasks: [{ ...failed }] });

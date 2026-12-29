@@ -1,7 +1,7 @@
 // Spec: docs/product/features/FTR-ECO-003-article-save.md, docs/specs/runtime-and-core.md (CON-FOUNDATION-SLICE, CTR-APP-ECOSYSTEM-ARCH)
 import { createSignal, Show } from "solid-js";
 import { render, flush as solidFlush } from "../../renderers/solid.js";
-import { resetScene, flush } from "../../shared/scene.js";
+import { resetScene, flush, isCurrentEvent } from "../../shared/scene.js";
 
 type PendingAction = Record<string, unknown> | null;
 type ReceiveMessage = { type: string; value?: unknown; theme?: unknown };
@@ -120,6 +120,12 @@ export function Action(props: {
   children?: unknown;
 }) {
   const disabled = () => !!props.disabled || !props.onClick;
+  const activate = (event: unknown) => {
+    // Keep the pressed action, but let queued state retire its target first.
+    const click = props.onClick;
+    solidFlush();
+    if (isCurrentEvent(event)) click?.();
+  };
   const foreground = () => disabled() ? theme().soft
     : props.danger ? theme().bad : props.primary ? theme().paper : theme().ink;
   const background = () => disabled() ? theme().group
@@ -128,7 +134,7 @@ export function Action(props: {
     <button id={props.id} role="button" theme={theme().name} disabled={disabled()}
       width={props.fullWidth ? "full" : undefined} minWidth={props.fullWidth ? 0 : undefined}
       name={typeof props.children === "string" ? props.children : undefined}
-      onClick={disabled() ? undefined : props.onClick}
+      onClick={disabled() ? undefined : activate}
       background={background()} color={foreground()} radius={8} padding={props.rail ? 4 : props.compact ? 6 : 9}
       stateRecipes={disabled() ? undefined : interaction(props.primary)}>
       <label width={props.fullWidth ? "full" : undefined} minWidth={props.fullWidth ? 0 : undefined}
