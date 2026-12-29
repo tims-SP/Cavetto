@@ -76,17 +76,43 @@ impl Stage {
         mut self,
         destination: &Path,
         release: &super::Revision,
+        record: &[u8],
     ) -> io::Result<()> {
+        use std::io::Write;
         #[cfg(target_os = "linux")]
         self.check_directory()?;
-        // Check the synced archive after committing the staged record.
+        // The directory rename commits both files. Never replace an entry
+        // or run cleanup on an unindexed first installation.
+        let path = self.path().join("record.json");
+        #[cfg(target_os = "linux")]
+        let mut file = linux::create(self.directory.as_file(), "record.json")?;
+        #[cfg(not(target_os = "linux"))]
+        let mut file = fs::File::create_new(&path)?;
+        file.write_all(record)?;
+        file.sync_all()?;
+        #[cfg(target_os = "linux")]
+        let selection = same_file::Handle::from_file(file)?;
+        #[cfg(not(target_os = "linux"))]
+        drop(file);
+        super::sync_dir(self.path())?;
         release.verify(self.path()).map_err(io::Error::other)?;
+        let entries = fs::read_dir(self.path())?
+            .take(3)
+            .collect::<io::Result<Vec<_>>>()?;
+        if entries.len() != 2
+            || crate::app::read_bounded(&path, record.len()).map_err(io::Error::other)? != record
+        {
+            return Err(io::Error::other("unexpected first install contents"));
+        }
         #[cfg(target_os = "linux")]
         {
             self.check_directory()?;
-            let live = linux::archive_handle(self.directory.as_file(), &release.archive_name())?;
-            if self.archive.as_ref() != Some(&live) {
-                return Err(io::Error::other("staged archive changed"));
+            let dir = self.directory.as_file();
+            let live = linux::file_handle(dir, &release.archive_name())?;
+            if self.archive.as_ref() != Some(&live)
+                || selection != linux::file_handle(dir, "record.json")?
+            {
+                return Err(io::Error::other("staged selection changed"));
             }
         }
         rename_new(self.path(), destination)?;
@@ -191,7 +217,11 @@ mod linux {
     }
 
     pub(super) fn directory_handle(path: &Path) -> io::Result<same_file::Handle> {
-        same_file::Handle::from_file(open_dir(path)?)
+        let dir = open_dir(path)?;
+        if dir.metadata()?.mode() & 0o077 != 0 {
+            return Err(io::Error::other("staging directory is not private"));
+        }
+        same_file::Handle::from_file(dir)
     }
 
     fn open_file(parent: &File, name: &str, flags: OFlags) -> io::Result<File> {
@@ -203,10 +233,10 @@ mod linux {
         )?))
     }
 
-    pub(super) fn archive_handle(dir: &File, name: &str) -> io::Result<same_file::Handle> {
+    pub(super) fn file_handle(dir: &File, name: &str) -> io::Result<same_file::Handle> {
         let file = open_file(dir, name, OFlags::PATH)?;
         if !single_file(&file.metadata()?, dir.metadata()?.uid()) {
-            return Err(io::Error::other("invalid staged archive"));
+            return Err(io::Error::other("invalid staged file"));
         }
         same_file::Handle::from_file(file)
     }
@@ -226,7 +256,7 @@ mod linux {
         key.bytes().all(|b| b.is_ascii_hexdigit()).then_some(key)
     }
 
-    fn create(parent: &File, name: &str) -> io::Result<File> {
+    pub(super) fn create(parent: &File, name: &str) -> io::Result<File> {
         Ok(File::from(at::openat(
             parent,
             name,

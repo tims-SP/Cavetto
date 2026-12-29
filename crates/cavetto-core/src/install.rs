@@ -325,7 +325,7 @@ impl Record {
         Ok(())
     }
 
-    fn persist(&self, dir: &Path) -> io::Result<()> {
+    fn encode(&self) -> io::Result<Vec<u8>> {
         let mut json = serde_json::to_value(self)?;
         json["format"] = if self.latest.signed_app() { 2 } else { 1 }.into();
         json["checksum"] = digest(&serde_json::to_vec(self)?).into();
@@ -336,7 +336,11 @@ impl Record {
                 "installation record too large",
             ));
         }
-        publish(dir, &dir.join("record.json"), &bytes)
+        Ok(bytes)
+    }
+
+    fn persist(&self, dir: &Path) -> io::Result<()> {
+        publish(dir, &dir.join("record.json"), &self.encode()?)
     }
 
     fn commit(&mut self, dir: &Path, data_root: &Path) -> Result<(), String> {
@@ -729,11 +733,13 @@ impl InstallStore {
         record
             .installation
             .get_or_insert_with(|| Uuid::new_v4().to_string());
-        record.commit(&dir, &data_root).map_err(AppError::Store)?;
         if let Some(staging) = staging {
-            staging.move_to(&destination, &record.latest)?;
+            // A fresh stage has no stale release or pending record to clean up.
+            staging.move_to(&destination, &record.latest, &record.encode()?)?;
             sync_dir(&self.root)?;
             sync_dir(&self.spaces.system_root)?;
+        } else {
+            record.commit(&dir, &data_root).map_err(AppError::Store)?;
         }
         Ok(())
     }
@@ -1097,7 +1103,10 @@ mod tests {
         fs::create_dir(&destination)?;
         let before = same_file::Handle::from_path(&destination)?;
         assert_eq!(
-            stage.move_to(&destination, &release).unwrap_err().kind(),
+            stage
+                .move_to(&destination, &release, b"selection")
+                .unwrap_err()
+                .kind(),
             io::ErrorKind::AlreadyExists
         );
         assert_eq!(before, same_file::Handle::from_path(&destination)?);
@@ -1116,7 +1125,7 @@ mod tests {
             } else {
                 fs::write(&path, b"changed")?;
             }
-            assert!(stage.move_to(&destination, &release).is_err());
+            assert!(stage.move_to(&destination, &release, b"selection").is_err());
             assert!(!destination.exists());
         }
         #[cfg(target_os = "linux")]
@@ -1127,13 +1136,43 @@ mod tests {
             fs::write(&other, b"release")?;
             fs::set_permissions(&other, fs::metadata(&file)?.permissions())?;
             fs::rename(other, &file)?;
-            assert!(stage.move_to(&destination, &release).is_err());
+            assert!(stage.move_to(&destination, &release, b"selection").is_err());
             assert_eq!(fs::read(file)?, b"release");
             assert!(!destination.exists());
         }
         let (stage, release) = stage_release(system.path())?;
-        stage.move_to(&destination, &release)?;
+        stage.move_to(&destination, &release, b"selection")?;
         assert_eq!(fs::read(release.path(&destination))?, b"release");
+        assert_eq!(fs::read(destination.join("record.json"))?, b"selection");
+        Ok(())
+    }
+
+    #[test]
+    fn first_install_rejects_unexpected_entries_after_writing_the_archive() -> io::Result<()> {
+        let system = tempdir()?;
+        let destination = system.path().join("installed");
+        for name in ["record.json", ".pending", "release-9.bin", "other"] {
+            let (stage, release) = stage_release(system.path())?;
+            let path = stage.path().join(name);
+            fs::write(&path, b"unrelated")?;
+            assert!(stage.move_to(&destination, &release, b"selection").is_err());
+            assert!(!destination.exists());
+            #[cfg(target_os = "linux")]
+            assert_eq!(fs::read(path)?, b"unrelated");
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn first_install_rechecks_the_stage_mode_before_publishing() -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let system = tempdir()?;
+        let (stage, release) = stage_release(system.path())?;
+        let destination = system.path().join("installed");
+        fs::set_permissions(stage.path(), fs::Permissions::from_mode(0o755))?;
+        assert!(stage.move_to(&destination, &release, b"selection").is_err());
+        assert!(!destination.exists());
         Ok(())
     }
 
