@@ -103,9 +103,10 @@ export class TextDecoder {
       if (input !== undefined) bytes = decoderInput(input, exposed);
     } catch (error) {
       if (!(error instanceof TypeError)) throw error;
+      const arg = codec.encoding === "utf-8" ? "list" : "input";
       const message = exposed ?
         'The "input" argument must be an instance of ArrayBuffer or ArrayBufferView. Received ' + received(input) :
-        'The "input" argument must be an instance of SharedArrayBuffer, ArrayBuffer or ArrayBufferView.';
+        'The "'+arg+'" argument must be an instance of SharedArrayBuffer, ArrayBuffer or ArrayBufferView.';
       throw Object.assign(new TypeError(message), {code:"ERR_INVALID_ARG_TYPE"});
     }
     try { return codec.decode(bytes,{stream}); }
@@ -139,6 +140,11 @@ export class TextDecoderStream {
     const decoder = this.#decoder = new TextDecoder(label,options);
     this.#stream = new TransformStream({
       transform(chunk,controller) {
+        // A written undefined chunk is invalid. Only flush may omit input.
+        if (chunk === undefined) {
+          const message = 'The "chunk" argument must be of type string. Received undefined';
+          throw Object.assign(new TypeError(message), {code:"ERR_INVALID_ARG_TYPE"});
+        }
         const text = decoder.decode(chunk,{stream:true});
         if (text) controller.enqueue(text);
       },
