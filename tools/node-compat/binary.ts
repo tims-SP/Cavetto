@@ -89,12 +89,17 @@ export class Blob {
       throw Object.assign(new TypeError("The property 'options.endings' is invalid. Received " + inspect(mode)),
         {code:"ERR_INVALID_ARG_VALUE"});
     }
+    // Finish slicing before taking ownership. A later slice can observe
+    // an earlier result, or throw while its buffer is still attached.
+    const prepared = sources.map(part => typeof part === "string" || isBlob(part) ? part : slicePart(part));
     const segments: Segment[] = [];
-    for (const part of sources) {
+    for (const part of prepared) {
       if (isBlob(part)) {
         for (const segment of storage.get(part)!) segments.push(segment);
       } else {
-        const bytes = copyPart(part, mode === "native");
+        const bytes = typeof part === "string"
+          ? Buffer.from(mode === "native" ? part.replace(/\r\n|[\r\n]/g, nativeEOL) : part)
+          : takeBytes(part);
         segments.push({file:false,size:bytes.length,read:(offset,n)=>bytes.subarray(offset,offset+n)});
       }
     }
@@ -174,8 +179,7 @@ export class Blob {
 const sharedGrowable = typeof SharedArrayBuffer === "undefined" ? undefined :
   Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "growable")?.get;
 
-function copyPart(part: Exclude<Part, Blob>, native: boolean): Uint8Array {
-  if (typeof part === "string") return Buffer.from(native ? part.replace(/\r\n|[\r\n]/g, nativeEOL) : part);
+function slicePart(part: ArrayBufferLike | ArrayBufferView): Uint8Array {
   // Capture the range before looking up slice. Its getter may resize the
   // buffer, and the built-in slice can run a user-defined species constructor.
   const {buffer, byteOffset, byteLength} = ArrayBuffer.isView(part) ? part : new Uint8Array(part);
@@ -189,7 +193,16 @@ function copyPart(part: Exclude<Part, Blob>, native: boolean): Uint8Array {
       !new Uint8Array(buffer).length && !sharedGrowable?.call(buffer) && !sharedGrowable?.call(result)) {
     throw new TypeError("SharedArrayBuffer subclass returned this from species constructor");
   }
-  // A custom slice or species may retain the result.
+  return bytes;
+}
+
+const transfer = Reflect.get(ArrayBuffer.prototype, "transfer") as ((this: ArrayBuffer) => ArrayBuffer) | undefined;
+
+function takeBytes(bytes: Uint8Array): Uint8Array {
+  // An overridden slice can retain its output. Move the entire ordinary
+  // backing store as Node does, and snapshot shared or non-movable data.
+  const {buffer} = bytes;
+  if (transfer && types.isArrayBuffer(buffer)) return new Uint8Array(transfer.call(buffer));
   return bytes.slice();
 }
 

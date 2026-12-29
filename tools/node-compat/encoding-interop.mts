@@ -143,6 +143,24 @@ const script = String.raw`{
     const empty = new SharedArrayBuffer(0);
     Object.defineProperty(empty,"growable",{get() { throw new RangeError("shadow"); }});
     lines.push(attempt(() => new Blob([empty]).size));
+    // Returned buffers stay attached until every part has been sliced.
+    for (const fail of [true,false]) {
+      const owned = Uint8Array.of(65).buffer;
+      owned.slice = () => owned;
+      const other = Uint8Array.of(66).buffer;
+      other.slice = () => {
+        lines.push(owned.detached);
+        if (fail) throw new RangeError("later part");
+        return other;
+      };
+      try {
+        const copy = new Blob([owned,other],{type:{toString() {
+          lines.push(owned.detached,other.detached);
+          return "text/plain";
+        }}});
+        lines.push(await copy.text());
+      } catch (error) { lines.push(error.name,owned.detached,other.detached); }
+    }
     const order = [];
     function observed(key,value) {
       return {toString() { order.push(key); return value; }};
