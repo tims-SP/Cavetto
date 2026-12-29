@@ -3261,9 +3261,20 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     }
     let supported = [], epubs = [];
     try {
-      supported = await library.scanHome(BOOK_IMPORT_EXT, BOOK_LIMIT);
-      // Showing the filename never requires reading an EPUB value.
-      epubs = await epubCandidates();
+      const files = library.scanHome(BOOK_IMPORT_EXT, BOOK_LIMIT);
+      // A live view can enumerate names while checking ordinary import
+      // sizes. Join both reads and preserve the original failure priority.
+      // Recovery and checkpoint admission keep their ordered checks.
+      if (projections) {
+        const [sizes, names] = await Promise.allSettled([files, epubCandidates()]);
+        if (sizes.status === "rejected") throw sizes.reason;
+        supported = sizes.value;
+        if (names.status === "rejected") throw names.reason;
+        epubs = names.value;
+      } else {
+        supported = await files;
+        epubs = await epubCandidates();
+      }
     } catch (error) {
       // A denied Home candidate must not block an already validated private shelf.
       if (!["NotAllowedError", "SecurityError", "NotReadableError"].includes(error?.name)) throw error;
@@ -3305,7 +3316,13 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   async function bookStatePayload() {
     epubOffers = new Map();
     if (!unavailable.has(indexes.books)) {
-      const payload = await checkedBooks(books, shelfProjections);
+      // Home and the opaque view preference are independent reads. A
+      // transient settings failure must not hide a healthy publication.
+      const [listing, preferences] = await Promise.allSettled([
+        checkedBooks(books, shelfProjections), library.read("books.view.json", undefined, 4096),
+      ]);
+      if (listing.status === "rejected") throw listing.reason;
+      const payload = listing.value;
       if (payload) {
         const previousKeys = excerptKeys, nextKeys = [];
         const excerpts = await Promise.all(payload.excerpts.map(async (excerpt, index) => {
@@ -3328,9 +3345,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         // Each mailbox check serializes the entire message, even for a keystroke.
         const current = state.current;
         const starts = books.shelf.find(item => item.id === books.current)?.chapters?.map(pair => pair[0]);
-        // Re-read even after an interrupted publication or a transient read failure.
-        // Only the app interprets the opaque document.
-        const value = await library.read("books.view.json", undefined, 4096).catch(() => null);
+        const value = preferences.status === "fulfilled" ? preferences.value : null;
         const viewPreferences = value === undefined || typeof value === "string"
           ? {version:1, value:value ?? null} : undefined;
         let offers, epubVersions;
