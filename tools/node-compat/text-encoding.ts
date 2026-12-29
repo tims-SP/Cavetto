@@ -54,7 +54,7 @@ export class TextEncoder {
 
 function decoderInput(input: AllowSharedBufferSource, exposed: boolean): Uint8Array | undefined {
   if (!ArrayBuffer.isView(input)) return bufferBytes(input);
-  // Node 24 reopens views by their exposed range for streaming UTF-8.
+  // Node reopens views for its single-byte fast path and streaming UTF-8.
   // If the range is unreadable, keep the pending bytes until flush.
   if (exposed) {
     try { return new Uint8Array(input.buffer, input.byteOffset, input.byteLength); }
@@ -93,13 +93,17 @@ export class TextDecoder {
   decode(input?: AllowSharedBufferSource, options: TextDecodeOptions | null = {}) {
     const codec = TextDecoder.#get(this);
     optionsObject(options);
-    const stream = !!options?.stream;
+    // The Windows-1252 fast path (including ascii and latin1) validates
+    // the options object without reading stream, even on invalid input.
+    const windows = codec.encoding === "windows-1252";
+    const stream = !windows && !!options?.stream;
+    const exposed = windows || (stream && codec.encoding === "utf-8");
     let bytes: Uint8Array | undefined;
     try {
-      if (input !== undefined) bytes = decoderInput(input, stream && codec.encoding === "utf-8");
+      if (input !== undefined) bytes = decoderInput(input, exposed);
     } catch (error) {
       if (!(error instanceof TypeError)) throw error;
-      const message = stream ?
+      const message = exposed ?
         'The "input" argument must be an instance of ArrayBuffer or ArrayBufferView. Received ' + received(input) :
         'The "input" argument must be an instance of SharedArrayBuffer, ArrayBuffer or ArrayBufferView.';
       throw Object.assign(new TypeError(message), {code:"ERR_INVALID_ARG_TYPE"});

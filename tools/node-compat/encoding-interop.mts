@@ -99,6 +99,13 @@ const script = String.raw`{
     const decodedRange = new TextDecoder().decode(new Slice(body,1,3));
     const streamedRange = await convert(new TextDecoderStream(),[new Slice(body,1,1),new Block(body,2,2)]);
     class Prefix extends Uint8Array { get byteLength() { return 1; } }
+    const singleByte = ["windows-1252","ascii","latin1"].map(label=>{
+      const decoder = new TextDecoder(label);
+      const options = {get stream() { throw Error("unexpected stream read"); }};
+      const bytes = Uint8Array.of(0x58,0x80,0x41,0x59).buffer;
+      return [decoder.encoding,decoder.decode(new Prefix(bytes,1,2),options),
+        decoder.decode(new Block(bytes,1,2),{stream:true}),decoder.decode(new DataView(bytes,1,2))];
+    });
     const continuedRange = await convert(new TextDecoderStream(),[
       new Prefix(body,1,3),new Block(body,1,1),new DataView(body,2,2),
     ]);
@@ -107,7 +114,7 @@ const script = String.raw`{
     ]);
     const alias = Buffer.prototype.writeBigUint64LE===Buffer.prototype.writeBigUInt64LE;
     report({status:"PASS",codecs,state,descriptors,file:[file.name,file.lastModified,file.type,await file.text()],
-      lines,encoded,decoded,transfer,detachedText,decodedRange,streamedRange,continuedRange,alias});
+      lines,encoded,decoded,transfer,detachedText,decodedRange,singleByte,streamedRange,continuedRange,alias});
   })().catch(e=>report({status:"FAIL",error:String(e),stack:e.stack}));
 }`;
 type Packet = {status:string, codecs:Record<string,unknown>};
