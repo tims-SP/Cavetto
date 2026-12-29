@@ -50,7 +50,7 @@ def check_folder(folder,p):
 def prepare_one(p,repo,key,paths,*,out=None):
     """Caller holds the source lock. Preserve the first attempt even if retry fails."""
     folder=I/'plans'/label(key)
-    if complete(folder,p):return
+    if complete(folder,p):return 'reused'
     if folder.exists() or folder.is_symlink():
         check_folder(folder,p)
         old=I/'logs'/'preflight-retries'/key
@@ -66,6 +66,7 @@ def prepare_one(p,repo,key,paths,*,out=None):
     if rc:
         raise sp.CalledProcessError(rc,cmd)
     if not complete(folder,p):raise Halt('unfinished preflight')
+    return 'generated'
 
 def prepare_focus(source,revision,base,worker,paths):
     """Only restore a registered read-only checkout when its preparation is incomplete."""

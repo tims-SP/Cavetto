@@ -598,7 +598,7 @@ CALLERS = {'list': (*SOURCES,)}
     def prepare_registration(self):
         from ledger import snapshot
         (self.root / 'locks').mkdir(exist_ok=True)
-        for module in ('station', 'assessment_gate'):
+        for module in ('station', 'assessment_gate', 'prepare_ahead'):
             self.enterContext(patch(module+'.I', self.root))
         self.enterContext(patch('station.Registry', return_value=self.registry))
         self.enterContext(patch('station.snapshot', lambda db=self.db: snapshot(db)))
@@ -639,18 +639,31 @@ CALLERS = {'list': (*SOURCES,)}
                 cli.main(['queue','early','--develop','--prepare-master'])
             self.assertEqual(check.call_count, 1)
         batch = self.registry.load('early')
+        from prepare_ahead import single_development
+        self.assertEqual(single_development(self.registry, ['series']), 'series')
+        self.assertIsNone(single_development(self.registry, ['early']))
         with patch('matrix.run_logged', return_value=1) as fail, patch.object(dev, 'Flow') as build:
             with self.assertRaises(subprocess.CalledProcessError):
                 dev.Development(batch, self.registry)
             self.assertEqual(fail.call_args.args[0][1], 'early-worker')
             build.assert_not_called()
+        def reports():
+            with redirect_stderr(StringIO()) as log:
+                dev.Development(batch, self.registry)
+            seats = json.loads(log.getvalue().removeprefix('development preflight '))['seats']
+            self.assertEqual(set(seats), {'master', 'worker'})
+            self.assertTrue(all(row['seconds'] >= 0 for row in seats.values()))
+            return [seats[k]['report'] for k in ('master', 'worker')]
+
         with patch('matrix.run_logged', side_effect=self.record_check) as check:
-            dev.Development(batch, self.registry)
+            self.assertEqual(reports(), ['reused', 'generated'])
+            self.assertEqual(reports(), ['reused', 'reused'])
             self.assertEqual([c.args[0][1] for c in check.call_args_list], ['early-worker'])
             for i, text in enumerate(('wrong-path', 'early-worker'), 1):
                 marker = self.root/'plans/early-master/scope'
                 marker.write_bytes(marker.read_bytes().replace(b'app/list.ts' if i==1 else b'early-master', text.encode()))
-                dev.Development(batch, self.registry)
+                self.assertIsNone(single_development(self.registry, ['early']))
+                self.assertEqual(reports(), ['generated', 'reused'])
                 self.assertEqual(check.call_args.args[0][1], 'early-master')
                 saved = self.root/'logs/preflight-retries/early-master'/str(i)/'scope'
                 self.assertIn(text.encode(), saved.read_bytes())

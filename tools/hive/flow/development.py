@@ -395,14 +395,17 @@ class Development:
         base = architecture_base(p.revision, p.base)
         before = time.monotonic()
         state = 'failed'
+        seats = None
         try:
-            preflight(p.name, N, p.revision, base, paths, paired=paired)
+            seats = preflight(p.name, N, p.revision, base, paths, paired=paired)
             state = 'returned'
         finally:
             # Observe only the call, including any wait for the other report.
             # A diagnostic must not mask a failed preflight or imply approval.
             note = dict(mode='serial' if paired is None else 'parallel', state=state,
                         seconds=round(time.monotonic() - before, 6), blocked_by=blocked)
+            if isinstance(seats, dict):
+                note['seats'] = seats
             stream = sys.stderr
             if stream is not None:
                 try:

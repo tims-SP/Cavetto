@@ -1,6 +1,6 @@
 """Warm only immutable master/worker plans, never production evidence or model work."""
 import sqlite3,time
-from graph import Halt,LIMIT
+from graph import Halt,I,LIMIT
 from ledger import snapshot
 from workshop import exclusive
 
@@ -13,6 +13,10 @@ def single_development(registry, requested):
     except (Halt, KeyError, ValueError, TypeError, sqlite3.Error):
         return  # Ordinary checkout still diagnoses invalid registrations.
     if plan.mode == 'develop' and not plan.after:
+        # An existing seat is a scheduling hint only. The loader still verifies
+        # both reports under the source lock and rebuilds any invalid output.
+        if any((I/'plans'/(plan.name+'-'+seat)/'scope').is_file() for seat in ('master', 'worker')):
+            return
         return plan.name
 
 

@@ -13,6 +13,7 @@ from delivery import verify
 from pathlib import Path
 import re,json,subprocess as sp
 from types import SimpleNamespace
+from time import monotonic
 
 def policy():
     import investigate
@@ -97,20 +98,20 @@ def preflight(name,repo,revision,base,paths,*,paired=None,master_only=False):
         prepare_one(target, repo, name+'-master', inputs, out=2)
         return
     def check(kind):
-        prepare_one(target, repo, name+'-'+kind, inputs)
+        start = monotonic()
+        report = prepare_one(target, repo, name+'-'+kind, inputs)
+        return dict(report=report, seconds=round(monotonic()-start, 6))
     if paired is None:
-        check('master')
-        check('worker')
-        return
+        return dict(master=check('master'), worker=check('worker'))
     # Station reserved both preparation threads for this checkout. Keep the
     # caller's source lock until both independent reports have stopped writing.
     from concurrent.futures import wait
     worker=paired.submit(check,'worker')
     try:
-        check('master')
+        master = check('master')
     finally:
         wait((worker,))
-    worker.result()
+    return dict(master=master, worker=worker.result())
 
 class Assessment:
     def __init__(self,p,reg):

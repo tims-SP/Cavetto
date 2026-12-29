@@ -508,8 +508,9 @@ class PairedPreflight(unittest.TestCase):
             if key==error:
                 raise Halt(key)
             completed.append(key)
+            return 'reused' if key.endswith('-master') else 'generated'
         def run(pool):
-            preflight('large',self.root,'e'*40,'a'*40,{'b','a'},paired=pool)
+            return preflight('large',self.root,'e'*40,'a'*40,{'b','a'},paired=pool)
         with patch('field_intake.git',side_effect=['e'*40,'']), \
                 patch('assessment_gate.prepare_one',side_effect=check), ThreadPoolExecutor(max_workers=2) as pool:
             job = pool.submit(run,pool)
@@ -517,7 +518,10 @@ class PairedPreflight(unittest.TestCase):
                 with self.assertRaisesRegex(Halt,error):
                     job.result(timeout=6)
             else:
-                job.result(timeout=6)
+                receipts = job.result(timeout=6)
+                self.assertEqual(receipts['master']['report'], 'reused')
+                self.assertEqual(receipts['worker']['report'], 'generated')
+                self.assertTrue(all(item['seconds'] >= 0 for item in receipts.values()))
             self.assertCountEqual(completed,[n for n in ('large-master','large-worker') if n!=error])
         self.assertCountEqual(calls, [('e'*40,'a'*40,name,['a','b','docs/product/catalog.json'])
                                      for name in ('large-master','large-worker')])
