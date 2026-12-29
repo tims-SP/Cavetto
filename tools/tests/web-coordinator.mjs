@@ -493,10 +493,11 @@ export function coordinatorTests() {
     page.fire("pagehide");
   });
 
-  for (const fault of ["messageerror", "unsolicited reply"]) {
+  for (const fault of ["messageerror", "unsolicited reply", "malformed terminal error"]) {
     test("an idle Worker retires on " + fault + " before accepting another input", async () => {
       const {page, host, worker, output, size} = await preview();
       if (fault === "messageerror") worker.dispatchEvent(new Event("messageerror"));
+      else if (fault === "malformed terminal error") worker.onmessage({data:{error:{toString:0}}});
       else worker.onmessage({data:{batches:[[]], revision:5}});
       assert.equal(page.count("stop-vm"), 1);
       assert.equal(host.mailboxUsage.reservedBytes, 0);
@@ -512,6 +513,24 @@ export function coordinatorTests() {
       assert.equal(page.count("stop-vm"), 1);
     });
   }
+
+  test("malformed Worker errors settle the turn and release the mailbox for reload", async () => {
+    for (const field of [{dev_error:{toString:0}}, {error:{toString:0}}, {error:""}, {dev_error:false}]) {
+      const {page, host, worker, output} = await preview();
+      host.postMessage({type:"eval_source", id:1});
+      await setImmediate();
+      await worker.onmessage({data:{batches:[], ...field}});
+      await setImmediate();
+      assert.deepEqual(output.map(d => [d.id, d.ok]), [[1,false]]);
+      assert.match(output[0].error, /Invalid SpiderMonkey Worker response/);
+      assert.equal(page.count("stop-vm"), 1);
+      assert.equal(host.mailboxUsage.reservedBytes, 0);
+      host.postMessage({type:"hot_reload", id:2, candidate:{}});
+      await setImmediate();
+      assert.equal(output.at(-1).ok, true);
+      assert.ok(host.mailboxUsage.reservedBytes > 0);
+    }
+  });
 
   test("an empty development exception fails the command but an empty result still succeeds", async () => {
     const run = await workerRecords();

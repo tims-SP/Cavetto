@@ -218,14 +218,16 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
       return {status:"error", error:String(error)};
     }
   }
-  const fail = message => close(new Error(message));
-  const invalidResponse = () => fail("Invalid SpiderMonkey Worker response");
+  // Untrusted error fields must never throw during string conversion and
+  // strand the current turn after its timer has been cleared.
+  const fail = message => close(new Error(
+    typeof message === "string" && message ? message : "Invalid SpiderMonkey Worker response"));
+  const invalidResponse = () => fail();
   function afterTurn({data}) {
     // After the reply the command must block on stdin. Only a terminal
     // error is expected here, and any other message also retires the VM.
     if (worker?.onmessage !== afterTurn) return;
-    if (data?.error) fail(data.error);
-    else invalidResponse();
+    fail(data?.error);
   }
   function turn(send, timeout, expiresAt) {
     if (lifetime.signal.aborted) return Promise.reject(Error("Application Worker stopped. Reload the preview."));
@@ -252,7 +254,9 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
       lifetime.signal.addEventListener("abort", stopped, {once:true});
       async function receive({data}) {
         if (!current()) return;
-        if (!data) return invalidResponse();
+        if (!data || typeof data !== "object" || Array.isArray(data)) return invalidResponse();
+        if ("error" in data) return fail(data.error);
+        if ("dev_error" in data && typeof data.dev_error !== "string") return invalidResponse();
         if (data.capability) {
           // The same Worker thread is blocked in WASI stdin. Only a complete
           // reply wakes it. Leave the original turn deadline in force.
@@ -266,7 +270,6 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
           }
           return;
         }
-        if (data.error) return fail(data.error);
         // SpiderMonkey stringifies thrown values. Even throw "" is a failed turn.
         const devError = data.dev_error === "" ? "SpiderMonkey development command failed" : data.dev_error;
         if (!devError && (!Array.isArray(data.batches) || !data.batches.every(Array.isArray))) {
