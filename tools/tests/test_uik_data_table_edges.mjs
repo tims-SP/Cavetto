@@ -36,6 +36,19 @@ function fixture() {
   return {ctx,get,nodes,text,drain,update,dispatch,click,numericId,warnings};
 }
 
+test('headers and selectable rows allocate the same space to their columns', () => {
+  const f = fixture();
+  const heading = f.get('edges').children[0];
+  const row = f.get('edges-row-next');
+  assert.equal(row.name, 'button');
+  assert.deepEqual(heading.attrs.padding, [6, row.attrs.padding, 6, row.attrs.padding]);
+  assert.equal(heading.attrs.gap, row.attrs.gap);
+  for (const band of [heading, row]) {
+    assert.deepEqual(band.children.map(cell => cell.attrs.flex), [1]);
+  }
+  assert.deepEqual(f.warnings, []);
+});
+
 test('same-key cloned replacement updates text and callback row without taking controlled selection', () => {
   const f=fixture();
   const before=f.numericId('edges-row-next');

@@ -185,7 +185,7 @@ export function DataTable(props: DataTableProps) {
   const keys = createMemo(() => Array.from(records().keys()));
   return (
     <column id={props.id} role="grid" gap={4}>
-      <row background={palette().secondary} color={palette().secondaryForeground} padding={6} gap={8}>
+      <row background={palette().secondary} color={palette().secondaryForeground} padding={[6, 4, 6, 4]} gap={8}>
         <For each={props.columns ?? []}>
           {column => <panel flex={1}><Show when={column.sortable === false ? undefined : props.onSort} keyed
             fallback={<label flex={1} fontWeight="bold">{column.header}</label>}>
@@ -220,7 +220,7 @@ export function DataTable(props: DataTableProps) {
                     const record = current(event);
                     if (record) select(record.key, record.row);
                   }}>
-                  <row gap={8}><Cells/></row>
+                  <Cells/>
                 </button>;
               }}
             </Show></panel>;
