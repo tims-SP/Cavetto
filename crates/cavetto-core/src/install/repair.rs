@@ -34,9 +34,14 @@ impl InstallStore {
         key: &[u8],
     ) -> Result<AppRepair> {
         validate_app(&info.id).map_err(AppError::Store)?;
-        let dir = self.root.join(digest(info.id.as_bytes()));
+        let dir = self.inventory_root()?.join(digest(info.id.as_bytes()));
         if self.spaces.legacy_inline_installs || !self.blocked.contains_key(&dir) {
             return Err(AppError::Invalid("no damaged signed selection to repair"));
+        }
+        if !super::private_dir(&dir)? {
+            return Err(AppError::Invalid(
+                "original installation directory required",
+            ));
         }
         let data = self.data_root_for_app(&info.id).map_err(AppError::Store)?;
         let metadata = dir.join("record.json");

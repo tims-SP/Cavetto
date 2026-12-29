@@ -654,6 +654,23 @@ fn missing_bytes_are_repairable_but_missing_authority_is_not() {
     fs::remove_file(&path).unwrap();
     assert!(open().review_app_repair(&bytes, &p.public).is_err());
     drop(app);
+    #[cfg(unix)]
+    {
+        let core = open();
+        assert!(core.review_app_repair(&bytes, &p.public).is_ok());
+        let original = dir.with_extension("backup");
+        fs::rename(&dir, &original).unwrap();
+        std::os::unix::fs::symlink(&original, &dir).unwrap();
+        assert!(core.review_app_repair(&bytes, &p.public).is_err());
+        fs::remove_file(&dir).unwrap();
+        fs::rename(&original, &dir).unwrap();
+        let lock = dir.parent().unwrap().join("store.lock");
+        let saved_lock = lock.with_extension("held");
+        fs::rename(&lock, &saved_lock).unwrap();
+        assert!(core.review_app_repair(&bytes, &p.public).is_err());
+        fs::rename(saved_lock, lock).unwrap();
+        assert!(core.review_app_repair(&bytes, &p.public).is_ok());
+    }
     let original = open().review_app_repair(&bytes, &p.public).unwrap();
     let record = dir.join("record.json");
     let old = fs::read(&record).unwrap();

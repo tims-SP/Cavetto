@@ -85,7 +85,7 @@ impl InstallReview {
 impl InstallStore {
     // Opening the store creates both entries before it can return a Core.
     // A disconnected profile must not authorize a first installation.
-    fn inventory_root(&self) -> io::Result<&Path> {
+    pub(super) fn inventory_root(&self) -> io::Result<&Path> {
         if !private_dir(&self.root)? || !self.root.join("store.lock").symlink_metadata()?.is_file()
         {
             return Err(invalid("installation store unavailable".into()));
