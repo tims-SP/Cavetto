@@ -63,6 +63,7 @@ pub(super) fn failure(root: &Path, id: &str, attempted: u64) -> Failure {
 
 fn content(scene: &Scene, node: &SceneNode) -> bool {
     let attr = |key: &str| node.attrs.get(key).and_then(|v| v.as_str());
+    let text = || attr("text").map(std::borrow::Cow::Borrowed);
     let nonempty = |key: &str| attr(key).is_some_and(|s| !s.trim().is_empty());
     let category = NodeCategory::from_node(&node.kind, &node.name);
     match category {
@@ -71,13 +72,14 @@ fn content(scene: &Scene, node: &SceneNode) -> bool {
         NodeCategory::Text | NodeCategory::Button if !node.children.is_empty() => scene
             .plain_text_children(node.id)
             .is_some_and(|s| !s.trim().is_empty()),
-        NodeCategory::Text => !attr("text")
-            .or_else(|| attr("label"))
-            .unwrap_or(&node.data)
+        NodeCategory::Text => !text()
+            .or_else(|| node.label_text())
+            .unwrap_or_else(|| node.data.as_str().into())
             .trim()
             .is_empty(),
-        NodeCategory::Button => attr("label")
-            .or_else(|| attr("text"))
+        NodeCategory::Button => node
+            .label_text()
+            .or_else(text)
             .is_some_and(|s| !s.trim().is_empty()),
         NodeCategory::Image => nonempty("src") || nonempty("alt"),
         NodeCategory::Input | NodeCategory::Textarea => {
@@ -297,18 +299,27 @@ mod tests {
     fn trial_uses_the_text_run_painted_for_the_owner() {
         let now = Instant::now();
         for (name, label, text, child, expected) in [
-            ("label", "Fallback", " ", None, false),
-            ("button", " ", "Fallback", None, false),
-            ("label", "Fallback", "Unused", Some(" "), false),
-            ("button", "Fallback", "Unused", Some(" "), false),
-            ("label", "", "", Some("Journal"), true),
-            ("button", "", "", Some("Open"), true),
+            ("label", json!("Fallback"), Some(" "), None, false),
+            ("button", json!(" "), Some("Fallback"), None, false),
+            ("label", json!("Fallback"), Some("Unused"), Some(" "), false),
+            (
+                "button",
+                json!("Fallback"),
+                Some("Unused"),
+                Some(" "),
+                false,
+            ),
+            ("label", json!(""), Some(""), Some("Journal"), true),
+            ("button", json!(""), Some(""), Some("Open"), true),
+            ("label", json!(0), None, None, true),
+            ("label", json!(0), Some(" "), None, false),
+            ("button", json!(0), Some(" "), None, true),
         ] {
             let mut state = frame(now, name);
-            let mut changes = vec![
-                json!(["attr", 2, "label", label]),
-                json!(["attr", 2, "text", text]),
-            ];
+            let mut changes = vec![json!(["attr", 2, "label", label])];
+            if let Some(value) = text {
+                changes.push(json!(["attr", 2, "text", value]));
+            }
             if let Some(value) = child {
                 changes.extend([
                     json!(["create", 3, "text", "", value]),
