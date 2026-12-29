@@ -101,7 +101,14 @@ def recorded_calls(usage,start,stop,*,scopes=None):
 def timing(usage,start=0,*,model=None):
     return call_stats(recorded_calls(usage,start,math.inf),model)
 
-def call_stats(calls,model=None,*,codex_only=False):
+def duration_stats(intervals):
+    """Nearest-rank percentiles on the same recorded durations as the total."""
+    ordered = sorted(intervals)
+    def pct(q):
+        return round(ordered[math.ceil(len(ordered)*q)-1],1) if ordered else 0
+    return dict(p50=pct(.5),p95=pct(.95),longest=pct(1))
+
+def call_stats(calls,model=None,*,codex_only=False,observe=None):
     ev=[]; intervals=[];slots=set()
     outcomes=Counter()
     usage=Counter()
@@ -117,15 +124,14 @@ def call_stats(calls,model=None,*,codex_only=False):
         if end<begin+.20:continue
         ev.extend([(begin,1),(end,-1)])
         intervals.append(end-begin)
+        if observe is not None:observe((begin,end-begin))
         outcomes[outcome]+=1
         slots.add(slot)
     peak=active=0
     for t,d in sorted(ev):
         active+=d;peak=max(peak,active)
-    intervals.sort()
-    def pct(q):return round(intervals[max(0,math.ceil(len(intervals)*q)-1)],1) if intervals else 0
     if measured:usage['total_tokens']=usage['input_tokens']+usage['output_tokens']
-    return dict(peak=peak,calls=len(intervals),p50=pct(.5),p95=pct(.95),longest=pct(1),slots=len(slots),outcomes=dict(outcomes),
+    return dict(peak=peak,calls=len(intervals),**duration_stats(intervals),slots=len(slots),outcomes=dict(outcomes),
                 codex_tokens=dict(measured=measured,missing=missing,totals=dict(usage) if measured else None))
 
 # Classify the registered job, never a model label, task name or suggested action.

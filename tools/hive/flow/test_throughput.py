@@ -170,6 +170,69 @@ class ThroughputTest(unittest.TestCase):
         with patch('throughput.recorded_calls', side_effect=PermissionError(PRIVATE)):
             self.assertEqual(self.read()['codex_tokens'], none)
 
+    def test_single_implementation_compares_timed_codex_calls_in_start_order(self):
+        cli.Registry(self.db).put(cli.Plan('work', REV, 'develop', base=OTHER, topics=['M4-UX'], contract='c'*64))
+        self.group('work', 'develop')
+        call = dict(provider='Codex CLI', slot=0, model=PRIVATE, outcome='json', flow_scope=identity([REV, 'work']))
+        rows = [dict(call, begin=a, end=b, slot=i) for i, (a, b) in enumerate(
+            [(6, 17.7), (5, 9), (5, 7), (4, 12.9), (3, 3.2), (2, 12)])]
+        rows[0]['outcome'] = 'error'
+        rows[2]['outcome'] = PRIVATE
+        early = dict(call, begin=0, end=80)
+        rows.extend([dict(early, provider='OpenCode'), dict(early, outcome='deferred'),
+                     dict(early, flow_scope=identity([OTHER, 'work'])), dict(early, slot=False),
+                     dict(early, end=.1, tokens=dict(input_tokens=5, cached_input_tokens=1, output_tokens=2))])
+        path = self.db.parent / 'usage.jsonl'
+        path.write_text('\n'.join(map(json.dumps, rows)))
+        with patch.object(throughput, 'LIMIT', 4), \
+                patch.object(throughput, 'recorded_calls', wraps=throughput.recorded_calls) as receipts:
+            result = self.read()
+            receipts.assert_called_once()
+        calls = result['codex_calls']
+        self.assertEqual(calls['by_start_order'], dict(
+            first=dict(count=4, p50_seconds=4, p95_seconds=10, longest_seconds=10),
+            later=dict(count=2, p50_seconds=2, p95_seconds=11.7, longest_seconds=11.7)))
+        self.assertEqual((calls['count'], calls['peak'], calls['p50_seconds']), (6, 5, 4))
+        self.assertEqual(result['codex_tokens'], dict(measured=1, missing=6, totals=dict(
+            input_tokens=5, cached_input_tokens=1, output_tokens=2, total_tokens=7)))
+        rendered = throughput.render(result)
+        self.assertIn('按调用开始时间排序，含重试', rendered)
+        self.assertIn('后续 2 次 · P50 2.0 秒 · P95 11.7 秒', rendered)
+        self.assertNotIn(PRIVATE, rendered)
+
+        read = throughput.recorded_calls
+        def interrupted(*args, **kwargs):
+            yield from read(*args, **kwargs)
+            raise PermissionError(PRIVATE)
+        with patch.object(throughput, 'LIMIT', 4), patch.object(throughput, 'recorded_calls', interrupted):
+            partial = self.read()
+        self.assertIsNone(partial['codex_calls'])
+        self.assertEqual(partial['codex_tokens'], dict(measured=0, missing=0, totals=None))
+
+    def test_start_order_requires_one_registered_implementation_above_the_base(self):
+        registry = cli.Registry(self.db)
+        for name, mode in [('work', 'develop'), ('proposal', 'proposals')]:
+            registry.put(cli.Plan(name, REV, mode, base=OTHER, topics=['M4-UX'], contract='c'*64,
+                                  observation='source' if mode == 'proposals' else ''))
+            self.group(name, 'develop')
+        unregistered = self.group('other', 'develop')
+        Flow(self.db, 'empty', REV, OTHER, {'develop': Action(None)}, window=self.window)
+        call = dict(provider='Codex CLI', slot=0, outcome='json', begin=1, end=2)
+        path = self.db.parent / 'usage.jsonl'
+        rows = [dict(call, flow_scope=identity([REV, name])) for name in ('work', 'proposal', 'other')
+                for _ in range(throughput.LIMIT)]
+        path.write_text('\n'.join(map(json.dumps, rows)))
+        self.assertNotIn('by_start_order', self.read('work')['codex_calls'])
+        path.write_text('\n'.join(map(json.dumps, rows + rows)))
+        self.assertIn('by_start_order', self.read('work', 'work')['codex_calls'])
+        for runs in ((), ('work', 'other'), ('work', 'empty'), ('proposal',), ('other',)):
+            with self.subTest(runs=runs):
+                self.assertNotIn('by_start_order', self.read(*runs)['codex_calls'])
+        with unregistered.transaction() as c:
+            c.execute("UPDATE flow_plan SET stamp='changed' WHERE name='work'")
+        self.assertEqual(self.read('work')['codex_calls'], dict(count=2*throughput.LIMIT, peak=2*throughput.LIMIT,
+            p50_seconds=1, p95_seconds=1, longest_seconds=1))
+
     def test_identical_roles_split_by_actual_claim_and_share_one_window(self):
         model = self.group(PRIVATE, 'review', 'review')
         local = Flow(self.db, 'local', REV, OTHER, {'review': Action(lambda _: Result({}))}, window=self.window)

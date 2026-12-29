@@ -2,12 +2,13 @@
 from collections import Counter, defaultdict
 import json
 import re
+import sqlite3
 import time
 
 from agents import N, git
 from capacity import ADAPTIVE_MAX
 from graph import Halt, identity, label
-from ledger import (LIMIT, LEASE_ROLES, call_stats, lease_activity, lease_history, lease_state,
+from ledger import (LIMIT, LEASE_ROLES, call_stats, duration_stats, lease_activity, lease_history, lease_state,
                     recorded_calls, snapshot, valid_time)
 
 STATES = dict(ready='待领', running='运行', expired='过期', unconfirmed='期限不明',
@@ -190,6 +191,25 @@ def field(rows):
     return counts, checks
 
 
+def single_development(conn, revision, groups):
+    # A proposals batch can also contain only develop nodes before its reviews start.
+    from station import Registry
+    name, rows = next(iter(groups.items()))
+    if any(role != 'develop' for role, _ in rows):
+        return False
+    try:
+        plan = Registry.registered(conn, name)
+    except (sqlite3.Error, ValueError, TypeError, RecursionError):
+        return False  # Missing or invalid registration must not affect existing totals.
+    return plan.mode == 'develop' and plan.revision == revision
+
+
+def duration_summary(timings):
+    stats = duration_stats(duration for _, duration in timings)
+    return dict(count=len(timings), p50_seconds=stats['p50'],
+                p95_seconds=stats['p95'], longest_seconds=stats['longest'])
+
+
 def report(db, revision=None, *, runs=()):
     if revision is None:
         revision = git(N, 'rev-parse', 'HEAD')
@@ -216,7 +236,7 @@ def report(db, revision=None, *, runs=()):
     with snapshot(db, detached=True) as conn:
         data['queue'] = 'empty'
         tables = {name for name, in conn.execute("""SELECT name FROM sqlite_master WHERE type='table'
-                                                    AND name IN ('flow_run','flow_lease_kind')""")}
+                                                    AND name IN ('flow_run','flow_lease_kind','flow_plan')""")}
         if 'flow_run' not in tables:
             if runs:
                 raise Halt(UNKNOWN)
@@ -255,6 +275,8 @@ def report(db, revision=None, *, runs=()):
                 opinions[role] += 1
         if not groups:
             return data
+        compare_starts = (len(groups) == 1 and len(runs) <= 1 and 'flow_plan' in tables
+                          and single_development(conn, revision, groups))
         roles, remote, expired = lease_activity(scope, now)
         active = sum(roles.values())
         window = LeaseWindow()
@@ -270,7 +292,8 @@ def report(db, revision=None, *, runs=()):
     scopes = {identity([revision, name]) for name in groups}
     try:
         calls = recorded_calls(db.parent / 'usage.jsonl', 0, now, scopes=scopes)
-        stats = call_stats(calls, codex_only=True)
+        timings = []
+        stats = call_stats(calls, codex_only=True, observe=timings.append if compare_starts else None)
         data['codex_tokens'] = stats['codex_tokens']
         if stats['calls']:
             # Share only aggregate timing. Outcome strings, task names and
@@ -278,6 +301,10 @@ def report(db, revision=None, *, runs=()):
             data['codex_calls'] = dict(count=stats['calls'], peak=stats['peak'],
                                        p50_seconds=stats['p50'], p95_seconds=stats['p95'],
                                        longest_seconds=stats['longest'])
+            if len(timings) == stats['calls'] > LIMIT:
+                timings.sort(key=lambda item: item[0])  # Stable receipt order for equal starts.
+                data['codex_calls']['by_start_order'] = dict(
+                    first=duration_summary(timings[:LIMIT]), later=duration_summary(timings[LIMIT:]))
     except OSError:
         pass  # Optional receipts may be unavailable. Never report an unreadable partial sum.
     data.update(queue='observed', groups=len(groups), nodes=sum(states.values()))
@@ -365,6 +392,12 @@ def render(data):
         lines.append(f"{scope}可归属的 Codex 调用（至少 0.2 秒）共 {calls['count']} 次，峰值并发 {calls['peak']}"
                      f" · P50 {calls['p50_seconds']:.1f} 秒 · P95 {calls['p95_seconds']:.1f} 秒"
                      f" · 最长 {calls['longest_seconds']:.1f} 秒")
+        order = calls.get('by_start_order')
+        if order:
+            lines.append("按调用开始时间排序，含重试，同刻沿用记录顺序。分组无法推断并发、席位或重试原因。")
+            for label, part in (('前', order['first']), ('后续', order['later'])):
+                lines.append(f"{label} {part['count']} 次 · P50 {part['p50_seconds']:.1f} 秒"
+                             f" · P95 {part['p95_seconds']:.1f} 秒 · 最长 {part['longest_seconds']:.1f} 秒")
     usage = data.get('codex_tokens')
     if usage:
         totals = usage['totals']
