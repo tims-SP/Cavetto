@@ -327,7 +327,6 @@ start<FileState>({ files: [] }, (state, request) => {
           <column id="file-preview" gap={8} minWidth={0}>
             <Heading level={3}>Read-only preview</Heading>
             <label id="file-preview-path" selectable>{preview.file}</label>
-            <label id="file-preview-text" selectable width="full">{preview.text}</label>
             <row gap={8} flexWrap={true}>
               <Show when={state().fileSharing?.selection} keyed>{id => (
                 <Action id={`files-share-board-${id}`} onClick={() => {
@@ -344,6 +343,7 @@ start<FileState>({ files: [] }, (state, request) => {
               )}</Show>
               <Action id="file-preview-close" quiet onClick={() => request("close_home_preview")}>Close preview</Action>
             </row>
+            <label id="file-preview-text" selectable width="full">{preview.text}</label>
           </column>
         )}</Show>
       </>
