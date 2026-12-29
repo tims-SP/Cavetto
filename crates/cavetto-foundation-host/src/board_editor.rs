@@ -78,11 +78,10 @@ impl Document {
 impl Workspace {
     fn selected_edit_index(&self) -> Option<usize> {
         let selected = self.board_view.as_ref()?.get("selected")?;
-        if selected["kind"] != "article" || selected["canRead"] != true || self.board.unavailable() {
-            return None;
-        }
         let id = selected["id"].as_str()?;
-        if !self.board.as_slice().iter().any(|entry| entry == id) {
+        if selected["kind"] != "article" || selected["canRead"] != true
+            || !self.board.as_slice().iter().any(|entry| entry == id)
+        {
             return None;
         }
         reading::article_index(&self.articles, id)
@@ -187,7 +186,7 @@ impl Workspace {
                 doc.session == session && request == doc.last_request + 1 && request <= MAX_REQUEST
             }).ok_or(provider_storage::DENIED)?;
             document.last_request = request;
-            let status = if revision != document.revision() || document.result.is_some_and(|(_, status)| status == "conflict") {
+            let status = if revision != document.revision() || matches!(document.result, Some((_, "conflict"))) {
                 "conflict"
             } else if text.len() > TEXT_LIMIT {
                 "failed"
@@ -215,7 +214,7 @@ impl Workspace {
             return false;
         }
         document.last_request = request;
-        let status = if document.result.is_some_and(|(_, status)| status == "conflict") {
+        let status = if matches!(document.result, Some((_, "conflict"))) {
             "conflict"
         } else {
             "failed"
