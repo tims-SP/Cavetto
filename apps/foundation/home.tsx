@@ -1,5 +1,5 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, flush, For, Show } from "solid-js";
 import { Action, applications, Heading, interaction, start, theme } from "./app.tsx";
 import { AppMark, BrandMark } from "./workspace-marks.tsx";
 
@@ -40,7 +40,7 @@ function target(item: Placement) {
   }
 }
 
-start<HomeState>({ placements: [], next_id: 1 }, (state, send) => {
+start<HomeState>({ placements: [], next_id: 1 }, (state, send, hasPending) => {
   const [editing, setEditing] = createSignal(false);
   // The host republishes after every click, including the first reset click.
   // A return to the same layout after an unmount is a new visit.
@@ -53,7 +53,9 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, send) => {
     return false;
   });
   const request: typeof send = (...args) => {
-    // Editing or leaving Home cancels immediately, even before a host reply.
+    // An earlier edit cancels the prompt. Once confirmed, keep the reset
+    // in the host's single request slot until it is drained.
+    if (hasPending("home_reset")) return;
     setPendingReset(false);
     send(...args);
   };
@@ -213,6 +215,8 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, send) => {
             }>
               <Action id="home-reset-cancel" compact onClick={() => setPendingReset(false)}>Cancel</Action>
               <Action id="home-reset-confirm" compact danger onClick={() => {
+                // An edit, cancel or new layout earlier in this batch invalidates the prompt.
+                flush();
                 if (!pendingReset()) return;
                 // A failed save republishes the same layout. Let the returned IDs decide selection.
                 request("home_reset");

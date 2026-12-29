@@ -44,6 +44,15 @@ async function open(t, role) {
       app.__cavettoDispatchEvent({ eventType: "click", publicId, targetNodeId });
       assert.deepEqual(drain(), expected, role + " " + publicId);
     },
+    pressTogether(ids, expected) {
+      const events = ids.map(publicId => {
+        const targetNodeId = app.node(publicId)?.id;
+        assert.ok(targetNodeId, publicId);
+        return { eventType: "click", phase: "target", publicId, targetNodeId };
+      });
+      app.__cavettoDispatchEvent(events);
+      assert.deepEqual(drain(), expected, ids.join(" + "));
+    },
     idle() {
       const prior = mutations;
       assert.equal(drain(), null);
@@ -224,6 +233,29 @@ test("Home keeps a reset across status and skin updates but drops it after leavi
   home.press("home-reset-confirm", null, old);
   home.press("home-reset-cancel");
   home.press("home-hide", { action: "home_edit", edit: "hide", id: 2 });
+  home.idle();
+});
+
+test("Home drains a confirmed reset before later edits or navigation", async t => {
+  const home = await open(t, "home");
+  const files = { id: 1, provider: "Files", contract: 1, size: "Standard", hidden: false };
+  const layout = { primary: true, next_id: 6, placements: [files, { ...files, id: 5 }] };
+  home.publish(layout);
+  home.press("home-edit");
+  home.press("home-next");
+  for (const other of ["home-remove", "home-resize", "home-add-files", "nav-books"]) {
+    home.press("home-reset");
+    home.pressTogether(["home-reset-confirm", other], { action: "home_reset" });
+    home.idle();
+    home.publish(layout);
+  }
+  home.press("home-reset");
+  home.pressTogether(["home-resize", "home-reset-confirm"], { action: "home_edit", edit: "resize", id: 5 });
+  home.press("home-reset");
+  home.pressTogether(["home-reset-cancel", "home-reset-confirm"], null);
+  home.press("home-reset");
+  home.pressTogether(["home-next", "home-reset-confirm"], null);
+  home.press("home-resize", { action: "home_edit", edit: "resize", id: 1 });
   home.idle();
 });
 
