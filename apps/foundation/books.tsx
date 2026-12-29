@@ -3,6 +3,7 @@ import { createMemo, createSignal, flush, Show } from "solid-js";
 import { start, Heading, Action, theme } from "./app.tsx";
 import { ReadingSize, WorkList } from "./work-list.tsx";
 import { MediaFeedback, MediaImport, RemoveItem } from "./media-workspace.tsx";
+import { mediaTitles } from "./media-titles.ts";
 import { createCursor, createImportCursor, createRemoval, publicMediaReceipt } from "./media-selection.ts";
 
 import { Input } from "../../packages/ui-kit/solid/index.js";
@@ -183,6 +184,9 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
   }
   const files = createImportCursor(() => state().available, () => state().shelf, () => state().recentImport);
   const shelf = createCursor(() => state().shelf, book => book.id, () => state().current?.id);
+  const titles = createMemo(() => mediaTitles(state().shelf.map(({ id, title, name }) => ({
+    id, name: title || name, meta: title && title !== name ? name : "",
+  }))));
   // A missing imported copy leaves no current ID in the host payload.
   // Never offer to open or remove the first of several books by default.
   const needsChoice = createMemo(() => !state().current && shelf.count() > 1);
@@ -484,6 +488,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
             <Show when={shelf.count() > 1}>
               <WorkList id="book" items={state().shelf} selected={book()} itemKey={shelfKey}
                 title={(entry: BookSummary) => entry.title || entry.name}
+                rowLabel={entry => titles().get(entry.id)?.row ?? entry.name}
                 keywords={(entry: BookSummary) => [entry.author, entry.name].filter(part => part)}
                 placeholder="Title, author or filename" onPick={pickBook} />
             </Show>

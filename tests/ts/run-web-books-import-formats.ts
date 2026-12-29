@@ -79,7 +79,9 @@ function open(payload: Record<string, unknown>) {
     ctx.__cavettoTick();
     return JSON.parse(ctx.__cavettoReceive({ type: "drain" }));
   };
-  return { node, hasText, disabled, click };
+  const name = (publicId: string) => changes.find(op =>
+    op[0] === "attr" && op[1] === node(publicId) && op[2] === "name")?.[3];
+  return { node, hasText, disabled, click, name };
 }
 
 const web = open({ ...browser, recentImport: epub });
@@ -104,5 +106,24 @@ const { importFormats: _browserFormats, ...native } = browser;
 const nativeApp = open({ ...native, available: [epub] });
 assert.ok(!nativeApp.disabled("book-import") && !nativeApp.node("book-import-unavailable"));
 assert.deepEqual(nativeApp.click("book-import"), { action: "books_import", path: epub });
+
+// A missing reading copy can leave the shelf without a current book.
+// Distinguish equal titles before asking the reader to choose a file.
+const shared = "Travel journal";
+const first = { ...browser.shelf[0], name: "North.epub", title: shared };
+const second = { ...first, id: "c".repeat(16), name: "South.html", context: "d".repeat(64), revision: "c".repeat(64) };
+const distinct = { ...first, id: "e".repeat(16), name: "Other.md", title: "Other notes",
+  revision: "e".repeat(64), context: "f".repeat(64) };
+for (const shelf of [[first, second, distinct], [second, first, distinct]]) {
+  const choice = open({ ...browser, shelf, current: null });
+  assert.equal(choice.name("book-pick-2"), distinct.title);
+  for (const book of [first, second]) {
+    const label = book.name + " · " + shared;
+    assert.equal(choice.name("book-pick-" + shelf.indexOf(book)), label);
+    assert(choice.hasText(label));
+  }
+  assert.equal(choice.click("book-pick-" + shelf.indexOf(second)), null);
+  assert.deepEqual(choice.click("book-select"), { action: "books_select", id: second.id });
+}
 
 console.log("WEB_BOOK_IMPORT_FORMATS_OK");
