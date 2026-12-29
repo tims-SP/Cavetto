@@ -531,6 +531,35 @@ fn a_refresh_before_the_draw_receipt_waits_for_the_new_layout() {
 }
 
 #[test]
+fn an_earlier_build_cannot_confirm_a_later_dispatch_on_the_same_scene() {
+    use std::time::Duration;
+    for elapsed_us in [0, 20] {
+        let (mut rt, _) = fixture(true);
+        let state = rt.state.shared.clone();
+        let start = web_time::Instant::now() - Duration::from_micros(elapsed_us);
+        let entry = start + Duration::from_micros(elapsed_us / 2);
+        rt.state
+            .rendered
+            .set(crate::DrawState::Built(entry - Duration::from_micros(1)));
+        state.0.lock().time_dispatch(start, elapsed_us);
+        crate::frame_drawn(&rt);
+        {
+            let host = state.0.lock();
+            assert_eq!(host.frame_seq, 1);
+            assert!(!host.has_action_timing(0));
+            assert!(host.pending_render_at.is_some());
+        }
+        rt.update(|view, _| assert!(view.refresh(true)));
+        rt.frame(0.);
+        crate::frame_drawn(&rt);
+        let host = state.0.lock();
+        assert!(host.has_action_timing(0));
+        assert!(host.pending_render_at.is_none());
+        assert!(host.last_t0_to_t3_us >= host.last_t0_to_t1_us + host.last_t2_to_t3_us);
+    }
+}
+
+#[test]
 fn retired_draw_cannot_publish_viewports_or_consume_the_pending_frame() {
     let (rt, _) = fixture(true);
     let mut out = Vec::new();

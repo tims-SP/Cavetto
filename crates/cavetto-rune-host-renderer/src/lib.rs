@@ -461,6 +461,14 @@ pub fn frame_drawn_with_viewports(
     });
     let mut focus = None;
     let scale = rt.env().scale;
+    let rect = |[x, y, width, height]: [f32; 4]| BoundsRect {
+        x,
+        y,
+        width,
+        height,
+        coordinate_space: "window-logical".into(),
+        scale_factor: Some(scale),
+    };
     let mut snapshots = Vec::new();
     let mut effects = [state.filters.drawn(), 0, 0];
     let mut proxies = 0;
@@ -498,17 +506,7 @@ pub fn frame_drawn_with_viewports(
             .filters
             .group_opacity(&state.scene, id, el.layer_opacity);
         let painted = painted_rect(&el, viewport);
-        local.insert(
-            id,
-            BoundsRect {
-                x,
-                y,
-                width,
-                height,
-                coordinate_space: "window-logical".into(),
-                scale_factor: Some(scale),
-            },
-        );
+        local.insert(id, rect(el.rect));
         if node.attrs.contains_key("sharedId")
             || node.attrs.contains_key("shared_id")
             || state.scene.motion_seq() != 0
@@ -529,7 +527,7 @@ pub fn frame_drawn_with_viewports(
                 virtualized_index: None,
             });
         }
-        let Some([x, y, width, height]) = painted else {
+        let Some(painted) = painted else {
             continue;
         };
         if let Some(out) = viewports.as_mut() {
@@ -554,17 +552,7 @@ pub fn frame_drawn_with_viewports(
         effects[0] += usize::from(el.blur > 0.);
         effects[1] += usize::from(el.backdrop_blur > 0.);
         effects[2] += usize::from(group_opacity < 1.);
-        bounds.insert(
-            id,
-            BoundsRect {
-                x,
-                y,
-                width,
-                height,
-                coordinate_space: "window-logical".into(),
-                scale_factor: Some(scale),
-            },
-        );
+        bounds.insert(id, rect(painted));
     }
     // The view may retire even while layout is being observed. Commit all
     // draw effects against the same generation check as the geometry.
@@ -618,7 +606,14 @@ pub fn frame_drawn_with_viewports(
             host.painted_bounds.len()
         );
     }
-    if let Some(entry) = built.filter(|_| state.scene.same_snapshot(&host.scene)) {
+    // Even an unchanged Scene can receive an action after this build.
+    if let Some(entry) = built.filter(|t| {
+        state.scene.same_snapshot(&host.scene)
+            && host.pending_render_at.is_some_and(|(start, us, ..)| {
+                t.checked_duration_since(start)
+                    .is_some_and(|d| d.as_micros() >= us.into())
+            })
+    }) {
         if let Some((start, dispatch_us, dispatch)) = host.take_render_timing() {
             host.last_timing_dispatch = dispatch;
             host.last_timing_rev = rev;
