@@ -341,6 +341,57 @@ console.log("PASS Books shelf and open button identity");
   assert(removed());
 }
 
+// A confirmed Save lets this editor keep typing. Only that submitted
+// annotation can advance the expected value, never an unrelated update.
+{
+  const books = openBooks();
+  const first = { highlight: false, note: "First" };
+  const next = { highlight: false, note: "Second" };
+  const load = (annotation: typeof first | null) =>
+    books.message("state", { shelf: [a.shelf], current: { ...a.current, annotation } });
+  const save = (expected: typeof first | null, value: typeof first | null) =>
+    assert.deepEqual(books.click("book-save-note"), { action: "books_annotation",
+      id: a.current.id, revision: a.current.revision, position: 0, expected, value });
+  load(null);
+  books.click("book-edit-note");
+  const input = books.node("book-note-draft");
+  books.editNote(first.note, 1);
+  save(null, first);
+  books.editNote(next.note, 2);
+  load(first);
+  assert.equal(books.node("book-note-draft"), input);
+  save(first, next);
+  load(next);
+  books.editNote("", 3);
+  save(next, null);
+  load(null);
+  books.editNote(first.note, 4);
+  save(null, first);
+  load(next);
+  assert.equal(books.click("book-save-note"), null, "A different annotation must block this draft");
+}
+
+// A matching note on another passage cannot confirm this Save. Returning
+// after a conflict must not authorize the outstanding draft either.
+for (const position of [0, 1]) {
+  const books = openBooks();
+  const submitted = { highlight: true, note: "Submitted" };
+  const load = (position: number, annotation: typeof submitted) => books.message("state", {
+    shelf: [{ ...a.shelf, passages: 2 }], current: { ...a.current, passages: 2, position, annotation },
+  });
+  const before = { highlight: true, note: "" };
+  load(0, before);
+  books.click("book-edit-note");
+  books.editNote(submitted.note, 1);
+  assert.deepEqual(books.click("book-save-note"), { action: "books_annotation",
+    id: a.current.id, revision: a.current.revision, position: 0, expected: before, value: submitted });
+  books.editNote("Still typing", 2);
+  load(position, position === 1 ? submitted : { ...submitted, highlight: false });
+  assert.equal(books.click("book-save-note"), null);
+  load(0, submitted);
+  assert.equal(books.click("book-save-note"), null, "A late confirmation must not revive the prior request");
+}
+
 // Reverting an oversized edit to the saved text clears its warning without another write.
 {
   const attached = new Set<number>();

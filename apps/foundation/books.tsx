@@ -81,21 +81,35 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     return undefined;
   });
   const [searchError, setSearchError] = createSignal("");
+  function draftPage(draft: Pick<BookCurrent, "id" | "revision" | "position">) {
+    const current = state().current;
+    return current && draft.id === current.id && draft.revision === current.revision &&
+      draft.position === current.position ? current : undefined;
+  }
   const [noteEditor, setNoteEditor] = createSignal<{
     id:string; revision:string; position:number; expected:unknown; draft:string; session:symbol;
+    submitted?: ReturnType<typeof passageAnnotationValue>;
   } | undefined>(draft => {
     // A retry or a different open page can keep this draft. Reimporting
     // a removed copy can reuse both its ID and its parsed revision.
     const shelf = state().shelf;
-    return draft && shelf.some(entry => entry.id === draft.id && (!entry.context || entry.context === draft.revision))
-      ? draft : undefined;
+    if (!draft || !shelf.some(entry => entry.id === draft.id && (!entry.context || entry.context === draft.revision))) return;
+    if (draft.submitted === undefined) return draft;
+    // Only this editor's submission can advance its prior annotation.
+    // Keep any text typed since Save. Retire the pending value on a page change or conflict.
+    const { submitted, ...rest } = draft;
+    const current = draftPage(draft);
+    if (!current) return rest;
+    const confirmed = current.annotation ?? null;
+    const value = JSON.stringify(confirmed);
+    if (value === JSON.stringify(draft.expected)) return draft;
+    return value === JSON.stringify(submitted) ? { ...rest, expected: confirmed } : rest;
   });
   const [noteError, setNoteError] = createSignal("");
   const currentAnnotation = createMemo(() => readPassageAnnotation(state().current?.annotation));
   const editor = () => {
-    const draft = noteEditor(), current = state().current;
-    return draft && current && draft.id === current.id && draft.revision === current.revision &&
-      draft.position === current.position ? draft : undefined;
+    const draft = noteEditor();
+    return draft && draftPage(draft) ? draft : undefined;
   };
   function editNote(page: string) {
     flush();
@@ -115,6 +129,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
       const value = passageAnnotationValue({highlight, note});
       request("books_annotation", {id:current.id, revision:current.revision, position:current.position, expected, value});
       setNoteError("");
+      return value;
     } catch { setNoteError("Use at most 4096 UTF-8 bytes for this note."); }
   }
   function toggleHighlight() {
@@ -141,7 +156,8 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
       setNoteError("This passage changed. Close and reopen the note before saving.");
       return;
     }
-    storeAnnotation(prior.highlight, draft.draft, draft.expected);
+    const submitted = storeAnnotation(prior.highlight, draft.draft, draft.expected);
+    if (submitted !== undefined) setNoteEditor({ ...draft, submitted });
   }
   let searchToken = 0;
   const currentSearch = () => {
