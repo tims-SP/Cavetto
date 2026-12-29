@@ -68,6 +68,7 @@ button:focus-visible { outline: 2px solid white; outline-offset: 4px; }
 #package-confirm[data-action="delete"] { background: #ffc2b5; }
 #package-review dt { margin-top: .6rem; color: #caccbe; }
 #package-review dd { margin: 0; font: .95rem/1.4 monospace; overflow-wrap: anywhere; }
+#package-review dd.signed-name { font-family: "Cavetto Han", monospace; }
 #package-review footer, #installed-app footer { display: flex; flex-wrap: wrap; gap: .75rem; justify-content: end; }
 #package-close, #installed-close, #installed-cancel { color: inherit; background: #484b46; }
 #package-review button:disabled { opacity: .65; cursor: wait; }

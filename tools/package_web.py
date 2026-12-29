@@ -18,8 +18,10 @@ import tempfile
 import tomllib
 
 if __package__:
+    from . import build_han
     from .rune_web_assets import HOST, copy_rune_assets, verify_binding, video_assets
 else:
+    import build_han
     from rune_web_assets import HOST, copy_rune_assets, verify_binding, video_assets
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -77,6 +79,30 @@ def stage_application(dist: Path, apps: Path, name: str) -> str:
     return integrity(data)
 
 
+def stage_review_font(site: Path) -> str:
+    """Ship the signed-name font and its license only in the standalone site."""
+    assets = {}
+    for name, expected in ((build_han.FONT, build_han.OTF), ("OFL.txt", build_han.OFL)):
+        data = read_asset(build_han.asset(name))
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise ValueError(f"Changed Web font asset: {name}")
+        assets[name] = data
+    fonts = site / "fonts"
+    fonts.mkdir()
+    for name, data in assets.items():
+        (fonts / name).write_bytes(data)
+    # Reuse the exact subset rather than making every non-ASCII name depend on Han.
+    ranges = []
+    for cp in sorted(build_han.CHARS):
+        if ranges and ranges[-1][1] + 1 == cp:
+            ranges[-1][1] = cp
+        else:
+            ranges.append([cp, cp])
+    pin = {"url": "/fonts/" + build_han.FONT, "ranges": ranges,
+           "integrity": integrity(assets[build_han.FONT])}
+    return "export const reviewFont = Object.freeze(" + json.dumps(pin) + ");\n"
+
+
 def stage_applications(dist: Path, apps: Path, verifier: Path) -> None:
     """Pin only the built-in releases. No SDK identity can become a URL."""
     wasm = read_asset(verifier)
@@ -88,7 +114,8 @@ def stage_applications(dist: Path, apps: Path, verifier: Path) -> None:
     # Values are SRI hashes and keys come exclusively from APPS.
     (apps / "releases.js").write_text(
         "export default Object.freeze(" + json.dumps(pins, sort_keys=True) + ");\n"
-        + "export const verifierIntegrity = " + json.dumps(integrity(wasm)) + ";\n", encoding="utf-8"
+        + "export const verifierIntegrity = " + json.dumps(integrity(wasm)) + ";\n"
+        + stage_review_font(apps.parent), encoding="utf-8"
     )
 
 

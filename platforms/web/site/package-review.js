@@ -3,6 +3,7 @@
 // public key, installation authority or trial receipt.
 import { chooseLocalFile } from "./cavetto-local-file.js";
 import { appStorage, validInstallation, validStorage } from "./app-storage.js";
+import { reviewFont } from "./apps/releases.js";
 import { loadApprovedEntry } from "./verify-app.js";
 
 const MAX_PACKAGE = 32 * 1024 * 1024 + 64;
@@ -11,6 +12,36 @@ const version = value => Number.isSafeInteger(value) && value > 0;
 
 const validId = id => typeof id === "string" && id.length <= 128 &&
   /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(id);
+
+const covered = cp => reviewFont.ranges.some(([first, last]) => cp >= first && cp <= last);
+let nameFace;
+
+// Only a completed face belongs to the page. An abandoned review must not
+// register a late decode or leave a rejected promise for the next selection.
+async function prepareNameFace(session) {
+  const signal = AbortSignal.any([session, AbortSignal.timeout(10000)]);
+  const response = await fetch(reviewFont.url, {
+    signal, mode:"same-origin", credentials:"omit", redirect:"error", integrity:reviewFont.integrity,
+  });
+  if (!response.ok) throw Error("Name font unavailable");
+  const bytes = await response.arrayBuffer();
+  signal.throwIfAborted();
+  // FontFace.load does not accept an AbortSignal.
+  const face = new FontFace("Cavetto Han", bytes);
+  let stop;
+  const cancelled = new Promise((_, reject) => {
+    stop = () => reject(signal.reason);
+    signal.addEventListener("abort", stop, {once:true});
+  });
+  try {
+    await Promise.race([face.load(), cancelled]);
+    signal.throwIfAborted();
+    document.fonts.add(face);
+    nameFace = face;
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
+}
 
 // The signed Web host only exposes private storage. The chooser used to
 // select a package and key belongs to the installer, never to the app.
@@ -456,6 +487,7 @@ export function packageReview(store, digest, {verify, open, hostModule}) {
       term.textContent = label;
       entry.textContent = value;
       details.append(term, entry);
+      return entry;
     }
     function showRow({record, info}) {
       const {id, active, retained, cleanup} = record;
@@ -569,8 +601,25 @@ export function packageReview(store, digest, {verify, open, hostModule}) {
       checkSelection(current, info, data);
       if (signal.aborted) return;
       if (current?.active?.digest === info.digest) return reset("This release is already installed.");
-      candidate = {info, bytes, key:data, snapshot:JSON.stringify(current)};
-      describe("Application", info.name);
+      const snapshot = JSON.stringify(current);
+      const characters = Array.from(info.name, c => c.codePointAt(0));
+      const usesHan = characters.some(covered);
+      if (usesHan && !nameFace) {
+        key.hidden = true;
+        status.textContent = "Preparing the app name. Close to cancel.";
+        try {
+          await prepareNameFace(signal);
+        } catch {
+          if (!signal.aborted) reset("Could not load the app name font. Reconnect and choose the package again. Nothing was installed.");
+          return;
+        }
+        if (signal.aborted) return;
+        if (JSON.stringify(await store.read(info.id)) !== snapshot) throw Error("Selection changed");
+        if (signal.aborted) return;
+      }
+      candidate = {info, bytes, key:data, snapshot};
+      const name = describe("Application", info.name);
+      if (usesHan) name.className = "signed-name";
       describe("ID", info.id);
       describe("Version", String(info.version));
       describe("Publisher fingerprint (SHA-256)", info.publisher);
@@ -588,6 +637,7 @@ export function packageReview(store, digest, {verify, open, hostModule}) {
       approve.textContent = asksStorage ? "Trust, allow storage and install" : "Trust publisher and install";
       denyStorage.hidden = !asksStorage;
       status.textContent = "Check the fingerprint against the publisher’s trusted record before installing." +
+        (characters.some(cp => cp > 127 && !covered(cp)) ? " If you can’t read the full app name, close this window." : "") +
         (current?.retained ? " Saved private data will be restored. Choose its access again." : "") +
         (asksStorage ? " Allowing storage lets this version read and save private app data, including data from earlier versions." : "") +
         (picker ? picker + " Choosing the package and key gives the app no access to your files." : "") +

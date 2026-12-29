@@ -68,6 +68,47 @@ class StaticWebTests(unittest.TestCase):
         self.assertIn('export default Object.freeze({"shell.js": "' + expected + '"});', pins)
         self.assertIn(package_web.integrity(verifier.read_bytes()), pins)
         self.assertEqual((self.apps / "pkg/cavetto_web_verify_app.wasm").read_bytes(), verifier.read_bytes())
+        self.assertIn("export const reviewFont = ", pins)
+
+    def test_signed_name_uses_only_the_pinned_subset_and_license_offline(self):
+        export = package_web.stage_review_font(self.apps)
+        pin = json.loads(export.removeprefix("export const reviewFont = Object.freeze(").removesuffix(");\n"))
+        self.assertEqual(pin["url"], "/fonts/CavettoHan-Regular.otf")
+        codes = {cp for first, last in pin["ranges"] for cp in range(first, last + 1)}
+        self.assertEqual(codes, package_web.build_han.CHARS)
+        self.assertEqual(len(codes), 21062)
+        self.assertTrue(set(map(ord, "笔记，。")) <= codes)
+        self.assertTrue(codes.isdisjoint(map(ord, "Cavetto 123Ａ１㐀")))
+        fonts = self.apps / "fonts"
+        self.assertEqual({p.name for p in fonts.iterdir()}, {"CavettoHan-Regular.otf", "OFL.txt"})
+        package_web.write_offline_worker(self.apps)
+        worker = self.apps / "offline.js"
+        generation, assets = worker.read_text().splitlines()[:2]
+        assets = json.loads(assets.removeprefix("const ASSETS = ").removesuffix(";"))
+        for path in fonts.iterdir():
+            data = (package_web.ROOT / "assets/fonts" / path.name).read_bytes()
+            self.assertEqual(path.read_bytes(), data)
+            self.assertEqual(assets["/fonts/" + path.name], package_web.integrity(data))
+        self.assertEqual(pin["integrity"], assets[pin["url"]])
+        worker.unlink()
+        (fonts / "OFL.txt").write_bytes(b"updated notice")
+        package_web.write_offline_worker(self.apps)
+        self.assertNotEqual(worker.read_text().splitlines()[0], generation)
+
+    def test_changed_or_missing_review_assets_cannot_stage(self):
+        asset = package_web.build_han.asset
+        bad = self.root / "changed"
+        for changed in ("CavettoHan-Regular.otf", "OFL.txt"):
+            with self.subTest(changed=changed), patch.object(
+                    package_web.build_han, "asset", lambda name: bad if name == changed else asset(name)):
+                for data in (None, b"", b"different bytes"):
+                    if data is None:
+                        bad.unlink(missing_ok=True)
+                    else:
+                        bad.write_bytes(data)
+                    with self.assertRaises(ValueError):
+                        package_web.stage_review_font(self.apps)
+                    self.assertFalse((self.apps / "fonts").exists())
 
     def test_stale_sources_and_links(self):
         self.source.write_text("stale")

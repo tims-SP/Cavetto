@@ -30,6 +30,60 @@ def expected_release(args, path):
             ", ".join(info["capabilities"])]
 
 
+def watch_name(page):
+    # The earliest DOM publication and a later rendered sample are separate observations.
+    return page.evaluate_handle("""() => {
+      const dialog = document.querySelector("#package-review"), start = performance.now();
+      const sample = () => {
+        const row = dialog.querySelector("dd");
+        const actions = ["approve", "deny-storage"].map(id =>
+          !!dialog.querySelector("#package-" + id).getClientRects().length);
+        if (!row?.getClientRects().length) return {actions};
+        const range = document.createRange();
+        range.selectNodeContents(row);
+        return {actions, name:row.textContent, width:range.getBoundingClientRect().width,
+          elapsed:performance.now() - start, family:getComputedStyle(row).fontFamily,
+          loaded:[...document.fonts].some(face => face.family.includes("Cavetto Han") && face.status === "loaded")};
+      };
+      const state = {sample};
+      const observer = new MutationObserver(() => {
+        const first = sample();
+        if (first.name || first.actions.some(Boolean)) {
+          state.first = first;
+          observer.disconnect();
+        }
+      });
+      observer.observe(dialog, {subtree:true, childList:true, attributes:true, attributeFilter:["hidden"]});
+      return state;
+    }""")
+
+
+def read_name(page, watch, name):
+    samples = watch.evaluate("""s => new Promise(resolve => requestAnimationFrame(() =>
+      requestAnimationFrame(() => resolve({first:s.first, later:s.sample()}))))""")
+    watch.dispose()
+    first, later = samples["first"], samples["later"]
+    assert first["name"] == later["name"] == name and first["width"] == later["width"] > 0
+    assert first["family"] == later["family"]
+    session = page.context.new_cdp_session(page)
+    try:
+        session.send("DOM.enable")
+        session.send("CSS.enable")
+        root = session.send("DOM.getDocument")["root"]
+        row = session.send("DOM.querySelector", {"nodeId":root["nodeId"], "selector":"#package-review dd"})
+        fonts = session.send("CSS.getPlatformFontsForNode", row)["fonts"]
+        samples["fonts"] = fonts
+    finally:
+        session.detach()
+    if any("\u4e00" <= c <= "\u9fef" for c in name):
+        assert first["loaded"] and "Cavetto Han" in first["family"]
+        assert any(font["isCustomFont"] and font["familyName"] == "Cavetto Han" and
+                   font["glyphCount"] > 0 for font in fonts)
+    if name.isascii():
+        assert first["family"] == "monospace" and not any(font["isCustomFont"] for font in fonts)
+    return samples
+
+
 def exercise(page, origin, report, args):
     errors = report["errors"]
     requests = report["unexpectedRequests"]
@@ -93,8 +147,10 @@ def exercise(page, origin, report, args):
                 assert approve.is_hidden() and not details.count()
                 report["rejected"].append(case)
         choose("#package-file", "release.cavetto", data)
+        watch = watch_name(page)
         choose("#package-key", "publisher.pub", public)
         details.first.wait_for(timeout=20000)
+        page.screenshot(path=args.out / f"review-{index}-first.png")
         fields = details.all_text_contents()
         assert fields[3:5] == [digest(public), digest(data)] and len(fields) == 6
         assert fields[1] == "org.example.notes" and fields[5] == "storage.app"
@@ -102,7 +158,7 @@ def exercise(page, origin, report, args):
         if expected is not None:
             assert fields == expected, "Review differs from the independently verified release"
         assert approve.is_hidden() or "Check the fingerprint" in status.inner_text()
-        report["reviews"].append({"fields": fields, "status": status.inner_text(),
+        report["reviews"].append({"fields": fields, "status": status.inner_text(), "name": read_name(page, watch, fields[0]),
                                   "cliVerified": expected is not None})
         page.screenshot(path=args.out / f"review-{index}.png")
         viewport = page.viewport_size
@@ -132,6 +188,7 @@ def main():
     args.out.mkdir(parents=True)
     report = dict(errors=[], unexpectedRequests=[], workers=[], rejected=[], reviews=[])
     report["verifier"] = digest((args.site / "pkg/cavetto_web_verify_app.wasm").read_bytes())
+    report["reviewFont"] = digest((args.site / "fonts/CavettoHan-Regular.otf").read_bytes())
     with product.serve(args.site, []) as origin, sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=args.executable)
         report["browser"] = browser.version

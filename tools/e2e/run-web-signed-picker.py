@@ -9,12 +9,15 @@ from pathlib import Path
 import runpy
 import shutil
 import subprocess
+import sys
 import tempfile
 
 from playwright.sync_api import sync_playwright
 
 product = runpy.run_path(str(Path(__file__).with_name("run-web-product.py")))
 web = Path(__file__).resolve().parents[2] / "platforms/web"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from package_web import stage_review_font
 
 
 def exercise(page, args):
@@ -74,16 +77,57 @@ def exercise(page, args):
         print(text, flush=True)
         assert "file.picker" in text and "unavailable" in text
 
+    def select(source):
+        for control, path in (("#package-file", source), ("#package-key", args.public)):
+            with page.expect_file_chooser() as selection:
+                page.locator(control).click()
+            selection.value.set_files(path)
+
+    if any("\u4e00" <= c <= "\u9fef" for c in info["name"]):
+        setup("new")
+        page.evaluate("review.show()")
+        dialog = page.locator("#package-review")
+        page.route("**/fonts/CavettoHan-Regular.otf", lambda route: route.fulfill(
+            status=200, content_type="font/otf", body=b"wrong generation"), times=1)
+        select(args.package)
+        dialog.locator("[role=status]").filter(has_text="Could not load the app name font").wait_for()
+        assert not dialog.locator("dd").count()
+        assert dialog.locator("#package-approve").is_hidden() and dialog.locator("#package-deny-storage").is_hidden()
+        assert not page.evaluate("review.installed.length")
+        # Hold the real decoded face until a later dialog owns the same DOM.
+        page.evaluate("""() => {
+          const load = FontFace.prototype.load;
+          FontFace.prototype.load = async function() {
+            if (!this.family.includes("Cavetto Han")) return load.call(this);
+            FontFace.prototype.load = load;
+            const face = await load.call(this);
+            await new Promise(resolve => { window.resumeName = resolve; });
+            return face;
+          };
+        }""")
+        select(args.package)
+        page.wait_for_function("() => typeof window.resumeName === 'function'")
+        assert not dialog.locator("dd").count()
+        assert dialog.locator("#package-approve").is_hidden() and dialog.locator("#package-deny-storage").is_hidden()
+        dialog.locator("#package-close").click()
+        page.evaluate("""async () => {
+          review.show();
+          window.resumeName();
+          delete window.resumeName;
+          await new Promise(resolve => requestAnimationFrame(resolve));
+        }""")
+        assert dialog.locator("#package-file").is_visible() and not dialog.locator("dd").count()
+        assert dialog.locator("#package-approve").is_hidden() and dialog.locator("#package-deny-storage").is_hidden()
+        assert not page.evaluate("[...document.fonts].some(face => face.family.includes('Cavetto Han'))")
+        dialog.locator("#package-close").click()
+
     for state in ("new", "uninstalled", "granted"):
         updating = state == "granted"
         selected = upgrade if updating else info
         source = args.update if updating else args.package
         setup(state)
         page.evaluate("review.show()")
-        for control, path in (("#package-file", source), ("#package-key", args.public)):
-            with page.expect_file_chooser() as selection:
-                page.locator(control).click()
-            selection.value.set_files(path)
+        select(source)
         page.locator("#package-approve").wait_for()
         fields = page.locator("#package-review dd").all_text_contents()
         assert fields == [selected["name"], selected["id"], str(selected["version"]), selected["publisher"],
@@ -135,7 +179,8 @@ def main():
             shutil.copy(web / name, site)
         (site / "start.js").write_text("")  # dialogs only
         (site / "apps").mkdir()
-        (site / "apps/releases.js").write_text("export const verifierIntegrity = undefined;")
+        (site / "apps/releases.js").write_text(
+            "export const verifierIntegrity = undefined;\n" + stage_review_font(site), encoding="utf-8")
         with product["serve"](site, []) as origin:
             with pw.chromium.launch(executable_path=args.executable) as browser:
                 print("Chromium", browser.version)
