@@ -270,6 +270,8 @@ fn retry_projection(frame: &mut CpuFrame<'_, RuneView>, pixels: &[u8]) {
     filters.retry_projection.set(true);
     filters.awaiting_draw.set(true);
     frame.rt.state.rendered.set(super::DrawState::AwaitingView);
+    // A release after recovery must not activate a pre-projection hit.
+    frame.rt.cancel_pointer();
     frame.rt.invalidate();
     frame.request_redraw();
 }

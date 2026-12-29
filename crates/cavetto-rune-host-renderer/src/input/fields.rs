@@ -135,7 +135,7 @@ impl Binding {
     // The owner can publish before Rune polls. Reject a retired editor
     // before lending out its model: declining the emitted event is too late.
     fn current(self, view: &RuneView, node: &SceneNode) -> bool {
-        if !enabled(node) || !view.scene.input_path(self.id, self.id) {
+        if view.input_blocked() || !enabled(node) || !view.scene.input_path(self.id, self.id) {
             return false;
         }
         let scene = {

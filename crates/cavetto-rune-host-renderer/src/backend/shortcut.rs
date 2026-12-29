@@ -38,7 +38,8 @@ fn reserved(view: &RuneView) -> bool {
 pub(super) fn capture(view: &mut RuneView, event: &KeyEvent, tx: &mut Tx) -> bool {
     // RPC key_down uses Tx::send_key through this runtime too. No remote
     // input or replay can turn into a physical window command.
-    if !FIND.matches_tx(event, tx)
+    if view.input_blocked()
+        || !FIND.matches_tx(event, tx)
         || tx.key_repeat()
         || tx.text_focused()
         || view.injected.borrow().is_some()

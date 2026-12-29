@@ -56,7 +56,8 @@ impl Pending {
         let req = &self.job.req;
         let named =
             req.target_id.is_some() || matches!(req.action.as_str(), "key_down" | "dismiss");
-        self.job.generation == view.generation
+        !view.input_blocked()
+            && self.job.generation == view.generation
             && self.scene.same_snapshot(&view.scene)
             && view
                 .shared
@@ -90,6 +91,9 @@ fn key_target(view: &RuneView, id: u64) -> Result<(), String> {
 }
 
 fn locate(view: &RuneView, job: &UiInputJob) -> Result<(Option<[f32; 2]>, Option<u64>), String> {
+    if view.input_blocked() {
+        return Err("STALE_FRAME: waiting for projected geometry".into());
+    }
     let host = view.shared.0.lock();
     let req = &job.req;
     let scene = host.painted_input_scene(job.generation, req.target_id.is_some())?;

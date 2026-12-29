@@ -84,8 +84,12 @@ pub(super) fn render(view: &RuneView) -> El {
     }
     // Observe Rune's own hit without consuming it. A secondary press need
     // not focus the target and a primary press can leave and re-enter it.
-    input::overlay_root(root).on_any_press(|_: &mut RuneView, _, p, tx| {
+    input::overlay_root(root).on_any_press(|view: &mut RuneView, _, p, tx| {
         tx.live_only();
+        if view.input_blocked() {
+            tx.cancel_pointer();
+            return;
+        }
         tx.element_at_with(
             p.window_x,
             p.window_y,
@@ -610,7 +614,7 @@ fn pointer(view: &RuneView, node: &SceneNode, mut el: El, kind: NodeCategory) ->
             });
         }
         el = el.on_press(move |s: &mut RuneView, tx: &mut Tx| {
-            if gen != s.generation {
+            if s.input_blocked() || gen != s.generation {
                 return;
             }
             // A touch can keep its original owner while rotation or reflow

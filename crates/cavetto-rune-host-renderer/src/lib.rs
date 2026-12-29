@@ -309,10 +309,13 @@ impl RuneView {
         true
     }
 
+    fn input_blocked(&self) -> bool {
+        self.filters.awaiting_draw.get()
+    }
+
+    // Layout can request virtual rows while the projected tree is being
+    // built. Gate user interaction at emit, not the shared chain builder.
     fn events(&self, id: u64, event: &str) -> Vec<HostEvent> {
-        if self.filters.awaiting_draw.get() {
-            return Vec::new();
-        }
         let frame = {
             let host = self.shared.0.lock();
             if host.generation != self.generation {
@@ -342,6 +345,9 @@ impl RuneView {
     }
 
     fn emit(&self, id: u64, event: &str, mut decorate: impl FnMut(&mut HostEvent)) {
+        if self.input_blocked() {
+            return;
+        }
         let mut chain = self.events(id, event);
         if chain.is_empty() {
             return;
@@ -354,6 +360,10 @@ impl RuneView {
             batch.append(&mut chain);
             return;
         }
+        self.dispatch_native(chain);
+    }
+
+    fn dispatch_native(&self, chain: Vec<HostEvent>) {
         if self
             .sink
             .dispatch_native_events(self.generation, &self.scene, chain)

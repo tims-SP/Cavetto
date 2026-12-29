@@ -399,6 +399,10 @@ pub(super) fn control(view: &RuneView, node: &SceneNode, elm: El) -> El {
             if view.generation != generation || !view.scene.same_snapshot(&origin) {
                 return;
             }
+            if view.input_blocked() {
+                view.inputs.slider_preview.remove(&id);
+                return;
+            }
             match phase {
                 SliderChangePhase::Live => {
                     view.inputs.slider_preview.insert(id, snap(props, value));
@@ -416,7 +420,10 @@ pub(super) fn control(view: &RuneView, node: &SceneNode, elm: El) -> El {
     // Override only relative steps. Rune still owns focus, dragging,
     // cancellation, absolute assistive values and Home/End.
     control.on_step(move |view: &mut RuneView, delta, _| {
-        if view.generation != generation || !view.scene.same_snapshot(&step_origin) {
+        if view.input_blocked()
+            || view.generation != generation
+            || !view.scene.same_snapshot(&step_origin)
+        {
             return;
         }
         commit(view, stepped(props, delta));

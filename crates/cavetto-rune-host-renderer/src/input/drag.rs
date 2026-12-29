@@ -1,6 +1,7 @@
 //! Deliver Rune's captured drag samples through the existing HostEvent route.
 
 use super::RuneView;
+use cavetto_scene_mutation::contract::HostEvent;
 use cavetto_scene_mutation::{Scene, SceneNode};
 use rune::{El, Phase};
 use serde_json::json;
@@ -37,6 +38,12 @@ pub(super) fn attach(view: &RuneView, node: &SceneNode, el: El) -> El {
             if generation != view.generation || !view.scene.same_drag_binding(&origin, id) {
                 return;
             }
+            // Recovery may cancel a drag whose preview is already visible.
+            // Never create a capture or advance its gesture during recovery.
+            let blocked = view.input_blocked();
+            if blocked && !drag.cancelled() {
+                return;
+            }
             let velocity = drag.velocity();
             let delta = [drag.dx, drag.dy];
             let size = [drag.w, drag.h];
@@ -71,9 +78,21 @@ pub(super) fn attach(view: &RuneView, node: &SceneNode, el: El) -> El {
             if matches!(phase, "end" | "cancel") {
                 view.inputs.drags.remove(&id);
             }
-            view.emit(id, "drag", |event| {
+            let decorate = |event: &mut HostEvent| {
                 event.pointer_capture = true;
                 event.value = Some(sample.clone());
-            });
+            };
+            if blocked {
+                // Only a cancellation of the verified capture can reach
+                // this branch. It belongs to the original physical drag,
+                // never to a pending injected input batch.
+                let mut chain = view.events(id, "drag");
+                if !chain.is_empty() {
+                    chain.iter_mut().for_each(decorate);
+                    view.dispatch_native(chain);
+                }
+            } else {
+                view.emit(id, "drag", decorate);
+            }
         })
 }
