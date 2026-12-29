@@ -105,12 +105,13 @@ async function prepare(url, deadline, wake, validate, candidate, media, resource
     // Initial providers share the generation deadline. Opening a new Shell
     // after startup is a separate operation with its own bounded turn.
     let starting = true;
-    const open = bundle => openVM(bundle, starting ? deadline : performance.now() + 8000, mailboxes, true);
+    const open = (bundle, options) => openVM(bundle, starting ? deadline : performance.now() + 8000,
+      mailboxes, {provider:true, signal:options?.signal});
     const workspace = await foundation(boot, open, wake, validate, resources ?? previewResources, localFiles, media);
     starting = false;
     return workspace;
   }
-  return openVM(boot, deadline, mailboxes, false, wake);
+  return openVM(boot, deadline, mailboxes, {wake});
 }
 
 // Only the trusted coordinator holds the project ticket. The VM sends
@@ -125,14 +126,16 @@ async function projectRequest(path, ticket, body, signal) {
   return response.json();
 }
 
-async function openVM(boot, deadline, mailboxes, provider = false, wake) {
+async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal}) {
   function remaining() {
     const ms = Math.ceil(deadline - performance.now());
     if (ms <= 0) throw Error("SpiderMonkey initialization deadline exceeded");
     return ms;
   }
   // Other callers can still use the shared compile after this turn expires.
-  const module = await prepareEngine(AbortSignal.timeout(remaining()));
+  const timeout = AbortSignal.timeout(remaining());
+  const module = await prepareEngine(signal ? AbortSignal.any([signal, timeout]) : timeout);
+  signal?.throwIfAborted();
   const startup = remaining();
   // The verified, fixed Foundation providers have different state bounds.
   // An independently loaded project may not select a larger mailbox by name.
@@ -254,6 +257,10 @@ async function openVM(boot, deadline, mailboxes, provider = false, wake) {
     });
   }
   let initial, picker;
+  // The package dialog can close while the Worker is waiting for its first
+  // turn. Its startup deadline must never retire an established editor.
+  const cancel = () => close(signal.reason);
+  signal?.addEventListener("abort", cancel, {once:true});
   try {
     size = new Int32Array(mailbox, 0, 1);
     worker = new Worker(script, {type: "module"});
@@ -266,6 +273,8 @@ async function openVM(boot, deadline, mailboxes, provider = false, wake) {
   } catch (error) {
     close(error);
     throw error;
+  } finally {
+    signal?.removeEventListener("abort", cancel);
   }
   let active = false;
   return {
@@ -317,6 +326,7 @@ async function openVM(boot, deadline, mailboxes, provider = false, wake) {
 export class SpiderMonkeyWorker {
   #mailboxes = new Mailboxes();
   #vm;
+  #inputEpoch = Symbol();
   #revision;
   #queue = Promise.resolve();
   #queued = 0;
@@ -423,15 +433,16 @@ export class SpiderMonkeyWorker {
       ? Math.min(30000, command.prepareUntilMs - Date.now()) : 30000;
     const expires = Math.min(performance.now() + budget,
       Number.isFinite(command.expiresAt) ? command.expiresAt : Infinity);
+    const epoch = this.#inputEpoch;
     this.#queued++;
-    this.#queue = this.#queue.then(() => this.#handle(command, expires)).catch(error => {
+    this.#queue = this.#queue.then(() => this.#handle(command, expires, epoch)).catch(error => {
       if (this.#closing) return;
       if (command.type === "init") this.onerror(error);
       else this.#send({type:"cmd_result", id:command.id, ok:false, error:error.message ?? String(error)});
     }).finally(() => { this.#queued--; });
   }
 
-  async #handle(command, expires) {
+  async #handle(command, expires, epoch) {
     if (this.#closing) return;
     const {type, id, sourceUrl} = command;
     if (this.#resources && type !== "dispatch_events" && !(type === "init" && !this.#vm)) {
@@ -473,11 +484,15 @@ export class SpiderMonkeyWorker {
       if (this.#vm) {
         this.#vm.close();
         this.#send({type:"reset_scene"});
+        // Scene revisions can repeat after a swap. Initial input may queue
+        // during boot, so invalidate it only when replacing an existing VM.
+        this.#inputEpoch = Symbol();
       }
       this.#vm = next;
       turn = next.initial;
     } else if (type === "dispatch_events") {
       if (!this.#vm) throw Error("Worker not initialized");
+      if (epoch !== this.#inputEpoch) throw Error("Stale input revision");
       const events = command.resolveInput ? command.resolveInput() : command.events;
       if (events.some(event => event.scene_revision !== this.#revision)) {
         throw Error("Stale input revision");

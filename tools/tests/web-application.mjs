@@ -98,6 +98,8 @@ export async function open(block, clock = performance, hooks = {}) {
         if (boot) {
           vmWorker = this;
           this.mailbox = mailbox;
+          this.storage = boot.storage;
+          if (block === "provider-boot") return;
         }
         this.operation = mode || (key ? "verify" : text === "feed" ? "feed" : undefined);
         if (this.operation) {
@@ -180,7 +182,8 @@ export async function open(block, clock = performance, hooks = {}) {
     vmWorker:() => vmWorker, lastDelay:() => lastDelay,
     wake:() => wake(), readFeed:() => readFeed(),
     reply:(name, data) => workers.get(name).onmessage({data}),
-    openProvider:() => openProvider({manifest:JSON.stringify({artifact_id:"shell:release"})}),
+    openProvider:(bundle = {manifest:JSON.stringify({artifact_id:"shell:release"})}, options) =>
+      openProvider(bundle, options),
     module:command, engine:load("./cavetto-spidermonkey.js").namespace.prepareEngine,
     Coordinator:load("./cavetto-spidermonkey.js").namespace.SpiderMonkeyWorker,
     expirePreparation:() => preparation.abort(Error("preparation expired")),

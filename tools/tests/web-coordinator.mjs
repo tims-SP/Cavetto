@@ -164,6 +164,31 @@ export function coordinatorTests() {
     });
   }
 
+  test("same-revision input queued behind a reload stays with its originating scene", async () => {
+    const {page, host, output, worker} = await preview();
+    let resolutions = 0;
+    const events = [{scene_revision:4}];
+    host.postMessage({type:"hot_reload", id:1, candidate:{}});
+    host.postMessage({type:"dispatch_events", id:2, resolveInput() { resolutions++; return events; }});
+    host.postMessage({type:"dispatch_events", id:3, events});
+    await setImmediate();
+    const replacement = page.vmWorker();
+    assert.notEqual(replacement, worker);
+    assert.equal(resolutions, 0);
+    const results = output.filter(frame => frame.type === "cmd_result");
+    assert.deepEqual(results.map(frame => [frame.id,frame.ok]), [[1,true],[2,false],[3,false]]);
+    assert.ok(results.slice(1).every(frame => /Stale input/.test(frame.error)));
+    const size = new Int32Array(replacement.mailbox, 0, 1);
+    assert.equal(Atomics.load(size, 0), 0);
+    host.postMessage({type:"dispatch_events", id:4, events});
+    await setImmediate();
+    assert.ok(Atomics.exchange(size, 0, 0) > 0);
+    await replacement.onmessage({data:{batches:[], revision:4}});
+    await setImmediate();
+    assert.equal(output.at(-1).id, 4);
+    assert.equal(output.at(-1).ok, true);
+  });
+
   test("a reload expiring during Worker construction never sends boot or replaces the live VM", async () => {
     let now = 100;
     let expire = false;

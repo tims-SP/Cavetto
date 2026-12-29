@@ -109,10 +109,10 @@ function checkSelection(saved, info, key) {
   }
 }
 
-async function inspect(verify, digest, bytes, key) {
+async function inspect(verify, digest, bytes, key, signal) {
   if (!(bytes instanceof ArrayBuffer) || bytes.byteLength <= 64 || bytes.byteLength > MAX_PACKAGE ||
       !(key instanceof ArrayBuffer) || key.byteLength !== 32) throw Error("Invalid package input");
-  const result = await verify(new Uint8Array(bytes.slice(0)), new Uint8Array(key.slice(0)));
+  const result = await verify(new Uint8Array(bytes.slice(0)), new Uint8Array(key.slice(0)), signal);
   const info = typeof result === "string" ? JSON.parse(result) : result;
   if (!validId(info?.id) || typeof info.name !== "string" || !info.name.trim() ||
       !version(info.version) || !Array.isArray(info.capabilities) ||
@@ -159,7 +159,7 @@ async function changeInstallation(store, digest, verify, expected, action, signa
   if (action === "retry" && row.cleanup) return cleanupSlots(store, row);
   if (row.cleanup || row.candidate) throw Error("Complete the pending operation first");
   if (row.active) {
-    const info = await inspect(verify, digest, await store.load(id, row.active.slot, MAX_PACKAGE), key);
+    const info = await inspect(verify, digest, await store.load(id, row.active.slot, MAX_PACKAGE), key, signal);
     if (info.id !== id || info.version !== row.active.version || info.digest !== row.active.digest) {
       throw Error("Installed package changed");
     }
@@ -278,7 +278,7 @@ async function install(store, digest, verify, trial, selection, signal, committi
   await store.select(id, record);
   let lease;
   try {
-    const checked = await inspect(verify, digest, staged, key);
+    const checked = await inspect(verify, digest, staged, key, signal);
     if (checked.id !== id || checked.version !== version || checked.digest !== info.digest) {
       throw Error("Staged release changed");
     }
@@ -390,7 +390,7 @@ function render(view, status, module, epoch, batches, revision, signal, session)
       delete view.paintTrial;
       try {
         signal.throwIfAborted();
-        resolve(await paint(module, epoch, batches, revision, session));
+        resolve(await paint(module, epoch, batches, revision, session, signal));
       } catch { stop(); }
       finally { signal.removeEventListener("abort", stop); }
     };
@@ -401,9 +401,12 @@ function render(view, status, module, epoch, batches, revision, signal, session)
   });
 }
 
-export function packageReview(store, digest, {verify, open, hostModule}) {
+export function packageReview(store, digest, {verify, open, hostModule, track = task => task}) {
   const dialog = document.querySelector("#package-review");
   if (!dialog?.showModal || self !== top) return null;
+  // The next workspace recovers installations at startup. Do not hand it
+  // the writer lock while a previous package or private write is draining.
+  const select = (options, run) => track(navigator.locks.request("cavetto-package-selection", options, run));
   const file = dialog.querySelector("#package-file");
   const key = dialog.querySelector("#package-key");
   const approve = dialog.querySelector("#package-approve");
@@ -422,7 +425,7 @@ export function packageReview(store, digest, {verify, open, hostModule}) {
   async function startTrial(token, signal, issue, info, epoch, installedStorage) {
     const bundle = await trialBundle(store, info, token, signal, epoch, installedStorage);
     signal.throwIfAborted();
-    const vm = await open(bundle);
+    const vm = await open(bundle, {signal});
     try {
       signal.throwIfAborted();
       vm.signal.throwIfAborted();
@@ -547,7 +550,7 @@ export function packageReview(store, digest, {verify, open, hostModule}) {
       status.textContent = "Saving changes…";
       let message = "Close the running app and try again.";
       try {
-        await navigator.locks.request("cavetto-package-selection", {ifAvailable:true}, async lock => {
+        await select({ifAvailable:true}, async lock => {
           if (!lock || signal.aborted) return;
           try {
             await changeInstallation(store, digest, verify, record, action, signal);
@@ -596,7 +599,7 @@ export function packageReview(store, digest, {verify, open, hostModule}) {
         return;
       }
       status.textContent = "Verifying the signed release…";
-      const info = await inspect(verify, digest, bytes, data);
+      const info = await inspect(verify, digest, bytes, data, signal);
       const current = await store.read(info.id);
       checkSelection(current, info, data);
       if (signal.aborted) return;
@@ -662,7 +665,7 @@ export function packageReview(store, digest, {verify, open, hostModule}) {
       status.textContent = "Checking the first frame. Close to cancel.";
       try {
         const deadline = AbortSignal.any([signal, AbortSignal.timeout(30000)]);
-        const cleaned = await navigator.locks.request("cavetto-package-selection", {signal:deadline}, async () => {
+        const cleaned = await select({signal:deadline}, async () => {
           try {
             return await install(store, digest, verify, trial, candidate, deadline, () => {
               committing = close.disabled = true;
@@ -742,7 +745,7 @@ export function packageReview(store, digest, {verify, open, hostModule}) {
       }, {once:true});
     }
     let decision;
-    navigator.locks.request("cavetto-package-selection", {signal}, async () => {
+    select({signal}, async () => {
       const row = await store.read(item.id);
       checkRecord(row, item.id);
       if (row.state !== "stable" || row.enabled === false || row.active.digest !== item.digest ||
@@ -762,14 +765,12 @@ export function packageReview(store, digest, {verify, open, hostModule}) {
           // Verify the signed declaration without running the app or opening
           // its private data. The previous grant must not be exercised first.
           const bytes = await store.load(item.id, row.active.slot, MAX_PACKAGE);
-          const info = await inspect(verify, digest, bytes, new Uint8Array(row.publicKey).buffer);
+          const info = await inspect(verify, digest, bytes, new Uint8Array(row.publicKey).buffer, startup);
           startup.throwIfAborted();
           if (!hasStorage || !info.capabilities.includes("storage.app") || info.id !== item.id ||
               info.publisher !== item.publisher || info.version !== item.version ||
               info.digest !== item.digest || info.name !== item.label) throw Error("Stale access review");
           declarations = info.capabilities;
-          item.access = {capability:"storage.app", state:row.active.storage};
-          review.onchange?.();
         } else {
           const [high, low] = crypto.getRandomValues(new Uint32Array(2));
           const epoch = (high & 0xffff) * 2 ** 32 + low + 1;
@@ -780,7 +781,7 @@ export function packageReview(store, digest, {verify, open, hostModule}) {
           // timeout only limits opening, never an established editing session.
           const bundle = await trialBundle(store, approved, undefined, signal, epoch, lease?.invoke);
           startup.throwIfAborted();
-          vm = await open(bundle);
+          vm = await open(bundle, {signal:startup});
           startup.throwIfAborted();
           live = AbortSignal.any([live, vm.signal]);
           const {batches, revision} = vm.initial;
@@ -797,8 +798,9 @@ export function packageReview(store, digest, {verify, open, hostModule}) {
             });
           live.throwIfAborted();
           item.running = true;
-          review.onchange?.();
         }
+        if (hasStorage) item.access = {capability:"storage.app", state:row.active.storage};
+        review.onchange?.();
         const summary = item.id + " · v" + item.version + (reviewOnly
           ? " · Publisher SHA-256 " + item.publisher + " · Declared storage.app" : "") +
           pickerNotice(declarations, " · ");

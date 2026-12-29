@@ -4,6 +4,54 @@ import test from "node:test";
 import {setImmediate} from "node:timers/promises";
 import vm from "node:vm";
 import {open} from "./web-application.mjs";
+import * as storage from "../../platforms/web/site/app-storage.js";
+
+// Exercise the signed-app dialog and the site's actual Worker bindings.
+// Supply an already verified entry and one completed iframe draw.
+async function installedApp(page, policy = "granted", writeBusiness) {
+  const id = "org.example.notes", publisher = "a".repeat(64), digest = "b".repeat(64);
+  const info = {id, publisher, digest, name:"Notes", version:1, capabilities:["storage.app"]};
+  const installation = crypto.randomUUID();
+  const active = {version:1, slot:"a", digest, epoch:7, revision:4, frame:1, storage:policy};
+  const record = {schema:1, id, publisher, installation, publicKey:Array(32).fill(0),
+    highest:1, digest, state:"stable", active, candidate:null};
+  const store = {writeBusiness, read:async () => structuredClone(record), load:async () => new ArrayBuffer(65),
+    readBusiness:async () => ({id, publisher, installation, digest, epoch:7, values:{}})};
+  const item = {...info, label:info.name, enabled:true};
+  const close = new EventTarget(), dialog = new EventTarget();
+  dialog.showModal = () => { dialog.open = true; };
+  dialog.close = () => { dialog.open = false; };
+  let frame, session;
+  dialog.querySelector = name => name === "#installed-close" ? close : name === "iframe" ? frame :
+    name === '[role="status"]' ? {after(view) { frame = view; queueMicrotask(view.onload); }} : new EventTarget();
+  const document = {querySelector:() => dialog, createElement:() => ({
+    async paintTrial(_module, _epoch, _batches, _revision, current) { session = current; return 1; },
+    scrollIntoView() {}, remove() {},
+  })};
+  let released = 0;
+  const locks = {async request(name, _, run) {
+    assert.equal(name, "cavetto-package-selection");
+    try { await run(); } finally { released++; }
+  }};
+  const window = page.window;
+  const context = vm.createContext({window, self:window, top:window, document, navigator:{locks},
+    AbortController, AbortSignal, ArrayBuffer, Uint8Array, crypto});
+  const modules = {
+    "./cavetto-local-file.js":{chooseLocalFile:null}, "./app-storage.js":storage,
+    "./apps/releases.js":{reviewFont:null}, "./verify-app.js":{loadApprovedEntry:async () => ({info})},
+  };
+  const url = new URL("../../platforms/web/site/package-review.js", import.meta.url);
+  const module = new vm.SourceTextModule(await readFile(url, "utf8"), {context});
+  await module.link(name => new vm.SyntheticModule(Object.keys(modules[name]), function() {
+    for (const [key, value] of Object.entries(modules[name])) this.setExport(key, value);
+  }, {context}));
+  await module.evaluate();
+  const bindings = page.resources.packageReview(store, null, page.openProvider);
+  const review = module.namespace.packageReview(store, null, bindings);
+  review.installed.push(item);
+  return {item, review, close:() => close.dispatchEvent(new Event("click")), released:() => released,
+    dispatch:events => session.dispatch(events)};
+}
 
 // Exercise the disposable iframe's callbacks with generated Rune bindings
 // represented by one drawable scene. The parent stays open throughout.
@@ -31,11 +79,102 @@ async function trialView(initializing) {
     for (const [key, value] of Object.entries(bindings)) this.setExport(key, value);
   }, {context}));
   await view.evaluate();
-  return {window, paint:session => frameElement.paintTrial(null, 42, [[], []], 2, session),
+  return {window, paint:(session, signal) => frameElement.paintTrial(null, 42, [[], []], 2, session, signal),
     revision:() => revision};
 }
 
 export function siteWorkerTests() {
+  test("page handoff waits for an installed app's pending private write", async () => {
+    const page = await open();
+    page.frame();
+    const commit = Promise.withResolvers();
+    let writing;
+    const app = await installedApp(page, "granted", (_id, _installation, _slot, data) => {
+      writing = data.values.note;
+      return commit.promise;
+    });
+    app.review.launch(app.item);
+    await setImmediate();
+    const worker = page.vmWorker();
+    const turn = assert.rejects(app.dispatch([{scene_revision:4}]), {name:"AbortError"});
+    const reply = worker.onmessage({data:{capability:{id:"storage.app", scope:worker.storage.scope,
+      sequence:1, action:"set", args:{key:"note", value:"pending"}}}});
+    await setImmediate();
+    assert.equal(writing, "pending");
+    page.fire("pagehide");
+    await setImmediate();
+    assert.equal(page.count("stop-vm"), 1);
+    assert.equal(app.released(), 0);
+    assert.equal(page.count("release"), 0);
+    commit.resolve();
+    await Promise.all([turn, reply]);
+    await setImmediate();
+    assert.equal(app.released(), 1);
+    assert.equal(page.count("release"), 1);
+  });
+
+  test("the opening deadline stops applying to a running editor", async () => {
+    const page = await open();
+    const startup = new AbortController();
+    const vm = await page.openProvider(undefined, {signal:startup.signal});
+    startup.abort();
+    assert.equal(vm.signal.aborted, false);
+    vm.close();
+    assert.equal(page.count("stop-vm"), 1);
+    page.fire("pagehide");
+  });
+
+  test("cancelling a trial without iframe pagehide retires a delayed Rune initialization", async () => {
+    const init = Promise.withResolvers();
+    const view = await trialView(init.promise);
+    const trial = new AbortController();
+    const proof = view.paint(undefined, trial.signal).then(() => "accepted", () => "rejected");
+    trial.abort();
+    init.resolve();
+    assert.equal(await Promise.race([proof, setImmediate("pending")]), "rejected");
+    assert.equal(view.revision(), 0);
+  });
+
+  for (const phase of ["verification", "provider-boot"]) {
+    test("closing the installed app during " + phase + " promptly retires the Worker and unlocks selection", async () => {
+      const page = await open(phase);
+      page.frame();
+      const app = await installedApp(page);
+      const verifying = phase === "verification";
+      if (verifying) app.review.reviewStorage(app.item);
+      else app.review.launch(app.item);
+      await setImmediate();
+      if (verifying) assert.equal(page.count("begin-verify"), 1);
+      else assert.ok(page.vmWorker()?.mailbox);
+      assert.equal(app.released(), 0);
+      app.close();
+      await setImmediate();
+      assert.equal(page.count(verifying ? "cancel-verify" : "stop-vm"), 1);
+      assert.equal(app.released(), 1);
+      assert.equal(app.item.access.state, "unavailable");
+      assert.equal(page.timers.size, 0);
+      page.fire("pagehide");
+    });
+  }
+
+  for (const policy of ["granted", "denied"]) {
+    test("closing a painted app keeps its verified " + policy + " access visible", async () => {
+      const page = await open();
+      const app = await installedApp(page, policy);
+      app.review.launch(app.item);
+      await setImmediate();
+      assert.equal(app.item.running, true);
+      assert.equal(app.released(), 0);
+      app.close();
+      await setImmediate();
+      assert.equal(app.released(), 1);
+      assert.equal(page.count("stop-vm"), 1);
+      assert.equal(app.item.running, false);
+      assert.equal(app.item.access.state, policy);
+      page.fire("pagehide");
+    });
+  }
+
   for (const phase of ["initialization", "first draw"]) {
     test("leaving the trial iframe during " + phase + " rejects the proof", async () => {
       const init = Promise.withResolvers();

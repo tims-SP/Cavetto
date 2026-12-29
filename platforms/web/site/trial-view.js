@@ -81,18 +81,21 @@ function interactive(session, revision) {
   document.body.style.pointerEvents = "auto";
 }
 
-function paint(module, epoch, batches, revision, session) {
+function paint(module, epoch, batches, revision, session, signal) {
   let fail, settled = false;
   return new Promise((resolve, reject) => {
     fail = () => {
       settled = true;
       reject(Error("No current trial frame"));
     };
+    if (signal?.aborted) return fail();
+    signal?.addEventListener("abort", fail, {once:true});
     addEventListener("runepanic", fail, {once:true});
     addEventListener("pagehide", fail, {once:true});
     draw(resolve).catch(reject);
   }).finally(() => {
     settled = true;
+    signal?.removeEventListener("abort", fail);
     removeEventListener("runepanic", fail);
     removeEventListener("pagehide", fail);
     window.__cavettoWebHostOnFrame = () => {};
