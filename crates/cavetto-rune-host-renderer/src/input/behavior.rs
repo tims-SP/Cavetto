@@ -1475,15 +1475,23 @@ fn slider_assistive_values_keep_the_decimal_origin_across_a_wide_range() {
 }
 
 #[test]
-fn slider_preserves_half_ticks_when_decimal_scaling_rounds_to_an_integer() {
+fn slider_preserves_the_side_of_a_decimal_midpoint_after_scaling() {
     use rune::a11y::{Action, ActionData};
     for (step, input, expected) in [
+        (0.1, 0.15, 0.2),
+        (0.1, 0.44999999999999996, 0.4),
+        (0.1, 0.45, 0.5),
+        (0.1, -0.45, -0.4),
+        (0.6, 30_000_000_000_000.296875, 30_000_000_000_000.),
+        (0.6, 30_000_000_000_000.3, 30_000_000_000_000.6),
         (0.6, 799_999_999_999_998.875, 799_999_999_999_998.6),
         (0.6, 799_999_999_999_999., 799_999_999_999_999.2),
+        (0.6, 999_999_999_999_999.875, 999_999_999_999_999.6),
+        (0.6, -999_999_999_999_999.875, -999_999_999_999_999.6),
         (0.01, 70_000_000_000_000.125, 70_000_000_000_000.13),
         (0.01, -70_000_000_000_000.125, -70_000_000_000_000.12),
     ] {
-        let limit = if step == 0.6 { 9e14 } else { 8e13 };
+        let limit = if step == 0.6 { 1.2e15 } else { 8e13 };
         let (mut rt, sink) = slider_in_range(-limit, limit, 1., step, false);
         assert!(rt.accessibility_action(
             &node_key(1, 4),

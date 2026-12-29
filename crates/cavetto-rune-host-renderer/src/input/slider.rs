@@ -249,18 +249,22 @@ fn snap(p: SliderProps, value: f64) -> f64 {
     }
     let scale = grid_scale(p);
     let nearest = if let Some((min, step, base, fraction)) = grid(p, scale, value) {
+        // Keep short decimal midpoints such as 0.15. If scaling loses
+        // their neighbors or can no longer represent a half unit, split
+        // the exact product into whole units and a fractional residual.
+        let scaled = value * scale;
+        let (base, fraction) = if !binary_grid(scale)
+            && (scaled.abs() >= WHOLE_TICKS_ONLY || scaled / scale != value)
+        {
+            let whole = scaled.floor();
+            let tail = value.mul_add(scale, -whole);
+            (whole as i128 + tail.floor() as i128, tail - tail.floor())
+        } else {
+            (base, fraction)
+        };
         let remainder = (base - min).rem_euclid(step);
         let lower = base - remainder;
-        // At this scale the product has lost its fractional bits. Recover
-        // the signed rounding error before comparing with the midpoint.
-        let above_half = if !binary_grid(scale)
-            && (WHOLE_TICKS_ONLY..=MAX_SAFE_INTEGER).contains(&(value * scale).abs())
-        {
-            let error = value.mul_add(scale, -(base as f64));
-            (2 * remainder - step) as f64 + 2. * error >= 0.
-        } else {
-            2 * remainder + i128::from(fraction >= 0.5) >= step
-        };
+        let above_half = 2 * remainder + i128::from(fraction >= 0.5) >= step;
         let tick = if above_half { lower + step } else { lower };
         tick_value(tick, scale).min(p.max)
     } else {
