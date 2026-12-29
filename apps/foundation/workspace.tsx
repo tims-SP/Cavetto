@@ -1,7 +1,7 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
 import { createSignal, flush, For, Show } from "solid-js";
 import { Animated } from "../../packages/ui-kit/solid/motion.jsx";
-import { Action, applications, DestinationAction, interaction, start, theme } from "./app.tsx";
+import { WorkspaceAction as Action, applications, DestinationAction, interaction, start, theme } from "./app.tsx";
 import { WorkspaceFind } from "./workspace-find.tsx";
 import { createActivityPages, RecentSaves, WorkspaceSection } from "./workspace-sections.tsx";
 import { Box, runningSummary, runtimeLabel, sections, type PaneProps, type ShellState } from "./workspace-ui.tsx";

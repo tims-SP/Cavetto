@@ -1,6 +1,6 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
 import { createMemo, createSignal, For, Show } from "solid-js";
-import { Action, applications, Heading, theme, type Theme } from "./app.tsx";
+import { WorkspaceAction as Action, applications, Heading, theme, type Theme } from "./app.tsx";
 import { DataTable, Resizable } from "../../packages/ui-kit/solid/index.js";
 import {
   Box, canOpenApplication, providerVersion, runningSummary, runtimeLabel, type InstalledAccessState, type PaneProps, type ShellState,

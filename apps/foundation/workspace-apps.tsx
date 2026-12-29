@@ -1,7 +1,7 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
 import { createMemo, createSignal, flush, For, onCleanup, Show, untrack } from "solid-js";
 import { Input } from "../../packages/ui-kit/solid/index.js";
-import { Action, applications, DestinationAction, Heading, searchKey, theme } from "./app.tsx";
+import { WorkspaceAction as Action, applications, DestinationAction, Heading, searchKey, theme } from "./app.tsx";
 import { Box, canOpenApplication, connectionStatus, providerVersion, runtimeIdentity, saveChoice, type Connection, type PaneProps } from "./workspace-ui.tsx";
 
 export interface AppsProps extends PaneProps {
@@ -14,17 +14,6 @@ type Installed = NonNullable<PaneProps["state"]["workspace"]>["installed"][numbe
 function sameRelease(selected: Installed, current: Installed) {
   return selected.id === current.id && selected.version === current.version
     && selected.publisher === current.publisher && selected.digest === current.digest;
-}
-
-// A queued press can reach the old control just before a catalog or filter update.
-// Let the keyed release and the action's visibility decide whether it survived.
-function InstalledAction(props: Parameters<typeof Action>[0] & { onClick: () => void }) {
-  let mounted = true;
-  onCleanup(() => { mounted = false; });
-  return <Action {...props} onClick={() => {
-    flush();
-    if (mounted) props.onClick();
-  }} />;
 }
 
 function InstalledApps(props: PaneProps & { initialQuery?: string }) {
@@ -124,10 +113,10 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
                     <label color={theme().muted} fontSize={13}>{app()?.id + " · v" + app()?.version}</label>
                   </column>
                   <Show when={!focused() || changed()}>
-                    <InstalledAction id={"apps-info-" + index} compact onClick={() =>
+                    <Action id={"apps-info-" + index} compact onClick={() =>
                       expanded() ? setDetails(undefined) : setDetails({ app: owner, focused: !!focused() })}>
                       {changed() ? "Review changes" : expanded() ? "Close" : "Details"}
-                    </InstalledAction>
+                    </Action>
                   </Show>
                   <Show when={canLaunch()} fallback={
                     <label id={"apps-status-" + index} role="status" color={app()?.running ? theme().ink : theme().warn}>
@@ -137,8 +126,8 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
                         : !app()?.enabled ? "Disabled" : !app()?.publisher ? "Publisher unverified" : "Package unverified"}
                     </label>
                   }>
-                    <InstalledAction id={"apps-launch-" + index} compact primary onClick={() =>
-                      props.request("launch_installed", { id: owner.id })}>Open</InstalledAction>
+                    <Action id={"apps-launch-" + index} compact primary onClick={() =>
+                      props.request("launch_installed", { id: owner.id })}>Open</Action>
                   </Show>
                 </row>
                 <Show when={expanded()}>
@@ -146,8 +135,8 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
                     background={theme().group}>
                     <Show when={!focused() && props.state.workspace?.managerAvailable && app()?.publisher && app()?.digest}>
                       <row>
-                        <InstalledAction id={"apps-focus-" + index} compact onClick={() =>
-                          setDetails({ app: owner, focused: true })}>Focus on this app</InstalledAction>
+                        <Action id={"apps-focus-" + index} compact onClick={() =>
+                          setDetails({ app: owner, focused: true })}>Focus on this app</Action>
                       </row>
                     </Show>
                     <Heading level={3}>Declared capabilities</Heading>

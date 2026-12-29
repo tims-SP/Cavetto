@@ -1,6 +1,6 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
 import { createSignal, flush, For, Show } from "solid-js";
-import { Action, applications, Heading, theme } from "./app.tsx";
+import { WorkspaceAction as Action, applications, Heading, theme } from "./app.tsx";
 import { Apps, type AppsProps } from "./workspace-apps.tsx";
 import { AccessReview, Settings, type ReviewCapability } from "./workspace-settings.tsx";
 import {

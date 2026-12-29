@@ -109,7 +109,7 @@ export function Heading(props: { id?: string; level?: 1 | 2 | 3; children?: unkn
 
 export function Action(props: {
   id?: string;
-  onClick?: () => void;
+  onClick?: ((event: unknown) => void) | undefined;
   primary?: boolean;
   quiet?: boolean;
   compact?: boolean;
@@ -120,12 +120,6 @@ export function Action(props: {
   children?: unknown;
 }) {
   const disabled = () => !!props.disabled || !props.onClick;
-  const activate = (event: unknown) => {
-    // Keep the pressed action, but let queued state retire its target first.
-    const click = props.onClick;
-    solidFlush();
-    if (isCurrentEvent(event)) click?.();
-  };
   const foreground = () => disabled() ? theme().soft
     : props.danger ? theme().bad : props.primary ? theme().paper : theme().ink;
   const background = () => disabled() ? theme().group
@@ -134,7 +128,7 @@ export function Action(props: {
     <button id={props.id} role="button" theme={theme().name} disabled={disabled()}
       width={props.fullWidth ? "full" : undefined} minWidth={props.fullWidth ? 0 : undefined}
       name={typeof props.children === "string" ? props.children : undefined}
-      onClick={disabled() ? undefined : activate}
+      onClick={disabled() ? undefined : props.onClick}
       background={background()} color={foreground()} radius={8} padding={props.rail ? 4 : props.compact ? 6 : 9}
       stateRecipes={disabled() ? undefined : interaction(props.primary)}>
       <label width={props.fullWidth ? "full" : undefined} minWidth={props.fullWidth ? 0 : undefined}
@@ -169,6 +163,17 @@ export interface DestinationProps {
   request: (action: string, data?: Record<string, unknown>) => void;
 }
 
+// A workspace press belongs to the pane that showed it. Other apps may
+// need to capture the displayed item or fragment before flushing state.
+export function WorkspaceAction(props: Parameters<typeof Action>[0]) {
+  const activate = (event: unknown) => {
+    const click = props.onClick;
+    solidFlush();
+    if (isCurrentEvent(event)) click?.(event);
+  };
+  return <Action {...props} onClick={props.onClick && activate} />;
+}
+
 export function DestinationAction(props: DestinationProps) {
   const operation = () => {
     if (props.state.unavailable?.includes(props.name)) return "install_bundled";
@@ -189,10 +194,10 @@ export function DestinationAction(props: DestinationProps) {
         const prefix = method === "install_bundled" ? "Install " : method === "enable_bundled" ? "Enable "
           : method === "retry_bundled" ? "Retry " : "";
         return (
-          <Action id={`nav-${props.name}`} primary={props.state.selected === props.name}
+          <WorkspaceAction id={`nav-${props.name}`} primary={props.state.selected === props.name}
             rail={!!props.rail} fullWidth={!!props.rail} onClick={activate}>
             {prefix + props.label}
-          </Action>
+          </WorkspaceAction>
         );
       }}
     </Show>
