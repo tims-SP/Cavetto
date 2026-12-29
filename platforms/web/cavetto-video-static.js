@@ -15,10 +15,10 @@ export function staticAvailable() {
 export function staticDecoder(canvas, sink) {
   const ctx = canvas.getContext("2d");
   const worker = new Worker(new URL("./cavetto-video-worker.js", import.meta.url), {type:"module"});
-  let audio, meter, levels;
+  let audio, meter, levels, cancelResume;
   function releaseAudio() {
     meter?.disconnect();
-    void audio?.close().catch(() => {});
+    void audio?.close().catch(() => { /* already closed */ });
     audio = meter = levels = null;
   }
   try {
@@ -64,16 +64,23 @@ export function staticDecoder(canvas, sink) {
       item.disconnect();
     }
     scheduled.clear();
-    soundUntil = 0;
+    sound.length = soundBytes = soundUntil = 0;
+  }
+  function checkOutput() {
+    if (!audio || audio.state === "running") return;
+    // Rebase before the next packet or tick can use a lost output.
+    const pts = mediaTime();
+    silence();
+    releaseAudio();
+    if (anchor) anchor = {pts, at:clock()};
   }
   function reset() {
     cancelAnimationFrame(raf);
     silence();
     anchor = null;
     bufferingAt = null;
-    frames.length = sound.length = 0;
+    frames.length = bytes = 0;
     frameEnd = undefined;
-    bytes = soundBytes = 0;
     done = reading = false;
     pendingFrame = true;
   }
@@ -123,14 +130,7 @@ export function staticDecoder(canvas, sink) {
   function tick() {
     if (closed || (paused && !pendingFrame)) return;
     try {
-      if (audio && audio.state !== "running") {
-        // Resume may be denied or the output device may disappear. Take
-        // one clock sample before retiring the entire audio graph.
-        const pts = mediaTime();
-        silence();
-        releaseAudio();
-        if (anchor) anchor = {pts, at:clock()};
-      }
+      checkOutput();
       if (!anchor && frames.length) {
         // Keep the clocks together on a busy page. Wait for up to 125ms
         // of stereo PCM before starting, but do not block a paused seek,
@@ -209,6 +209,7 @@ export function staticDecoder(canvas, sink) {
     if (closed || (data.type !== "error" && (data.epoch !== epoch || (paused && !pendingFrame)))) return;
     reading = false;
     try {
+      checkOutput();
       if (data.type === "ready") {
         received = true;
         duration = data.duration;
@@ -253,11 +254,15 @@ export function staticDecoder(canvas, sink) {
       if (audio && audio.state !== "running") {
         let timer;
         try {
-          await Promise.race([audio.resume(), new Promise(resolve => { timer = setTimeout(resolve, 3000); })]);
+          await Promise.race([audio.resume(), new Promise((resolve, reject) => {
+            cancelResume = resolve;
+            timer = setTimeout(reject, 3000, Error("Audio timeout"));
+          })]);
         } catch {
           releaseAudio();
         } finally {
           clearTimeout(timer);
+          cancelResume = null;
         }
       }
       if (closed) return;
@@ -277,13 +282,16 @@ export function staticDecoder(canvas, sink) {
     get audioMissing() { return hasAudio && !audio; },
     stats() { return {decoded, presented, dropped, samples, peak, hasAudio, audioMissing:this.audioMissing}; },
     close() {
+      if (closed) return;
       closed = true;
-      reset();
-      releaseAudio();
+      cancelResume?.();
       worker.onmessage = null;
-      worker.postMessage({type:"close"});
-      // A synchronous malformed stream may not reach the next message.
-      setTimeout(() => worker.terminate(), 250);
+      try {
+        worker.postMessage({type:"close"});
+        // A stalled decode may never read the message.
+        setTimeout(() => worker.terminate(), 250);
+      } catch { worker.terminate(); }
+      try { reset(); } finally { releaseAudio(); }
     },
   };
 }

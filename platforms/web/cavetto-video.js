@@ -58,6 +58,12 @@ function makePlane(engine) {
   return {plane, canvas, text};
 }
 
+// Detached output can lose its clock and MediaSession. A failed observation
+// or release must not prevent checkpointing and retiring the other resources.
+function optionalOutput(step) {
+  try { return step(); } catch { return undefined; }
+}
+
 // Keep the native browser decoder as an explicit alternative for a kit built
 // without the reactor. Both engines present frames into the same clipped
 // canvas. A native video layer above Rune would also cover modal controls.
@@ -172,7 +178,10 @@ function browserDecoder(canvas, sink) {
   listen("pause", () => {
     if (video.paused && !video.ended) sink.paused(Math.round(video.currentTime * US));
   });
-  listen("ended", sink.ended);
+  listen("ended", () => {
+    // The media task can arrive after a seek took us away from the end.
+    if (video.ended && !video.seeking) sink.ended();
+  });
   listen("error", () => sink.failed(failed));
   return {
     async play(blob, offset) {
@@ -221,10 +230,10 @@ function browserDecoder(canvas, sink) {
       decodedAudio:video.webkitAudioDecodedByteCount}),
     close() {
       lifetime.abort();
-      unobserve();
-      video.pause();
+      optionalOutput(unobserve);
+      optionalOutput(() => video.pause());
       video.removeAttribute("src");
-      video.load();
+      optionalOutput(() => video.load());
       video.remove();
       if (url) URL.revokeObjectURL(url);
     },
@@ -249,15 +258,16 @@ export function createBrowserPlayer({media, engine, owner, wake, open}) {
     return Boolean(compatible && media?.supported && !denied && !lifetime.signal.aborted);
   }
   function position(s) {
-    const time = s.decoder.position();
-    return s.confirmed && !s.seeking && seconds(time) ? time : s.position;
+    const time = s.confirmed && !s.seeking && optionalOutput(() => s.decoder.position());
+    return seconds(time) ? time : s.position;
   }
   function publish(s, status, save = false) {
     const now = performance.now();
     if (save) s.saved = now;
     s.published = now;
     pending = {id:s.id, status, position:s.position, save:save || Boolean(pending?.save && pending.id === s.id)};
-    media.report({engine, phase:s === session ? s.phase : "closed", position:s.position, ...s.decoder.stats()});
+    optionalOutput(() => media.report({engine, phase:s === session ? s.phase : "closed",
+      position:s.position, ...s.decoder.stats()}));
     wake();
   }
   function timeout(s, ms, reason) {
@@ -270,10 +280,13 @@ export function createBrowserPlayer({media, engine, owner, wake, open}) {
     session = null;
     s.position = ended ? 0 : position(s);
     clearTimeout(s.timer);
-    if (!lifetime.signal.aborted) publish(s, status, true);
-    s.decoder.close();
-    s.captions?.free();
-    s.plane.remove();
+    try {
+      if (!lifetime.signal.aborted) publish(s, status, true);
+    } finally {
+      optionalOutput(() => s.decoder.close());
+      optionalOutput(() => s.captions?.free());
+      s.plane.remove();
+    }
   }
   function place() {
     const s = session;

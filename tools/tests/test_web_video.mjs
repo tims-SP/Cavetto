@@ -69,19 +69,19 @@ function setup(t, engine, audio) {
     cancelAnimationFrame() { raf = undefined; },
   };
   Object.assign(globalThis, platform);
+  const media = {
+    supported:true, frame:() => frame, report:report => reports.push(report),
+    captions:class { text_at(pts) { return String(pts); } free() {} },
+  };
   const player = createBrowserPlayer({
-    engine, owner:7, wake() {}, open:async () => new Blob(["fixture"]),
-    media:{
-      supported:true, frame:() => frame, report:report => reports.push(report),
-      captions:class { text_at(pts) { return String(pts); } free() {} },
-    },
+    engine, owner:7, media, wake() {}, open:async () => new Blob(["fixture"]),
   });
   t.after(() => {
     player.close();
     for (const key of Object.keys(platform)) delete globalThis[key];
   });
   return {
-    player, paints, reports, commands,
+    player, media, paints, reports, commands,
     get video() { return video; },
     get worker() { return worker; },
     get animation() { return raf; },
@@ -432,7 +432,7 @@ const picture = (pts, color) => ({
 });
 
 for (const engine of ["browser", "static"]) {
-  for (const event of ["playing", "ended", "error", "write failure"]) {
+  for (const event of ["playing", "ended", "error", "write failure", "unpainted seek"]) {
     test(engine + " keeps the last accepted target across a playlist switch after " + event, async t => {
       const h = setup(t, engine);
       const writes = [];
@@ -462,8 +462,12 @@ for (const engine of ["browser", "static"]) {
 
       // The media callback can finish while the Worker handles Back 10s.
       // Its queued poll runs only after the current application turn.
-      const final = event === "ended" ? 0 : 14.6;
-      if (event !== "playing") {
+      const final = event === "ended" ? 0 : event === "unpainted seek" ? 14 : 14.6;
+      if (event === "unpainted seek") {
+        state = await applyVideos(state, {action:"video_seek", position:4});
+        assert.equal(h.player.state.seeking, true);
+        assert.equal(h.player.pending, false);
+      } else if (event !== "playing") {
         if (engine === "browser") {
           if (event === "ended") {
             h.video.currentTime = h.video.duration;
@@ -774,4 +778,146 @@ test("a delayed audio resume cannot restart pulls from the paused epoch", async 
   h.tick(1);
   assert.equal(h.player.state.playing, true);
   assert.deepEqual(h.paints, [9, 7]);
+});
+
+test("a queued ending cannot retire a native movie that has sought away", async t => {
+  const h = setup(t, "browser");
+  await h.play();
+  h.video.deliver(0);
+  h.player.take();
+  h.player.seek(2);
+  h.video.fire("ended");
+  assert.equal(h.player.state.seeking, true);
+  assert.equal(h.player.take(), null);
+  h.video.fire("seeked");
+  h.video.deliver(2);
+  assert.deepEqual(h.player.take(), {id:"a", status:"Playing", position:2, save:true});
+  h.video.ended = true;
+  h.video.fire("ended");
+  assert.deepEqual(h.player.take(), {id:"a", status:"Video finished", position:0, save:true});
+});
+
+test("losing clock and media reporting during shutdown preserves progress and releases the plane", async t => {
+  const h = setup(t, "browser");
+  let removed = 0, detached = 0;
+  document.body.appendChild = plane => { plane.remove = () => removed++; };
+  await h.play();
+  h.video.deliver(0);
+  h.elapse(5);
+  h.video.time(5);
+  assert.equal(h.player.take().position, 5);
+  const lost = () => { throw Error("output lost"); };
+  Object.defineProperty(h.video, "currentTime", {get:lost});
+  h.media.report = lost;
+  h.video.load = lost;
+  h.video.remove = () => detached++;
+  h.player.stop();
+  assert.deepEqual([h.video.paused, detached, removed], [true, 1, 1]);
+  assert.deepEqual(h.player.take(), {id:"a", status:"Paused", position:5, save:true});
+  await h.play("b");
+  h.video.deliver(0);
+  assert.equal(h.player.take().status, "Playing");
+});
+
+// Keep the resume promise unsettled across revocation or the 3s cutoff.
+for (const revoked of [false, true]) {
+  test("opening with stalled audio releases the wait on " + (revoked ? "revoke" : "timeout"), async t => {
+    const timers = new Map();
+    t.mock.method(globalThis, "setTimeout", (run, delay, ...args) => {
+      timers.set(delay, () => run(...args));
+      return delay;
+    });
+    t.mock.method(globalThis, "clearTimeout", delay => timers.delete(delay));
+    const gate = Promise.withResolvers();
+    let closed = 0;
+    const device = {
+      state:"suspended", currentTime:0, createAnalyser:() => ({connect() {}, disconnect() {}}),
+      resume:() => gate.promise, async close() { closed++; },
+    };
+    const h = setup(t, "static", device);
+    await h.play();
+    assert.ok(timers.has(3000));
+    if (revoked) h.player.revoke();
+    else timers.get(3000)();
+    await new Promise(setImmediate);
+    assert.equal(timers.has(3000), false);
+    assert.equal(closed, 1);
+    device.state = "running";
+    gate.resolve();
+    await new Promise(setImmediate);
+    assert.deepEqual(h.commands.map(command => command.type), [revoked ? "close" : "open"]);
+    if (revoked) {
+      assert.equal(h.player.supported, false);
+      assert.match(h.player.take().status, /revoked/);
+    } else {
+      h.post({type:"ready", duration:8 * us, audio:true});
+      h.post({type:"batch", packets:[{...picture(0, 11), end:4 * us}]});
+      h.tick(0);
+      assert.equal(h.player.state.audio_missing, true);
+      assert.deepEqual(h.paints, [11]);
+    }
+  });
+}
+
+test("a packet after audio loss cannot refill the old graph before the next animation tick", async t => {
+  let started = 0, stopped = 0, closed = 0;
+  const device = {
+    state:"running", currentTime:0, async close() { closed++; },
+    createAnalyser:() => ({connect() {}, disconnect() {}, getFloatTimeDomainData() {}}),
+    createBuffer:(_, length, rate) => ({duration:length / rate, getChannelData:() => new Float32Array(length)}),
+    createBufferSource:() => ({
+      connect() {}, start() { started++; }, stop() { stopped++; }, disconnect() {},
+    }),
+  };
+  const h = setup(t, "static", device);
+  await h.play();
+  const sound = {type:"audio", pts:0, bytes:new Float32Array(2 * 6000).buffer};
+  h.post({type:"ready", duration:8 * us, audio:true});
+  h.post({type:"batch", packets:[{...picture(0, 31), end:5 * us}, sound]});
+  h.tick(0);
+  assert.equal(started, 1);
+  device.currentTime = .15;
+  device.state = "interrupted";
+  h.elapse(2);
+  h.post({type:"batch", packets:[{...sound, pts:125000}]});
+  assert.deepEqual([started, stopped, closed], [1, 1, 1]);
+  assert.equal(h.player.state.audio_missing, true);
+  h.tick(3);
+  assert.equal(h.player.take().position, 1.1);
+  assert.equal(h.caption, String(1.1 * us));
+});
+
+test("a failed close message cannot strand the decoder or block a new movie", async t => {
+  const h = setup(t, "static");
+  await h.play();
+  let terminated = 0;
+  h.worker.postMessage = () => { throw Error("detached"); };
+  h.worker.terminate = () => terminated++;
+  h.player.stop();
+  assert.equal(terminated, 1);
+  assert.equal(h.player.active, false);
+  await h.play("b");
+  assert.equal(h.commands.at(-1).type, "open");
+  assert.equal(h.player.take().id, "b");
+});
+
+test("closing a media Worker during download aborts the fetch and discards a late response", async () => {
+  const source = readFileSync(new URL("../../platforms/web/cavetto-video-worker.js", import.meta.url), "utf8");
+  const response = Promise.withResolvers();
+  const sent = [];
+  let signal, closed = 0, compiled = 0;
+  const self = {close() { closed++; }};
+  vm.runInNewContext(source.slice(source.indexOf("const MAX_FILE")), {
+    self, AbortController, Blob, FileReaderSync:class {}, postMessage:value => sent.push(value),
+    fetch:(_url, options) => { signal = options.signal; return response.promise; },
+    WebAssembly:{compileStreaming() { compiled++; }},
+  });
+  const opening = self.onmessage({data:{type:"open", epoch:1, blob:new Blob(["fixture"]), target:0}});
+  await self.onmessage({data:{type:"close"}});
+  response.resolve({ok:true});
+  await opening;
+  assert.equal(closed, 1);
+  assert.equal(compiled, 0);
+  assert.equal(signal.aborted, true);
+  assert.deepEqual(sent, []);
 });
