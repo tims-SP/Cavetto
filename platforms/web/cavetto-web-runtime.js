@@ -1754,17 +1754,20 @@ function bootWorker(bundleUrl, candidate, deadline, signal) {
 }
 
 function workerStartupDetail(message) {
-  const detail = String(message);
+  let detail = String(message);
   const limit = 512;
-  if (detail.length <= limit) return detail;
-  // Worker stderr ends with the failure. Keep recent complete lines and
-  // preserve the start of the error if that line alone exceeds the limit.
-  const lines = detail.trimEnd().split(/\r?\n/);
-  let latest = lines.pop().slice(0, limit);
-  while (lines.length && lines.at(-1).length + latest.length < limit) {
-    latest = lines.pop() + "\n" + latest;
+  if (detail.length > limit) {
+    // Worker stderr ends with the failure. Keep recent complete lines and
+    // preserve the start of the error if that line alone exceeds the limit.
+    const lines = detail.trimEnd().split(/\r?\n/);
+    detail = lines.pop().slice(0, limit);
+    while (lines.length && lines.at(-1).length + detail.length < limit) {
+      detail = lines.pop() + "\n" + detail;
+    }
   }
-  return latest;
+  // The Worker tail and the display limit can each split a surrogate pair.
+  // The bridge rejects lone surrogates in JSON. Unicode mode keeps pairs intact.
+  return detail.replace(/[\uD800-\uDFFF]/gu, "");
 }
 
 async function runGatewayAndCapabilityChecks(payload = {}) {

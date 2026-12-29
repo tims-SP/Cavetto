@@ -305,11 +305,16 @@ test("a reported startup error cannot queue telemetry retries after releasing th
 test("Preview keeps the current Worker failure when earlier diagnostics fill the message", async () => {
   const cause = "Error: Current preview startup failure";
   const warning = "loading fixture " + "x".repeat(600);
+  const boundary = cause.padEnd(511, "x");
   for (const [diagnostic, expected] of [
     [warning + "\n" + cause + "\n", cause],
     [warning + "\r\n" + cause + "\r\n    at main", cause + "\n    at main"],
     [cause + "x".repeat(600), cause.padEnd(512, "x")],
     ["short warning\n" + cause, "short warning\n" + cause],
+    [warning + "\n" + boundary + "🦀", boundary],
+    [boundary.slice(1) + "🦀!", boundary.slice(1) + "🦀"],
+    ["\uDD80" + cause, cause],
+    ["\uDD80" + boundary + "!", boundary],
   ]) {
     const { context, running, reports } = await openPreview("worker");
     context.runtimeWorker.onerror(new Error(diagnostic));
