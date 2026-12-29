@@ -93,9 +93,14 @@ class Mailboxes {
   }
 }
 
-async function prepare(url, deadline, wake, validate, candidate, media, resources, mailboxes) {
+function remainingPreparation(deadline) {
   const remaining = Math.ceil(deadline - performance.now());
-  if (remaining <= 0) throw Error("Preview preparation expired in the Worker queue");
+  if (remaining <= 0) throw new Error("Preview preparation expired in the Worker queue");
+  return remaining;
+}
+
+async function prepare(url, deadline, wake, validate, candidate, media, resources, mailboxes) {
+  const remaining = remainingPreparation(deadline);
   const boot = resources ? await resources.open(AbortSignal.timeout(remaining)) :
     candidate ?? await (await previewRequest(url, {
     cache:"no-store", signal:AbortSignal.timeout(remaining),
@@ -464,6 +469,9 @@ export class SpiderMonkeyWorker {
     let turn;
     let payloadData;
     if (type === "init" || type === "hot_reload") {
+      // The bridge allows extra time for activation. An expired preparation
+      // must not checkpoint the live workspace during that grace period.
+      remainingPreparation(expires);
       if (this.#vm?.saving?.()) throw Error("Save in progress");
       await this.#vm?.checkpoint?.();
       if (this.#closing) return;

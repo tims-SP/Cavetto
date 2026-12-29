@@ -151,6 +151,8 @@ export async function open(block, clock = performance, hooks = {}) {
     await step(block === "pending-close" ? block : "prepare");
     return {
       initial:turn, mediaFrame:() => step("frame"),
+      saving() { step("saving"); return false; },
+      checkpoint:() => step("checkpoint"),
       close() {
         step("close");
         if (block === "close" || block === "pending-close") return closing.promise;

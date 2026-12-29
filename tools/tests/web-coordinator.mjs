@@ -262,6 +262,38 @@ export function coordinatorTests() {
     assert.deepEqual(output.map(frame => [frame.id, frame.ok]), [[1, false], [2, true]]);
   });
 
+  test("a reload that expires behind input skips the live workspace checkpoint", async () => {
+    let now = 100;
+    const page = await open("action", {now:() => now});
+    page.fire("pagehide");
+    const host = new page.Coordinator(() => {});
+    const output = [];
+    host.onmessage = ({data}) => output.push(data);
+    host.postMessage({type:"init", candidate:{feed:true}});
+    const input = {type:"dispatch_events", events:[{scene_revision:4}]};
+    host.postMessage({...input, id:1});
+    await setImmediate();
+    assert.equal(page.count("action"), 1);
+    const reload = {type:"hot_reload", candidate:{}, expiresAt:33100};
+    host.postMessage({...reload, id:2, prepareUntilMs:Date.now() + 1000});
+    host.postMessage({...input, id:3});
+    now = 1100;
+    page.resume();
+    await setImmediate();
+    const replies = output.filter(frame => frame.type === "cmd_result");
+    assert.deepEqual(replies.map(frame => [frame.id, frame.ok]), [[1,true], [2,false], [3,true]]);
+    assert.match(replies[1].error, /preparation expired in the Worker queue/);
+    assert.equal(page.count("saving"), 0);
+    assert.equal(page.count("checkpoint"), 0);
+    assert.equal(page.count("action"), 2);
+    assert.ok(!output.some(frame => frame.type === "reset_scene"));
+    host.postMessage({...reload, id:4, prepareUntilMs:Date.now() + 1000});
+    await setImmediate();
+    assert.equal(page.count("checkpoint"), 1);
+    assert.equal(output.at(-1).ok, true);
+    assert.equal(output.at(-1).id, 4);
+  });
+
   test("a reload expiring during Worker construction never sends boot or replaces the live VM", async () => {
     let now = 100;
     let expire = false;
