@@ -68,7 +68,7 @@ function provider(bundle: "shell" | "shell-deck" | "feed-reader" | "staging-boar
 }
 
 function verify(shell: "shell" | "shell-deck") {
-  const { operations, warnings, update, act, contains, target } = provider(shell);
+  const { operations, warnings, update, act, contains, target, created } = provider(shell);
   const workspace = operations.find(op => op[0] === "attr" && op[2] === "id" && op[3] === "shell-workspace")?.[1];
   assert.ok(workspace);
   const load = (selected: string, extra: Record<string, unknown> = {}) =>
@@ -109,6 +109,9 @@ function verify(shell: "shell" | "shell-deck") {
   const prefix = deck ? "deck-indicator-" : "indicator-";
   const checkSwitch = (before: string, after: string) => {
     load(after, { unavailable: [], disabled: [] });
+    assert.ok(created("app-surface"), "each destination starts with its own scroll position");
+    assert.equal(created("aux-surface"), deck);
+    assert.ok(!created("shell-workspace") && !created("shell-nav"));
     const commands = operations.filter(op => op[0] === "motion");
     assert.equal(commands.length, 2);
     const expected = new Set([prefix + before + "-width", prefix + after + "-width"]);
@@ -127,6 +130,8 @@ function verify(shell: "shell" | "shell-deck") {
   checkSwitch("reader", "images");
   for (const name of ["images", "books", "video"]) click(name, { action: name });
   checkSwitch("images", "reader");
+  load("reader", { disabled: ["video"] });
+  assert.ok(!created("app-surface") && !created("aux-surface"), "same destination retains scroll");
   if (!deck) {
     // With a vertical rail a retained height=0 hides the entire app. Only
     // the container's main axis can use a zero flex basis.

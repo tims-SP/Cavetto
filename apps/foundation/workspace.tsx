@@ -89,6 +89,17 @@ function Canvas(props: ShellProps) {
   const home = () => props.state.selected === "home";
   const split = () => home() || props.deck || props.state.skin === "deck";
   const rail = () => props.state.rail && !props.deck && !home();
+  // Rune retains a scroll offset by node. Replace just the scrollports on
+  // destination changes, keeping the navigation, layout and running apps.
+  function Surface(slot: { id: "app-surface" | "aux-surface" }) {
+    return <Show when={props.state.selected} keyed>
+      {selected => <column id={slot.id} flex={selected === "home" ? undefined : 1}
+        height={selected === "home" ? undefined : 0} minHeight={0} minWidth={0}
+        background={theme().surface} borderColor={theme().line} borderWidth={1}
+        radius={14} padding={slot.id === "app-surface" && rail() ? 4 : 14}
+        overflow={selected === "home" ? undefined : "scroll"} />}
+    </Show>;
+  }
   return (
     <panel id="shell-layout" direction={rail() ? "row" : "column"} minWidth={0} minHeight={0}
       align={home() ? "center" : "stretch"}
@@ -106,20 +117,14 @@ function Canvas(props: ShellProps) {
             Split applications retain independent scroll positions. */}
         <column minWidth={split() ? 254 : 0} minHeight={split() && !home() ? 162 : 0}
           gap={home() ? 12 : 0} width={split() ? (home() ? 430 : 260) : undefined} flexGrow={2} flexShrink={1}>
-          <column id="app-surface" flex={home() ? undefined : 1} height={home() ? undefined : 0}
-            minHeight={0} minWidth={0}
-            background={theme().surface} borderColor={theme().line} borderWidth={1}
-            radius={14} padding={rail() ? 4 : 14} overflow={home() ? undefined : "scroll"} />
+          <Surface id="app-surface" />
           <Show when={home() && props.state.workspace}>
             <RecentSaves state={props.state} request={props.request} />
           </Show>
         </column>
         <Show when={split()}>
           <column width={home() ? 294 : 260} minWidth={254} minHeight={162} flexGrow={1} flexShrink={1} gap={12}>
-            <column id="aux-surface" flex={home() ? undefined : 1} height={home() ? undefined : 0}
-              minHeight={0} minWidth={0}
-              background={theme().surface} borderColor={theme().line} borderWidth={1}
-              radius={14} padding={14} overflow={home() ? undefined : "scroll"} />
+            <Surface id="aux-surface" />
             <Show when={home() && props.state.workspace}>
               <SessionSummary state={props.state} request={props.request} />
             </Show>
