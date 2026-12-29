@@ -176,12 +176,14 @@ impl Workspace {
 
     fn projection_lease(&mut self, role: usize) -> Result<AppStorageLease, String> {
         let lease = self.provider_storage(role, ())?;
+        // Both indices may have changed while hidden or between polls
+        // during a revoke/regrant. Live projections reuse their lease.
         if role == IMAGES {
+            self.media.defer_images();
             self.media
                 .resume_images(&self.core, &self.apps[&role].subject, &lease)?;
         }
         if role == BOOKS {
-            // A new projection lease may follow a revoke/regrant between polls.
             self.media.defer_books();
             self.media
                 .resume_books(&self.core, &self.apps[&role].subject, &lease)?;

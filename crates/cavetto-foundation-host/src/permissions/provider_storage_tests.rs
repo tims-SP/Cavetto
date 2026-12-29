@@ -359,6 +359,93 @@ fn books_regrant_keeps_a_bad_index_hidden_until_a_valid_retry() -> Result<(), St
 }
 
 #[test]
+fn images_regrant_between_polls_reads_the_current_index_before_editing() -> Result<(), String> {
+    changed_images_after_regrant(false)
+}
+
+#[test]
+fn reopening_hidden_images_after_regrant_cannot_restore_the_old_index() -> Result<(), String> {
+    changed_images_after_regrant(true)
+}
+
+fn changed_images_after_regrant(hidden: bool) -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("library");
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, dashboard_sources(), home.clone())?;
+    for (name, red) in [("old.png", 0), ("new.png", 255)] {
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([red, 0, 0, 255]))
+            .save(home.join(name))
+            .map_err(|e| e.to_string())?;
+    }
+    let open = json!({"action":"images"});
+    send(&mut app, &mut runtime, SHELL, open.clone())?;
+    send(&mut app, &mut runtime, IMAGES, json!({"action":"images_import","path":"old.png"}))?;
+    let old = app.provider_payload(IMAGES)?.unwrap()["selected"].clone();
+    // An unchanged active projection must keep its transient feedback.
+    send(&mut app, &mut runtime, IMAGES, json!({"action":"images_import","path":"old.png"}))?;
+    assert_eq!(app.provider_payload(IMAGES)?.unwrap()["receipt"]["status"], "conflict");
+    let stale = json!({"action":"images_edit","id":old,"edit":"favorite"});
+    let owner = app.apps[&IMAGES].subject.clone();
+    let business = app.core.data_dir(&owner)?;
+    let cache = app.core.app_cache_dir("images")?;
+    let index = business.join("images.json");
+    if hidden {
+        send(&mut app, &mut runtime, SHELL, json!({"action":"reader"}))?;
+    }
+
+    // Another session replaced the index. No poll observed the denial.
+    revoke(&app, IMAGES)?;
+    let mut replacement = ImagesState::default();
+    replacement.import(&business, &cache, &home, "new.png")?;
+    let expected = replacement.payload(&home);
+    let effective = fs::read(&index).unwrap();
+    let grant = |app: &Workspace| app.core.gateway(&owner)?.grant(
+        owner.generation(),
+        "storage.app",
+        serde_json::from_value(json!({"kind":"session"})).unwrap(),
+    );
+    grant(&app)?;
+    if hidden {
+        send(&mut app, &mut runtime, SHELL, open.clone())?;
+    } else {
+        assert!(app.needs_poll());
+        assert!(app.poll(&mut runtime)?);
+        assert!(!app.needs_poll());
+    }
+    // Even a newly dispatched command may no longer edit the old image.
+    assert!(send(&mut app, &mut runtime, IMAGES, stale).is_err());
+    assert_eq!(fs::read(&index).unwrap(), effective);
+    let actual = app.provider_payload(IMAGES)?.unwrap();
+    assert_eq!(actual["selected"], expected["selected"]);
+    assert_eq!(actual["items"], expected["items"]);
+    let edit = json!({"action":"images_edit","id":actual["selected"],"edit":"favorite"});
+    send(&mut app, &mut runtime, IMAGES, edit.clone())?;
+    let saved = ImagesState::load(&business)?.payload(&home);
+    assert_eq!(saved["items"][0]["favorite"], true);
+    assert_eq!(saved["selected"], expected["selected"]);
+
+    // A bad replacement must neither revive the old selection nor be overwritten.
+    let valid = fs::read(&index).unwrap();
+    revoke(&app, IMAGES)?;
+    fs::write(&index, b"broken index").unwrap();
+    grant(&app)?;
+    assert!(send(&mut app, &mut runtime, IMAGES, edit.clone()).is_err());
+    let denied = app.provider_payload(IMAGES)?.unwrap();
+    assert_eq!(denied["items"], json!([]));
+    assert_eq!(denied["selected"], Value::Null);
+    assert!(!app.needs_poll());
+    assert!(send(&mut app, &mut runtime, IMAGES, edit).is_err());
+    assert_eq!(fs::read(&index).unwrap(), b"broken index");
+    fs::write(&index, &valid).unwrap();
+    send(&mut app, &mut runtime, SHELL, open)?;
+    assert_eq!(app.provider_payload(IMAGES)?.unwrap()["items"], saved["items"]);
+    assert_eq!(fs::read(&index).unwrap(), valid);
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
 fn images_regrant_restores_the_selection_without_another_import() -> Result<(), String> {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("library");

@@ -2120,7 +2120,9 @@ impl Workspace {
                     { self.core.rollback("images")?; }
                     self.bind_android_images_camera(runtime, 1)?;
                 }
-                // Preserve the media index and files. No permission/sharing policy is changed.
+                // Rebind the new generation's projection before setting its
+                // transient message. Reloading the index restores saved status.
+                self.permits_projection(IMAGES);
                 self.media.images.status = if updated {
                     "Images updated. Library unchanged. Take photo still requires camera confirmation."
                 } else { "Update failed. Previous Images was restored." }.into();
