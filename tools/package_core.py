@@ -23,11 +23,14 @@ DESKTOP = ("windows", "linux", "macos")
 WEB_ASSETS = tuple(name + ".js" for name in WEB_MODULES) + ("web-runtime.html", "web-runtime.js")
 
 
-def verified_bundle(source: Path) -> tuple[Path, dict]:
+def verified_bundle(source: Path, *, manifest_digest: str | None = None) -> tuple[Path, dict]:
     """Check the exact JS and optional external source map before packaging."""
     manifest = source.with_name(source.name + ".manifest.json")
     try:
-        metadata = json.loads(manifest.read_bytes())
+        raw = manifest.read_bytes()
+        if manifest_digest is not None and hashlib.sha256(raw).hexdigest() != manifest_digest:
+            raise ValueError(f"Changed bundle manifest for {source}")
+        metadata = json.loads(raw)
         if not isinstance(metadata, dict) or not source.is_file() or source.stat().st_size == 0:
             raise ValueError(f"Invalid JavaScript bundle or manifest for {source}")
         if metadata.get("artifact_digest") != hashlib.sha256(source.read_bytes()).hexdigest():
@@ -46,9 +49,9 @@ def verified_bundle(source: Path) -> tuple[Path, dict]:
     return manifest, metadata
 
 
-def standalone_bundle(source: Path) -> tuple[Path, dict]:
+def standalone_bundle(source: Path, *, manifest_digest: str | None = None) -> tuple[Path, dict]:
     """Neither the package launchers nor bundled desktops select Node or an SDK project."""
-    manifest, info = verified_bundle(source)
+    manifest, info = verified_bundle(source, manifest_digest=manifest_digest)
     if info.get("node_compat", False) is not False:
         raise ValueError(f"Rebuild {source.name} without Node compatibility")
     if "installation" in info or "capabilities" in info:

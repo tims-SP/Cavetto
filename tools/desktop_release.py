@@ -48,8 +48,9 @@ def release_assets(verified_bundle):
     assets = {p: build_media.digest(p) for p in paths}
     modules = {}
     for role, script in scripts.items():
-        manifest, info = verified_bundle(script)
-        if manifest != script.with_suffix(".js.manifest.json") or info["artifact_digest"] != assets[script]:
+        expected_manifest = script.with_suffix(".js.manifest.json")
+        manifest, info = verified_bundle(script, manifest_digest=assets[expected_manifest])
+        if manifest != expected_manifest or info["artifact_digest"] != assets[script]:
             raise ValueError(f"Changed desktop release for {role}")
         expected = {"framework": role, "artifact_id": role + ":release", "build_profile": "release",
                     "artifact_format": "source_js", "sourcemap_file": None}

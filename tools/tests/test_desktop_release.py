@@ -220,8 +220,8 @@ class DesktopBuildTest(unittest.TestCase):
                 with self.subTest(replaced=raced.name):
                     original = raced.read_bytes()
 
-                    def replaced_after_verification(path):
-                        result = verified_bundle(path)
+                    def replaced_after_verification(path, **checks):
+                        result = verified_bundle(path, **checks)
                         raced.write_bytes(original + b" ")
                         return result
 
@@ -230,6 +230,28 @@ class DesktopBuildTest(unittest.TestCase):
                             desktop.release_assets(replaced_after_verification)
                     finally:
                         raced.write_bytes(original)
+            # The manifest briefly belongs to a newer build during verification.
+            # Both the recorded assets and the final recheck see the old bytes.
+            from tools.package_core import standalone_bundle
+            manifest = asset.with_name("shell.js.manifest.json")
+            current = manifest.read_bytes()
+            stale = json.loads(current)
+            stale["modules"][0]["digest"] = "0" * 64
+            previous = json.dumps(stale).encode()
+
+            def transient_manifest(path, **checks):
+                manifest.write_bytes(current)
+                try:
+                    return standalone_bundle(path, **checks)
+                finally:
+                    manifest.write_bytes(previous)
+
+            manifest.write_bytes(previous)
+            try:
+                with self.assertRaisesRegex(ValueError, "Changed .*manifest"):
+                    desktop.release_assets(transient_manifest)
+            finally:
+                manifest.write_bytes(current)
             entry.write_bytes(b"edited")
             with self.assertRaisesRegex(ValueError, "Stale"):
                 desktop.release_assets(verified_bundle)
