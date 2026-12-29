@@ -3241,9 +3241,17 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   const bookCopyLimit = BOOK_INDEX_LIMIT + 128; // JSON envelope with version and SHA-256.
   const bookLock = task => navigator.locks ? navigator.locks.request(library.lock + "/books", task) : task();
   const bookDigest = value => digest(new TextEncoder().encode(JSON.stringify(value)));
-  async function checkedBooks(value) {
-    if (!validMediaIndex(indexes.books, value)) return null;
-    const payload = bookPayload(value);
+  // Host edits replace the shelf snapshot. Typing in a field or receiving
+  // another search chunk does not change it. Never cache storage reads,
+  // recovery checks, Home candidates or the result of mailbox admission.
+  const shelfProjections = new WeakMap();
+  async function checkedBooks(value, projections) {
+    let payload = projections?.get(value);
+    if (!payload) {
+      if (!validMediaIndex(indexes.books, value)) return null;
+      payload = bookPayload(value);
+      projections?.set(value, payload);
+    }
     let supported = [], epubs = [];
     try {
       supported = await library.scanHome(BOOK_IMPORT_EXT, BOOK_LIMIT);
@@ -3255,6 +3263,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     }
     function project(available) {
       const state = {...payload, available};
+      // Optional fields below belong to this publication's mailbox budget.
+      if (state.current) state.current = {...state.current};
       if (recentImport && available.includes(recentImport)) state.recentImport = recentImport;
       return vms[6].fitsMailbox({message:stateMessage(state)}) ? state : null;
     }
@@ -3276,7 +3286,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   async function bookStatePayload() {
     epubOffers = new Map();
     if (!unavailable.has(indexes.books)) {
-      const payload = await checkedBooks(books);
+      const payload = await checkedBooks(books, shelfProjections);
       if (payload) {
         const previousKeys = excerptKeys, nextKeys = [];
         payload.excerpts = await Promise.all(payload.excerpts.map(async (excerpt, index) => {
