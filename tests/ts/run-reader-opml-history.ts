@@ -209,6 +209,60 @@ for (const id of ["reader-cancel-opml", "reader-confirm-opml"]) {
     return host.slice(from, to);
   }
   const source = section("validateOpml", "restoreOpml") + section("applyOpml", "poll") + "\napplyOpml";
+  // The chooser has already returned. A stalled local read must release
+  // Reader, and its late bytes cannot replace a successful second preview.
+  {
+    let release!: (data: ArrayBuffer) => void;
+    const delayed = new Promise<ArrayBuffer>(resolve => { release = resolve; });
+    let deadline = new AbortController();
+    let parses = 0, wakes = 0;
+    let choice: unknown = {file: {name: "slow.opml", size: 1, arrayBuffer: () => delayed}};
+    const view = {
+      TextDecoder, crypto, AbortSignal: {timeout: () => deadline.signal},
+      closed: false, canOpenOpml: true, opmlUnavailable: false, opmlBusy: false,
+      opmlCatalog: original, feedTask: null, opmlTask: null, opmlStatus: "",
+      opmlPreview: null as SubscriptionPreview | null,
+      localFiles: {chooseLocalFile: () => ({result: Promise.resolve(choice)}), readLocalFeed: () => delayed},
+      resources: {previewOpml() { parses++; return {entries: [b], skipped: 0}; }},
+      wake() { wakes++; }, restoreOpml() {}, updateReader() {}, publish() {},
+      filesPreviewChanged: false, boardSharingChanged: false, epubImport: null, bookScan: null,
+    };
+    const picker = vm.runInNewContext(section("readSelection", "applyOpml") +
+      section("poll", "loadShellBundle") + "\n({selectOpml, poll, readSelection})", view);
+    const turn = () => new Promise<void>(resolve => setImmediate(resolve));
+    const feed = picker.readSelection(view.localFiles.chooseLocalFile());
+    await picker.selectOpml();
+    await turn();
+    deadline.abort();
+    await turn();
+    assert.equal((await Promise.race([feed, turn()]))?.code, "READER_TIMEOUT");
+    assert.equal(wakes, 1, "finished selection must wake Reader after an OPML read timeout");
+    await picker.poll();
+    assert.equal(view.opmlTask, null);
+    assert.match(view.opmlStatus, /timed out/i);
+    deadline = new AbortController();
+    choice = {file: new File(["b"], "retry.opml")};
+    await picker.selectOpml();
+    await turn();
+    await picker.poll();
+    assert.deepEqual(view.opmlPreview?.entries, [b]);
+    release(new ArrayBuffer(1));
+    await turn();
+    assert.equal(parses, 1);
+    assert.equal(wakes, 2);
+    for (const [result, status] of [
+      [{code: "CANCELLED"}, /cancelled/i], [{code: "DENIED"}, /directly/i],
+      [{code: "BUSY"}, /other file/i], [{code: "TIMEOUT"}, /timed out/i],
+      [{file: {name: "short.opml", size: 2, arrayBuffer: () => delayed}}, /could not read/i],
+    ] as const) {
+      choice = result;
+      await picker.selectOpml();
+      await turn();
+      await picker.poll();
+      assert.equal(view.opmlPreview, null);
+      assert.match(view.opmlStatus, status);
+    }
+  }
   for (const [entries, token, expected] of [
     [[b, a], "current", true], [[a, c], "current", true], [[a, b], "retired", false],
     [[], "current", false], [[b], "current", false], [[a, {...b, title: "Changed"}], "current", false],

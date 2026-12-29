@@ -2801,17 +2801,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const {file, code} = await selection.result;
     if (!file) return {code};
     const signal = AbortSignal.timeout(6500);
-    let onTimeout;
-    const timeout = new Promise(resolve => {
-      onTimeout = () => resolve({ok:false, code:"READER_TIMEOUT"});
-      signal.addEventListener("abort", onTimeout, {once:true});
-    });
-    let source;
-    try {
-      source = await Promise.race([localFiles.readLocalFeed(file), timeout]);
-    } finally {
-      signal.removeEventListener("abort", onTimeout);
-    }
+    const source = await readBeforeDeadline(localFiles.readLocalFeed(file), signal);
+    if (!source) return {code:"READER_TIMEOUT"};
     if (!source.ok) return {code:source.code};
     if (closed || selection !== feedTask) return {code:"CANCELLED"};
     let records;
@@ -2832,6 +2823,19 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       return {code:"READER_UNAVAILABLE"};
     }
     return {records:await checkedArticles(records)};
+  }
+  // The file chooser's timer ends before the browser reads the selected file.
+  async function readBeforeDeadline(pending, signal) {
+    let onTimeout;
+    const timeout = new Promise(resolve => {
+      onTimeout = () => resolve(null);
+      signal.addEventListener("abort", onTimeout, {once:true});
+    });
+    try {
+      return await Promise.race([pending, timeout]);
+    } finally {
+      signal.removeEventListener("abort", onTimeout);
+    }
   }
   function selectFeed(gesture) {
     if (task || feedTask || opmlTask || opmlBusy || !canOpenFeed) return;
@@ -2878,13 +2882,15 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       const {file,code}=await selection.result;
       if (!file) return {code};
       if (!file.name.toLowerCase().endsWith(".opml") || file.size < 1 || file.size > (2 << 20)) throw Error("Invalid OPML file");
-      const bytes=await file.arrayBuffer();
-      if (bytes.byteLength !== file.size || closed || selection !== opmlTask) throw Error("Selection retired");
+      const signal = AbortSignal.timeout(6500);
+      const bytes = await readBeforeDeadline(file.arrayBuffer(), signal).catch(() => null);
+      if (!bytes || bytes.byteLength !== file.size) return {code:signal.aborted ? "READER_TIMEOUT" : "IO_ERROR"};
+      if (closed || selection !== opmlTask) return {code:"CANCELLED"};
       const text=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
-      const parsed=await resources.previewOpml(text,opmlCatalog,AbortSignal.timeout(6500));
+      const parsed=await resources.previewOpml(text,opmlCatalog,signal);
       if (!parsed || !Array.isArray(parsed.entries) || !Number.isSafeInteger(parsed.skipped)) throw Error("Invalid preview");
       return {preview:{...parsed,token:crypto.randomUUID()}};
-    })().catch(() => ({code:"INVALID_FILE"})).then(outcome => {
+    })().catch(error => ({code:error?.name === "TimeoutError" ? "READER_TIMEOUT" : "INVALID_FILE"})).then(outcome => {
       if (closed || selection !== opmlTask) return;
       selection.outcome=outcome; wake();
     });
@@ -2945,7 +2951,15 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     if (opmlTask?.outcome) {
       const outcome=opmlTask.outcome; opmlTask=null;
       if (outcome.preview) {opmlPreview=outcome.preview;opmlStatus="Review the proposed subscriptions. Nothing has been imported or fetched.";}
-      else opmlStatus=outcome.code === "DIRECTORY_UNAVAILABLE" ? "Saved subscriptions are unavailable. Restore the directory and retry." : outcome.code === "CANCELLED" ? "Selection cancelled. Subscriptions unchanged." : "Could not preview OPML. Choose a UTF-8 .opml file up to 2 MiB and retry.";
+      else opmlStatus = {
+        DIRECTORY_UNAVAILABLE:"Saved subscriptions are unavailable. Restore the directory and retry.",
+        CANCELLED:"Selection cancelled. Subscriptions unchanged.",
+        DENIED:"Select Preview OPML file directly in the browser to allow file access.",
+        BUSY:"Finish choosing the other file first.",
+        TIMEOUT:"Selection timed out. Choose a file again.",
+        READER_TIMEOUT:"OPML preview timed out. Choose a file again.",
+        IO_ERROR:"Could not read that OPML file. Choose a file again.",
+      }[outcome.code] ?? "Could not preview OPML. Choose a UTF-8 .opml file up to 2 MiB and retry.";
       await updateReader(); return publish();
     }
     const refreshApps = catalogChanged;
