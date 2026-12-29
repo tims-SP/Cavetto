@@ -21,6 +21,7 @@ test("empty WASI iovecs do not wait for stdin or consume a turn", async t => {
     return {exports:{memory}};
   });
   await instantiateWasi(null, () => { requests++; return Uint8Array.of(51, 52); });
+  assert.equal(read(0, -1, 0, 32), 0);
   view.setUint32(32, 99, true);
   assert.equal(read(0, 0, 2, 32), 0);
   assert.equal(view.getUint32(32, true), 0);
@@ -34,6 +35,43 @@ test("empty WASI iovecs do not wait for stdin or consume a turn", async t => {
   assert.equal(read(0, 8, 1, 32), 0);
   assert.equal(view.getUint8(64), 52);
   assert.equal(requests, 1);
+});
+
+test("WASI checks all vectors and the result pointer before consuming either stream", async t => {
+  const memory = new WebAssembly.Memory({initial:1});
+  const view = new DataView(memory.buffer);
+  const end = view.byteLength;
+  const output = [];
+  let wasi, reads = 0;
+  t.mock.method(WebAssembly, "instantiate", async (_, imports) => {
+    wasi = imports.wasi_snapshot_preview1;
+    return {exports:{memory}};
+  });
+  await instantiateWasi(null, () => { reads++; return Uint8Array.of(65, 66); },
+    (_fd, text) => output.push(text));
+  const block = (at, start) => {
+    view.setUint32(at, start, true);
+    view.setUint32(at + 4, 1, true);
+  };
+  block(0, 64);
+  block(8, end);
+  block(end - 8, 64);
+  view.setUint8(64, 67);
+  view.setUint32(32, 99, true);
+  for (const [iov, count, size] of [[0, 2, 32], [end - 8, 2, 32], [0, 1, end - 3]]) {
+    assert.throws(() => wasi.fd_read(0, iov, count, size), RangeError);
+    assert.throws(() => wasi.fd_write(1, iov, count, size), RangeError);
+    assert.equal(reads, 0);
+    assert.deepEqual(output, []);
+    assert.equal(view.getUint8(64), 67);
+    assert.equal(view.getUint32(32, true), 99);
+  }
+  block(8, 65);
+  assert.equal(wasi.fd_read(0, 0, 2, 32), 0);
+  assert.equal(reads, 1);
+  assert.equal(view.getUint32(32, true), 2);
+  assert.equal(wasi.fd_write(1, 0, 2, 32), 0);
+  assert.deepEqual(output, ["A", "B"]);
 });
 
 test("A valid but unrelated WebAssembly module is not a video reactor", () => {

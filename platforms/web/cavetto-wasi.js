@@ -85,9 +85,18 @@ async function createWasi(module, input, write, imports = {}, stdout = new TextD
   const unsupported = () => 52; // __WASI_ERRNO_NOSYS
   function transfer(fd, iov, count, size, read) {
     if (read ? fd !== 0 : (fd !== 1 && fd !== 2)) return badFd();
+    // Validate the whole transfer before a read can publish a capability
+    // or a write can feed a partial record into the stream decoder.
+    const buffer = memory();
+    const result = new DataView(buffer, size, 4);
+    const vectors = new DataView(buffer, count ? iov : 0, count * 8);
+    const blocks = [];
+    for (let pos = 0; pos < vectors.byteLength; pos += 8) {
+      const start = vectors.getUint32(pos, true);
+      blocks.push(new Uint8Array(buffer, start, vectors.getUint32(pos + 4, true)));
+    }
     let total = 0;
-    for (let i = 0; i < count; i++, iov += 8) {
-      const block = new Uint8Array(memory(), view().getUint32(iov, true), view().getUint32(iov+4, true));
+    for (const block of blocks) {
       if (read) {
         // Reading from the Worker mailbox can block and publish a turn.
         if (!block.length) continue;
@@ -105,7 +114,7 @@ async function createWasi(module, input, write, imports = {}, stdout = new TextD
         total += block.length;
       }
     }
-    put(size, total);
+    result.setUint32(0, total, true);
     return 0;
   }
   const wasi = {
