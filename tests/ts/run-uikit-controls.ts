@@ -40,6 +40,28 @@ for (const component of ["Checkbox", "Switch"]) {
   });
 }
 
+test("Compact companion controls keep a minimum target and expose the purpose of symbols", () => {
+  const title = render("TitleBar", { id: "window", onMinimize() {}, onMaximize() {}, onClose() {} });
+  const toolbar = render("Toolbar", { items: [{ id: "plus", label: "+", name: "Add note" }] });
+  const tree = render("TreeView", {
+    id: "tree", items: [{ id: "a", label: "A", children: [{ id: "b", label: "B" }] }],
+  });
+  const top = render("TopBar", { id: "top", canGoBack: true, onBack() {} });
+  for (const target of [
+    title.node("window-min-btn"), title.node("window-max-btn"), title.node("window-close-btn"),
+    toolbar.node("plus"), tree.node("tree-toggle-a"), tree.node("tree-item-a"), top.node("top-back"),
+  ]) {
+    assert.ok(target.attrs.minWidth >= 24 && target.attrs.minHeight >= 24, target.attrs.id);
+  }
+  assert.equal(title.node("window-min-btn").attrs.name, "Minimize window");
+  assert.equal(title.node("window-max-btn").attrs.name, "Maximize window");
+  assert.equal(title.node("window-close-btn").attrs.name, "Close window");
+  assert.equal(toolbar.node("plus").attrs.name, "Add note");
+  toolbar.update({ items: [{ id: "plus", label: "New", name: "  " }] });
+  assert.equal(toolbar.node("plus").attrs.name, undefined);
+  assert.equal(toolbar.node("plus").children[0].data, "New");
+});
+
 test("Command keeps its first active occurrence through a queued reorder", () => {
   for (const start of ["initial", "search", "escape"]) {
     const calls: string[] = [];

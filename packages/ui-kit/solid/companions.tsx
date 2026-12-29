@@ -44,13 +44,16 @@ export function TitleBar(props: TitleBarProps) {
         <Show when={props.showControls || props.onMinimize || props.onMaximize || props.onClose}>
           <row gap={4}>
             <Show when={props.onMinimize}>
-              <button id={props.id ? `${props.id}-min-btn` : undefined} onClick={(event: unknown) => current(event)?.onMinimize?.()}>_</button>
+              <button id={props.id ? `${props.id}-min-btn` : undefined} name="Minimize window"
+                minWidth={24} minHeight={24} onClick={(event: unknown) => current(event)?.onMinimize?.()}>_</button>
             </Show>
             <Show when={props.onMaximize}>
-              <button id={props.id ? `${props.id}-max-btn` : undefined} onClick={(event: unknown) => current(event)?.onMaximize?.()}>[]</button>
+              <button id={props.id ? `${props.id}-max-btn` : undefined} name="Maximize window"
+                minWidth={24} minHeight={24} onClick={(event: unknown) => current(event)?.onMaximize?.()}>[]</button>
             </Show>
             <Show when={props.onClose}>
-              <button id={props.id ? `${props.id}-close-btn` : undefined} onClick={(event: unknown) => current(event)?.onClose?.()}>x</button>
+              <button id={props.id ? `${props.id}-close-btn` : undefined} name="Close window"
+                minWidth={24} minHeight={24} onClick={(event: unknown) => current(event)?.onClose?.()}>x</button>
             </Show>
           </row>
         </Show>
@@ -59,7 +62,7 @@ export function TitleBar(props: TitleBarProps) {
   );
 }
 
-interface ToolbarItem { id?: string | undefined; label?: unknown; active?: boolean | undefined; disabled?: boolean | undefined; onSelect?: ((item: ToolbarItem) => void) | undefined; }
+interface ToolbarItem { id?: string | undefined; name?: string | undefined; label?: unknown; active?: boolean | undefined; disabled?: boolean | undefined; onSelect?: ((item: ToolbarItem) => void) | undefined; }
 interface ToolbarProps extends ThemeProp { id?: string | undefined; orientation?: string | undefined; items?: ToolbarItem[] | undefined; children?: unknown; }
 /** UI Kit primitive for the `Toolbar` component. */
 export function Toolbar(props: ToolbarProps) {
@@ -88,6 +91,8 @@ export function Toolbar(props: ToolbarProps) {
           return (
             <button
               id={item().id}
+              name={item().name?.trim() || undefined}
+              minWidth={24} minHeight={24}
               selected={!!item().active}
               disabled={!!item().disabled}
               onClick={select}
@@ -258,6 +263,7 @@ export function TreeView(props: TreeViewProps) {
             <Show when={row().hasKids}>
               <button
                 id={props.id ? `${props.id}-toggle-${row().item.id}` : undefined}
+                minWidth={24} minHeight={24}
                 name={`${row().isExp ? "Collapse" : "Expand"} ${row().item.label}`}
                 expanded={row().isExp}
                 onClick={(event: unknown) => {
@@ -270,6 +276,7 @@ export function TreeView(props: TreeViewProps) {
             </Show>
             <button
               id={props.id ? `${props.id}-item-${row().item.id}` : undefined}
+              minWidth={24} minHeight={24}
               role="treeitem"
               name={row().item.label}
               expanded={row().hasKids ? row().isExp : undefined}
@@ -333,7 +340,8 @@ export function TopBar(props: TopBarProps) {
     >
       <row gap={8} align="center">
         <Show when={props.canGoBack}>
-          <button id={props.id ? `${props.id}-back` : undefined} onClick={(event: unknown) => back(event)?.()}>
+          <button id={props.id ? `${props.id}-back` : undefined} minWidth={24} minHeight={24}
+            onClick={(event: unknown) => back(event)?.()}>
             {props.backLabel || "Back"}
           </button>
         </Show>
@@ -484,7 +492,7 @@ export function BottomSheet(props: BottomSheetProps) {
       </row>
       <row justify="between" align="center">
         <label fontSize={15} fontWeight="semibold">{hasContent(props.title) ? props.title : "Sheet"}</label>
-        <button id={props.id ? `${props.id}-close` : undefined} onClick={close}>
+        <button id={props.id ? `${props.id}-close` : undefined} minWidth={24} minHeight={24} onClick={close}>
           Close
         </button>
       </row>
