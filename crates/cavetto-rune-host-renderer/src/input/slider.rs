@@ -264,11 +264,19 @@ fn snap(p: SliderProps, value: f64) -> f64 {
         // Multiplying first moves 0.145 just below 14.5 and can also
         // collapse a neighboring input onto the midpoint.
         let middle = 2 * lower + step;
+        let rounded_up = 2 * remainder + i128::from(fraction >= 0.5) >= step;
         let above_half = if !binary_grid(scale) && middle.unsigned_abs() <= MAX_SAFE_INTEGER as u128
         {
             value >= middle as f64 / (2. * scale)
+        } else if !binary_grid(scale) && !rounded_up {
+            // A wide decimal product can fall just below half even at an exact
+            // tie between the two representable ticks. A rounded midpoint
+            // alone can also land on a neighbor, so check both distances.
+            let lo = tick_value(lower, scale);
+            let hi = tick_value(lower + step, scale);
+            value > lo && value == lo.midpoint(hi) && value - lo == hi - value
         } else {
-            2 * remainder + i128::from(fraction >= 0.5) >= step
+            rounded_up
         };
         let tick = if above_half { lower + step } else { lower };
         tick_value(tick, scale).min(p.max)

@@ -1482,6 +1482,7 @@ fn slider_assistive_values_keep_the_decimal_origin_across_a_wide_range() {
 #[test]
 fn slider_preserves_the_side_of_a_decimal_midpoint_after_scaling() {
     use rune::a11y::{Action, ActionData};
+    let wide = 500_000_000_000_000.7_f64;
     for (step, input, expected) in [
         (0.1, 0.15, 0.2),
         (0.01, 0.145_f64.next_down(), 0.14),
@@ -1495,6 +1496,10 @@ fn slider_preserves_the_side_of_a_decimal_midpoint_after_scaling() {
         (0.1, -0.45, -0.4),
         (0.6, 30_000_000_000_000.296875, 30_000_000_000_000.),
         (0.6, 30_000_000_000_000.3, 30_000_000_000_000.6),
+        // The stored .6875 is halfway between .375 and the next whole number.
+        (0.6, wide.next_down(), 500_000_000_000_000.4),
+        (0.6, wide, 500_000_000_000_001.),
+        (0.6, wide.next_up(), 500_000_000_000_001.),
         (0.6, 799_999_999_999_998.875, 799_999_999_999_998.6),
         (0.6, 799_999_999_999_999., 799_999_999_999_999.2),
         (0.6, 999_999_999_999_999.875, 999_999_999_999_999.6),
