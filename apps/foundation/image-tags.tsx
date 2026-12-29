@@ -22,10 +22,11 @@ export function ImageTags(props: {
   tags: readonly string[];
   removing: boolean;
   onDraft: () => void;
-  toggle: (tag: string) => void;
+  addTag: (tag: string) => void;
+  removeTag: (tag: string) => void;
 }) {
   type Editor = { draft: string | undefined; pending?: { tag: string; fromDraft: boolean } };
-  // Editing or closing the draft cannot retract the toggle sent to this image's host.
+  // Editing or closing the draft cannot retract a submitted tag change.
   const [editor, setEditor] = createSignal<Editor>(previous => {
     const tags = props.tags;
     if (!previous?.pending) return previous ?? { draft: undefined };
@@ -48,27 +49,31 @@ export function ImageTags(props: {
     if (draft !== undefined && draft !== (editor().draft ?? "")) props.onDraft();
     setEditor(previous => ({ ...previous, draft }));
   }
-  // The host toggles membership. An old add must never turn into a removal.
-  function toggle(name: string, intent: "add" | "remove" | "draft", index?: number) {
+  function changeTag(value: string, intent: "add" | "remove" | "draft", index?: number) {
     flush();
+    const name = intent === "draft" ? value.trim() : value;
     if (!mounted || props.removing || busy() || props.tags.includes(name) !== (intent === "remove")) return;
     if (index !== undefined && (!editing() || props.tags[index] !== name)) return;
-    if (intent === "draft" && (!canAdd() || tag() !== name)) return;
+    if (intent === "draft" && (!editing() || draft() !== value || !canAdd())) return;
     if (intent === "add" && props.tags.length >= 16) return;
     setEditor({ draft: editor().draft, pending: { tag: name, fromDraft: intent === "draft" } });
-    props.toggle(name);
+    if (intent === "remove") props.removeTag(name);
+    else props.addTag(name);
   }
-  // The draft and outstanding toggle belong to the displayed image. Only the
+  function submitDraft(value: string) {
+    changeTag(value, "draft");
+  }
+  // The draft and outstanding tag change belong to the displayed image. Only the
   // controls retire while the user decides whether to remove that image.
   const controls = () => (
     <column gap={6} minWidth={0}>
       <row gap={6} flexWrap={true}>
         <Show when={picked()} fallback={
           <Action id="image-tag" compact disabled={busy() || props.tags.length >= 16}
-            onClick={() => toggle("picked", "add")}>Tag as picked</Action>
+            onClick={() => changeTag("picked", "add")}>Tag as picked</Action>
         }>
           <Action id="image-tag" compact disabled={busy()}
-            onClick={() => toggle("picked", "remove")}>Remove picked tag</Action>
+            onClick={() => changeTag("picked", "remove")}>Remove picked tag</Action>
         </Show>
         <Show when={!editing()}>
           <Action id="image-tags" compact onClick={() => edit("")}>Edit tags</Action>
@@ -76,19 +81,19 @@ export function ImageTags(props: {
       </row>
       <Show when={editing()}>
         <Input id="image-tag-input" name="New image tag" theme={theme().name} placeholder="New tag"
-          value={draft()} invalid={!!error()} onInput={edit} />
+          value={draft()} invalid={!!error()} onInput={edit} onChange={submitDraft} />
         <Show when={error()}>
           <label id="image-tag-error" role="status" color={theme().bad} fontSize={13}>{error()}</label>
         </Show>
         <row gap={6} flexWrap={true}>
           <Action id="image-tag-add" compact primary disabled={!canAdd()}
-            onClick={() => toggle(tag(), "draft")}>Add tag</Action>
+            onClick={() => submitDraft(draft())}>Add tag</Action>
           <Action id="image-tag-cancel" compact quiet onClick={() => edit()}>Cancel</Action>
         </row>
         <For each={props.tags}>
           {(name, index) => (
             <Action id={"image-tag-remove-" + index()} compact quiet fullWidth disabled={busy()}
-              onClick={() => toggle(name, "remove", index())}>
+              onClick={() => changeTag(name, "remove", index())}>
               {"Remove · " + name}
             </Action>
           )}

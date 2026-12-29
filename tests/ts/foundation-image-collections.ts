@@ -76,12 +76,12 @@ export function checkCollectionEdits() {
       });
       filtered.load([{ ...a, collections: [] }, outside], a.id);
     } else {
-      filtered.click("image-tag", { action: "images_tag", id: b.id, tag: "picked" });
+      filtered.click("image-tag", { action: "images_add_tag", id: b.id, tag: "picked" });
       filtered.load([a, { ...member, tags: ["picked"] }], a.id);
     }
     filtered.click("image-export", { action: "images_export", id: b.id });
     assert.equal(filtered.node("image-tag-input"), draft);
-    filtered.click("image-tag-add", { action: "images_tag", id: b.id, tag: "River" });
+    filtered.click("image-tag-add", { action: "images_add_tag", id: b.id, tag: "River" });
     filtered.click("image-remove");
     filtered.click("image-remove-confirm", { action: "images_remove", id: b.id });
   }

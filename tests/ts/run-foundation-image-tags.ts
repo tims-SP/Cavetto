@@ -48,7 +48,7 @@ function typeTag(value: string) {
 }
 
 const add = "image-tag-add";
-const save = { action: "images_tag", id: "a", tag: "lake" };
+const save = { action: "images_add_tag", id: "a", tag: "lake" };
 publish([]);
 click("image-tags");
 typeTag(" lake ");
@@ -62,7 +62,7 @@ click(add, null, retiredAdd);
 click(add, save);
 click("image-remove");
 click("image-remove-cancel");
-click(add); // A second toggle before publication could remove the tag.
+click(add); // Suppress duplicate adds before publication.
 typeTag("lake");
 click(add);
 typeTag(" lake ");
@@ -81,7 +81,7 @@ publish([]);
 click("image-tags");
 click(add); // Removing the confirmed tag must not revive the old draft.
 
-// Cancelling the draft does not cancel a toggle that has reached the host.
+// Cancelling the draft does not cancel an add that has reached the host.
 typeTag("lake");
 click(add, save);
 click("image-tag-cancel");
@@ -90,24 +90,24 @@ typeTag(" lake ");
 click(add);
 publish(["lake"]);
 click("image-tags");
-click("image-tag-remove-0", save);
+click("image-tag-remove-0", { ...save, action: "images_tag" });
 click("image-tag-remove-0");
 publish([]);
 
-// A quick toggle and the editor share one pending tag operation for this image.
+// A quick action and the editor share one pending tag operation for this image.
 const picked = { ...save, tag: "picked" };
 click("image-tag", picked);
 click("image-tag");
 typeTag("picked");
 click(add);
 publish(["picked"]);
-click("image-tag-remove-0", picked);
+click("image-tag-remove-0", { ...picked, action: "images_tag" });
 click("image-tag");
 publish([]);
 click(add, picked); // The quick actions must not discard the manually typed draft.
 click("image-tag");
 publish(["picked"]);
-click("image-tag", picked);
+click("image-tag", { ...picked, action: "images_tag" });
 click("image-tag");
 publish([]);
 click("image-tags");

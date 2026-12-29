@@ -107,7 +107,7 @@ ui.expectExport("b");
 ui.search("harbor", 0);
 ui.click("image-tags");
 ui.input("image-tag-input", "Harbor");
-ui.click("image-tag-add", { action: "images_tag", id: "b", tag: "Harbor" });
+ui.click("image-tag-add", { action: "images_add_tag", id: "b", tag: "Harbor" });
 const tagged = { ...b, tags: ["Harbor"] };
 ui.load([a, tagged, hidden], "b", 1);
 ui.expectMatches(1);

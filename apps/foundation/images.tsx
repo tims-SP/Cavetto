@@ -388,7 +388,9 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
             <Show when={item()?.id} keyed>
               {id => (
                 <ImageTags tags={item()?.tags ?? []} removing={removal().pending()}
-                  onDraft={() => keepDraft(id)} toggle={tag => editTarget(id) && request("images_tag", { id, tag })} />
+                  onDraft={() => keepDraft(id)}
+                  addTag={tag => editTarget(id) && request("images_add_tag", { id, tag })}
+                  removeTag={tag => editTarget(id) && request("images_tag", { id, tag })} />
               )}
             </Show>
             <Show when={state().canOrganizeCollections && item()?.id} keyed>

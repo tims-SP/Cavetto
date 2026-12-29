@@ -39,7 +39,7 @@ export function checkFavoriteSelection() {
   narrowed.input("image-tag-input", "River");
   narrowed.click("image-favorites", { action: "images_select", id: b.id });
   narrowed.expectPreview("second");
-  narrowed.click("image-tag-add", { action: "images_tag", id: b.id, tag: "River" });
+  narrowed.click("image-tag-add", { action: "images_add_tag", id: b.id, tag: "River" });
   narrowed.expectExport(b.id);
   narrowed.click("image-rotate", { action: "images_edit", id: b.id, edit: "rotate" });
   narrowed.click("image-remove");
@@ -58,7 +58,7 @@ export function checkFavoriteSelection() {
   returned.expectPreview("first");
   assert.equal(returned.node("image-tag-input"), editor);
   returned.click("image-remove-confirm", null, previousPrompt);
-  returned.click("image-tag-add", { action: "images_tag", id: a.id, tag: "River" });
+  returned.click("image-tag-add", { action: "images_add_tag", id: a.id, tag: "River" });
   returned.click("image-pick-0", { action: "images_select", id: b.id });
   returned.expectPreview("second");
 
@@ -81,7 +81,7 @@ export function checkFavoriteSelection() {
   assert.equal(confirmed.node("image-tag-input"), favoriteEditor);
   confirmed.expectPreview("second");
   const addTag = confirmed.node("image-tag-add");
-  confirmed.click("image-tag-add", { action: "images_tag", id: b.id, tag: "Lake" });
+  confirmed.click("image-tag-add", { action: "images_add_tag", id: b.id, tag: "Lake" });
   confirmed.click("image-pick-0", { action: "images_select", id: a.id });
   confirmed.click("image-tag-add", null, addTag);
   confirmed.expectExport(a.id);

@@ -221,7 +221,7 @@ for (const [button, expected] of [
   loadCollections(sameName, b.id);
   click("image-remove-confirm", null, oldConfirm);
 }
-click("image-tag-add", { action: "images_tag", id: b.id, tag: "Lake" });
+click("image-tag-add", { action: "images_add_tag", id: b.id, tag: "Lake" });
 click("image-remove");
 click("image-remove-confirm", { action: "images_remove", id: b.id });
 console.log("Images named collection membership, filtering and export target passed");
@@ -342,7 +342,7 @@ for (const status of ["Could not read the selected file.", "Image already import
   expectExport(b);
   assert.equal(node("image-tag-input"), tagEditor);
 }
-click("image-tag-add", { action: "images_tag", id: b.id, tag: "River" });
+click("image-tag-add", { action: "images_add_tag", id: b.id, tag: "River" });
 expectImport(f);
 load([b, a, f], f.id);
 expectExport(f);
@@ -471,7 +471,7 @@ for (const via of ["next", "list", "latest"]) {
   load([a, b, f], f.id);
   expectExport(b);
   assert.equal(node("image-tag-input"), input);
-  click("image-tag-add", { action: "images_tag", id: b.id, tag: "Stay" });
+  click("image-tag-add", { action: "images_add_tag", id: b.id, tag: "Stay" });
   expectImport(g);
   load([a, b, f, g], g.id);
   expectExport(g);
@@ -497,7 +497,7 @@ for (const kind of ["collection", "tag"]) {
   show([b, f], f.id);
   expectExport(b);
   assert.equal(node(publicId), targetNodeId);
-  if (kind === "tag") click("image-tag-add", { action: "images_tag", id: b.id, tag: "Brook" });
+  if (kind === "tag") click("image-tag-add", { action: "images_add_tag", id: b.id, tag: "Brook" });
   else click("image-collection-add", { action: "images_collection", id: b.id, collection: "Brook", member: true });
   expectImport(g);
   // A repeated notification of the existing draft is not a later edit.

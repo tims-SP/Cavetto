@@ -414,7 +414,7 @@ if (!foundationBridge.includes('const APPS = ["shell", "feed-reader", "staging-b
 }
 for (const action of [
   "home_add", "home_edit", "home_reset",
-  "images_import", "images_select", "images_edit", "images_tag", "images_export", "images_remove",
+  "images_import", "images_select", "images_edit", "images_tag", "images_add_tag", "images_export", "images_remove",
   "books_import", "books_select", "books_page", "books_bookmark", "books_excerpt", "books_export", "books_remove",
   "video_import", "video_select", "video_play", "video_pause", "video_seek", "video_next", "video_previous", "video_subtitle", "video_remove",
 ]) {

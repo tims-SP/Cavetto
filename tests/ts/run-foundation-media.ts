@@ -933,7 +933,7 @@ async function verifyTagEditing() {
   await images.click("image-tag-add");
   await images.search("image-tag-input", " " + exact + " ", 3);
   await images.appearance("light");
-  await images.click("image-tag-add", toggle(exact));
+  await images.click("image-tag-add", { action: "images_add_tag", id: "a", tag: exact });
   await load([exact]);
   await images.click("image-tags");
   images.rendered("Remove · " + exact);
@@ -959,7 +959,7 @@ async function verifyTagEditing() {
   images.rendered("Remove a tag before adding another.");
   await images.click("image-tag-remove-15", toggle("tag 15"));
   await load(full.slice(0, 15));
-  await images.click("image-tag", toggle("picked"));
+  await images.click("image-tag", { action: "images_add_tag", id: "a", tag: "picked" });
   await load([...full.slice(0, 15), "picked"]);
   await images.click("image-tag", toggle("picked"));
   images.clean();
