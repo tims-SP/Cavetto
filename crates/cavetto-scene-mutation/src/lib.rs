@@ -20,7 +20,7 @@ use contract::{
 };
 use serde_json::{Map, Value};
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// A trimmed prefix makes even the surviving commands unsafe to replay.
@@ -384,23 +384,29 @@ impl Scene {
         let mut candidate = (*self.data).clone();
         let mut removed_candidates: Vec<u64> = Vec::new();
         let mut needs_diag_recompute = false;
+        let mut changed_attrs = BTreeSet::new();
         for mutation in batch {
-            match mutation {
-                Mutation::Create { .. } => {
-                    needs_diag_recompute = true;
+            if !needs_diag_recompute {
+                match mutation {
+                    Mutation::Create { .. } => needs_diag_recompute = true,
+                    Mutation::Attribute { key, .. }
+                        if contract::PUBLIC_ID_KEYS.contains(&key.as_str()) =>
+                    {
+                        needs_diag_recompute = true;
+                    }
+                    _ if candidate.changes_text_context(mutation) => needs_diag_recompute = true,
+                    Mutation::Attribute { id, key, .. } => {
+                        // Ordinary typing updates a value and its acknowledgement.
+                        // Only the slider contract validates the value itself.
+                        if key != "inputEpoch"
+                            && (key != "value"
+                                || candidate.nodes.get(id).is_some_and(|n| contract::is_slider(&n.attrs)))
+                        {
+                            changed_attrs.insert(*id);
+                        }
+                    }
+                    _ => {}
                 }
-                Mutation::Attribute { key, .. }
-                    if matches!(
-                        key.as_str(),
-                        "id" | "testId" | "test_id" | "publicId" | "color" | "background" | "borderColor" | "selectable"
-                    ) =>
-                {
-                    needs_diag_recompute = true;
-                }
-                _ if !needs_diag_recompute && candidate.changes_text_context(mutation) => {
-                    needs_diag_recompute = true;
-                }
-                _ => {}
             }
             if let Mutation::Remove { id, .. } = mutation {
                 removed_candidates.push(*id);
@@ -426,6 +432,8 @@ impl Scene {
         candidate.revision += 1;
         if needs_diag_recompute {
             candidate.recompute_diagnostics();
+        } else if !changed_attrs.is_empty() {
+            candidate.refresh_attributes(&changed_attrs);
         }
         self.data = Arc::new(candidate);
         Ok(())
@@ -725,35 +733,64 @@ impl SceneData {
                     });
                 }
             }
-            let cat = NodeCategory::from_node(&node.kind, &node.name);
-            if cat == NodeCategory::Unsupported {
-                diags.push(HostDiagnostic {
-                    code: DiagnosticCode::UnsupportedElement,
-                    severity: DiagnosticSeverity::Warning,
-                    scene_node_id: Some(node.id),
-                    public_id: public_id.clone(),
-                    target: node.name.clone(),
-                    explanation: format!(
-                        "element '{}' (kind='{}') is not in Host Contract v0.1",
-                        node.name, node.kind
-                    ),
-                });
-            }
-            if cat == NodeCategory::Image && !node.attrs.contains_key("src") {
-                diags.push(HostDiagnostic {
-                    code: DiagnosticCode::MissingImageSource,
-                    severity: DiagnosticSeverity::Warning,
-                    scene_node_id: Some(node.id),
-                    public_id: public_id.clone(),
-                    target: "src".into(),
-                    explanation: "image element missing required 'src' attribute".into(),
-                });
-            }
-            let _ = self.parse_node_layout(node, public_id.as_deref(), &mut diags);
+            self.diagnose_node(node, public_id, &mut diags);
         }
         self.diagnostics = diags;
     }
 
+    // Attribute-only batches can change several related properties (for example,
+    // a slider's role and range). Parse the final node once, never the whole tree.
+    fn refresh_attributes(&mut self, changed: &BTreeSet<u64>) {
+        let mut diags = std::mem::take(&mut self.diagnostics);
+        // Changes to public IDs always take the full path. Keep the cross-node
+        // warning before that node's local diagnostics, as on a fresh parse.
+        diags.retain(|d| {
+            d.code == DiagnosticCode::DuplicatePublicId
+                || !d.scene_node_id.is_some_and(|id| changed.contains(&id))
+        });
+        let retained = diags.len();
+        for id in changed {
+            let node = &self.nodes[id];
+            self.diagnose_node(node, extract_public_id(&node.attrs), &mut diags);
+        }
+        if retained > 0 && diags.len() > retained {
+            diags.sort_by_key(|d| d.scene_node_id);
+        }
+        self.diagnostics = diags;
+    }
+
+    fn diagnose_node(
+        &self,
+        node: &SceneNode,
+        public_id: Option<String>,
+        diags: &mut Vec<HostDiagnostic>,
+    ) {
+        let cat = NodeCategory::from_node(&node.kind, &node.name);
+        if cat == NodeCategory::Unsupported {
+            diags.push(HostDiagnostic {
+                code: DiagnosticCode::UnsupportedElement,
+                severity: DiagnosticSeverity::Warning,
+                scene_node_id: Some(node.id),
+                public_id: public_id.clone(),
+                target: node.name.clone(),
+                explanation: format!(
+                    "element '{}' (kind='{}') is not in Host Contract v0.1",
+                    node.name, node.kind
+                ),
+            });
+        }
+        if cat == NodeCategory::Image && !node.attrs.contains_key("src") {
+            diags.push(HostDiagnostic {
+                code: DiagnosticCode::MissingImageSource,
+                severity: DiagnosticSeverity::Warning,
+                scene_node_id: Some(node.id),
+                public_id: public_id.clone(),
+                target: "src".into(),
+                explanation: "image element missing required 'src' attribute".into(),
+            });
+        }
+        let _ = self.parse_node_layout(node, public_id.as_deref(), diags);
+    }
 }
 
 impl Scene {
@@ -1502,6 +1539,42 @@ mod tests {
             .apply_batch(&[json!(["attr", 1, "name", "Keep"])])
             .unwrap();
         assert_eq!(name(&scene).as_deref(), Some("Keep"));
+    }
+
+    #[test]
+    fn incremental_attribute_diagnostics_match_one_atomic_publication() {
+        let mut history = vec![
+            json!(["create", 1, "fragment", "", ""]),
+            json!(["create", 2, "element", "image", ""]),
+            json!(["insert", 1, 2, null]),
+            json!(["create", 3, "element", "row", ""]),
+            json!(["insert", 1, 3, null]),
+            json!(["attr", 3, "id", "target"]),
+        ];
+        let mut live = Scene::default();
+        live.apply_batch(&history).unwrap();
+        for batch in [
+            vec![json!(["attr", 2, "src", "image"]), json!(["attr", 3, "role", "slider"])],
+            vec![json!(["attr", 2, "testid", "target"])],
+            vec![
+                json!(["attr", 3, "min", 0]),
+                json!(["attr", 3, "max", 10]),
+                json!(["attr", 3, "value", 5]),
+                json!(["attr", 3, "step", 1]),
+            ],
+            vec![json!(["attr", 3, "value", 11])],
+            vec![json!(["attr", 3, "value", 3])],
+            vec![json!(["attr", 2, "src", null]), json!(["attr", 3, "width", "bad"])],
+            vec![json!(["attr", 3, "step", 0]), json!(["attr", 3, "unexpected", 1])],
+            vec![json!(["attr", 3, "width", 120]), json!(["attr", 3, "unexpected", null])],
+            vec![json!(["attr", 2, "testid", null])],
+        ] {
+            live.apply_batch(&batch).unwrap();
+            history.extend(batch);
+            let mut fresh = Scene::default();
+            fresh.apply_batch(&history).unwrap();
+            assert_eq!(live.diagnostics(), fresh.diagnostics());
+        }
     }
 
     #[test]

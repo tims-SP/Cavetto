@@ -798,8 +798,10 @@ pub struct ListenerRegistration {
     pub phase: EventPhase,
 }
 
+pub(super) const PUBLIC_ID_KEYS: [&str; 3] = ["id", "testId", "testid"];
+
 pub fn extract_public_id(attrs: &Map<String, Value>) -> Option<String> {
-    for key in ["id", "testId", "testid"] {
+    for key in PUBLIC_ID_KEYS {
         if let Some(val) = attrs.get(key).and_then(Value::as_str) {
             if !val.is_empty() {
                 return Some(val.to_string());
@@ -1166,6 +1168,10 @@ pub fn parse_layout_and_visual(
     parse_with_text_context(node_id, public_id, attrs, diagnostics, None)
 }
 
+pub(super) fn is_slider(attrs: &Map<String, Value>) -> bool {
+    attrs.get("role").is_some_and(|role| role == "slider")
+}
+
 // Callers without a node retain the v0.1 unknown-property behavior. With a
 // Scene, only an independently laid out plain text run can own selection.
 pub(super) fn parse_with_text_context(
@@ -1179,7 +1185,7 @@ pub(super) fn parse_with_text_context(
     let mut visual = VisualProps::default();
     let mut recipe = StyleRecipe::default();
     let mut overlay: Option<OverlaySpec> = None;
-    let slider = attrs.get("role").is_some_and(|role| role == "slider");
+    let slider = is_slider(attrs);
     if slider {
         if let Err(explanation) = parse_slider_props(attrs) {
             diagnostics.push(HostDiagnostic {
