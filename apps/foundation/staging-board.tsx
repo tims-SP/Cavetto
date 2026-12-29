@@ -172,9 +172,17 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
     return !unavailable && !storageDenied && selected?.kind === "article" && selected.canRead === true &&
       edit?.id === selected.id && edit.grant ? edit : undefined;
   };
-  const editKey = () => {
+  // The Web host can lose one page refresh without retiring its editor.
+  // Only a display failure may keep the hidden owner. Denial drops it.
+  const [editOwner] = createSignal<readonly string[] | undefined>(previous => {
+    const { view, unavailable, displayError } = state();
     const edit = articleEdit();
-    return edit ? JSON.stringify([edit.id, edit.grant]) : undefined;
+    if (edit && view) return [view.cursor.generation, edit.id, edit.grant];
+    if (unavailable && displayError) return previous;
+  });
+  const editKey = () => {
+    const owner = editOwner();
+    return owner && JSON.stringify(owner);
   };
   // Use the same digest prefix as the exported filename. Extend it only
   // when two different references would still be indistinguishable.
@@ -535,17 +543,17 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
             </column>
             )}</Show>
           </row>
-          <Show when={editKey()} keyed>
-            {key => <BoardArticleEditor
-              projection={() => editKey() === key ? articleEdit() : undefined}
-              send={(action, data) => {
-                const cursor = state().view?.cursor;
-                if (writePending() || !cursor || editKey() !== key) return false;
-                boundRequest(action, data, cursor);
-                return true;
-              }} />}
-          </Show>
         </Show>
+      </Show>
+      <Show when={editKey()} keyed>
+        {key => <BoardArticleEditor
+          projection={() => editKey() === key ? articleEdit() : undefined}
+          send={(action, data) => {
+            const cursor = state().view?.cursor;
+            if (writePending() || !cursor || editKey() !== key) return false;
+            boundRequest(action, data, cursor);
+            return true;
+          }} />}
       </Show>
     </column>
   );

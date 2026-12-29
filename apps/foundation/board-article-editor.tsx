@@ -34,7 +34,10 @@ export function BoardArticleEditor(props: {
 }) {
   const [closed, setClosed] = createSignal<string>();
   const [opened] = createSignal<Document | undefined>(previous => {
-    const document = props.projection()?.document;
+    const projection = props.projection();
+    // During a display interruption keep the draft, but detach its controls.
+    if (!projection) return previous;
+    const { document } = projection;
     if (!usableDocument(document) || document.session === closed()) return;
     return previous?.session === document.session ? previous : document;
   });
@@ -46,7 +49,9 @@ export function BoardArticleEditor(props: {
   }
   return (
     <Show when={opened()} keyed fallback={
-      <Action id="board-edit" onClick={open}>Edit article copy</Action>
+      <Show when={!!props.projection()}>
+        <Action id="board-edit" onClick={open}>Edit article copy</Action>
+      </Show>
     }>
       {initial => <ArticleDraft initial={initial}
         projection={() => opened() === initial ? props.projection() : undefined}
@@ -123,22 +128,24 @@ function ArticleDraft(props: {
   }
 
   return (
-    <column id="board-article-editor" width="full" gap={8}>
-      <Textarea id="board-edit-text" name="Article copy" height={160} theme={theme().name}
-        value={text()} readOnly={!canEdit()} invalid={invalid()}
-        onInput={value => { if (canEdit()) { setText(value); setNotice(""); } }} />
-      <row gap={8} flexWrap={true}>
-        <Action id="board-edit-save" primary disabled={!canSave()} onClick={save}>Save article copy</Action>
-        <Action id="board-edit-close" quiet disabled={!!pending()} onClick={close}>Close editor</Action>
-      </row>
-      <Show when={!canEdit() || invalid() || notice()}>
-        <label id="board-edit-status" color={theme().muted}>
-          {pending() ? "Saving article copy…" :
-            invalid() ? "Use valid text up to 16 KiB." :
-            changed() ? "The saved copy changed. Reopen the editor to load it." :
-            exhausted() ? "Reopen the editor to save more changes." : notice()}
-        </label>
-      </Show>
-    </column>
+    <Show when={!!current()}>
+      <column id="board-article-editor" width="full" gap={8}>
+        <Textarea id="board-edit-text" name="Article copy" height={160} theme={theme().name}
+          value={text()} readOnly={!canEdit()} invalid={invalid()}
+          onInput={value => { if (canEdit()) { setText(value); setNotice(""); } }} />
+        <row gap={8} flexWrap={true}>
+          <Action id="board-edit-save" primary disabled={!canSave()} onClick={save}>Save article copy</Action>
+          <Action id="board-edit-close" quiet disabled={!!pending()} onClick={close}>Close editor</Action>
+        </row>
+        <Show when={!canEdit() || invalid() || notice()}>
+          <label id="board-edit-status" color={theme().muted}>
+            {pending() ? "Saving article copy…" :
+              invalid() ? "Use valid text up to 16 KiB." :
+              changed() ? "The saved copy changed. Reopen the editor to load it." :
+              exhausted() ? "Reopen the editor to save more changes." : notice()}
+          </label>
+        </Show>
+      </column>
+    </Show>
   );
 }

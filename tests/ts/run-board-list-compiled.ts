@@ -243,6 +243,72 @@ for (const next of [{id: id(6), grant: "other"}, {...editAccess, grant: "renewed
     boardCursor: view.cursor, boardSequence: current?.boardSequence});
 }
 
+// The Web host may miss a Board page while the edit session stays live.
+// An interrupted publish must hide the input, not erase an unsaved draft.
+{
+  const inputShows = (text: string) => operations.some(op =>
+    op[0] === "attr" && op[1] === ids.get("board-edit-text") && op[2] === "value" && op[3] === text);
+  const interrupt = () => {
+    operations.length = 0;
+    receive({type: "state", value: {items: [], unavailable: true, displayError: "Page unavailable"}});
+    tick();
+    assert.ok(operations.some(op => op[0] === "attr" && op[2] === "id" && op[3] === "board-unavailable"));
+    assert.equal(inputShows(changedText), false);
+    assert.equal(act("board-edit"), null);
+    assert.equal(act("board-edit-save"), null);
+  };
+  for (const status of ["failed", "conflict"]) {
+    const draft = {...granted, session: "interrupted-" + status};
+    editState({...editAccess, document: draft});
+    act("board-edit-text", "input", changedText);
+    const sent = act("board-edit-save");
+    assert.deepEqual(sent, {action: "board_save_edit", ...emitted, session: draft.session, request: 1,
+      boardCursor: view.cursor, boardSequence: sent?.boardSequence});
+    interrupt();
+    editState({...editAccess, document: {...draft, result: {request: 1, status}}});
+    assert.ok(inputShows(changedText), "the same session keeps the attempted text");
+    if (status === "failed") {
+      assert.ok(textShown("Could not save the article copy."));
+      const retry = act("board-edit-save");
+      assert.deepEqual(retry, {action: "board_save_edit", ...emitted, session: draft.session, request: 2,
+        boardCursor: view.cursor, boardSequence: retry?.boardSequence});
+    } else {
+      assert.ok(textShown("The saved copy changed. Reopen the editor to load it."));
+      assert.equal(act("board-edit-save"), null);
+      act("board-edit-close");
+      assert.equal(act("board-edit")?.action, "board_open_edit");
+    }
+  }
+
+  const edit = {...editAccess, document: {...granted, session: "interrupted-input"}};
+  editState(edit);
+  act("board-edit-text", "input", changedText);
+  const heldSave = ids.get("board-edit-save");
+  assert.ok(typeof heldSave === "number");
+  interrupt();
+  editState(edit);
+  assert.equal(act("board-edit-save", "click", undefined, heldSave), null, "the old control stays detached");
+  const restored = act("board-edit-save");
+  assert.deepEqual(restored, {action: "board_save_edit", ...emitted, session: edit.document.session, request: 1,
+    boardCursor: view.cursor, boardSequence: restored?.boardSequence});
+
+  interrupt();
+  editState(edit, true);
+  editState(edit);
+  assert.ok(inputShows(original), "storage denial discards the suspended draft");
+  act("board-edit-text", "input", changedText);
+  const originalView = view;
+  view = {...view, cursor: {...view.cursor, generation: "replacement"}};
+  editState(edit);
+  assert.ok(inputShows(original), "a different Board owner cannot inherit a draft");
+  assert.equal(act("board-edit-save"), null);
+  act("board-edit-text", "input", "New owner input");
+  const fresh = act("board-edit-save");
+  assert.deepEqual(fresh, {action: "board_save_edit", ...emitted, text: "New owner input",
+    session: edit.document.session, request: 1, boardCursor: view.cursor, boardSequence: fresh?.boardSequence});
+  view = originalView;
+}
+
 // Losing a projection can remount an existing session with its last result.
 // A fresh draft in that session must not reuse or settle against that result.
 for (const [request, status] of [[1, "failed"], [2, "saved"]] as const) {
