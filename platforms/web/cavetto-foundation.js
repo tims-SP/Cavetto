@@ -3373,7 +3373,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     if (index === 6) return bookStatePayload();
     const media = index === 5 ? await imagePayload() : index === 7 ? await videoPayload() : null;
     // A verified copy is a hint only within this provider's own scan.
-    if (recentImport && media?.available.includes(recentImport)) media.recentImport = recentImport;
+    if (recentImport && media && (media.available.includes(recentImport) ||
+        (index === 7 && "subtitle_capable" in media && media.subtitle_capable === true &&
+         "subtitle_files" in media && Array.isArray(media.subtitle_files) &&
+         media.subtitle_files.includes(recentImport)))) media.recentImport = recentImport;
     return media;
   }
   async function saveHome(next) {

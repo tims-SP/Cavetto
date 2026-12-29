@@ -58,6 +58,11 @@ impl Library {
         if payload["available"]
             .as_array()
             .is_some_and(|paths| paths.iter().any(|path| path.as_str() == Some(recent)))
+            || (cfg!(target_os = "linux")
+                && payload["subtitle_capable"].as_bool() == Some(true)
+                && payload["subtitle_files"]
+                    .as_array()
+                    .is_some_and(|paths| paths.iter().any(|path| path.as_str() == Some(recent))))
         {
             payload["recentImport"] = Value::from(recent);
         }
