@@ -34,12 +34,18 @@ pub(super) struct Filters {
 impl Filters {
     pub(super) fn reset(&self) {
         self.requested.set(0);
-        self.drawn.set(0);
         self.has_backdrop.set(false);
+        self.isolated.borrow_mut().clear();
+        self.reset_draw();
+    }
+
+    // A backend handover or CPU retry can reuse the same built view.
+    // Report only this paint attempt, never the previous backend's counts.
+    fn reset_draw(&self) {
+        self.drawn.set(0);
         self.software_drawn.set(false);
         self.omitted_nested.set(0);
         self.software_failure.set(None);
-        self.isolated.borrow_mut().clear();
     }
 
     pub(super) fn backdrop(&self) {
@@ -129,10 +135,8 @@ struct Painter {
 
 impl Compositor<RuneView> for Painter {
     fn render(&mut self, frame: &mut Frame<'_, RuneView>) {
-        let filters = &frame.rt.state.filters;
-        filters.software_drawn.set(false);
-        filters.omitted_nested.set(0);
-        filters.software_failure.set(None);
+        frame.rt.state.filters.reset_draw();
+        self.software_pixels = Vec::new();
         frame.draw_ui();
     }
 
@@ -142,8 +146,7 @@ impl Compositor<RuneView> for Painter {
 
     fn render_cpu(&mut self, frame: &mut CpuFrame<'_, RuneView>) {
         let filters = &frame.rt.state.filters;
-        filters.software_drawn.set(false);
-        filters.software_failure.set(None);
+        filters.reset_draw();
         let nested = if filters.has_backdrop.get() {
             software::nested_backdrops(frame.rt.instances())
         } else {
@@ -205,20 +208,12 @@ impl Painter {
 
     fn blur(&mut self, site: &mut CpuEffectSite<'_>, budget: &mut usize) -> bool {
         let sigma = site.data[0] * site.scale;
-        let [x, y, w, h] = site.scissor;
+        let [_, y, w, h] = site.scissor;
         let Some(source) = site.backdrop else {
             return false;
         };
-        // The host provides a bounded backdrop. Rune's direct CPU pass can
-        // expose the whole isolated layer instead. Read only the slot.
-        let [left, _, _, _] = source.rect();
-        let Some(offset) = x
-            .checked_sub(left)
-            .and_then(|dx| (dx as usize).checked_mul(4))
-        else {
-            return false;
-        };
         if !site.in_layer
+            || source.rect() != site.scissor
             || site.target.scissor() != site.scissor
             || !sigma.is_finite()
             || sigma <= 0.
@@ -254,12 +249,12 @@ impl Painter {
             return false;
         }
         for row in y..end {
-            let Some(bytes) = source
-                .row(row)
-                .and_then(|line| line.get(offset..)?.get(..w as usize * 4))
-            else {
+            let Some(bytes) = source.row(row) else {
                 return false;
             };
+            if bytes.len() != w as usize * 4 {
+                return false;
+            }
             self.pixels.extend_from_slice(bytes.as_chunks::<4>().0);
         }
         self.scratch.resize(n, [0; 4]);
