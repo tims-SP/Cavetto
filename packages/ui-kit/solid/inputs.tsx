@@ -158,7 +158,7 @@ export function Checkbox(props: CheckProps) {
       minHeight={32}
       theme={props.theme}
       color={props.theme ? resolveTheme(props.theme).foreground : undefined}
-      name={props.name}
+      name={props.name || undefined}
       description={props.description}
       autoFocus={props.autoFocus}
       focusable={props.focusable}
@@ -185,7 +185,7 @@ export function Switch(props: CheckProps) {
       minHeight={32}
       theme={props.theme}
       color={props.theme ? resolveTheme(props.theme).foreground : undefined}
-      name={props.name}
+      name={props.name || undefined}
       description={props.description}
       autoFocus={props.autoFocus}
       focusable={props.focusable}

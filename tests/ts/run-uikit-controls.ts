@@ -5,6 +5,42 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { render } from "../../tools/tests/uikit_scene.mjs";
 
+for (const control of ["Checkbox", "Switch", "Toggle", "Button"]) {
+  test(control + " leaves the label available when the explicit name is empty", () => {
+    const view = render(control, { id: "control", label: "Keep", name: "" });
+    const node = view.node("control");
+    assert.equal(node.attrs.label, "Keep");
+    assert.equal(Object.hasOwn(node.attrs, "name"), false);
+    view.update({ name: "Keep selection", label: "Pin" });
+    assert.equal(node.attrs.name, "Keep selection");
+    assert.equal(node.attrs.label, "Pin");
+    view.update({ name: "" });
+    assert.equal(Object.hasOwn(node.attrs, "name"), false);
+    assert.equal(node.attrs.label, "Pin");
+    view.update({ name: undefined, label: 0 });
+    assert.equal(Object.hasOwn(node.attrs, "name"), false);
+    assert.equal(node.attrs.label, 0);
+  });
+}
+
+test("Select uses the current label once for an unnamed trigger", () => {
+  const view = render("Select", {
+    id: "pick", name: "", options: ["First", "Second"], placeholder: "Choose a row",
+  });
+  const trigger = view.node("pick-trigger");
+  assert.equal(trigger.attrs.name, "Choose a row");
+  assert.equal(trigger.attrs.description, undefined);
+  view.click("pick-trigger");
+  view.click("pick-option-Second");
+  assert.equal(trigger.attrs.name, "Second");
+  view.update({ name: "Row", options: [{ value: "Second", label: "Revised" }] });
+  assert.equal(trigger.attrs.name, "Row");
+  assert.equal(trigger.attrs.description, "Revised");
+  view.update({ name: "" });
+  assert.equal(trigger.attrs.name, "Revised");
+  assert.equal(trigger.attrs.description, undefined);
+});
+
 test("Tabs preserves a live target and reads the latest disabled state", () => {
   const changes: string[] = [];
   const first = { value: "a", label: "First" };
@@ -14,9 +50,16 @@ test("Tabs preserves a live target and reads the latest disabled state", () => {
     onValueChange: (value: string) => changes.push(value),
   });
   const targetNodeId = tabs.node("pages-b").id;
+  assert.equal(tabs.node("pages-b").attrs.name, "Second");
   tabs.update({ items: [{ ...second, label: "New" }, { ...first }] });
   assert.equal(tabs.node("pages-b").id, targetNodeId);
   assert.equal(tabs.node("pages-b").children[0].data, "New");
+  assert.equal(tabs.node("pages-b").attrs.name, "New");
+  tabs.update({ items: [{ ...second, label: 0 }, first] });
+  assert.equal(tabs.node("pages-b").attrs.name, "0");
+  assert.equal(tabs.node("pages-b").children[0].data, "0");
+  tabs.update({ items: [{ ...second, label: "" }, first] });
+  assert.equal(tabs.node("pages-b").attrs.name, undefined);
   tabs.click("pages-a");
   tabs.dispatch("pages-b", "click", { targetNodeId });
   assert.equal(tabs.node("pages-a").attrs.selected, true);

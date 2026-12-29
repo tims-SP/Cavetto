@@ -159,17 +159,22 @@ export function Tabs(props: TabsProps) {
         <For each={items()} keyed={item => item.value}>
           {item => {
             const current = liveChoice(item);
+            const label = createMemo(() => item().label);
+            function tabName() {
+              const value = label();
+              return typeof value === "string" || typeof value === "number" ? String(value) : undefined;
+            }
             function select() {
               const tab = current();
               if (!tab || tab.disabled || readOnly() || active() === tab.value) return;
               if (props.value === undefined) setLocal(tab.value);
               props.onValueChange?.(tab.value);
             }
-            return <Button role="tab" theme={props.theme} size="sm" disabled={readOnly() || item().disabled}
+            return <Button role="tab" name={tabName()} theme={props.theme} size="sm" disabled={readOnly() || item().disabled}
               id={props.id ? `${props.id}-${item().value}` : undefined}
               selected={active() === item().value} variant={active() === item().value ? "default" : "secondary"}
               onClick={select}>
-              {item().label}
+              {label()}
             </Button>;
           }}
         </For>
@@ -211,8 +216,8 @@ export function Select(props: SelectProps) {
         role="listbox" theme={props.theme} anchorRef={trigger()}
         open={open() && !disabled()} onOpenChange={setOpen}
         trigger={
-          <Button id={trigger()} theme={props.theme} variant="secondary" name={props.name ?? currentLabel()}
-            description={props.name !== undefined ? currentLabel() : undefined}
+          <Button id={trigger()} theme={props.theme} variant="secondary" name={props.name || currentLabel()}
+            description={props.name ? currentLabel() : undefined}
             expanded={open() && !disabled()} disabled={disabled()} onClick={() => setOpen(o => !o)}>
               {currentLabel() + " ⌄"}
           </Button>

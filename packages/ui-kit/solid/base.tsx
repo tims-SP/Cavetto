@@ -51,7 +51,7 @@ export function Button(props: ButtonProps) {
       minWidth={24}
       minHeight={24}
       label={props.label}
-      name={props.name}
+      name={props.name || undefined}
       theme={props.theme}
       description={props.description}
       autoFocus={props.autoFocus}
