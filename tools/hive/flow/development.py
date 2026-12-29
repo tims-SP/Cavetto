@@ -88,16 +88,31 @@ def require_ancestor(revision, since):
         raise Halt('implementation comparison must be an ancestor')
 
 
+def comparison(since, revision):
+    """Keep both pinned caller blob IDs from the same diff as the changed paths."""
+    try:
+        fields = git(N, 'diff', '--no-ext-diff', '--no-textconv', '--no-renames',
+                     '--raw', '--no-abbrev', '-z', since, revision, '--').split('\0')
+    except RuntimeError as exc:
+        raise Halt('cannot read implementation comparison') from exc
+    if fields.pop() or len(fields) % 2:
+        raise Halt('truncated implementation comparison')
+    delta = {}
+    for header, path in zip(fields[::2], fields[1::2]):
+        match = re.fullmatch(r':([0-7]{6}) ([0-7]{6}) ([a-f0-9]{40}) ([a-f0-9]{40}) [ADMT]', header)
+        if not match or not path or path in delta:
+            raise Halt('invalid implementation comparison')
+        delta[path] = match.groups()
+    return delta
+
+
 def changed(groups, revision, rows, since, *, visited=False, parse_registry=None):
     """Filter work by registered inputs only. Prior results never carry over."""
     if since is None:
         return groups
     require_ancestor(revision, since)
-    try:
-        paths = set(git(N, 'diff', '--no-ext-diff', '--no-textconv', '--no-renames',
-                        '--name-only', '-z', since, revision, '--').split('\0'))
-    except RuntimeError as exc:
-        raise Halt('cannot read implementation comparison') from exc
+    delta = comparison(since, revision)
+    paths = delta.keys()
     if not groups:
         return groups
     registry = set()
@@ -119,19 +134,25 @@ def changed(groups, revision, rows, since, *, visited=False, parse_registry=None
     specs = any(path.startswith('docs/specs/') for path in paths)
     before = linked_contracts(since, groups) if specs else {}
     after = linked_contracts(revision, groups) if specs else {}
-    neighbors = {k: g for k, g in groups.items() if any(p in paths for p, _ in CALLERS.get(k, ()))}
-    left = caller_text(since, neighbors, changed_paths=paths)
-    right = caller_text(revision, neighbors, changed_paths=paths)
+    neighbors = {k for k in groups if any(p in paths for p, _ in CALLERS.get(k, ()))}
+    index = {}
+    for path in caller_paths(neighbors) & paths:
+        old_mode, new_mode, old_id, new_id = delta[path]
+        if old_mode in ('100644', '100755'):
+            index[0, path] = old_id.encode('ascii')
+        if new_mode in ('100644', '100755'):
+            index[1, path] = new_id.encode('ascii')
+    callers = {key: data.decode('utf-8') for key, data in read_blobs(index).items()}
 
     def affected(key, group):
         topic, _, files = group
         if key in registry or key not in previous or topic in revised:
             return True
-        if paths.intersection(files) or old[topic] != current[topic]:
+        if not paths.isdisjoint(files) or old[topic] != current[topic]:
             return True
         if before.get(key) != after.get(key):
             return True
-        return any(excerpt(left.get(path, ''), anchor) != excerpt(right.get(path, ''), anchor)
+        return any(excerpt(callers.get((0, path), ''), anchor) != excerpt(callers.get((1, path), ''), anchor)
                    for path, anchor in CALLERS.get(key, ()) if path in paths)
 
     return {key: group for key, group in groups.items() if affected(key, group)}
@@ -260,11 +281,13 @@ def linked_contracts(revision, groups):
     return lines
 
 
-def caller_text(revision, groups, *, changed_paths=None):
+def caller_paths(groups):
+    return set(source_paths({path for key in groups for path, _ in CALLERS.get(key, ())}))
+
+
+def caller_text(revision, groups):
     """Read only registered, regular blobs. Never follow a symlink or use a dirty neighbor."""
-    paths = set(source_paths({path for key in groups for path, _ in CALLERS.get(key, ())}))
-    if changed_paths is not None:
-        paths.intersection_update(changed_paths)
+    paths = caller_paths(groups)
     if not paths:
         return {}
     records = git(N, '--literal-pathspecs', 'ls-tree', revision, '--', *sorted(paths))

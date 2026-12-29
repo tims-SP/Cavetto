@@ -37,6 +37,30 @@ class RegisteredSources(TestCase):
             self.assertEqual(dev.changed(compared, revision, rows, revision, visited=True), compared)
             sizes.assert_not_called()
 
+    def test_history_reads_changed_caller_pairs_in_one_batch(self):
+        rows = [dict(id='A', ready='ready', status='部分完成')]
+        groups = [('A', 'unit', 'target', ('app/unit.ts',))]
+        callers = {'unit': tuple(('app/'+name, '') for name in ('add', 'drop', 'edit', 'link', 'same'))}
+        old, new, zero = 'a'*40, 'b'*40, '0'*40
+        raw = (f':000000 100644 {zero} {new} A\0app/add\0'
+               f':100755 000000 {old} {zero} D\0app/drop\0'
+               f':100644 100755 {old} {new} M\0app/edit\0'
+               f':120000 120000 {old} {new} M\0app/link\0'
+               f':100644 100644 {old} {new} M\0app/unrelated\0')
+        with patch.object(dev, 'IMPLEMENTATION', groups), patch.object(dev, 'CALLERS', callers), \
+                patch.object(dev, 'blob_sizes', return_value={'app/unit.ts': 1}), \
+                patch.object(dev, 'git', side_effect=[old, raw]) as git, \
+                patch.object(dev, 'read_blobs', side_effect=lambda index: index) as read:
+            compared = dev.selected(rows, [])
+            actual = dev.changed(compared, new, rows, old, visited=True)
+            self.assertEqual(git.call_count, 2)
+            self.assertEqual(actual, compared)
+            read.assert_called_once_with({(1, 'app/add'): new.encode(), (0, 'app/drop'): old.encode(),
+                                          (0, 'app/edit'): old.encode(), (1, 'app/edit'): new.encode()})
+        for bad in (raw[:-1], raw + 'missing-path\0', raw.replace(new, 'short'), raw + raw):
+            with patch.object(dev, 'git', side_effect=[old, bad]), self.assertRaises(Halt):
+                dev.changed(compared, new, rows, old, visited=True)
+
     def test_every_production_unit_fits_without_splitting_files_or_sharing_ownership(self):
         owners = {}
         keys = set()
@@ -310,7 +334,10 @@ class ImplementationTests(TestCase):
             with patch.object(dev,'read_blobs',wraps=dev.read_blobs) as read:
                 with self.assertRaisesRegex(Halt,'no changed'):
                     dev.plan('skip',second,[],since=first)
-                self.assertEqual([set(c.args[0]) for c in read.call_args_list], [{'app/other.ts'}]*2)
+                read.assert_called_once_with({
+                    (0, 'app/other.ts'): self.git('rev-parse', first + ':app/other.ts').encode(),
+                    (1, 'app/other.ts'): self.git('rev-parse', second + ':app/other.ts').encode(),
+                })
             full = dev.caller_text(second,['list'])
             self.assertEqual(set(full), {'app/other.ts','app/current.ts'})
         linked = update('docs/specs/input.md','[选择](../../app/current.ts#Current)\n')
