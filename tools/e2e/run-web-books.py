@@ -181,15 +181,23 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory(prefix='cavetto-profil
    click('book-find-text','book-text-matches','Matching passages · 1')
    click('book-match-next','book-passage','needle final target')
    click('book-highlight','book-highlight','Clear highlight')
-   click('book-edit-note','book-note-draft');fill('book-note-draft','A saved passage note.')
+   click('book-edit-note','book-note-draft')
+   if not a.rapid and not a.stale_edit:
+    # Keep the same editor open across two confirmed saves.
+    fill('book-note-draft','First version.')
+    click('book-save-note','book-note','First version.')
+   fill('book-note-draft','A saved passage note.')
    click('book-save-note','book-note','A saved passage note.')
    click('book-excerpt','book-excerpt-text','needle final target')
    audit=page.evaluate("""async()=>{const {openLibrary}=await import('/cavetto-foundation.js');const library=await openLibrary();try{return {backend:library.backend,stored:await library.read('books.json',null,64*1024*1024)};}finally{library.close?.();}}""")
    assert audit['backend']==a.storage,audit['backend']
    report['actualBackend']=audit['backend'];stored=audit['stored']
+   record=stored['shelf'][0]
+   position=str(stored['positions'][record['id']])
+   assert stored['annotations'][record['context']][position]=={'note':'A saved passage note.','highlight':True}
    assert len(stored['excerpts'])==1
    if a.long_source:
-    record=stored['shelf'][0];parts=record['passages'];assert ''.join(parts[25:])==source_text
+    parts=record['passages'];assert ''.join(parts[25:])==source_text
     assert len(parts)>26 and all(len(part.encode())<=900 for part in parts)
     selected_position=stored['positions'][record['id']];assert selected_position>=16
     assert sum('needle final target' in part for part in parts)==1
