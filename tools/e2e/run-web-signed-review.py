@@ -45,7 +45,9 @@ def watch_name(page):
         if (!row?.getClientRects().length) return {actions};
         const range = document.createRange();
         range.selectNodeContents(row);
-        return {actions, name:row.textContent, width:range.getBoundingClientRect().width,
+        const box = range.getBoundingClientRect(), panel = dialog.getBoundingClientRect();
+        const visible = box.top >= Math.max(0, panel.top) && box.bottom <= Math.min(innerHeight, panel.bottom);
+        return {actions, name:row.textContent, width:box.width, visible,
           elapsed:performance.now() - start, family:getComputedStyle(row).fontFamily,
           loaded:[...document.fonts].some(face => face.family.includes("Cavetto Han") && face.status === "loaded")};
       };
@@ -69,6 +71,7 @@ def read_name(page, watch, name):
     first, later = samples["first"], samples["later"]
     assert first["name"] == later["name"] == name and first["width"] == later["width"] > 0
     assert first["family"] == later["family"]
+    assert first["visible"] and later["visible"], "Signed app name scrolled out of the review"
     session = page.context.new_cdp_session(page)
     try:
         session.send("DOM.enable")

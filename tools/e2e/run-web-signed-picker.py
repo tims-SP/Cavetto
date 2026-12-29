@@ -132,6 +132,13 @@ def exercise(page, args):
         page.evaluate("review.show()")
         select(source)
         page.locator("#package-approve").wait_for()
+        identity = page.locator("#package-review dd").first
+        assert identity.evaluate("""row => {
+          const panel = row.closest("dialog").getBoundingClientRect(), box = row.getBoundingClientRect();
+          return document.activeElement === row && box.top >= panel.top && box.bottom <= panel.bottom;
+        }""")
+        page.keyboard.press("Tab")
+        assert page.locator("#package-close").evaluate("button => document.activeElement === button")
         fields = page.locator("#package-review dd").all_text_contents()
         assert fields == [selected["name"], selected["id"], str(selected["version"]), selected["publisher"],
                           selected["digest"], ", ".join(selected["capabilities"])]

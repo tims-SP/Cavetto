@@ -634,6 +634,10 @@ export function packageReview(store, digest, {verify, open, hostModule, track = 
       details.hidden = false;
       key.hidden = true;
       busy = false;
+      // Start reading at the signed identity. Focusing a footer action here
+      // can scroll the name and publisher out of a compact dialog.
+      name.tabIndex = -1;
+      name.focus();
       const picker = pickerNotice(info.capabilities);
       if (typeof trial !== "function") {
         status.textContent = "This build cannot safely start an installation trial. Nothing was installed." + picker;
@@ -650,7 +654,6 @@ export function packageReview(store, digest, {verify, open, hostModule, track = 
         (info.capabilities.some(id => id !== "storage.app" && id !== "file.picker")
           ? " Other requested permissions are unavailable." : "");
       approve.hidden = false;
-      close.focus();
     }
     for (const button of [file, key]) on(button, "click", event => {
       pick(event, button === key).catch(() => {
