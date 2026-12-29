@@ -297,6 +297,38 @@ fn settle_visible(images: &mut Images, scene: &Scene, ids: impl Iterator<Item = 
 }
 
 #[test]
+fn a_visible_miss_can_use_free_space_during_an_unrelated_decode() {
+    for replace in [false, true] {
+        let mut scene = gallery(MAX_IMAGES + 1, 2);
+        let mut images = Images::new(Arc::new(|| {}));
+        for id in 3..3 + MAX_IMAGES as u64 {
+            assert!(images.get(&scene, scene.node(id).unwrap()).is_some());
+        }
+        let extra = scene.node(3 + MAX_IMAGES as u64).unwrap();
+        assert!(images.get(&scene, extra).is_none());
+        images.drawn(&scene, [3, 4].into_iter());
+        assert!(images.entries.borrow()[&3].pending);
+        // Scroll a row into view or replace a source between completed frames.
+        let next = if replace {
+            scene
+                .apply_batch(&[json!(["attr", 4, "src", row_source(88, 4)])])
+                .unwrap();
+            images.sync(&scene, false);
+            4
+        } else {
+            5
+        };
+        let row = scene.node(next).unwrap();
+        assert!(images.get(&scene, row).is_none());
+        images.drawn(&scene, [3, next].into_iter());
+        assert!(images.get(&scene, row).is_some(), "replace={replace}");
+        assert!(images.entries.borrow()[&3].pending);
+        settle_visible(&mut images, &scene, [3, next].into_iter());
+        assert_eq!(images.entries.borrow().len(), 2);
+    }
+}
+
+#[test]
 fn delayed_decode_failures_cannot_starve_a_visible_raster() {
     for count in [2, MAX_IMAGES + 1] {
         let (scene, mut images, target) = failed_gallery(count);

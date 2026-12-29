@@ -251,6 +251,7 @@ impl Images {
         // alone exceed that limit. Retry after releasing actual residents or
         // changing the batch of missing rows on a fast scroll reversal.
         let mut recovery = self.recovery.get();
+        let mut provisional = false;
         if let Some(scan) = &mut recovery {
             // A scroll can change just the missing rows. A source replacement
             // can keep the same ID but changes the immutable Scene node.
@@ -260,16 +261,16 @@ impl Images {
                 Arc::as_ptr(&scene.nodes()[&id]).hash(&mut layout);
             }
             let layout = layout.finish();
+            let pending = entries.values().any(|entry| entry.pending);
             if scan.layout != layout {
                 *scan = Recovery { layout, next: 0 };
                 self.recovery.set(recovery);
                 priority.clear();
-            } else if !priority.is_subset(&keep) {
-                // The reserved repaint hasn't consumed its candidates yet.
-                return;
-            }
-            // Don't skip a row that would fit once a pending decode fails.
-            if entries.values().any(|entry| entry.pending) {
+                // A scroll or source change can release space while unrelated
+                // images decode. Spend only the free budget on this first pass.
+                provisional = pending;
+            } else if pending || !priority.is_subset(&keep) {
+                // Wait for this layout's reservations to settle before advancing.
                 return;
             }
         } else if !can_release && priority.is_empty() {
@@ -314,7 +315,9 @@ impl Images {
                 }
                 next += 1;
             }
-            if let Some(scan) = recovery {
+            // A pending decode may still fail and free space for a row we
+            // just skipped. Keep the original cursor until the result is known.
+            if let Some(scan) = recovery.filter(|_| !provisional) {
                 self.recovery.set(Some(Recovery { next, ..scan }));
             }
             if missing.is_empty() {
