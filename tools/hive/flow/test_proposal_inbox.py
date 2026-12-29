@@ -145,12 +145,22 @@ class ProposalInbox(TestCase):
         self.assertNotIn('private', json.dumps(report))
         self.assertNotIn('ignored()', json.dumps(report))
         self.assertEqual(report['next_counts'], {'exercise':1})
+        self.assertEqual(report['workload'], dict(groups=1, tasks=1, by_task={
+            self.topic:dict(groups=1, next_counts={'exercise':1})}))
         self.assertEqual(report['items'][0]['baseline'],
                          [dict(field='actual', tests=2, skips=0, verdict='passed')])
         detail = self.inspect(self.key)['items'][0]
         self.assertEqual(detail['untrusted_drafts']['develop']['snippet'], 'ignored()')
         with self.assertRaises(Halt):
             self.inspect('unrelated')
+
+    def test_workload_counts_multiple_steps_for_one_owner_without_draft_details(self):
+        rows = [dict(task='A', next='assemble', untrusted_drafts='private'),
+                dict(task='B', next='blocked'), dict(task='A', next='assemble'),
+                dict(task='A', next='covered')]
+        self.assertEqual(inbox.workload(rows), dict(groups=4, tasks=2, by_task={
+            'A':dict(groups=3, next_counts={'assemble':2, 'covered':1}),
+            'B':dict(groups=1, next_counts={'blocked':1})}))
 
     def test_skips_and_multiple_results_need_a_baseline_check(self):
         self.field('incomplete', verdict='skipped')

@@ -803,6 +803,10 @@ CALLERS = {'list': (*SOURCES,)}
             self.assertEqual((self.repo/name).read_text(), text)
         public = self.inspect()
         self.assertEqual(public['next_counts'], {'assemble':1,'blocked':1})
+        self.assertEqual(public['workload'], dict(groups=2, tasks=1, by_task={
+            'A':dict(groups=2, next_counts={'assemble':1, 'blocked':1})}))
+        self.assertEqual(self.inspect('late')['workload'], dict(groups=1, tasks=1, by_task={
+            'A':dict(groups=1, next_counts={'blocked':1})}))
         self.assertNotIn('untrusted_drafts',self.inspect('late')['items'][0])
         self.assertNotIn('private',json.dumps(public))
         self.assertEqual(self.inspect('list')['items'][0]['untrusted_drafts']['develop'],self.answer)
@@ -810,6 +814,7 @@ CALLERS = {'list': (*SOURCES,)}
             grouped = self.inspect(drafts=True)
             load.assert_called_once_with(self.batch)
         self.assertEqual(grouped['next_counts'], public['next_counts'])
+        self.assertEqual(grouped['workload'], public['workload'])
         late, ready = grouped['items']
         self.assertNotIn('untrusted_drafts',late)
         self.assertEqual((ready['risk'],ready['paths']), (4,['app/list.ts']))
@@ -819,6 +824,7 @@ CALLERS = {'list': (*SOURCES,)}
         source = self.repo / 'app/list.ts'
         source.write_bytes(b'changed')
         self.assertEqual(self.inspect()['next_counts'],{'inactive':2})
+        self.assertIsNone(self.inspect()['workload'])
         with self.assertRaises(Halt):
             self.inspect('list')
         with self.assertRaises(Halt):

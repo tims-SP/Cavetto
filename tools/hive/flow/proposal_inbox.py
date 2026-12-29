@@ -159,6 +159,17 @@ def next_step(develop, review, evidence):
     return 'exercise'
 
 
+def workload(items):
+    """Count registered task owners separately from the selected groups and their next steps."""
+    counts = defaultdict(Counter)
+    for row in items:
+        counts[row['task']][row['next']] += 1
+    return dict(groups=len(items), tasks=len(counts), by_task={
+        task: dict(groups=sum(steps.values()), next_counts=dict(steps))
+        for task, steps in sorted(counts.items())
+    })
+
+
 def implementation(batch, run, pairs, blocked, current, case, *, drafts=False):
     """Recheck the same source and receipt without manufacturing a review or a field."""
     from development import context, prompt as brief, resolve, snapshot as clean, validate as check
@@ -200,7 +211,8 @@ def implementation(batch, run, pairs, blocked, current, case, *, drafts=False):
     if active:
         clean(batch.revision)
     result = dict(name=batch.name, revision=batch.revision, mode=batch.mode, state=run['state'],
-                  current=current, next_counts=dict(Counter(r['next'] for r in items)), items=items)
+                  current=current, next_counts=dict(Counter(r['next'] for r in items)),
+                  workload=workload(items) if active else None, items=items)
     if batch.since is not None:
         result['since'] = batch.since
     if batch.cases:
@@ -259,7 +271,8 @@ def _inspect(c, name, case, root, *, drafts=False):
     if active:
         require(git(N, 'rev-parse', 'HEAD') == batch.revision and not git(N, 'status', '--porcelain'))
     return dict(name=name, revision=batch.revision, observation=field.name, state=run['state'],
-                current=current, next_counts=dict(Counter(r['next'] for r in items)), items=items)
+                current=current, next_counts=dict(Counter(r['next'] for r in items)),
+                workload=workload(items) if active else None, items=items)
 
 
 def inspect_batch(name, case=None, *, drafts=False, db=DB, root=I):
