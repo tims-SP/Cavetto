@@ -87,7 +87,7 @@ def require_ancestor(revision, since):
         raise Halt('implementation comparison must be an ancestor')
 
 
-def changed(groups, revision, rows, since):
+def changed(groups, revision, rows, since, *, visited=False):
     """Filter work by registered inputs only. Prior results never carry over."""
     if since is None:
         return groups
@@ -101,7 +101,7 @@ def changed(groups, revision, rows, since):
         return groups
     registry = set()
     if proposal_changes.REGISTRY in paths:
-        registry = proposal_changes.changed_inputs(N, since, revision, groups)
+        registry = proposal_changes.changed_inputs(N, since, revision, groups, visited=visited)
         if registry == groups.keys():
             return groups
     prior, revised = rows, set()
@@ -163,7 +163,7 @@ def select_inputs(groups, revision, rows, since, prior, *, unchanged=None):
             comparisons[visit['revision']][key] = groups[key]
     skip = {}
     for commit, subset in comparisons.items():
-        delta = changed(subset, revision, rows, commit)
+        delta = changed(subset, revision, rows, commit, visited=True)
         skip.update((key, latest[key]) for key in subset if key not in delta)
     if unchanged is not None:
         unchanged.update(skip)

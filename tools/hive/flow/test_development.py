@@ -330,6 +330,20 @@ class ImplementationTests(TestCase):
         moved = update(self.groups)
         self.assertEqual(set(dev.context(dev.plan('move', moved, [], since=first))), {'list', 'keep', 'move'})
         self.assertEqual(set(dev.context(dev.plan('only', moved, ['A'], since=first))), {'list'})
+
+        from test_development_summary import inbox
+        history = self.root / 'earlier.json'
+        history.write_text(json.dumps(dict(inbox('earlier', ('A', 'list', 'covered', 'covered'),
+                                                  ('A', 'move', 'implement', 'assemble'),
+                                                  ('B', 'keep', 'blocked', 'blocked'),
+                                                  ('C', 'other', None, 'blocked')), revision=first)))
+        unchanged = {}
+        batch = dev.plan('changed', moved, [], prior=[history], unchanged=unchanged)
+        self.assertEqual(batch.cases, ['move', 'other'])
+        self.assertEqual(set(unchanged), {'list', 'keep'})
+        (self.repo / 'app/current.ts').write_text('export const current = 2;')
+        modified = update(self.groups)
+        self.assertEqual(dev.plan('edited', modified, [], prior=[history]).cases, ['keep', 'move', 'other'])
         removed = update([*self.groups[:2], self.groups[3]])
         (self.repo / 'app/other.ts').write_text('export const item = 2;')
         restored = update(self.groups)

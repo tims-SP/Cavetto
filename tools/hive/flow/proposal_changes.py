@@ -98,8 +98,8 @@ def inputs(source):
     return owners, {key: (goal, callers.get(key)) for key, goal in goals.items()}
 
 
-def changed_inputs(repo, since, revision, groups):
-    """Revisit every group whose topic could have changed availability."""
+def changed_inputs(repo, since, revision, groups, *, visited=False):
+    """Compare registered inputs and account for changes in topic availability."""
     def read(commit):
         if blob_sizes(commit, {REGISTRY})[REGISTRY] > 128 * 1024:
             raise ValueError('oversized registry')
@@ -116,6 +116,10 @@ def changed_inputs(repo, since, revision, groups):
         return set(groups)
     if any(key not in current or current[key][0] != group[0] for key, group in groups.items()):
         return set(groups)
+    # A reply for this group and task establishes its prior availability.
+    # Changing a sibling's owner alone cannot invalidate that visit.
+    if visited:
+        return {key for key in groups if previous.get(key) != current[key] or before.get(key) != after[key]}
     # Source size and missing files block a whole topic. Moving a group or
     # changing its files can unblock its old siblings as well as its new ones.
     affected = set()
