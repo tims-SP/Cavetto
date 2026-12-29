@@ -55,6 +55,7 @@ function confirmLocalFileAction(heading, name, action, signal, download = undefi
     const on = (node, type, callback) => node.addEventListener(type, callback, {signal:events.signal});
     let committed = false;
     if (download) {
+      dialog.id = "local-file-download";
       allow.setAttribute("href", "");
       allow.setAttribute("download", name);
       for (const type of ["auxclick", "contextmenu", "dragstart"]) {
