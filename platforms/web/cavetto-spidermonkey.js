@@ -248,13 +248,15 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
           return;
         }
         if (data.error) return fail(data.error);
-        if (!data.dev_error && (!Array.isArray(data.batches) || !data.batches.every(Array.isArray))) {
+        // SpiderMonkey stringifies thrown values. Even throw "" is a failed turn.
+        const devError = data.dev_error === "" ? "SpiderMonkey development command failed" : data.dev_error;
+        if (!devError && (!Array.isArray(data.batches) || !data.batches.every(Array.isArray))) {
           return fail("Application Workers may only submit local mutation batches");
         }
         worker.onmessage = afterTurn;
         clearTimeout(timer);
         lifetime.signal.removeEventListener("abort", stopped);
-        if (data.dev_error) reject(Error(data.dev_error));
+        if (devError) reject(Error(devError));
         else resolve(data);
       }
       worker.onmessage = receive;

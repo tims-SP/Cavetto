@@ -499,6 +499,23 @@ export function coordinatorTests() {
     });
   }
 
+  test("an empty development exception fails the command but an empty result still succeeds", async () => {
+    const run = await workerRecords();
+    const {frames:[, failure, success]} = await run(null, '{"revision":4,"batches":[]}\n', null,
+      '{"revision":4,"batches":[],"dev_error":""}\n', null, '{"revision":4,"batches":[],"reply":""}\n', null);
+    const {page, host, worker, output} = await preview();
+    for (const [id, type] of ["eval_source", "apply_hmr_module", "eval_source"].entries()) {
+      host.postMessage({type, id, source:id === 2 ? '""' : 'throw ""'});
+      await setImmediate();
+      await worker.onmessage({data:id === 2 ? success : failure});
+      await setImmediate();
+    }
+    assert.deepEqual(output.map(d => [d.id, d.ok]), [[0,false],[1,false],[2,true]]);
+    assert.ok(output[0].error && output[1].error);
+    assert.equal(output[2].data.raw, "");
+    assert.equal(page.count("stop-vm"), 0);
+  });
+
   test("development calls spend their original budget in the queue and still accept timely replies", async () => {
     const {page, host, worker, output, at} = await preview();
     host.postMessage({type:"eval_source", id:1});
