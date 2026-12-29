@@ -270,14 +270,15 @@ for (const result of [{request: 4, status: "conflict"}, {request: Number.MAX_SAF
 // Two actions can target the same mounted editor before the next render.
 // The first action owns the draft until the editor closes or the write settles.
 {
-  const pair = (first: "close" | "save" | "remove", second = first === "close" ? "board-edit-save" : "board-edit-close") => {
+  const pair = (first: "close" | "save" | "remove" | "save_as", second = first === "close" ? "board-edit-save" : "board-edit-close") => {
     const event = (publicId: string): BoardEvent => {
       const targetNodeId = ids.get(publicId);
       assert.ok(typeof targetNodeId === "number");
       if (publicId === "board-search") return {publicId, targetNodeId, eventType: "input", value: "late", inputEpoch: ++inputEpoch};
       return {publicId, targetNodeId, eventType: "click"};
     };
-    assert.equal(dispatch([event(first === "remove" ? "board-remove" : "board-edit-" + first), event(second)]), true);
+    const initial = {close: "board-edit-close", save: "board-edit-save", remove: "board-remove", save_as: "save-as"};
+    assert.equal(dispatch([event(initial[first]), event(second)]), true);
     tick();
     return JSON.parse(receive({type: "drain"})) as ReturnType<typeof act>;
   };
@@ -300,8 +301,8 @@ for (const result of [{request: 4, status: "conflict"}, {request: Number.MAX_SAF
 
   // Only one request reaches the provider per drain. Losing the write here
   // would leave a read-only draft waiting for a receipt that can never arrive.
-  const otherActions = ["board-read", "save-as", "board-next", "board-search", "board-snapshot-image-item-" + id(90), "board-titles"];
-  for (const second of ["board-remove", ...otherActions]) {
+  const otherActions = ["board-read", "board-next", "board-search", "board-snapshot-image-item-" + id(90), "board-titles"];
+  for (const second of ["board-remove", "save-as", ...otherActions]) {
     const draft = {...granted, session: "save-before-" + second};
     editState({...editAccess, document: draft}, false, [id(90)]);
     assert.equal(act("board-edit-text", "input", changedText), null);
@@ -314,23 +315,25 @@ for (const result of [{request: 4, status: "conflict"}, {request: Number.MAX_SAF
     assert.equal(act("board-edit-close"), null);
     assert.equal(act("board-edit")?.action, "board_open_edit");
   }
-  for (const second of [...otherActions, "board-edit", "board-edit-save"]) {
-    const draft = {...granted, session: "remove-before-" + second};
-    editState(second === "board-edit" ? editAccess : {...editAccess, document: draft}, false, [id(90)]);
-    if (second === "board-edit-save") assert.equal(act("board-edit-text", "input", changedText), null);
-    const queued = pair("remove", second);
-    assert.ok(queued?.boardSequence);
-    assert.deepEqual(queued, {action: "remove", id: selectedId,
-      boardCursor: view.cursor, boardSequence: queued.boardSequence}, second);
-    if (second === "board-edit-save") {
-      // A failed removal keeps the article. No save was sent or can be acknowledged.
-      editState({...editAccess, document: draft});
-      const save = act("board-edit-save");
-      assert.deepEqual(save, {action: "board_save_edit", ...emitted, session: draft.session, request: 1,
-        boardCursor: view.cursor, boardSequence: save?.boardSequence});
-    } else {
-      assert.equal(act(second === "board-edit" ? "board-edit" : "board-next")?.action,
-        second === "board-edit" ? "board_open_edit" : "board_window", "drain releases the next action");
+  for (const first of ["remove", "save_as"] as const) {
+    for (const second of [first === "remove" ? "save-as" : "board-remove", ...otherActions, "board-edit", "board-edit-save"]) {
+      const draft = {...granted, session: first + "-before-" + second};
+      editState(second === "board-edit" ? editAccess : {...editAccess, document: draft}, false, [id(90)]);
+      if (second === "board-edit-save") assert.equal(act("board-edit-text", "input", changedText), null);
+      const queued = pair(first, second);
+      assert.ok(queued?.boardSequence);
+      assert.deepEqual(queued, {action: first, id: selectedId,
+        boardCursor: view.cursor, boardSequence: queued.boardSequence}, second);
+      if (second === "board-edit-save") {
+        // Keeping the article must not make the unsent draft wait for a save receipt.
+        editState({...editAccess, document: draft});
+        const save = act("board-edit-save");
+        assert.deepEqual(save, {action: "board_save_edit", ...emitted, session: draft.session, request: 1,
+          boardCursor: view.cursor, boardSequence: save?.boardSequence});
+      } else {
+        assert.equal(act(second === "board-edit" ? "board-edit" : "board-next")?.action,
+          second === "board-edit" ? "board_open_edit" : "board_window", "drain releases the next action");
+      }
     }
   }
 }

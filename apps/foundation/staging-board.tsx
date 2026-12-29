@@ -48,7 +48,7 @@ let windowSequence=0;
 start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
   // The host drains a single request. Preserve the first write in the batch.
   function writePending() {
-    return hasPending("board_save_edit") || hasPending("remove");
+    return hasPending("board_save_edit") || hasPending("remove") || hasPending("save_as");
   }
   function beforeBoardAction() {
     flush();
