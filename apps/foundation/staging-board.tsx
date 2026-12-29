@@ -304,6 +304,12 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
     const binding = currentBinding(key);
     if (titles() && binding?.cursor) windowRequest({kind: "select", id}, binding.cursor);
   }
+  // Recreating either group would replace its nodes on an unchanged
+  // projection and invalidate the Board snapshot used for focus return.
+  const sharedGroups = [
+    {kind: "image-item", heading: "Shared images", ids: () => state().boardImages},
+    {kind: "history-text", heading: "Shared history", ids: () => state().boardHistory},
+  ] as const;
   return (
     <column id="board" gap={12} width="full" minWidth={0} flexShrink={0}>
       <row align="center" justify="between" gap={8} flexWrap={true}>
@@ -342,20 +348,16 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
       <Show when={state().boardItemError}>
         <label id="board-shared-item-error" role="status">{state().boardItemError}</label>
       </Show>
-      <For each={[
-        {kind:"image-item", heading:"Shared images", ids:state().boardImages},
-        {kind:"history-text", heading:"Shared history", ids:state().boardHistory},
-      ]}>{group => (
-        <Show when={group.ids?.length}>
+      <For each={sharedGroups}>{group => (
+        <Show when={group.ids()?.length}>
           <column id={`board-shared-${group.kind}`} gap={8} minWidth={0}>
             <Heading level={2}>{group.heading}</Heading>
             <row gap={8} flexWrap={true}>
-              <For each={group.ids}>{(id, index) => (
+              <For each={group.ids()}>{(id, index) => (
                 <Action id={`board-snapshot-${group.kind}-${id}`} compact
                   onClick={() => {
                     if (!beforeBoardAction()) return;
-                    const offers = group.kind === "image-item" ? state().boardImages : state().boardHistory;
-                    if (offers?.includes(id)) request("board_open_snapshot", {kind: group.kind, id});
+                    if (group.ids()?.includes(id)) request("board_open_snapshot", {kind: group.kind, id});
                   }}>
                   {group.kind === "image-item" ? `Open image ${index() + 1}` : `Open history item ${index() + 1}`}
                 </Action>

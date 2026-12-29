@@ -89,11 +89,22 @@ view = project({kind: "refresh", focus: id(0)});
 receive({type: "state", value: {items: view.items, view}});
 assert.equal(act("board-pick-" + id(1), "click", undefined, oldPick), null,
   "a queued replacement projection retires the previous page's row");
+const trigger = ids.get("save-as");
+assert.ok(typeof trigger === "number");
+operations.length = 0;
 const firstSave = act("save-as");
 assert.equal(firstSave?.id, id(0));
 view = project({kind: "use", cursor: firstSave.boardCursor, sequence: firstSave.boardSequence, id: firstSave.id, action: "save"});
 assert.equal(view.accepted, true);
+// In single-pane mode Files owns the picker until Cancel. Even an empty
+// text node replacement would invalidate the Board snapshot for focus return.
+assert.equal(operations.length, 0);
+view = project({kind: "refresh"});
+assert.deepEqual(view.cursor, firstSave.boardCursor);
+assert.equal(view.selected?.id, firstSave.id);
 update();
+assert.equal(operations.length, 0, "an unchanged Save as return must preserve the Board scene");
+assert.equal(ids.get("save-as"), trigger);
 let action=act("board-list-next");assert.equal(action?.action,"board_window");view=project(action?.intent);update();assert.equal(view.offset,4);assert.equal(view.selected?.id,id(0));assert.equal(ids.get("board-list-next"),nextButton,"paging preserves the actual compiled navigation node for focus");
 action=act("board-pick-"+id(5));assert.equal(action?.action,"board_window");view=project(action?.intent);update();assert.equal(view.selected?.id,id(5));
 // Return to the last save request, even when its row is on another page.
@@ -804,11 +815,25 @@ assert.equal(act("board-excerpt-next", "click", undefined, heldNext), null, "a q
 {
   const first = "00000000-0000-4000-8000-000000000001";
   const second = "00000000-0000-4000-8000-000000000002";
+  const shares = () => {
+    operations.length = 0;
+    receive({type: "state", value: {items: [], boardImages: [first], boardHistory: [second]}});
+    tick();
+  };
+  shares();
+  const image = "board-snapshot-image-item-" + first;
+  const imageButton = ids.get(image);
+  assert.ok(typeof imageButton === "number");
+  shares();
+  assert.equal(operations.length, 0, "unchanged shared items must preserve the Board scene");
+  assert.deepEqual(act(image, "click", undefined, imageButton), {action: "board_open_snapshot", kind: "image-item", id: first});
   const snapshot = (id: string) => receive({type: "state", value: {
     items: [], boardHistory: [id], boardSnapshot: {kind: "history-text", snapshotId: id,
       text: "Shared note", source: {sourceId: "history", itemId: id, objectVersion: "1",
         capturedAt: 1, ownerId: "fixture", state: "saved"}},
   }});
+  snapshot(first);
+  assert.equal(act(image, "click", undefined, imageButton), null, "a removed image cannot open the same ID in history");
   for (const publicId of ["board-close-snapshot", "board-snapshot-history-text-" + first]) {
     snapshot(first);
     tick();
