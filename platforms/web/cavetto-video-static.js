@@ -75,6 +75,9 @@ export function staticDecoder(canvas, sink) {
   }
   function checkOutput() {
     if (!audio || audio.state === "running") return;
+    // A paused seek only paints a still. The next Play can resume the
+    // suspended output with a fresh user gesture.
+    if (paused && (audio.state === "suspended" || audio.state === "interrupted")) return;
     // Rebase before the next packet or tick can use a lost output.
     const pts = mediaTime();
     silence();

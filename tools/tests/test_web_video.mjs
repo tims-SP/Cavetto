@@ -809,6 +809,42 @@ test("cancelling a pending audio resume closes the decoder before any open", asy
   assert.match(h.player.take().status, /revoked/);
 });
 
+for (const state of ["suspended", "interrupted"]) {
+  test("a paused seek keeps " + state + " audio available for the next Play", async t => {
+    let starts = 0, resumes = 0, closes = 0;
+    const device = {
+      state:"running", currentTime:0, async close() { closes++; },
+      async resume() { resumes++; this.state = "running"; },
+      createAnalyser:() => ({connect() {}, disconnect() {}, getFloatTimeDomainData() {}}),
+      createBuffer:(_, length, rate) => ({duration:length / rate, getChannelData:() => new Float32Array(length)}),
+      createBufferSource:() => ({connect() {}, disconnect() {}, start() { starts++; }, stop() {}}),
+    };
+    const h = setup(t, "static", device);
+    const sound = pts => ({type:"audio", pts, bytes:new Float32Array(2 * 6000).buffer});
+    await h.play();
+    h.post({type:"ready", duration:8 * us, audio:true});
+    h.post({type:"batch", packets:[sound(0), picture(0, 1)]});
+    h.tick(0);
+    h.player.pause();
+    device.state = state;
+    h.player.seek(3);
+    h.post({type:"continue", epoch:2});
+    h.post({type:"batch", epoch:2, packets:[sound(3 * us), picture(3 * us, 2)]});
+    h.tick(1);
+    assert.deepEqual([starts, resumes, closes], [1, 0, 0]);
+    assert.equal(h.player.take().position, 3);
+    await h.play();
+    await Promise.resolve();
+    assert.equal(h.commands.at(-1).target, 3 * us);
+    h.post({type:"continue", epoch:3});
+    h.post({type:"batch", epoch:3, packets:[sound(3 * us), picture(3 * us, 3)]});
+    h.tick(2);
+    assert.deepEqual([starts, resumes, closes], [2, 1, 0]);
+    assert.equal(h.player.state.audio_missing, false);
+    assert.deepEqual(h.paints, [1, 2, 3]);
+  });
+}
+
 test("a delayed audio resume cannot restart pulls from the paused epoch", async t => {
   const gate = Promise.withResolvers();
   const device = {
