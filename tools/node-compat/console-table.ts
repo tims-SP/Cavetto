@@ -82,7 +82,7 @@ export function tableText(data:unknown,properties?:string[]) {
   const headers=["(index)",...keys];
   if(addValues) headers.push("Values");
   return render(headers,entries.map(([name,v])=>{
-    const row=[name,...keys.map(k=>record(v) && Object.hasOwn(v,k) ? cell(v[k]) : "")];
+    const row=[name,...keys.map(k=>record(v) && (properties ? Object.hasOwn(v,k) : Object.prototype.propertyIsEnumerable.call(v,k)) ? cell(v[k]) : "")];
     if(addValues) row.push(record(v) ? "" : cell(v));
     return row;
   }));
