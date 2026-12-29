@@ -188,6 +188,11 @@ fn element(
         | NodeCategory::Switch => view.scene.plain_text_children(node.id),
         _ => None,
     };
+    let rendered_text = |value: String| {
+        #[cfg(target_arch = "wasm32")]
+        view.observe_text(&value);
+        font.text(value)
+    };
     let mut el = match (category, run) {
         (NodeCategory::Image, _) => {
             let mut frame = view.images.element(&view.scene, node, font);
@@ -206,11 +211,12 @@ fn element(
             visual.background.map(srgb),
         )
         .color(font.color),
-        (NodeCategory::Text, Some(content)) => font.text(content),
-        (NodeCategory::Text, None) if node.children.is_empty() => font.text(
+        (NodeCategory::Text, Some(content)) => rendered_text(content),
+        (NodeCategory::Text, None) if node.children.is_empty() => rendered_text(
             text()
                 .or_else(|| node.label_text())
-                .unwrap_or_else(|| node.data.as_str().into()),
+                .unwrap_or_else(|| node.data.as_str().into())
+                .into_owned(),
         ),
         (_, run) => {
             let mut container = if matches!(category, NodeCategory::Checkbox | NodeCategory::Switch)
@@ -228,12 +234,12 @@ fn element(
                 container = container.center();
                 if node.children.is_empty() {
                     if let Some(value) = node.label_text().or_else(text) {
-                        container = container.child(font.text(value));
+                        container = container.child(rendered_text(value.into_owned()));
                     }
                 }
             }
             if let Some(content) = run {
-                container = container.child(font.text(content));
+                container = container.child(rendered_text(content));
             } else {
                 for &child in &node.children {
                     if let Some(item) = element(view, child, font, depth + 1, projecting) {

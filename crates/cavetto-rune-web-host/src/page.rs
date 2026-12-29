@@ -50,6 +50,40 @@ extern "C" {
     fn js_on_capture(id: u32, width: u32, height: u32, scale: f32, rgba: &[u8], error: &str);
 }
 
+#[wasm_bindgen(module = "/src/han.js")]
+extern "C" {
+    #[wasm_bindgen(js_name = requestHan)]
+    fn js_request_han(static_web: bool, done: JsValue);
+}
+
+// Match the bundled Han subset in tools/build_han.py. Punctuation already
+// covered by Inter (in particular · and …) must not fetch a second face.
+fn request_han(text: &str) -> bool {
+    if text.is_ascii() || !text.chars().any(|ch| {
+        matches!(ch as u32,
+            0x4E00..=0x9FEF | 0x3000..=0x3003 | 0x3005..=0x3011 |
+            0x3014..=0x301F | 0xFF01..=0xFF60 | 0xFFE0..=0xFFE6 |
+            0x203B | 0x3030 | 0x303B | 0x303D)
+    }) {
+        return false;
+    }
+    // Fonts belong to the page. A generation change during this request
+    // must neither revive an old Scene nor lose the one-time registration.
+    let done = Closure::once_into_js(|bytes: Vec<u8>| {
+        if bytes.is_empty() {
+            return;
+        }
+        if let Ok(current) = page() {
+            current.app.update_if(move |_, tx| {
+                tx.instant();
+                !tx.add_font(bytes).is_empty()
+            });
+        }
+    });
+    js_request_han(cfg!(feature = "static-web"), done);
+    true
+}
+
 type Shared = Arc<(Mutex<UiHostState>, Condvar)>;
 
 const MAX_GENERATION: u64 = (1 << 53) - 1; // Number.MAX_SAFE_INTEGER
@@ -281,6 +315,7 @@ pub fn cavetto_web_start(width: f32, height: f32, generation: u64) -> Result<(),
         Condvar::new(),
     ));
     let state = RuneView::new(shared.clone(), Arc::new(BrowserInput));
+    state.watch_text(request_han);
     let motion = state.motion();
     let frames = shared.clone();
     let last_draw = Rc::new(RefCell::new(Draw::default()));

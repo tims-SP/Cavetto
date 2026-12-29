@@ -74,6 +74,8 @@ pub struct RuneView {
     rendered: Cell<DrawState>,
     entering_generation: Cell<Option<u64>>,
     event_seq: Cell<u64>,
+    #[cfg(target_arch = "wasm32")]
+    text_probe: Cell<Option<fn(&str) -> bool>>,
     #[cfg(not(target_family = "wasm"))]
     injected: std::cell::RefCell<Option<Vec<HostEvent>>>,
     #[cfg(not(target_family = "wasm"))]
@@ -114,6 +116,8 @@ impl RuneView {
             rendered: Cell::new(DrawState::AwaitingView),
             entering_generation: Cell::new(None),
             event_seq: Cell::new(0),
+            #[cfg(target_arch = "wasm32")]
+            text_probe: Cell::new(None),
             #[cfg(not(target_family = "wasm"))]
             injected: std::cell::RefCell::new(None),
             #[cfg(not(target_family = "wasm"))]
@@ -125,6 +129,22 @@ impl RuneView {
         };
         state.refresh(true);
         state
+    }
+
+    /// Observe rendered text locally until the probe returns true.
+    /// Only the local matcher sees the text, never the resource loader.
+    #[cfg(target_arch = "wasm32")]
+    pub fn watch_text(&self, probe: fn(&str) -> bool) {
+        self.text_probe.set(Some(probe));
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn observe_text(&self, value: &str) {
+        if let Some(probe) = self.text_probe.get() {
+            if probe(value) {
+                self.text_probe.set(None);
+            }
+        }
     }
 
     /// Connect asynchronous image work to the Rune event loop. Offscreen

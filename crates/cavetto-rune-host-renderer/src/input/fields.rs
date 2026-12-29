@@ -287,10 +287,25 @@ pub(crate) fn field(
     ink: Color,
     fill: Option<Color>,
 ) -> El {
+    #[cfg(target_arch = "wasm32")]
+    let observable = view.text_probe.get().is_some()
+        && !node.attrs.get("type").and_then(Value::as_str)
+            .is_some_and(|kind| kind.eq_ignore_ascii_case("password"))
+        && !flag(node, "password")
+        && !flag(node, "secureTextEntry");
     let Some(field) = view.inputs.fields.get(&node.id) else {
         // A removed row cannot own an editable model.
-        return rune::text(value(node)).font(style).disabled(true);
+        let current = value(node);
+        #[cfg(target_arch = "wasm32")]
+        if observable && !current.is_empty() {
+            view.observe_text(current);
+        }
+        return rune::text(current).font(style).disabled(true);
     };
+    #[cfg(target_arch = "wasm32")]
+    if observable && !field.edit.text.is_empty() {
+        view.observe_text(&field.edit.text);
+    }
     let binding = Binding {
         id: node.id,
         token: field.binding,
@@ -310,6 +325,10 @@ pub(crate) fn field(
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
     {
+        #[cfg(target_arch = "wasm32")]
+        if observable && field.edit.text.is_empty() {
+            view.observe_text(label);
+        }
         editor = editor.placeholder(label, placeholder_color(ink, fill));
     }
     if enabled(node) {
