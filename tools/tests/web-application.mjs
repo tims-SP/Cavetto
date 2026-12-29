@@ -74,6 +74,10 @@ export async function open(block, clock = performance, hooks = {}) {
     }},
     fetch:async (path, options = {}) => {
       const {signal} = options;
+      if (path === "/pkg/cavetto_spidermonkey.wasm") {
+        const response = hooks.engine?.(signal);
+        if (response) return response;
+      }
       if (path === "/welcome.xml" || path.startsWith("/apps/")) {
         const response = hooks.resource?.(path, options);
         if (response) return response;

@@ -28,23 +28,42 @@ export async function previewRequest(path, options = {}) {
 
 // Start compilation alongside Rune. All application Workers receive the same
 // compiled module and instantiate their own independent runtime and memory.
-export function prepareEngine(signal) {
-  engine ??= WebAssembly.compileStreaming(fetch("/pkg/cavetto_spidermonkey.wasm"))
+function compileEngine() {
+  const controller = new AbortController();
+  const entry = {cancellable:controller, waiting:0};
+  entry.module = WebAssembly.compileStreaming(fetch("/pkg/cavetto_spidermonkey.wasm", {signal:controller.signal}))
     .then(module => {
       if (!hasWasiCommandExports(module)) throw Error("Expected a SpiderMonkey WASI command with _start and memory");
+      entry.cancellable = undefined;
       return module;
     })
     .catch(error => {
-      engine = undefined;
+      if (engine === entry) engine = undefined;
       throw error;
     });
-  // A page can stop waiting without cancelling another caller's compilation.
-  if (!signal) return engine;
+  return entry;
+}
+
+export function prepareEngine(signal) {
+  if (signal?.aborted) return Promise.reject(signal.reason);
+  const entry = engine ??= compileEngine();
+  // Preview may prewarm the module without a deadline. That caller still
+  // needs the download even if all deadline-bound VM turns have expired.
+  if (!signal) {
+    entry.cancellable = undefined;
+    return entry.module;
+  }
+  if (entry.cancellable) entry.waiting++;
   return new Promise((resolve, reject) => {
-    const cancel = () => reject(signal.reason);
+    const cancel = () => {
+      reject(signal.reason);
+      if (entry.cancellable && --entry.waiting === 0 && engine === entry) {
+        engine = undefined;
+        entry.cancellable.abort();
+      }
+    };
     signal.addEventListener("abort", cancel, {once:true});
-    engine.then(resolve, reject).finally(() => signal.removeEventListener("abort", cancel));
-    if (signal.aborted) cancel();
+    entry.module.then(resolve, reject).finally(() => signal.removeEventListener("abort", cancel));
   });
 }
 

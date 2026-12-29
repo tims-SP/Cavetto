@@ -474,6 +474,39 @@ export function siteWorkerTests() {
     assert.equal(page.count("cancel-download"), 1);
   });
 
+  test("the last departing engine caller cancels the transfer and a late failure cannot evict its retry", async () => {
+    const requests = [];
+    const first = Promise.withResolvers();
+    const page = await open(undefined, performance, {engine(signal) {
+      requests.push(signal);
+      if (requests.length === 1) return first.promise;
+    }});
+    const controller = new AbortController();
+    const waiter = page.engine(controller.signal);
+    page.timeout();
+    await setImmediate();
+    assert.equal(page.count("release"), 1);
+    assert.equal(requests[0]?.aborted, false);
+    controller.abort();
+    await assert.rejects(waiter, {name:"AbortError"});
+    assert.equal(requests[0].aborted, true);
+    await assert.rejects(page.engine(controller.signal), {name:"AbortError"});
+    assert.equal(requests.length, 1);
+
+    const retry = page.engine();
+    assert.equal(await retry, page.module);
+    first.reject(Error("Previous fetch failed"));
+    await setImmediate();
+    assert.equal(page.engine(), retry);
+    assert.equal(requests.length, 2);
+    const late = new AbortController();
+    const cached = page.engine(late.signal);
+    late.abort();
+    await assert.rejects(cached, {name:"AbortError"});
+    assert.equal(page.engine(), retry);
+    page.fire("pagehide");
+  });
+
   for (const reason of ["timeout", "pagehide"]) {
     test(`a stalled SpiderMonkey download releases the site on ${reason} and remains shared`, async () => {
       const page = await open("engine");
