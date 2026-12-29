@@ -1,6 +1,7 @@
 // Spec: docs/product/features/FTR-ECO-003-article-save.md (FTR-ECO-003)
 import { start, Heading, Action, searchKey, theme } from "./app.tsx";
 import { compactListTitle, FilterSummary, ReadingJump, ReadingSize, WorkList } from "./work-list.tsx";
+import { mediaTitles } from "./media-titles.ts";
 import { Button, Input } from "../../packages/ui-kit/solid/index.js";
 import { Animated } from "../../packages/ui-kit/solid/motion.jsx";
 import { For, Show, createEffect, createMemo, createSignal, flush } from "solid-js";
@@ -649,6 +650,9 @@ start<FeedState>({ articles: [] }, (state, request) => {
   };
   // A press belongs to the article in this source revision, independent of the page.
   const articleKey = (entry: Article) => JSON.stringify([source(), entry.id]);
+  const articleTitles = createMemo(() => panel() === "titles"
+    ? mediaTitles(articles().map(entry => ({ id: entry.id, name: entry.title })))
+    : undefined);
   const collectBinding = createMemo(() => {
     const entry = article();
     return entry && (state().collectBlocked ? "blocked" : articleKey(entry));
@@ -782,6 +786,7 @@ start<FeedState>({ articles: [] }, (state, request) => {
                 <WorkList id="article" items={articles()} selected={article()} itemKey={articleKey}
                   viewport={feed()?.titleAnchor === undefined ? undefined : titles}
                   title={(entry: Article) => entry.title} placeholder="Search article titles"
+                  rowLabel={(entry: Article) => articleTitles()?.get(entry.id)?.row ?? compactListTitle(entry.title)}
                   beforePick={beforePickTitle} onPick={(_, target) => select(target, 0)} />
               </Show>
             </column>

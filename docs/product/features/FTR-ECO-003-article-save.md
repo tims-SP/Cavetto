@@ -17,6 +17,8 @@ Reader body selection belongs to the current source revision, article and page. 
 
 On the Board, choose Open in Reader. This button is disabled when Reader sharing is off or the article is no longer in the current feed. Reader starts at the matching checkpoint when valid, otherwise at the first page, and it does not save automatically.
 
+In Reader, **Titles** adds numbers to distinguish rows that look the same, including long titles that share the same visible beginning. The numbers stay with their articles when you filter the list or the same articles arrive in a different order. Search uses the full original titles.
+
 On native Foundation and the Web workspace, **Titles** scrolls when more than four unfiltered articles are available. Closing and reopening the list or clearing a search restores the last viewed range by article ID. If that ID disappears from the feed, the list shows the current selection or its first entries. Hosts without this capability retain manual paging.
 
 Reader remembers the title list separately from the reading page. Native Foundation saves the ID on orderly exit or reload and keeps a separate position for an explicit `--feed`. For a saved local feed, Web records the ID in `reader-titles.json` when the visible range changes. Scrolling and immediately turning the page should preserve both positions across a restart. The [Web Reader check](../../../tools/e2e/run-web-reader-progress.py) also replaces the feed with one of the same length to verify that an unrelated title at the old index is ignored.
