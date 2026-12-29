@@ -1475,6 +1475,27 @@ fn slider_assistive_values_keep_the_decimal_origin_across_a_wide_range() {
 }
 
 #[test]
+fn slider_preserves_half_ticks_when_decimal_scaling_rounds_to_an_integer() {
+    use rune::a11y::{Action, ActionData};
+    for (step, input, expected) in [
+        (0.6, 799_999_999_999_998.875, 799_999_999_999_998.6),
+        (0.6, 799_999_999_999_999., 799_999_999_999_999.2),
+        (0.01, 70_000_000_000_000.125, 70_000_000_000_000.13),
+        (0.01, -70_000_000_000_000.125, -70_000_000_000_000.12),
+    ] {
+        let limit = if step == 0.6 { 9e14 } else { 8e13 };
+        let (mut rt, sink) = slider_in_range(-limit, limit, 1., step, false);
+        assert!(rt.accessibility_action(
+            &node_key(1, 4),
+            Action::SetValue,
+            Some(ActionData::NumericValue(input)),
+        ));
+        rt.frame(1. / 60.);
+        changed_number(&sink, expected);
+    }
+}
+
+#[test]
 fn slider_distinguishes_tiny_negative_input_from_the_zero_midpoint() {
     use rune::a11y::{Action, ActionData};
     let half = 2_f64.powi(117);
