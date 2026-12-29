@@ -107,9 +107,10 @@ function Canvas(props: ShellProps) {
       <Show when={!home() && !props.deck}>
         <AppSwitcher deck={props.deck} state={props.state} request={props.request} />
       </Show>
-      {/* Home and a wrapped deck need independent outer scroll offsets.
+      {/* A wrapped deck can scroll the whole row past the main app. Give
+          each destination its own row only where that outer scroll exists.
           A rail flips the main axis. Only zero the basis on that axis. */}
-      <Show when={home() ? "home" : "apps"} keyed>
+      <Show when={split() ? props.state.selected : "apps"} keyed>
         {mode => (
           <row id="shell-workspace" flex={1} minWidth={0} minHeight={0} gap={12}
             width={mode === "home" ? "full" : rail() ? 0 : undefined} height={rail() ? undefined : 0}

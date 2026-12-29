@@ -112,7 +112,8 @@ function verify(shell: "shell" | "shell-deck") {
     load(after, { unavailable: [], disabled: [] });
     assert.ok(created("app-surface"), "each destination starts with its own scroll position");
     assert.equal(created("aux-surface"), deck);
-    assert.ok(!created("shell-workspace") && !created("shell-nav"));
+    assert.equal(created("shell-workspace"), deck, "only a scrollable row resets on app changes");
+    assert.ok(!created("shell-nav"), "navigation must keep its focus and animation state");
     const commands = operations.filter(op => op[0] === "motion");
     assert.equal(commands.length, 2);
     const expected = new Set([prefix + before + "-width", prefix + after + "-width"]);
@@ -154,6 +155,12 @@ function verify(shell: "shell" | "shell-deck") {
   assert.ok(created("shell-workspace"), "Files starts without Home's outer scroll");
   load("files", { status: "Updated" });
   assert.ok(!created("shell-workspace") && !created("app-surface"));
+  load("files", { skin: "deck" });
+  load("reader", { skin: "deck" });
+  assert.ok(created("shell-workspace") && created("app-surface") && created("aux-surface"));
+  assert.ok(!created("shell-nav"));
+  load("reader", { skin: "deck", status: "Updated" });
+  assert.ok(!created("shell-workspace") && !created("app-surface") && !created("aux-surface"));
   assert.deepEqual(warnings, [], shell + " should not read reactive props outside a tracking scope");
 }
 
