@@ -56,7 +56,8 @@ async function installedApp(page, policy = "granted", writeBusiness) {
 // Exercise the disposable iframe's callbacks with generated Rune bindings
 // represented by one drawable scene. The parent stays open throughout.
 async function trialView(initializing, {
-  rejectBatch, scene = {type:"text", text:"visible"}, root = {bounds:{x:1, y:1, width:8, height:8}},
+  rejectBatch, scene = {type:"text", text:"visible"}, plainTextRuns,
+  root = {instanceId:"scene:1:rev:2", bounds:{x:1, y:1, width:8, height:8}},
 } = {}) {
   const window = new EventTarget();
   const frameElement = {getBoundingClientRect:() => ({left:0, top:0})};
@@ -75,7 +76,7 @@ async function trialView(initializing, {
     },
     cavetto_web_snapshot:tree => JSON.stringify({
       frameSeq:tree ? 1 : 0, generation:42, sceneRevision:revision,
-      sceneSnapshot:scene, gcp:{root},
+      sceneSnapshot:scene, gcp:{root}, plainTextRuns,
     }),
   };
   const url = new URL("../../platforms/web/site/trial-view.js", import.meta.url);
@@ -166,16 +167,16 @@ export function siteWorkerTests() {
     }
   });
 
-  for (const [name, attrs, children, paints] of [
+  for (const [name, attrs, children, paints, plainTextRuns] of [
     ["button", {label:"", text:"ignored"}, [], false],
     ["text", {text:" ", label:"ignored"}, [], false],
     ["button", {label:"ignored"}, [{type:"comment"}], false],
     ["label", {text:"ignored"}, [{type:"element", name:"row"}], false],
     ["btn", {label:0}, [], true],
-    ["text", {}, [{type:"comment"}, {type:"text", text:"visible"}], true],
+    ["text", {}, [{type:"comment"}, {type:"text", text:"visible"}], true, ["scene:1:rev:2"]],
   ]) {
     test("trial follows painted " + name + " text precedence " + JSON.stringify(attrs), async () => {
-      const view = await trialView(undefined, {scene:{type:"element", name, attrs, children}});
+      const view = await trialView(undefined, {scene:{type:"element", name, attrs, children}, plainTextRuns});
       const proof = view.paint().then(() => "accepted", () => "rejected");
       await setImmediate();
       view.window.__cavettoWebHostOnFrame(1n, 2n, true);
@@ -184,6 +185,29 @@ export function siteWorkerTests() {
       assert.equal(await proof, paints ? "accepted" : "rejected");
     });
   }
+
+  test("only a current plain text run can use the label's box, with comments omitted from GCP", async () => {
+    const bounds = {x:1, y:1, width:8, height:8};
+    const scene = {type:"element", name:"label", attrs:{width:8, height:8},
+      children:[{type:"comment"}, {type:"text", text:"Note"}]};
+    // The diagnostic Scene tree does not include text attributes. A hidden
+    // child and an anonymous run both lack their own painted bounds.
+    for (const [plainTextRuns, visible, painted, accepted] of [
+      [[], false, false, false], [undefined, true, false, false],
+      [["scene:1:rev:1"], true, false, false], [["scene:1:rev:2"], true, false, true],
+      [[], true, true, true],
+    ]) {
+      const root = {instanceId:"scene:1:rev:2", bounds,
+        children:[{instanceId:"scene:3:rev:2", states:{visible}, bounds:painted ? bounds : null}]};
+      const view = await trialView(undefined, {scene, root, plainTextRuns});
+      const proof = view.paint().then(() => "accepted", () => "rejected");
+      await setImmediate();
+      view.window.__cavettoWebHostOnFrame(1n, 2n, true);
+      await setImmediate();
+      view.window.dispatchEvent(new Event("pagehide"));
+      assert.equal(await proof, accepted ? "accepted" : "rejected");
+    }
+  });
 
   for (const phase of ["verification", "provider-boot"]) {
     test("closing the installed app during " + phase + " promptly retires the Worker and unlocks selection", async () => {

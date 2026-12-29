@@ -5,7 +5,7 @@ import init, {
   cavetto_web_commit_batch, cavetto_web_snapshot, cavetto_web_start, cavetto_web_validate_batches,
 } from "./pkg/cavetto_rune_web_host.js";
 
-function content(node, control, inputs) {
+function content(node, control, inputs, plainTextRuns) {
   const a = node.attrs ?? {};
   const ink = value => typeof value === "string" && value.trim().length > 0;
   if (node.type === "text") return ink(node.text);
@@ -13,12 +13,9 @@ function content(node, control, inputs) {
   const name = node.name.toLowerCase();
   switch (name) {
     case "button": case "btn": case "label": case "text": case "span": case "paragraph": case "p": {
-      // Rune joins plain fragments. Mixed children use their own bounds,
-      // and even a comment suppresses the parent's fallback text.
-      if (node.children?.length) {
-        return node.children.every(c => c.type === "text" || c.type === "comment") &&
-          node.children.some(c => c.type === "text" && ink(c.text));
-      }
+      // Only the Scene can tell anonymous fragments from independently
+      // rendered children. The diagnostic tree omits text attributes.
+      if (node.children?.length) return plainTextRuns?.has(control.instanceId);
       const label = typeof a.label === "string" || Number.isFinite(a.label) ? String(a.label) : undefined;
       const text = typeof a.text === "string" ? a.text : undefined;
       return ink(name === "button" || name === "btn" ? label ?? text : text ?? label);
@@ -33,9 +30,9 @@ function content(node, control, inputs) {
 
 // Pair actual Scene kinds with this Rune draw's bounds. Rune omits fully
 // transparent nodes after sampling Motion, which can override attrs.opacity.
-function visible(node, control, box, inputs) {
+function visible(node, control, box, inputs, plainTextRuns) {
   if (!node || !control || control.states?.visible === false) return false;
-  if (control.bounds && content(node, control, inputs)) {
+  if (control.bounds && content(node, control, inputs, plainTextRuns)) {
     const {x, y, width, height} = control.bounds;
     const left = Math.max(0, x), right = Math.min(innerWidth, x + width);
     const top = Math.max(0, y), bottom = Math.min(innerHeight, y + height);
@@ -44,7 +41,7 @@ function visible(node, control, box, inputs) {
           box.top + (top + bottom) / 2) === frameElement) return true;
   }
   const children = (node.children ?? []).filter(c => c.type !== "comment");
-  return children.some((child, index) => visible(child, control.children?.[index], box, inputs));
+  return children.some((child, index) => visible(child, control.children?.[index], box, inputs, plainTextRuns));
 }
 
 function commitBatches(batches, reset) {
@@ -144,7 +141,8 @@ function paint(module, epoch, batches, revision, session, signal) {
           const snap = JSON.parse(cavetto_web_snapshot(true));
           if (snap.generation !== epoch || snap.sceneRevision !== revision ||
               snap.frameSeq !== Number(seq) || !document.querySelector("canvas[data-rune-canvas]")) return;
-          if (visible(snap.sceneSnapshot, snap.gcp?.root, frameElement.getBoundingClientRect(), inputs)) {
+          const runs = new Set(snap.plainTextRuns);
+          if (visible(snap.sceneSnapshot, snap.gcp?.root, frameElement.getBoundingClientRect(), inputs, runs)) {
             if (session && !session.signal.aborted) interactive(session, revision);
             resolve(snap.frameSeq);
           }

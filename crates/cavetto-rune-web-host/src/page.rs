@@ -424,8 +424,7 @@ pub fn cavetto_web_commit_batch(batch_json: &str) -> Result<String, JsValue> {
 pub fn cavetto_web_reset_scene() -> Result<String, JsValue> {
     let runtime = page()?;
     let generation = next_generation(runtime.shared.0.lock().generation)?;
-    // A reload retires even the last completed frame's effects and render path.
-    // Keep lifetime counters on the host, but expose no draw until the new paint.
+    // Keep lifetime counters but retire all draw state until the new paint.
     runtime.last_draw.replace(Draw::default());
     runtime.publish(Scene::default(), WebSurfaces::default(), generation);
     Ok(json!({ "ok":true, "sceneRevision":0 }).to_string())
@@ -439,8 +438,7 @@ fn current_draw(host: &UiHostState) -> bool {
             .is_some_and(|paint| paint.same_snapshot(&host.scene))
 }
 
-/// Omit the two application trees for geometry polling and frame telemetry.
-/// Existing no-argument callers continue to receive the full diagnostic view.
+/// Pass false for geometry polling. The default includes both trees.
 #[wasm_bindgen]
 pub fn cavetto_web_snapshot(include_tree: Option<bool>) -> Result<String, JsValue> {
     let runtime = page()?;
@@ -487,6 +485,14 @@ pub fn cavetto_web_snapshot(include_tree: Option<bool>) -> Result<String, JsValu
             )
             .unwrap_or(Value::Null);
         report["sceneSnapshot"] = scene.snapshot().unwrap_or(Value::Null);
+        #[cfg(feature = "static-web")]
+        {
+            let runs = bounds.keys().filter_map(|&id| {
+                let text = scene.plain_text_children(id)?;
+                (!text.trim().is_empty()).then(|| format!("scene:{id}:rev:{}", scene.revision()))
+            });
+            report["plainTextRuns"] = json!(runs.collect::<Vec<_>>());
+        }
     }
     Ok(report.to_string())
 }
@@ -504,8 +510,7 @@ pub fn cavetto_web_render_stats() -> Result<String, JsValue> {
     let host = runtime.shared.0.lock();
     let frame = host.frame_seq;
     let draw = runtime.last_draw.borrow();
-    // Only a completed layout measures list ranges. A pending publication
-    // must not borrow the previous app's offsets, even for equal node IDs.
+    // Only this publication's layout can supply list offsets.
     let virtual_lists = if current_draw(&host) {
         draw.virtual_lists.as_slice()
     } else {
