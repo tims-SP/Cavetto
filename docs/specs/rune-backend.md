@@ -16,7 +16,7 @@
 
 [UI Kit](../../packages/ui-kit/solid/base.tsx::Separator) 的 `Separator` 对应 Scene 的 `divider`。与同类节点 `separator`、`hr` 一样，默认占满父容器内容宽度，高一逻辑像素，颜色为 `#444741`。显式尺寸、背景色、收缩和隐藏属性优先。
 
-L4 可以使用同一上游提交的 `rune-headless` 公共行为组件。该依赖提供无样式的键盘、指针和辅助功能行为，视觉与受控值仍来自 Solid UI Kit 和 Scene。CPU 合成器通过 `rune-paint` 的公开 `EffectBackdropDraw::bounded` 限制各个效果槽的背景采样范围。两项依赖均由工作区锁定到 Rune 主库的同一提交。
+L4 可以使用同一上游提交的 `rune-headless` 公共行为组件。该依赖提供无样式的键盘、指针和辅助功能行为，视觉与受控值仍来自 Solid UI Kit 和 Scene。工作区校验会阻止它与 Rune 主库的版本发生偏离。
 
 应用代次与节点 ID 共同标识元素。挂载的应用通过 Core 分配的命名空间隔离。输入法预编辑、选区、撤销和焦点由 Rune 管理。已认可的值与未确认的本地编辑独立，重新挂载后不可继承旧输入。普通控件和弹层的行为见 [交互规范](../design-system/INTERACTION_MODEL.md)。
 

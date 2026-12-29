@@ -137,14 +137,13 @@ impl Filters {
         }
         // An absolute, non-interactive slot runs after the subtree. Bleed
         // accounts for transparent pixels out to the filter's support.
+        let bleed = (sigma * 3.).ceil();
         let filter = effect(CONTENT_BLUR)
             .absolute(0., 0.)
             .w_full()
             .h_full()
-            .effect_data([sigma, 0., 0., 0.])
-            .effect_bleed((sigma * 3.).ceil())
-            .effect_backdrop(true)
-            .effect_backdrop_bounded(true);
+            .effect_data([sigma, bleed, 0., 0.])
+            .effect_bleed(bleed);
         el.child(filter)
     }
 }
@@ -312,39 +311,30 @@ impl Painter {
 
     fn blur(&mut self, site: &mut CpuEffectSite<'_>, budget: &mut usize) -> bool {
         let sigma = site.data[0] * site.scale;
-        let [_, y, w, h] = site.scissor;
-        let Some(source) = site.backdrop else {
-            return false;
-        };
         if !site.in_layer
-            || source.rect() != site.scissor
             || site.target.scissor() != site.scissor
             || !sigma.is_finite()
             || sigma <= 0.
             || sigma > MAX_SIGMA
             // An unrepresentable kernel must not spend a later layer's budget.
             || narrow_weight(sigma * sigma) == 0
-            || w == 0
-            || h == 0
         {
             return false;
         }
-        let Some(n) = (w as usize).checked_mul(h as usize) else {
+        let Some((rows, columns)) = blur_region(
+            site.instance.rect,
+            site.origin,
+            site.scissor,
+            site.data[1] * site.scale,
+        ) else {
             return false;
         };
-        if n > *budget {
-            return false;
-        }
-        let Some(end) = y.checked_add(h) else {
+        let width = columns.len() / 4;
+        let height = rows.len();
+        let Some(n) = width.checked_mul(height) else {
             return false;
         };
-        // Check the last row of the strided destination before touching
-        // any pixels, so an unavailable layer cannot partially paint.
-        if site
-            .target
-            .row_mut(end - 1)
-            .is_none_or(|row| row.len() != w as usize * 4)
-        {
+        if n > *budget || columns.end > site.target.stride() {
             return false;
         }
         self.pixels.clear();
@@ -352,32 +342,62 @@ impl Painter {
         if self.pixels.try_reserve_exact(n).is_err() || self.scratch.try_reserve_exact(n).is_err() {
             return false;
         }
-        for row in y..end {
-            let Some(bytes) = source.row(row) else {
+        // At this point in painter order the target contains the isolated
+        // subtree. Snapshot only our slot, including bleed, before changing
+        // any row. This also checks every strided row before the first write.
+        for row in rows.clone() {
+            let Some(bytes) = site
+                .target
+                .row_mut(row)
+                .and_then(|line| line.get(columns.clone()))
+            else {
                 return false;
             };
-            if bytes.len() != w as usize * 4 {
-                return false;
-            }
             self.pixels.extend_from_slice(bytes.as_chunks::<4>().0);
         }
         self.scratch.resize(n, [0; 4]);
-        let width = w as usize;
-        let height = h as usize;
         if !filter(&mut self.pixels, &mut self.scratch, width, height, sigma) {
             return false;
         }
-        for (row, line) in (y..end).zip(self.pixels.chunks_exact(width)) {
+        for (row, line) in rows.zip(self.pixels.chunks_exact(width)) {
             // Rune bounds the slice to the current scissor, including padding
             // between successive rows in the underlying layer allocation.
             let Some(target) = site.target.row_mut(row) else {
                 return false;
             };
-            target.copy_from_slice(line.as_flattened());
+            target[columns.clone()].copy_from_slice(line.as_flattened());
         }
         *budget -= n;
         true
     }
+}
+
+// The slot rectangle is in window pixels, while target rows are local
+// to the isolated layer and start at the left edge of the scissor. Use
+// the slot's actual bleed, excluding the rasterizer's extra guard pixel.
+fn blur_region(
+    [x, y, w, h]: [f32; 4],
+    [ox, oy]: [f32; 2],
+    [sx, sy, sw, sh]: [u32; 4],
+    bleed: f32,
+) -> Option<(std::ops::Range<u32>, std::ops::Range<usize>)> {
+    if ![x, y, w, h, ox, oy, bleed].into_iter().all(f32::is_finite)
+        || w <= 0.
+        || h <= 0.
+        || bleed < 0.
+    {
+        return None;
+    }
+    let left = ((x - bleed - ox).floor() as u32).max(sx);
+    let top = ((y - bleed - oy).floor() as u32).max(sy);
+    let right = ((x + w + bleed - ox).ceil() as u32).min(sx.checked_add(sw)?);
+    let bottom = ((y + h + bleed - oy).ceil() as u32).min(sy.checked_add(sh)?);
+    if left >= right || top >= bottom {
+        return None;
+    }
+    let start = ((left - sx) as usize).checked_mul(4)?;
+    let end = ((right - sx) as usize).checked_mul(4)?;
+    Some((top..bottom, start..end))
 }
 
 fn narrow_weight(variance: f32) -> u32 {
@@ -654,13 +674,14 @@ mod tests {
             let mut draws = Vec::new();
             cpu_boot::paint_with(&scene, &mut target, 1, &mut |site| {
                 assert_eq!(site.mark, CONTENT_BLUR);
+                assert!(site.backdrop.is_none());
                 draws.push(painter.blur(site, &mut available));
             })
             .unwrap();
             (pixels, draws, available)
         };
-        // Rune includes bleed and a one-pixel guard on each side of the card.
-        const SLOT: usize = 28 * 28;
+        // Only the 20px card plus its 3px bleed on both sides is sampled.
+        const SLOT: usize = 26 * 26;
         let (pixels, draws, left) = paint(1., 2 * SLOT);
         assert_eq!(draws, [true, true, false]);
         assert_eq!(left, 0);

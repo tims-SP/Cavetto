@@ -16,7 +16,6 @@ concepts = ["CON-HOST-EVENT-BRIDGE", "CON-RUNE-HOST-RENDERER", "CON-RUNE-COMPOSI
 [dependencies]
 rune.workspace = true
 rune-headless.workspace = true
-rune-paint.workspace = true
 cavetto-motion = { path = "../cavetto-motion" }
 cavetto-scene-mutation = { path = "../cavetto-scene-mutation" }
 cavetto-platform-core = { path = "../cavetto-platform-core" }

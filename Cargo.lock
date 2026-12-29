@@ -1185,7 +1185,6 @@ dependencies = [
  "parking_lot",
  "rune",
  "rune-headless",
- "rune-paint",
  "serde_json",
  "unicode-segmentation",
  "web-time",

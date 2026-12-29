@@ -1,12 +1,11 @@
 //! Spec: docs/specs/rune-backend.md. Rune's window painter does not opt
 //! into software effects. Use the same renderer and window-owned atlases
 //! for the affected frames, leaving ordinary frames on its retained path.
-use super::{RuneView, CONTENT_BLUR};
+use super::RuneView;
 use rune::{
     compose::CpuFrame,
     render::{cpu_boot, Instance, Kind},
 };
-use rune_paint::EffectBackdropDraw;
 
 pub(super) const ENABLED: bool = cfg!(any(target_os = "linux", target_arch = "wasm32"));
 
@@ -35,21 +34,6 @@ pub(super) fn nested_backdrops(instances: &[Instance]) -> usize {
         }
     }
     nested
-}
-
-// The slot's mark survives isolated repaints, its instance index may not.
-// Restore effect_backdrop_bounded on the stream handed to the CPU painter,
-// so that it never snapshots an entire layer for a small content blur.
-fn bounded_backdrops(instances: &[Instance]) -> Result<Vec<EffectBackdropDraw>, &'static str> {
-    let mut draws = Vec::new();
-    for (index, instance) in instances.iter().enumerate() {
-        if instance.effect_mark() == Some(CONTENT_BLUR) {
-            let at = u32::try_from(index).map_err(|_| "effect_index")?;
-            draws.try_reserve(1).map_err(|_| "allocation")?;
-            draws.push(EffectBackdropDraw::bounded(at));
-        }
-    }
-    Ok(draws)
 }
 
 pub(super) fn paint(
@@ -109,14 +93,12 @@ pub(super) fn paint(
             .checked_sub(u64::from(width) * u64::from(height))
             .ok_or("layer_budget")?;
     }
-    let backdrops = bounded_backdrops(instances)?;
     let scene = cpu_boot::Scene::new(instances, buffers.atlas, buffers.images, frame.size, clear)
         .srgb_blend(srgb)
         .fade_stops(stops)
         .lcd(!transparent && flat.is_none() && buffers.atlas.lcd)
         .font_smoothing(smoothing)
         .dither(dither)
-        .effect_backdrops(&backdrops)
         .compositor(true)
         .software_effects(true);
     let mut target = cpu_boot::Target::new(pixels, width, height);
