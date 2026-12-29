@@ -126,13 +126,8 @@ impl LocalInput {
 
 struct BrowserInput;
 
-impl UiEventSink for BrowserInput {
-    fn dispatch_native_events(
-        &self,
-        generation: u64,
-        origin: &Scene,
-        mut chain: Vec<HostEvent>,
-    ) -> Result<(), String> {
+impl BrowserInput {
+    fn enqueue(generation: u64, origin: &Scene, mut chain: Vec<HostEvent>) -> Result<(), String> {
         if chain.is_empty() {
             return Ok(());
         }
@@ -154,6 +149,26 @@ impl UiEventSink for BrowserInput {
             },
         );
         Ok(())
+    }
+}
+
+impl UiEventSink for BrowserInput {
+    fn dispatch_range_change(
+        &self,
+        generation: u64,
+        origin: &Scene,
+        events: Vec<HostEvent>,
+    ) -> Result<(), String> {
+        Self::enqueue(generation, origin, events)
+    }
+
+    fn dispatch_native_events(
+        &self,
+        generation: u64,
+        origin: &Scene,
+        events: Vec<HostEvent>,
+    ) -> Result<(), String> {
+        Self::enqueue(generation, origin, events)
     }
 
     fn dispatch_events(

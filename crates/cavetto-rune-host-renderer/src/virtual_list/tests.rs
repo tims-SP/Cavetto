@@ -13,6 +13,7 @@ use std::sync::{mpsc::Sender, Arc};
 #[derive(Default)]
 struct Events {
     ranges: Mutex<Vec<Value>>,
+    origins: Mutex<Vec<Scene>>,
     clicks: Mutex<Vec<u64>>,
 }
 
@@ -28,6 +29,16 @@ impl UiEventSink for Events {
             self.clicks.lock().push(event.target_node_id);
         }
         Ok(())
+    }
+
+    fn dispatch_range_change(
+        &self,
+        generation: u64,
+        origin: &Scene,
+        events: Vec<HostEvent>,
+    ) -> Result<(), String> {
+        self.origins.lock().push(origin.clone());
+        self.dispatch_events(generation, events, None)
     }
 
     fn dispatch_events(
@@ -109,6 +120,7 @@ fn sparse_rows_track_scroll_range_and_only_bound_content_responds() {
     assert_eq!(stats[0]["visible"], json!({"start":0,"end":5}));
     assert_eq!(stats[0]["requested"], json!({"start":0,"end":14}));
     assert_eq!(stats[0]["rows_bound"], 1);
+    assert!(events.origins.lock()[0].same_snapshot(&rt.state.scene));
     assert_eq!(
         events.ranges.lock().as_slice(),
         &[json!({

@@ -193,7 +193,7 @@ impl Rows {
         }
         if view
             .sink
-            .dispatch_events(view.generation, events, None)
+            .dispatch_range_change(view.generation, &view.scene, events)
             .is_err()
         {
             view.shared.0.lock().failed_dispatches += 1;

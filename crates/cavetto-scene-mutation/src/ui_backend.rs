@@ -576,6 +576,21 @@ pub trait UiEventSink: Send + Sync {
         false
     }
 
+    /// Deliver a list's visible range with the scene used for layout.
+    /// This observation is neither a user gesture nor an RPC. Queued hosts
+    /// can retain the origin until the consumer accepts the event.
+    ///
+    /// # Errors
+    /// Returns the sink's error if the observation cannot be queued.
+    fn dispatch_range_change(
+        &self,
+        generation: u64,
+        _origin: &Scene,
+        events: Vec<HostEvent>,
+    ) -> Result<(), String> {
+        self.dispatch_events(generation, events, None)
+    }
+
     /// Deliver a physical UI event with its immutable rendering snapshot.
     /// RPC and replay stay on the exact-revision path below.
     ///
