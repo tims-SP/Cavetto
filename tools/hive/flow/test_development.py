@@ -20,6 +20,23 @@ from station import Plan, Registry
 
 
 class RegisteredSources(TestCase):
+    def test_history_checks_whole_topics_only_for_compared_units(self):
+        revision = dev.git(dev.N, 'rev-parse', 'HEAD')
+        groups = [('A', 'unit', 'target', ('README.md',)),
+                  ('A', 'sibling', 'same topic', ('AGENTS.md',)),
+                  ('B', 'other', 'different topic', ('tools/hive/README.md',))]
+        rows = [dict(id=topic, ready='ready', status='部分完成') for topic in ('A', 'B')]
+        with patch.object(dev, 'IMPLEMENTATION', groups), patch.object(dev, 'blob_sizes', wraps=dev.blob_sizes) as sizes:
+            compared = {'unit': dev.selected(rows, [])['unit']}
+            self.assertEqual(dev.changed(compared, revision, rows, revision, visited=True), {})
+            sizes.assert_called_once_with(revision, {'README.md', 'AGENTS.md'})
+            groups[1] = ('A', 'sibling', 'same topic', ('app/missing-source.ts',))
+            self.assertEqual(dev.changed(compared, revision, rows, revision, visited=True), compared)
+            rows[0]['ready'] = 'dependencies'
+            sizes.reset_mock()
+            self.assertEqual(dev.changed(compared, revision, rows, revision, visited=True), compared)
+            sizes.assert_not_called()
+
     def test_every_production_unit_fits_without_splitting_files_or_sharing_ownership(self):
         owners = {}
         keys = set()

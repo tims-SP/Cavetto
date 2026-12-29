@@ -111,7 +111,11 @@ def changed(groups, revision, rows, since, *, visited=False, parse_registry=None
         prior, revised = task_changes(N, since, revision)
     old = {r['id']: r for r in prior}
     current = {r['id']: r for r in rows}
-    previous = available(since, prior)[0] if ready_topics(prior) else {}
+    # A prior inbox may cover only a few topics at this revision. Keep every
+    # sibling in those topics, without probing unrelated files in the old tree.
+    topics = {topic for topic, _, _ in groups.values()}
+    scoped = [row for row in prior if row['id'] in topics]
+    previous = available(since, scoped)[0] if ready_topics(scoped) else {}
     specs = any(path.startswith('docs/specs/') for path in paths)
     before = linked_contracts(since, groups) if specs else {}
     after = linked_contracts(revision, groups) if specs else {}
