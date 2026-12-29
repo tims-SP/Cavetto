@@ -131,8 +131,8 @@ function monthRows(page: Month, start: number) {
     }));
 }
 
-function calendarState(props: DateProps, dayValue: () => number | null | undefined,
-  onDay: () => ((day: number) => void) | undefined) {
+function calendarState(props: DateProps, dayScope: "page" | "selection",
+  dayValue: () => number | null | undefined, onDay: () => ((day: number) => void) | undefined) {
   const now = new Date();
   const rangeMode = () => props.mode === "range";
   // A mode change can reveal either local value without remounting the control.
@@ -162,26 +162,37 @@ function calendarState(props: DateProps, dayValue: () => number | null | undefin
   const [cursor, setCursor] = createSignal<Month>(untrack(origin));
   const [local, setLocal] = createSignal(single);
   const controlledPage = () => props.year !== undefined || props.month !== undefined;
-  // A day-only callback can be accepted later. Keep the old month until
-  // that day arrives, and retire the request on any other selection.
-  const legacyDay = createMemo(() =>
-    rangeMode() || props.date !== undefined || controlledPage() ? undefined : dayValue());
-  const [legacy, setLegacy] = createSignal<{ month: Month; requested?: CivilDate }>(previous => {
-    const day = legacyDay();
-    const requested = previous?.requested;
-    return { month: requested && day === requested.day ? monthOf(requested) : previous?.month ?? singleOrigin };
-  });
   // A parent may echo a newly allocated month after each selection. Keeping
   // the current rows preserves the active cell, focus ring and pending input.
   const page = createMemo(() => controlledPage() ? checkedMonth(props.year, props.month) : cursor(),
     { equals: sameMonth });
+  // Only Calendar's single-month selectedDay is relative to the current page.
+  const followsPage = () => dayScope === "page" && controlledPage();
+  // A day-only callback can be accepted later. Keep the old month until
+  // that day arrives, and retire the request on any other selection.
+  const legacyDay = createMemo(() =>
+    rangeMode() || props.date !== undefined || followsPage() ? undefined : dayValue());
+  const [legacy, setLegacy] = createSignal<{
+    month: Month; day: number | null | undefined; requested?: CivilDate;
+  }>(previous => {
+    const day = legacyDay();
+    // A full date or range hides this selection and retires any outstanding request.
+    if (previous && (day === undefined || day === previous.day)) {
+      return { month: previous.month, day: previous.day };
+    }
+    const requested = previous?.requested;
+    if (requested && day === requested.day) return { month: monthOf(requested), day };
+    // Read the owner's page only when a new day arrives, never on page changes alone.
+    const month = untrack(() => controlledPage() ? page() : previous?.month ?? singleOrigin);
+    return { month, day };
+  });
   const selected = createMemo(() => {
     if (rangeMode()) return anchor() ?? selectedRange()?.start ?? null;
     if (props.date !== undefined) return props.date ? checkedDate(props.date) : null;
     const day = dayValue();
     if (day === undefined) return local();
     // Paging (including a cancelled DatePicker) must never select that day in a new month.
-    const month = controlledPage() ? page() : legacy().month;
+    const month = followsPage() ? page() : legacy().month;
     return day && Number.isInteger(day) && day > 0 && day <= daysIn(month) ? { ...month, day } : null;
   });
   const disabled = () => {
@@ -223,8 +234,8 @@ function calendarState(props: DateProps, dayValue: () => number | null | undefin
     if (props.date === undefined) {
       const day = dayValue();
       if (day === undefined) setLocal({ ...date });
-      else if (!controlledPage()) {
-        setLegacy(day === date.day ? { month: monthOf(date) } : { month: legacy().month, requested: { ...date } });
+      else if (!followsPage()) {
+        setLegacy(day === date.day ? { month: monthOf(date), day } : { ...legacy(), requested: { ...date } });
       }
     }
     props.onDateChange?.({ ...date });
@@ -334,7 +345,7 @@ function MonthGrid(props: GridProps) {
 /** A month grid with a civil date selection and optional controlled navigation. */
 export function Calendar(props: CalendarProps) {
   const id = createUniqueId();
-  const state = calendarState(props, () => props.selectedDay, () => props.onSelectDay);
+  const state = calendarState(props, "page", () => props.selectedDay, () => props.onSelectDay);
   return <MonthGrid id={props.id ?? "calendar-" + id} options={props} state={state} />;
 }
 
@@ -343,7 +354,7 @@ export function DatePicker(props: DatePickerProps) {
   const fallback = createUniqueId();
   const id = () => props.id ?? "datepicker-" + fallback;
   const [open, setOpen] = createSignal(false);
-  const state = calendarState(props, () => props.value, () => props.onChange);
+  const state = calendarState(props, "selection", () => props.value, () => props.onChange);
   const title = () => {
     const zh = props.locale === "zh-CN";
     return props.name || (props.mode === "range"

@@ -60,6 +60,75 @@ class LocalClock extends Date {
   assert.equal(node("date").attrs.label, "2024-02-27");
   assert(!node("date-dialog"));
 }
+// A controlled picker page is a viewport. Browsing never reassigns the
+// numeric value, even when the new month cannot represent that day.
+for (const [year, value, dismiss] of [[2024, 15, false], [2024, 31, true], [2023, 31, false]]) {
+  const changes = [];
+  const view = render("DatePicker", {
+    year, month: 1, value,
+    onMonthChange: (year, month) => view.queueUpdate({ year, month }),
+    onChange: day => changes.push(day), onDateChange: date => changes.push(date),
+    isDateDisabled: date => date.day === 17,
+  }, LocalClock);
+  const label = year + "-01-" + value;
+  const trigger = view.node("date");
+  assert.equal(trigger.attrs.label, label);
+  view.click("date");
+  view.click("date-calendar-next");
+  assert.equal(view.node("date-calendar-day-1").attrs.name, year + "-02-01");
+  assert.equal(trigger.attrs.label, label);
+  assert(!view.node("date-calendar-day-15").attrs.selected);
+  assert.equal(view.click("date-calendar-day-17"), false);
+  if (dismiss) assert(view.dispatch("date-dialog", "dismiss"));
+  else view.click("date-cancel");
+  assert.equal(view.node("date"), trigger);
+  assert.equal(trigger.attrs.label, label);
+  assert.deepEqual(changes, []);
+  view.click("date");
+  assert.equal(view.node("date-calendar-day-1").attrs.name, year + "-02-01");
+  view.click("date-calendar-day-15");
+  assert.deepEqual(changes.map(change => typeof change === "number" ? change : [change.year, change.month, change.day]),
+    [[year, 2, 15], 15]);
+  assert.equal(trigger.attrs.label, value === 15 ? year + "-02-15" : label);
+  if (value !== 15) {
+    view.update({ month: 3 });
+    view.update({ value: 15 });
+    assert.equal(trigger.attrs.label, year + "-02-15", "accept the month that was clicked");
+    view.update({ value: null });
+    assert.equal(trigger.attrs.label, "Pick a date");
+  }
+}
+{
+  const { node, click, update } = render("Calendar", {
+    year: 2024, month: 1, selectedDay: 15, onSelectDay() {},
+  });
+  update({ month: 2 });
+  assert.equal(node("date-day-15").attrs.name, "2024-02-15");
+  assert(node("date-day-15").attrs.selected, "controlled single-month Calendar takes its page from the owner");
+  click("date-day-16");
+  assert(node("date-day-15").attrs.selected);
+}
+
+{
+  const { node, update } = render("DatePicker", {
+    year: 2023, month: 12, value: 23, onChange() {},
+  });
+  const trigger = node("date");
+  update({ year: 2024, month: 1 });
+  assert.equal(trigger.attrs.label, "2023-12-23");
+  update({ mode: "range", range: null, onRangeChange() {} });
+  assert.equal(trigger.attrs.label, "Pick a date range");
+  update({ month: 2 });
+  update({ mode: "single" });
+  assert.equal(trigger.attrs.label, "2023-12-23", "a range page must not move the single selection");
+  update({ month: 3, value: 27 });
+  assert.equal(trigger.attrs.label, "2024-03-27", "a new external day uses the controlled month");
+  update({ date: { year: 2020, month: 2, day: 29 }, onDateChange() {} });
+  update({ month: 4, value: 11 });
+  assert.equal(trigger.attrs.label, "2020-02-29");
+  update({ date: null });
+  assert.equal(trigger.attrs.label, "Pick a date");
+}
 // A day-only parent may retain its value while handling a choice in another month.
 {
   const days = [];
