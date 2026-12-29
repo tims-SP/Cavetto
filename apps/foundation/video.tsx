@@ -375,13 +375,9 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
               function pick(file: string) {
                 if (active() && state().subtitle_files?.includes(file)) target.choose(file);
               }
-              function step(delta: -1 | 1) {
-                if (!active()) return;
-                const file = candidateFile() ? captions.move(delta)
+              function neighbor(delta: -1 | 1) {
+                return path() ? captions.neighbor(delta)
                   : state().subtitle_files?.at(delta === 1 ? 0 : -1);
-                // Use the per-video choice as the cursor's only lasting preference.
-                captions.follow();
-                if (file) target.choose(file);
               }
               function load(choice: NonNullable<ReturnType<typeof loadTarget>>) {
                 if (!active() || loadTarget() !== choice) return;
@@ -430,8 +426,12 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
                   <Show when={captions.count() > 0 || state().subtitle_loaded}>
                     <row flexWrap={true} gap={8}>
                       <Show when={captions.count() > 1}>
-                        <Action id="video-caption-prev" compact onClick={() => step(-1)}>Previous subtitle</Action>
-                        <Action id="video-caption-next" compact onClick={() => step(1)}>Next subtitle</Action>
+                        <Show when={neighbor(-1)} keyed>
+                          {file => <Action id="video-caption-prev" compact onClick={() => pick(file)}>Previous subtitle</Action>}
+                        </Show>
+                        <Show when={neighbor(1)} keyed>
+                          {file => <Action id="video-caption-next" compact onClick={() => pick(file)}>Next subtitle</Action>}
+                        </Show>
                       </Show>
                       <Show when={loadTarget()} keyed>
                         {choice => (
