@@ -1,4 +1,5 @@
 """Production-only batches. Existing receipts, leases and independent gates still apply."""
+import io
 import json
 import re
 from pathlib import Path
@@ -15,7 +16,7 @@ from investigate import BASE, CONTRACT, check_context, send
 from ledger import catalog, task_changes
 import proposal_changes
 from proposal_scopes import CALLERS, IMPLEMENTATION
-from proposals import SOURCE_BYTES, blob_sizes, read_source, source_paths
+from proposals import SOURCE_BYTES, blob_index, blob_sizes, read_source, source_paths
 from station import Plan
 
 # Match the serialized envelope accepted by investigate.send, including JSON escapes.
@@ -157,16 +158,40 @@ def resolve(p):
         raise Halt('implementation scope or baseline changed')
 
 
+def read_blobs(index):
+    """Read the selected Git objects together and check every frame before use."""
+    if not index:
+        return {}
+    request = b''.join(oid + b'\n' for oid in index.values())
+    try:
+        response = io.BytesIO(subprocess.check_output(
+            ['git', 'cat-file', '--batch'], input=request, cwd=N, stderr=subprocess.DEVNULL))
+    except subprocess.CalledProcessError as exc:
+        raise Halt('cannot read implementation blobs') from exc
+    contents = {}
+    for path, oid in index.items():
+        header = response.readline().split()
+        if len(header) != 3 or header[:2] != [oid, b'blob'] or not header[2].isdigit():
+            raise Halt('unexpected implementation blob')
+        contents[path] = response.read(int(header[2]))
+        if response.read(1) != b'\n':
+            raise Halt('truncated implementation blob')
+    if response.read(1):
+        raise Halt('unexpected trailing implementation data')
+    return contents
+
+
 def linked_contracts(revision, groups):
     """Only current specification lines that link directly to a unit's production files."""
     owners = {path: key for key, (_, _, paths) in groups.items() for path in paths}
     lines = {key: [] for key in groups}
+    documents = {}
     for record in git(N, 'ls-tree', '-r', revision, '--', 'docs/specs').splitlines():
         match = re.fullmatch(r'100644 blob ([0-9a-f]+)\t(docs/specs/[\w.-]+\.md)', record)
-        if not match:
-            continue
-        blob, doc = match.groups()
-        for line in git(N, 'cat-file', 'blob', blob).splitlines():
+        if match:
+            documents[match[2]] = match[1].encode('ascii')
+    for doc, data in read_blobs(documents).items():
+        for line in data.decode('utf-8', errors='replace').splitlines():
             paths = re.findall(r'\]\(\.\./\.\./([^:)\s]+)(?:::[^)\s]+)?\)', line)
             for key in {owners[path] for path in paths if path in owners}:
                 lines[key].append(f'{doc} {line}')
@@ -179,13 +204,12 @@ def caller_text(revision, groups):
     if not paths:
         return {}
     records = git(N, '--literal-pathspecs', 'ls-tree', revision, '--', *sorted(paths))
-    result = {}
+    index = {}
     for record in records.splitlines():
         match = re.fullmatch(r'100(?:644|755) blob ([0-9a-f]+)\t(.+)', record)
         if match and match[2] in paths:
-            result[match[2]] = subprocess.check_output(
-                ['git', 'cat-file', 'blob', match[1]], cwd=N).decode('utf-8')
-    return result
+            index[match[2]] = match[1].encode('ascii')
+    return {path: data.decode('utf-8') for path, data in read_blobs(index).items()}
 
 
 def excerpt(text, anchor):
@@ -222,11 +246,13 @@ def context(p):
     groups = restrict(eligible, p.cases)
     contracts = linked_contracts(p.revision, groups)
     callers = caller_text(p.revision, groups)
+    paths = {path for _, _, files in groups.values() for path in files}
+    pinned = read_blobs({path: oid for path, (oid, _) in blob_index(p.revision, paths).items()})
     for key, (topic, goal, paths) in groups.items():
         source = read_source(N, paths)
         # A clean index alone cannot prove the contents of an ignored or filtered file.
         for path, text in source.items():
-            if subprocess.check_output(['git', 'cat-file', 'blob', p.revision + ':' + path], cwd=N) != text.encode():
+            if pinned[path] != text.encode():
                 raise Halt('implementation files do not match the candidate')
         row = rows[topic]
         brief = (f"{topic} {row['title']}。要求 {row['contract']}。验收 {row['acceptance']}。"

@@ -88,6 +88,21 @@ class ImplementationTests(TestCase):
         self.assertNotIn(rule, dev.prompt(fallback))
         self.assertEqual(fallback[-1], self.sources)
 
+    def test_batched_git_reads_bind_every_blob_and_preserve_embedded_newlines(self):
+        hashes = {key: self.git('rev-parse', self.rev + ':' + key).encode() for key in self.sources}
+        with patch('development.subprocess.check_output', wraps=subprocess.check_output) as check:
+            self.assertEqual(dev.read_blobs(hashes), {k: v.encode() for k, v in self.sources.items()})
+            check.assert_called_once()
+        oid, other = hashes.values()
+        first = oid + b' blob 4\na\nb\n\n'
+        second = other + b' blob 0\n\n'
+        for payload in (first, second + first, first + second[:-1], first + second + b'extra',
+                        first + second.replace(b'blob', b'tree')):
+            with patch('development.subprocess.check_output', return_value=payload), self.assertRaises(Halt):
+                dev.read_blobs(hashes)
+        with patch('development.subprocess.check_output', return_value=first + second):
+            self.assertEqual(list(dev.read_blobs(hashes).values()), [b'a\nb\n', b''])
+
     def test_caller_comes_from_pinned_blob_without_expanding_editable_scope(self):
         path = 'app/host.ts'
         fragment = '  function dispatch() {\n    if (ok) {\n      choose();\n    }\n  }\n'

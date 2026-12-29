@@ -59,8 +59,8 @@ def source_paths(paths):
         yield relative
 
 
-def blob_sizes(revision, paths):
-    """Read all input sizes from one pinned tree, without checking it out."""
+def blob_index(revision, paths):
+    """Read regular blob IDs and sizes from a single pinned tree."""
     if not re.fullmatch('[0-9a-f]{40}', revision):
         raise Halt('expected a full proposal revision')
     try:
@@ -68,18 +68,22 @@ def blob_sizes(revision, paths):
             revision + '^{commit}', '--', *sorted(paths)], cwd=N, stderr=subprocess.DEVNULL)
     except subprocess.CalledProcessError as exc:
         raise Halt('cannot read proposal tree') from exc
-    sizes = {}
+    index = {}
     for entry in records.split(b'\0'):
         if not entry:
             continue
         header, name = entry.split(b'\t', 1)
-        mode, kind, _, size = header.split()
+        mode, kind, oid, size = header.split()
         if mode not in (b'100644', b'100755') or kind != b'blob' or not size.isdigit():
             raise Halt('expected a regular proposal blob')
-        sizes[name.decode()] = int(size)
-    if sizes.keys() != paths:
+        index[name.decode()] = (oid, int(size))
+    if index.keys() != paths:
         raise Halt('missing proposal source')
-    return sizes
+    return index
+
+
+def blob_sizes(revision, paths):
+    return {path: size for path, (_, size) in blob_index(revision, paths).items()}
 
 
 def oversize(revision, topics):
