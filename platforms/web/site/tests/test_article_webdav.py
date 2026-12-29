@@ -137,10 +137,10 @@ SETUP = """async ({directory, name, sha256, data, allow}) => {
 }"""
 
 
-def expire_after(page, operation):
+def expire_after(page, operation, *, late_signal):
     # Expire the next request after real I/O completes, before its result
     # reaches the caller. Keep the host grant live throughout the race.
-    page.evaluate("""operation => {
+    page.evaluate("""([operation, lateSignal]) => {
       const deadline = new AbortController();
       const timeout = AbortSignal.timeout;
       AbortSignal.timeout = () => {
@@ -152,10 +152,16 @@ def expire_after(page, operation):
       host[operation] = async (...args) => {
         host[operation] = original;
         const value = await original.apply(host, args);
-        deadline.abort();
+        if (lateSignal) {
+          // Microtasks may resume before the timeout event is delivered.
+          const now = performance.now.bind(performance);
+          performance.now = () => now() + 30_000;
+        } else {
+          deadline.abort();
+        }
         return value;
       };
-    }""", operation)
+    }""", [operation, late_signal])
 
 
 class ArticleWebDAV(unittest.TestCase):
@@ -238,9 +244,11 @@ class ArticleWebDAV(unittest.TestCase):
                 self.assertEqual(page.evaluate("window.result"), unknown)
 
             site.files[path] = DATA
-            expire_after(page, "digest")
-            page.click("#verify")
-            self.assertEqual(page.evaluate("window.result"), unknown)
+            for late_signal in (False, True):
+                expire_after(page, "digest", late_signal=late_signal)
+                page.click("#verify")
+                self.assertEqual(page.evaluate("window.result"), unknown)
+                page.evaluate("delete performance.now")
             site.pause_read = True
             page.click("#verify")
             self.assertTrue(site.read_started.wait(5))
@@ -249,7 +257,7 @@ class ArticleWebDAV(unittest.TestCase):
             site.release.set()
             page.click("#verify")
             self.assertEqual(page.evaluate("window.result"), denied)
-            self.assertEqual(site.calls, [("GET", path, None)] * 8)
+            self.assertEqual(site.calls, [("GET", path, None)] * 9)
             self.assertFalse(site.preflight or other.preflight or other.calls or site.leaks)
             self.assertEqual(site.files[path], DATA)
             methods = [method for method, _, _ in site.calls]
@@ -315,11 +323,13 @@ class ArticleWebDAV(unittest.TestCase):
             click("create", "conflict")
             self.assertEqual(dav.files["/ok/" + NAME], DATA)
 
-            prepare("late")
-            expire_after(page, "fetch")
-            click("create", "unknown")
-            self.assertEqual(page.evaluate("scopes"), ["create"])
-            self.assertEqual(dav.files["/late/" + NAME], DATA)
+            for case, late_signal in (("late", False), ("late-clock", True)):
+                prepare(case)
+                expire_after(page, "fetch", late_signal=late_signal)
+                click("create", "unknown")
+                self.assertEqual(page.evaluate("scopes"), ["create"])
+                self.assertEqual(dav.files[f"/{case}/" + NAME], DATA)
+                page.evaluate("delete performance.now")
             prepare("lost")
             click("create", "unknown")
             self.assertEqual(page.evaluate("scopes"), ["create"])
@@ -357,8 +367,8 @@ class ArticleWebDAV(unittest.TestCase):
             self.assertEqual(site.calls, [("PUT", "/local/" + NAME, "*"), ("GET", "/local/" + NAME, None)])
             self.assertEqual(site.files["/local/" + NAME], DATA)
             self.assertFalse(site.preflight or site.leaks or dav.leaks)
-            expected = [("PUT", "ok"), ("GET", "ok"), ("PUT", "ok"), ("PUT", "late"), ("PUT", "lost"),
-                        ("GET", "lost"), ("GET", "absent"), ("PUT", "no-read"),
+            expected = [("PUT", "ok"), ("GET", "ok"), ("PUT", "ok"), ("PUT", "late"), ("PUT", "late-clock"),
+                        ("PUT", "lost"), ("GET", "lost"), ("GET", "absent"), ("PUT", "no-read"),
                         ("PUT", "pause"), ("PUT", "opaque")]
             expected += [("PUT", code) for code in ("409", "403", "204", "503", "307")]
             expected += [(method, case) for case in ("redirect", "changed", "short", "long", "partial")
