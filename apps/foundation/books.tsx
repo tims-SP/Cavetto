@@ -160,9 +160,9 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     const draft = editor();
     return draft?.session === session ? draft : undefined;
   }
-  function saveNote(session: symbol) {
+  function saveNote(session: symbol, enter?: { page: string; value: string }) {
     const draft = currentEditor(session);
-    if (!draft) return;
+    if (!draft || (enter && (pageKey() !== enter.page || enter.value !== draft.draft))) return;
     const prior = readPassageAnnotation(draft.expected);
     if (!prior) return;
     const annotation = currentAnnotation();
@@ -723,7 +723,9 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
               )}</Show>
               <Show when={editor()?.session} keyed>{session => (
                 <column gap={8}>
+                  <label color={theme().muted}>Press Enter to save this note.</label>
                   <Input id="book-note-draft" name="Note for this passage" theme={theme().name}
+                    onChange={value => saveNote(session, { page, value })}
                     value={editor()?.draft ?? ""} onInput={value => {
                       const draft = editor();
                       if (draft?.session === session) setNoteEditor({...draft, draft:value});
