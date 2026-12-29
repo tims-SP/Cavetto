@@ -32,6 +32,8 @@ interface VideoState {
   caption?: string | null;
   subtitle_files?: string[];
   subtitle_loaded?: boolean;
+  subtitle_visibility?: boolean;
+  subtitle_hidden?: boolean;
   status?: string;
   receipt?: Record<string, unknown> | null;
 }
@@ -77,16 +79,31 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
   };
   const removal = createRemoval(candidate, id => request("video_remove", { id }), files.item, currentId);
   const canPlay = () => state().playback === "local" || state().playback === "browser";
-  // Remember only an in-session candidate. The host persists caption text, not
-  // its source filename. Removing an entry must also dispose its choice.
+  const hasTrack = createMemo(() => state().subtitle_loaded === true && !state().subtitle_invalid);
+  // Keep each candidate and local display preference for this session only.
+  // Removing an entry must also dispose its choices.
   const choices = mapArray(
     () => canPlay() && state().subtitle_capable === true ? state().playlist.map(video => video.id) : [],
     id => {
       const [path, choose] = createSignal<string>();
-      return { id, path, choose };
+      const [hidden, setHidden] = createSignal<boolean>(previous =>
+        currentId() === id && !hasTrack() ? false : previous ?? false);
+      return { id, path, choose, hidden, setHidden };
     },
   );
-  const subtitleTarget = () => choices().find(choice => choice.id === state().current);
+  const subtitleTarget = createMemo(() => choices().find(choice => choice.id === currentId()));
+  // Web draws its own caption overlay. Only offer a switch when the host
+  // reports its setting, and wait for that setting to change after a request.
+  const hidden = createMemo(() => {
+    const local = subtitleTarget()?.hidden();
+    if (!hasTrack()) return;
+    if (state().playback === "local" && state().subtitle_visibility === true) return local;
+    if (state().playback === "browser" && typeof state().subtitle_hidden === "boolean") return state().subtitle_hidden;
+  });
+  const visibilityTarget = createMemo(() => {
+    const target = subtitleTarget(), value = hidden();
+    return target && typeof value === "boolean" ? { target, hidden: value } : undefined;
+  });
   const transition = () => state().seeking ? "Seeking…"
     : state().pausing ? "Pausing…" : state().opening ? "Opening…" : "";
   // Home scans are bounded. A missing listing is a hint, never a reason
@@ -258,7 +275,7 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
                 {clock() + "s · " + playbackStatus()}
               </label>
               {/* Clearing a track can precede the decoder's next caption sample. */}
-              <Show when={canPlay() && state().surface && state().subtitle_loaded !== false && state().caption}>
+              <Show when={canPlay() && state().surface && state().subtitle_loaded !== false && !hidden() && state().caption}>
                 <label id="video-caption-text" width={220} minWidth={0} flexGrow={1} color={theme().ink}>
                   {state().caption}
                 </label>
@@ -379,7 +396,8 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
                   <panel height={1} width="full" background={theme().line} />
                   <Heading id="video-subtitle-target" level={3}>{"Subtitles for " + current()?.name}</Heading>
                   <label id="video-subtitle-state" color={theme().muted} fontSize={14}>
-                    {state().subtitle_invalid ? "Saved subtitles cannot be displayed. Replace or clear this track."
+                    {hidden() ? "Subtitles hidden"
+                      : state().subtitle_invalid ? "Saved subtitles cannot be displayed. Replace or clear this track."
                       : state().subtitle_loaded ? "Subtitles loaded" : candidateFile()
                       ? "Load a subtitle file for the current video." : "Add a local SRT or VTT file to Home for subtitles."}
                   </label>
@@ -424,6 +442,17 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
                       </Show>
                       <Show when={state().subtitle_loaded}>
                         <Action id="video-clear-subtitle" onClick={clear}>Clear subtitles</Action>
+                      </Show>
+                      <Show when={visibilityTarget()} keyed>
+                        {choice => (
+                          <Action id="video-toggle-subtitle" onClick={() => {
+                            if (!active() || choice.target !== target || visibilityTarget() !== choice) return;
+                            if (state().playback === "local") target.setHidden(!choice.hidden);
+                            else request("video_subtitle_visibility", { id: target.id, hidden: !choice.hidden });
+                          }}>
+                            {choice.hidden ? "Show subtitles" : "Hide subtitles"}
+                          </Action>
+                        )}
                       </Show>
                     </row>
                   </Show>
