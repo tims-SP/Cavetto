@@ -23,6 +23,7 @@
 | 无 JIT / XIP | Wasmi/WAMR 解释器与目标专用 AOT；仅采用合法、实测可用 profile | Linux 及交叉编译证据；iOS/MCU 实际未验收 |
 | 字节码控制 | 局部或开发期插桩；release 不默认全量 Asyncify | 原型通过部分控制；性能不达目标 |
 | 图形后端 | Rune 图层体系、软件补足、可选 PocketJS 呈现 | 独立像素实验通过；真机尚未验收 |
+| 可选网页内容 Provider | Gecko WASM + Wasmtime + Rune；不作为默认 GUI/浏览器运行时 | E21–E23：原生软件 GPU API 实验通过；真机、安全、真实网站、六端未验收 |
 | 版本化存储 | 现有 provider + 原版 RocksDB 快路径、Unstorage 远端不可变备份候选、Web 有序事务 DB | 独立实验支持；在线并发等未验收 |
 | 开发入口 | 扩展现有 cavetto-dev CLI，Agent 只需一个入口 | 认可；Round 4 真实 Linux/Web 验证 |
 | 控制权 | 现有 Runtime Control、ControlTarget、HostDriver、InspectorRegistry | 认可；保留 |
@@ -442,7 +443,7 @@ Round 4 实际 patch：`cavetto-dev-integrations.patch` 已对固定上游快照
 
 退出标准：统一入口能准确报告模块能力、成功/失败及真实证据；各已发布 profile 达到对应目标的功能、兼容性和资源要求；开发/内测/精简发行三种需求按开发者配置成立。未通过项单独列明，不为统一而维护重复协议或无限做微基准。
 
-## 9. 其他关联技术选型（本次已重新读取两份独立实验）
+## 9. 其他关联技术选型
 
 ### 9.1 Rune × PocketJS 图形后端、低端设备与显示一致性（E19）
 
@@ -460,6 +461,40 @@ Round 4 实际 patch：`cavetto-dev-integrations.patch` 已对固定上游快照
 - 8 MiB 随机文件单字节变更：默认整文件新增 8 MiB；固定 64 KiB 去重在同位置改动新增约 65 KiB，头插导致错位又新增约 8 MiB；Rabin+dedup 示例两种改变各约 678 KiB。具体文件类型与分块决定结果。并非真实云端性能/所有二进制格式的版本化效率。
 - R3/R4 通过的 Linux 磁盘/Web OPFS 真实业务一致性，和 E20 独立分布式存储测试分开计证据。仍复用既有能力网关和 System/App/Home 权限边界，不因库支持 provider 便绕开 Cavetto。
 
+
+### 9.3 Gecko WASM 可选网页 Provider：原生 Wasmtime、Rune 纹理共享与普通浏览器对照（E21–E23）
+
+**选型结论（2026-12-29 用户认可）：** 保留 Gecko WASM 作为可选网页内容 Provider 的研究方向，不作为默认浏览器、Cavetto GUI、应用 JS 引擎或低资源嵌入式运行时。优先用于富文本、文档、阅读器等内容型场景；普通网页、复杂 Web App、WebGL/媒体及真实网站兼容性须另行验收。此处是研究结论，不是新增已交付能力，不改变既有运行时、Scene、Rune、Capability Gateway 或六端任务状态。Web 端宿主实验和本地原生宿主实验不能合并为同一性能结果。
+
+**实际接入证据：**
+
+- E21：原始 HeyPuter Firefox/Gecko WASM 153.0a1 在 Chromium 的原 Emscripten glue 中真实运行；软件模式 20/22 兼容探针、GPU compositor 19/22；WebGL1/2 未通过，GPU 模式 WAAPI 完成超时；WebGPU/部分 Web API 缺失。Rune 接收真实 PNG 并重绘，但该路径不是共享 GPU 纹理，也不是完整三个 Cavetto App。普通 WASI 直接链接失败（473 imports 中多数为 Emscripten env）；不据此断言自定义原生 ABI 不可能。
+- E22：原版、不修改的 Gecko WASM 在 Linux x86_64 原生 Wasmtime 52.0.1 中实际运行，修补仅在独立宿主；无 Chromium、浏览器或 WebView 进程。Rune 固定 pin `dbc123fea7ed079d32b496bfdcfea5623bf8735a`；实际 Gecko WebRender 的 EGL/GLES FBO 导入 Rune Vulkan 设备分配的 opaque FD，直接采样同一 VkImage；完整红/绿画面与独立 Gecko SWGL 逐字节一致。后续采样无应用侧像素复制、额外纹理上传或 CPU 回读；最终合成仍需绘制。现有 Scene media_surface 与 NativeSurface/SurfaceRenderer 分别验证，非完整生产 Cavetto host media renderer。
+- E23：在上述真实本地链路中补齐实验 Emscripten pthread 回收（待 worker store 结束后由宿主调用 guest 释放接口），修复前重 DOM/动画可触发缺失导入退出；修复后 NONE、SPEED 各三轮完整测试正常退出，90 rAF 回调与红绿整帧诊断均通过（6/6）。这只是已测生命周期原型，不代表生产线程、GL span、网络、存储或浏览器安全完整。公开 Gecko 构建禁用内容 JS JIT，并缺少部分安全隔离机制；只用于受控本地 fixture，不加载不可信网页或真实账号。生产必须恢复隔离、授权和资源生命周期。
+- **硬件边界：** 实验设备 AMD EPYC 9V74，9 个可见逻辑 CPU，未提供 /dev/dri，EGL/GLES 使用 llvmpipe、Vulkan 使用 Lavapipe。实际共享 API 及像素验证成立，但不是物理 GPU 零拷贝吞吐证明。DMA-BUF 导出及 external semaphore FD 在该设备不可用；实验用 opaque FD + 串行同步，未验真机 fence、resize、context loss、输入到屏幕呈现或多平台。
+
+**E23 原生浏览器性能对照（同一 640×360 fixture，同一 JS 表达式，三轮各五次取中位数再取轮中位）：**
+
+| 项目 | Chrome 159 Headless | Firefox 153 原生 | Firefox 配置关闭 JIT | Gecko WASM NONE + Rune | Gecko WASM SPEED + Rune |
+|---|---:|---:|---:|---:|---:|
+| 整数 400 万次，ms | 12.3 | 10 | 279 | 1152 | 822 |
+| 浮点 150 万次，ms | 31 | 4 | 103 | 595 | 441 |
+| 6×6000 对象 JSON，ms | 11.8 | 26 | 23 | 81 | 54 |
+| 1200 DOM 创建及两次布局，ms | 44.3 | 45 | 47 | 129 | 92 |
+| 90 帧颜色动画 rAF，Hz | 60.3 | 59.2 | 59.9 | 51.5 | 53.0 |
+| rAF P95 间隔，ms | 17.7 | 20 | 19 | 33 | 29 |
+| 活跃共享纹理发布，Hz | — | — | — | 50.1 | 51.0 |
+| 进程树观测峰值 PSS，MiB | 220.5 | 469.9 | 448.2 | 445.4 | 544.6 |
+
+- 四项校验值分别为 `452912771`、`0.8720364432`、`2172960`、`6996`，最终每组均 3/3 全部相同且完成 90 回调。原生 Firefox 153.0 与 WASM 153.0a1 同主版本但非相同构建，no-JIT 组通过 user.js 配置三个 SpiderMonkey 执行层开关，未独立探针验证所有执行层。原生先计算后动画，WASM 相反；不同预热与共享 CPU 调度影响数值。初始 Firefox viewport 640×274 已补测为 640×360；表中使用补测与修复后的终轮数据。
+- Cranelift `WASMTIME_OPT_LEVEL_SPEED` 使该批计算耗时降低 26%–33%，但相对原生 Firefox 整数/浮点仍为约 82×/110×，JSON/DOM 约 2.1×/2.0×；相对配置关闭 JIT 的 Firefox 为约 2.95×/4.28×/2.35×/1.96×。差距主要集中在 JS 计算，优化整个 Gecko WASM 不等于恢复 SpiderMonkey JIT；无法严格从非同构建数据拆分全部损失。
+- SPEED 90 rAF 三轮区间 44.26–53.10 Hz，共享帧发布 41.78–51.69 Hz；不是稳定 60 FPS 或屏幕呈现帧率。Firefox headless SWGL framebuffer 有告警，未比较原生屏幕实际呈现。PSS 是每 250ms 采样整个测试进程树的观测峰值，非完整产品稳态内存；SPEED 比 NONE 高约 22%。原 WASM 143.24 MiB、zstd 32.52 MiB，NONE 本地编译缓存 425.52 MiB / 43.56 s、SPEED 385.48 MiB / 55.85 s；缓存不是通用分发包体，受版本、机器与配置约束。SPEED cached boot+load 中位 416.18 ms，与 Chrome/Firefox 进程启动至页面 ready（502.76/2684.36 ms）计时边界不同，不直接排名。
+
+**后续进入条件（保持现有产品默认路径）：**
+
+1. 优先解决 JS 执行层：比较公开 API 可用的原生 SpiderMonkey/原生 Gecko embedding 与 WASM guest 的现实边界和收益；跨引擎 JS/DOM 语义、对象与 GC、同步调用、权限及错误必须保持一致，不假定可以简单拼接原生 JIT；不得绕过第三方公开 API 或产品平台安全限制。
+2. 复用现有 Rune NativeSurface、SurfaceImporter、UiMediaStream 与 Scene mount；平台资源句柄留在宿主、遵循主体授权，不把原生句柄或每帧像素序列化进 Scene。物理 GPU 验证同设备共享、正确 format/modifier、acquire/release fence、多缓冲、释放/崩溃/resize、1080p/4K 输入到呈现 P95/P99。优先 DMA-BUF/既有跨端资源接口，必要时重新评审 opaque FD 的宿主适配。字节帧作为有明确成本的降级路径。
+3. 精简引擎与资源占用并实测受控网页、标准套件、真实应用；关注多语言内容、HTML/CSS/JS、Canvas/WebGL、Worker、网络/存储、可访问性及授权。Linux 试验不是 Windows/macOS/Android/iOS/Web 证明；各端按现有契约独立验收，低内存 profile 不默认包含 Gecko。
 
 ## 10. 证据与复现索引
 
@@ -487,8 +522,11 @@ Round 4 实际 patch：`cavetto-dev-integrations.patch` 已对固定上游快照
 | E18 | Cavetto-Web-WASM-Runtime-Isolation-20261227.zip | `86075f832e638eaf76e937bb8bd797fd45eca75093e568111e5eef3a8ed8d221` | web-runtime-compare/README.md、isolate/fuel 与四模式测量 N=40 |
 | E19 | Cavetto-Rune-PocketJS-Render-Lab-20261227.zip | `b3baffad974729447c6d2ac2cd2d6801bf85954f213dc0a241b04c9d618cac65` | REPORT.md、data/results.csv、audit/verified.txt、frames.html |
 | E20 | Cavetto-Hyperdrive-Unstorage-Lab-20261226.zip | `c36f05b09a0481a49d47ef520bb01cacd1052a3020a6498ec14c899343a84263` | README.md、evidence/、native-results.json、source-verification.log |
+| E21 | Cavetto-Gecko-WASM-Provider-Lab-20261229.zip | `5338fa3c95fe2614cd62c0ae953314af540ead0b15f79c7f5f38a9a2757dba4f` | Cavetto-Gecko-WASM-Provider-Lab/REPORT.md、results/wasm-imports.json；浏览器宿主与兼容探针 |
+| E22 | Cavetto-Gecko-Native-Wasmtime-Rune-Lab-20261229.zip | `fd6c8dccc60f70656cf69850d430d19642be41b55dca72912fea6b4002067faf` | REPORT.md、reproduce.sh、results/gecko-animation2-native.log、animation-event-summary.json；本地实际 Wasmtime/Rune 外部纹理与像素证明 |
+| E23 | Cavetto-Gecko-Browser-Performance-Comparison-20261229.zip | `3d6e6a962e76e2d26d5187783c53d2822b6eac69ab43f17140a8497c23601c7c` | browser-compare/REPORT.md、reproduce.sh、results/summary.json、all-wasm-wasm-opt-firefox-nojit-verified.json、逐轮原始日志及修复前失败；本次浏览器性能比较 |
 
-关联可视化文件：Rune-PocketJS-Frames.html。E11–E20 的归档报告本次已重新阅读（未重执行测试）。其他编译器/GC/Porffor 相关独立历史研究仍建议在需要专项复核时从原实验档案中检索，不将未阅读实验数据冒充已确认。
+关联可视化文件：Rune-PocketJS-Frames.html。E11–E20 的归档报告已重新阅读；E21–E23 为用户后续认可的 Gecko 研究与复现证据。此文档登记时未重执行测试。其他编译器/GC/Porffor 相关独立历史研究仍建议在需要专项复核时从原实验档案中检索，不将未阅读实验数据冒充已确认。
 
 真实宿主 CI 可核查来源（此前实验已记录；CI 制品可能过期）：
 - Core target checks: https://github.com/tims-SP/Cavetto/actions/runs/50926256661
