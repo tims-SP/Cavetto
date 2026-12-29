@@ -13,6 +13,7 @@ from engine import exact_replacements
 from field_suite import architecture_base
 from investigate import BASE, CONTRACT, check_context, send
 from ledger import catalog, task_changes
+import proposal_changes
 from proposal_scopes import CALLERS, IMPLEMENTATION
 from proposals import SOURCE_BYTES, blob_sizes, read_source, source_paths
 from station import Plan
@@ -85,9 +86,13 @@ def changed(groups, revision, rows, since):
                         '--name-only', '-z', since, revision, '--').split('\0'))
     except RuntimeError as exc:
         raise Halt('cannot read implementation comparison') from exc
-    # Never import a historical registry. If its definitions changed, keep the whole scope.
-    if 'tools/hive/flow/proposal_scopes.py' in paths or not groups:
+    if not groups:
         return groups
+    registry = set()
+    if proposal_changes.REGISTRY in paths:
+        registry = proposal_changes.changed_inputs(N, since, revision, groups)
+        if registry == groups.keys():
+            return groups
     prior, revised = rows, set()
     if 'docs/product/catalog.json' in paths:
         prior, revised = task_changes(N, since, revision)
@@ -102,7 +107,9 @@ def changed(groups, revision, rows, since):
 
     def affected(key, group):
         topic, _, files = group
-        if key not in previous or topic in revised or paths.intersection(files) or old[topic] != current[topic]:
+        if key in registry or key not in previous or topic in revised:
+            return True
+        if paths.intersection(files) or old[topic] != current[topic]:
             return True
         if before.get(key) != after.get(key):
             return True
@@ -136,7 +143,8 @@ def plan(name, revision, topics, *, since=None, cases=()):
     groups = restrict(changed(groups, revision, rows, since), cases)
     if not groups:
         raise Halt('no changed implementation inputs')
-    scripts = [Path(f).read_text() for f in (__file__, engine.__file__, investigate.__file__, proposals.__file__)]
+    scripts = [Path(f).read_text() for f in (
+        __file__, engine.__file__, investigate.__file__, proposals.__file__, proposal_changes.__file__)]
     callers = {key: CALLERS[key] for key in groups if key in CALLERS}
     keys = sorted(groups) if cases else ()
     contract = identity([scripts, CONTRACT, groups, callers, architecture_base(revision, BASE), since, keys])

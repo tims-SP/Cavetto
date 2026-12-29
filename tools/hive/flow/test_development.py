@@ -192,6 +192,56 @@ class ImplementationTests(TestCase):
         registry = update('tools/hive/flow/proposal_scopes.py','raise AssertionError\n')
         self.assertEqual(set(dev.context(dev.plan('whole',registry,[],since=removed))),{'list','keep'})
 
+    def test_registry_comparison_tracks_aliases_goals_and_source_changes_together(self):
+        self.groups[:] = [('A','list','列表',('app/list.ts',)), ('A','keep','选中',('app/current.ts',))]
+        self.enterContext(patch.object(dev,'CALLERS',{'list':(('app/other.ts','function read('),)}))
+        registry = self.repo / 'tools/hive/flow/proposal_scopes.py'
+        registry.parent.mkdir(parents=True)
+        source = """APP = 'app/'
+ANCHOR = 'function read('
+INPUT = (APP+'other.ts', ANCHOR)
+SOURCES = (INPUT,)
+IMPLEMENTATION = (('A','list','列表',(APP+'list.ts',)),('A','keep','选中',(APP+'current.ts',)))
+CALLERS = {'list': (*SOURCES,)}
+"""
+        def update(text):
+            registry.write_text(text)
+            self.git('add','.')
+            self.git('commit','-qm','change inputs')
+            return self.git('rev-parse','HEAD')
+
+        def cases(before, after):
+            return set(dev.context(dev.plan('delta',after,[],since=before)))
+
+        first = update(source.replace('read(', 'lookup('))
+        same = update(source + '# comment\n')
+        self.assertEqual(cases(first, same), {'list'})
+        with self.assertRaisesRegex(Halt, 'within the selected scope'):
+            dev.plan('filtered',same,[],since=first,cases=['keep'])
+        last = update(source)
+        with self.assertRaisesRegex(Halt, 'no changed'):
+            dev.plan('skip',last,[],since=same)
+        marker = self.root / 'unexpected-execution'
+        for old, expected in (
+                (source.replace('选中','行选择'), {'keep'}),
+                (source.replace("'list': (*SOURCES,)", ''), {'list'}),
+                (source.replace("APP = 'app/'", "APP = 'src/'"), {'list','keep'}),
+                (source.replace("'keep'", "'renamed'"), {'list','keep'}),
+                (source + "ANCHOR = 'function other('", {'list','keep'}),
+                (source + f"open({str(marker)!r}, 'w')", {'list','keep'}),
+                (source.replace("(*SOURCES,)", "compute()"), {'list','keep'}),
+                (source.replace("ANCHOR = 'function read('", "ANCHOR = UNKNOWN"), {'list','keep'}),
+                (source.replace("('A','list'", "('B','list'"), {'list','keep'}),
+                (source.replace("'list': (*SOURCES,)", "'list': (), 'list': ()"), {'list','keep'}),
+                (source + '#'*131072, {'list','keep'})):
+            with self.subTest(previous=old[:60]):
+                prior = update(old)
+                self.assertEqual(cases(prior,update(source)), expected)
+        self.assertFalse(marker.exists())
+        changed = update(source.replace('read(', 'lookup('))
+        (self.repo/'app/current.ts').write_text('const current = 2;')
+        self.assertEqual(cases(changed, update(source)), {'list','keep'})
+
     def test_markup_caller_requires_the_full_aligned_block_and_tracks_only_its_body(self):
         path = 'app/other.ts'
         marks = ('<Show when={choice()} keyed>', '</Show>')
