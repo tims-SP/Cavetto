@@ -122,6 +122,27 @@ const script = String.raw`{
     const raw = new Raw(2);
     new Uint8Array(raw).set([65,66]);
     lines.push(await new Blob([raw]).text());
+    for (const BufferType of [ArrayBuffer,SharedArrayBuffer]) {
+      const growing = new BufferType(3,{maxByteLength:6});
+      const view = new Uint8Array(growing);
+      view.set([65,66,67]);
+      Object.defineProperty(growing,"slice",{get() {
+        if (BufferType === ArrayBuffer) growing.resize(5);
+        else growing.grow(5);
+        return BufferType.prototype.slice;
+      }});
+      Object.defineProperty(growing,"constructor",{value:{get [Symbol.species]() {
+        lines.push("species");
+        view[1] = 88;
+        return BufferType;
+      }}});
+      const copy = new File([growing],"x");
+      view.fill(0);
+      lines.push([copy.size,await copy.text()]);
+    }
+    const empty = new SharedArrayBuffer(0);
+    Object.defineProperty(empty,"growable",{get() { throw new RangeError("shadow"); }});
+    lines.push(attempt(() => new Blob([empty]).size));
     const order = [];
     function observed(key,value) {
       return {toString() { order.push(key); return value; }};
