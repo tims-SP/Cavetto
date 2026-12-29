@@ -46,11 +46,21 @@ def drive(page, out, report, phase):
     def node(key, text="", after=0):
         return wait(product.LOOKUP, {"snapshot": snapshot, "id": key, "text": text, "after": after})
 
-    def click(key, target, text="", *, stories=None):
-        before = node(key)
-        box = before["bounds"]
+    def centre(control):
+        box = control["bounds"]
         x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
         assert page.evaluate("([x,y]) => !!document.elementFromPoint(x,y)?.matches('canvas[data-rune-canvas]')", [x, y])
+        return x, y
+
+    def click(key, target, text="", *, stories=None, wheel=0):
+        before = node(key)
+        x, y = centre(before)
+        if wheel:
+            # Keep the button's painted coordinates. Neither wait for an OPFS
+            # write nor fetch new geometry between the wheel burst and the click.
+            page.mouse.move(*centre(node("article-viewport")))
+            page.mouse.wheel(0, wheel)
+            page.mouse.wheel(0, wheel)
         if stories is not None:
             with page.expect_file_chooser() as chooser:
                 page.mouse.click(x, y)
@@ -83,11 +93,15 @@ def drive(page, out, report, phase):
 
     stats = page.evaluate_handle("async () => (await import('/pkg/cavetto_rune_web_host.js')).cavetto_web_render_stats")
 
-    def titles(label, start, body, position, *, action="article-titles", stories=STORIES):
+    def titles(label, start, body, position, *, action="article-titles", stories=STORIES, wheel=0):
         # Bounds of individual rows alone cannot distinguish a painted range
         # from overscan. Synchronise on Rune's current draw and the OPFS write.
         last = start + 3
-        click(action, f"article-pick-{last}", stories[last][0])
+        if wheel:
+            click(action, "article-body", body, wheel=wheel)
+            node(f"article-pick-{last}", stories[last][0])
+        else:
+            click(action, f"article-pick-{last}", stories[last][0])
         view = wait("""({stats, start}) => {
           const draw = JSON.parse(stats());
           const [list] = draw.virtual_lists;
@@ -98,7 +112,8 @@ def drive(page, out, report, phase):
         assert node("article-title")["name"] == stories[0][0]
         node("article-body", body)
         ids = [digest(story) for story in stories]
-        anchor = ids[last] if start else None
+        # Returning to the top explicitly remembers the first title.
+        anchor = ids[last if start else 0] if start or wheel else None
         saved = page.evaluate("""async anchor => {
           const {openLibrary} = await import('/cavetto-foundation.js');
           const lib = await openLibrary();
@@ -138,6 +153,10 @@ def drive(page, out, report, phase):
         titles("earlier", 4, "Southern river", 1, action="article-earlier")
         close_titles()
         titles("reopened", 4, "Southern river", 1)
+        # Two 54 px rows per wheel. A lost final range would leave Station 05
+        # as the checkpoint. The following restart must reopen Station 04–07.
+        titles("wheel-back", 0, "Harbour lights", 2, action="article-page", wheel=-108)
+        titles("wheel-forward", 4, "Southern river", 1, action="article-page-prev", wheel=108)
         return
     if phase == "restart-titles":
         titles("restarted", 4, "Northern river", 1)
