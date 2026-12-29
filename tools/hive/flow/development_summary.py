@@ -65,7 +65,10 @@ def summarize(current, prior):
     replies = Counter()
     distinct = defaultdict(set)
     registered = 0
-    for batch in chain((current,), map(historical, prior)):
+    # History is caller-ordered. A missing reply supersedes an earlier answer
+    # for that task/group, even when both batches use the same revision.
+    latest = {}
+    for batch in chain(map(historical, prior), (current,)):
         key = batch['revision'], batch['name']
         if key in seen:
             raise Halt('duplicate development batch')
@@ -73,11 +76,13 @@ def summarize(current, prior):
         tasks.update({r['task'] for r in batch['items']})
         for row in batch['items']:
             registered += 1
+            group = row['task'], row['case']
+            latest[group] = row['develop']
             if row['develop'] is not None:
-                group = row['task'], row['case']
                 groups[group] += 1
                 replies[row['next']] += 1
                 distinct[row['next']].add(group)
+    last = Counter(latest.values())
     received = sum(groups.values())
     totals = dict(batches=len(seen), task_appearances=sum(tasks.values()), tasks=len(tasks),
                   registered=registered, received=received, distinct_groups=len(groups),
@@ -89,7 +94,9 @@ def summarize(current, prior):
                 workload=current['workload'],
                 receipts=current['receipts'], timing=current['timing'],
                 catalog=catalog_progress(current['revision'], since=current.get('since')),
-                prior_snapshots=len(prior), totals=totals)
+                prior_snapshots=len(prior), totals=totals,
+                last_by_group=dict(groups=len(latest), implement=last['implement'], covered=last['covered'],
+                                   blocked=last['blocked'], missing=last[None]))
 
 
 def render(data):
@@ -116,7 +123,11 @@ def render(data):
                  f"{totals['distinct_groups']} 个不同组，{totals['repeat_replies']} 次重复覆盖")
     if data['prior_snapshots']:
         lines.append(f"含当前批次，平均每批覆盖 {totals['mean_tasks']} 项任务，已收 {totals['mean_replies']} 组回复")
-    for step, title in [('assemble','待组装建议'), ('covered','已有覆盖'), ('blocked','受阻回复')]:
+        last = data['last_by_group']
+        lines.append(f"按传入顺序取每组最后一次登记，本批排在最后。共 {last['groups']} 组，"
+                     f"建议实现 {last['implement']} 组，已有覆盖 {last['covered']} 组，"
+                     f"受阻 {last['blocked']} 组，无回复 {last['missing']} 组。")
+    for step, title in [('assemble','累计实现建议'), ('covered','累计已有覆盖回复'), ('blocked','累计受阻回复')]:
         lines.append(f"{title} {totals['next_counts'].get(step,0)} 次，涉及 "
                      f"{totals['distinct_by_next'].get(step,0)} 组")
     lines.append(f"当前产品目录已验证 {product['verified']}/{product['total']}，"

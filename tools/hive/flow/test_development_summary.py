@@ -57,6 +57,28 @@ class DevelopmentSummaryTests(TestCase):
         self.assertNotIn('held',text)
         self.assertNotIn('absent',text)
 
+    def test_last_visit_is_exclusive_and_does_not_reuse_an_old_answer(self):
+        self.path.write_text(json.dumps(self.prior))
+        middle = self.path.with_name('middle.json')
+        middle.write_text(json.dumps(inbox('middle', ('A','ready','covered','covered'),
+                                           ('C','other','blocked','blocked'),
+                                           ('B','open','implement','assemble'),
+                                           ('D','held','covered','covered'))))
+        result = summarize(self.current, [self.path, middle])
+        # A's current proposal wins. B's missing reply replaces its proposal.
+        # D has a separate task despite sharing the 'held' case with B.
+        self.assertEqual(result['last_by_group'], dict(groups=6, implement=2, covered=1, blocked=1, missing=2))
+        self.assertEqual(result['totals']['received'], 8)
+        self.assertEqual(result['totals']['next_counts']['assemble'], 3)
+        text = render(result)
+        self.assertIn('建议实现 2 组', text)
+        self.assertIn('无回复 2 组', text)
+        self.assertNotIn('absent', text)
+        reversed_history = summarize(self.current, [middle, self.path])
+        self.assertEqual(reversed_history['totals'], result['totals'])
+        self.assertEqual(reversed_history['last_by_group'],
+                         dict(groups=6, implement=2, covered=2, blocked=0, missing=2))
+
     def test_comparison_uses_the_registered_baseline_only(self):
         baseline = 'b'*40
         self.path.write_text(json.dumps(dict(self.prior, revision='c'*40, since='d'*40)))
