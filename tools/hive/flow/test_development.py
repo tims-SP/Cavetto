@@ -103,6 +103,9 @@ class ImplementationTests(TestCase):
             self.assertNotIn('earlier', job[2])
             self.assertNotIn('later', job[2])
             self.assertEqual(job[-1], self.sources)
+            editable = [line.removeprefix('可编辑文件 ') for line in dev.prompt(job).splitlines()
+                        if line.startswith('可编辑文件 ')]
+            self.assertEqual(editable, list(self.sources))
             outside = dict(file=path, old='choose()', new='replace()')
             with self.assertRaises(Invalid):
                 dev.validate(dict(self.answer, edits=[outside]), job[-1])
