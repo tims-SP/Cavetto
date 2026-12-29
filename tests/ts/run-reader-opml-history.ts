@@ -284,5 +284,25 @@ for (const id of ["reader-cancel-opml", "reader-confirm-opml"]) {
     await apply({action: "confirm_opml", token, catalog});
     assert.deepEqual(writes, expected ? [catalog] : []);
   }
+  // A missing or changed directory needs a fresh preview. A conflict at
+  // the destination alone still permits retry under a different filename.
+  for (const stored of [original, pair, undefined, null]) {
+    let attempts = 0;
+    const view = {
+      canOpenOpml: true, task: null, feedTask: null, opmlTask: null, opmlBusy: false,
+      opmlUnavailable: false, opmlSaved: original, opmlCatalog: original, opmlStatus: "",
+      OPML_KEY: "reader-subscriptions.json", OPML_LIMIT: 262144, AbortSignal, TextEncoder,
+      library: {
+        read() { if (stored === null) throw Error("unreadable"); return structuredClone(stored); },
+        writeHome() { attempts++; throw Error("conflict"); },
+      },
+      updateReader() {}, resources: {exportOpml() { return {text: "OPML", count: 1}; }},
+    };
+    const apply = vm.runInNewContext(source, view);
+    await apply({action: "export_opml", name: "Subscriptions.opml"});
+    assert.equal(attempts, stored === original ? 1 : 0);
+    assert.equal(view.opmlUnavailable, stored !== original);
+    assert.match(view.opmlStatus, stored === original ? /filename/i : /preview/i);
+  }
 }
 console.log("Reader OPML duplicate, failed-confirmation recovery, bounded retry, stale target and reopen/export wiring passed (compiled App/state fixtures only)");

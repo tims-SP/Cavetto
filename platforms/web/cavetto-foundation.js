@@ -2921,15 +2921,21 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         opmlStatus="Subscriptions saved. No feeds were fetched; your current article is unchanged.";
       } catch {opmlUnavailable=true;opmlStatus="Could not confirm the save. Preview again to recheck saved subscriptions before retrying.";}
     } else if (request.action === "export_opml") {
+      let verified = false;
       try {
         if (opmlUnavailable) throw Error("Directory unavailable");
         const saved=await library.read(OPML_KEY,undefined,OPML_LIMIT);
         if (JSON.stringify(saved) !== JSON.stringify(opmlSaved)) throw Error("Directory changed");
+        verified = true;
         const exported=await resources.exportOpml(opmlCatalog,request.name,AbortSignal.timeout(6500));
         if (typeof exported.text !== "string" || !Number.isSafeInteger(exported.count)) throw Error("Invalid export");
         await library.writeHome(request.name,new TextEncoder().encode(exported.text).buffer);
         opmlStatus="Exported "+exported.count+" subscriptions. Open Files to find "+request.name+".";
-      } catch {opmlStatus="Could not export. Choose a new .opml filename and check Files.";}
+      } catch {
+        if (!verified) opmlUnavailable = true;
+        opmlStatus = verified ? "Could not export. Choose a new .opml filename and check Files."
+          : "Could not verify saved subscriptions. Preview again to recheck the directory.";
+      }
     }
     } finally {opmlBusy=false;}
     return updateReader();
