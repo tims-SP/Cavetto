@@ -608,7 +608,13 @@ fn pointer(view: &RuneView, node: &SceneNode, mut el: El, kind: NodeCategory) ->
     } else {
         "click"
     };
-    if view.scene.has_listener(id, action) {
+    let primary = view.scene.has_listener(id, action);
+    let masked = input::masked_command(view, id, kind);
+    if masked {
+        let secondary = kind == NodeCategory::Button && view.scene.has_listener(id, "contextmenu");
+        el = input::clipped_press(view, id, el, primary, secondary);
+    }
+    if primary {
         if kind == NodeCategory::Button {
             el = el.on_pressing_change(move |s: &mut RuneView, held, tx| {
                 if gen == s.generation && (held || s.inputs.pressed_button == Some(id)) {
@@ -630,6 +636,14 @@ fn pointer(view: &RuneView, node: &SceneNode, mut el: El, kind: NodeCategory) ->
                 return;
             }
             if let Some(p) = point {
+                // A competing mouse press and touch can share a capture.
+                // Never consume a start recorded for the other device.
+                if masked
+                    && s.inputs.primary_starts.remove(&id)
+                        != Some((p.pointer_kind(), p.pointer_id()))
+                {
+                    return;
+                }
                 rounded_clip::press(s, id, [p.window_x, p.window_y], tx);
             } else {
                 activate(s, id, None);

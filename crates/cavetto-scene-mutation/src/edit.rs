@@ -45,6 +45,19 @@ impl Scene {
         button(self) && button(other) && self.same_binding(other, id)
     }
 
+    /// A held toggle press cannot invert a replacement control or a value
+    /// the application has changed since the user started the gesture.
+    pub fn same_toggle_binding(&self, other: &Self, id: u64) -> bool {
+        self.same_binding(other, id)
+            && (self.has_listener(id, "change") || self.has_listener(id, "click"))
+            && self.node(id).zip(other.node(id)).is_some_and(|(a, b)| {
+                a.is_toggle()
+                    && b.is_toggle()
+                    && a.name == b.name
+                    && a.attrs.get("checked") == b.attrs.get("checked")
+            })
+    }
+
     fn same_binding(&self, other: &Self, id: u64) -> bool {
         Arc::ptr_eq(&self.data.producer, &other.data.producer)
             && self

@@ -35,6 +35,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Default)]
 pub(crate) struct InputState {
     menu_search: menu::Search,
+    pub(super) primary_starts: BTreeMap<u64, (rune::PointerKind, u64)>,
     secondary_starts: BTreeSet<u64>,
     generation: u64,
     scene: Scene,
@@ -83,10 +84,26 @@ impl InputState {
             self.drags.clear();
             self.focused = None;
             self.pressed_button = None;
+            self.primary_starts.clear();
             self.generation = generation;
         } else if self.scene.same_snapshot(scene) {
             return;
         }
+        // A held primary press survives unrelated publications, but
+        // never a remount or a change to the captured toggle value.
+        self.primary_starts.retain(|&id, _| {
+            scene.input_path(id, id)
+                && (self.scene.same_button_binding(scene, id)
+                    || self.scene.same_toggle_binding(scene, id))
+                && self
+                    .scene
+                    .node(id)
+                    .zip(scene.node(id))
+                    .is_some_and(|(a, b)| {
+                        a.parent == b.parent
+                            && extract_public_id(&a.attrs) == extract_public_id(&b.attrs)
+                    })
+        });
         self.secondary_starts.clear();
         self.slider_preview.clear();
         self.drags.retain(|id, capture| scene.same_drag_binding(&capture.origin, *id));
@@ -414,10 +431,66 @@ fn navigation_link(view: &RuneView, id: u64, el: El) -> El {
     })
 }
 
+pub(super) fn masked_command(view: &RuneView, id: u64, kind: NodeCategory) -> bool {
+    let extra = match kind {
+        NodeCategory::Button => "contextmenu",
+        NodeCategory::Checkbox | NodeCategory::Switch => "change",
+        _ => return false,
+    };
+    (view.scene.has_listener(id, "click") || view.scene.has_listener(id, extra))
+        && crate::renderer::rounded_clips(view, id).next().is_some()
+}
+
+// Rune captures a rectangular target and passes the release point to
+// on_press. Check the down point in its own frame without taking capture.
+// Only commands under rounded clips need this passive observer.
+pub(super) fn clipped_press(
+    view: &RuneView,
+    id: u64,
+    el: El,
+    primary: bool,
+    secondary: bool,
+) -> El {
+    let generation = view.generation;
+    let origin = view.scene.clone();
+    el.on_any_press(move |view: &mut RuneView, button, p, tx| {
+        tx.live_only();
+        if view.generation != generation || !view.scene.same_snapshot(&origin) {
+            return;
+        }
+        let secondary = match button {
+            rune::PointerButton::Primary if primary => false,
+            rune::PointerButton::Secondary if secondary => true,
+            _ => return,
+        };
+        if secondary {
+            view.inputs.secondary_starts.remove(&id);
+        } else {
+            view.inputs.primary_starts.remove(&id);
+        }
+        if !view.input_blocked() && (0.0..p.w).contains(&p.x) && (0.0..p.h).contains(&p.y) {
+            let pointer = (p.pointer_kind(), p.pointer_id());
+            crate::renderer::if_inside_rounded_clips(
+                view,
+                id,
+                [p.window_x, p.window_y],
+                tx,
+                move |view, _| {
+                    if secondary {
+                        view.inputs.secondary_starts.insert(id);
+                    } else {
+                        view.inputs.primary_starts.insert(id, pointer);
+                    }
+                },
+            );
+        }
+    })
+}
+
 // Register a context action only at an explicit button. Rune handles pointer
 // capture, release outside, keyboard menus and touch holds. Never take a menu
 // from an embedded control, text selection or another application.
-fn context_action(view: &RuneView, node: &SceneNode, mut el: El) -> El {
+fn context_action(view: &RuneView, node: &SceneNode, el: El) -> El {
     let id = node.id;
     if !view.scene.has_listener(id, "contextmenu") || !view.scene.input_path(id, id) {
         return el;
@@ -441,34 +514,7 @@ fn context_action(view: &RuneView, node: &SceneNode, mut el: El) -> El {
     }
     let generation = view.generation;
     let scene = view.scene.clone();
-    // Rune captures a rectangular target and delivers only the release point.
-    // Check the down point against the masks in its own frame, without taking
-    // capture or choosing a target on Rune's behalf.
     let masked = crate::renderer::rounded_clips(view, id).next().is_some();
-    if masked {
-        let origin = scene.clone();
-        el = el.on_any_press(move |view: &mut RuneView, button, p, tx| {
-            tx.live_only();
-            if button != rune::PointerButton::Secondary
-                || view.generation != generation
-                || !view.scene.same_snapshot(&origin)
-            {
-                return;
-            }
-            view.inputs.secondary_starts.remove(&id);
-            if (0.0..p.w).contains(&p.x) && (0.0..p.h).contains(&p.y) {
-                crate::renderer::if_inside_rounded_clips(
-                    view,
-                    id,
-                    [p.window_x, p.window_y],
-                    tx,
-                    move |view, _| {
-                        view.inputs.secondary_starts.insert(id);
-                    },
-                );
-            }
-        });
-    }
     el.on_secondary_press_local(move |view: &mut RuneView, p, tx| {
         if view.generation != generation || !view.scene.same_snapshot(&scene) {
             return;

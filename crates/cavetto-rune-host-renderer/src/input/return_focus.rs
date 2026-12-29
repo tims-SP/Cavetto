@@ -87,6 +87,9 @@ pub(crate) fn track_focus_return(view: &RuneView, node: &SceneNode, mut el: El) 
     if props.restore_focus == Some(true)
         && mounted(&view.scene, node.id)
         && node.children.len() == 1
+        // Rune has one passive press observer per element. A clipped
+        // command owns that slot and cannot act as a return wrapper too.
+        && !super::masked_command(view, node.id, category(node))
     {
         let id = node.children[0];
         if view.scene.node(id).is_some_and(|button| {

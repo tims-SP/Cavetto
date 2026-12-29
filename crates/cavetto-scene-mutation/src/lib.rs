@@ -312,6 +312,13 @@ impl SceneNode {
         self.kind == "element" && matches!(self.name.as_str(), "input" | "textarea")
     }
 
+    fn is_toggle(&self) -> bool {
+        matches!(
+            contract::NodeCategory::from_node(&self.kind, &self.name),
+            contract::NodeCategory::Checkbox | contract::NodeCategory::Switch
+        )
+    }
+
     /// Text displayed for a label, preserving its original attribute type.
     pub fn label_text(&self) -> Option<Cow<'_, str>> {
         match self.attrs.get("label")? {
@@ -527,17 +534,19 @@ impl SceneData {
             Mutation::Event { id, event, enabled }
             | Mutation::EventV2 { id, event, enabled, .. }
                 if event == "input"
-                    || (event == "click" && self.nodes.get(id).is_some_and(|node| {
-                        contract::NodeCategory::from_node(&node.kind, &node.name)
-                            == contract::NodeCategory::Button
-                    })) =>
+                    || (matches!(event.as_str(), "click" | "change")
+                        && self.nodes.get(id).is_some_and(|node| {
+                            node.is_toggle() || (event == "click"
+                                && contract::NodeCategory::from_node(&node.kind, &node.name)
+                                    == contract::NodeCategory::Button)
+                        })) =>
             {
-                let field = self.nodes.get(id).filter(|node| node.is_text_field());
-                // Detaching a real listener starts a fresh local edit session.
-                // Repeating an already disabled registration is a no-op.
-                if *enabled || field.is_some_and(|node| node.listeners.contains_key(event)) {
+                // Detaching a field listener starts a fresh local edit session.
+                // A toggle can still have a click fallback after losing change.
+                let local = self.nodes.get(id).filter(|n| n.is_text_field() || n.is_toggle());
+                if *enabled || local.is_some_and(|n| n.listeners.contains_key(event)) {
                     self.input_bindings.insert(*id, Arc::new(()));
-                } else if field.is_none() {
+                } else if local.is_none() {
                     self.input_bindings.remove(id);
                 }
             }
