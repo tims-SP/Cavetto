@@ -491,6 +491,18 @@ export function findById(node,id){
   if(node.attrs?.id===id)return node;
   for(let c=node._first;c;c=c._next){const x=findById(c,id);if(x)return x;}return null;
 }
+// An explicit null denotes an anonymous listener. A numeric-only call can
+// omit the field, so remember the resolved identity privately on its event.
+const resolvedPublicId=Symbol("resolvedPublicId");
+function listenerId(node){
+  const attrs=node?.attrs;
+  return attrs?.id||attrs?.testId||attrs?.testid||null;
+}
+function eventPublicId(event){
+  if(event?.publicId!==undefined)return event.publicId;
+  if(event?.public_id!==undefined)return event.public_id;
+  return event?.[resolvedPublicId];
+}
 // Acknowledge a native edit in the same batch as the controlled value. A
 // delayed JS turn can otherwise replace a more recent local edit. Epochs belong
 // to one mounted field and must never propagate to its ancestors or a new field
@@ -501,8 +513,8 @@ function acceptInput(node,ev){
   if(node.name!=="input"&&node.name!=="textarea")return true;
   if(!Number.isSafeInteger(epoch)||epoch<1||epoch<=(node.attrs.inputEpoch??0))return false;
   if(typeof (ev.value??ev.text)!=="string")return false;
-  const publicId=ev.publicId??ev.public_id;
-  if(publicId!=null&&publicId!==(node.attrs.id||node.attrs.testId||node.attrs.testid))return false;
+  const publicId=eventPublicId(ev);
+  if(publicId!==undefined&&publicId!==listenerId(node))return false;
   let owner=node;
   while(owner.parent)owner=owner.parent;
   if(!root||owner!==root)return false;
@@ -513,7 +525,7 @@ function acceptInput(node,ev){
 // descendant without a handler of its own. Recheck the live path because a
 // preceding callback may have detached a node or removed a registration.
 function activePath(target,current,publicId){
-  if(publicId!=null&&publicId!==(current?.attrs?.id||current?.attrs?.testId||current?.attrs?.testid))return false;
+  if(publicId!==undefined&&publicId!==listenerId(current))return false;
   let found=false;
   for(let node=target;node;node=node.parent){
     const attrs=node.attrs;
@@ -526,7 +538,7 @@ function activePath(target,current,publicId){
 }
 // A control may flush queued state before acting on an event that was already dispatched.
 export function isCurrentEvent(event){
-  return activePath(event?.target,event?.currentTarget??event?.target,event?.publicId??event?.public_id);
+  return activePath(event?.target,event?.currentTarget??event?.target,eventPublicId(event));
 }
 export function dispatchHostEvent(payload){
   const list=Array.isArray(payload)?payload:[payload];
@@ -550,7 +562,7 @@ export function dispatchHostEvent(payload){
       continue;
     }
     const targetId=ev.targetNodeId??ev.target_node_id;
-    const publicId=ev.publicId??ev.public_id;
+    const publicId=eventPublicId(ev);
     const node=targetId!=null?findByNumericId(targetId):(publicId?findById(root,publicId):null);
     if(!node)continue;
     const origin=ev.originNodeId??ev.origin_node_id;
@@ -571,6 +583,7 @@ export function dispatchHostEvent(payload){
       currentTarget:node,
       stopPropagation(){stopped=true;},
     };
+    if(publicId===undefined)eventObj[resolvedPublicId]=listenerId(node);
     for(const cb of [...handlers]){
       if(!handlers.has(cb))continue;
       cb(eventObj);

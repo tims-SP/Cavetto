@@ -2,7 +2,7 @@ import vm from "node:vm";
 import fs from "node:fs";
 import assert from "node:assert/strict";
 import {resetScene,makeNode,attach,detach,changeText,setAttr,
-  setListener,swapListener,dispatchEvent,dispatchHostEvent,flush,findById,findByNumericId,
+  setListener,swapListener,dispatchEvent,dispatchHostEvent,isCurrentEvent,flush,findById,findByNumericId,
   emitMotion,emitSharedTransition,registerMotionIdentity,registerMotionGroup,registerSharedElement,evictMotionElement,nextGeneration} from "../shared/scene.js";
 const root=resetScene(),n=makeNode("element","label"),text=makeNode("text","","A");
 setAttr(n,"id","probe");attach(root,n);attach(n,text);changeText(text,"B");
@@ -102,6 +102,37 @@ for(const kind of ["input","textarea"]){
   dispatchHostEvent({...edit,input_epoch:4});
   assert.equal(count,3);
   flush();
+}
+
+// Numeric-only calls resolve once against the listener, including when it
+// has no public identity. Changing the bubbling child cannot rename its owner.
+{
+  const button=makeNode("element","button"),icon=makeNode("element","label");
+  attach(root,button);attach(button,icon);
+  const events=[];
+  setListener(button,"click",event=>events.push(event));
+  const click={eventType:"click",targetNodeId:button.id};
+  const bubble={...click,phase:"bubble",originNodeId:icon.id};
+  assert(dispatchHostEvent(bubble));
+  const anonymous=events.pop();
+  setAttr(icon,"id","icon");
+  assert(isCurrentEvent(anonymous));
+  setAttr(button,"testId","save");
+  assert.equal(isCurrentEvent(anonymous),false);
+  assert(dispatchHostEvent(click));
+  const named=events.pop();
+  assert(isCurrentEvent(named));
+  assert.equal(Object.hasOwn(named,"publicId"),false);
+  setAttr(button,"id","save");
+  assert(isCurrentEvent(named));
+  setAttr(button,"id","delete");
+  assert.equal(isCurrentEvent(named),false);
+  assert.equal(dispatchHostEvent({...click,public_id:null}),false);
+  assert.equal(dispatchHostEvent({...bubble,publicId:null}),false);
+  assert(dispatchHostEvent(bubble));
+  assert(isCurrentEvent(events.pop()));
+  assert.equal(events.length,0);
+  detach(button);flush();
 }
 
 // A delegate receives the logical target and its own currentTarget. New

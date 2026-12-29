@@ -163,6 +163,34 @@ for (const first of ["focus", "click"]) {
   }
 }
 
+// An anonymous button may acquire a public identity while handling focus.
+// The old press must not invoke that new action, even through a child label.
+for (const identity of ["id", "testId", undefined]) {
+  for (const phase of ["target", "bubble"]) {
+    for (const type of ["click", "contextmenu"]) {
+      const calls = [];
+      const current = ev => calls.push(ev.type);
+      const view = render("Button", {
+        id: "before", onClick: () => calls.push("old"), onContextMenu: () => calls.push("old"),
+        onFocus: () => view.queueUpdate({
+          ...(identity ? { [identity]: "next" } : {}), onClick: current, onContextMenu: current,
+        }),
+      });
+      const button = view.node("before");
+      const label = view.createElement("label");
+      view.setProp(label, "id", "label");
+      view.update({ id: undefined, children: label });
+      assert.equal(view.node("label").parent, button);
+      const focus = { target_node_id: button.id, public_id: null, event_type: "focus", phase: "target" };
+      const press = { ...focus, event_type: type, phase, origin_node_id: phase === "bubble" ? label.id : null };
+      view.dispatchEvents([focus, press]);
+      assert.deepEqual(calls, identity ? [] : [type], [identity, phase, type].join(" "));
+      assert(view.dispatchEvents({ ...press, public_id: identity ? "next" : null }));
+      assert.deepEqual(calls, identity ? [type] : [type, type]);
+    }
+  }
+}
+
 for (const component of ["Checkbox", "Switch"]) {
   const changes = [];
   const onCheckedChange = checked => changes.push(checked);
