@@ -1,6 +1,6 @@
 // The Board provider owns the source lookup, the authorization lease and the
 // durable copy. This projection is confined to the selected article.
-import { Show, createEffect, createSignal, flush } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, flush } from "solid-js";
 import { Textarea } from "../../packages/ui-kit/solid/index.js";
 import { Action, theme } from "./app.tsx";
 import { boardByteLength } from "./board-document.ts";
@@ -73,6 +73,8 @@ function ArticleDraft(props: {
   // Its last receipt still belongs to the host, even though this draft is new.
   const [conflicted, setConflicted] = createSignal(props.initial.result?.status === "conflict");
   const [notice, setNotice] = createSignal("");
+  const [discarded, setDiscarded] = createSignal<{ text: string }>();
+  const unsaved = createMemo(() => text() === base().text ? undefined : { text: text() });
   const [lastRequest, setLastRequest] = createSignal(props.initial.result?.request ?? 0);
   const exhausted = () => !Number.isSafeInteger(lastRequest()) || lastRequest() < 0 || lastRequest() >= Number.MAX_SAFE_INTEGER;
 
@@ -115,6 +117,22 @@ function ArticleDraft(props: {
     }
   });
 
+  function revert(draft: { text: string }) {
+    flush();
+    if (!canEdit() || unsaved() !== draft) return;
+    setDiscarded(draft);
+    setText(base().text);
+    setNotice("");
+  }
+
+  function undoRevert(draft: { text: string }) {
+    flush();
+    if (!canEdit() || discarded() !== draft || text() !== base().text) return;
+    setText(draft.text);
+    setDiscarded(undefined);
+    setNotice("");
+  }
+
   function close() {
     // A save may have started in this batch before Close became disabled.
     flush();
@@ -143,9 +161,20 @@ function ArticleDraft(props: {
       <column id="board-article-editor" width="full" gap={8}>
         <Textarea id="board-edit-text" name="Article copy" height={160} theme={theme().name}
           value={text()} readOnly={!canEdit()} invalid={invalid()}
-          onInput={value => { if (canEdit()) { setText(value); setNotice(""); } }} />
+          onInput={value => {
+            if (!canEdit()) return;
+            if (value !== text()) setDiscarded(undefined);
+            setText(value);
+            setNotice("");
+          }} />
         <row gap={8} flexWrap={true}>
           <Action id="board-edit-save" primary disabled={!canSave()} onClick={save}>Save article copy</Action>
+          <Show when={canEdit() && unsaved()} keyed>{draft => (
+            <Action id="board-edit-revert" quiet onClick={() => revert(draft)}>Revert changes</Action>
+          )}</Show>
+          <Show when={canEdit() && text() === base().text && discarded()} keyed>{draft => (
+            <Action id="board-edit-undo-revert" quiet onClick={() => undoRevert(draft)}>Undo revert</Action>
+          )}</Show>
           <Action id="board-edit-close" quiet disabled={!!pending()} onClick={close}>Close editor</Action>
         </row>
         <Show when={!canEdit() || invalid() || notice() || canSave()}>
