@@ -151,13 +151,19 @@ export class BuiltinAccess {
   async initialize() {return this.reload(true);}
   async reload(bootstrap = false) {
     if (this.revocation) return this.projection();
+    const context=this.context(), invoker=context.actors?.shell;
+    if (!bootstrap && !this.ui(invoker)) throw Error("Built-in retry unavailable");
+    const scope=bootstrap ? undefined : {shell:identity("shell",context.identities.shell)};
     this.paused=true;this.changing.clear(); // Retire pending confirmations before reading durable policy.
     const session=++this.session, versions={...this.mutations}, uiVersion=this.advanceUi();this.pending=undefined;this.leases=new WeakSet();
     for (const capability of capabilities) this.bump(capability);
+    const current=() => !this.closed && session === this.session && capabilities.every(cap => versions[cap] === this.mutations[cap]);
+    const check=() => {
+      if (!current() || (scope && (uiVersion !== this.uiVersion || !this.ui(invoker,scope)))) throw Error("Built-in reload superseded");
+    };
     try {
-      const context=this.context();
       const raw=await this.store.read();
-      if (this.closed || session !== this.session || capabilities.some(cap => versions[cap] !== this.mutations[cap])) throw Error("Built-in reload superseded");
+      check();
       if (raw === undefined && bootstrap && !this.started && context.trusted === true && context.actors?.shell && (() => {try {identity("shell",context.identities?.shell);return true;} catch {return false;}})()) {
         const next=empty(), bindings={};
         // These two links already exist in the bundled Web workflow. Capture
@@ -169,15 +175,15 @@ export class BuiltinAccess {
         const shell=context.actors?.shell;
         await this.store.transact(undefined,next,() => !this.closed && this.uiVersion === uiVersion && this.context().actors?.shell === shell &&
           Object.entries(bindings).every(([cap,binding]) => this.matchesBinding(cap,binding)));
-        if (this.closed || session !== this.session || capabilities.some(cap => versions[cap] !== this.mutations[cap])) throw Error("Built-in reload superseded");
+        check();
         this.adopt(next,next);
       } else this.adopt(raw,raw === undefined ? empty() : readBuiltinAccess(raw));
       const denials=readBuiltinDenials(await this.store.readDenials?.());
-      if (this.closed || session !== this.session || capabilities.some(cap => versions[cap] !== this.mutations[cap])) throw Error("Built-in denial read superseded");
+      check();
       for (const cap of denials) this.denied.add(cap);
       this.revocation=[...this.denied].find(cap => this.doc.rules[cap].grant !== null);
       this.started=true;this.paused=Boolean(this.revocation);this.wake();return this.projection();
-    } catch(error) {if (!this.closed && session === this.session && capabilities.every(cap => versions[cap] === this.mutations[cap])) {this.started=true;this.pause();}throw error;}
+    } catch(error) {if (current()) {this.started=true;this.pause();}throw error;}
   }
   allowed(capability) {
     const binding=this.binding(capability);
@@ -340,10 +346,11 @@ export class BoardEditing {
   }
   async change(operation, invoker) {
     const binding=this.binding();
+    if (!binding || !this.apps(invoker) || !["allow","confirm","revoke"].includes(operation)) throw Error("Editing access is unavailable");
     const review=this.review, request={};
     this.review=undefined;
     this.changeRequest=request;
-    const scope=()=>this.changeRequest === request && this.apps(invoker) && Boolean(binding) && this.binding() === binding;
+    const scope=()=>this.changeRequest === request && this.apps(invoker) && this.binding() === binding;
     const revoke=operation === "revoke";
     if (revoke) {this.retire();this.paused=true;}
     await this.refresh();

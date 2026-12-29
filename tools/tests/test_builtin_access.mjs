@@ -263,6 +263,54 @@ test("cancelling Board edit review retires an outstanding read and a guarded wri
  await assert.rejects(model.change("confirm",invoker),/retired/);
  assert.equal(writes,0);
 });
+for(const phase of ["policy","intent"]){
+ for(const change of ["cancel","leave","replace","release"]){
+  test(`Apps retry retires on ${change} during ${phase} read`,async()=>{
+   const h=harness();await h.model.initialize();h.apps();
+   const token=await h.model.capture("save");
+   let resume,entered;
+   const waiting=new Promise(resolve=>{entered=resolve;});
+   const held=new Promise(resolve=>{resume=resolve;});
+   const key=phase==="policy"?"read":"readDenials",read=h.model.store[key];
+   h.model.store[key]=async()=>{const result=await read();entered();await held;return result;};
+   const retry=h.model.reload();
+   await waiting;
+   if(change==="cancel")h.model.cancel();
+   if(change==="leave")h.context.scope="home";
+   if(change==="replace")h.context.actors.shell={};
+   if(change==="release")h.context.identities.shell=builtinIdentity("shell",bundle("shell","b"));
+   resume();
+   await assert.rejects(retry,/superseded/);
+   assert.equal(h.model.projection().unreadable,true);
+   assert.equal(h.model.allowed("save"),false);
+   h.apps();await h.model.reload();
+   assert.equal(h.model.allowed("save"),true);
+   assert.equal(h.model.valid(token),false);
+   assert.equal(h.data.writes,1);
+  });
+ }
+}
+test("a retry outside Apps cannot interrupt a current connection",async()=>{
+ const h=harness();await h.model.initialize();
+ const lease=await h.model.capture("save");
+ await assert.rejects(h.model.reload());
+ assert.equal(h.model.valid(lease),true);
+});
+test("Board rejects stale or unknown changes before invalidating a review or an editing session",async()=>{
+ const binding="a".repeat(64)+"/"+"b".repeat(64),invoker={};
+ let writes=0;
+ const model=new BoardEditing({
+  async read(){return {version:1,binding,generation:2};},
+  async compareAndStore(){writes++;},
+ },()=>binding,()=>undefined,actor=>actor===invoker);
+ await model.change("allow",invoker);
+ for(const [operation,actor] of [["revoke",{}],["other",invoker]]){
+  await assert.rejects(model.change(operation,actor));
+  assert.equal(model.projection().allowed,true);
+  assert.equal(model.projection().confirming,true);
+  assert.equal(writes,0);
+ }
+});
 test("an older reload cannot adopt authority after a committed revoke",async()=>{
  const h=harness();await h.model.initialize();await h.allow("books_collect");
  const release=holdRead(h),pending=h.model.reload(),rejected=assert.rejects(pending);
