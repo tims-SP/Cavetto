@@ -225,18 +225,19 @@ function OnlineSubscriptionPanel(props: {
       return { positions, sourceKey };
     });
   }
-  function move(binding: string, articleOffset: number, pageOffset: number) {
+  // Selecting an article resumes its page. Only an explicit page turn or
+  // passage jump replaces the saved position within that article.
+  function move(binding: string, index: number, page?: number) {
     flush();
     const current = saved();
     if (!current || current.binding !== binding) return;
-    const article = current.source.articles[current.index + articleOffset];
+    const article = current.source.articles[index];
     if (!article) return;
-    const page = articleOffset ? 0 : current.page + pageOffset;
-    if (page < 0 || page >= (article.pages.length || 1)) return;
+    if (page !== undefined && (page < 0 || page >= (article.pages.length || 1))) return;
     props.setReading(previous => {
       const positions = new Map(previous.positions);
       const pages = new Map(positions.get(current.sourceKey)?.pages);
-      if (!articleOffset) pages.set(article.id, page);
+      if (page !== undefined) pages.set(article.id, page);
       positions.set(current.sourceKey, { articleId: article.id, pages });
       return { sourceKey: current.sourceKey, positions };
     });
@@ -256,8 +257,9 @@ function OnlineSubscriptionPanel(props: {
             }} />
         </column>
       )}</Show>
-      <Show when={saved()?.binding} keyed>{binding => (
-        <Show when={saved()}>{current => (
+      <Show when={saved()?.binding} keyed>{binding => {
+        const [searching, setSearching] = createSignal(false);
+        return <Show when={saved()}>{current => (
           <column id="reader-online-reading" gap={8} width="full" minWidth={0}>
             <row gap={8} flexWrap={true}>
               <Heading level={3}>{current().source.title}</Heading>
@@ -268,22 +270,25 @@ function OnlineSubscriptionPanel(props: {
                 }}>Close saved articles</Action>
             </row>
             <label id="reader-online-article-title" width="full" fontWeight="bold">{current().article.title}</label>
+            <PassageSearch prefix="reader-online-" name="Search saved article text" articles={current().source.articles}
+              index={current().index} page={current().page} select={(index, page) => move(binding, index, page)}
+              open={searching()} onOpenChange={setSearching} disabled={false} />
             <Show when={JSON.stringify([current().article.id, current().page])} keyed>{_body => (
               <label id="reader-online-article-body" width="full" selectable>{current().article.pages[current().page] ?? ""}</label>
             )}</Show>
             <row gap={8} flexWrap={true}>
               <Action id="reader-online-previous-article" compact disabled={current().index === 0}
-                onClick={() => move(binding, -1, 0)}>Previous article</Action>
+                onClick={() => move(binding, current().index - 1)}>Previous article</Action>
               <Action id="reader-online-next-article" compact disabled={current().index + 1 >= current().source.articles.length}
-                onClick={() => move(binding, 1, 0)}>Next article</Action>
+                onClick={() => move(binding, current().index + 1)}>Next article</Action>
               <Action id="reader-online-previous-page" compact disabled={current().page === 0}
-                onClick={() => move(binding, 0, -1)}>Back a page</Action>
+                onClick={() => move(binding, current().index, current().page - 1)}>Back a page</Action>
               <Action id="reader-online-next-page" compact disabled={current().page + 1 >= current().article.pages.length}
-                onClick={() => move(binding, 0, 1)}>Next page</Action>
+                onClick={() => move(binding, current().index, current().page + 1)}>Next page</Action>
             </row>
           </column>
-        )}</Show>
-      )}</Show>
+        )}</Show>;
+      }}</Show>
       <Show when={!props.resourceReview}>
         <label id="reader-online-unavailable" role="status" color={theme().muted}>
           Online subscriptions are unavailable in this Host build.
@@ -347,7 +352,7 @@ function OnlineSubscriptionPanel(props: {
 interface Article {
   id: string;
   title: string;
-  pages?: string[];
+  pages?: readonly string[];
 }
 
 interface LocalFeed {
@@ -468,11 +473,15 @@ function findPages(articles: readonly Article[], term: string) {
 
 function PassageSearch(props: ReadingPosition & {
   articles: readonly Article[];
+  prefix?: string;
+  name?: string;
   open: boolean;
   disabled: boolean;
   onOpenChange: (open: boolean) => void;
   select: (index: number, page: number) => void;
 }) {
+  const prefix = props.prefix ?? "";
+  const name = props.name ?? "Search article text";
   const [query, setQuery] = createSignal("");
   createEffect(() => props.open, open => { if (!open) setQuery(""); });
   const matches = createMemo(() => findPages(props.articles, searchKey(query().trim())));
@@ -491,8 +500,8 @@ function PassageSearch(props: ReadingPosition & {
     <column width={444} minWidth={0} maxWidth="full" gap={8}>
       <row align="center" gap={8}>
         <column minWidth={0} flexGrow={1} flexShrink={1}>
-          <Input id="passage-search" theme={theme().name} name="Search article text" disabled={props.disabled}
-            placeholder={props.open ? "Search article text" : "Article text"} value={query()} onInput={text => {
+          <Input id={prefix + "passage-search"} theme={theme().name} name={name} disabled={props.disabled}
+            placeholder={props.open ? name : "Article text"} value={query()} onInput={text => {
               if (!props.open) props.onOpenChange(true);
               setQuery(text);
             }} onChange={text => {
@@ -502,24 +511,24 @@ function PassageSearch(props: ReadingPosition & {
         </column>
         {/* When the focused action leaves this row, Rune hands focus to its surviving field. */}
         <Show when={props.open} fallback={
-          <Action id="article-find" compact quiet disabled={props.disabled}
+          <Action id={prefix + "article-find"} compact quiet disabled={props.disabled}
             onClick={() => props.onOpenChange(true)}>Find text</Action>
         }>
-          <Action id="article-find" compact quiet disabled={props.disabled}
+          <Action id={prefix + "article-find"} compact quiet disabled={props.disabled}
             onClick={() => props.onOpenChange(false)}>Close search</Action>
         </Show>
       </row>
       <Show when={props.open && query()}>
         <row flexWrap={true} align="center" gap={8}>
-          <FilterSummary id="passage" count={matches().length} onClear={() => setQuery("")} />
+          <FilterSummary id={prefix + "passage"} count={matches().length} onClear={() => setQuery("")} />
           <Show when={current() >= 0}>
-            <label id="passage-current" color={theme().muted} fontSize={13}>
+            <label id={prefix + "passage-current"} color={theme().muted} fontSize={13}>
               {"This page · " + (current() + 1) + " / " + matches().length}
             </label>
           </Show>
           <Show when={canMove()}>
-            <Action id="passage-prev" compact onClick={() => move(false)}>Previous match</Action>
-            <Action id="passage-next" compact onClick={() => move(true)}>Next match</Action>
+            <Action id={prefix + "passage-prev"} compact onClick={() => move(false)}>Previous match</Action>
+            <Action id={prefix + "passage-next"} compact onClick={() => move(true)}>Next match</Action>
           </Show>
         </row>
       </Show>
