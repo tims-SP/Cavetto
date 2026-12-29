@@ -70,6 +70,7 @@ interface SelectProps {
 
 interface CommandItem {
   label: string;
+  disabled?: boolean | undefined;
   onSelect?: (() => unknown) | undefined;
 }
 
@@ -282,20 +283,24 @@ export function Command(props: CommandProps) {
   });
   // Give each occurrence its own identity while Solid tracks reordered objects.
   const rows = mapArray(items, item => ({ item }));
+  // Refresh disabled state even when the owner reuses every item in place.
+  const disabled = (index: number) => !!items()[index]?.disabled;
+  const enabled = createMemo(() => rows().filter((_, index) => !disabled(index)));
   const activeIndex = createMemo(() => {
     const row = current();
-    return row ? Math.max(0, rows().indexOf(row)) : 0;
+    return row ? Math.max(0, enabled().indexOf(row)) : 0;
   });
+  const active = () => enabled()[activeIndex()];
   const emptyLabel = "No commands found";
   const position = (index: number) => `${index + 1} of ${rows().length}`;
   const activeDescription = createMemo(() => {
-    const index = activeIndex();
-    const row = rows()[index];
-    if (!row) return emptyLabel;
+    const row = active();
+    if (!row) return rows().length ? "No enabled commands" : emptyLabel;
+    const index = rows().indexOf(row);
     const label = row.item.label;
     return label.trim() ? `${label}, ${position(index)}` : position(index);
   });
-  const currentRows = liveChoice(rows);
+  const currentRows = liveChoice(enabled);
   function choose(row: CommandRow) {
     if (!currentRows()?.includes(row)) return;
     setCurrent(row);
@@ -309,7 +314,8 @@ export function Command(props: CommandProps) {
       setCurrent(undefined);
       props.onCancel?.();
     } else if (event.key === "enter") {
-      list[activeIndex()]?.item.onSelect?.();
+      const item = list[activeIndex()]?.item;
+      if (item && !item.disabled) item.onSelect?.();
     } else if (list.length && (event.key === "up" || event.key === "down")) {
       const step = event.key === "up" ? -1 : 1;
       setCurrent(list[(activeIndex() + step + list.length) % list.length]);
@@ -332,8 +338,8 @@ export function Command(props: CommandProps) {
         <For each={rows()}>
           {(row, index) => (
             <Button role="option" tabIndex={-1} name={row.item.label.trim() ? row.item.label : position(index())}
-              selected={activeIndex() === index()}
-              variant={activeIndex() === index() ? "secondary" : "ghost"} onClick={() => choose(row)}>{row.item.label}</Button>
+              disabled={disabled(index())} selected={active() === row}
+              variant={active() === row ? "secondary" : "ghost"} onClick={() => choose(row)}>{row.item.label}</Button>
           )}
         </For>
         <Show when={items().length === 0}><label>{emptyLabel}</label></Show>

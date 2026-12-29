@@ -710,6 +710,46 @@ for (const change of ["remove", "reorder", "retain"]) {
   view.dispatch("search-input", "command", { key: "enter" });
   assert.deepEqual(calls, ["A", "B"]);
 }
+{
+  const calls = [];
+  const locked = { label: "Locked", disabled: true, onSelect: () => calls.push("locked") };
+  const a = { label: "Alpha", onSelect: () => calls.push("a") };
+  const b = { label: "Beta", onSelect: () => calls.push("b") };
+  const view = render("Command", { id: "cmd", items: [locked, a, locked, b, locked] });
+  const input = view.node("cmd-input");
+  const options = () => Array.from(view.node("cmd-list").children).filter(row => row.attrs?.role === "option");
+  const key = key => view.dispatch("cmd-input", "command", { key });
+  const check = (description, selected) => {
+    assert.equal(input.attrs.description, description);
+    assert.deepEqual(options().filter(row => row.attrs.selected), selected ? [selected] : []);
+  };
+  const [first, alpha, , beta] = options();
+  assert.equal(first.attrs.disabled, true);
+  view.dispatchEvents({ targetNodeId: first.id, eventType: "click", phase: "target" });
+  check("Alpha, 2 of 5", alpha);
+  key("enter");
+  key("up");
+  check("Beta, 4 of 5", beta);
+  key("enter");
+  key("down");
+  check("Alpha, 2 of 5", alpha);
+  a.disabled = true;
+  view.queueUpdate({ items: [locked, a, locked, b, locked] });
+  key("enter");
+  check("Beta, 4 of 5", beta);
+  assert.equal(alpha.attrs.disabled, true);
+  view.dispatch("cmd-input", "input", { value: "locked" });
+  for (const action of ["up", "down", "enter"]) key(action);
+  check("No enabled commands");
+  key("escape");
+  check("Beta, 4 of 5", options()[3]);
+  // A command can disable itself before the next render in a host batch.
+  b.onSelect = () => { calls.push("once"); b.disabled = true; };
+  const enter = { publicId: "cmd-input", eventType: "command", key: "enter" };
+  const staleClick = { targetNodeId: options()[3].id, eventType: "click", phase: "target" };
+  view.dispatchEvents([{ ...enter, sequence: 1 }, { ...enter, sequence: 2 }, { ...staleClick, sequence: 3 }]);
+  assert.deepEqual(calls, ["a", "b", "b", "once"]);
+}
 console.log("UI_KIT_COMMAND_OCCURRENCES_OK");
 
 for (const options of [{}, { disabled: true }, { loading: true }, { onContextMenu: undefined }]) {
