@@ -1,6 +1,6 @@
 //! Read the same durable selection used for launch. A removed application
 //! remains discoverable as a tombstone, so hosts never silently reinstall it.
-use super::{digest, validate_app, Health, InstallStore, Record};
+use super::{digest, private_dir, validate_app, Health, InstallStore, Record};
 use crate::Core;
 use serde::Serialize;
 use std::{fs, io, path::Path};
@@ -83,17 +83,23 @@ impl InstallReview {
 }
 
 impl InstallStore {
+    // Opening the store creates both entries before it can return a Core.
+    // A disconnected profile must not authorize a first installation.
+    fn inventory_root(&self) -> io::Result<&Path> {
+        if !private_dir(&self.root)? || !self.root.join("store.lock").symlink_metadata()?.is_file()
+        {
+            return Err(invalid("installation store unavailable".into()));
+        }
+        Ok(&self.root)
+    }
+
     fn status_at(&self, dir: &Path) -> io::Result<Option<InstallStatus>> {
         if let Some(reason) = self.blocked.get(dir) {
             return Err(invalid(reason.clone()));
         }
-        match fs::symlink_metadata(dir) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error),
-            Ok(meta) if !meta.is_dir() => {
-                return Err(invalid("invalid installation directory".into()))
-            }
-            Ok(_) => {}
+        if !private_dir(dir)? {
+            self.inventory_root()?;
+            return Ok(None);
         }
         let data = self.data_root_for_install_dir(dir).map_err(invalid)?;
         let record = Record::read(dir, &data)
@@ -115,7 +121,7 @@ impl Core {
     pub fn install_status(&self, app: &str) -> io::Result<Option<InstallStatus>> {
         validate_app(app).map_err(|s| io::Error::new(io::ErrorKind::InvalidInput, s))?;
         self.store
-            .status_at(&self.store.root.join(digest(app.as_bytes())))
+            .status_at(&self.store.inventory_root()?.join(digest(app.as_bytes())))
     }
 
     /// Pin one selection while a trusted host displays a confirmation prompt.
@@ -163,7 +169,7 @@ impl Core {
         mut on_error: impl FnMut(io::Error) -> io::Result<()>,
     ) -> io::Result<Vec<InstallStatus>> {
         let mut list = Vec::new();
-        for entry in fs::read_dir(&self.store.root)? {
+        for entry in fs::read_dir(self.store.inventory_root()?)? {
             let entry = entry?;
             if entry.file_name() != "store.lock" {
                 match self.store.status_at(&entry.path()) {

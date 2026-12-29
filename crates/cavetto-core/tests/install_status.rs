@@ -113,6 +113,40 @@ fn disabled_install_stays_stopped_across_restart_and_update_and_keeps_data() {
     assert_eq!(deleted.highest, 2);
 }
 
+#[cfg(unix)]
+#[test]
+fn unavailable_inventory_is_never_a_first_install() {
+    use std::os::unix::fs::symlink;
+    let root = tempdir().unwrap();
+    let mut core = Core::open_spaces(StorageSpaces::unified(root.path())).unwrap();
+    install(&mut core, APP, 1);
+    let original = core.install_status(APP).unwrap().unwrap();
+    let installs = core.spaces().system_root.join("installs");
+    let parked = installs.with_file_name("parked");
+    let unavailable = || {
+        assert!(core.install_status(APP).is_err());
+        assert!(core.review_installation("org.example.mail").is_err());
+        assert!(core.installation_inventory().is_err());
+    };
+
+    fs::rename(&installs, &parked).unwrap();
+    unavailable();
+    fs::create_dir(&installs).unwrap();
+    unavailable();
+    fs::remove_dir(&installs).unwrap();
+    symlink(&parked, &installs).unwrap();
+    unavailable();
+    fs::remove_file(&installs).unwrap();
+    fs::rename(parked, installs).unwrap();
+
+    assert_eq!(core.install_status(APP).unwrap(), Some(original));
+    assert!(core
+        .review_installation("org.example.mail")
+        .unwrap()
+        .is_none());
+    assert_eq!(core.installation_inventory().unwrap().entries.len(), 1);
+}
+
 #[test]
 fn missing_install_metadata_is_not_confused_with_a_new_application() {
     let dir = tempdir().unwrap();
