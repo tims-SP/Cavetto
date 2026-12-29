@@ -29,6 +29,7 @@ async ({bundles, backend}) => {
   // and the text emitted by Shell rather than invoking storageCleanup directly.
   const states = [];
   function open(bundle, index) {
+    const lifetime = new AbortController();
     const frame = document.createElement("iframe");
     document.body.append(frame);
     const vm = frame.contentWindow;
@@ -43,7 +44,8 @@ async ({bundles, backend}) => {
       return {reply, batches:batches.splice(0), revision:++revision, nodes:1};
     }
     return {
-      initial:result(), close:() => frame.remove(),
+      initial:result(), signal:lifetime.signal,
+      close() { lifetime.abort(); frame.remove(); },
       dispatch(input) {
         if (input.message) {
           if (input.message.type === "state") states[index] = input.message.value;

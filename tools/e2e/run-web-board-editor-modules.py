@@ -76,7 +76,22 @@ scenario="""async ({pins,backend,item})=>{
   return ui;
  }
  """+bridge+"""
+ let expire=false;
+ window.expireNextBoardView=()=>{expire=true};
  function transport(b,i){
+  if(i===2){
+   const vm=open(b,i);
+   return {...vm, async dispatch(input){
+     // Delay one Board document across two bounded turns. The total exceeds
+     // the coordinator's 5 s deadline before it can authorize the edit.
+     const op=input.message?.type==='board_document'&&input.message.value.op;
+     if(expire&&(op==='begin'||op==='chunk')){
+       if(op==='chunk')expire=false;
+       await new Promise(resolve=>setTimeout(resolve,2600));
+     }
+     return vm.dispatch(input);
+   }};
+  }
   if(i!==5&&i!==7)return open(b,i);
   const empty=()=>({revision:1,batches:[],nodes:1});
   return {initial:empty(),dispatch:empty,close(){},fitsMailbox:()=>true};
@@ -246,9 +261,15 @@ def exercise(browser):
   assert resumed['edit']['document']['text']==record['text']
   assert resumed['edit']['document']['session']!=first['edit']['document']['session']
   act(a,2,'board-edit-text','Second private revision.')
+  a.evaluate('expireNextBoardView()')
   act(a,2,'board-edit-save')
-  second=board(a,'new confirmation committed')
-  assert second['edit']['document']['result']==dict(request=1,status='saved') and second['copies']['articles'][sha]['text']=='Second private revision.'
+  expired=board(a,'expired view retained draft without a write')
+  assert expired['edit']['document']['result']==dict(request=1,status='failed')
+  assert expired['ui']['board-edit-text']=='Second private revision.'
+  assert expired['copies']==resumed['copies'] and expired['writes']==resumed['writes']
+  act(a,2,'board-edit-save')
+  second=board(a,'new confirmation committed after retry')
+  assert second['edit']['document']['result']==dict(request=2,status='saved') and second['copies']['articles'][sha]['text']=='Second private revision.'
   for key in ('collection','builtin','denial','files','journal'):
    assert second[key]==sealed[key],key
   shell(a,'nav-reader')
@@ -293,7 +314,7 @@ def exercise(browser):
   denied_restart=board(a,'cold restart while revoked')
   assert not denied_restart.get('edit') and denied_restart['access']['binding'] is None
   assert denied_restart['copies']==second['copies'] and denied_restart['writes']==[] and not errors,errors
-  print('PASS',backend,'same original, isolated edits, refusal, conflict, revoke, source change, cold restart',flush=True)
+  print('PASS',backend,'same original, isolated edits, refusal, conflict, revoke, expiry and retry, source change, cold restart',flush=True)
  finally:
   ctx.close()
 
