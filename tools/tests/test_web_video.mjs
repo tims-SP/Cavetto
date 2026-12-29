@@ -1037,6 +1037,62 @@ for (const restored of [false, true]) {
   });
 }
 
+for (const paused of [true, false]) {
+  test("a forward seek beyond the browser movie presents the last picture, paused " + paused, async t => {
+    const h = setup(t, "browser");
+    const {player} = h;
+    await h.play();
+    const {video} = h;
+    video.currentTime = 11;
+    video.deliver(11);
+    if (paused) {
+      player.pause();
+      video.fire("pause");
+    }
+    player.take();
+    player.seek(21);
+    assert.equal(player.state.seeking, true);
+    assert.equal(video.currentTime, 19.999999);
+    // Chromium can report ended before the sought picture reaches the canvas.
+    video.ended = video.paused = true;
+    video.fire("seeked");
+    if (!paused) video.fire("ended");
+    h.tick(.01);
+    assert.equal(player.take(), null);
+    h.tick(.02);
+    assert.deepEqual(h.paints, [11, 19.999999]);
+    assert.deepEqual(player.take(), {id:"a", status:paused ? "Paused" : "Playing", position:19.999999, save:true});
+    if (paused) await h.play();
+    else h.tick(.03);
+    assert.deepEqual(player.take(), {id:"a", status:"Video finished", position:0, save:true});
+  });
+}
+
+test("a picture ending before an audio-only tail cannot confirm a forward seek", async t => {
+  const h = setup(t, "browser");
+  await h.play();
+  h.video.currentTime = 11;
+  h.video.deliver(11);
+  h.player.take();
+  let closed = 0;
+  const previous = globalThis.VideoFrame;
+  globalThis.VideoFrame = class {
+    timestamp = 11 * us;
+    duration = 6 * us;
+    close() { closed++; }
+  };
+  t.after(() => { if (previous) globalThis.VideoFrame = previous; else delete globalThis.VideoFrame; });
+  h.player.seek(21);
+  h.video.fire("seeked");
+  h.tick(.01);
+  h.tick(.02);
+  const sample = h.player.take();
+  assert.match(sample.status, /No playable video frame/);
+  assert.equal(sample.position, 11);
+  assert.equal(closed, 1);
+  assert.deepEqual(h.paints, [11]);
+});
+
 test("a queued ending cannot retire a native movie that has sought away", async t => {
   const h = setup(t, "browser");
   await h.play();

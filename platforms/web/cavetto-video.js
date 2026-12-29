@@ -74,7 +74,7 @@ function browserDecoder(canvas, sink) {
   const lifetime = new AbortController();
   let url, callback, paintRequest, playRequest, presented = 0, framesBeforeSeek;
   let awaitingSeek = false, restoring = false, frameSeen = false, loaded = false;
-  let mutedForSeek = false;
+  let mutedForSeek = false, endSeek;
   video.disableRemotePlayback = true;
   video.disablePictureInPicture = true;
   video.playsInline = true;
@@ -128,7 +128,7 @@ function browserDecoder(canvas, sink) {
     if (restoring || awaitingSeek || !frameSeen || paintRequest != null || (!presented && !loaded)) return;
     const before = presented;
     const ready = () => {
-      if (presented === before && !video.ended && (before > 0 || !video.paused)) paint();
+      if (presented === before && (!video.ended || endSeek) && (before > 0 || !video.paused)) paint();
     };
     // seeked can run just before animation callbacks, while drawImage still
     // sees the old picture. Give the compositor a full turn to replace it.
@@ -146,6 +146,19 @@ function browserDecoder(canvas, sink) {
     const width = video.videoWidth, height = video.videoHeight;
     if (!video.seeking && video.readyState >= 2 && width && height && Number.isFinite(time)) {
       try {
+        // A browser may hold the last picture through an audio-only tail.
+        // When available, compare its actual interval with the final microsecond.
+        if (endSeek) {
+          const frame = optionalOutput(() => new VideoFrame(video));
+          if (frame) {
+            const {timestamp, duration} = frame;
+            frame.close();
+            if (duration > 0 && timestamp + duration < Math.round(video.duration * US)) {
+              sink.failed("No playable video frame at this position.");
+              return;
+            }
+          }
+        }
         if (width * height > 16 * 1024 * 1024) throw Error(failed);
         if (canvas.width !== width || canvas.height !== height) {
           canvas.width = width;
@@ -154,7 +167,12 @@ function browserDecoder(canvas, sink) {
         ctx.drawImage(video, 0, 0);
         presented++;
         if (mutedForSeek) video.muted = mutedForSeek = false;
-        sink.frame(Math.round(time * US), video.paused);
+        // Some browsers already report ended at the last drawable instant.
+        // Keep a paused seek visible. Let a running movie present it before closing.
+        if (!video.ended) endSeek = null;
+        const finishing = endSeek === "playing";
+        sink.frame(Math.round(time * US), video.paused && !finishing);
+        if (finishing) nextPaint(() => sink.ended());
       } catch {
         sink.failed(failed);
         return;
@@ -178,7 +196,7 @@ function browserDecoder(canvas, sink) {
   listen("seeked", () => {
     if (video.seeking || !awaitingSeek) return;
     awaitingSeek = false;
-    if (!video.ended) schedulePaint();
+    if (!video.ended || endSeek) schedulePaint();
     if (!video.paused && !video.ended) observe();
   });
   listen("pause", () => {
@@ -186,7 +204,7 @@ function browserDecoder(canvas, sink) {
   });
   listen("ended", () => {
     // The media task can arrive after a seek took us away from the end.
-    if (!video.ended || video.seeking) return;
+    if (!video.ended || video.seeking || endSeek) return;
     // The last instant can elapse before the replacement picture is drawn.
     if (presented === framesBeforeSeek) sink.failed("No playable video frame at this position.");
     else sink.ended();
@@ -194,6 +212,8 @@ function browserDecoder(canvas, sink) {
   listen("error", () => sink.failed(failed));
   return {
     async play(blob, offset) {
+      // Calling play() on a native ended element would silently rewind it.
+      if (!blob && endSeek && video.ended) return sink.ended();
       if (blob) {
         url = URL.createObjectURL(blob);
         restoring = offset > 0;
@@ -230,11 +250,15 @@ function browserDecoder(canvas, sink) {
     pause() {
       playRequest = null;
       unobserve();
-      video.pause();
+      if (endSeek === "playing" && video.ended) {
+        endSeek = "paused";
+        sink.paused(Math.round(video.currentTime * US));
+      } else video.pause();
     },
     seek(seconds) {
-      if (seconds >= video.duration) sink.ended();
-      else seekTo(seconds);
+      if (seconds === video.duration) return sink.ended();
+      endSeek = seconds > video.duration ? (video.paused ? "paused" : "playing") : null;
+      seekTo(endSeek ? Math.max(0, video.duration - 1 / US) : seconds);
     },
     position:() => video.currentTime,
     stats:() => ({presented, decoded:video.getVideoPlaybackQuality?.().totalVideoFrames,
