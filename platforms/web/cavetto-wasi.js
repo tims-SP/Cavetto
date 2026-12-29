@@ -8,10 +8,11 @@ export async function runWasi(module, input, write) {
   instance.exports._start();
   // A normal return ends both streams. Do not silently drop an incomplete
   // UTF-8 suffix, or run a callback over an earlier command failure.
-  for (const fd of [1, 2]) {
-    const tail = finish(decoders[fd]);
-    if (tail) write(fd, tail);
-  }
+  const tail = finish(stdout);
+  if (tail) write(1, tail);
+  const diagnostic = finish(decoders[2]);
+  if (diagnostic) write(2, diagnostic);
+  if (tail) throw Error("Incomplete WASI stdout");
 }
 
 function finish(decoder) {

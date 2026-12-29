@@ -66,6 +66,7 @@ test("a WASI command needs memory and an entry point even without stream I/O", a
 
 test("WASI command completion finishes each UTF-8 stream without hiding a trap", async t => {
   const command = new WebAssembly.Module(workerWasm());
+  const complete = new WebAssembly.Module(workerWasm());
   const trap = new WebAssembly.Module(workerWasm());
   const memory = new WebAssembly.Memory({initial:1});
   const view = new DataView(memory.buffer);
@@ -86,11 +87,15 @@ test("WASI command completion finishes each UTF-8 stream without hiding a trap",
       }
       send(1, [34, 0xe9]);
       send(2, [0xe6], [0xb0, 0xb4, 0xe6]);
-      send(1, [0x9b], [0xaa, 34, 0xe9, 0x9b]);
+      send(1, [0x9b], [0xaa, 34]);
+      if (module !== complete) send(1, [0xe9, 0x9b]);
       if (module === trap) wasi.proc_exit(1);
     }},
   }));
-  await runWasi(command, null, write);
+  await runWasi(complete, null, write);
+  assert.deepEqual(output, ["", '"雪"', "水\ufffd"]);
+  output.fill("");
+  await assert.rejects(runWasi(command, null, write), /Incomplete WASI stdout/);
   assert.equal(output[1], '"雪"\ufffd');
   assert.equal(output[2], "水\ufffd");
   assert.throws(() => JSON.parse(output[1]), SyntaxError);
