@@ -65,12 +65,8 @@ impl Stage {
 
     pub(super) fn move_to(mut self, destination: &Path) -> io::Result<()> {
         #[cfg(target_os = "linux")]
-        {
-            self.check_directory()?;
-            linux::rename_new(self.path(), destination)?;
-        }
-        #[cfg(not(target_os = "linux"))]
-        fs::rename(self.path(), destination)?;
+        self.check_directory()?;
+        rename_new(self.path(), destination)?;
         self.temp.disable_cleanup(true);
         Ok(())
     }
@@ -86,11 +82,42 @@ impl Stage {
     }
 }
 
+// Publishing a verified first install must not replace a directory that
+// appeared while the application was being staged.
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    use rustix::fs::{renameat_with, RenameFlags, CWD};
+    Ok(renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE)?)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    // Reject an occupied entry (including a dangling link) before relying
+    // on the platform's directory rename semantics.
+    match fs::symlink_metadata(to) {
+        Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => fs::rename(from, to),
+        Err(e) => Err(e),
+    }
+}
+
+#[test]
+fn first_install_preserves_an_empty_destination_created_during_staging() -> io::Result<()> {
+    let system = tempfile::tempdir()?;
+    let stage = Stage::prepare(system.path(), "app", "publisher", "digest", b"release")?;
+    let destination = system.path().join("existing");
+    fs::create_dir(&destination)?;
+    let before = same_file::Handle::from_path(&destination)?;
+    assert!(stage.move_to(&destination).is_err());
+    assert_eq!(before, same_file::Handle::from_path(&destination)?);
+    Ok(())
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
     use crate::install::sync_dir;
-    use rustix::fs::{self as at, AtFlags, Mode, OFlags, RenameFlags, CWD};
+    use rustix::fs::{self as at, AtFlags, Mode, OFlags, RenameFlags};
     use std::{
         ffi::OsStr,
         fs::{File, Metadata},
@@ -178,16 +205,6 @@ mod linux {
     fn key_from_name(name: &OsStr) -> Option<&str> {
         let key = name.to_str()?.strip_prefix(PREFIX)?.get(..KEY_BYTES)?;
         key.bytes().all(|b| b.is_ascii_hexdigit()).then_some(key)
-    }
-
-    pub(super) fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
-        Ok(at::renameat_with(
-            CWD,
-            from,
-            CWD,
-            to,
-            RenameFlags::NOREPLACE,
-        )?)
     }
 
     fn create(parent: &File, name: &str) -> io::Result<File> {

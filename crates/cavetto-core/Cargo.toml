@@ -28,7 +28,7 @@ sha2 = "0.10"
 tempfile = "3"
 uuid = { version = "1", features = ["v4", "serde"] }
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))'.dependencies]
 rustix = { version = "1", features = ["fs"] }
 
 [dev-dependencies]
