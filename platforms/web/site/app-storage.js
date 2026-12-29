@@ -129,7 +129,10 @@ export async function appStorage(store, record, info, signal) {
     async stage() {
       if (!candidate || !await current() || pending || stopped()) throw Error("Trial storage retired");
       retired = true;
-      await save({...snapshot, values});
+      // Even unchanged values may no longer fit when the new epoch has more digits.
+      const data = {...snapshot, values};
+      if (bytes(data) > maxBusiness) throw Error("Private app data exceeds storage limit");
+      await save(data);
       signal.throwIfAborted();
     },
   };

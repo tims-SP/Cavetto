@@ -101,6 +101,35 @@ test("denial and absent declaration preserve but never reveal retained storage",
   assert.equal(host.business.get("b").values.note, "A");
 });
 
+test("staging checks the new epoch against the private byte limit before writing", async () => {
+  const host = workspace();
+  const old = {...first, epoch:9};
+  const next = {...updated, epoch:10, token:"trial"};
+  host.select(old, next);
+  const chunk = "x".repeat(65480);
+  const values = Object.fromEntries(Array.from({length:512}, (_, i) => [i, chunk]));
+  values.note = "";
+  const saved = {id, publisher, installation, digest:old.digest, epoch:old.epoch, values};
+  const limit = 32 << 20;
+  values.note = "x".repeat(limit - Buffer.byteLength(JSON.stringify(saved)));
+  host.store.readBusiness = async () => saved;
+  let written;
+  host.store.writeBusiness = async (_id, _installation, slot, data) => {
+    assert.equal(slot, next.slot);
+    written = data;
+  };
+  const over = await host.start();
+  await assert.rejects(over.stage(), /storage limit/);
+  assert.equal(written, undefined);
+  assert.equal(saved.epoch, old.epoch);
+
+  values.note = values.note.slice(1);
+  const exact = await host.start();
+  await exact.stage();
+  assert.equal(written.epoch, next.epoch);
+  assert.equal(Buffer.byteLength(JSON.stringify(written)), limit);
+});
+
 test("replaced identity, revoked permission, retired worker or stale token cannot act", async () => {
   for (const change of [r => { r.publisher = "2".repeat(64); }, r => { r.enabled = false; },
     r => { r.installation = crypto.randomUUID(); }, r => { r.candidate.token = "changed"; },
