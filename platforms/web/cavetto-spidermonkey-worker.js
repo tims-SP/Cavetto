@@ -25,9 +25,12 @@ self.addEventListener("messageerror", invalidBoot);
 // Blocking stdin stays on the Worker. The UI posts one bounded event batch
 // at a time and can terminate this Worker even during non-returning JS.
 self.onmessage = async ({data}) => {
+  self.onmessage = invalidBoot;
   let size;
   let first;
   try {
+    if (!isRecord(data) || !isRecord(data.boot) || !(data.module instanceof WebAssembly.Module) ||
+        !(data.mailbox instanceof SharedArrayBuffer) || data.mailbox.byteLength <= 4) return invalidBoot();
     size = new Int32Array(data.mailbox, 0, 1);
     first = new TextEncoder().encode(JSON.stringify(data.boot) + "\n");
   } catch {
@@ -55,15 +58,21 @@ self.onmessage = async ({data}) => {
       throw Error("Incomplete SpiderMonkey response before input");
     }
     if (startup()) started = true;
+    const capability = pending.capability;
     postMessage(pending);
     pending = undefined;
     while (!Atomics.load(size, 0)) Atomics.wait(size, 0, 0);
-    const frame = new Uint8Array(mailbox, 4, Atomics.load(size, 0));
-    const bytes = frame.slice();
-    // Do not leave a prior private document behind a shorter next message.
-    frame.fill(0);
-    Atomics.store(size, 0, 0);
-    return bytes;
+    const length = Atomics.load(size, 0);
+    const frame = new Uint8Array(mailbox, 4);
+    try {
+      // web_capability::exchange reads up to 128 KiB including the newline.
+      // Never leave a reply suffix for the next, potentially larger event.
+      if (length < 1 || length > frame.length || (capability && length > 131072)) throw invalidResponse();
+      return frame.slice(0, length);
+    } finally {
+      frame.fill(0, 0, length > 0 ? length : frame.length);
+      Atomics.store(size, 0, 0);
+    }
   };
   let output = "", diagnostic = "";
   try {

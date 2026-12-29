@@ -8,45 +8,54 @@ import {workerWasm} from "./web-worker-fixture.mjs";
 
 // Drive the real Worker and WASI stream imports. Only the command's I/O
 // sequence is scripted. Leave input waiting even for a malformed turn.
-async function workerRecords() {
-  const mailbox = new SharedArrayBuffer(8);
+async function workerRecords({startup, repeat, reply = Buffer.from("\n")} = {}) {
+  const mailbox = new SharedArrayBuffer(Math.max(8, reply.length + 4));
   const size = new Int32Array(mailbox, 0, 1);
   const module = new WebAssembly.Module(workerWasm());
-  const memory = new WebAssembly.Memory({initial:1});
+  const memory = new WebAssembly.Memory({initial:3});
   const vector = new DataView(memory.buffer);
   const self = {addEventListener() {}};
-  let frames, steps;
+  let frames, steps, reads;
   function start(wasi) {
     for (const step of steps) {
       const read = step === null;
-      const bytes = read ? new Uint8Array(16) : Buffer.from(step.stderr ?? step);
+      const bytes = read ? new Uint8Array(Math.max(16, reply.length)) : Buffer.from(step.stderr ?? step);
       vector.setUint32(0, 32, true);
       vector.setUint32(4, bytes.length, true);
       new Uint8Array(memory.buffer, 32).set(bytes);
-      if (read) wasi.fd_read(0, 0, 1, 8);
-      else wasi.fd_write(step.stderr ? 2 : 1, 0, 1, 8);
+      if (read) {
+        wasi.fd_read(0, 0, 1, 8);
+        reads.push(Buffer.from(memory.buffer, 32, vector.getUint32(8, true)).toString());
+      } else wasi.fd_write(step.stderr ? 2 : 1, 0, 1, 8);
     }
   }
-  const context = vm.createContext({self, TextDecoder, TextEncoder,
+  const context = vm.createContext({self, TextDecoder, TextEncoder, SharedArrayBuffer,
     Atomics:{load:Atomics.load, store:Atomics.store, wait() { throw Error("Unexpected wait"); }},
     WebAssembly:{Module:WebAssembly.Module, instantiate:async (_, {wasi_snapshot_preview1:wasi}) =>
       ({exports:{memory, _start:() => start(wasi)}})},
     postMessage(data) {
       frames.push(data);
-      if (!data.error) Atomics.store(size, 0, 1);
+      if (!data.error) {
+        new Uint8Array(mailbox, 4).set(reply);
+        Atomics.store(size, 0, reply.length);
+      }
     },
   });
   const load = async name => new vm.SourceTextModule(
     await readFile(new URL("../../platforms/web/" + name, import.meta.url), "utf8"), {context});
-  const worker = await load("cavetto-spidermonkey-worker.js");
-  await worker.link(load);
-  await worker.evaluate();
   return async (...script) => {
+    const worker = await load("cavetto-spidermonkey-worker.js");
+    await worker.link(load);
+    await worker.evaluate();
     steps = script;
     frames = [];
+    reads = [];
     Atomics.store(size, 0, 1);
-    await self.onmessage({data:{mailbox, module, boot:{}}});
-    return {frames:structuredClone(frames), pending:Atomics.load(size, 0)};
+    const data = {mailbox, module, boot:{}, ...startup};
+    await self.onmessage({data});
+    if (repeat) await self.onmessage({data});
+    return {frames:structuredClone(frames), pending:Atomics.load(size, 0), reads,
+      cleared:!new Uint8Array(mailbox, 4).some(Boolean)};
   };
 }
 
@@ -67,6 +76,37 @@ async function preview() {
 }
 
 export function coordinatorTests() {
+  test("WASI rejects a malformed or second startup before reading a boot record", async () => {
+    const error = {error:"Invalid SpiderMonkey Worker startup message"};
+    for (const startup of [{boot:null}, {boot:[]}, {mailbox:new ArrayBuffer(8)},
+      {mailbox:new SharedArrayBuffer(4)}, {module:null}]) {
+      const run = await workerRecords({startup});
+      const {frames, reads} = await run(null);
+      assert.deepEqual(frames, [error]);
+      assert.deepEqual(reads, []);
+    }
+    const run = await workerRecords({repeat:true});
+    const {frames, reads} = await run(null);
+    assert.deepEqual(reads, ["{}\n"]);
+    assert.deepEqual(frames, [{error:"SpiderMonkey Worker exited unexpectedly"}, error]);
+  });
+
+  test("WASI capability reply byte limit includes the newline and does not limit events", async () => {
+    const ask = '{"capability":{"id":"storage.app"}}\n';
+    const scene = '{"batches":[]}\n';
+    for (const [request, length, allowed] of [[ask, 131072, true], [ask, 131073, false], [scene, 131073, true]]) {
+      const record = value => JSON.stringify({capabilityReply:{value}}) + "\n";
+      const reply = Buffer.from(record("雪" + "x".repeat(length - Buffer.byteLength(record("雪")))));
+      const run = await workerRecords({reply});
+      const {frames, reads, pending, cleared} = await run(null, request, null);
+      assert.equal(reads.length, allowed ? 2 : 1);
+      if (allowed) assert.equal(reads[1], reply.toString());
+      else assert.equal(frames.at(-1).error, "Invalid SpiderMonkey Worker response");
+      assert.equal(pending, 0);
+      assert.ok(cleared);
+    }
+  });
+
   test("WASI rejects invalid records before publishing a capability or taking input", async () => {
     const run = await workerRecords();
     const ask = '{"capability":{"id":"storage.app"}}\n';
