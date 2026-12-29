@@ -74,12 +74,18 @@ def export(data=None,path=None):
     dest=Path(path) if path else I.parent/'flow-board.html'
     with exclusive('render-local-board'):
         snapshot=page(report() if data is None else data)
-        with tempfile.NamedTemporaryFile(mode='w',encoding='utf-8',dir=dest.parent,prefix='.flow-view-',delete=False) as f:
-            f.write(snapshot)
-            f.flush()
-            os.fsync(f.fileno())
-        try:os.replace(f.name,dest)
-        finally:Path(f.name).unlink(missing_ok=True)
+        # Workers check Git status while the board refreshes. Keep both names
+        # under the existing generated-board rule, including during fsync.
+        pending = tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=dest.parent,
+                                              prefix='.flow-view-', suffix='-board.html', delete=False)
+        try:
+            with pending:
+                pending.write(snapshot)
+                pending.flush()
+                os.fsync(pending.fileno())
+            os.replace(pending.name, dest)
+        finally:
+            Path(pending.name).unlink(missing_ok=True)
     return dest
 
 if __name__=='__main__':print(export())
