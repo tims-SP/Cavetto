@@ -105,7 +105,6 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     if (value === JSON.stringify(draft.expected)) return draft;
     return value === JSON.stringify(submitted) ? { ...rest, expected: confirmed } : rest;
   });
-  const [noteError, setNoteError] = createSignal("");
   const currentAnnotation = createMemo(() => readPassageAnnotation(state().current?.annotation));
   const editor = () => {
     const draft = noteEditor();
@@ -301,10 +300,14 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
   }
   // A delayed pointer event must stay tied to the reading position or quotation that created it.
   const chapters = createMemo(() => chapterTargets(state().current));
-  const pageKey = () => {
+  const pageKey = createMemo(() => {
     const page = state().current;
     return page && JSON.stringify([page.id, page.revision, page.position, page.text, chapters()]);
-  };
+  });
+  const [noteError, setNoteError] = createSignal<string>(() => {
+    pageKey();
+    return "";
+  });
   const noteKey = () => {
     const note = selectedNote();
     return note && JSON.stringify([state().current?.revision, note.index, note.revision, note.passage, note.text]);
@@ -618,6 +621,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
                 </Action>
                 <Action id="book-edit-note" quiet onClick={() => editNote(page)}>Edit passage note</Action>
               </row>
+              <Show when={noteError()}><label id="book-note-error" role="status" color={theme().bad}>{noteError()}</label></Show>
               <Show when={currentAnnotation()?.note}>
                 <label id="book-note" color={theme().ink}>{currentAnnotation()?.note}</label>
               </Show>
@@ -639,7 +643,6 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
                       <label id="book-note-unsaved" role="status" color={theme().muted}>Unsaved note changes</label>
                     </Show>
                   </row>
-                  <Show when={noteError()}><label id="book-note-error" color={theme().bad}>{noteError()}</label></Show>
                 </column>
               )}</Show>
             </Show>

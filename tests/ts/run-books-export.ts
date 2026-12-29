@@ -410,6 +410,30 @@ for (const position of [0, 1]) {
     value: { highlight: true, note: "Revised" } });
 }
 
+// Changing true to false adds a byte. An oversized highlight toggle
+// must explain the rejection even when the note editor is closed.
+{
+  const changes: string[] = [];
+  const books = openBooks(batch => changes.push(batch));
+  const header = Buffer.byteLength(JSON.stringify({highlight: true, note: ""}));
+  const note = '"'.repeat(4096 - header) + "x".repeat(header);
+  const load = (position: number, text: string) => books.message("state", {
+    shelf: [{ ...a.shelf, passages: 2 }],
+    current: { ...a.current, passages: 2, position, annotation: { highlight: true, note: text } },
+  });
+  load(0, note);
+  assert.equal(books.click("book-highlight"), null);
+  assert(changes.some(batch => batch.includes("Shorten this note")), "Explain rejected highlight toggles");
+  changes.length = 0;
+  load(1, note);
+  load(0, note);
+  assert(!changes.some(batch => batch.includes("book-note-error")), "No stale warning after switching pages");
+  load(0, note.slice(1));
+  assert.deepEqual(books.click("book-highlight"), { action: "books_annotation",
+    id: a.current.id, revision: a.current.revision, position: 0,
+    expected: { highlight: true, note: note.slice(1) }, value: { highlight: false, note: note.slice(1) } });
+}
+
 // Reverting an oversized edit to the saved text clears its warning without another write.
 {
   const attached = new Set<number>();
