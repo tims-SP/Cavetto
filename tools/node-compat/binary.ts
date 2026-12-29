@@ -1,24 +1,44 @@
 // Spec: docs/specs/node-compat.md
 import {Buffer} from "node:buffer";
 import {ReadableStream} from "web-streams-polyfill";
+import {received} from "./argument-errors.ts";
 
 type Part = string | ArrayBuffer | ArrayBufferView | Blob;
-function view(part: ArrayBuffer | ArrayBufferView): Uint8Array {
-  // A detached backing store is an empty input for the buffer validators.
-  if (part instanceof ArrayBuffer || ArrayBuffer.isView(part)) {
-    if (!part.byteLength) return new Uint8Array();
+const typed = Object.getPrototypeOf(Uint8Array.prototype);
+const lengthOf = Object.getOwnPropertyDescriptor(typed, "byteLength")!.get!;
+const offsetOf = Object.getOwnPropertyDescriptor(typed, "byteOffset")!.get!;
+const bufferOf = Object.getOwnPropertyDescriptor(typed, "buffer")!.get!;
+const bufferSize = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")!.get!;
+const sharedSize = typeof SharedArrayBuffer === "undefined" ? undefined :
+  Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength")!.get!;
+
+function validationBytes(input: ArrayBuffer | ArrayBufferView): Uint8Array {
+  // Only TypedArrays (including Buffers) and raw buffers are valid here.
+  // Intrinsic getters reject DataView and ignore shadowed byte ranges.
+  let buffer: ArrayBufferLike, offset = 0, length: number;
+  try {
+    if (ArrayBuffer.isView(input)) {
+      length = lengthOf.call(input);
+      offset = offsetOf.call(input);
+      buffer = bufferOf.call(input);
+    } else {
+      buffer = input;
+      length = (sharedSize && input instanceof SharedArrayBuffer ? sharedSize : bufferSize).call(input);
+    }
+  } catch {
+    throw Object.assign(new TypeError('The "input" argument must be an instance of ArrayBuffer, Buffer, or TypedArray. Received ' + received(input)),
+      {code:"ERR_INVALID_ARG_TYPE"});
   }
-  if (part instanceof ArrayBuffer) return new Uint8Array(part);
-  if (ArrayBuffer.isView(part)) return new Uint8Array(part.buffer, part.byteOffset, part.byteLength);
-  throw Object.assign(new TypeError("Expected a binary view"), {code: "ERR_INVALID_ARG_TYPE"});
+  // Node treats detached inputs as empty for these two validators.
+  return length ? new Uint8Array(buffer, offset, length) : new Uint8Array();
 }
 
 export function isAscii(input: ArrayBuffer | ArrayBufferView): boolean {
-  return view(input).every(byte => byte < 128);
+  return validationBytes(input).every(byte => byte < 128);
 }
 
 export function isUtf8(input: ArrayBuffer | ArrayBufferView): boolean {
-  const bytes = view(input);
+  const bytes = validationBytes(input);
   try {
     new TextDecoder("utf-8", {fatal: true}).decode(bytes);
     return true;
