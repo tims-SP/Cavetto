@@ -1910,17 +1910,22 @@ impl Workspace {
         })
     }
 
+    // A grant can change during a worker turn. Check both before dispatch
+    // and before applying its reply against the original projection.
+    fn check_input_storage(&mut self, runtime: &mut Runtime) -> Result<(), String> {
+        if self.storage_expired() {
+            self.publish(runtime)?;
+            return Err(provider_storage::DENIED.into());
+        }
+        Ok(())
+    }
+
     pub fn dispatch(&mut self, runtime: &mut Runtime, events: &[HostEvent]) -> Result<(), String> {
         self.dashboard.clear_request();
         let Some(first) = events.first() else {
             return Ok(());
         };
-        if self.storage_expired() {
-            // A new grant must not implicitly approve an input issued against
-            // the old projection or an outstanding offer from an older grant.
-            self.publish(runtime)?;
-            return Err(provider_storage::DENIED.into());
-        }
+        self.check_input_storage(runtime)?;
         let input = self.route_input(events)?;
         let owner = input.owner;
         #[cfg(feature = "devtools")]
@@ -1940,6 +1945,7 @@ impl Workspace {
     }
 
     fn finish_input(&mut self, runtime: &mut Runtime, owner: usize, first: &HostEvent, mut request: Value) -> Result<(), String> {
+        self.check_input_storage(runtime)?;
         if !request.is_null() {
             let editing = matches!(request["action"].as_str(), Some("board_open_edit" | "board_save_edit"));
             if owner == BOARD && (editing || self.board_view.is_some() || request.get("boardCursor").is_some()) {

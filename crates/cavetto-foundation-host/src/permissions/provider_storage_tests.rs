@@ -236,6 +236,60 @@ fn revoking_private_indices_hides_content_and_preserves_home_navigation() -> Res
 }
 
 #[test]
+fn regrant_during_a_media_input_turn_retires_the_reply_even_for_the_same_item(
+) -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("library");
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, dashboard_sources(), home.clone())?;
+    for (role, file, index, rows) in [
+        (BOOKS, "book.txt", "books.json", "shelf"),
+        (VIDEO, "clip.mp4", "videos.json", "playlist"),
+    ] {
+        // Video only records a reference. No decoder is needed to remove it.
+        fs::write(home.join(file), "Private item").unwrap();
+        let name = APPS[role];
+        send(&mut app, &mut runtime, SHELL, json!({"action":name}))?;
+        send(
+            &mut app,
+            &mut runtime,
+            role,
+            json!({"action":format!("{name}_import"),"path":file}),
+        )?;
+        let payload = app.provider_payload(role)?.unwrap();
+        let id = payload[rows][0]["id"].as_str().unwrap();
+        let remove = json!({"action":format!("{name}_remove"),"id":id});
+        let event = gesture(&app, name, remove.clone());
+        let owner = app.apps[&role].subject.clone();
+        let path = app.core.data_dir(&owner)?.join(index);
+        let before = fs::read(&path).unwrap();
+
+        // Deliver a real provider reply across a grant change without an idle poll.
+        assert!(!app.storage_expired());
+        let input = app.route_input(std::slice::from_ref(&event))?;
+        runtime.dispatch(input.target, &input.local)?;
+        revoke(&app, role)?;
+        app.core.gateway(&owner)?.grant(
+            owner.generation(),
+            "storage.app",
+            serde_json::from_value(json!({"kind":"session"})).unwrap(),
+        )?;
+        let reply = runtime.message(input.target, &json!({"type":"drain"}))?;
+        assert_eq!(reply, remove);
+        assert_eq!(
+            app.finish_input(&mut runtime, role, &event, reply).unwrap_err(),
+            provider_storage::DENIED
+        );
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert!(!app.storage_expired());
+        send(&mut app, &mut runtime, role, remove)?;
+        assert_eq!(app.provider_payload(role)?.unwrap()[rows], json!([]));
+    }
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
 fn books_regrant_reloads_the_changed_index_and_rejects_the_old_book() -> Result<(), String> {
     books_changed_index_after_regrant(RegrantOrder::PollEachChange)
 }
