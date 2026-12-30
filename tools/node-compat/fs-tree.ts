@@ -243,7 +243,7 @@ function normalizeGlob(patterns: string | string[],opt: Glob={},name: (p: unknow
     throw invalidType("patterns","string",patterns);
   }
   const include=(Array.isArray(patterns)?stringPatterns(patterns,"patterns"):[patterns])
-    .map(expr=>compile(expr.replace(/^\.\//,"") || expr));
+    .map(compile);
   return {cwd,include,ignore,exclude,withFileTypes,followSymlinks};
 }
 
@@ -331,16 +331,18 @@ function *glob(io: IO,options: ReturnType<typeof normalizeGlob>,entryFrom: Entry
   const starts = new Map<string, GlobBranch[]>();
   for (const rule of include) {
     branches: for (const parts of rule.set) {
-      let up = 0;
-      while (parts[up] === "..") ++up;
-      const prefix = parts[0] === "" ? "/" : parts.slice(0, up).join("/");
-      const first = parts[0] === "" || parts[0] === "." ? 1 : up;
-      // Node queues the first parent as "../". Further parents are joined
-      // onto that spelling. Only the provider receives an absolute path.
-      if (up && typeof exclude === "function") {
-        let queued = "../";
-        for (let level = 1; level <= up; ++level) {
-          if (level > 1) queued = path.join(queued, "..");
+      const base = parts[0] === "" ? "/" : parts[0] === "." ? "." : undefined;
+      const offset = base ? 1 : 0;
+      let first = offset;
+      while (parts[first] === "..") ++first;
+      const prefix = base === "/" ? "/" : parts.slice(offset, first).join("/");
+      // The first queued spelling is observable. "./file" visits "." even
+      // when a sibling pattern starts directly at "file". A leading parent
+      // uses "../", while subsequent parents are joined to the prior path.
+      if (first && typeof exclude === "function") {
+        let queued: string = base ?? "../";
+        for (let level = 0; level < first; ++level) {
+          if (level) queued = path.join(queued, "..");
           if (!withFileTypes) {
             if (exclude(queued)) continue branches;
             continue;
@@ -366,12 +368,11 @@ function *glob(io: IO,options: ReturnType<typeof normalizeGlob>,entryFrom: Entry
     const {prefix, ancestors, rules, root: starting} = todo.pop()!;
     const dir=path.resolve(cwd,prefix);
     if (ignore.some(rule=>rule.match(dir)||rule.match(dir+"/"))) continue;
-    if (starting && (rules.some(matchesDirectory) || (prefix === "/" && typeof exclude === "function"))) {
+    if (starting && rules.some(matchesDirectory)) {
       const stat = yield {read: globProbe(() => io.stat(dir))};
       if (!stat || Array.isArray(stat) || (!stat.isDirectory() && !stat.isSymbolicLink())) continue;
       const root = withFileTypes ? entryFrom(stat, path.dirname(dir), path.basename(dir)) : prefix || ".";
-      if (prefix === "/" && typeof exclude === "function" && exclude(root)) continue;
-      if (rules.some(matchesDirectory)) yield {match: root};
+      yield {match: root};
     }
     let branch=ancestors;
     if (followSymlinks) {
