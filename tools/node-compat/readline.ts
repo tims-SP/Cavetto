@@ -8,7 +8,7 @@ export {clearLine, clearScreenDown, cursorTo, moveCursor} from "./cursor.ts";
 import {EventEmitter} from "node:events";
 import {StringDecoder} from "node:string_decoder";
 import {abortError, onLine} from "./event-iterator.ts";
-import {addAbortListener} from "./event-abort-listener.ts";
+import {addAbortListener, watchAbort} from "./event-abort-listener.ts";
 import {columns, displayPosition} from "./readline-display.ts";
 
 type CompleterResult = [string[], string];
@@ -59,13 +59,24 @@ function validateEditingOptions(setup: {completer?: unknown; tabSize?: unknown})
   }
 }
 
+// A stream or signal may throw from a remover. Finish the other releases
+// and close notification while preserving the first failure.
+function releaseAll(actions: (() => void)[], failure?: {error: unknown}) {
+  for (const action of actions) {
+    try { action(); }
+    catch (error) { failure ??= {error}; }
+  }
+  if (failure) throw failure.error;
+}
+
 class LineReader extends EventEmitter {
   readonly input: NodeJS.ReadableStream;
   readonly output: NodeJS.WritableStream | undefined;
   readonly terminal: boolean;
   readonly #decoder = new StringDecoder("utf8");
   readonly #dumb: boolean;
-  #closeListener: ReturnType<typeof addAbortListener> | undefined;
+  readonly #releases: (() => void)[] = [];
+  #closing = false;
   readonly crlfDelay: number;
   #crAt = -Infinity;
   #prompt: string;
@@ -135,24 +146,51 @@ class LineReader extends EventEmitter {
     } else {
       this.escapeCodeTimeout = setup.escapeCodeTimeout;
     }
-    this.input.on("error", this.#fail);
-    this.input.on("end", this.#end);
-    if (this.terminal) {
-      this.#setRawMode(true);
-      emitKeypressEvents(this.input, this);
-      this.input.on("keypress", this.#keypress);
-    } else {
-      this.input.on("data", this.#data);
+    const listen = <T extends unknown[]>(target: NodeJS.EventEmitter, event: string, fn: (...args: T) => void) => {
+      // An overridden on() can install its listener and then throw.
+      this.#releases.push(() => target.removeListener(event, fn));
+      target.on(event, fn);
+    };
+    let rollback = false;
+    let undoKeys: (() => void) | undefined;
+    try {
+      listen(this.input, "error", this.#fail);
+      listen(this.input, "end", this.#end);
+      if (this.terminal) {
+        const tty = this.input as NodeJS.ReadableStream & {isRaw?: boolean; setRawMode?: (mode: boolean) => void};
+        const setRaw = tty.setRawMode?.bind(tty);
+        if (setRaw) {
+          const wasRaw = !!tty.isRaw;
+          this.#releases.push(() => setRaw(rollback && wasRaw));
+          setRaw(true);
+        }
+        undoKeys = installKeypress(this.input, this);
+        listen(this.input, "keypress", this.#keypress);
+        // Web REPL also accepts a minimal writer with no event interface.
+        if (typeof this.output?.on === "function" && typeof this.output.removeListener === "function") {
+          listen(this.output, "resize", this.#resize);
+        }
+      } else {
+        listen(this.input, "data", this.#data);
+      }
+      if (signal?.aborted) process.nextTick(this.#onClose);
+      else if (signal) {
+        const remove = watchAbort(signal, this.#onClose);
+        if (this.closed) { remove(); return; }
+        this.#releases.push(remove);
+        if (signal.aborted) process.nextTick(this.#onClose);
+      }
+      if (!this.closed) this.input.resume();
+    } catch (error) {
+      rollback = true;
+      this.closed = true;
+      const releases = this.#releases.splice(0).reverse();
+      if (undoKeys) releases.push(undoKeys);
+      releaseAll(releases, {error});
     }
-    if (signal?.aborted) process.nextTick(this.#onClose);
-    else if (signal) this.#closeListener = addAbortListener(signal, this.#onClose);
-    this.input.resume();
   }
 
-  #setRawMode = (mode: boolean) => {
-    const input = this.input as NodeJS.ReadableStream & {setRawMode?: (mode: boolean) => void};
-    input.setRawMode?.(mode);
-  };
+  #resize = () => { if (!this.closed) this.#refreshLine(); };
 
   #moveVertical(down: boolean) {
     const line = this.line;
@@ -497,19 +535,15 @@ class LineReader extends EventEmitter {
   protected endInput() { if (!this.line) this.#interrupt("D"); }
   #onClose = () => this.close();
   close() {
-    if (this.closed) return;
-    this.pause();
+    if (this.closed || this.#closing) return;
+    this.#closing = true;
+    let failure: {error: unknown} | undefined;
+    try { this.pause(); }
+    catch (error) { failure = {error}; }
     this.closed = true;
-    this.input.removeListener("error", this.#fail);
-    this.input.removeListener("end", this.#end);
-    this.input.removeListener("data", this.#data);
-    if (this.terminal) {
-      this.input.removeListener("keypress", this.#keypress);
-      this.#setRawMode(false);
-    }
-    this.#closeListener?.[Symbol.dispose]();
-    this.#closeListener = undefined;
-    this.emit("close");
+    const releases = this.#releases.splice(0).reverse();
+    releases.push(() => this.emit("close"));
+    releaseAll(releases, failure);
   }
   [Symbol.dispose]() { this.close(); }
   setPrompt(prompt: string) { this.#prompt = prompt; }
@@ -691,9 +725,13 @@ const escapeKeys: Record<string,string> = {
   "[7$":"home","[7^":"home","[8$":"end","[8^":"end",
   "[200~":"paste-start","[201~":"paste-end",
 };
-export function emitKeypressEvents(stream: NodeJS.ReadableStream, options?: {escapeCodeTimeout?: number; isCompletionEnabled?: boolean}) {
+type KeypressOptions = {escapeCodeTimeout?: number; isCompletionEnabled?: boolean};
+export function emitKeypressEvents(stream: NodeJS.ReadableStream, options?: KeypressOptions) {
+  installKeypress(stream, options);
+}
+
+function installKeypress(stream: NodeJS.ReadableStream, options?: KeypressOptions) {
   if (listening.has(stream)) return;
-  listening.add(stream);
   const decoder = new StringDecoder("utf8");
   let pending = "";
   let timeout: NodeJS.Timeout | undefined;
@@ -779,6 +817,26 @@ export function emitKeypressEvents(stream: NodeJS.ReadableStream, options?: {esc
     stream.removeListener("newListener",attach);
     stream.on("data",read);
   }
-  if (stream.listenerCount("keypress")) attach("keypress");
-  else stream.on("newListener",attach);
+  function undo(failure?: {error: unknown}) {
+    listening.delete(stream);
+    pending = "";
+    releaseAll([
+      () => clearTimeout(timeout),
+      () => stream.removeListener("data", read),
+      () => stream.removeListener("newListener", attach),
+    ], failure);
+  }
+  listening.add(stream);
+  try {
+    if (stream.listenerCount("keypress")) attach("keypress");
+    else stream.on("newListener", attach);
+  } catch (error) {
+    undo({error});
+  }
+  // Only a constructor that installed this decoder may roll it back. A
+  // concurrent keypress consumer keeps using the decoder after a failure.
+  return () => {
+    options = undefined;
+    if (!stream.listenerCount("keypress")) undo();
+  };
 }
