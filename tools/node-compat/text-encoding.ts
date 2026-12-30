@@ -42,7 +42,8 @@ export class TextEncoder {
       const message = typeof text !== "string"
         ? 'The "src" argument must be of type string'
         : 'The "dest" argument must be an instance of Uint8Array';
-      throw Object.assign(new TypeError(message), {code: "ERR_INVALID_ARG_TYPE"});
+      const value = typeof text !== "string" ? text : destination;
+      throw Object.assign(new TypeError(message + ". Received " + received(value)), {code: "ERR_INVALID_ARG_TYPE"});
     }
     return this.#codec.encodeInto(text,destination);
   }
@@ -129,6 +130,8 @@ export class TextDecoder {
   #prefix: Utf8Prefix | undefined;
   #bomSeen = false;
   readonly #ignoreBOM: boolean;
+  readonly #fatal: boolean;
+  readonly #decodeIgnoreBOM: boolean;
   readonly #codec: globalThis.TextDecoder;
   constructor(label = "utf-8", options: TextDecoderOptions | null = {}) {
     const settings: TextDecoderOptions = optionsObject(options);
@@ -136,14 +139,17 @@ export class TextDecoder {
     // Keep the codec responsible for buffering. Only UTF-8 needs Node's
     // BOM handling, which can reset independently of a pending character.
     if (normalizeEncoding(name) === "utf-8") {
-      const {fatal, ignoreBOM} = settings;
-      this.#ignoreBOM = !!ignoreBOM;
-      this.#codec = new Decoder(name, {fatal: !!fatal, ignoreBOM: true});
+      this.#fatal = !!settings.fatal;
+      this.#ignoreBOM = !!settings.ignoreBOM;
+      this.#decodeIgnoreBOM = !!settings.ignoreBOM;
+      this.#codec = new Decoder(name, {fatal: !!settings.fatal, ignoreBOM: true});
       return;
     }
     try {
       this.#codec = new Decoder(name,settings);
+      this.#fatal = this.#codec.fatal;
       this.#ignoreBOM = this.#codec.ignoreBOM;
+      this.#decodeIgnoreBOM = this.#ignoreBOM;
     } catch (error) {
       if (!(error instanceof RangeError)) throw error;
       throw Object.assign(new RangeError('The "'+name+'" encoding is not supported'), {code:"ERR_ENCODING_NOT_SUPPORTED"});
@@ -154,7 +160,7 @@ export class TextDecoder {
     return value.#codec;
   }
   get encoding() { return TextDecoder.#get(this).encoding; }
-  get fatal() { return TextDecoder.#get(this).fatal; }
+  get fatal() { TextDecoder.#get(this); return this.#fatal; }
   get ignoreBOM() { TextDecoder.#get(this); return this.#ignoreBOM; }
   get [Symbol.toStringTag]() { return "TextDecoder"; }
   decode(input?: AllowSharedBufferSource, options: TextDecodeOptions | null = {}) {
@@ -167,7 +173,7 @@ export class TextDecoder {
     const utf8 = codec.encoding === "utf-8";
     const pending = this.#prefix;
     const exposed = windows || (utf8 && (stream || !!pending));
-    const initial = utf8 && !this.#ignoreBOM && !this.#bomSeen;
+    const initial = utf8 && !this.#decodeIgnoreBOM && !this.#bomSeen;
     // A final call resets BOM recognition even if input validation throws.
     if (!stream) this.#bomSeen = false;
     let bytes: Uint8Array | undefined;
@@ -196,7 +202,8 @@ export class TextDecoder {
     }
   }
   [custom](depth: number, options: {showHidden?: boolean}) {
-    const {encoding, fatal} = TextDecoder.#get(this);
+    const {encoding} = TextDecoder.#get(this);
+    const fatal = this.#fatal;
     const ignoreBOM = this.#ignoreBOM;
     if (depth < 0) return "[TextDecoder]";
     const entries = ["encoding: '"+encoding+"'","fatal: "+fatal,"ignoreBOM: "+ignoreBOM];
