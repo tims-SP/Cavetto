@@ -85,7 +85,7 @@ impl Callbacks {
             let start = std::time::Instant::now();
             stmt.raw_query().next()?;
             drop(stmt);
-            let duration = start.elapsed().as_secs_f64() * 1000.0;
+            let duration = start.elapsed().as_nanos() as f64;
             // Never substitute the entire batch for missing statement text.
             if let Some(text) = expanded {
                 self.invoke(json!(["profile", 0, 0, [text, duration]]))?;

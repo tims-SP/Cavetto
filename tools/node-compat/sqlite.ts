@@ -507,7 +507,7 @@ export class DatabaseSync {
             typeof sql !== "string" || typeof duration !== "number") {
           throw invalid("Unknown SQLite callback", "ERR_INVALID_STATE");
         }
-        if (queries.hasSubscribers) queries.publish({database:this, sql, duration});
+        if (queries.hasSubscribers) queries.publish({__proto__:null, sql, database:this, duration});
         return null;
       }
       if (phase === "filter") {
@@ -695,7 +695,10 @@ export class DatabaseSync {
       const expanded = trace ? this.#call("sqlite.expanded",args) : undefined;
       const start = trace ? performance.now() : 0;
       const result = this.#call("sqlite." + method, args);
-      if (trace) queries.publish({database:this, sql:expanded ?? source, duration:performance.now()-start});
+      if (trace) {
+        const duration = Math.round((performance.now() - start) * 1e6);
+        queries.publish({__proto__:null, sql:expanded ?? source, database:this, duration});
+      }
       return result;
     }, {...this.#options, ...options}, () => this.#id === id, live => this.#access(live), id, this.#cursors);
   }
