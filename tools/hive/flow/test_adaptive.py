@@ -137,6 +137,16 @@ class DynamicTests(unittest.TestCase):
             with p.transaction() as c:
                 self.assertEqual(c.execute("SELECT count(*) FROM flow_probe").fetchone()[0], 1)
 
+    def test_local_ceiling_remains_visible_while_provider_recovers(self):
+        p = self.flow('constrained', remote=False)
+        self.feed.available = (1024 + 96) << 20
+        with patch.object(self.window, 'status', return_value={'until':time.time()+60}):
+            self.assertEqual(self.claim(p), 1)
+            self.feed.value = (.1, 1024 << 20)
+            self.assertEqual(self.claim(p), 0)
+        self.assertEqual(self.control.applied, 1)
+        self.assertEqual(self.control.vote[1], 'pressure_memory')
+
     def test_steady_build_load_allows_incremental_model_recovery(self):
         p = self.flow('compile')
         self.feed.process_room = 1

@@ -276,6 +276,7 @@ def main(args=None):
             for t in rows:
                 print(t['label'],t['batch'],t['revision'][:10],t['title'],','.join(t['keys']),
                       '→',t['follow'] or ','.join(t['blocked']) or '—')
+                if t['label']=='等待调度':print('  ',t['summary'])
         return 0
     if a.action=='frontier':
         from frontier import frontier, local_batches

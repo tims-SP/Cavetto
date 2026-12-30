@@ -178,6 +178,10 @@ class Admission:
             if reason == 'pressure':
                 constrained = self.ceiling == 0 or self.ceiling < self.applied
                 cause = 'pressure_' + (self.resource if constrained else 'cpu')
+            elif self.target == self.ceiling < LIMIT:
+                # Repeated samples can hold an already reduced ceiling while
+                # the provider is paused. It still binds local work.
+                cause = 'pressure_' + self.resource
             self.vote = self.observed_at, cause
             self.started = True
             c.execute("DELETE FROM flow_capacity WHERE expires<=? OR expires>?", (now, now + TTL))

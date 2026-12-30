@@ -141,6 +141,10 @@ class PendingDecisions(TestCase):
             self.registry.load(self.review.name)
 
     def test_unstarted_pair_is_historical_only_after_a_revision_change(self):
+        dispatch=self.report(self.field.revision)['dispatch']
+        self.assertEqual(dispatch['unstarted'],1)
+        self.assertFalse(dispatch['no_pending'])
+        self.assertTrue(self.report('c'*40)['dispatch']['idle'])
         current, = self.pending(self.field.revision)
         self.assertEqual(current['stage'], 'pending')
         self.assertTrue(current['current'])

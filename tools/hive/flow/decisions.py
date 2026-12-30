@@ -47,6 +47,7 @@ def admission_waits(data,group):
 
 
 def inbox(data):
+    import admission_log
     result=[]
     groups={g['name']:g for g in data['groups']}
     head=data['revision']
@@ -65,7 +66,6 @@ def inbox(data):
             blocked=downstream,current=revision==head,follow=follow)
         result.append(row)
     if data.get('ordinary'):
-        import admission_log
         from collections import Counter
         reasons=Counter(admission_log.current_wait(n,data.get('now')) for n in data['ordinary'])
         details=[f'{reasons[r]} 项{text}' for r,text in ADMISSION_ACTIONS.items() if reasons[r]]
@@ -138,11 +138,12 @@ def inbox(data):
                '可能正在准备。先核对前台进度和启动日志。接续时保留原范围和工作树。',
                source=dict(name=name,revision=plan['revision']),keys=[plan['field'],*plan['topics']],
                label='旧版提案' if prior else '待启动')
-    declared=data.get('declarations',{})
+    declared=admission_log.upstream_revisions(data)
+    listed=set(groups).union(data.get('unstarted_development',{}),data.get('unstarted_proposals',{}))
     for source,children in waiting.items():
-        if source not in groups:
+        if source not in listed:
             revision=declared.get(source)
-            if revision and all(declared.get(child)==revision for child in children):
+            if revision:
                 prior=revision!=head
                 record('history' if prior else 'pending',
                        '旧版未启动的声明' if prior else '已登记，等待上游启动',

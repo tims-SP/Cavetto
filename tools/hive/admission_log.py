@@ -152,6 +152,18 @@ def selected(data, group):
     return group.get('revision') == data.get('revision') or bool(data.get('selected_run'))
 
 
+def upstream_revisions(data):
+    """A waiting pair needs both declarations before it can count for a revision."""
+    from collections import defaultdict
+    declared = data.get('declarations', {})
+    downstream = defaultdict(set)
+    for child, needs in data.get('barriers', {}).items():
+        for source in needs:
+            downstream[source].add(child)
+    return {source: declared[source] for source, children in downstream.items()
+            if declared.get(source) and all(declared.get(child) == declared[source] for child in children)}
+
+
 def summary(data):
     """Count only the selected queue. Missing telemetry never means idle."""
     from collections import Counter
@@ -175,9 +187,11 @@ def summary(data):
                         pressure[vote] += 1
             else:
                 unknown += 1
-    unstarted = sum(selected(data, plan)
-                    for key in ('unstarted_development', 'unstarted_proposals')
-                    for plan in data.get(key, {}).values())
+    plans = {name for key in ('unstarted_development', 'unstarted_proposals')
+             for name, plan in data.get(key, {}).items() if selected(data, plan)}
+    plans.update(name for name, revision in upstream_revisions(data).items()
+                 if revision == data.get('revision') or name == data.get('selected_run'))
+    unstarted = len(plans.difference(g['name'] for g in data['groups']))
     no_pending = not (waits or unknown or unstarted)
     return dict(waits=dict(waits), pressure=dict(pressure), unobserved=unknown, unstarted=unstarted,
                 no_pending=no_pending, idle=no_pending and data.get('active') == 0)
