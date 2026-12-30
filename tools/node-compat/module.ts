@@ -73,6 +73,19 @@ const cache:Record<string,Module> = Object.create(null);
 // Two callers in one directory may have different module.paths. Share
 // loaded modules by filename, but keep request shortcuts local to the caller.
 const aliases = new WeakMap<Module, Map<string, string>>();
+const firstParents = new WeakMap<Module, Module | null | undefined>();
+
+function requireStackOf(parent: Module | undefined) {
+  const stack: string[] = [];
+  const seen = new Set<Module>();
+  // module.parent is writable, so even a cycle must produce a finite error.
+  while (parent && !seen.has(parent)) {
+    seen.add(parent);
+    stack.push(parent.filename || parent.id);
+    parent = firstParents.get(parent) ?? undefined;
+  }
+  return stack;
+}
 
 // Synthetic filenames support ordinary path lookup only. For the two
 // filename-less Node entry points the working directory can supply a
@@ -111,8 +124,9 @@ function resolveRequest(id:string,file:string,onlyResolve:boolean,options?:unkno
       if(!target){
         if(!onlyResolve && request.startsWith("node:"))throw Object.assign(new Error("No such built-in module: "+request),{code:"ERR_UNKNOWN_BUILTIN_MODULE"});
         let message="Cannot find module '"+request+"'";
-        if(!isMain)message+=("\nRequire stack:\n- "+file);
-        throw Object.assign(new Error(message),{code:"MODULE_NOT_FOUND",requireStack:isMain?[]:[file]});
+        const requireStack = requireStackOf(parent);
+        if (requireStack.length) message += "\nRequire stack:\n- " + requireStack.join("\n- ");
+        throw Object.assign(new Error(message), {code: "MODULE_NOT_FOUND", requireStack});
       }
       format=mainEntry(target)?.format;
       url=pathToFileURL(target).href;
@@ -401,14 +415,14 @@ export class Module {
   loaded = false;
   declare paths?:string[];
   readonly children: Module[] = [];
-  #parent: Module | null | undefined;
   constructor(id = "", parent?: Module | null) {
     this.id = id;
     this.path = posix.dirname(id);
-    this.#parent = parent;
+    firstParents.set(this, parent);
     parent?.children.push(this);
   }
-  get parent() {return this.#parent;}
+  get parent() { return firstParents.get(this); }
+  set parent(parent: Module | null | undefined) { firstParents.set(this, parent); }
   require(id:string) {return requireFrom(this,this.filename??"/index.js",id);}
   load(filename:string) {
     if(typeof filename!=="string")throw invalidType("path","string",filename);
