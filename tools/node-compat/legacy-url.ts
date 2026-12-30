@@ -99,11 +99,6 @@ export function installLegacyUrl(mod: UrlModule, querystring: QueryString) {
       if (host && /^\u00ad+$/.test(host)) throw invalidUrl(url);
     }
     const result = original.call(this, normalized, false, slashesDenoteHost);
-    if (result.hostname && !result.pathname && (result.protocol === "ws:" || result.protocol === "wss:")) {
-      result.pathname = "/";
-      result.path = "/" + (result.search ?? "");
-      result.href = result.format();
-    }
     if (parseQueryString) result.query = querystring.parse(result.search?.slice(1) ?? "");
     return result;
   };

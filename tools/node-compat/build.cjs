@@ -49,6 +49,15 @@ function makeBoot(web) {
   return {
     name: "shared-pure-modules",
     setup(build) {
+      // Match Node's slashed protocols in the pinned URL parser and resolver.
+      const urlModule=fs.realpathSync(path.join(here,"node_modules",pure.url));
+      build.onLoad({filter:/url[.]js$/},args=>{
+        if(fs.realpathSync(args.path)!==urlModule)return;
+        const contents=fs.readFileSync(urlModule,"utf8");
+        const marker="slashedProtocol = {\n    http: true,";
+        if(contents.split(marker).length!==2) throw Error("Unexpected url slashedProtocol table");
+        return {contents:contents.replace(marker,"slashedProtocol = {\n    ws: true,\n    wss: true,\n    'ws:': true,\n    'wss:': true,\n    http: true,"),loader:"js"};
+      });
       // The pinned util fallback enumerates properties after user code starts.
       const utilModule=fs.realpathSync(path.join(here,"node_modules",pure.util));
       build.onLoad({filter:/util[.]js$/},args=>{
