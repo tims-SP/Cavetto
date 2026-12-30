@@ -1,13 +1,13 @@
 // Native acceleration is a provider change, not a second Node API. Web keeps
 // the same portable codec. Stateful streams still use browserify-zlib.
 const portable=require('./zlib.cjs'),{taskSync,taskAsync}=require('./bridge.cjs'),{Buffer}=require('buffer');
-const {numeric,dictionary,codecBytes,validateCodecCallback,outputError}=require('./codec-options.ts');
+const {numeric,dictionary,codecBytes,codecOutputLimit,validateCodecCallback,outputError}=require('./codec-options.ts');
 const out={...portable};
 function opts(o,highest=9){
- const level=o?.level??-1,max=o?.maxOutputLength??8*1024*1024;
- if(typeof level!=='number'||typeof max!=='number')throw Object.assign(TypeError('invalid compression options'),{code:'ERR_INVALID_ARG_TYPE'});
- if(!Number.isInteger(level)||level<-1||level>highest||!Number.isSafeInteger(max)||max<1)throw Object.assign(RangeError('compression options out of range'),{code:'ERR_OUT_OF_RANGE'});
- return [level,Math.min(max,8*1024*1024)];
+ const level=o?.level??-1;
+ if(typeof level!=='number')throw Object.assign(TypeError('invalid compression options'),{code:'ERR_INVALID_ARG_TYPE'});
+ if(!Number.isInteger(level)||level<-1||level>highest)throw Object.assign(RangeError('compression options out of range'),{code:'ERR_OUT_OF_RANGE'});
+ return [level,codecOutputLimit(o?.maxOutputLength)];
 }
 function supported(o){return o===undefined||o===null||(typeof o==='object'&&Object.keys(o).every(k=>k==='level'||k==='maxOutputLength'))}
 const buffer=v=>Buffer.from(v.buffer,v.byteOffset,v.byteLength);

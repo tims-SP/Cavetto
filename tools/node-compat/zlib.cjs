@@ -2,7 +2,7 @@
 const zlib=require('browserify-zlib');
 const crc=require('pako/lib/zlib/crc32');
 const {Buffer}=require('buffer');
-const {deflateOptions,numeric,codecBytes,validateCodecCallback,outputError}=require('./codec-options.ts');
+const {deflateOptions,numeric,codecBytes,codecOutputLimit,validateCodecCallback,outputError}=require('./codec-options.ts');
 function crc32(data,value=0){
  if(typeof data==='string')data=Buffer.from(data);
  if(!ArrayBuffer.isView(data))throw Object.assign(TypeError('invalid CRC32 data'),{code:'ERR_INVALID_ARG_TYPE'});
@@ -15,9 +15,8 @@ const exportsWithBudgets={...zlib,crc32};
 function oneShot(method,o){
  if(o===undefined||o===null)o={};
  if(typeof o!=='object')throw Object.assign(TypeError('compression options'),{code:'ERR_INVALID_ARG_TYPE'});
- const max=o.maxOutputLength??8*1024*1024;
- if(!Number.isSafeInteger(max)||max<1)throw Object.assign(RangeError('invalid output budget'),{code:'ERR_OUT_OF_RANGE'});
- const options={...o,maxOutputLength:Math.min(max,8*1024*1024)};
+ const {maxOutputLength,...options}=o;
+ options.maxOutputLength=codecOutputLimit(maxOutputLength);
  return method==='deflate'||method==='deflateRaw'?deflateOptions(options):options;
 }
 for(const k of ['gzip','gunzip','deflate','inflate','deflateRaw','inflateRaw','unzip']){

@@ -3,6 +3,8 @@ import {Buffer} from "node:buffer";
 import {received} from "./argument-errors";
 import {rawBytes} from "./buffer-read.ts";
 
+const operationLimit = 8 * 1024 * 1024;
+
 export function numeric(name: string, value: unknown, min: number, max: number, option = true) {
   const path = option ? "options." + name : name;
   const kind = option ? "property" : "argument";
@@ -19,6 +21,14 @@ export function numeric(name: string, value: unknown, min: number, max: number, 
   return value;
 }
 
+export function codecOutputLimit(value: unknown) {
+  if (value === undefined || Number.isNaN(value)) return operationLimit;
+  const max = numeric("maxOutputLength", value, 1, Number.MAX_SAFE_INTEGER);
+  // Node compares whole bytes against the supplied number. Both providers
+  // require an integer budget and must stay within the per-operation cap.
+  return Math.min(Math.floor(max), operationLimit);
+}
+
 function viewBuffer(value: ArrayBufferView) {
   const bytes = rawBytes(value);
   return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -26,16 +36,15 @@ function viewBuffer(value: ArrayBufferView) {
 
 export function codecBytes(value: unknown) {
   const sizeError = () => Object.assign(RangeError("codec input budget"), {code: "EFBIG"});
-  const limit = 8 * 1024 * 1024;
   if (typeof value === "string") {
-    if (Buffer.byteLength(value) > limit) throw sizeError();
+    if (Buffer.byteLength(value) > operationLimit) throw sizeError();
     return Buffer.from(value);
   }
   if (!ArrayBuffer.isView(value) && !(value instanceof ArrayBuffer)) {
     throw Object.assign(TypeError("invalid compression input"), {code: "ERR_INVALID_ARG_TYPE"});
   }
   const bytes = ArrayBuffer.isView(value) ? viewBuffer(value) : Buffer.from(value);
-  if (bytes.length > limit) throw sizeError();
+  if (bytes.length > operationLimit) throw sizeError();
   return bytes;
 }
 
