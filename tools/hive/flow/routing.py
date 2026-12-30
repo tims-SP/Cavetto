@@ -2,6 +2,14 @@
 from tree_paths import has_workspace
 from ledger import snapshot
 
+def overlaps_cases(cases,occupied=()):
+    """Check whole-file aliases in both directions, allowing distinct regions."""
+    from source_regions import parent
+    chosen=set(cases)
+    return (not chosen.isdisjoint(occupied)
+            or any(parent(key) in occupied or (parent(key)!=key and parent(key) in chosen) for key in chosen)
+            or any(parent(key) in chosen for key in occupied))
+
 class DevelopmentFeed:
     """Follow a finite list while the named development station has work."""
     after=None
@@ -20,6 +28,7 @@ class DevelopmentFeed:
                 raise Halt('use one fresh NAME=CASE[,CASE] per source-only follow-up')
             if sep:
                 self.inline[name]=tuple(dict.fromkeys(label(key) for key in selection.split(',')))
+                if overlaps_cases(self.inline[name]):raise Halt('conflicting development scope: '+name)
             followers[name]=None
         self.follow=tuple(followers)
         if not initial or not self.follow or any(len(label(name))>54 for name in self.follow):
@@ -61,8 +70,7 @@ class DevelopmentFeed:
                     self.bound[name]=plan
                     if (plan.mode!='develop' or not plan.source_only or plan.after
                             or (plan.revision,plan.base)!=self.version
-                            or not self.topics.issuperset(plan.topics) or self.overlaps(plan)
-                            or reserved.intersection(plan.cases)):
+                            or not self.topics.issuperset(plan.topics) or self.overlaps(plan,reserved)):
                         raise Halt('invalid source-only development follow-up')
                     reserved.update(plan.cases)
         if self.topics==self.whole:raise Halt('--follow-develop needs a case-limited starting batch')
@@ -73,7 +81,7 @@ class DevelopmentFeed:
         from contextlib import ExitStack
         from time import time
         from capacity import current
-        from development import plan,regions,snapshot as check_revision
+        from development import plan,snapshot as check_revision
         from frontier import declarations
         from graph import Halt
         from station import I,scoped
@@ -88,7 +96,6 @@ class DevelopmentFeed:
                 locks.enter_context(exclusive('definition-'+name))
                 if has_workspace(I,name):raise Halt('choose a fresh batch name')
             for child in children:scoped(child)
-            check_revision(revision)
             with registry.pool.transaction() as c:
                 # A pause or another controller can win while scopes are being
                 # resolved. Include reserved and paused owners, not just jobs.
@@ -97,28 +104,29 @@ class DevelopmentFeed:
                 for name,seed in self.bound.items():
                     if registry.registered(c,name).record()!=seed.record():
                         raise Halt('development definition changed')
-                    if runs and c.execute("SELECT 1 FROM flow_run WHERE name=? AND state!='open'",(name,)).fetchone():
+                    # A paused successor retains its scope. The pending feed
+                    # will attach it only if the operator resumes it.
+                    if name in self.initial and runs and c.execute(
+                            "SELECT 1 FROM flow_run WHERE name=? AND state!='open'",(name,)).fetchone():
                         raise Halt('inactive development batch')
                 whole,occupied=set(),set()
                 for owner in declarations(c,revision,base,'develop'):
                     if owner.cases:occupied.update(owner.cases)
                     else:whole.update(owner.topics)
                 for child in children:
-                    # A whole file and any of its regions conflict. Distinct
-                    # regions of a large file retain their separate owners.
                     chosen=set(child.cases)
                     if (child.mode!='develop' or not child.source_only or child.after or not chosen
                             or (child.revision,child.base)!=self.version or not self.topics.issuperset(child.topics)
-                            or whole.intersection(child.topics)
-                            or chosen.intersection(occupied)
-                            or any(regions.parent(key) in occupied for key in chosen)
-                            or any(regions.parent(key) in chosen for key in occupied)):
+                            or whole.intersection(child.topics) or overlaps_cases(chosen,occupied)):
                         raise Halt('conflicting development scope: '+child.name)
                     if not registry.insert(c,child):raise Halt('batch already registered')
                     occupied.update(chosen)
+                # Waiting for the writer may have spanned a checkout change.
+                check_revision(revision)
 
-    def overlaps(self,plan):
-        return (self.cases.intersection(plan.cases) or self.whole.intersection(plan.topics)
+    def overlaps(self,plan,reserved=None):
+        return (overlaps_cases(plan.cases,self.cases if reserved is None else reserved)
+                or self.whole.intersection(plan.topics)
                 or (not plan.cases and self.topics.intersection(plan.topics)))
 
     def stamp(self,registry,names,blocked):

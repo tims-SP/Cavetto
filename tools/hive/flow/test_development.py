@@ -266,10 +266,59 @@ class ImplementationTests(TestCase):
             feed.reserve_sources(registry)
         self.assertEqual(registry.pending(source_only=True), ['first', 'peer'])
 
+    def test_paused_successor_keeps_its_scope_while_a_sibling_attaches(self):
+        from graph import Flow
+        from routing import DevelopmentFeed
+        (self.repo / 'app/held.ts').write_text('const held = 1;\n')
+        self.git('add', 'app/held.ts')
+        self.git('commit', '-qm', 'third scope')
+        self.rev = self.git('rev-parse', 'HEAD')
+        registry = self.draft_registry()
+        self.groups.append(('A', 'held', '保留项', ('app/held.ts',)))
+        held = dev.plan('paused', self.rev, ['A'], source_only=True, cases=['held'])
+        registry.put(held)
+        pool = Flow(registry.db, held.name, held.revision, held.base, {})
+        pool.pause()
+        collision = DevelopmentFeed(registry, ['first'], ['paused', 'other=held'], source_only=True)
+        with self.assertRaisesRegex(Halt, 'conflicting development scope'):
+            collision.reserve_sources(registry)
+        feed = DevelopmentFeed(registry, ['first'], ['paused', 'next=current'], source_only=True)
+        feed.reserve_sources(registry)
+        names = ['first']
+        self.assertEqual(registry.pending(source_only=True), ['first', 'next'])
+        feed.stamp(registry, names, {})
+        self.assertEqual(feed.run(registry, names, {}, discover=False, local_only=False)[0], ('next',))
+        pool.resume()
+        names.append('next')
+        feed.stamp(registry, names, {})
+        self.assertEqual(feed.run(registry, names, {}, discover=False, local_only=False)[0], ('paused',))
+
+    def test_source_regions_cannot_both_own_a_whole_file_and_a_subrange(self):
+        from routing import overlaps_cases
+        whole, tree, style = 'paint.renderer', 'paint.renderer.tree', 'paint.renderer.style'
+        self.assertTrue(overlaps_cases([whole, tree]))
+        self.assertTrue(overlaps_cases([whole], {tree}))
+        self.assertTrue(overlaps_cases([style], {whole}))
+        self.assertFalse(overlaps_cases([tree], {style}))
+
+    def test_checkout_drift_during_reservation_rolls_back_before_dispatch(self):
+        from routing import DevelopmentFeed
+        registry = self.draft_registry()
+        feed = DevelopmentFeed(registry, ['first'], ['next=current'], source_only=True)
+        insert = registry.insert
+        def moved(*args):
+            result = insert(*args)
+            (self.repo / 'app/current.ts').write_text('changed')
+            return result
+        with patch.object(registry, 'insert', side_effect=moved), self.assertRaisesRegex(Halt, 'clean current revision'):
+            feed.reserve_sources(registry)
+        self.assertEqual(registry.pending(source_only=True), ['first'])
+
     def test_inline_development_requires_an_explicit_unchanged_source_scope(self):
         from routing import DevelopmentFeed
         registry = self.draft_registry()
-        for selected in (['next='], ['next=current,'], ['next=current', 'next'], ['first=current']):
+        for selected in (['next='], ['next=current,'], ['next=current', 'next'], ['first=current'],
+                         ['next=paint.renderer,paint.renderer.tree']):
             with self.subTest(selected=selected), self.assertRaises((ValueError, Halt)):
                 DevelopmentFeed(registry, ['first'], selected, source_only=True)
         with self.assertRaises(Halt):
