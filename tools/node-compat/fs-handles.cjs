@@ -119,6 +119,14 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
   if(x===undefined||typeof x==='function'||ArrayBuffer.isView(x))return x;
   throw fail('The "options.buffer" property must be of type function or an instance of Buffer, TypedArray, or DataView. Received '+require('./argument-errors.ts').received(x))
  }
+ function readOptions(input){
+  const options=fileOptions(input);
+  const result={__proto__:null,encoding:options.encoding,signal:options.signal};
+  assertEncoding(result);
+  assertFileSignal(result.signal);
+  result.buffer=readBuffer(options);
+  return result;
+ }
  function destination(x,size){
   const factory=typeof x==='function';
   const v=factory?x(size):x;
@@ -230,11 +238,10 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    truncate(length=0){return this.#run('ftruncate',async fd=>{await call('truncate',fd,[lengthOption(length)])})}
    sync(){return this.#run('fsync',async fd=>{await call('sync',fd)})}
    datasync(){return this.#run('fdatasync',async fd=>{await call('datasync',fd)})}
-   readFile(o){return this.#run('readFile',async fd=>{
-     assertEncoding(o);
-     const target=readBuffer(o);
-     if(target!==undefined)return bufferedAsync(fd,o,target);
-     abort(o?.signal);const b=await readBytes(fd);abort(o?.signal);return output(b,o)})}
+   readFile(input){return this.#run('readFile',fd=>{
+     const o=readOptions(input);
+     return bufferedAsync(fd,o,o.buffer);
+   })}
    readLines(options=undefined){
      const {Interface}=require('./readline.ts');
      return new Interface({input:this.createReadStream(options),crlfDelay:Infinity});
@@ -394,10 +401,10 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
   if (target !== undefined || flags) return bufferedAsync(p, o, target, flags);
   return typeof p === 'number' ? readBytes(p).then(v => output(v, o)) : readFile(p, o);
  }
- fs.readFileSync=(p,o)=>{
-   assertEncoding(o);
-   const target=readBuffer(o);
-   const flags=isFd(p)?0:readFlags(o);
+ fs.readFileSync=(p,input)=>{
+   const o=readOptions(input);
+   const target=o.buffer;
+   const flags=isFd(p)?0:readFlags(input);
    p=readPath(p,true);
    if(isEmpty(p))throw emptyPathError();
    if(typeof p==='number'&&p<0)throw rangeError('fd','It must be >= 0 && <= 2147483647.',p);
@@ -500,26 +507,25 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  }
  fs.writeFileSync=(p,d,o)=>writeSyncFile(p,d,o,false);
  fs.appendFileSync=(p,d,o)=>writeSyncFile(p,d,o,true);
- promises.readFile=async(p,o)=>{
-   if(p instanceof FileHandle)return p.readFile(o);
-   assertEncoding(o);
-   const target=readBuffer(o);
-   abort(o?.signal);
-   return readAsync(readPath(p,false),o,target,readFlags(o));
+ promises.readFile=async(p,input)=>{
+   if(p instanceof FileHandle)return p.readFile(input);
+   const o=readOptions(input);
+   abort(o.signal);
+   const flags=readFlags(input);
+   return readAsync(readPath(p,false),o,o.buffer,flags);
  };
  promises.writeFile=(p,d,o)=>p instanceof FileHandle?p.writeFile(d,o):writeAsyncFile(p,d,o,false,false);
  promises.appendFile=(p,d,o)=>p instanceof FileHandle?p.appendFile(d,o):writeAsyncFile(p,d,o,true,false);
- fs.readFile=(p,o,cb)=>{
-   if(typeof o==='function'){cb=o;o=undefined}
-   assertEncoding(o);
-   const target=readBuffer(o);
+ fs.readFile=(p,input,cb)=>{
+   if(typeof input==='function'){cb=input;input=undefined}
    mustCallback(cb);
+   const o=readOptions(input);
    if(!isFd(p)){
-     try{abort(o?.signal)}catch(error){cb(error);return}
+     try{abort(o.signal)}catch(error){cb(error);return}
    }
-   const flags=isFd(p)?0:readFlags(o,'options.flag');
+   const flags=isFd(p)?0:readFlags(input,'options.flag');
    p=readPath(p,true);
-   wrap(()=>readAsync(p,o,target,flags),cb);
+   wrap(()=>readAsync(p,o,o.buffer,flags),cb);
  };
  fs.writeFile=(p,d,o,cb)=>writeCallback(p,d,o,cb,false);
  fs.appendFile=(p,d,o,cb)=>writeCallback(p,d,o,cb,true);
