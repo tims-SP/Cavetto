@@ -3,7 +3,7 @@ import * as streams from "web-streams-polyfill";
 import {inspect} from "node:util";
 import {received} from "./argument-errors.ts";
 import {cloneForPort} from "./blob-storage.ts";
-import {webControl} from "./web-stream-control.ts";
+import {type WebControl, webControl} from "./web-stream-control.ts";
 
 export {streams};
 
@@ -59,6 +59,36 @@ const readerClosed = guardRelease(streams.ReadableStreamDefaultReader.prototype)
 const byobClosed = guardRelease(streams.ReadableStreamBYOBReader.prototype);
 const writerClosed = guardRelease(streams.WritableStreamDefaultWriter.prototype);
 
+// values() acquires its reader inside the provider. Observe its public
+// results without claiming another lock or treating an early return as EOF.
+const iterators = new WeakMap<object, WebControl>();
+let guardedIterator = false;
+function trackIterator(stream: object, iterator: object) {
+  if (!guardedIterator) {
+    const prototype = Object.getPrototypeOf(iterator);
+    const {next, return: finish} = prototype;
+    Object.assign(prototype, {
+      next(this: object) {
+        const result: Promise<IteratorResult<unknown>> = Reflect.apply(next, this, arguments);
+        const control = iterators.get(this);
+        if (control) void result.then(({done}) => {
+          if (done) control.complete();
+        }, () => control.complete());
+        return result;
+      },
+      return(this: object, _value: unknown) {
+        // A later next() can report done even if preventCancel kept the
+        // source open. An already pending next() still observes real EOF.
+        iterators.delete(this);
+        return Reflect.apply(finish, this, arguments);
+      },
+    });
+    guardedIterator = true;
+  }
+  const control = webControl(stream);
+  if (control) iterators.set(iterator, control);
+}
+
 function readerOptions(key: "values" | "getReader", options: unknown) {
   if (options == null) return undefined;
   if (typeof options !== "object" && typeof options !== "function") {
@@ -113,6 +143,7 @@ function guard(name: "ReadableStream" | "WritableStream", keys: Method[]): void 
               if (key === "cancel") control.complete();
             });
           }
+          if (key === "values") trackIterator(this as object, result as object);
           if (key === "getReader" || key === "getWriter") {
             const closed = key === "getWriter" ? writerClosed : args[0] ? byobClosed : readerClosed;
             trackWebLock(this as object, result as object, closed.call(result));

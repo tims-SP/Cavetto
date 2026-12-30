@@ -60,6 +60,9 @@ function toWritable(stream: Writable) {
           drain?.reject(reason);
           closing?.reject(reason);
           controller.error(reason);
+          // No caller needs to hold a writer for the sink to fail. Pending
+          // writes and closes still settle through their observed promises.
+          if (!drain && !closing) lifetime.complete();
         }
         drain = closing = undefined;
       };
