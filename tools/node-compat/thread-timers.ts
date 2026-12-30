@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 // Only ordinary predeclared worker entries receive this clock from the host.
 // The loader has a separate bundle and no clock, timer modules or wake entry.
-import {createLocalTimers, installTimerGlobals} from "./local-timers.ts";
+import {createLocalTimers, createTickQueue, installTimerGlobals} from "./local-timers.ts";
 import {processClock} from "./process-clock.ts";
 
 const host = globalThis as {__cavettoThreadClock?: () => number};
@@ -9,6 +9,11 @@ const clock = host.__cavettoThreadClock;
 delete host.__cavettoThreadClock;
 if (typeof clock !== "function") throw new Error("Missing worker timer clock");
 const elapsed = clock;
+// The host roots this function before the bootstrap removes the binding.
+// Older bundles and the loader have no tick entry on their clock.
+const ticks = createTickQueue();
+export const enqueueTick = ticks.enqueue;
+Object.defineProperty(elapsed, "drain", {value: ticks.drain});
 export function workerElapsed() { return elapsed(); }
 const local = createLocalTimers(elapsed);
 export const {timer, clear, hasRef, delay, markInternal} = local;

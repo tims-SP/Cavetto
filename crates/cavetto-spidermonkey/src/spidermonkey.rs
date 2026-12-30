@@ -821,6 +821,22 @@ pub(super) fn run(
             }
         }
     }
+    #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+    rooted!(&in(cx) let mut worker_clock = UndefinedValue());
+    #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+    if state.child.as_ref().is_some_and(|child| child.timer_origin.is_some()) {
+        // SAFETY: Capture the private clock before bootstrap removes its global binding.
+        if !unsafe {
+            api::JS_GetProperty(
+                cx,
+                global,
+                c"__cavettoThreadClock".as_ptr(),
+                worker_clock.handle_mut(),
+            )
+        } {
+            return Err(exception(cx));
+        }
+    }
     #[cfg(all(feature = "node-compat-web", target_os = "wasi"))]
     rooted!(&in(cx) let mut web_driver = UndefinedValue());
     #[cfg(all(feature = "node-compat-web", target_os = "wasi"))]
@@ -936,6 +952,8 @@ pub(super) fn run(
             cx,
             global,
             state,
+            #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+            worker_clock.handle(),
             #[cfg(all(feature = "node-compat-web", target_os = "wasi"))]
             web_driver.handle(),
         )
@@ -1230,6 +1248,8 @@ fn drain_jobs(
     cx: &mut JSContext,
     _global: mozjs::rust::HandleObject,
     _state: &State,
+    #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+    worker_clock: mozjs::rust::HandleValue,
     #[cfg(all(feature = "node-compat-web", target_os = "wasi"))]
     web_driver: mozjs::rust::HandleValue,
 ) -> Result<(), String> {
@@ -1253,7 +1273,25 @@ fn drain_jobs(
         return Err("application exited".into());
     }
     #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
-    if _state.host.as_ref().is_some_and(|h| h.node.is_some()) {
+    rooted!(&in(cx) let mut clock = ptr::null_mut::<js::JSObject>());
+    #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+    let tick_entry = if worker_clock.get().is_object() {
+        clock.set(worker_clock.get().to_object());
+        let mut installed = false;
+        // SAFETY: The child bootstrap owns this rooted clock. Before startup
+        // and for older bundles it has no private drain method.
+        if !unsafe {
+            api::JS_HasOwnProperty(cx, clock.handle(), c"drain".as_ptr(), &mut installed)
+        } {
+            return Err(exception(cx));
+        }
+        installed.then_some((clock.handle(), c"drain"))
+    } else {
+        _state.host.as_ref().is_some_and(|h| h.node.is_some())
+            .then_some((_global, c"__cavettoNodeTicks"))
+    };
+    #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+    if let Some((target, name)) = tick_entry {
         rooted!(&in(cx) let mut ticks = UndefinedValue());
         let empty = HandleValueArray {
             length_: 0,
@@ -1266,13 +1304,16 @@ fn drain_jobs(
             if !unsafe {
                 api::JS_CallFunctionName(
                     cx,
-                    _global,
-                    c"__cavettoNodeTicks".as_ptr(),
+                    target,
+                    name.as_ptr(),
                     &empty,
                     ticks.handle_mut(),
                 )
             } {
                 return Err(exception(cx));
+            }
+            if _state.exit_code.get().is_some() {
+                return Err("application exited".into());
             }
             if !first && !(ticks.get().is_boolean() && ticks.get().to_boolean()) {
                 let Some(queue) = &_state.async_context else {

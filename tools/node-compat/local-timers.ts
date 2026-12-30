@@ -8,6 +8,37 @@ const ceil = Math.ceil;
 const isInteger = Number.isInteger;
 const maxDelay = 2147483647;
 
+// Both dedicated hosts drain ticks before Promise jobs. Remove each entry
+// before invoking it so a throw preserves the rest and callbacks may append.
+export function createTickQueue() {
+  type Tick = {callback: () => void; next?: Tick};
+  let first: Tick | undefined;
+  let last: Tick | undefined;
+  let draining = false;
+  function enqueue(callback: () => void) {
+    const entry = {callback, next: undefined};
+    if (last) last.next = entry;
+    else first = entry;
+    last = entry;
+  }
+  function drain(): boolean {
+    if (draining || !first) return false;
+    draining = true;
+    try {
+      while (first) {
+        const {callback, next}: Tick = first;
+        first = next;
+        if (!first) last = undefined;
+        callback();
+      }
+    } finally {
+      draining = false;
+    }
+    return true;
+  }
+  return {enqueue, drain};
+}
+
 // Install just the six functions before loading timers.promises. Accessing
 // that getter also loads AbortSignal.timeout, which retains its provider.
 export function installTimerGlobals() {

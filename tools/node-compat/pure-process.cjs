@@ -8,6 +8,9 @@ function nextTick(callback, ...args) {
   if (__CAVETTO_WEB__) {
     return require("./async-context.cjs").enqueueWithResource("TickObject", callback, args, require("./web-timers.ts").enqueueTick);
   }
+  if (__CAVETTO_CHILD__ && !__CAVETTO_INTERNAL_LOADER__) {
+    return require("./thread-timers.ts").enqueueTick(() => callback(...args));
+  }
   queueMicrotask(() => callback(...args));
 }
 Object.assign(proc, {
