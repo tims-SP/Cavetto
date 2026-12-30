@@ -623,7 +623,7 @@ class ClientRequest extends OutgoingMessage {
      socket.removeListener('close',onClose);
      const finished=parser;
      parser=null;
-     if(finished)queueMicrotask(()=>releaseParser(finished));
+     if(finished)context.enqueueMicrotask(()=>releaseParser(finished));
    };
    const onClose=()=>{
      cleanup();
