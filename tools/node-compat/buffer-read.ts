@@ -113,6 +113,10 @@ export function isByteArray(value: unknown): value is Uint8Array {
   return ArrayBuffer.isView(value) && typedArrayTag.call(value) === "Uint8Array";
 }
 
+export function typedByteLength(value: Uint8Array): number {
+  return typedArrayByteLength.call(value);
+}
+
 const dataViewBuffer = Object.getOwnPropertyDescriptor(DataView.prototype, "buffer")!.get!;
 const dataViewByteOffset = Object.getOwnPropertyDescriptor(DataView.prototype, "byteOffset")!.get!;
 const dataViewByteLength = Object.getOwnPropertyDescriptor(DataView.prototype, "byteLength")!.get!;

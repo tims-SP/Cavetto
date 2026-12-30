@@ -1,5 +1,5 @@
 // Spec: docs/specs/node-compat.md
-import {isByteArray, outOfRange, rawBytes} from "./buffer-read.ts";
+import {isByteArray, outOfRange, rawBytes, typedByteLength} from "./buffer-read.ts";
 import {received} from "./argument-errors.ts";
 
 function invalidArgType(name: string, value: unknown): TypeError {
@@ -62,21 +62,28 @@ function compareBytes(
 function compare(this: Uint8Array, target: unknown, targetStart?: number, targetEnd?: number, sourceStart?: number, sourceEnd?: number) {
   const other = bytes(target,"target");
   if (arguments.length === 1) return compareBytes(this,other);
-  return compareBytes(this,other,
-    bounds(targetStart,"targetStart",Number.MAX_SAFE_INTEGER,0),
-    bounds(targetEnd,"targetEnd",other.length),
-    bounds(sourceStart,"sourceStart",Number.MAX_SAFE_INTEGER,0),
-    bounds(sourceEnd,"sourceEnd",this.length));
+  const ts = bounds(targetStart,"targetStart",Number.MAX_SAFE_INTEGER,0);
+  const te = bounds(targetEnd,"targetEnd",other.length);
+  const ss = bounds(sourceStart,"sourceStart",Number.MAX_SAFE_INTEGER,0);
+  const se = bounds(sourceEnd,"sourceEnd",this.length);
+  if (ss >= se) return ts >= te ? 0 : -1;
+  if (ts >= te) return 1;
+  return compareBytes(this,other,ts,te,ss,se);
 }
 
 function staticCompare(buf1: unknown, buf2: unknown) {
   const a = bytes(buf1,"buf1");
   const b = bytes(buf2,"buf2");
+  if (a === b) return 0;
   return compareBytes(a,b);
 }
 
 function equals(this: Uint8Array, other: unknown) {
-  return staticCompare(this,bytes(other,"otherBuffer")) === 0;
+  const target = bytes(other,"otherBuffer");
+  if (this === target) return true;
+  const len = typedByteLength(this);
+  if (len !== typedByteLength(target)) return false;
+  return len === 0 || compareBytes(this,target) === 0;
 }
 
 function toIndex(n: number | undefined, d: number): number {
