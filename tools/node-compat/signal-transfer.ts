@@ -7,7 +7,8 @@ const mapSet = Map.prototype.set, mapClear = Map.prototype.clear;
 const setForEach = Set.prototype.forEach, setHas = Set.prototype.has;
 const setAdd = Set.prototype.add, setClear = Set.prototype.clear;
 const descriptor = Object.getOwnPropertyDescriptor, define = Object.defineProperty;
-const hasOwn = Object.hasOwn;
+const hasOwn = Object.hasOwn, ownKeys = Object.keys;
+const aborted = descriptor(AbortSignal.prototype,"aborted")!.get!;
 const defer = globalThis.setImmediate;
 const transferable = new WeakSet<object>();
 let active = false;
@@ -38,7 +39,7 @@ function follow(source:globalThis.AbortSignal, target:WeakRef<AbortController>) 
   function listener() {
     // dispatchEvent("abort") does not change the controller's state. Keep
     // listening until a real abort, even after a synthetic notification.
-    if (done || !source.aborted) return;
+    if (done || !aborted.call(source)) return;
     done = true;
     source.removeEventListener("abort",listener);
     watches?.unregister(target);
@@ -49,7 +50,10 @@ function follow(source:globalThis.AbortSignal, target:WeakRef<AbortController>) 
   }
   const options: ResistantOptions = {[resistantOption]:true};
   source.addEventListener("abort",listener,options);
+  if (done) return;
   watches?.register(target.deref()!,{signal:new WeakRef(source),listener},target);
+  // Another signal's reason getter may have run after this record was read.
+  if (aborted.call(source)) listener();
 }
 
 type Signal = globalThis.AbortSignal;
@@ -63,9 +67,19 @@ export function prepareSignals(signals:Set<Signal>, enqueue:(item:unknown)=>void
   const snapshot:Snapshot = {sources:[],reasons:[]};
   setForEach.call(signals,(source:Signal)=>{
     snapshot.sources.push(source);
-    const record = source.aborted ? {value:source.reason} : null;
-    snapshot.reasons.push(record);
-    if (record) enqueue(record.value);
+    if (aborted.call(source)) {
+      const value:unknown = source.reason;
+      snapshot.reasons.push({value});
+      enqueue(value);
+    } else {
+      // A message getter can abort its signal during serialization. Inspect
+      // the real flag at the end of the same envelope, after the message,
+      // so a reason pointing into that message reuses its clone.
+      define(snapshot.reasons,snapshot.reasons.length,{
+        enumerable:true,
+        get:()=>aborted.call(source) ? {value:source.reason} : null,
+      });
+    }
   });
   prepared.set(signals,snapshot);
   return snapshot;
@@ -135,8 +149,11 @@ export function cloneWithHosts<T>(
       setClear.call(obj);
       for (let i=0; i<entries.length; i++) setAdd.call(obj,entries[i]);
     } else {
-      const keys = Object.keys(obj);
-      if (obj instanceof Error && hasOwn(obj,"cause")) keys.push("cause");
+      const keys = ownKeys(obj);
+      if (obj instanceof Error) {
+        const cause = descriptor(obj,"cause");
+        if (cause && !cause.enumerable) keys.push("cause");
+      }
       for (let i=0; i<keys.length; i++) {
         const key = keys[i]!;
         const d = descriptor(obj,key);
