@@ -270,6 +270,13 @@ class ImplementationTests(TestCase):
             with self.assertRaises(Halt):
                 dev.regions.intervals(key, data.encode())
 
+        _, motion = dev.regions.REGIONS['remount.motion']
+        tail = '// start\n' + '\n'.join(mark for _, mark in motion if mark) + '\n' + 'x' * dev.SOURCE_BYTES
+        with self.assertRaisesRegex(Halt, 'oversized read-only region'):
+            dev.regions.intervals('remount.motion', tail.encode())
+        with self.assertRaisesRegex(Halt, 'expected registered implementation cases'):
+            dev.plan('bad', revision, ['A'], source_only=True, cases=[[owner]])
+
         history = self.root / 'snapshot.json'
         history.write_text(json.dumps(dict(inbox('prior', ('A', owner, 'covered', 'covered'),
             ('A', 'keep', 'covered', 'covered')), revision=revision, source_only=True)))

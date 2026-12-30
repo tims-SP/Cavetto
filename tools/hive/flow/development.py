@@ -64,7 +64,7 @@ def available(revision, rows, requested=(), *, cases=(), source_only=False, bind
     if cases:
         # Check path ownership across the topic, then size only the named
         # source units. A large sibling cannot enter the resulting plan.
-        groups = restrict(groups, [regions.parent(k) for k in cases] if source_only else cases)
+        groups = restrict(groups, cases, owners=source_only)
         paths = {path for _, _, files in groups.values() for path in files}
     issues = {}
     try:
@@ -303,13 +303,13 @@ def select_inputs(groups, revision, rows, since, prior, *, unchanged=None, reaso
     return selected
 
 
-def restrict(groups, cases, *, source_only=False):
+def restrict(groups, cases, *, source_only=False, owners=False):
     """Apply a named subset only after checking the whole topic and comparison."""
     if not isinstance(cases, (tuple, list)) or not all(isinstance(key, str) for key in cases):
         raise Halt('expected registered implementation cases')
     if not cases:
         return groups
-    keys = set(cases)
+    keys = {regions.parent(key) for key in cases} if owners else set(cases)
     if source_only:
         for owner in (set(cases) & regions.REGIONS.keys()) - groups.keys():
             children = {key for key in groups if regions.parent(key) == owner}

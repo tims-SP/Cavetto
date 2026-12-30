@@ -101,8 +101,11 @@ def intervals(key, data):
         starts.append((name, hits[0]))
     parts = defaultdict(list)
     for (name, start), (_, end) in zip(starts, starts[1:] + [(None, len(lines))]):
+        body = ''.join(lines[start:end])
         if name:
-            parts[f'{key}.{name}'].append((start + 1, end, ''.join(lines[start:end])))
+            parts[f'{key}.{name}'].append((start + 1, end, body))
+        elif len(body.encode()) > SOURCE_BYTES:
+            raise Halt('oversized read-only region ' + key)
     for child, spans in parts.items():
         if sum(len(body.encode()) for _, _, body in spans) > SOURCE_BYTES:
             raise Halt('oversized implementation region ' + child)
