@@ -345,7 +345,9 @@ async function preservePrevious(store, record, digest, signal) {
   const {id} = record;
   let bytes;
   try { bytes = await store.load(id, previous.slot, MAX_PACKAGE); }
-  catch (error) { if (error?.name !== "NotFoundError") throw error; }
+  catch (error) {
+    if (error?.name !== "NotFoundError" && error?.code !== "OVERSIZED_PACKAGE") throw error;
+  }
   const archived = {...record};
   if (bytes instanceof ArrayBuffer && bytes.byteLength > 64 && bytes.byteLength <= MAX_PACKAGE &&
       await digest(bytes) === previous.digest) {
@@ -729,7 +731,7 @@ export function packageReview(store, digest, {
               if (signal.aborted) return;
               if (!target) return reset("Close the running app and try again.");
             } catch {
-              if (!signal.aborted) reset("Could not verify both releases. No changes made.");
+              if (!signal.aborted) reset("Could not verify both releases. Reopen Manage packages to check the current version. No changes made.");
               return;
             } finally {
               busy = false;
@@ -745,6 +747,7 @@ export function packageReview(store, digest, {
             describe("Previous package digest (SHA-256)", target.digest);
             describe("Requested permissions", target.capabilities.join(", ") || "None");
             describe("Minimum version for future installs", String(record.highest));
+            describe("Permissions after rollback", "None. Review access again in Settings.");
           }
           details.hidden = confirm.hidden = cancelAction.hidden = false;
           confirm.dataset.action = action;
@@ -762,7 +765,7 @@ export function packageReview(store, digest, {
         else add("disable", "Disable", "Prevent this app from opening? Its private data and permissions will be kept.");
         if (record.previous && record.enabled !== false) {
           add("rollback", "Return to v" + record.previous.version,
-            "Keep the latest private data and switch to this previous release? Permissions will be off. Review access again in Settings.");
+            "Switch to this release and keep the latest private data? Older versions may not understand newer data.");
         }
         add("keep", "Uninstall and keep data", "Remove the app and its permissions? Reinstall from the same publisher to use the saved data again.");
       }
@@ -789,7 +792,9 @@ export function packageReview(store, digest, {
               delete:"Private data deleted.", retry:"Cleanup finished.",
               rollback:"Restored the previous version. Private data kept. Permissions are off."}[action];
           } catch {
-            message = "Could not confirm the change. Check the current app status and try again.";
+            message = action === "rollback"
+              ? "Could not confirm the rollback. Check the installed version and available browser storage before trying again."
+              : "Could not confirm the change. Check the current app status and try again.";
           }
           await review.recover();
           if (managed.get(record.id)?.record.cleanup) message = "Cleanup incomplete. Choose Retry cleanup.";

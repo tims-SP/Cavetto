@@ -1213,7 +1213,7 @@ export async function openLibrary(installation, authority) {
         async load(id, slot, limit) {
           const dir = await directoryPath(root, ["system", "packages", id], false);
           const file = await (await dir.getFileHandle(slot)).getFile();
-          if (file.size > limit) throw Error("Oversized package");
+          if (file.size > limit) throw Object.assign(Error("Oversized package"), {code:"OVERSIZED_PACKAGE"});
           return file.arrayBuffer();
         },
         async dropBusiness(id, installation, slot) {
