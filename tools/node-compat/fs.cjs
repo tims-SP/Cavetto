@@ -84,7 +84,18 @@ function openDirectory(path,entries,options){
   return new Dirent(metadata,parent,encoded(filename,options));
  });
 }
-function listing(base, entries, options, stack=false) {
+// The public parent keeps the caller's spelling. Use a separate absolute
+// virtual path for delayed unknown-type lookups, even when cwd was '/'.
+function directoryPath(path){
+ const parent=binaryPaths.has(path)?Buffer.from(path.unixBytes,'base64'):
+   Buffer.isBuffer(path)?Buffer.from(path):rawPath(path);
+ const base=name(parent);
+ const raw=binaryPaths.has(base)?Buffer.from(base.unixBytes,'base64'):base;
+ const lookup=Buffer.isBuffer(raw)?(raw[0]===47?raw:joinPath('/',raw)):
+   !raw||raw.startsWith('/')?raw:'/'+raw;
+ return {parent,base,lookup};
+}
+function listing(root, entries, options, stack=false) {
  return orderedEntries(entries,stack).map(entry=>{
   const leaf=entry.nameBytes?Buffer.from(entry.nameBytes,'base64'):entry.name;
   const prefix=entry.prefixBytes?Buffer.from(entry.prefixBytes,'base64'):entry.prefix;
@@ -92,8 +103,8 @@ function listing(base, entries, options, stack=false) {
    if(!prefix)return encoded(leaf,options);
    return encoded(Buffer.concat([Buffer.from(prefix),Buffer.from('/'),Buffer.from(leaf)]),options);
   }
-  if(binaryPaths.has(base))base=Buffer.from(base.unixBytes,'base64').toString();
-  const parent=entry.prefix ? base.replace(/\/$/,'') + '/' + entry.prefix : base;
+  const parent=!prefix?root:Buffer.isBuffer(root)||Buffer.isBuffer(prefix)?
+    joinPath(root,prefix):require('node:path').posix.join(root,prefix);
   const {nameBytes,prefixBytes,...metadata}=entry;
   return new Dirent(metadata,parent,encoded(leaf,options));
  });
@@ -375,10 +386,10 @@ const fs={
  lstatSync(p,o){return statOptions(()=>s('lstat',p,o?.bigint===true),o)},
  mkdirSync(p,o){return s('mkdir',p,...mkdirOptions(o))??undefined},
  readdirSync(p,o){
-  const options=directoryOptions(o),base=name(p);
+  const options=directoryOptions(o),path=directoryPath(p);
   const opts=readdirOptions(options);
-  if(opts.withFileTypes&&!opts.recursive)return typedListing(p,opts,false);
-  return listing(base,namedSync('readdir',base,opts.recursive),opts);
+  if(opts.withFileTypes&&!opts.recursive)return typedListing(path,opts,false);
+  return listing(path.parent,namedSync('readdir',path.base,opts.recursive),opts);
  },
  opendirSync(p,o){const opts=dirOptions(o);return openDirectory(rawPath(p),s('readdir',p,opts.recursive===true),opts)},
  realpathSync(p,o){assertEncoding(o);return encoded(s('realpath',p),o)},
@@ -415,7 +426,7 @@ const promises={
  async mkdir(p,o){return (await a('mkdir',name(p),...mkdirOptions(o,true)))??undefined},
  async readdir(p,o){
   const opts=readdirOptions({...directoryOptions(o)},true);
-  return readDirectory(p,name(p),opts,true);
+  return readDirectory(directoryPath(p),opts,true);
  },
  async opendir(p,o){const opts=dirOptions(o);return openDirectory(rawPath(p),await a('readdir',p,opts.recursive===true),opts)},
  async realpath(p,o){assertEncoding(o);return encoded(await a('realpath',p),o)},
@@ -461,9 +472,9 @@ for(const k of Object.keys(promises))fs[k]=(...args)=>{const cb=args.pop();if(['
   }
   if(k==='readdir'){
     if(typeof cb!=='function')throw require('./module-errors.ts').invalidType('callback','function',cb);
-    const options=directoryOptions(args[1]),base=name(args[0]);
+    const options=directoryOptions(args[1]),path=directoryPath(args[0]);
     const opts=readdirOptions(options);
-    return wrap(()=>readDirectory(args[0],base,opts),cb);
+    return wrap(()=>readDirectory(path,opts),cb);
   }
   if(k==='realpath')assertEncoding(args[1]);
   if(['chmod','utimes','lutimes','realpath'].includes(k))name(args[0]);
@@ -565,7 +576,8 @@ const watches = require('./fs-watch.ts');
 // their type. Reuse the same scoped provider as a direct metadata lookup.
 const binding=fs[Symbol.for('cavetto.fs.binding')];
 binding.BigIntStats=BigIntStats;
-const {getDirent,getDirents}=require('./fs-dirents.cjs').createDirents(fs,Dirent);
+const {createDirents,joinPath}=require('./fs-dirents.cjs');
+const {getDirent,getDirents}=createDirents(fs,Dirent);
 Object.assign(binding,{getDirent,getDirents});
 binding.readdir=function(path,enc,withTypes,req){
  function pack(entries){
@@ -577,19 +589,23 @@ binding.readdir=function(path,enc,withTypes,req){
  if(!req)return pack(s('readdir',path,false));
  a('readdir',path,false).then(pack).then(value=>req.oncomplete(null,value),error=>req.oncomplete(error));
 };
-async function readDirectory(path,base,options,stack=false){
+async function readDirectory(path,options,stack=false){
  if(options.withFileTypes&&!options.recursive)return typedListing(path,options,true);
- return listing(base,await namedAsync('readdir',base,options.recursive),options,stack);
+ return listing(path.parent,await namedAsync('readdir',path.base,options.recursive),options,stack);
 }
-function typedListing(path,options,asyncMode){
- const base=name(path),enc=encoding(options);
- const parent=binaryPaths.has(base)?Buffer.from(base.unixBytes,'base64'):base;
+function typedListing({parent,lookup},options,asyncMode){
+ const enc=encoding(options);
  const encode=leaf=>encoded(leaf,options);
- if(!asyncMode)return getDirents(parent,binding.readdir(base,enc,true),null,encode);
- return new Promise((resolve,reject)=>binding.readdir(base,enc,true,{
+ if(!asyncMode){
+   let entries;
+   try{entries=binding.readdir(lookup,enc,true)}
+   catch(error){throw decorate(error,'readdir',parent)}
+   return getDirents(parent,entries,null,encode,lookup);
+ }
+ return new Promise((resolve,reject)=>binding.readdir(lookup,enc,true,{
    oncomplete(error,value){
-     if(error)return reject(error);
-     getDirents(parent,value,(err,entries)=>err?reject(err):resolve(entries),encode);
+     if(error)return reject(decorate(error,'readdir',parent));
+     getDirents(parent,value,(err,entries)=>err?reject(err):resolve(entries),encode,lookup);
    }
  }));
 }
