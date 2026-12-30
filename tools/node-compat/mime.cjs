@@ -44,12 +44,13 @@ class MIMEParams {
   has(key) { return backing.get(this).parameters.has(`${key}`); }
   delete(key) { backing.get(this).parameters.delete(`${key}`); }
   set(key, value) {
+    const parameters = backing.get(this).parameters;
     const name = `${key}`.replace(/[A-Z]/g, c => c.toLowerCase());
     const text = `${value}`;
     checkToken("parameter name", name);
     const index = text.search(invalidQuoted);
     if (index !== -1) syntax("parameter value", text, index);
-    backing.get(this).parameters.set(name, text);
+    parameters.set(name, text);
   }
   *entries() { yield* backing.get(this).parameters.entries(); }
   *keys() { yield* backing.get(this).parameters.keys(); }
