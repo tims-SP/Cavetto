@@ -24,6 +24,35 @@ TITLES={
  'toolkit-da38':'控件与选择行为','toolkit-linux-da38':'Linux 补验与同版全量复测',
  'ui-da38':'界面与交互','workspace-da38':'工作区、安装与恢复','launch-da38':'启动、打包与 Worker',
 }
+def ordinary_summary(data):
+    """Count retained ordinary jobs once. Only publish numbers, never row identifiers."""
+    rows = data.get('ordinary')
+    if data.get('selected_run') or not isinstance(rows, list):
+        return None
+    now = data['now']
+    counts = dict.fromkeys(('done', 'waiting', 'running', 'blocked', 'expired', 'unconfirmed', 'other'), 0)
+    latest = None
+    recent = 0
+    for row in rows:
+        state = row.get('state')
+        if state == 'running':
+            state = lease_state(row.get('until_time'), now)
+        elif state == 'ready':
+            state = 'waiting'
+        counts[state if type(state) is str and state in counts else 'other'] += 1
+        # Sampling started after the pool. Prior jobs need no invented timestamps.
+        history = row.get('admission_history')
+        if not isinstance(history, list) or not history:
+            history = [row.get('admission')]
+        claimed = max((v['at'] for raw in history if (v := admission_log.public(raw))
+                       and v['reason'] == 'claimed' and v['at'] <= now), default=None)
+        if claimed is not None:
+            latest = max(latest or 0, claimed)
+            recent += int(now - claimed <= 3600)
+    return dict(total=len(rows), **counts, last_claim=latest,
+                claimed_hour=recent if latest is not None else None)
+
+
 def public(data):
     selected={k:data[k] for k in ('now','base','revision','limit','active','expired','catalog')}
     base,maximum=data.get('base_limit'),data.get('adaptive_max')
@@ -37,6 +66,7 @@ def public(data):
     selected['lease_peak']=data.get('lease_peak')
     selected['inbox']=inbox(data)
     selected['dispatch']=admission_log.summary(data)
+    selected['ordinary_summary']=ordinary_summary(data)
     selected['provider']={k:v for k,v in data['provider'].items() if k in ('name','model','leases','cause','until','probing','failures')}
     for source,target in ((data,selected),(data['provider'],selected['provider'])):
         target['timing']={k:v for k,v in (source.get('timing') or {}).items() if k in ('calls','peak','slots','p50','p95')}

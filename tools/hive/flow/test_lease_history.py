@@ -39,8 +39,30 @@ class LeaseHistoryTest(unittest.TestCase):
         self.assertEqual(data['dispatch']['unobserved'],1)
         self.assertFalse(data['dispatch']['idle'])
         self.assertNotIn('private-',json.dumps(data['ordinary']))
+        view=public(dict(data,catalog=[]))
+        self.assertEqual(view['ordinary_summary'],dict(total=1,waiting=1,done=0,blocked=0,
+            running=0,expired=0,unconfirmed=0,other=0,last_claim=None,claimed_hour=None))
+        self.assertEqual(view['counts'],{})
+        self.assertNotIn('ordinary',view)
         with self.assertRaisesRegex(ValueError,'unknown run'):
             self.report('absent')
+
+    def test_ordinary_panel_counts_tasks_once_and_omits_identifiers(self):
+        Pool(self.db,[])
+        data=dict(self.report(),catalog=[],now=5000)
+        sample=dict(reason='claimed',vote='hold',attempt=1,active=1,target=2,models=1,model_cap=2,
+                    first_at=1400,at=1400,batch='private-batch')
+        data['ordinary']=[
+            dict(state='done',slot='private-slot',admission_history=[sample,dict(sample,at=4980)]),
+            dict(state='blocked',admission=dict(sample,at=1399,first_at=1399)),
+            dict(state='ready'),dict(state='waiting'),dict(state='running',until_time=5000),
+            dict(state='running'),dict(state='running',until_time=5001),dict(state='private-kind')]
+        view=public(data)
+        self.assertEqual(view['ordinary_summary'],dict(total=8,waiting=2,done=1,blocked=1,
+            running=1,expired=1,unconfirmed=1,other=1,last_claim=4980,claimed_hour=1))
+        self.assertNotIn('private-',json.dumps(view))
+        del data['ordinary']
+        self.assertIsNone(public(data)['ordinary_summary'])
 
     def test_new_ordinary_roster_cannot_inherit_an_existing_jobs_wait(self):
         import admission_log
@@ -153,6 +175,8 @@ class LeaseHistoryTest(unittest.TestCase):
         self.assertEqual([n['role'] for n in batch['nodes'] if n['state']=='expired'],['develop'])
         self.assertEqual(public(dict(old,catalog=[]))['counts']['running'],9)
         self.assertEqual(current['counts']['running'],9)
+        self.assertEqual(view['ordinary_summary']['running'],1)
+        self.assertIsNone(public(dict(scoped,catalog=[]))['ordinary_summary'])
         for private in ('private-task','unknown-role','until_time',claims[0][-1]):
             self.assertNotIn(private,json.dumps(view))
 

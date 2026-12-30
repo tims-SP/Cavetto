@@ -141,10 +141,13 @@ def attach(c, items, *, ordinary=False):
 
 def ordinary_jobs(c, has_runs):
     where = " WHERE NOT EXISTS (SELECT 1 FROM flow_node n WHERE n.id=j.id)" if has_runs else ""
-    rows = [dict(row) for row in c.execute("SELECT id,state,attempt FROM job j"+where)]
+    rows = [dict(row) for row in c.execute("SELECT id,state,attempt,until_time FROM job j"+where)]
     attach(c, rows, ordinary=True)
     for row in rows:
         row['slot'] = digest(row.pop('id'))[:16]
+        until = row.pop('until_time')
+        if row['state'] == 'running' and type(until) in (int, float) and 0 <= until <= 8640000000000:
+            row['until_time'] = until
     return rows
 
 
