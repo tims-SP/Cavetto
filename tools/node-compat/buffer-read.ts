@@ -103,17 +103,6 @@ export function byteLengthArg(value: unknown): number {
   return byteLength;
 }
 
-function variableOffset(value: unknown, byteLength: number, length: number): number {
-  const offset = value === undefined ? 0 : integerArg("offset", value);
-  const max = length - byteLength;
-  if (max < 0) {
-    if (offset < 0 || offset > length) throw outOfRange("offset", `>= 0 and <= ${length}`, offset);
-    throw outOfBounds();
-  }
-  if (offset < 0 || offset > max) throw outOfRange("offset", `>= 0 and <= ${max}`, offset);
-  return offset;
-}
-
 const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
 const typedArrayTag = Object.getOwnPropertyDescriptor(typedArrayPrototype, Symbol.toStringTag)!.get!;
 const typedArrayBuffer = Object.getOwnPropertyDescriptor(typedArrayPrototype, "buffer")!.get!;
@@ -189,7 +178,7 @@ function reader(name: ReadName, byteLength: number | null, kind: Kind): Reader {
       if (offset === undefined) throw invalidArgType("offset", offset);
       if (length === undefined) throw invalidArgType("byteLength", length);
       const size = byteLengthArg(length);
-      const start = variableOffset(offset, size, bytes.length);
+      const start = offsetArg(offset, size, bytes.length);
       return readInteger(bytes, start, size, little, signed);
     };
   }
