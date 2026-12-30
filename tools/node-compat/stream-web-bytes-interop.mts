@@ -176,6 +176,16 @@ async function run(){
     sink.destroy(failure);
     state.failedWrite=await Promise.all([written,closed]);
   }
+  {
+    const sink=new Writable({write(_c,_enc,done){done();}});
+    const writer=Writable.toWeb(sink).getWriter();
+    const failure=new Error("first failure");
+    const closed=writer.closed.catch(err=>err===failure);
+    sink.emit("error",failure);
+    sink.emit("error",new Error("late failure"));
+    state.lateError=await closed;
+    sink.destroy();
+  }
   state.closedWriters=[];
   for(const mode of ["destroyed","ended","disabled"]){
     const stream = mode === "disabled"
@@ -228,6 +238,7 @@ try{
     {initial:8,remaining:7,chunks:[{id:1}]},
   ]);
   assert.deepEqual(ref.failedWrite,[true,true]);
+  assert.equal(ref.lateError,true);
   assert.equal(ref.closedSides.length,3);
   assert.ok(ref.closedSides.every((side:[string,boolean])=>side[1]));
   assert.deepEqual(actual,ref);

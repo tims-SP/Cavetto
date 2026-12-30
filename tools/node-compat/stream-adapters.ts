@@ -16,6 +16,8 @@ function fromReadable(stream: ReadableStream, options?: ReadableOptions) {
 }
 
 type PendingWrite = {resolve(): void; reject(error: unknown): void};
+// Legacy streams may emit another error after finished() has settled.
+function ignoreLateError() {}
 
 function toWritable(stream: Writable) {
   if (!stream || typeof stream.write !== "function" || typeof stream.on !== "function") {
@@ -49,6 +51,7 @@ function toWritable(stream: Writable) {
       const cleanup = finished(stream, {readable: false}, error => {
         cleanup();
         stream.off("drain", onDrain);
+        if (!stream.listeners?.("error").includes(ignoreLateError)) stream.on("error", ignoreLateError);
         if (!error && closing) {
           closing.resolve();
         } else {
