@@ -79,6 +79,8 @@ def main(argv=None):
     started = monotonic()
     p=argparse.ArgumentParser()
     p.add_argument('names',nargs='*')
+    p.add_argument('--follow-develop',action='append',default=[],metavar='NAME',
+                   help='仅在点名开发批次活跃期间补入指定的后续开发批次，可重复')
     p.add_argument('--feed',action='store_true')
     p.add_argument('--settings',action='store_true')
     p.add_argument('--resume',action='store_true')
@@ -111,6 +113,10 @@ def main(argv=None):
     p.add_argument('--refill',type=int,choices=range(1,4),metavar='N',
                    help='按本轮进度、待处理量和磁盘余量分次再接入最多 N 组，限 1 到 3。支持 --auto')
     args=p.parse_args(argv)
+    if args.follow_develop and (not args.names or args.feed or args.settings or args.resume
+            or args.discover or args.from_verify is not None or args.frontier or args.auto
+            or args.pending_reviews or args.after_delivery or args.retire_settled):
+        p.error('--follow-develop requires named development batches only')
     if args.paired_preflight and not (args.auto==4 and args.auto_workers and args.width=='auto'
                                     and args.propose and args.triage):
         p.error('--paired-preflight requires --auto 4 --auto-workers --auto-width --propose --triage')
@@ -152,6 +158,12 @@ def main(argv=None):
         if not args.auto:p.error('--auto-width requires --auto')
     elif args.width is not None and not 1<=args.width<=100:p.error('invalid --width')
     router=None
+    if args.follow_develop:
+        from routing import DevelopmentFeed
+        def notify(status):
+            print('development supply',json.dumps(status),flush=True)
+        registry=Registry()
+        router=DevelopmentFeed(registry,args.names,args.follow_develop,notify=notify)
     if args.from_verify and (args.feed or args.settings or args.discover or args.frontier or not args.names):
         p.error('--from-verify requires only an ordered delivery list')
     if args.after_delivery:
@@ -215,7 +227,7 @@ def main(argv=None):
                 if args.board:publish()
                 return 2 if selected.get('remaining') else 0
         configuring = monotonic()
-        station=Station()
+        station=Station(registry) if args.follow_develop else Station()
         if args.auto_capacity:
             from adaptive import Admission
             station.fleet.admission=Admission()
@@ -245,6 +257,10 @@ def main(argv=None):
         if station.cache:print('dependency caches',json.dumps(station.cache.results))
         if pipeline:print('refill',pipeline.status,json.dumps(pipeline.reports))
         if router and router.after:print('after-delivery',json.dumps(router.after.reports))
+        if args.follow_develop:
+            supply=router.report(result)
+            print('follow-develop',json.dumps(supply))
+            if supply['unattached']:result['finished']=False
         if args.from_verify:
             print('linked',json.dumps(router.admitted),'pending',json.dumps(router.steps))
             if router.steps:result['finished']=False

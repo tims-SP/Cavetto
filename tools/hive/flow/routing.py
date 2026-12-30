@@ -2,6 +2,99 @@
 from tree_paths import has_workspace
 from ledger import snapshot
 
+class DevelopmentFeed:
+    """Follow a finite list while the named development station has work."""
+    after=None
+
+    def __init__(self,registry,names,follow,*,notify=None):
+        from graph import Halt,label
+        initial=tuple(dict.fromkeys(names))
+        self.follow=tuple(dict.fromkeys(follow))
+        if not initial or not self.follow or any(len(label(name))>54 for name in self.follow):
+            raise Halt('expected named implementation batches')
+        if set(initial).intersection(self.follow):raise Halt('duplicate implementation batch')
+        self.db=registry.db
+        self.initial=initial
+        self.notify=notify
+        self.pending=()
+        self.topics=set()
+        self.cases=set()
+        self.whole=set()
+        self.reasons=dict.fromkeys(self.follow,'not_registered')
+        self.version=None
+        with snapshot(registry.db) as c:
+            for name in initial:
+                plan=registry.registered(c,name)
+                version=(plan.revision,plan.base)
+                if plan.mode!='develop' or plan.after or (self.version and version!=self.version):
+                    raise Halt('expected implementation batches on one revision and base')
+                if self.overlaps(plan):raise Halt('overlapping implementation scope')
+                self.version=version
+                self.topics.update(plan.topics)
+                self.cases.update(plan.cases)
+                if not plan.cases:self.whole.update(plan.topics)
+        if self.topics==self.whole:raise Halt('--follow-develop needs a case-limited starting batch')
+
+    def overlaps(self,plan):
+        return (self.cases.intersection(plan.cases) or self.whole.intersection(plan.topics)
+                or (not plan.cases and self.topics.intersection(plan.topics)))
+
+    def stamp(self,registry,names,blocked):
+        # Never wake the decision thread on unrelated lease activity. A paused
+        # batch may become runnable without its sealed declaration changing.
+        import json
+        remaining=set(self.follow).difference(names)
+        if not remaining:return None
+        with snapshot(registry.db) as c:
+            registered=tuple(map(tuple,c.execute("""SELECT name,stamp FROM flow_plan
+                WHERE name IN (SELECT value FROM json_each(?)) ORDER BY name""",
+                (json.dumps(sorted(remaining)),))))
+        # Station serializes stamp/run pairs. Route exactly this observation:
+        # rereading pending in the worker could drop a pause/resume transition.
+        self.pending=tuple(registry.pending(only=remaining)) if registered else ()
+        return registered,self.pending
+
+    def run(self,registry,names,blocked,*,discover,local_only):
+        from graph import Halt
+        if discover or local_only:raise Halt('implementation feed requires named model work')
+        remaining=set(self.follow).difference(names)
+        pending=set(self.pending)
+        children=[]
+        with snapshot(registry.db) as c:
+            for name in self.follow:
+                if name not in remaining:continue
+                if not c.execute('SELECT 1 FROM flow_plan WHERE name=?',(name,)).fetchone():continue
+                try:plan=registry.registered(c,name)
+                except (Halt,ValueError,TypeError,KeyError):
+                    self.reasons[name]='invalid_registration'
+                    continue
+                if plan.mode!='develop' or plan.after:reason='not_development'
+                elif (plan.revision,plan.base)!=self.version:reason='different_revision_or_base'
+                elif not self.topics.issuperset(plan.topics):reason='outside_topics'
+                elif self.overlaps(plan):reason='overlap'
+                elif name not in pending:reason='not_pending'
+                else:
+                    # Reserve the case before considering the next sibling.
+                    # Station.prepare still verifies the full contract and both
+                    # preflight seats. Only Fleet can claim an individual job.
+                    self.cases.update(plan.cases)
+                    self.reasons.pop(name,None)
+                    children.append(name)
+                    continue
+                self.reasons[name]=reason
+        if self.notify:
+            try:self.notify(dict(selected=children,remaining=dict(self.reasons)))
+            except OSError:pass  # A closed status stream cannot consume a reservation.
+        return tuple(children),{}
+
+    def report(self,result):
+        attached={name:result['batches'][name]['stage'] for name in self.follow if name in result['batches']}
+        startup=set(self.initial).difference(result['batches'])
+        fallback='timed_out' if result['timed_out'] else 'checkout_failed'
+        remaining={name:fallback if startup else self.reasons.get(name,fallback)
+                   for name in self.follow if name not in attached}
+        return dict(attached=attached,unattached=len(remaining),remaining=remaining)
+
 class Routing:
     def __init__(self,after=None):
         self.after=after

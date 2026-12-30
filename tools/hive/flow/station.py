@@ -18,7 +18,7 @@ from investigate import BASE
 from ledger import DB,snapshot,nodes,check_links
 from rescue import promote
 from workshop import exclusive
-from routing import Routing,completion
+from routing import DevelopmentFeed,Routing,completion
 
 OBSERVERS = ('sample', 'routes', 'proposals')
 ADVISORY = (*OBSERVERS, 'develop')
@@ -410,9 +410,13 @@ class Station:
         if seconds is not None and (not isinstance(seconds,int) or not 0<seconds<=86400):raise ValueError('invalid duration')
         requested=list(dict.fromkeys(names))
         explicit_names=frozenset(requested)
-        # Discovery and caller-supplied routers can inspect the entire queue.
+        # Only discovery and general-purpose routers inspect the entire queue.
         # The built-in route may append more requested names on every pass.
-        scope=None if discover or router is not None else requested
+        following=isinstance(router,DevelopmentFeed)
+        if following and (discover or retry or resume or self.checks or self.registry.db!=router.db
+                          or explicit_names!=frozenset(router.initial)):
+            raise Halt('development feed requires its named foreground station')
+        scope=None if discover or (router is not None and not following) else requested
         if router is None and self.loader is build:router=Routing()
         if not discover and not self.checks and not requested:raise Halt('no work specified')
         end=None if seconds is None else time.time()+seconds
@@ -537,7 +541,9 @@ class Station:
                 del warming[key]
                 try:warmed[key]=job.result()
                 except Exception as exc:warmed[key]={'deferred':type(exc).__name__}
-            if router and not route:
+            # A follow-up must never conceal a failed initial checkout. Once
+            # preflight attaches, the initial jobs can still be in flight.
+            if router and not route and (not following or explicit_names.issubset(self.checks)):
                 stamp=router.stamp(self.registry,requested,blocked)
                 if stamp is not None and stamp!=cursor:
                     if stop_admission():return

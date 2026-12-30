@@ -40,6 +40,19 @@
 ./hive flow proposals reader-work --diffs
 ```
 
+多个已登记批次可一起点名，例如 `./hive flow live reader-ui reader-host`。若下一批仍在准备，在第一批启动时用可重复的 `--follow-develop` 点名。下例先在一个终端启动前台，再在它仍有工作时从另一个终端登记同一提交上的 `reader-host`。
+
+```sh
+./hive flow queue reader-ui --develop --topic M4-SOURCE --case reader.update
+./hive flow live reader-ui --follow-develop reader-host --board
+```
+
+```sh
+./hive flow queue reader-host --develop --topic M4-SOURCE --case reader.native
+```
+
+补入只限初始批次主题内、同一提交和架构基线、实施组互不重叠的具名开发批次。必须至少有一个初始批次限定实施组。初始批次通过预检并接入后，前台就会接续符合条件的批次，沿用原有预检、共享租约和时限。运行期间的 `development supply` 显示本次选中项和未入选原因。没有可执行工作时直接退出，不等待新登记。末尾的 `follow-develop` 分开报告已接入阶段和未接入原因，仍有遗漏时返回非零。该选项不能和全队列发现、恢复或自动回归混用。
+
 若主控需要在登记前执行本批架构检查，可用 `./hive flow queue reader-work --develop --topic M4-SOURCE --prepare-master` 一次完成。只用新批次名，等待命令成功再启动 `live`。主控在本批定义锁内运行 plan 和 audit，结束后重新核对提交和登记范围。首败留在 `iteration/plans`，未登记的失败批次须排除根因后换新名称。
 
 `live` 仍校验主控回执并独立执行实施预检。只有提交、架构基线、席位、完整路径与两份报告的内容摘要都匹配时，才会复用已完成的报告。缺失或不匹配的范围记录须重新检查。预检分两段执行时，计时应包含登记和启动两段。组装检查、独立复核与验收要求不变。
