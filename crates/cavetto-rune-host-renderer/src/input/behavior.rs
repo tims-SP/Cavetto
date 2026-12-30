@@ -120,8 +120,35 @@ fn rune_keyboard_and_ime_reach_scene_listeners() {
         values,
         vec![
             ("input", Some("你好"), Some(1)),
-            ("input", Some("你好一行"), Some(2)),
-            ("change", Some("你好一行"), Some(2))
+            ("input", Some("你好一 行"), Some(2)),
+            ("change", Some("你好一 行"), Some(2))
+        ]
+    );
+}
+
+#[test]
+fn single_line_ime_and_controlled_typing_preserve_word_boundaries() {
+    let (mut rt, sink) = runtime();
+    key(&mut rt, Key::Tab);
+    rt.ime(Ime::Preedit("jia".into(), None, Vec::new()));
+    rt.frame(1. / 60.);
+    assert!(sink.0.lock().is_empty());
+    rt.ime(Ime::Commit("\r\n甲\n\u{2028}乙\r".into()));
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.inputs.fields[&2].edit.text, "甲 乙");
+    assert!(rt.state.inputs.fields[&2].edit.preedit().is_none());
+    crate::input::type_text(&mut rt.state, 2, "丙 \r\n丁\u{2029}戊").unwrap();
+    assert_eq!(rt.state.inputs.fields[&2].edit.text, "甲 乙丙 丁 戊");
+    let events = sink.0.lock();
+    let values: Vec<_> = events
+        .iter()
+        .map(|ev| (ev.event_type.as_str(), ev.text.as_deref(), ev.input_epoch))
+        .collect();
+    assert_eq!(
+        values,
+        [
+            ("input", Some("甲 乙"), Some(1)),
+            ("input", Some("甲 乙丙 丁 戊"), Some(2)),
         ]
     );
 }

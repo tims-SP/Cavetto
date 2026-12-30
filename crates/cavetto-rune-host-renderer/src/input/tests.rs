@@ -121,13 +121,25 @@ fn disabling_cancels_composition_while_read_only_preserves_copy_focus() {
 
 #[test]
 fn rune_single_line_and_multiline_clipboard_policies() {
+    for (pasted, expected) in [
+        ("a\r\nb", "标题a b"),
+        ("\r\n甲\n\r\u{2028}\u{2029}乙\r\n", "标题甲 乙"),
+        ("a \nb\r c \r\n d", "标题a b c  d"),
+        ("a\t\nb\u{2028}c\u{2029}d", "标题a\t b c d"),
+        ("\r\n\u{2028}\u{2029}", "标题"),
+    ] {
+        let mut input = InputState::default();
+        input.sync(&form(), 1);
+        let field = input.fields.get_mut(&2).unwrap();
+        field.edit.paste(pasted);
+        assert_eq!(field.edit.text, expected, "{pasted:?}");
+    }
+
     let mut input = InputState::default();
     input.sync(&form(), 1);
-    let field = input.fields.get_mut(&2).unwrap();
-    field.edit.paste("a\r\nb");
-    assert_eq!(field.edit.text, "标题ab");
     let area = input.fields.get_mut(&3).unwrap();
     area.edit.paste("first\r\n第二行");
+    assert_eq!(area.edit.text, "first\n第二行");
     area.edit.key(
         &KeyEvent {
             key: Key::Enter,
@@ -136,6 +148,8 @@ fn rune_single_line_and_multiline_clipboard_policies() {
         None,
     );
     assert_eq!(area.edit.text, "first\n第二行\n");
+    area.edit.paste("\r\n\r\n  third\t");
+    assert_eq!(area.edit.text, "first\n第二行\n\n\n  third\t");
 }
 
 #[test]

@@ -20,6 +20,8 @@ L4 可以使用同一上游提交的 `rune-headless` 公共行为组件。该依
 
 应用代次与节点 ID 共同标识元素。挂载的应用通过 Core 分配的命名空间隔离。输入法预编辑、选区、撤销和焦点由 Rune 管理。已认可的值与未确认的本地编辑独立，重新挂载后不可继承旧输入。普通控件和弹层的行为见 [交互规范](../design-system/INTERACTION_MODEL.md)。
 
+普通单行输入框沿用 [Rune 的纯文本规则](https://github.com/anomalyco/rune/commit/898e7b00f56d7ea2664b703281cf81718863f72b)。粘贴、输入法提交或受控输入时，Rune 去掉本次文本首尾的换行，把内部连续的 CR、LF、U+2028 和 U+2029 合成一个 ASCII 空格。相邻一侧已有 ASCII 空格时不再补空格。原有空格和制表符保留。输入法预编辑期间不发出 `input`。多行输入框保留空行，交给应用的 CRLF 和单独的 CR 统一为 LF。宿主使用 Rune 默认的纯文本粘贴路径，避免向系统剪贴板请求图片、文件和富文本。
+
 接收系统返回手势的宿主必须接入 `RuneView::poll`。手势提交后，轮询先刷新场景，再向仍有效的原抽屉发送关闭事件。手动创建 `Runtime` 的离屏交互测试也要注册轮询，仅调用 `frame` 无法代替它。
 
 桌面窗口通过 [Rune 窗口命令](../../crates/cavetto-rune-host-renderer/src/backend/shortcut.rs) 接收系统主修饰键与 K 的组合。编辑框、输入法组合、菜单和对话框优先，按键重复、额外修饰键及控制接口注入不触发搜索。[UiEventSink](../../crates/cavetto-scene-mutation/src/ui_backend.rs::UiEventSink) 默认拒绝。仅工作台会话可接收“打开查找”请求，执行前再次验证窗口代次与已绘制的同一份场景。键值和修饰键留在窗口。命令不生成点击事件或授权凭据，不能确认应用权限、文件选择或启动附加应用。浏览器保留自身快捷键，使用 [工作台](../../apps/foundation/README.md) 的 Find 按钮。
