@@ -95,8 +95,10 @@ export class Worker extends EventEmitter {
     // bytes are forwarded to the application's own process streams.
     this.#stdout = new StdioReader("stdout", send);
     this.#stderr = new StdioReader("stderr", send);
-    if (options.stdout !== true) this.#forward(this.#stdout, process.stdout);
-    if (options.stderr !== true) this.#forward(this.#stderr, process.stderr);
+    // Resolve user options before admission, but do not add listeners on
+    // application streams for a rejected Worker.
+    const stdout = options.stdout === true ? undefined : process.stdout;
+    const stderr = options.stderr === true ? undefined : process.stderr;
     const value=this.#loader ? options.workerData ?? null : options.workerData;
     const {handles,buffers:transfer} = workerTransfers(options.transferList ?? [],true);
     if (this.#loader && transfer.length) throw workerMessageError();
@@ -173,22 +175,69 @@ export class Worker extends EventEmitter {
         // Host exit follows the final service frame, including exit listeners.
         this.#stdout.finish();
         this.#stderr.finish();
+        // A cancelled Worker must not leave a paused automatic pipe on
+        // an application stream that might never issue another drain.
+        if (this.#stopping) {
+          if (stdout && this.#stdout.isPaused()) this.#stdout.destroy();
+          if (stderr && this.#stderr.isPaused()) this.#stderr.destroy();
+        }
       }
       if (kind === "messageerror") return this.emit(kind,workerMessageError(value));
       this.emit(kind, kind === "error" ? new Error(String(value)) : value);
       if (kind === "exit") this.removeAllListeners();
     },{referenced:true}));
     ports?.commit();
+    try {
+      if (stdout) this.#forward(this.#stdout,stdout);
+      if (stderr) this.#forward(this.#stderr,stderr);
+    } catch (error) {
+      // A user-supplied target can throw while installing a pipe. The
+      // Worker is already admitted, so it must still run its exit cleanup.
+      this.#stopping = true;
+      rpc("worker_stop",this.#id);
+      this.#stdout.destroy();
+      this.#stderr.destroy();
+      throw error;
+    }
     process.nextTick(() => process.emit("worker", this));
     if (workerThreadsChannel.hasSubscribers) {
       workerThreadsChannel.publish({worker: this});
     }
   }
   /** Forward a worker output stream to an application stream without ending it. */
-  #forward(source: StdioReader, target: NodeJS.WritableStream) {
-    const onData = (chunk: Buffer) => { target.write(chunk); };
-    source.on("data", onData);
-    source.once("end", () => { source.off("data", onData); });
+  #forward(source: StdioReader, target: NodeJS.WritableStream & {
+    destroyed?:boolean; writableEnded?:boolean; closed?:boolean; errored?:unknown;
+  }) {
+    const unavailable = () => target.writable === false || target.destroyed ||
+      target.writableEnded || target.closed || target.errored;
+    if (unavailable()) {
+      source.destroy();
+      return;
+    }
+    // pipe() pauses after write(false) and resumes on drain. StdioReader
+    // withholds its ACK once its own bounded queue is full. If the target
+    // goes away while paused, tell the remote writer to stop waiting.
+    const unpipe = () => { source.unpipe(target); };
+    const stop = () => { source.destroy(); };
+    const detach = (readable:unknown) => {
+      if (readable !== source) return;
+      target.off("unpipe",detach);
+      target.off("close",stop);
+      target.off("finish",stop);
+      source.off("close",unpipe);
+      if (!source.readableEnded && !source.destroyed && unavailable()) source.destroy();
+    };
+    try {
+      target.on("unpipe",detach);
+      target.once("close",stop);
+      target.once("finish",stop);
+      source.once("close",unpipe);
+      source.pipe(target,{end:false});
+    } catch (error) {
+      unpipe();
+      detach(source);
+      throw error;
+    }
   }
   #reference(active:boolean) {
     const entry=workerEvents.get(this.#id);
