@@ -57,9 +57,11 @@ interface BoardState {
   boardHistory?: readonly string[];
   boardSnapshot?: SharedSnapshot;
   boardItemError?: string;
+  boardListErrors?: Partial<Record<SharedSnapshot["kind"], "failed" | "denied">>;
+  boardItemReadError?: "missing" | "denied" | "failed" | "limit";
   boardItemEpoch?: string;
   boardItemRemoval?: { kind: SharedSnapshot["kind"]; id: string; token: string };
-  boardItemRemovalStatus?: "removed" | "changed" | "failed";
+  boardItemRemovalStatus?: "removed" | "changed" | "missing" | "denied" | "failed";
   excerpt?: {id:string; offset:number; next:number; total:number; text:string};
 }
 
@@ -93,8 +95,14 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
   // text and its selection until the content, owner or ordered rows change.
   type OpenItem = { value: SharedSnapshot; epoch: string | undefined };
   const openSnapshot = createMemo<OpenItem | undefined>(previous => {
-    const {boardSnapshot:value, boardItemEpoch:epoch} = state();
-    if (!value) return;
+    const frame = state();
+    const {boardSnapshot:value, boardItemEpoch:epoch, boardItemRemovalStatus:status} = frame;
+    if (!value || frame.boardListErrors?.[value.kind] === "denied" || frame.boardItemReadError ||
+        (status && status !== "failed")) return;
+    // A temporary listing failure may still carry our last verified preview.
+    // A successful listing without the ID retires that selection.
+    const ids = value.kind === "image-item" ? frame.boardImages : frame.boardHistory;
+    if (ids && !ids.includes(value.snapshotId)) return;
     return previous && previous.epoch === epoch && sameSnapshot(previous.value, value) ? previous : {value, epoch};
   });
   const sharedFiles = createMemo<readonly FilesTextSnapshot[]>(previous => {
@@ -121,7 +129,7 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
     if (!opened || typeof opened.epoch !== "string" || !opened.epoch) return;
     const {value:row, epoch} = opened;
     const ids = row.kind === "image-item" ? state().boardImages : state().boardHistory;
-    if (!ids || ids.filter(id => id === row.snapshotId).length !== 1) return;
+    if (state().boardListErrors?.[row.kind] || !ids || ids.filter(id => id === row.snapshotId).length !== 1) return;
     const ordinal = ids.indexOf(row.snapshotId) + 1;
     return previous?.row === row && previous.epoch === epoch && previous.ordinal === ordinal
       ? previous : { row, epoch, ordinal };
@@ -140,10 +148,30 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
     return previous?.row === row && previous.epoch === epoch && previous.ordinal === ordinal
       ? previous : { row, epoch, ordinal };
   });
+  function itemError() {
+    const frame = state();
+    switch (frame.boardItemReadError) {
+      case "missing": return "This copy is no longer on Board.";
+      case "denied": return "Board no longer has access to this copy.";
+      case "failed": return "Could not read this copy. Open it again to retry.";
+      case "limit": return "This shared item exceeds the display limit.";
+    }
+    const images = frame.boardListErrors?.["image-item"];
+    const history = frame.boardListErrors?.["history-text"];
+    if (images || history) {
+      const group = images && history ? "shared items" : images ? "shared images" : "shared history";
+      return images === "denied" || history === "denied"
+        ? "Board could not access " + group + "."
+        : "Could not list " + group + ". Reopen Board to retry.";
+    }
+    return frame.boardItemError;
+  }
   const removalStatus = (item = false) => {
     switch (item ? state().boardItemRemovalStatus : state().fileSnapshotRemovalStatus) {
       case "removed": return item ? "Copy removed from Board. The source is unchanged." :
         "Shared text removed from Board. The original file is unchanged.";
+      case "missing": return "This copy is no longer on Board.";
+      case "denied": return "Removal needs access to the current Board. Open the copy again to review it.";
       case "changed": return "Shared items changed. Check the copy on Board before trying again.";
       case "failed": return "Could not confirm removal. Check Board before trying again.";
     }
@@ -480,8 +508,8 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
           </row>
         </column>
       </Show>
-      <Show when={state().boardItemError}>
-        <label id="board-shared-item-error" role="status">{state().boardItemError}</label>
+      <Show when={itemError()}>
+        <label id="board-shared-item-error" role="status">{itemError()}</label>
       </Show>
       <For each={sharedGroups}>{group => (
         <Show when={group.ids()?.length}>

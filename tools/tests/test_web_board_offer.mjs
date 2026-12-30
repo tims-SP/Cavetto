@@ -376,7 +376,7 @@ for (const app of ["reader", "board"]) {
         assert.equal(pin.sha256, "private");
         writes++;
         records.set(pin.kind, []);
-        return true;
+        return "removed";
       },
     }},
   };

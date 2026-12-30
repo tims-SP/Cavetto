@@ -1170,21 +1170,35 @@ export async function openLibrary(installation, authority) {
         ...(authority === packages && {
           remove({kind, id, entry, modified, size, sha256}, live, signal) {
             return navigator.locks.request(lock, {signal}, async () => {
-              if (!entry || !Object.hasOwn(BOARD_ITEM_TYPES, kind) || !boardSnapshotId(id) || !live()) return false;
+              if (!entry || !Object.hasOwn(BOARD_ITEM_TYPES, kind) || !boardSnapshotId(id) || !live()) return "denied";
               const dir = await boardItemDirectory(kind, false);
               const selected = async () => {
                 const current = dir && await existing(dir, id);
-                if (!current || !await current.isSameEntry(entry)) return;
+                if (!live()) return {status:"denied"};
+                if (!current) return {status:"missing"};
+                if (!await current.isSameEntry(entry)) return {status:"changed"};
                 const file = await current.getFile();
-                if (file.size === size && file.lastModified === modified) return boardItemBlob(kind, file);
+                if (file.size !== size || file.lastModified !== modified) return {status:"changed"};
+                return {blob:boardItemBlob(kind, file)};
               };
-              const blob = await selected();
-              if (!blob || !live() || await digest(await blob.arrayBuffer()) !== sha256) return false;
-              // Keep the cooperative writer lock through the final identity
-              // check and remove only this leaf of the receiver's sandbox.
-              if (!await selected() || !live()) return false;
-              await dir.removeEntry(id);
-              return true;
+              try {
+                const first = await selected();
+                if (first.status) return first.status;
+                const hash = await digest(await first.blob.arrayBuffer());
+                if (!live()) return "denied";
+                if (hash !== sha256) return "changed";
+                // Keep the cooperative writer lock through the final identity
+                // check and remove only this leaf of the receiver's sandbox.
+                const last = await selected();
+                if (last.status) return last.status;
+                if (!live()) return "denied";
+                await dir.removeEntry(id);
+                return "removed";
+              } catch (error) {
+                if (error?.name === "NotFoundError") return "missing";
+                if (error?.name === "TypeMismatchError") return "changed";
+                throw error;
+              }
             });
           },
         }),
@@ -1555,20 +1569,20 @@ export async function openLibrary(installation, authority) {
       },
       ...(authority === packages && {
         remove({kind, id, size, sha256}, live, signal) {
-          if (!Object.hasOwn(BOARD_ITEM_TYPES, kind) || !boardSnapshotId(id) || !live()) return Promise.resolve(false);
+          if (!Object.hasOwn(BOARD_ITEM_TYPES, kind) || !boardSnapshotId(id) || !live()) return Promise.resolve("denied");
           const key = boardItemPrefix(kind) + id;
           return new Promise((resolve, reject) => {
             const tx = db.transaction("state", "readwrite");
             const table = tx.objectStore("state");
             const current = table.get(key);
-            let removed = false, failure;
+            let outcome = "denied", failure;
             const abort = () => {
               try { tx.abort(); } catch { /* Already committed or aborted. */ }
             };
             signal.addEventListener("abort", abort, {once:true});
             tx.oncomplete = () => {
               signal.removeEventListener("abort", abort);
-              resolve(removed);
+              resolve(outcome);
             };
             tx.onabort = () => {
               signal.removeEventListener("abort", abort);
@@ -1576,19 +1590,21 @@ export async function openLibrary(installation, authority) {
             };
             current.onsuccess = () => {
               const blob = current.result;
-              if (!(blob instanceof Blob) || blob.size !== size || !live()) return;
+              if (!live()) return;
+              if (blob === undefined) { outcome = "missing"; return; }
+              if (!(blob instanceof Blob) || blob.size !== size) { outcome = "changed"; return; }
               let hash;
               blob.arrayBuffer().then(digest).then(value => { hash = value; }, error => {
                 failure = error;
                 abort();
               });
               retainKey(table, key, present => {
-                if (!present || !live()) return false;
+                if (!live()) return false;
+                if (!present) { outcome = "missing"; return false; }
                 if (hash === undefined) return true;
-                if (hash === sha256) {
-                  table.delete(key);
-                  removed = true;
-                }
+                if (hash !== sha256) { outcome = "changed"; return false; }
+                table.delete(key);
+                outcome = "removed";
                 return false;
               });
             };
@@ -2192,30 +2208,42 @@ export async function foundation(boot, open, wake, validate, resources, localFil
           !selected.token || selected.token !== action.token)) return;
     boardItemRemovalStatus = undefined;
     selected.token = undefined;
-    if (cancel) return;
-    if (document.visibilityState !== "visible" || !gesture?.()) {
-      boardItemRemovalStatus = "failed";
+    if (cancel || selected.readable === false) return;
+    const permitted = () => liveBoardRecipient() === recipient && !stopped(2) &&
+      section === "home" && (active === 2 || companionFor(active) === 2) &&
+      document.visibilityState === "visible" && openBoardSnapshot === selected;
+    if (!permitted() || !gesture?.()) {
+      boardItemRemovalStatus = "denied";
       return;
     }
     if (review) {
       selected.token = crypto.randomUUID();
       return;
     }
-    // Confirmation is independent of the sender. Only the selected Board
-    // copy is eligible, under the same foreground recipient and authority.
-    selected.removing = new AbortController();
-    const signal = AbortSignal.any([selected.removing.signal, vms[2].signal, AbortSignal.timeout(6500)]);
-    const live = () => !signal.aborted && liveBoardRecipient() === recipient && !stopped(2) &&
-      section === "home" && (active === 2 || companionFor(active) === 2) &&
-      document.visibilityState === "visible" && openBoardSnapshot === selected;
+    // Only the selected Board copy is eligible, under the same foreground
+    // recipient and authority. The sender is independent of this transaction.
+    const removal = selected.removing = new AbortController();
+    const signal = AbortSignal.any([removal.signal, vms[2].signal, AbortSignal.timeout(6500)]);
+    const live = () => !signal.aborted && permitted();
+    let outcome;
     try {
-      const removed = await library.boardItems.remove(selected.pin, live, signal);
-      boardItemRemovalStatus = removed ? "removed" : "changed";
-    } catch {
-      boardItemRemovalStatus = "failed";
+      outcome = await library.boardItems.remove(selected.pin, live, signal);
+    } catch (error) {
+      outcome = removal.signal.aborted || !permitted() ? "denied" : boardStorageFailure(error);
     } finally {
-      if (openBoardSnapshot === selected) openBoardSnapshot = undefined;
+      selected.removing = undefined;
     }
+    if (openBoardSnapshot !== selected || liveBoardRecipient() !== recipient) return;
+    // Expiry of the I/O deadline can interrupt a storage guard as well as
+    // the transaction itself. A committed removal still wins that race.
+    if (outcome === "denied" && signal.reason?.name === "TimeoutError" && permitted()) outcome = "failed";
+    boardItemRemovalStatus = outcome;
+    // Only a committed change or expired authority retires the verified pin.
+    if (outcome !== "failed") openBoardSnapshot = undefined;
+  }
+
+  function boardStorageFailure(error) {
+    return error?.name === "NotAllowedError" || error?.name === "SecurityError" ? "denied" : "failed";
   }
 
   async function boardItemProjection(payload) {
@@ -2224,17 +2252,27 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const next = {...payload};
     for (const [kind, field] of [["image-item", "boardImages"], ["history-text", "boardHistory"]]) {
       try { next[field] = await library.boardItems.list(kind); }
-      catch { next.boardItemError = "Could not list all shared items. Saved snapshots are unchanged."; }
+      catch (error) {
+        delete next[field];
+        (next.boardListErrors ??= {})[kind] = boardStorageFailure(error);
+      }
+      if (liveBoardRecipient() !== recipient) return payload;
     }
-    next.boardItemError ||= boardItemError;
     const selected = openBoardSnapshot;
     if (selected) {
       const {kind, snapshotId:id} = selected.value;
       const ids = kind === "image-item" ? next.boardImages : next.boardHistory;
-      if (selected.recipient !== recipient || !ids?.includes(id)) {
+      // An absent list cannot invalidate a file identity. It does invalidate
+      // outstanding approval, and the receiver decides how to show the copy.
+      if (selected.recipient !== recipient || next.boardListErrors?.[kind] === "denied") {
         openBoardSnapshot = undefined;
-        boardItemRemovalStatus = "changed";
+      } else if (ids && !ids.includes(id)) {
+        openBoardSnapshot = undefined;
+        boardItemError = "missing";
+        boardItemRemovalStatus = undefined;
       } else {
+        selected.readable = !!ids;
+        if (!ids) selected.token = undefined;
         next.boardSnapshot = selected.value;
         if (recipient.remove) {
           next.boardItemEpoch = selected.epoch;
@@ -2242,13 +2280,14 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         }
       }
     }
+    if (boardItemError) next.boardItemReadError = boardItemError;
     if (boardItemRemovalStatus) next.boardItemRemovalStatus = boardItemRemovalStatus;
     if (vms[2].fitsMailbox({message:stateMessage(next)})) return next;
     openBoardSnapshot = undefined;
     delete next.boardSnapshot;
     delete next.boardItemEpoch;
     delete next.boardItemRemoval;
-    next.boardItemError = "This shared item exceeds the display limit.";
+    next.boardItemReadError = "limit";
     return vms[2].fitsMailbox({message:stateMessage(next)}) ? next : payload;
   }
 
@@ -5264,7 +5303,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         try {
           const pin = {kind:action.kind, id:action.id};
           const snapshot = await library.boardItems.read(action.kind, action.id, file => Object.assign(pin, file));
-          if (!snapshot) throw Error("Shared snapshot unavailable");
+          if (!snapshot) {
+            boardItemError = "missing";
+            return publish();
+          }
           const bytes = await snapshot.arrayBuffer();
           const value = action.kind === "image-item"
             ? {kind:action.kind, snapshotId:action.id, bytes:snapshot.size,
@@ -5277,7 +5319,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
           if (liveBoardRecipient() === recipient) {
             openBoardSnapshot = {recipient, value, pin, epoch:crypto.randomUUID()};
           }
-        } catch { boardItemError = "Could not open this shared item. Saved snapshots are unchanged."; }
+        } catch (error) { boardItemError = boardStorageFailure(error); }
       }
       return publish();
     }
