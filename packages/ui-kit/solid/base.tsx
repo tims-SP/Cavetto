@@ -82,9 +82,9 @@ export function Button(props: ButtonProps) {
 }
 
 /** UI Kit primitive for the `ButtonGroup` component. */
-export function ButtonGroup(props: BaseProps) {
+export function ButtonGroup(props: BaseProps & { name?: string | undefined }) {
   return (
-    <row id={props.id} role="group" gap={2}>
+    <row id={props.id} role="group" name={controlName(props.name)} gap={2}>
       {props.children}
     </row>
   );

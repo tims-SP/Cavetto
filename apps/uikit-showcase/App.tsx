@@ -250,7 +250,7 @@ export function UIKitShowcaseApp() {
                   <Skeleton id="showcase-skeleton" width={120} height={16} />
                 </row>
                 <row gap={8} align="center">
-                  <ButtonGroup id="showcase-btn-group">
+                  <ButtonGroup id="showcase-btn-group" name="Progress controls">
                     <Button id="showcase-btn-primary" onClick={() => setSliderVal((v) => Math.min(100, v + 5))}>Add 5%</Button>
                     <Button id="showcase-btn-secondary" variant="secondary" onClick={() => setSliderVal((v) => Math.max(0, v - 5))}>Subtract 5%</Button>
                     <Button id="showcase-btn-outline" variant="outline" onClick={() => setSliderVal(65)}>Reset to 65%</Button>
@@ -455,7 +455,7 @@ export function UIKitShowcaseApp() {
             <column id="showcase-desktop-mobile-panel" gap={10}>
               <Card id="showcase-desktop-card" title="Desktop Companion Components (5)" description={`Tool: ${activeTool()} | Split: ${splitRatio()} | Node: ${treeSelected()}`}>
                 <Toolbar
-                  id="showcase-toolbar"
+                  id="showcase-toolbar" name="Inspection tools"
                   items={[
                     { id: "tool-inspect-btn", label: "Inspect", active: activeTool() === "inspect", onSelect: () => setActiveTool("inspect") },
                     { id: "tool-measure-btn", label: "Measure", active: activeTool() === "measure", onSelect: () => setActiveTool("measure") },
@@ -469,7 +469,7 @@ export function UIKitShowcaseApp() {
                   height={150}
                   left={
                     <TreeView
-                      id="showcase-treeview"
+                      id="showcase-treeview" name="Project files"
                       items={[
                         { id: "src", label: "crates/", children: [{ id: "renderer", label: "renderer.rs" }, { id: "host_state", label: "host_state.rs" }] },
                         { id: "docs", label: "docs/" },
@@ -490,7 +490,7 @@ export function UIKitShowcaseApp() {
               </Card>
 
               <Card id="showcase-mobile-card" title="Mobile Companion Components (5)" description="Open a tab, then use Back to return home.">
-                <SafeArea id="showcase-safearea" top={10} bottom={10} left={10} right={10}>
+                <SafeArea id="showcase-safearea" name="Mobile preview" top={10} bottom={10} left={10} right={10}>
                   <TopBar id="showcase-topbar" title="Mobile Workspace" canGoBack={mobileTab() !== "home"} onBack={() => setMobileTab("home")}>
                     <label id="showcase-mobile-page">{mobileTab()}</label>
                   </TopBar>

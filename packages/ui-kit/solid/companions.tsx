@@ -1,5 +1,5 @@
 import { createMemo, For, Show, type Element } from "solid-js";
-import { contentName, hasContent, liveChoice } from "./control";
+import { contentName, controlName, hasContent, liveChoice } from "./control";
 import { scales, resolveTheme } from "../tokens.js";
 
 interface ThemeProp { theme?: string | undefined; }
@@ -65,7 +65,7 @@ export function TitleBar(props: TitleBarProps) {
 }
 
 interface ToolbarItem { id?: string | undefined; name?: string | undefined; label?: unknown; active?: boolean | undefined; disabled?: boolean | undefined; onSelect?: ((item: ToolbarItem) => void) | undefined; }
-interface ToolbarProps extends ThemeProp { id?: string | undefined; orientation?: string | undefined; items?: ToolbarItem[] | undefined; children?: unknown; }
+interface ToolbarProps extends ThemeProp { id?: string | undefined; name?: string | undefined; orientation?: string | undefined; items?: ToolbarItem[] | undefined; children?: unknown; }
 /** UI Kit primitive for the `Toolbar` component. */
 export function Toolbar(props: ToolbarProps) {
   const t = () => themeOf(props);
@@ -73,6 +73,7 @@ export function Toolbar(props: ToolbarProps) {
     <row
       id={props.id}
       role="toolbar"
+      name={controlName(props.name)}
       direction={props.orientation === "vertical" ? "column" : "row"}
       gap={6}
       padding={6}
@@ -245,7 +246,7 @@ function flattenTree(items: TreeItem[] | undefined, expandedSet: Set<string>, de
   return out;
 }
 
-interface TreeViewProps extends ThemeProp { id?: string | undefined; items?: TreeItem[] | undefined; expandedIds?: string[] | undefined; selectedId?: string | undefined; onToggle?: ((id: string) => void) | undefined; onSelect?: ((id: string) => void) | undefined; }
+interface TreeViewProps extends ThemeProp { id?: string | undefined; name?: string | undefined; items?: TreeItem[] | undefined; expandedIds?: string[] | undefined; selectedId?: string | undefined; onToggle?: ((id: string) => void) | undefined; onSelect?: ((id: string) => void) | undefined; }
 /** UI Kit primitive for the `TreeView` component. */
 export function TreeView(props: TreeViewProps) {
   const t = () => themeOf(props);
@@ -254,6 +255,7 @@ export function TreeView(props: TreeViewProps) {
     <column
       id={props.id}
       role="tree"
+      name={controlName(props.name)}
       gap={2}
       padding={6}
       background={t().card}
@@ -307,14 +309,16 @@ export function TreeView(props: TreeViewProps) {
   );
 }
 
-interface SafeAreaProps extends ThemeProp { id?: string | undefined; width?: number | string | undefined; height?: number | string | undefined; top?: number | undefined; right?: number | undefined; bottom?: number | undefined; left?: number | undefined; background?: string | undefined; children?: unknown; }
+interface SafeAreaProps extends ThemeProp { id?: string | undefined; name?: string | undefined; width?: number | string | undefined; height?: number | string | undefined; top?: number | undefined; right?: number | undefined; bottom?: number | undefined; left?: number | undefined; background?: string | undefined; children?: unknown; }
 /** UI Kit primitive for the `SafeArea` component. */
 export function SafeArea(props: SafeAreaProps) {
   const t = () => themeOf(props);
+  const name = () => controlName(props.name);
   return (
     <column
       id={props.id}
-      role="region"
+      role={name() ? "region" : undefined}
+      name={name()}
       width={props.width}
       height={props.height}
       padding={[props.top ?? 12, props.right ?? 12, props.bottom ?? 12, props.left ?? 12]}
