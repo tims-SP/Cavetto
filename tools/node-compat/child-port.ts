@@ -10,7 +10,7 @@ import {connect,deliver,busy,type CpuReply,type Reply} from "./thread-services.t
 export {BroadcastChannel} from "./broadcast.ts";
 export {locks} from "./web-locks.ts";
 export {postMessageToThread} from "./thread-services.ts";
-import {netBusy,receiveNet,unpackTransfer,setupNet,sendBack} from "./child-net-channel.ts";
+import {netBusy,receiveNet,unpackTransfer,discardTransfer,setupNet,sendBack} from "./child-net-channel.ts";
 import {filesBusy,receiveFile,setupFiles} from "./worker-files.ts";
 import type {FileReply} from "./thread-file-protocol.ts";
 import type {NetReply,Transfer} from "./thread-net-protocol.ts";
@@ -68,7 +68,11 @@ host.__cavettoThreadService = frame => {
   if(frame.kind==="file") return receiveFile(frame);
   if(frame.kind==="net") return receiveNet(frame);
   if(frame.kind==="cpu") return deliverCpu(frame);
-  if(frame.kind==="bindings") { if (!closed) parentPort.emit("message",unpackTransfer(frame));return; }
+  if (frame.kind === "bindings") {
+    if (closed) discardTransfer(frame);
+    else parentPort.emit("message", unpackTransfer(frame));
+    return;
+  }
   if (frame.kind === "stdio") {
     if (frame.channel === "stdin") stdinStream.receive(frame);
     else if ("ack" in frame) {
