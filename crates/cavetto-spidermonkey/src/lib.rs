@@ -349,15 +349,13 @@ fn run_worker_inner(
                 WebInput::Events(events) => {
                     spidermonkey::Input::Events(encode_events(&scene, &events)?)
                 }
+                #[cfg(not(feature = "devtools"))]
                 WebInput::PickerEvents {
-                    picker_events,
-                    #[cfg(not(feature = "devtools"))]
-                    picker_generation,
-                } => {
-                    #[cfg(not(feature = "devtools"))]
-                    if state.picker_generation != Some(picker_generation) {
-                        return Err("retired picker generation".into());
-                    }
+                    picker_generation, ..
+                } if state.picker_generation != Some(picker_generation) => {
+                    return Err("retired picker generation".into());
+                }
+                WebInput::PickerEvents { picker_events, .. } => {
                     let payload = encode_events(&scene, &picker_events)?;
                     if picker::direct_button(&scene, &picker_events) {
                         spidermonkey::Input::PickerEvents(payload)
