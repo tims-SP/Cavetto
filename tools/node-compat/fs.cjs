@@ -161,7 +161,7 @@ function copyArgs(src,dest,mode){
  return [inputPath,outputPath,options];
 }
 function copyError(error,src,dest,options){
- return decorate(error,'copyfile',options.file??src,options.target??dest);
+ return decorate(error,'copyfile',options.file??rawPath(src,'src'),options.target??rawPath(dest,'dest'));
 }
 function requireCopySupport(options){
  if(options.forced)throw Object.assign(Error('unsupported copy mode'),{code:'ENOTSUP'});
@@ -670,8 +670,8 @@ module.exports=fs;
 
 const tree=require('./fs-tree.ts').tree(fs,promises,name,{
  paths:copyPaths,
- sync:(...args)=>s('copyLink',...args,creationMode(undefined,0o777)),
- async:(...args)=>a('copyLink',...args,creationMode(undefined,0o777)),
+ sync:(src,dest,...args)=>s('copyLink',src,name(dest),...args,creationMode(undefined,0o777)),
+ async:(src,dest,...args)=>a('copyLink',src,name(dest),...args,creationMode(undefined,0o777)),
  syncFile:(src,dest,mode,source,preserve,replace)=>copySync(src,dest,copyOptions(mode),source,preserve,replace),
  asyncFile:(src,dest,mode,source,preserve,replace)=>copyAsync(src,dest,copyOptions(mode),source,preserve,replace),
 },(stats,parent,leaf)=>new Dirent(stats,parent,leaf));

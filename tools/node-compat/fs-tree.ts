@@ -1,4 +1,5 @@
 // Spec: docs/specs/node-compat.md. All file operations use the scoped fs adapter.
+import {Buffer} from "node:buffer";
 import {posix as path} from "node:path";
 import {GLOBSTAR, Minimatch} from "minimatch";
 import type {BigIntStats, Dirent, Stats} from "node:fs";
@@ -12,20 +13,21 @@ type Copy = {recursive?: boolean; force?: boolean; errorOnExist?: boolean; mode?
   preserveTimestamps?: boolean; dereference?: boolean; verbatimSymlinks?: boolean;
   filter?: (src: string, dest: string) => Maybe<boolean>};
 type Glob = {cwd?: string | URL; followSymlinks?: boolean; exclude?: string[] | ((entry: string | Dirent) => boolean); withFileTypes?: boolean};
-type CopyLink = (src: string, dest: string, dev: string, ino: string, verbatim: boolean) => Maybe<unknown>;
-type CopyFile = (src: string, dest: string, mode: number, source: BigIntStats,
+type CopyLink = (src: Buffer, dest: Buffer, dev: string, ino: string, verbatim: boolean) => Maybe<unknown>;
+type CopyFile = (src: Buffer, dest: Buffer, mode: number, source: BigIntStats,
   preserve: boolean, replace?: BigIntStats) => Maybe<void>;
 type IO = {
-  copyStat(file: string, follow: boolean): Maybe<BigIntStats | undefined>;
+  copyStat(file: Buffer, follow: boolean): Maybe<BigIntStats | undefined>;
   follow(file: string): Maybe<BigIntStats | undefined>;
   copyLink: CopyLink;
   stat(file: string): Maybe<Stats | undefined>;
-  statTarget?(file: string): BigIntStats | undefined;
-  realpath(file: string): Maybe<string | undefined>;
+  statTarget?(file: Buffer): BigIntStats | undefined;
+  realpath(file: Buffer): Maybe<Buffer | undefined>;
+  copyNames(dir: Buffer): Maybe<Buffer[]>;
   list(dir: string): Maybe<Dirent[]>;
-  mkdir(dir: string): Maybe<unknown>;
-  times(file:string,stat:Stats | BigIntStats): Maybe<unknown>;
-  chmod(file:string,mode:number): Maybe<unknown>;
+  mkdir(dir: Buffer): Maybe<unknown>;
+  times(file:Buffer,stat:Stats | BigIntStats): Maybe<unknown>;
+  chmod(file:Buffer,mode:number): Maybe<unknown>;
   copy: CopyFile;
 };
 function failure(code: string, file: string) {
@@ -65,10 +67,10 @@ function missingPath(error: unknown) {
 
 type CopyBranch = {
   source: BigIntStats; destination: BigIntStats;
-  input: string; output: string; parent: CopyBranch | undefined;
+  input: Buffer; output: Buffer; parent: CopyBranch | undefined;
 };
 type CopyTask = {
-  file: string; target: string; inputPath: string; outputPath: string;
+  file: string; target: string; inputPath: Buffer; outputPath: Buffer;
   parent?: CopyBranch | undefined; finish?: CopyBranch & {created: boolean};
 };
 
@@ -96,26 +98,39 @@ function copyAt<T>(file: string, run: () => Maybe<T>, target?: string): Maybe<T>
   } catch (error) { return rethrow(error); }
 }
 
-function within(root: string, child: string) {
-  return child===root || child.startsWith(root.replace(/\/$/,"")+"/");
+// Use one code unit per byte for POSIX path arithmetic. Only the filter
+// and errors see UTF-8 display names. The provider always receives bytes.
+function copyParent(file: Buffer) {
+  return Buffer.from(path.dirname(file.toString("latin1")), "latin1");
+}
+
+function copyChild(dir: Buffer, leaf: Buffer) {
+  return Buffer.from(path.join(dir.toString("latin1"), leaf.toString("latin1")), "latin1");
+}
+
+function within(root: Buffer, child: Buffer) {
+  const base=path.resolve(root.toString("latin1"));
+  const target=path.resolve(child.toString("latin1"));
+  return target===base || target.startsWith(base.replace(/\/$/,"")+"/");
 }
 
 // A symlink in a missing destination's parent chain can redirect it into
 // the source. Resolve the nearest existing ancestor before creating anything.
 function *copyDirectoryTarget(
-  io: IO, target: string, exists: boolean, label: string,
-): Generator<unknown,string,unknown> {
-  let parent=exists ? target : path.dirname(target);
+  io: IO, target: Buffer, exists: boolean, label: string,
+): Generator<unknown,Buffer,unknown> {
+  let parent=exists ? target : copyParent(target);
   for (;;) {
     const actual=yield copyAt(label,()=>io.realpath(parent));
-    if (typeof actual==="string") {
+    if (Buffer.isBuffer(actual)) {
       const expected=(yield copyAt(label,()=>io.copyStat(parent,true))) as BigIntStats | undefined;
       const resolved=(yield copyAt(label,()=>io.copyStat(actual,false))) as BigIntStats | undefined;
       if (!expected?.isDirectory() || !identical(resolved,expected)) throw failure("EACCES",label);
-      return path.join(actual,path.relative(parent,target));
+      const rest=path.relative(parent.toString("latin1"),target.toString("latin1"));
+      return copyChild(actual,Buffer.from(rest,"latin1"));
     }
-    const next=path.dirname(parent);
-    if (next===parent) throw failure("ENOENT",label);
+    const next=copyParent(parent);
+    if (next.equals(parent)) throw failure("ENOENT",label);
     parent=next;
   }
 }
@@ -127,10 +142,10 @@ function identical(current: BigIntStats | undefined, original: BigIntStats) {
 // A resolved path is still a virtual app path. Before using it, check the
 // exact identity returned by stat, including inodes larger than 2^53.
 function *copyReferent(
-  io: IO, file: string, expected: BigIntStats, label: string,
-): Generator<unknown,string,unknown> {
+  io: IO, file: Buffer, expected: BigIntStats, label: string,
+): Generator<unknown,Buffer,unknown> {
   const resolved=yield copyAt(label,()=>io.realpath(file));
-  if (typeof resolved!=="string") throw failure("ENOENT",label);
+  if (!Buffer.isBuffer(resolved)) throw failure("ENOENT",label);
   const actual=(yield copyAt(label,()=>io.copyStat(resolved,false))) as BigIntStats | undefined;
   if (!identical(actual,expected)) throw failure("EACCES",label);
   return resolved;
@@ -170,7 +185,7 @@ function *copy(io: IO, root: CopyTask, opt: Copy): Generator<unknown,void,unknow
       ? (yield copyAt(file,()=>io.copyStat(inputPath,true))) as BigIntStats | undefined : entry;
     if (!source) throw failure("ENOENT",file);
     if (process.platform==="linux" && target==="") throw failure("ENOENT",target);
-    if (!source.isDirectory() && within(path.resolve(inputPath),path.resolve(outputPath))) throw failure("ERR_FS_CP_EINVAL",target);
+    if (!source.isDirectory() && within(inputPath,outputPath)) throw failure("ERR_FS_CP_EINVAL",target);
     if (source.isSymbolicLink()) {
       // The provider pins both parents and the link before creating any
       // destination. Do not run mkdir, stat of the referent, or unlink here.
@@ -188,7 +203,7 @@ function *copy(io: IO, root: CopyTask, opt: Copy): Generator<unknown,void,unknow
     if (source.isDirectory()) {
       if (destEntry?.isSymbolicLink() && !opt.dereference) throw failure("ENOTSUP",target);
       if (existing && !existing.isDirectory()) throw failure("ERR_FS_CP_DIR_TO_NON_DIR",target);
-      if (within(path.resolve(inputPath),path.resolve(outputPath))) throw failure("ERR_FS_CP_EINVAL",target);
+      if (within(inputPath,outputPath)) throw failure("ERR_FS_CP_EINVAL",target);
       if (!opt.recursive) throw failure("ERR_FS_EISDIR",file);
       // The chain is per traversal branch. Sibling aliases are independent,
       // but a link back to a source ancestor would otherwise expand forever.
@@ -214,11 +229,12 @@ function *copy(io: IO, root: CopyTask, opt: Copy): Generator<unknown,void,unknow
       if (opt.preserveTimestamps || (!existing && (source.mode & 0o700n)!==0o700n)) {
         queue.push({file,target,inputPath,outputPath,finish:{...branch,created:!existing}});
       }
-      const entries=(yield copyAt(file,()=>io.list(input))) as Dirent[];
-      for (const entry of entries.reverse()) {
-        queue.push({file:path.join(file,entry.name),target:path.join(target,entry.name),
-          inputPath:path.join(opt.dereference ? input : inputPath,entry.name),
-          outputPath:path.join(opt.dereference ? output : outputPath,entry.name),
+      const names=(yield copyAt(file,()=>io.copyNames(input))) as Buffer[];
+      for (const leaf of names.reverse()) {
+        const display=leaf.toString();
+        queue.push({file:path.join(file,display),target:path.join(target,display),
+          inputPath:copyChild(opt.dereference ? input : inputPath,leaf),
+          outputPath:copyChild(opt.dereference ? output : outputPath,leaf),
           parent:opt.dereference ? branch : undefined});
       }
     } else {
@@ -238,7 +254,7 @@ function *copy(io: IO, root: CopyTask, opt: Copy): Generator<unknown,void,unknow
       for (let ancestor: CopyBranch | undefined=parent; ancestor; ancestor=ancestor.parent) {
         if (within(ancestor.output,input)) throw failure("ERR_FS_CP_EINVAL",target);
       }
-      if (!existing) yield copyAt(target,()=>io.mkdir(path.dirname(outputPath)));
+      if (!existing) yield copyAt(target,()=>io.mkdir(copyParent(outputPath)));
       // cp replaces the directory entry. In particular, truncating a file
       // in place would also change every hard link to its old inode.
       const replace=destEntry?.isSymbolicLink() || (process.platform==="linux" && destEntry?.isFile())
@@ -474,7 +490,7 @@ export function tree(
   fs: typeof import("node:fs"), promises: typeof import("node:fs/promises"),
   name: (p: unknown) => string,
   copies: {
-    paths:(src:unknown,dest:unknown)=>{file:string; target:string; inputPath:unknown; outputPath:unknown};
+    paths:(src:unknown,dest:unknown)=>{file:string; target:string; inputPath:string|Buffer; outputPath:string|Buffer};
     sync:CopyLink; async:CopyLink; syncFile:CopyFile; asyncFile:CopyFile;
   },
   entryFrom: EntryFactory,
@@ -492,10 +508,11 @@ export function tree(
     chmod:(file,mode)=>fs.chmodSync(file,mode),
     statTarget:file=>fs.statSync(file,{bigint:true,throwIfNoEntry:false}),
     realpath:file=>{
-      try { return fs.realpathSync.native(file); }
+      try { return fs.realpathSync.native(file,{encoding:"buffer"}); }
       catch (error) { return missingPath(error); }
     },
     stat:file=>fs.lstatSync(file,{throwIfNoEntry:false}),
+    copyNames:dir=>fs.readdirSync(dir,{encoding:"buffer"}),
     list:dir=>fs.readdirSync(dir,{withFileTypes:true}),
     mkdir:dir=>fs.mkdirSync(dir,{recursive:true}),
     copy:copies.syncFile,
@@ -509,7 +526,8 @@ export function tree(
     times:(file,st)=>promises.utimes(file,st.atime,st.mtime),
     chmod:(file,mode)=>promises.chmod(file,mode),
     stat:file=>promises.lstat(file).catch(missingPath),
-    realpath:file=>promises.realpath(file).catch(missingPath),
+    realpath:file=>promises.realpath(file,{encoding:"buffer"}).catch(missingPath),
+    copyNames:dir=>promises.readdir(dir,{encoding:"buffer"}),
     list:dir=>promises.readdir(dir,{withFileTypes:true}),
     mkdir:dir=>promises.mkdir(dir,{recursive:true}),
     copy:copies.asyncFile,
@@ -518,10 +536,9 @@ export function tree(
     // Filters see the original names. All traversal and containment checks
     // use the same virtual roots, even if a filter changes the working dir.
     const {file,target,inputPath,outputPath}=copies.paths(src,dest);
-    // path.join cannot preserve opaque Unix bytes through recursive descent.
-    if (typeof inputPath!=="string") throw failure("ENOTSUP",file);
-    if (typeof outputPath!=="string") throw failure("ENOTSUP",target);
-    return {file,target,inputPath,outputPath};
+    return {file,target,
+      inputPath:typeof inputPath==="string" ? Buffer.from(inputPath) : inputPath,
+      outputPath:typeof outputPath==="string" ? Buffer.from(outputPath) : outputPath};
   }
   function cpSync(src: unknown,dest: unknown,opt: Copy={}) {
     const options=normalizeCopy(opt);
