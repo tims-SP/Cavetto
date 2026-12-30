@@ -18,10 +18,10 @@ type Instance = {exports: {memory: WebAssembly.Memory; _start?: () => void; _ini
 const BADF = 8, NOTCAPABLE = 76, INVAL = 28, IO = 29, NOSYS = 52, OVERFLOW = 61;
 const encoder = new TextEncoder();
 const errno: Record<string,number> = {
-  EACCES:2, EAGAIN:6, EBADF:BADF, EBUSY:10, EEXIST:20, EFBIG:22, EILSEQ:25, EINVAL:INVAL,
+  EACCES:2, EAGAIN:6, EBADF:BADF, EBUSY:10, EEXIST:20, EFBIG:22, EILSEQ:25, EINTR:27, EINVAL:INVAL,
   EISDIR:31, ELOOP:32, EMFILE:33, ENAMETOOLONG:37, ENFILE:41, ENOBUFS:42, ENOENT:44,
   ENOSPC:51, ENOSYS:NOSYS, ENOTDIR:54, ENOTEMPTY:55, ENOTSUP:NOSYS, EOVERFLOW:OVERFLOW,
-  EPERM:63, EROFS:69, EXDEV:75, ENOTCAPABLE:NOTCAPABLE,
+  EPERM:63, EPIPE:64, EROFS:69, ESPIPE:70, EXDEV:75, ENOTCAPABLE:NOTCAPABLE,
 };
 // JS can call these imports directly. Like Node's WASI binding, check arity
 // and integer types before coercion can select another descriptor or pointer.

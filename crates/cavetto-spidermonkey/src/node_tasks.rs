@@ -59,6 +59,10 @@ pub(super) fn ioerr(e: std::io::Error) -> String {
         std::io::ErrorKind::IsADirectory => "EISDIR",
         std::io::ErrorKind::NotADirectory => "ENOTDIR",
         std::io::ErrorKind::DirectoryNotEmpty => "ENOTEMPTY",
+        std::io::ErrorKind::Interrupted => "EINTR",
+        std::io::ErrorKind::BrokenPipe => "EPIPE",
+        std::io::ErrorKind::NotSeekable => "ESPIPE",
+        std::io::ErrorKind::WouldBlock => "EAGAIN",
         _ => "EIO",
     };
     // Don't expose real host paths (including paths inside OS error messages).
