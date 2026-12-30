@@ -12,7 +12,7 @@ function trackAbortListeners(signal: EventTarget) {
   const add = signal.addEventListener.bind(signal);
   const remove = signal.removeEventListener.bind(signal);
   const entries = new Map<Handler, Map<boolean, EventListener>>();
-  let count = 0;
+  const ordered = new Map<EventListener, Handler>();
   let current: Event | undefined;
   let recording = false;
   const resistant = new Set<EventListener>();
@@ -20,7 +20,7 @@ function trackAbortListeners(signal: EventTarget) {
     const variants = entries.get(fn);
     const entry = variants?.get(capture);
     if (entry && variants?.delete(capture)) {
-      count--;
+      ordered.delete(entry);
       resistant.delete(entry);
     }
     if (!variants?.size) entries.delete(fn);
@@ -33,9 +33,9 @@ function trackAbortListeners(signal: EventTarget) {
   add("abort", record);
   Object.defineProperties(signal, {
     listenerCount: {value: (type: string) => type === "abort"
-      ? count : 0},
+      ? ordered.size : 0},
     listeners: {value: (type: string) => type === "abort"
-      ? Array.from(entries, ([fn, group]) => Array(group.size).fill(fn)).flat() : []},
+      ? Array.from(ordered.values()) : []},
     addEventListener: {configurable:true, writable:true, value(type: string, fn: Handler | null, opts?: ResistantOptions | boolean) {
       if (type !== "abort" || !fn) return add(type, fn, opts);
       const capture = typeof opts === "boolean" ? opts : !!opts?.capture;
@@ -54,8 +54,8 @@ function trackAbortListeners(signal: EventTarget) {
       group.set(capture, invoke);
       if (isResistant) resistant.add(invoke);
       entries.set(fn, group);
-      count++;
-      checkTargetLimit(signal, type, count, "[AbortSignal]");
+      ordered.set(invoke, fn);
+      checkTargetLimit(signal, type, ordered.size, "[AbortSignal]");
     }},
     removeEventListener: {configurable:true, writable:true, value(type: string, fn: Handler | null, opts?: EventListenerOptions | boolean) {
       if (type !== "abort" || !fn) return remove(type, fn, opts);
