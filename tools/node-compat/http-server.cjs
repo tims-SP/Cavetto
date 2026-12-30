@@ -120,14 +120,23 @@ module.exports=function install(http){
   }
   _write(chunk,enc,cb){if(this._upgraded){super._write(chunk,enc,cb);return}
    try{
+    if(chunk.length>16384)throw fail('EINVAL','unsupported upgrade handshake framing');
     const raw=Buffer.from(chunk).toString('latin1'),end=raw.indexOf('\r\n\r\n');
-    if(end<0||raw.length>16384)throw fail('EINVAL','unsupported upgrade handshake framing');
+    if(end<0)throw fail('EINVAL','unsupported upgrade handshake framing');
     const lines=raw.slice(0,end).split('\r\n');const status=Number(/^HTTP\/1\.1 (\d{3})(?: |$)/.exec(lines.shift())?.[1]);
     const headers=lines.map(line=>{const i=line.indexOf(':');if(i<=0)throw fail('EINVAL','invalid upgrade header');return [line.slice(0,i),line.slice(i+1).trim()]});
-    if(status===101&&end+4===raw.length){b.rpc('http_head',this._id,101,headers);this._upgraded=true;if(this._wantRead)super._read();cb()}
+    if(status===101){
+     b.rpc('http_head',this._id,101,headers);
+     this._upgraded=true;
+     if(this._wantRead)super._read();
+     // The host has adopted the upgrade. Use the normal socket write and
+     // its acknowledgement for any binary bytes after the HTTP headers.
+     if(end+4<raw.length)return super._write(chunk.subarray(end+4),enc,cb);
+     cb();
+    }
     else if(status>=400&&status<=599){b.rpc('http_head',this._id,status,headers,raw.slice(end+4));this._rejected=true;cb()}
     else throw fail('EINVAL','unsupported upgrade response')
-   }catch(e){b.rpc('http_abort',this._id);cb(e)}
+   }catch(e){if(!this._upgraded)b.rpc('http_abort',this._id);cb(e)}
   }
   _destroy(e,cb){if(!this._upgraded&&!this._rejected&&this._id!==null)b.rpc('http_abort',this._id);super._destroy(e,cb)}
  }
