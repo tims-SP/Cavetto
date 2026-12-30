@@ -157,18 +157,11 @@ impl crate::Core {
     /// # Errors
     /// Returns an error if a referenced installation cannot be verified.
     pub fn installed_skin(&self, shell: &str) -> Result<Option<Skin>, String> {
-        if self.presentation.preferred().map(|(app, _)| app) != Some(shell)
-            || !self
-                .install_status(shell)
-                .map_err(|e| e.to_string())?
-                .is_some_and(|s| s.enabled)
-        {
+        if self.presentation.preferred().map(|(app, _)| app) != Some(shell) {
             return Ok(None);
         }
-        let release = self.store.active(shell)?;
-        Ok(self
-            .presentation
-            .skin_for(&release.app, &release.installation))
+        let installation = self.enabled_installation(shell).map_err(|e| e.to_string())?;
+        Ok(installation.and_then(|id| self.presentation.skin_for(shell, &id)))
     }
 
     /// The trusted Host designates a verified, running generation as its
@@ -1052,6 +1045,7 @@ mod tests {
         assert_eq!(host.route(new_id, 1, 2, "click").unwrap(), &current);
 
         core.uninstall("shell", DataPolicy::Retain).unwrap();
+        assert_eq!(core.installed_skin("shell").unwrap(), None);
         drop(core);
         let mut core = Core::open(dir.path()).unwrap();
         let reinstalled = install(&mut core);

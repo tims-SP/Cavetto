@@ -93,7 +93,7 @@ impl InstallStore {
         Ok(&self.root)
     }
 
-    fn status_at(&self, dir: &Path) -> io::Result<Option<InstallStatus>> {
+    fn record_at(&self, dir: &Path) -> io::Result<Option<Record>> {
         if let Some(reason) = self.blocked.get(dir) {
             return Err(invalid(reason.clone()));
         }
@@ -108,20 +108,34 @@ impl InstallStore {
         if self.dir(&record.app).map_err(invalid)? != dir {
             return Err(invalid("installation identity mismatch".into()));
         }
-        Ok(Some(record.into()))
+        Ok(Some(record))
     }
 }
 
 impl Core {
+    fn installation_record(&self, app: &str) -> io::Result<Option<Record>> {
+        validate_app(app).map_err(|s| io::Error::new(io::ErrorKind::InvalidInput, s))?;
+        self.store
+            .record_at(&self.store.inventory_root()?.join(digest(app.as_bytes())))
+    }
+
+    // Resolve only the identity. Artifact checks belong to activation, where
+    // a failed trial can still be rolled back. Record::read rejects an
+    // installation ID without an active release and vice versa.
+    pub(crate) fn enabled_installation(&self, app: &str) -> io::Result<Option<String>> {
+        Ok(self
+            .installation_record(app)?
+            .filter(|record| !record.disabled)
+            .and_then(|record| record.installation))
+    }
+
     /// Inspect a single installation without activating it. Only a genuinely
     /// absent record returns `None`. An uninstall leaves a persistent tombstone.
     ///
     /// # Errors
     /// Invalid identifiers and unreadable or inconsistent records fail closed.
     pub fn install_status(&self, app: &str) -> io::Result<Option<InstallStatus>> {
-        validate_app(app).map_err(|s| io::Error::new(io::ErrorKind::InvalidInput, s))?;
-        self.store
-            .status_at(&self.store.inventory_root()?.join(digest(app.as_bytes())))
+        Ok(self.installation_record(app)?.map(InstallStatus::from))
     }
 
     /// Pin one selection while a trusted host displays a confirmation prompt.
@@ -172,8 +186,8 @@ impl Core {
         for entry in fs::read_dir(self.store.inventory_root()?)? {
             let entry = entry?;
             if entry.file_name() != "store.lock" {
-                match self.store.status_at(&entry.path()) {
-                    Ok(Some(status)) => list.push(status),
+                match self.store.record_at(&entry.path()) {
+                    Ok(Some(record)) => list.push(InstallStatus::from(record)),
                     Ok(None) => on_error(invalid(
                         "installation changed while reading inventory".into(),
                     ))?,
