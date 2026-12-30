@@ -503,21 +503,42 @@ module.exports=function install(http){
    this.#listenGeneration=generation;
    this.#closeGeneration={};
    if(callback&&!generation.aborted){
-    generation.listener=callback;
-    try{this.once('listening',callback)}
+    let fired=false;
+    const onListening=(...args)=>{
+     if(fired||this.#listenGeneration!==generation)return;
+     fired=true;
+     generation.listener=undefined;
+     this.removeListener('listening',onListening);
+     return Reflect.apply(callback,this,args);
+    };
+    onListening.listener=callback;
+    generation.listener=onListening;
+    try{this.on('listening',onListening)}
     catch(error){
-     try{this.close()}catch{/* Keep the original registration error. */}
+     if(this.#listenGeneration===generation){
+      try{this.close()}catch{/* Keep the original registration error. */}
+     }
+     try{this.removeListener('listening',onListening)}catch{}
      throw error;
     }
-    if(this.#listenGeneration!==generation)this.removeListener('listening',callback);
+    if(this.#listenGeneration!==generation)this.removeListener('listening',onListening);
    }
    queueMicrotask(()=>{
     if(this.#listenGeneration!==generation||!this.listening)return;
     if(generation.aborted){this.close();return}
     if(b.clusterEvents.has(0))require('./cluster-channel.ts').notifyListening(this._address);
     if(this.#listenGeneration!==generation||!this.listening)return;
-    generation.listener=undefined;
-    this.emit('listening');
+    const cleanup=()=>{
+     const listener=generation.listener;
+     generation.listener=undefined;
+     if(listener)this.removeListener('listening',listener);
+    };
+    try{this.emit('listening')}
+    catch(error){
+     try{cleanup()}catch{/* Keep the first listener failure. */}
+     throw error;
+    }
+    cleanup();
    });
    return this
   }
