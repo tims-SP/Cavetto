@@ -192,39 +192,7 @@ function guard(name: "ReadableStream" | "WritableStream", keys: Method[]): void 
 guard("ReadableStream", ["values", "getReader", "cancel"]);
 guard("WritableStream", ["getWriter", "abort", "close"]);
 
-// pipeTo() uses an internal reader. Its fulfillment confirms source EOF
-// even with preventClose. Rejection can leave either side open.
 const pipe = streams.ReadableStream.prototype.pipeTo;
-const {pipeTo} = {
-  pipeTo(this: object, destination: object) {
-    const sink = webControl(destination);
-    const options: unknown = arguments[1];
-    let closes = options == null;
-    if (sink && options != null && (typeof options === "object" || typeof options === "function")) {
-      // Let the provider validate the receiver and request each Web IDL
-      // member in order. Capture its preventClose read without repeating
-      // accessors, mutating frozen options or changing their receiver.
-      const dictionary = Object.create(null);
-      for (const key of ["preventAbort", "preventCancel", "preventClose", "signal"]) {
-        Object.defineProperty(dictionary, key, {get() {
-          const value = Reflect.get(options, key, options);
-          if (key === "preventClose") closes = !value;
-          return value;
-        }});
-      }
-      arguments[1] = dictionary;
-    }
-    const result: Promise<void> = Reflect.apply(pipe, this, arguments);
-    const source = webControl(this);
-    if (source || (sink && closes)) void result.then(() => {
-      source?.complete();
-      if (closes) sink?.complete();
-    }, () => {});
-    return result;
-  },
-};
-Object.defineProperty(streams.ReadableStream.prototype, "pipeTo", {value: pipeTo});
-
 const readableLocked = Object.getOwnPropertyDescriptor(streams.ReadableStream.prototype, "locked")!.get!;
 const writableLocked = Object.getOwnPropertyDescriptor(streams.WritableStream.prototype, "locked")!.get!;
 
@@ -238,44 +206,66 @@ function pipeMember(member: "readable" | "writable", value: unknown): asserts va
   }
 }
 
-// The provider's pipeThrough hides its pump promise. Use the same public
-// pipeTo operation so a successful pump retires both observed controls.
-// Validate synchronously and preserve the identity of the caller's output.
-const {pipeThrough} = {
+function checkPipeSource(value: object) {
+  try { readableLocked.call(value); }
+  catch {
+    throw Object.assign(new TypeError('Value of "this" must be of type ReadableStream'), {code: "ERR_INVALID_THIS"});
+  }
+}
+
+function startPipe(source: object, writable: unknown, options: streams.StreamPipeOptions | null | undefined) {
+  pipeMember("writable", writable);
+  if (options != null && typeof options !== "object" && typeof options !== "function") {
+    throw Object.assign(new TypeError('The "options" argument must be of type object. Received ' + received(options)),
+      {code: "ERR_INVALID_ARG_TYPE"});
+  }
+  // Read the Web IDL dictionary once, in order and on its original
+  // receiver. A getter can acquire or release either lock.
+  const preventAbort = options?.preventAbort;
+  const preventCancel = options?.preventCancel;
+  const preventClose = options?.preventClose;
+  const signal = options?.signal;
+  if (signal !== undefined && (!signal || typeof signal !== "object" || !("aborted" in signal))) {
+    throw Object.assign(new TypeError('The "options.signal" property must be an instance of AbortSignal. Received ' +
+      received(signal)), {code: "ERR_INVALID_ARG_TYPE"});
+  }
+  if (readableLocked.call(source)) {
+    throw Object.assign(new TypeError("Invalid state: The ReadableStream is locked"), {code: "ERR_INVALID_STATE"});
+  }
+  if (writableLocked.call(writable)) {
+    throw Object.assign(new TypeError("Invalid state: The WritableStream is locked"), {code: "ERR_INVALID_STATE"});
+  }
+  const result: Promise<void> = Reflect.apply(pipe, source, [writable, {preventAbort, preventCancel, preventClose, signal}]);
+  // Fulfillment confirms source EOF even with preventClose. A rejection
+  // can leave either side open, so keep the provider's original promise.
+  const input = webControl(source);
+  const sink = preventClose ? undefined : webControl(writable);
+  if (input || sink) void result.then(() => {
+    input?.complete();
+    sink?.complete();
+  }, () => {});
+  return result;
+}
+
+// Both methods use the same pump. pipeTo rejects validation errors while
+// pipeThrough throws synchronously and returns the caller's output stream.
+const {pipeTo, pipeThrough} = {
+  pipeTo(this: object, destination: unknown) {
+    try {
+      checkPipeSource(this);
+      return startPipe(this, destination, arguments[1]);
+    } catch (error) { return Promise.reject(error); }
+  },
   pipeThrough(this: object, transform: {readable?: unknown; writable?: unknown} | null) {
-    try { readableLocked.call(this); }
-    catch {
-      throw Object.assign(new TypeError('Value of "this" must be of type ReadableStream'), {code: "ERR_INVALID_THIS"});
-    }
+    checkPipeSource(this);
     const readable = transform?.readable;
     pipeMember("readable", readable);
-    const writable = transform?.writable;
-    pipeMember("writable", writable);
-    const options: streams.StreamPipeOptions | null | undefined = arguments[1];
-    if (options != null && typeof options !== "object" && typeof options !== "function") {
-      throw Object.assign(new TypeError('The "options" argument must be of type object. Received ' + received(options)),
-        {code: "ERR_INVALID_ARG_TYPE"});
-    }
-    const preventAbort = options?.preventAbort;
-    const preventCancel = options?.preventCancel;
-    const preventClose = options?.preventClose;
-    const signal = options?.signal;
-    if (signal !== undefined && (!signal || typeof signal !== "object" || !("aborted" in signal))) {
-      throw Object.assign(new TypeError('The "options.signal" property must be an instance of AbortSignal. Received ' +
-        received(signal)), {code: "ERR_INVALID_ARG_TYPE"});
-    }
-    // Any of the preceding getters may have changed either lock.
-    if (readableLocked.call(this)) {
-      throw Object.assign(new TypeError("Invalid state: The ReadableStream is locked"), {code: "ERR_INVALID_STATE"});
-    }
-    if (writableLocked.call(writable)) {
-      throw Object.assign(new TypeError("Invalid state: The WritableStream is locked"), {code: "ERR_INVALID_STATE"});
-    }
-    const pump: Promise<void> = Reflect.apply(pipeTo, this, [writable, {preventAbort, preventCancel, preventClose, signal}]);
+    const pump = startPipe(this, transform?.writable, arguments[1]);
     void pump.catch(() => {});
     return readable;
   },
 };
+Object.defineProperty(streams.ReadableStream.prototype, "pipeTo", {value: pipeTo});
 Object.defineProperty(streams.ReadableStream.prototype, "pipeThrough", {value: pipeThrough});
 
 const tee = streams.ReadableStream.prototype.tee;
