@@ -2,6 +2,7 @@
 // Preview 1 imports only operate on the supplied memory and instance-local descriptors.
 import {Buffer} from "node:buffer";
 import {rpc, taskSync} from "./bridge.cjs";
+import {MAX as fileByteLimit} from "./fs-write-args.cjs";
 import {standardReadiness} from "./stdio.ts";
 import {clockNow, clockResolution, pollOneoff, POLL_FD_READWRITE} from "./wasi-poll.ts";
 import {
@@ -289,6 +290,13 @@ export class WASI {
       const vectors = ioVectors(view,ptr,n,result);
       if (typeof vectors === "number") return vectors;
       if (position !== undefined && file < 3) return NOTCAPABLE;
+      // Match the native readv/writev budget. Even overlapping slices
+      // count separately, since each one transfers its bytes again.
+      let requested = 0;
+      for (const bytes of vectors) {
+        requested += bytes.byteLength;
+        if (requested > fileByteLimit) return OVERFLOW;
+      }
       let total = 0;
       for (const bytes of vectors) {
         let count;
