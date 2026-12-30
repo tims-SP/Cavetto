@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { Buffer } from "node:buffer";
 import { addAbortSignal, finished, Readable, Writable } from "node:stream";
 import { Stats } from "./fs-stats.cjs";
-import { readArgs } from "./fs-read-args.cjs";
+import { destination, readArgs, readOptions } from "./fs-read-args.cjs";
 import { activeFileStream, fileWebStream, stopFileStream } from "./fs-web-stream.ts";
 import {
   MAX, checkStreamWrite, fail, gatherBytes, pos, readvBuf, scatter, streamDestroyed, toBytes, writeArgs,
@@ -17,6 +17,11 @@ export function setupFiles(send:typeof transmit, release:typeof retire) {
 }
 
 type FileEncoding = BufferEncoding | "buffer";
+type ReadFileOptions = FileEncoding | {
+  encoding?: FileEncoding | null;
+  signal?: AbortSignal;
+  buffer?: NodeJS.ArrayBufferView | ((size:number)=>NodeJS.ArrayBufferView);
+};
 type FileOptions = BufferEncoding | { encoding?: BufferEncoding | null; signal?: AbortSignal; flush?: boolean };
 type FileChunk = string | NodeJS.ArrayBufferView;
 type FileData = FileChunk | Iterable<FileChunk> | AsyncIterable<FileChunk>;
@@ -238,22 +243,53 @@ class FileHandle extends EventEmitter {
     });
   }
 
-  readFile(options:FileOptions = {}): Promise<Buffer | string> {
+  readFile(options:ReadFileOptions = {}): Promise<Buffer | string> {
     return this.#run(async ticket => {
-      const {encoding,signal} = fileOptions(options);
-      const chunks: Buffer[] = [];
-      let total = 0;
-      for (;;) {
+      const {encoding,signal,buffer} = readOptions(options);
+      let target:Buffer|undefined;
+      let size=0;
+      if (buffer !== undefined) {
         checkAborted(signal);
-        const chunk = await readChunk(ticket,fileChunk,null);
+        const metadata = await statMetadata(ticket,false);
+        checkAborted(signal);
+        const length = metadata.file === true ? metadata.size : 0;
+        if (typeof length !== "number" || !Number.isSafeInteger(length) || length < 0) throw makeError("EIO");
+        if (length > MAX) throw makeError("EFBIG","EFBIG: file too large");
+        // The factory sees the full file size, even at a nonzero cursor.
+        // The shared helper uses the view's intrinsic offset and byte length.
+        size=length;
+        target=destination(buffer,size);
+      }
+
+      const chunks: Buffer[] = [];
+      const limit = size || Math.min(target?.byteLength ?? MAX,MAX);
+      let total = 0;
+      while (total < limit) {
+        checkAborted(signal);
+        const length = Math.min(fileChunk,limit-total);
+        const chunk = await readChunk(ticket,length,null);
         checkAborted(signal);
         if (!chunk.length) break;
+        if (chunk.length > length) throw makeError("EIO","Invalid file read count");
+        if (target) target.set(chunk,total);
+        else chunks.push(chunk);
         total += chunk.length;
-        if (total > MAX) throw makeError("EFBIG", "EFBIG: file too large");
-        chunks.push(chunk);
       }
-      const data = Buffer.concat(chunks, total);
-      return encoding != null ? data.toString(encoding) : data;
+      // A zero stat size may mean an unknown length. Probe one byte at
+      // the bound instead of silently truncating or allocating a larger view.
+      if (!size && total === limit) {
+        checkAborted(signal);
+        const extra = await readChunk(ticket,1,null);
+        checkAborted(signal);
+        if (extra.length) {
+          if (limit === MAX) throw makeError("EFBIG","EFBIG: file too large");
+          const name = typeof buffer === "function" ? "options.buffer()" : "options.buffer";
+          throw fail("The property '"+name+".byteLength' is too small to contain the entire file. Received "+limit,
+            "ERR_INVALID_ARG_VALUE");
+        }
+      }
+      const data = target ? target.subarray(0,total) : Buffer.concat(chunks,total);
+      return encoding && Buffer.isEncoding(encoding) ? data.toString(encoding) : data;
     });
   }
 

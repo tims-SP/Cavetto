@@ -44,11 +44,10 @@ function readBuffer(o){
 }
 function readOptions(input){
  const options=fileOptions(input);
- const result={__proto__:null,encoding:options.encoding,signal:options.signal};
- assertEncoding(result);
- assertFileSignal(result.signal);
- result.buffer=readBuffer(options);
- return result;
+ const {encoding,signal}=options;
+ assertEncoding({__proto__:null,encoding});
+ assertFileSignal(signal);
+ return {__proto__:null,encoding,signal,buffer:readBuffer(options)};
 }
 function destination(x,size){
  const factory=typeof x==='function';
