@@ -17,6 +17,7 @@ function charWidth(codePoint: number, char: string, previous: number): number {
   }
   if (emoji.test(char)) return 2;
   if (codePoint >= 0x1100 && codePoint <= 0x115F) return 2;
+  if (codePoint === 0x2329 || codePoint === 0x232A) return 2;
   if (codePoint >= 0x2E80 && codePoint <= 0xA4CF) return 2;
   if (codePoint >= 0xAC00 && codePoint <= 0xD7A3) return 2;
   if (codePoint >= 0xF900 && codePoint <= 0xFAFF) return 2;
