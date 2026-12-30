@@ -3,7 +3,7 @@
 // Only the native provider supplies specialized one-shot jobs.
 const {Buffer}=require('buffer');
 const {Transform,finished,addAbortSignal}=require('stream');
-const {numeric,dictionary,codecBytes,codecOutputLimit,validateCodecCallback,outputError}=require('./codec-options.ts');
+const {numeric,dictionary,rejectGarbageAfterEnd,codecBytes,codecOutputLimit,validateCodecCallback,outputError}=require('./codec-options.ts');
 function opts(o,highest=9){
  const level=o?.level??-1;
  if(typeof level!=='number')throw Object.assign(TypeError('invalid compression options'),{code:'ERR_INVALID_ARG_TYPE'});
@@ -12,7 +12,7 @@ function opts(o,highest=9){
 }
 const buffer=v=>Buffer.from(v.buffer,v.byteOffset,v.byteLength);
 const coded=(error,code)=>Object.assign(error,{code});
-const limit=8*1024*1024;
+const limit=codecOutputLimit(undefined);
 const streamKeys=new Set(['highWaterMark','readableHighWaterMark','writableHighWaterMark','signal']);
 const codecKeys=new Set(['info',...streamKeys,'maxOutputLength','params','dictionary','rejectGarbageAfterEnd','flush','finishFlush','chunkSize']);
 function* codecParameters(params,maximum,codec,code){
@@ -83,10 +83,9 @@ function codecOptions(family,method,options={}) {
     throw coded(Error('unsupported codec option'),'ENOTSUP');
   }
   const dict=dictionary(options.dictionary);
-  if(dict?.length>limit)throw coded(RangeError('dictionary budget'),'EFBIG');
   const [level,max]=opts({level:tuning.level,maxOutputLength:options.maxOutputLength},family.highest);
-  return {args:[level,max,dict?.length??0,pledge,options.rejectGarbageAfterEnd===true,finishFlush,tuning.settings],
-    dict:dict&&Buffer.from(dict),flush,chunkSize};
+  return {args:[level,max,dict?.length??0,pledge,rejectGarbageAfterEnd(options.rejectGarbageAfterEnd),finishFlush,tuning.settings],
+    dict,flush,chunkSize};
 }
 // Return the same engine that actually processed the input when info is set.
 function submitEngine(engine,input,callback,info){
@@ -326,4 +325,4 @@ function installZstd(out,CodecStream,fast) {
     },
   });
 }
-module.exports={installCodecConstants,installCodecs,installZstd,opts,buffer,coded,limit};
+module.exports={installCodecConstants,installCodecs,installZstd,opts,buffer};

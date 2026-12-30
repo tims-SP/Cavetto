@@ -2,7 +2,7 @@
 // Keep the existing native convenience jobs and the portable DEFLATE fallback.
 const portable=require('./zlib.cjs'),{taskSync,taskAsync}=require('./bridge.cjs'),{Buffer}=require('buffer');
 const {codecBytes,validateCodecCallback,outputError}=require('./codec-options.ts');
-const {installCodecConstants,installCodecs,installZstd,opts,buffer,coded,limit}=require('./zlib-codecs.cjs');
+const {installCodecConstants,installCodecs,installZstd,opts,buffer}=require('./zlib-codecs.cjs');
 const out={...portable};
 function supported(o){return o===undefined||o===null||(typeof o==='object'&&Object.keys(o).every(k=>k==='level'||k==='maxOutputLength'))}
 for(const k of ['gzip','gunzip','deflate','inflate','deflateRaw','inflateRaw','unzip']){
@@ -23,9 +23,8 @@ for(const k of ['gzip','gunzip','deflate','inflate','deflateRaw','inflateRaw','u
 installCodecConstants(out);
 
 function payload(data,dict){
-  const raw=codecBytes(data);
+  const raw=codecBytes(data,dict?.length);
   if(!dict?.length)return raw;
-  if(dict.length+raw.length>limit)throw coded(RangeError('codec input budget'),'EFBIG');
   return Buffer.concat([dict,raw]);
 }
 const {NativeCodecStream}=require('./native-codec-stream.ts');

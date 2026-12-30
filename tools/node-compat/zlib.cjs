@@ -17,18 +17,19 @@ function oneShot(method,o){
  if(typeof o!=='object')throw Object.assign(TypeError('compression options'),{code:'ERR_INVALID_ARG_TYPE'});
  const {maxOutputLength,...options}=o;
  options.maxOutputLength=codecOutputLimit(maxOutputLength);
- return method==='deflate'||method==='deflateRaw'?deflateOptions(options):options;
+ return deflateOptions(method,options);
 }
-for(const k of ['gzip','gunzip','deflate','inflate','deflateRaw','inflateRaw','unzip']){
+const formats=['gzip','gunzip','deflate','inflate','deflateRaw','inflateRaw','unzip'];
+for(const k of formats){
  exportsWithBudgets[k+'Sync']=(d,o)=>{
-  const options=oneShot(k,o),data=codecBytes(d);
+  const options=oneShot(k,o),data=codecBytes(d,options.dictionary?.length);
   try{return zlib[k+'Sync'](data,options)}catch(e){throw outputError(e,options.maxOutputLength)}
  };
  exportsWithBudgets[k]=(d,o,cb)=>{
   if(typeof o==='function'){cb=o;o={}}
   const options=oneShot(k,o);
   validateCodecCallback(cb);
-  return zlib[k](codecBytes(d),options,(error,value)=>{
+  return zlib[k](codecBytes(d,options.dictionary?.length),options,(error,value)=>{
    if(error)return cb(outputError(error,options.maxOutputLength));
    cb(null,value);
   });
@@ -47,17 +48,17 @@ if(typeof __CAVETTO_WEB__!=='undefined'&&__CAVETTO_WEB__){
  }
 }
 exportsWithBudgets.constants??=Object.freeze(constants);
-for(const name of ['Deflate','DeflateRaw']){
- const Base=zlib[name];
- class Compressor extends Base{
-  constructor(options){super(deflateOptions(options??{}))}
+for(const method of formats){
+ const name=method[0].toUpperCase()+method.slice(1);
+ class Codec extends zlib[name]{
+  constructor(options){super(deflateOptions(method,options??{}))}
   params(level,strategy,cb){
    numeric('level',level,-1,9,false);
    numeric('strategy',strategy,0,4,false);
    return super.params(level,strategy,cb);
   }
  }
- Object.defineProperty(Compressor,'name',{value:name});
- exportsWithBudgets[name]=new Proxy(Compressor,{apply:(ctor,_,args)=>Reflect.construct(ctor,args)});
- exportsWithBudgets['create'+name]=options=>new Compressor(options);
+ Object.defineProperty(Codec,'name',{value:name});
+ exportsWithBudgets[name]=new Proxy(Codec,{apply:(ctor,_,args)=>Reflect.construct(ctor,args)});
+ exportsWithBudgets['create'+name]=options=>new Codec(options);
 }
