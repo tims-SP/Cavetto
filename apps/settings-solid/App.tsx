@@ -336,7 +336,7 @@ export default function App() {
         <row gap={12}>
           <column flex={1} gap={8}>
             <DataTable
-              id="audit-table" theme={theme()}
+              id="audit-table" name="Audit records" theme={theme()}
               columns={[
                 { key: "seq", header: "#" },
                 { key: "event", header: "Event" },

@@ -39,7 +39,7 @@ function RuntimeApps(props: PaneProps) {
   return (
     <column gap={8} minWidth={0}>
       <Heading level={3}>Built-in apps</Heading>
-      <DataTable id="settings-runtime-table" theme={theme().name} rows={visible()}
+      <DataTable id="settings-runtime-table" name="Built-in apps" theme={theme().name} rows={visible()}
         rowHeight={40} height={visible().length*40}
         onSort={() => {setAscending(value => !value);setPage(0);}}
         columns={[

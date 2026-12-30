@@ -356,7 +356,7 @@ export function UIKitShowcaseApp() {
                 <Table id="showcase-table" name="Current selections" columns={[{ key: "k", header: "Key" }, { key: "v", header: "Selection" }]} rows={[
                   { k: "List", v: selVal() }, { k: "Combo", v: comboVal() },
                 ]} />
-                <DataTable id="showcase-datatable" columns={[{ key: "id", header: "ID" }, { key: "comp", header: "Component" }]} rows={[{ id: "1", comp: "VirtualList" }, { id: "2", comp: "CustomPaint" }]} />
+                <DataTable id="showcase-datatable" name="Components" columns={[{ key: "id", header: "ID" }, { key: "comp", header: "Component" }]} rows={[{ id: "1", comp: "VirtualList" }, { id: "2", comp: "CustomPaint" }]} />
                 <row gap={8} align="center">
                   <Calendar id="showcase-calendar" year={month().year} month={month().month}
                     onMonthChange={(year, month) => setMonth({ year, month })}
