@@ -248,7 +248,7 @@ class Socket extends Duplex{
   this._scope=context.snapshot();
   this._pipe=pipe;
   if(o.noDelay!==undefined)this._noDelay=!!o.noDelay;
-  if(o.keepAlive!==undefined)this.setKeepAlive(o.keepAlive,o.keepAliveInitialDelay);
+  if(o.keepAlive!==undefined)this.setKeepAlive(!!o.keepAlive,o.keepAliveInitialDelay);
   const signal=o.signal===undefined?this.#signal:checkSignal(o.signal);
   const blockList=checkList(o.blockList??this.blockList);
   if(onConnect)this.once('connect',onConnect);
@@ -524,16 +524,36 @@ class Socket extends Duplex{
   if(this._pipe)return;
   if(this._tos!==undefined)this._option('tos',this._tos);
   if(this._noDelay!==undefined)this._option('nodelay',this._noDelay);
-  if(this._keepAlive)this._option('keepalive',this._keepAlive);
+  if(this._keepAlive?.[0])this._option('keepalive',this._keepAlive);
  }
  setNoDelay(enabled=true){
   this._noDelay=!!enabled;
   if(!this.connecting&&!this._pipe)this._option('nodelay',this._noDelay);
   return this;
  }
- setKeepAlive(enabled=false,delay=0){
-  this._keepAlive=[!!enabled,Math.max(0,Math.trunc(delay))];
-  if(!this.connecting&&!this._pipe)this._option('keepalive',this._keepAlive);
+ setKeepAlive(enabled=false,initialDelay=0,interval,count){
+  if(enabled!==null&&typeof enabled==='object'){
+   const options=enabled;
+   enabled=options.enable;
+   initialDelay=options.initialDelay;
+   interval=options.interval;
+   count=options.count;
+  }
+  const value=[!!enabled,~~(initialDelay/1000)*1000];
+  if(interval!==undefined||count!==undefined){
+   value.push(interval===undefined?null:~~(interval/1000)*1000);
+   if(count!==undefined)value.push(count);
+  }
+  if(this._id===null||this.connecting){
+   this._keepAlive=value;
+  }else if(!this._pipe){
+   const prev=this._keepAlive;
+   if(value[0]!==!!prev?.[0] || value[0]&&
+      (prev[1]!==value[1]||prev[2]!==value[2]||prev[3]!==value[3])){
+    this._keepAlive=value;
+    this._option('keepalive',value);
+   }
+  }
   return this;
  }
  setTypeOfService(tos){
