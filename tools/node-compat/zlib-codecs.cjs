@@ -250,7 +250,7 @@ function installCodecs(out,CodecStream,fast,family=brotli) {
       _flush(callback){
         this.#finishing=!this.#stream.closed;
         if(this.#ended){this.#stream.close();return callback()}
-        this.#write(Buffer.alloc(0),this.#finishFlag,true,callback);
+        this.#write(Buffer.alloc(0),Math.max(this.#flushFlag,this.#finishFlag),true,callback);
       }
       #write(chunk,flag,final,callback){
         if(this.#ended)return callback(coded(Error('write after finish'),'ERR_STREAM_WRITE_AFTER_END'));
