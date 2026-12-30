@@ -215,7 +215,7 @@ export class FSWatcher extends EventEmitter {
   }
   #schedule() {
     if (this.#closed) return;
-    this.#timer = setTimeout(() => {
+    const timer = setTimeout(() => {
       taskAsync("fs.watchSnapshot", this.#args).then(
         snapshot => this.#diff(new Map(snapshot as Snapshot)),
         error => {
@@ -233,6 +233,11 @@ export class FSWatcher extends EventEmitter {
         },
       );
     }, interval);
+    if (this.#closed) {
+      clearTimeout(timer);
+      return;
+    }
+    this.#timer = timer;
     watchTimers.add(this.#timer);
     if (!this.#referenced) this.#timer.unref();
   }
@@ -425,13 +430,18 @@ export function polling(fs: StatProvider, missing: (bigint:boolean) => FileStat)
     }
     #schedule() {
       if (this.#closed) return;
-      this.#timer = setTimeout(() => {
+      const timer = setTimeout(() => {
         void fs.promises.stat(this.#path,{bigint:this.#bigint}).then(value=>this.#update(value),error=>{
           if (this.#closed) return;
           if (error.code === "ENOENT") this.#update(undefined);
           else {this.stop(); this.#scope.run(() => this.emit("error",error));}
         });
       },this.#interval);
+      if (this.#closed) {
+        clearTimeout(timer);
+        return;
+      }
+      this.#timer = timer;
       if (!this.#referenced) this.#timer.unref();
     }
     #update(next: FileStat | undefined) {
