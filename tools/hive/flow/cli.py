@@ -131,17 +131,35 @@ def publish():
     from dashboard import export
     return export(report())
 
+def print_timing(scope,timing):
+    if not timing or timing.get('calls') is None:
+        print(scope,'缺少计时记录')
+        return
+    if not timing['calls']:
+        print(scope,'暂无符合条件的调用')
+        return
+    def metric(key,unit=''):
+        value=timing.get(key)
+        if value is None:return '—'
+        digits='<0.001' if 0<value<.001 else f'{value:,.3f}'.rstrip('0').rstrip('.')
+        return digits+unit
+    print(scope,timing['calls'],'次  时间窗',metric('window_seconds',' 秒'),
+          '忙碌',metric('busy_seconds',' 秒'),'P95',metric('p95',' 秒'))
+    print('  平均并发',metric('mean_active'),'重叠峰值',metric('peak'),'峰值累计',metric('peak_seconds',' 秒'))
+
+
 def status(a):
     v=report(run=getattr(a,'run',None))
     if getattr(a,'json',False):display(v);return
     from decisions import admission_waits, ADMISSION_ACTIONS
-    stats=v['timing']
     print('候选',v['revision'],' 基线',v['base'])
-    print('全局有效租约 %s/%s  待回收 %s  历史租约峰值 %s  已记录调用重叠峰值 %s'%(
-        v['active'],v['limit'],v['expired'],v['lease_peak'],stats['peak']))
+    print('全局有效租约 %s/%s  待回收 %s  历史租约峰值 %s'%(
+        v['active'],v['limit'],v['expired'],v['lease_peak']))
     provider=v['provider']
-    print(provider['name'],provider['model'],'模型租约',provider['leases'],'其他租约',v['active']-provider['leases'],
-          '带模型标记的调用峰值',provider['timing']['peak'],'P95 秒',provider['timing']['p95'])
+    print(provider['name'],provider['model'],'模型租约',provider['leases'],'其他租约',v['active']-provider['leases'])
+    print('本库已结束的调用（至少 0.2 秒，含失败）  从首次开始到最后结束，平均并发含空档')
+    print_timing('全部模型',v.get('timing'))
+    print_timing('本模型标签',provider.get('timing'))
     if v['provider']['failures']:
         label_text={'rolling':'5 小时额度','weekly':'周额度','monthly':'月额度'}.get(provider.get('meter'),provider.get('cause','429'))
         next_check=time.strftime('%Y-%m-%d %H:%M:%S %Z',time.localtime(provider['until']))

@@ -104,9 +104,20 @@ function init(){
   const cause=({rolling:"已达到 5 小时额度",weekly:"已达到周额度",monthly:"已达到月额度"})[limit.meter] ||
     (limit.cause==="429"?"触发限流":limit.cause==="network"?"传输异常":"需要检查访问条件");
   set("routeStatus",route+(gate?"模型通道"+cause+"，"+waiting+"。本地任务可继续。":"未记录模型退避。")+clause);
-  set("modelHistory",data.timing.calls?
-    "本库记录 "+data.timing.calls+" 次调用 · 重叠峰值　全部模型 "+data.timing.peak+" · 本模型 "+(limit.timing?.calls?limit.timing.peak:"暂无记录"):
-    "本库暂无模型调用记录");
+  function history(label,stats){
+    if(stats?.calls==null)return label+"缺少计时记录";
+    if(!stats.calls)return label+"暂无符合条件的调用";
+    function value(n,unit=""){
+      if(!Number.isFinite(n))return "—";
+      return (n>0&&n<0.001?"<0.001":n.toLocaleString("zh-CN",{maximumFractionDigits:3}))+unit;
+    }
+    return [label+" · 已结束 "+stats.calls+" 次",
+      "平均并发 "+value(stats.mean_active),
+      "峰值 "+value(stats.peak)+"（累计 "+value(stats.peak_seconds," 秒")+"）",
+      "忙碌 "+value(stats.busy_seconds," 秒"),
+      "时间窗 "+value(stats.window_seconds," 秒")].join(" · ");
+  }
+  breakdown("modelHistory",[history("本库全部",data.timing),history("本模型",limit.timing)]);
 }
 const modes=["runs","plan","changes","inbox"];
 const issues=data.inbox||[];

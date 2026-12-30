@@ -22,6 +22,7 @@ main{padding:23px 0 35px}.numbers{display:grid;grid-template-columns:1.2fr 1fr 1
 .pill{font-size:12px;padding:3px 8px;border-radius:6px;color:#495d65;background:#eff2f3;white-space:nowrap;display:inline-block;line-height:1.6}
 .done,.passed,.detected,.ok{color:#0a685a;background:var(--mint2)}.active,.running,.ready{color:#194f89;background:#e7f0fb}.waiting,.incomplete,.review,.paused,.skipped,.survived,.expired,.unconfirmed{color:var(--warn);background:#fff0d9}.blocked,.failed,.inconclusive{color:var(--red);background:#fceae5}
 #notice{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 16px;margin-top:14px;padding:11px 16px;border-radius:9px;font-size:13px;overflow-wrap:anywhere}
+#modelHistory{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;max-width:100%;gap:2px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .controls{margin:25px 0 13px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}.tabs{display:flex;gap:22px;margin-right:auto}
 .tabs button{padding:6px 2px 9px;font-size:16px;font-weight:600;border-bottom:3px solid transparent;color:var(--sub)}.tabs button[aria-pressed=true]{color:var(--mint);border-color:var(--mint)}
 input,select,.outline{border:1px solid #cfd9d5;background:#fff;border-radius:9px;padding:8px 12px;min-width:0}.outline:hover{background:var(--mint2)}input{width:240px}
@@ -74,7 +75,7 @@ dl{margin:15px 0;display:grid;grid-template-columns:112px minmax(0,1fr);gap:0}dt
 <section class="layout"><div id="list" class="panel" aria-label="项目列表"></div>
 <article class="panel" id="detail" aria-label="条目详情"></article></section>
 <footer><p id="base"></p><p>全局租约含共享槽上的所有任务。角色按快照时的有效租约划分，模型租约是其中一部分。历史峰值按本机队列事件计算。</p>
-<p>调用统计从本库首个 flowintake- 事件算到快照，无此事件时取全部历史。仅计已结束且至少 0.2 秒的调用，含失败。区间重叠峰值不能说明服务端并发或交付速度。</p>
+<p>本库从首个 flowintake- 事件开始统计，无此事件时取全部历史。只计截至快照已结束且至少 0.2 秒的调用，含失败。本模型按模型标签筛选。两行各自从首次开始计到最后结束，平均并发含空档。忙碌只计有调用在途的时段，峰值时长累计所有达到峰值的时段。同时结束与开始不重叠。破折号表示缺少数据。调用重叠不能说明服务端并发或交付速度。</p>
 <p>具名批次统计各版本已登记的节点，排除已废弃节点。节点执行完仍可能有失败或跳过。产品未完项取自当前候选的交付目录。</p></footer>
 </main>
 <script type="application/json" id="payload">@@SNAPSHOT@@</script>

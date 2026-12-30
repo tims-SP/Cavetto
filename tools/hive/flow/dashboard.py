@@ -69,7 +69,9 @@ def public(data):
     selected['ordinary_summary']=ordinary_summary(data)
     selected['provider']={k:v for k,v in data['provider'].items() if k in ('name','model','leases','cause','until','probing','failures')}
     for source,target in ((data,selected),(data['provider'],selected['provider'])):
-        target['timing']={k:v for k,v in (source.get('timing') or {}).items() if k in ('calls','peak','slots','p50','p95')}
+        target['timing']={k:v for k,v in (source.get('timing') or {}).items()
+                          if k in ('calls','peak','slots','p50','p95','window_seconds',
+                                   'busy_seconds','mean_active','peak_seconds')}
     selected['groups']=[]
     by_name={g['name']:g for g in data['groups']}
     total=Counter()
