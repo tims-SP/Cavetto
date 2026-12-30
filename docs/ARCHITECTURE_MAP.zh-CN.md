@@ -177,7 +177,7 @@ apps/foundation(Rust + TSX) · SolidJS(TSX) 应用`")
 
 ### 3.4 UI 引擎来源（I2 / A13，自动生成）
 
-- 通过 [工作区依赖](../Cargo.toml) 绑定 [Rune 上游提交](https://github.com/anomalyco/rune/commit/b364d12e885eff379de22f86daa11075059ec3bc)。
+- 通过 [工作区依赖](../Cargo.toml) 绑定 [Rune 上游提交](https://github.com/anomalyco/rune/commit/4ac8e13c030181c6611000b6350cca115d17675f)。
 - 在干净检出上运行 `python3 tools/verify_rune_dependencies.py`，核验锁定后的完整依赖图和渲染器接线。
 
 <!-- END GENERATED: ARCH_MODEL -->
