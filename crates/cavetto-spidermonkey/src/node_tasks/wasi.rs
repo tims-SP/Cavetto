@@ -7,6 +7,24 @@ use cap_std::fs::{Dir, MetadataExt};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
+/// Inspect only the output already attached by the operator. Never poll
+/// a descriptor number supplied by the guest or block its execution turn.
+pub(super) fn output_ready(file: &std::fs::File) -> TaskResult {
+    use nix::poll::{poll, PollFd, PollFlags, PollTimeout};
+    use std::os::fd::AsFd;
+
+    let mut fds = [PollFd::new(file.as_fd(), PollFlags::POLLOUT)];
+    poll(&mut fds, PollTimeout::ZERO).map_err(|e| ioerr(e.into()))?;
+    let flags = fds[0].revents().ok_or("EIO: unknown output status")?;
+    if flags.contains(PollFlags::POLLNVAL) {
+        return Err("EBADF: output unavailable".into());
+    }
+    if flags.intersects(PollFlags::POLLERR | PollFlags::POLLHUP) {
+        return Err("EPIPE: output closed".into());
+    }
+    empty(json!(flags.contains(PollFlags::POLLOUT)))
+}
+
 fn absolute(value: &Value) -> Result<PathBuf, String> {
     let text = value
         .as_str()

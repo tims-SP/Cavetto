@@ -33,6 +33,7 @@ pub const FS_CAPABILITY: &str = "storage.app.files";
 pub const DNS_CAPABILITY: &str = "network.dns.lookup";
 pub(super) use super::node_binary::{body, empty, ResultData, TaskResult, MAX_BINARY};
 const MAX_TASKS: usize = 8;
+const CHILD_OUTPUT_LIMIT: u64 = 262144;
 const MAX_CRYPTO_TASKS: usize = 4096;
 const MAX_CRYPTO_BYTES: usize = 32 * 1024 * 1024;
 const CRYPTO: &str = "compute.crypto";
@@ -488,10 +489,17 @@ impl Authority {
             let mut out = guard.as_ref();
             match op {
                 "fs.fd.write" if args[1].is_null() => {
-                    if out.metadata().map_err(ioerr)?.len() + input_len as u64 > 262144 {
+                    if out.metadata().map_err(ioerr)?.len() + input_len as u64 > CHILD_OUTPUT_LIMIT {
                         return Err("EFBIG: child output limit".into());
                     }
                     empty(json!(out.write(&input).map_err(ioerr)?))
+                }
+                #[cfg(target_os = "linux")]
+                "fs.fd.outputReady" => {
+                    if out.metadata().map_err(ioerr)?.len() >= CHILD_OUTPUT_LIMIT {
+                        return Err("EFBIG: child output limit".into());
+                    }
+                    wasi::output_ready(out)
                 }
                 "fs.fd.sync" => {
                     out.sync_all().map_err(ioerr)?;
@@ -503,11 +511,13 @@ impl Authority {
             // Write only to the operator-supplied pipe or terminal, never a guest path.
             let guard = self.stderr.as_ref().ok_or("EBADF: stderr unavailable")?
                 .lock().map_err(|_| "EIO: stderr lock")?;
-            if op != "fs.fd.write" || !args[1].is_null() {
-                return Err("EBADF: unsupported stderr operation".into());
-            }
             let mut err = guard.as_ref();
-            empty(json!(err.write(&input).map_err(ioerr)?))
+            match op {
+                #[cfg(target_os = "linux")]
+                "fs.fd.outputReady" => wasi::output_ready(err),
+                "fs.fd.write" if args[1].is_null() => empty(json!(err.write(&input).map_err(ioerr)?)),
+                _ => Err("EBADF: unsupported stderr operation".into()),
+            }
         } else if op.starts_with("fs.fd.") {
             self.files.run(self.root.as_ref(), op, args, input)
         } else if op == "crypto.execute" {

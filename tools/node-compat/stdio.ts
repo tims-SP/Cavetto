@@ -22,7 +22,12 @@ export function standardReadiness(fd: number): "ready" | "pending" | "eof" | "er
   const output = fd === 1 ? process.stdout : process.stderr;
   if (output.errored || output.destroyed || output.writableEnded) return "error";
   if (!output.writable || output.writableNeedDrain) return "pending";
-  return sources.get(output) === "logger" ? "ready" : "pending";
+  const source = sources.get(output);
+  if (source === "logger") return "ready";
+  if (source === 1 || source === 2) {
+    return taskSync("fs.fd.outputReady", [source]) === true ? "ready" : "pending";
+  }
+  return "pending";
 }
 
 export function stdio() {
