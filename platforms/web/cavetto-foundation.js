@@ -2526,13 +2526,20 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   let receipt = await lastSave(library, remote);
   // Dismissing a picker changes the Files result, but never starts a task.
   // Preserve the last admitted save separately, without its path or stop ID.
-  let lastTask = receipt ? {phase:receipt.status, bytes:receipt.bytes} : null;
-  const olderSaves = [];
   let historySequence = 0;
+  const historyId = () => "h" + (++historySequence).toString(36).padStart(7, "0");
+  let lastTask = receipt ? {id:historyId(), revision:1, phase:receipt.status, bytes:receipt.bytes} : null;
+  const olderSaves = [];
+  let activityWatch = {selected:null, updated:false, error:false};
   function archiveLastTask() {
+    // One session label follows the admitted task through progress, its
+    // terminal outcome and archival. It is never a stop or storage handle.
+    task.activityId = historyId();
     if (!lastTask) return;
-    olderSaves.unshift({id:"h" + (++historySequence).toString(36), ...lastTask});
-    if (olderSaves.length > 49) olderSaves.pop();
+    olderSaves.unshift(lastTask);
+    if (olderSaves.length > 49 && olderSaves.pop().id === activityWatch.selected) {
+      activityWatch = {selected:null, updated:false, error:true};
+    }
   }
   let active = 1, picker = null, revision = 0, lastFrameWithoutHome = 0;
   let frameProof;
@@ -3170,7 +3177,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     snapshot = task.snapshot;
     if (task.result) {
       receipt = task.result;
-      lastTask = {phase:receipt.status, bytes:receipt.bytes};
+      lastTask = {id:task.activityId, revision:snapshot.revision, phase:receipt.status, bytes:receipt.bytes};
+      if (activityWatch.selected === lastTask.id) activityWatch.updated = true;
       task = null;
       status = receipt.status === "saved" ? "Saved. Open Files for the receipt." :
         receipt.status === "recovered" ? "Content verified. Original save unconfirmed." :
@@ -3192,10 +3200,30 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     if (!showsSaves()) return [];
     const older = olderSaves.slice(0, section === "home" ? 2 : 49);
     if (task) {
-      const { phase, totalBytes, preparedBytes } = task.snapshot;
-      return [{id:"current", phase, bytes:totalBytes, prepared:preparedBytes}, ...older];
+      // Use the observed frame. The writer can finish during other provider
+      // reads, before observe() has published its actual receipt.
+      const { revision, phase, totalBytes, preparedBytes } = snapshot;
+      return [{id:task.activityId, revision, phase, bytes:totalBytes, prepared:preparedBytes}, ...older];
     }
-    return lastTask ? [{id:"latest", ...lastTask}, ...older] : [];
+    return lastTask ? [lastTask, ...older] : [];
+  }
+  function followActivity(owner, events, request) {
+    const event = events[0];
+    const {id, revision} = request;
+    if (owner !== 0 || !workspace || section !== "activity" || stopped(3) || events.length !== 1 ||
+        event.phase !== "target" || event.origin_node_id != null || event.event_type !== "click" ||
+        typeof id !== "string" || event.public_id !== "activity-follow-" + id ||
+        !Number.isSafeInteger(revision) || Object.keys(request).length !== 3) return false;
+    const row = activity().find(item => item.id === id);
+    if (!row || row.revision !== revision || (task?.activityId === id && task.snapshot !== snapshot)) {
+      activityWatch.error = true;
+      return false;
+    }
+    if (activityWatch.selected === id) return false;
+    // An already-visible terminal row counts as seen. Only a later
+    // completion of this exact task can raise the update notice.
+    activityWatch = {selected:id, updated:false, error:false};
+    return true;
   }
   function projection(mounted, shell, shellManifest, shellVm) {
     const access=builtinAccess?.projection(shellVm);
@@ -3219,6 +3247,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       managerAvailable:Boolean(packageReview), installed:packageReview?.installed ?? [],
       catalogIncomplete:packageReview?.incomplete ?? false, controlAvailable:boot.controlAvailable === true,
       engine:vms[0].initial.engine, apps, tasks:activity(),
+      activityWatch:section === "activity" && !stopped(3) ? {...activityWatch} : null,
       latestSave:section === "activity" && !task && receipt
         ? {status:receipt.status, bytes:receipt.bytes} : null,
     };
@@ -3799,6 +3828,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   function changeSection(next) {
     // Opening a built-in app leaves Apps even without a section command.
     if (section === "apps" && next !== "apps") builtinAccess?.cancel();
+    // A completion observed while away must survive until the next visit.
+    if (section === "activity" && next !== section) {
+      activityWatch.updated = false;
+      activityWatch.error = false;
+    }
     section = next;
   }
   function previewSaveScope() {
@@ -4910,6 +4944,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         const view=await boardPage({kind:"use",cursor:action.boardCursor,sequence:action.boardSequence,id:action.id,action:operation});
         if(!view.accepted){status="Board view changed. Check the selected entry and retry.";return publish();}
       } catch {status="Could not confirm this Board request. Saved entries are unchanged.";return publish();}
+    }
+    if (action?.action === "follow_activity_task") {
+      if (followActivity(owner, events, action)) await checkLocalCopy();
+      return publish();
     }
     if (owner === 0 && action?.action === "switch_skin") {
       const layout = action.skin === undefined ? (skin === "columns" ? "rows" : "columns") : action.skin;
