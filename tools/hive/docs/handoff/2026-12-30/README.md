@@ -1,5 +1,7 @@
 # 第 186 轮 Linux 与 Web 交接
 
+[接续到第 191 轮](#第-187-至-191-轮-linux-与-web-接续) · [Hive 调度与复核](#继续使用原蜂群) · [版本与首败](#版本首败与门禁)
+
 [接手步骤](../README.md) · [第 185 轮](../2026-12-29/README.md#第-185-轮-linux-与-web-接续开发) · [产品任务](../../../../../docs/product/catalog.json#/delivery/tasks) · [产品决策](../../../../../docs/product/catalog.json#/delivery/decisions) · [分工与复核](../../checklist/README.md)
 
 [PR #192](https://github.com/tims-SP/Cavetto/pull/192) 从 `iterate/20261224-resume` 指向 `main`。本轮代码从 `0b708921ffed2788c26d05b04087d9ae59f361e7` 推至 `885afb00eae1a4872f0db444d9250bfe8eaf12ca`。核对远端时，自 `2cf04379` 起共 146 笔，含积压 61 笔、上轮 60 笔和本轮 25 笔。目标分支为 `a8dfab27`，共同祖先为 `06c683d5`。本次交接补充另计。
@@ -53,3 +55,123 @@
 
 - 保留[Books 快速操作首败](../2026-12-29/README.md#本批统一验收)。输入后立即保存或查找仍可能点击旧画面，需在新画面重试，禁止重放旧点击。`M1-CI` 仍为验收失败，保留 `d3570cc` 交互包缺少 sidecar 和 Web 预览桥 404 的记录。
 - Linux Foundation 尚需接入已授权的远程保存提供方。`M5-SERVER` 和 `M1-RUNE-MOTION-RFC` 仍待分析。目录未销项，本轮未做 Linux 或 Web 真实运行、输入和绘制验证，未完成正式验收或合入。
+
+## 第 187 至 191 轮 Linux 与 Web 接续
+
+[第 186 轮](#第-186-轮-linux-与-web-交接) · [交接入口](../README.md) · [产品任务](../../../../../docs/product/catalog.json#/delivery/tasks) · [PR #192](https://github.com/tims-SP/Cavetto/pull/192)
+
+接续分支为 `iterate/20261224-resume`。本轮从 `cd9da4cf7f3a8d6c3b8ada3698e1666bcabcf64a` 继续。到本次产品快照共 286 笔提交。产品批次为 [b2162592](https://github.com/tims-SP/Cavetto/commit/b21625927a89a004543a4b64d80237b2d36f62fd)。本页只记录源码、构建和自动检查进度，未合并到主分支。
+
+按[目标分支的批量开发说明](https://github.com/tims-SP/Cavetto/blob/a8dfab2793767ddba0f73456993a6bc7d97e17c5/docs/specs/devtools-and-ci-runbook.md#0-开发流程与验证批次)和[本分支的 Hive 手册](../../../README.md)工作。明确需求后同一业务域连续实施，按风险安排独立复核，按改动目的分别提交并推送，集中编译和调试。本次用户指定仅在当前工作区推进 Linux 和 Web，不另行启动应用、实测或验收。保留自动 CI 与历史失败记录。后续验收仍要以实际受验版本为准。
+
+### 先核对哪些功能
+
+- [Reader 和文章保存](../../../../../docs/product/features/FTR-ECO-003-article-save.md)已能在 已满的 32 项订阅目录中确认删除单条订阅后再导入，保留文章和导出文件。Linux 使用当前操作者、私有文件快照与句柄，Web 使用写锁和原目录校验。切换来源后旧确认失效。若停用旧订阅来源失败，先清理旧注册，禁止继续访问。Linux 和 Web 均接入可选 WebDAV 保存与读回复核，授权范围限当前选定目标和任务。远程结果不明时保留未知状态，禁止自动重传。
+- [工作台](../../../../../docs/product/features/FTR-ECO-002-foundation-workspace.md)支持从 500 项摘录索引中删除指定一项、导出 Markdown，以及图片同名冲突时另存副本。图片可以向 Board 分享选中的预览并管理独立副本。Web 的 Files 对已选中的 Books 导出 Markdown 与 Images 导出 PNG 逐次确认后交付原始字节，限 64 KiB 与 32 MiB，PNG 还有尺寸、像素、分块和静态图校验。旧 IndexedDB 项可能需要先读完整件，读取前说明。平时列目录只读取键和元数据，缺大小显示未知。
+- Activity 刷新后可提示同一页面上最近一条已关注、已读回的本地保存。核对导航、应用包身份和原授权代次。实际收到同一保存的当前提交、最新绘制帧并核对通知和整行位于可见区域，才撤销重复的未读提示。页面被隐藏、覆盖、缩放裁剪或无法确认时保留。跨重载完整多任务历史仍未实现。Board 能查看或移除已有 Shared history 副本。正式站点仍缺符合授权和来源协议的发送方，不得把剪贴板、文件正文或 Activity 记录当作历史来源。
+- [应用管理](../../../../../docs/product/features/FTR-ECO-005-independent-apps.md)的 Web 站点可选同源目录。Core 和 WASI 复用同一解析规则。浏览目录、选择包、发布者审阅、试用和确认分开，离线缓存不提供目录和包。默认站点关闭三项在线入口。部署者可按需启用 `--app-catalog`、`--reader-feed`、`--webdav` 并另行提供相应服务。Linux 嵌入 Cavetto Han 常用汉字。审阅时仍缺字会逐码位显示签名原名，保留应用 ID 和完整发布者指纹。
+- [Rune 渲染器](../../../../../docs/specs/rune-backend.md)随上游 `b364d12e885eff379de22f86daa11075059ec3bc` 构建。12 月 30 日 06:30 UTC 核对时为上游 dev 头。56 个 Git 包、后端身份与 Web 版本绑定一致，四个模块摘要未变。本次同步包含 Linux 图片路径使用 `SYS_gettid` 的修正。上游新增的可选 WebM 解码保持关闭。画布、图片和有唯一动画标识的非滚动标签按采样矩形裁剪，同时核对按下与抬起。含子元素的标签沿用容器的绘制和点击归属。滚动节点尚缺视口和手势同步保证，裸文本可能被折叠进父节点，继续拒绝对这两类目标设置 ClipRect。
+- [共用轨迹回放](../../../../../crates/cavetto-rune-host-renderer/src/trajectory.rs)按轴把惯性交给本次手势末段实际消耗位移的层。其余参与层零速收尾，重注册持有者或参与层后旧手势停止更新，下一次按下恢复。公开的单独协调器入口保持原有语义。时钟推进先对总时长取整再分步，100 毫秒的六帧总和为 100000 微秒。
+- [SDK 调试](../../../../../packages/cavetto-sdk/README.md)在 Linux 和 Web 上都能以 `watch --after` 和 `act` 配合 `--expect-revision` 核对已提交的工程版本与 Rune 已绘制帧。Linux 沿用调试宿主的代次、场景、布局及输入帧校验，要求同一调试会话且帧来源明确。Web 仍要求浏览器在线。跨代或旧帧不能确认当前提交。验证动作结果还要提供目标、`--expect-id` 与 `--expect-text`。
+
+### 目录边界与待决事项
+
+历史 53 条中，48 条与当前范围相关。28 条无待完成前置，20 条仍有直接依赖。按目录原状态统计，37 条部分完成，5 条开发中，3 条待验证，2 条待分析，1 条验收失败。按主要剩余原因统计，31 条已有入口且静态核对未发现新的整项缺失，3 条有交互或显示限制，5 条涉及专项能力或技术选型，3 条需要性能证据，6 条是交付及整体验收。跨项依赖有重叠。保留目录原状态与历史证据，不能以代理交件量填充验收数。
+
+1. [Rune Motion 提案 #173](https://github.com/tims-SP/Cavetto/pull/173)仍是候选。八份独立意见对照了场景和公开接口。核对本轮上游锁定范围内的 rune-motion 源码后，保留现有 MotionDomain、属性混合、交互仲裁与场景所有权。Cavetto 使用单调微秒时钟，正式替换前要核对时基、速度单位、中断接管、减弱动态、呈现快照和宿主裁剪语义。本轮优化了多通道混合、弹簧求解和采样过程中的分配，未据此推断性能收益。没有并行接入第二套引擎。
+2. [服务提案 #162](https://github.com/tims-SP/Cavetto/pull/162)尚未决定迁移。现有注册服务和客户端继续按[分发兼容性决策](../../../../../docs/product/features/FTR-ECO-005-independent-apps.md#registry-compatibility-review)工作。部署目录与选择包不会自动授权安装或替换已确认版本。
+3. Books 连续输入后立即点击的[历史首败](../2026-12-29/README.md#本批统一验收)仍保留。过期点击会被拒绝并提示在新画面重试。`05be7a4c` 在编辑等待确认时暂撤快照中的操作坐标，不会重放旧点击。WASI 的完整暂停栈、SDK 通用附件组件的预览生命周期及其余 Node 兼容条目仍需按原任务处理。
+
+### 继续使用原蜂群
+
+[原分工](../../README.md#形成的分工) · [派工清单](../../checklist/README.md) · [源码接续](../../../flow/README.md#连续实施同一批生产功能) · [离线看板](../../../flow/README.md#读懂离线看板)
+
+#### 版本与角色
+
+归档的 `flow-dev` 指针 `8f0b3c54`、`205b5b35`、`5bc76fa1`、`24d88960` 均为当前分支祖先。接续入口在 `tools/hive`。保留本机现有工作树、队列、回执和调用日志。切换正在使用的调度工作树前，核对已推提交、工作树干净、无在途或待领工作，没有进程还要向该树派单。切换前后确认原库记录一致。不要把登录目录、原始队列或调用内容提交入库。
+
+本次普通池在分离工作树依次采用 `88323fca` 记录等待、`4f1d8e76` 区分无待派与空闲、`c2417eaa` 展示普通池任务、`a3857af6` 展示按时间加权的并发。后两次切换分别在 05:59:58 和 06:24:33 UTC 完成。旧看板的 `groups` 与 `counts` 仅表示具名批次，不能用空值推断普通池无工作。`no_pending` 表示暂时无待派，仍可能有活跃租约。遇到这种情况要看 `active` 与 `idle`。
+
+- 调度席先按同版本、业务范围与实际调用方确定分工。共享文件指定一名写入人。实施与独立复核共用原池。普通池处理有限上下文的诊断、实现和复核，具名批次跟踪登记范围、来源和提案。
+- 效率监工用 `./hive flow status --json`、`./hive flow decisions` 和 `./hive flow board` 对照已登记未启动、等待、领取、实际调用与交件。`./hive flow throughput --revision "$REVISION" --json` 核对指定提交。检查统计覆盖哪一库和什么时段。
+- 主控监工用 `./hive flow decisions --major` 查重大决策。主动查就绪却无人领取、交件未集成、集成未推送。主控处理共享边界，按语义整合小提交并核对已推分支。两类监工是实际工作分工，没有新增常驻服务。
+
+在已授权的 Hive 环境中从 `tools/hive` 操作。令 `FIRST`、`NEXT` 为新批次名，`TOPIC` 为同一主题，`A`、`B` 是已登记且互不重叠的用例。两个范围都已明确时，先登记再交给同一前台。
+
+```sh
+export CAVETTO_HIVE_PROVIDER=codex
+./hive flow plan --batches --ready --json
+./hive flow queue "$FIRST" --develop --source-only --topic "$TOPIC" --case "$A"
+./hive flow queue "$NEXT" --develop --source-only --topic "$TOPIC" --case "$B"
+./hive flow live "$FIRST" "$NEXT" --source-only --board
+./hive flow proposals "$FIRST" --diffs
+./hive flow proposals "$NEXT" --diffs
+```
+
+若第二组稍后登记，可在只登记了第一组时改用 `./hive flow live "$FIRST" --source-only --follow-develop "$NEXT" --board`。在该前台仍有工作时从另一个终端完成第二组登记。`queue` 只表示计划已存。核对 `unstarted_development`、节点、`unattached` 和 `remaining`，对未接入的组显式另开前台。跨版本输入、相互覆盖的范围和必须等前一版集成的工作不能走同批接续。
+
+#### 本轮吞吐与空档
+
+采样截止 06:14:43 UTC。三库按本轮归属合并，统计第一次调用 02:51:46.976 至最后一次调用 06:13:30.471。后续画布点击和看板计时的派单另计。
+
+| 入口 | 已交件 | 保留阻塞 | 领取 | CLI 调用 |
+| --- | ---: | ---: | ---: | ---: |
+| 普通池 | 833 | 14 | 870 | 842 |
+| 具名源码及接续 | 79 | 1 | 82 | 82 |
+| 三库 | 912 | 15 | 952 | 924 |
+
+交件含 433 份开发与实施、479 份复核。14 个标签在调用前被拒，修正标签后已收到交件。另 1 个具名任务保留原失败并已转派。实际调用含 915 次 JSON 返回、7 次认证暂停、1 次超时和 1 次格式无效。05:16:11 起有准入记录的普通池 80 批 258 次领取，领取至调用的中位间隔 20.258 毫秒，P95 为 141.067 毫秒。容量等待涉及 5 批 14 席，后来均已交件。
+
+基础并发 25，动态上限 `auto`。按各次已结束调用的真实时间区间积分，同刻先结束后开始。三库峰值为 25，累计 12.902 秒。平均并发 1.060，有调用时平均 3.329。无调用的 8249.802 秒里，7946.117 秒没有预登记工作或活跃租约证据，包含版本整合和编译等其他工作。明确就绪且无在途租约的空档总计约 0.146 秒。13 个具名计划均落实为节点，5 次预先点名的后续组都接入成功。优先提前登记同版本的独立范围。看板取消重复计数后的单库历史值与本表范围不同。
+
+#### 补充到 06:58 UTC
+
+紧接上面的统计窗口，再有 54 次普通池调用，28 份实施类、26 份复核类，均已返回 JSON，无新增认证暂停、超时或重领。新增固定窗口为 2597 秒，有调用在途的时间为 332.108 秒，平均并发 0.319，峰值 7 累计 6.122 秒。交件包括复杂标签、Linux 工程绘制帧、Books 故障注入和 Activity 提醒。后续补件可能解决前一席缺少上下文的问题，不能把单条修订意见当作一个产品缺陷。
+
+合计 978 次真实调用，966 份交件中有 461 份实施类、505 份复核类。三库保留 15 条历史阻塞，本轮归属的待领和在途均为零。累计首末调用之间有 14739.858 秒，至少一个调用在途的时间为 4185.800 秒，平均实际并发 0.927，忙时平均 3.263。准入上限仍为自动，峰值 25 累计 12.902 秒。06:14:43 后的 2264.892 秒空档中，2262.553 秒未见预登记、等待或租约证据。版本之间仍有集成和打包，不能将所有空档归为调度器阻塞。
+
+07:01 UTC 的 `a3857af6` 普通池看板包含单库更早记录，显示 1434 次调用、1422 份交件、14 条历史阻塞，无在途、待领或过期，重大决策列表为空。这个累计口径与前面的三库本轮口径不同。后续有明确的同版本工作时，优先提前登记多个不冲突的范围。
+
+### 版本、首败与门禁
+
+- 本轮开始的开发分支为 `cd9da4cf`。核对时远端主分支为 `a8dfab27`，共同祖先为 `06c683d5`。开发起点用于本轮增量对照，不能用它替代 PR 的完整差异或最终合入门禁。
+- `73377241` 后 Web 的可选预览字段违反 TypeScript 的赋值约束。`16d95b96` 保留缺失字段的原始语义。两次 TypeScript 类型检查分别面向主工程和 Node 兼容目录。
+- [Linux 作业 163074084520](https://github.com/tims-SP/Cavetto/actions/runs/52692986269/job/163074084520) 在 `af3b40b7` 的临时合并版本 `dfce919` 的 `paint_clip_keeps_local_ink_and_checks_both_press_points` 首败。六个分步分别取整令 100 毫秒多走 2 微秒，边界外的点击进入裁剪区。`deba42e6` 修正时钟，`cd2c39ba` 保留边界并增加时长契约。
+- [作业 163082290304](https://github.com/tims-SP/Cavetto/actions/runs/52695490496/job/163082290304) 核对 `346dee20` 的临时合并版本 `27aa21b` 时已通过原裁剪用例，随后 `release_one_slot_under_the_approved_index_and_keep_the_book_and_export` 失败。[合并检查 163082298604](https://github.com/tims-SP/Cavetto/actions/runs/52695490442/job/163082298604) 同因失败。拒绝改名的故障注入按路径字面值匹配，未覆盖固定目录句柄别名。`616c16db` 仅扩展 Linux 的测试注入，要求文件名和父目录设备号、inode 一致。原断言、生产写入和授权不变。
+- 整段增量命中 `GOV`。逐提交按同一门禁分类，`65f5dec9`、`af2660f7`、`3c4aa5f2` 均把 Rune 依赖和治理文件与后端身份放进同一笔。对每次同步，使用其实际父版本在独立索引拆出七份依赖与文档文件，再单独加入 `backend.rs`，重建的三棵 Git 树各自完全一致。六段静态检查均为零硬错误，每个治理段各保留五条复核。门禁原结论仍有效，未改写历史或申请豁免。此后的 `218f893e` 和 `346dee20` 以两笔提交分别更新依赖与后端，两段均为零硬错误。
+- 此后上游 [Rune #13626](https://github.com/anomalyco/rune/pull/13626) 调整纯文本替换和撤销重做时的初始编辑标记。两个宿主都复用 [fields.rs](../../../../../crates/cavetto-rune-host-renderer/src/input/fields.rs)。这次产品快照未启用 Rune 安全输入模式，也未使用 `is_pristine` 判断回显。后续如需多行安全输入或模式切换，先包含该修复。
+- `346dee20` 至 `54fe2c02`、`54fe2c02` 至 `dc479320`、`dc479320` 至 `b2162592` 三段真实增量分别保留 2、1、13 条复核提示，均无硬错误。 从本轮开发起点至 `b2162592` 的实际整段检查有 1 条硬错误和 312 条复核提示。
+- 辅助复核另以原开发起点重建两段。第一段仅在七个文件中替换固定版本，第二段加入其余变化，最终树为 `b21466bba8ade6767844197edbf95a7bb4f50dac`，与产品提交完全相同。两段各为零硬错误，分别保留 5 和 308 条复核提示。`docs/specs/rune-backend.md` 的版本和行为说明分属两段，提示会重叠。以上对照不改变实际分支检查结果。
+
+### 本地构建与交付边界
+
+- 在无旧数据库的干净检出运行 `./hive flow plan --json` 和 `./hive flow plan --batches --ready --json`，按目录重建全部 53 项。核对 Linux 与 Web 范围内 48 个唯一标识、61 条直接依赖以及每项的同版路径。未据此改动产品目录完成状态。
+- `tools/docs_catalog.py --check`、离线 `tools/verify_rune_dependencies.py`、两组 `tsc --noEmit`、九份应用构建、三个共享模块打包和站点脚本语法检查通过。架构审计自带的 20 组快速检查通过 254 项，审计整体仍有上述 `GOV` 拦截。
+- `cargo check --locked --offline` 已覆盖 11 个 Linux 包的 `--all-targets`、`bundled-desktop`、Web 的 `static-web` 与预览配置，以及开启 `node-compat` 的四个相关包。首次把 SpiderMonkey 当作外层工作区的包检查，`node_server` 无法读取独立工作区的 `rcgen` 开发依赖。外层三个包按根锁文件编译，SpiderMonkey 单独使用 `--manifest-path crates/cavetto-spidermonkey/Cargo.toml`，未增改依赖。编译结果不代表全部 Node API 可用。没有在本机启动产品、安装软件包、部署或进行 UAT。
+- 开发包来自 `b21625927a89a004543a4b64d80237b2d36f62fd`，未签名。两份 Linux 包主程序一致。ELF 符号要求 glibc 2.39 和 GLIBCXX 3.4.30。依赖工具提示系统合并目录中的 libc6 加载器路径发生转移。Web 两份 ZIP 各有 72 个文件，只改动 `index.html` 与 `offline.js`。四份 Wasm 校验了文件头、来源和工作区路径。两端 19 个共用输入的摘要一致。`wasm-bindgen` 生成的 74 项命名空间引用中，62 条重复键警告均对应相同的模块路径。没有修改生成代码。
+- 本地归档以提交时间和对应资源打包。表内是本地文件的校验摘要，GitHub 单独构建的文件以各自工作流记录为准。
+
+| 产品开发包 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| Linux 便携包 | 54086490 | `397ed80b93316fb9dd17102bfaa00943802564ffc0e5017ce3a24a4d3461130c` |
+| Linux DEB | 54103842 | `f7cb9c5fe99a857a0e14698b4e91af57ac2640edbe0310a88c254c9d1134a552` |
+| Web 默认版 | 31617769 | `454c02c00ba3dc63a80cb2e0e4353d010143e398dd1fda05ea35c892a9c54e1c` |
+| Web 配置版 | 31617813 | `d0fd299f8d1f46e36278a3705c471c2044615389392ea0180fe068a909e91e7f` |
+
+### GitHub 自动检查
+
+以下作业来自产品提交 [`b2162592`](https://github.com/tims-SP/Cavetto/commit/b21625927a89a004543a4b64d80237b2d36f62fd) 的 PR 运行，实际检出 `ba10907d65f3ea1ff5e32055340ecd462673997f`。这是 GitHub 对 `a8dfab27` 和 `b2162592` 生成的临时合并提交。用 `git diff --name-only` 核对，差异仅为 `AGENTS.md`、`docs/README.md` 和 `docs/specs/devtools-and-ci-runbook.md`。本地打包与 CI 是不同构建。以下结果不外推到后续提交、其他环境或正式发行。
+
+| 范围 | 作业 | 结果 |
+| --- | --- | --- |
+| Linux 引擎与桌面 | [163093469361](https://github.com/tims-SP/Cavetto/actions/runs/52698925893/job/163093469361) | 通过 |
+| Web 引擎、浏览器和存储 | [163093469727](https://github.com/tims-SP/Cavetto/actions/runs/52698925893/job/163093469727) | 通过 |
+| Linux 安装及签名应用 | [163093469840](https://github.com/tims-SP/Cavetto/actions/runs/52698925893/job/163093469840) | 通过 |
+| Linux 桌面与 Web 预览联合核对 | [163102032963](https://github.com/tims-SP/Cavetto/actions/runs/52698925893/job/163102032963) | 通过 |
+| Linux 与 Web 联合运行 | [163093453415](https://github.com/tims-SP/Cavetto/actions/runs/52698925930/job/163093453415) | 通过 |
+| Linux 与 Web 发布性能样本 | [163093459676](https://github.com/tims-SP/Cavetto/actions/runs/52698925882/job/163093459676) | 通过 |
+| 目录与 Python 工具 | [163093341284](https://github.com/tims-SP/Cavetto/actions/runs/52698925896/job/163093341284) | 通过 |
+
+- Linux 主作业确认原绘制边界、复杂标签、摘录满额后腾出名额再添加、目录句柄别名以及 SDK 已绘制工程帧的具名用例通过。安装作业以普通用户运行已安装桌面和签名应用。Web 主作业覆盖 Chromium、Firefox、WebKit，以及 OPFS 和 IndexedDB。
+- 联合核对的两端各记录 18 个界面、63 次输入、9 个界面三轮重复挂载，以及 14 个界面共 34 次输入的宿主回放。目录工作流的 Python 套件报告 982 项，其中 5 项跳过。性能作业冷启动读数为 Linux 115.13 毫秒、Web 804.38 毫秒，限该作业样本。
+- 实测与 UAT 没有在本机补跑。当前范围的作业不能自动关闭整份交付目录，尤其不能据此改写 `M1-CI` 的历史结论。下一轮先核对分支和实际提交，再从产品目录恢复依赖与待决策项。
