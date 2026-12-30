@@ -3,6 +3,7 @@
 // Only the native provider supplies specialized one-shot jobs.
 const {Buffer}=require('buffer');
 const {Transform,finished,addAbortSignal}=require('stream');
+const {finishRequest}=require('./request-completion.ts');
 const {numeric,dictionary,rejectGarbageAfterEnd,codecBytes,codecOutputLimit,validateCodecCallback,outputError}=require('./codec-options.ts');
 function opts(o,highest=9){
  const level=o?.level??-1;
@@ -159,7 +160,7 @@ function installCodecs(out,CodecStream,fast,family=brotli) {
       const {engine,input,info,config}=withEngine(data,options);
       if(engine)return submitEngine(engine,input,callback,info);
       const {args,dict,flush}=config;
-      fast.run(op,[...args,flush],dict,data).then(v=>callback(null,buffer(v)),e=>callback(codecError(e,args[1])));
+      finishRequest(fast.run(op,[...args,flush],dict,data),v=>callback(null,buffer(v)),e=>callback(codecError(e,args[1])));
     };
     class Codec extends Transform{
       #stream; #max; #pending; #resume; #ended=false; #finishing=false;
