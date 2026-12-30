@@ -8,10 +8,13 @@ export type ResistantOptions = AddEventListenerOptions & {[resistantOption]?: bo
 
 // Keep EventTarget listener introspection in sync with once/removal semantics.
 type Handler = EventListenerOrEventListenerObject;
+type Registrations = Map<Handler, Map<boolean, EventListener>>;
+const registrations = new WeakMap<EventTarget, Registrations>();
 function trackAbortListeners(signal: EventTarget) {
   const add = signal.addEventListener.bind(signal);
   const remove = signal.removeEventListener.bind(signal);
-  const entries = new Map<Handler, Map<boolean, EventListener>>();
+  const entries: Registrations = new Map();
+  registrations.set(signal, entries);
   const ordered = new Map<EventListener, Handler>();
   let sequence = 0;
   const frames = new WeakMap<Event, {limit: number; stopped: boolean}>();
@@ -142,8 +145,20 @@ function trackAbortListeners(signal: EventTarget) {
 
 export function resistAbort(signal: AbortSignal, listener: EventListener): () => void {
   const opts = {__proto__: null, once: true, capture: false, [resistantOption]: true};
-  signal.addEventListener("abort", listener, opts);
-  return () => signal.removeEventListener("abort", listener, opts);
+  const registered = registrations.get(signal);
+  const existed = registered?.get(listener)?.has(false);
+  const remove = () => signal.removeEventListener("abort", listener, opts);
+  try {
+    signal.addEventListener("abort", listener, opts);
+  } catch (error) {
+    // An override can call the real registration and then throw. Do not
+    // remove a pre-existing or unrelated registration on failure.
+    if (!existed && registered?.get(listener)?.has(false)) {
+      try { remove(); } catch { /* Preserve the registration error. */ }
+    }
+    throw error;
+  }
+  return remove;
 }
 
 // A composite follows the original sources directly, even through nested any().
