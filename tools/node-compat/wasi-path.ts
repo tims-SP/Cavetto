@@ -152,8 +152,11 @@ export function pathOperations(
     const [needed,arity,i64Pair] = pathSignatures[op]!;
     if (args.length !== arity) return INVAL;
     for (let i=0;i<arity;i++) {
-      if (i64Pair !== undefined && (i === i64Pair || i === i64Pair + 1)) continue;
       const value = args[i];
+      if (i64Pair !== undefined && (i === i64Pair || i === i64Pair + 1)) {
+        if (typeof value !== "bigint") return INVAL;
+        continue;
+      }
       if (typeof value !== "number" || !Number.isInteger(value) || value < -0x80000000 || value > 0xffffffff) return INVAL;
     }
     const at = (i:number)=>Number(args[i]) >>> 0;
