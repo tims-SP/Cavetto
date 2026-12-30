@@ -2,6 +2,8 @@
 // Each realm installs exactly one implementation per builtin, before application evaluation.
 globalThis.global = globalThis;
 globalThis.process = __CAVETTO_WEB__ ? require("./pure-process.cjs") : require("./process.cjs");
+globalThis.queueMicrotask = require("./async-context.cjs").queueMicrotask;
+Object.defineProperty(globalThis.queueMicrotask,"name",{value:"queueMicrotask",configurable:true});
 Object.defineProperty(globalThis,Symbol.toStringTag,{value:"global",configurable:true});
 Object.defineProperty(globalThis.process,Symbol.toStringTag,{value:"process",writable:true});
 if (__CAVETTO_WEB__) {

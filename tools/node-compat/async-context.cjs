@@ -200,7 +200,37 @@ class AsyncResource {
   asyncId() { return this.#id; }
   triggerAsyncId() { return this.#trigger; }
 }
+// The bootstrap owns the single Promise job and the exception checkpoint.
+// Attach lifecycle events to that same job, including on callback failure.
+function enqueueWithResource(type, callback, args = []) {
+  const resource = new AsyncResource(type, {__proto__: null, requireManualDestroy: true});
+  resource.callback = callback;
+  try {
+    enqueueMicrotask(() => {
+      try { resource.runInAsyncScope(resource.callback, undefined, ...args); }
+      finally { resource.emitDestroy(); }
+    });
+  } catch (error) {
+    resource.emitDestroy();
+    throw error;
+  }
+}
+function queueMicrotask(callback) {
+  if (typeof callback !== "function") {
+    throw invalid('The "callback" argument must be of type function. Received ' +
+      require("./argument-errors.ts").received(callback));
+  }
+  if (!hooks.size) {
+    // AsyncLocalStorage frames share this map with the execution resource.
+    // A resource alone is not an active storage frame.
+    const frame = snapshot();
+    if (!frame.size || (frame.size === 1 && frame.has(currentResource))) {
+      return enqueueMicrotask(callback);
+    }
+  }
+  enqueueWithResource("Microtask", callback);
+}
 module.exports = {
   AsyncLocalStorage, AsyncResource, createHook, executionAsyncId, executionAsyncResource,
-  triggerAsyncId, bind, snapshot, scope, enqueueMicrotask,
+  triggerAsyncId, bind, snapshot, scope, enqueueMicrotask, enqueueWithResource, queueMicrotask,
 };
