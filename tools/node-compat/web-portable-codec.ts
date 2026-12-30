@@ -5,7 +5,8 @@ import {TransformStream} from "web-streams-polyfill";
 interface Codec {
   onData(chunk: Uint8Array): void;
   onEnd(status: number): void;
-  push(chunk: Uint8Array, finish: boolean): boolean;
+  readonly ended: boolean;
+  push(chunk: Uint8Array, mode: boolean | 2): boolean;
 }
 type CodecConstructor = new (options: {windowBits: number}) => Codec;
 const {Deflate, Inflate}: {Deflate: CodecConstructor; Inflate: CodecConstructor} = require("pako");
@@ -22,10 +23,12 @@ export function portableCodec(
   let ended = false;
   let produced = 0;
 
-  function push(chunk: Uint8Array, finish: boolean) {
-    if (ended || !codec.push(chunk, finish)) {
+  const Z_SYNC_FLUSH = 2;
+  function push(chunk: Uint8Array, mode: boolean | 2) {
+    if (ended || !codec.push(chunk, mode)) {
       throw new TypeError(decode ? "Invalid compressed data" : "Compression failed");
     }
+    if (decode) ended = codec.ended;
   }
 
   return new TransformStream<unknown, Uint8Array>({
@@ -37,7 +40,10 @@ export function portableCodec(
         produced += chunk.length;
         if (chunk.length) controller.enqueue(chunk);
       };
-      codec.onEnd = status => { ended = status === 0; };
+      codec.onEnd = status => {
+        // Inflate also reports success on intermediate sync flushes.
+        if (!decode) ended = status === 0;
+      };
     },
     transform(value) {
       const bytes = input(value);
@@ -46,14 +52,14 @@ export function portableCodec(
       // this write, a remaining byte must be rejected as trailing data.
       if (decode && bytes.length > 1) {
         push(bytes.subarray(0, -1), false);
-        push(bytes.subarray(-1), false);
+        push(bytes.subarray(-1), Z_SYNC_FLUSH);
       } else {
-        push(bytes, false);
+        push(bytes, decode ? Z_SYNC_FLUSH : false);
       }
     },
     flush() {
       // Inflate.push(..., true) can report success on truncated input.
-      // Only the decoder's own stream-end notification proves completion.
+      // Only codec.ended after a successful non-finishing push proves completion.
       if (!decode) push(new Uint8Array(), true);
       if (!ended) throw new TypeError("Incomplete compressed data");
     },
