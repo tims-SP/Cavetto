@@ -2184,6 +2184,79 @@ mod tests {
         assert!(library_path(&root, "../escape.png", IMAGE_EXTENSIONS, IMAGE_LIMIT).is_err());
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn edited_png_copy_is_bound_to_the_conflict_and_never_replaces_home_files() -> Result<(), String> {
+        use std::os::unix::fs::MetadataExt;
+        let root = tempfile::tempdir().unwrap();
+        let core = Core::open(&root.path().join("system"))?;
+        let business = root.path().join("business");
+        let cache = root.path().join("cache");
+        fs::create_dir(&business).unwrap();
+        core.write_home_file("Imports/art.png", &png_bytes())?;
+        let mut images = ImagesState::default();
+        images.import(&business, &cache, core.home_root(), "Imports/art.png")?;
+        let id = images.selected.clone().unwrap();
+        let export = |images: &mut ImagesState, mode| {
+            images.export_png_file(&core, &business, &id, mode, || true)
+        };
+        export(&mut images, PngExport::OfferCopy)?;
+        let original = format!("Documents/images/image-{id}.png");
+        let first = core.read_home_file(&original)?;
+        export(&mut images, PngExport::OfferCopy)?;
+        assert!(images.copy_digest(&id).is_none());
+        assert!(export(&mut images, PngExport::Copy).is_err());
+
+        images.edit(&business, &cache, &id, "rotate")?;
+        export(&mut images, PngExport::OfferCopy)?;
+        let hash = images.copy_digest(&id).unwrap().to_owned();
+        let alternate = format!("Documents/images/image-{}.png", &hash[..16]);
+        let path = core.home_root().join(&alternate);
+        assert_ne!(alternate, original);
+        assert!(ImagesState::load(&business)?.copy_digest(&id).is_none());
+        let checks = std::cell::Cell::new(0);
+        let denied = images.export_png_file(&core, &business, &id, PngExport::Copy, || {
+            checks.set(checks.get() + 1);
+            checks.get() <= 2
+        });
+        assert!(denied.is_err() && !path.exists());
+        assert!(images.copy_digest(&id).is_none());
+
+        export(&mut images, PngExport::OfferCopy)?;
+        export(&mut images, PngExport::Copy)?;
+        let second = core.read_home_file(&alternate)?;
+        assert_eq!(digest(&second), hash);
+        assert_ne!(first, second);
+        let receipt = images.receipt.clone().unwrap();
+        assert_eq!(receipt["status"], "saved");
+        assert_eq!(receipt["file"], alternate);
+        assert_eq!(receipt["sha256"], hash);
+        let published = File::open(&path).unwrap();
+        export(&mut images, PngExport::OfferCopy)?;
+        export(&mut images, PngExport::Copy)?;
+        assert_eq!(images.receipt.as_ref(), Some(&receipt));
+        assert_eq!(images.status, "Copy already saved.");
+        assert_eq!(published.metadata().unwrap().ino(), fs::metadata(&path).unwrap().ino());
+
+        let mut changed = second;
+        changed[0] ^= 1;
+        fs::write(&path, &changed).unwrap();
+        export(&mut images, PngExport::OfferCopy)?;
+        export(&mut images, PngExport::Copy)?;
+        assert_eq!(images.receipt, Some(json!({"status":"conflict","file":alternate})));
+        assert_eq!(core.read_home_file(&alternate)?, changed);
+        assert_eq!(core.read_home_file(&original)?, first);
+
+        export(&mut images, PngExport::OfferCopy)?;
+        let mut newer = ImagesState::load(&business)?;
+        newer.edit(&business, &cache, &id, "mirror")?;
+        let index = fs::read(business.join("images.json")).unwrap();
+        export(&mut images, PngExport::Copy)?;
+        assert!(images.receipt.is_none());
+        assert_eq!(fs::read(business.join("images.json")).unwrap(), index);
+        Ok(())
+    }
+
     #[test]
     fn excerpt_projection_survives_same_bytes_reimported_as_markdown() {
         let temp = tempfile::tempdir().unwrap();
