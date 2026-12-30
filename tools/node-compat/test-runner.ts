@@ -431,7 +431,7 @@ function testTrace(context: TestContext) {
     nesting: context.ancestors.length - 1, type: context.suite ? "suite" : "test",
   };
   let end = () => testChannel.end.publish(event);
-  let fail = (error: unknown) => testChannel.error.publish({__proto__: null, ...event, error});
+  let fail = (error: unknown) => testChannel.error.publish(Object.setPrototypeOf({...event, error}, null));
   return {
     run(callback: Callback | undefined) {
       const body = () => callback ? invoke(callback, context) : Promise.resolve();
