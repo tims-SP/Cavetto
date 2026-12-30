@@ -123,6 +123,7 @@ class Subtests {
     }
     if (this.#next === this.#pending.length) this.#next = this.#pending.length = 0;
   }
+  get pending() { return this.#tasks.size > 0; }
   close() { this.#closed = true; }
   async drain() {
     this.#held = false;
@@ -143,25 +144,42 @@ class TestContext {
     const {interval=50,timeout=1000}=options;
     delay(interval,"options.interval");
     delay(timeout,"options.timeout");
-    return new Promise<T>((resolve,reject)=>{
-      let stopped=false;
-      let last:ErrorOptions|undefined;
-      let retry:ReturnType<typeof setTimeout>|undefined;
-      const deadline=scheduleDeadline(()=>{
-        stopped=true;
-        if (retry!==undefined) clearDeadline(retry);
-        reject(new Error("waitFor() timed out",last));
-      },timeout);
-      const attempt=async()=>{
+    return new Promise<T>((resolve, reject) => {
+      if (this.signal.aborted) return reject(abortError(this.signal));
+      let stopped = false;
+      let last: ErrorOptions | undefined;
+      let retry: ReturnType<typeof setTimeout> | undefined;
+      let deadline: ReturnType<typeof setTimeout> | undefined;
+      const finish = () => {
+        stopped = true;
+        listener[Symbol.dispose]();
+        if (retry !== undefined) clearDeadline(retry);
+        if (deadline !== undefined) clearDeadline(deadline);
+      };
+      const listener = addAbortListener(this.signal, () => {
+        finish();
+        reject(abortError(this.signal));
+      });
+      const attempt = async () => {
         try {
-          const result=await condition();
-          clearDeadline(deadline);
+          const result = await condition();
+          if (stopped) return;
+          finish();
           resolve(result);
-        } catch(cause) {
-          last={cause};
-          if (!stopped) retry=scheduleDeadline(attempt,interval);
+        } catch (cause) {
+          last = {cause};
+          if (!stopped) {
+            try { retry = scheduleDeadline(attempt, interval); }
+            catch (error) { finish(); reject(error); }
+          }
         }
       };
+      try {
+        deadline = scheduleDeadline(() => {
+          finish();
+          reject(new Error("waitFor() timed out", last));
+        }, timeout);
+      } catch (error) { finish(); reject(error); return; }
       void attempt();
     });
   }
@@ -197,10 +215,10 @@ class TestContext {
     if (this.#count<count && wait) {
       let timer: ReturnType<typeof setTimeout>|undefined;
       try {
-        await new Promise<void>(resolve=>{
-          this.#done=resolve;
-          if (typeof wait==="number") timer=scheduleDeadline(resolve,wait);
-        });
+        await limited(() => new Promise<void>(resolve => {
+          this.#done = resolve;
+          if (typeof wait === "number") timer = scheduleDeadline(resolve, wait);
+        }), {signal: this.signal});
       } finally {
         if (timer!==undefined) clearDeadline(timer);
         this.#done=undefined;
@@ -259,28 +277,53 @@ function invoke(body: Callback, context: TestContext): Promise<void> {
   });
 }
 
-async function limited(work: Work, {timeout, signal}: HookOptions) {
+// A test owns one deadline across its body, descendants and assertion plan.
+// Hooks have their own deadlines. Teardown can still run after cancellation.
+function watch({timeout, signal}: HookOptions, parent: AbortSignal | undefined, stop: (error: Error) => void) {
+  const listeners: ReturnType<typeof addAbortListener>[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let listener: ReturnType<typeof addAbortListener> | undefined;
-  try {
-    await new Promise<void>((resolve, reject) => {
-      if (signal?.aborted) return reject(abortError(signal));
-      if (signal) listener = addAbortListener(signal, () => reject(abortError(signal)));
-      if (timeout != null && timeout !== Infinity) {
-        timer = scheduleDeadline(() => reject(Object.assign(
-          new Error("test timed out after " + timeout + "ms"), {code: "ERR_TEST_FAILURE"}
-        )), timeout);
-      }
-      void work().then(resolve, reject);
-    });
-  } finally {
-    listener?.[Symbol.dispose]();
+  const dispose = () => {
     if (timer !== undefined) clearDeadline(timer);
+    for (const listener of listeners) listener[Symbol.dispose]();
+  };
+  try {
+    for (const source of new Set([signal, parent])) {
+      if (!source) continue;
+      if (source.aborted) {
+        stop(abortError(source));
+        return dispose;
+      }
+      listeners.push(addAbortListener(source, () => stop(abortError(source))));
+    }
+    if (timeout != null && timeout !== Infinity) {
+      timer = scheduleDeadline(() => stop(Object.assign(
+        new Error("test timed out after " + timeout + "ms"), {code: "ERR_TEST_FAILURE"}
+      )), timeout);
+    }
+    return dispose;
+  } catch (error) {
+    dispose();
+    throw error;
   }
 }
 
-async function runHooks(hooks: Hook[], context: TestContext) {
-  for (const {fn, options} of hooks) await limited(() => invoke(fn, context), options);
+async function limited(work: Work, options: HookOptions, parent?: AbortSignal) {
+  let dispose: (() => void) | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      let stopped = false;
+      dispose = watch(options, parent, error => { stopped = true; reject(error); });
+      if (!stopped) void work().then(resolve, reject);
+    });
+  } finally {
+    dispose?.();
+  }
+}
+
+async function runHooks(hooks: Hook[], context: TestContext, teardown = false) {
+  for (const {fn, options} of hooks) {
+    await limited(() => invoke(fn, context), options, teardown ? undefined : context.signal);
+  }
 }
 
 async function execute(description: Description, suite: boolean, parent?: TestContext) {
@@ -296,33 +339,42 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
   try {
     await current.run(context, async () => {
       const {children} = context;
-      try {
-        if (!suite) await current.run(parent,()=>runHooks(hooks.beforeEach, context));
-        if (callback) await limited(() => invoke(callback, context), options);
-        await runHooks(context.hooks.before, context);
-      } catch (error) {
+      const cancel = (error: unknown) => {
         children.failure ??= {error};
         children.close();
-      }
+        context.controller.abort(error);
+      };
+      const dispose = watch(options, parent?.signal, cancel);
+      const started = !context.signal.aborted;
       try {
+        if (started && !suite) await current.run(parent, () => runHooks(hooks.beforeEach, context));
+        if (callback) await limited(() => invoke(callback, context), {signal: context.signal});
+        await runHooks(context.hooks.before, context);
+        if (suite && context.skipped) children.close();
         await children.drain();
         if (!children.failure) {
           await context.verifyPlan();
-          context.passed = !options.expectFailure;
+          if (children.pending) await children.drain();
+          context.passed = !children.failure && !options.expectFailure;
         }
       } catch (error) {
         children.failure ??= {error};
+        if (children.pending) {
+          cancel(error);
+          await children.drain();
+        }
       } finally {
+        dispose();
         children.close();
-        if (!suite) {
+        if (started && !suite) {
           try {
-            await current.run(parent,()=>runHooks(hooks.afterEach, context));
+            await current.run(parent, () => runHooks(hooks.afterEach, context, true));
           } catch (error) {
             children.failure ??= {error};
           }
         }
         try {
-          await runHooks(context.hooks.after, context);
+          await runHooks(context.hooks.after, context, true);
         } catch (error) {
           children.failure ??= {error};
         }
@@ -381,7 +433,7 @@ function schedule(description: Description, suite: boolean, parent?: TestContext
     } finally {
       if (pending===1) {
         try {
-          await runHooks(globals.after.splice(0),root);
+          await runHooks(globals.after.splice(0),root,true);
         } catch (error) {
           if (!failed) throw error;
         }
