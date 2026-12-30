@@ -8,10 +8,15 @@ function nextTick(callback, ...args) {
   if (__CAVETTO_WEB__) {
     const {AsyncResource} = require("./async-hooks.cjs");
     const resource = new AsyncResource("TickObject");
-    queueMicrotask(() => {
-      try { resource.runInAsyncScope(callback, undefined, ...args); }
-      finally { resource.emitDestroy(); }
-    });
+    try {
+      queueMicrotask(() => {
+        try { resource.runInAsyncScope(callback, undefined, ...args); }
+        finally { resource.emitDestroy(); }
+      });
+    } catch (error) {
+      resource.emitDestroy();
+      throw error;
+    }
     return;
   }
   queueMicrotask(() => callback(...args));
