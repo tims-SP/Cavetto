@@ -32,8 +32,12 @@ export const processMetrics = {
   resourceUsage:()=>rpc("resource_usage",false),
   availableMemory:()=>rpc("process_memory").available,
   constrainedMemory:()=>rpc("process_memory").constrained,
-  // The embedded engine does not expose V8 heap or backing-store counters.
-  memoryUsage:Object.assign(()=>({rss:rss()}),{rss}),
+  // Keep rss() independent of JS heap accounting. SpiderMonkey does not
+  // expose separate external and ArrayBuffer totals through its GC counters.
+  memoryUsage:Object.assign(function memoryUsage() {
+    const {rss,heapTotal,heapUsed} = rpc("process_memory_usage");
+    return {rss,heapTotal,heapUsed};
+  },{rss}),
 };
 
 export const machineInfo = {

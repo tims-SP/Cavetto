@@ -1518,6 +1518,21 @@ fn node_id(args: &CallArgs, index: u32) -> Option<u64> {
     }
     None
 }
+
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+fn node_memory_usage(cx: &JSContext, rss: serde_json::Value) -> serde_json::Value {
+    use js::JSGCParamKey as Key;
+
+    // SAFETY: node_op holds the live context on its owner thread. These
+    // read-only parameter queries neither run JS nor request a collection.
+    let get = |key| u64::from(unsafe { api::JS_GetGCParameter(cx, key) });
+    // Match SpiderMonkey's gcHeapChunkTotal. JSGC_BYTES counts allocated
+    // tenured arenas, including free cells in those arenas. Neither measure
+    // includes the nursery, for which only capacity is exposed here.
+    let total = get(Key::JSGC_TOTAL_CHUNKS) * get(Key::JSGC_CHUNK_BYTES);
+    serde_json::json!({"rss": rss, "heapTotal": total, "heapUsed": get(Key::JSGC_BYTES)})
+}
+
 // SAFETY: Registered as a JS native function in the application realm;
 // SpiderMonkey passes a live context/argument vector and `callback` catches
 // panics while converting errors to JS exceptions.
@@ -1539,7 +1554,12 @@ unsafe extern "C" fn node_op(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -
             .as_ref()
             .and_then(|h| h.node.as_ref())
             .ok_or("Node compatibility disabled")?;
-        let r = if req[0] == "wasi_clock_wait" {
+        let r = if req[0] == "process_memory_usage" {
+            let rss = node
+                .borrow_mut()
+                .op(serde_json::json!(["process_rss", []]), None);
+            rss.map(|rss| node_memory_usage(cx, rss))
+        } else if req[0] == "wasi_clock_wait" {
             #[cfg(target_os = "linux")]
             let waited = req
                 .as_array()
