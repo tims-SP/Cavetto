@@ -68,6 +68,8 @@
 ./hive flow proposals reader-source-host --diffs
 ```
 
+开发回执超过 7,200 字符时，调度器保留首份结果并记录 `OversizeResponse`。若该任务仍有重试额度，下一次只聚焦首要风险，使用相同的源码、权限和长度上限。收件箱核对上次失败记录及本次提示指纹。其他失败不触发这项收窄。
+
 源码模式核对固定版本的生产文件与路径，派工前只执行静态架构 `plan`。输出标有 `source_only`，仅供人工挑选，不执行、采纳或提交提案。它不调用含单测的 `audit`，不生成或复用正式预检回执，不能与 `--prepare-master`、普通批次或全队列发现混用，也不能作为正式批次的前置证明。正式开发和最终验收仍须按实际候选另行核对。
 
 若主控需要在登记前执行本批架构检查，可用 `./hive flow queue reader-work --develop --topic M4-SOURCE --prepare-master` 一次完成。只用新批次名，等待命令成功再启动 `live`。主控在本批定义锁内运行 plan 和 audit，结束后重新核对提交和登记范围。首败留在 `iteration/plans`，未登记的失败批次须排除根因后换新名称。

@@ -20,6 +20,7 @@ from capacity import (LIMIT, TTL, WINDOW, model_allowance, current as admission_
                       model_limit, remote_limit, install_votes)
 
 OFFER_TTL = 1.6
+OVERSIZE_FAILURE = {"type":"RuntimeError","reason":"OversizeResponse"}
 
 
 class Halt(ValueError):
@@ -72,6 +73,7 @@ class Context:
     inputs: dict
     parent: dict | None
     alive: Callable
+    oversize_retry: bool = False
 
 
 def encode(obj):
@@ -382,9 +384,12 @@ class Flow(Pool):
             return json.loads(item['result']) if item['result'] else {}
         inputs={rows[k]['spec'].name:details(k) for k in edges[key]}
         parent=details(row['parent']) if row['parent'] else None
+        # Expose only this fixed classification, never the previous worker's text.
+        oversize=(row['role']=='develop' and row['attempt']>0 and
+                  details(key)==OVERSIZE_FAILURE)
         def invoke(attempt):
             ctx=Context(key[len(self.prefix):],row['spec'],self.revision,self.base,attempt,
-                        token,inputs,parent,lambda:self.current(key,token))
+                        token,inputs,parent,lambda:self.current(key,token),oversize_retry=oversize)
             try:
                 if not ctx.alive():
                     raise Halt("stale lease")

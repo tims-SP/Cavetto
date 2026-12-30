@@ -537,10 +537,13 @@ def context(p, *, coverage=None):
     return jobs
 
 
-def prompt(job):
+def prompt(job, *, compact=False):
     _, _, brief, source = job
-    return (brief + '\n优先高风险，连续实现。复用接口，守住权限、数据和协议。只改可编辑文件，不写测试、命令、过渡层或新文件。'
-            '必填字符串(各1-1200字)\n'
+    # Keep retry guidance no larger than the reserved first-attempt budget.
+    guidance = ('前稿超限。仅修首要风险，复用接口，守权限、数据和协议。仅改可编辑文件，禁测试、命令、过渡层或新文件。'
+                if compact else '优先高风险，连续实现。复用接口，守住权限、数据和协议。只改可编辑文件，不写测试、命令、过渡层或新文件。')
+    return (brief + '\n' + guidance
+            + '必填字符串(各1-1200字)\n'
             'decision=implement(可达缺口)|covered(已覆盖)|blocked(缺调用或约束证据)\n'
             'finding=入口、触发顺序、后果及邻居缺口\n'
             'check=集中正反验证，勿称已执行或验收\n'
@@ -705,12 +708,15 @@ class Development:
     def work(self, ctx):
         key = ctx.spec.params['case']
         job = self.jobs[key]
-        answer, stamp = send(ctx, N, prompt(job), self.name, 'develop')
+        compact = getattr(ctx, 'oversize_retry', False) and ctx.attempt > 1
+        answer, stamp = send(ctx, N, prompt(job, compact=compact), self.name, 'develop')
         snapshot(ctx.revision)
         proposal = validate(answer, job[-1])
         meta = proof((I / stamp['receipt']).with_suffix('.meta.json'))
         result = dict(task=job[0], case=key, proposal=proposal, opinion={'decision': proposal['decision']},
                       meta=meta, **stamp)
+        if compact:
+            result['compact_retry'] = True
         if self.source_only:
             result['source_only'] = True
         return Result(result)

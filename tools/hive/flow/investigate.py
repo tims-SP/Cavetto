@@ -18,6 +18,10 @@ def check_context(text,kind):
         raise Halt("oversize context")
     return remaining
 
+class OversizeResponse(Invalid):
+    """A safe retry classification. Never persist response content in a job error."""
+
+
 def send(ctx,repo,prompt,tag,kind):
     if not ctx.alive() or git(repo,"rev-parse","HEAD")!=ctx.revision:
         raise Halt("changed snapshot")
@@ -28,7 +32,7 @@ def send(ctx,repo,prompt,tag,kind):
     check_context(text,kind)
     obj=ask(repo,text,out,kind)
     if len(json.dumps(obj,ensure_ascii=False))>7200:
-        raise Invalid("oversize response")
+        raise OversizeResponse("oversize response")
     meta=json.loads(out.with_suffix('.meta.json').read_text())
     if meta.get('prompt_sha256')!=digest(text.encode()) or meta.get('role')!=kind or meta.get('exit')!=0:
         raise Invalid("receipt does not match assignment")

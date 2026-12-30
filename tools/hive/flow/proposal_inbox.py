@@ -4,7 +4,7 @@ from difflib import unified_diff
 import json
 import re
 
-from graph import I, Halt, label
+from graph import I, OVERSIZE_FAILURE, Halt, encode, label
 from agents import N, digest, git
 from investigate import CONTRACT
 from ledger import DB, catalog, check_links, implementation_workload, snapshot, valid_time
@@ -96,6 +96,9 @@ def checked_answer(row, batch, key, seen, root):
         require(batch.mode == 'develop' and role == 'develop' and result.get('source_only') is True)
     else:
         require('source_only' not in result)
+    if 'compact_retry' in result:
+        require(batch.mode == 'develop' and role == 'develop' and result['compact_retry'] is True
+                and row['attempt'] > 1)
     out = root / result['receipt']
     require(out.parent == root / 'logs' / 'flow-artifacts' / batch.name
             and re.fullmatch('[a-f0-9]{32}[.]json', out.name) and out not in seen)
@@ -134,7 +137,7 @@ def verify_context(batch, key, entry, scope, develop, review):
 
 
 def nodes(c, batch, root):
-    sql = """SELECT n.id, n.parent, n.definition, j.role, j.state, j.result
+    sql = """SELECT n.id, n.parent, n.definition, j.role, j.state, j.result, j.attempt
              FROM flow_node n JOIN job j USING(id) WHERE n.run=? ORDER BY n.id"""
     roles, seen, blocked = defaultdict(dict), set(), set()
     for row in c.execute(sql, (batch.name,)):
@@ -144,7 +147,12 @@ def nodes(c, batch, root):
         require(role == spec['role'] and role in ('develop', 'review') and role not in roles[key])
         require((row['id'], row['parent']) == ((parent, None) if role == 'develop'
                 else (parent + '/independent', parent)))
-        roles[key][role] = checked_answer(row, batch, key, seen, root)
+        record = checked_answer(row, batch, key, seen, root)
+        if record and record.get('compact_retry'):
+            require(c.execute("""SELECT 1 FROM event WHERE id=? AND attempt=?
+                                 AND state='ready' AND note=? LIMIT 1""",
+                              (row['id'], row['attempt']-1, encode(OVERSIZE_FAILURE))).fetchone())
+        roles[key][role] = record
         if row['state'] in ('blocked', 'stale'):
             blocked.add(key)
     return roles, blocked
@@ -273,7 +281,8 @@ def implementation(batch, run, pairs, blocked, current, case, detail):
             if record:
                 require(topic == job[0])
                 changes = checked_changes(record['proposal'], job[-1])
-                body = f"{CONTRACT}\n基线 {batch.base} 候选 {batch.revision}\n{brief(job)}"
+                prompt = brief(job, compact=record.get('compact_retry', False))
+                body = f"{CONTRACT}\n基线 {batch.base} 候选 {batch.revision}\n{prompt}"
                 require(digest(body.encode()) == record['prompt'])
             topic = job[0]
         if case and case != key:
