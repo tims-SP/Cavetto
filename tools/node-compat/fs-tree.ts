@@ -123,8 +123,6 @@ function *copy(io: IO, src: string,dest: string,opt: Copy): Generator<unknown,vo
       continue;
     }
     if (opt.filter && !(yield opt.filter(file,target))) continue;
-    if (process.platform==="linux" && (file==="" || target==="")) throw failure("ENOENT","");
-    if (within(path.resolve(file),path.resolve(target))) throw failure("ERR_FS_CP_EINVAL",target);
     // Filters receive the caller's paths. Traversal beneath a followed
     // directory uses its verified virtual location, even for long link chains.
     const inputPath=parent ? path.join(parent.input,path.basename(file)) : file;
@@ -137,16 +135,19 @@ function *copy(io: IO, src: string,dest: string,opt: Copy): Generator<unknown,vo
     }
     const entry=(yield io.copyStat(inputPath,false)) as BigIntStats | undefined;
     if (!entry) throw failure("ENOENT",file);
-    if (entry.isSymbolicLink() && !opt.dereference) {
-      // The provider pins both parents and the link before creating any
-      // destination. Do not run mkdir, stat of the referent, or unlink here.
-      yield io.copyLink(file, target, String(entry.dev), String(entry.ino), opt.verbatimSymlinks === true);
-      continue;
-    }
-    if (entry.isSymbolicLink() && process.platform!=="linux") throw failure("ENOTSUP",file);
-    const source=entry.isSymbolicLink()
+    if (entry.isSymbolicLink() && opt.dereference && process.platform!=="linux")
+      throw failure("ENOTSUP",file);
+    const source=entry.isSymbolicLink() && opt.dereference
       ? (yield io.copyStat(inputPath,true)) as BigIntStats | undefined : entry;
     if (!source) throw failure("ENOENT",file);
+    if (process.platform==="linux" && target==="") throw failure("ENOENT",target);
+    if (within(path.resolve(file),path.resolve(target))) throw failure("ERR_FS_CP_EINVAL",target);
+    if (source.isSymbolicLink()) {
+      // The provider pins both parents and the link before creating any
+      // destination. Do not run mkdir, stat of the referent, or unlink here.
+      yield io.copyLink(file, target, String(source.dev), String(source.ino), opt.verbatimSymlinks === true);
+      continue;
+    }
     const destEntry=(yield io.copyStat(outputPath,false)) as BigIntStats | undefined;
     if (opt.dereference && destEntry?.isSymbolicLink() && process.platform!=="linux")
       throw failure("ENOTSUP",target);
