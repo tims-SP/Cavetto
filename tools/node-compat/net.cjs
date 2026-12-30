@@ -161,6 +161,9 @@ function onReadableStreamEnd(){
  if(!this.allowHalfOpen)this.write=writeAfterFIN;
  if(this[idle])this.destroy();
 }
+// Until a server commits an accepted socket, destruction must not wait
+// for a TLS close_notify acknowledgement on a partially installed id.
+const accepting=new WeakMap();
 class Socket extends Duplex{
  #attempt;
  #pendingWrite;
@@ -663,7 +666,9 @@ class Socket extends Duplex{
   this._hadError=!!err;
   this.connecting=false;
   if(this._id!==null){
-   const id=this._id;this._id=null;b.sockets.delete(id);b.rpc('command',id,'close');
+   const id=this._id,claim=accepting.get(this);
+   this._id=null;b.sockets.delete(id);b.rpc('command',id,'close');
+   if(claim&&claim.id===id)claim.closed=true;
   }
   if(this._timeout)timers.clearTimeout(this._timeout);
   attempt?.unwatch?.();
@@ -679,7 +684,8 @@ class Socket extends Duplex{
   // the server side, flush the alert through _final and wait for the native
   // ACK before cancelling the host socket. Any error, pending write, or
   // already-closed state keeps the ordinary immediate teardown path.
-  if(this.encrypted && !err && !this._resolving && (this.readableEnded || (this._tlsInfo && this.server)) && this._id!==null &&
+  if(this.encrypted && !err && !this._resolving && (this.readableEnded || (this._tlsInfo && this.server)) &&
+     this._id!==null && accepting.get(this)?.id!==this._id &&
      !this.writableEnded && this._writes.size===0 && !this._closingTls){
    this._closingTls=true;
    this._final(finalErr=>{
@@ -912,56 +918,105 @@ class Server extends EventEmitter{
  }
  _socket(){return new Socket(this.options)}
  _accept(id,info){
-  // A completed TLS handshake can follow close() for an already accepted socket.
-  const closed=!this.listening&&!this._tls;
-  const max=closed?null:this.maxConnections;
-  const limited=max!=null&&this._connections.size>=max;
-  if(closed || limited ||
-     (this.blockList && (!info.remoteAddress || !info.remoteFamily ||
-      this.blockList.check(info.remoteAddress,info.remoteFamily)))){
-   try{
-    if(limited){
-     if(typeof this._address==='string')this.emit('drop');
-     else this.emit('drop',{
-      __proto__:null,
-      localAddress:info.localAddress,localPort:info.localPort,localFamily:info.localFamily,
-      remoteAddress:info.remoteAddress,remotePort:info.remotePort,remoteFamily:info.remoteFamily
-     });
-    }
-   }finally{
-    b.rpc('command',id,'close');
-    if(info.helloToken!==undefined)this._tlsHelloFailed(info.helloToken);
-   }
-   return;
-  }
-  const socket=info.helloToken===undefined?this._socket():this._takeHello(info.helloToken);
-  if(!socket||socket.destroyed){b.rpc('command',id,'close');return}
-  if(info.rawToken!==undefined&&!this._attachRaw(socket,info.rawToken)){
-   b.rpc('command',id,'close');
-   socket.destroy();
-   return;
-  }
-  socket._adoptEndpoints(info);
-  Object.assign(socket,{server:this,_scope:this._scope,_id:id});
-  socket._pipe=typeof this._address==="string";
-  socket._applyOptions();
-  if(this._tls){
-   socket._tlsInfo=info;socket.servername=info.servername??false;
-   const negotiated=info.alpnProtocol;
-   socket.alpnProtocol=typeof negotiated==="string"&&negotiated!==""?negotiated:false;
-  }
-  if(this.options.pauseOnConnect)socket.pause();
-  b.sockets.set(id,socket);
   const generation=this.#generation;
-  generation.connections++;
-  this._connections.add(socket);
-  socket.once('close',()=>{
-   this._connections.delete(socket);
+  let tls,scope,connections,socket,handoff;
+  const claim={id,closed:false};
+  let installing=false,counted=false,committed=false,failed=false;
+  const release=()=>{
+   if(!counted)return;
+   counted=false;
    generation.connections--;
-   this._finishClose(generation);
-  });
-  context.scope(this._scope,()=>{
-   if(!this.emit(this._tls?'secureConnection':'connection',socket))socket.destroy();
+   try{connections.delete(socket)}finally{this._finishClose(generation)}
+  };
+  try{
+   // Both TLS tokens must still identify the original objects after any
+   // application code run by admission, option setters or newListener.
+   if(Object.hasOwn(info,'helloToken')||Object.hasOwn(info,'rawToken'))handoff=this._acceptTLS(info);
+   tls=!!this._tls;
+   scope=this._scope;
+   connections=this._connections;
+   const listener=info.server;
+   const current=()=>(!handoff||handoff.valid())&&(tls||this.listening)&&
+    this._id===listener&&b.servers.get(listener)===this&&this._connections===connections&&
+    this.#generation===generation&&!generation.closed;
+   // An accepted TLS handshake may finish after close(), until the host
+   // actually retires that listener. Never adopt into a later generation.
+   if(!current())return;
+   const max=this.maxConnections;
+   if(max!=null&&connections.size>=max){
+    if(typeof this._address==='string')this.emit('drop');
+    else this.emit('drop',{
+     __proto__:null,
+     localAddress:info.localAddress,localPort:info.localPort,localFamily:info.localFamily,
+     remoteAddress:info.remoteAddress,remotePort:info.remotePort,remoteFamily:info.remoteFamily
+    });
+    return;
+   }
+   const list=this.blockList;
+   if(list&&(!info.remoteAddress||!info.remoteFamily||list.check(info.remoteAddress,info.remoteFamily)))return;
+   if(!current()||b.sockets.has(id))return;
+   socket=handoff?.socket??this._socket();
+   const ready=expected=>socket&&!socket.destroyed&&!socket.connecting&&
+    socket._id===expected&&(handoff?.promise?socket._resolving===handoff.promise:!socket._resolving)&&current();
+   if(!socket||accepting.has(socket)||connections.has(socket)||!ready(null))return;
+   accepting.set(socket,claim);
+   installing=true;
+   socket._adoptEndpoints(info);
+   socket.server=this;
+   socket._scope=scope;
+   socket._pipe=typeof this._address==="string";
+   if(!ready(null)||b.sockets.has(id))return;
+   socket._id=id;
+   if(socket._id!==id||claim.closed||b.sockets.has(id))return;
+   b.sockets.set(id,socket);
+   socket._applyOptions();
+   if(tls){
+    socket._tlsInfo=info;socket.servername=info.servername??false;
+    const negotiated=info.alpnProtocol;
+    socket.alpnProtocol=typeof negotiated==="string"&&negotiated!==""?negotiated:false;
+   }
+   if(this.options.pauseOnConnect)socket.pause();
+   if(!ready(id)||b.sockets.get(id)!==socket)return;
+   generation.connections++;
+   counted=true;
+   connections.add(socket);
+   socket.once('close',release);
+   if(!counted||claim.closed)return;
+   handoff?.attach(socket,id);
+   if(!connections.has(socket)||!ready(id)||!counted||claim.closed||b.sockets.get(id)!==socket)return;
+   if(handoff&&!handoff.commit())return;
+   committed=true;
+  }catch(err){
+   failed=true;
+   throw err;
+  }finally{
+   if(committed)accepting.delete(socket);
+   else{
+    // Keep unwinding if a cleanup hook throws. Preserve the first failure.
+    let cleanup;
+    const clean=fn=>{try{fn()}catch(err){cleanup??={err}}};
+    const owner=b.sockets.get(id);
+    const transferred=owner!==undefined&&owner!==socket;
+    if(installing){
+     if(owner===socket)b.sockets.delete(id);
+     clean(()=>{if(socket._id===id)socket._id=null});
+     accepting.delete(socket);
+    }
+    if(!transferred&&!claim.closed)clean(()=>b.rpc('command',id,'close'));
+    clean(release);
+    if(installing)clean(()=>socket.removeListener('close',release));
+    if(handoff)clean(()=>handoff.rollback(clean));
+    if(socket&&!transferred&&!handoff?.socket)clean(()=>{
+     if(!accepting.has(socket)&&!connections.has(socket)&&socket._id===null&&
+        !socket.connecting&&!socket._resolving&&!socket.destroyed)socket.destroy();
+    });
+    if(!failed&&cleanup)throw cleanup.err;
+   }
+  }
+  // Listener exceptions belong to the application. The connection is now
+  // installed, and its normal close listener owns the generation count.
+  context.scope(scope,()=>{
+   if(!this.emit(tls?'secureConnection':'connection',socket))socket.destroy();
    if(netServerSocketChannel.hasSubscribers){ netServerSocketChannel.publish({socket}); }
    // Start a bounded read for a FIN even if the peer never sends data.
    if(!socket.destroyed&&!socket.isPaused())socket.read(0);

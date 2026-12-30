@@ -445,10 +445,10 @@ class Server extends TcpServer{
   this._alpnProtocols=protocols;
   this._alpnCallback=ALPNCallback;
   this._trace=options?.enableTrace===true;
-  this._hello=new Map();
   if(listener)this.on('secureConnection',listener);
  }
  #raw=new Map();
+ #hello=new Map();
  _rawConnection(info){
   const {remoteAddress,remoteFamily,rawToken}=info;
   if(this._connections.size>=this.maxConnections ||
@@ -476,20 +476,66 @@ class Server extends TcpServer{
    if(!b.rpc('tls_raw',rawToken,allow)||!allow)this._rawClosed(rawToken);
   }
  }
- _attachRaw(socket,token){
-  const raw=this.#raw.get(token);
-  if(!raw||raw.destroyed)return false;
-  // rustls owns the TCP stream. Never put decrypted data on this socket.
-  this.#raw.delete(token);
-  raw.once('close',()=>socket.destroy());
-  socket.once('close',()=>raw.destroy());
-  return true;
+ // Capture both identities before net.Server runs any admission hooks.
+ // Keep the maps and write barrier intact until its final ownership check.
+ _acceptTLS(info){
+  const helloToken=Object.hasOwn(info,'helloToken')?info.helloToken:undefined;
+  const rawToken=Object.hasOwn(info,'rawToken')?info.rawToken:undefined;
+  const pending=helloToken===undefined?undefined:this.#hello.get(helloToken);
+  const raw=rawToken===undefined?undefined:this.#raw.get(rawToken);
+  let attached=false,secure,id;
+  const ownsRaw=()=>raw._tlsTransport&&raw._id===null&&!raw.connecting&&!raw._resolving;
+  const closeSecure=()=>{
+   if(!attached)return;
+   attached=false;
+   if(secure._id===id&&b.sockets.get(id)===secure)secure.destroy();
+  };
+  const closeRaw=()=>{
+   if(!attached)return;
+   attached=false;
+   if(ownsRaw()&&!raw.destroyed)raw.destroy();
+  };
+  return {
+   socket:pending?.socket,
+   promise:pending?.promise,
+   valid:()=>(helloToken===undefined||pending&&this.#hello.get(helloToken)===pending)&&
+    (rawToken===undefined||raw&&this.#raw.get(rawToken)===raw&&ownsRaw()&&!raw.destroyed),
+   attach:(socket,handle)=>{
+    if(!raw)return;
+    // rustls owns the TCP stream. Only tie the two close lifetimes.
+    secure=socket;
+    id=handle;
+    raw.once('close',closeSecure);
+    secure.once('close',closeRaw);
+   },
+   commit:()=>{
+    if(pending){
+     // Avoid running a replacement setter between the last ownership
+     // check and resolving writes queued in the ALPN callback.
+     if(Object.getOwnPropertyDescriptor(pending.socket,'_resolving')?.value!==pending.promise)return false;
+     Object.defineProperty(pending.socket,'_resolving',{value:null});
+     this.#hello.delete(helloToken);
+    }
+    if(raw)this.#raw.delete(rawToken);
+    attached=true;
+    pending?.resolve();
+    return true;
+   },
+   rollback:clean=>{
+    attached=false;
+    if(secure){
+     clean(()=>raw.removeListener('close',closeSecure));
+     clean(()=>secure.removeListener('close',closeRaw));
+    }
+    if(pending)clean(()=>this._tlsHelloFailed(helloToken,pending));
+    if(raw)clean(()=>this._rawClosed(rawToken,raw));
+   },
+  };
  }
- _rawClosed(token){
-  const raw=this.#raw.get(token);
-  if(!raw)return;
+ _rawClosed(token,raw=this.#raw.get(token)){
+  if(!raw||this.#raw.get(token)!==raw)return;
   this.#raw.delete(token);
-  if(!raw.destroyed)raw.destroy();
+  if(raw._id===null&&!raw.connecting&&!raw._resolving&&!raw.destroyed)raw.destroy();
  }
  _tlsHello({token,servername,protocols}){
   const socket=this._socket();
@@ -502,7 +548,7 @@ class Server extends TcpServer{
   socket._resolving=promise;
   // A rejected handshake may have no writes waiting for it.
   promise.catch(()=>{});
-  this._hello.set(token,{socket,promise,resolve,reject});
+  this.#hello.set(token,{socket,promise,resolve,reject});
   const hello={identity:null};
   activeHellos.set(socket,hello);
   try{
@@ -520,23 +566,21 @@ class Server extends TcpServer{
  }
  _closed(){
   for(const token of this.#raw.keys())this._rawClosed(token);
-  for(const token of this._hello.keys())this._tlsHelloFailed(token);
+  for(const token of this.#hello.keys())this._tlsHelloFailed(token);
   super._closed();
  }
- _takeHello(token,failed=false){
-  const pending=this._hello.get(token);
+ _tlsHelloFailed(token,pending=this.#hello.get(token)){
   if(!pending)return;
-  this._hello.delete(token);
+  // Settle the captured promise even if a getter, a destroy hook or a
+  // replacement map entry prevents us from touching the socket itself.
+  pending.reject(Object.assign(Error('TLS handshake failed'),{code:'ERR_TLS_HANDSHAKE_FAILED'}));
+  if(this.#hello.get(token)!==pending)return;
+  this.#hello.delete(token);
   const {socket,promise}=pending;
-  const current=socket._resolving===promise&&!socket.connecting&&socket._id===null;
-  if(current)socket._resolving=null;
-  if(failed || !current || socket.destroyed){
-   pending.reject(Object.assign(Error('TLS handshake failed'),{code:'ERR_TLS_HANDSHAKE_FAILED'}));
-  }else pending.resolve();
-  if(current)return socket;
- }
- _tlsHelloFailed(token){
-  this._takeHello(token,true)?.destroy();
+  if(socket._id===null&&!socket.connecting&&socket._resolving===promise){
+   socket._resolving=null;
+   if(!socket.destroyed)socket.destroy();
+  }
  }
  addContext(servername,context){
   return tlsSni.addContext(this,servername,context);
