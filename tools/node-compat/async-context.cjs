@@ -1,31 +1,36 @@
 // Real native Promise job capture/restoration; no Promise monkey patch.
-// The snapshot is private to the runtime and immutable by convention.
+// Resource snapshots share an ALS frame until a storage transition.
 // Capture the runtime queue before the Node globals are installed. Internal
 // continuations such as Web nextTick already have their own async resource.
 const enqueueMicrotask = globalThis.queueMicrotask;
 const swap=globalThis.__cavettoAsyncSwap;
 delete globalThis.__cavettoAsyncSwap;
 if(typeof swap!=='function')throw Error('Missing native async context provider');
+const storageFrame=Symbol('storageFrame');
 swap(new Map());
 const snapshot=()=>swap();
+function setStorageFrame(frame){const s=new Map(snapshot());s.set(storageFrame,frame);swap(s)}
 function scope(s,fn,receiver,args){const old=swap(s);try{return Reflect.apply(fn,receiver,args)}finally{swap(old)}}
 function bind(fn,receiver){if(typeof fn!=='function')throw Object.assign(TypeError('callback must be a function'),{code:'ERR_INVALID_ARG_TYPE'});const s=snapshot();return function(...args){return scope(s,fn,receiver===undefined?this:receiver,args)}}
 class AsyncLocalStorage{
  #default;
  #name;
- constructor(options) {
-   this.#default=options?.defaultValue;
-   const name=options?.name;
-   this.#name=name===undefined?'':String(name);
+ constructor(options = Object.create(null)) {
+   if (options === null || Array.isArray(options) || typeof options !== 'object') {
+     throw invalid('The "options" argument must be of type object. Received ' +
+       require('./argument-errors.ts').received(options));
+   }
+   this.#default=options.defaultValue;
+   this.#name=options.name===undefined?'':`${options.name}`;
  }
  get name(){return this.#name}
- getStore(){const m=snapshot();return m.has(this)?m.get(this):this.#default}
- enterWith(store){const m=new Map(snapshot());m.set(this,store);swap(m)}
- #restore(had,old){const m=new Map(snapshot());if(had)m.set(this,old);else m.delete(this);swap(m)}
- run(store,fn,...args){if(typeof fn!=='function')throw Object.assign(TypeError('callback'),{code:'ERR_INVALID_ARG_TYPE'});const prev=snapshot(),had=prev.has(this),old=prev.get(this);if(Object.is(had?old:this.#default,store))return Reflect.apply(fn,null,args);this.enterWith(store);try{return Reflect.apply(fn,null,args)}finally{this.#restore(had,old)}}
+ getStore(){const m=snapshot().get(storageFrame);return m?.has(this)?m.get(this):this.#default}
+ enterWith(store){const m=new Map(snapshot().get(storageFrame));m.set(this,store);setStorageFrame(m)}
+ #restore(had,old){const m=new Map(snapshot().get(storageFrame));if(had)m.set(this,old);else m.delete(this);setStorageFrame(m)}
+ run(store,fn,...args){if(typeof fn!=='function')throw Object.assign(TypeError('callback'),{code:'ERR_INVALID_ARG_TYPE'});const prev=snapshot().get(storageFrame),had=prev?.has(this)??false,old=prev?.get(this);if(Object.is(had?old:this.#default,store))return Reflect.apply(fn,null,args);this.enterWith(store);try{return Reflect.apply(fn,null,args)}finally{this.#restore(had,old)}}
  exit(fn,...args){return this.run(undefined,fn,...args)}
- disable(){const m=new Map(snapshot());m.delete(this);swap(m)}
- withScope(store){const prev=snapshot(),had=prev.has(this),old=prev.get(this);this.enterWith(store);let disposed=false;const dispose=()=>{if(!disposed){disposed=true;this.#restore(had,old)}};return {dispose,[Symbol.dispose]:dispose}}
+ disable(){snapshot().get(storageFrame)?.delete(this)}
+ withScope(store){const prev=snapshot().get(storageFrame),had=prev?.has(this)??false,old=prev?.get(this);this.enterWith(store);let disposed=false;const dispose=()=>{if(!disposed){disposed=true;this.#restore(had,old)}};return {dispose,[Symbol.dispose]:dispose}}
  static bind(fn){return AsyncResource.bind(fn)}
  static snapshot(){return AsyncLocalStorage.bind((fn,...args)=>fn(...args))}
 }
@@ -229,10 +234,9 @@ function queueMicrotask(callback) {
       require("./argument-errors.ts").received(callback));
   }
   if (!hooks.size) {
-    // AsyncLocalStorage frames share this map with the execution resource.
     // A resource alone is not an active storage frame.
-    const frame = snapshot();
-    if (!frame.size || (frame.size === 1 && frame.has(currentResource))) {
+    const frame = snapshot().get(storageFrame);
+    if (!frame?.size) {
       return enqueueMicrotask(callback);
     }
   }
