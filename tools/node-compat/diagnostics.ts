@@ -123,7 +123,11 @@ export function unsubscribe(name: Name, listener: Listener) {
 }
 
 const define = Object.defineProperty;
+const NativePromise = Promise;
+const resolve = Promise.resolve.bind(Promise);
 const reject = Promise.reject.bind(Promise);
+const promiseThen = Promise.prototype.then;
+const apply = Reflect.apply;
 const arrayAt = Array.prototype.at;
 const arraySplice = Array.prototype.splice;
 const stages = ["start", "end", "asyncStart", "asyncEnd", "error"] as const;
@@ -205,8 +209,8 @@ export class TracingChannel {
     };
     return this.#call(() => {
       const value = Reflect.apply(fn, receiver, args);
-      const promise = value instanceof Promise ? value : Promise.resolve(value);
-      return Promise.prototype.then.call(promise, (result: unknown) => {
+      const promise = value instanceof NativePromise ? value : resolve(value);
+      return apply(promiseThen, promise, [(result: unknown) => {
         context.result = result;
         settle();
         return result;
@@ -215,7 +219,7 @@ export class TracingChannel {
         this.error.publish(context);
         settle();
         return reject(error);
-      });
+      }]);
     }, context);
   }
 
