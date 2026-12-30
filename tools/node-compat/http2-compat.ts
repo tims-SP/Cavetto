@@ -583,7 +583,7 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
   if(extended && meta.protocol!==undefined) pseudo[":protocol"]=meta.protocol;
   const headers=Object.assign(receivedFields(pseudo,meta.sensitive),input.headers);
   const raw=rawFields(Object.entries(pseudo).flatMap(([key,value])=>[key,String(value)]).concat(input.rawHeaders),meta.order);
-  let drainingUpload=false;
+  let closingUpload:"drain"|"reset"|undefined;
   let aborted=false;
   function abortOpenWrite() {
     if(aborted || stream.writableEnded) return;
@@ -598,6 +598,19 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
     finishTrailers=undefined;
     finish?.();
   }
+  function resetOutput() {
+    Object.assign(output,{_http2Reset:stream.rstCode});
+    // Closing an incomplete input also aborts the slot without a reset code.
+    // Submit the response reset first, after any in-flight DATA callback.
+    const reset=()=>{
+      output.destroy();
+      if(!input.complete) input.destroy();
+    };
+    if(output.writableLength) {
+      if(!input.complete) input.pause();
+      output.write(Buffer.alloc(0),reset);
+    } else reset();
+  }
   const stream=new ServerHttp2Stream({
     read() { input.resume(); },
     write(chunk,encoding,done) {
@@ -611,6 +624,10 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
     final(done) {
       process.nextTick(()=>{
         if(stream.destroyed) return done();
+        if(closingUpload==="reset") {
+          if(!output.destroyed) resetOutput();
+          return done();
+        }
         if(!waitForTrailers || stream.closedByUser) return output.end(done);
         // Writable enters _final only after the last DATA callback. Hold
         // the final callback until the trailer owner sends or closes.
@@ -629,25 +646,11 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
       // end() marks the public stream ended before its deferred _final
       // submits http_end. Destruction cancels that tick's submission.
       if(!output.destroyed && !output.writableFinished && !output.writableEnded) {
-        // Pass the reset reason to the native stream before discarding its slot.
-        Object.assign(output,{_http2Reset:stream.rstCode});
-        // A write acknowledged by the compatibility stream must reach h2
-        // before a subsequent reset discards unsubmitted DATA.
-        if(output.writableLength) {
-          // Closing an incomplete input also aborts the slot, without a
-          // reset code. Let the response issue the coded reset first.
-          if(!input.complete) input.pause();
-          output.write(Buffer.alloc(0),()=>{
-            output.destroy();
-            if(!input.complete) input.destroy();
-          });
-          return done(err);
-        }
-        output.destroy();
+        resetOutput();
+      } else if(!input.complete && !(closingUpload==="drain" && stream.writableFinished)) {
+        // http_end queues a final frame. An upload abort can overtake it.
+        input.destroy();
       }
-      // http_end queues the final frame. Destroying a still-active upload
-      // would send http_abort and could reset the response before that frame.
-      if(!input.complete && !(drainingUpload && stream.writableFinished)) input.destroy();
       done(err);
     },
   }) as Http2Stream;
@@ -663,13 +666,13 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
   stream.session=sessionFor(this,meta.connection,input.socket);
   activity();
   input.on("data",(chunk:Buffer)=>{
-    if(drainingUpload) return;
+    if(closingUpload) return;
     activity();
     // A data listener can close the public stream during push().
-    if(!stream.push(chunk) && !drainingUpload) input.pause();
+    if(!stream.push(chunk) && !closingUpload) input.pause();
   });
   input.once("end",()=>{
-    if(drainingUpload) return;
+    if(closingUpload) return;
     activity();
     if(!meta.pushed && input.rawTrailers.length) {
       const names=(input as IncomingMessage & {_sensitiveTrailers?:string[]})._sensitiveTrailers;
@@ -679,10 +682,10 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
     stream.push(null);
     if(!stream.readableLength) stream.read(0);
   });
-  input.once("aborted",()=>stream.destroy());
+  input.once("aborted",()=>{ if(closingUpload!=="reset") stream.destroy(); });
   output.once("error",(err)=>stream.destroy(err));
   output.once("close",()=>{
-    if(!output.writableFinished && !stream.destroyed) stream.destroy();
+    if(closingUpload!=="reset" && !output.writableFinished && !stream.destroyed) stream.destroy();
   });
   Object.assign(stream.session.socket,{_server:this});
   stream.socket=socketFor(stream,stream.session.socket);
@@ -804,34 +807,39 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
   // A response can finish while the peer is still uploading. Keep the
   // idle timer for that readable half until the stream actually closes.
   stream.setTimeout=(ms,cb)=>setIdleTimeout(stream,ms,cb,stream.session);
+  const publishClose=trackStream(stream,"server");
   stream.close=(code=0,cb)=>{
     validateStreamClose(code,cb);
     if(stream.closed || stream.closedByUser) return;
     if(cb) stream.once("close",cb);
+    const ending=stream.writableEnded;
     stream.closedByUser=true;
-    clearIdleTimeout(stream);
     stream.rstCode=code;
+    clearIdleTimeout(stream);
     abortOpenWrite();
-    if(stream.destroyed) return;
-    if(!stream.headersSent || code!==0) {
-      stream.destroy();
-      return;
+    if(!stream.destroyed && code!==0) stream.destroy();
+    else if(!stream.destroyed) {
+      // close(0) on an open writer requests NO_ERROR, even after respond().
+      // An end already in progress must keep its DATA and trailing HEADERS.
+      closingUpload=ending ? "drain" : "reset";
+      if(ending) {
+        if(!input.readableEnded) input.resume();
+        releaseTrailers();
+      } else {
+        if(!input.complete) input.pause();
+        if(!stream.writableEnded) stream.end();
+        // With queued writes, _final owns the reset after the last callback.
+        if(!stream.writableLength && !output.writableLength) resetOutput();
+      }
+      // Keep buffered data for active readers across a clean reset.
+      if(!stream.readableEnded) {
+        stream.push(null);
+        if(!stream.readableDidRead && stream.readableFlowing===null) stream.resume();
+        else stream.read(0);
+      }
     }
-    // The raw stream can be the only consumer. Stop forwarding the upload
-    // and let the host drain it under its existing size and time limits.
-    // Preserve buffered data for active readers, but discard an untouched
-    // request so its backpressure cannot hold the close callback forever.
-    drainingUpload=true;
-    if(!input.readableEnded) input.resume();
-    if(!stream.readableEnded) {
-      stream.push(null);
-      if(!stream.readableDidRead && stream.readableFlowing===null) stream.resume();
-      else stream.read(0);
-    }
-    if(finishTrailers) releaseTrailers();
-    else if(!stream.writableEnded) stream.end();
+    publishClose();
   };
-  trackStream(stream,"server");
   if(serverStreamCreated.hasSubscribers) serverStreamCreated.publish({stream,headers});
   if(serverStreamStart.hasSubscribers) serverStreamStart.publish({stream,headers});
   if(meta.pushed) {
