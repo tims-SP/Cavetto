@@ -881,7 +881,11 @@ module.exports=function install(http){
    clearInterval(this[checkingInterval]);
    for(const socket of this._connections)if(socket._timeoutMs)socket.setTimeout(0);
    this._connections.clear();
-   this.listening=false;this._address=null;this._id=null;this.#emitClose(generation);
+   this.listening=false;
+   // Retain the last successful pipe name only until the next listen.
+   if(typeof this._address!=='string')this._address=null;
+   this._id=null;
+   this.#emitClose(generation);
   }
   _pushResponse(output,m,fields,callback){
    const [id,streamId]=b.rpc('h2_push',output._id,fields);
