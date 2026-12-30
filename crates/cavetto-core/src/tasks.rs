@@ -19,6 +19,7 @@ use tempfile::NamedTempFile;
 use uuid::Uuid;
 
 pub mod admission;
+mod destination;
 
 use admission::{
     current_authority, AdmissionStore, ReconnectChecks, RecoveryBinding, VerifyApproval,
@@ -91,17 +92,7 @@ pub trait SaveJournal: Send + 'static {
 /// # Errors
 /// Rejects links, oversized files, I/O errors, and digest or size mismatches.
 pub fn verify_saved_file(path: &Path, expected_sha256: &str) -> io::Result<u64> {
-    let metadata = path.symlink_metadata()?;
-    if !metadata.is_file() || metadata.len() > MAX_BYTES as u64 {
-        return Err(io::Error::other("invalid save target"));
-    }
-    let file = File::open(path)?;
-    let mut hash = Sha256::new();
-    let bytes = io::copy(&mut file.take(MAX_BYTES as u64 + 1), &mut hash)?;
-    if bytes != metadata.len() || format!("{:x}", hash.finalize()) != expected_sha256 {
-        return Err(io::Error::other("saved content failed verification"));
-    }
-    Ok(bytes)
+    destination::verify(path, expected_sha256, None)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -394,7 +385,7 @@ impl Job {
         // The atomic create is the last cancellation boundary. Existing files
         // and symlinks are never replaced, even under concurrent saves.
         let path = dir.join(name);
-        file.persist_noclobber(&path).map_err(|error| {
+        let published = file.persist_noclobber(&path).map_err(|error| {
             if error.error.kind() == io::ErrorKind::AlreadyExists {
                 SaveError::Conflict
             } else {
@@ -403,7 +394,8 @@ impl Job {
         })?;
         sync_directory(dir).map_err(|_| SaveError::UnknownOutcome)?;
         let sha256 = format!("{:x}", hash.finalize());
-        let verified = verify_saved_file(&path, &sha256).map_err(|_| SaveError::UnknownOutcome)?;
+        let verified = destination::verify(&path, &sha256, Some(&published))
+            .map_err(|_| SaveError::UnknownOutcome)?;
         if verified != bytes {
             return Err(SaveError::UnknownOutcome);
         }
