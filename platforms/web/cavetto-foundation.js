@@ -762,8 +762,8 @@ function fileManagerNames(paths, extensions) {
   return new TextEncoder().encode(JSON.stringify(visible)).length <= 960 * 1024 ? visible : null;
 }
 
-async function importFile(library, extensions, file, cancelled) {
-  if (!file) return "Selection cancelled.";
+async function importFile(library, extensions, file, cancelled, beginWrite) {
+  if (!file || cancelled()) return "Selection cancelled.";
   const name = file.name;
   if (!plainImportName(name)) {
     return "Choose a visible file with a shorter, plain name.";
@@ -777,9 +777,13 @@ async function importFile(library, extensions, file, cancelled) {
   if (!file.size || file.size > IMPORT_LIMIT) return "Choose a nonempty file up to 32 MiB.";
   const destination = "Imports/" + name;
   const bytes = await file.arrayBuffer();
+  if (cancelled()) return "Selection cancelled.";
   if (bytes.byteLength !== file.size) return "The source changed during import. Try again.";
   const hash = await digest(bytes);
   if (cancelled()) return "Selection cancelled.";
+  // Home writes cannot be withdrawn. Retire the cancel ID before starting
+  // the write, even if the page still shows the previous selection frame.
+  beginWrite();
   try {
     await library.writeHome(destination, bytes, supportedImport(name, ["epub"]) ? hash : undefined);
   } catch (error) {
@@ -796,17 +800,31 @@ async function importFile(library, extensions, file, cancelled) {
   return "Could not verify the copy. Check Files before retrying.";
 }
 
-function chooseImport(library, extensions, localFiles, gesture) {
-  let stopped = false;
+function chooseImport(library, extensions, localFiles, gesture, copying) {
+  let stopped = false, cancelId = crypto.randomUUID();
   const choice = localFiles.chooseLocalFile(gesture, extensions);
   const result = choice.result.then(async ({file, code}) => {
     if (code === "DENIED") return "Select Import a file directly in the browser to allow file access.";
     if (code === "TIMEOUT") return "Selection timed out. Choose a file again.";
     if (code === "BUSY") return "Finish choosing the other file first.";
-    try { return await importFile(library, extensions, file, () => stopped); }
-    catch { return "Could not read that file. Choose an accessible file."; }
+    try {
+      return await importFile(library, extensions, file, () => stopped, () => {
+        cancelId = undefined;
+        copying();
+      });
+    } catch { return "Could not read that file. Choose an accessible file."; }
   });
-  return {cancel() { stopped = true; choice.cancel(); }, result};
+  return {
+    get cancelId() { return cancelId; },
+    cancel() {
+      if (!cancelId) return false;
+      cancelId = undefined;
+      stopped = true;
+      choice.cancel();
+      return true;
+    },
+    result,
+  };
 }
 
 // The page stores the parsed projection, never a filename or the original
@@ -3632,7 +3650,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         // A Board excerpt has a separate local filename. Never offer an
         // article upload or a previous receipt check while choosing it.
         ...remote?.project(picker?.sourceRecord ? null : picker, picker ? null : receipt, task || importTask),
-        canImportFiles:!importTask && !task && !picker, canOpenHome:false, importStatus};
+        canImportFiles:!importTask && !task && !picker, canOpenHome:false,
+        importCancelId:importTask?.cancelId, importStatus};
       if (filesPreviewOnly && filesFrame) data.files = filesFrame.files;
       else {
         try {
@@ -4121,7 +4140,12 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       if (importTask) return;
       // Keep the VM and host event loop live while the user decides. Only
       // the active generation can deliver the resulting Files update.
-      const selection = chooseImport(library, importExtensions, localFiles, gesture);
+      const selection = chooseImport(library, importExtensions, localFiles, gesture, () => {
+        if (closed || importTask !== selection) return;
+        importStatus = "Copying to Home and verifying…";
+        importChanged = true;
+        wake();
+      });
       recentImport = null;
       importTask = selection;
       importStatus = "Choose a file to copy to Home.";
@@ -4133,6 +4157,12 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         importChanged = true;
         wake();
       });
+    } else if (owner === 3 && action === "cancel_import") {
+      if (!id || importTask?.cancelId !== id || !importTask.cancel()) return;
+      // The browser may still be resolving arrayBuffer() or a digest. They
+      // cannot write or replace the result of a later selection.
+      importTask = null;
+      importStatus = "Selection cancelled.";
     } else if (owner === 3 && picker && action === "cancel") {
       cancel();
       active = 2;
@@ -5019,6 +5049,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         throw Error("Reset the Shell layout directly in Settings.");
       }
       return publish("columns", {resetLayout:true});
+    }
+    if (action?.action === "cancel_import" && (owner !== 3 || events.length !== 1 ||
+        events[0].phase !== "target" || events[0].origin_node_id != null ||
+        events[0].event_type !== "click" || events[0].public_id !== "files-cancel-import")) {
+      throw Error("Cancel the selection directly in Files.");
     }
     if (action?.action === "import_files" || action?.action === "open_feed") {
       const reader = action.action === "open_feed";

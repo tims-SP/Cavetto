@@ -66,7 +66,14 @@ interface FileState {
   canImportFiles?: boolean;
   canOpenHome?: boolean;
   importPending?: boolean;
+  importCancelId?: string;
   importStatus?: string;
+}
+
+// Web binds the button to the individual selection. A native pending
+// request has no public handle, so retain only its original frame.
+function importChoice(frame: FileState) {
+  return frame.importCancelId || (frame.importPending ? frame : undefined);
 }
 
 function isHomeTextExport(file: string) {
@@ -267,7 +274,7 @@ start<FileState>({ files: [] }, (state, request) => {
   });
   const check = createMemo(() => {
     const frame = state();
-    if (frame.picker || frame.importPending || saving() || frame.remoteReview || frame.remoteOffer) return;
+    if (frame.picker || importChoice(frame) || saving() || frame.remoteReview || frame.remoteOffer) return;
     // A native checkpoint belongs to a previous remote save. It can appear
     // beside a local receipt, but that receipt never authorizes the GET.
     if (frame.remoteCheckpoint) {
@@ -508,7 +515,7 @@ start<FileState>({ files: [] }, (state, request) => {
         flush();
         if (!mounted || consumed || state() !== frame || state().fileHomeReview !== review ||
             review.id !== id || review.step !== step || review.file !== file) return;
-        if (action === "home_confirm" && (!validFile || saving() || frame.importPending ||
+        if (action === "home_confirm" && (!validFile || saving() || importChoice(frame) ||
             frame.picker || frame.remoteReview || !frame.files.includes(file) ||
             (step === "share" && (frame.filePreview?.file !== file ||
               !frame.fileSharing?.selection || frame.fileSharing.blocked)))) return;
@@ -558,7 +565,7 @@ start<FileState>({ files: [] }, (state, request) => {
         if (settled() || state() !== frame || state().remoteReview !== review ||
             review.step !== step || review.id !== id || remoteDestination(review)?.label !== label) return;
         if (step === "upload" && (review.title !== title || review.name !== name || !Object.is(review.bytes, bytes))) return;
-        if (action === "remote_confirm" && (unavailable || saving() || frame.importPending)) return;
+        if (action === "remote_confirm" && (unavailable || saving() || importChoice(frame))) return;
         setSettled(true);
         request(action, { id });
       };
@@ -580,7 +587,7 @@ start<FileState>({ files: [] }, (state, request) => {
                   : "Create this file and read it back to verify the contents. The filename comes from the content digest. Existing files stay unchanged."}
           </label>
           <row flexWrap={true} gap={6}>
-            <Action id="file-remote-confirm" primary disabled={settled() || unavailable || !!saving() || !!frame.importPending}
+            <Action id="file-remote-confirm" primary disabled={settled() || unavailable || !!saving() || !!importChoice(frame)}
               onClick={() => finish("remote_confirm")}>
               {step === "update" ? "Update Files" : step === "allow" ? "Allow for this session" : "Upload and verify"}
             </Action>
@@ -826,11 +833,9 @@ start<FileState>({ files: [] }, (state, request) => {
         <column width={306} minWidth={0} flexGrow={2} flexShrink={1} gap={10}>
           <Heading level={2}>Cavetto Home</Heading>
           <Show when={!state().picker && !saving()
-            && (state().canImportFiles || state().canOpenHome || state().importStatus)}>
+            && (state().canImportFiles || state().canOpenHome || state().importStatus || importChoice(state()))}>
             <column id="files-library" gap={8} minWidth={0}>
-              <Show when={!state().importPending} fallback={
-                <Action id="files-cancel-import" onClick={() => request("cancel_import")}>Cancel selection</Action>
-              }>
+              <Show when={importChoice(state())} keyed fallback={
                 <row gap={8} flexWrap={true}>
                   <Show when={state().canImportFiles}>
                     <Action id="files-import" primary onClick={() => request("import_files")}>Import a file…</Action>
@@ -839,6 +844,15 @@ start<FileState>({ files: [] }, (state, request) => {
                     <Action id="files-open-home" onClick={() => request("open_home_folder")}>Open folder</Action>
                   </Show>
                 </row>
+              }>
+                {choice => (
+                  <Action id="files-cancel-import" onClick={() => {
+                    flush();
+                    if (importChoice(state()) === choice) {
+                      request("cancel_import", typeof choice === "string" ? { id: choice } : undefined);
+                    }
+                  }}>Cancel selection</Action>
+                )}
               </Show>
               <Show when={state().importStatus}>
                 <label id="files-import-status" role="status" color={theme().ink}>{state().importStatus}</label>
