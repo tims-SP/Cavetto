@@ -297,6 +297,14 @@ pub struct ScrollCoordinator {
 }
 
 impl ScrollCoordinator {
+    fn axis_velocity(axis: ScrollAxis, velocity: [f32; 2]) -> [f32; 2] {
+        match axis {
+            ScrollAxis::Vertical => [0.0, velocity[1]],
+            ScrollAxis::Horizontal => [velocity[0], 0.0],
+            ScrollAxis::Both => velocity,
+        }
+    }
+
     pub fn register(&mut self, state: ScrollState) {
         self.scrolls.insert(state.scroll_id.clone(), state);
     }
@@ -353,7 +361,7 @@ impl ScrollCoordinator {
                 }
             }
 
-            s.velocity = vel;
+            s.velocity = Self::axis_velocity(s.axis, vel);
             s.phase = if s.offset[0] < 0.0
                 || s.offset[1] < 0.0
                 || s.offset[0] > max_off[0]
@@ -376,7 +384,7 @@ impl ScrollCoordinator {
             return;
         };
         let max_off = s.max_offset();
-        s.velocity = [-release_velocity[0], -release_velocity[1]];
+        s.velocity = Self::axis_velocity(s.axis, [-release_velocity[0], -release_velocity[1]]);
         s.deceleration_elapsed_ms = 0.0;
         s.deceleration_start_offset = s.offset;
         s.deceleration_start_vel = s.velocity;
