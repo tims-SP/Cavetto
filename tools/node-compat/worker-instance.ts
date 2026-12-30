@@ -264,6 +264,9 @@ export class Worker extends EventEmitter {
   get stderr() { return this.#stderr; }
   postMessage(value: unknown, transferList: WorkerTransfer = []) {
     if (this.#stopping || this.#id===-1) return;
+    if (!arguments.length) {
+      throw Object.assign(new TypeError("Not enough arguments to MessagePort.postMessage"),{code:"ERR_MISSING_ARGS"});
+    }
     const {buffers,handles} = workerTransfers(transferList);
     if (this.#stopping || this.#id===-1) return;
     if (handles.length) {

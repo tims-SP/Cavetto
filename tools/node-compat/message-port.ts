@@ -6,7 +6,7 @@ import {setTargetLimit,targetLimit} from "./event-target-limits.ts";
 import {validateMaxListeners} from "./listener-limit.ts";
 import {BroadcastChannel,receiveBroadcast} from "./broadcast.ts";
 import {bindPortEvents,CustomEvent,Event,EventTarget,eventTargetSnapshots,MessageEvent} from "./message-events.ts";
-import type {WorkerTransfer} from "./thread-message.ts";
+import {transferItems,type WorkerTransfer} from "./thread-message.ts";
 
 const token = Symbol("MessageChannel");
 type Entry = {message: unknown; ports?:MessagePort[]};
@@ -129,10 +129,13 @@ class Port extends EventTarget {
     return true;
   }
   postMessage(message: unknown, transferList: WorkerTransfer = []) {
+    if (!arguments.length) {
+      throw Object.assign(new TypeError("Not enough arguments to MessagePort.postMessage"),{code:"ERR_MISSING_ARGS"});
+    }
+    const list = transferItems(transferList,this);
     const connection = connections.get(this);
-    if (connection) return connection.postMessage(message,transferList);
-    const list = transferList && "transfer" in transferList ? transferList.transfer : transferList;
-    const transfer = Array.from(list as readonly unknown[] ?? []);
+    if (connection) return connection.postMessage(message,list);
+    const transfer = Array.from(list);
     const peer = peers.get(this);
     if (!peer) return;
     const queue = queues.get(peer);

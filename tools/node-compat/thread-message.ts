@@ -53,7 +53,40 @@ function unsupported():never {
   throw new DomError("Unsupported or oversized worker message","DataCloneError");
 }
 
-export type WorkerTransfer = readonly unknown[] | {transfer?: Iterable<unknown>};
+export type WorkerTransfer = Iterable<unknown> | {transfer?:Iterable<unknown>} | null;
+
+// MessagePort accepts a direct iterable before considering options.transfer.
+// Read each iterator getter once and stop at the caller's own transfer cap.
+export function* transferItems(input:WorkerTransfer,source?:object):Generator<unknown> {
+  if (input == null) return;
+  function invalidList(name:string):never {
+    throw Object.assign(new TypeError("Optional "+name+" argument must be an iterable"),{code:"ERR_INVALID_ARG_TYPE"});
+  }
+  if (typeof input !== "object" && typeof input !== "function") invalidList("transferList");
+  let list:unknown = input;
+  for (let pass=0; pass<2; pass++) {
+    if (Array.isArray(list)) {
+      const length = list.length;
+      for (let index=0; index<length; index++) yield check(list[index]);
+      return;
+    }
+    if (list && (typeof list === "object" || typeof list === "function")) {
+      const iterate = (list as Iterable<unknown>)[Symbol.iterator];
+      if (typeof iterate === "function") {
+        const items:Iterable<unknown> = {[Symbol.iterator]:()=>Reflect.apply(iterate,list,[])};
+        for (const item of items) yield check(item);
+        return;
+      }
+    }
+    if (pass) invalidList("options.transfer");
+    list = (input as {transfer?:unknown}).transfer;
+    if (list === undefined) return;
+  }
+  function check(item:unknown) {
+    if (source && item === source) throw new DomError("Transfer list contains source port","DataCloneError");
+    return item;
+  }
+}
 const NativeBuffer = ArrayBuffer;
 const Shared = typeof SharedArrayBuffer==="function" ? SharedArrayBuffer : undefined;
 const sharedSize = Shared && (Object.getOwnPropertyDescriptor(Shared.prototype,"maxByteLength")?.get ??
@@ -64,11 +97,9 @@ const Bytes = Uint8Array;
 // the port and startup packets support both in a single admission.
 export function workerTransfers(input:WorkerTransfer, startup=false) {
   const buffers:ArrayBuffer[] = [], handles:unknown[] = [];
-  const list = Array.isArray(input) ? input : (input as {transfer?:Iterable<unknown>})?.transfer;
   if (startup && !Array.isArray(input)) unsupported();
-  if (list == null) return {buffers,handles};
   const seen = new nativeSet<unknown>();
-  for (const item of list) {
+  for (const item of transferItems(input)) {
     if (seen.size >= 128 || seen.has(item)) unsupported();
     seen.add(item);
     if (item instanceof NativeBuffer) buffers.push(item);
