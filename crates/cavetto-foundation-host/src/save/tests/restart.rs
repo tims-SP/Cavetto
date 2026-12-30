@@ -1101,6 +1101,8 @@ fn failed_selection_commit_keeps_a_verified_save_unconfirmed() -> Result<(), Str
     open_activity(&mut app, &mut runtime)?;
     assert!(app.take_activity_completion().is_err());
     assert_eq!(fs::read(&index).unwrap(), pending);
+    // A concurrent fork can retain the same open file description until exec.
+    guard.unlock().unwrap();
     drop(guard);
 
     storage::block_next_replace(&index);
