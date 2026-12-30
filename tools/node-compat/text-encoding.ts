@@ -45,7 +45,9 @@ export class TextEncoder {
       const value = typeof text !== "string" ? text : destination;
       throw Object.assign(new TypeError(message + ". Received " + received(value)), {code: "ERR_INVALID_ARG_TYPE"});
     }
-    return this.#codec.encodeInto(text,destination);
+    // Node writes to the actual view, even when a Uint8Array subclass
+    // overrides length or set. Reopen that byte range without copying it.
+    return this.#codec.encodeInto(text, typedBytes(destination));
   }
   [custom]() {
     if (!this || typeof this !== "object" || !(#codec in this)) invalidThis("TextEncoder");
