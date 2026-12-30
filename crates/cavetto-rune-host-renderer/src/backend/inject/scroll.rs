@@ -48,7 +48,7 @@ pub(super) fn begin(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
         if !pending.job.permit.pending() {
             return pending.reject(UiInputPermit::EXPIRED);
         }
-        if !pending.current(view) {
+        if !pending.current_before_begin(view) {
             return pending.reject("STALE_FRAME: target changed before scroll");
         }
         if view.pending.borrow().is_some() || view.injected.borrow().is_some() {

@@ -50,21 +50,41 @@ impl Pending {
             .ok_or("NODE_NOT_ACTIONABLE: hit outside active target")
     }
 
-    // A publication can arrive while Rune resolves a pick, focus or scroll.
-    // Recheck the shared generation too, before the next visible mutation.
+    // Revalidate named coordinates before claiming the operation. Its own
+    // focus or scroll may legitimately move the target after that point.
+    fn current_before_begin(&self, view: &RuneView) -> bool {
+        self.matches_paint(view, true)
+    }
+
     fn current(&self, view: &RuneView) -> bool {
+        self.matches_paint(view, false)
+    }
+
+    fn matches_paint(&self, view: &RuneView, check_point: bool) -> bool {
         let req = &self.job.req;
         let named =
             req.target_id.is_some() || matches!(req.action.as_str(), "key_down" | "dismiss");
-        !view.input_blocked()
-            && self.job.generation == view.generation
-            && self.scene.same_snapshot(&view.scene)
-            && view
-                .shared
-                .0
-                .lock()
-                .painted_input_scene(self.job.generation, named)
-                .is_ok_and(|visible| visible.same_snapshot(&self.scene))
+        if view.input_blocked()
+            || self.job.generation != view.generation
+            || !self.scene.same_snapshot(&view.scene)
+        {
+            return false;
+        }
+        let host = view.shared.0.lock();
+        if !host
+            .painted_input_scene(self.job.generation, named)
+            .is_ok_and(|visible| visible.same_snapshot(&self.scene))
+        {
+            return false;
+        }
+        !check_point
+            || self.located.is_none_or(|id| {
+                host.painted_bounds.get(&id).is_some_and(|bounds| {
+                    bounds.width > 0.
+                        && bounds.height > 0.
+                        && Some(req.anchored_point(bounds)) == self.point
+                })
+            })
     }
 }
 
@@ -276,7 +296,7 @@ fn route(view: &mut RuneView, tx: &mut Tx, mut pending: Pending) {
     if view.pending.borrow().is_some() || view.injected.borrow().is_some() {
         return pending.reject("BUSY: input still pending");
     }
-    if !pending.current(view) {
+    if !pending.current_before_begin(view) {
         return pending.reject("STALE_FRAME: target changed");
     }
     match backdrop::route(view, &pending) {
@@ -453,7 +473,7 @@ fn flush_key(view: &RuneView, tx: &mut Tx, mut pending: Pending, key: PendingKey
         PendingKey::Waiting(event) => {
             let error = if tx.input_waiting() {
                 "BUSY: window input already queued"
-            } else if !pending.current(view) || view.inputs.focused != pending.focus {
+            } else if !pending.current_before_begin(view) || view.inputs.focused != pending.focus {
                 "STALE_FRAME: key target changed"
             } else if !permit.pending() || (frame != 0 && !permit.try_begin()) {
                 UiInputPermit::EXPIRED
