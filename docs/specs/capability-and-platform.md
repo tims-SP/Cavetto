@@ -90,6 +90,8 @@ Linux 进程如果只继承了预连接的 Wayland 套接字，宿主和安装�
 ## 3. Network Gateway（`CTR-NETWORK-GATEWAY`）
 
 - **唯一 HTTP/HTTPS 出站边界**：应用网络请求（含第一方 RTK Query）必须经 [`NetworkGateway`](../../crates/cavetto-capability-gateway/src/network.rs::NetworkGateway)；原生端复用 `reqwest::Client` 连接池，Web 端经浏览器 `Fetch API`（不经原生代理绕过 CORS/CSP）。
+- 已安装角色可单独声明 `network.http.create-review`，默认关闭。宿主在核验角色和代次后先确认站点，再分别就精确地址的条件 PUT 和独立 GET 取得用户同意。站点授权可以持久化，单次确认只对当前安装、代次和操作有效。该声明与常驻 `network.http` 互斥，不改变 `resourceReview` v1 的只读权限。
+- 受信宿主通过 [Core](../../crates/cavetto-core/src/execution/transfer.rs) 申请[单次传输](../../crates/cavetto-capability-gateway/src/app_gateway/confirmed_read/transfer.rs)。只接受无凭据、无查询和片段的规范 HTTPS 地址。PUT 固定 `If-None-Match: *`，仅返回状态码。GET 只交付完整 UTF-8。请求正文和读回分别限 1 MiB，单次限 10 秒，禁止重定向和自动重试。宿主在交付前复核原授权，撤权、取消和重启后需要重新确认。取消不能撤回已经发送的写入。
 - **逐跳校验与防绕过**：
   - 按 `scheme`、严格标签边界 `hostname`、端口、路径前缀、HTTP 方法校验 URL Scope。
   - **每次 Redirect 必须重新鉴权**，禁止将初始 URL 授权延续至重定向目标，显式阻断未经授权的 HTTPS→HTTP 降级、跨源凭据转发，并隔离本地回环/私网与 DevTools 控制端口（防 SSRF）。

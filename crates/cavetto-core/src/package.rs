@@ -195,6 +195,15 @@ impl Manifest {
                 }
             }
         }
+        #[cfg(not(target_os = "wasi"))]
+        {
+            use cavetto_capability_gateway::{CAP_HTTP_CREATE_REVIEW, CAP_NET_HTTP};
+            if self.capabilities.iter().any(|id| id == CAP_HTTP_CREATE_REVIEW)
+                && (self.resource_review.is_some() || self.capabilities.iter().any(|id| id == CAP_NET_HTTP))
+            {
+                return Err("host-reviewed transfers require a separate declaration".into());
+            }
+        }
         let mut capabilities = BTreeSet::new();
         for id in &self.capabilities {
             if id.trim().is_empty() || !capabilities.insert(id) {
