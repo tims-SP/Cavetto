@@ -143,6 +143,32 @@ function verify({ file, source }: { file: string; source: string }) {
   click("file-receipt-toggle");
   assert.ok(contains("Find in Home"), "Local receipts still locate their own file");
 
+  // A checkpoint does not turn this unrelated Home receipt into a WebDAV result.
+  update({ remoteCheckpoint: next, files: [local], receipt: { status: "saved", file: local, bytes: 42, sha256: digest } });
+  assert.ok(contains(next.label) && contains("Check remote copy") && contains("Verified · 42 bytes"));
+  click("file-receipt-toggle");
+  assert.ok(contains("Find in Home"));
+  const checkpoint = targets.get(check);
+  assert.ok(checkpoint);
+  update({ receipt: unknown });
+  assert.ok(!contains("Check remote copy"));
+  click(check, null, checkpoint);
+  for (const invalid of [
+    { remoteCheckpoint: { ...next, label: diagnostic } },
+    { remoteCheckpoint: next, remoteCheck, receipt: unknown },
+    { remoteCheckpoint: next, picker }, { remoteCheckpoint: next, task },
+    { remoteCheckpoint: next, importPending: true }, { remoteCheckpoint: next, remoteOffer: offer },
+  ]) {
+    update(invalid);
+    assert.ok(!contains("Check remote copy"));
+    click(check);
+  }
+  update({ remoteCheckpoint: next });
+  assert.ok(contains(next.label) && contains("Nothing will be uploaded") && !contains("Save unconfirmed"));
+  click(check, null, checkpoint);
+  click(check, { action: "check_remote", id: next.id });
+  click(check);
+
   update({ remoteOffer: offer });
   assert.ok(!contains(offer.label));
   for (const remoteOffer of [undefined, null, {}, { ...offer, id: "" }, { ...offer, label: " " },
@@ -211,6 +237,50 @@ function verify({ file, source }: { file: string; source: string }) {
   }
   update({ receipt: { status: "failed", reason: diagnostic } });
   assert.ok(contains("Check your files first"));
+  const accept = "file-remote-confirm";
+  const dismiss = "file-remote-dismiss";
+  const access = "file-webdav-access";
+  update({ webdavAccess: "allow" });
+  click(access, { action: "webdav_access", id: "allow" });
+  update({ remoteReview: { ...offer, step: "update" }, webdavAccess: "allow" });
+  assert.ok(contains("Update Files") && !contains("Allow for this session"));
+  click(access);
+  const heldUpdate = targets.get(accept);
+  assert.ok(heldUpdate);
+  update({ remoteReview: { ...next, step: "allow" } });
+  assert.ok(contains(next.label) && contains("Allow for this session"));
+  click(accept, null, heldUpdate);
+  click(accept, { action: "remote_confirm", id: next.id });
+  click(accept);
+  click(dismiss);
+
+  const nativeOffer = { ...offer, reviewRequired: true };
+  select(nativeOffer);
+  assert.ok(contains("Review upload details") && !contains("Confirm upload"));
+  click(confirm, { action: "save_remote", id: offer.id });
+  const upload = { ...next, step: "upload", title: picker, name: common.name, bytes: 42 };
+  update({ remoteReview: upload });
+  assert.ok(contains(next.label) && contains(picker) && contains(common.name) && contains("42 bytes"));
+  const heldUpload = targets.get(accept);
+  assert.ok(heldUpload);
+  scene.__cavettoReceive({ type: "state", value: { files: [], remoteReview: { ...upload, bytes: 84 } } });
+  click(accept, null, heldUpload);
+  click(accept, { action: "remote_confirm", id: next.id });
+  click(accept);
+  for (const invalid of [
+    { name: diagnostic }, { name: local }, { title: next.id }, { title: diagnostic },
+    { bytes: undefined }, { bytes: 0 }, { bytes: version.bytes + 1 },
+  ]) {
+    update({ remoteReview: { ...upload, ...invalid } });
+    assert.ok(contains("Upload details are unavailable"));
+    click(accept);
+    click(dismiss, { action: "remote_dismiss", id: next.id });
+    click(dismiss);
+  }
+  update({ remoteNotice: diagnostic });
+  update({ remoteNotice: next.id, remoteReview: { ...next, step: "allow" } });
+  update({ remoteNotice: "Checking remote contents." });
+  assert.ok(contains("Checking remote contents."));
   console.log("FILES_REMOTE_SAVE_OK", file);
 }
 
