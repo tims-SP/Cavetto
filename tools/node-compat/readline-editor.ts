@@ -42,6 +42,12 @@ export class TerminalEditor {
     this.line = this.line.slice(0, at) + text + this.line.slice(at);
     this.#cursor = at + text.length;
   }
+  replaceBeforeCursor(length: number, text: string) {
+    const end = this.#cursor;
+    const start = end - length;
+    this.line = this.line.slice(0, start) + text + this.line.slice(end);
+    this.#cursor = start + text.length;
+  }
   #step(pos: number, dir: -1 | 1) {
     if (dir < 0) {
       if (pos <= 0) return 0;

@@ -301,9 +301,23 @@ class LineReader extends EventEmitter {
     const output = this.output as {columns?: number} | undefined;
     return output?.columns ?? Infinity;
   }
+  #applyCompletion(prefix: string, complete: string): boolean {
+    if (complete.startsWith(prefix)) return false;
+    if (prefix.startsWith(complete)) {
+      const extra = prefix.slice(complete.length);
+      const append = this.#editor.cursor === this.line.length;
+      this.#editor.insert(extra);
+      if (append) this.output?.write(extra);
+      else this.#refreshLine();
+    } else {
+      this.#editor.replaceBeforeCursor(complete.length, prefix);
+      this.#refreshLine();
+    }
+    return true;
+  }
   #complete() {
     if (!this.completer) return;
-    const line = this.line;
+    const line = this.line.slice(0, this.#editor.cursor);
     this.pause();
     let settled = false;
     const settle = (error: Error | null | undefined, result?: CompleterResult) => {
@@ -321,17 +335,7 @@ class LineReader extends EventEmitter {
       const [hits, complete] = result;
       if (hits.length === 1) {
         this.#tabCount = 0;
-        const hit = hits[0]!;
-        if (hit.startsWith(complete) && complete === line) {
-          const extra = hit.slice(complete.length);
-          if (extra) {
-            this.line += extra;
-            this.output?.write(extra);
-          }
-          return;
-        }
-        this.line = line.slice(0, line.length - complete.length) + hit;
-        this.#refreshLine();
+        this.#applyCompletion(hits[0]!, complete);
         return;
       }
       if (hits.length > 1) {
@@ -354,12 +358,7 @@ class LineReader extends EventEmitter {
           prefix = prefix.slice(0, i);
         }
         this.#tabCount++;
-        if (prefix.startsWith(complete) && prefix.length > complete.length) {
-          const extra = prefix.slice(complete.length);
-          this.line += extra;
-          this.output?.write(extra);
-          return;
-        }
+        if (this.#applyCompletion(prefix, complete)) return;
         if (this.#tabCount > 1) {
           this.#writeCompletions(groups);
           this.#tabCount = 0;
