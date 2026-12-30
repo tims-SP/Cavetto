@@ -2253,8 +2253,12 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   }
 
   function liveFilesBoard() {
-    return !closed && filesBoard && filesBoard.sender === vms[3] && filesBoard.recipient === vms[2] &&
-      !filesBoard.sender.signal.aborted && !filesBoard.recipient.signal.aborted;
+    return liveBoardCopies() && filesBoard.sender && filesBoard.sender === vms[3] &&
+      !filesBoard.sender.signal.aborted;
+  }
+
+  function liveBoardCopies() {
+    return !closed && filesBoard && filesBoard.recipient === vms[2] && !filesBoard.recipient.signal.aborted;
   }
 
   // Only the displayed release Board owns its copies. The Files grant
@@ -2265,7 +2269,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     removalStatus = status;
   }
   function removalProjection(previous) {
-    if (!filesBoard.remove || !liveFilesBoard() || filesOperation || filesShare ||
+    if (!liveBoardCopies() || !filesBoard.remove || filesOperation || filesShare ||
         document.visibilityState !== "visible") {
       retireRemoval();
       return {};
@@ -2281,7 +2285,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   async function handleRemoval(request, gesture) {
     const view = removalView;
     const current = () => Boolean(view && view === removalView && view.owner === filesBoard &&
-      liveFilesBoard() && document.visibilityState === "visible" && !filesOperation && !filesShare &&
+      liveBoardCopies() && document.visibilityState === "visible" && !filesOperation && !filesShare &&
       section === "home" && (active === 2 || companionFor(active) === 2));
     const {id, action} = request;
     if (!current() || typeof id !== "string" || Object.keys(request).length !== 3) return;
@@ -2320,7 +2324,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
 
   async function refreshSharedReceipt() {
     const receipt = sharedTextReceipt();
-    if (!receipt || !filesBoard.remove || filesShareReceipt?.status !== "received") return;
+    if (!receipt || !filesBoard.remove || typeof resources.sharedTextOrdinal !== "function" ||
+        filesShareReceipt?.status !== "received") return;
     let ordinal;
     try {
       const previous = await library.read(BOARD_FILE_SNAPSHOTS, undefined, BOARD_FILE_LIMIT);
@@ -4025,7 +4030,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const companion = companionFor(active, layout);
     const aux = stopped(companion) ? null : companion;
     const mounted = shellOnly ? [] : aux && aux !== active ? [active, aux] : [active];
-    if (!mounted.includes(2) || boardFileFocus || !liveFilesBoard()) retireRemoval();
+    if (!mounted.includes(2) || boardFileFocus || !liveBoardCopies()) retireRemoval();
     if (!mounted.includes(2) && openBoardSnapshot) openBoardSnapshot.token = undefined;
     if (boardEditing) {
       if (!mounted.includes(2)) boardEditing.retire();
@@ -4053,11 +4058,12 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const providerStates = await Promise.all(mounted.map(async index => {
       let payload = await providerPayload(index, layout, filesPreviewOnly, bookReads);
       if (index !== 2) return payload;
-      if (liveFilesBoard()) {
+      if (liveBoardCopies()) {
         try {
           let previous;
           if (!filesOperation) {
             previous = await library.read(BOARD_FILE_SNAPSHOTS, undefined, BOARD_FILE_LIMIT);
+            if (!liveBoardCopies()) return payload;
             boardSnapshotRows = resources.readBoardFiles(previous);
           }
           const withSnapshots = {...payload, fileSnapshots:boardSnapshotRows, ...removalProjection(previous)};
@@ -4100,7 +4106,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         boardState.fileSnapshotError = "Choose a saved item on Board.";
       }
       if (boardState?.fileSnapshotEpoch && (boardState.fileSnapshotEpoch !== removalView?.epoch ||
-          removalView.owner !== filesBoard || !liveFilesBoard() || filesOperation || filesShare ||
+          removalView.owner !== filesBoard || !liveBoardCopies() || filesOperation || filesShare ||
           document.visibilityState !== "visible")) {
         delete boardState.fileSnapshotEpoch;
         delete boardState.fileSnapshotRemoval;
@@ -5538,16 +5544,19 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         }));
       }
     }
-    if (!boot.installation && identities["file-manager"] && identities["staging-board"] &&
-        vms[3].signal instanceof AbortSignal && vms[2].signal instanceof AbortSignal &&
-        typeof resources.confirmFilesBoardShare === "function" && typeof resources.readBoardFiles === "function" &&
-        typeof resources.prepareBoardShare === "function" && typeof resources.filesBoardMessage === "function") {
+    if (profile === "release" && !boot.installation && identities["staging-board"] &&
+        vms[2].signal instanceof AbortSignal && typeof resources.readBoardFiles === "function") {
+      // Copies are private Board data even if Files is unavailable. Delivery
+      // and the shortcut back from Files still require both release actors.
+      const canSend = identities["file-manager"] && vms[3].signal instanceof AbortSignal &&
+        typeof resources.confirmFilesBoardShare === "function" && typeof resources.prepareBoardShare === "function" &&
+        typeof resources.filesBoardMessage === "function";
       try {
         const protocol = await message(2, {type:"board_file_text_protocol"});
         if (protocol?.version === 1) filesBoard = Object.freeze({
-          sender:vms[3], recipient:vms[2], openShared:protocol.openShared === true,
+          sender:canSend ? vms[3] : undefined, recipient:vms[2], openShared:protocol.openShared === true,
           remove:protocol.document === true && protocol.remove === true &&
-            typeof resources.prepareBoardRemoval === "function" && typeof resources.sharedTextOrdinal === "function",
+            typeof resources.prepareBoardRemoval === "function",
         });
         if (filesBoard?.remove) document.addEventListener("visibilitychange", () => {
           if (document.visibilityState !== "visible") retireRemoval();

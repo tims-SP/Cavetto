@@ -8,7 +8,7 @@ import {buildApplication} from "../app-build.mjs";
 import {BoardList} from "../../apps/foundation/board-list.ts";
 import {changeBoardDocument} from "../../apps/foundation/board-document.ts";
 import {BuiltinAccess} from "../../platforms/web/cavetto-builtin-access.js";
-import {filesBoardMessage, prepareBoardShare, readBoardFiles} from "../../platforms/web/cavetto-files-sharing.ts";
+import {filesBoardMessage, prepareBoardRemoval, prepareBoardShare, readBoardFiles} from "../../platforms/web/cavetto-files-sharing.ts";
 
 const source = readFileSync("platforms/web/cavetto-foundation.js", "utf8");
 function functions(start, end) {
@@ -87,7 +87,7 @@ async function checkShellRejection(status) {
       NAMES:roles, vms:[{initial:{}, nodes:0}, {}, {nodes:0}], manifests:[{}],
       observe() {}, stopped:() => false, companionFor:() => null,
       boardEditing:null, openBoardSnapshot:undefined, player:{stop() {}}, filesFrame:null, imagesVisible:() => false,
-      imageSharing:null, providerPayload:() => null, liveFilesBoard:() => false,
+      imageSharing:null, providerPayload:() => null, liveBoardCopies:() => false,
       boardItemProjection:payload => payload, failedProviders:() => [], recent:[],
       currentShell:"shell", shellFor:() => "shell", workspace:false, changes:[], revision:0,
       videoCatalog:null, lastOfferFrame:null, library:{},
@@ -548,4 +548,22 @@ for (const app of ["reader", "board"]) {
   }
   await host.setFilesSharePolicy(0, () => true);
   assert.equal((await preview(0)).status, "Files sharing with Board blocked.");
+  // A blocked or retired sender cannot take back the recipient's own copies.
+  host.active = 2;
+  host.vms[3] = {...sender};
+  host.filesBoard.remove = true;
+  host.resources.prepareBoardRemoval = prepareBoardRemoval;
+  const key = "board-file-snapshots.json";
+  const original = saved.get(key);
+  host.boardSnapshotRows = readBoardFiles(original);
+  assert.equal(host.liveFilesBoard(), false);
+  const id = original.snapshots[0].snapshotId;
+  const epoch = host.removalProjection(original).fileSnapshotEpoch;
+  assert.ok(epoch);
+  await host.handleRemoval({action:"review_shared_text_removal", id, epoch}, () => true);
+  const {token} = host.removalProjection(original).fileSnapshotRemoval;
+  await host.handleRemoval({action:"confirm_shared_text_removal", id, token}, () => true);
+  assert.equal(JSON.stringify(saved.get(key)), JSON.stringify({version:1, snapshots:original.snapshots.slice(1)}));
+  host.vms[2] = {...recipient};
+  assert.equal(host.removalProjection(saved.get(key)).fileSnapshotEpoch, undefined);
 }
