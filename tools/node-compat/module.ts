@@ -64,16 +64,20 @@ const cache:Record<string,Module> = Object.create(null);
 // module cache remains authoritative when a caller explicitly deletes a key.
 const aliases=new Map<string,string>();
 
-// The synthetic fallback filename used for ordinary lookup does not
-// grant an unbound Module access to an enclosing package's imports.
-function importParent(parent:Module):string|undefined {
-  if(parent.filename)return parent.filename;
-  if(parent.id==="<repl>"){
-    try {return posix.join(process.cwd(),"/");} catch {return undefined;}
+// Synthetic filenames support ordinary path lookup only. For the two
+// filename-less Node entry points the working directory can supply a
+// package scope, but preload has no package-private import privileges.
+type PackageParent = {file:string,imports:boolean};
+function packageParent(parent:Module):PackageParent|undefined {
+  const file=parent.filename;
+  if(file)return {file,imports:true};
+  const repl=parent.id==="<repl>";
+  if(repl || parent.id==="internal/preload"){
+    try {return {file:posix.join(process.cwd(),"/"),imports:repl};} catch {return undefined;}
   }
 }
 
-function resolveRequest(id:string,file:string,onlyResolve:boolean,options?:unknown,isMain=false,importer?:string) {
+function resolveRequest(id:string,file:string,onlyResolve:boolean,options?:unknown,isMain=false,origin?:PackageParent) {
   if(typeof id!=="string")throw invalidType(onlyResolve?"request":"id","string",id);
   if(!onlyResolve && !id)throw Object.assign(new TypeError("The argument 'id' must be a non-empty string. Received ''"),{code:"ERR_INVALID_ARG_VALUE"});
   const roots=options===undefined?undefined:resolvePaths(id,options,file);
@@ -88,7 +92,7 @@ function resolveRequest(id:string,file:string,onlyResolve:boolean,options?:unkno
       url=request.startsWith("node:")?request:"node:"+request;
       if(!onlyResolve && request.startsWith("node:"))format="builtin";
     } else {
-      const base=request.startsWith("#")?importer:isMain?undefined:file;
+      const base=request.startsWith("#") && !origin?.imports?undefined:origin?.file;
       const target=request && findModuleFile(request,roots??lookupPaths(file,request)??[],active,base);
       if(!target){
         if(!onlyResolve && request.startsWith("node:"))throw Object.assign(new Error("No such built-in module: "+request),{code:"ERR_UNKNOWN_BUILTIN_MODULE"});
@@ -159,8 +163,8 @@ function requireFrom(parent:Module,file:string,id:string):unknown {
 function requireFromImpl(parent:Module,file:string,id:string):unknown {
   // Hooks may turn any request into a package import. Key the shortcut by
   // the same parent used by fallback(), even for an apparently bare name.
-  const importer=importParent(parent);
-  const alias=typeof id==="string"?JSON.stringify([posix.dirname(file),id,importer]):"";
+  const origin=packageParent(parent);
+  const alias=typeof id==="string"?JSON.stringify([posix.dirname(file),id,origin?.file,origin?.imports]):"";
   const previous=aliases.get(alias);
   if(previous!==undefined){
     const existing=cache[previous];
@@ -170,7 +174,7 @@ function requireFromImpl(parent:Module,file:string,id:string):unknown {
     }
     aliases.delete(alias);
   }
-  const resolution=resolveRequest(id,file,false,undefined,false,importer);
+  const resolution=resolveRequest(id,file,false,undefined,false,origin);
   // Node permits an explicit local cache entry to shadow a bare builtin.
   // A node: request, a redirected hook or an unregistered name never gets
   // that shortcut. The host's builtin registry is independent of this cache.
@@ -260,7 +264,7 @@ function makeRequire(parent:Module,file:string) {
   const load=(id:string)=>requireFrom(parent,file,id);
   const resolve=(id:string,options?:unknown)=>{
     if(typeof id!=="string")throw invalidType("request","string",id);
-    return resolvedName(id,resolveRequest(id,file,true,options,false,importParent(parent)).url);
+    return resolvedName(id,resolveRequest(id,file,true,options,false,packageParent(parent)).url);
   };
   return Object.assign(load,{main:process.mainModule,cache,resolve:Object.assign(resolve,{paths:(id:string)=>lookupPaths(file,id)})});
 }
