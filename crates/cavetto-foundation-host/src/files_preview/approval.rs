@@ -42,6 +42,7 @@ impl Workspace {
         // A shortcut belongs only to the attempted navigation. Never retain
         // it through a failed publication for a different Board visit.
         self.home_files.focus = None;
+        self.finish_image_focus(result.is_ok());
         result
     }
 

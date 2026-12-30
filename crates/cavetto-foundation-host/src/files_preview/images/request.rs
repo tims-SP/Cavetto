@@ -9,6 +9,7 @@ pub(in crate::files_preview) enum ImageIntent {
         generation: u64,
         reply: Option<(String, bool)>,
     },
+    Locate(String),
     Open(String),
     Close,
     Remove(Removal),
@@ -16,7 +17,7 @@ pub(in crate::files_preview) enum ImageIntent {
 
 impl ImageIntent {
     pub(in crate::files_preview) fn role(&self) -> usize {
-        if matches!(self, Self::Share { .. }) {
+        if matches!(self, Self::Share { .. } | Self::Locate(_)) {
             IMAGES
         } else {
             BOARD
@@ -56,6 +57,9 @@ impl ImageIntent {
                     },
                     format!("image-share-board-{operation}-{generation}-{selection}-{request}"),
                 )
+            }
+            Action::ImagesOpenShared { id } => {
+                (Self::Locate(id.clone()), format!("image-open-board-{id}"))
             }
             Action::BoardOpenSnapshot { kind, id } if kind == "image-item" => (
                 Self::Open(id.clone()),
@@ -104,6 +108,7 @@ impl Workspace {
                 *generation,
                 reply.as_ref().map(|(token, _)| token.as_str()),
             ),
+            ImageIntent::Locate(id) => self.image_shortcut_epoch(id),
             _ => self.gallery_epoch(intent),
         }
     }
@@ -115,6 +120,7 @@ impl Workspace {
     ) {
         match intent {
             ImageIntent::Share { reply, .. } => self.apply_image_share(runtime, reply),
+            ImageIntent::Locate(_) => self.locate_image(runtime),
             other => self.apply_image_view(runtime, other),
         }
     }

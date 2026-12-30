@@ -38,6 +38,21 @@ impl Workspace {
             payload["boardItemError"] = json!("Could not read shared images. Reopen Board.");
             return;
         }
+        if let Some(id) = self.image_focus_id() {
+            let Some(mut view) = self.home_files.gallery.view.take() else {
+                return;
+            };
+            view.opened = self
+                .open_board_image(&view, id)
+                .ok()
+                .filter(|open| self.image_focus_matches(runtime, &open.id, &open.image));
+            self.home_files.gallery.status = None;
+            self.home_files.gallery.error = view
+                .opened
+                .is_none()
+                .then_some("This shared preview changed or is unavailable. Check Shared images.");
+            self.home_files.gallery.view = Some(view);
+        }
         let gallery = &self.home_files.gallery;
         if let Some(view) = &gallery.view {
             payload["boardImages"] = json!(view.ids);
@@ -174,12 +189,15 @@ impl Workspace {
                     open.review = None;
                 }
             }
-            ImageIntent::Share { .. } => return,
+            ImageIntent::Share { .. } | ImageIntent::Locate(_) => return,
         }
         self.home_files.gallery.view = Some(view);
     }
 
     fn open_board_image(&mut self, view: &View, id: String) -> Result<Opened, String> {
+        if !view.ids.contains(&id) || !view.recipient.current(self) {
+            return Err(DENIED.into());
+        }
         let root = self.core.data_dir(&view.recipient.board)?;
         let image = Index::image(&root, &id, false).map_err(|_| DENIED)?;
         let preview = cavetto_host_images::checked_inline_png(image.bytes().ok_or(DENIED)?)?;

@@ -8,6 +8,7 @@ use std::sync::Arc;
 pub(in crate::files_preview) struct Sender {
     generation: u64,
     selection: Option<Selection>,
+    focus: Option<Selection>,
 }
 
 struct Selection {
@@ -18,13 +19,23 @@ struct Selection {
     lease: AppStorageLease,
     recipient: Recipient,
     review: Option<Review>,
+    delivered: Option<Delivery>,
     notice: Option<&'static str>,
+}
+
+struct Delivery {
+    shortcut: Review,
+    snapshot: String,
+    image: Index,
 }
 
 impl Selection {
     fn current(&self, workspace: &Workspace) -> bool {
-        workspace.image_controls_ready(IMAGES)
-            && workspace.home_actor(IMAGES) == Some(&self.owner)
+        workspace.image_controls_ready(IMAGES) && self.bound(workspace)
+    }
+
+    fn bound(&self, workspace: &Workspace) -> bool {
+        workspace.home_actor(IMAGES) == Some(&self.owner)
             && self.lease.permits(&self.owner)
             && self.recipient.current(workspace)
             && workspace
@@ -87,6 +98,7 @@ impl Workspace {
             lease: self.provider_storage(IMAGES, ()).ok()?,
             recipient: self.image_recipient().ok()?,
             review: None,
+            delivered: None,
             notice: None,
         };
         selected.current(self).then_some(selected)
@@ -138,6 +150,13 @@ impl Workspace {
             sharing["selection"]["requestId"] = json!(review.token);
             sharing["approval"] = json!(review.token);
         }
+        if let Some(copy) = &selected.delivered {
+            if copy.shortcut.current() && copy.image.current() {
+                sharing["openId"] = json!(copy.shortcut.token);
+            } else {
+                selected.delivered = None;
+            }
+        }
         if let Some(notice) = selected.notice {
             sharing["notice"] = json!(notice);
         }
@@ -149,8 +168,16 @@ impl Workspace {
             .sender
             .selection
             .as_ref()
-            .and_then(|selected| selected.review.as_ref())
-            .is_some_and(|review| !review.current())
+            .is_some_and(|selected| {
+                selected
+                    .review
+                    .as_ref()
+                    .is_some_and(|review| !review.current())
+                    || selected
+                        .delivered
+                        .as_ref()
+                        .is_some_and(|copy| !copy.shortcut.current())
+            })
     }
 
     pub(super) fn sender_epoch(
@@ -185,6 +212,7 @@ impl Workspace {
         }
         // Take the review before any receiver operation. A failed read-back
         // cannot be retried with the previous consent.
+        selected.delivered = None;
         selected.notice = match (reply, selected.review.take()) {
             (None, None) => {
                 let Ok(token) = self.home_files.next_id() else {
@@ -195,8 +223,14 @@ impl Workspace {
             }
             (Some((token, confirm)), Some(review)) if token == review.token && review.current() => {
                 Some(if confirm {
-                    self.deliver_image(runtime, &selected, &review)
-                        .unwrap_or("unconfirmed")
+                    match self.deliver_image(runtime, &selected, &review) {
+                        Ok(Some(delivered)) => {
+                            selected.delivered = Some(delivered);
+                            "sent"
+                        }
+                        Ok(None) => "full",
+                        Err(_) => "unconfirmed",
+                    }
                 } else {
                     "cancelled"
                 })
@@ -207,12 +241,13 @@ impl Workspace {
     }
 
     fn deliver_image(
-        &self,
+        &mut self,
         runtime: &mut Runtime,
         selected: &Selection,
         review: &Review,
-    ) -> Result<&'static str, String> {
+    ) -> Result<Option<Delivery>, String> {
         let id = selected.snapshot_id(&review.token);
+        let token = self.home_files.next_id()?;
         let png = cavetto_host_images::inline_png_bytes(&selected.preview)?;
         let root = self.core.data_dir(&selected.recipient.board)?;
         let image = Index::image(&root, &id, true).map_err(|_| DENIED)?;
@@ -221,10 +256,10 @@ impl Workspace {
             return Err(DENIED.into());
         }
         if self.image_index(runtime, &selected.recipient, &ids, Some(("append", &id)))? == "full" {
-            return Ok("full");
+            return Ok(None);
         }
-        image
-            .commit(png, || {
+        let image = image
+            .commit_displayed(png, || {
                 review.current()
                     && selected.current(self)
                     && self.home_worker_current(runtime, IMAGES)
@@ -233,6 +268,81 @@ impl Workspace {
                     && self.home_role_current(BOARD)
             })
             .map_err(|_| DENIED)?;
-        Ok("sent")
+        Ok(Some(Delivery {
+            shortcut: Review::new(token),
+            snapshot: id,
+            image,
+        }))
+    }
+
+    pub(super) fn image_shortcut_epoch(&self, id: &str) -> Option<&str> {
+        let selected = self.home_files.sender.selection.as_ref()?;
+        let delivered = selected.delivered.as_ref()?;
+        (selected.current(self)
+            && selected.review.is_none()
+            && delivered.shortcut.token == id
+            && delivered.shortcut.current()
+            && delivered.image.current())
+        .then_some(&selected.id)
+    }
+
+    pub(super) fn locate_image(&mut self, runtime: &Runtime) {
+        let Some(selected) = self.home_files.sender.selection.take() else {
+            return;
+        };
+        if selected.current(self)
+            && self.home_worker_current(runtime, BOARD)
+            && self.home_role_current(BOARD)
+            && selected
+                .delivered
+                .as_ref()
+                .is_some_and(|d| d.shortcut.current() && d.image.current())
+            && self.open_app(BOARD).is_ok()
+            && self.active == BOARD
+        {
+            self.home_files.sender.focus = Some(selected);
+        }
+    }
+
+    // Keep the sending lease and the original file handle alive across exactly
+    // one navigation. A normal Board visit never reads an Images selection.
+    pub(super) fn image_focus_id(&self) -> Option<String> {
+        Some(
+            self.home_files
+                .sender
+                .focus
+                .as_ref()?
+                .delivered
+                .as_ref()?
+                .snapshot
+                .clone(),
+        )
+    }
+
+    pub(super) fn image_focus_matches(&self, runtime: &Runtime, id: &str, image: &Index) -> bool {
+        self.active == BOARD
+            && self.home_worker_current(runtime, IMAGES)
+            && self.home_worker_current(runtime, BOARD)
+            && self.home_role_current(IMAGES)
+            && self.home_role_current(BOARD)
+            && self
+                .home_files
+                .sender
+                .focus
+                .as_ref()
+                .is_some_and(|selected| {
+                    selected.bound(self)
+                        && selected.delivered.as_ref().is_some_and(|copy| {
+                            copy.shortcut.current()
+                                && copy.snapshot == id
+                                && copy.image.same_revision(image)
+                        })
+                })
+    }
+
+    pub(in crate::files_preview) fn finish_image_focus(&mut self, published: bool) {
+        if self.home_files.sender.focus.take().is_some() && !published {
+            self.home_files.gallery = Gallery::default();
+        }
     }
 }

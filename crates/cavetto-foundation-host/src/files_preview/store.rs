@@ -116,6 +116,22 @@ impl Index {
     }
 
     pub(super) fn commit(&self, data: Vec<u8>, authorized: impl Fn() -> bool) -> io::Result<()> {
+        self.publish(data, authorized).map(drop)
+    }
+
+    // Keep the original published handle for a direct navigation shortcut.
+    // Reopening the name after commit could pin an identical replacement.
+    pub(super) fn commit_displayed(
+        mut self,
+        data: Vec<u8>,
+        authorized: impl Fn() -> bool,
+    ) -> io::Result<Self> {
+        self.previous = Some(self.publish(data, authorized)?);
+        self.writable = false;
+        self.displayed()
+    }
+
+    fn publish(&self, data: Vec<u8>, authorized: impl Fn() -> bool) -> io::Result<PrivateSnapshot> {
         if !self.writable || data.len() as u64 > self.limit || !authorized() {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
@@ -126,11 +142,11 @@ impl Index {
             Ok(())
         })?;
         self.check_directory()?;
-        PrivateSnapshot::published(&self.path, written, data)?;
+        let snapshot = PrivateSnapshot::published(&self.path, written, data)?;
         if !authorized() {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        Ok(())
+        Ok(snapshot)
     }
 }
 

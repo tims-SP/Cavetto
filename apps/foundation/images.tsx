@@ -42,6 +42,7 @@ interface ImageState {
     // A native desktop approval is bound to the visible request. Web owns its
     // own trusted dialog and never sets this field.
     readonly approval?: string;
+    readonly openId?: string;
     readonly notice?: "sent" | "full" | "cancelled" | "changed" | "unconfirmed";
     readonly selection?: {
       readonly id: string;
@@ -247,6 +248,12 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
       case "changed": return "This selection changed or expired. Review the preview again.";
       case "unconfirmed": return "Could not confirm sharing. Check Shared images on Board before retrying.";
     }
+  };
+  const sharedPreview = () => {
+    const sharing = state().imageSharing;
+    const selection = shareSelection();
+    if (selection && !selection.requestId && sharing?.notice === "sent" &&
+        typeof sharing.openId === "string" && SHARE_TOKEN.test(sharing.openId)) return sharing.openId;
   };
   function dispatchImageShare(key: string, requestId?: string, confirm = false) {
     flush();
@@ -476,6 +483,12 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
             <Show when={shareNotice()}>
               <label id="image-share-notice" width="full" role="status" color={theme().ink}>{shareNotice()}</label>
             </Show>
+            <Show when={sharedPreview()} keyed>{id => (
+              <Action id={"image-open-board-" + id} compact onClick={() => {
+                flush();
+                if (sharedPreview() === id) request("images_open_shared", { id });
+              }}>Open shared image on Board</Action>
+            )}</Show>
             <column background="#08080A" radius={12} minWidth={0} width="full" minHeight={248}
               align="center" justify="center" overflow="hidden">
               <Show when={item()?.preview} fallback={
