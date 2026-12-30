@@ -123,7 +123,7 @@ export class REPLServer extends Interface {
     this.defineCommand("break", {help:"Sometimes you get stuck, this gets you out", action(){
       this.clearBufferedCommand(); this.displayPrompt();
     }});
-    this.defineCommand("clear", {help:"Break, and also clear the local context", action(){
+    this.defineCommand("clear", {help:this.useGlobal ? "Alias for .break" : "Break, and also clear the local context", action(){
       this.clearBufferedCommand();
       if (!this.useGlobal) this.resetContext();
       this.displayPrompt();
