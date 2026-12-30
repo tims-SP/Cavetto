@@ -25,6 +25,7 @@ export let emitTransferred:(target:MessagePort,entry:PortDelivery)=>void;
 const peers = new WeakMap<MessagePort,MessagePort>();
 const references = new Set<MessagePort>();
 let schedulePort:(port:MessagePort)=>void;
+export let portStarted:(port:MessagePort)=>boolean;
 let updateReference:(()=>void)|undefined;
 export function trackPorts(update:()=>void) { updateReference = update; }
 export function portsBusy() { return references.size > 0; }
@@ -73,11 +74,12 @@ class Port extends EventTarget {
   static {
     isPort = (item:unknown):item is Port => typeof item==="object" && item!==null && #events in item;
     schedulePort = port => port.#schedule();
+    portStarted = port => port.#started;
     emitTransferred = (target,entry) => target.#emit("message",entry.message,entry);
   }
   readonly #events = bindPortEvents(this,(type,active) => {
     if (type !== "message") return;
-    if (active) { this.ref(); this.start(); }
+    if (active) { this.ref(); this.#start(); }
     else { this.unref(); this.#started = false; }
   });
   #started = false;
@@ -210,7 +212,8 @@ class Port extends EventTarget {
     setMessageHandler(this,"message",this.#dispatch,!!this.#handler);
   }
   get onmessage() { return this.#handler; }
-  start() { this.#started = true; this.#schedule(); }
+  #start() { this.#started = true; this.#schedule(); }
+  start() { this.#start(); }
   ref() {
     if (!references.has(this) && !closing.has(this) && queues.has(this)) {
       references.add(this);

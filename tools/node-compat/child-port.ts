@@ -7,7 +7,7 @@ import {environment} from "./process-env.ts";
 export {SHARE_ENV} from "./process-env.ts";
 import {EventEmitter} from "node:events";
 import {Buffer} from "node:buffer";
-import {connectPort,emitTransferred,MessageChannel,MessagePort,portsBusy,type PortDelivery} from "./message-port.ts";
+import {connectPort,emitTransferred,MessageChannel,MessagePort,portsBusy,portStarted,type PortDelivery} from "./message-port.ts";
 import {PortLinks,type PortOffer,type PortClosure} from "./thread-port.ts";
 export {MessageChannel,MessagePort,receiveMessageOnPort} from "./message-port.ts";
 import {connect,deliver,busy,type CpuReply,type Reply} from "./thread-services.ts";
@@ -227,12 +227,15 @@ function unpack(entry:Exclude<Incoming,{kind:"ports"}>) {
   return entry.kind === "bindings" ? unpackTransfer(entry) : entry.value;
 }
 function dispatch(entry:Incoming) {
+  // An explicit start() can consume a message without a listener. Return
+  // its tickets before adopting any native file or socket handles.
+  if (!parentPort.listenerCount("message")) return drop(entry);
   if (entry.kind === "ports") return emitTransferred(parentPort,entry.offer);
   parentPort.emit("message",unpack(entry));
 }
 function receivePort(entry:Incoming) {
   if (closed || exiting) return drop(entry);
-  if (parentPort.listenerCount("message")) {
+  if (portStarted(parentPort)) {
     if (!waiting.length) return dispatch(entry);
     // Fresh input can win the race with an immediate wake. Give this turn
     // to the oldest entry without overtaking it or overflowing a full inbox.
@@ -267,7 +270,7 @@ if (timers) {
       for (let attempt=0; attempt<3; attempt++) {
         const turn=nextTurn;
         nextTurn=(nextTurn+1)%3;
-        if (turn===0 && !closed && waiting.length && parentPort.listenerCount("message")) {
+        if (turn===0 && !closed && waiting.length && portStarted(parentPort)) {
           return dispatch(waiting.shift()!);
         }
         if (turn===1 && timers.delay()===0) return timers.runOne();
@@ -293,7 +296,7 @@ host.__cavettoThreadTake = () => {
   count = 0;
   size = 0;
   if (!exiting) descendants?.poll();
-  const listening = !closed && parentPort.listenerCount("message") > 0;
+  const receiving = !closed && portStarted(parentPort);
   const idle = !exiting && !portsBusy() && !retiring.length
     && !timers?.hasRef() && !descendants?.hasRef() && !busy() && !netBusy() && !filesBusy()
     && !stdinStream.waiting && !outputPending();
@@ -313,7 +316,7 @@ host.__cavettoThreadTake = () => {
   }
   // Unreferenced timers can run while another operation keeps the Worker
   // alive. Exit listeners and final stdio acknowledgements cannot restart it.
-  const ready = retiring.length > 0 || (listening && waiting.length > 0) || descendants?.ready();
+  const ready = retiring.length > 0 || (receiving && waiting.length > 0) || descendants?.ready();
   const delay = !exiting && timers ? (ready ? 0 : timers.delay()) : -1;
   return JSON.stringify({done: exiting && !outputPending(), exitCode: exitCode(), messages: [],
     timerDelayMs: delay >= 0 ? delay : undefined});
