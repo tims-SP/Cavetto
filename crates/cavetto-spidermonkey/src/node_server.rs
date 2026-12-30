@@ -801,6 +801,7 @@ struct HttpIdle {
     flushed: std::sync::atomic::AtomicBool,
     response_ready: std::sync::atomic::AtomicBool,
     response_drained: std::sync::atomic::AtomicBool,
+    retiring: std::sync::atomic::AtomicBool,
 }
 impl HttpIdle {
     fn busy(&self) {
@@ -838,12 +839,20 @@ struct ConnectionControl {
     drain: watch::Sender<bool>,
     server: u64,
     active: Weak<()>,
+    http_idle: Option<(Prefix, Arc<HttpIdle>)>,
     stop: watch::Sender<bool>,
 }
 
 impl<I: AsyncRead + Unpin> AsyncRead for HttpTransport<I> {
     fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, dst: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
         let before = dst.filled().len();
+        // A manual idle close commits under this same lock. A read which
+        // lost that race leaves the existing socket cancellation in charge.
+        let prefix = self.prefix.clone();
+        let mut capture = prefix.lock().unwrap_or_else(|e| e.into_inner());
+        if self.idle_state.as_ref().is_some_and(|idle| idle.retiring.load(Ordering::Acquire)) {
+            return Poll::Pending;
+        }
         let result = Pin::new(&mut *self.io.lock().unwrap_or_else(|e| e.into_inner())).poll_read(cx, dst);
         if matches!(result, Poll::Ready(Ok(()))) {
             // Hyper normally treats EOF during a response as immediate
@@ -864,7 +873,6 @@ impl<I: AsyncRead + Unpin> AsyncRead for HttpTransport<I> {
                 idle.busy();
                 if dst.filled().len() > before { idle.progress(); }
             }
-            let mut capture=self.prefix.lock().unwrap_or_else(|e| e.into_inner());
             capture.read(&mut dst.filled_mut()[before..],self.relaxed);
         }
         result
@@ -928,6 +936,8 @@ impl Drop for ConnectionGuard {
 // let a later request reach JS before the earlier connection event.
 struct AcceptedHttp {
     active: Arc<()>,
+    prefix: Prefix,
+    idle_state: Arc<HttpIdle>,
     stop_socket: watch::Sender<bool>,
     socket_cancel: watch::Receiver<bool>,
     ending: watch::Receiver<bool>,
@@ -941,6 +951,7 @@ fn register_http(
     peer: Option<SocketAddr>,
     encrypted: bool,
     server_name: Option<String>,
+    header_deadline: Duration,
 ) -> Option<AcceptedHttp> {
     let connection = id();
     let active = Arc::new(());
@@ -954,11 +965,14 @@ fn register_http(
         "encrypted": encrypted,
         "servername": server_name,
     });
+    let prefix = Prefix::default();
+    let idle_state = Arc::new(HttpIdle { header_deadline, ..HttpIdle::default() });
     let control = ConnectionControl {
         settings: None,
         drain,
         server,
         active: Arc::downgrade(&active),
+        http_idle: Some((prefix.clone(), idle_state.clone())),
         stop: stop_socket.clone(),
     };
     if events.send(Event::Connection(server, connection, meta, control)).is_err() {
@@ -967,6 +981,8 @@ fn register_http(
     let guard = ConnectionGuard(events.clone(), server, connection);
     Some(AcceptedHttp {
         active,
+        prefix,
+        idle_state,
         stop_socket,
         socket_cancel,
         ending,
@@ -986,7 +1002,6 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     events: Events,
     metrics: Arc<Metrics>,
     lease: Arc<SocketLease>,
-    header_deadline: Duration,
 ) {
     if let Some(settings) = settings {
         let connection = id();
@@ -995,17 +1010,13 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         return;
     }
     let Some(AcceptedHttp {
-        active, stop_socket, mut socket_cancel, mut ending, guard: connection_guard,
+        active, prefix, idle_state, stop_socket, mut socket_cancel, mut ending, guard: connection_guard,
     }) = accepted else { return };
     let connection = connection_guard.2;
     let relaxed = grant.validation & validation::RELAXED != 0;
-    let prefix = Prefix::default();
     let (serving, mut in_handler) = watch::channel(false);
     let first = prefix.clone();
-    let idle_state = Arc::new(HttpIdle {
-        header_deadline,
-        ..HttpIdle::default()
-    });
+    let header_deadline = idle_state.header_deadline;
     let response_state = idle_state.clone();
     let idle_prefix = prefix.clone();
     let idle_active = Arc::downgrade(&active);
@@ -1091,12 +1102,13 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         } else {
             None
         };
+        // Claim the request before returning the parser to an idle boundary.
+        let busy = active.clone();
         let prefix = first.lock().unwrap_or_else(|e| e.into_inner()).request(req.headers(),relaxed);
         let serving = serving.clone();
         serving.send_replace(true);
         let field_names = names.clone();
         let close_on_abort = Some(stop_socket.clone());
-        let busy = active.clone();
         let mut grant: RequestGrant = grant.clone().into();
         grant.idle = Some(request_idle.clone());
         let events = events.clone();
@@ -1532,7 +1544,7 @@ impl NodeServer {
                 let grant=grant.clone();let events=events.clone();let metrics=metrics.clone();let tls=tls.clone();let raw=raw.clone().map(|r| (r, listener.guard.clone()));
                 if stream.set_nodelay(true).is_err(){continue}
                 let accepted = if !h2 && raw.is_none() && tls.is_none() {
-                    register_http(&events, sid, Some(local), Some(peer), false, None)
+                    register_http(&events, sid, Some(local), Some(peer), false, None, header_deadline)
                 } else {
                     None
                 };
@@ -1607,16 +1619,16 @@ impl NodeServer {
                         } else {
                             let name = stream.get_ref().1.server_name().map(str::to_owned);
                             let accepted = if h2 { None } else {
-                                register_http(&events, sid, Some(local), Some(peer), true, name)
+                                register_http(&events, sid, Some(local), Some(peer), true, name, header_deadline)
                             };
-                            serve(stream,settings,sid,Some(local),Some(peer),true,accepted,grant,events,metrics,lease,header_deadline).await;
+                            serve(stream,settings,sid,Some(local),Some(peer),true,accepted,grant,events,metrics,lease).await;
                         }
                     } else if let Some((acceptor, guard)) = raw {
                         if grant.valid() {
                             acceptor.serve(guard, id(), stream, LISTEN_CAPABILITY, &grant.scope, lease, metadata()).await;
                         }
                     } else {
-                        serve(stream,settings,sid,Some(local),Some(peer),false,accepted,grant,events,metrics,lease,header_deadline).await
+                        serve(stream,settings,sid,Some(local),Some(peer),false,accepted,grant,events,metrics,lease).await
                     }
                 });
             }
@@ -1911,7 +1923,24 @@ impl NodeServer {
     }
     pub fn close_connections(&self, server: u64, idle_only: bool) {
         for control in self.connections.values() {
-            if control.server == server && (!idle_only || control.active.strong_count() <= 1) {
+            if control.server != server {
+                continue;
+            }
+            if !idle_only {
+                control.stop.send_replace(true);
+                continue;
+            }
+            if let Some((prefix, idle)) = &control.http_idle {
+                let capture = prefix.lock().unwrap_or_else(|e| e.into_inner());
+                if control.active.strong_count() == 1
+                    && matches!(&*capture, chunked::Capture::Start | chunked::Capture::Fixed(0))
+                    && (idle.activity.load(Ordering::Acquire) == 0
+                        || idle.flushed.load(Ordering::Acquire))
+                {
+                    idle.retiring.store(true, Ordering::Release);
+                    control.stop.send_replace(true);
+                }
+            } else if control.active.strong_count() <= 1 {
                 control.stop.send_replace(true);
             }
         }

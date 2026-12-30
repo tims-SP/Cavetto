@@ -130,7 +130,7 @@ pub(super) async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         changes
     } else {
         let (tx, changes) = mpsc::channel(16);
-        let control=ConnectionControl {server,active:Arc::downgrade(&active),drain,stop:stop_socket,settings:Some(tx)};
+        let control=ConnectionControl {server,active:Arc::downgrade(&active),http_idle:None,drain,stop:stop_socket,settings:Some(tx)};
         let info = json!({
             "localAddress": local.map(|addr| addr.ip().to_string()),
             "localPort": local.map(|addr| addr.port()),
