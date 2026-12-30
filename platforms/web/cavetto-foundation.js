@@ -1762,10 +1762,10 @@ export async function openLibrary(installation, authority) {
         let blob = boardItemBlob(kind, data);
         // IndexedDB stores a File as a Blob with a private publication nonce.
         // Old unnamed Blobs remain readable. No source filename is retained.
-        if (authority === packages && pin && typeof File === "function") {
+        if (authority === packages && typeof File === "function") {
           const publication = crypto.randomUUID();
           blob = new File([blob], publication, {type:blob.type});
-          pin.publication = publication;
+          if (pin) pin.publication = publication;
         }
         const prefix = boardItemPrefix(kind), key = prefix + id;
         return new Promise((resolve, reject) => {
