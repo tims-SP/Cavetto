@@ -465,6 +465,31 @@ for (const app of ["reader", "board"]) {
   }
 }
 
+// Rechecking a local copy must not adopt another tab's remote task.
+{
+  const journal = {webdav:1, sha256:last, bytes:12, result:{status:"unknown"}};
+  const restored = [];
+  const host = {
+    closed:false, task:null, picker:null, receipt:null, status:"", LAST_SAVE:"last-save.json",
+    library:{read:async () => journal},
+    remote:{restore(record) { restored.push(record); return {status:"unknown"}; }},
+  };
+  const start = source.indexOf("const localRecovery =");
+  const end = source.indexOf("function startSave(", start);
+  assert.ok(start >= 0 && end > start);
+  vm.runInNewContext(source.slice(start, end) +
+    functions("async function checkLocalCopy(", "async function reopenFiles("), host);
+  for (const status of ["saved", "recovered"]) {
+    host.receipt = {status, file:"Documents/article-" + first.slice(0, 16) + ".txt", sha256:first, bytes:12};
+    await host.checkLocalCopy();
+    assert.equal(host.receipt.status, "unknown");
+    assert.deepEqual(restored, []);
+  }
+  // Opening the workspace still restores the current durable entry.
+  assert.equal((await host.lastSave(host.library, host.remote)).status, "unknown");
+  assert.deepEqual(restored, [journal]);
+}
+
 // The Shell observes a stable row, without receiving a path or cancellation handle.
 {
   const host = {

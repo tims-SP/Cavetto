@@ -4362,7 +4362,9 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       if (prior.status === "unknown") return;
     } else {
       if (!prior?.file || !["saved", "recovered"].includes(prior.status)) return;
-      const current = await lastSave(library, remote);
+      // Another window can replace this local journal with a WebDAV save.
+      // Only startup may adopt that entry as a remote check candidate.
+      const current = await lastSave(library, null);
       if (receipt !== prior || task || picker || closed) return;
       if (current?.file === prior.file && current.sha256 === prior.sha256 &&
           current.bytes === prior.bytes && current.status === prior.status) return;
