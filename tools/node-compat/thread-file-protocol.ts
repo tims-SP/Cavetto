@@ -5,6 +5,7 @@ export type FileMetadata = Record<string,number|string|boolean>;
 export type FileOperation =
   | {op:"stat";bigint:boolean}
   | {op:"truncate";length:number}
+  | {op:"utimes";atime:number;mtime:number}
   | {op:"read";length:number;position:number|null}
   | {op:"write";data:string;position:number|null}
   | {op:"sync"|"datasync"|"close"|"probe"};

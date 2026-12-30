@@ -92,6 +92,13 @@ export class FileHub {
         await handle.close();
         return send({});
       }
+      if(frame.op==="utimes") {
+        if(!Number.isFinite(frame.atime) || !Number.isFinite(frame.mtime)) return send({error:"EINVAL"});
+        // The Worker has already normalized numeric -1 to the current
+        // time. A negative Date or numeric string must remain before 1970.
+        await handle.utimes(String(frame.atime),String(frame.mtime));
+        return send({});
+      }
       if(frame.op==="truncate") {
         if(!Number.isSafeInteger(frame.length) || frame.length<0) return send({error:"EINVAL"});
         // The original descriptor determines write access and the host's
