@@ -98,8 +98,8 @@ export function start<T>(
 
 export function Heading(props: { id?: string; level?: 1 | 2 | 3; children?: unknown }) {
   return (
-    <label id={props.id} role="heading" color={theme().ink} fontWeight="bold"
-      fontSize={props.level === 3 ? 15 : props.level === 2 ? 18 : 23}>
+    <label id={props.id} role="heading" aria-level={props.level ?? 1}
+      color={theme().ink} fontWeight="bold" fontSize={props.level === 3 ? 15 : props.level === 2 ? 18 : 23}>
       {props.children}
     </label>
   );
