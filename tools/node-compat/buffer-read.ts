@@ -114,9 +114,30 @@ function variableOffset(value: unknown, byteLength: number, length: number): num
   return offset;
 }
 
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTag = Object.getOwnPropertyDescriptor(typedArrayPrototype, Symbol.toStringTag)!.get!;
+const typedArrayBuffer = Object.getOwnPropertyDescriptor(typedArrayPrototype, "buffer")!.get!;
+const typedArrayByteOffset = Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteOffset")!.get!;
+const typedArrayByteLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteLength")!.get!;
+
+export function isByteArray(value: unknown): value is Uint8Array {
+  return ArrayBuffer.isView(value) && typedArrayTag.call(value) === "Uint8Array";
+}
+
+export function rawBytes(value: Uint8Array): Uint8Array {
+  const buffer: ArrayBufferLike = typedArrayBuffer.call(value);
+  const byteOffset: number = typedArrayByteOffset.call(value);
+  const byteLength: number = typedArrayByteLength.call(value);
+  if (byteLength === 0) return new Uint8Array(0);
+  return new Uint8Array(buffer, byteOffset, byteLength);
+}
+
 function bytesOf(value: unknown): Uint8Array {
+  if (isByteArray(value)) return rawBytes(value);
   if (ArrayBuffer.isView(value)) {
-    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    const {buffer, byteOffset, byteLength} = value;
+    if (byteLength === 0) return new Uint8Array(0);
+    return new Uint8Array(buffer, byteOffset, byteLength);
   }
   if (value instanceof Uint8Array) throw invalidArgType("this", value);
   return new Uint8Array(0);
