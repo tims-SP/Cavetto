@@ -138,7 +138,7 @@ class RegisteredSources(TestCase):
         a, b, d = old.encode(), large.encode(), head.encode()
         self.assertEqual(requests, [(a, d, b), (a, d), (b, d)])
 
-    def test_every_production_unit_fits_without_splitting_files_or_sharing_ownership(self):
+    def test_registered_files_keep_one_owner_and_never_exceed_their_source_budget(self):
         owners = {}
         keys = set()
         for topic, key, _, paths in dev.IMPLEMENTATION:
@@ -149,10 +149,33 @@ class RegisteredSources(TestCase):
                 for path in paths:
                     self.assertNotIn(path, owners)
                     owners[path] = key
-                self.assertEqual(set(dev.read_source(dev.N, paths)), set(paths))
+                if key not in dev.regions.REGIONS:
+                    self.assertEqual(set(dev.read_source(dev.N, paths)), set(paths))
+                else:
+                    path, marks = dev.regions.REGIONS[key]
+                    self.assertEqual(paths, (path,))
+                    data = (dev.N / path).read_bytes()
+                    if len(data) > dev.SOURCE_BYTES:
+                        with self.assertRaisesRegex(Halt, 'complete files exceed'):
+                            dev.read_source(dev.N, paths)
+                    else:
+                        self.assertEqual(dev.read_source(dev.N, paths), {path: data.decode()})
+                    parts = dev.regions.intervals(key, data)
+                    expected = {key + '.' + name for name, _ in marks if name}
+                    self.assertEqual(set(parts), expected)
+                    spans = sorted(span for chunks in parts.values() for span in chunks)
+                    source = data.decode()
+                    if marks[-1][0] is None:
+                        source = source[:source.index(marks[-1][1])]
+                    self.assertEqual(''.join(text for _, _, text in spans), source)
+                    for chunks in parts.values():
+                        self.assertLessEqual(sum(len(text.encode()) for _, _, text in chunks), dev.SOURCE_BYTES)
                 self.assertFalse(set(paths).intersection(path for path, _ in dev.CALLERS.get(key, ())))
         self.assertTrue(keys)
         self.assertFalse(set(dev.CALLERS) - keys)
+        self.assertFalse(set(dev.regions.REGIONS) - keys)
+        self.assertEqual(dev.regions.GOALS.keys(), dev.regions.PARENTS.keys())
+        self.assertEqual(dev.regions.REFERENCES.keys(), dev.regions.PARENTS.keys())
 
 
 class ImplementationTests(TestCase):
@@ -193,6 +216,68 @@ class ImplementationTests(TestCase):
         self.registry.put(self.batch)
         self.answer = dict(decision='implement', finding='private finding', check='private acceptance',
             edits=[dict(file=k,old=v,new=v.replace('1','2')) for k,v in self.sources.items()])
+
+    def test_only_source_mode_can_continue_a_registered_long_file(self):
+        from test_development_summary import inbox
+        key = 'workspace.apps'
+        path, marks = dev.regions.REGIONS[key]
+        owner, access = key + '.installed', key + '.access'
+        first = 'const first = 1; // duplicate\n' + '界' * 5000 + '\n'
+        middle = marks[1][1] + '\n' + 'const sibling = 3; // duplicate\n' + 'x' * 16000 + '\n'
+        last = marks[2][1] + '\n  return first;\n}\n'
+        original = first + middle + last
+        item = self.repo / path
+        item.parent.mkdir(parents=True)
+        item.write_bytes(original.encode())
+        self.git('add', path)
+        self.git('commit', '-qm', 'install release and access controls')
+        revision = self.git('rev-parse', 'HEAD')
+        self.groups[:] = [('A', key, 'Apps', (path,)), ('A', 'keep', 'small', ('app/current.ts',))]
+        with self.assertRaisesRegex(Halt, 'oversized'):
+            dev.plan('whole', revision, ['A'])
+        with self.assertRaisesRegex(Halt, 'oversized'):
+            with patch.object(dev, 'IMPLEMENTATION', [('A', 'unknown', 'unregistered', (path,))]):
+                dev.plan('unknown', revision, ['A'], source_only=True)
+        batch = dev.plan('parts', revision, ['A'], source_only=True, cases=[key])
+        self.assertEqual(batch.cases, sorted([owner, access]))
+        dev.resolve(batch)
+        one = dev.plan('one', revision, ['A'], source_only=True, cases=[owner])
+        report = {}
+        jobs = dev.context(one, coverage=report)
+        self.assertEqual(list(jobs), [owner])
+        source = jobs[owner][-1]
+        self.assertEqual(source, {path: original})
+        self.assertEqual(report[owner]['blob'], self.git('rev-parse', revision + ':' + path))
+        self.assertEqual(report[owner]['editable_lines'], [[1, 2], [6, 8]])
+        for compact in (True, False):
+            prompt = dev.prompt(jobs[owner], compact=compact)
+            self.assertIn(first, prompt)
+            self.assertIn(last, prompt)
+            self.assertNotIn('const sibling', prompt)
+
+        def edits(*pairs):
+            answer = dict(self.answer, edits=[dict(file=path, old=a, new=b) for a,b in pairs])
+            return dev.checked_changes(answer, source)[path]
+
+        self.assertEqual(edits(('first = 1', 'first = 12'), ('first = 12', 'first = 45'),
+                              ('return first;', 'return 45;')),
+                         original.replace('first = 1', 'first = 45').replace('return first;', 'return 45;'))
+        for old in ('duplicate', 'const sibling', '界\n' + marks[1][1], '界\n' + marks[2][1]):
+            with self.subTest(old=old), self.assertRaises(Invalid):
+                edits((old, 'replacement'))
+        for data in (first + last, first + middle + middle + last, last + middle + first,
+                     first + middle + last + '界' * 6000):
+            with self.assertRaises(Halt):
+                dev.regions.intervals(key, data.encode())
+
+        history = self.root / 'snapshot.json'
+        history.write_text(json.dumps(dict(inbox('prior', ('A', owner, 'covered', 'covered'),
+            ('A', 'keep', 'covered', 'covered')), revision=revision, source_only=True)))
+        follow = dev.plan('resume', revision, ['A'], source_only=True, prior=[history])
+        self.assertEqual(follow.cases, [access])
+        dev.resolve(follow)
+        with self.assertRaisesRegex(Halt, 'expected a public'):
+            dev.select_inputs({}, revision, self.rows, None, [history])
 
     def test_direct_spec_links_are_pinned_read_only_and_never_split(self):
         spec = self.repo / 'docs/specs/list.md'

@@ -72,7 +72,7 @@ REFERENCES = {
                              (WEB + 'site/files-webdav.js', 'function claim('), (FOUNDATION, 'function setFilesSharePolicy(')),
     'workspace.apps.installed': ((DESK, 'fn launch('), (DESK, 'fn refresh('),
                                  (APP + 'workspace-ui.tsx', 'interface ShellState ')),
-    'workspace.apps.access': ((BUILTIN_ACCESS, 'projection(invoker ='), (BUILTIN_ACCESS, 'async review('),
+    'workspace.apps.access': ((BUILTIN_ACCESS, 'projection(invoker = this.pending?.invoker)'), (BUILTIN_ACCESS, 'async review('),
                               (BUNDLED + 'provider_access.rs', 'fn exact_save(')),
     'remount.motion.replay': ((DOMAIN, 'fn retire_surface('), (DOMAIN, 'fn retire_root('),
                               (SCENE + 'surface.rs', 'fn mount_surfaces(')),
