@@ -258,6 +258,9 @@ class ClientRequest extends OutgoingMessage {
   this.protocol=o.protocol||'http:';this.host=o.hostname||o.host||'localhost';this.host=this.host.replace(/^\[|\]$/g,'');
   this.port=Number(o.port||(this.protocol==='https:'?443:80));if(!Number.isInteger(this.port)||this.port<=0||this.port>65535)throw error('ERR_SOCKET_BAD_PORT','invalid port');
   this.options=o;this.agent=o.agent===false?null:o.agent||(this.protocol==='https:'?require('./https.cjs'):module.exports).globalAgent;
+  if(this.agent?.protocol&&this.agent.protocol!==this.protocol){
+    throw Object.assign(TypeError('Protocol "'+this.protocol+'" not supported. Expected "'+this.agent.protocol+'"'),{code:'ERR_INVALID_PROTOCOL'});
+  }
   this.reusedSocket=false;this.chunks=[];this.length=0;this.headersSent=false;this.aborted=false;this.socket=null;this.res=null;this.timeoutMs=o.timeout||0;
   if(o.socketPath!==undefined&&typeof o.socketPath!=='string')throw error('ERR_INVALID_ARG_TYPE','Invalid socket path');
   if(Array.isArray(o.headers)){
@@ -432,11 +435,19 @@ class ClientRequest extends OutgoingMessage {
      target[route]={ip,port:this.port,secureProxy:proxy.secureProxy,auth:proxy.auth};
    }
    const secure=this.protocol==='https:';
-   if(secure)Object.assign(target,{
-     servername:this.options.servername||this.options.hostname||this.options.host||'localhost',
-     ca:this.options.ca??this.agent?.options?.ca,
-     rejectUnauthorized:this.options.rejectUnauthorized??this.agent?.options?.rejectUnauthorized
-   });
+   if(secure){
+     // Pass the same TLS policy to Agent selection and to the direct dial.
+     // Never spread request options over the authorized transport endpoint.
+     target.servername=this.options.servername||this.agent?.options?.servername||this.host;
+     for(const key of ['ca','rejectUnauthorized','checkServerIdentity','session','secureContext',
+       'ALPNProtocols','minVersion','maxVersion','secureProtocol','secureOptions']){
+       const value=this.options[key]===undefined?this.agent?.options?.[key]:this.options[key];
+       if(value!==undefined)target[key]=value;
+     }
+     if(target.checkServerIdentity!==undefined&&target.checkServerIdentity!==require('./tls-identity.ts').checkServerIdentity){
+       delete target.session;
+     }
+   }
    const pooled=!proxy&&!this.options.createConnection&&this.agent?.addRequest;
    const earlyError=e=>this.destroy(e);
    let socket;
