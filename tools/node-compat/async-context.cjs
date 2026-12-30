@@ -1,5 +1,8 @@
 // Real native Promise job capture/restoration; no Promise monkey patch.
 // The snapshot is private to the runtime and immutable by convention.
+// Capture the runtime queue before the Node globals are installed. Internal
+// continuations such as Web nextTick already have their own async resource.
+const enqueueMicrotask = globalThis.queueMicrotask;
 const swap=globalThis.__cavettoAsyncSwap;
 delete globalThis.__cavettoAsyncSwap;
 if(typeof swap!=='function')throw Error('Missing native async context provider');
@@ -199,5 +202,5 @@ class AsyncResource {
 }
 module.exports = {
   AsyncLocalStorage, AsyncResource, createHook, executionAsyncId, executionAsyncResource,
-  triggerAsyncId, bind, snapshot, scope,
+  triggerAsyncId, bind, snapshot, scope, enqueueMicrotask,
 };

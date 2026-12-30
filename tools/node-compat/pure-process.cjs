@@ -6,10 +6,10 @@ function nextTick(callback, ...args) {
     throw Object.assign(new TypeError("callback must be a function"), {code: "ERR_INVALID_ARG_TYPE"});
   }
   if (__CAVETTO_WEB__) {
-    const {AsyncResource} = require("./async-hooks.cjs");
+    const {AsyncResource, enqueueMicrotask} = require("./async-context.cjs");
     const resource = new AsyncResource("TickObject");
     try {
-      queueMicrotask(() => {
+      enqueueMicrotask(() => {
         try { resource.runInAsyncScope(callback, undefined, ...args); }
         finally { resource.emitDestroy(); }
       });
