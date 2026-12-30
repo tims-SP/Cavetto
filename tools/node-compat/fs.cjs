@@ -248,8 +248,18 @@ function operationError(error,op,path,other){
  if(op==='symlink')return decorate(error,op,other,path);
  return decorate(error,op,path,op==='link'||op==='rename'?other:undefined);
 }
-const s=(op,p,...a)=>{p=name(p);try{return taskSync('fs.'+op,[p,...a])}catch(e){throw operationError(e,op,p,a[0])}};
-const a=async(op,p,...args)=>{p=name(p);try{return await taskAsync('fs.'+op,[p,...args])}catch(e){throw operationError(e,op,p,args[0])}};
+// A name resolved while cwd is '/' can still be a relative string. Removal
+// keeps that provider spelling across awaits, even if process.cwd() changes.
+function namedSync(op,p,...args){
+ try{return taskSync('fs.'+op,[p,...args])}catch(e){throw operationError(e,op,p,args[0])}
+}
+async function namedAsync(op,p,...args){
+ try{return await taskAsync('fs.'+op,[p,...args])}catch(e){throw operationError(e,op,p,args[0])}
+}
+const s=(op,p,...args)=>namedSync(op,name(p),...args);
+function a(op,p,...args){
+ try{return namedAsync(op,name(p),...args)}catch(error){return Promise.reject(error)}
+}
 const abort=signal=>{if(signal?.aborted)throw Object.assign(Error('The operation was aborted',{cause:signal.reason}),{name:'AbortError',code:'ABORT_ERR'})};
 const gather=(data,o)=>gatherBytes(data,o,abort);
 
@@ -288,25 +298,25 @@ function warnRmdirRecursive() {
 
 function rmSync(path, options) {
   const checked = validateRmOptions(options);
-  removeSync(s, 'rm', name(path), checked);
+  removeSync(namedSync, 'rm', name(path), checked);
 }
 
 function remove(path, options) {
-  return removeAsync(a, 'rm', path, options);
+  return removeAsync(namedAsync, 'rm', path, options);
 }
 
 function rmdirSync(path, options) {
   const checked = validateRmdirOptions(options);
   const p = name(path);
   if (checked.recursive) warnRmdirRecursive();
-  removeSync(s, 'rmdir', p, checked);
+  removeSync(namedSync, 'rmdir', p, checked);
 }
 
 async function rmdir(path, options) {
   const checked = validateRmdirOptions(options);
   const p = name(path);
   if (checked.recursive) warnRmdirRecursive();
-  return removeAsync(a, 'rmdir', p, checked);
+  return removeAsync(namedAsync, 'rmdir', p, checked);
 }
 
 const fsConstants=Object.assign(Object.create(null),require('./linux-constants.json').fs,require('./fs-flags.ts').flags);
