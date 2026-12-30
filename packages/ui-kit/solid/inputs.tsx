@@ -407,11 +407,19 @@ export function Slider(props: SliderProps) {
 /** UI Kit primitive for the `Toggle` component. */
 export function Toggle(props: ToggleProps) {
   const [local, setLocal] = createSignal(false);
+  const content = createMemo(() => props.children ?? props.label);
+  const name = () => {
+    const explicit = controlName(props.name);
+    if (explicit || props.label != null) return explicit;
+    const value = content();
+    return typeof value === "string" || typeof value === "number" ? controlName(String(value)) : undefined;
+  };
   const pressed = () => props.pressed ?? local();
   const current = liveChoice(pressed);
   const disabled = () => props.disabled || (props.pressed !== undefined && !props.onPressedChange);
   return (
     <Button {...props}
+      name={name()}
       disabled={disabled()}
       selected={pressed()} variant={pressed() ? "default" : "secondary"}
       onClick={() => {
@@ -422,7 +430,7 @@ export function Toggle(props: ToggleProps) {
         props.onPressedChange?.(next);
       }}
     >
-      {props.children ?? props.label}
+      {content()}
     </Button>
   );
 }

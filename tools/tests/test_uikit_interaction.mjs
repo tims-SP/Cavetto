@@ -350,6 +350,19 @@ for (const component of ["RadioGroup", "NativeSelect", "ToggleGroup"]) {
 }
 
 {
+  const view = render("Toggle", { id: "pin", children: "Pinned" });
+  const pin = view.node("pin");
+  assert.equal(pin.attrs.name, "Pinned");
+  view.update({ name: "Toggle pin", children: "Unpin" });
+  assert.equal(pin.attrs.name, "Toggle pin");
+  view.update({ name: " ", children: 0 });
+  assert.equal(pin.attrs.name, "0");
+  view.update({ label: "Pin" });
+  assert.equal(pin.attrs.name, undefined);
+  assert.equal(pin.attrs.label, "Pin");
+}
+
+{
   const view = render("Toggle", { id: "pin", pressed: false });
   const pin = view.node("pin");
   assert.equal(pin.attrs.disabled, true);
