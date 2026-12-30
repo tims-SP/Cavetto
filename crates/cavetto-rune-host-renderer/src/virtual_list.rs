@@ -398,27 +398,26 @@ impl Rows {
         let top = f64::from(padding_top) + index as f64 * height;
         let generation = view.generation;
         let source = view.scene.clone();
-        viewport.on_mount(move |view: &mut RuneView, tx| {
-            if view.generation != generation || !source.same_snapshot(&view.scene) {
-                tx.live_only();
-                return;
-            }
-            // This state change removes the mount handler in the same frame.
-            // Later wheel input and resident-slice updates keep their offset.
-            view.lists.lists.entry(id).or_default().applied_jump = Some(index);
+        viewport.on_mount_any(move |tx| {
+            tx.live_only();
             let key = super::node_key(generation, id);
-            tx.read_scroll_offset(key.clone(), move |_: &mut RuneView, pos, tx| {
-                tx.live_only();
-                let Some(pos) = pos else {
-                    tx.scroll_to_y_f64(key, top);
+            let source = source.clone();
+            tx.read_scroll_offset(key.clone(), move |view: &mut RuneView, pos, tx| {
+                // The immutable snapshot owns both the target and its row height.
+                let Some(pos) = pos
+                    .filter(|_| view.generation == generation && source.same_snapshot(&view.scene))
+                else {
+                    tx.live_only();
                     return;
                 };
                 let offset = f64::from(pos.offset[1]);
                 let bottom_aligned = top + height - f64::from(pos.viewport[1]);
                 let nearest = offset.clamp(top.min(bottom_aligned), top.max(bottom_aligned));
-                if nearest != offset {
-                    tx.scroll_to_y_f64(key, nearest);
-                }
+                // Even an already visible target must stop the previous wheel glide.
+                tx.scroll_to_y_f64(key, nearest);
+                // This state change removes the mount handler in the same frame.
+                // Later wheel input and resident-slice updates keep their offset.
+                view.lists.lists.entry(id).or_default().applied_jump = Some(index);
             });
         })
     }
