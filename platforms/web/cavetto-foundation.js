@@ -2280,7 +2280,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   const changes = APPS.map(() => []);
   let task = null, snapshot = null, sequence = 0;
   let importTask = null, importStatus = "", importChanged = false, recentImport = null;
-  const booksLifetime = new AbortController();
+  const workspaceLifetime = new AbortController();
   let filesRead, filesFrame, filesPreview, filesPreviewStatus, filesOperation, filesPreviewPin;
   let filesBoard, filesShare, filesShareReceipt, filesPolicy, filesPolicyStatus, boardSnapshotRows;
   let filesRequest = 0;
@@ -2920,7 +2920,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   const close = () => {
     if (closed) return;
     closed = true;
-    booksLifetime.abort();
+    workspaceLifetime.abort();
     cancelEpubImport();
     clearFilesPreview();
     builtinAccess?.close();
@@ -4544,8 +4544,15 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     recent = recent.filter(name => !failed.includes(name));
     const nextShell = layout === skin ? currentShell : shellFor(layout);
     const bundle = layout === skin ? null : await loadShellBundle(nextShell);
-    const candidate = bundle ? await open(bundle) : null;
+    const candidate = bundle ? await open(bundle, {signal:workspaceLifetime.signal}) : null;
+    // open() observes cancellation only through its startup turn. Until
+    // handoff, close() cannot find this Worker in the active provider list.
+    const retireCandidate = () => candidate.close();
     try {
+      if (candidate) {
+        workspaceLifetime.signal.throwIfAborted();
+        workspaceLifetime.signal.addEventListener("abort", retireCandidate, {once:true});
+      }
       const manifest = bundle ? JSON.parse(bundle.manifest) : manifests[0];
       const shellState = {rail:layout === "rows", skin:layout, selected:NAMES[active],
         status:nextStatus, failed};
@@ -4615,9 +4622,13 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       }
       if (layout !== skin || resetLayout) {
         validate([packet], false);
+        workspaceLifetime.signal.throwIfAborted();
+        candidate?.signal.throwIfAborted();
         if (resetLayout) await library.clearShellPreference();
         else await library.store("shell.json", {skin:layout});
+        workspaceLifetime.signal.throwIfAborted();
         if (candidate) {
+          candidate.signal.throwIfAborted();
           const previous = vms[0];
           vms[0] = candidate;
           manifests[0] = manifest;
@@ -4651,8 +4662,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       if (shellState.workspace?.activityWatch?.updated) confirmActivityPaint(packet, shellState.workspace);
       return {...frameProof, batches:[packet]};
     } catch (error) {
-      candidate?.close();
+      if (candidate && !candidate.signal.aborted) candidate.close();
       throw error;
+    } finally {
+      if (candidate) workspaceLifetime.signal.removeEventListener("abort", retireCandidate);
     }
   }
   function cancel() {
@@ -5275,7 +5288,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         typeof resources.parseLocalEpub !== "function" || !globalThis.isSecureContext || self !== top ||
         typeof globalThis.HTMLDialogElement?.prototype.showModal !== "function") return;
     const subject = identity.artifact + "@" + identity.digest;
-    const lifetime = AbortSignal.any([booksLifetime.signal, actor.signal]);
+    const lifetime = AbortSignal.any([workspaceLifetime.signal, actor.signal]);
     const generation = crypto.randomUUID();
     const current = (candidateId, requestId) => {
       const operation = epubImport;
@@ -5314,7 +5327,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const name = path.split("/").at(-1);
     if (!plainImportName(name)) return;
     const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, actor.signal, booksLifetime.signal]);
+    const signal = AbortSignal.any([controller.signal, actor.signal, workspaceLifetime.signal]);
     const operation = {actor, path, name, selected, gesture, controller, signal,
       previous:books, expected:mediaSnapshots.get(indexes.books), requestId:++epubRequest};
     epubImport = operation;

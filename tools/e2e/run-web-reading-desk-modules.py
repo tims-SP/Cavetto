@@ -37,8 +37,11 @@ async ({pins, records, reboot, shellLayout, backend}) => {
   let omitDeckRoute = false;
   let omittedDeckRoute = false;
 
-  // Later layout publications replace the Shell without passing an index.
-  function open(bundle, owner = 0) {
+  // Initial providers use their map index. A replacement Shell passes
+  // startup options and still belongs to surface zero.
+  function open(bundle, options) {
+    const owner = Number.isInteger(options) ? options : 0;
+    options?.signal?.throwIfAborted();
     const frame = document.createElement("iframe");
     document.body.append(frame);
     const vm = frame.contentWindow;

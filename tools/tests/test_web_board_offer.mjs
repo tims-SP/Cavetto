@@ -406,7 +406,12 @@ async function checkAppsRemount(base) {
     vms:[prior], profile:"release", resources:{}, boot:{}, theme:"dark", prefsError:false,
     packageReview:null, activity:() => [], builtinBundles:[], currentShell:"shell",
     loadShellBundle:async () => ({manifest:"{}"}), validate() {}, hasButton:() => true,
-    open:async () => ({initial:{batches:[]}, close() {}, dispatch:({message}) => receive(message.value)}),
+    workspaceLifetime:new AbortController(),
+    async open() {
+      const actor = new AbortController();
+      return {initial:{batches:[]}, signal:actor.signal, close:() => actor.abort(),
+        dispatch:({message}) => receive(message.value)};
+    },
     state:(_, value) => receive(value),
     library:{async store(key) {
       assert.equal(key, "shell.json");
