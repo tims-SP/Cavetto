@@ -44,7 +44,7 @@ export class ChildProcess extends EventEmitter {
   #starting = false;
   #started = false;
 
-  constructor(file?: string, args: string[]=[], options: Options={}, callback?: Callback, clusterId?: number) {
+  constructor(file?: string, args: string[]=[], options: Options={}, callback?: Callback | null, clusterId?: number) {
     super();
     this.#starting=arguments.length>0;
     try {
@@ -74,7 +74,7 @@ export class ChildProcess extends EventEmitter {
       this.#starting=false;
     }
   }
-  #start(file:string,args:string[],options:Options,callback?:Callback,clusterId?:number) {
+  #start(file:string,args:string[],options:Options,callback?:Callback|null,clusterId?:number) {
     const entry=file===process.execPath;
     const {argv,options:opts,entryIpc,deniedPath}=normalize(entry?"cavetto":file,args,options,entry,true);
     options=opts;
@@ -115,18 +115,30 @@ export class ChildProcess extends EventEmitter {
       this.signalCode=signalName(result.signal);
       // A later abort cannot turn a launch failure or a rejected kill into a cancellation.
       const reason = result.error ?? (cancelled ? "ABORT_ERR" : undefined);
-      const error = reason === "ABORT_ERR" && signal ? abortError(signal)
+      const overflow = launchPid !== undefined && reason === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"
+        ? result.overflow : undefined;
+      if (overflow && this.signalCode === "SIGKILL") this.killed = true;
+      const error = overflow ? Object.assign(new RangeError(overflow+" maxBuffer length exceeded"), {
+        code:reason, ...(callback !== undefined && {cmd:[file,...argv].join(" ")}),
+      }) : reason === "ABORT_ERR" && signal ? abortError(signal)
         : reason ? failure(reason) : this.exitCode === 0 ? null :
         Object.assign(Error("Child process exited unsuccessfully"), {code:this.exitCode});
-      if (reason) {
-        if (!callback || this.listenerCount("error")) this.emit("error", error);
-        if (callback) callback(error, output(stdout), output(stderr));
-        if (cancelled && !result.error) this.emit("exit", this.exitCode, this.signalCode);
-      } else {
-        if (callback) completeCallback = () => callback(error, output(stdout), output(stderr));
-        this.emit("exit", this.exitCode, this.signalCode);
+      try {
+        if (reason && !overflow) {
+          if (!callback || this.listenerCount("error")) this.emit("error", error);
+          if (callback) callback(error, output(stdout), output(stderr));
+          if (cancelled && !result.error) this.emit("exit", this.exitCode, this.signalCode);
+        } else {
+          // An output limit is observed after a successful spawn. execFile
+          // delivers it from close, while spawn still exposes its error event.
+          if (callback) completeCallback = () => callback(error, output(stdout), output(stderr));
+          try {
+            if (overflow && callback === undefined) this.emit("error", error);
+          } finally { this.emit("exit", this.exitCode, this.signalCode); }
+        }
+      } finally {
+        queueMicrotask(() => this.emit("close", this.exitCode, this.signalCode));
       }
-      queueMicrotask(() => this.emit("close", this.exitCode, this.signalCode));
     });
     if (signal?.aborted) { queueMicrotask(() => finish({error:"ABORT_ERR"})); return -require("./linux-constants.json").os.errno.ECANCELED; }
     let ready = false;
@@ -205,7 +217,9 @@ export function spawn(file: string, args: string[] | Options = [], options: Opti
 export function execFile(file: string, args: string[] | Options | Callback = [], options: Options | Callback = {}, callback?: Callback) {
   if (typeof args === "function") return new ChildProcess(file, [], {}, args);
   if (typeof options === "function") { callback = options; options = {}; }
-  return Array.isArray(args) ? new ChildProcess(file, args, options, callback) : new ChildProcess(file, [], args, callback);
+  // null distinguishes an execFile with no callback from plain spawn.
+  const completion = callback ?? null;
+  return Array.isArray(args) ? new ChildProcess(file, args, options, completion) : new ChildProcess(file, [], args, completion);
 }
 
 export function exec(command:string,options:Options|Callback={},callback?:Callback) {

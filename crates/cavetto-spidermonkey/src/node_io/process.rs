@@ -26,6 +26,7 @@ use tokio::{
 pub(super) const MAX_CHILDREN: usize = 4;
 const MAX_PIPE: usize = 256 * 1024;
 const MAX_MS: u64 = 5000;
+const OUTPUT_LIMIT: &str = "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
 
 // Worker calls only receive an exact-entry grant. This launcher shares the
 // generation's quota, revocation registry and reactor, never its JS queue.
@@ -137,16 +138,74 @@ impl Drop for Group {
     }
 }
 
-async fn read(mut pipe: impl AsyncRead + Unpin, limit: usize) -> io::Result<Vec<u8>> {
-    let mut output = Vec::new();
-    (&mut pipe)
-        .take((limit + 1) as u64)
-        .read_to_end(&mut output)
-        .await?;
+// The buffers outlive both read futures. try_join! drops the other future
+// immediately on overflow, but bytes already read from it still belong to
+// this launch and are delivered only after Running::finish checks the grant.
+#[derive(Default)]
+struct Capture {
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+async fn read(
+    pipe: &mut (impl AsyncRead + Unpin),
+    output: &mut Vec<u8>,
+    limit: usize,
+) -> io::Result<()> {
+    pipe.take((limit + 1) as u64).read_to_end(output).await?;
     if output.len() > limit {
         return Err(io::ErrorKind::FileTooLarge.into());
     }
-    Ok(output)
+    Ok(())
+}
+
+// The other pipe may already hold data even if the first poll overflowed.
+// After reaping, take only immediately available bytes. A descendant holding
+// the writer open must never extend a command's wait deadline.
+fn retain_ready(pipe: Option<impl AsyncRead + Unpin>, output: &mut Vec<u8>, limit: usize) {
+    use futures_util::FutureExt;
+    if let Some(pipe) = pipe {
+        let remaining = limit.saturating_sub(output.len());
+        let mut tail = pipe.take(remaining as u64);
+        let _ = tail.read_to_end(output).now_or_never();
+    }
+}
+
+impl Capture {
+    fn finish(
+        mut self,
+        status: std::process::ExitStatus,
+        file: Option<std::fs::File>,
+        limit: usize,
+    ) -> io::Result<Value> {
+        // /cavetto stages stdout for fsync. Only rewind after wait(), even
+        // when a stderr overflow forced termination before the normal wait.
+        if let Some(mut file) = file {
+            use std::io::{Read, Seek};
+            file.rewind()?;
+            file.take((limit + 1) as u64).read_to_end(&mut self.stdout)?;
+        }
+        let overflow = if self.stderr.len() > limit {
+            Some("stderr")
+        } else if self.stdout.len() > limit {
+            Some("stdout")
+        } else {
+            None
+        };
+        self.stdout.truncate(limit);
+        self.stderr.truncate(limit);
+        let mut result = json!({
+            "code": status.code(),
+            "signal": status.signal(),
+            "stdout": STANDARD.encode(self.stdout),
+            "stderr": STANDARD.encode(self.stderr),
+        });
+        if let Some(stream) = overflow {
+            result["error"] = json!(OUTPUT_LIMIT);
+            result["overflow"] = json!(stream);
+        }
+        Ok(result)
+    }
 }
 
 async fn run(
@@ -158,36 +217,23 @@ async fn run(
 ) -> Value {
     let pid = group.child.id();
     let inherited_group = group.inherited_group;
-    let work = async {
-        let stdout = group.child.stdout.take();
-        let stderr = group.child.stderr.take().ok_or(io::ErrorKind::BrokenPipe)?;
-        let (out, err) = tokio::try_join!(
-            async {
-                match stdout {
-                    Some(pipe) => read(pipe, limit).await,
-                    None => Ok(Vec::new()),
-                }
-            },
-            read(stderr, limit)
-        )?;
-        let status = group.child.wait().await?;
-        let out = if let Some(mut file) = group.stdout_file.take() {
-            use std::io::{Read, Seek};
-            file.rewind()?;
-            let mut bytes = Vec::new();
-            file.take((limit + 1) as u64).read_to_end(&mut bytes)?;
-            if bytes.len() > limit {
-                return Err(io::ErrorKind::FileTooLarge.into());
-            }
-            bytes
-        } else {
-            out
-        };
-        Ok::<_, io::Error>(
-            json!({"code":status.code(), "signal":status.signal(), "stdout":STANDARD.encode(out), "stderr":STANDARD.encode(err)}),
-        )
-    };
+    let mut stdout = group.child.stdout.take();
+    let mut stderr = group.child.stderr.take();
+    let mut capture = Capture::default();
     let result = {
+        let work = async {
+            let error_pipe = stderr.as_mut().ok_or(io::ErrorKind::BrokenPipe)?;
+            tokio::try_join!(
+                async {
+                    match stdout.as_mut() {
+                        Some(pipe) => read(pipe, &mut capture.stdout, limit).await,
+                        None => Ok(()),
+                    }
+                },
+                read(error_pipe, &mut capture.stderr, limit)
+            )?;
+            group.child.wait().await
+        };
         let deadline = tokio::time::sleep(timeout);
         tokio::pin!(deadline, work);
         loop {
@@ -209,21 +255,36 @@ async fn run(
                     }
                 }
                 result = &mut work => break result.map_err(|e| if e.kind()==io::ErrorKind::FileTooLarge {
-                    "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"
+                    OUTPUT_LIMIT
                 } else { "EIO" }),
             }
         }
     };
-    let mut result = match result {
-        Ok(value) => value,
+    let status = match result {
+        Ok(status) => status,
         Err(reason) => {
-            if group.stop().is_err() || group.child.wait().await.is_err() {
-                json!({"error":"EIO"})
-            } else {
-                json!({"error":reason})
+            if group.stop().is_err() {
+                return json!({"error":"EIO", "pid":pid});
             }
+            let Ok(status) = group.child.wait().await else {
+                return json!({"error":"EIO", "pid":pid});
+            };
+            if reason != OUTPUT_LIMIT {
+                return json!({"error":reason, "pid":pid});
+            }
+            if capture.stdout.len() > limit {
+                retain_ready(stderr, &mut capture.stderr, limit);
+            } else if capture.stderr.len() > limit {
+                retain_ready(stdout, &mut capture.stdout, limit);
+            } else {
+                return json!({"error":"EIO", "pid":pid});
+            }
+            status
         }
     };
+    let mut result = capture
+        .finish(status, group.stdout_file.take(), limit)
+        .unwrap_or_else(|_| json!({"error":"EIO"}));
     drop(group);
     result["pid"] = json!(pid);
     result

@@ -13,7 +13,15 @@ export type Options = {
   shell?:false;
   detached?:boolean;
 };
-export type Result = {pid?:number, error?:string, code?:number|null, signal?:number|null, stdout?:string, stderr?:string};
+export type Result = {
+  pid?:number;
+  error?:string;
+  code?:number|null;
+  signal?:number|null;
+  stdout?:string;
+  stderr?:string;
+  overflow?:"stdout"|"stderr";
+};
 
 export function failure(code:string) {
   return Object.assign(new Error("Child process "+code),{code});
