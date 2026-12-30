@@ -390,6 +390,13 @@ class NodeTiming {
 }
 
 const timeOrigin = Date.now() - now();
+const performanceInstances = new WeakSet<Performance>();
+function validatePerformance(receiver: Performance) {
+  if (!performanceInstances.has(receiver)) {
+    throw Object.assign(new TypeError('Value of "this" must be of type Performance'),
+      {code:"ERR_INVALID_THIS"});
+  }
+}
 export class Performance extends EventTarget("resourcetimingbufferfull") {
   declare readonly nodeTiming: NodeTiming;
   declare readonly eventLoopUtilization: typeof eventLoopUtilization;
@@ -397,16 +404,18 @@ export class Performance extends EventTarget("resourcetimingbufferfull") {
   constructor(token: symbol) {
     if (token !== createEntry) illegal();
     super();
+    performanceInstances.add(this);
   }
   readonly #list = new PerformanceObserverEntryList(timeline);
   #capacity = 250;
   #resourceCount = 0;
   #waiting: PerformanceResourceTiming[] = [];
   #pending = false;
-  getEntries() { return this.#list.getEntries(); }
-  getEntriesByType(type: string) { return this.#list.getEntriesByType(type); }
-  getEntriesByName(name: string,type?:string) { return this.#list.getEntriesByName(name,type); }
+  getEntries() { validatePerformance(this); return this.#list.getEntries(); }
+  getEntriesByType(type: string) { validatePerformance(this); return this.#list.getEntriesByType(type); }
+  getEntriesByName(name: string,type?:string) { validatePerformance(this); return this.#list.getEntriesByName(name,type); }
   setResourceTimingBufferSize(maxSize: number) {
+    validatePerformance(this);
     if (!arguments.length) throw Object.assign(new TypeError('The "maxSize" argument must be specified'),
       {code:"ERR_MISSING_ARGS"});
     if (typeof maxSize === "bigint" || typeof maxSize === "symbol") {
@@ -417,6 +426,7 @@ export class Performance extends EventTarget("resourcetimingbufferfull") {
     this.#capacity = Number(maxSize) >>> 0;
   }
   clearResourceTimings(name?: string) {
+    validatePerformance(this);
     const before = timeline.length;
     clear("resource",name);
     this.#resourceCount -= before - timeline.length;
@@ -466,18 +476,23 @@ export class Performance extends EventTarget("resourcetimingbufferfull") {
       this.#pending = false;
     }
   }
-  get timeOrigin() { return timeOrigin; }
+  get timeOrigin() { validatePerformance(this); return timeOrigin; }
 
-  now() { return now(); }
-  mark(name: string, options?: MarkOptions) { return record(new PerformanceMark(name, options)); }
+  now() { validatePerformance(this); return now(); }
+  mark(name: string, options?: MarkOptions) {
+    validatePerformance(this);
+    return record(new PerformanceMark(name, options));
+  }
   clearMarks(name?: string) {
+    validatePerformance(this);
     const key = name === undefined ? undefined : writableMarkName(name);
     if (key === undefined) markTimes.clear();
     else markTimes.delete(key);
     clear("mark",key);
   }
-  clearMeasures(name?: string) { clear("measure", name); }
+  clearMeasures(name?: string) { validatePerformance(this); clear("measure", name); }
   measure(name: string, start?: string | MeasureOptions, end?: string) {
+    validatePerformance(this);
     const options: MeasureOptions = typeof start === "object" && start !== null ? start : {};
     const {start: from, end: to, duration: length} = options;
     const timed = from !== undefined || to !== undefined;
@@ -496,6 +511,7 @@ export class Performance extends EventTarget("resourcetimingbufferfull") {
     return record(new PerformanceMeasure(createEntry,name,begin,finish,options.detail));
   }
   toJSON() {
+    validatePerformance(this);
     const {timeOrigin} = this;
     if (!native) return {timeOrigin};
     return {timeOrigin, nodeTiming: this.nodeTiming.toJSON(), eventLoopUtilization: eventLoopUtilization()};
