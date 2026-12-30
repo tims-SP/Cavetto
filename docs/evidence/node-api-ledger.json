@@ -994,7 +994,8 @@
       "platform_limits": [],
       "restrictions": [
         "events 3.3.0 加事件迭代和取消，未覆盖全部 EventTarget 和错误捕获语义",
-        "主域和普通 Worker 的 once、on 和 addAbortListener 复用受保护的取消监听，支持安装期间触发或失败时的清理。监听检查限已适配的 EventTarget 与 EventEmitter。"
+        "主域和普通 Worker 的 once、on 和 addAbortListener 复用受保护的取消监听，支持安装期间触发或失败时的清理。监听检查限已适配的 EventTarget 与 EventEmitter。",
+        "events.on 和 readline 的异步迭代器沿用本域的异步迭代器原型。消息端口的 EventTarget 每次调用前只记住下一项，普通 EventEmitter 仍按监听器快照派发。"
       ],
       "source_refs": [
         "tools/node-compat/builtin-registry.json",
@@ -1285,7 +1286,8 @@
         "原生 HTTP/1.1 连接按 maxRequestsPerSocket 限制请求数，达到上限时默认发出 Connection 关闭头。仍交付给应用的超限请求触发 dropRequest 并返回 503。底层已关闭的连接不保证交付后续流水线请求。",
         "HTTP/1 默认公布 5 秒保活时间，内部另留 1 秒缓冲。空闲计时由主传输刷新完成后启动，传输出现新活动时重新判断。首个请求、未读完的头或正文以及正在处理的响应另受宿主原有时限约束。",
         "Linux 的 HTTP/1 服务端在同一传输上复用连接对象。完成的响应解除套接字关联。接管升级流后，原始 HTTP 对象停止转发超时和关闭操作。",
-        "Linux 的 HTTP/1 连接定时器到期时读取实际传输的最近读写时间。连接已关闭或授权失效后不再续排。ClientRequest 的写入水位在取得套接字前生效，也用于新建和复用空闲连接。"
+        "Linux 的 HTTP/1 连接定时器到期时读取实际传输的最近读写时间。连接已关闭或授权失效后不再续排。ClientRequest 的写入水位在取得套接字前生效，也用于新建和复用空闲连接。",
+        "Linux 服务异步释放沿用 close 的回调和监听代次。在没有活动监听器时，默认关闭操作返回 ERR_SERVER_NOT_RUNNING。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_server.rs",
@@ -1382,7 +1384,8 @@
         "Linux 在宿主上限内应用每个会话的 PING 和 SETTINGS 额度。文件和描述符发送均拒绝 HEAD 正文。respondWithFD 的 statCheck 可修改范围，描述符仍由调用方持有。",
         "Linux 的共享服务端按监听代次处理取消、引用状态和关闭。getConnections 统计传输连接，排空中的连接仍计入，同一 HTTP/2 连接的多个流只计一次。",
         "Linux 兼容请求在首次读取时接入数据流。响应结束写入和流关闭分开发送事件。初始请求头和尾字段事件提供已知的帧标志和原始字段对，不推断填充和优先级位。",
-        "原始流正常关闭时允许已提交的响应继续发送。若在排队的 end 之后提前重置，则按底层响应是否结束决定是否中断。兼容层响应的 finish 通知和底层写完状态分别维护。"
+        "原始流正常关闭时允许已提交的响应继续发送。若在排队的 end 之后提前重置，则按底层响应是否结束决定是否中断。兼容层响应的 finish 通知和底层写完状态分别维护。",
+        "Linux 明文服务的异步释放走基础关闭回调。加密服务在无活动句柄时直接完成。会话关闭仍由现有宿主管理。"
       ],
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",
@@ -1463,7 +1466,8 @@
         "HTTP/1 默认公布 5 秒保活时间，内部另留 1 秒缓冲。空闲计时由主传输刷新完成后启动，传输出现新活动时重新判断。首个请求、未读完的头或正文以及正在处理的响应另受宿主原有时限约束。",
         "Linux 的 HTTP/1 服务端在同一传输上复用连接对象。完成的响应解除套接字关联。接管升级流后，原始 HTTP 对象停止转发超时和关闭操作。",
         "带自定义身份回调的排队请求使用独立连接，完成后不进入空闲池。",
-        "Linux 的 HTTP/1 连接定时器到期时读取实际传输的最近读写时间。连接已关闭或授权失效后不再续排。ClientRequest 的写入水位在取得套接字前生效，也用于新建和复用空闲连接。"
+        "Linux 的 HTTP/1 连接定时器到期时读取实际传输的最近读写时间。连接已关闭或授权失效后不再续排。ClientRequest 的写入水位在取得套接字前生效，也用于新建和复用空闲连接。",
+        "Linux 服务异步释放沿用 close 的回调和监听代次。在没有活动监听器时，默认关闭操作返回 ERR_SERVER_NOT_RUNNING。"
       ],
       "source_refs": [
         "tools/node-compat/https.cjs",
@@ -1643,7 +1647,8 @@
         "读写计数覆盖本轮连接。bufferSize 统计尚未交给宿主的 JavaScript 缓冲数据，不含操作系统发送队列。",
         "TCP 选项由宿主通过 socket2 设置，系统可能清除流量类别的低两位。unref 不释放连接配额。BoundSocket 的通配地址映射到已授权回环地址，端口 0 授权可复用本代预留端口。",
         "子线程的 net 仅支持接收、返还或关闭预绑定句柄及用它启动服务器。未开放子线程自行绑定和主动连接。",
-        "Linux 支持 onread 固定缓冲区或缓冲区生成器。暂停时保留一个原生帧的未读部分，恢复后先交付余量。TCP 保活支持探测间隔和次数。服务器按监听代次等待连接关闭，支持 Symbol.asyncDispose。"
+        "Linux 支持 onread 固定缓冲区或缓冲区生成器。暂停时保留一个原生帧的未读部分，恢复后先交付余量。TCP 保活支持探测间隔和次数。服务器按监听代次等待连接关闭，支持 Symbol.asyncDispose。",
+        "Linux 上显式释放 BoundSocket 只回收尚未被接管的预留句柄。已移交或关闭的包装不重复释放。"
       ],
       "source_refs": [
         "tools/node-compat/net.cjs",
@@ -2225,7 +2230,8 @@
         "tools/node-compat/events.ts",
         "tools/node-compat/readline-display.ts",
         "tools/node-compat/readline-editor.ts",
-        "tools/node-compat/readline-history.ts"
+        "tools/node-compat/readline-history.ts",
+        "tools/node-compat/event-iterator.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -3167,7 +3173,8 @@
         "文件票据在原有的每链 256 帧和 1 MiB 队列内预留读写及关闭回执。消息端口通知拥堵时借后续调度轮重试。普通 Worker 的 nextTick 在 Promise 作业前后处理，内部加载器沿用原来的握手协议。",
         "普通 Worker 消息可传 RegExp 及装箱的字符串、数字、布尔值和大整数，保留重复引用。符号对象与跨线程直方图不在支持范围。",
         "Linux 普通 Worker、parentPort 和转交端口可在有界消息中保留内建 Error 的类型、栈文本、数据属性 cause、AggregateError.errors 及循环引用。消息总额 64 KiB 包含内部封装。不传引擎栈对象、自定义错误原型或带访问器的这些字段。",
-        "随启动端口一并搬运的排队消息可以含上述错误对象，仍共用原有启动预算。workerData 和环境数据本身不开放错误对象。内部加载器和服务消息维持原有协议。"
+        "随启动端口一并搬运的排队消息可以含上述错误对象，仍共用原有启动预算。workerData 和环境数据本身不开放错误对象。内部加载器和服务消息维持原有协议。",
+        "Linux 的 Worker 异步释放等待 terminate 完成。锁状态超出剩余回复容量时，按原顺序尝试返回同一请求的简短错误。若连错误也放不下，仍报告 ENOBUFS。"
       ],
       "source_refs": [
         "tools/node-compat/worker-files.ts",
