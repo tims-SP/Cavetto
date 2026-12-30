@@ -31,16 +31,17 @@ export function functionTypes() {
       const ch = s[i++];
       if (ch === "(") depth++;
       if (ch === ")" && --depth === 0) return s.startsWith("=>", skipTrivia(s, i));
-      if (ch === "'" || ch === '"') {
+      if (ch === "'" || ch === '"' || ch === "`") {
         while (i < s.length) {
           const part = s[i++];
           if (part === ch) break;
+          if (ch === "`" && part === "$" && s[i] === "{") return undefined;
           if (part === "\\") i++;
         }
       }
       // A slash may start a regexp or division. Template substitutions
       // can contain either. Keep the prototype fallback for those cases.
-      if (ch === "/" || ch === "`") return undefined;
+      if (ch === "/") return undefined;
     }
     return undefined;
   }
