@@ -441,7 +441,8 @@ promises.mkdtempDisposable=async(prefix,options)=>{
 };
 fs.exists=(p,cb)=>{
   if(typeof cb!=='function')throw require('./module-errors.ts').invalidType('callback','function',cb);
-  promises.access(p).then(()=>cb(true),()=>cb(false));
+  // wrap passes two arguments on success and only the rejection on failure.
+  wrap(()=>promises.access(p),(...args)=>cb(args.length===2),false);
 };
 // Unlike the error-first Node callbacks, exists reports a single boolean.
 Object.defineProperty(fs.exists,require("util").promisify.custom,{
