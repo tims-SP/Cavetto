@@ -234,22 +234,17 @@ function globProbe<T>(read: () => Maybe<T>): Maybe<T | undefined> {
   } catch (error) { return missingTarget(error); }
 }
 
+type GlobParts = Minimatch["set"][number];
+type GlobBranch = {parts: GlobParts; indexes: Set<number>};
+
 // Named path components need only lstat. Enumerating an unrelated large
 // directory can otherwise exhaust the provider's bounded listing budget.
-function literalChildren(prefix: string, rules: readonly Minimatch[]) {
-  const consumed = prefix === "/" ? [""] : prefix ? prefix.split("/") : [];
+function literalChildren(rules: readonly GlobBranch[]) {
   const names = new Set<string>();
-  for (const rule of rules) {
-    branches: for (const parts of rule.set) {
-      for (let i = 0; i < consumed.length; i++) {
-        const part = parts[i];
-        if (part === undefined) continue branches;
-        if (typeof part !== "string") return;
-        if (part !== consumed[i]) continue branches;
-      }
-      const leaf = parts[consumed.length];
+  for (const {parts, indexes} of rules) {
+    for (const index of indexes) {
+      const leaf = parts[index];
       if (leaf === undefined || leaf === "") continue;
-      if (leaf === "." && parts.slice(consumed.length + 1).every(part => part === "")) continue;
       if (typeof leaf !== "string" || leaf === "." || leaf === "..") return;
       names.add(leaf);
     }
@@ -257,43 +252,80 @@ function literalChildren(prefix: string, rules: readonly Minimatch[]) {
   return names;
 }
 
+function matchesDirectory({parts, indexes}: GlobBranch) {
+  for (let index of indexes) {
+    while (parts[index] === GLOBSTAR) ++index;
+    if (index === parts.length || (index === parts.length - 1 && parts[index] === "")) return true;
+  }
+  return false;
+}
+
+function matchesName(part: GlobParts[number] | undefined, name: string) {
+  return typeof part === "string" ? name === part : typeof part === "object" && part.test(name);
+}
+
+// Each expansion keeps its own active positions. A basename exclusion only
+// rejects the ** consuming this name. Other patterns can still match it, but
+// cannot revive a discarded expansion by descending into the same directory.
+function advanceGlob(rule: GlobBranch, leaf: string, directory: boolean, excludeName?: () => boolean) {
+  const {parts, indexes} = rule;
+  const next = new Set<number>();
+  let direct = false;
+  for (const index of indexes) {
+    const part = parts[index];
+    if (part === GLOBSTAR) {
+      let after = index + 1;
+      while (parts[after] === GLOBSTAR) ++after;
+      const hit = matchesName(parts[after], leaf);
+      if ((leaf.startsWith(".") && !hit) || excludeName?.()) continue;
+      if (directory) next.add(index);
+      else if (after === parts.length) direct = true;
+      if (hit) {
+        if (after === parts.length - 1) direct = true;
+        else if (directory) next.add(after + 1);
+        if (directory) next.add(after);
+      }
+    } else if (matchesName(part, leaf)) {
+      if (index === parts.length - 1) direct = true;
+      else if (directory) next.add(index + 1);
+    }
+  }
+  return {direct, next};
+}
+
 function *glob(io: IO,options: ReturnType<typeof normalizeGlob>,entryFrom: EntryFactory): Generator<GlobStep,void,Probe> {
   const {cwd,include,ignore,exclude,withFileTypes,followSymlinks}=options;
   // A brace expansion can contain relative, parent and absolute branches.
   // Keep their result spellings distinct. Every provider request still uses
   // the normalized absolute path under the application's virtual root.
-  const starts = new Map<string, Set<Minimatch>>();
+  const starts = new Map<string, GlobBranch[]>();
   for (const rule of include) {
     for (const parts of rule.set) {
       let up = 0;
       while (parts[up] === "..") ++up;
       const prefix = parts[0] === "" ? "/" : parts.slice(0, up).join("/");
+      const first = parts[0] === "" || parts[0] === "." ? 1 : up;
       let group = starts.get(prefix);
       if (!group) {
-        group = new Set();
+        group = [];
         starts.set(prefix, group);
       }
-      group.add(rule);
+      group.push({parts, indexes: new Set([first])});
     }
   }
-  const todo = [...starts].reverse().map(([prefix, group]) => ({
-    prefix, ancestors: new Set<string>(), rules: [...group], root: true,
+  const todo = [...starts].reverse().map(([prefix, rules]) => ({
+    prefix, ancestors: new Set<string>(), rules, root: true,
   }));
   while (todo.length) {
     const {prefix, ancestors, rules, root: starting} = todo.pop()!;
     const dir=path.resolve(cwd,prefix);
-    // A pattern ending in /** can match the directory with a trailing slash
-    // even when it doesn't suppress the directory entry itself.
     if (ignore.some(rule=>rule.match(dir)||rule.match(dir+"/"))) continue;
-    if (starting) {
-      const matchesRoot=rules.some(rule=>prefix ? rule.match(prefix) || rule.match(prefix+"/") : rule.set.some(parts=>
-        (parts[0]===GLOBSTAR || parts[0]===".") && (parts.length===1 || (parts.length===2 && parts[1]===""))));
-      if (matchesRoot) {
-        const stat=yield {read:globProbe(() => io.stat(dir))};
-        if (!stat || Array.isArray(stat) || (!stat.isDirectory() && !stat.isSymbolicLink())) continue;
-        const root=withFileTypes ? entryFrom(stat,path.dirname(dir),path.basename(dir)) : prefix || ".";
-        if (typeof exclude!=="function" || !exclude(root)) yield {match:root};
-      }
+    if (starting && (rules.some(matchesDirectory) || (prefix && typeof exclude === "function"))) {
+      const stat = yield {read: globProbe(() => io.stat(dir))};
+      if (!stat || Array.isArray(stat) || (!stat.isDirectory() && !stat.isSymbolicLink())) continue;
+      const root = withFileTypes ? entryFrom(stat, path.dirname(dir), path.basename(dir)) : prefix || ".";
+      if (prefix && typeof exclude === "function" && exclude(root)) continue;
+      if (rules.some(matchesDirectory)) yield {match: root};
     }
     let branch=ancestors;
     if (followSymlinks) {
@@ -306,7 +338,7 @@ function *glob(io: IO,options: ReturnType<typeof normalizeGlob>,entryFrom: Entry
       if (ancestors.has(identity)) continue;
       branch=new Set(ancestors).add(identity);
     }
-    const names = literalChildren(prefix, rules);
+    const names = literalChildren(rules);
     let list: Dirent[];
     if (names) {
       list = [];
@@ -322,52 +354,32 @@ function *glob(io: IO,options: ReturnType<typeof normalizeGlob>,entryFrom: Entry
       list = entries;
     }
     for (const entry of list) {
-      const candidate=path.join(prefix,entry.name);
-      const absolute=path.resolve(cwd,candidate);
-      if (typeof exclude==="function" && exclude(withFileTypes?entry:candidate)) continue;
-      if (ignore.some(rule=>rule.match(absolute))) continue;
-      let descend=false;
-      let match: string | Dirent | undefined;
-      let directory=entry.isDirectory();
-      let pendingLink=followSymlinks && entry.isSymbolicLink();
-      if (directory && ignore.some(rule => rule.match(absolute + "/"))) {
-        // An excluded subtree never starts a trailing ** or directory-only
-        // match. A separate direct pattern can still select its directory.
-        const parts = candidate.split("/");
-        const direct = rules.some(rule => rule.set.some(pattern => {
-          const last = pattern.at(-1);
-          return last !== GLOBSTAR && last !== "" && rule.matchOne(parts, pattern, false);
-        }));
-        if (direct) yield {match: withFileTypes ? entry : candidate};
-        continue;
+      const leaf = entry.name;
+      const candidate = path.join(prefix, leaf);
+      const absolute = path.resolve(cwd, candidate);
+      if (ignore.some(rule => rule.match(absolute))) continue;
+      let directory = entry.isDirectory();
+      if (followSymlinks && entry.isSymbolicLink()) {
+        const target = yield {read: io.follow(absolute)};
+        directory = !!target && !Array.isArray(target) && target.isDirectory();
       }
+      const excludeName = typeof exclude === "function" ? () => exclude(withFileTypes ? entry : leaf) : undefined;
+      const prune = directory && ignore.some(rule => rule.match(absolute + "/"));
+      const children: GlobBranch[] = [];
+      let match = false;
       for (const rule of rules) {
-        if (match===undefined) {
-          if (rule.match(candidate)) match=withFileTypes?entry:candidate;
-          else if ((directory || pendingLink) && rule.match(candidate+"/")) {
-            // A trailing slash can only match a directory. Keep the link's
-            // own Dirent in results even when its target is a directory.
-            if (pendingLink) {
-              const target=yield {read:io.follow(absolute)};
-              directory=!!target && !Array.isArray(target) && target.isDirectory();
-              pendingLink=false;
-            }
-            if (directory) match=withFileTypes?entry:candidate;
-          }
-        }
-        if (!descend && (directory || pendingLink)) {
-          const parts=candidate.split("/");
-          descend=rule.set.some(branch=>{
-            let end=branch.length;
-            while (end>0 && branch[end-1]==="") end--;
-            if (end===0) return false;
-            if (branch[end-1]!==GLOBSTAR) end--;
-            return end>0 && rule.matchOne(parts,branch.slice(0,end),true);
-          });
-        }
+        const {direct, next} = advanceGlob(rule, leaf, directory, excludeName);
+        if (direct) match = true;
+        if (!next.size || prune) continue;
+        // Enqueuing a directory is a separate path-based callback, even
+        // for a non-globstar branch. Direct matches need no such descent.
+        if (typeof exclude === "function" && exclude(withFileTypes ? entry : candidate)) continue;
+        const child = {parts: rule.parts, indexes: next};
+        if (matchesDirectory(child)) match = true;
+        if (![...next].every(index => rule.parts[index] === "")) children.push(child);
       }
-      if (descend) todo.push({prefix:candidate,ancestors:branch,rules,root:false});
-      if (match!==undefined) yield {match};
+      if (children.length) todo.push({prefix: candidate, ancestors: branch, rules: children, root: false});
+      if (match) yield {match: withFileTypes ? entry : candidate};
     }
   }
 }
