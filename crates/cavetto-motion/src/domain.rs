@@ -861,7 +861,7 @@ impl MotionDomain {
     }
 
     pub fn submit_track(&mut self, desc: MotionTrackDescriptor) -> Result<(), MotionError> {
-        let result = self.stage_track(desc, false, None);
+        let result = self.stage_track(desc, None, None).map(drop);
         self.resolve_frame_channels();
         result
     }
@@ -869,17 +869,8 @@ impl MotionDomain {
     /// Consecutive submissions are part of a single committed Scene. Preserve
     /// retarget order and per-track diagnostics, but mix only the visible state.
     pub fn submit_tracks(&mut self, tracks: impl IntoIterator<Item = MotionTrackDescriptor>) {
-        self.submit_tracks_with_clip_rect_support(tracks.into_iter().map(|track| (track, false)));
-    }
-
-    /// The adapter may prove ClipRect support for each target in this Scene batch.
-    pub fn submit_tracks_with_clip_rect_support(
-        &mut self,
-        tracks: impl IntoIterator<Item = (MotionTrackDescriptor, bool)>,
-    ) {
-        for (track, supports_clip_rect) in tracks {
-            // Unsupported channels and invalid paths report diagnostics in stage_track.
-            let _ = self.stage_track(track, supports_clip_rect, None);
+        for track in tracks {
+            let _ = self.stage_track(track, None, None);
         }
         self.resolve_frame_channels();
     }
@@ -892,13 +883,13 @@ impl MotionDomain {
         owners: &mut BTreeMap<String, u64>,
     ) {
         for (track, target) in tracks {
-            if let Some(owner) = target.filter(|_| track.channel == MotionPropertyChannel::ClipRect) {
-                let key = track.track_id.clone();
-                if self.stage_track(track, true, Some((owner, &*owners))).is_ok() {
+            let target = target.filter(|_| track.channel == MotionPropertyChannel::ClipRect);
+            if let Ok(key) = self.stage_track(track, target, Some(&*owners)) {
+                if let Some(owner) = target {
                     owners.insert(key, owner);
+                } else {
+                    owners.remove(&key);
                 }
-            } else {
-                let _ = self.stage_track(track, false, None);
             }
         }
         self.resolve_frame_channels();
@@ -937,12 +928,12 @@ impl MotionDomain {
     fn stage_track(
         &mut self,
         mut desc: MotionTrackDescriptor,
-        supports_clip_rect: bool,
-        clip_target: Option<(u64, &BTreeMap<String, u64>)>,
-    ) -> Result<(), MotionError> {
+        clip_target: Option<u64>,
+        clip_owners: Option<&BTreeMap<String, u64>>,
+    ) -> Result<String, MotionError> {
         let now_us = self.clock.now_us;
         // Capability negotiation (H13/H14)
-        let capability = if supports_clip_rect
+        let capability = if clip_target.is_some()
             && matches!(desc.channel, MotionPropertyChannel::ClipRect)
             && !self.capabilities.supports_clip_rect
         {
@@ -981,6 +972,18 @@ impl MotionDomain {
                 capability: Some(capability.clone()),
                 message: Some(msg.clone()),
             });
+            // Keep a live, approved clip and its controls when a different
+            // request reuses the key. The rejection still has a trace and
+            // diagnostic. Unoccupied keys retain the usual Unsupported state.
+            if clip_owners.is_some_and(|owners| owners.contains_key(&desc.track_id))
+                && self.tracks.get(&desc.track_id).is_some_and(|old| {
+                    old.descriptor.channel == MotionPropertyChannel::ClipRect
+                        && (old.state.is_active() || old.state == TrackState::Completed)
+                })
+            {
+                self.record_track_failure(diag);
+                return Err(MotionError::UnsupportedCapability { reason: msg });
+            }
             let order = self.next_order;
             self.next_order += 1;
             self.store_track(RuntimeTrack {
@@ -1035,7 +1038,7 @@ impl MotionDomain {
         // A recycled element name must not inherit another node's sample
         // or velocity, even when the adapter reuses the same track ID.
         let same_target = |key: &str| {
-            clip_target.is_none_or(|(owner, owners)| owners.get(key) == Some(&owner))
+            clip_target.is_none_or(|owner| clip_owners.and_then(|map| map.get(key)) == Some(&owner))
         };
 
         // Detached history is inspectable, but cannot mask a new owner's
@@ -1170,7 +1173,7 @@ impl MotionDomain {
             message: None,
         });
 
-        Ok(())
+        Ok(desc.track_id)
     }
 
     pub fn control_track(&mut self, track_id: &str, op: TrackControlOp) -> Result<(), MotionError> {

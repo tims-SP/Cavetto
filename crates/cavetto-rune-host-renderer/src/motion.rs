@@ -250,8 +250,8 @@ impl Stream {
                     Some((track, owner))
                 });
                 domain.submit_tracks_with_clip_rect_targets(tracks, &mut self.clip_owners);
-            } else if let Some((_, _, op)) = events.next() {
-                Self::apply(domain, op.clone());
+            } else if let Some((_, id, op)) = events.next() {
+                self.apply(domain, id, op.clone());
             }
         }
         self.last_motion_seq = scene.motion_seq();
@@ -333,12 +333,12 @@ impl Stream {
                     } => element_id.insert_str(0, &prefix),
                     _ => continue, // rejected before publication
                 }
-                Self::apply(domain, op);
+                self.apply(domain, id.map(|local| (u64::from(ns) << 32) | local), op);
             }
         }
     }
 
-    fn apply(domain: &mut MotionDomain, op: MotionOp) {
+    fn apply(&self, domain: &mut MotionDomain, node: Option<u64>, op: MotionOp) {
         match op {
             MotionOp::RegisterIdentity { identity, .. } => {
                 domain.register_identity(identity);
@@ -347,6 +347,14 @@ impl Stream {
                 unreachable!("track submissions are handled at Scene ingestion")
             }
             MotionOp::ControlTrack { track_id, action } => {
+                // Scene records a requested replacement before the adapter
+                // can reject it. Only the accepted node or an unbound host
+                // control may change the surviving track.
+                if let (Some(node), Some(owner)) = (node, self.clip_owners.get(&track_id)) {
+                    if node != *owner {
+                        return;
+                    }
+                }
                 let _ = domain.control_track(&track_id, action);
             }
             MotionOp::RegisterGroup { group } => {
