@@ -53,7 +53,8 @@ function parseArgs(config = {}) {
     }
     throw error;
   }
-  if (result.tokens.length === 0) {
+  if (!result.tokens.some(token => token.kind === "option" &&
+      token.value === undefined && token.name.startsWith("no-"))) {
     if (!tokens) delete result.tokens;
     return result;
   }
