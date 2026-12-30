@@ -60,11 +60,11 @@ function formatFromObject(obj: UrlObject): string {
   return protocol + authority + prefix + path + search.replaceAll("#","%23") + hash;
 }
 
-function formatURL(input: URL, options: { auth?: unknown; fragment?: unknown; search?: unknown; unicode?: unknown }): string {
-  const fragment = options.fragment == null || Boolean(options.fragment);
-  const unicode = options.unicode != null && Boolean(options.unicode);
-  const search = options.search == null || Boolean(options.search);
-  const auth = options.auth == null || Boolean(options.auth);
+function formatURL(input: URL, options?: { auth?: unknown; fragment?: unknown; search?: unknown; unicode?: unknown }): string {
+  const fragment = options?.fragment == null || Boolean(options.fragment);
+  const unicode = options?.unicode != null && Boolean(options.unicode);
+  const search = options?.search == null || Boolean(options.search);
+  const auth = options?.auth == null || Boolean(options.auth);
   const u = new URL(input.href);
   if (!auth) {
     u.username = '';
@@ -89,7 +89,7 @@ export function format(input: unknown, options?: unknown): string {
   if (typeof input === 'string') return require('url').parse(input).format();
   if (input instanceof URL) {
     if (options && (typeof options !== "object" || Array.isArray(options))) invalid("options","object",options);
-    return formatURL(input, options || {});
+    return formatURL(input, options || undefined);
   }
   if (!input || typeof input !== "object") invalid("urlObject", "string or an instance of URL", input);
   return formatFromObject(input);
