@@ -29,7 +29,8 @@ async function observe(completer,api='readline/promises',close=false) {
 {
   const input=new PassThrough();
   const rl=createInterface({terminal:true,input,prompt:''});
-  const tests=[[1,'a'],[2,'ab'],[2,'丁'],[0,'\u0301'],[1,'a\u0301'],[0,'\u20DD'],[2,'a\u20DDb'],[0,'\u200E']];
+  const tests=[[1,'a'],[2,'ab'],[2,'丁'],[0,'\u0301'],[1,'a\u0301'],[0,'\u20DD'],[2,'a\u20DDb'],[0,'\u200E'],
+    [2,'\u{1F1E6}'],[5,'a\u{1F1FA}\u{1F1F8}'],[1,'\u00AD'],[1,'\u093E']];
   const columns=[];
   for(const [cursor,string] of tests){
     rl.write(string);

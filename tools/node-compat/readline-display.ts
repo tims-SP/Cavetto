@@ -1,20 +1,13 @@
 // Spec: docs/specs/node-compat.md
 import {stripVTControlCharacters} from "./util-text.ts";
 
-const emoji = /^(?:\p{Emoji_Modifier_Base}|\p{Emoji_Modifier}|\p{Emoji_Presentation}|[\u{1F1E6}-\u{1F1FF}])$/u;
-const variationSelector = /^\u{FE0F}$/u;
-const regionalIndicator = /^[\u{1F1E6}-\u{1F1FF}]$/u;
-const control = /^\p{Cc}$/u;
-const format = /^\p{Cf}$/u;
-const mark = /^\p{M}$/u;
+const emoji = /^\p{Emoji_Presentation}$/u;
+const zeroWidth = /^[\p{Cc}\p{Cf}\p{Me}\p{Mn}]$/u;
 
-function charWidth(codePoint: number, char: string, previous: number): number {
-  if (control.test(char) || format.test(char) || mark.test(char)) return 0;
-  if (variationSelector.test(char)) return 0;
-  if (codePoint === 0x200D) return 0;
-  if (regionalIndicator.test(char)) {
-    return previous === 0 ? 1 : 0;
-  }
+function charWidth(codePoint: number, char: string): number {
+  // Node 24 counts each emoji-presentation code point independently, even
+  // adjacent regional indicators. A soft hyphen is the visible Cf exception.
+  if (codePoint !== 0xAD && zeroWidth.test(char)) return 0;
   if (emoji.test(char)) return 2;
   if (codePoint >= 0x1100 && codePoint <= 0x115F) return 2;
   if (codePoint === 0x2329 || codePoint === 0x232A) return 2;
@@ -35,24 +28,29 @@ function charWidth(codePoint: number, char: string, previous: number): number {
 }
 
 export function columns(text: string) {
-  return displayPosition(text, Infinity, 8).cols;
+  let width = 0;
+  for (const char of stripVTControlCharacters(text).normalize("NFC")) {
+    width += charWidth(char.codePointAt(0)!, char);
+  }
+  return width;
 }
 
 export function displayPosition(text: string, width: number, tabSize: number) {
   const limit = width > 0 ? width : Infinity;
-  let cols = 0, rows = 0, previous = 0, offset = 0;
+  let rows = 0, offset = 0;
   for (const char of stripVTControlCharacters(text)) {
-    if (char === "\n" || char === "\r") {
-      if (char === "\n" && (offset === 0 || cols !== 0)) rows++;
-      cols = previous = offset = 0;
+    if (char === "\n") {
+      rows += Math.ceil(offset / limit) || 1;
+      offset = 0;
       continue;
     }
-    const cells = char === "\t" ? tabSize - offset % tabSize : charWidth(char.codePointAt(0)!, char, previous);
-    if (char !== "\t" && cells === 2 && cols + cells > limit) { rows++; cols = 0; offset++; }
+    if (char === "\t") {
+      offset += tabSize - offset % tabSize;
+      continue;
+    }
+    const cells = charWidth(char.codePointAt(0)!, char);
+    if (cells === 2 && (offset + 1) % limit === 0) offset++;
     offset += cells;
-    cols += cells;
-    if (cols >= limit) { rows += Math.floor(cols / limit); cols %= limit; }
-    previous = cells;
   }
-  return {cols, rows};
+  return {cols: offset % limit, rows: rows + Math.floor(offset / limit)};
 }
