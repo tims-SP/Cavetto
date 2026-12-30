@@ -148,6 +148,16 @@ export async function appStorage(store, record, info, signal) {
     if (exceeds(data, maxBusiness)) throw Error("Private app data exceeds storage limit");
     await store.writeBusiness(id, installation, target.slot, data, maxBusiness);
     signal.throwIfAborted();
+    // Always reopen the destination, even when reinstalling from retained
+    // data. Compare one bounded value at a time before selection can change.
+    const staged = await readValues(store, {id, publisher, installation, active:target});
+    signal.throwIfAborted();
+    const keys = Object.keys(values);
+    if (keys.length !== Object.keys(staged).length ||
+        keys.some(key => !Object.hasOwn(staged, key) ||
+          JSON.stringify(staged[key]) !== JSON.stringify(values[key]))) {
+      throw Error("Private app data copy changed");
+    }
   }
 
   return {
@@ -173,9 +183,6 @@ export async function appStorage(store, record, info, signal) {
         throw Error("Invalid rollback storage target");
       }
       await stageCopy(target);
-      const staged = await readValues(store, {...record, active:target});
-      if (JSON.stringify(staged) !== JSON.stringify(values)) throw Error("Rollback copy changed");
-      signal.throwIfAborted();
     },
   };
 }

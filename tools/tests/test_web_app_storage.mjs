@@ -101,6 +101,21 @@ test("denial and absent declaration preserve but never reveal retained storage",
   assert.equal(host.business.get("b").values.note, "A");
 });
 
+test("a changed candidate copy cannot replace confirmed private data", async () => {
+  const host = workspace();
+  await seed(host);
+  host.select(first, {...updated, token:"two"});
+  const trial = await host.start();
+  await set(trial, "B");
+  const write = host.store.writeBusiness;
+  host.store.writeBusiness = async (...args) => {
+    await write(...args);
+    host.business.get(updated.slot).values.note = "altered";
+  };
+  await assert.rejects(trial.stage(), /copy changed/);
+  assert.equal(host.business.get(first.slot).values.note, "A");
+});
+
 test("staging checks the new epoch against the private byte limit before writing", async () => {
   const host = workspace();
   const old = {...first, epoch:9};
@@ -112,8 +127,8 @@ test("staging checks the new epoch against the private byte limit before writing
   const saved = {id, publisher, installation, digest:old.digest, epoch:old.epoch, values};
   const limit = 32 << 20;
   values.note = "x".repeat(limit - Buffer.byteLength(JSON.stringify(saved)));
-  host.store.readBusiness = async () => saved;
   let written;
+  host.store.readBusiness = async (_id, _installation, slot) => slot === next.slot ? written : saved;
   host.store.writeBusiness = async (_id, _installation, slot, data) => {
     assert.equal(slot, next.slot);
     written = data;
