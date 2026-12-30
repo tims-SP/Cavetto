@@ -32,7 +32,7 @@ interface MarkerProps extends BaseProps { color?: string; }
 interface ProgressProps extends BaseProps { name?: string | undefined; value?: number | string | undefined; width?: number; }
 interface SkeletonProps extends BaseProps { animated?: boolean; repeatCount?: number; width?: number | string; height?: number; }
 interface SpinnerProps extends BaseProps { theme?: string; repeatCount?: number; label?: unknown; }
-interface TypographyProps extends BaseProps { selectable?: boolean | undefined; variant?: "h1" | "h2" | "h3" | "p" | "muted"; }
+interface TypographyProps extends BaseProps { selectable?: boolean | undefined; variant?: keyof typeof TYPOGRAPHY; }
 interface DirectionProps extends BaseProps { dir?: "row" | "column"; }
 
 /** UI Kit primitive for the `Button` component. */
@@ -311,12 +311,23 @@ export function Spinner(props: SpinnerProps) {
   );
 }
 
-const TYPOGRAPHY_SIZES = { h1: 24, h2: 20, h3: 16, p: 14, muted: 12 };
+const TYPOGRAPHY = {
+  h1: { size: 24, role: "heading", level: 1 },
+  h2: { size: 20, role: "heading", level: 2 },
+  h3: { size: 16, role: "heading", level: 3 },
+  p: { size: 14, role: "paragraph", level: undefined },
+  muted: { size: 12, role: undefined, level: undefined },
+} as const;
 
 /** UI Kit primitive for the `Typography` component. */
 export function Typography(props: TypographyProps) {
-  const fs = () => TYPOGRAPHY_SIZES[props.variant || "p"] || 14;
-  return <label id={props.id} selectable={props.selectable} fontSize={fs()} fontWeight={props.variant?.startsWith("h") ? "bold" : "normal"}>{props.children}</label>;
+  const style = () => TYPOGRAPHY[props.variant ?? "p"] ?? TYPOGRAPHY.p;
+  return (
+    <label id={props.id} selectable={props.selectable} role={style().role} aria-level={style().level}
+      fontSize={style().size} fontWeight={style().level ? "bold" : "normal"}>
+      {props.children}
+    </label>
+  );
 }
 
 /** UI Kit primitive for the `Direction` component. */
