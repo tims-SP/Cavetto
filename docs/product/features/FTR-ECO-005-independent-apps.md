@@ -10,6 +10,12 @@ A developer builds one Solid application outside the Cavetto checkout. A Linux u
 - Runtime, developer and registry roots have different owners. No application may use its manifest to name a filesystem path, borrow another application's grants or change the registry. The private application sandbox survives upgrades. A new installation does not inherit runtime permission grants.
 - Retain and delete are separate uninstall choices. Explain what is kept and require an explicit destructive choice. Never remove Cavetto Home. A failed cleanup stays visible for retry. Disabling an app must prevent launch without discarding its state.
 
+### Check a signed name on Linux
+
+The installation window includes Cavetto Han for common Chinese characters and checks available system fonts before showing a verified name. No setting or download is needed for the bundled characters. If some glyphs are still missing, the window keeps the original name and shows its Unicode code points in signed order. For example, `笔记` appears as `U+7B14 U+8BB0`. Spaces and joining characters have their own codes.
+
+Compare the name with an independent record. Always verify the app ID and the publisher’s full fingerprint before accepting. If you cannot verify the name, cancel the review, install a system font that covers its characters and reopen Cavetto.
+
 ## Publication and launch
 
 Keep signing keys and operator credentials outside the SDK project, served data, packaged app and logs. Use separate read and publish credentials. Only configured publisher and ID pairs can enter the controlled registry. Publishing identical content twice must not create a second revision. Changing the bytes of an existing release must fail.

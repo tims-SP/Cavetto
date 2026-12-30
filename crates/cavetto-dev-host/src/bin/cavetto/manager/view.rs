@@ -157,7 +157,7 @@ impl Tree {
                     self.text(parent, &info.name, 20, INK);
                     self.text(
                         parent,
-                        "Some characters in the signed app name may be missing. Compare these Unicode code points with a trusted source.",
+                        "Some characters in the signed app name may be missing. Compare the Unicode code points below with a trusted record of the name. Check the app ID and the full publisher fingerprint.",
                         14,
                         ALERT,
                     );
@@ -806,6 +806,18 @@ pub(super) fn render(manager: &Manager) -> Result<(Scene, BTreeMap<u64, Action>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn signed_name_codes_preserve_every_scalar_in_order() {
+        assert_eq!(
+            signed_name_code_points("A \u{20000}e\u{301}\u{200D}\u{1F4D8}"),
+            "U+0041 U+0020 U+20000 U+0065 U+0301 U+200D U+1F4D8"
+        );
+        let codes = signed_name_code_points(&"\u{20000}".repeat(80));
+        assert_eq!(codes.split(' ').count(), 80);
+        assert!(codes.split(' ').all(|code| code == "U+20000"));
+    }
 
     #[test]
     fn compare_only_verified_requests_regardless_of_order() {
