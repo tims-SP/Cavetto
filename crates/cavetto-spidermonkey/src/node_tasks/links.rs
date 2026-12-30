@@ -130,7 +130,13 @@ mod owners {
             id(&args[2])?.map(Gid::from_raw),
         ))
     }
-    pub(crate) fn path(dir: &Dir, p: &Path, follow: bool, args: &Value) -> TaskResult {
+    pub(in super::super) fn path(
+        dir: &Dir,
+        p: &Path,
+        suffix: super::super::PathSuffix,
+        follow: bool,
+        args: &Value,
+    ) -> TaskResult {
         use cap_std::fs::MetadataExt;
         // Resolve through cap-std, pin the parent and pass only the final
         // component to chownat. A concurrent replacement cannot redirect it
@@ -147,6 +153,7 @@ mod owners {
             .unwrap_or(Path::new("."));
         let parent = dir.open_dir(parent).map_err(ioerr)?;
         let meta = parent.symlink_metadata(leaf).map_err(ioerr)?;
+        suffix.check_type(&meta)?;
         if (meta.is_file() && meta.nlink() != 1) || (follow && meta.file_type().is_symlink()) {
             return Err("EACCES: linked or replaced file".into());
         }

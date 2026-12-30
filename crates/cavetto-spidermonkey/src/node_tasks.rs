@@ -102,12 +102,17 @@ impl PathSuffix {
         }
     }
 
-    // Removal and rename operate on the entry itself. Never follow a final
-    // symlink to satisfy a slash, or treat "dir/." as permission to move dir.
-    fn check_entry(self, meta: &cap_std::fs::Metadata) -> Result<(), String> {
+    fn check_type(self, meta: &cap_std::fs::Metadata) -> Result<(), String> {
         if self != Self::None && !meta.is_dir() {
             return Err("ENOTDIR: directory required".into());
         }
+        Ok(())
+    }
+
+    // Removal and rename operate on the entry itself. Never follow a final
+    // symlink to satisfy a slash, or treat "dir/." as permission to move dir.
+    fn check_entry(self, meta: &cap_std::fs::Metadata) -> Result<(), String> {
+        self.check_type(meta)?;
         if self == Self::Dot {
             return Err("EINVAL: cannot remove or rename a final dot".into());
         }
@@ -701,9 +706,7 @@ impl Authority {
                         dir.metadata(&p)
                     }
                     .map_err(ioerr)?;
-                    if suffix != PathSuffix::None && !m.is_dir() {
-                        return Err("ENOTDIR: directory required".into());
-                    }
+                    suffix.check_type(&m)?;
                     empty(stat_json(m, args[1].as_bool() == Some(true)))
                 }
                 "fs.link" | "fs.readlink" | "fs.copyLink" if suffix != PathSuffix::None => {
@@ -725,8 +728,11 @@ impl Authority {
                 #[cfg(target_os = "linux")]
                 "fs.copyLink" => links::copy_link(dir, &p, args, || self.allowed(scope)),
                 #[cfg(target_os = "linux")]
-                "fs.chown" | "fs.lchown" => links::chown(dir, &p, op == "fs.chown", args),
+                "fs.chown" | "fs.lchown" => links::chown(dir, &p, suffix, op == "fs.chown", args),
                 "fs.realpath" => {
+                    if suffix != PathSuffix::None {
+                        suffix.check_type(&dir.metadata(&p).map_err(ioerr)?)?;
+                    }
                     // cap-std returns a path relative to the directory capability.
                     let canonical = dir.canonicalize(&p).map_err(ioerr)?;
                     let components: Vec<_> = canonical
@@ -778,7 +784,8 @@ impl Authority {
                 "fs.statfs" => {
                     use cap_std::fs::OpenOptionsExt;
                     let mut options = OpenOptions::new();
-                    options.read(true).custom_flags(libc::O_NONBLOCK);
+                    let flags = if suffix != PathSuffix::None { libc::O_DIRECTORY } else { 0 };
+                    options.read(true).custom_flags(libc::O_NONBLOCK | flags);
                     let entry = dir.open_with(&p, &options).map_err(ioerr)?;
                     let stats = rustix::fs::fstatfs(&entry).map_err(|err| ioerr(err.into()))?;
                     // Keep counters exact until the caller selects bigint or number.
@@ -794,6 +801,7 @@ impl Authority {
                     use cap_std::fs::OpenOptionsExt;
                     use cap_std::fs::MetadataExt;
                     let meta = dir.symlink_metadata(&p).map_err(ioerr)?;
+                    suffix.check_type(&meta)?;
                     #[cfg(target_os = "linux")]
                     let times = bound.as_ref().map(|_| wasi::times(args, &meta)).transpose()?;
                     #[cfg(target_os = "linux")]
@@ -824,6 +832,10 @@ impl Authority {
                         builder.mode(creation_mode(&args[2], 0o777)?);
                     }
                     if args[1].as_bool() != Some(true) {
+                        if suffix == PathSuffix::Dot {
+                            suffix.check_type(&dir.metadata(&p).map_err(ioerr)?)?;
+                            return Err("EEXIST: directory exists".into());
+                        }
                         dir.create_dir_with(&p, &builder).map_err(ioerr)?;
                         empty(Value::Null)
                     } else {
@@ -847,7 +859,7 @@ impl Authority {
                                 Ok(()) => {}
                                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                                     if !dir.metadata(&current).map_err(ioerr)?.is_dir() {
-                                        return Err(if current == p {
+                                        return Err(if current == p && suffix != PathSuffix::Dot {
                                             "EEXIST: path exists"
                                         } else {
                                             "ENOTDIR: non-directory parent"
@@ -1017,6 +1029,9 @@ impl Authority {
                     let mode = args[1].as_u64().unwrap_or(0);
                     if mode > 7 {
                         return Err("EINVAL: access mode".into());
+                    }
+                    if suffix != PathSuffix::None {
+                        suffix.check_type(&dir.metadata(&p).map_err(ioerr)?)?;
                     }
                     let check = if mode == 0 {
                         AccessType::Exists
