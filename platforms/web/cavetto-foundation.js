@@ -2300,7 +2300,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   let epubOffers = new Map();
   let closed = false, player;
   const packageReview = profile === "release" && !boot.installation
-    ? resources.packageReview?.(library[packages], digest, open) : null;
+    ? resources.packageReview?.(library[packages], digest, open, () => vms[0]?.initial.installedPickerProtocol) : null;
   const canOpenOpml = Boolean(canOpenFeed && boot.opmlAvailable === true && resources.canSelectOpml && resources.previewOpml && resources.exportOpml && typeof library.compareAndStore === "function");
   async function validateOpml(catalog) {
     if (catalog?.version !== 1 || !Array.isArray(catalog.entries) || catalog.entries.length > 32

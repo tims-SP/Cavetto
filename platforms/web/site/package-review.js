@@ -474,7 +474,9 @@ function feedSession(store, row, bundle, generation, signal, mounted, parseFeed)
   };
 }
 
-export function packageReview(store, digest, {verify, open, hostModule, parseFeed, trackPicker, track = task => task}) {
+export function packageReview(store, digest, {
+  verify, open, hostModule, parseFeed, trackPicker, pickerProtocol, track = task => task,
+}) {
   const dialog = document.querySelector("#package-review");
   if (!dialog?.showModal || self !== top) return null;
   // The next workspace recovers installations at startup. Do not hand it
@@ -495,9 +497,12 @@ export function packageReview(store, digest, {verify, open, hostModule, parseFee
   const managed = new Map();
   let session, view;
   const trial = open && hostModule ? startTrial : null;
-  const feedPicker = !!(trial && globalThis.isSecureContext && navigator.userActivation &&
+  const canConfirmFeed = !!(trial && globalThis.isSecureContext && navigator.userActivation &&
     typeof parseFeed === "function" && typeof trackPicker === "function" &&
     document.querySelector("#cavetto-picker-dialog")?.showModal);
+  // Catalog recovery precedes the Shell's first turn. A previous Worker can
+  // still open an app, but cannot receive a picker grant or advertise access.
+  const feedPicker = () => canConfirmFeed && pickerProtocol?.() === 1;
   async function startTrial(token, signal, issue, info, epoch, installedStorage) {
     const bundle = await trialBundle(store, info, token, signal, epoch, installedStorage);
     signal.throwIfAborted();
@@ -720,7 +725,7 @@ export function packageReview(store, digest, {verify, open, hostModule, parseFee
       // can scroll the name and publisher out of a compact dialog.
       name.tabIndex = -1;
       name.focus();
-      const picker = pickerNotice(info.capabilities, feedPicker);
+      const picker = pickerNotice(info.capabilities, feedPicker());
       if (typeof trial !== "function") {
         status.textContent = "This build cannot safely start an installation trial. Nothing was installed." + (picker ? " " + picker : "");
         return;
@@ -844,7 +849,7 @@ export function packageReview(store, digest, {verify, open, hostModule, parseFee
       const approved = {...item, name:item.label};
       const startup = AbortSignal.any([signal, AbortSignal.timeout(30000)]);
       const hasStorage = validStorage(row.active) && approved.capabilities.includes("storage.app");
-      const hasPicker = feedPicker && validInstallation(row.installation) && approved.capabilities.includes("file.picker");
+      const hasPicker = feedPicker() && validInstallation(row.installation) && approved.capabilities.includes("file.picker");
       const policy = pickerReview ? "picker" : "storage";
       const hasPolicy = pickerReview ? hasPicker : hasStorage;
       const granted = hasPolicy && row.active[policy] === "granted";
@@ -1002,10 +1007,10 @@ export function packageReview(store, digest, {verify, open, hostModule, parseFee
             managed.set(id, entry);
             const {info, record} = entry;
             // An installed identity alone does not authorize a launch.
+            const asksForFeed = validInstallation(record.installation) && info?.capabilities.includes("file.picker");
             if (info) installed.push({id, label:info.name, version:info.version,
               publisher:info.publisher, digest:info.digest, capabilities:info.capabilities,
-              ...(feedPicker && validInstallation(record.installation) && info.capabilities.includes("file.picker")
-                ? {canPickFeed:true} : {}),
+              get canPickFeed() { return asksForFeed && feedPicker() || undefined; },
               enabled:record.enabled !== false && Boolean(appDialog && trial), running:false});
           } catch { incomplete = true; }
         }

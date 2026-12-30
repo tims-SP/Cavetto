@@ -26,8 +26,6 @@ fn main() -> Result<(), String> {
     let line = read_record()?.ok_or("missing boot record")?;
     let boot: Boot = serde_json::from_str(&line).map_err(|e| e.to_string())?;
     #[cfg(not(feature = "devtools"))]
-    let mut picker = boot.picker.is_some();
-    #[cfg(not(feature = "devtools"))]
     let bundle = Bundle::from_web_boot(&boot.manifest, boot.source, boot.storage, boot.picker)?;
     #[cfg(feature = "devtools")]
     let bundle = Bundle::from_trusted_manifest(&boot.manifest, boot.source)?;
@@ -66,6 +64,7 @@ fn main() -> Result<(), String> {
     }
     #[cfg(not(feature = "devtools"))]
     {
+        let mut initial = true;
         cavetto_spidermonkey::run_worker(bundle, |engine, scene, batches, reply| {
             let mut msg = serde_json::json!({
                 "engine": engine,
@@ -74,9 +73,10 @@ fn main() -> Result<(), String> {
                 "batches": batches,
                 "reply": reply,
             });
-            if picker {
+            // Report transport support independently of any app's grant.
+            if initial {
                 msg["installedPickerProtocol"] = serde_json::json!(1);
-                picker = false;
+                initial = false;
             }
             println!("{msg}");
             io::stdout().flush().map_err(|e| e.to_string())?;
