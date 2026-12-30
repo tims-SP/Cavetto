@@ -3290,6 +3290,29 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const full = (epubs.length ? project([...supported, ...epubs].sort()) : null) ?? project(supported);
     return !full && projections && supported.length ? project([]) : full;
   }
+  // Read before committing the main index. If a different session changes
+  // either file, do not replace its recovery copy with our older selection.
+  async function captureBookCopy() {
+    const key = "books.previous.json";
+    try { return {key, expected:await library.read(key, undefined, bookCopyLimit)}; }
+    catch { return null; }
+  }
+  async function updateBookCopy(checkpoint, index, guard, prepared) {
+    if (!guard()) return;
+    try {
+      if (!checkpoint || (!prepared && !await checkedBooks(index))) throw Error("Recovery copy unavailable");
+      const copy = prepared ?? {version:1, sha256:await bookDigest(index), index};
+      await library.compareAndStoreAuthorized(checkpoint.key, checkpoint.expected, copy, bookCopyLimit, guard, {
+        key:indexes.books, limit:BOOK_INDEX_LIMIT,
+        condition:current => JSON.stringify(current) === JSON.stringify(index),
+      });
+    } catch {
+      // Keep both the committed object and any independent export outcome.
+      if (guard() && bookNotice === undefined) {
+        bookNotice = (index.receipt ? index.status + " " : "") + "Books saved. Could not update the recovery copy.";
+      }
+    }
+  }
   async function previousBooks() {
     try {
       const copy = await library.read("books.previous.json", null, bookCopyLimit);
@@ -4381,25 +4404,14 @@ export async function foundation(boot, open, wake, validate, resources, localFil
             chapters[0][0] !== 0 || chapters.some((chapter, index) => index > 0 && chapters[index - 1][0] >= chapter[0]) ||
             passages.some(text => !text.length)) throw Error("Invalid EPUB reading projection");
         record.context = await bookRenderedContext(record);
-        const checkpointKey = "books.previous.json";
-        let checkpoint, checkpointReadable = true;
-        try { checkpoint = await library.read(checkpointKey, undefined, bookCopyLimit); }
-        catch { checkpointReadable = false; }
+        const checkpoint = await captureBookCopy();
         const copy = {version:1, sha256:await bookDigest(next), index:next};
         requireScopeGuard(beforeCommit);
         await library.compareAndStore(indexes.books, operation.expected, next, BOOK_INDEX_LIMIT, beforeCommit);
         mediaSnapshots.set(indexes.books, structuredClone(next));
         books = next;
-        bookNotice = checkpointReadable ? undefined : "Books saved. Could not update the recovery copy.";
-        if (!checkpointReadable) return;
-        try {
-          await library.compareAndStoreAuthorized(checkpointKey, checkpoint, copy, bookCopyLimit, guard, {
-            key:indexes.books, limit:BOOK_INDEX_LIMIT,
-            condition:current => JSON.stringify(current) === JSON.stringify(next),
-          });
-        } catch {
-          if (guard()) bookNotice = "Books saved. Could not update the recovery copy.";
-        }
+        if (guard()) bookNotice = undefined;
+        await updateBookCopy(checkpoint, next, guard, copy);
       });
     } catch {
       if (epubImport === operation) bookNotice = "Could not import this EPUB. Choose the file again.";
@@ -4410,6 +4422,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   }
 
   async function applyBooks(previous, {action, path, id, delta, index, position, bookmarks, revision, expected, value}) {
+    const actor = vms[6];
     const books = {...previous, shelf:[...previous.shelf], positions:{...previous.positions}, bookmarks:{...previous.bookmarks}, annotations:{...previous.annotations}, excerpts:[...previous.excerpts], receipt:null};
     if (action === "books_import") {
       const extension = typeof path === "string" ? path.split(".").pop().toLowerCase() : "";
@@ -4537,17 +4550,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return bookLock(async () => {
       if (action === "books_export" && unchangedExportConflict(indexes.books, previous, books) &&
           JSON.stringify((await previousBooks())?.index) === JSON.stringify(books)) return previous;
+      const checkpoint = await captureBookCopy();
       const saved = await persistMedia(indexes.books, previous, books);
-      if (saved !== books) return saved;
-      // Only checkpoint a committed, readable version. Never copy a failed load.
-      try {
-        if (await checkedBooks(saved)) {
-          await library.store("books.previous.json", {
-            version:1, sha256:await bookDigest(saved), index:saved,
-          }, bookCopyLimit);
-        }
-      } catch {
-        return {...saved, status:"Books saved. Could not update the recovery copy."};
+      if (saved === books) {
+        const guard = () => !closed && actor === vms[6] && !stopped(6) && !unavailable.has(indexes.books);
+        await updateBookCopy(checkpoint, saved, guard);
       }
       return saved;
     });
