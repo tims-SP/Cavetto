@@ -39,8 +39,18 @@ pub(super) unsafe extern "C" fn call(cx: *mut RawJSContext, argc: u32, vp: *mut 
     fn handle(state: &State, cx: &mut JSContext, args: &CallArgs) -> Result<(), String> {
         let metrics = state.web_binary.clone().ok_or("Node Web disabled")?;
         let result = dispatch(state, cx, args);
-        // Only owned output crosses the JS allocation and GC boundary.
-        return_task_result(cx, args, result, metrics)
+        // Only open returns a number. Retain that exact ID, not a borrow
+        // of the table, across the JS allocation and GC boundary.
+        let opened = result
+            .as_ref()
+            .ok()
+            .and_then(|data| data.value.as_u64())
+            .and_then(|id| u32::try_from(id).ok());
+        return_task_result(cx, args, result, metrics).inspect_err(|_| {
+            if let (Some(id), Some(table)) = (opened, &state.web_brotli) {
+                table.borrow_mut().close(id);
+            }
+        })
     }
     // SAFETY: Registered as a JSNative only on the owning Web context.
     // The shared callback guards the live argument slots and catches panics.

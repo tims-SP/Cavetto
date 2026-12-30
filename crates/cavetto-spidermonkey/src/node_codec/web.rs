@@ -34,6 +34,12 @@ impl WebBrotli {
             .find(|entry| entry.as_ref().is_some_and(|stream| stream.id == id))
     }
 
+    pub(crate) fn close(&mut self, id: u32) {
+        if let Some(slot) = self.slot(id) {
+            *slot = None;
+        }
+    }
+
     pub(crate) fn call(&mut self, request: &Value, input: &[u8]) -> TaskResult {
         let args = request.as_array().ok_or(INVALID)?;
         match args.first().and_then(Value::as_str) {
@@ -51,9 +57,7 @@ impl WebBrotli {
                 empty(Value::from(id))
             }
             Some("close") if args.len() == 2 && input.is_empty() => {
-                if let Some(slot) = self.slot(stream_id(args)?) {
-                    *slot = None;
-                }
+                self.close(stream_id(args)?);
                 empty(Value::Null)
             }
             Some("write") => {
