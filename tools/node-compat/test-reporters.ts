@@ -1,10 +1,12 @@
 // Spec: docs/specs/node-compat.md
 import {Transform, type TransformCallback, type TransformOptions} from "node:stream";
-import {relative} from "node:path";
+import {relative,sep} from "node:path";
 import {inspect, type InspectOptions} from "node:util";
 
 type Hit = {line:number; count:number; name?:string};
-type CoverageFile = {
+type Metric = "Line" | "Branch" | "Function";
+type Percentages = Partial<Record<`covered${Metric}Percent`,number>>;
+type CoverageFile = Percentages & {
   path:string; functions:Hit[]; branches:Hit[]; lines:Hit[];
   totalFunctionCount:number; coveredFunctionCount:number;
   totalBranchCount:number; coveredBranchCount:number;
@@ -18,7 +20,7 @@ type Data = {
   skip?:boolean|string; todo?:boolean|string; expectFailure?:boolean|string;
   file?:string; line?:number; column?:number; classname?:string;
   details?:{duration_ms?:number; type?:string; passed_on_attempt?:number; error?:ReportError};
-  summary?:{workingDirectory:string; files:CoverageFile[]};
+  summary?:{workingDirectory:string; files:CoverageFile[]; totals?:Percentages};
 };
 type Entry = {type:string; data:Data};
 type Source = Iterable<Entry> | AsyncIterable<Entry>;
@@ -49,11 +51,104 @@ function title(data:Data, failed:boolean, showCause=false) {
   return icon + " " + label + "\n";
 }
 
+function percentage(metric:Metric, report:Percentages|undefined, files:CoverageFile[]) {
+  const supplied = report?.[`covered${metric}Percent`];
+  if (typeof supplied === "number" && Number.isFinite(supplied)) return supplied.toFixed(2);
+  if (!files.length) return "-";
+  let total = 0, covered = 0;
+  for (const file of files) {
+    const n = file[`total${metric}Count` as const];
+    const h = file[`covered${metric}Count` as const];
+    if (!Number.isSafeInteger(n) || !Number.isSafeInteger(h) || n<0 || h<0 || h>n) return "-";
+    total += n;
+    covered += h;
+    if (!Number.isSafeInteger(total)) return "-";
+  }
+  return (total ? covered/total*100 : 100).toFixed(2);
+}
+
+function uncovered(lines:Hit[]) {
+  if (!Array.isArray(lines)) return "-";
+  const numbers = lines.filter(hit => hit?.count===0 && Number.isSafeInteger(hit.line) && hit.line>0)
+    .map(hit => hit.line).sort((a,b) => a-b);
+  const ranges:string[] = [];
+  let start = 0, end = 0;
+  const append = () => { if (start) ranges.push(start===end ? String(start) : `${start}-${end}`); };
+  for (const line of numbers) {
+    if (line === end) continue;
+    if (line !== end + 1 || !start) { append(); start = line; }
+    end = line;
+  }
+  append();
+  return ranges.join(" ");
+}
+
+type CoverageNode = {children:Map<string,CoverageNode>; file?:CoverageFile; missing?:string};
+
+function coverageTable(summary:Data["summary"], prefix:string) {
+  if (!summary || !Array.isArray(summary.files)) return "";
+  const files = summary.files.filter(file => file != null);
+  const root:CoverageNode = {children:new Map()};
+  let longest = 0, levels = 0, missingWidth = "uncovered lines".length;
+  for (const file of files) {
+    const path = file.path && summary.workingDirectory ? relative(summary.workingDirectory,file.path) : file.path;
+    const parts = (path || "-").split(sep);
+    levels = Math.max(levels, parts.length-1);
+    let node = root;
+    for (const part of parts) {
+      longest = Math.max(longest, part.length);
+      let next = node.children.get(part);
+      if (!next) node.children.set(part, next = {children:new Map()});
+      node = next;
+    }
+    node.file = file;
+    node.missing = uncovered(file.lines);
+    missingWidth = Math.max(missingWidth, node.missing.length);
+  }
+  const columns = process.stdout?.columns;
+  const available = columns && Number.isSafeInteger(columns) ? Math.max(1,columns-prefix.length) : Infinity;
+  const width = Math.max(1,Math.min(80,Math.floor(available/2),Math.max(9,longest+levels)));
+  const tableWidth = Math.min(available,width+34+missingWidth);
+  const missingSpace = Math.max(1,tableWidth-width-34);
+  const rule = prefix + "-".repeat(tableWidth) + "\n";
+  const output = [prefix+"start of coverage report\n",rule];
+  const cellWidths = [6,8,7];
+  const row = (name:string, depth:number, cells:string[], missing:string) => {
+    const indent = Math.min(width-1,depth);
+    const room = width-indent;
+    const label = name.length > room ? "…" + name.slice(name.length-room+1) : name;
+    const tail = missing.length > missingSpace ? missing.slice(0,missingSpace-1)+"…" : missing;
+    output.push(prefix+" ".repeat(indent)+label.padEnd(room)+" | "+cells.map((cell,i) =>
+      cell.padStart(cellWidths[i]!)).join(" | ")+" | "+tail+"\n");
+  };
+  const metrics:Metric[] = ["Line","Branch","Function"];
+  row("file",0,["line %","branch %","funcs %"],"uncovered lines");
+  output.push(rule);
+  // Walk the supplied paths in first-seen order without recursive calls on
+  // user-provided directory depth. No discovery or filesystem access.
+  const stack = [root.children.entries()];
+  while (stack.length) {
+    const entry = stack.at(-1)!.next();
+    if (entry.done) { stack.pop(); continue; }
+    const [name,node] = entry.value;
+    const file = node.file;
+    const cells = file ? metrics.map(metric => percentage(metric,file,[file])) : ["","",""];
+    row(name,stack.length-1,cells,node.missing ?? "");
+    if (node.children.size) stack.push(node.children.entries());
+  }
+  output.push(rule);
+  row("all files",0,metrics.map(metric => percentage(metric,summary.totals,files)),"");
+  output.push(rule,prefix+"end of coverage report\n");
+  return output.join("");
+}
+
 export async function* dot(source: Source) {
   const errors:Data[] = [];
   const diagnostics:string[] = [];
   let columns = 0;
+  let coverage:Data["summary"];
   for await (const {type,data} of source) {
+    if (type==="test:coverage") coverage=data.summary;
     if (type==="test:diagnostic" && data.level==="error") diagnostics.push("ℹ "+data.message+"\n");
     if (type!=="test:pass" && type!=="test:fail") continue;
     if (type==="test:fail") errors.push(data);
@@ -65,6 +160,7 @@ export async function* dot(source: Source) {
   }
   yield "\n";
   yield* diagnostics;
+  if (diagnostics.length && coverage) yield coverageTable(coverage,"ℹ ");
   if (errors.length) {
     yield "\nFailed tests:\n\n";
     for (const data of errors) yield title(data,true,true);
@@ -106,52 +202,9 @@ class SpecReporter extends Transform {
       case "test:log":
       case "test:diagnostic": return indent(data) + "ℹ " + data.message + "\n";
       case "test:coverage": {
-        const summary = data.summary;
-        if (!summary || !Array.isArray(summary.files)) return;
-        const files = summary.files.filter(file=>file != null);
-        type Metric = "Line" | "Branch" | "Function";
-        const percent = (items:CoverageFile[],metric:Metric):string => {
-          if (!items.length) return "-";
-          let total = 0, covered = 0;
-          for (const file of items) {
-            const n = file[`total${metric}Count` as const];
-            const h = file[`covered${metric}Count` as const];
-            if (!Number.isSafeInteger(n) || !Number.isSafeInteger(h) || n<0 || h<0 || h>n) return "-";
-            total += n;
-            covered += h;
-            if (!Number.isSafeInteger(total)) return "-";
-          }
-          return (total ? covered/total*100 : 100).toFixed(2);
-        };
-        const uncovered = (lines:Hit[]):string => {
-          if (!Array.isArray(lines)) return "-";
-          const numbers = lines.filter(hit=>hit?.count===0 && Number.isSafeInteger(hit.line) && hit.line>0)
-            .map(hit=>hit.line).sort((a,b)=>a-b);
-          const ranges:string[] = [];
-          let start = 0, end = 0;
-          for (const line of numbers) {
-            if (line===end) continue;
-            if (!start || line!==end+1) {
-              if (start) ranges.push(start===end ? String(start) : `${start}-${end}`);
-              start = line;
-            }
-            end = line;
-          }
-          if (start) ranges.push(start===end ? String(start) : `${start}-${end}`);
-          return ranges.join(", ");
-        };
-        const names = files.map(file=>file.path && summary.workingDirectory ? relative(summary.workingDirectory,file.path) || "-" : file.path || "-");
-        const width = names.reduce((n,name)=>Math.max(n,Math.min(name.length,80)),"all files".length);
         const depth = data.nesting ?? 0;
-        const prefix = "  ".repeat(Number.isSafeInteger(depth) ? Math.min(32,Math.max(0,depth)) : 0) + "ℹ ";
-        const row = (name:string,line:string,branch:string,fn:string,missing:string) =>
-          prefix + [name.padEnd(width),line.padStart(6),branch.padStart(8),fn.padStart(7),missing].join(" | ").trimEnd() + "\n";
-        const values = (name:string,items:CoverageFile[],missing:string) =>
-          row(name,percent(items,"Line"),percent(items,"Branch"),percent(items,"Function"),missing);
-        const out = [prefix+"start of coverage report\n",row("file","line %","branch %","funcs %","uncovered lines")];
-        files.forEach((file,i)=>out.push(values(names[i] ?? "-",[file],uncovered(file.lines))));
-        out.push(values("all files",files,""),prefix+"end of coverage report\n");
-        return out.join("");
+        const pad = Number.isSafeInteger(depth) ? Math.min(32,Math.max(0,depth)) : 0;
+        return coverageTable(data.summary,"  ".repeat(pad) + "ℹ ");
       }
       case "test:fail":
       case "test:pass": {
@@ -357,6 +410,9 @@ export async function* tap(source: Source) {
   for await (const {type, data} of source) {
     const indent = "    ".repeat(data.nesting ?? 0);
     switch (type) {
+      case "test:coverage":
+        if (data.summary) yield coverageTable(data.summary, indent + "# ");
+        break;
       case "test:plan":
         yield indent + "1.." + data.count + "\n";
         break;
