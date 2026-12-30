@@ -2,13 +2,13 @@
 import { EventEmitter } from "node:events";
 import { Buffer } from "node:buffer";
 import { Readable } from "node:stream";
-import type {FileRequest} from "./thread-file-protocol.ts";
+import { writeArgs } from "./fs-write-args.cjs";
+import { fileChunk, type FileOperation, type FileReply, type FileRequest, type FileTicket } from "./thread-file-protocol.ts";
 let transmit: (request:FileRequest)=>void;
 export function setupFiles(send:typeof transmit) { transmit=send; }
-import { fileChunk, type FileReply, type FileTicket } from "./thread-file-protocol.ts";
 
 type FileEncoding = BufferEncoding | "buffer";
-type PendingEntry = { resolve: (data: Buffer) => void; reject: (error: Error) => void };
+type PendingEntry = { resolve: (reply: FileReply) => void; reject: (error: Error) => void };
 type CreateReadStreamOptions = {
   encoding?: FileEncoding;
   fd?: FileHandle | null;
@@ -36,28 +36,19 @@ export function receiveFile(reply: FileReply): void {
     entry.reject(makeError(reply.error));
     return;
   }
-  entry.resolve(Buffer.from(reply.data ?? "", "base64"));
+  entry.resolve(reply);
 }
 
 export function filesBusy(): boolean {
   return pending.size > 0;
 }
 
-function send(
-  ticket: FileTicket,
-  op: "read" | "close",
-  length: number,
-  position: number | null,
-): Promise<Buffer> {
-  return new Promise<Buffer>((resolve, reject) => {
+function send(ticket: FileTicket, operation: FileOperation): Promise<FileReply> {
+  return new Promise((resolve, reject) => {
     const request = nextRequestId++;
     pending.set(request, { resolve, reject });
     try {
-      const payload:FileRequest =
-        op === "read"
-          ? { kind: "file", id: ticket.id, request, op, length, position }
-          : { kind: "file", id: ticket.id, request, op };
-      transmit(payload);
+      transmit({kind: "file", id: ticket.id, request, ...operation});
     } catch (error) {
       pending.delete(request);
       reject(error instanceof Error ? error : makeError(String(error)));
@@ -65,21 +56,52 @@ function send(
   });
 }
 
-const leases = new WeakMap<object,{ticket:FileTicket;busy:number}>();
+async function writeChunk(ticket: FileTicket, bytes: Buffer, position: number | null) {
+  const chunk = bytes.subarray(0, fileChunk);
+  const {bytesWritten} = await send(ticket, {op:"write", data:chunk.toString("base64"), position});
+  if (bytesWritten === undefined || !Number.isSafeInteger(bytesWritten) || bytesWritten < 0 ||
+      bytesWritten > chunk.length) throw makeError("EIO");
+  return bytesWritten;
+}
+
+type Lease = {ticket:FileTicket; busy:number; streams:number; finishClose?:()=>void};
+const leases = new WeakMap<object,Lease>();
 export function returnId(handle:object) {
   const lease=leases.get(handle);
-  return lease?.busy===0 ? lease.ticket.id : undefined;
+  return lease?.busy===0 && lease.streams===0 ? lease.ticket.id : undefined;
 }
 export function detach(handle:object) {leases.delete(handle);}
 
+const transferred = Symbol("transferred FileHandle");
 class FileHandle extends EventEmitter {
   get fd() {return leases.get(this)?.ticket.fd ?? -1;}
   #closePromise: Promise<void> | null = null;
 
-  constructor(ticket: FileTicket) {
+  constructor(token: typeof transferred, ticket: FileTicket) {
     super();
-    leases.set(this,{ticket,busy:0});
+    if (token !== transferred) throw makeError("ERR_ILLEGAL_CONSTRUCTOR");
+    leases.set(this,{ticket,busy:0,streams:0});
   }
+
+  // Reserve before evaluating any options getters. A call to close detaches
+  // immediately, but its final frame must follow all outstanding operations.
+  async #run<T>(operation:(ticket:FileTicket)=>Promise<T>):Promise<T> {
+    const lease=leases.get(this);
+    if (!lease) throw makeError("EBADF", "EBADF: file descriptor is closed");
+    lease.busy++;
+    try { return await operation(lease.ticket); }
+    finally { if (--lease.busy === 0) lease.finishClose?.(); }
+  }
+
+  write<T extends string | NodeJS.ArrayBufferView>(data:T, offset?:unknown, length?:unknown, position?:unknown) {
+    return this.#run(async ticket => {
+      const args = writeArgs(data,offset,length,position);
+      const bytesWritten = await writeChunk(ticket,args.bytes,args.position);
+      return {bytesWritten,buffer:data};
+    });
+  }
+  sync() { return this.#run(async ticket => { await send(ticket,{op:"sync"}); }); }
+  datasync() { return this.#run(async ticket => { await send(ticket,{op:"datasync"}); }); }
 
   async read(
     buffer: NodeJS.ArrayBufferView = Buffer.alloc(16384),
@@ -87,24 +109,22 @@ class FileHandle extends EventEmitter {
     length = buffer.byteLength - offset,
     position: number | null = null,
   ): Promise<{ bytesRead: number; buffer: NodeJS.ArrayBufferView }> {
-    const lease=leases.get(this);
-    if (!lease) throw makeError("EBADF", "EBADF: file descriptor is closed");
     if (!ArrayBuffer.isView(buffer)) throw makeError("ERR_INVALID_ARG_TYPE");
     if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) ||
         offset < 0 || length < 0 || offset + length > buffer.byteLength) {
       throw makeError("ERR_OUT_OF_RANGE", "ERR_OUT_OF_RANGE: read out of bounds");
     }
-    if (length === 0) return { bytesRead: 0, buffer };
     if (position!==null && position!==-1 && (!Number.isSafeInteger(position) || position<0)) {
       throw makeError("ERR_OUT_OF_RANGE");
     }
-    lease.busy++;
-    try {
-      const chunk = await send(lease.ticket, "read", Math.min(length, fileChunk), position===-1?null:position);
+    return this.#run(async ticket => {
+      if (length === 0) return {bytesRead:0,buffer};
+      const reply = await send(ticket,{op:"read",length:Math.min(length,fileChunk),position:position===-1?null:position});
+      const chunk = Buffer.from(reply.data ?? "", "base64");
       const bytesRead = Math.min(chunk.length, length);
       new Uint8Array(buffer.buffer,buffer.byteOffset+offset,bytesRead).set(chunk.subarray(0,bytesRead));
       return { bytesRead, buffer };
-    } finally {lease.busy--;}
+    });
   }
 
   async readFile(
@@ -149,18 +169,22 @@ class FileHandle extends EventEmitter {
     const lease=leases.get(this);
     if (!lease) return Promise.resolve();
     detach(this);
-    this.#closePromise = send(lease.ticket, "close", 0, null).then(() => undefined);
+    this.#closePromise = new Promise<void>((resolve,reject) => {
+      const finish = () => send(lease.ticket,{op:"close"}).then(() => resolve(),reject);
+      if (lease.busy) lease.finishClose = finish;
+      else finish();
+    });
     this.emit("close");
     return this.#closePromise;
   }
 }
 
 export function discardFile(ticket: FileTicket): void {
-  void send(ticket, "close", 0, null).catch(() => undefined);
+  void send(ticket,{op:"close"}).catch(() => undefined);
 }
 
 export function adoptFile(ticket: FileTicket): FileHandle {
-  return new FileHandle(ticket);
+  return new FileHandle(transferred,ticket);
 }
 
 export function createReadStream(_path: unknown, options: CreateReadStreamOptions={}): Readable {
@@ -207,7 +231,7 @@ export function createReadStream(_path: unknown, options: CreateReadStreamOption
     },
     destroy(error: Error | null, callback: (error: Error | null) => void) {
       const finish = () => {
-        lease.busy--;
+        lease.streams--;
         if (options.autoClose === false) {
           callback(error);
           return;
@@ -220,6 +244,6 @@ export function createReadStream(_path: unknown, options: CreateReadStreamOption
       void Promise.resolve(inFlight).then(finish, finish);
     },
   });
-  lease.busy++;
+  lease.streams++;
   return stream;
 }

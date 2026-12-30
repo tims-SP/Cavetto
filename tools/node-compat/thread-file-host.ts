@@ -52,9 +52,26 @@ export class FileHub {
         await handle.close();
         return send({});
       }
-      const {length,position}=frame;
-      if(frame.op!=="read" || !Number.isSafeInteger(length) || length<0 || length>fileChunk ||
-        (position!==null && (!Number.isSafeInteger(position) || position<0))) return send({error:"EINVAL"});
+      if(frame.op==="sync" || frame.op==="datasync") {
+        if(frame.op==="sync") await handle.sync();
+        else await handle.datasync();
+        return send({});
+      }
+      if(frame.op!=="read" && frame.op!=="write") return send({error:"EINVAL"});
+      const {position}=frame;
+      if(position!==null && (!Number.isSafeInteger(position) || position<0)) return send({error:"EINVAL"});
+      if(frame.op==="write") {
+        // Bound the encoded frame before decoding. Buffer.from alone accepts
+        // truncated or malformed base64 and could silently change file bytes.
+        const {data}=frame;
+        if(typeof data!=="string" || data.length>fileChunk/3*4) return send({error:"EINVAL"});
+        const bytes=Buffer.from(data,"base64");
+        if(bytes.toString("base64")!==data) return send({error:"EINVAL"});
+        const {bytesWritten}=await handle.write(bytes,0,bytes.length,position);
+        return send({bytesWritten});
+      }
+      const {length}=frame;
+      if(!Number.isSafeInteger(length) || length<0 || length>fileChunk) return send({error:"EINVAL"});
       const buffer=Buffer.alloc(length);
       const {bytesRead}=await handle.read(buffer,0,length,position);
       send({data:buffer.subarray(0,bytesRead).toString("base64")});
