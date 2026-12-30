@@ -410,7 +410,7 @@ fn assert_element_clip(mut rt: Runtime<RuneView>, clicks: Arc<Clicks>, red_fill:
 
 #[test]
 fn clipped_container_press_survives_repaint_but_not_a_new_listener() {
-    for name in ["panel", "row", "column"] {
+    for name in ["panel", "row", "column", "button"] {
         let (mut rt, clicks) = build_named(name, json!([]));
         update_paint(
             &mut rt,

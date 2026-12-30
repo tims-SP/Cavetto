@@ -243,6 +243,34 @@ fn stationary_release_rechecks_a_rectangular_clip_after_resize() {
 }
 
 #[test]
+fn removing_a_mask_does_not_adopt_a_rejected_button_down() {
+    for secondary in [false, true] {
+        let (mut rt, sink) = runtime();
+        let (x, y) = rounded_menu(&mut rt);
+        let (left, top) = (x - 49., y - 15.);
+        if secondary {
+            rt.secondary_down(left, top);
+        } else {
+            rt.pointer_down(left, top);
+        }
+        rt.frame(0.);
+        change(&mut rt, &[json!(["attr", 4, "clip", false])]);
+        if secondary {
+            rt.secondary_up(left, top);
+        } else {
+            rt.pointer_up(left, top);
+        }
+        rt.frame(0.);
+        assert!(sink.0.lock().is_empty());
+
+        rt.pointer_down(left, top);
+        rt.pointer_up(left, top);
+        rt.frame(0.);
+        assert_eq!(sink.0.lock()[0].event_type, "click");
+    }
+}
+
+#[test]
 fn context_pointer_respects_a_translated_rounded_clip_but_keyboard_keeps_its_anchor() {
     let (mut rt, sink) = runtime();
     let (x, y) = rounded_menu(&mut rt);

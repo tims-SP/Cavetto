@@ -153,13 +153,6 @@ fn inside_rect([x, y]: [f32; 2], [left, top, w, h]: [f32; 4]) -> bool {
     (left..left + w).contains(&x) && (top..top + h).contains(&y)
 }
 
-pub(crate) fn rounded_clips(
-    view: &RuneView,
-    id: u64,
-) -> impl Iterator<Item = (u64, [f32; 4])> + '_ {
-    clip_masks(view, id).map(|(id, corners, _)| (id, corners))
-}
-
 fn clip_masks(
     view: &RuneView,
     id: u64,

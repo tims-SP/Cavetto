@@ -14,9 +14,7 @@ mod custom_paint;
 mod message_scroll_tests;
 mod rounded_clip;
 use rounded_clip::ClipPlacement;
-pub(super) use rounded_clip::{
-    check_rounded_clips, clip_placement, if_inside_rounded_clips, rounded_clips,
-};
+pub(super) use rounded_clip::{check_rounded_clips, clip_placement, if_inside_rounded_clips};
 
 // Motion and layout must agree about anonymous fragments. A joined run
 // has a single Rune element, owned by its parent.
@@ -718,8 +716,8 @@ fn pointer(view: &RuneView, node: &SceneNode, mut el: El, kind: NodeCategory) ->
         "click"
     };
     let primary = view.scene.has_listener(id, action);
-    let masked = input::masked_command(view, id, kind);
-    if masked {
+    let tracked = input::tracks_press(view, id, kind);
+    if tracked {
         let secondary = kind == NodeCategory::Button && view.scene.has_listener(id, "contextmenu");
         el = input::clipped_press(view, id, el, primary, secondary);
     }
@@ -747,7 +745,7 @@ fn pointer(view: &RuneView, node: &SceneNode, mut el: El, kind: NodeCategory) ->
                 }
                 // Rune owns a single capture. A late release from the
                 // previous pointer must not consume its replacement.
-                if masked {
+                if tracked {
                     let starts = &mut s.inputs.primary_starts;
                     if starts.get(&id) != Some(&(p.pointer_kind(), p.pointer_id())) {
                         return;

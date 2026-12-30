@@ -120,10 +120,10 @@ pub(crate) fn track_focus_return(view: &RuneView, node: &SceneNode, mut el: El) 
     };
     let wrapper =
         props.restore_focus == Some(true) && mounted(&view.scene, id) && node.children.len() == 1;
-    let masked = wrapper && super::masked_command(view, id, category(node));
+    let tracked = wrapper && super::tracks_press(view, id, category(node));
     let button = wrapper.then(|| return_button(&view.scene, node)).flatten();
-    let shared = masked && shares_observer(node) && button.is_some();
-    if wrapper && (!masked || shared) {
+    let shared = tracked && shares_observer(node) && button.is_some();
+    if wrapper && (!tracked || shared) {
         if let Some(id) = button {
             // A clickable wrapper shares the passive observer in clipped_press.
             if !shared {

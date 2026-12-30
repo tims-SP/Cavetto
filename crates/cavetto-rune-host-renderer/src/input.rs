@@ -453,11 +453,11 @@ fn navigation_link(view: &RuneView, id: u64, el: El) -> El {
     })
 }
 
-pub(super) fn masked_command(view: &RuneView, id: u64, kind: NodeCategory) -> bool {
+// A mask can vanish during a held gesture. Keep the down observer on
+// the command, so a newly exposed part cannot adopt a rejected press.
+pub(super) fn tracks_press(view: &RuneView, id: u64, kind: NodeCategory) -> bool {
     let extra = match kind {
         NodeCategory::Button => "contextmenu",
-        // A mask can be removed before release. A rejected down must
-        // never become a click on the newly exposed part of the target.
         NodeCategory::CustomPaint
         | NodeCategory::Image
         | NodeCategory::Text
@@ -469,13 +469,11 @@ pub(super) fn masked_command(view: &RuneView, id: u64, kind: NodeCategory) -> bo
         NodeCategory::Checkbox | NodeCategory::Switch => "change",
         _ => return false,
     };
-    (view.scene.has_listener(id, "click") || view.scene.has_listener(id, extra))
-        && crate::renderer::rounded_clips(view, id).next().is_some()
+    view.scene.has_listener(id, "click") || view.scene.has_listener(id, extra)
 }
 
 // Rune captures a rectangular target and passes the release point to
 // on_press. Check the down point in its own frame without taking capture.
-// Keep the observer on containers and content even between animated clips.
 pub(super) fn clipped_press(
     view: &RuneView,
     id: u64,
@@ -550,7 +548,6 @@ fn context_action(view: &RuneView, node: &SceneNode, el: El) -> El {
     }
     let generation = view.generation;
     let scene = view.scene.clone();
-    let masked = crate::renderer::rounded_clips(view, id).next().is_some();
     el.on_secondary_press_local(move |view: &mut RuneView, p, tx| {
         if view.generation != generation || !view.scene.same_snapshot(&scene) {
             return;
@@ -564,19 +561,17 @@ fn context_action(view: &RuneView, node: &SceneNode, el: El) -> El {
             open(view, point);
             return;
         }
-        if masked {
-            let pointer = (p.pointer_kind(), p.pointer_id());
-            // Rune turns a touch hold into down and up at the same origin.
-            // Retire only the matching tap, never a replacement capture.
-            if p.touch() && view.inputs.primary_starts.get(&id) == Some(&pointer) {
-                view.inputs.primary_starts.remove(&id);
-            }
-            let starts = &mut view.inputs.secondary_starts;
-            if starts.get(&id) == Some(&pointer) {
-                starts.remove(&id);
-            } else if !p.touch() {
-                return;
-            }
+        let pointer = (p.pointer_kind(), p.pointer_id());
+        // Rune turns a touch hold into down and up at the same origin.
+        // Retire only the matching tap, never a replacement capture.
+        if p.touch() && view.inputs.primary_starts.get(&id) == Some(&pointer) {
+            view.inputs.primary_starts.remove(&id);
+        }
+        let starts = &mut view.inputs.secondary_starts;
+        if starts.get(&id) == Some(&pointer) {
+            starts.remove(&id);
+        } else if !p.touch() {
+            return;
         }
         crate::renderer::if_inside_rounded_clips(view, id, point, tx, open);
     })
