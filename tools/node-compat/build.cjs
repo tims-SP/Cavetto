@@ -249,6 +249,10 @@ async function mainBanner(entries, factoryPlugin) {
 async function workerSource(entry, {plugins = [], define = {}, after = "", internalLoader = false} = {}) {
   // Bare and node:-prefixed requires, ESM imports and getBuiltinModule
   // must all observe the same per-realm exports. The loader stays separate.
+  /** @param {"http"|"http2"|"tls"} id @param {string} source */
+  function localAlias(id,source) {
+    return 'require("./local-builtin.cjs")('+JSON.stringify(id)+','+JSON.stringify(webExports[id])+','+source+')';
+  }
   /** @type {Record<string,string>} */
   const aliases = internalLoader ? {} : {
     assert: 'require("./assert-install.cjs")',
@@ -261,6 +265,9 @@ async function workerSource(entry, {plugins = [], define = {}, after = "", inter
     diagnostics_channel: 'require("./diagnostics.ts")',
     querystring: 'require("./querystring.cjs")',
     url: 'require("./url-install.cjs")',
+    http: localAlias("http",'require("./http-headers.ts")'),
+    http2: localAlias("http2",'require("./http2-settings.ts")'),
+    tls: localAlias("tls",'{...require("./tls-identity.ts"), ...require("./alpn.ts")}'),
     readline: 'require("./readline.ts")',
     "readline/promises": 'require("./readline.ts").promises',
     "stream/web": 'require("./web-stream-install.cjs").web',
@@ -322,6 +329,10 @@ async function workerSource(entry, {plugins = [], define = {}, after = "", inter
       require("./path-install.cjs");
       require("./web-stream-install.cjs");
       globalThis.URLPattern=require("url").URLPattern;
+      // Project the local allowlists before user code can modify builtins.
+      require("http");
+      require("http2");
+      require("tls");
       require("./stream-install.cjs");
       Object.assign(util,{TextEncoder,TextDecoder},require("./parse-args.cjs"));
       require("./assert-install.cjs");

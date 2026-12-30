@@ -136,12 +136,9 @@ if (__CAVETTO_WEB__) {
     http2: require("./http2-settings.ts"),
     tls: {...require("./tls-identity.ts"), ...require("./alpn.ts")},
   };
+  const localBuiltin = require("./local-builtin.cjs");
   for (const [id, keys] of Object.entries(__CAVETTO_WEB_EXPORTS__)) {
-    const source = local[id];
-    modules[id] = Object.fromEntries(keys.map(key => {
-      if (!Object.hasOwn(source,key)) throw new Error("Missing Web builtin export " + id + "." + key);
-      return [key,source[key]];
-    }));
+    modules[id] = localBuiltin(id,keys,local[id]);
   }
   const {MessageChannel,MessagePort,BroadcastChannel,locks}=modules.worker_threads;
   Object.defineProperty(globalThis,"navigator",{value:{locks},configurable:true});
