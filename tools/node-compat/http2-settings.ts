@@ -120,8 +120,22 @@ function canceled() {
   return Object.assign(new Error("HTTP/2 settings canceled"), {code:"ERR_HTTP2_SETTINGS_CANCEL"});
 }
 
+export type SessionLimits = {maxOutstandingPings?:number; maxOutstandingSettings?:number};
+
+export function sessionLimits(options:SessionLimits): Required<SessionLimits> {
+  // Normalize as in Node’s Uint32 option buffer. Applications may only lower the host limits.
+  const pings = options.maxOutstandingPings;
+  const settings = options.maxOutstandingSettings;
+  return {
+    maxOutstandingPings: typeof pings === "number" ? Math.min(10, pings >>> 0) : 10,
+    maxOutstandingSettings: typeof settings === "number" ?
+      Math.max(1, Math.min(10, Math.max(1, settings) >>> 0)) : 10,
+  };
+}
+
 export class SessionControl {
   readonly pings:SessionPings;
+  readonly #maxOutstandingSettings:number;
   // Keep authoritative values apart from the mutable snapshots handed out
   // to listeners. A user edit must never affect the next outbound frame.
   #local = getDefaultSettings();
@@ -133,8 +147,10 @@ export class SessionControl {
   #active: Pending | undefined;
   #queued: Pending[] = [];
 
-  constructor(private readonly owner:Owner, private readonly send:Send) {
-    this.pings = new SessionPings(owner, () => send("ping", true));
+  constructor(private readonly owner:Owner, private readonly send:Send, options:SessionLimits = {}) {
+    const limits = sessionLimits(options);
+    this.#maxOutstandingSettings = limits.maxOutstandingSettings;
+    this.pings = new SessionPings(owner, () => send("ping", true), limits.maxOutstandingPings);
   }
 
   get pushEnabled() { return this.#remote.enablePush; }
@@ -186,7 +202,7 @@ export class SessionControl {
     if (wire.length > 6 || (key !== 4 && !(key === 8 && this.owner.type === 0 && value === 1))) {
       throw Object.assign(new Error("Unsupported live HTTP/2 settings change"), {code:"ENOTSUP"});
     }
-    if (this.#queued.length + Number(!!this.#active) >= 10) {
+    if (this.#queued.length + Number(!!this.#active) + Number(this.#initial) >= this.#maxOutstandingSettings) {
       throw Object.assign(new Error("Too many pending settings"), {code:"ERR_HTTP2_MAX_PENDING_SETTINGS_ACK"});
     }
     this.#queued.push({key:key === 8 ? "enableConnectProtocol" : "initialWindowSize",

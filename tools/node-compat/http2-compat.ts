@@ -3,7 +3,7 @@
 // even when several requests share the same underlying TCP connection.
 import {Duplex, Readable, Stream} from "node:stream";
 import {channel} from "./diagnostics.ts";
-import {SessionControl, type Settings, type SettingsCallback, type SessionUpdate} from "./http2-settings.ts";
+import {SessionControl, sessionLimits, type SessionLimits, type Settings, type SettingsCallback, type SessionUpdate} from "./http2-settings.ts";
 import type {PingCallback} from "./http2-ping.ts";
 import {trackStream} from "./http2-diagnostics.ts";
 import type {Socket} from "node:net";
@@ -80,14 +80,16 @@ function field(name:string, value:Value) {
   return name.trim().toLowerCase();
 }
 
+const serverLimits = new WeakMap<Server, Required<SessionLimits>>();
+export function setServerLimits(server:Server, options:SessionLimits) {
+  serverLimits.set(server, sessionLimits(options));
+}
+
 const peerPush = Symbol("peerPush");
 class ServerSession extends Stream {
   [kTimeout]:ReturnType<typeof setTimeout>|undefined;
   readonly type=0;
-  #control = new SessionControl(this, (name, value) => {
-    rpc("h2_update", this.connection, this.supplied ? "supplied" : "server", name, value);
-    this[kTimeout]?.refresh();
-  });
+  #control:SessionControl;
   ping(payload:ArrayBufferView|PingCallback|undefined, callback?:PingCallback) {
     return this.#control.pings.ping(payload, callback);
   }
@@ -104,7 +106,13 @@ class ServerSession extends Stream {
   destroyed=false;
   get encrypted() { return !!(this.socket as Socket & {encrypted?:boolean}).encrypted; }
   get alpnProtocol() { return this.encrypted ? "h2" : "h2c"; }
-  constructor(readonly socket:Socket,readonly connection:number,readonly supplied=false) { super(); }
+  constructor(readonly socket:Socket,readonly connection:number,readonly supplied=false, limits?:SessionLimits) {
+    super();
+    this.#control = new SessionControl(this, (name, value) => {
+      rpc("h2_update", this.connection, this.supplied ? "supplied" : "server", name, value);
+      this[kTimeout]?.refresh();
+    }, limits);
+  }
   close(callback?:()=>void) {
     if(this.closed || this.destroyed) return;
     if(callback) this.once("close",callback);
@@ -141,7 +149,7 @@ export function sessionFor(server:Server,connection:number,socket:Socket,announc
   if(!active) { active=new Map(); sessions.set(server,active); }
   let session=active.get(connection);
   if(!session) {
-    session=new ServerSession(socket,connection,!announce);
+    session=new ServerSession(socket,connection,!announce,serverLimits.get(server));
     active.set(connection,session);
     if(announce) server.emit("session",session);
   }

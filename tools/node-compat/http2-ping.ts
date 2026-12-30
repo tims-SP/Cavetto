@@ -16,7 +16,8 @@ export class SessionPings {
   #active: PingCallback | undefined;
   #start = 0;
 
-  constructor(private readonly owner:Owner, private readonly send:()=>void) {}
+  constructor(private readonly owner:Owner, private readonly send:()=>void,
+    private readonly maxOutstandingPings:number = 10) {}
 
   ping(payload:ArrayBufferView|PingCallback|undefined, callback?:PingCallback): boolean|undefined {
     if (this.owner.destroyed) throw Object.assign(new Error("The session has been destroyed"),
@@ -40,7 +41,7 @@ export class SessionPings {
     if (payload != null) {
       throw Object.assign(new Error("The HTTP/2 codec selects the ping payload"), {code:"ENOTSUP"});
     }
-    if (this.#queued.length + Number(!!this.#active) >= 10) {
+    if (this.#queued.length + Number(!!this.#active) >= this.maxOutstandingPings) {
       process.nextTick(callback, canceled());
       return false;
     }

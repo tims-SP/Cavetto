@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 // Rust h2 owns framing, flow control and connection state. Delivery to JS is bounded.
 export {sensitiveHeaders, getDefaultSettings, getPackedSettings, getUnpackedSettings} from "./http2-settings.ts";
-import {packSessionSettings, SessionControl, type Settings, type SettingsCallback, type SessionUpdate} from "./http2-settings.ts";
+import {packSessionSettings, SessionControl, type SessionLimits, type Settings, type SettingsCallback, type SessionUpdate} from "./http2-settings.ts";
 import {promisify} from "node:util";
 import {channel} from "./diagnostics.ts";
 import {received} from "./argument-errors.ts";
@@ -16,7 +16,7 @@ import {Duplex} from "node:stream";
 import {bindDuplex, type Transport} from "./http2-duplex.ts";
 import {rpc, sockets, servers} from "./bridge.cjs";
 import {Server,validateHeaderName,validateHeaderValue} from "node:http";
-import {dispatch, priority, validateStreamClose, disconnected, sessionFor, receiveControl, Http2ServerRequest, Http2ServerResponse} from "./http2-compat.ts";
+import {dispatch, priority, validateStreamClose, disconnected, sessionFor, setServerLimits, receiveControl, Http2ServerRequest, Http2ServerResponse} from "./http2-compat.ts";
 export {Http2ServerRequest, Http2ServerResponse};
 import {isIP} from "./net.cjs";
 import {promises as dns} from "./dns.cjs";
@@ -24,7 +24,7 @@ import {promises as dns} from "./dns.cjs";
 import {authority,expectsContinue,rawFields,wireOrder,validateFields,ordinaryPairs,markPairs,receivedFields,requestFields,pseudoValue,type Fields as Headers,type SentFields,type Pair,type Input} from "./http2-headers.ts";
 type Result = {sensitive?:string[]} & ({headers: Headers; raw:string[];order:string[];endStream: boolean} |
   {error: string; code?:string; rstCode?:number} | {information:Headers} | {data:string} | {trailers:Headers|null;pendingUpload?:boolean});
-type Options = {settings?:Settings; strictSingleValueFields?:boolean; createConnection?:(origin:URL,options:Options)=>Transport; rejectUnauthorized?: boolean; servername?: string; key?: unknown; cert?: unknown};
+type Options = SessionLimits & {settings?:Settings; strictSingleValueFields?:boolean; createConnection?:(origin:URL,options:Options)=>Transport; rejectUnauthorized?: boolean; servername?: string; key?: unknown; cert?: unknown};
 export const constants = Object.freeze(require("./linux-constants.json").http2 as typeof import("node:http2").constants);
 
 function failure(code: string) { return Object.assign(new Error(code), {code}); }
@@ -188,10 +188,7 @@ class ClientSession extends EventEmitter {
   readonly type=1;
   [kTimeout]:ReturnType<typeof setTimeout>|undefined;
   setTimeout(ms:number,callback?:()=>void) { return setIdleTimeout(this,ms,callback); }
-  #control = new SessionControl(this, (name, value) => {
-    rpc("h2_update", this.#id, "client", name, value);
-    this[kTimeout]?.refresh();
-  });
+  #control:SessionControl;
   ping(payload:ArrayBufferView|PingCallback|undefined, callback?:PingCallback) {
     return this.#control.pings.ping(payload, callback);
   }
@@ -213,6 +210,10 @@ class ClientSession extends EventEmitter {
   readonly strict:boolean;
   constructor(readonly origin: URL, options: Options) {
     super();
+    this.#control = new SessionControl(this, (name, value) => {
+      rpc("h2_update", this.#id, "client", name, value);
+      this[kTimeout]?.refresh();
+    }, options);
     this.strict=options.strictSingleValueFields!==false;
     if (options.createConnection) {
       if(rpc("h2_origin", "", null, true)) throw failure("EACCES");
@@ -478,6 +479,7 @@ function server(tls: boolean, options: Options | Handler = {}, listener?: Handle
       if (!session.destroyed) session.emit("connect",session,socket);
     },
   });
+  setServerLimits(instance,options);
   if (!tls) Object.assign(instance,{_acceptDuplex:(socket:Transport)=>acceptDuplex(instance,socket)});
   if (listener) instance.on("request", listener);
   return instance;
@@ -490,8 +492,10 @@ export function createSecureServer(options?: Options | Handler, listener?: Handl
 }
 
 export function performServerHandshake(socket:Transport, options:Options={}) {
-  const {settings, strictSingleValueFields} = options;
+  const {settings, strictSingleValueFields, maxOutstandingPings, maxOutstandingSettings} = options;
   const sessionOptions: Options = {};
+  if (maxOutstandingPings !== undefined) sessionOptions.maxOutstandingPings = maxOutstandingPings;
+  if (maxOutstandingSettings !== undefined) sessionOptions.maxOutstandingSettings = maxOutstandingSettings;
   if (settings !== undefined) sessionOptions.settings = settings;
   if (strictSingleValueFields !== undefined) sessionOptions.strictSingleValueFields = strictSingleValueFields;
   return acceptDuplex(server(!!socket.encrypted, sessionOptions),socket);
