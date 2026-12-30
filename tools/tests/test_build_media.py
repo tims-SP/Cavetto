@@ -294,6 +294,9 @@ class TestMediaTargets(unittest.TestCase):
         self.assertEqual(Path(wasm.compiler), base.resolve() / "bin/wasm32-wasip1-clang")
         self.assertIn("--disable-asm", wasm.flags)
         self.assertNotIn("--enable-pthreads", wasm.flags)
+        self.assertEqual(wasm.key()["source_path"], ".")
+        previous = m.Target(wasm.triple, wasm.compiler, wasm.flags)
+        self.assertNotEqual(m.destination(base, wasm), m.destination(base, previous))
 
     @mock.patch.dict(os.environ, {}, clear=True)
     def test_apple_simulator_device_and_desktop_are_distinct(self):
