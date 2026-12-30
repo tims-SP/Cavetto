@@ -17,16 +17,38 @@ impl Scene {
             && self.same_binding(other, id)
     }
 
+    // Mount identity extends through the outer slot even though input
+    // listeners only bubble within the field's own surface.
+    fn same_editor_path(&self, other: &Self, id: u64) -> bool {
+        let mut cursor = Some(id);
+        while let Some(node_id) = cursor {
+            let (Some(a), Some(b)) = (self.node(node_id), other.node(node_id)) else {
+                return false;
+            };
+            if a.parent != b.parent
+                || a.kind != b.kind
+                || a.name != b.name
+                || extract_public_id(&a.attrs) != extract_public_id(&b.attrs)
+                || self.same_surface(id, node_id) != other.same_surface(id, node_id)
+            {
+                return false;
+            }
+            if self.root_id() == Some(node_id) || other.root_id() == Some(node_id) {
+                return self.root_id() == other.root_id();
+            }
+            cursor = a.parent;
+        }
+        false
+    }
+
     /// The same mounted editor, including local-only text fields. This is an
     /// identity check for retaining drafts and undo, never a dispatch permit.
     pub fn same_editor_mount(&self, other: &Self, id: u64) -> bool {
         self.same_binding(other, id)
+            && self.same_editor_path(other, id)
             && self.node(id).zip(other.node(id)).is_some_and(|(a, b)| {
                 a.is_text_field()
                     && b.is_text_field()
-                    && a.name == b.name
-                    && a.parent == b.parent
-                    && extract_public_id(&a.attrs) == extract_public_id(&b.attrs)
                     && a.listeners.get("input") == b.listeners.get("input")
             })
     }
@@ -199,6 +221,7 @@ impl Scene {
             || first.phase != EventPhase::Target
             || !writable(origin)
             || !writable(self)
+            || !self.same_editor_path(origin, id)
         {
             return false;
         }
@@ -212,12 +235,7 @@ impl Scene {
                 return false;
             };
             let public = extract_public_id(&now.attrs);
-            if before.parent != now.parent
-                || before.kind != now.kind
-                || before.name != now.name
-                || extract_public_id(&before.attrs) != public
-                || before.listeners.get("input") != now.listeners.get("input")
-            {
+            if before.listeners.get("input") != now.listeners.get("input") {
                 return false;
             }
             if now.listeners.get("input").is_some_and(|r| r.enabled) {
