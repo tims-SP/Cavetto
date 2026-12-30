@@ -66,7 +66,7 @@ function transmit(kind:"post"|"service",text:string) {
 Object.setPrototypeOf(process,EventEmitter.prototype);
 installFinalization(process);
 process.exit=exit;
-connect(threadId,frame=>transmit("service",encodeMessage(frame)));
+connect(threadId,frame=>transmit("service",encodeMessage(frame)),timers?.markInternal);
 setupNet(frame=>transmit("service",encodeMessage(frame)));
 setupFiles(frame=>transmit("service",encodeMessage(frame)));
 host.__cavettoThreadService = frame => {

@@ -19,7 +19,9 @@ let threadId=0;
 let send:(req:Request)=>void;
 let next=1;
 const waiting=new Map<number,(status:Status)=>void>();
-export function connect(id:number,route:typeof send) {
+let markInternal: ((handle:unknown)=>void)|undefined;
+export function connect(id:number,route:typeof send,markTimer?: (handle:unknown)=>void) {
+  markInternal=markTimer;
   threadId=id;
   send=route;
   connectLocks(route);
@@ -79,16 +81,20 @@ export async function postMessageToThread(to:number,value?:unknown,transfer:read
         // Never let its overflow fallback turn a long wait into one ms.
         const limit = timeout;
         const start = uptime();
+        function arm(ms:number) {
+          timer = schedule(check, Math.min(0x7fffffff, Math.ceil(ms)));
+          markInternal?.(timer);
+        }
         const check = () => {
           const remaining = limit - (uptime() - start) * 1000;
           if (remaining > 0) {
-            timer = schedule(check, Math.min(0x7fffffff, Math.ceil(remaining)));
+            arm(remaining);
             return;
           }
           reject(error("TIMEOUT"));
           send({kind:"cancel",id});
         };
-        timer = schedule(check, Math.min(0x7fffffff, Math.ceil(limit)));
+        arm(limit);
       }
       send({kind:"send",id,to,text});
     });

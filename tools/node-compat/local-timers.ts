@@ -67,6 +67,11 @@ export function createLocalTimers(elapsed: () => number) {
   }
 
   const handles = createTimers(control, () => ++serial, true);
+  // Provider deadlines still drive wakeups and liveness. They do not
+  // represent an application-created Timeout in getActiveResourcesInfo().
+  function markInternal(handle: unknown) {
+    if (typeof handle === "object" && handle !== null) internal.add(handle);
+  }
   function activeResources() {
     return handles.activeTimers(internal);
   }
@@ -97,6 +102,6 @@ export function createLocalTimers(elapsed: () => number) {
     return true;
   }
 
-  return {timer: handles.timer, clear: handles.clear, activeResources,
+  return {timer: handles.timer, clear: handles.clear, activeResources, markInternal,
     hasRef: () => references > 0, delay, fire};
 }

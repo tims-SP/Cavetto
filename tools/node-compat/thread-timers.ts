@@ -10,7 +10,7 @@ delete host.__cavettoThreadClock;
 if (typeof clock !== "function") throw new Error("Missing worker timer clock");
 const elapsed = clock;
 const local = createLocalTimers(elapsed);
-export const {timer, clear, hasRef, delay} = local;
+export const {timer, clear, hasRef, delay, markInternal} = local;
 export function runOne() {
   local.fire(true);
 }
