@@ -417,6 +417,53 @@ fn worker_stack_size(data: &str) -> Result<Option<usize>> {
     Ok(Some(requested.max(2 << 20)))
 }
 
+fn timer_delay(value: &Value, observed: Instant) -> Result<Option<Duration>> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    let ms = value
+        .as_f64()
+        .filter(|n| (0.0..=i32::MAX as f64).contains(n))
+        .context("invalid worker timer delay")?;
+    // Account for decoding and forwarding any already-produced output.
+    let delay = Duration::from_millis(ms.ceil() as u64);
+    Ok(Some(delay.saturating_sub(observed.elapsed())))
+}
+
+fn next_input(
+    incoming: &Receiver<Inbox>,
+    delay: Option<Duration>,
+    last_timer: &mut bool,
+) -> Option<Input> {
+    // A busy inbox must not starve an overdue timer. After firing one,
+    // give queued messages first refusal, even for chained immediates.
+    let message = match delay {
+        None => Some(incoming.recv().ok()?),
+        Some(wait) if wait.is_zero() && !*last_timer => None,
+        Some(wait) => match incoming.recv_timeout(wait) {
+            Ok(message) => Some(message),
+            Err(mpsc::RecvTimeoutError::Timeout) => None,
+            Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+        },
+    };
+    *last_timer = message.is_none();
+    Some(match message {
+        None => Input::Call {
+            name: c"__cavettoThreadTimer",
+            argument: "null".into(),
+        },
+        Some(Inbox::Packet(packet)) => Input::WorkerMessage(packet),
+        Some(Inbox::Message(argument)) => Input::Call {
+            name: c"__cavettoThreadReceive",
+            argument,
+        },
+        Some(Inbox::Service(argument)) => Input::Call {
+            name: c"__cavettoThreadService",
+            argument,
+        },
+    })
+}
+
 fn run_child(
     init: Init,
     engine: JSEngineHandle,
@@ -429,6 +476,7 @@ fn run_child(
 ) -> Result<u8> {
     #[cfg(target_os = "linux")]
     let wait = init.wait.clone();
+    let timers = init.timer_origin.is_some();
     let (worker, startup) = Worker::node_child(init, engine, source, Duration::from_secs(1))
         .map_err(anyhow::Error::msg)?;
     let send = |value| {
@@ -474,10 +522,17 @@ fn run_child(
         argument: data,
     });
     let mut checkpoint = None;
+    let mut exiting = false;
+    let mut last_timer = false;
     while !stopped.load(Ordering::Acquire) {
         if let Some(input) = pending.take() {
+            // One timer callback per ordinary worker turn. Its Promise jobs
+            // drain before the owner takes the next idle/deadline snapshot.
             if let Turn::Exited(code) = call(input)? {
                 return Ok(code);
+            }
+            if stopped.load(Ordering::Acquire) {
+                break;
             }
         }
         let result = match call(Input::Call {
@@ -487,6 +542,7 @@ fn run_child(
             Turn::Returned(result) => result,
             Turn::Exited(code) => return Ok(code),
         };
+        let observed = Instant::now();
         if result.len() > 1 << 20 {
             bail!("worker output exceeds budget");
         }
@@ -511,21 +567,21 @@ fn run_child(
                 (Some("beforeExit"), Some("exit")) => Some("exit"),
                 _ => bail!("unexpected worker exit checkpoint"),
             };
+            exiting |= checkpoint == Some("exit");
             continue;
         }
         checkpoint = None;
-        let Ok(message) = incoming.recv() else { break };
-        pending = Some(match message {
-            Inbox::Packet(packet) => Input::WorkerMessage(packet),
-            Inbox::Message(argument) => Input::Call {
-                name: c"__cavettoThreadReceive",
-                argument,
-            },
-            Inbox::Service(argument) => Input::Call {
-                name: c"__cavettoThreadService",
-                argument,
-            },
-        });
+        // Legacy bundles and loaders continue blocking solely on the inbox.
+        // After exit, only outstanding service acknowledgements can be needed.
+        let delay = if timers && !exiting {
+            timer_delay(&batch["timerDelayMs"], observed)?
+        } else {
+            None
+        };
+        let Some(input) = next_input(&incoming, delay, &mut last_timer) else {
+            break;
+        };
+        pending = Some(input);
     }
     Ok(0)
 }

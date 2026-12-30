@@ -1181,6 +1181,12 @@ pub(super) fn run(
             }
             Input::Call { name, argument } => {
                 call(cx, global, name, &argument, result.handle_mut()).and_then(|_| {
+                    #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+                    if name == c"__cavettoThreadTimer" {
+                        // A timer has no return protocol. Never invoke guest
+                        // conversion hooks on the callback's return value.
+                        return Ok(String::new());
+                    }
                     // Resume a suspended Node timer batch only after the previous
                     // callback returned and released all native borrows.
                     #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
