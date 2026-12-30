@@ -621,6 +621,29 @@ impl App {
                     self.record_publish_error(error);
                 }
             }
+            JsCmd::RangeObservation { generation, origin, events, on_stale } => {
+                if generation != self.generation {
+                    self.shared.0.lock().stale_dispatches += 1;
+                    return;
+                }
+                let Ok(scene) = self.scene() else {
+                    self.shared.0.lock().stale_dispatches += 1;
+                    return;
+                };
+                if !scene.same_snapshot(&origin) {
+                    self.shared.0.lock().stale_dispatches += 1;
+                    on_stale();
+                    return;
+                }
+                self.handle(JsCmd::DispatchEvents {
+                    #[cfg(feature = "devtools")]
+                    recording: None,
+                    generation,
+                    events,
+                    reply: None,
+                    native: false,
+                });
+            }
             JsCmd::NativeEdit { generation, origin, mut events } => {
                 if generation != self.generation
                     || !self.scene().is_ok_and(|scene| scene.accept_native_input(&origin, &mut events))

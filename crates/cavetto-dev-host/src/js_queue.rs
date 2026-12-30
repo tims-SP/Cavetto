@@ -18,6 +18,9 @@ const REQUEST_LIMIT: usize = 256;
 #[derive(Default)]
 struct State {
     pending: VecDeque<(Instant, JsCmd)>,
+    // At most one weak registration per view. A queued command never
+    // retains a window or calls its event loop while holding the queue lock.
+    capacity_wakers: Vec<std::sync::Weak<dyn Fn() + Send + Sync>>,
     closed: bool,
     #[cfg(any(target_os = "android", test))]
     android_retired: bool,
@@ -167,6 +170,14 @@ impl JsQueue {
     }
 
     pub fn send(&self, command: JsCmd) -> Result<(), String> {
+        self.send_range(command, None)
+    }
+
+    pub(super) fn send_range(
+        &self,
+        command: JsCmd,
+        on_capacity: Option<&std::sync::Arc<dyn Fn() + Send + Sync>>,
+    ) -> Result<(), String> {
         let mut state = self.state.lock();
         let native = native_input(&command);
         let rejection = if state.closed {
@@ -177,6 +188,13 @@ impl JsQueue {
             // able to clear the dashboard even after control admission stops.
             && !matches!(&command, JsCmd::ControlAttached(false))
         {
+            if let Some(callback) = on_capacity {
+                let waker = Arc::downgrade(callback);
+                state.capacity_wakers.retain(|entry| entry.strong_count() != 0);
+                if !state.capacity_wakers.iter().any(|entry| entry.ptr_eq(&waker)) {
+                    state.capacity_wakers.push(waker);
+                }
+            }
             Some("JS_QUEUE_OVERLOADED: command not admitted to the JS owner")
         } else {
             None
@@ -306,6 +324,17 @@ impl Commands {
                 state.native_pending -= usize::from(native_input(&command));
                 state.last_wait_us = queued.elapsed().as_micros() as u64;
                 state.max_wait_us = state.max_wait_us.max(state.last_wait_us);
+                if !state.closed && state.pending.len() < REQUEST_LIMIT
+                    && !state.capacity_wakers.is_empty()
+                {
+                    let wakers = std::mem::take(&mut state.capacity_wakers);
+                    drop(state);
+                    for waker in wakers {
+                        if let Some(callback) = waker.upgrade() {
+                            callback();
+                        }
+                    }
+                }
                 Ok(command)
             }
         }

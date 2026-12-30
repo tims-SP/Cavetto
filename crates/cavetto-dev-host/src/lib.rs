@@ -61,6 +61,23 @@ impl UiEventSink for JsQueue {
             && self.send(JsCmd::WindowFind { generation, origin: origin.clone() }).is_ok()
     }
 
+    fn dispatch_range_change_with_retry(
+        &self,
+        generation: u64,
+        origin: &Scene,
+        events: Vec<HostEvent>,
+        on_stale: Box<dyn FnOnce() + Send + Sync>,
+        on_capacity: Option<&std::sync::Arc<dyn Fn() + Send + Sync>>,
+    ) -> Result<(), String> {
+        let command = JsCmd::RangeObservation {
+            generation,
+            origin: origin.clone(),
+            events,
+            on_stale,
+        };
+        self.send_range(command, on_capacity)
+    }
+
     fn dispatch_native_events(
         &self,
         generation: u64,
@@ -345,6 +362,13 @@ pub enum JsCmd {
     ControlAttached(bool),
     /// A desktop window command, never a HostEvent or a trusted activation.
     WindowFind { generation: u64, origin: Scene },
+    /// Layout observation with no native input or activation authority.
+    RangeObservation {
+        generation: u64,
+        origin: Scene,
+        events: Vec<HostEvent>,
+        on_stale: Box<dyn FnOnce() + Send + Sync>,
+    },
     /// Captured native input with its original Scene, never RPC or replay.
     NativeEdit {
         generation: u64,
