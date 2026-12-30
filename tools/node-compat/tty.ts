@@ -21,7 +21,7 @@ const ciDepths = [
 ] as const;
 let warnedColorConflict = false;
 function colorDepth(env:Env) {
-  const forced = forcedColorDepth(env.FORCE_COLOR);
+  const forced = env.FORCE_COLOR !== undefined ? (forcedColorDepth(env.FORCE_COLOR) ?? 1) : undefined;
   if (forced !== undefined) {
     if (forced > 1 && !warnedColorConflict) {
       const disabled = ["NODE_DISABLE_COLORS", "NO_COLOR"].filter(key => env[key] !== undefined && env[key] !== "");
@@ -34,8 +34,7 @@ function colorDepth(env:Env) {
   }
   if ((env.NODE_DISABLE_COLORS !== undefined && env.NODE_DISABLE_COLORS !== "") ||
       (env.NO_COLOR !== undefined && env.NO_COLOR !== "")) return 1;
-  const term = env.TERM ?? "";
-  if (term === "dumb") return 1;
+  if (env.TERM === "dumb") return 1;
   if (env.TMUX) return 24;
   if (Object.hasOwn(env, "TF_BUILD") && Object.hasOwn(env, "AGENT_NAME")) return 4;
   if (Object.hasOwn(env, "CI")) {
@@ -47,19 +46,24 @@ function colorDepth(env:Env) {
   if ("TEAMCITY_VERSION" in env) {
     return /^(?:9\.0*[1-9]\d*|\d{2,})\./.test(env.TEAMCITY_VERSION ?? "") ? 4 : 1;
   }
-  if (env.TERM_PROGRAM === "iTerm.app") {
-    const version = env.TERM_PROGRAM_VERSION;
-    return version && !/^[012]\./.test(version) ? 24 : 8;
+  switch (env.TERM_PROGRAM) {
+    case "iTerm.app":
+      return !env.TERM_PROGRAM_VERSION || /^[0-2]\./.test(env.TERM_PROGRAM_VERSION) ? 8 : 24;
+    case "HyperTerm":
+    case "MacTerm":
+      return 24;
+    case "Apple_Terminal":
+      return 8;
   }
-  if (env.TERM_PROGRAM === "Apple_Terminal") return 8;
-  if (env.TERM_PROGRAM === "HyperTerm" || env.TERM_PROGRAM === "MacTerm") return 24;
   if (env.COLORTERM === "truecolor" || env.COLORTERM === "24bit") return 24;
-  if (term.includes("truecolor")) return 24;
-  if (term.startsWith("xterm-256")) return 8;
-  const name = term.toLowerCase();
-  if (/^(?:mosh|rxvt-unicode-24bit|terminator|xterm-kitty)$/.test(name)) return 24;
-  if (/^(?:eterm|cons25|console|cygwin|dtterm|gnome|hurd|jfbterm|konsole|kterm|mlterm|putty|st)$/.test(name)) return 4;
-  if (/ansi|color|linux|direct|^(?:con\d*x\d|rxvt|screen|xterm|vt100|vt220)/.test(name)) return 4;
+  if (env.TERM) {
+    if (/truecolor/.test(env.TERM)) return 24;
+    if (/^xterm-256/.test(env.TERM)) return 8;
+    const name = String.prototype.toLowerCase.call(env.TERM);
+    if (/^(?:mosh|rxvt-unicode-24bit|terminator|xterm-kitty)$/.test(name)) return 24;
+    if (/^(?:eterm|cons25|console|cygwin|dtterm|gnome|hurd|jfbterm|konsole|kterm|mlterm|putty|st)$/.test(name)) return 4;
+    if (/ansi|color|linux|direct|^(?:con\d*x\d|rxvt|screen|xterm|vt100|vt220)/.test(name)) return 4;
+  }
   return env.COLORTERM ? 4 : 1;
 }
 
