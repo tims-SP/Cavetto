@@ -395,6 +395,10 @@ impl Desktop {
         rt: &mut Runtime,
     ) -> Result<(), String> {
         workspace.set_desktop_context(rt, self.context.clone())?;
+        #[cfg(target_os = "linux")]
+        if self.profile.is_some() {
+            workspace.configure_remote(rt, std::env::var("CAVETTO_FILES_WEBDAV_URL").ok().as_deref())?;
+        }
         workspace.set_resource_review_available(rt, self.has_review_control())
     }
 
@@ -471,6 +475,8 @@ impl Desktop {
                 .and_then(|()| self.refresh(workspace, rt, None)),
             DesktopRequest::Reader(request) => self.dispatch_feed_request(workspace, rt, request, user_click),
             DesktopRequest::Books(request) => workspace.apply_books_update_request(rt, request),
+            #[cfg(target_os = "linux")]
+            DesktopRequest::Remote(request) => workspace.apply_remote(rt, request),
             #[cfg(target_os = "android")]
             DesktopRequest::AndroidImagesCamera(request) => workspace.apply_android_images_camera_update(rt, request),
             DesktopRequest::ProviderAccess(request) => workspace.apply_desktop_provider_access(rt, request),

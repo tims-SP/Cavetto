@@ -962,6 +962,8 @@ impl Workspace {
     }
 
     fn cancel_transfer(&mut self, changed: Option<Link>) {
+        #[cfg(target_os = "linux")]
+        self.remote.cancel_pending_for(changed);
         if changed.is_none() || changed == Some(Link::Save) {
             // Invalidating a receipt cannot authorize a different task or
             // predecessor pair. A new picker clears these constraints.

@@ -28,6 +28,10 @@ pub use books_upgrade::BooksUpdateRequest;
 mod book_search_tests;
 mod providers;
 mod reading;
+#[cfg(target_os = "linux")]
+mod remote;
+#[cfg(target_os = "linux")]
+pub use remote::RemoteRequest;
 mod save;
 pub mod save_mounts;
 mod storage;
@@ -289,6 +293,16 @@ enum Action {
         change: provider_access::Change,
     },
     DismissProviderAccess {},
+    #[cfg(target_os = "linux")]
+    WebdavAccess { id: String },
+    #[cfg(target_os = "linux")]
+    RemoteConfirm { id: String },
+    #[cfg(target_os = "linux")]
+    RemoteDismiss { id: String },
+    #[cfg(target_os = "linux")]
+    SaveRemote { id: String },
+    #[cfg(target_os = "linux")]
+    CheckRemote { id: String },
     LaunchInstalled {
         id: String,
     },
@@ -826,6 +840,8 @@ pub struct Workspace {
     dashboard: workspace::Dashboard,
     access: provider_access::ProviderAccess,
     picker: Option<Picker>,
+    #[cfg(target_os = "linux")]
+    remote: remote::Remote,
     library: library::Library,
     active_task: Option<(TaskId, String)>,
     active_admission: Option<save::admission::Positions>,
@@ -1025,6 +1041,8 @@ impl Workspace {
                 article_edit: None,
                 board_focus: None,
                 picker: None,
+                #[cfg(target_os = "linux")]
+                remote: Default::default(),
                 library: library::Library::default(),
                 active_task: None,
                 active_admission: None,
@@ -1100,6 +1118,8 @@ impl Workspace {
             close_targets(runtime, staged.targets.into_values())?;
             return Err(error);
         }
+        #[cfg(target_os = "linux")]
+        self.remote.cancel_io();
         self.library = library::Library::default();
         self.projections = provider_storage::Projections::default();
         self.save_title_anchor();
@@ -1225,6 +1245,8 @@ impl Workspace {
     }
     /// Whether the host should keep observing provider work during idle turns.
     pub fn needs_poll(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        if self.remote.checking() { return true; }
         #[cfg(target_os = "android")]
         if self.camera.is_some() {
             return true;
@@ -1254,6 +1276,8 @@ impl Workspace {
     }
 
     pub fn close(mut self, runtime: &mut Runtime) {
+        #[cfg(target_os = "linux")]
+        self.remote.cancel_io();
         self.save_title_anchor();
         self.library.cancel();
         self.feed.dismiss();
@@ -1533,7 +1557,7 @@ impl Workspace {
                     .core
                     .library_support(&self.apps[&FILES].subject)
                     .unwrap_or_default();
-                Ok(Some(json!({
+                let payload = json!({
                     "canImportFiles": support.select_file,
                     "canOpenHome": support.open_folder,
                     "importPending": self.library.request.is_some(),
@@ -1545,7 +1569,14 @@ impl Workspace {
                     "task": self.snapshot,
                     "storage": storage_report,
                     "storageError": storage_error,
-                })))
+                });
+                #[cfg(target_os = "linux")]
+                let payload = {
+                    let mut payload = payload;
+                    self.remote_payload(&mut payload);
+                    payload
+                };
+                Ok(Some(payload))
             }
             HOME => Ok(Some(self.home_state())),
             #[cfg(target_os = "android")]
@@ -1715,6 +1746,10 @@ impl Workspace {
             if aux_idx != self.active {
                 sync_apps.push(aux_idx);
             }
+        }
+        #[cfg(target_os = "linux")]
+        if !sync_apps.contains(&FILES) {
+            self.remote.leave_files();
         }
         self.reconcile_storage(runtime, &sync_apps)?;
         let current_skin = self.skin();
@@ -2503,6 +2538,8 @@ impl Workspace {
                 let title = snapshot["title"].as_str().unwrap_or("Excerpt");
                 let (mut caption, end) = board_documents::fragment(title, 0, 512)?;
                 if end < title.len() {caption.push('…');}
+                #[cfg(target_os = "linux")]
+                self.remote.begin_picker();
                 self.picker = Some(Picker {reference: id.clone(), title:caption, storage:board_storage, link:provider_access::Link::BooksCollect, source_storage:Some((owner.clone(), source_storage)),
                     offer:Some((owner,resource)), lease, request});
                 self.reconnected_save = None;
@@ -2546,6 +2583,8 @@ impl Workspace {
                             .and_then(|view| board_article_label(view, &id, original))
                             .unwrap_or(original)
                             .to_owned();
+                        #[cfg(target_os = "linux")]
+                        self.remote.begin_picker();
                         if let Some(previous) = self.picker.replace(Picker {
                             reference: id.clone(),
                             title,
@@ -2999,6 +3038,8 @@ impl Workspace {
     }
 
     fn cancel(&mut self) {
+        #[cfg(target_os = "linux")]
+        self.remote.begin_picker();
         if let Some(picker) = self.picker.take() {
             self.core.exchange().release(&picker.lease);
             if let Some((owner, resource)) = &picker.offer {let _ = self.core.exchange().unpublish(owner, resource);}
@@ -3040,8 +3081,12 @@ impl Workspace {
     }
 
     pub fn poll(&mut self, runtime: &mut Runtime) -> Result<bool, String> {
+        #[cfg(target_os = "linux")]
+        let remote_changed = self.poll_remote_check();
         // A decoder transition must never starve completion of a save.
         let changed = self.poll_video();
+        #[cfg(target_os = "linux")]
+        let changed = remote_changed || changed;
         #[cfg(target_os = "android")]
         let changed = self.poll_camera() || changed;
         let library = self.poll_library();
@@ -3154,6 +3199,11 @@ impl Workspace {
         self.active_source = None;
         self.last_task_rev = snap.revision;
         self.snapshot = Some(task_to_json(&snap));
+        #[cfg(target_os = "linux")]
+        if self.finish_remote(&task_id, &snap.status) {
+            self.refresh_reader_appearance(runtime)?;
+            return Ok(true);
+        }
         let receipt = receipt_from_status(&rel_file, &snap.status);
         if matches!(receipt, Receipt::Unknown) {
             self.recovered_task = Some(task_id);

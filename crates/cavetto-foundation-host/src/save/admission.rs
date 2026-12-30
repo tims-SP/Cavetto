@@ -147,6 +147,15 @@ impl Workspace {
     pub(crate) fn mark_save_unknown(&mut self) {
         let _ = self.stop_active_save();
         if let Some((task, _)) = self.active_task.take() {
+            #[cfg(target_os = "linux")]
+            if self.remote.owns(&task) {
+                self.active_source = None;
+                self.snapshot = None;
+                self.finish_remote(&task, &cavetto_core::tasks::Status::Failed(
+                    cavetto_core::tasks::SaveError::UnknownOutcome,
+                ));
+                return;
+            }
             self.reconnected_save = None;
             self.recovered_task = Some(task);
         }
@@ -170,6 +179,11 @@ impl Workspace {
         };
         match result {
             Ok(snapshot) => Ok(Some(snapshot)),
+            #[cfg(target_os = "linux")]
+            Err(_) if self.remote.owns(id) => {
+                self.mark_save_unknown();
+                Ok(None)
+            }
             Err(_) if self.active_admission.is_some() => {
                 self.mark_save_unknown();
                 Ok(None)
@@ -185,7 +199,12 @@ impl Workspace {
         let (task, _) = self.active_task.as_ref().ok_or("no save task")?;
         let provider = &self.apps[&FILES].subject;
         let Some(positions) = &self.active_admission else {
-            return self.core.tasks().cancel(provider, task);
+            let accepted = self.core.tasks().cancel(provider, task)?;
+            #[cfg(target_os = "linux")]
+            if accepted {
+                self.remote.cancel_task(task);
+            }
+            return Ok(accepted);
         };
         if &positions.task != task {
             return Err(DENIED.into());
