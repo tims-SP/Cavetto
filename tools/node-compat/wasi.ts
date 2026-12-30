@@ -260,16 +260,20 @@ export class WASI {
         return 0;
       },
       fd_prestat_get(view,fd,ptr) {
+        if (!Number.isInteger(ptr) || ptr + 8 > view.byteLength) return OVERFLOW;
         const name = dirs.get(fd)?.name;
-        if (!name) return BADF;
-        view.setUint32(ptr,0,true);
+        if (!name) return files.has(fd) || dirs.has(fd) ? INVAL : BADF;
+        // The preview1 tag is one byte. Leave the three padding bytes intact.
+        view.setUint8(ptr,0);
         view.setUint32(ptr+4,name.length,true);
         return 0;
       },
       fd_prestat_dir_name(view,fd,ptr,len) {
+        if (!Number.isInteger(ptr) || !Number.isInteger(len) ||
+            ptr >= view.byteLength || ptr + len > view.byteLength) return OVERFLOW;
         const name = dirs.get(fd)?.name;
         if (!name) return BADF;
-        if (len < name.length) return 37;
+        if (len < name.length) return 42; // ENOBUFS
         new Uint8Array(view.buffer,ptr,name.length).set(name);
         return 0;
       },
