@@ -123,13 +123,17 @@ class Output {
   }
   trace(...args:unknown[]) {this.error("Trace: "+format(...args)+"\n"+new Error().stack);}
   count(label="default") {
-    label=""+label;
+    label=`${label}`;
     const next=(this.#counts.get(label)??0)+1;
     this.#counts.set(label,next);
     this.log(label+": "+next);
   }
   countReset(label="default") {
-    if(!this.#counts.delete(""+label)) process.emitWarning("Count for '"+label+"' does not exist");
+    if(!this.#counts.has(label)) {
+      process.emitWarning(`Count for '${label}' does not exist`);
+      return;
+    }
+    this.#counts.delete(`${label}`);
   }
   time(label="default") {
     label=""+label;
@@ -139,7 +143,7 @@ class Output {
   #elapsed(method:string,label:string,args:unknown[]) {
     const start=this._times.get(label);
     if(start===undefined) process.emitWarning("No such label '"+label+"' for console."+method+"()");
-    else this.log(label+": "+duration(performance.now()-start),...args);
+    else this.log("%s: %s",label,duration(performance.now()-start),...args);
   }
   timeLog(label="default",...args:unknown[]) {this.#elapsed("timeLog",""+label,args);}
   timeEnd(label="default") {
@@ -151,9 +155,13 @@ class Output {
     if(args.length) this.log(...args);
     this.#depth++;
   }
-  groupCollapsed(...args:unknown[]) {this.group(...args);}
+  declare groupCollapsed: Output["group"];
   groupEnd() {this.#depth=Math.max(0,this.#depth-1);}
 }
+
+Object.defineProperty(Output.prototype,"groupCollapsed",{
+  value:Output.prototype.group,writable:true,enumerable:true,configurable:true
+});
 
 export const Console=new Proxy(Output,{
   apply(target,_this,args){return Reflect.construct(target,args);}
