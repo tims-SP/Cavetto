@@ -89,10 +89,14 @@ export function appCatalog(lifetime, verify, digest) {
     const rows = await verify(await read(selection), selection);
     selection.throwIfAborted();
     if (!current() || document.visibilityState !== "visible") throw Error("Catalog closed");
-    return rows.map(info => ({
-      info,
-      async download() { return (await read(selection, info)).buffer; },
-    }));
+    return rows.map(info => {
+      Object.freeze(info.capabilities);
+      Object.freeze(info);
+      return Object.freeze({
+        info,
+        async download() { return (await read(selection, info)).buffer; },
+      });
+    });
   }
   return browse;
 }

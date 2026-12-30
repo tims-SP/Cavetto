@@ -599,7 +599,7 @@ function feedSession(store, row, bundle, generation, signal, mounted, parseFeed)
 }
 
 export function packageReview(store, digest, {
-  verify, open, hostModule, parseFeed, trackPicker, pickerProtocol, track = task => task,
+  verify, catalog, open, hostModule, parseFeed, trackPicker, pickerProtocol, track = task => task,
 }) {
   const dialog = document.querySelector("#package-review");
   if (!dialog?.showModal || self !== top) return null;
@@ -614,6 +614,8 @@ export function packageReview(store, digest, {
   const status = dialog.querySelector('[role="status"]');
   const details = dialog.querySelector("dl");
   const list = dialog.querySelector("#package-list");
+  const browse = dialog.querySelector("#package-browse");
+  const offers = dialog.querySelector("#package-catalog");
   const confirm = dialog.querySelector("#package-confirm");
   const cancelAction = dialog.querySelector("#package-cancel");
   // Keep installation IDs, retained data pointers and confirmation snapshots
@@ -659,6 +661,7 @@ export function packageReview(store, digest, {
     view = undefined;
     if (dialog.open) dialog.close();
     list.replaceChildren();
+    offers?.replaceChildren();
     details.replaceChildren();
     status.textContent = "";
   }
@@ -667,7 +670,8 @@ export function packageReview(store, digest, {
     session = new AbortController();
     const {signal} = session;
     let choice, bytes, candidate, busy = false, committing = false;
-    let pendingAction;
+    let pendingAction, listing;
+    const available = browse && offers && trial && typeof catalog === "function" && typeof verify === "function";
     const on = (node, event, fn) => node.addEventListener(event, fn, {signal});
     const direct = event => event.isTrusted && event.button === 0 && dialog.open && !busy &&
       !signal.aborted && document.visibilityState === "visible" && navigator.userActivation?.isActive;
@@ -676,7 +680,12 @@ export function packageReview(store, digest, {
         view?.remove();
         view = undefined;
       }
-      bytes = candidate = pendingAction = undefined;
+      bytes = candidate = pendingAction = listing = undefined;
+      hideCatalog();
+      if (available && !complete) {
+        browse.textContent = "Browse site apps";
+        browse.hidden = false;
+      }
       busy = committing = close.disabled = false;
       details.replaceChildren();
       details.hidden = key.hidden = approve.hidden = denyStorage.hidden = true;
@@ -719,6 +728,7 @@ export function packageReview(store, digest, {
         button.addEventListener("click", async event => {
           if (!direct(event) || !button.isConnected || list.hidden) return;
           list.hidden = file.hidden = true;
+          hideCatalog();
           let target;
           if (action === "rollback") {
             busy = true;
@@ -805,8 +815,75 @@ export function packageReview(store, digest, {
       }
       if (!signal.aborted) reset(message);
     });
+    function hideCatalog() {
+      if (browse) browse.hidden = true;
+      if (offers) {
+        offers.hidden = true;
+        offers.replaceChildren();
+      }
+    }
+    function askForKey(data, entry) {
+      bytes = data;
+      listing = entry;
+      busy = false;
+      file.hidden = true;
+      key.hidden = false;
+      status.textContent = "Choose the publisher’s independently obtained .pub file.";
+      key.focus();
+    }
+    if (available) on(browse, "click", async event => {
+      if (!direct(event) || browse.hidden || file.hidden) return;
+      if (!offers.hidden) return reset("");
+      busy = true;
+      list.hidden = file.hidden = browse.hidden = true;
+      status.textContent = "Reading this site’s app catalog. Close to cancel.";
+      try {
+        const rows = await track(catalog(signal));
+        if (signal.aborted) return;
+        if (!rows.length) return reset("This site has no packages available.");
+        const note = document.createElement("p");
+        note.textContent = "These listings are unverified. Each download needs an independent publisher key before installation.";
+        offers.append(note);
+        for (const {info, download} of rows) {
+          const row = document.createElement("article");
+          const title = document.createElement("h3");
+          const subtitle = document.createElement("p");
+          const button = document.createElement("button");
+          title.textContent = info.name;
+          subtitle.textContent = info.id + " · v" + info.version;
+          button.type = "button";
+          button.textContent = "Download package";
+          button.setAttribute("aria-label", "Download " + subtitle.textContent);
+          button.addEventListener("click", async click => {
+            if (!direct(click) || offers.hidden || !button.isConnected || !offers.contains(button)) return;
+            busy = true;
+            hideCatalog();
+            file.hidden = true;
+            status.textContent = "Downloading the selected package. Close to cancel.";
+            try {
+              const data = await track(download());
+              // Download consent ends here. The independent key and trial
+              // still have to match the exact selection before installation.
+              if (!signal.aborted) askForKey(data, info);
+            } catch {
+              if (!signal.aborted) reset("Could not download the selected release. Try again or choose a package file.");
+            }
+          });
+          row.append(title, subtitle, button);
+          offers.append(row);
+        }
+        busy = offers.hidden = file.hidden = browse.hidden = false;
+        browse.textContent = "Back to packages";
+        status.textContent = "";
+        offers.scrollTop = 0;
+        browse.focus();
+      } catch {
+        if (!signal.aborted) reset("This site’s catalog is unavailable. Try again or choose a package file.");
+      }
+    });
     async function pick(event, isKey) {
       if (!direct(event) || isKey !== Boolean(bytes) || candidate || pendingAction) return;
+      hideCatalog();
       list.hidden = true;
       const extension = isKey ? "pub" : "cavetto";
       choice = chooseLocalFile(() => direct(event), [extension]);
@@ -826,17 +903,16 @@ export function packageReview(store, digest, {
       const data = await input.arrayBuffer();
       if (signal.aborted) return;
       if (data.byteLength !== input.size) throw Error("File changed");
-      if (!isKey) {
-        bytes = data;
-        busy = false;
-        file.hidden = true;
-        key.hidden = false;
-        status.textContent = "Choose the publisher’s independently obtained .pub file.";
-        key.focus();
-        return;
-      }
+      if (!isKey) return askForKey(data);
       status.textContent = "Verifying the signed release…";
       const info = await inspect(verify, digest, bytes, data, signal);
+      if (signal.aborted) return;
+      if (listing && (info.id !== listing.id || info.version !== listing.version ||
+          info.name !== listing.name || info.publisher !== listing.publisher || info.digest !== listing.digest ||
+          info.capabilities.length !== listing.capabilities.length ||
+          info.capabilities.some((cap, i) => cap !== listing.capabilities[i]))) {
+        return reset("The signed release differs from the selected listing. Nothing was installed.");
+      }
       const current = await store.read(info.id);
       checkSelection(current, info, data);
       if (signal.aborted) return;

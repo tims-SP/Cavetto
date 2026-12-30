@@ -59,11 +59,13 @@ button:focus-visible, #local-file-download footer a:focus-visible { outline: 2px
 }
 #package-review::backdrop, #installed-app::backdrop, #cavetto-picker-dialog::backdrop, #local-file-download::backdrop { background: rgb(0 0 0 / 65%); }
 #package-review h2, #installed-app h2, #cavetto-picker-dialog h2, #local-file-download h2 { margin: 0; font-size: 1.3rem; }
-#package-list article { margin-top: 1rem; border-top: 1px solid #565a55; overflow-wrap: anywhere; }
-#package-list h3 { margin: .8rem 0 .25rem; font-size: 1rem; }
-#package-list p { margin: 0 0 .7rem; color: #caccbe; }
+:is(#package-list, #package-catalog) article { margin-top: 1rem; border-top: 1px solid #565a55; overflow-wrap: anywhere; }
+:is(#package-list, #package-catalog) h3 { margin: .8rem 0 .25rem; font-size: 1rem; }
+:is(#package-list, #package-catalog) p { margin: 0 0 .7rem; color: #caccbe; }
+#package-catalog { max-height: min(45vh, 24rem); overflow: auto; padding: .35rem; overscroll-behavior: contain; }
+#package-catalog > p { margin-top: .6rem; }
 #package-list div { display: flex; flex-wrap: wrap; gap: .5rem; }
-#package-list button, #package-cancel { background: #484b46; color: inherit; font-size: .9rem; }
+:is(#package-list, #package-catalog) button, #package-cancel { background: #484b46; color: inherit; font-size: .9rem; }
 #package-list button[data-action="delete"] { color: #ffc2b5; }
 #package-confirm[data-action="delete"] { background: #ffc2b5; }
 #package-review dt { margin-top: .6rem; color: #caccbe; }
