@@ -86,7 +86,14 @@ class TestContext {
   }
   readonly filePath = process.argv?.[1];
   readonly mock = new MockTracker();
-  readonly assert: ReturnType<typeof createAssertions>;
+  #assert?: ReturnType<typeof createAssertions>;
+  get assert(): ReturnType<typeof createAssertions> {
+    if (this.#assert===undefined) {
+      const plan=this.#plan;
+      this.#assert=createAssertions(this,()=>{if (plan) this.countAssertion();});
+    }
+    return this.#assert;
+  }
   #count=0;
   #plan?: {count:number;wait:boolean|number};
   #done:(()=>void)|undefined;
@@ -130,7 +137,6 @@ class TestContext {
   todoMode = false;
   constructor(name: string, suite: boolean, parent?: TestContext) {
     this.name = name;
-    this.assert = createAssertions(this,()=>this.countAssertion());
     this.suite = suite;
     this.fullName = parent ? parent.fullName + " > " + name : name;
   }
