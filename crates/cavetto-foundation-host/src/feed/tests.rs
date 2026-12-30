@@ -758,6 +758,98 @@ fn android_legacy_reader_keeps_data_and_requires_separate_connection_reviews() -
 
 #[cfg(target_os = "linux")]
 #[test]
+fn removing_one_full_directory_row_preserves_articles_and_retires_the_token() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let spaces = StorageSpaces::unified(dir.path());
+    let mut rt = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let mut app = Workspace::start_with_spaces(&mut rt, default_sources(), spaces)?;
+    app.set_desktop_context(&mut rt, DesktopContext {
+        platform: "linux".into(),
+        file_picker_available: true,
+        ..Default::default()
+    })?;
+    app.open_app(READER)?;
+    app.replace_feed(ONE)?;
+    app.publish(&mut rt)?;
+    let owner = app.apps[&READER].subject.clone();
+    let foreign = app.apps[&BOARD].subject.clone();
+    let vm = rt.subject(app.apps[&READER].target)?.clone();
+    let private = app.core.data_dir(&owner)?;
+    let path = private.join("reader-subscriptions.json");
+    let article = app.articles[0].id.clone();
+    let revision = app.feed.revision();
+    let rows = (0..32)
+        .map(|i| format!(r#"<outline text="Feed {i}" xmlUrl="https://example.org/feed/{i}"/>"#))
+        .collect::<String>();
+    let raw = format!("<opml><body>{rows}</body></opml>");
+    let opml = &mut app.feed.opml;
+    opml.preview(raw.as_bytes())?;
+    let preview = opml.state(true)["preview"].clone();
+    let mut expected = json!({"version":1,"entries":preview["entries"]});
+    assert_eq!(expected["entries"].as_array().unwrap().len(), 32);
+    opml.confirm(&private, preview["token"].as_str().unwrap(), expected.clone())?;
+    let before = fs::read(&path).unwrap();
+    assert!(opml.bind_removal(&owner, &vm));
+    let token = opml.state(true)["removalToken"].as_str().unwrap().to_owned();
+    assert!(!token.is_empty());
+    opml.bind_removal(&owner, &vm);
+    assert_eq!(opml.state(true)["removalToken"], token);
+    assert!(opml.can_remove(&owner, &token, 15));
+    assert!(!opml.can_remove(&foreign, &token, 15));
+    assert!(!opml.can_remove(&owner, &token, 32));
+    assert!(!opml.can_remove(&owner, "", 15));
+    assert!(opml.remove(&private, &foreign, &vm, &token, 15).is_err());
+    assert!(opml.remove(&private, &owner, &foreign, &token, 15).is_err());
+    assert_eq!(fs::read(&path).unwrap(), before);
+    opml.bind_removal(&owner, &vm);
+    let token = opml.state(true)["removalToken"].as_str().unwrap().to_owned();
+    opml.retire_removal();
+    assert!(opml.state(true).get("removalToken").is_none());
+    opml.bind_removal(&owner, &vm);
+    assert!(!opml.can_remove(&owner, &token, 15));
+    let token = opml.state(true)["removalToken"].as_str().unwrap().to_owned();
+    let extra = br#"<opml><body><outline text="Extra" xmlUrl="https://example.org/extra"/></body></opml>"#;
+    opml.preview(extra)?;
+    opml.bind_removal(&owner, &vm);
+    assert!(opml.state(true).get("removalToken").is_none());
+    assert!(!opml.can_remove(&owner, &token, 15));
+    opml.cancel();
+    opml.bind_removal(&owner, &vm);
+    assert!(!opml.can_remove(&owner, &token, 15));
+    let token = opml.state(true)["removalToken"].as_str().unwrap().to_owned();
+    opml.remove(&private, &owner, &vm, &token, 15)?;
+    expected["entries"].as_array_mut().unwrap().remove(15);
+    assert_eq!(opml.state(true)["catalog"], expected);
+    opml.bind_removal(&owner, &vm);
+    assert!(!opml.can_remove(&owner, &token, 15));
+    assert!(opml.remove(&private, &owner, &vm, &token, 15).is_err());
+    let mut reopened = opml::Opml::default();
+    reopened.restore(&private);
+    assert_eq!(reopened.state(true)["catalog"], expected);
+    reopened.preview(extra)?;
+    let preview = reopened.state(true)["preview"].clone();
+    assert_eq!(preview["entries"].as_array().unwrap().len(), 1);
+    expected["entries"].as_array_mut().unwrap().push(preview["entries"][0].clone());
+    reopened.confirm(&private, preview["token"].as_str().unwrap(), expected.clone())?;
+    assert_eq!(reopened.state(true)["catalog"], expected);
+    // A byte-identical replacement still retires the original selection.
+    assert!(reopened.bind_removal(&owner, &vm));
+    let token = reopened.state(true)["removalToken"].as_str().unwrap().to_owned();
+    let unchanged = fs::read(&path).unwrap();
+    storage::write_private(&path, &unchanged).unwrap();
+    assert!(reopened.remove(&private, &owner, &vm, &token, 15).is_err());
+    assert_eq!(fs::read(&path).unwrap(), unchanged);
+    assert!(reopened.state(true).get("removalToken").is_none());
+    assert_eq!(reopened.state(true)["unavailable"], true);
+    assert_eq!(app.articles[0].id, article);
+    assert_eq!(app.feed.revision(), revision);
+    assert_eq!(fs::read(private.join(FILE)).unwrap(), ONE);
+    app.close(&mut rt);
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn resource_ids_come_only_from_the_current_confirmed_directory() -> Result<(), String> {
     let dir = tempfile::tempdir().unwrap();
     let spaces = StorageSpaces::unified(dir.path());
@@ -870,6 +962,25 @@ fn resource_ids_come_only_from_the_current_confirmed_directory() -> Result<(), S
     assert_eq!(app.feed_state()["resourceReview"]["sources"][0]["sourceId"], reopened);
     app.set_resource_review_available(&mut rt, false)?;
     assert!(app.mounted_http_resource(&rt, reader, &reopened).is_err());
+
+    // A rejected replacement cannot leave a removed source usable while
+    // its prior Core registration awaits cleanup on the original Runtime.
+    app.set_resource_review_available(&mut rt, true)?;
+    let removed_id = app.feed_state()["resourceReview"]["sources"][0]["sourceId"]
+        .as_str().unwrap().to_owned();
+    let owner = app.apps[&READER].subject.clone();
+    let vm = rt.subject(reader)?.clone();
+    app.feed.opml.bind_removal(&owner, &vm);
+    let state = app.feed.opml.state(true);
+    let token = state["removalToken"].as_str().unwrap();
+    let index = state["catalog"]["entries"].as_array().unwrap().iter()
+        .position(|entry| entry["url"] == url).unwrap();
+    app.feed.opml.remove(&private, &owner, &vm, token, index)?;
+    assert!(app.sync_resource_registrations(&other).is_err());
+    assert!(!app.feed_resource_current(&removed_id));
+    assert!(app.feed_state()["resourceReview"].is_null());
+    app.refresh_reader_appearance(&mut rt)?;
+    assert!(app.mounted_http_resource(&rt, reader, &removed_id).is_err());
     app.close(&mut rt);
     let mut session = default_sources();
     session.default_feed = false;
@@ -1492,4 +1603,9 @@ fn opml_intent_diagnostics_omit_the_selection_and_export_name() {
     };
     assert_eq!(format!("{confirm:?}"), "ConfirmOpml");
     assert_eq!(format!("{export:?}"), "ExportOpml");
+    #[cfg(target_os = "linux")]
+    {
+        let remove = Intent::RemoveOpml { token: "selection".into(), index: 31 };
+        assert_eq!(format!("{remove:?}"), "RemoveOpml");
+    }
 }
