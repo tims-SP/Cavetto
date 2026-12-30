@@ -308,6 +308,7 @@ class ClientRequest extends OutgoingMessage {
  #dispatch;
  #assigned;
  onSocket(socket,err){
+   if(this.destroyed){socket?.destroy();return}
    if(this.#assigned){
      const done=this.#assigned;
      this.#assigned=undefined;
@@ -392,6 +393,11 @@ class ClientRequest extends OutgoingMessage {
   return super.destroy(e);
  }
  _destroy(e,cb){
+  // A cancelled waiter is removed by the agent without receiving a socket.
+  // Settle start() and its pending _final even if no slot ever becomes free.
+  const assign=this.#assigned;
+  this.#assigned=undefined;
+  if(assign)assign(null,e||error('ECONNRESET','socket hang up'));
   const pending=this.#socketClosePending;
   if(e)this.#requestError??=e;
   this.res?.resume();

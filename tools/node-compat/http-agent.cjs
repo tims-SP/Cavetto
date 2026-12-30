@@ -94,6 +94,25 @@ class Agent extends EventEmitter {
     this.on('free',(socket,options)=>this._free(socket,options));
   }
   #queued=new WeakMap();
+  #opening=new Map();
+  #hasCapacity(name){
+    return (this.sockets[name]?.length||0)+(this.#opening.get(name)||0)<this.maxSockets;
+  }
+  #dequeue(name,request){
+    const record=this.#queued.get(request);
+    if(record){
+      request.removeListener('close',record.cancel);
+      this.#queued.delete(request);
+    }
+    remove(this.requests,name,request);
+  }
+  #waiting(name){
+    // destroy() marks a request synchronously. Its close event runs later,
+    // possibly after a release or a replacement dial in this same turn.
+    const queue=this.requests[name];
+    while(queue?.[0]?.destroyed)this.#dequeue(name,queue[0]);
+    return queue?.[0];
+  }
   getName(o={}){
     let name=[o.host||'localhost',o.port||'',o.localAddress||''].join(':');
     if(o.family===4||o.family===6)name+=':'+o.family;
@@ -115,7 +134,8 @@ class Agent extends EventEmitter {
       if(margin<=0)return false;
       if(timeout>margin)timeout=margin;
     }
-    if(socket.timeout!==timeout)socket.setTimeout(timeout);
+    // The preceding request may already have fired its one-shot timeout.
+    if(timeout||socket.timeout!==timeout)socket.setTimeout(timeout);
     return true;
   }
   reuseSocket(socket,request){
@@ -132,18 +152,20 @@ class Agent extends EventEmitter {
     while(pool?.length){
       const socket=this.scheduling==='fifo'?pool.shift():pool.pop();
       if(!pool.length)delete this.freeSockets[name];
-      if(socket.destroyed||!socket.writable)continue;
+      if(socket.destroyed)continue;
+      if(!socket.writable){socket.destroy();continue}
       this.reuseSocket(socket,req);
       (this.sockets[name]??=[]).push(socket);
       req.onSocket(socket);
       return;
     }
-    if((this.sockets[name]?.length||0)<this.maxSockets&&this.totalSocketCount<this.maxTotalSockets){
+    if(this.#hasCapacity(name)&&this.totalSocketCount<this.maxTotalSockets){
       this.createSocket(req,o,(err,socket)=>req.onSocket(socket,err));
     }else{
       (this.requests[name]??=[]).push(req);
-      this.#queued.set(req,o);
-      req.once('close',()=>remove(this.requests,name,req));
+      const cancel=()=>this.#dequeue(name,req);
+      this.#queued.set(req,{options:o,cancel});
+      req.once('close',cancel);
       if(this.totalSocketCount>=this.maxTotalSockets){
         // A free socket for a different origin can otherwise block this
         // queue indefinitely when the agent has no idle timeout.
@@ -153,13 +175,23 @@ class Agent extends EventEmitter {
   }
   createSocket(req,options,cb){
     const key=this.getName(options);
+    // Custom agents can finish a dial asynchronously. Reserve the slot
+    // until completion so further requests obey both socket limits.
+    this.totalSocketCount++;
+    this.#opening.set(key,(this.#opening.get(key)||0)+1);
     let called=false;
     const done=(err,socket)=>{
       if(called)return;
       called=true;
-      if(err)return cb(err);
+      const remaining=this.#opening.get(key)-1;
+      if(remaining)this.#opening.set(key,remaining);else this.#opening.delete(key);
+      if(err){
+        this.totalSocketCount--;
+        // A synchronous dial failure must not recurse through a long queue.
+        process.nextTick(()=>this.#replace(key));
+        return cb(err);
+      }
       (this.sockets[key]??=[]).push(socket);
-      this.totalSocketCount++;
       const free=()=>this.emit('free',socket,options);
       const timeout=()=>{if(socket[idle])socket.destroy()};
       const detach=()=>{
@@ -181,16 +213,23 @@ class Agent extends EventEmitter {
       options.keepAlive=true;
       options.keepAliveInitialDelay=this.keepAliveMsecs;
     }
-    const socket=this.createConnection(options,done);
-    if(socket)done(null,socket);
+    try{
+      const socket=this.createConnection(options,done);
+      if(socket)done(null,socket);
+    }catch(err){
+      if(called)throw err;
+      done(err);
+    }
   }
   _free(socket,options){
     const name=this.getName(options);
     if(!socket.writable||socket.destroyed)return socket.destroy();
     remove(this.sockets,name,socket);
-    const waiting=this.requests[name]?.[0];
+    const waiting=this.#waiting(name);
     if(waiting){
-      remove(this.requests,name,waiting);
+      this.#dequeue(name,waiting);
+      socket._httpMessage=null;
+      if(socket.timeout||this.options.timeout)socket.setTimeout(this.options.timeout||0);
       (this.sockets[name]??=[]).push(socket);
       waiting.onSocket(socket);
       return;
@@ -215,19 +254,24 @@ class Agent extends EventEmitter {
     const name=this.getName(options);
     remove(this.sockets,name,socket);
     remove(this.freeSockets,name,socket);
+    this.#replace(name);
+  }
+  #replace(name){
     if(this.totalSocketCount>=this.maxTotalSockets)return;
-    const key=this.requests[name]?name:Object.keys(this.requests).find(k=>
-      (this.sockets[k]?.length||0)<this.maxSockets);
+    const key=this.#hasCapacity(name)&&this.#waiting(name)?name:
+      Object.keys(this.requests).find(k=>this.#hasCapacity(k)&&this.#waiting(k));
     if(key===undefined)return;
-    const next=this.requests[key][0];
-    if(next.destroyed)return;
-    const o=this.#queued.get(next);
+    const next=this.#waiting(key);
+    const {options:o}=this.#queued.get(next);
     // A replacement connection goes through the same free event as an
     // existing socket. If the request is cancelled, use the next waiter.
     this.createSocket(next,o,(err,replacement)=>{
       if(err){
-        remove(this.requests,key,next);
-        next.onSocket(null,err);
+        // A different free socket may already have served this request.
+        if(this.#queued.has(next)){
+          this.#dequeue(key,next);
+          if(!next.destroyed)next.onSocket(null,err);
+        }
       }else replacement.emit('free');
     });
   }
