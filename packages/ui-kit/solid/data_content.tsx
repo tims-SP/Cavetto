@@ -236,6 +236,9 @@ export { Carousel, Pagination } from "./navigation";
 
 /** UI Kit primitive for the `Chart` component. */
 export function Chart(props: ChartProps): Element {
+  // A previous click in this host batch may have rebound the canvas.
+  const current = liveChoice(() => props.onClick);
+  const click = (event: unknown) => current(event)?.(event);
   const values = () => props.values ?? [];
   const points = createMemo(() => values().flatMap((value, index) =>
     Number.isFinite(value) && value > 0 ? [{ index, value }] : []));
@@ -268,7 +271,7 @@ export function Chart(props: ChartProps): Element {
   return (
     <column gap={4}>
       <custom_paint id={props.id} name={props.name} width={props.width} height={props.height}
-        onClick={props.onClick} paintCommands={commands()} />
+        onClick={props.onClick ? click : undefined} paintCommands={commands()} />
       <Show when={indices().length > 0}>
         {/* The host's radio group keeps one Tab stop and routes arrow keys to the choices. */}
         <row id={props.id ? `${props.id}-points` : undefined} role="radiogroup"

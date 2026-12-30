@@ -35,6 +35,46 @@ test("Chart forwards one click to the canvas callback through production dispatc
   assert.equal(mount({}).click("chart-test"), false);
 });
 
+test("Chart flushes a pending canvas change before the next click in a host batch", () => {
+  for (const change of ["clear", "rename", "replace", "retain"]) {
+    const clicks = [];
+    const view = mount({
+      values: [12, 24],
+      onClick(event) {
+        clicks.push(["original", event.sequence]);
+        if (change === "clear") view.queueUpdate({ onClick: undefined });
+        if (change === "rename") view.queueUpdate({ id: "renamed" });
+        if (change === "replace") view.queueUpdate({ onClick: next => clicks.push(["new", next.sequence]) });
+      },
+    });
+    const target = { eventType: "click", publicId: "chart-test", targetNodeId: view.node("chart-test").id };
+    view.dispatchEvents([{ ...target, sequence: 1 }, { ...target, sequence: 2 }]);
+    const expected = [["original", 1]];
+    if (change === "replace") expected.push(["new", 2]);
+    if (change === "retain") expected.push(["original", 2]);
+    assert.deepEqual(clicks, expected, change);
+  }
+});
+
+test("Chart rejects a queued point press when a canvas click retires its slot", () => {
+  for (const values of [[], [12], [12, NaN]]) {
+    const view = mount({ values: [12, 24], onClick: () => view.queueUpdate({ values }) });
+    const point = "chart-test-point-2";
+    const retired = view.node(point).id;
+    view.dispatchEvents([
+      { eventType: "click", publicId: "chart-test", targetNodeId: view.node("chart-test").id },
+      { eventType: "click", publicId: point, targetNodeId: retired },
+    ]);
+    assert.equal(view.node(point), undefined);
+    assert.equal(view.node("chart-test-selection"), undefined);
+    view.update({ values: [0, 42] });
+    assert.equal(view.node(point).attrs.checked, false);
+    assert.equal(view.dispatch(point, "click", { targetNodeId: retired }), false);
+    view.click(point);
+    assert.equal(view.node("chart-test-selection").attrs.name, "Point 2: 42");
+  }
+});
+
 test("Chart leaves defaults and clipping to the existing Host canvas", () => {
   const defaults = mount({ values: [200] }).node("chart-test");
   assert.equal(defaults.attrs.width, undefined);
