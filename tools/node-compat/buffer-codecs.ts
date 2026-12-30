@@ -64,7 +64,7 @@ export function installBufferCodecs() {
   const shared = (value: unknown): value is SharedArrayBuffer =>
     typeof SharedArrayBuffer !== "undefined" && value instanceof SharedArrayBuffer;
   Object.assign(Buffer, {
-    isEncoding(value: string) { return url(value) || isEncoding(value); },
+    isEncoding(value: string) { return typeof value === "string" && value.length !== 0 && (url(value) || isEncoding(value)); },
     byteLength(value: Parameters<typeof Buffer.byteLength>[0], enc?: BufferEncoding) {
       return shared(value) ? value.byteLength : byteLength(value, url(enc) ? "base64" : enc);
     },
