@@ -3,7 +3,7 @@
 // channel, never a descriptor or an address in a different worker's table.
 import {checkTransfer} from "./clone-policy.ts";
 import {DomError} from "./dom-exception.ts";
-import {connectPort,endPort,enqueuePort,MessagePort,movePort,transferablePeer} from "./message-port.ts";
+import {connectPort,endPort,enqueuePort,MessagePort,movePort,queuedMessages,transferablePeer} from "./message-port.ts";
 import {encodeMessage,prepareWorkerMessage,validateWorkerBuffers,workerTransfers,type WorkerTransfer} from "./thread-message.ts";
 import {packWorkerData,unpackWorkerData,type Payload} from "./worker-data.ts";
 
@@ -107,7 +107,16 @@ export class PortLinks {
   deliver(packet:unknown) {
     if (!Array.isArray(packet) || packet.length !== 2 || !Number.isSafeInteger(packet[0])) invalid();
     const port = this.#links.get(packet[0]);
-    if (port) enqueuePort(port,packet[1]);
+    if (!port) return;
+    // Keep the aggregate paused queue within the native link's own bound,
+    // even if the application creates many channels without listeners.
+    const limit = this.side === 1 ? 128 : 16;
+    let queued = 0;
+    for (const endpoint of this.#links.values()) {
+      queued += queuedMessages(endpoint);
+      if (queued >= limit) break;
+    }
+    enqueuePort(port,packet[1],queued >= limit);
   }
 
   discard(ids:number[]) {

@@ -1,7 +1,8 @@
 // Spec: docs/specs/node-compat.md
 // This module is only loaded by the native parent, not by the worker bundle.
 import {connect,deliver,type Request,type Reply} from "./thread-services.ts";
-import {trackBroadcasts} from "./broadcast.ts";
+import {activeBroadcasts,trackBroadcasts} from "./broadcast.ts";
+import {portsBusy,trackPorts} from "./message-port.ts";
 import {LockHub} from "./web-locks.ts";
 import {rpc,workerEvents} from "./bridge.cjs";
 import {encodeMessage} from "./thread-message.ts";
@@ -115,5 +116,9 @@ export function disconnect(id:number) {
     if(entry.to===id) reply(entry.from,{kind:"result",id:entry.id,status:"FAILED"});
   }
 }
-trackBroadcasts(active=>rpc("broadcast_ref",0,active));
+// Both kinds of channel share a generation-owned event-loop reference.
+// Dropping the last broadcast must not also unref an active MessagePort.
+function updateReference() { rpc("broadcast_ref",0,activeBroadcasts() || portsBusy()); }
+trackBroadcasts(updateReference);
+trackPorts(updateReference);
 connect(0,frame=>service(0,frame));

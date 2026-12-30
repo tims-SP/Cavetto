@@ -19,10 +19,14 @@ export function emitTransferred(target:MessagePort,data:unknown,ports:MessagePor
   finally { dispatching.delete(target); }
 }
 const peers = new WeakMap<MessagePort,MessagePort>();
-const references = new WeakSet<MessagePort>();
+const references = new Set<MessagePort>();
 let schedulePort:(port:MessagePort)=>void;
-let referenced = 0;
-export function portsBusy() { return referenced > 0; }
+let updateReference:(()=>void)|undefined;
+export function trackPorts(update:()=>void) { updateReference = update; }
+export function portsBusy() { return references.size > 0; }
+function unreference(port:MessagePort) {
+  if (references.delete(port) && !references.size) updateReference?.();
+}
 export function connectPort(connection:Connection) {
   const port = new MessagePort(token);
   connections.set(port,connection);
@@ -36,7 +40,7 @@ function finishClose(port: MessagePort) {
   if (closing.has(port) || !queues.has(port)) return;
   closing.add(port);
   pendingClose.delete(port);
-  if (references.delete(port)) referenced--;
+  unreference(port);
   const finish = () => {
     queues.delete(port);
     closing.delete(port);
@@ -125,10 +129,10 @@ class Port extends EventEmitter {
   ref() {
     if (!references.has(this) && !closing.has(this) && queues.has(this)) {
       references.add(this);
-      referenced++;
+      if (references.size === 1) updateReference?.();
     }
   }
-  unref() { if (references.delete(this)) referenced--; }
+  unref() { unreference(this); }
   hasRef() { return references.has(this); }
   close(callback?: () => void) {
     if (closing.has(this) || !queues.has(this)) return;
@@ -187,10 +191,11 @@ export function movePort(port: MessagePort, peer: MessagePort, connection: Conne
   return () => finishClose(port);
 }
 
-export function enqueuePort(port:MessagePort,message:unknown) {
+export function queuedMessages(port:MessagePort) { return queues.get(port)?.length ?? 0; }
+export function enqueuePort(port:MessagePort,message:unknown,full:boolean) {
   const queue = queues.get(port);
   if (!queue || closing.has(port) || pendingClose.has(port)) return;
-  if (queue.length >= 16) {
+  if (full || queue.length >= 16) {
     port.emit("messageerror",Object.assign(new Error("Worker port inbox full"),{code:"ENOBUFS"}));
     return;
   }
