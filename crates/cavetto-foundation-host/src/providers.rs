@@ -1831,7 +1831,7 @@ impl HomeState {
 mod tests {
     use super::*;
 
-    fn png_bytes() -> Vec<u8> {
+    pub(super) fn png_bytes() -> Vec<u8> {
         let mut image = image::RgbImage::new(4, 4);
         image.put_pixel(0, 0, image::Rgb([200, 220, 240]));
         let mut cursor = Cursor::new(Vec::new());

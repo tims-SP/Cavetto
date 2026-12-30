@@ -245,3 +245,6 @@ impl<'a> Slot<'a> {
         Ok(Some(receipt))
     }
 }
+
+#[cfg(test)]
+mod tests;

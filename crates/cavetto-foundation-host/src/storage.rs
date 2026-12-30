@@ -175,24 +175,47 @@ pub(super) fn write_private_checked_file(
 // Keep the index readable for export authorization. Obstruct only the
 // matched atomic replacement on the test thread, after the last check.
 #[cfg(test)]
+enum Obstruction {
+    ReplaceIndex,
+    #[cfg(target_os = "linux")]
+    DenyRename,
+}
+
+#[cfg(test)]
 thread_local! {
-    static BLOCK_REPLACE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    static BLOCK_REPLACE: std::cell::RefCell<Option<(PathBuf, Obstruction)>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
 pub(super) fn block_next_replace(path: &Path) {
-    BLOCK_REPLACE.with(|slot| assert!(slot.replace(Some(path.to_owned())).is_none()));
+    BLOCK_REPLACE.with(|slot| {
+        assert!(slot.replace(Some((path.to_owned(), Obstruction::ReplaceIndex))).is_none());
+    });
+}
+
+// A failed rename can leave the authorized index exactly where it was.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn reject_next_replace(path: &Path) {
+    BLOCK_REPLACE.with(|slot| {
+        assert!(slot.replace(Some((path.to_owned(), Obstruction::DenyRename))).is_none());
+    });
 }
 
 #[cfg(test)]
-fn obstruct_replace(path: &Path) {
+fn obstruct_replace(path: &Path) -> io::Result<()> {
     BLOCK_REPLACE.with(|slot| {
-        if slot.borrow().as_deref() == Some(path) {
-            slot.take();
-            fs::rename(path, path.with_extension("backup")).unwrap();
-            fs::create_dir(path).unwrap();
+        if slot.borrow().as_ref().is_some_and(|(target, _)| target == path) {
+            match slot.take().unwrap().1 {
+                Obstruction::ReplaceIndex => {
+                    fs::rename(path, path.with_extension("backup")).unwrap();
+                    fs::create_dir(path).unwrap();
+                }
+                #[cfg(target_os = "linux")]
+                Obstruction::DenyRename => return Err(io::ErrorKind::PermissionDenied.into()),
+            }
         }
-    });
+        Ok(())
+    })
 }
 
 fn publish_private(
@@ -205,7 +228,7 @@ fn publish_private(
     tmp.as_file().sync_all()?;
     check()?;
     #[cfg(test)]
-    obstruct_replace(path);
+    obstruct_replace(path)?;
     let published = tmp.persist(path)?;
     #[cfg(unix)]
     File::open(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?.sync_all()?;
