@@ -16,14 +16,29 @@ const typedPrototype=Object.getPrototypeOf(Uint8Array.prototype);
 const typedLength=Object.getOwnPropertyDescriptor(typedPrototype,"length")?.get;
 const typedTag=Object.getOwnPropertyDescriptor(typedPrototype,Symbol.toStringTag)?.get;
 
-function arrayText(items:unknown[],length:number,options:InspectOptions) {
-  if(!length && !options.showHidden) return "[]";
+function fitsLine(fields:string[],open:string,{compact=3,breakLength=Infinity,colors}:InspectOptions) {
+  if(compact!==true && !(typeof compact==="number" && compact>=1)) return false;
+  if(breakLength===Infinity) return fields.every(field=>!field.includes("\n"));
+  // At depth zero Node reserves the opening bracket, spaces and ten extra
+  // characters for numeric compact modes. True reserves one separator per field.
+  let size=fields.length+(compact===true ? 0 : fields.length+open.length+10);
+  if(size+fields.length>breakLength) return false;
+  for(const field of fields) {
+    size+=colors ? field.replace(/\x1b\[\d\d?m/g,"").length : field.length;
+    if(size>breakLength || (compact!==true && field.includes("\n"))) return false;
+  }
+  return true;
+}
+
+function arrayText(items:unknown[],length:number,options:InspectOptions,open="[") {
+  if(!length && !options.showHidden) return open+"]";
   const fields=items.map(item=>display(item,options));
   const more=length-items.length;
   if(more>0) fields.push("... "+more+" more item"+(more===1 ? "" : "s"));
   if(options.showHidden) fields.push("[length]: "+display(length,options));
-  if(options.compact===false || options.compact===0) return "[\n  "+fields.join(",\n  ")+"\n]";
-  return "[ "+fields.join(", ")+" ]";
+  if(fitsLine(fields,open,options)) return open+" "+fields.join(", ")+" ]";
+  if(options.compact===true) return open+(open==="[" ? " " : "\n  ")+fields.join(",\n  ")+" ]";
+  return open+"\n  "+fields.join(",\n  ")+"\n]";
 }
 function inspectCell(value:unknown, readOptions: () => InspectOptions) {
   const typed=types.isTypedArray(value);
@@ -48,7 +63,7 @@ function inspectCell(value:unknown, readOptions: () => InspectOptions) {
     const title=buffer ? "Buffer("+length+") ["+tag+"]" : tag+"("+length+")";
     const items:unknown[]=[];
     for(let i=0;i<Math.min(length,limit);i++) items.push(value[i]);
-    return title+" "+arrayText(items,length,options);
+    return arrayText(items,length,options,title+" [");
   }
   const preview=():unknown[]|undefined=>{
     try {
