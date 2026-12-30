@@ -109,6 +109,7 @@ export function MediaImport(props: ImportProps) {
 
 interface RemovalProps {
   id: Library | "book-excerpt";
+  confirmId?: string;
   removal: ReturnType<typeof createRemoval>;
   label: string;
   warning: string;
@@ -127,7 +128,7 @@ export function RemoveItem(props: RemovalProps) {
             <label id={props.id + "-warning"} color={theme().ink} fontSize={14}>{props.warning}</label>
             <row flexWrap={true} gap={8}>
               <Action id={props.id + "-remove-cancel"} onClick={control.cancel}>Cancel</Action>
-              <Action id={props.id + "-remove-confirm"} danger onClick={control.confirm}>Confirm removal</Action>
+              <Action id={props.confirmId ?? props.id + "-remove-confirm"} danger onClick={control.confirm}>Confirm removal</Action>
             </row>
           </column>
         </Show>

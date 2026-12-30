@@ -84,12 +84,17 @@ impl Workspace {
         first: &HostEvent,
         action: &Action,
     ) -> Result<(), String> {
+        #[cfg(target_os = "linux")]
+        let confirm;
         let (provider, expected) = match action {
             Action::ImportFiles {} => (FILES, "files-import"),
             Action::OpenHomeFolder {} => (FILES, "files-open-home"),
             Action::CancelImport {} => (FILES, "files-cancel-import"),
             #[cfg(target_os = "linux")]
-            Action::BooksRemoveExcerpt { .. } => (super::BOOKS, "book-excerpt-remove-confirm"),
+            Action::BooksRemoveExcerpt { index, .. } => {
+                confirm = format!("book-excerpt-remove-confirm-{index}");
+                (super::BOOKS, confirm.as_str())
+            }
             _ => return Ok(()),
         };
         let actual = self

@@ -881,6 +881,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
                 </row>
                 <Show when={removableExcerpt()}>
                   <RemoveItem id="book-excerpt" removal={excerptRemoval} label="Remove excerpt"
+                    confirmId={"book-excerpt-remove-confirm-" + removableExcerpt()?.index}
                     warning={"Remove this saved excerpt? The book and exported files stay." +
                       (state().excerptRemoval?.boardRequiresSource
                         ? " Board loses access if this is the last matching excerpt."

@@ -5580,7 +5580,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     }
     if (action?.action === "books_remove_excerpt" && (owner !== 6 || events.length !== 1 ||
         events[0].phase !== "target" || events[0].origin_node_id != null ||
-        events[0].event_type !== "click" || events[0].public_id !== "book-excerpt-remove-confirm" || !gesture?.())) {
+        events[0].event_type !== "click" || !Number.isSafeInteger(action.index) ||
+        events[0].public_id !== "book-excerpt-remove-confirm-" + action.index || !gesture?.())) {
       excerptRemoval = undefined;
       bookNotice = "Choose Confirm removal directly in Books.";
       return publish();
