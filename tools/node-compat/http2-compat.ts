@@ -14,9 +14,15 @@ import {kTimeout} from "./timer-key.ts";
 import {setIdleTimeout,clearIdleTimeout} from "./http2-timeout.ts";
 import {fileMethods, type FileMethods} from "./http2-file.ts";
 import {received} from "./argument-errors.ts";
+import {inspect} from "node:util";
+import {snapshot,pseudoValue,rawFields,validateFields,outgoing,receivedFields,markPairs,type Fields,type SentFields,type Input,type Pair} from "./http2-headers.ts";
 
 type Value = string | number | string[];
-import {snapshot,pseudoValue,rawFields,validateFields,outgoing,receivedFields,markPairs,type Fields,type SentFields,type Input,type Pair} from "./http2-headers.ts";
+type HeaderPair = [string,Value];
+type HeaderList = Value[] | HeaderPair[];
+function pairs(headers:HeaderList):headers is HeaderPair[] {
+  return headers.length>0 && Array.isArray(headers[0]);
+}
 type Done = (error?: Error | null) => void;
 type PushCallback = (err:Error|null,response?:Http2ServerResponse)=>void;
 type Message = {endAfterHeaders:boolean;order?:string[]; sensitive?:string[]; pushed?:PushCallback; connection:number; streamId:number; method:string; url:string; encrypted:boolean; authority?:string; protocol?:string; scheme?:string};
@@ -25,7 +31,7 @@ type Http2Stream = Duplex & FileMethods & {
   id:number;
   priority:typeof priority;
   session:ServerSession;
-  respond(headers:Input, options?:ResponseOptions):void;
+  respond(headers:Input|SentFields, options?:ResponseOptions):void;
   endAfterHeaders:boolean;
   sentHeaders?:SentFields;
   sentInfoHeaders?:Fields[];
@@ -71,13 +77,13 @@ export function validateStreamClose(code:number, callback:unknown) {
 }
 function field(name:string, value:Value) {
   string("name",name);
-  name=name.trim();
+  name=name.trim().toLowerCase();
   if(name.startsWith(":")) throw error("ERR_HTTP2_PSEUDOHEADER_NOT_ALLOWED","Cannot set HTTP/2 pseudo-headers",TypeError);
   validateHeaderName(name);
   if(value == null) throw error("ERR_HTTP2_INVALID_HEADER_VALUE",
     'Invalid value "' + String(value) + '" for header "' + name + '"',TypeError);
   for (const item of Array.isArray(value) ? value : [value]) validateHeaderValue(name,String(item));
-  return name.trim().toLowerCase();
+  return name;
 }
 
 const serverLimits = new WeakMap<Server, Required<SessionLimits>>();
@@ -240,7 +246,7 @@ export class Http2ServerRequest extends Readable {
   setTimeout(ms:number, cb?:()=>void) { if(!this.stream.closed) this.stream.setTimeout(ms,cb); return this; }
 }
 
-let warned=false;
+let warned=false, warnedConnection=false;
 function warnStatus() {
   if(warned) return;
   warned=true;
@@ -249,7 +255,7 @@ function warnStatus() {
 
 export class Http2ServerResponse extends Stream {
   #status=200;
-  #fields:Fields = Object.create(null);
+  #fields:SentFields = Object.create(null);
   #trailers:Fields = Object.create(null);
   #finished=false;
   #sendDate=true;
@@ -302,48 +308,90 @@ export class Http2ServerResponse extends Stream {
   getHeader(name:string) { string("name",name); return this.#fields[name.trim().toLowerCase()]; }
   hasHeader(name:string) { return this.getHeader(name)!==undefined; }
   getHeaderNames() { return Object.keys(this.#fields); }
-  getHeaders():Fields { return Object.assign(Object.create(null),this.#fields); }
-  setHeader(name:string,value:Value) {
-    this.#check();
+  getHeaders():SentFields { return Object.assign(Object.create(null),this.#fields); }
+  #store(name:string,value:Value,append=false) {
     const key=field(name,value);
-    if(key==="connection") {
-      process.emitWarning("The provided connection header is not valid, the value will be dropped from the header and will never be in use.","UnsupportedWarning");
-      return this;
+    if(key==="connection" && value!=="trailers") {
+      if(!warnedConnection) {
+        warnedConnection=true;
+        process.emitWarning("The provided connection header is not valid, the value will be dropped from the header and will never be in use.","UnsupportedWarning");
+      }
+      return;
     }
-    this.#fields[key]=value;
-    return this;
+    const current=this.#fields[key];
+    if(!append || !current) {
+      this.#fields[key]=value;
+      return;
+    }
+    // Preserve the array already returned by getHeader() and the original
+    // scalar types. Only the wire encoder converts header values to strings.
+    const list=Array.isArray(current) ? current : (this.#fields[key]=[current]);
+    if(Array.isArray(value)) {
+      for(let i=0,length=value.length;i<length;i++) list.push(value[i]!);
+    } else list.push(value);
+  }
+  setHeader(name:string,value:Value) {
+    string("name",name);
+    this.#check();
+    this.#store(name,value);
   }
   appendHeader(name:string,value:Value) {
-    const current=this.getHeader(name);
-    return this.setHeader(name,current===undefined ? value : [current,value].flat().map(String));
+    string("name",name);
+    this.#check();
+    this.#store(name,value,true);
   }
   removeHeader(name:string) {
-    this.#check();
     string("name",name);
-    if(name.trim().toLowerCase()==="date") this.sendDate=false;
-    delete this.#fields[name.trim().toLowerCase()];
+    this.#check();
+    const key=name.trim().toLowerCase();
+    if(key==="date") {
+      this.sendDate=false;
+      return;
+    }
+    delete this.#fields[key];
   }
   setTrailer(name:string,value:Value) { this.#trailers[field(name,value)]=value; }
   addTrailers(fields:Fields) { for(const [k,v] of Object.entries(fields)) this.setTrailer(k,v); }
-  writeHead(status:number, message?:string|Fields|Value[], headers?:Fields|Value[]) {
-    if(this.#finished || this.destroyed) return this;
+  writeHead(status:number, message?:string|Fields|HeaderList, headers?:Fields|HeaderList) {
+    if(this.#finished || this.destroyed || this.stream.closed || this.stream.closedByUser) return this;
     this.#check();
-    this.statusCode=status;
     if(typeof message==="string") warnStatus();
-    else if(message) headers=message;
+    if(headers===undefined && typeof message==="object") headers=message;
     if(Array.isArray(headers)) {
-      if(Array.isArray(headers[0])) headers=headers.flat();
-      if(headers.length%2) throw error("ERR_INVALID_ARG_VALUE","Invalid header array",TypeError);
-      const seen=new Set<string>();
-      for(let i=0;i<headers.length;i+=2) {
-        const k=headers[i], v=headers[i+1]!;
-        string("name",k);
-        if(seen.has(k.toLowerCase())) this.appendHeader(k,v);
-        else this.setHeader(k,v);
-        seen.add(k.toLowerCase());
+      // Remove all earlier spellings before appending any value. A malformed
+      // later pair must not obscure the removals already made by this pass.
+      if(pairs(headers)) {
+        for(let i=0;i<headers.length;i++) this.removeHeader(headers[i]![0]);
+      } else {
+        for(let i=0;i<headers.length;i+=2) {
+          const name=headers[i];
+          string("name",name);
+          this.removeHeader(name);
+        }
       }
-    } else if(headers) for(const [key,value] of Object.entries(headers)) this.setHeader(key,value);
-    this.#fields[":status"]=this.statusCode;
+      if(pairs(headers)) {
+        for(let i=0;i<headers.length;i++) {
+          const pair=headers[i]!;
+          this.#store(pair[0],pair[1],true);
+        }
+      } else {
+        if(headers.length%2) {
+          const text=inspect(headers);
+          const shown=text.length>128 ? text.slice(0,128)+"..." : text;
+          throw error("ERR_INVALID_ARG_VALUE","The argument 'headers' is invalid. Received "+shown,TypeError);
+        }
+        for(let i=0;i<headers.length;i+=2) {
+          const name=headers[i];
+          string("name",name);
+          this.#store(name,headers[i+1]!,true);
+        }
+      }
+    } else if(typeof headers==="object") {
+      for(const key of Object.keys(headers)) this.#store(key,headers[key]!);
+    }
+    // writeHead delegates status validation to respond() after all headers.
+    this.#status=status;
+    this.#fields[":status"]=status;
     this.stream.respond(this.#fields,{sendDate:this.sendDate});
     return this;
   }
@@ -529,12 +577,12 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
   Object.defineProperty(stream,"headersSent",{get:()=>output.headersSent});
   stream.priority=priority;
   stream.respond=(input={},options={})=>{
-    const fields=snapshot(input);
-    validateFields(fields,"response",this.strictSingleValueFields);
+    const fields:SentFields=Array.isArray(input) ? snapshot(input) : Object.assign(Object.create(null),input);
     const supplied=pseudoValue(fields,":status");
-    const status=Number(supplied ?? 200)|0;
+    const status=(Number(supplied)|0) || 200;
     if(status<200 || status>599) throw error("ERR_HTTP2_STATUS_INVALID","Invalid status code: "+status,RangeError);
-    if(supplied===undefined) fields[":status"]=200;
+    if(!Array.isArray(input) || supplied===undefined) fields[":status"]=status;
+    validateFields(fields,"response",this.strictSingleValueFields);
     if(options.sendDate!==false && !Object.keys(fields).some(name=>name.toLowerCase()==="date")) {
       fields.date=new Date().toUTCString();
     }
