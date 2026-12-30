@@ -1631,6 +1631,18 @@ unsafe extern "C" fn node_op(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -
         } else {
             None
         };
+        let starting = req[0] == "worker_start";
+        let transfers = if packet.is_some() && args.argc_ > 3 {
+            let limit = if starting { 262_144 } else { worker_data::MESSAGE_LIMIT };
+            let Some(list) = worker_data::BufferTransfers::check(cx, args, limit) else {
+                // The private wrapper maps false to a catchable DataCloneError.
+                args.rval().set(mozjs::jsval::BooleanValue(false));
+                return Ok(());
+            };
+            Some(list)
+        } else {
+            None
+        };
         let node = state
             .host
             .as_ref()
@@ -1682,6 +1694,11 @@ unsafe extern "C" fn node_op(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -
         } else {
             node.borrow_mut().op(req, packet)
         };
+        if let Some(list) = transfers {
+            if r.as_ref().is_ok_and(|value| starting || value.as_bool() == Some(true)) {
+                list.detach(cx)?;
+            }
+        }
         let out = match r {
             Ok(v) => serde_json::Value::Object(serde_json::Map::from_iter([("ok".into(), v)])),
             Err(e) => serde_json::json!({"error":e}),

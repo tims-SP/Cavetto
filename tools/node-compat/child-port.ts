@@ -129,6 +129,8 @@ class ParentPort extends EventEmitter {
     if (closed) return;
     if (count >= outboxLimit || size >= 262144) throw new Error("Worker outbox full");
     const bytes = post("post_clone",snapshot,262144 - size);
+    if (bytes === -1) throw workerMessageError();
+    if (bytes < 0) throw Object.assign(new Error("Worker outbox full"),{code:"ENOBUFS"});
     count++;
     size += bytes;
   }

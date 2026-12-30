@@ -159,11 +159,16 @@ function* dispatchBatch(standalone){
  } catch (error) { dispatchUncaught(error); }
  }}
 Object.defineProperty(globalThis,'__cavettoNodePump',{value:pump,writable:false,configurable:false});
-function postWorkerMessage(id,value){
- return result(control(JSON.stringify(["worker_post_clone",[id]]),value));
+function workerPacket(request,value,transfer){
+ const response=transfer?.length ? control(request,value,undefined,...transfer) : control(request,value);
+ if(response===false) throw new (require("./dom-exception.ts").DomError)("Invalid Worker transfer list","DataCloneError");
+ return result(response);
 }
-function startWorker(id,filename,input,ids,buffers,shareEnv){
- return result(control(JSON.stringify(['worker_start',[id,filename,input,ids,shareEnv]]),buffers));
+function postWorkerMessage(id,value,transfer=undefined){
+ return workerPacket(JSON.stringify(["worker_post_clone",[id]]),value,transfer);
+}
+function startWorker(id,filename,input,ids,buffers,shareEnv,transfer=undefined){
+ return workerPacket(JSON.stringify(['worker_start',[id,filename,input,ids,shareEnv]]),buffers,transfer);
 }
 const watchResources=new Map(), watchTimers=new WeakSet();
 function activeResources() {

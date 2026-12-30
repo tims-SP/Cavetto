@@ -27,6 +27,66 @@ const MESSAGE_POLICY: js::CloneDataPolicy = js::CloneDataPolicy {
 };
 pub(crate) const MESSAGE_LIMIT: usize = 65_536;
 
+// Ordinary and startup packets are copied first. Detaching in the clone
+// writer would consume the sender's buffers even on a full queue or a failed
+// worker launch. The native call frame keeps each extra argument rooted
+// through admission. No JS properties are read from a caller-owned array.
+pub(super) struct BufferTransfers<'a>(&'a CallArgs);
+
+impl<'a> BufferTransfers<'a> {
+    const FIRST: u32 = 3;
+
+    pub(super) fn check(cx: &mut JSContext, args: &'a CallArgs, mut budget: usize) -> Option<Self> {
+        if args.argc_ > Self::FIRST + 128 {
+            return None;
+        }
+        for index in Self::FIRST..args.argc_ {
+            let value = args.get(index).get();
+            if !value.is_object() {
+                return None;
+            }
+            rooted!(&in(cx) let object = value.to_object());
+            if (Self::FIRST..index).any(|prior| args.get(prior).get().to_object() == object.get()) {
+                return None;
+            }
+            // SAFETY: The callback and object root are live on the owning
+            // thread. Only genuine, mutable, non-shared ArrayBuffers reach
+            // the length and detach-key checks. No JS runs while probing the
+            // pin. Restore only a pin acquired here, never an existing one.
+            unsafe {
+                let mut keyed = false;
+                if !js::IsArrayBufferObject(object.get())
+                    || js::IsDetachedArrayBufferObject(object.get())
+                    || js::IsImmutableArrayBufferMaybeShared(object.get())
+                    || !api::HasDefinedArrayBufferDetachKey(cx, object.handle(), &mut keyed)
+                    || keyed
+                {
+                    return None;
+                }
+                budget = budget.checked_sub(js::GetArrayBufferByteLength(object.get()))?;
+                if !js::PinArrayBufferOrViewLength(object.get(), true) {
+                    return None;
+                }
+                js::PinArrayBufferOrViewLength(object.get(), false);
+            }
+        }
+        Some(Self(args))
+    }
+
+    pub(super) fn detach(self, cx: &mut JSContext) -> Result<(), String> {
+        for index in Self::FIRST..self.0.argc_ {
+            rooted!(&in(cx) let object = self.0.get(index).get().to_object());
+            // SAFETY: check validated the entire list on this same native
+            // frame. Admission neither calls back into JS nor moves the input
+            // objects to another realm. The receiver owns a separate packet.
+            if !unsafe { api::DetachArrayBuffer(cx, object.handle()) } {
+                return Err(exception(cx));
+            }
+        }
+        Ok(())
+    }
+}
+
 pub(crate) struct ClonePacket {
     data: JSAutoStructuredCloneBufferWrapper,
     message: bool,
@@ -59,17 +119,11 @@ impl ClonePacket {
             return Err("ENOBUFS: worker message".into());
         }
         rooted!(&in(cx) let no_transfer = UndefinedValue());
-        // SAFETY: The native frame roots the input and any startup transfer
-        // list. Ordinary messages always use a rooted undefined transfer list,
-        // so a budget or queue failure cannot detach the caller's buffers.
+        // SAFETY: The native frame roots the input. A rooted undefined
+        // transfer list ensures that this step cannot detach any buffer.
         unsafe {
             let buf = JSAutoStructuredCloneBufferWrapper::new(SCOPE, ptr::null());
             let data = &raw mut (*buf.as_raw_ptr()).data_;
-            let transfer = if message {
-                no_transfer.handle()
-            } else {
-                mozjs::rust::Handle::from_raw(args.get(2))
-            };
             if !api::JS_WriteStructuredClone(
                 cx,
                 mozjs::rust::Handle::from_raw(args.get(1)),
@@ -78,7 +132,7 @@ impl ClonePacket {
                 if message { &MESSAGE_POLICY } else { &POLICY },
                 ptr::null(),
                 ptr::null_mut(),
-                transfer,
+                no_transfer.handle(),
             ) {
                 return Err(exception(cx));
             }
@@ -276,10 +330,16 @@ fn handle(state: &State, cx: &mut JSContext, args: &CallArgs) -> Result<(), Stri
                 .filter(|&size| size <= 262_144)
                 .ok_or("EINVAL: worker outbox budget")?;
             let (packet, size) = ClonePacket::message(cx, args, remaining as usize)?;
-            child
-                .sender
-                .try_send(Outgoing::Message(packet))
-                .map_err(|_| "ENOBUFS: worker outbox")?;
+            let Some(transfers) = BufferTransfers::check(cx, args, MESSAGE_LIMIT) else {
+                // A rejected list is a catchable DataCloneError in the caller.
+                args.rval().set(mozjs::jsval::Int32Value(-1));
+                return Ok(());
+            };
+            if child.sender.try_send(Outgoing::Message(packet)).is_err() {
+                args.rval().set(mozjs::jsval::Int32Value(-2));
+                return Ok(());
+            }
+            transfers.detach(cx)?;
             child.wake.notify();
             // Charge only successfully enqueued messages to this turn.
             args.rval().set(mozjs::jsval::Int32Value(size as i32));

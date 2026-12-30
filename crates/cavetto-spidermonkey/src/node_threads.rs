@@ -322,7 +322,7 @@ impl Threads {
                 } else {
                     false
                 };
-                if service {
+                if service || op == "worker_post_clone" {
                     return Ok(Value::Bool(sent));
                 }
             }
