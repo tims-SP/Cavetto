@@ -8,14 +8,15 @@ import {DomError} from "./dom-exception.ts";
 // Message admission and transfers can finish before the wake is requested.
 // When every timer slot is occupied, deliver the admitted work once at the
 // next checkpoint. Never spin attempting to allocate the same immediate.
-export function scheduleMessage(task:()=>void) {
-  if (typeof setImmediate==="function") {
-    try { setImmediate(task); return; }
+export function scheduleMessage(task:()=>void, schedule=globalThis.setImmediate) {
+  if (typeof schedule==="function") {
+    try { return schedule(task); }
     catch (error) {
       if ((error as NodeJS.ErrnoException)?.code!=="ENOBUFS") throw error;
     }
   }
   process.nextTick(task);
+  return undefined;
 }
 
 function required(name:string):never {

@@ -125,6 +125,8 @@ export function installBlobClone(cloneHistogram?: typeof import("./histogram.ts"
         return move(value) as T;
       }
     }
-    return finish(copies.size || signals.size ? cloneWithHosts(clone,value,signals,copies,used) : clone(value));
+    return copies.size || signals.size
+      ? cloneWithHosts(clone,value,signals,copies,finish,used)
+      : finish(clone(value));
   };
 }

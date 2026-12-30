@@ -2,6 +2,7 @@
 import {AbortController,AbortSignal,resistantOption,signalAborted,type ResistantOptions} from "./abort.ts";
 import {projectHosts} from "./clone-projection.ts";
 import {DomError} from "./dom-exception.ts";
+import {scheduleMessage} from "./message-events.ts";
 
 const mapForEach = Map.prototype.forEach, mapGet = Map.prototype.get;
 const mapSet = Map.prototype.set, mapClear = Map.prototype.clear;
@@ -10,7 +11,7 @@ const setAdd = Set.prototype.add, setClear = Set.prototype.clear;
 const descriptor = Object.getOwnPropertyDescriptor, define = Object.defineProperty;
 const hasOwn = Object.hasOwn, ownKeys = Object.keys, remove = Reflect.deleteProperty;
 const aborted = function(this:globalThis.AbortSignal) {return signalAborted(this);};
-const defer = globalThis.setImmediate;
+const defer = globalThis.setImmediate, clear = globalThis.clearImmediate;
 const transferable = new WeakSet<object>();
 let active = false;
 export function transferableAbortSignal(signal:globalThis.AbortSignal) {
@@ -31,30 +32,59 @@ export function isTransferSignal(value:unknown): value is globalThis.AbortSignal
 }
 export function hasTransferSignals() {return active;}
 
-type Watch = {signal:WeakRef<globalThis.AbortSignal>, listener:()=>void};
+type Watch = {signal:WeakRef<globalThis.AbortSignal>, listener:WeakRef<()=>void>};
 const watches = typeof FinalizationRegistry === "function" ?
-  new FinalizationRegistry<Watch>(({signal,listener})=>signal.deref()?.removeEventListener("abort",listener)) : undefined;
+  new FinalizationRegistry<Watch>(({signal,listener})=>{
+    const callback=listener.deref();
+    if (callback) signal.deref()?.removeEventListener("abort",callback);
+  }) : undefined;
 
 function follow(source:globalThis.AbortSignal, target:WeakRef<AbortController>) {
-  let done = false;
-  function listener() {
-    // dispatchEvent("abort") does not change the controller's state. Keep
-    // listening until a real abort, even after a synthetic notification.
-    if (done || !aborted.call(source)) return;
-    done = true;
-    source.removeEventListener("abort",listener);
+  let installing = true, detached = false;
+  let wake:ReturnType<typeof setImmediate>|undefined;
+  let pending:{receiver:AbortController; reason:unknown}|undefined;
+  function deliver() {
+    wake = undefined;
+    const entry = pending;
+    pending = undefined;
+    entry?.receiver.abort(entry.reason);
+  }
+  function detach() {
+    if (detached) return;
+    detached = true;
     watches?.unregister(target);
-    const receiver = target.deref();
-    if (!receiver) return;
-    const reason = structuredClone(source.reason);
-    defer(()=>receiver.abort(reason));
+    source.removeEventListener("abort",listener);
+  }
+  function cancel() {
+    pending = undefined;
+    if (wake !== undefined) clear(wake);
+    detach();
+  }
+  function listener() {
+    // Synthetic notifications do not consume the real abort. An override
+    // can abort during registration, before attaching this callback.
+    if (installing || detached || !aborted.call(source)) return;
+    try { detach(); }
+    finally {
+      const receiver = target.deref();
+      if (receiver) {
+        // Like a port send, an uncloneable late reason fails at the source.
+        pending = {receiver,reason:structuredClone(source.reason)};
+        wake = scheduleMessage(deliver,defer);
+      }
+    }
   }
   const options: ResistantOptions = {[resistantOption]:true};
-  source.addEventListener("abort",listener,options);
-  if (done) return;
-  watches?.register(target.deref()!,{signal:new WeakRef(source),listener},target);
-  // Another signal's reason getter may have run after this record was read.
-  if (aborted.call(source)) listener();
+  try {
+    source.addEventListener("abort",listener,options);
+    watches?.register(target.deref()!,{signal:new WeakRef(source),listener:new WeakRef(listener)},target);
+    installing = false;
+    if (aborted.call(source)) listener();
+    return cancel;
+  } catch (error) {
+    try { cancel(); } catch { /* Preserve the registration failure. */ }
+    throw error;
+  }
 }
 
 type Signal = globalThis.AbortSignal;
@@ -90,7 +120,7 @@ export function prepareSignals(signals:Set<Signal>, enqueue:(item:unknown)=>void
 // map keys, non-enumerable causes and the reasons of transferred signals.
 export function cloneWithHosts<T>(
   clone:typeof structuredClone, value:T, signals:Set<Signal>, copies:Map<object,object>,
-  used:Set<object> = new Set(),
+  commit:(result:T)=>T, used:Set<object> = new Set(),
 ):T {
   const {sources,reasons,nativeErrors} = prepared.get(signals) ?? prepareSignals(signals,()=>{});
   prepared.delete(signals);
@@ -193,15 +223,24 @@ export function cloneWithHosts<T>(
       }
     }
   }
-  // Serialization can fail. Subscribe only once the complete graph exists.
-  for (let i=0; i<controllers.length; i++) {
-    const controller = controllers[i]!;
-    if (!setHas.call(used,controller.signal)) continue;
-    const record = packet.reasons[i];
-    if (record) controller.abort(record.value);
-    else follow(sources[i]!,new WeakRef(controller));
+  // A later subscription or a reentrant port/buffer validation can fail
+  // after some followers are installed. Roll back the whole pending batch.
+  const subscriptions:(()=>void)[] = [];
+  try {
+    for (let i=0; i<controllers.length; i++) {
+      const controller = controllers[i]!;
+      if (!setHas.call(used,controller.signal)) continue;
+      const record = packet.reasons[i];
+      if (record) controller.abort(record.value);
+      else subscriptions.push(follow(sources[i]!,new WeakRef(controller)));
+    }
+    return commit(root as T);
+  } catch (error) {
+    for (let i=subscriptions.length-1; i>=0; i--) {
+      try { subscriptions[i]!(); } catch { /* Continue rolling back the other signals. */ }
+    }
+    throw error;
   }
-  return root as T;
 }
 export function requireTransfer(item:object, signals?:Set<globalThis.AbortSignal>) {
   if (isTransferSignal(item) && (!signals || !setHas.call(signals,item)))
