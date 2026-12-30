@@ -51,7 +51,15 @@ export function ImageTags(props: {
     flush();
     if (!mounted || props.removing) return;
     if (draft !== undefined && draft !== (editor().draft ?? "")) props.onDraft();
-    setEditor(previous => ({ ...previous, draft }));
+    // Keep the request pending, but a late success no longer owns a draft
+    // that was changed, closed, or reopened with the same text.
+    setEditor(previous => {
+      const { pending } = previous;
+      if (previous.draft === draft) return previous;
+      return pending?.fromDraft
+        ? { draft, pending: { ...pending, fromDraft: false } }
+        : { ...previous, draft };
+    });
   }
   function changeTag(value: string, intent: "add" | "remove" | "draft", index?: number) {
     flush();

@@ -310,9 +310,9 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
     images.pin(image);
     return image;
   }
-  // Typing after an import request takes precedence over its eventual reveal.
+  // A late selection or import cannot replace the image being edited.
   function keepDraft(id: string) {
-    if (importing) editTarget(id);
+    editTarget(id);
   }
   function edit(operation: keyof Omit<ImageItem["edits"], "rotation" | "brightness"> |
     "rotate" | "brightness_up" | "brightness_down" | "hidden" | "favorite") {
