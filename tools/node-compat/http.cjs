@@ -139,6 +139,9 @@ function parseOptions(input,options,protocol){
 }
 const {validationFlags,checkField}=require('./http-validation.ts');
 const {kOutHeaders}=require('./http-symbols.ts');
+function checkOutgoingField(flags,name,value){
+  checkField(flags,name,value===undefined||typeof value==='symbol'?value:String(value));
+}
 class OutgoingMessage extends Writable {
  get [kOutHeaders](){
   return Object.assign(Object.create(null),Object.fromEntries([...this.headers].map(([key,{name,value}])=>[key,[name,value]])));
@@ -177,7 +180,7 @@ class OutgoingMessage extends Writable {
    // Take a snapshot before mutating an existing array, including when
    // the caller appends the result of getHeader() back to itself.
    const values=Array.isArray(value)?Array.prototype.slice.call(value):[value];
-   for(const field of values)checkField(this._validation,name,field===undefined||typeof field==='symbol'?field:String(field));
+   for(const field of values)checkOutgoingField(this._validation,name,field);
    const entry=this.headers.get(name.toLowerCase());
    if(!entry)return this.setHeader(name,value);
    if(!Array.isArray(entry.value))entry.value=[entry.value];
@@ -223,7 +226,7 @@ class OutgoingMessage extends Writable {
    if(this._implicitHeader===OutgoingMessage.prototype._implicitHeader&&!this.headersSent)this._implicitHeader();
    return super.write(chunk,enc,cb);
  }
- setHeader(k,v){if(this.headersSent||this._header)throw error('ERR_HTTP_HEADERS_SENT','Cannot set headers after they are sent to the client');validateHeaderName(k);for(const x of Array.isArray(v)?v:[v])checkField(this._validation,k,x===undefined||typeof x==='symbol'?x:String(x));this.headers.set(k.toLowerCase(),{name:k,value:v});return this}
+ setHeader(k,v){if(this.headersSent||this._header)throw error('ERR_HTTP_HEADERS_SENT','Cannot set headers after they are sent to the client');validateHeaderName(k);for(const x of Array.isArray(v)?v:[v])checkOutgoingField(this._validation,k,x);this.headers.set(k.toLowerCase(),{name:k,value:v});return this}
  getHeader(k){return this.headers.get(String(k).toLowerCase())?.value}
  getHeaders(){return Object.assign(Object.create(null),Object.fromEntries([...this.headers].map(([k,v])=>[k,v.value])))}
  getHeaderNames(){return Object.keys(Object.fromEntries(this.headers))}
