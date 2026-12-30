@@ -135,7 +135,8 @@ function installWebMethods() {
   }
   expose("pipeline", callback, pipeline);
   const {webCompletion} = require("./web-streams.ts");
-  const {addAbortListener} = require("./event-abort-listener.ts");
+  const {watchAbort} = require("./event-abort-listener.ts");
+  const then = Function.prototype.call.bind(Promise.prototype.then);
   const {webControl} = require("./web-stream-control.ts");
   const callbackFinished = stream.finished;
   const isWebTarget = target => target instanceof web.ReadableStream || target instanceof web.WritableStream;
@@ -161,29 +162,43 @@ function installWebMethods() {
     }
     if (typeof done !== "function") invalidStreamArgument("callback", done, "of type function");
     const signal = options?.signal;
-    let subscription;
+    let remove;
     function cleanup() {
-      done = undefined;
-      subscription?.[Symbol.dispose]();
-      subscription = undefined;
+      const detach = remove;
+      done = remove = undefined;
+      detach?.();
     }
     function settle(...args) {
       if (!done) return;
       const notify = done;
-      cleanup();
+      // Mark settled before user removal hooks can re-enter. A cleanup
+      // failure cannot strand the waiter or hide the original stream error.
+      try { cleanup(); }
+      catch (error) { args[0] ??= error; }
       Reflect.apply(notify, target, args);
     }
     validateSignal(signal);
     // A pre-aborted wait needs no reader or writer and must not leave a
     // subscription behind when this stream has no completion notification.
-    const abort = () => settle(abortError(signal.reason));
+    let installing = false, interrupted = false;
+    function notifyAbort() {
+      let reason;
+      try { reason = signal.reason; }
+      catch (error) { return settle(error || abortError(error)); }
+      settle(abortError(reason));
+    }
+    function abort() {
+      if (!done || interrupted) return;
+      interrupted = true;
+      if (!installing) notifyAbort();
+    }
     if (signal?.aborted) {
       process.nextTick(abort);
       return cleanup;
     }
     const finish = value => process.nextTick(settle, value);
     function follow(completion) {
-      completion.closed.then(finish, error => {
+      then(completion.closed, finish, error => {
         if (!done) return;
         if (!completion.released) return finish(error);
         // A lock handoff is not a stream error. Observe its replacement, or
@@ -195,8 +210,18 @@ function installWebMethods() {
     }
     const completion = webCompletion(target);
     if (!completion) throw unavailable();
-    if (signal) subscription = addAbortListener(signal, abort);
-    follow(completion);
+    if (signal) {
+      installing = true;
+      try {
+        remove = watchAbort(signal, abort);
+        if (!interrupted && signal.aborted) abort();
+      } catch (error) {
+        try { cleanup(); } catch { /* Preserve the registration error. */ }
+        throw error;
+      } finally { installing = false; }
+      if (interrupted) notifyAbort();
+    }
+    if (done) follow(completion);
     return cleanup;
   }
 
