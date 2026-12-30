@@ -82,6 +82,7 @@ class LineReader extends EventEmitter {
   #prefix: string | undefined;
   #submittedCursor: number | undefined;
   #previousRows = 0;
+  #verticalColumn: number | undefined;
   protected get [submittedCursor]() { return this.#submittedCursor; }
   tabSize: number;
   get line() { return this.#editor.line; }
@@ -150,6 +151,33 @@ class LineReader extends EventEmitter {
     input.setRawMode?.(mode);
   };
 
+  #moveVertical(down: boolean) {
+    const line = this.line;
+    const cursor = this.#editor.cursor;
+    const start = line.slice(0, cursor).lastIndexOf("\n") + 1;
+    const end = line.indexOf("\n", cursor);
+    if (down ? end < 0 : start === 0) return false;
+
+    // Keep a preferred visual column when a shorter row forces the cursor
+    // to its end. A tab or a wide code point must remain a single edit unit.
+    const prefix = start === 0 ? this.#prompt : "| ";
+    const preferred = this.#verticalColumn ??=
+      displayPosition(prefix + line.slice(start, cursor), Infinity, this.tabSize).cols;
+    const next = down ? end + 1 : line.slice(0, start - 1).lastIndexOf("\n") + 1;
+    const limit = down ? line.indexOf("\n", next) : start - 1;
+    let column = next === 0 ? displayPosition(this.#prompt, Infinity, this.tabSize).cols : 2;
+    let offset = next;
+    for (const ch of line.slice(next, limit === -1 ? undefined : limit)) {
+      const width = ch === "\t" ? this.tabSize - column % this.tabSize : columns(ch);
+      if (column + width > preferred) break;
+      column += width;
+      offset += ch.length;
+    }
+    this.cursor = offset;
+    this.#refreshLine();
+    return true;
+  }
+
   protected [editKey](key: EditKey, repeatTab = true): boolean {
     const {name} = key;
     const previousTab = this.#lastWasTab;
@@ -157,6 +185,8 @@ class LineReader extends EventEmitter {
     if (name !== "enter") this.#crAt = -Infinity;
     const ctrl = !!key.ctrl;
     const search = (name === "up" || name === "down") && !ctrl && !key.meta && !key.shift;
+    if (search && this.line.includes("\n") && this.#moveVertical(name === "down")) return true;
+    this.#verticalColumn = undefined;
     if (!search && this.#prefix !== undefined) {
       this.#prefix = undefined;
       if (this.historyIndex === this.history.length) this.historyIndex = -1;
@@ -168,7 +198,8 @@ class LineReader extends EventEmitter {
     }
     if (name === "up" || name === "down" || (ctrl && (name === "p" || name === "n"))) {
       const dir = name === "up" || name === "p" ? "up" : "down";
-      const prefix = search ? (this.#prefix ??= this.line.slice(0, this.cursor)) : "";
+      const prefix = search && !this.line.includes("\n")
+        ? (this.#prefix ??= this.line.slice(0, this.cursor)) : "";
       const next = this.#history.navigate(dir, this.line, prefix);
       if (next === undefined) return true;
       this.#editor.replaceFromHistory(next);
@@ -249,6 +280,7 @@ class LineReader extends EventEmitter {
   #data = (chunk: string | Buffer, keypress = false) => {
     const text = typeof chunk === "string" ? chunk : this.#decoder.write(chunk);
     if (!text) return;
+    this.#verticalColumn = undefined;
     let start = text[0] === "\n" && this.#crAt !== -Infinity && performance.now() - this.#crAt <= this.crlfDelay ? 1 : 0;
     this.#crAt = -Infinity;
     const rawTerminalWrite = this.terminal && !this.#dumb && !keypress;
