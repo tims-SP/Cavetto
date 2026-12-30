@@ -180,6 +180,23 @@ test("invalid operations, byte limits, special keys and corrupt snapshots", asyn
   await assert.rejects(host.start());
 });
 
+test("storage captures the validated key and nested value before checking the lease", async () => {
+  const host = workspace();
+  await seed(host);
+  const stable = await host.start();
+  const args = {key:"note", value:{title:"before"}};
+  const writing = call(stable, "set", args);
+  args.key = "other";
+  args.value.title = "x".repeat(65536);
+  assert.deepEqual(await writing, {key:"note", ok:true});
+  const reopened = await host.start();
+  const query = {key:"note"};
+  const reading = call(reopened, "get", query);
+  query.key = "other";
+  assert.deepEqual(await reading, {key:"note", value:{title:"before"}});
+  assert.equal((await get(reopened, "other")).value, null);
+});
+
 test("storage limits count the serialized UTF-8 bytes and leave the lease usable on failure", async () => {
   const host = workspace();
   await seed(host);

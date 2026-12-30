@@ -117,11 +117,14 @@ export async function appStorage(store, record, info, signal) {
     try {
       const {action, args} = request;
       if (!object(args) || !validKey(args.key) || exceeds(args, 65536) ||
-          (action === "set" && !Object.hasOwn(args, "value")) ||
-          !await current() || stopped() || worker.aborted) return denied();
+          (action === "set" && !Object.hasOwn(args, "value"))) return denied();
+      // Capture the admitted request before yielding to the store. Its
+      // caller can reuse or edit the original object during that read.
       const key = args.key;
+      const value = action === "set" ? structuredClone(args.value) : undefined;
+      if (!await current() || stopped() || worker.aborted) return denied();
       if (action === "get") return {key, value:structuredClone(values[key] ?? null)};
-      const next = {...values, [key]:structuredClone(args.value)};
+      const next = {...values, [key]:value};
       const data = {...snapshot, values:next};
       if (exceeds(data, maxBusiness)) return {status:"error"};
       if (!candidate) {
