@@ -357,8 +357,9 @@ impl Threads {
                         Ok(Outgoing::Frame(frame)) => out.push(json!(["worker", id, frame])),
                         Ok(Outgoing::Message(packet)) => {
                             let slot = self.packets.len();
+                            let kind = if packet.port { "port_clone" } else { "clone" };
                             self.packets.push(Some((id, packet)));
-                            out.push(json!(["worker", id, ["clone", slot]]));
+                            out.push(json!(["worker", id, [kind, slot]]));
                         }
                         Err(TryRecvError::Disconnected) => break,
                         Err(TryRecvError::Empty) => return true,

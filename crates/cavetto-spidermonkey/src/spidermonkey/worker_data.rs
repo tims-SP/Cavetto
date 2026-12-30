@@ -90,6 +90,8 @@ impl<'a> BufferTransfers<'a> {
 pub(crate) struct ClonePacket {
     data: JSAutoStructuredCloneBufferWrapper,
     message: bool,
+    // Route metadata never comes from a property of a public message.
+    pub(crate) port: bool,
 }
 // SAFETY: SpiderMonkey's SameProcess scope guarantees cross-thread move
 // (not copy). This type has a single owner, no callbacks or JS handles,
@@ -145,7 +147,14 @@ impl ClonePacket {
                 }
                 .into());
             }
-            Ok((Self { data: buf, message }, size))
+            Ok((
+                Self {
+                    data: buf,
+                    message,
+                    port: false,
+                },
+                size,
+            ))
         }
     }
 
@@ -325,11 +334,12 @@ fn handle(state: &State, cx: &mut JSContext, args: &CallArgs) -> Result<(), Stri
                 return Err("cannot decode worker key metadata".into());
             }
         }
-        "post_clone" => {
+        "post_clone" | "post_port_clone" => {
             let remaining = node_id(args, 2)
                 .filter(|&size| size <= 262_144)
                 .ok_or("EINVAL: worker outbox budget")?;
-            let (packet, size) = ClonePacket::message(cx, args, remaining as usize)?;
+            let (mut packet, size) = ClonePacket::message(cx, args, remaining as usize)?;
+            packet.port = op == "post_port_clone";
             let Some(transfers) = BufferTransfers::check(cx, args, MESSAGE_LIMIT) else {
                 // A rejected list is a catchable DataCloneError in the caller.
                 args.rval().set(mozjs::jsval::Int32Value(-1));

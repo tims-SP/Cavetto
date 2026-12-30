@@ -63,11 +63,13 @@ function* dispatchBatch(standalone){
  // another poll. This includes final messages batched with worker exit.
  for(let i=0;i<events.length;i++){
    const event=events[i];
-   if(event[0]!=='worker'||event[2][0]!=='clone')continue;
+   if(event[0]!=='worker')continue;
+   const port=event[2][0]==='port_clone';
+   if(!port&&event[2][0]!=='clone')continue;
    const id=event[1],frame=event[2];
    try{
      frame[1]=control('["worker_take_clone",[]]',id,frame[1]);
-     frame[0]='message';
+     frame[0]=port?'port':'message';
    }catch(error){
      frame[0]='messageerror';
      frame[1]=error;
@@ -165,8 +167,8 @@ function workerPacket(request,value,transfer){
  return result(response);
 }
 /** @param {ArrayBuffer[]} [transfer] */
-function postWorkerMessage(id,value,transfer){
- return workerPacket(JSON.stringify(["worker_post_clone",[id]]),value,transfer);
+function postWorkerMessage(id,value,transfer,port=false){
+ return workerPacket(JSON.stringify(["worker_post_clone",port?[id,true]:[id]]),value,transfer);
 }
 /** @param {ArrayBuffer[]} [transfer] */
 function startWorker(id,filename,input,ids,buffers,shareEnv,transfer){

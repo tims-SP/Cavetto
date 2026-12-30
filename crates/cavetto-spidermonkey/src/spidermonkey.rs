@@ -1171,7 +1171,9 @@ pub(super) fn run(
                     Err("Worker message outside a child realm".into())
                 } else {
                     call_with(cx, global, result.handle_mut(), |cx, mut slot| {
+                        let port = packet.port;
                         match packet.read(cx, slot.reborrow()) {
+                            Ok(()) if port => Ok(c"__cavettoThreadReceivePort"),
                             Ok(()) => Ok(c"__cavettoThreadReceive"),
                             Err(error) if error == ENGINE_OOM => Err(error),
                             Err(_) => {
@@ -1627,7 +1629,10 @@ unsafe extern "C" fn node_op(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -
             Some(worker_data::ClonePacket::capture(cx, args)?)
         } else if req[0] == "worker_post_clone" {
             // An explicitly undefined value is a valid structured message.
-            Some(worker_data::ClonePacket::message(cx, args, worker_data::MESSAGE_LIMIT)?.0)
+            let (mut packet, _) =
+                worker_data::ClonePacket::message(cx, args, worker_data::MESSAGE_LIMIT)?;
+            packet.port = req[1][1] == true;
+            Some(packet)
         } else {
             None
         };
