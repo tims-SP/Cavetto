@@ -91,8 +91,15 @@ export function filesWebDAV(changed) {
     }
     return {
       verify, live,
-      /** @param {{sha256:string, name:string, bytes:number|Uint8Array<ArrayBuffer>}} data @param {() => void} reading */
-      async send(data, reading) {
+      /**
+       * @param {{sha256:string, name:string, bytes:number|Uint8Array<ArrayBuffer>}} data
+       * @param {() => void} reading
+       * @param {() => boolean} [sourceCurrent]
+       */
+      async send(data, reading, sourceCurrent) {
+        // Preparing the upload hashes a snapshot asynchronously. Board can
+        // revoke the original delegation before PUT or during read-back.
+        const authorized = () => live() && (sourceCurrent === undefined || sourceCurrent() === true);
         const {sha256, name} = data;
         const bytes = typeof data.bytes === "number" ? data.bytes : data.bytes.length;
         const directory = grant.url;
@@ -100,7 +107,7 @@ export function filesWebDAV(changed) {
         const host = {
           signal:grant.signal, developmentLoopback:location.protocol === "http:",
           authorize(scope) {
-            if (!live() || scope.purpose !== purposes[0] || scope.directory !== directory ||
+            if (!authorized() || scope.purpose !== purposes[0] || scope.directory !== directory ||
                 scope.target !== directory + name || scope.sha256 !== sha256 || scope.bytes !== bytes ||
                 scope.method !== (scope.purpose === "create" ? "PUT" : "GET")) return false;
             purposes.shift();
@@ -121,7 +128,7 @@ export function filesWebDAV(changed) {
         if (result.status === "recovered" || result.status === "saved") {
           // The host slot may have disappeared during read-back without
           // aborting the request. Keep the version for an explicit recheck.
-          if (!live()) return {status:"unknown"};
+          if (!authorized()) return {status:"unknown"};
           return {status:result.status, sha256, bytes};
         }
         return {status:result.status};

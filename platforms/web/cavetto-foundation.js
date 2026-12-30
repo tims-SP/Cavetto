@@ -632,7 +632,7 @@ function startSave(library, folder, record, id, wake, remote, transfer, authorit
           update("verifying");
         };
         if (authority) requireScopeGuard(authority.scopeGuard);
-        result = transfer ? await transfer.send(data, reading)
+        result = transfer ? await transfer.send(data, reading, authority?.scopeGuard)
           : authority ? await library.saveAuthorized(folder, data, reading, authority)
           : await library.save(folder, data, reading);
       }

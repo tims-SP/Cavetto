@@ -173,18 +173,59 @@ def expire_after(page, operation, *, late_signal):
 
 
 class ArticleWebDAV(unittest.TestCase):
+    @staticmethod
+    def open_files(page, site):
+        page.goto(site.url)
+        page.evaluate("""async () => {
+          const meta = document.createElement("meta");
+          meta.name = "cavetto-webdav";
+          meta.content = "/dav/";
+          document.head.append(meta);
+          const {filesWebDAV} = await import("/files-webdav.js");
+          window.files = filesWebDAV(() => {});
+        }""")
+        page.get_by_role("button", name="Choose WebDAV folder").click()
+        page.get_by_role("button", name="Allow for this tab").click()
+
+    def test_files_rechecks_source_access_across_digest_create_and_readback(self):
+        with serve() as site, sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
+            page = browser.new_page()
+            self.open_files(page, site)
+            page.evaluate("""({name, data, sha256}) => {
+              const fetch = window.fetch.bind(window);
+              window.upload = async revokeDuring => {
+                const picker = {};
+                const id = files.project(picker, null, false).remoteOffer.id;
+                const transfer = files.claim(id, picker, null, () => true);
+                let current = true;
+                window.fetch = (url, options) => {
+                  const request = fetch(url, options);
+                  if (options.method === revokeDuring) current = false;
+                  return request;
+                };
+                const pending = transfer.send({name, bytes:new Uint8Array(data), sha256}, () => {}, () => current);
+                if (revokeDuring === "digest") current = false;
+                return pending;
+              };
+            }""", dict(name=NAME, data=list(DATA), sha256=DIGEST))
+            path = "/dav/" + NAME
+            self.assertEqual(page.evaluate("upload", "digest"), {"status": "failed"})
+            self.assertEqual(site.calls, [])
+            self.assertEqual(page.evaluate("upload", "PUT"), {"status": "unknown"})
+            self.assertEqual(site.calls, [("PUT", path, "*")])
+            self.assertEqual(site.files.pop(path), DATA)
+            site.calls.clear()
+            self.assertEqual(page.evaluate("upload", "GET"), {"status": "unknown"})
+            self.assertEqual(site.calls, [("PUT", path, "*"), ("GET", path, None)])
+            browser.close()
+
     def test_files_journal_requires_an_exact_version_before_reporting_an_outcome(self):
         with serve() as site, sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
             page = browser.new_page()
-            page.goto(site.url)
-            page.evaluate("""async () => {
-              const meta = document.createElement("meta");
-              meta.name = "cavetto-webdav";
-              meta.content = "/dav/";
-              document.head.append(meta);
-              const {filesWebDAV} = await import("/files-webdav.js");
-              const files = filesWebDAV(() => {});
+            self.open_files(page, site)
+            page.evaluate("""() => {
               window.restore = entry => {
                 const receipt = files.restore(entry);
                 return [receipt.status, Boolean(files.project(null, receipt, false).remoteCheck)];
@@ -203,8 +244,6 @@ class ArticleWebDAV(unittest.TestCase):
                   files.project(picker, null, false).remoteOffer.id === choice];
               };
             }""")
-            page.get_by_role("button", name="Choose WebDAV folder").click()
-            page.get_by_role("button", name="Allow for this tab").click()
             version = dict(webdav=1, bytes=len(DATA), sha256=DIGEST)
             self.assertEqual(page.evaluate("replaceCheck", dict(version, result=None)),
                              [True, False, True, True])
