@@ -85,6 +85,7 @@ impl InputState {
             self.focused = None;
             self.pressed_button = None;
             self.primary_starts.clear();
+            self.secondary_starts.clear();
             self.generation = generation;
         } else if self.scene.same_snapshot(scene) {
             return;
@@ -108,7 +109,20 @@ impl InputState {
                             && extract_public_id(&a.attrs) == extract_public_id(&b.attrs)
                     })
         });
-        self.secondary_starts.clear();
+        self.secondary_starts.retain(|&id, _| {
+            self.scene.same_context_binding(scene, id)
+                && press_slot(&self.scene, id) == press_slot(scene, id)
+                && self
+                    .scene
+                    .node(id)
+                    .zip(scene.node(id))
+                    .is_some_and(|(a, b)| {
+                        a.parent == b.parent
+                            && extract_public_id(&a.attrs) == extract_public_id(&b.attrs)
+                            && context_enabled(&self.scene, a)
+                            && context_enabled(scene, b)
+                    })
+        });
         self.slider_preview.clear();
         self.drags
             .retain(|id, capture| scene.same_drag_binding(&capture.origin, *id));
@@ -492,14 +506,22 @@ pub(super) fn clipped_press(
         if return_wrapper && overlay::current_dismissal(view, id) {
             view.inputs.returning = return_focus::State::default();
         }
-        let secondary = match button {
-            rune::PointerButton::Primary if primary => false,
-            rune::PointerButton::Secondary if secondary => true,
-            _ => return,
-        };
+        // A touch hold synthesizes a secondary down/up at the end of
+        // the hold. Preserve the actual finger-down target through it.
+        let primary = primary && button == rune::PointerButton::Primary;
+        let secondary = secondary
+            && if p.touch() {
+                button == rune::PointerButton::Primary
+            } else {
+                button == rune::PointerButton::Secondary
+            };
+        if !primary && !secondary {
+            return;
+        }
         if secondary {
             view.inputs.secondary_starts.remove(&id);
-        } else {
+        }
+        if primary {
             view.inputs.primary_starts.remove(&id);
         }
         if !view.input_blocked() && (0.0..p.w).contains(&p.x) && (0.0..p.h).contains(&p.y) {
@@ -512,7 +534,8 @@ pub(super) fn clipped_press(
                 move |view, _| {
                     if secondary {
                         view.inputs.secondary_starts.insert(id, pointer);
-                    } else {
+                    }
+                    if primary {
                         view.inputs.primary_starts.insert(id, pointer);
                     }
                 },
@@ -524,17 +547,20 @@ pub(super) fn clipped_press(
 // Register a context action only at an explicit button. Rune handles pointer
 // capture, release outside, keyboard menus and touch holds. Never take a menu
 // from an embedded control, text selection or another application.
-fn context_action(view: &RuneView, node: &SceneNode, el: El) -> El {
+fn context_enabled(scene: &Scene, node: &SceneNode) -> bool {
     let id = node.id;
-    if !view.scene.has_listener(id, "contextmenu") || !view.scene.input_path(id, id) {
-        return el;
+    if category(node) != NodeCategory::Button
+        || !scene.has_listener(id, "contextmenu")
+        || !scene.input_path(id, id)
+    {
+        return false;
     }
     let mut children = node.children.clone();
     while let Some(child) = children.pop() {
-        let Some(n) = view.scene.node(child) else {
-            return el;
+        let Some(n) = scene.node(child) else {
+            return false;
         };
-        if !view.scene.same_surface(id, child)
+        if !scene.same_surface(id, child)
             || focusable(n)
             || matches!(
                 category(n),
@@ -542,10 +568,18 @@ fn context_action(view: &RuneView, node: &SceneNode, el: El) -> El {
             )
             || flag(n, "selectable")
         {
-            return el;
+            return false;
         }
         children.extend_from_slice(&n.children);
     }
+    true
+}
+
+fn context_action(view: &RuneView, node: &SceneNode, el: El) -> El {
+    if !context_enabled(&view.scene, node) {
+        return el;
+    }
+    let id = node.id;
     let generation = view.generation;
     let scene = view.scene.clone();
     el.on_secondary_press_local(move |view: &mut RuneView, p, tx| {
@@ -558,19 +592,20 @@ fn context_action(view: &RuneView, node: &SceneNode, el: El) -> El {
         };
         // Keyboard and accessibility requests use a synthetic edge anchor.
         if tx.press_clicks() == 0 {
-            open(view, point);
+            if !view.input_blocked() {
+                open(view, point);
+            }
             return;
         }
         let pointer = (p.pointer_kind(), p.pointer_id());
-        // Rune turns a touch hold into down and up at the same origin.
-        // Retire only the matching tap, never a replacement capture.
+        if view.inputs.secondary_starts.get(&id) != Some(&pointer) {
+            return;
+        }
+        view.inputs.secondary_starts.remove(&id);
         if p.touch() && view.inputs.primary_starts.get(&id) == Some(&pointer) {
             view.inputs.primary_starts.remove(&id);
         }
-        let starts = &mut view.inputs.secondary_starts;
-        if starts.get(&id) == Some(&pointer) {
-            starts.remove(&id);
-        } else if !p.touch() {
+        if view.input_blocked() || !(0.0..p.w).contains(&p.x) || !(0.0..p.h).contains(&p.y) {
             return;
         }
         crate::renderer::if_inside_rounded_clips(view, id, point, tx, open);

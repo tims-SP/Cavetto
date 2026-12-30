@@ -363,6 +363,7 @@ struct SceneData {
     producer: Arc<()>,
     input_bindings: BTreeMap<u64, Arc<()>>,
     drag_bindings: BTreeMap<u64, Arc<()>>,
+    context_bindings: BTreeMap<u64, Arc<()>>,
     nodes: BTreeMap<u64, Arc<SceneNode>>,
     root: Option<u64>,
     operations: usize,
@@ -507,6 +508,7 @@ impl SceneData {
             if let Some(node) = self.nodes.remove(&id) {
                 self.input_bindings.remove(&id);
                 self.drag_bindings.remove(&id);
+                self.context_bindings.remove(&id);
                 if let Some(group_id) = self.motion_groups.unbind(id) {
                     self.push_motion_log(Some(id), MotionOp::RetireGroup { group_id });
                 }
@@ -533,11 +535,19 @@ impl SceneData {
     fn apply(&mut self, mutation: &Mutation) -> Result<(), String> {
         match mutation {
             Mutation::Event { id, event, enabled }
-            | Mutation::EventV2 { id, event, enabled, .. } if event == "drag" => {
-                if *enabled {
-                    self.drag_bindings.insert(*id, Arc::new(()));
+            | Mutation::EventV2 { id, event, enabled, .. }
+                if matches!(event.as_str(), "drag" | "contextmenu") =>
+            {
+                // Rebinding a menu must not retire a separate primary click.
+                let bindings = if event == "drag" {
+                    &mut self.drag_bindings
                 } else {
-                    self.drag_bindings.remove(id);
+                    &mut self.context_bindings
+                };
+                if *enabled {
+                    bindings.insert(*id, Arc::new(()));
+                } else {
+                    bindings.remove(id);
                 }
             }
             Mutation::Event { id, event, enabled }
@@ -589,6 +599,9 @@ impl SceneData {
                     }
                 }
                 if let Some(binding) = self.drag_bindings.get_mut(id) {
+                    *binding = Arc::new(());
+                }
+                if let Some(binding) = self.context_bindings.get_mut(id) {
                     *binding = Arc::new(());
                 }
             }

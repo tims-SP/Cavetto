@@ -77,6 +77,56 @@ fn held_finger_requests_one_menu_and_cancelled_touch_requests_none() {
 }
 
 #[test]
+fn a_held_menu_follows_only_its_original_listener() {
+    for touch in [false, true] {
+        for rebind in [false, true] {
+            let (mut rt, sink) = runtime();
+            change(
+                &mut rt,
+                &[
+                    json!(["event", 3, "click", false]),
+                    json!(["event", 3, "contextmenu", true]),
+                ],
+            );
+            let (x, y) = rt.find(&node_key(1, 3)).unwrap();
+            if touch {
+                rt.touch(8, TouchPhase::Started, x, y, 0.);
+            } else {
+                rt.secondary_down(x, y);
+            }
+            rt.frame(1. / 60.);
+            assert!(rt.state.inputs.secondary_starts.contains_key(&3));
+            if rebind {
+                change(
+                    &mut rt,
+                    &[
+                        json!(["event", 3, "contextmenu", false]),
+                        json!(["event", 3, "contextmenu", true]),
+                    ],
+                );
+            } else {
+                change(&mut rt, &[json!(["attr", 2, "name", "Changed"])]);
+            }
+            assert_eq!(rt.state.inputs.secondary_starts.contains_key(&3), !rebind);
+            if touch {
+                for _ in 0..40 {
+                    rt.frame(1. / 60.);
+                }
+                rt.touch(8, TouchPhase::Ended, x, y, 0.7);
+            } else {
+                rt.secondary_up(x, y);
+            }
+            rt.frame(1. / 60.);
+            if rebind {
+                assert!(sink.0.lock().is_empty());
+                secondary(&mut rt, 3, 3);
+            }
+            assert_menu(&sink, 3);
+        }
+    }
+}
+
+#[test]
 fn editors_and_disabled_or_unbound_targets_keep_the_platform_default() {
     let (mut rt, sink) = runtime();
     secondary(&mut rt, 3, 3);

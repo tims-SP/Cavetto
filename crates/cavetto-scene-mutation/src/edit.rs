@@ -60,6 +60,18 @@ impl Scene {
         self.same_click_binding(other, id, NodeCategory::Button)
     }
 
+    /// A secondary gesture belongs to the original direct menu listener.
+    /// Buttons need not also register a primary click.
+    pub fn same_context_binding(&self, other: &Self, id: u64) -> bool {
+        self.same_producer(other)
+            && self
+                .data
+                .context_bindings
+                .get(&id)
+                .zip(other.data.context_bindings.get(&id))
+                .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
+    }
+
     /// Keep a canvas press across repaint only for the original click listener.
     pub fn same_canvas_binding(&self, other: &Self, id: u64) -> bool {
         self.same_click_binding(other, id, NodeCategory::CustomPaint)
