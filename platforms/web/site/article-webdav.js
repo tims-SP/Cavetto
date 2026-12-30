@@ -68,9 +68,17 @@ function articleAccess({directory, name, sha256, bytes}, host, data) {
   }
   if (!AbortSignal.any || !AbortSignal.timeout) throw new TypeError("WebDAV cancellation unavailable");
   const base = collection(directory, developmentLoopback);
-  const first = data ? "create" : "verify";
-  const initial = filesWebDAVPlan({sha256, bytes, purpose:first});
-  if (!initial || initial.name !== name) throw new TypeError("Invalid article version");
+  /** @param {Scope["purpose"]} purpose */
+  function planFor(purpose) {
+    const plan = filesWebDAVPlan({sha256, bytes, purpose});
+    if (!plan || plan.version !== 1 || plan.name !== name ||
+        plan.method !== (purpose === "create" ? "PUT" : "GET")) return null;
+    return plan;
+  }
+  // Validate both upload steps before PUT. Each request still needs live consent.
+  const create = data ? planFor("create") : null;
+  const read = planFor(data ? "readback" : "verify");
+  if (!read || (data && !create)) throw new TypeError("Invalid article version");
   const url = new URL(name, base);
   const target = url.href;
   const receipt = {file:name, bytes, sha256};
@@ -78,8 +86,8 @@ function articleAccess({directory, name, sha256, bytes}, host, data) {
   /** @param {Scope["purpose"]} purpose */
   function request(purpose) {
     if (!data && (purpose !== "verify" || url.origin !== location.origin)) return null;
-    const plan = purpose === first ? initial : filesWebDAVPlan({sha256, bytes, purpose});
-    if (!plan || plan.name !== name || (purpose === "create") !== (plan.method === "PUT")) return null;
+    const plan = purpose === "create" ? create : purpose === "verify" && data ? planFor("verify") : read;
+    if (!plan) return null;
     const {method, timeoutMs} = plan;
     const scope = Object.freeze({directory:base, target, method, purpose, name, sha256, bytes});
     try {

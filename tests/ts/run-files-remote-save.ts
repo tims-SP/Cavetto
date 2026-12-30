@@ -1,4 +1,4 @@
-// Spec: docs/product/features/FTR-ECO-003-article-save.md. Compiled Files controls only.
+// Spec: docs/product/features/FTR-ECO-003-article-save.md. Compiled Files controls and Web request planning.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -43,6 +43,30 @@ function verify({ file, source }: { file: string; source: string }) {
   ].map(change => ({...version, purpose:"create", ...change}))]) {
     assert.equal(plan(request), null);
   }
+
+  // Observe the Web adapter's preparation using this compiled provider. No request is issued.
+  const adapter = readFileSync("platforms/web/site/article-webdav.js", "utf8");
+  const from = adapter.indexOf("function articleAccess(");
+  const to = adapter.indexOf("export async function prepareArticleWebDAV(", from);
+  assert.ok(from >= 0 && to > from);
+  const purposes: string[] = [];
+  let wrongMethod = false;
+  const prepareAccess = vm.runInNewContext(adapter.slice(from, to) + "\narticleAccess", {
+    URL, AbortSignal, collection: (url: string) => url,
+    filesWebDAVPlan(request: { purpose: string }) {
+      purposes.push(request.purpose);
+      return plan(wrongMethod && request.purpose === "readback" ? {...request, purpose:"create"} : request);
+    },
+  });
+  const metadata = {...version, name:common.name, directory:"https://example.invalid/"};
+  const host = {signal:new AbortController().signal, authorize:() => assert.fail("Premature authorization")};
+  const body = new Uint8Array(version.bytes);
+  prepareAccess(metadata, host, body);
+  assert.deepEqual(purposes.splice(0), ["create", "readback"]);
+  prepareAccess(metadata, host);
+  assert.deepEqual(purposes.splice(0), ["verify"]);
+  wrongMethod = true;
+  assert.throws(() => prepareAccess(metadata, host, body), /Invalid article version/);
 
   function flush(expected: Record<string, string> | null = null) {
     scene.__cavettoTick();
