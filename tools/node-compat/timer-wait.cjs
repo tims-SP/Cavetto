@@ -61,18 +61,23 @@ function validateDelay(delay) {
   }
 }
 
+const NativePromise = Promise;
+const promiseThen = NativePromise.prototype.then;
+const apply = Reflect.apply;
+
 function wait(schedule, delay, value, options = emptyOptions, immediate = false) {
-  return new Promise((resolve, reject) => {
+  let removeAbort;
+  const promise = new NativePromise((resolve, reject) => {
     if (!immediate) validateDelay(delay);
     const { signal, ref } = validateOptions(options);
-    let removeAbort;
+    let fired = false;
     const finish = () => {
-      try { removeAbort?.(); }
-      catch (error) { reject(error); return; }
+      fired = true;
       resolve(value);
     };
     const handle = immediate ? schedule(finish) : schedule(finish, delay);
     const abort = () => {
+      if (handle._destroyed ?? fired) return;
       try { handle.close(); }
       finally { reject(abortError(signal)); }
     };
@@ -86,6 +91,20 @@ function wait(schedule, delay, value, options = emptyOptions, immediate = false)
       handle.close();
       throw error;
     }
+  });
+  if (removeAbort === undefined) return promise;
+  // The timer may resolve with a pending thenable. Keep cancellation
+  // registered until settlement without consulting user-supplied .finally.
+  return new NativePromise((resolve, reject) => {
+    function settle(complete, value) {
+      try { removeAbort(); }
+      catch (error) { reject(error); return; }
+      complete(value);
+    }
+    apply(promiseThen, promise, [
+      result => settle(resolve, result),
+      error => settle(reject, error),
+    ]);
   });
 }
 
