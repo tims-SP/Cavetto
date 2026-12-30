@@ -48,8 +48,8 @@ function finishClose(port: MessagePort) {
     const discarded = queues.get(port);
     queues.delete(port);
     closing.delete(port);
-    // Unread entries still own any endpoints transferred with the message.
-    if (discarded) for (const entry of discarded) discardPorts(entry);
+    // An unavailable control channel must not strand later unread offers.
+    if (discarded) for (const entry of discarded) discardPorts(entry,port);
     port.dispatchEvent(new Event("close"));
   };
   if (typeof setImmediate === "function") setImmediate(finish);
@@ -179,8 +179,10 @@ class Port extends EventTarget {
       if (closing.has(this) || !this.#started) return;
       const entry = queues.get(this)?.shift();
       if (!entry) return;
-      try { this.#emit("message",entry.message,entry.ports ?? []); }
-      finally { this.#schedule(); }
+      try {
+        // start() can drain the queue without an installed listener.
+        if (!this.#emit("message",entry.message,entry.ports ?? [])) discardPorts(entry,this);
+      } finally { this.#schedule(); }
     });
   }
   #dispatch = (event:MessageEvent) => this.#handler?.(event);
@@ -221,9 +223,16 @@ class Port extends EventTarget {
 }
 
 const closePort = Port.prototype.close;
-function discardPorts(entry:Entry) {
+function discardPorts(entry:Entry,target?:MessagePort) {
   // A link can release all tickets in one bounded control frame.
-  if (Object.hasOwn(entry,"discard")) return entry.discard!();
+  if (Object.hasOwn(entry,"discard")) {
+    try { entry.discard!(); }
+    catch (error) {
+      if (!target) throw error;
+      target.emit("messageerror",error);
+    }
+    return;
+  }
   if (!Object.hasOwn(entry,"ports") || !entry.ports) return;
   for (const port of entry.ports) closePort.call(port);
 }
@@ -330,7 +339,7 @@ export function preparePort(port: MessagePort, limit: number) {
 export function queuedMessages(port:MessagePort) { return queues.get(port)?.length ?? 0; }
 export function enqueuePort(port:MessagePort|undefined,entry:Entry,full:boolean) {
   const queue = port && queues.get(port);
-  if (!port || !queue || closing.has(port) || pendingClose.has(port)) return discardPorts(entry);
+  if (!port || !queue || closing.has(port) || pendingClose.has(port)) return discardPorts(entry,port);
   if (full || queue.length >= portInboxLimit) {
     discardPorts(entry);
     port.emit("messageerror",Object.assign(new Error("Worker port inbox full"),{code:"ENOBUFS"}));
