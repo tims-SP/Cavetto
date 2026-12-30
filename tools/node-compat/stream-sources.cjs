@@ -7,6 +7,7 @@ module.exports = function installStreamSources(build) {
     'readable-stream/lib/internal/streams/readable.js',
     'readable-stream/lib/internal/streams/writable.js',
     'readable-stream/lib/internal/streams/duplexify.js',
+    'readable-stream/lib/internal/streams/pipeline.js',
     'readable-stream/lib/stream.js'
   ]
 
@@ -15,11 +16,16 @@ module.exports = function installStreamSources(build) {
     const isReadable = request.endsWith('/readable.js')
     const isStream = request.endsWith('/lib/stream.js')
     const isDuplexify = request.endsWith('/duplexify.js')
+    const isPipeline = request.endsWith('/pipeline.js')
 
-    build.onLoad({ filter: /(readable|writable|stream|duplexify)[.]js$/, namespace: 'file' }, (args) => {
+    build.onLoad({ filter: /(readable|writable|stream|duplexify|pipeline)[.]js$/, namespace: 'file' }, (args) => {
       if (fs.realpathSync(args.path) !== real) return null
 
       let source = fs.readFileSync(real, 'utf8')
+
+      if (isPipeline) {
+        return { contents: patchPipeline(source, real), loader: 'js', resolveDir: path.dirname(real) }
+      }
 
       if (isStream) {
         // compose must return the underlying pipeline result without Readable.from wrapping
@@ -73,6 +79,25 @@ module.exports = function installStreamSources(build) {
       return { contents: source, loader: 'js', resolveDir: path.dirname(real) }
     })
   }
+}
+
+function patchPipeline(source, real) {
+  // A stream error or an early destination close triggers teardown. Its
+  // end-of-stream observer or pump still owns the completion count.
+  source = replaceUnique(source, '  function finishImpl(err, final) {',
+    '  function fail(err) { finishImpl(err, false) }\n  function finishImpl(err, final) {', real)
+  source = replaceUnique(source, "err.code !== 'ERR_STREAM_PREMATURE_CLOSE') {\n          finish(err)",
+    "err.code !== 'ERR_STREAM_PREMATURE_CLOSE') {\n          fail(err)", real)
+  source = replaceUnique(source, 'pipe(ret, stream, finish, {', 'pipe(ret, stream, finish, fail, {', real)
+  source = replaceUnique(source, 'function pipe(src, dst, finish, {', 'function pipe(src, dst, finish, fail, {', real)
+  source = replaceUnique(source, 'finish(new ERR_STREAM_PREMATURE_CLOSE())',
+    'fail(new ERR_STREAM_PREMATURE_CLOSE())', real)
+  // A concrete stream error takes precedence over cancellation. Attach the
+  // outer reason when creating the abort so every destroyed stage sees it.
+  source = replaceUnique(source, "!error || error.code === 'ERR_STREAM_PREMATURE_CLOSE'",
+    "!error || error.code === 'ERR_STREAM_PREMATURE_CLOSE' || error.name === 'AbortError'", real)
+  return replaceUnique(source, 'finishImpl(new AbortError())',
+    'finishImpl(new AbortError(undefined, { cause: outerSignal?.reason }))', real)
 }
 
 function patchReadableEnd(source, real) {

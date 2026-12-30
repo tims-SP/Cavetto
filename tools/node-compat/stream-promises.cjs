@@ -72,24 +72,6 @@ function consumeDestination(destination) {
   };
 }
 
-function submitWithOptions(stages, {signal, end}) {
-  // Read the option getters only once. The provider wires the signal to
-  // every stage, but its pipeline AbortError omits the caller's reason.
-  const request = submit(stages, {signal, end});
-  if (!signal) return request;
-  return request.catch(error => {
-    if (signal.aborted && error instanceof Error && !("cause" in error) &&
-        Object.getOwnPropertyDescriptor(error, "code")?.value === "ABORT_ERR" &&
-        Object.getOwnPropertyDescriptor(error, "name")?.value === "AbortError") {
-      const reason = signal.reason;
-      if (reason !== error) {
-        Reflect.defineProperty(error, "cause", {value: reason, writable: true, configurable: true});
-      }
-    }
-    throw error;
-  });
-}
-
 function pipeline(...args) {
   return new Promise((resolve, reject) => {
     const tail = optionsTail(args[args.length - 1]) ? args.pop() : undefined;
@@ -99,7 +81,7 @@ function pipeline(...args) {
     checkTargets(stages);
     const last = stages.length - 1;
     if (last <= 0 || typeof stages[last] !== "function") {
-      resolve(options ? submitWithOptions(stages, options) : submit(...args));
+      resolve(options ? submit(stages, options) : submit(...args));
       return;
     }
 
@@ -114,7 +96,7 @@ function pipeline(...args) {
     // Copy the caller's array before replacing just its terminal function.
     const copy = Array.prototype.slice.call(stages);
     copy[last] = consumeDestination(copy[last]);
-    resolve(submitWithOptions(copy, options));
+    resolve(submit(copy, options));
   });
 }
 
