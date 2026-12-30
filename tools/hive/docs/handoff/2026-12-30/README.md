@@ -248,17 +248,28 @@ export CAVETTO_HIVE_PROVIDER=codex
 
 ### 第 193 轮接续
 
-产品快照 `dee4b4a9`，自 `76069d47` 累计 163 个提交、91 次小步推送。原 **48 项**按当前源码排查分为 6 项交付汇总、1 项待验证、2 项待决策、37 项本轮未确认另有实现缺口、2 项仍有明确能力边界（`M1-PAINT`、`M3-NODE`）。依赖和目录状态不变，未做宿主实测或正式验收。
+12:45 UTC 快照 `aaa62f62`。在 `tools/hive` 用 `./hive flow plan --json` 按当前提交重读目录与依赖。未本地实测、正式验收或改动任务状态。
 
-- **绘制与 Web**。Rune 升至 `81485f63`，Web 滚轮按事件坐标命中，保留原悬停位置。[编辑框裁剪](../../../../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs)支持有确定基准的百分比、`full` 和非换行主轴伸缩。虚拟行或弹层内可由嵌套容器重新建立基准。仍不支持依赖内容测量或缺少基准的相对尺寸，编辑器不参与实时共享过渡。
+原 **48 项**扣除 6 项交付汇总和 2 项待决策，首轮排查 40 个主题。`M5-OWNERSHIP` 仅待验证。其余 39 项中，30 项有改动索引，9 项沿用已有实现。37 项未发现额外缺口，`M1-PAINT` 和 `M3-NODE` 仍有能力边界。
+
+- **绘制与 Web**。Web 滚轮按事件坐标命中，保留悬停位置。[编辑框裁剪](../../../../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs)支持有确定基准的百分比、`full` 和非换行主轴伸缩。虚拟行和弹层内可由嵌套容器重新定轴。仍排除内容自撑、无基准的相对尺寸和编辑器实时共享过渡。
 - **原生 Node**。[#175](https://github.com/tims-SP/Cavetto/pull/175) 已于 `8ef133d0` 合入，剩余兼容工作由 [#59](https://github.com/tims-SP/Cavetto/issues/59) 跟踪。Linux WASI 在预开目录内接入 10 个路径调用。`fd_renumber` 保留仍被引用的共享描述符。`poll_oneoff` 优先返回已知文件事件，按执行预算等待实时时钟或单调时钟，需等待标准流、CPU 时钟或超出预算时返回 `ENOSYS`。
 - **网络**。[托管 HTTP 授权审计](../../../../../docs/specs/node-compat.md)按会话和应用代次写入既有 Evidence Store，默认授权范围仍为空。不记录路径、查询、请求头或正文。记录仅反映授权决定，不证明传输结果，写入失败时可能缺失。
-- **调度**。24 个就绪主题的 128 个常驻源码组均已领取并回包。跨修订共 133 个作业，含 5 次复派，另有 4 次超长回包重试成功。最高同时执行 63 个。空档主要发生在前台收齐退出后，下一批尚待登记或补充实施。首次获准整个主题可省略 `--case`，部分获准时按上例点名同版接续，保留暂停和已有归属。
-- **增量接手**。将 `INBOX` 指向工作树外的已有目录。每批结束且仍在原提交时用 `./hive flow proposals NAME > "$INBOX/NAME.json"` 保存普通公开快照。下轮按时间顺序重复传入 `--prior-inbox "$INBOX/NAME.json"`，源码批次仍须选择 `--source-only`。文本摘要和差异预览不能替代公开快照。
-- **静态结果**。Node 静态编译、Web 打包与 TypeScript 检查通过。旧 Web CI 第 63 项的开发异常迟到回包问题由 `c166ea3f` 修复，`d2cde893` 的作业 `163236507620` 显示 `ok 63`，整轮随后被新推送中断。`76069d47..dee4b4a9` 整段 `check --all` 有 1 条 GOV 和 74 条待复核提示。两次独立升级 Rune 涉及架构图和 `tools/rune_web_assets.py`，整段同时含产品改动。未改门禁规则。
-- **编译范围**。`dee4b4a9` 的 Linux 桌面库与 `cavetto` 入口、Core、Foundation、Feeds、Renderer、Scene、Gateway、Node 宿主及 Web `static-web` WASM 均通过 `cargo check`。
-- **后续绘制快照**。`9164a76d` 的编辑框裁剪还支持同轴最小值和最大值相等的像素约束。绝对定位时，若父级对应轴尺寸已知，两端的像素偏移也可确定该轴的自动尺寸。该版本 Linux 桌面库与 `cavetto` 入口、Renderer、Scene、Gateway 和 Web `static-web` WASM 通过 `cargo check`。`76069d47..9164a76d` 整段仍有 1 条 GOV 和 74 条待复核提示。
-- **产品快照 `0a8355c8`**。自本轮基线累计 170 个提交、95 次推送并回读。`1b03b350` 锁定 Rune `1e9dc162`，`0a8355c8` 同步渲染器报告的版本。已核对 56 个锁文件来源和 4 个 Web 模块摘要。上游修复 X11 指针锁定时的移动事件，Cavetto 的普通键鼠和 Web 路径未新增锁定调用。
-- **该快照的静态检查**。Linux 桌面库与 `cavetto` 入口、Renderer、Scene、Gateway、Core、Foundation、Feeds、Node 兼容宿主及 Web `static-web` WASM 均通过 `cargo check`。TypeScript 检查、9 个应用脚本和两套 Node 引导构建通过。`561a2050..1b03b350` 和 `1b03b350..0a8355c8` 分段检查均无硬错误，分别有 5 条和 0 条提示。`76069d47..0a8355c8` 整段仍有 1 条 GOV 和 74 条待复核提示。
-- **自动 CI 后的修正**。`0a8355c8` 的 GitHub Linux 作业 `163264604681` 通过 260 项、失败 3 项。`611865da` 修复仅设 `maxHeight` 时滚动视口高度塌陷。`9f4f96d1` 在同批替换共享端点时先报告冲突，避免卸载吞掉诊断。`c6311224` 和 `4a77d94c` 分别覆盖显式重申宽度动画身份和仅改名两种交接，保留原有归属约束。
-- **产品快照 `4a77d94c`**。累计 174 个提交、98 次推送。Renderer、Scene、Gateway 的 `cargo check --all-targets` 及 Web `static-web` WASM 静态检查通过。`76069d47..4a77d94c` 整段架构检查有 1 条 GOV 和 75 条提示，新增 `motion/clip_tests.rs` 的 `REVIEW-ASSERT`。未在本地实测，尚无上述失败项复跑通过的结论。
+- **调度**。Codex CLI 共 374 次调用，实施 252 次、复核 122 次，峰值并发 63。24 个就绪主题跨 10 个版本派出 15 批，128 个常驻源码组均已领取并回包。133 个作业含 5 次复派，另有 4 次超长回包重试成功。前台收齐退出后，下一批登记或补充实施造成空档。首次整主题获准可省略 `--case`，部分获准按上例同版点名接续。
+- **增量接手**。本轮在树外 `public-inbox` 保留 15 份普通公开回执。将 `INBOX` 指向该目录，每批结束、切换版本前用 `./hive flow proposals NAME > "$INBOX/NAME.json"` 保存。下轮在 `queue --develop --source-only` 按派工先后重复传入 `--prior-inbox "$INBOX/NAME.json"`。摘要和差异预览不能代替回执。
+
+#### 版本和静态检查
+
+提交与回读确认的推送次数自 `76069d47` 累计。表中 `cargo check` 的完整范围包括 Linux 桌面库和 `cavetto` 入口、Core、Foundation、Feeds、Renderer、Scene、Gateway、Node 兼容宿主及 Web `static-web` WASM。
+
+| 产品快照 | 变动与静态结果 |
+| --- | --- |
+| `dee4b4a9`（163 提交、91 推送） | Rune `81485f63`。完整范围、Node 静态编译、Web 打包及 TypeScript 检查通过。 |
+| `9164a76d` | 编辑框同轴像素上下限相等可定轴。绝对定位且父轴已知时，可由两端像素偏移确定尺寸。Linux 桌面库和入口、Renderer、Scene、Gateway、Web WASM 检查通过。 |
+| `0a8355c8`（170 提交、95 推送） | `1b03b350` 锁定 Rune `1e9dc162`，本版同步后端版本，核对 56 个依赖来源和 4 个 Web 模块摘要。上游修复 X11 指针锁定时的移动事件，普通键鼠和 Web 未新增锁定调用。完整范围、TypeScript、9 个应用脚本和两套 Node 引导构建通过。 |
+| `4a77d94c`（174 提交、98 推送） | 修正下述 Linux CI 失败项。Linux 桌面库和入口、Core、Foundation、Feeds、Web WASM 及 Renderer、Scene、Gateway 的 `--all-targets` 检查通过。 |
+| `aaa62f62`（177 提交、100 推送） | `9ce21281` 仅更新 Rune `f2a086f2` 的依赖锁定与引用，本版同步后端版本。上游修复虚拟行依赖跟踪及按下、拖动、松开时的菜单命令触发。Cavetto 未启用新原生句柄 API。完整范围、TypeScript 和应用脚本静态检查通过。 |
+
+- **架构**。从基线执行 `check --all`，表中五版各有 1 条 GOV。Rune 升级涉及架构图和 `tools/rune_web_assets.py`，整段同时含产品改动，未更改门禁。前三版各有 74 条提示，`4a77d94c` 和 `aaa62f62` 各 75 条，新增 `motion/clip_tests.rs` 的 `REVIEW-ASSERT`。沿 `561a2050 → 1b03b350 → 0a8355c8` 和 `6e2b154f → 9ce21281 → aaa62f62` 逐段检查，均无硬错误，两次锁定各 5 条提示，两次后端版本同步均为 0 条。
+- **Web 自动 CI**。`c166ea3f` 修正第 63 项开发异常后的迟到回包。`d2cde893` 的作业 `163236507620` 显示 `ok 63`，整轮随后被新推送中断。
+- **Linux 自动 CI**。`0a8355c8` 的作业 `163264604681` 通过 260 项、失败 3 项。`611865da` 修复仅设 `maxHeight` 时滚动视口高度塌陷。`9f4f96d1` 补齐同批替换共享端点时遗漏的冲突诊断。`c6311224` 和 `4a77d94c` 分别保留显式重申宽度动画身份和仅改名时的归属断言。尚无复跑通过结论。
