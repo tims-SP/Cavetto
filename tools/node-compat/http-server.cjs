@@ -385,6 +385,24 @@ module.exports=function install(http){
    this.listening=false;this._address=null;this._id=null;if(listener)this.on('request',listener)}
   #starting=false;
   #listenGeneration;
+  #closeGeneration={};
+  #emittingClose;
+  #emitClose(generation){
+   if(this.#closeGeneration===generation)this.#closeGeneration={};
+   const previous=this.#emittingClose;
+   this.#emittingClose=generation;
+   try{this.emit('close')}finally{this.#emittingClose=previous}
+  }
+  #onClose(generation,cb,running){
+   const onClose=()=>{
+    if(this.#emittingClose!==generation)return;
+    this.removeListener('close',onClose);
+    if(running)cb.call(this);
+    else cb(fail('ERR_SERVER_NOT_RUNNING','server is not running'));
+   };
+   if(running)onClose.listener=cb;
+   this.on('close',onClose);
+  }
   #releaseListen(generation){
    if(!generation)return;
    if(this.#listenGeneration===generation)this.#listenGeneration=undefined;
@@ -454,6 +472,7 @@ module.exports=function install(http){
    }
    this._id=a.id;this._address=a.path??{address:a.address,port:a.port,family:a.family};this.listening=true;b.servers.set(a.id,this);
    this.#listenGeneration=generation;
+   this.#closeGeneration={};
    if(callback&&!generation.aborted){
     generation.listener=callback;
     try{this.once('listening',callback)}
@@ -491,23 +510,27 @@ module.exports=function install(http){
   closeAllConnections(){if(this._id!==null)b.rpc('http_close_connections',this._id,false)}
   closeIdleConnections(){if(this._id!==null)b.rpc('http_close_connections',this._id,true)}
   close(cb){
-   if(this._id===null){
-    if(cb)queueMicrotask(()=>cb(fail('ERR_SERVER_NOT_RUNNING','server is not running')));
-    return this;
-   }
-   const generation=this.#listenGeneration;
-   if(cb)this.once('close',cb);
-   if(generation&&this.#listenGeneration===generation){
+   const generation=this.#closeGeneration;
+   const running=this._id!==null&&!generation.closing;
+   if(running){
     b.rpc('server_close',this._id);
     this.listening=false;
-    this.#releaseListen(generation);
+   }
+   const schedule=this._id===null&&!generation.closing;
+   generation.closing=true;
+   if(schedule)process.nextTick(()=>this.#emitClose(generation));
+   const listenGeneration=this.#listenGeneration;
+   try{
+    if(typeof cb==='function')this.#onClose(generation,cb,running);
+   }finally{
+    if(running)this.#releaseListen(listenGeneration);
    }
    return this;
   }
   async [Symbol.asyncDispose](){
    if(this._id===null)return;
    await new Promise((resolve,reject)=>{
-    if(!this.listening){this.once('close',resolve);return}
+    if(!this.listening||this.#closeGeneration.closing){this.#onClose(this.#closeGeneration,resolve,true);return}
     this.close(err=>err?reject(err):resolve());
    });
   }
@@ -661,12 +684,14 @@ module.exports=function install(http){
    if(socket&&!socket.destroyed){socket.destroyed=true;socket.readable=socket.writable=false;socket.emit('close',false)}
   }
   _closed(){
+   const generation=this.#closeGeneration;
+   generation.closing=true;
    this.#releaseListen(this.#listenGeneration);
    for(const k of this._incoming.keys())this._disconnected(k);
    clearInterval(this[checkingInterval]);
    for(const socket of this._connections)if(socket._timeoutMs)socket.setTimeout(0);
    this._connections.clear();
-   this.listening=false;this._address=null;this._id=null;this.emit('close');
+   this.listening=false;this._address=null;this._id=null;this.#emitClose(generation);
   }
   _pushResponse(output,m,fields,callback){
    const [id,streamId]=b.rpc('h2_push',output._id,fields);
