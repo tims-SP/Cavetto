@@ -55,6 +55,14 @@ export class TextEncoder {
   }
 }
 
+function isSingleByte(encoding: string): boolean {
+  // Match canonical decoder names only. Labels such as windows-31j and
+  // windows-949 have already resolved to shift_jis and euc-kr.
+  return encoding.startsWith("iso-8859-") || encoding.startsWith("windows-") ||
+    encoding === "ibm866" || encoding === "koi8-r" || encoding === "koi8-u" ||
+    encoding === "macintosh" || encoding === "x-mac-cyrillic" || encoding === "x-user-defined";
+}
+
 function decoderInput(input: AllowSharedBufferSource, exposed: boolean): Uint8Array | undefined {
   if (!ArrayBuffer.isView(input)) return bufferBytes(input);
   // Node reopens views for its single-byte fast path and streaming UTF-8.
@@ -168,13 +176,12 @@ export class TextDecoder {
   decode(input?: AllowSharedBufferSource, options: TextDecodeOptions | null = {}) {
     const codec = TextDecoder.#get(this);
     optionsObject(options);
-    // The Windows-1252 fast path (including ascii and latin1) validates
-    // the options object without reading stream, even on invalid input.
-    const windows = codec.encoding === "windows-1252";
-    const stream = !windows && !!options?.stream;
+    // Node's single-byte decoders parse input before any read of stream.
     const utf8 = codec.encoding === "utf-8";
+    const singleByte = !utf8 && isSingleByte(codec.encoding);
+    const stream = !singleByte && !!options?.stream;
     const pending = this.#prefix;
-    const exposed = windows || (utf8 && (stream || !!pending));
+    const exposed = singleByte || (utf8 && (stream || !!pending));
     const initial = utf8 && !this.#decodeIgnoreBOM && !this.#bomSeen;
     // A final call resets BOM recognition even if input validation throws.
     if (!stream) this.#bomSeen = false;
