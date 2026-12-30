@@ -78,6 +78,12 @@ fn view(
         Err(error) => Err(error),
     };
     match recovered {
+        // A recovered view is never durable authority, even if an old or
+        // damaged index contains these otherwise valid presentation fields.
+        Ok(None) if receipt.is_some_and(|r| r["status"] == "recovered") => View::Recovery {
+            receipt: json!({"status":"unknown"}),
+            previous_status: status.to_owned(),
+        },
         Ok(None) => {
             if receipt.is_some_and(|r| r["status"] == "saved" && matches(r) != Some(true)) {
                 View::Changed

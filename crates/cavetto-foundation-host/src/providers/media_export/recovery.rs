@@ -66,8 +66,7 @@ pub(crate) struct Slot<'a> {
     installation: &'a str,
     library: Library,
     directory: File,
-    index: File,
-    before: Revision,
+    index: Option<(File, Revision)>,
 }
 
 impl<'a> Slot<'a> {
@@ -79,19 +78,21 @@ impl<'a> Slot<'a> {
     ) -> io::Result<Self> {
         let directory = storage::lock_private_directory(root, write)?;
         let path = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
+        // A temporarily unreadable Images index must not undo a separate
+        // Home write. Keep the lock, but never issue a proof for that index.
         let index = storage::open_regular(
             &path.join(library.index()),
             index_limit(library.index()),
             true,
-        )?;
-        let before = revision(&index)?;
+        )
+        .and_then(|file| revision(&file).map(|stamp| (file, stamp)))
+        .ok();
         Ok(Self {
             root,
             installation,
             library,
             directory,
             index,
-            before,
         })
     }
 
@@ -104,10 +105,10 @@ impl<'a> Slot<'a> {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         storage::verify_private_directory(self.root, &self.directory)?;
+        let (index, before) = self.index.as_ref().ok_or(io::ErrorKind::InvalidData)?;
         let name = self.library.index();
         let current = storage::open_regular(&self.path(name), index_limit(name), true)?;
-        if revision(&current)? != self.before || revision(&self.index)? != self.before || !allowed()
-        {
+        if revision(&current)? != *before || revision(index)? != *before || !allowed() {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
         Ok(())
@@ -118,8 +119,9 @@ impl<'a> Slot<'a> {
         let name = self.library.index();
         let bytes = storage::read_bounded(&self.path(name), index_limit(name), true)?;
         self.check(&allowed)?;
+        let (_, before) = self.index.as_ref().ok_or(io::ErrorKind::InvalidData)?;
         Ok(digest(
-            &serde_json::to_vec(&(self.installation, name, &self.before, digest(&bytes)))
+            &serde_json::to_vec(&(self.installation, name, before, digest(&bytes)))
                 .map_err(io::Error::other)?,
         ))
     }
@@ -130,56 +132,38 @@ impl<'a> Slot<'a> {
         root: &'a Path,
         installation: &'a str,
         library: Library,
-        allowed: impl Fn() -> bool,
-    ) -> Result<Option<Self>, String> {
-        if !allowed() {
-            return Err(crate::provider_storage::DENIED.into());
-        }
-        let slot = match Self::open(root, installation, library, true) {
-            Ok(slot) => slot,
-            Err(_)
-                if root
-                    .join(library.receipt())
-                    .symlink_metadata()
-                    .is_err_and(|e| e.kind() == io::ErrorKind::NotFound) =>
-            {
-                return Ok(None)
-            }
-            Err(_) => return Err("Could not check the prior export receipt".into()),
-        };
+        authorize: impl Fn() -> Result<(), String>,
+    ) -> Result<Self, String> {
+        authorize()?;
+        let slot = Self::open(root, installation, library, true)
+            .map_err(|_| "Could not lock the export library")?;
         let path = slot.path(library.receipt());
         let old = match storage::PrivateSnapshot::read(&path, LIMIT) {
             Ok(old) => old,
             // Never remove linked, oversized or unreadable evidence. It
             // cannot provide a valid receipt or authorize a replacement.
-            Err(_) => return Ok(None),
+            Err(_) => return Ok(slot),
         };
         if let Some(prior) = old {
             if serde_json::from_slice::<Proof>(prior.bytes()).is_err() {
-                return Ok(None);
+                return Ok(slot);
             }
-            slot.check(&allowed).map_err(err_msg)?;
+            slot.check(|| authorize().is_ok()).map_err(err_msg)?;
             prior.check().map_err(err_msg)?;
-            if !allowed() {
-                return Err(crate::provider_storage::DENIED.into());
-            }
+            authorize()?;
             fs::remove_file(path).map_err(err_msg)?;
             slot.directory.sync_all().map_err(err_msg)?;
         }
-        Ok(Some(slot))
+        Ok(slot)
     }
 
-    pub(crate) fn finish(
-        slot: Option<&Self>,
-        receipt: Option<&Value>,
-        allowed: impl Fn() -> bool,
-    ) -> bool {
+    pub(crate) fn finish(&self, receipt: Option<&Value>, allowed: impl Fn() -> bool) -> bool {
         let Some(receipt) =
             receipt.filter(|r| r["status"] == "saved" && r["warning"] == "index_update_failed")
         else {
             return true;
         };
-        slot.is_some_and(|slot| slot.remember(receipt, allowed).is_ok())
+        self.remember(receipt, allowed).is_ok()
     }
 
     fn remember(&self, receipt: &Value, allowed: impl Fn() -> bool) -> io::Result<()> {

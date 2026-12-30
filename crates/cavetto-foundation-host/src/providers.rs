@@ -1271,10 +1271,7 @@ impl BooksState {
     ) -> Result<(), String> {
         let name = format!("Documents/books/excerpt-{}.md", &digest(bytes)[..12]);
         #[cfg(target_os = "linux")]
-        let proof = {
-            check(self)?;
-            ExportSlot::begin(business, _installation, ExportLibrary::Books, || check(self).is_ok())?
-        };
+        let proof = ExportSlot::begin(business, _installation, ExportLibrary::Books, || check(self))?;
         let mut rejection = None;
         let published = core_storage::write_home_file_if(core.home_root(), &name, bytes, || {
             match check(self) {
@@ -1304,13 +1301,29 @@ impl BooksState {
             let published = published.and_then(|(entry, sync)| sync.map(|()| entry).map_err(err_msg));
             (self.status, self.receipt) = export_result(&name, "Excerpt exported".into(), published);
         }
-        finish_export(
-            check(self).and_then(|()| self.save(business)),
-            &mut self.status,
-            self.receipt.as_mut(),
-        )?;
         #[cfg(target_os = "linux")]
-        if !ExportSlot::finish(proof.as_ref(), self.receipt.as_ref(), || check(self).is_ok()) {
+        let saved = {
+            let mut changed = false;
+            let result = check(self).inspect_err(|_| changed = true).and_then(|()| {
+                let bytes = encode_state(business, "books.json", self)?;
+                storage::write_private_checked(&business.join("books.json"), &bytes, || {
+                    check(self).map_err(|_| {
+                        changed = true;
+                        std::io::Error::from(std::io::ErrorKind::PermissionDenied)
+                    })
+                }).map_err(err_msg)
+            });
+            if changed && self.receipt.as_ref().is_some_and(|r| r["status"] == "saved") {
+                (self.status, self.receipt) = media_export::unconfirmed();
+                return Ok(());
+            }
+            result
+        };
+        #[cfg(not(target_os = "linux"))]
+        let saved = check(self).and_then(|()| self.save(business));
+        finish_export(saved, &mut self.status, self.receipt.as_mut())?;
+        #[cfg(target_os = "linux")]
+        if !proof.finish(self.receipt.as_ref(), || check(self).is_ok()) {
             self.status.push_str(" Could not keep the receipt. Check Files before retrying.");
         }
         Ok(())

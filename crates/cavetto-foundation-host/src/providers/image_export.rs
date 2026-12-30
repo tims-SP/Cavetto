@@ -29,6 +29,16 @@ impl ImagesState {
         receipt["copyDigest"].as_str()
     }
 
+    fn export_access_changed(&mut self, published: bool) -> Result<(), String> {
+        if !published {
+            return Err(crate::provider_storage::DENIED.into());
+        }
+        let (status, receipt) = media_export::unconfirmed();
+        self.status = status;
+        self.replace_receipt(receipt);
+        Ok(())
+    }
+
     pub(crate) fn export_png_file(
         &mut self,
         core: &Core,
@@ -72,10 +82,15 @@ impl ImagesState {
         }
         let file = if copy { &alternate } else { &original };
         let valid = || allowed() && snapshot.as_ref().is_none_or(|index| index.check().is_ok());
-        let proof = ExportSlot::begin(business, installation, ExportLibrary::Images, valid)?;
+        let proof = ExportSlot::begin(business, installation, ExportLibrary::Images, || {
+            valid()
+                .then_some(())
+                .ok_or_else(|| crate::provider_storage::DENIED.to_owned())
+        })?;
         let publication = core_storage::write_home_file_if(core.home_root(), file, &png, valid);
-        if !allowed() {
-            return Err(crate::provider_storage::DENIED.into());
+        let published = publication.is_ok();
+        if !valid() {
+            return self.export_access_changed(published);
         }
         let mut add_offer = false;
         let (status, receipt) = match publication {
@@ -110,7 +125,7 @@ impl ImagesState {
             Err(error) => export_result(file, String::new(), Err(error)),
         };
         if !valid() {
-            return Err(crate::provider_storage::DENIED.into());
+            return self.export_access_changed(published);
         }
         self.status = status;
         self.replace_receipt(receipt);
@@ -129,8 +144,11 @@ impl ImagesState {
             })
             .map_err(err_msg)
         });
+        if !allowed() {
+            return self.export_access_changed(published);
+        }
         finish_export(saved, &mut self.status, self.receipt.as_mut())?;
-        if !ExportSlot::finish(proof.as_ref(), self.receipt.as_ref(), valid) {
+        if !proof.finish(self.receipt.as_ref(), valid) {
             self.status
                 .push_str(" Could not keep the receipt. Check Files before retrying.");
         }
