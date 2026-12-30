@@ -131,7 +131,7 @@ function makeBoot(web) {
     },
   };
 }
-const nativeOnly = new Set(["fs", "fs/promises", "constants", "net", "tls", "http", "https", "http2",
+const nativeOnly = new Set(["fs", "fs/promises", "net", "tls", "http", "https", "http2",
   "dns", "dns/promises", "dgram", "node:sqlite", "worker_threads", "child_process", "cluster", "repl", "wasi"]);
 const names = new Set(registry.registered);
 const webNames = new Set(registry.registered.filter(id => !nativeOnly.has(id)));

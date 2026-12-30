@@ -124,6 +124,7 @@ npm run test:node:engine
 - **诊断通道**。[同步追踪对照](../../tools/node-compat/tracing-channel-interop.mts) 核对通道参数、绑定替换、嵌套存储顺序、无订阅时的直接调用、订阅后的结果和异常。转换函数抛错时保留原上下文并把异常交给下一次 nextTick。单独运行 9 个官方文件，不改变固定组和扩展组分母。
 - **输入分行**。[readline 对照](../../tools/node-compat/readline-lines-interop.mts) 验证非终端和 xterm 按 U+2028 和 U+2029 分行，TERM=dumb 的终端保留字符。用例包含跨块 UTF-8、相邻分隔符、U+0085 和尾行。[终端流](../../tools/node-compat/readline-terminal-interop.mts) 在接口重开后保留未解码的 UTF-8 字节。原始模式只调用应用输入流提供的方法。[显示与补全](../../tools/node-compat/readline-display-interop.mts) 对照宽字符、组合字符、未指定列数的列表和异步结果。[光标对照](../../tools/node-compat/readline-cursor-interop.mts) 验证错误优先级、背压和空流回调。
 - **Web Preview 的内建模块**。[模块查找](../../tools/node-compat/module-builtins.ts)只识别当前宿主已注册的名称。Web 的 `process.getBuiltinModule()` 与 `require()` 共用可用模块和 `node:` 前缀规则，查不到时前者返回 `undefined`。[应用进程](../../tools/node-compat/pure-process.cjs)提供事件、异步警告和虚拟参数，`nextTick()` 使用微任务队列。
+- **Web 的常量与错误码**。`node:constants` 的数值、`os.constants` 与 `util` 的系统错误查询共用 [Node 24 的固定数值表](../../tools/node-compat/linux-constants.json)。文件标志、信号和错误码可用于比较，不赋予宿主操作权限。默认 TLS 套件仍仅在 Linux 根据实际提供方公布。
 - **Web 时间线**。[Web 的 perf_hooks](../../tools/node-compat/web-performance.ts) 与全局共享 `performance`、标记、测量、资源条目和观察者，支持 `timerify()`。时间线、`process.hrtime()`、`hrtime.bigint()` 和 `uptime()` 复用 [Worker 单调时钟](../../tools/node-compat/process-clock.ts)。实际精度由浏览器提供。观察者通过 Immediate 在微任务清空后收取记录。Web 不提供原生事件循环统计和直方图。
 - **Web 定时器**。启用 Node 的 Web Preview 提供全局计时函数、`node:timers` 和 `node:timers/promises`。每个 Worker 维护一份[截止时间队列](../../tools/node-compat/local-timers.ts)，最多保留 16,384 项。[浏览器](../../platforms/web/cavetto-spidermonkey.js)按下次截止时间唤醒已激活的实例。页面节流可能推迟执行。隐藏的应用保留截止时间，卸载或重载时取消原实例的唤醒。引用状态不改变页面寿命。
 - [Worker 回调](../../crates/cavetto-spidermonkey/src/spidermonkey/web_timers.rs)与输入经同一队列串行执行。每次最多处理 64 个已到期的回调，每个回调之后处理微任务。回调内新建的计时任务从下一轮开始执行。
@@ -183,7 +184,7 @@ npm run test:node:engine
 - [转移信号](../../tools/node-compat/signal-transfer.ts)须由 `util.transferableAbortController()` 创建或经 `util.transferableAbortSignal()` 标记，并在转移列表中显式列出。克隆后源信号的真实中止会通知接收端。手动派发名为 `abort` 的事件不会中止副本。转移列表还支持可转移的 ArrayBuffer，未实现通用端口转移。
 - [克隆前检查](../../tools/node-compat/clone-policy.ts)沿数据属性收集宿主对象，避免重复调用源对象的 getter。仅由访问器临时产生且没有其他可见引用的嵌套宿主对象可能失去原类型。这里的支持不扩大 Worker 消息允许传递的类型。
 - 在普通对象、数组、Map 和 Set 中，如果已识别的宿主值带有可枚举的扩展属性，[克隆适配器](../../tools/node-compat/clone-projection.ts)以私有状态恢复宿主值，不复制其附加方法。若原生 Error 的 `cause` 是对象，或图中含有 AggregateError，则沿用引擎的克隆路径，以保留原有错误语义和引用。此时附加的不可克隆值仍可能令序列化失败。
-- **Web**。WASI 启用 `node-compat-web` 并按 manifest 加载 Web 引导代码。按 [内置注册表](../../tools/node-compat/builtin-registry.json) 的 54 个入口扣除 [构建器](../../tools/node-compat/build.cjs) 中的 17 个原生专用入口，Web 构建允许导入 37 个模块名（含别名）。原生文件、网络、`worker_threads`、子进程、SQLite 等能力仍不开放。构建静态导入时直接拒绝不可用的内建模块。各端具体语义以台账与对应测试为准。
+- **Web**。WASI 启用 `node-compat-web` 并按 manifest 加载 Web 引导代码。按 [内置注册表](../../tools/node-compat/builtin-registry.json) 的 54 个入口扣除 [构建器](../../tools/node-compat/build.cjs) 中的 16 个原生专用入口，Web 构建允许导入 38 个模块名（含别名）。原生文件、网络、`worker_threads`、子进程、SQLite 等能力仍不开放。构建静态导入时直接拒绝不可用的内建模块。各端具体语义以台账与对应测试为准。
 
 ### 回归入口
 

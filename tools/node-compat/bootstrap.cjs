@@ -136,6 +136,12 @@ util.isDeepStrictEqual = require("assert/build/internal/util/comparisons.js").is
 Object.assign(util,require("./assertions.ts").installAssertions(util.isDeepStrictEqual));
 const {createTracing, getEnabledCategories} = require("./trace-events.ts");
 Object.defineProperty(optional.os,"EOL",{value:"\n",configurable:true,enumerable:true,writable:false});
+// The pinned numeric ABI also serves the Web Worker. Looking up constants
+// and error messages never needs a filesystem, socket or process operation.
+const {fs: fileCodes, os, extra, systemErrors} = require("./linux-constants.json");
+Object.assign(util,require("./system-errors.ts").systemErrors(systemErrors,os.signals));
+for (const group of Object.values(os)) if (typeof group === "object") Object.freeze(group);
+Object.defineProperty(optional.os,"constants",{value:Object.freeze(os),enumerable:true});
 const modules = {
   timers: require("./timers.cjs"), "timers/promises": require("./timer-promises.cjs"),
   "node:sea": require("./sea.ts"), domain: require("./domain.ts").installDomains(),
@@ -167,17 +173,12 @@ if (__CAVETTO_WEB__) {
   require("./blob-storage.ts").installBlobClone(require("./histogram.ts").cloneHistogram);
   const fs = require("./fs.cjs");
   const dns = require("./dns.cjs");
-  const {os, extra,systemErrors} = require("./linux-constants.json");
-  Object.assign(util,require("./system-errors.ts").systemErrors(systemErrors,os.signals));
-  for(const group of Object.values(os))if(typeof group==="object")Object.freeze(group);
-  Object.defineProperty(optional.os,"constants",{value:Object.freeze(os),configurable:false,enumerable:true,writable:false});
   require("./system.cjs")(optional.os,globalThis.process);
   if (typeof process.getuid === "function") require("./process-trace-sigint.ts").installTrace(util,process);
   globalThis.process.kill = require("./process-signals.ts").kill;
-  const constants = Object.assign({}, fs.constants, os.errno, os.signals, os.dlopen, os.priority, extra);
   Object.assign(modules, {
     net: require("./net.cjs"), tls: require("./tls.cjs"),
-    constants, fs, "fs/promises": fs.promises,
+    fs, "fs/promises": fs.promises,
     http: require("./http.cjs"), https: require("./https.cjs"), http2: require("./http2.ts"),
     repl: {...require("./repl.ts")},
     wasi: require("./wasi.ts"),
@@ -191,7 +192,6 @@ if (__CAVETTO_WEB__) {
     Object.setPrototypeOf(stream.prototype,modules.net.Socket.prototype);
   }
   const defaults = modules.tls.DEFAULT_CIPHERS;
-  constants.defaultCipherList = constants.defaultCoreCipherList = defaults;
   if(crypto.constants) crypto.constants = Object.freeze({...crypto.constants,defaultCoreCipherList:defaults});
   globalThis.WebSocket=modules.http.WebSocket;
   let replBuiltins = modules.module.builtinModules.filter(name=>!name.startsWith("node:")).sort();
@@ -212,6 +212,11 @@ if (__CAVETTO_WEB__) {
   const {MessageChannel,MessagePort}=modules.worker_threads;
   const fetch=require("./fetch-timing.ts").observe(require("node-fetch/lib/index.js"),perf.performance);
   Object.assign(globalThis,{MessageChannel,MessagePort,fetch,Headers:fetch.Headers,Request:fetch.Request,Response:fetch.Response});
+}
+modules.constants = Object.assign({}, __CAVETTO_WEB__ ? fileCodes : modules.fs.constants,
+  os.errno, os.signals, os.dlopen, os.priority, extra);
+if (!__CAVETTO_WEB__) {
+  modules.constants.defaultCipherList = modules.constants.defaultCoreCipherList = modules.tls.DEFAULT_CIPHERS;
 }
 if (Object.keys(modules).length !== modules.module.builtinModules.length ||
     modules.module.builtinModules.some(id => modules[id] == null)) {
