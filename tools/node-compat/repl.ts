@@ -1,6 +1,7 @@
 // Spec: docs/specs/node-compat.md
 import {EventEmitter} from "node:events";
 import {inspect} from "node:util";
+import {Console} from "./console.ts";
 import {Interface, type EditKey} from "./readline.ts";
 import {completionPrefix, editKey} from "./readline-editor.ts";
 
@@ -75,6 +76,8 @@ export class REPLServer extends Interface {
   #historyPath?: string;
   last: unknown = undefined;
   underscoreAssigned = false;
+  lastError: unknown = undefined;
+  underscoreErrAssigned = false;
 
   constructor(options: Options | string = {}) {
     const opts = typeof options === "string" ? {prompt: options} : options;
@@ -181,13 +184,13 @@ export class REPLServer extends Interface {
       this.clearBufferedCommand();
       if (error instanceof Recoverable) this.#buffer = code;
       else if (error) {
-        this.context._error = error;
+        if (!this.underscoreErrAssigned) this.lastError = error;
         this.output?.write("Uncaught " + error + "\n");
-      } else if (values.length && !(this.ignoreUndefined && values[0] === undefined)) {
+      } else if (values.length === 1 && !(this.ignoreUndefined && values[0] === undefined)) {
         if (!this.underscoreAssigned) this.last = values[0];
         this.output?.write(this.writer(values[0]) + "\n");
       }
-      this.displayPrompt();
+      if (!this.closed) this.displayPrompt();
     };
     let callbackStarted = false;
     try {
@@ -198,9 +201,9 @@ export class REPLServer extends Interface {
     } catch (error) {
       if (callbackStarted) throw error;
       this.clearBufferedCommand();
-      this.context._error = error;
+      if (!this.underscoreErrAssigned) this.lastError = error;
       this.output?.write("Uncaught " + this.writer(error) + "\n");
-      this.displayPrompt();
+      if (!this.closed) this.displayPrompt();
     }
   }
 
@@ -221,20 +224,41 @@ export class REPLServer extends Interface {
     });
   }
   clearBufferedCommand() { this.#buffer = ""; }
-  createContext(): Context { return this.useGlobal ? globalThis : {...globalThis}; }
+  createContext(): Context {
+    if (this.useGlobal) return globalThis;
+    const context: Context = {};
+    // Preserve the application's enumerable bindings without executing its
+    // getters during startup or reset. Private host bindings stay private.
+    for (const name of Object.keys(globalThis)) {
+      if (name.startsWith("__cavetto") || name === "global" || name === "globalThis" ||
+          name === "console" || name === "_" || name === "_error") continue;
+      const descriptor = Object.getOwnPropertyDescriptor(globalThis, name);
+      if (descriptor) Object.defineProperty(context, name, descriptor);
+    }
+    Object.defineProperties(context, {
+      global: {value: context, enumerable: true, configurable: true, writable: true},
+      globalThis: {value: context, configurable: true, writable: true},
+      console: {value: new Console({stdout: this.output!}), configurable: true, writable: true}
+    });
+    return context;
+  }
   #prepareContext(): Context {
     const context = this.createContext();
-    this.underscoreAssigned = false;
-    Object.defineProperty(context, "_", {
-      configurable: true,
-      get: () => this.last,
-      set: (value: unknown) => {
-        this.last = value;
-        if (this.underscoreAssigned) return;
-        this.underscoreAssigned = true;
-        this.output?.write("Expression assignment to _ now disabled.\n");
-      }
-    });
+    this.underscoreAssigned = this.underscoreErrAssigned = false;
+    for (const [name, result, assigned] of [
+      ["_", "last", "underscoreAssigned"], ["_error", "lastError", "underscoreErrAssigned"]
+    ] as const) {
+      Object.defineProperty(context, name, {
+        configurable: true,
+        get: () => this[result],
+        set: (value: unknown) => {
+          this[result] = value;
+          if (this[assigned]) return;
+          this[assigned] = true;
+          this.output?.write("Expression assignment to " + name + " now disabled.\n");
+        }
+      });
+    }
     return context;
   }
   resetContext() {
@@ -290,11 +314,15 @@ export class REPLServer extends Interface {
         if (target == null) break;
         target = member(target, part);
       }
-      if (!prefix) for (const name of Object.getOwnPropertyNames(globalThis)) keys.add(name);
+      if (!prefix) for (const name of Object.getOwnPropertyNames(globalThis)) {
+        if (!name.startsWith("__cavetto")) keys.add(name);
+      }
       const seen = new Set<unknown>();
       while (target != null && !seen.has(target)) {
         seen.add(target);
-        for (const name of Object.getOwnPropertyNames(target)) keys.add(prefix+name);
+        for (const name of Object.getOwnPropertyNames(target)) {
+          if (target !== globalThis || !name.startsWith("__cavetto")) keys.add(prefix + name);
+        }
         target = Object.getPrototypeOf(target);
       }
     }
