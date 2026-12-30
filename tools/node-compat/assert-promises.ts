@@ -75,8 +75,29 @@ const methods = {
     error?: Validation,
     message?: string
   ): Promise<void> {
-    if (typeof error === "string" && message === undefined) { message = error; error = undefined; }
     const actual = await waitForActual(promiseFn);
+    if (typeof error === "string") {
+      if (arguments.length === 3) {
+        throw Object.assign(new TypeError(
+          `The "error" argument must be of type function or an instance of Error, RegExp, or Object. Received ${received(error)}`
+        ), {code:"ERR_INVALID_ARG_TYPE"});
+      }
+      if (typeof actual === "object" && actual !== null) {
+        const rejected = actual as {message?: unknown};
+        if (rejected.message === error) {
+          throw Object.assign(new TypeError(
+            `The "error/message" argument is ambiguous. The error message "${rejected.message}" is identical to the message.`
+          ), {code:"ERR_AMBIGUOUS_ARGUMENT"});
+        }
+      } else if (actual === error) {
+        throw Object.assign(new TypeError(
+          `The "error/message" argument is ambiguous. The error "${actual}" is identical to the message.`
+        ), {code:"ERR_AMBIGUOUS_ARGUMENT"});
+      }
+      if (actual !== fulfilled) return;
+      message = error;
+      error = undefined;
+    }
     if (actual === fulfilled) {
       const name = error && typeof error !== "string" && "name" in error && error.name ? " (" + error.name + ")" : "";
       throw new assert.AssertionError({
