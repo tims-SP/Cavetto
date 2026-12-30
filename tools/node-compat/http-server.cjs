@@ -332,6 +332,10 @@ module.exports=function install(http){
  class Server extends EventEmitter{
   constructor(options,listener){super();if(typeof options==='function'){listener=options;options={}}this.options=options||{};this._validation=validationFlags(this.options);
    Object.assign(this,require('./http-options.ts').serverTimeouts(this.options));
+   const accept=this.options.shouldUpgradeCallback;
+   if(accept!==undefined&&typeof accept!=='function')
+    throw Object.assign(TypeError('Expected options.shouldUpgradeCallback to be a function'),{code:'ERR_INVALID_ARG_TYPE'});
+   this.shouldUpgradeCallback=accept??function(){return this.listenerCount('upgrade')>0};
    this.timeout=0;this._connections=new Set();this._incoming=new Map();
    this.on('connection',socket=>{
      if(!(socket instanceof RequestSocket))this._acceptDuplex(socket);
@@ -412,14 +416,24 @@ module.exports=function install(http){
    const {HTTPParser}=require('http-parser-js');
    const parser=new HTTPParser(HTTPParser.REQUEST);
    parser.maxHeaderSize=16384;
-   let req,res,bytes=0;
+   let req,res,bytes=0,headerBytes=0,handoff,detached=false,parseFailure;
+   const detach=()=>{
+    detached=true;
+    socket.removeListener('data',onData);
+    socket.removeListener('error',failRequest);
+    socket.removeListener('close',onClose);
+   };
    const failRequest=err=>{
+    if(detached)return;
+    detach();
     if(req&&!req.complete)req.destroy();
     res?.destroy();
     if(!this.emit('clientError',err,socket))socket.destroy();
    };
+   const rejectRequest=err=>{parseFailure=err;throw err};
    parser[HTTPParser.kOnHeadersComplete]=info=>{
-    if(req||info.upgrade)throw fail('ENOTSUP','Expected one HTTP request');
+    if(req)rejectRequest(fail('ENOTSUP','Expected one HTTP request'));
+    if(headerBytes+parser.offset>16384)rejectRequest(fail('HPE_HEADER_OVERFLOW','max header size exceeded'));
     req=new (this.options.IncomingMessage||IncomingMessage)(socket);
     req.socket=socket;
     req.method=HTTPParser.methods[info.method];
@@ -428,17 +442,32 @@ module.exports=function install(http){
     req.httpVersion=info.versionMajor+'.'+info.versionMinor;
     req.rawHeaders=info.headers.slice();
     req.joinDuplicateHeaders=!!this.options.joinDuplicateHeaders;
+    const missingHost=req.httpVersion==='1.1'&&this.options.requireHostHeader!==false&&!req.headers.host;
+    req.upgrade=!!info.upgrade&&!missingHost;
+    if(req.upgrade){
+     req.upgrade=req.method==='CONNECT'||!!this.shouldUpgradeCallback(req);
+     if(req.upgrade){
+      handoff=req.method==='CONNECT'?'connect':'upgrade';
+      return 2;
+     }
+     // http-parser-js disabled chunked framing before asking us whether
+     // to switch protocols. A declined upgrade is still an HTTP request.
+     for(let i=0;i<req.rawHeaders.length;i+=2){
+      if(req.rawHeaders[i].toLowerCase()==='transfer-encoding')
+       parser.isChunked=req.rawHeaders[i+1].toLowerCase()==='chunked';
+     }
+    }
     res=new (this.options.ServerResponse||ServerResponse)(req);res._validation=this._validation;
     if(socket.setTimeout)this._watchTimeout(req,res);
     traceRequest(this,req,res);
-    if(req.httpVersion==='1.1'&&this.options.requireHostHeader!==false&&!req.headers.host){
-     res.writeHead(400,{Connection:'close'});res.end();return;
+    if(missingHost){
+     res.writeHead(400,{Connection:'close'});res.end();return info.upgrade?2:undefined;
     }
     if(!this.emit('request',req,res)){res.statusCode=404;res.end()}
    };
    parser[HTTPParser.kOnBody]=(data,start,length)=>{
     bytes+=length;
-    if(bytes>1024*1024)throw fail('EFBIG','Request body limit');
+    if(bytes>1024*1024)rejectRequest(fail('EFBIG','Request body limit'));
     if(!req.push(data.subarray(start,start+length)))socket.pause();
    };
    parser[HTTPParser.kOnHeaders]=fields=>req._receiveTrailers(fields.slice());
@@ -448,17 +477,37 @@ module.exports=function install(http){
     socket.removeListener('data',onData);
    };
    const onData=data=>{
-    const result=parser.execute(Buffer.isBuffer(data)?data:Buffer.from(data));
-    if(result instanceof Error)failRequest(result);
+    if(detached)return;
+    const chunk=Buffer.isBuffer(data)?data:Buffer.from(data);
+    let cursor=0;
+    // On message completion the parser switches back to header accounting.
+    // Keep each execute below its reset limit even for a large final body.
+    while(cursor<chunk.length&&!detached&&!req?.complete){
+     const part=chunk.subarray(cursor,cursor+65536);
+     let used;
+     try{used=parser.execute(part)}catch(err){
+      if(!parseFailure||err!==parseFailure)throw err;
+      return failRequest(err);
+     }
+     if(used instanceof Error)return failRequest(used);
+     if(!used)return failRequest(fail('HPE_INVALID_CONSTANT','Invalid HTTP request'));
+     cursor+=used;
+     if(!req)headerBytes+=used;
+    }
+    if(detached||!handoff||socket.destroyed)return;
+    detach();
+    if(!this.listenerCount(handoff)){socket.destroy();return}
+    socket.readableFlowing=null;
+    this.emit(handoff,req,socket,chunk.subarray(cursor));
    };
-   socket.on('data',onData);
-   socket.once('error',failRequest);
-   socket.once('close',()=>{
-    socket.removeListener('data',onData);
-    socket.removeListener('error',failRequest);
+   const onClose=()=>{
+    detach();
     if(req&&!req.complete)req.destroy();
     if(res&&!res.writableFinished)res.destroy();
-   });
+   };
+   socket.once('error',failRequest);
+   socket.once('close',onClose);
+   socket.on('data',onData);
   }
   _connected(key,info){
    const socket=new RequestSocket(null,info);
