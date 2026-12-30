@@ -6,7 +6,7 @@ use cavetto_scene_mutation::contract::{
     BoxShadowSpec, LayoutProps, LengthValue, LinearGradientSpec, LinearGradientStopSpec, MotionOp,
     NodeCategory, RgbaColor, Transform2DSpec, VisualProps,
 };
-use cavetto_scene_mutation::{MotionGap, Scene, SceneNode, SceneProducer};
+use cavetto_scene_mutation::{MotionEvent, MotionGap, Scene, SceneNode, SceneProducer};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use web_time::Instant;
@@ -272,23 +272,7 @@ impl Stream {
             // Sample existing tracks at the handoff timestamp before retargeting.
             domain.sample_to_us(now_us);
         }
-        let mut events = events.into_iter().peekable();
-        while let Some((_, _, op)) = events.peek() {
-            if matches!(op, MotionOp::SubmitTrack { .. }) {
-                let tracks = std::iter::from_fn(|| {
-                    let (_, id, MotionOp::SubmitTrack { track }) = events.peek()? else {
-                        return None;
-                    };
-                    let owner = clip_targets.owner(scene, *id, track);
-                    let track = track.clone();
-                    events.next();
-                    Some((track, owner))
-                });
-                domain.submit_tracks_with_clip_rect_targets(tracks, &mut self.clip_owners);
-            } else if let Some((_, id, op)) = events.next() {
-                self.apply(domain, id, op.clone());
-            }
-        }
+        self.ingest_commands(domain, scene, &events, clip_targets, None);
         self.last_motion_seq = scene.motion_seq();
         self.ingest_providers(domain, scene);
     }
@@ -330,50 +314,74 @@ impl Stream {
             if events.is_empty() {
                 continue;
             }
-            let prefix = format!("@surface/{ns}/");
-            let clip_targets = &mut ClipTargets::default();
-            for (_, id, command) in events {
-                if id.is_some_and(|id| source.node(id).is_none())
-                    && matches!(
-                        command,
-                        MotionOp::SubmitTrack { .. } | MotionOp::RegisterIdentity { .. }
-                    )
-                {
-                    continue;
+            self.ingest_commands(domain, source, &events, &ClipTargets::default(), Some(ns));
+        }
+    }
+
+    // Root and mounted journals share the same submission boundaries. Mixing
+    // after each mounted track could report conflicts for an intermediate
+    // state that was never visible. A control or eviction still ends a batch.
+    fn ingest_commands(
+        &mut self,
+        domain: &mut MotionDomain,
+        source: &Scene,
+        events: &[MotionEvent<'_>],
+        targets: &ClipTargets,
+        namespace: Option<u16>,
+    ) {
+        let prefix = namespace.map(|ns| format!("@surface/{ns}/"));
+        let qualify = |local| namespace.map_or(local, |ns| (u64::from(ns) << 32) | local);
+        let submit = |event: &MotionEvent<'_>| matches!(event.2, MotionOp::SubmitTrack { .. });
+        for group in events.chunk_by(|a, b| submit(a) && submit(b)) {
+            let (_, id, command) = group[0];
+            if submit(&group[0]) {
+                let mut tracks = group
+                    .iter()
+                    .filter_map(|&(_, id, command)| {
+                        let MotionOp::SubmitTrack { track } = command else {
+                            return None;
+                        };
+                        if namespace.is_some() && id.is_some_and(|id| source.node(id).is_none()) {
+                            return None;
+                        }
+                        // Admission uses the provider's own node and identity
+                        // before mapping both into the host's namespace.
+                        let owner = targets.owner(source, id, track).map(qualify);
+                        let mut track = track.clone();
+                        if let Some(prefix) = prefix.as_deref() {
+                            track.track_id.insert_str(0, prefix);
+                            track.identity.element_id.insert_str(0, prefix);
+                        }
+                        Some((track, owner))
+                    })
+                    .peekable();
+                if tracks.peek().is_some() {
+                    domain.submit_tracks_with_clip_rect_targets(tracks, &mut self.clip_owners);
                 }
-                let mut op = command.clone();
-                match op {
-                    MotionOp::SubmitTrack { mut track } => {
-                        let owner = clip_targets
-                            .owner(source, id, &track)
-                            .map(|local| (u64::from(ns) << 32) | local);
-                        track.track_id.insert_str(0, &prefix);
-                        track.identity.element_id.insert_str(0, &prefix);
-                        domain.submit_tracks_with_clip_rect_targets(
-                            std::iter::once((track, owner)),
-                            &mut self.clip_owners,
-                        );
-                        continue;
-                    }
-                    MotionOp::RegisterIdentity {
-                        ref mut identity, ..
-                    } => identity.element_id.insert_str(0, &prefix),
-                    MotionOp::ControlTrack {
-                        ref mut track_id, ..
-                    }
-                    | MotionOp::ControlAcceptedClip {
-                        ref mut track_id, ..
-                    } => track_id.insert_str(0, &prefix),
-                    MotionOp::EvictElement {
-                        ref mut element_id, ..
-                    }
-                    | MotionOp::EvictAcceptedClip {
-                        ref mut element_id, ..
-                    } => element_id.insert_str(0, &prefix),
-                    _ => continue, // rejected before publication
-                }
-                self.apply(domain, id.map(|local| (u64::from(ns) << 32) | local), op);
+                continue;
             }
+
+            let mut op = command.clone();
+            if let Some(prefix) = prefix.as_deref() {
+                match &mut op {
+                    MotionOp::RegisterIdentity { identity, .. } => {
+                        if id.is_some_and(|id| source.node(id).is_none()) {
+                            continue;
+                        }
+                        identity.element_id.insert_str(0, prefix);
+                    }
+                    MotionOp::ControlTrack { track_id, .. }
+                    | MotionOp::ControlAcceptedClip { track_id, .. } => {
+                        track_id.insert_str(0, prefix)
+                    }
+                    MotionOp::EvictElement { element_id, .. }
+                    | MotionOp::EvictAcceptedClip { element_id, .. } => {
+                        element_id.insert_str(0, prefix)
+                    }
+                    _ => continue, // rejected before a provider is mounted
+                }
+            }
+            self.apply(domain, id.map(qualify), op);
         }
     }
 

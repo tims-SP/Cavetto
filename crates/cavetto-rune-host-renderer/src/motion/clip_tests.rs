@@ -309,6 +309,50 @@ fn remount_does_not_apply_a_renamed_nodes_track_to_its_replacement() {
 }
 
 #[test]
+fn mounted_clip_tracks_mix_at_the_next_journal_boundary() {
+    for pause in [false, true] {
+        let shell = panels();
+        let mut provider = panels();
+        let mut commands = vec![
+            submit(2, "grow", "clip_rect"),
+            submit(2, "other", "clip_rect"),
+        ];
+        if pause {
+            commands.push(control(2, "pause"));
+        }
+        // The two equal-priority contributors conflict only when a control
+        // makes that state observable before the higher priority submission.
+        let mut winner = submit(2, "winner", "clip_rect");
+        winner[2]["track"]["priority"] = json!(1);
+        commands.push(winner);
+        provider.apply_batch(&commands).unwrap();
+        let scene = shell
+            .mount_surfaces(&[("other", &provider, 7)], 10)
+            .unwrap();
+        let mut domain = domain();
+        Stream::default().sample(&mut domain, &scene, Instant::now(), true);
+        let key = (
+            "@surface/7/hero".to_owned(),
+            MotionPropertyChannel::ClipRect,
+        );
+        assert_eq!(
+            domain.resolved_channels[&key].winning_track_id,
+            "@surface/7/winner"
+        );
+        assert_eq!(
+            domain.diagnostics.iter().any(|diagnostic| {
+                diagnostic.code == "MOTION_PROPERTY_CONFLICT" && diagnostic.element_id == key.0
+            }),
+            pause
+        );
+        assert_eq!(
+            domain.tracks["@surface/7/grow"].state == TrackState::Paused,
+            pause
+        );
+    }
+}
+
+#[test]
 fn provider_rejection_and_retirement_never_target_the_shell() {
     let mut shell = panels();
     let mut provider = panels();
