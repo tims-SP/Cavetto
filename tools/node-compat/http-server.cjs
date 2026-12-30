@@ -119,6 +119,7 @@ module.exports=function install(http){
    }catch(e){this._pending.delete(token);throw e}
   }
   _write(chunk,enc,cb){if(this._upgraded){super._write(chunk,enc,cb);return}
+   if(this._rejected)return cb(fail('ERR_SOCKET_CLOSED','Socket closed'));
    try{
     if(chunk.length>16384)throw fail('EINVAL','unsupported upgrade handshake framing');
     const raw=Buffer.from(chunk).toString('latin1'),end=raw.indexOf('\r\n\r\n');
@@ -138,7 +139,16 @@ module.exports=function install(http){
     else throw fail('EINVAL','unsupported upgrade response')
    }catch(e){if(!this._upgraded)b.rpc('http_abort',this._id);cb(e)}
   }
-  _destroy(e,cb){if(!this._upgraded&&!this._rejected&&this._id!==null)b.rpc('http_abort',this._id);super._destroy(e,cb)}
+  _final(cb){if(this._rejected&&!this._upgraded)return cb();super._final(cb)}
+  _destroy(e,cb){
+   if(!this._upgraded&&this._id!==null){
+    if(this._rejected){
+     if(b.sockets.get(this._id)===this)b.sockets.delete(this._id);
+     this._id=null;
+    }else b.rpc('http_abort',this._id);
+   }
+   super._destroy(e,cb);
+  }
  }
  class ServerResponse extends OutgoingMessage{
   constructor(req){super(true);this.req=req;this.socket=req.socket;this.statusCode=200;this.statusMessage=undefined;this.sendDate=true;this.finished=false;this._pending=new Map();this._id=req.socket instanceof RequestSocket?req.socket.id:undefined;this._nativeClosed=false;if(this._id!==undefined)this.socket._httpMessage=this}

@@ -114,7 +114,15 @@ function* dispatchBatch(standalone){
   req.push(Buffer.from(data.buffer,data.byteOffset,data.byteLength));continue
  }
  if(kind==='http_write'){const res=responses.get(id),cb=res?._pending.get(value);if(cb){res._pending.delete(value);cb()}continue}
- if(kind==='http_done'){const res=responses.get(id);responses.delete(id);res?._complete(value);continue}
+ if(kind==='http_done'){
+  const res=responses.get(id);responses.delete(id);
+  if(res)res._complete(value);
+  else{
+   const socket=sockets.get(id);
+   if(socket?._rejected&&!socket._upgraded&&!socket.destroyed)socket.destroy();
+  }
+  continue
+ }
  if(kind==='listener_closed'){const server=servers.get(id);servers.delete(id);server?._closed();continue}
  const s=sockets.get(id);if(!s)continue;
  const handle=()=>{
