@@ -19,9 +19,19 @@ const ciDepths = [
   ["APPVEYOR", 8], ["BUILDKITE", 8], ["CIRCLECI", 24], ["DRONE", 8],
   ["GITEA_ACTIONS", 24], ["GITHUB_ACTIONS", 24], ["GITLAB_CI", 8], ["TRAVIS", 8],
 ] as const;
+let warnedColorConflict = false;
 function colorDepth(env:Env) {
   const forced = forcedColorDepth(env.FORCE_COLOR);
-  if (forced !== undefined) return forced;
+  if (forced !== undefined) {
+    if (forced > 1 && !warnedColorConflict) {
+      const disabled = ["NODE_DISABLE_COLORS", "NO_COLOR"].filter(key => env[key] !== undefined && env[key] !== "");
+      if (disabled.length) {
+        process.emitWarning(`The '${disabled.join("' and '")}' env is ignored due to the 'FORCE_COLOR' env being set.`, "Warning");
+        warnedColorConflict = true;
+      }
+    }
+    return forced;
+  }
   if ((env.NODE_DISABLE_COLORS !== undefined && env.NODE_DISABLE_COLORS !== "") ||
       (env.NO_COLOR !== undefined && env.NO_COLOR !== "")) return 1;
   const term = env.TERM ?? "";
@@ -37,12 +47,20 @@ function colorDepth(env:Env) {
   if ("TEAMCITY_VERSION" in env) {
     return /^(?:9\.0*[1-9]\d*|\d{2,})\./.test(env.TEAMCITY_VERSION ?? "") ? 4 : 1;
   }
-  if (env.TERM_PROGRAM === "iTerm.app") return Number.parseInt(env.TERM_PROGRAM_VERSION ?? "0",10) >= 3 ? 24 : 8;
+  if (env.TERM_PROGRAM === "iTerm.app") {
+    const version = env.TERM_PROGRAM_VERSION;
+    return version && !/^[012]\./.test(version) ? 24 : 8;
+  }
   if (env.TERM_PROGRAM === "Apple_Terminal") return 8;
-  if (["Hyper","HyperTerm","MacTerm","vscode"].includes(env.TERM_PROGRAM ?? "") ||
-      /^(truecolor|24bit)$/i.test(env.COLORTERM ?? "") || /^xterm-(truecolor|kitty)$/i.test(term)) return 24;
-  if (/^xterm-256/i.test(term)) return 8;
-  return env.COLORTERM || /^(ansi|color|linux|screen|rxvt|tmux|vt100|xterm|cygwin|konsole|putty)/i.test(term) ? 4 : 1;
+  if (env.TERM_PROGRAM === "HyperTerm" || env.TERM_PROGRAM === "MacTerm") return 24;
+  if (env.COLORTERM === "truecolor" || env.COLORTERM === "24bit") return 24;
+  if (term.includes("truecolor")) return 24;
+  if (term.startsWith("xterm-256")) return 8;
+  const name = term.toLowerCase();
+  if (/^(?:mosh|rxvt-unicode-24bit|terminator|xterm-kitty)$/.test(name)) return 24;
+  if (/^(?:eterm|cons25|console|cygwin|dtterm|gnome|hurd|jfbterm|konsole|kterm|mlterm|putty|st)$/.test(name)) return 4;
+  if (/ansi|color|linux|direct|^(?:con\d*x\d|rxvt|screen|xterm|vt100|vt220)/.test(name)) return 4;
+  return env.COLORTERM ? 4 : 1;
 }
 
 export class ReadStream {
