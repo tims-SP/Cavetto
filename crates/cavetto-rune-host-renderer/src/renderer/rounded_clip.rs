@@ -61,14 +61,8 @@ pub(crate) fn clip_placement(
         let spec = overlay?;
         // An anchored menu's modal and anchor must stay on the same Rune
         // element for the trigger to remain visible to assistive technology.
-        if (spec.scope == OverlayIntent::Menu
-            && (spec.anchor_ref.is_some() || spec.anchor_node_id.is_some()))
-            || (spec.scope == OverlayIntent::Drawer
-                && spec.modal
-                && node
-                    .attrs
-                    .get("data-drawer-drag")
-                    .is_some_and(|v| v == true))
+        if spec.scope == OverlayIntent::Menu
+            && (spec.anchor_ref.is_some() || spec.anchor_node_id.is_some())
         {
             return None;
         }

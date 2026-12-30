@@ -26,7 +26,7 @@ pub(crate) fn overlay(
             .resolve_surface_target(node.id, spec.anchor_node_id, spec.anchor_ref.as_deref());
     let rect = clip.as_ref().and_then(|clip| clip.rect);
     let panel = behavior(view, node, el, spec, anchor, rect);
-    let mut panel = if spec.scope == OverlayIntent::Drawer
+    let (mut panel, translation) = if spec.scope == OverlayIntent::Drawer
         && spec.open
         && spec.modal
         && node
@@ -36,9 +36,10 @@ pub(crate) fn overlay(
         && view.scene.has_listener(node.id, "dismiss")
         && view.scene.input_path(node.id, node.id)
     {
-        draggable_panel(view, node.id, panel, spec.dismiss_on_escape)
+        let (panel, offset) = draggable_panel(view, node.id, panel, spec.dismiss_on_escape);
+        (panel, Some(offset))
     } else {
-        panel
+        (panel, None)
     };
     if !node.attrs.contains_key("background") && spec.scope != OverlayIntent::Toast {
         panel = panel
@@ -49,6 +50,11 @@ pub(crate) fn overlay(
     panel = panel.scroll(ScrollSpec::default());
     if let Some(clip) = clip {
         panel = clip.wrap(panel);
+    }
+    // Translate the entire visible window. Drag capture and predictive
+    // back remain bound to the full-width panel inside the clip.
+    if let Some(offset) = translation {
+        panel = panel.live_offset(offset.smooth(rune::Spring::SMOOTH));
     }
     let layer = position(panel, spec, anchor.map(|id| node_key(view.generation, id)));
 
@@ -141,7 +147,7 @@ fn predictive_back(view: &RuneView, id: u64, panel: El, offset: Live<[f32; 2]>) 
 
 // Rune arbitrates the horizontal gesture with descendant controls and vertical
 // scrolling. No edge detector, JS pointer stream or second animation clock.
-fn draggable_panel(view: &RuneView, id: u64, panel: El, allow_back: bool) -> El {
+fn draggable_panel(view: &RuneView, id: u64, panel: El, allow_back: bool) -> (El, Live<[f32; 2]>) {
     let generation = view.generation;
     let origin = view.scene.clone();
     // Rebuilds (including the press focus change) must keep the live binding.
@@ -159,8 +165,8 @@ fn draggable_panel(view: &RuneView, id: u64, panel: El, allow_back: bool) -> El 
     } else {
         panel
     };
-    panel
-        .live_offset(offset.smooth(rune::Spring::SMOOTH))
+    let translation = offset.clone();
+    let panel = panel
         // A press on the panel background must not move focus to the modal
         // default before a drag is cancelled. Child controls still take focus.
         .preserve_focus_on_press(true)
@@ -211,7 +217,8 @@ fn draggable_panel(view: &RuneView, id: u64, panel: El, allow_back: bool) -> El 
                     }
                 }
             }
-        })
+        });
+    (panel, translation)
 }
 
 fn position(panel: El, spec: &OverlaySpec, anchor: Option<String>) -> El {
