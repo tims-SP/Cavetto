@@ -239,16 +239,34 @@ const abortHooks = new FinalizationRegistry<AbortHook>(({signal,handler})=>{
   signal.deref()?.removeEventListener("abort",remove);
 });
 function onAbort(target:WeakRef<EventTarget>, type:string, callback:WeakRef<Listener>, capture:boolean, signal:AbortSignal) {
+  // A custom addEventListener can abort or re-enter before this add
+  // commits. It must not remove a separately registered listener.
+  let armed=false, fired=false;
   const handler = () => {
+    if (fired) return;
+    fired=true;
+    if (!armed) return;
     abortHooks.unregister(handler);
     const t = target.deref();
     const listener = callback.deref();
     if (t && listener) t.removeEventListener(type, listener, capture);
   };
-  resistAbort(signal, handler);
-  const held = {signal:new WeakRef(signal),handler:new WeakRef(handler)};
-  abortHooks.register(target.deref()!, held, handler);
-  abortHooks.register(callback.deref()!, held, handler);
+  const remove = resistAbort(signal, handler);
+  try {
+    if (!signal.aborted && !fired) {
+      const held = {signal:new WeakRef(signal),handler:new WeakRef(handler)};
+      abortHooks.register(target.deref()!, held, handler);
+      abortHooks.register(callback.deref()!, held, handler);
+      armed=true;
+      return true;
+    }
+  } catch (error) {
+    abortHooks.unregister(handler);
+    try { remove(); } catch { /* Preserve the registration error. */ }
+    throw error;
+  }
+  remove();
+  return false;
 }
 // EventTarget reports listener failures after dispatch, including errors
 // thrown while reading or invoking a user-supplied thenable.
@@ -340,7 +358,8 @@ export class EventTarget {
     EventTarget.#checkListener(listener);
     if (!listener) return;
     type=`${type}`;
-    if (signal) onAbort(new WeakRef(this),type,new WeakRef(listener),capture,signal);
+    const owner=resource && new WeakRef(resource);
+    if (signal && !onAbort(new WeakRef(this),type,new WeakRef(listener),capture,signal)) return;
     const list=this.#listeners.get(type)??new ListenerList();
     const before = list.active;
     for (const entry of list) if (live(entry)===listener && entry.capture===capture) {
@@ -350,8 +369,8 @@ export class EventTarget {
       }
       return;
     }
-    const entry:Registration = resource
-      ? {listener:new WeakRef(listener),capture,once,passive,resistant,node,owner:new WeakRef(resource)}
+    const entry:Registration = owner
+      ? {listener:new WeakRef(listener),capture,once,passive,resistant,node,owner}
       : {listener,capture,once,passive,resistant,node};
     if (resource) {
       let map=keepAlive.get(resource);
