@@ -50,6 +50,7 @@ BUNDLED = 'crates/cavetto-foundation-host/src/'
 CORE = 'crates/cavetto-core/src/'
 INSTALL = CORE+'install/'
 NODE = 'tools/node-compat/'
+NODE_FORMAT = NODE+'util-format.ts'
 
 IMPLEMENTATION = (
     ('M1-SAVE', 'board.articles', '文章编辑前后的选择、撤权与重排，保留用户主动翻页，防止旧会话写入',
@@ -226,6 +227,8 @@ IMPLEMENTATION = (
      (NODE+'assert-error.ts', NODE+'assert-promises.ts', NODE+'assertions.ts')),
     ('M3-NODE', 'node.compression', '核对压缩选项、同步结果与异步回调的公开语义，保留现有字节上限、任务协议及可移植回退',
      (NODE+'zlib-native.cjs',)),
+    ('M3-NODE', 'node.inspect', '核对 util.inspect 和 format 的深度、循环引用、属性读取与输出截断，保留用户自定义展示行为',
+     (NODE_FORMAT,)),
     ('M1-PROFILE', 'profile.desktop', 'Windows 和 macOS 桌面发行与开发套件隔离，产物选择、失败清理、清单和文件一致',
      ('tools/desktop_release.py',)),
     ('M1-PROFILE', 'profile.assets', '三端发行清单、嵌入字节与脚本一致，离线引擎遵守固定来源，隔离开发套件',
@@ -835,7 +838,7 @@ CALLERS = {
                            (NODE+'timer-promises.cjs', 'function wait(')),
     'node.terminal': ((NODE+'util-text.ts', 'export function stripVTControlCharacters('),
                       (NODE+'official-width.ts', ''), (NODE+'console-table.ts', ''),
-                      (NODE+'util-format.ts', 'export function formatWithOptions(')),
+                      (NODE_FORMAT, 'export function formatWithOptions(')),
     'node.stream_adapters': ((NODE+'bootstrap.cjs', ('Object.assign(stream,{', '});')),
                              (NODE+'stream-dispose.ts', ''), (NODE+'stream-consumers.ts', '')),
     'node.paths': ((NODE+'url-helpers.ts', 'export function pathToFileURL('),
@@ -846,16 +849,17 @@ CALLERS = {
     'node.text_style': ((NODE+'tty.ts', 'function colorDepth('), (NODE+'official-width.ts', ''),
                         (NODE+'readline-display.ts', 'export function displayPosition('),
                         (NODE+'argument-errors.ts', '')),
-    'node.reporters': (NODE_MODULES, (NODE+'util-format.ts', 'export function display(')),
+    'node.reporters': (NODE_MODULES, (NODE_FORMAT, 'export function display(')),
     'node.mime': ((NODE+'bootstrap.cjs', 'Object.assign(util, {TextEncoder,'),),
     'node.url_format': ((NODE+'legacy-url.ts', 'export function installLegacyUrl('),
                         (NODE+'querystring.cjs', 'function stringify('), (NODE+'argument-errors.ts', '')),
     'node.buffer_views': ((NODE+'argument-errors.ts', ''), (NODE+'buffer-fill.ts', 'export function installBufferFill('),
                           (NODE+'buffer-write.ts', 'function writer(')),
-    'node.buffer_inspect': ((NODE+'util-format.ts', 'export function display('),
+    'node.buffer_inspect': ((NODE_FORMAT, 'export function display('),
                             (NODE+'util-functions.ts', 'export function deprecate('), (NODE+'argument-errors.ts', '')),
     'node.assertions': ((NODE+'assert-match.ts', ''), (NODE+'util-diff.ts', ''), (NODE+'argument-errors.ts', '')),
     'node.compression': ((NODE+'codec-options.ts', ''), (NODE+'zlib.cjs', ''), NODE_MODULES),
+    'node.inspect': ((NODE+'console.ts', '#print(sink:Sink,'), (NODE+'console-table.ts', 'function cell(')),
     'profile.desktop': ((DESKTOP+'bundled.rs', ''), (BUNDLED_APP, 'fn bundled_release('),
                         ('crates/cavetto-dev-host/Cargo.toml', ''), ('crates/cavetto-foundation-host/Cargo.toml', ''),
                         RELEASE_MODE,

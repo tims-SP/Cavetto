@@ -4,7 +4,7 @@ from collections import defaultdict
 from agents import Invalid
 from graph import Halt
 from proposals import SOURCE_BYTES
-from proposal_scopes import APP, BOARD, BUNDLED, BUILTIN_ACCESS, DESK, FOUNDATION, RUNE, SCENE, SITE_APP, WEB
+from proposal_scopes import APP, BOARD, BUNDLED, BUILTIN_ACCESS, DESK, FOUNDATION, NODE_FORMAT, RUNE, SCENE, SITE_APP, WEB
 
 
 # Each exact line starts a region. A later occurrence of the same name gives
@@ -12,6 +12,10 @@ from proposal_scopes import APP, BOARD, BUNDLED, BUILTIN_ACCESS, DESK, FOUNDATIO
 # A tuple of signatures marks a rename. Exactly one must exist in the pinned
 # file. Unnamed Rust test modules are never editable.
 REGIONS = {
+    'node.inspect': (NODE_FORMAT, (
+        ('values', None),
+        ('format', 'type Collection = Map<unknown, unknown> | Set<unknown>;'),
+    )),
     'paint.renderer': (RUNE + 'renderer.rs', (
         ('tree', None),
         (None, '#[cfg(test)]\nmod message_scroll_tests;'),
@@ -77,6 +81,8 @@ PARENTS = {f'{key}.{name}': key for key, (_, marks) in REGIONS.items() for name,
 
 
 GOALS = {
+    'node.inspect.values': '核对二进制视图、属性描述符和展开显示的边界，避免隐式访问 getter 或递归展开循环对象',
+    'node.inspect.format': '核对集合和普通对象的深度、截断、循环引用、自定义展示与格式占位符，不无限遍历集合',
     'paint.renderer.tree': '不同节点类型的绘制、滚动裁剪、命中和激活保持一致，避免投影节点重复接收输入',
     'paint.renderer.style': '布局与视觉样式在缩放、嵌套变形和折叠时保持真实绘制与点击坐标一致',
     'workspace.desktop.scan': '目录扫描、迟到结果和子进程关闭重开只更新当前可见工作空间，保留扫描失败退避',
@@ -103,6 +109,10 @@ FILES = APP + 'file-manager.tsx'
 MOTION = RUNE + 'motion.rs'
 DOMAIN = 'crates/cavetto-motion/src/domain.rs'
 REFERENCES = {
+    'node.inspect.values': ((NODE_FORMAT, 'export function display('), (NODE_FORMAT, 'function flatInspectable('),
+                            (NODE_FORMAT, 'function shallow(')),
+    'node.inspect.format': ((NODE_FORMAT, 'function displayExpanded('), (NODE_FORMAT, 'function displayGetters('),
+                            (NODE_FORMAT, 'function displayTypedArray('), (NODE_FORMAT, 'function numeric(')),
     'paint.renderer.tree': ((RUNE + 'renderer.rs', 'fn subtree_transform('),
                             (RUNE + 'renderer/rounded_clip.rs', 'fn clip_masks('),
                             (RUNE + 'renderer/custom_paint.rs', 'fn element(')),
