@@ -191,6 +191,7 @@ function decorate(e,op,p,dest){
  return e;
 }
 function operationError(error,op,path,other){
+ if(op==='copyLink')return decorate(error,'cp',path,other);
  if(op==='symlink')return decorate(error,op,other,path);
  return decorate(error,op,path,op==='link'||op==='rename'?other:undefined);
 }
@@ -528,7 +529,10 @@ fs.mkdtempDisposableSync=(prefix,options)=>{
 };
 module.exports=fs;
 
-const tree=require('./fs-tree.ts').tree(fs,promises,name);
+const tree=require('./fs-tree.ts').tree(fs,promises,name,{
+ sync:(...args)=>s('copyLink',...args,creationMode(undefined,0o777)),
+ async:(...args)=>a('copyLink',...args,creationMode(undefined,0o777)),
+});
 fs.cpSync=tree.cpSync;
 fs.globSync=tree.globSync;
 promises.cp=tree.cp;

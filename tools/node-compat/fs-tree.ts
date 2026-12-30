@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md. All file operations use the scoped fs adapter.
 import {posix as path} from "node:path";
 import {GLOBSTAR, Minimatch} from "minimatch";
-import type {Dirent, Stats} from "node:fs";
+import type {BigIntStats, Dirent, Stats} from "node:fs";
 
 import {received} from "./argument-errors.ts";
 import {numberInRange} from "./fs-metadata.ts";
@@ -11,7 +11,10 @@ type Copy = {recursive?: boolean; force?: boolean; errorOnExist?: boolean; mode?
   preserveTimestamps?: boolean; dereference?: boolean; verbatimSymlinks?: boolean;
   filter?: (src: string, dest: string) => Maybe<boolean>};
 type Glob = {cwd?: string | URL; exclude?: string[] | ((entry: string | Dirent) => boolean); withFileTypes?: boolean};
+type CopyLink = (src: string, dest: string, dev: string, ino: string, verbatim: boolean) => Maybe<unknown>;
 type IO = {
+  linkIdentity(file: string): Maybe<BigIntStats>;
+  copyLink: CopyLink;
   stat(file: string): Maybe<Stats | undefined>;
   statTarget?(file: string): Stats | undefined;
   list(dir: string): Maybe<Dirent[]>;
@@ -61,7 +64,20 @@ function *copy(io: IO, src: string,dest: string,opt: Copy): Generator<unknown,vo
     if (opt.filter && !(yield opt.filter(file,target))) continue;
     const source=(yield io.stat(file)) as Stats | undefined;
     if (!source) throw failure("ENOENT",file);
-    if (source.isSymbolicLink()) throw failure("ENOTSUP",file);
+    if (source.isSymbolicLink()) {
+      if (opt.dereference) throw failure("ENOTSUP",file);
+      // Preserve exact device/inode identities even on filesystems where
+      // lstat's default numeric representation cannot hold the full inode.
+      const identity = Number.isSafeInteger(source.dev) && Number.isSafeInteger(source.ino)
+        ? source : (yield io.linkIdentity(file)) as BigIntStats;
+      if (!identity.isSymbolicLink() || Number(identity.dev) !== source.dev || Number(identity.ino) !== source.ino) {
+        throw failure("EACCES",file);
+      }
+      // The provider pins both parents and the link before creating any
+      // destination. Do not run mkdir, stat of the referent, or unlink here.
+      yield io.copyLink(file, target, String(identity.dev), String(identity.ino), opt.verbatimSymlinks === true);
+      continue;
+    }
     const existing=(yield io.stat(target)) as Stats | undefined;
     if (existing?.isSymbolicLink() && (!source.isFile() || opt.dereference===true)) {
       throw failure("ENOTSUP",file);
@@ -137,8 +153,13 @@ function *glob(io: IO,patterns: string | string[],cwd: string,opt: Glob): Genera
   }
 }
 
-export function tree(fs: typeof import("node:fs"),promises: typeof import("node:fs/promises"),name: (p: unknown)=>string) {
+export function tree(
+  fs: typeof import("node:fs"), promises: typeof import("node:fs/promises"),
+  name: (p: unknown) => string, links: {sync: CopyLink; async: CopyLink},
+) {
   const sync: IO={
+    linkIdentity:file=>fs.lstatSync(file,{bigint:true}),
+    copyLink:links.sync,
     times:(file,st)=>fs.utimesSync(file,st.atime,st.mtime),
     statTarget:file=>fs.statSync(file,{throwIfNoEntry:false}),
     stat:file=>fs.lstatSync(file,{throwIfNoEntry:false}),
@@ -148,6 +169,8 @@ export function tree(fs: typeof import("node:fs"),promises: typeof import("node:
     copy:(src,dest,mode)=>fs.copyFileSync(src,dest,mode),
   };
   const asyncIO: IO={
+    linkIdentity:file=>promises.lstat(file,{bigint:true}),
+    copyLink:links.async,
     times:(file,st)=>promises.utimes(file,st.atime,st.mtime),
     stat:async file=>{
       try { return await promises.lstat(file); }
