@@ -65,13 +65,14 @@ impl Workspace {
                 }),
                 "Saved. Open Files for the receipt.",
             ),
-            Status::Failed(SaveError::Conflict) => (
+            Status::Failed(SaveError::Conflict) if live && operation.current() => (
                 json!({"status": "conflict"}),
                 "Already exists. Existing file unchanged.",
             ),
             Status::Cancelled => (json!({"status": "cancelled"}), "Save cancelled"),
             Status::Failed(error)
-                if !matches!(error, SaveError::UnknownOutcome) && checkpoint.is_none() =>
+                if !matches!(error, SaveError::UnknownOutcome | SaveError::Conflict)
+                    && checkpoint.is_none() =>
             {
                 (json!({"status": "failed"}), "Save failed")
             }
