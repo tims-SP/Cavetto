@@ -13,6 +13,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use thiserror::Error;
@@ -50,6 +51,7 @@ impl From<oo7::dbus::Error> for CredentialError {
 struct LinuxCredentials {
     installation: Uuid,
     root: PathBuf,
+    available: AtomicBool,
 }
 
 // Provider calls are synchronous and may originate inside a Tokio worker.
@@ -104,6 +106,7 @@ pub(super) fn connect(
     Some(Arc::new(LinuxCredentials {
         installation: id,
         root: root.to_owned(),
+        available: AtomicBool::new(true),
     }))
 }
 
@@ -278,7 +281,13 @@ impl DomainCapabilityProvider for LinuxCredentials {
             CapabilitySupport::Supported {
                 backend: BACKEND.into(),
             },
-            AvailabilityState::Available,
+            if self.available.load(Ordering::Relaxed) {
+                AvailabilityState::Available
+            } else {
+                AvailabilityState::TemporarilyUnavailable {
+                    reason: "Encrypted Secret Service unavailable or timed out".into(),
+                }
+            },
             DeploymentReadiness::Ready,
         )
     }
@@ -290,6 +299,16 @@ impl DomainCapabilityProvider for LinuxCredentials {
         args: &Value,
         _picked_path: Option<&str>,
     ) -> Result<Value, String> {
-        bounded(OPERATION_BUDGET, self.execute(action, args)).map_err(|error| error.to_string())
+        let result = bounded(OPERATION_BUDGET, self.execute(action, args));
+        match &result {
+            Ok(_) | Err(CredentialError::Locked | CredentialError::Ambiguous) => {
+                self.available.store(true, Ordering::Relaxed);
+            }
+            Err(CredentialError::Unavailable | CredentialError::Timeout) => {
+                self.available.store(false, Ordering::Relaxed);
+            }
+            Err(CredentialError::Invalid | CredentialError::Service) => {}
+        }
+        result.map_err(|error| error.to_string())
     }
 }
