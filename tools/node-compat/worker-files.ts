@@ -7,7 +7,11 @@ import { activeFileStream, fileWebStream, stopFileStream } from "./fs-web-stream
 import { MAX, fail, gatherBytes, pos, readvBuf, scatter, toBytes, writeArgs } from "./fs-write-args.cjs";
 import { fileChunk, fileInflight, type FileOperation, type FileReply, type FileRequest, type FileTicket } from "./thread-file-protocol.ts";
 let transmit: (request:FileRequest)=>void;
-export function setupFiles(send:typeof transmit) { transmit=send; }
+let retire: (ticket:FileTicket)=>void;
+export function setupFiles(send:typeof transmit, release:typeof retire) {
+  transmit=send;
+  retire=release;
+}
 
 type FileEncoding = BufferEncoding | "buffer";
 type FileOptions = BufferEncoding | { encoding?: BufferEncoding | null; signal?: AbortSignal; flush?: boolean };
@@ -70,6 +74,9 @@ function send(ticket: FileTicket, operation: FileOperation): Promise<FileReply> 
       transmit({kind: "file", id: ticket.id, request, ...operation});
     } catch (error) {
       pending.delete(request);
+      // A close has already detached the handle. Retry only a frame that
+      // was never admitted, never a failed reply to an admitted operation.
+      if (operation.op === "close" && (error as NodeJS.ErrnoException)?.code === "ENOBUFS") retire(ticket);
       reject(error instanceof Error ? error : makeError(String(error)));
     }
   });

@@ -132,7 +132,7 @@ installFinalization(process);
 process.exit=exit;
 connect(threadId,frame=>transmit("service",encodeMessage(frame)),timers?.markInternal);
 setupNet(frame=>transmit("service",encodeMessage(frame)));
-setupFiles(frame=>transmit("service",encodeMessage(frame)));
+setupFiles(frame=>transmit("service",encodeMessage(frame)),ticket=>retire([ticket]));
 descendants?.setup(frame=>transmit("service",encodeMessage(frame)));
 host.__cavettoThreadService = frame => {
   if (frame.kind==="descendant") return void descendants?.forward(frame);
