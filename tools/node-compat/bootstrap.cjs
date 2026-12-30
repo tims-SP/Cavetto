@@ -222,6 +222,16 @@ if (!__CAVETTO_WEB__) {
   const domain = modules.domain;
   Object.defineProperty(modules,"domain",{enumerable:true,get() {loadDomain(); return domain;}});
 }
+{
+  let warned = false;
+  Object.defineProperty(modules,"sys",{enumerable:true,get() {
+    if (!warned) {
+      warned = true;
+      process.emitWarning("sys is deprecated. Use util instead.", "DeprecationWarning", "DEP0025");
+    }
+    return util;
+  }});
+}
 // Keep internal IDNA conversions separate from access to the deprecated
 // builtin. Node 24 exposes the 2.1.0 API. The package stays at 2.3.1.
 {
