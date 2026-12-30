@@ -33,6 +33,7 @@ use collection::Collection;
 use plan::Plan;
 use request::Intent;
 pub use request::RemoteRequest;
+pub(crate) use role::current_role as current_files_role;
 
 const DENIED: &str = "Remote save unavailable";
 

@@ -267,6 +267,18 @@ fn export_name(name: &str, prefix: &str, suffix: &str, width: usize) -> bool {
         })
 }
 
+fn text_export_name(name: &str) -> bool {
+    export_name(name, "article-", ".txt", 16)
+        || (cfg!(target_os = "linux") && export_name(name, "excerpt-", ".txt", 16))
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn home_text_export(relative: &str) -> bool {
+    relative.split_once('/').is_some_and(|(dir, name)| {
+        matches!(dir, "Documents" | "Archive") && text_export_name(name)
+    })
+}
+
 fn import_name(name: &str) -> bool {
     !name.starts_with('.')
         && !name.contains('\\')
@@ -309,7 +321,7 @@ pub fn files(root: &Path) -> io::Result<Vec<String>> {
             };
             let valid_name = match folder {
                 "Imports" => import_name(&name),
-                "Documents" | "Archive" => export_name(&name, "article-", ".txt", 16),
+                "Documents" | "Archive" => text_export_name(&name),
                 "Documents/images" => export_name(&name, "image-", ".png", 16),
                 "Documents/books" => export_name(&name, "excerpt-", ".md", 12),
                 _ => false,

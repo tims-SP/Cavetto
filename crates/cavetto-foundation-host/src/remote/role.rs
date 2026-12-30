@@ -27,7 +27,7 @@ fn manifest(version: u64) -> Result<Manifest, String> {
     Ok(selected)
 }
 
-pub(super) fn current_role(workspace: &Workspace, version: u64) -> bool {
+pub(crate) fn current_role(workspace: &Workspace, version: u64) -> bool {
     if workspace.signed_save.is_some() {
         return false;
     }
