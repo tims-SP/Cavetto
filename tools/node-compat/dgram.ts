@@ -149,6 +149,8 @@ export class Socket extends EventEmitter {
     const endpoint = new SocketAddress({family:this.type==="udp4"?"ipv4":"ipv6",address:wildcard?this.#loopback():host,port});
     type Binding = {id:number,local:Endpoint,peer:Endpoint};
     let bound:Binding;
+    this.#active();
+    if (this.#id !== undefined) throw fail("ERR_SOCKET_ALREADY_BOUND", "socket already bound");
     try { bound = rpc("udp_bind",endpoint.address,endpoint.port) as Binding; }
     catch (error) {
       if (error instanceof Error) Object.assign(error,{syscall:"bind",address:host,port});
