@@ -6,7 +6,8 @@ import {
   assertions, contextError, createAssertions, expectation, failureFor, snapshot, validateFailure,
   type Expectation, type Failure,
 } from "./test-assertions.ts";
-import {abortError,addAbortListener} from "./events.ts";
+import {abortError} from "./events.ts";
+import {watchAbort} from "./event-abort-listener.ts";
 import {AsyncLocalStorage, AsyncResource} from "./async-hooks.cjs";
 import {tracingChannel} from "./diagnostics.ts";
 import {tapEscape, tapMessage} from "./test-output.ts";
@@ -369,15 +370,21 @@ function invoke(body: Callback, context: TestContext): Promise<void> {
 // Hooks have their own deadlines. Teardown can still run after cancellation.
 function watch(
   {timeout, signal}: HookOptions, parent: AbortSignal | undefined,
-  stop: (error: Error) => void, timeoutError?: () => Error,
+  stop: (error: unknown) => void, timeoutError?: () => Error,
 ) {
-  const listeners: ReturnType<typeof addAbortListener>[] = [];
+  const listeners: ReturnType<typeof watchAbort>[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
   let notify: typeof stop | undefined = stop;
-  const cancel = (error: Error) => {
+  const cancel = (reason: () => unknown) => {
     const callback = notify;
+    if (!callback) return;
+    // Retire the listener before reading a foreign signal's reason. Its
+    // getter can dispatch another abort or throw while a test is waiting.
     notify = undefined;
-    callback?.(error);
+    let error: unknown;
+    try { error = reason(); }
+    catch (cause) { error = cause; }
+    callback(error);
   };
   const dispose = (): Failure | undefined => {
     // A user-supplied remover can throw or dispatch another abort. Retire
@@ -391,7 +398,7 @@ function watch(
       catch (error) { failure = {error}; }
     }
     for (const listener of listeners.splice(0)) {
-      try { listener[Symbol.dispose](); }
+      try { listener(); }
       catch (error) { failure ??= {error}; }
     }
     return failure;
@@ -399,16 +406,16 @@ function watch(
   try {
     for (const source of new Set([signal, parent])) {
       if (!source) continue;
-      const onAbort = () => { if (notify) cancel(abortError(source)); };
+      const onAbort = () => cancel(() => abortError(source));
       const aborted = source.aborted;
-      if (!aborted) listeners.push(addAbortListener(source, onAbort));
+      if (!aborted) listeners.push(watchAbort(source, onAbort));
       if (aborted || !notify || source.aborted) {
         onAbort();
         return dispose;
       }
     }
     if (timeout != null && timeout !== Infinity) {
-      timer = scheduleDeadline(() => cancel(timeoutError?.() ?? failureFor(
+      timer = scheduleDeadline(() => cancel(() => timeoutError?.() ?? failureFor(
         "test timed out after " + timeout + "ms", "testTimeoutFailure"
       )), timeout);
     }
