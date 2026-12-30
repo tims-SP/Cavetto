@@ -305,7 +305,11 @@ fn element(
     let frame = if placement == Some(ClipPlacement::Viewport) {
         // Rune's clip_path adds a mask child. Keep it outside the scrolled
         // content while the original keyed element owns input and anchoring.
-        let mut frame = place(col().items_stretch().min_w(0.).min_h(0.), &layout);
+        let mut frame = col().items_stretch().min_w(0.).min_h(0.);
+        if category == NodeCategory::VirtualList {
+            frame = super::virtual_list::viewport(frame);
+        }
+        frame = place(frame, &layout);
         if !projecting {
             frame = frame.key(format!("viewport-{}", node_key(view.generation, id)));
         }

@@ -45,6 +45,9 @@ pub(crate) fn clip_placement(
     kind: NodeCategory,
     layout: &LayoutProps,
 ) -> Option<ClipPlacement> {
+    if kind == NodeCategory::VirtualList {
+        return crate::virtual_list::has_viewport(node).then_some(ClipPlacement::Viewport);
+    }
     if kind == NodeCategory::Scroll || layout.overflow == Some(OverflowProp::Scroll) {
         // Leave intrinsic-height scrollers alone. A filling child cannot
         // supply its wrapping parent's intrinsic size on the scrolling axis.

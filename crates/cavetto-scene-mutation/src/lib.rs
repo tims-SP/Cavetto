@@ -558,6 +558,7 @@ impl SceneData {
                                         | contract::NodeCategory::Row
                                         | contract::NodeCategory::Column
                                         | contract::NodeCategory::Scroll
+                                        | contract::NodeCategory::VirtualList
                                 ))
                     })) =>
             {

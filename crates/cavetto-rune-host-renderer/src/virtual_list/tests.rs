@@ -161,6 +161,61 @@ fn sparse_rows_track_scroll_range_and_only_bound_content_responds() {
 }
 
 #[test]
+fn viewport_clip_keeps_range_and_scroll_while_the_provider_rebinds() {
+    let (mut rt, shared, events) = runtime();
+    rt.state
+        .motion()
+        .lock()
+        .clock
+        .set_mode(cavetto_motion::ClockMode::DeterministicTest);
+    let change = |rt: &mut Runtime<RuneView>, op| {
+        shared.0.lock().scene.apply_batch(&[op]).unwrap();
+        settle(rt);
+    };
+    let list = node_key(1, 2);
+    let button = node_key(1, 3);
+    let (x, y) = rt.find(&button).unwrap();
+    let rect = |x| json!({"kind":"clip_rect","x":x,"y":0,"width":80,"height":24});
+    change(
+        &mut rt,
+        json!(["motion",2,{"op":"submit_track","track":{
+            "track_id":"list-clip","identity":{"scene_id":"main","element_id":"node-2"},
+            "channel":"clip_rect","driver":{"kind":"tween","duration_ms":200,"easing":"linear"},
+            "from":rect(20),"to":rect(28)
+        }}]),
+    );
+    assert_eq!(events.ranges.lock().len(), 1);
+    assert_eq!(
+        rt.state.virtual_list_stats()[0]["visible"],
+        json!({"start":0,"end":5})
+    );
+    click(&mut rt, 8., y);
+    click(&mut rt, x, y);
+    assert_eq!(events.clicks.lock().as_slice(), &[3]);
+
+    rt.set_wheel_glide(false);
+    rt.wheel(x, y, -48.);
+    settle(&mut rt);
+    assert_eq!(
+        rt.state.virtual_list_stats()[0]["visible"],
+        json!({"start":2,"end":7})
+    );
+    change(&mut rt, json!(["attr", 2, "itemOffset", 2]));
+    assert_eq!(rt.find(&button), Some((x, y)));
+    click(&mut rt, 8., y);
+    click(&mut rt, x, y);
+    assert_eq!(events.clicks.lock().as_slice(), &[3, 3]);
+
+    change(
+        &mut rt,
+        json!(["motion",2,{"op":"control_track","track_id":"list-clip","action":"cancel"}]),
+    );
+    assert_eq!(rt.scroll_offset_f64(&list).unwrap().1, 48.);
+    click(&mut rt, 8., y);
+    assert_eq!(events.clicks.lock().as_slice(), &[3, 3, 3]);
+}
+
+#[test]
 fn jump_and_reverse_follow_measured_rows_and_reload_discards_subscription() {
     let (mut rt, shared, events) = runtime();
     shared

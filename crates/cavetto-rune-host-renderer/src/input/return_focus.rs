@@ -89,6 +89,7 @@ fn shares_observer(node: &SceneNode) -> bool {
             | NodeCategory::Row
             | NodeCategory::Column
             | NodeCategory::Scroll
+            | NodeCategory::VirtualList
     )
 }
 

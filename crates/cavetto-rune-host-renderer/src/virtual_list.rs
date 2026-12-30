@@ -201,6 +201,16 @@ impl Rows {
     }
 }
 
+// A provider can switch between sparse and fully resident rows. The
+// viewport must keep the same parent and dimensions through that change.
+pub(super) fn has_viewport(node: &SceneNode) -> bool {
+    Rows::from_node(node).is_some()
+}
+
+pub(super) fn viewport(frame: El) -> El {
+    frame.w_full().h(DEFAULT_VIEWPORT)
+}
+
 /// The renderer applies the common outer layout, scroll and focus semantics.
 pub(super) fn list(view: &RuneView, node: &SceneNode, font: Type, depth: usize) -> El {
     let Some(rows) = Rows::from_node(node) else {
@@ -245,7 +255,7 @@ pub(super) fn list(view: &RuneView, node: &SceneNode, font: Type, depth: usize) 
             .reveal_selected(true)
             .virtual_selected_row(Some(&target));
     }
-    col().w_full().h(DEFAULT_VIEWPORT).child(items)
+    col().child(items)
 }
 
 #[cfg(test)]

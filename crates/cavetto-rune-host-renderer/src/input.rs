@@ -464,7 +464,8 @@ pub(super) fn masked_command(view: &RuneView, id: u64, kind: NodeCategory) -> bo
         | NodeCategory::Container
         | NodeCategory::Row
         | NodeCategory::Column
-        | NodeCategory::Scroll => return view.scene.has_listener(id, "click"),
+        | NodeCategory::Scroll
+        | NodeCategory::VirtualList => return view.scene.has_listener(id, "click"),
         NodeCategory::Checkbox | NodeCategory::Switch => "change",
         _ => return false,
     };

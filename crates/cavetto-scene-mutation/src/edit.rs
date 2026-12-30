@@ -84,6 +84,7 @@ impl Scene {
                 | NodeCategory::Row
                 | NodeCategory::Column
                 | NodeCategory::Scroll
+                | NodeCategory::VirtualList
         ) && self.same_click_binding(other, id, kind)
     }
 
