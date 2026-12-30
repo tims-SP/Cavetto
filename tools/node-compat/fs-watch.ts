@@ -293,6 +293,7 @@ export async function* changes(resolvePath: () => string, options: ChangeOptions
     });
   }
   const {signal,overflow}=options;
+  const bound = Math.min(limit, maxPending);
   const abortError=()=>Object.assign(new Error("The operation was aborted",{cause:signal?.reason}),{name:"AbortError",code:"ABORT_ERR"});
   if (signal?.aborted) throw abortError();
   const queue: Change[] = [];
@@ -301,12 +302,12 @@ export async function* changes(resolvePath: () => string, options: ChangeOptions
   let wake: (() => void) | undefined;
   const watcher = new FSWatcher(path, {...options,throwIfNoEntry:true}, (eventType, filename) => {
     // User limits may lower the queue bound, never increase the host cap.
-    if (queue.length >= limit && overflow !== "error") {
+    if (queue.length >= bound && overflow !== "error") {
       process.emitWarning("fs.watch maxQueue exceeded", "Warning");
       return;
     }
-    if (queue.length >= maxPending || queue.length >= limit) {
-      if (overflow === "error") queue.length = 0;
+    if (queue.length >= bound) {
+      queue.length = 0;
       failed = {error: Object.assign(Error("watch queue limit"), {code: "ERR_FS_WATCH_QUEUE_OVERFLOW"})};
       watcher.close();
     } else queue.push({eventType, filename});
