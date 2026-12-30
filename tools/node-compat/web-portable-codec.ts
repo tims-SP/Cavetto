@@ -1,5 +1,6 @@
 // Spec: docs/specs/node-compat.md
 import {TransformStream} from "web-streams-polyfill";
+export {WebBrotliStream, hasBrotli} from "./web-brotli.ts";
 
 // pako 1.0.11 is also the provider for the portable node:zlib module.
 interface Codec {

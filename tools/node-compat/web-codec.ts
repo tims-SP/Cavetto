@@ -16,7 +16,7 @@ const limit = codecOutputLimit(undefined);
 
 function codec(format: string, decode: boolean) {
   const names = formats.get(format);
-  if (!names || (__CAVETTO_WEB__ && format === "brotli")) {
+  if (!names || (format === "brotli" && "portableCodec" in provider && !provider.hasBrotli)) {
     throw Object.assign(new TypeError("Invalid compression format"), {code: "ERR_INVALID_ARG_VALUE"});
   }
   let size = 0;
@@ -34,9 +34,11 @@ function codec(format: string, decode: boolean) {
     return bytes;
   }
 
-  if ("portableCodec" in provider) return provider.portableCodec(format, decode, limit, input);
+  if ("portableCodec" in provider && format !== "brotli") {
+    return provider.portableCodec(format, decode, limit, input);
+  }
   const operation = names[decode ? 1 : 0];
-  const native = new provider.NativeCodecStream({
+  const native = "portableCodec" in provider ? new provider.WebBrotliStream(decode) : new provider.NativeCodecStream({
     method: format === "brotli" ? operation : "web." + operation,
     maxOutputLength: limit,
     rejectGarbageAfterEnd: true,
@@ -58,8 +60,7 @@ function codec(format: string, decode: boolean) {
       throw cause;
     }
   }
-  // Each native task completes before the next transform begins. A full
-  // readable queue prevents further writes from starting native work.
+  // Serialize both WASI writes and Linux tasks behind readable backpressure.
   return new TransformStream<unknown, Uint8Array>({
     transform(value, controller) { return submit(value, false, controller); },
     flush(controller) { return submit(undefined, true, controller); },
