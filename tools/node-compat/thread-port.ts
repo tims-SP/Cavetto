@@ -7,10 +7,10 @@ import {
   connectPort,discardPort,endPort,enqueuePort,MessagePort,portInboxLimit,preparePort,queuedMessages,type PortDelivery,
 } from "./message-port.ts";
 import {
-  encodeMessage,packPortMessage,packWorkerStartup,prepareWorkerMessage,
+  encodeMessage,packPortMessage,packWorkerStartup,packOrdinaryMessage,
   validateWorkerBuffers,workerTransfers,type WorkerTransfer,
 } from "./thread-message.ts";
-import {restoreWorkerGraph,unpackWorkerData,type Payload,type WorkerGraph} from "./worker-data.ts";
+import {restoreOrdinaryMessage,unpackWorkerData,type Payload,type WorkerGraph} from "./worker-data.ts";
 
 export type PortOffer = {kind:"ports";ids:number[];data:Payload};
 export type PortClosure = {kind:"closePorts";ids:number[]};
@@ -59,7 +59,7 @@ export class PortLinks {
           if (!this.send(value,handles,buffers,id)) invalid();
           return;
         }
-        const snapshot = prepareWorkerMessage(value);
+        const snapshot = packOrdinaryMessage(value);
         validateWorkerBuffers(buffers);
         // A value getter can close the sending port. Never detach a buffer
         // until the actual packet has been accepted for this live endpoint.
@@ -235,12 +235,14 @@ export class PortLinks {
     if (!Array.isArray(packet) || packet.length !== start + 3) invalid();
     const ids = packet[start+1];
     if (!Array.isArray(ids) || ids[0] !== packet[start] || (target !== undefined && ids.includes(target))) invalid();
-    return this.#bind(ids,(ports,used) => restoreWorkerGraph(packet[start+2],ports,used));
+    const graph:WorkerGraph = packet[start+2];
+    if (!graph || !Array.isArray(graph.markers)) invalid();
+    return this.#bind(ids,(ports,used) => restoreOrdinaryMessage(graph.value,graph.markers,ports,used));
   }
 
   #entry(id:number,packet:unknown) {
     if (!Array.isArray(packet) || packet[0] !== id || id === 0 || Math.abs(id) >= offerRoute) invalid();
-    if (packet.length === 2) return {message:packet[1]};
+    if (packet.length === 2) return {message:restoreOrdinaryMessage(packet[1])};
     return this.#offer(packet,id);
   }
 

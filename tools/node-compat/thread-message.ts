@@ -2,7 +2,9 @@
 // Reject non-JSON data rather than silently dropping properties or converting NaNs.
 import {DomError} from "./dom-exception";
 import {isTransferSignal,requireTransfer} from "./signal-transfer.ts";
-import {isWorkerKey,workerKeyId,type Startup,type WorkerGraph} from "./worker-data.ts";
+import {
+  isWorkerKey,workerErrorName,workerKeyId,type Startup,type WorkerError,type WorkerGraph,type WorkerMessage,
+} from "./worker-data.ts";
 import {requireFileTransfer} from "./file-transfer.ts";
 import {checkTransfer,checkClone} from "./clone-policy";
 export function encodeMessage(value: unknown, transfer: readonly unknown[] = []): string {
@@ -39,6 +41,14 @@ const setSize = Object.getOwnPropertyDescriptor(Set.prototype,"size")!.get!;
 const eachMap = Map.prototype.forEach;
 const eachSet = Set.prototype.forEach;
 const nativeObject = Object;
+const errorBrand = (Error as ErrorConstructor & {isError?:(value:unknown)=>boolean}).isError;
+const errorStack = Object.getOwnPropertyDescriptor(Error.prototype,"stack")?.get;
+const descriptor = Object.getOwnPropertyDescriptor, hasOwn = Object.hasOwn;
+function errorField(value:object,key:string) {
+  const field = descriptor(value,key);
+  if (field && !hasOwn(field,"value")) unsupported();
+  return field;
+}
 const boxes = [Boolean,Number,String,BigInt].map(Type => ({Type,unbox:Type.prototype.valueOf}));
 const nativeDate = Date;
 const dateTime = Date.prototype.getTime;
@@ -171,12 +181,20 @@ export function packWorkerStartup(
 export function packPortMessage(input:unknown,ports:readonly object[]):WorkerGraph {
   const markers = new nativeMap<object,object>();
   for (const port of ports) markers.set(port,{});
-  const value = prepareWorkerMessage(input,65_536,undefined,markers);
+  const value = packOrdinaryMessage(input,65_536,markers);
   return {value,markers:[...markers.values()]};
 }
 
-export function prepareWorkerMessage(
-  input:unknown, remaining = 65_536, startup?:StartupPolicy, ports?:ReadonlyMap<object,object>,
+export function packOrdinaryMessage(
+  input:unknown,remaining=65_536,ports?:ReadonlyMap<object,object>,
+):WorkerMessage {
+  const records:WorkerError[] = [];
+  const value = prepareWorkerMessage(input,remaining,undefined,ports,records);
+  return records.length ? [value,records] : [value];
+}
+
+function prepareWorkerMessage(
+  input:unknown,remaining:number,startup?:StartupPolicy,ports?:ReadonlyMap<object,object>,records?:WorkerError[],
 ):unknown {
   const seen = new nativeMap<object,unknown>();
   let left = Math.min(remaining,65_536);
@@ -242,6 +260,34 @@ export function prepareWorkerMessage(
     requireFileTransfer(value);
     requireTransfer(value);
     if (!startup && isWorkerKey(value)) unsupported();
+    if (errorBrand?.(value)) {
+      // A native Error carries an engine-owned SavedFrame chain. Transport
+      // only a bounded snapshot of built-ins, never that hidden graph.
+      if (!records) unsupported();
+      const name = workerErrorName(value);
+      const suppliedName = errorField(value,"name");
+      if (!name || (suppliedName && suppliedName.value !== name)) unsupported();
+      const message:unknown = errorField(value,"message")?.value;
+      const cause = errorField(value,"cause");
+      const aggregate:unknown = name === "AggregateError" ? errorField(value,"errors")?.value : undefined;
+      if (name === "AggregateError" && !Array.isArray(aggregate)) unsupported();
+      const suppliedStack = errorField(value,"stack");
+      const stack:unknown = suppliedStack ? suppliedStack.value : errorStack?.call(value);
+      if (message !== undefined && typeof message !== "string") unsupported();
+      if (stack !== undefined && typeof stack !== "string") unsupported();
+      // Account for the table slot, record fields and all text. cause and
+      // errors use the same node, transfer and depth limits as the payload.
+      charge(64);
+      chargeString(name);
+      if (message !== undefined) chargeString(message);
+      if (stack !== undefined) chargeString(stack);
+      const record:WorkerError = {name,message,stack,hasCause:!!cause,cause:undefined,errors:undefined};
+      seen.set(value,record);
+      records.push(record);
+      if (cause) record.cause = visit(cause.value,depth+1);
+      if (aggregate) record.errors = visit(aggregate,depth+1);
+      return record;
+    }
     if (value instanceof NativeBuffer || (startup && Shared && value instanceof Shared)) {
       binary(value);
       seen.set(value,value);

@@ -20,13 +20,13 @@ import type {DescendantReply,DescendantRequest} from "./thread-replies.ts";
 import type {FileReply} from "./thread-file-protocol.ts";
 import type {NetReply,Transfer} from "./thread-net-protocol.ts";
 import {
-  encodeMessage, prepareWorkerMessage, validateWorkerBuffers, workerMessageError,
+  encodeMessage, packOrdinaryMessage, validateWorkerBuffers, workerMessageError,
   workerTransfers, type WorkerTransfer,
 } from "./thread-message.ts";
 import {StdioReader, StdioWriter, type StdioFrame} from "./worker-stdio.ts";
 type CpuRequest = {kind: "cpu"; request: number};
 
-import {unpackWorkerData, type Payload} from "./worker-data.ts";
+import {restoreOrdinaryMessage, unpackWorkerData, type Payload} from "./worker-data.ts";
 export {markAsUncloneable,markAsUntransferable,isMarkedAsUntransferable} from "./clone-policy";
 type WorkerInput = {filename: string; variables: [string,string][]|null; id: number; name?: string; data: Payload; tickets?: Transfer["tickets"]; ports?:number[]; environment?: [unknown, unknown][]; stdin?: boolean; resourceLimits?: {stackSizeMb?: number}};
 const host = globalThis as typeof globalThis & {
@@ -198,7 +198,7 @@ export const parentPort = connectPort({
     // Loader registration is a synchronous, private JSON exchange.
     if (isInternalThread) return transmit("post",encodeMessage(value,buffers));
     if (count >= outboxLimit || size >= 262144) full();
-    const snapshot = prepareWorkerMessage(value,262144 - size);
+    const snapshot = packOrdinaryMessage(value,262144 - size);
     // An enumerable getter may itself have sent messages or closed the port.
     if (closed) return;
     validateWorkerBuffers(buffers);
@@ -211,7 +211,10 @@ export const parentPort = connectPort({
     if (entry) return entry.kind === "message" ? {message:entry.value} : unpack(entry);
     // Both probes are head-only and cannot consume a service frame, a
     // different endpoint's packet or a later message ahead of either.
-    if (timers) return control("receive") ?? links.receiveOffer();
+    if (timers) {
+      const entry = control("receive");
+      return entry ? {message:restoreOrdinaryMessage(entry.message)} : links.receiveOffer();
+    }
   },
 });
 
@@ -316,7 +319,14 @@ function receivePort(entry:Incoming) {
   }
   waiting.push(entry);
 }
-host.__cavettoThreadReceive = message => receivePort({kind:"message",value:message});
+host.__cavettoThreadReceive = message => {
+  if (closed || exiting) return;
+  if (!isInternalThread) {
+    try { message = restoreOrdinaryMessage(message); }
+    catch (error) { return void parentPort.emit("messageerror",workerMessageError(error)); }
+  }
+  receivePort({kind:"message",value:message});
+};
 host.__cavettoThreadMessageError = () => { if (!closed && !exiting) parentPort.emit("messageerror", workerMessageError()); };
 let nextTurn = 0;
 if (timers) {

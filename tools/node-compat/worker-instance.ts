@@ -14,11 +14,11 @@ const workerThreadsChannel = channel("worker_threads");
 
 import {workerEnvironment} from "./process-env.ts";
 import {received} from "./argument-errors.ts";
-import {packWorkerData} from "./worker-data.ts";
+import {packWorkerData,restoreOrdinaryMessage} from "./worker-data.ts";
 import {parentRoute,PortLinks,type PortOffer,type PortClosure} from "./thread-port.ts";
 import type {PortDelivery} from "./message-port.ts";
 import {
-  encodeMessage, packWorkerStartup, prepareWorkerMessage, validateWorkerBuffers, workerMessageError,
+  encodeMessage, packWorkerStartup, packOrdinaryMessage, validateWorkerBuffers, workerMessageError,
   workerTransfers, type WorkerTransfer,
 } from "./thread-message.ts";
 
@@ -188,6 +188,11 @@ export class Worker extends EventEmitter {
         }
       }
       if (kind === "messageerror") return this.emit(kind,workerMessageError(value));
+      if (kind === "ordinary") {
+        try { value = restoreOrdinaryMessage(value); }
+        catch (error) { return this.emit("messageerror",workerMessageError(error)); }
+        return this.emit("message",value);
+      }
       this.emit(kind, kind === "error" ? new Error(String(value)) : value);
       if (kind === "exit") this.removeAllListeners();
     },{referenced:true}));
@@ -284,7 +289,7 @@ export class Worker extends EventEmitter {
     }
     else if (this.#loader) rpc("worker_post", this.#id, encodeMessage(value,buffers));
     else {
-      const message = prepareWorkerMessage(value);
+      const message = packOrdinaryMessage(value);
       validateWorkerBuffers(buffers);
       if (!this.#stopping && this.#id !== -1) postWorkerMessage(this.#id,message,buffers);
     }

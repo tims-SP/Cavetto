@@ -33,7 +33,8 @@ function createWorkerBridge(control){
      if(!port&&frame[0]!=='clone')continue;
      try{
        frame[1]=control('["worker_take_clone",[]]',id,frame[1]);
-       frame[0]=port?'port':'message';
+       // Leave JSON message frames (including loader replies) untouched.
+       frame[0]=port?'port':'ordinary';
      }catch(error){
        frame[0]='messageerror';
        frame[1]=error;

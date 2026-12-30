@@ -74,16 +74,72 @@ function restoreStartup(data:Startup,buffers:unknown[],keys:object[],used?:Set<u
   return restoreWorkerGraph(buffers[data.startup] as WorkerGraph,[...buffers.slice(0,data.startup),...keys],used);
 }
 
+const errorTypes = {
+  Error, EvalError, RangeError, ReferenceError, SyntaxError, TypeError, URIError,
+  AggregateError: typeof AggregateError === "function" ? AggregateError : undefined,
+};
+type ErrorName = keyof typeof errorTypes;
+const prototypes = new Map<object,ErrorName>();
+for (const name of Object.keys(errorTypes) as ErrorName[]) {
+  const Type = errorTypes[name];
+  if (Type) prototypes.set(Type.prototype,name);
+}
+export function workerErrorName(value:object) {
+  return prototypes.get(Object.getPrototypeOf(value));
+}
+
+// Each record is itself the identity marker in the native clone. Only
+// entries in the private table become Errors, never a user-shaped object.
+export type WorkerError = {
+  name:ErrorName; message:string|undefined; stack:string|undefined;
+  hasCause:boolean; cause:unknown; errors:unknown;
+};
+type ErrorEntry = {record:WorkerError; error:Error};
+function materialize(record:WorkerError):ErrorEntry {
+  const {name,message,stack,hasCause,errors} = record;
+  if (!Object.hasOwn(errorTypes,name) || typeof hasCause !== "boolean" ||
+      (message !== undefined && typeof message !== "string") ||
+      (stack !== undefined && typeof stack !== "string")) fail();
+  let error:Error;
+  if (name === "AggregateError") {
+    if (!errorTypes.AggregateError || !Array.isArray(errors)) fail();
+    error = new errorTypes.AggregateError([],message);
+  } else {
+    if (errors !== undefined) fail();
+    error = new errorTypes[name](message);
+  }
+  // Do not expose the receive callback as the sender's stack or location.
+  Object.defineProperty(error,"stack",{value:stack,writable:true,configurable:true});
+  for (const key of ["fileName","lineNumber","columnNumber"]) Reflect.deleteProperty(error,key);
+  return {record,error};
+}
+
 export type WorkerGraph = {value:unknown;markers:object[]};
-export function restoreWorkerGraph(packet:WorkerGraph,leases:readonly unknown[],used?:Set<unknown>) {
+// The envelope is present even for an ordinary array supplied by the user.
+// The transfer-ticket table stays outside it and is never user data.
+export type WorkerMessage = [unknown] | [unknown,WorkerError[]];
+export function restoreOrdinaryMessage(packet:unknown,markers:object[]=[],leases:readonly unknown[]=[],used?:Set<unknown>) {
+  if (!Array.isArray(packet) || (packet.length !== 1 && packet.length !== 2)) fail();
+  const records = packet.length === 2 ? packet[1] : [];
+  if (!Array.isArray(records)) fail();
+  return restoreWorkerGraph({value:packet[0],markers},leases,used,records);
+}
+
+function restoreWorkerGraph(packet:WorkerGraph,leases:readonly unknown[],used?:Set<unknown>,records:WorkerError[]=[]) {
   if (!packet || !Array.isArray(packet.markers) || packet.markers.length !== leases.length) fail();
-  if (!leases.length) return packet.value;
+  if (!leases.length && !records.length) return packet.value;
   const replacements = new Map<object,unknown>();
   for (let index=0; index<leases.length; index++) {
     const marker = packet.markers[index];
     if (!marker || typeof marker !== "object" || replacements.has(marker)) fail();
     replacements.set(marker,leases[index]);
   }
+  const errors = new Map<object,ErrorEntry>();
+  for (const record of records) {
+    if (!record || typeof record !== "object" || replacements.has(record) || errors.has(record)) fail();
+    errors.set(record,materialize(record));
+  }
+  const pending:ErrorEntry[] = [];
   const seen = new Set<object>();
   function restore(value:unknown):unknown {
     if (!value || typeof value !== "object") return value;
@@ -91,6 +147,14 @@ export function restoreWorkerGraph(packet:WorkerGraph,leases:readonly unknown[],
       const replacement = replacements.get(value);
       used?.add(replacement);
       return replacement;
+    }
+    const entry = errors.get(value);
+    if (entry) {
+      if (!seen.has(value)) {
+        seen.add(value);
+        pending.push(entry);
+      }
+      return entry.error;
     }
     // Indexed characters of a boxed string cannot contain ticket markers.
     if (seen.has(value) || ArrayBuffer.isView(value) || Object.getPrototypeOf(value) === stringPrototype) return value;
@@ -112,7 +176,18 @@ export function restoreWorkerGraph(packet:WorkerGraph,leases:readonly unknown[],
     }
     return value;
   }
-  return restore(packet.value);
+  const result = restore(packet.value);
+  // Resolve only reachable entries. A cause can point to its own Error,
+  // to another record or to a transferred port buried in a Map key.
+  for (const {record,error} of pending) {
+    if (record.hasCause) {
+      Object.defineProperty(error,"cause",{value:restore(record.cause),writable:true,configurable:true});
+    }
+    if (record.name === "AggregateError") {
+      Object.defineProperty(error,"errors",{value:restore(record.errors),writable:true,configurable:true});
+    }
+  }
+  return result;
 }
 
 export function unpackWorkerData(data: Payload, buffers: unknown[], descriptors: unknown[], used?:Set<unknown>) {
