@@ -608,6 +608,7 @@ export function emitKeypressEvents(stream: NodeJS.ReadableStream, options?: {esc
   const decoder = new StringDecoder("utf8");
   let pending = "";
   let timeout: NodeJS.Timeout | undefined;
+  const {escapeCodeTimeout = 500} = options ?? {};
   const escape = "\x1b";
   function emit(sequence: string) {
     let meta = false;
@@ -617,25 +618,38 @@ export function emitKeypressEvents(stream: NodeJS.ReadableStream, options?: {esc
       ch = ch.slice(1);
       if (ch.startsWith(escape) && ch.length > 1) ch = ch.slice(1);
     }
-    const special = /^(\[\[?|O)(\d*)(?:;(\d+))?([~a-zA-Z^$])$/.exec(ch);
-    if (special) {
-      const prefix = special[1]!;
-      const num = special[2]!;
-      const suffix = special[4]!;
-      const keepNum = suffix === "~" || suffix === "^" || suffix === "$" || suffix === "m";
-      const code = prefix + (keepNum ? num : "") + suffix;
-      const modifier = Math.max(0, Number(special[3] ?? (keepNum ? 1 : num || 1)) - 1);
-      const ctrl = !!(modifier & 4) || suffix === "^" || (prefix === "O" && /^[a-e]$/.test(suffix));
-      const shift = !!(modifier & 1) || suffix === "$" || (prefix === "[" && (/^[a-e]$/.test(suffix) || suffix === "Z"));
-      const name = escapeKeys[code] ?? (code.startsWith("O") ? escapeKeys["["+code.slice(1)] : undefined);
-      stream.emit("keypress", undefined, {sequence, name: name ?? "undefined", code, ctrl, meta: !!(modifier & 10), shift});
+    if (meta && (ch.startsWith("O") || ch.startsWith("["))) {
+      let code = ch;
+      let modifier = 0;
+      if (ch.startsWith("O")) {
+        if (/^O\d/.test(ch)) {
+          modifier = Number(ch[1]) - 1;
+          code = "O" + ch.slice(2);
+        }
+      } else {
+        const prefix = ch.startsWith("[[") ? "[[" : "[";
+        const cmd = ch.slice(prefix.length);
+        const numeric = /^(?:(\d\d?)(?:;(\d))?([~^$])|(\d{3}~))$/.exec(cmd);
+        const letter = /^((\d;)?(\d))?([A-Za-z])$/.exec(cmd);
+        if (numeric) {
+          code = prefix + (numeric[4] ?? (numeric[1]! + numeric[3]!));
+          modifier = Number(numeric[2] ?? 1) - 1;
+        } else if (letter) {
+          code = prefix + letter[4]!;
+          modifier = Number(letter[3] ?? 1) - 1;
+        }
+      }
+      const ctrl = !!(modifier & 4) || /^O[a-e]$/.test(code) || /^\[[235678]\^$/.test(code);
+      const shift = !!(modifier & 1) || /^\[(?:[a-eZ]|[235678]\$)$/.test(code);
+      const name = escapeKeys[code] ?? "undefined";
+      stream.emit("keypress", undefined, {sequence, name, code, ctrl, meta: !!(modifier & 10), shift});
       return;
     }
     if (ch === escape) {
       stream.emit("keypress", undefined, {sequence, name: "escape", ctrl: false, meta: true, shift: false});
       return;
     }
-    const ctrl = ch.charCodeAt(0) < 32 && !keys[ch];
+    const ctrl = !meta && ch.charCodeAt(0) <= 0x1a && !keys[ch];
     const name = keys[ch] ?? (ctrl ? String.fromCharCode(ch.charCodeAt(0)+96) :
       /^[a-z0-9]$/i.test(ch) ? ch.toLowerCase() : undefined);
     stream.emit("keypress", meta ? undefined : ch, {sequence, name, ctrl, meta, shift: /^[A-Z]$/.test(ch)});
@@ -648,26 +662,25 @@ export function emitKeypressEvents(stream: NodeJS.ReadableStream, options?: {esc
     }
   }
   function read(data: Uint8Array | string) {
-    clearTimeout(timeout);
     if (!stream.listenerCount("keypress")) {
       stream.removeListener("data",read);
       stream.on("newListener",attach);
-      pending = "";
       return;
     }
     // Tabs within pasted text are literal. Only the final code point of
     // this input event can invoke the application's completer.
     const text = typeof data === "string" ? data : decoder.write(Buffer.from(data));
+    if (!text) return;
+    clearTimeout(timeout);
     let offset = 0;
     for (const char of text) {
       offset += char.length;
       if (options) options.isCompletionEnabled = offset === text.length;
       pending += char;
-      if (pending === escape || /^\x1b[O[]([0-9;]{0,24})$/.test(pending) || /^\x1b\[\[([0-9;]{0,24})$/.test(pending)) continue;
-      if (pending === escape + escape) continue;
+      if (pending === escape || pending === escape + escape || /^\x1b{1,2}(?:O\d?|\[\[?\d{0,3}(?:;\d?)?)$/.test(pending)) continue;
       flush();
     }
-    if (pending) timeout = setTimeout(flush,options?.escapeCodeTimeout ?? 500);
+    if (text.endsWith(escape)) timeout = setTimeout(flush, escapeCodeTimeout);
   }
   function attach(event: string | symbol) {
     if (event !== "keypress") return;
