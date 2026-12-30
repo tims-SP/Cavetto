@@ -74,26 +74,69 @@ export async function once(target: Emitter, name: Name, options: Options = {}) {
   if (signal?.aborted) throw abortError(signal);
   return new Promise<unknown[]>((resolve, reject) => {
     validateOnceTarget(target);
-    let removeError: (() => void) | undefined;
-    let removeAbort: (() => void) | undefined;
-    const removeEvent = listen(target, name, (...args) => {
-      removeError?.();
-      removeAbort?.();
-      resolve(args);
-    }, true);
-    if (name !== "error" && isEmitter(target)) {
-      removeError = listen(target, "error", error => {
-        removeEvent();
-        removeAbort?.();
-        reject(error);
-      }, true);
+    const off: (() => void)[] = [];
+    let settled = false;
+    let installing = false;
+    function cleanup() {
+      while (off.length) {
+        const remove = off.pop()!;
+        try {
+          remove();
+        } catch {
+          // Preserve the first result and continue removing listeners.
+        }
+      }
     }
-    if (signal) {
-      removeAbort = resistAbort(signal, () => {
-        removeEvent();
-        removeError?.();
-        reject(abortError(signal));
-      });
+    function finish(result: {args: unknown[]} | {error: unknown}) {
+      if (settled) return;
+      settled = true;
+      if (!installing) cleanup();
+      if ("args" in result) resolve(result.args);
+      else reject(result.error);
+    }
+    function register(add: () => () => void, rollback: () => void) {
+      if (settled) return;
+      installing = true;
+      off.push(rollback);
+      try {
+        const remove = add();
+        off[off.length - 1] = remove;
+      } catch (error) {
+        finish({error});
+      } finally {
+        installing = false;
+        if (settled) cleanup();
+      }
+    }
+    function registerEvent(event: Name, callback: Listener) {
+      const rollback = isEmitter(target)
+        ? () => target.removeListener(event, callback)
+        : () => {
+            if (typeof event === "string") target.removeEventListener(event, callback);
+          };
+      register(() => listen(target, event, callback, true), rollback);
+    }
+    try {
+      // A synchronous subscription hook can abort before the signal listener is attached.
+      registerEvent(name, (...args) => finish(installing && signal?.aborted
+        ? {error: abortError(signal)} : {args}));
+      if (!settled && signal?.aborted) finish({error: abortError(signal)});
+      if (!settled && name !== "error" && isEmitter(target)) {
+        registerEvent("error", error => finish({error: installing && signal?.aborted ? abortError(signal) : error}));
+      }
+      if (!settled && signal) {
+        const onAbort = () => finish({error: abortError(signal)});
+        if (signal.aborted) onAbort();
+        else {
+          register(
+            () => resistAbort(signal, onAbort),
+            () => signal.removeEventListener("abort", onAbort),
+          );
+          if (!settled && signal.aborted) onAbort();
+        }
+      }
+    } catch (error) {
+      finish({error});
     }
   });
 }
