@@ -8,7 +8,7 @@ export {clearLine, clearScreenDown, cursorTo, moveCursor} from "./cursor.ts";
 import {EventEmitter} from "node:events";
 import {StringDecoder} from "node:string_decoder";
 import {abortError, onLine} from "./event-iterator.ts";
-import {addAbortListener, watchAbort} from "./event-abort-listener.ts";
+import {invalidArg, watchAbort} from "./event-abort-listener.ts";
 import {columns, displayPosition} from "./readline-display.ts";
 
 type CompleterResult = [string[], string];
@@ -67,6 +67,40 @@ function releaseAll(actions: (() => void)[], failure?: {error: unknown}) {
     catch (error) { failure ??= {error}; }
   }
   if (failure) throw failure.error;
+}
+
+function watchQuestion(signal: AbortSignal, clear: () => void, reject?: (reason: unknown) => void) {
+  if (typeof signal !== "object" || !("aborted" in signal)) {
+    throw invalidArg('The "signal" argument must be an instance of AbortSignal. Received ' + received(signal));
+  }
+  let active = true;
+  let remove: (() => void) | undefined;
+  const release = () => {
+    active = false;
+    const detach = remove;
+    remove = undefined;
+    detach?.();
+  };
+  const onAbort = () => {
+    if (!active) return;
+    active = false;
+    releaseAll([clear, release, () => {
+      if (!reject) return;
+      let reason: unknown;
+      try { reason = abortError(signal); }
+      catch (error) { reason = error; }
+      reject(reason);
+    }]);
+  };
+  try {
+    remove = watchAbort(signal, onAbort);
+    // A foreign signal can abort while it is installing the listener.
+    if (!active) release();
+    else if (signal.aborted) onAbort();
+  } catch (error) {
+    releaseAll([release], {error});
+  }
+  return {release, get active() { return active; }};
 }
 
 class LineReader extends EventEmitter {
@@ -308,8 +342,7 @@ class LineReader extends EventEmitter {
     const request = this.#question;
     if (request) {
       this.#question = undefined;
-      this.setPrompt(request.prompt);
-      request.answer(line);
+      releaseAll([() => this.setPrompt(request.prompt), () => request.answer(line)]);
     } else {
       // A line listener can submit another line synchronously (REPL .load).
       const previous = this.#submittedCursor;
@@ -529,8 +562,10 @@ class LineReader extends EventEmitter {
     return this.#position(this.line.slice(0, this.cursor));
   }
   #interrupt(key: "C" | "D") {
-    this.close();
-    this.#questionReject?.(Object.assign(new Error("Aborted with Ctrl+" + key), {name:"AbortError", code:"ABORT_ERR"}));
+    const reject = this.#questionReject;
+    releaseAll([() => this.close(), () => {
+      reject?.(Object.assign(new Error("Aborted with Ctrl+" + key), {name:"AbortError", code:"ABORT_ERR"}));
+    }]);
   }
   protected endInput() { if (!this.line) this.#interrupt("D"); }
   #onClose = () => this.close();
@@ -606,7 +641,7 @@ class LineReader extends EventEmitter {
     this.setPrompt(request.prompt);
     this.clearLine();
   }
-  protected ask(prompt: string, options: QuestionOptions, answer?: Answer, reject?: (error: Error) => void) {
+  protected ask(prompt: string, options: QuestionOptions, answer?: Answer, reject?: (error: unknown) => void) {
     const signal = options?.signal;
     if (signal && (typeof signal !== "object" || !("aborted" in signal))) {
       throw Object.assign(new TypeError('The "options.signal" property must be an instance of AbortSignal. Received ' + received(signal)), {
@@ -621,34 +656,42 @@ class LineReader extends EventEmitter {
 
     // There is one displayed question. Each call owns its cancellation
     // listener, including a repeated prompt while the first is outstanding.
-    let subscription: ReturnType<typeof addAbortListener> | undefined;
+    let subscription: ReturnType<typeof watchQuestion> | undefined;
     const release = () => {
-      subscription?.[Symbol.dispose]();
       if (this.#questionReject === cancel) this.#questionReject = undefined;
+      subscription?.release();
     };
-    const cancel = (error: Error) => {
-      release();
-      reject?.(error);
-    };
+    const cancel = (error: Error) => releaseAll([release, () => reject?.(error)]);
     if (signal) {
-      const onAbort = () => {
+      subscription = watchQuestion(signal, () => {
+        // During registration this request does not own a displayed prompt.
+        if (!subscription) return;
+        if (this.#questionReject === cancel) this.#questionReject = undefined;
         this.#cancelQuestion();
-        if (reject) cancel(abortError(signal));
-        else release();
+      }, reject);
+      if (!subscription.active) return;
+    }
+    let request: {prompt: string; answer: Answer} | undefined;
+    const previous = this.#questionReject;
+    try {
+      if (reject) this.#questionReject = cancel;
+      if (!this.#question) {
+        request = {prompt: this.#prompt, answer: line => releaseAll([release, () => answer?.(line)])};
+        this.#question = request;
+        this.setPrompt(prompt);
+      }
+      if (!subscription || subscription.active) this.prompt();
+    } catch (error) {
+      if (this.#questionReject === cancel) this.#questionReject = previous;
+      // A prompt writer may already have answered or installed another
+      // question. Roll back only the request that failed to display.
+      const restore = () => {
+        if (!request || this.#question !== request) return;
+        this.#question = undefined;
+        this.setPrompt(request.prompt);
       };
-      Object.defineProperty(onAbort, "name", {value: "onAbort", configurable: true});
-      subscription = addAbortListener(signal, onAbort);
+      releaseAll([release, restore], {error});
     }
-    if (reject) this.#questionReject = cancel;
-    if (!this.#question) {
-      const oldPrompt = this.#prompt;
-      this.setPrompt(prompt);
-      this.#question = {prompt: oldPrompt, answer: line => {
-        release();
-        answer?.(line);
-      }};
-    }
-    this.prompt();
   }
 }
 
@@ -671,15 +714,13 @@ Object.defineProperty(CallbackInterface.prototype.question, promisify.custom, {
     const signal = settings.signal;
     if (signal?.aborted) return Promise.reject(abortError(signal));
     return new Promise<string>((resolve, reject) => {
-      const listener = signal ? addAbortListener(signal, () => reject(abortError(signal))) : undefined;
+      const listener = signal ? watchQuestion(signal, () => {}, reject) : undefined;
+      if (listener && !listener.active) return;
+      const release = () => listener?.release();
       try {
-        this.question(prompt, settings, line => {
-          listener?.[Symbol.dispose]();
-          resolve(line);
-        });
+        this.question(prompt, settings, line => releaseAll([release, () => resolve(line)]));
       } catch (error) {
-        listener?.[Symbol.dispose]();
-        reject(error);
+        releaseAll([release], {error});
       }
     });
   },
