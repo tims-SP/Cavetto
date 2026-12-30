@@ -17,24 +17,22 @@ export type Pair = [string,string,boolean];
 // sentHeaders keeps caller spelling and groups repeated raw names. Only
 // the wire representation is lowercased. Keep symbol keys out of JSON.
 export function snapshot(input:Input):Fields {
-  return collectFields(input);
-}
-
-function collectFields(input:Input,values?:Fields):Fields {
   const fields:Fields=Object.create(null);
   if(!Array.isArray(input)) return Object.assign(fields,input);
+  const values:Fields=Object.create(null);
   const order:string[]=[];
   for(let i=0;i+1<input.length;i+=2) {
     const key=input[i], value=input[i+1]!;
     if(typeof key!=="string") throw Object.assign(TypeError("Expected a header name"),{code:"ERR_INVALID_ARG_TYPE"});
     const lower=key.toLowerCase();
     order.push(lower);
-    if(values && lower.startsWith(":")) values[lower]=value;
+    if(lower.startsWith(":")) values[lower]=value;
     const before=fields[key];
     if(before===undefined) fields[key]=value;
     else if(Array.isArray(before)) before.push(String(value));
     else fields[key]=[String(before),String(value)];
   }
+  rawPseudo.set(fields,values);
   sequence.set(fields,order);
   const sensitive=input[sensitiveHeaders];
   if(sensitive) fields[sensitiveHeaders]=sensitive;
@@ -82,9 +80,8 @@ export function rawFields(raw:string[],order?:string[]) {
 }
 
 export function requestFields(input:Input,origin:URL) {
-  const raw:Fields|undefined=Array.isArray(input) ? Object.create(null) : undefined;
-  const fields=collectFields(input,raw);
-  if(raw) rawPseudo.set(fields,raw);
+  const fields=snapshot(input);
+  const raw=rawPseudo.get(fields);
   const values=raw ?? fields;
   if(values[":method"]===undefined) fields[":method"]="GET";
   if(values[":method"]!=="CONNECT" || values[":protocol"]!==undefined) {

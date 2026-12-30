@@ -15,7 +15,7 @@ import {fileMethods, type FileMethods} from "./http2-file.ts";
 import {received} from "./argument-errors.ts";
 
 type Value = string | number | string[];
-import {snapshot,rawFields,validateFields,outgoing,receivedFields,markPairs,type Fields,type Input,type Pair} from "./http2-headers.ts";
+import {snapshot,pseudoValue,rawFields,validateFields,outgoing,receivedFields,markPairs,type Fields,type Input,type Pair} from "./http2-headers.ts";
 type Done = (error?: Error | null) => void;
 type PushCallback = (err:Error|null,response?:Http2ServerResponse)=>void;
 type Message = {endAfterHeaders:boolean;order?:string[]; sensitive?:string[]; pushed?:PushCallback; connection:number; streamId:number; method:string; url:string; encrypted:boolean; authority?:string; protocol?:string; scheme?:string};
@@ -511,9 +511,10 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
   stream.respond=(input={},options={})=>{
     const fields=snapshot(input);
     validateFields(fields,"response",this.strictSingleValueFields);
-    const status=Number(fields[":status"] ?? 200)|0;
+    const supplied=pseudoValue(fields,":status");
+    const status=Number(supplied ?? 200)|0;
     if(status<200 || status>599) throw error("ERR_HTTP2_STATUS_INVALID","Invalid status code: "+status,RangeError);
-    fields[":status"] ??= 200;
+    if(supplied===undefined) fields[":status"]=200;
     if(options.sendDate!==false && !Object.keys(fields).some(name=>name.toLowerCase()==="date")) {
       fields.date=new Date().toUTCString();
     }
