@@ -79,12 +79,7 @@ impl Streams {
         if op != "write" {
             return Err(INVALID.into());
         }
-        let flush = match args[1].as_u64() {
-            Some(0) => Flush::Process,
-            Some(1) => Flush::Flush,
-            Some(2) => Flush::Finish,
-            _ => return Err(INVALID.into()),
-        };
+        let flush = Flush::parse(&args[1])?;
         let mut stream = table
             .slots
             .get_mut(&id)
@@ -110,6 +105,19 @@ enum Flush {
     Process,
     Flush,
     Finish,
+    Metadata,
+}
+
+impl Flush {
+    fn parse(value: &Value) -> Result<Self, &'static str> {
+        match value.as_u64() {
+            Some(0) => Ok(Self::Process),
+            Some(1) => Ok(Self::Flush),
+            Some(2) => Ok(Self::Finish),
+            Some(3) => Ok(Self::Metadata),
+            _ => Err(INVALID),
+        }
+    }
 }
 
 struct Stream {
@@ -155,21 +163,28 @@ impl Budget {
 /// Single-shot jobs use the same bounded framing and dictionary handling
 /// without registering a long-lived slot.
 pub(super) fn one_shot(method: &str, args: &Value, input: &[u8]) -> TaskResult {
-    // CompressionStream on the native host supplies only [level, limit].
-    let length = match args.get(2) {
-        None => 0,
-        Some(value) => value
-            .as_u64()
-            .filter(|n| *n <= input.len() as u64)
-            .ok_or(INVALID)?,
-    };
+    let length = args[2]
+        .as_u64()
+        .filter(|n| *n <= input.len() as u64)
+        .ok_or(INVALID)?;
+    let finish = Flush::parse(&args[5])?;
     let (dictionary, data) = input.split_at(length as usize);
     let mut options = json!([method, args[0], args[1], args[3], args[4]]);
     if method == "zstdCompress" && options[3].is_null() {
         options[3] = json!(data.len());
     }
     let mut stream = Stream::new(&options, dictionary.to_vec())?;
-    body(stream.write(data, Flush::Finish)?)
+    // The synchronous convenience call processes its input with finishFlush.
+    // The callback form has a writable phase before the final empty write.
+    if let Some(value) = args.get(6) {
+        let flush = Flush::parse(value)?;
+        let mut output = stream.write(data, flush)?;
+        if flush != Flush::Finish {
+            output.extend(stream.write(&[], finish)?);
+        }
+        return body(output);
+    }
+    body(stream.write(data, finish)?)
 }
 
 enum Codec {
@@ -243,6 +258,9 @@ impl Stream {
 
     fn write(&mut self, input: &[u8], flush: Flush) -> Result<Vec<u8>, &'static str> {
         self.budget.check()?;
+        if flush == Flush::Metadata && !matches!(self.codec, Codec::Brotli(_)) {
+            return Err(INVALID);
+        }
         self.budget.input = self
             .budget
             .input
@@ -325,6 +343,7 @@ fn zstd_encode(
         let mut output = raw::OutBuffer::around(&mut block[..]);
         let left = match flush {
             Flush::Process => return Ok(()),
+            Flush::Metadata => return Err(INVALID),
             Flush::Flush => encoder.flush(&mut output),
             Flush::Finish => encoder.finish(&mut output, false),
         }

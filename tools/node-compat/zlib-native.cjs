@@ -33,16 +33,18 @@ out.constants=Object.freeze({...abi.zlib,Z_MAX_CHUNK:Infinity});
 for(const name of abi.zlibExports)Object.defineProperty(out,name,{value:out.constants[name]});
 const coded=(error,code)=>Object.assign(error,{code});
 const limit=8*1024*1024;
+const codecKeys=new Set(['maxOutputLength','params','dictionary','rejectGarbageAfterEnd','flush','finishFlush','chunkSize']);
+const maxFlush=method=>method.startsWith('brotli')?3:2;
 function codecOptions(method, options={}) {
   const zstd=method.startsWith('zstd'), encode=method.endsWith('Compress');
   const params=options.params??{};
   const param=encode?(zstd?100:1):undefined;
-  const pledge=options.pledgedSrcSize;
+  const {flush=0,finishFlush=2,chunkSize=16384,pledgedSrcSize:pledge}=options;
+  streamInteger('flush',flush,0,maxFlush(method));
+  streamInteger('finishFlush',finishFlush,0,maxFlush(method));
+  streamInteger('chunkSize',chunkSize,64,Infinity);
   if(zstd){
     if(pledge!==undefined)streamInteger('pledgedSrcSize',pledge,0,Number.MAX_SAFE_INTEGER);
-    for(const name of ['flush','finishFlush']){
-      if(options[name]!==undefined)numeric(name,options[name],0,2);
-    }
     for(const key of Object.keys(params)){
       const n=Number(key);
       if(String(n)!==key||!Number.isInteger(n)||n<0||n>(encode?2000:1000))
@@ -52,14 +54,15 @@ function codecOptions(method, options={}) {
         throw coded(Error('Setting parameter failed'),'ERR_ZLIB_INITIALIZATION_FAILED');
     }
   }
-  if(Object.keys(options).some(k=>k!=='maxOutputLength'&&k!=='params'&&k!=='dictionary'&&k!=='rejectGarbageAfterEnd'&&(!zstd||k!=='pledgedSrcSize'))||
+  if(Object.keys(options).some(k=>!codecKeys.has(k)&&(!zstd||k!=='pledgedSrcSize'))||
       Object.keys(params).some(k=>param===undefined||k!==String(param))){
     throw coded(Error('unsupported codec option'),'ENOTSUP');
   }
   const dict=dictionary(options.dictionary);
   if(dict?.length>limit)throw coded(RangeError('dictionary budget'),'EFBIG');
   const [level,max]=opts({level:encode?params[param]:-1,maxOutputLength:options.maxOutputLength},zstd?22:11);
-  return {args:[level,max,dict?.length??0,pledge,options.rejectGarbageAfterEnd===true],dict:dict&&Buffer.from(dict)};
+  return {args:[level,max,dict?.length??0,pledge,options.rejectGarbageAfterEnd===true,finishFlush],
+    dict:dict&&Buffer.from(dict),flush,chunkSize};
 }
 function payload(data,dict){
   const raw=codecBytes(data);
@@ -81,8 +84,8 @@ function codecError(error,max){
   return outputError(error,max);
 }
 function submit(op,config,data,callback){
-  const {args,dict}=config;
-  taskAsync(op,args,payload(data,dict)).then(v=>callback(null,buffer(v)),e=>callback(codecError(e,args[1])));
+  const {args,dict,flush}=config;
+  taskAsync(op,[...args,flush],payload(data,dict)).then(v=>callback(null,buffer(v)),e=>callback(codecError(e,args[1])));
 }
 // A zero-length write participates in the same queue as ordinary data. This
 // preserves the order of writes, explicit flushes, corking and end().
@@ -109,13 +112,13 @@ for (const method of ['brotliCompress', 'brotliDecompress', 'zstdCompress', 'zst
     #stream; #max; #pending; #resume; #ended=false;
     #flushFlag; #finishFlag; #chunkSize; #remaining;
     constructor(options){
-      const {flush=0,finishFlush=2,chunkSize=16384,highWaterMark,readableHighWaterMark,
+      const {highWaterMark,readableHighWaterMark,
         writableHighWaterMark,signal,...codec}=options??{};
       super({highWaterMark,readableHighWaterMark,writableHighWaterMark});
-      this.#flushFlag=streamInteger('flush',flush,0,2);
-      this.#finishFlag=streamInteger('finishFlush',finishFlush,0,2);
-      this.#chunkSize=streamInteger('chunkSize',chunkSize,64,Infinity);
-      const {args,dict}=codecOptions(method,codec);
+      const {args,dict,flush,chunkSize}=codecOptions(method,codec);
+      this.#flushFlag=flush;
+      this.#finishFlag=args[5];
+      this.#chunkSize=chunkSize;
       this.#max=args[1];
       this.#remaining=limit-args[2];
       this.#stream=new NativeCodecStream({method,level:args[0],maxOutputLength:this.#max,
@@ -126,7 +129,7 @@ for (const method of ['brotliCompress', 'brotliDecompress', 'zstdCompress', 'zst
     flush(kind,callback){
       if(typeof kind==='function'){callback=kind;kind=undefined}
       if(callback!==undefined)validateCodecCallback(callback);
-      const flag=kind===undefined?1:streamInteger('kind',kind,0,2,false);
+      const flag=kind===undefined?1:streamInteger('kind',kind,0,maxFlush(method),false);
       if(this.writableFinished){if(callback)process.nextTick(callback);return}
       if(this.writableEnded){if(callback)this.once('end',callback);return}
       const marker=Buffer.alloc(0);

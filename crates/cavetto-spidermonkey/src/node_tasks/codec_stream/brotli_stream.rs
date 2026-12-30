@@ -96,10 +96,20 @@ impl Brotli {
         }
         match &mut self.state {
             State::Encode(encoder) => {
-                for part in input.chunks(BLOCK) {
-                    encoder.process(part, Op::BROTLI_OPERATION_PROCESS, budget, result)?;
+                if flush != Flush::Metadata {
+                    for part in input.chunks(BLOCK) {
+                        encoder.process(part, Op::BROTLI_OPERATION_PROCESS, budget, result)?;
+                    }
                 }
                 let op = match flush {
+                    Flush::Metadata => {
+                        return encoder.process(
+                            input,
+                            Op::BROTLI_OPERATION_EMIT_METADATA,
+                            budget,
+                            result,
+                        )
+                    }
                     Flush::Process => return Ok(()),
                     Flush::Flush => Op::BROTLI_OPERATION_FLUSH,
                     Flush::Finish => Op::BROTLI_OPERATION_FINISH,
