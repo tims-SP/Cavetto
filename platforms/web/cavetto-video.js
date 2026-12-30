@@ -482,9 +482,9 @@ export function createBrowserPlayer({media, engine, owner, wake, open}) {
     seek(seconds) {
       const s = session;
       if (!s) return false;
-      // Only a new picture can confirm the requested clock.
       if (s.seeking || !s.confirmed || !["playing", "paused"].includes(s.phase)) throw Error("Wait for playback.");
-      s.position = position(s);
+      // The decoder clock may have advanced since the last publication.
+      // Keep that published checkpoint until a new picture confirms the seek.
       s.seeking = true;
       const failure = "Could not seek to the requested position.";
       timeout(s, 10000, failure);
