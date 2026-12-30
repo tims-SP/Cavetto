@@ -3,6 +3,7 @@ import {channel} from "./diagnostics.ts";
 import {watchAbort} from "./event-abort-listener.ts";
 import {EventEmitter} from "node:events";
 import {Buffer} from "node:buffer";
+import {promisify} from "node:util";
 import {received} from "./argument-errors.ts";
 import {rawBytes} from "./buffer-read.ts";
 import {BlockList,SocketAddress,isIP} from "./net-address.ts";
@@ -607,7 +608,7 @@ export class Socket extends EventEmitter {
   }
   async [Symbol.asyncDispose]() {
     if (this.#closed) return;
-    await new Promise<void>(resolve => { this.close(resolve); });
+    await Reflect.apply(promisify(this.close), this, []);
   }
 }
 
