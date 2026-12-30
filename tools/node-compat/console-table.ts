@@ -1,4 +1,5 @@
 // Spec: docs/specs/node-compat.md
+import {types} from "node:util";
 import {display} from "./util-format";
 
 function width(text:string) {
@@ -49,24 +50,32 @@ function cell(value:unknown) {
 function record(value:unknown):value is Record<string,unknown> {
   return value!==null && (typeof value==="object" || typeof value==="function");
 }
-const mapCursor=Object.getPrototypeOf(new Map().entries());
-const setCursor=Object.getPrototypeOf(new Set().values());
-
 export function tableText(data:unknown,properties?:string[]) {
   if(properties!==undefined && !Array.isArray(properties)) {
     throw Object.assign(new TypeError('The "properties" argument must be an instance of Array'),{code:"ERR_INVALID_ARG_TYPE"});
   }
   if(!record(data) || typeof data==="function") return data;
-  const proto=Object.getPrototypeOf(data);
   const iteration="(iteration index)";
-  if(data instanceof Map) {
-    return render([iteration,"Key","Values"],Array.from(data,([k,v],i)=>[String(i),cell(k),cell(v)]));
+  if(types.isMap(data)) {
+    const rows: string[][] = [];
+    // A custom Map iterator may yield indexed pairs with their own iterator.
+    for(const {0: key, 1: value} of data) {
+      rows.push([String(rows.length),cell(key),cell(value)]);
+    }
+    return render([iteration,"Key","Values"],rows);
   }
-  if(data instanceof Set || proto===setCursor || proto===mapCursor) {
+  if(types.isSet(data)) {
+    const rows: string[][] = [];
+    // Inspection can change the set or throw before the next value is read.
+    for(const value of data) rows.push([String(rows.length),cell(value)]);
+    return render([iteration,"Values"],rows);
+  }
+  const mapCursor=types.isMapIterator(data);
+  if(mapCursor || types.isSetIterator(data)) {
     // SpiderMonkey has no non-consuming iterator preview API.
     const values=Array.from(data as unknown as Iterable<unknown>);
-    if(proto===mapCursor && values.length && values.every((v):v is [unknown,unknown]=>Array.isArray(v) && v.length===2)) {
-      return render([iteration,"Key","Values"],values.map(([k,v],i)=>[String(i),cell(k),cell(v)]));
+    if(mapCursor && values.length && values.every((v):v is [unknown,unknown]=>Array.isArray(v) && v.length===2)) {
+      return render([iteration,"Key","Values"],values.map(({0: k, 1: v},i)=>[String(i),cell(k),cell(v)]));
     }
     return render([iteration,"Values"],values.map((v,i)=>[String(i),cell(v)]));
   }
