@@ -494,7 +494,7 @@ start<FileState>({ files: [] }, (state, request) => {
         && typeof bytes === "number" && Number.isSafeInteger(bytes) && bytes > 0 && bytes <= MAX_ARTICLE_BYTES;
       const [settled, setSettled] = createSignal(false);
       const unavailable = step === "upload" && !complete;
-      function finish(action: "remote_confirm" | "remote_dismiss") {
+      const finish = (action: "remote_confirm" | "remote_dismiss") => {
         flush();
         if (settled() || state() !== frame || state().remoteReview !== review ||
             review.step !== step || review.id !== id || remoteDestination(review)?.label !== label) return;
@@ -502,7 +502,7 @@ start<FileState>({ files: [] }, (state, request) => {
         if (action === "remote_confirm" && (unavailable || saving() || frame.importPending)) return;
         setSettled(true);
         request(action, { id });
-      }
+      };
       return (
         <column gap={10} background={theme().group} padding={12} radius={10} minWidth={0}>
           <Heading level={3}>{"WebDAV · " + label}</Heading>
