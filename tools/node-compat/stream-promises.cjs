@@ -4,7 +4,9 @@
 const stream = require("stream");
 const promises = require("stream/promises");
 const {pipeline: submit, finished} = promises;
-const {pipeline: callbackPipeline, Readable, Stream} = stream;
+const {pipeline: callbackPipeline, finished: callbackFinished, Readable, Stream} = stream;
+const state = require("readable-stream/lib/internal/streams/utils.js");
+const {watchAbort} = require("./event-abort-listener.ts");
 const {abortError, invalidStreamArgument} = require("./web-readable.ts");
 const web = require("web-streams-polyfill");
 const writableOf = Object.getOwnPropertyDescriptor(web.TransformStream.prototype, "writable").get;
@@ -100,6 +102,108 @@ function pipeline(...args) {
   });
 }
 
+// The provider treats end() as completion even while _write or _final still
+// owns a callback. Keep this narrow wait on the writable side event-driven.
+function waitForFinish(target, signal, errors, done) {
+  let removeAbort, early, installing = true;
+  function stopWaiting() {
+    target.removeListener("finish", finish);
+    target.removeListener("close", close);
+    removeAbort?.();
+  }
+  function cleanup() {
+    const waiting = done;
+    done = undefined;
+    try { if (waiting) stopWaiting(); }
+    finally {
+      if (errors) target.removeListener("error", onError);
+      errors = false;
+    }
+  }
+  function settle(error, cancelled = false) {
+    if (!done) return;
+    // A foreign signal or a newListener hook can fire during registration.
+    if (installing) { early ??= {error, cancelled}; return; }
+    const notify = done;
+    // Keep accepting late errors until the caller opts into cleanup.
+    try {
+      if (cancelled) cleanup();
+      else { done = undefined; stopWaiting(); }
+    } catch (failure) { error ??= failure; }
+    Reflect.apply(notify, target, error ? [error] : []);
+  }
+  const onError = error => settle(error);
+  const finish = () => settle();
+  const close = () => settle(streamError(target, !state.isWritableFinished(target, false)));
+  const abort = () => {
+    let reason;
+    try { reason = signal.reason; } catch (error) { return settle(error || abortError(error), true); }
+    settle(abortError(reason), true);
+  };
+  try {
+    target.on("finish", finish);
+    target.on("close", close);
+    if (errors) target.on("error", onError);
+    if (signal) {
+      removeAbort = watchAbort(signal, abort);
+      if (!early && signal.aborted) abort();
+    }
+  } catch (error) {
+    try { cleanup(); } catch { /* Preserve the registration error. */ }
+    throw error;
+  }
+  installing = false;
+  if (early) settle(early.error, early.cancelled);
+  return cleanup;
+}
+
+function streamError(target, premature) {
+  const error = state.isWritableErrored(target) || state.isReadableErrored(target);
+  if (error && typeof error !== "boolean") return error;
+  if (premature) return Object.assign(new Error("Premature close"), {code: "ERR_STREAM_PREMATURE_CLOSE"});
+}
+
+function observeNode(target, options, done) {
+  // Keep argument errors, HTTP request handling and legacy streams with
+  // readable-stream. Ordinary active streams use its original observer too.
+  if (typeof done !== "function" || !(target instanceof Stream) ||
+      (options != null && (typeof options !== "object" || Array.isArray(options))) ||
+      !(target._readableState || target._writableState) || target.req || target.setHeader) {
+    return callbackFinished(target, options, done);
+  }
+  const signal = options?.signal;
+  validateSignal(signal);
+  const reads = state.isReadableNodeStream(target), writes = state.isWritableNodeStream(target);
+  const readable = options?.readable ?? reads, writable = options?.writable ?? writes;
+  const closing = state.willEmitClose(target) && reads === readable && writes === writable;
+  const closed = state.isClosed(target);
+  const failed = target._readableState?.errorEmitted || target._writableState?.errorEmitted;
+  const readDone = state.isReadableFinished(target, false);
+  const writeDone = state.isWritableFinished(target, false);
+  const ending = !readable && (!closing || state.isReadable(target)) &&
+    (writeDone || state.isWritable(target) === false);
+  const pending = ending && target._writableState?.pendingcb > 0;
+  const ended = !writable && (!closing || state.isWritable(target)) &&
+    (readDone || state.isReadable(target) === false);
+  const complete = closed || (failed ? !closing : (ending && !pending) || ended);
+  if (!complete && !signal?.aborted) {
+    if (pending && !failed && writable) return waitForFinish(target, signal, options?.error !== false, done);
+    return callbackFinished(target, {signal, readable, writable, error: options?.error}, done);
+  }
+  // Snapshot the result now. A synchronous event before the next tick must
+  // not replace a prior close or cancellation.
+  const premature = closed && ((readable && !readDone && state.isReadableNodeStream(target, true)) ||
+    (writable && !writeDone));
+  const error = complete ? streamError(target, premature) : abortError(signal.reason);
+  const guard = complete && options?.error !== false ? () => {} : undefined;
+  if (guard) target.on("error", guard);
+  process.nextTick(() => { if (done) Reflect.apply(done, target, error ? [error] : []); });
+  return () => {
+    done = undefined;
+    if (guard) target.removeListener("error", guard);
+  };
+}
+
 function installWebMethods() {
   const callback = function pipeline(...args) {
     if (typeof args[args.length - 1] === "function") {
@@ -117,10 +221,8 @@ function installWebMethods() {
   }
   expose("pipeline", callback, pipeline);
   const {webCompletion} = require("./web-streams.ts");
-  const {watchAbort} = require("./event-abort-listener.ts");
   const then = Function.prototype.call.bind(Promise.prototype.then);
   const {webControl} = require("./web-stream-control.ts");
-  const callbackFinished = stream.finished;
   const isWebTarget = target => target instanceof web.ReadableStream || target instanceof web.WritableStream;
   const unavailable = () => Object.assign(new Error("Web stream has no observed reader or writer"), {code: "ENOTSUP"});
 
@@ -216,15 +318,23 @@ function installWebMethods() {
   }
 
   expose("finished", function finished(target, options, done) {
-    if (!isWebTarget(target)) return Reflect.apply(callbackFinished, this, arguments);
-    if (arguments.length === 2) return observe(target, undefined, options);
-    return observe(target, options, done);
+    const subscribe = isWebTarget(target) ? observe : observeNode;
+    if (arguments.length === 2) return subscribe(target, undefined, options);
+    return subscribe(target, options, done);
   }, function finishedPromise(target, options) {
-    if (!isWebTarget(target)) return finished(target, options);
+    const webTarget = isWebTarget(target);
     const cleanup = options?.cleanup;
     if (cleanup && typeof cleanup !== "boolean") invalidStreamArgument("cleanup", cleanup, "of type boolean");
     return new Promise((resolve, reject) => {
-      observe(target, options, error => error ? reject(error) : resolve());
+      if (webTarget) return observe(target, options, error => error ? reject(error) : resolve());
+      let detach, completed = false;
+      detach = observeNode(target, options, error => {
+        completed = true;
+        if (cleanup) detach?.();
+        if (error) reject(error);
+        else resolve();
+      });
+      if (cleanup && completed) detach();
     });
   });
 }
