@@ -182,6 +182,21 @@ const board = app("staging-board");
 }
 // An image and a history item may have the same ID in distinct receiver stores.
 assert.deepEqual(board.message("board_item_protocol"), {version:1, remove:true});
+{
+  const index = (value: unknown) => board.message("board_image_index", value);
+  const ids = Array.from({length:32}, (_, i) => "00000000-0000-4000-8000-" + (i + 1).toString().padStart(12, "0"));
+  const fresh = "00000000-0000-4000-8000-000000000033";
+  assert.deepEqual(index({ids}), {status:"ready", ids});
+  assert.deepEqual(index({ids, append:fresh}), {status:"full"});
+  const keep = ids.filter(id => id !== ids[12]);
+  assert.deepEqual(index({ids, remove:ids[12]}), {status:"removed", ids:keep});
+  assert.deepEqual(index({ids:keep, append:fresh}), {status:"received", ids:[...keep, fresh]});
+  assert.deepEqual(index({ids:[fresh], remove:fresh}), {status:"removed", ids:[]});
+  for (const invalid of [{ids:[fresh, fresh]}, {ids:[fresh], append:fresh},
+    {ids, remove:fresh}, {ids:keep, append:fresh, remove:ids[0]}, {ids:["path/preview.png"]}]) {
+    assert.deepEqual(index(invalid), {status:"invalid"});
+  }
+}
 for (const kind of ["image-item", "history-text"] as const) {
   const id = "00000000-0000-4000-8000-000000000001";
   const ref = {kind, id};

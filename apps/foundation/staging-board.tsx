@@ -6,6 +6,7 @@ import type { BoardCursor, BoardListProjection } from "./board-list.ts";
 import { BOARD_QUERY_LIMIT, BoardList } from "./board-list.ts";
 import { BoardArticleEditor, type BoardArticleEdit } from "./board-article-editor.tsx";
 import { BoardDocumentTransport } from "./board-document-transport.ts";
+import { boardImageIndex } from "./board-image-index.ts";
 import { boardFileText, sharedTextRows, type FilesTextSnapshot } from "./board-files-share-receiver.ts";
 import type {HistoryTextSnapshot} from "./history-item-sender.ts";
 import { For, Show, createEffect, createMemo, createSignal, flush } from "solid-js";
@@ -719,4 +720,5 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
   board_file_text_protocol: () => ({version:1, openShared:true, document:true, remove:true}),
   board_file_text: boardFileText,
   board_item_protocol: () => ({version:1, remove:true}),
+  board_image_index: boardImageIndex,
 });
