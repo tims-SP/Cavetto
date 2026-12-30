@@ -408,7 +408,7 @@ class Server extends TcpServer{
   socket._resolving=promise;
   // A rejected handshake may have no writes waiting for it.
   promise.catch(()=>{});
-  this._hello.set(token,{socket,resolve,reject});
+  this._hello.set(token,{socket,promise,resolve,reject});
   const hello={identity:null};
   activeHellos.set(socket,hello);
   try{
@@ -416,7 +416,8 @@ class Server extends TcpServer{
    const index=protocols.indexOf(selected);
    if(index<0&&selected!==undefined)
     throw Object.assign(TypeError('The ALPN callback returned an invalid protocol'),{code:'ERR_TLS_ALPN_CALLBACK_INVALID_RESULT'});
-   if(!b.rpc('tls_hello_reply',token,socket.destroyed?-1:index,hello.identity))this._tlsHelloFailed(token);
+   const stale=socket._resolving!==promise||socket.connecting||socket._id!==null;
+   if(!b.rpc('tls_hello_reply',token,socket.destroyed||stale?-1:index,hello.identity)||stale)this._tlsHelloFailed(token);
   }catch(error){
    b.rpc('tls_hello_reply',token,-1,null);
    this._tlsHelloFailed(token);
@@ -432,11 +433,13 @@ class Server extends TcpServer{
   const pending=this._hello.get(token);
   if(!pending)return;
   this._hello.delete(token);
-  pending.socket._resolving=null;
-  if(failed || pending.socket.destroyed){
+  const {socket,promise}=pending;
+  const current=socket._resolving===promise&&!socket.connecting&&socket._id===null;
+  if(current)socket._resolving=null;
+  if(failed || !current || socket.destroyed){
    pending.reject(Object.assign(Error('TLS handshake failed'),{code:'ERR_TLS_HANDSHAKE_FAILED'}));
   }else pending.resolve();
-  return pending.socket;
+  if(current)return socket;
  }
  _tlsHelloFailed(token){
   this._takeHello(token,true)?.destroy();
