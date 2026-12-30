@@ -38,7 +38,7 @@ function formatFromObject(obj: UrlObject): string {
 
   let hostname = obj.hostname ?? '';
   if (hostname.includes(':') && !(hostname.startsWith('[') && hostname.endsWith(']'))) hostname = '[' + hostname + ']';
-  const port = obj.port != null && obj.port !== '' ? `:${obj.port}` : '';
+  const port = hostname && obj.port ? `:${obj.port}` : '';
   const host = obj.host || `${hostname}${port}`;
 
   const pathname = obj.pathname ?? '';
