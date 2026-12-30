@@ -735,7 +735,14 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      this.opening=streamHandle(this,p,o,'w');this.opening.catch(e=>this.destroy(e));
  }
  Object.setPrototypeOf(WriteStream.prototype,Writable.prototype);
- async function writeChunks(owner,chunks,vector){
+ async function writeChunks(owner,input,vector){
+   // Keep a private view over each chunk. Short writes must advance over
+   // the same bytes used for the request size, even with a Buffer subclass.
+   const chunks=[];
+   for(const item of input){
+     const bytes=view(vector?item.chunk:item);
+     if(bytes.length)chunks.push(bytes);
+   }
    const handle=await owner.opening;
    const io=owner.io;
    const method=!handle&&((vector&&io.writev)||!io.write)?'writev':'write';
@@ -784,10 +791,10 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    });
  }
  WriteStream.prototype._write=function(chunk,encoding,cb){
-   beginWrite(this,chunk.length?[chunk]:[],false,cb);
+   beginWrite(this,[chunk],false,cb);
  };
  WriteStream.prototype._writev=function(batch,cb){
-   beginWrite(this,batch.map(item=>item.chunk).filter(buf=>buf.length),true,cb);
+   beginWrite(this,batch,true,cb);
  };
  ReadStream.prototype.open=readOpen;
  WriteStream.prototype.open=writeOpen;
