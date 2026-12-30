@@ -2,12 +2,18 @@
 // Shared by native descriptors and explicitly transferred worker handles.
 // Keep this argument normalization independent of the native task bridge.
 const {Buffer}=require('buffer');
+const {rawBytes}=require('./buffer-read.ts');
 const {validateOffsetLengthWrite}=require('./fs-range.cjs');
 const MAX=8*1024*1024;
 const fail=(message,code='ERR_INVALID_ARG_TYPE')=>Object.assign(TypeError(message),{code});
 const rangeError=(name,suffix,received)=>Object.assign(RangeError('The value of "'+name+'" is out of range. '+suffix+' Received '+received),{code:'ERR_OUT_OF_RANGE'});
 const pos=v=>v===undefined||v===null||v===-1?null:(Number.isSafeInteger(v)&&v>=0?v:(()=>{throw fail('invalid file position','ERR_OUT_OF_RANGE')})());
-const view=v=>{if(!ArrayBuffer.isView(v))throw fail('The "buffer" argument must be a Buffer or ArrayBufferView');return Buffer.from(v.buffer,v.byteOffset,v.byteLength)};
+function view(v){
+ if(!ArrayBuffer.isView(v))throw fail('The "buffer" argument must be a Buffer or ArrayBufferView');
+ // Bind both the byte budget and the IO to the view's internal range.
+ const bytes=rawBytes(v);
+ return Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+}
 function checkRange(b,offset,length){
  if(!Number.isSafeInteger(offset)||!Number.isSafeInteger(length)||offset<0||length<0||offset>b.length||length>b.length-offset||length>MAX)throw fail('invalid buffer range','ERR_OUT_OF_RANGE');
 }
@@ -70,7 +76,7 @@ function checkStreamWrite(method,destroyed,written,requested,retries){
 }
 
 const encoding=o=>typeof o==='string'?o:o?.encoding;
-function toBytes(d,o){return typeof d==='string'?Buffer.from(d,encoding(o)||'utf8'):Buffer.from(d.buffer||d,d.byteOffset||0,d.byteLength);}
+function toBytes(d,o){return typeof d==='string'?Buffer.from(d,encoding(o)||'utf8'):view(d);}
 async function gatherBytes(data,o,abort){
  const signal=o?.signal;abort(signal);
  if(typeof data==='string'||ArrayBuffer.isView(data))return toBytes(data,o);

@@ -1,15 +1,14 @@
 // Node-shaped descriptor operations over opaque native generation-owned IDs.
 // JS only manages argument normalization and stream backpressure.
 const {Buffer}=require('buffer');
-const {typedBytes,dataBytes}=require('./byte-view.ts');
-const {isDataView}=require('util').types;
+const {rawBytes}=require('./buffer-read.ts');
 const {Readable,Writable,finished}=require('stream');
 const {taskSync,taskAsync}=require('./bridge.cjs');
 const {ownership,permissions,descriptor,timestamp,creationMode,lengthOption}=require('./fs-metadata.ts');
 const {assertEncoding,assertFileSignal,fileOptions}=require('./fs-directory.ts');
 const {readArgs}=require('./fs-read-args.cjs');
 const {activeFileStream,fileWebStream,stopFileStream}=require('./fs-web-stream.ts');
-const {MAX,fail,rangeError,pos,view,writeArgs,readvBuf,scatter,streamDestroyed,checkStreamWrite}=require('./fs-write-args.cjs');
+const {MAX,fail,rangeError,pos,view,toBytes,writeArgs,readvBuf,scatter,streamDestroyed,checkStreamWrite}=require('./fs-write-args.cjs');
 const mode=(v,def=0o666)=>v===undefined||v===null?def:permissions(v);
 const {stringToFlags:checkFlags}=require('./fs-flags.ts');
 const id=v=>{if(typeof v!=='number')throw fail('The "fd" argument must be of type number. Received '+require('./argument-errors.ts').received(v));if(!Number.isSafeInteger(v)||(v<3&&v!==1))throw fail('invalid file descriptor','EBADF');return v};
@@ -124,8 +123,9 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
   const factory=typeof x==='function';
   const v=factory?x(size):x;
   if(!ArrayBuffer.isView(v))throw fail('The "'+(factory?'options.buffer()':'options.buffer')+'" property must be an instance of Buffer, TypedArray, or DataView. Received '+require('./argument-errors.ts').received(v));
-  if(v.byteLength<size)throw fail("The property 'options.buffer"+(factory?'()':'')+".byteLength' is smaller than the file size of "+size+" bytes. Received "+v.byteLength,'ERR_INVALID_ARG_VALUE');
-  return view(v);
+  const target=view(v);
+  if(target.byteLength<size)throw fail("The property 'options.buffer"+(factory?'()':'')+".byteLength' is smaller than the file size of "+size+" bytes. Received "+target.byteLength,'ERR_INVALID_ARG_VALUE');
+  return target;
  }
  function finishRead(target,data,o){
   if(target.byteLength<data.byteLength)throw fail("The property 'options.buffer.byteLength' is smaller than the file size of "+data.byteLength+" bytes. Received "+target.byteLength,'ERR_INVALID_ARG_VALUE');
@@ -212,7 +212,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
        // Empty views need no offset normalization. Still send the zero-byte
        // operation through the descriptor's normal generation and grant checks.
        if(ArrayBuffer.isView(data)){
-         const bytes=isDataView(data)?dataBytes(data):typedBytes(data);
+         const bytes=rawBytes(data);
          if(!bytes.byteLength)return writeA(fd,{buffer:data,bytes,position:null});
        }
        return writeA(fd,writeArgs(data,offset,length,position));
@@ -368,7 +368,6 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  promises.open=async(p,flags='r',m)=>new FileHandle(await openA(p,flags,m),managed);
  const readFileSync=fs.readFileSync,writeFileSync=fs.writeFileSync,appendFileSync=fs.appendFileSync;
  const readFile=promises.readFile,writeFile=promises.writeFile,appendFile=promises.appendFile;
- const dataBytes=(d,o)=>typeof d==='string'?Buffer.from(d,typeof o==='string'?o:o?.encoding||'utf8'):view(d);
  const emptyPathError=()=>Object.assign(Error("ENOENT: no such file or directory, open ''"),{errno:-2,code:'ENOENT',syscall:'open',path:''});
  const isEmpty = p => p === '' || (Buffer.isBuffer(p) && p.length === 0);
  const isFd = p => Number.isInteger(p) && p >= -2147483648 && p <= 2147483647;
@@ -378,7 +377,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    const display = require('./util-format.ts').inspectValue(p).replace(/\\\\|\\u0000/g, part => part === '\\u0000' ? '\\x00' : part);
    throw fail("The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received " + display, 'ERR_INVALID_ARG_VALUE');
   }
-  if (p instanceof Uint8Array && !Buffer.isBuffer(p)) p = Buffer.from(p.buffer, p.byteOffset, p.byteLength);
+  if (p instanceof Uint8Array && !Buffer.isBuffer(p)) p = view(p);
   if (isEmpty(p)) return p;
   return name(p);
  }
@@ -440,7 +439,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    o=writeOptions(o,own);
    const flush=validateWrite(d,o);
    if(!flush&&own&&directPath(o))return (append?appendFileSync:writeFileSync)(p,d,o);
-   const bytes=dataBytes(d,o);
+   const bytes=toBytes(d,o);
    checkSize(bytes);
    const fd=own?openS(p,o?.flag??(append?'a':'w'),o?.mode):p;
    try{
@@ -458,7 +457,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    const signal = options?.signal;
    abort(signal);
    const immediate = !signal && (typeof data === "string" || ArrayBuffer.isView(data));
-   const input = immediate ? dataBytes(data, options) : async () => {
+   const input = immediate ? toBytes(data, options) : async () => {
      const bytes = await gather(data, options);
      checkSize(bytes);
      return bytes;
@@ -687,8 +686,9 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      });
    if(!Number.isSafeInteger(bytesRead)||bytesRead<0||bytesRead>count)throw fail('invalid read count','EIO');
    if(!bytesRead)return;
-   if(!ArrayBuffer.isView(buffer)||bytesRead>buffer.byteLength)throw fail('invalid read buffer','EIO');
+   if(!ArrayBuffer.isView(buffer))throw fail('invalid read buffer','EIO');
    const data=view(buffer);
+   if(bytesRead>data.length)throw fail('invalid read buffer','EIO');
    return data.length===bytesRead?data:Buffer.from(data.subarray(0,bytesRead));
  }
  ReadStream.prototype._read=function(size){

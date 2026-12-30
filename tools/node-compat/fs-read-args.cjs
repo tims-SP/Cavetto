@@ -4,8 +4,7 @@
 const {Buffer}=require('buffer');
 const {validateOffsetLengthRead}=require('./fs-range.cjs');
 const {MAX,fail,rangeError}=require('./fs-write-args.cjs');
-const {typedBytes,dataBytes}=require('./byte-view.ts');
-const typedArrayTag=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype),Symbol.toStringTag).get;
+const {rawBytes}=require('./buffer-read.ts');
 
 function readPosition(value){
  if(value==null||value===-1||value===-1n)return null;
@@ -24,7 +23,7 @@ function readArgs(buffer,offset,length,position){
  if(!ArrayBuffer.isView(buffer))throw fail('The "buffer" argument must be an instance of Buffer, TypedArray, or DataView. Received '+require('./argument-errors.ts').received(buffer));
  // Keep the original object for the result, but bound the destination
  // by its internal byte range even if a subclass shadows the public getters.
- const bytes=typedArrayTag.call(buffer)===undefined?dataBytes(buffer):typedBytes(buffer);
+ const bytes=rawBytes(buffer);
  offset??=0;
  if(typeof offset!=='number')throw fail('The "offset" argument must be of type number. Received '+require('./argument-errors.ts').received(offset));
  if(!Number.isInteger(offset))throw rangeError('offset','It must be an integer.',offset);
