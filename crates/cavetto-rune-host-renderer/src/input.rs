@@ -93,6 +93,7 @@ impl InputState {
         // never a remount or a change to the captured toggle value.
         self.primary_starts.retain(|&id, _| {
             scene.input_path(id, id)
+                && press_slot(&self.scene, id) == press_slot(scene, id)
                 && (self.scene.same_button_binding(scene, id)
                     || self.scene.same_canvas_binding(scene, id)
                     || self.scene.same_toggle_binding(scene, id)
@@ -119,6 +120,7 @@ impl InputState {
         self.drawer_preview.clear();
         self.committed_back = false;
         self.sync_fields(scene);
+        let same_slot = |&id: &u64| press_slot(&self.scene, id) == press_slot(scene, id);
         let still_active = |&id: &u64| {
             scene
                 .node(id)
@@ -130,9 +132,9 @@ impl InputState {
             let was_button = self.scene.node(*id).is_some_and(|old| {
                 category(old) == NodeCategory::Button && self.scene.has_listener(*id, "click")
             });
-            !was_button || still_active(id)
+            same_slot(id) && (!was_button || still_active(id))
         });
-        self.pressed_button = self.pressed_button.filter(still_active);
+        self.pressed_button = self.pressed_button.filter(still_active).filter(same_slot);
         self.last_press = last_press;
         if let Some(id) = self.focused {
             if scene.node(id).is_none_or(|node| {
@@ -184,6 +186,22 @@ pub(super) fn owner(scene: &Scene, id: u64) -> &Scene {
         .ok()
         .and_then(|ns| scene.mounted_motion().get(&ns))
         .unwrap_or(scene)
+}
+
+// The provider's namespace and listener survive a move between Shell slots.
+// Only the boundary identifies the slot. Anonymous ancestors inside it can change.
+fn press_slot(scene: &Scene, id: u64) -> Option<(u64, String)> {
+    if scene.mounted_motion().is_empty() {
+        return None;
+    }
+    let mut node = scene.node(id)?;
+    while let Some(parent) = node.parent {
+        node = scene.node(parent)?;
+        if !scene.same_surface(id, parent) {
+            return Some((parent, extract_public_id(&node.attrs)?));
+        }
+    }
+    None
 }
 
 fn busy_button(node: &SceneNode) -> bool {
