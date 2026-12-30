@@ -1,6 +1,7 @@
 // Spec: docs/specs/node-compat.md
 import {Buffer} from "node:buffer";
 import {received} from "./argument-errors";
+import {rawBytes} from "./buffer-read.ts";
 
 export function numeric(name: string, value: unknown, min: number, max: number, option = true) {
   const path = option ? "options." + name : name;
@@ -18,9 +19,29 @@ export function numeric(name: string, value: unknown, min: number, max: number, 
   return value;
 }
 
+function viewBuffer(value: ArrayBufferView) {
+  const bytes = rawBytes(value);
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+}
+
+export function codecBytes(value: unknown) {
+  const sizeError = () => Object.assign(RangeError("codec input budget"), {code: "EFBIG"});
+  const limit = 8 * 1024 * 1024;
+  if (typeof value === "string") {
+    if (Buffer.byteLength(value) > limit) throw sizeError();
+    return Buffer.from(value);
+  }
+  if (!ArrayBuffer.isView(value) && !(value instanceof ArrayBuffer)) {
+    throw Object.assign(TypeError("invalid compression input"), {code: "ERR_INVALID_ARG_TYPE"});
+  }
+  const bytes = ArrayBuffer.isView(value) ? viewBuffer(value) : Buffer.from(value);
+  if (bytes.length > limit) throw sizeError();
+  return bytes;
+}
+
 export function dictionary(value: unknown) {
   if (value === undefined) return;
-  if (ArrayBuffer.isView(value)) return Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+  if (ArrayBuffer.isView(value)) return viewBuffer(value);
   if (value instanceof ArrayBuffer) return Buffer.from(value);
   throw Object.assign(TypeError('The "options.dictionary" property must be an instance of Buffer, TypedArray, DataView, or ArrayBuffer. Received ' + received(value)),
     {code: "ERR_INVALID_ARG_TYPE"});
@@ -35,4 +56,20 @@ export function deflateOptions(options: Record<string, unknown> = {}) {
   const dict = dictionary(options.dictionary);
   if (dict) return {...options, dictionary: dict};
   return options;
+}
+
+export function validateCodecCallback(callback: unknown) {
+  if (typeof callback !== "function") {
+    throw Object.assign(TypeError('The "callback" argument must be of type function. Received ' + received(callback)),
+      {code: "ERR_INVALID_ARG_TYPE"});
+  }
+}
+
+// Both the native bridge and the portable budget guard report this code.
+// Preserve codec-specific failures such as zlib's Z_DATA_ERROR.
+export function outputError(error: unknown, max: number) {
+  if (error && typeof error === "object" && "code" in error && error.code === "ERR_BUFFER_TOO_LARGE") {
+    return Object.assign(RangeError("Cannot create a Buffer larger than " + max + " bytes"), {code: error.code});
+  }
+  return error;
 }

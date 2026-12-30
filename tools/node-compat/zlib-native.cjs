@@ -1,8 +1,8 @@
 // Native acceleration is a provider change, not a second Node API. Web keeps
 // the same portable codec. Stateful streams still use browserify-zlib.
 const portable=require('./zlib.cjs'),{taskSync,taskAsync}=require('./bridge.cjs'),{Buffer}=require('buffer');
+const {numeric,dictionary,codecBytes,validateCodecCallback,outputError}=require('./codec-options.ts');
 const out={...portable};
-const input=data=>typeof data==='string'?Buffer.from(data):ArrayBuffer.isView(data)?Buffer.from(data.buffer,data.byteOffset,data.byteLength):data instanceof ArrayBuffer?Buffer.from(data):(()=>{throw Object.assign(TypeError('invalid compression input'),{code:'ERR_INVALID_ARG_TYPE'})})();
 function opts(o,highest=9){
  const level=o?.level??-1,max=o?.maxOutputLength??8*1024*1024;
  if(typeof level!=='number'||typeof max!=='number')throw Object.assign(TypeError('invalid compression options'),{code:'ERR_INVALID_ARG_TYPE'});
@@ -11,15 +11,23 @@ function opts(o,highest=9){
 }
 function supported(o){return o===undefined||o===null||(typeof o==='object'&&Object.keys(o).every(k=>k==='level'||k==='maxOutputLength'))}
 const buffer=v=>Buffer.from(v.buffer,v.byteOffset,v.byteLength);
-function bytes(d){const v=input(d);if(v.length>8*1024*1024)throw Object.assign(RangeError('codec input budget'),{code:'EFBIG'});return v}
 for(const k of ['gzip','gunzip','deflate','inflate','deflateRaw','inflateRaw','unzip']){
- out[k+'Sync']=(d,o)=>{if(!supported(o))return portable[k+'Sync'](d,o);return buffer(taskSync('zlib.'+k,opts(o),bytes(d)))};
- out[k]=(d,o,cb)=>{if(typeof o==='function'){cb=o;o={}}if(typeof cb!=='function')throw TypeError('callback required');if(!supported(o))return portable[k](d,o,cb);taskAsync('zlib.'+k,opts(o),bytes(d)).then(v=>cb(null,buffer(v)),cb)};
+ out[k+'Sync']=(d,o)=>{
+  if(!supported(o))return portable[k+'Sync'](d,o);
+  const args=opts(o),data=codecBytes(d);
+  try{return buffer(taskSync('zlib.'+k,args,data))}catch(e){throw outputError(e,args[1])}
+ };
+ out[k]=(d,o,cb)=>{
+  if(typeof o==='function'){cb=o;o={}}
+  if(!supported(o))return portable[k](d,o,cb);
+  const args=opts(o);
+  validateCodecCallback(cb);
+  taskAsync('zlib.'+k,args,codecBytes(d)).then(v=>cb(null,buffer(v)),e=>cb(outputError(e,args[1])));
+ };
 }
 
 // Keep Node callbacks and Transform finalization on the same native job path.
 const {Transform}=require('stream');
-const {numeric,dictionary}=require('./codec-options.ts');
 const abi=require('./linux-constants.json');
 out.constants=Object.freeze({...abi.zlib,Z_MAX_CHUNK:Infinity});
 for(const name of abi.zlibExports)Object.defineProperty(out,name,{value:out.constants[name]});
@@ -52,16 +60,14 @@ function codecOptions(method, options={}) {
   return {args:[level,max,dict?.length??0],dict:dict&&Buffer.from(dict)};
 }
 function payload(data,dict){
-  const raw=bytes(data);
+  const raw=codecBytes(data);
   if(!dict?.length)return raw;
   if(dict.length+raw.length>limit)throw coded(RangeError('codec input budget'),'EFBIG');
   return Buffer.concat([dict,raw]);
 }
 function codecError(error,max){
-  if(error.code==='ERR_BUFFER_TOO_LARGE')
-    return coded(RangeError('Cannot create a Buffer larger than '+max+' bytes'),error.code);
-  if(error.code==='Z_DATA_ERROR')return coded(Error('Decompression failed'),'ERR_DECOMPRESSION_FAILED');
-  return error;
+  if(error?.code==='Z_DATA_ERROR')return coded(Error('Decompression failed'),'ERR_DECOMPRESSION_FAILED');
+  return outputError(error,max);
 }
 function submit(op,config,data,callback){
   const {args,dict}=config;
@@ -75,7 +81,7 @@ for (const method of ['brotliCompress', 'brotliDecompress', 'zstdCompress', 'zst
   };
   out[method]=(data,options,callback)=>{
     if(typeof options==='function'){callback=options;options=undefined}
-    if(typeof callback!=='function')throw coded(TypeError('callback required'),'ERR_INVALID_ARG_TYPE');
+    validateCodecCallback(callback);
     submit(op,codecOptions(method,options??{}),data,callback);
   };
   // Bounded transforms buffer through end(). They do not support mid-stream flush.
