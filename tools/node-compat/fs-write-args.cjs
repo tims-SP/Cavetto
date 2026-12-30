@@ -40,19 +40,32 @@ function readvBuf(buffers){
  const error=()=>fail('The "buffers" argument must be an ArrayBufferView[]. Received '+require('./argument-errors.ts').received(buffers));
  if(!Array.isArray(buffers))throw error();
  const length=buffers.length;
- const views=new Array(length);
+ if(!Number.isSafeInteger(length)||length<0||length>0xffffffff)throw error();
+ const views=[];
  let total=0;
  for(let i=0;i<length;i++){
   if(!(i in buffers))throw error();
   const b=buffers[i];
   if(!ArrayBuffer.isView(b))throw error();
-  views[i]=view(b);
-  total+=views[i].length;
+  const bytes=view(b);
+  total+=bytes.length;
+  if(total>MAX)throw fail('vector byte budget','ERR_OUT_OF_RANGE');
+  // Retain one entry even for an all-empty vector to preserve fd checks.
+  if(bytes.length||i===0)views.push(bytes);
  }
- if(total>MAX)throw fail('vector byte budget','ERR_OUT_OF_RANGE');
+ checkVector(views,total);
  return {views,length:total};
 }
-function scatter(data,views){
+// The private views have fixed extents. A later array getter or an in-flight
+// transfer can invalidate one. Do not pad a write or shift a read into the
+// next buffer, even on a short read.
+function checkVector(views,expected){
+ let available=0;
+ for(let i=0;i<views.length;i++)available+=views[i].length;
+ if(available!==expected)throw fail('A vector buffer was detached or resized','ERR_INVALID_STATE');
+}
+function scatter(data,views,length){
+ checkVector(views,length);
  let n=0;
  for(const b of views){
   if(n>=data.length)break;

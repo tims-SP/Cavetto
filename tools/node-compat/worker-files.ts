@@ -257,7 +257,7 @@ class FileHandle extends EventEmitter {
       const {views,length}=readvBuf(buffers);
       const offset=pos(typeof position==="number" ? position : null);
       const chunk=await readChunk(ticket,length,offset);
-      return {bytesRead:scatter(chunk,views),buffers};
+      return {bytesRead:scatter(chunk,views,length),buffers};
     });
   }
 

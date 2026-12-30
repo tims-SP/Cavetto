@@ -112,12 +112,12 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  function vectorPosition(position){return pos(typeof position==='number'?position:null)}
  function readvS(fd,buffers,position){
   const {views,length}=readvBuf(buffers);
-  return scatter(sync('read',fd,[length,vectorPosition(position)]),views);
+  return scatter(sync('read',fd,[length,vectorPosition(position)]),views,length);
  }
  async function readvA(fd,buffers,position,vector){
   const {views,length}=vector??readvBuf(buffers);
   const data=await call('read',fd,[length,vectorPosition(position)]);
-  return {bytesRead:scatter(data,views),buffers};
+  return {bytesRead:scatter(data,views,length),buffers};
  }
  function writevS(fd,buffers,position){
   const {views,length}=readvBuf(buffers);
