@@ -114,12 +114,15 @@ function *copy(io: IO, src: string,dest: string,opt: Copy): Generator<unknown,vo
       if (!opt.recursive) throw failure("ERR_FS_EISDIR",file);
       if (existing && !existing.isDirectory()) throw failure("ERR_FS_CP_DIR_TO_NON_DIR",target);
       yield* checkCopyDirectory(io,file,target,!!existing);
+      if (existing && opt.force===false && opt.errorOnExist) throw failure("ERR_FS_CP_EEXIST",target);
       if (!existing) yield io.mkdir(target);
       const entries=(yield io.list(file)) as Dirent[];
       for (const entry of entries.reverse()) {
         queue.push([path.join(file,entry.name),path.join(target,entry.name)]);
       }
     } else {
+      if (source.isSocket()) throw failure("ERR_FS_CP_SOCKET",target);
+      if (source.isFIFO()) throw failure("ERR_FS_CP_FIFO_PIPE",target);
       if (!source.isFile()) throw failure("ENOTSUP",file);
       if (existing?.isDirectory()) throw failure("ERR_FS_CP_NON_DIR_TO_DIR",target);
       if (existing?.isFile() && existing.dev && existing.ino &&
