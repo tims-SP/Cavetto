@@ -4,7 +4,7 @@
 import {EventEmitter} from "node:events";
 import {Buffer} from "node:buffer";
 import {Duplex} from "node:stream";
-import {command,route,forget,reference,BoundSocket,listenBound,copy} from "./child-net-channel.ts";
+import {command,stopNet,route,forget,reference,BoundSocket,listenBound,copy} from "./child-net-channel.ts";
 import {chunkLimit,type Address,type NetReply,type Ticket} from "./thread-net-protocol.ts";
 export {BoundSocket};
 export {isIP,isIPv4,isIPv6} from "./net-address.ts";
@@ -74,12 +74,17 @@ export class Socket extends Duplex {
   }
   override _destroy(err:Error|null,done:Done) {
     forget(this.#id);
-    if(!this.#closed) command({kind:"net",op:"destroy",id:this.#id});
+    if(!this.#closed) {
+      try { stopNet(this.#id,"destroy"); }
+      catch (failure) { err ??= failure instanceof Error ? failure : new Error(String(failure)); }
+    }
     const pending=this.#pending;
     this.#pending=undefined;
-    pending?.(err??new Error("Socket closed"));
-    done(err);
-    process.nextTick(()=>this.emit("close",Boolean(err)));
+    try { pending?.(err??new Error("Socket closed")); }
+    finally {
+      try { done(err); }
+      finally { process.nextTick(()=>this.emit("close",Boolean(err))); }
+    }
   }
   address(){return this.#local?copy(this.#local):{};}
   get localPort(){return typeof this.#local==="object"?this.#local?.port:undefined;}
@@ -98,6 +103,7 @@ export class Server extends EventEmitter {
   #ticket:Ticket|undefined;
   #listening=false;
   #starting=false;
+  #closing=false;
   #ref=true;
   readonly #options:Options;
   constructor(options:Options|Listener={},listener?:Listener) {
@@ -125,7 +131,13 @@ export class Server extends EventEmitter {
     this.#ticket=ticket;
     route(ticket.id,frame=>{
       switch(frame.event) {
-        case "listening":this.#listening=true;this.emit("listening");break;
+        case "listening":
+          if(!this.#closing) {
+            this.#listening=true;
+            listener=undefined;
+            this.emit("listening");
+          }
+          break;
         case "connection": {
           const socket=new Socket(accepted,frame,allowHalfOpen);
           if(pauseOnConnect) socket.pause();
@@ -137,7 +149,9 @@ export class Server extends EventEmitter {
         case "close":
           forget(ticket.id);
           this.#listening=false;
+          this.#closing=false;
           this.#ticket=undefined;
+          if(listener) this.off("listening",listener);
           this.emit("close");
           break;
       }
@@ -155,9 +169,20 @@ export class Server extends EventEmitter {
       process.nextTick(()=>listener?.(Object.assign(new Error("Server is not running."),{code:"ERR_SERVER_NOT_RUNNING"})));
       return this;
     }
+    if(this.#closing) {
+      if(listener) this.once("close",()=>listener(Object.assign(new Error("Server is not running."),{code:"ERR_SERVER_NOT_RUNNING"})));
+      return this;
+    }
     if(listener) this.once("close",listener);
+    if(this.#closing) return this;
+    this.#closing=true;
+    try { stopNet(this.#ticket.id,"close"); }
+    catch (failure) {
+      this.#closing=false;
+      if(listener) this.off("close",listener);
+      throw failure;
+    }
     this.#listening=false;
-    command({kind:"net",id:this.#ticket.id,op:"close"});
     return this;
   }
   ref(){if(this.#ticket) reference(this.#ticket.id,true);this.#ref=true;return this;}

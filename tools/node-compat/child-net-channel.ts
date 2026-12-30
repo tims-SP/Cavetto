@@ -10,7 +10,9 @@ let send:(frame:NetRequest)=>void;
 const receivers=new Map<number,{receive:(frame:NetReply)=>void;referenced:boolean}>();
 const held=new WeakMap<BoundSocket,Ticket>();
 const pipes=new WeakSet<BoundSocket>();
-let retire: (ticket:Ticket)=>void;
+type NetStop = {kind:"net"; id:number; op:"close"|"destroy"};
+export type CleanupItem = Transfer["tickets"][number] | NetStop;
+let retire: (ticket:CleanupItem)=>void;
 function releaseBound(ticket:Ticket, explicit:boolean) {
   try { send({kind:"net",id:ticket.id,op:"release"}); }
   catch (error) {
@@ -27,6 +29,16 @@ export function setupNet(post:typeof send, release:typeof retire) {
   retire=release;
 }
 export function command(frame:NetRequest) { send(frame); }
+export function stopNet(id:number, op:NetStop["op"]) {
+  // Active sockets and servers no longer have a held reservation to release.
+  // Keep their exact teardown operation in the same bounded service FIFO.
+  const frame:NetStop={kind:"net",id,op};
+  try { send(frame); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code !== "ENOBUFS") throw error;
+    retire(frame);
+  }
+}
 export function route(id:number,receive:(frame:NetReply)=>void) {
   receivers.set(id,{receive,referenced:true});
 }
@@ -42,8 +54,9 @@ export function netBusy() {
   return false;
 }
 export function receiveNet(frame:NetReply) { receivers.get(frame.id)?.receive(frame); }
-export function discardTicket(ticket:Transfer["tickets"][number]):void {
-  if ("file" in ticket) discardFile(ticket);
+export function discardTicket(ticket:CleanupItem):void {
+  if ("kind" in ticket) send(ticket);
+  else if ("file" in ticket) discardFile(ticket);
   else send({kind:"net",op:"release",id:ticket.id});
 }
 export function unpackTransfer(frame:Transfer,retire:(tickets:Transfer["tickets"])=>void,buffers:unknown[]=[],keys:unknown[]=[]) {

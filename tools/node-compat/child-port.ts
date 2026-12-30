@@ -14,7 +14,7 @@ import {connect,deliver,busy,type CpuReply,type Reply} from "./thread-services.t
 export {BroadcastChannel} from "./broadcast.ts";
 export {locks} from "./web-locks.ts";
 export {postMessageToThread} from "./thread-services.ts";
-import {netBusy,receiveNet,unpackTransfer,discardTicket,setupNet,sendBack} from "./child-net-channel.ts";
+import {netBusy,receiveNet,unpackTransfer,discardTicket,setupNet,sendBack,type CleanupItem} from "./child-net-channel.ts";
 import {filesBusy,receiveFile,setupFiles} from "./worker-files.ts";
 import type {DescendantReply} from "./thread-replies.ts";
 import type {FileReply} from "./thread-file-protocol.ts";
@@ -60,7 +60,7 @@ process.env=input.variables===null
 const outboxLimit = 128;
 const inboxLimit = 16;
 // Startup can own unused tickets before the service providers are installed.
-const retiring: Transfer["tickets"] = [];
+const retiring: CleanupItem[] = [];
 let retirementFailure:Error|undefined;
 const uptime = process.uptime;
 const retryLimit = 10;
@@ -226,7 +226,7 @@ function drop(entry:Incoming) {
   }
   retire(entry.tickets);
 }
-function retire(tickets:Transfer["tickets"]) {
+function retire(tickets:CleanupItem[]) {
   // A ticket needs one service frame. Never adopt it for a discarded
   // message, or rely on a JS finalizer to return a file or socket.
   if (retiring.length + tickets.length > inboxLimit * outboxLimit) {
