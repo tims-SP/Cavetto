@@ -132,6 +132,8 @@ npm run test:node:engine
 - Linux 通过[异步 Rust 任务](../../tools/node-compat/web-codec.ts)复用编解码状态。Web Preview 的前三种格式沿用 [pako](../../tools/node-compat/web-portable-codec.ts)。[流式压缩适配器](../../tools/node-compat/web-codec-stream.ts)在启动时接管并移除 WASI 私有绑定，缺少绑定时构造器会拒绝 `brotli`。每个 Worker 最多同时处理两条 Brotli 或 Zstd 流，标准流与 `node:zlib` 共用这两个槽位，首次非空写入或空流关闭时才分配状态。超限返回 `ENOBUFS`。Web 标准压缩流的编码质量固定为 4，`lgwin` 固定为 20。完成、取消或出错时释放状态，丢弃流后的垃圾回收可触发清理。
 - **Web 流转接**。`Readable.fromWeb()`、`Writable.fromWeb()` 和 `Duplex.fromWeb()` 共用[流适配器](../../tools/node-compat/stream-from-web.ts)。读取按需拉取，写入遵循写入器的背压。销毁时取消未结束的读取并中止未结束的写入。双向流默认不保留半开连接。
 - [字节流对照](../../tools/node-compat/stream-web-bytes-interop.mts) 核对 Readable.toWeb 与 Duplex.toWeb 的 BYOB 读取、剩余字节、结束、取消和源错误。Duplex 的 readableType 与旧别名 type 共用适配器。
+- [双工流对](../../tools/node-compat/stream-adapters.ts)的非空写入等待对端读取，写入结束等待对端的可读侧结束。提前销毁时释放挂起的写入、结束回调和监听器。
+- **异步管道**。Linux、Web 与普通应用 Worker 的 [`stream/promises.pipeline()`](../../tools/node-compat/stream-promises.cjs) 在最后一段为函数时消费其异步输出，保留 Promise 返回值。带选项的管道仍由原有流库处理取消和 `end`。回调版管道返回的可读输出由调用方消费。
 - [双工流生命周期对照](../../tools/node-compat/stream-duplex-pair-interop.mts) 核对读写端错误传播、提前结束、销毁时待处理的写回调，以及异步释放期间的异常和事件顺序。
 - [流消费](../../tools/node-compat/stream-consumers-interop.mts) 对照六个消费入口的锁定流拒绝、读取器释放与迭代器覆盖。Blob.stream() 和 Readable.toWeb() 使用与 stream/web 相同的可读流构造器。
 - [流状态](../../tools/node-compat/stream-state-interop.mts) 对照可读、可写及双工流的事件顺序与默认编码。暂停状态使用普通空函数验证。调用动态函数构造器的上游用例仍受宿主策略限制。构建时只调整固定依赖中唯一匹配的代码，匹配失败即终止构建。

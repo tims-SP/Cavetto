@@ -245,7 +245,10 @@ async function workerSource(entry, {plugins = [], define = {}, after = "", inter
   const start = `
     globalThis.process=require('./pure-process.cjs');
     globalThis.Buffer=require('buffer').Buffer;
-    if (!__CAVETTO_INTERNAL_LOADER__) require("./thread-timers.ts").install();
+    if (!__CAVETTO_INTERNAL_LOADER__) {
+      require("./thread-timers.ts").install();
+      require("./stream-promises.cjs");
+    }
     globalThis.crypto=require('crypto').webcrypto;
     const util=Object.assign(require("util"),require("./handled-promise.ts"),{getCallSites:require("./call-sites.ts").getCallSites});
     function setTraceSigInt(enable) {
@@ -267,6 +270,8 @@ async function workerSource(entry, {plugins = [], define = {}, after = "", inter
       if(!__CAVETTO_INTERNAL_LOADER__){
         if(name==="timers")return require("./timers.cjs");
         if(name==="timers/promises")return require("./timer-promises.cjs");
+        if(name==="stream")return require("stream");
+        if(name==="stream/promises")return require("./stream-promises.cjs");
       }
       switch(name){
         case "fs":return require("fs");

@@ -109,7 +109,7 @@ Object.assign(stream,{
   isDestroyed:streamUtils.isDestroyed, isWritable:streamUtils.isWritable,
   duplexPair:adapters.duplexPair,
 });
-Object.defineProperty(stream, "promises", {value: require("stream/promises")});
+const streamPromises = require("./stream-promises.cjs");
 const events = require("events");
 const eventApi = require("./events.ts");
 Object.assign(events, {
@@ -146,7 +146,7 @@ const modules = {
   timers: require("./timers.cjs"), "timers/promises": require("./timer-promises.cjs"),
   "node:sea": require("./sea.ts"), domain: require("./domain.ts").installDomains(),
   tty: require("./tty.ts"), trace_events: {createTracing, getEnabledCategories},
-  buffer, events, stream, "stream/promises": require("stream/promises"),
+  buffer, events, stream, "stream/promises": streamPromises,
   "stream/web": web, "stream/consumers": require("./stream-consumers.ts"),
   string_decoder: require("./string-decoder.ts"),
   path, "path/posix": path.posix, "path/win32": path.win32, punycode: require("./punycode.cjs"),
