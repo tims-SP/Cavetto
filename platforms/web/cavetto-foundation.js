@@ -18,6 +18,7 @@ const FOLDERS = {documents: "Documents", archive: "Archive"};
 const FILE_PREVIEW_LIMIT = 64 << 10;
 const BOARD_FILE_SNAPSHOTS = "board-file-snapshots.json";
 const BOARD_FILE_LIMIT = 256 << 10;
+const BOARD_FILE_COUNT = 32;
 const FILE_SHARE_POLICY = "files-board-sharing.json";
 const FILE_SHARE_POLICY_LIMIT = 1024;
 const sameFileBytes = (data, wanted) => data instanceof ArrayBuffer && data.byteLength === wanted.length &&
@@ -33,7 +34,7 @@ function fileSharePolicy(value) {
 function boardFileSnapshots(value) {
   if (value === undefined) return [];
   if (value?.version !== 1 || Object.keys(value).length !== 2 || !Array.isArray(value.snapshots) ||
-      value.snapshots.length > 32 || !value.snapshots.every(item => item?.kind === "file-text" &&
+      value.snapshots.length > BOARD_FILE_COUNT || !value.snapshots.every(item => item?.kind === "file-text" &&
         Object.keys(item).length === 3 && typeof item.snapshotId === "string" && /^[a-f0-9-]{36}$/.test(item.snapshotId) &&
         typeof item.text === "string")) throw Error("Invalid Board file snapshot store");
   return value.snapshots;
@@ -2130,22 +2131,32 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     async function share() {
       const policy = fileSharePolicy(await library.read(FILE_SHARE_POLICY, undefined, FILE_SHARE_POLICY_LIMIT));
       if (!live() || policy.blocked) throw Error("Files to Board access expired");
-      await resources.confirmFilesBoardShare({name:source.file, gesture, signal}, async approved => {
+      return resources.confirmFilesBoardShare({name:source.file, gesture, signal}, async approved => {
         const guard = () => Boolean(live() && !approved.aborted && document.visibilityState === "visible");
         requireScopeGuard(guard);
         const previous = await library.read(BOARD_FILE_SNAPSHOTS, undefined, BOARD_FILE_LIMIT);
         const snapshots = boardFileSnapshots(previous);
-        if (snapshots.length >= 32) throw Error("Board file snapshot store is full");
+        if (snapshots.length >= BOARD_FILE_COUNT) {
+          return `Could not share this file. Board already holds ${BOARD_FILE_COUNT} shared texts. The file is still in Files.`;
+        }
+        const ids = new Set(snapshots.map(row => row.snapshotId));
+        if (ids.has(op.snapshotId)) throw Error("Shared text identity changed");
         const snapshot = {kind:"file-text", snapshotId:op.snapshotId, text:source.preview.text};
-        await library.compareAndStoreAuthorized(BOARD_FILE_SNAPSHOTS, previous, {version:1, snapshots:[...snapshots,snapshot]},
+        const next = {version:1, snapshots:[...snapshots, snapshot]};
+        if (new TextEncoder().encode(JSON.stringify(next)).length > BOARD_FILE_LIMIT) {
+          return `Could not share this file. Board's shared texts would exceed ${BOARD_FILE_LIMIT >> 10} KiB. The file is still in Files.`;
+        }
+        await library.compareAndStoreAuthorized(BOARD_FILE_SNAPSHOTS, previous, next,
           BOARD_FILE_LIMIT, guard, {key:FILE_SHARE_POLICY, limit:FILE_SHARE_POLICY_LIMIT, condition(value) {
             const current = fileSharePolicy(value);
             return !current.blocked && current.generation === policy.generation;
           }}, {...source, signal:approved});
+        // Board numbers the first occurrence of each snapshot in storage order.
+        return `Shared with Board. Under “Text shared from Files”, choose “Open shared text ${ids.size + 1}”.`;
       });
     }
-    void share().then(() => {
-      if (live()) filesShareStatus = "Shared with Board.";
+    void share().then(result => {
+      if (live()) filesShareStatus = result;
     }).catch(error => {
       if (filesShare === op && filesVisible()) filesShareStatus = error?.code === "DENIED"
         ? "File share cancelled." : "Could not share this file. Check Board sharing and select it again.";

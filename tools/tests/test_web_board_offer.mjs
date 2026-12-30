@@ -252,7 +252,7 @@ for (const app of ["reader", "board"]) {
   const saved = new Map();
   let outcome;
   const host = {
-    AbortController, AbortSignal, TextDecoder, crypto, document:{visibilityState:"visible"},
+    AbortController, AbortSignal, TextDecoder, TextEncoder, crypto, document:{visibilityState:"visible"},
     task:null, picker:null, importTask:null, snapshot:null, receipt:null, remote:null, importStatus:"",
     closed:false, section:"home", active:3, skin:"columns", stopped:() => false, vms:[,,recipient,sender],
     filesBoard:{sender,recipient}, filesFrame:{epoch:"list", files:names}, filesRequest:0,
@@ -277,6 +277,7 @@ for (const app of ["reader", "board"]) {
   vm.runInNewContext('"use strict";\n' +
     source.slice(source.indexOf("const FILE_PREVIEW_LIMIT"), source.indexOf("async function existing(")) +
     source.slice(source.indexOf("function requireScopeGuard("), source.indexOf("async function write(")) +
+    functions("let filesDownloadActor,", "let boardRecipient,") +
     functions("function liveFilesBoard()", "let epubRead,") +
     functions("async function providerPayload(", "async function saveHome("), host);
   const sharing = async () => (await host.providerPayload(3, "columns", true)).fileSharing;
@@ -295,12 +296,26 @@ for (const app of ["reader", "board"]) {
     const original = await preview(0);
     const shared = await settle(() => host.startFilesShare(original.selection, () => true));
     assert.match(shared.status, message);
+    if (outcome === "allow") assert.match(shared.status, /Open shared text 1/);
     const renewed = await preview(next);
     assert.notEqual(renewed.selection, original.selection);
     assert.equal(renewed.status, undefined, "a new preview must not inherit the previous share result");
   }
   const snapshots = saved.get("board-file-snapshots.json").snapshots;
   assert.deepEqual(Array.from(snapshots, item => item.text), ["list:0"]);
+  outcome = "allow";
+  const next = await preview(1);
+  assert.match((await settle(() => host.startFilesShare(next.selection, () => true))).status, /Open shared text 2/);
+  for (const [count, bytes, reason] of [[32, 1, /32 shared texts/], [5, 52000, /256 KiB/]]) {
+    const rows = Array.from({length:count}, () => ({kind:"file-text", snapshotId:crypto.randomUUID(), text:"x".repeat(bytes)}));
+    const original = {version:1, snapshots:rows};
+    if (count === 5) rows[0].text += "x".repeat((256 << 10) - Buffer.byteLength(JSON.stringify(original)));
+    saved.set("board-file-snapshots.json", original);
+    const selection = await preview(0);
+    const result = await settle(() => host.startFilesShare(selection.selection, () => true));
+    assert.match(result.status, reason);
+    assert.equal(saved.get("board-file-snapshots.json"), original);
+  }
   await host.setFilesSharePolicy(0, () => true);
   assert.equal((await preview(0)).status, "Files sharing with Board blocked.");
 }
