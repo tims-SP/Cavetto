@@ -266,7 +266,7 @@ async function workerSource(entry, {plugins = [], define = {}, after = "", inter
     "stream/consumers": 'require("./stream-consumers.ts")',
   };
   const lookup = internalLoader ? [] : [
-    ...Object.keys(aliases).filter(id => id !== "sys"), "path",
+    ...Object.keys(aliases).filter(id => id !== "sys"), "path", "net",
   ];
   const workerPort = {name: "worker-port", setup(build) {
     build.onResolve({filter: /^(?:node:)?[a-z0-9_-]+(?:\/[a-z0-9_-]+)?$/}, args => {
@@ -307,6 +307,9 @@ async function workerSource(entry, {plugins = [], define = {}, after = "", inter
     globalThis.Buffer=require('buffer').Buffer;
     if (!__CAVETTO_INTERNAL_LOADER__) {
       require("./host-globals.cjs").installEncoding();
+      // SocketAddress.parse uses the same in-realm parser as the application.
+      const {URL,URLSearchParams}=require("whatwg-url");
+      Object.assign(globalThis,{URL,URLSearchParams});
       require("./thread-timers.ts").install();
       const {on,once}=require("./event-iterator.ts");
       const {addAbortListener}=require("./event-abort-listener.ts");

@@ -7,7 +7,7 @@ import {Duplex} from "node:stream";
 import {command,stopNet,route,forget,reference,BoundSocket,listenBound,copy} from "./child-net-channel.ts";
 import {chunkLimit,type Address,type NetReply,type Ticket} from "./thread-net-protocol.ts";
 export {BoundSocket};
-export {isIP,isIPv4,isIPv6} from "./net-address.ts";
+export {isIP,isIPv4,isIPv6,BlockList,SocketAddress} from "./net-address.ts";
 type Done=(error?:Error|null)=>void;
 type Connection=Extract<NetReply,{event:"connection"}>;
 
