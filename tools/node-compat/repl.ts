@@ -143,13 +143,25 @@ export class REPLServer extends Interface {
       }
       this.displayPrompt();
     };
-    this.eval(code, this.context, "REPL" + ++this.#sequence, finish);
+    let callbackStarted = false;
+    try {
+      this.eval(code, this.context, "REPL" + ++this.#sequence, (error, ...values) => {
+        callbackStarted = true;
+        finish(error, ...values);
+      });
+    } catch (error) {
+      if (callbackStarted) throw error;
+      this.clearBufferedCommand();
+      this.context._error = error;
+      this.output?.write("Uncaught " + this.writer(error) + "\n");
+      this.displayPrompt();
+    }
   }
 
   setupHistory(path: string, callback: (error: Error | null, server: this) => void) {
     process.nextTick(() => {
-      const fs = process.getBuiltinModule("fs");
       try {
+        const fs = process.getBuiltinModule("fs");
         if (!fs.existsSync(path)) fs.writeFileSync(path,"");
         const previous = fs.readFileSync(path,"utf8").split(/\r?\n/).filter(Boolean);
         this.history.push(...previous.slice(0, Math.max(0,this.historySize-this.history.length)));
