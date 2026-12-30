@@ -34,16 +34,26 @@ export function webStreamError(cause: NodeJS.ErrnoException) {
 }
 
 export function invalidStreamArgument(key: string, value: unknown, expected = "of type object"): never {
-  throw Object.assign(new TypeError('The "' + key + '" argument must be ' + expected + '. Received ' + received(value)),
+  const kind = key.includes(".") ? "property" : "argument";
+  throw Object.assign(new TypeError(`The "${key}" ${kind} must be ${expected}. Received ${received(value)}`),
     {code: "ERR_INVALID_ARG_TYPE"});
 }
 
-function invalidType(value: unknown): TypeError {
-  const error = new TypeError(
-    `The property 'options.type' must be one of: 'bytes', undefined. Received ${inspect(value)}`,
-  );
-  (error as Error & {code: string}).code = "ERR_INVALID_ARG_VALUE";
-  return error;
+export function invalidStreamProperty(key: string, value: unknown, reason = "is invalid", Kind = TypeError): never {
+  const text = inspect(value);
+  const preview = text.length > 128 ? text.slice(0, 128) + "..." : text;
+  throw Object.assign(new Kind(`The property '${key}' ${reason}. Received ${preview}`), {code: "ERR_INVALID_ARG_VALUE"});
+}
+
+function normalizeStrategy(strategy: QueuingStrategy<unknown>) {
+  if (typeof strategy !== "object" && typeof strategy !== "function") invalidStreamArgument("strategy", strategy);
+  // Node reads both properties before validating either. Pass only captured
+  // values to the Web constructor so user accessors cannot run twice.
+  const {size, highWaterMark} = strategy;
+  const mark = highWaterMark === undefined ? 1 : +highWaterMark;
+  if (Number.isNaN(mark) || mark < 0) invalidStreamProperty("strategy.highWaterMark", highWaterMark, "is invalid", RangeError);
+  if (size !== undefined && typeof size !== "function") invalidStreamArgument("strategy.size", size, "of type function");
+  return size === undefined ? {highWaterMark: mark} : {size, highWaterMark: mark};
 }
 
 function toBytes(chunk: unknown): Uint8Array {
@@ -62,8 +72,10 @@ export function toReadable(
     invalidStreamArgument("options", options);
   }
   const type = options?.type;
-  if (type !== undefined && type !== "bytes") throw invalidType(type);
+  if (type !== undefined && type !== "bytes") invalidStreamProperty("options.type", type, "must be one of: 'bytes', undefined");
   const isBytes = type === "bytes";
+  const readable = stream.readable;
+  const objectMode = stream.readableObjectMode;
   let ctrl!: ReadableByteStreamController | ReadableStreamDefaultController<unknown>;
   let canceled = false;
   let closed = false;
@@ -82,7 +94,7 @@ export function toReadable(
       const bytes = toBytes(chunk);
       if (bytes.byteLength) ctrl.enqueue(bytes);
     } else {
-      ctrl.enqueue(!stream.readableObjectMode && Buffer.isBuffer(chunk) ? new Uint8Array(chunk) : chunk);
+      ctrl.enqueue(!objectMode && Buffer.isBuffer(chunk) ? new Uint8Array(chunk) : chunk);
     }
     if (ctrl.desiredSize !== null && ctrl.desiredSize <= 0) stream.pause();
   };
@@ -141,12 +153,16 @@ export function toReadable(
     destroyer(stream, reason);
   };
 
+  if (!readable) {
+    return isBytes ? new ReadableStream({type: "bytes", start: attach, cancel}) :
+      new ReadableStream<unknown>({start: attach, cancel});
+  }
   const highWaterMark = stream.readableHighWaterMark;
   if (isBytes) {
     return new ReadableStream({type: "bytes", start: attach, pull, cancel}, {highWaterMark});
   }
-  const strategy = options?.strategy ?? (stream.readableObjectMode
-    ? {highWaterMark} : {highWaterMark, size: (chunk: unknown) => (chunk as ArrayBufferView).byteLength});
-  if (typeof strategy !== "object" || Array.isArray(strategy)) invalidStreamArgument("strategy", strategy);
-  return new ReadableStream<unknown>({start: attach, pull, cancel}, strategy);
+  const strategy = options?.strategy;
+  const queue = strategy != null ? normalizeStrategy(strategy) : objectMode
+    ? {highWaterMark} : {highWaterMark, size: (chunk: unknown) => (chunk as ArrayBufferView).byteLength};
+  return new ReadableStream<unknown>({start: attach, pull, cancel}, queue);
 }
