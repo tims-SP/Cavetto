@@ -244,9 +244,9 @@ function makeRequire(parent:Module,file:string) {
 import {posix} from "node:path";
 export {SourceMap} from "./source-map.ts";
 import {call as callCompileCacheHost} from "./compile-cache-host.ts";
-export const constants = Object.assign(Object.create(null), {
-  compileCacheStatus:Object.assign(Object.create(null), {FAILED:0, ENABLED:1, ALREADY_ENABLED:2, DISABLED:3}),
-});
+export const constants = Object.freeze(Object.assign(Object.create(null), {
+  compileCacheStatus:Object.freeze(Object.assign(Object.create(null), {FAILED:0, ENABLED:1, ALREADY_ENABLED:2, DISABLED:3})),
+}));
 
 // Compile cache state is realm-local. The native bridge owns the on-disk
 // cache; this module validates options and forwards the virtual directory.
@@ -270,30 +270,44 @@ function compileCacheDirectoryValue(value: unknown): string {
   return value;
 }
 
-function compileCacheOptions(options: unknown): string | undefined {
-  if (options === undefined) return undefined;
-  if (typeof options === "string") return options;
-  if (typeof options !== "object" || options === null) {
-    throw Object.assign(new TypeError("cacheDir should be a string"), {code: "ERR_INVALID_ARG_TYPE"});
+let compileCacheTmpdir: string | undefined;
+
+function defaultCompileCacheDirectory(): string {
+  if (compileCacheTmpdir === undefined) {
+    const os = process.getBuiltinModule("os") as {tmpdir?: () => string} | undefined;
+    compileCacheTmpdir = os?.tmpdir?.() ?? "/tmp";
   }
-  const record = options as {directory?: unknown};
-  return record.directory === undefined ? undefined : compileCacheDirectoryValue(record.directory);
+  return posix.join(compileCacheTmpdir, "node-compile-cache");
+}
+
+function compileCacheOptions(options: unknown): {directory: string; portable: unknown} {
+  let directory: unknown;
+  let portable: unknown;
+  if (typeof options === "string") {
+    directory = options;
+  } else if (options !== undefined) {
+    if (typeof options !== "object" || options === null) {
+      throw Object.assign(new TypeError("cacheDir should be a string"), {code: "ERR_INVALID_ARG_TYPE"});
+    }
+    const record = options as {directory?: unknown; portable?: unknown};
+    directory = record.directory;
+    portable = record.portable;
+  }
+  if (directory === undefined) {
+    directory = process.env.NODE_COMPILE_CACHE || defaultCompileCacheDirectory();
+  }
+  if (portable === undefined) portable = process.env.NODE_COMPILE_CACHE_PORTABLE === "1";
+  return {directory: compileCacheDirectoryValue(directory), portable};
 }
 
 export function enableCompileCache(options?: unknown): CompileCacheResult {
+  const {directory: requested} = compileCacheOptions(options);
   if (compileCacheDir !== undefined) {
     return {status: COMPILE_CACHE_STATUS.ALREADY_ENABLED, directory: compileCacheDir};
   }
   if (compileCacheDisabled()) {
     return {status: COMPILE_CACHE_STATUS.DISABLED, message: "Disabled by NODE_DISABLE_COMPILE_CACHE"};
   }
-  const directory = compileCacheOptions(options);
-  let requested = directory;
-  if (requested === undefined || requested.length === 0) {
-    const env = process.env.NODE_COMPILE_CACHE;
-    if (typeof env === "string" && env.length > 0) requested = env;
-  }
-  if (requested === undefined || requested.length === 0) requested = "/tmp/node-compile-cache";
   const resolvedBase = posix.resolve(process.cwd(), requested);
   const versioned = posix.join(resolvedBase, "v24.24.0-" + process.arch + "-spidermonkey");
   try {
