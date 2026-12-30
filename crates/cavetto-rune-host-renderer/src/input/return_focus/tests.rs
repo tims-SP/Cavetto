@@ -467,6 +467,37 @@ fn picker_case() -> Case {
 }
 
 #[test]
+fn a_publication_between_refresh_and_focus_invalidates_both_directions() {
+    for entering in [true, false] {
+        let mut c = picker_case();
+        c.key(Key::Enter);
+        c.event(BUTTON, "click");
+        if !entering {
+            c.mount(true, false, 1);
+            c.key(Key::Escape);
+            c.event(PICKER, "dismiss");
+        }
+        let view = &mut c.rt.state;
+        let revision = view.scene.revision() + 1;
+        let destination = if entering {
+            (&c.away, 3)
+        } else {
+            (&c.origin, 2)
+        };
+        view.shared.0.lock().scene = c
+            .shell
+            .mount_surfaces(&[("main", destination.0, destination.1)], revision)
+            .unwrap();
+        assert!(view.refresh(false));
+        view.inputs.focused = None;
+        // The destination disappeared after the view took its snapshot.
+        view.shared.0.lock().scene = c.shell.mount_surfaces(&[], revision + 1).unwrap();
+        assert_eq!(super::returning_button(view), None);
+        assert!(view.inputs.returning.origins.is_empty());
+    }
+}
+
+#[test]
 fn keyboard_picker_skips_shell_and_cancel_returns_to_the_trigger() {
     let mut c = picker_case();
     c.key(Key::Enter);

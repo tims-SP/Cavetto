@@ -264,7 +264,12 @@ pub(crate) fn returning_button(view: &mut RuneView) -> Option<u64> {
             return None;
         }
         if origin.away.is_some() {
-            if !origin.requested || view.inputs.focused.is_some() {
+            // The owner may have published again since refresh released
+            // the host lock. Do not enqueue focus for a superseded return.
+            if !origin.requested
+                || view.inputs.focused.is_some()
+                || !super::overlay::current_dismissal(view, id)
+            {
                 return None;
             }
             view.inputs.returning.origins = origins;
@@ -303,6 +308,9 @@ pub(crate) fn returning_button(view: &mut RuneView) -> Option<u64> {
             && category(next) == NodeCategory::Column
             && !view.scene.has_listener(next.id, "click")
         {
+            if !super::overlay::current_dismissal(view, next.id) {
+                return None;
+            }
             entry = Some(next.id);
         }
     }
