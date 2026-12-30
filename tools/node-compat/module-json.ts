@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 // Resolve only application files and functions already compiled into this bundle.
 import {mainEntry} from "./module-main.ts";
-import {packageSelf} from "./package-json.ts";
+import {packageImports, packageSelf} from "./package-json.ts";
 import {commonJSConditions, invalidTarget, packageTarget} from "./module-exports.ts";
 import {Buffer} from "node:buffer";
 import {posix} from "node:path";
@@ -62,11 +62,13 @@ function resolvePath(fs:FS, path:string):string|undefined {
   if(found)return found;
   if(isDirectory(fs,path))return packageEntry(fs,path);
 }
-// Only bare package requests go through exports. Once a map is found,
-// never fall through to main, extension probing or a parent package.
-function exportFile(fs: FS, manifest: string, map: unknown, subpath: string, conditions: readonly string[]) {
+// Both package maps terminate at an exact private JSON file. No extension
+// probing, main entry, native addon or second package search is permitted.
+function mappedFile(
+  fs: FS, manifest: string, map: unknown, subpath: string, conditions: readonly string[], importer?: string,
+) {
   const dir = posix.dirname(manifest);
-  const target = packageTarget(map, subpath, manifest, conditions);
+  const target = packageTarget(map, subpath, manifest, conditions, importer);
   const path = posix.join(dir, target);
   if (!path.endsWith(".json") || !isFile(fs, path)) {
     throw Object.assign(new Error("Cannot find module '" + path + "'"), {code: "MODULE_NOT_FOUND", path: dir});
@@ -75,7 +77,7 @@ function exportFile(fs: FS, manifest: string, map: unknown, subpath: string, con
   const relative = posix.relative(fs.realpathSync(dir), file);
   if (!relative || !relative.endsWith(".json") || posix.isAbsolute(relative) ||
       relative.split("/").some(part => part === ".." || part.toLowerCase() === "node_modules")) {
-    invalidTarget(manifest, subpath, target);
+    invalidTarget(manifest, subpath, target, importer);
   }
   return file;
 }
@@ -85,13 +87,18 @@ export function findModuleFile(
 ) {
   const fs=process.getBuiltinModule("fs");
   if(!fs || id.startsWith("node:"))return;
+  if (id.startsWith("#")) {
+    if (!parentFile) return;
+    const scope = packageImports(fs, parentFile, id);
+    return scope && mappedFile(fs, scope.manifest, scope.map, id, conditions, parentFile);
+  }
   const parts = id.split("/");
   const name = parts.splice(0, id.startsWith("@") ? 2 : 1);
   const bare = name.every(part => part && part !== "." && part !== "..");
   const subpath = parts.length ? "./" + parts.join("/") : ".";
   if (bare && parentFile) {
     const self = packageSelf(fs, parentFile, name.join("/"));
-    if (self) return exportFile(fs, self.manifest, self.map, subpath, conditions);
+    if (self) return mappedFile(fs, self.manifest, self.map, subpath, conditions);
   }
   const bases=posix.isAbsolute(id)?["/"]:roots;
   for(const base of bases){
@@ -101,7 +108,7 @@ export function findModuleFile(
       if (isFile(fs, manifest)) {
         const data = readManifest(fs, manifest);
         if (Object.hasOwn(data, "exports") && data.exports != null) {
-          return exportFile(fs, manifest, data.exports, subpath, conditions);
+          return mappedFile(fs, manifest, data.exports, subpath, conditions);
         }
       }
     }

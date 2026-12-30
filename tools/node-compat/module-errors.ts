@@ -2,7 +2,8 @@
 import {received} from "./argument-errors.ts";
 
 export function moduleError(code:string, message:string) {
-  const Kind = code === "ERR_MODULE_NOT_FOUND" || code === "ERR_INVALID_PACKAGE_CONFIG" ? Error : TypeError;
+  const Kind = code === "ERR_MODULE_NOT_FOUND" || code === "ERR_INVALID_PACKAGE_CONFIG" ||
+    code === "ERR_INVALID_PACKAGE_TARGET" ? Error : TypeError;
   const error = Object.assign(new Kind(message), {code});
   Object.defineProperty(error, "toString", {configurable:true, writable:true,
     value() {return this.name+" ["+this.code+"]: "+this.message;}});

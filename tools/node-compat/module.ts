@@ -64,7 +64,16 @@ const cache:Record<string,Module> = Object.create(null);
 // module cache remains authoritative when a caller explicitly deletes a key.
 const aliases=new Map<string,string>();
 
-function resolveRequest(id:string,file:string,onlyResolve:boolean,options?:unknown,isMain=false) {
+// The synthetic fallback filename used for ordinary lookup does not
+// grant an unbound Module access to an enclosing package's imports.
+function importParent(parent:Module):string|undefined {
+  if(parent.filename)return parent.filename;
+  if(parent.id==="<repl>"){
+    try {return posix.join(process.cwd(),"/");} catch {return undefined;}
+  }
+}
+
+function resolveRequest(id:string,file:string,onlyResolve:boolean,options?:unknown,isMain=false,importer?:string) {
   if(typeof id!=="string")throw invalidType(onlyResolve?"request":"id","string",id);
   if(!onlyResolve && !id)throw Object.assign(new TypeError("The argument 'id' must be a non-empty string. Received ''"),{code:"ERR_INVALID_ARG_VALUE"});
   const roots=options===undefined?undefined:resolvePaths(id,options,file);
@@ -79,7 +88,8 @@ function resolveRequest(id:string,file:string,onlyResolve:boolean,options?:unkno
       url=request.startsWith("node:")?request:"node:"+request;
       if(!onlyResolve && request.startsWith("node:"))format="builtin";
     } else {
-      const target=request && findModuleFile(request,roots??lookupPaths(file,request)??[],active,isMain?undefined:file);
+      const base=request.startsWith("#")?importer:isMain?undefined:file;
+      const target=request && findModuleFile(request,roots??lookupPaths(file,request)??[],active,base);
       if(!target){
         if(!onlyResolve && request.startsWith("node:"))throw Object.assign(new Error("No such built-in module: "+request),{code:"ERR_UNKNOWN_BUILTIN_MODULE"});
         let message="Cannot find module '"+request+"'";
@@ -147,7 +157,10 @@ function requireFrom(parent:Module,file:string,id:string):unknown {
 }
 
 function requireFromImpl(parent:Module,file:string,id:string):unknown {
-  const alias=typeof id==="string"?JSON.stringify([posix.dirname(file),id]):"";
+  // Hooks may turn any request into a package import. Key the shortcut by
+  // the same parent used by fallback(), even for an apparently bare name.
+  const importer=importParent(parent);
+  const alias=typeof id==="string"?JSON.stringify([posix.dirname(file),id,importer]):"";
   const previous=aliases.get(alias);
   if(previous!==undefined){
     const existing=cache[previous];
@@ -157,7 +170,7 @@ function requireFromImpl(parent:Module,file:string,id:string):unknown {
     }
     aliases.delete(alias);
   }
-  const resolution=resolveRequest(id,file,false);
+  const resolution=resolveRequest(id,file,false,undefined,false,importer);
   if(resolution.url.startsWith("node:"))return loadRequest(resolution);
   const filename=resolvedName(id,resolution.url);
   const existing=cache[filename];
@@ -240,7 +253,7 @@ function makeRequire(parent:Module,file:string) {
   const load=(id:string)=>requireFrom(parent,file,id);
   const resolve=(id:string,options?:unknown)=>{
     if(typeof id!=="string")throw invalidType("request","string",id);
-    return resolvedName(id,resolveRequest(id,file,true,options).url);
+    return resolvedName(id,resolveRequest(id,file,true,options,false,importParent(parent)).url);
   };
   return Object.assign(load,{main:process.mainModule,cache,resolve:Object.assign(resolve,{paths:(id:string)=>lookupPaths(file,id)})});
 }

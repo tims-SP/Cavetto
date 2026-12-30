@@ -20,11 +20,28 @@ function nearest(fs:Files, file:string) {
     const text = fs.readFileSync(manifest, "utf8");
     try {
       const data:unknown = JSON.parse(text.replace(/^\uFEFF/, ""));
+      // A manifest without a usable map still ends the package scope.
       if (data && typeof data === "object") return {manifest, data};
+      return;
     } catch {
       throw moduleError("ERR_INVALID_PACKAGE_CONFIG", "Invalid package config "+manifest+".");
     }
   }
+}
+
+// Internal names use the actual caller's nearest package, never lookup
+// roots supplied to require.resolve() or an enclosing dependency's map.
+export function packageImports(fs: Files, file: string, id: string) {
+  if (!path.isAbsolute(file)) return;
+  const scope = nearest(fs, file);
+  if (!scope) return;
+  const data = scope.data as Record<string, unknown>;
+  if (!Object.hasOwn(data, "imports") || data.imports == null) return;
+  if (id === "#" || id.endsWith("/")) {
+    throw moduleError("ERR_INVALID_MODULE_SPECIFIER",
+      'Invalid module "' + id + '" is not a valid internal imports specifier name imported from ' + file);
+  }
+  return {manifest: scope.manifest, map: data.imports};
 }
 
 // A caller can reference its own named package only through the nearest
