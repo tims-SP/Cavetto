@@ -192,6 +192,20 @@ function guard(name: "ReadableStream" | "WritableStream", keys: Method[]): void 
 guard("ReadableStream", ["values", "getReader", "cancel"]);
 guard("WritableStream", ["getWriter", "abort", "close"]);
 
+// pipeTo() uses an internal reader. Its fulfillment confirms source EOF
+// even with preventClose. Rejection may leave both sides open, so forward
+// the original promise and options without inferring a terminal state.
+const pipe = streams.ReadableStream.prototype.pipeTo;
+const {pipeTo} = {
+  pipeTo(this: object, _destination: unknown) {
+    const result: Promise<void> = Reflect.apply(pipe, this, arguments);
+    const source = webControl(this);
+    if (source) void result.then(() => source.complete(), () => {});
+    return result;
+  },
+};
+Object.defineProperty(streams.ReadableStream.prototype, "pipeTo", {value: pipeTo});
+
 const tee = streams.ReadableStream.prototype.tee;
 const readableLocked = Object.getOwnPropertyDescriptor(streams.ReadableStream.prototype, "locked")!.get!;
 const releaseByob = streams.ReadableStreamBYOBReader.prototype.releaseLock;
