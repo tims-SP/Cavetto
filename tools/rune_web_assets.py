@@ -59,7 +59,7 @@ def snippets(root: Path, binding: str = HOST) -> set[Path]:
 # wasm-bindgen also emits modules for Rust features removed by dead-code
 # elimination. These are the exact bytes in the corresponding upstream crates.
 # Unreachable files are never added to the package's import graph.
-RUNE_UNUSED_REVISION = "82b73d2d929fd175a4c2fcefd82e9bb3b5ed3c00"
+RUNE_UNUSED_REVISION = "fbcf2e9d4fd99d3c7bbe2f68c279b703e91f33f1"
 RUNE_UNUSED_MODULES = {
     "rune/src/platform/web/wasm_worker.js": "e90de530d1ee8902ffb21e111e738656a34393132facf12050989f815f653634",
     "rune-image/src/persistent/idb.js": "247d06a676fda685d91497131f9c47d614cd2dbaf8164fbed0c549d6f0bd4bda",
