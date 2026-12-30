@@ -112,7 +112,10 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  function readSyncBytes(fd){
    try{return sync('readFile',fd)}catch(e){return readFailure(e)}
  }
- function readBytes(fd){return call('readFile',fd).catch(readFailure)}
+ function readBytes(fd,signal){
+   return taskAsync('fs.fd.readFile',[id(fd)],undefined,signal?()=>abort(signal):undefined)
+     .catch(error=>readFailure(badFd(error,'readFile')));
+ }
  function fileSize(stats){return (stats[1]&0o170000)===0o100000?stats[8]:0}
  function readBuffer(o){
   const x=o?.buffer;
@@ -160,23 +163,27 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  }
  async function bufferedAsync(p,o,x,flags){
   const own=typeof p!=='number';
-  abort(o?.signal);
+  const signal=o.signal;
+  // A readFile flag can truncate or create a file. Bind the path before
+  // polling user code and recheck cancellation when the open actually starts.
+  const request=own?openRequest(p,flags):undefined;
+  abort(signal);
   let fd;
-  if(own){try{fd=await openA(p,flags)}catch(e){throw readOpenError(e,flags)}}
+  if(own){try{fd=await submitOpen(request,signal)}catch(e){throw readOpenError(e,flags)}}
   else fd=id(p);
   try{
-   abort(o?.signal);
+   if(own)abort(signal);
    if(x===undefined){
-    const data=await readBytes(fd);
-    abort(o?.signal);
+    const data=await readBytes(fd,signal);
+    abort(signal);
     return output(data,o);
    }
    const size=await new Promise((resolve,reject)=>binding.fstat(fd,false,{oncomplete(err,stats){if(err)reject(err);else resolve(fileSize(stats))}}));
-   abort(o?.signal);
+   abort(signal);
    const target=destination(x,size);
-   abort(o?.signal);
-   const data=await readBytes(fd);
-   abort(o?.signal);
+   abort(signal);
+   const data=await readBytes(fd,signal);
+   abort(signal);
    return finishRead(target,data,o);
   }finally{if(own)await releaseTemporary(fd)}
  }
@@ -398,8 +405,8 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  }
  function readAsync(p, o, target, flags) {
   if (isEmpty(p)) return Promise.reject(emptyPathError());
-  if (target !== undefined || flags) return bufferedAsync(p, o, target, flags);
-  return typeof p === 'number' ? readBytes(p).then(v => output(v, o)) : readFile(p, o);
+  if (typeof p === 'number' || target !== undefined || flags) return bufferedAsync(p, o, target, flags);
+  return readFile(p, o);
  }
  fs.readFileSync=(p,input)=>{
    const o=readOptions(input);

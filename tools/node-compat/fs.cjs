@@ -423,7 +423,16 @@ const promises={
  async utimes(p,at,mt){await a('utimes',p,timestamp(at),timestamp(mt))},
  async lutimes(p,at,mt){await a('lutimes',p,timestamp(at),timestamp(mt))},
  async chmod(p,mode){await a('chmod',p,permissions(mode))},
- async readFile(p,o){abort(o?.signal);const v=await a('read',p);abort(o?.signal);return output(v,o)},
+ async readFile(p,o){
+  p=name(p);
+  const signal=o?.signal;
+  abort(signal);
+  let data;
+  try{data=await taskAsync('fs.read',[p],undefined,signal?()=>abort(signal):undefined)}
+  catch(error){throw decorate(error,'read',p)}
+  abort(signal);
+  return output(data,o);
+ },
  async writeFile(p,d,o){
   p=name(p);
   const request=[p,o?.flag??'w',creationMode(o?.mode,0o666)];
