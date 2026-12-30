@@ -1,16 +1,22 @@
 """Run with Python and Playwright. Both origins are disposable loopback servers."""
 from contextlib import contextmanager
+from functools import cache
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import shutil
+import sys
 from threading import Event, Thread
 import unittest
 
 from playwright.sync_api import sync_playwright
 
 MODULE = Path(__file__).resolve().parents[1] / "article-webdav.js"
+sys.path.insert(0, str(MODULE.parents[3] / "tools"))
+import package_web
+
+webdav_module = cache(package_web.article_webdav_module)
 DATA = "Autumn\n\nLeaves in the river. 秋\n".encode()
 DIGEST = sha256(DATA).hexdigest()
 NAME = "article-" + DIGEST[:16] + ".txt"
@@ -69,7 +75,9 @@ class Server(BaseHTTPRequestHandler):
                 policy = next(line for line in lines if b"Content-Security-Policy" in line)
             controls = b'<button id="create">Save</button><button id="verify">Verify</button>'
             return self.reply(200, policy + controls, "text/html")
-        if self.path in ("/article-webdav.js", "/files-webdav.js", "/save-location.js"):
+        if self.path == "/article-webdav.js":
+            return self.reply(200, webdav_module(), "text/javascript")
+        if self.path in ("/files-webdav.js", "/save-location.js"):
             return self.reply(200, (MODULE.parent / self.path[1:]).read_bytes(), "text/javascript")
         if self.path == "/favicon.ico":
             return self.reply(204)

@@ -1,6 +1,8 @@
 // @ts-check
 // FTR-ECO-003 and CTR-NETWORK-GATEWAY. Trusted Files host only.
 // Never give an application the directory, the authorization callback or this handle.
+import { filesWebDAVPlan, MAX_ARTICLE_BYTES, webDAVResponse } from "../../../apps/foundation/files-webdav.ts";
+export { canVerifyWebDAV, webDAVJournal } from "../../../apps/foundation/files-webdav.ts";
 
 /** @param {string} input @param {boolean} developmentLoopback */
 function collection(input, developmentLoopback) {
@@ -36,8 +38,6 @@ function collection(input, developmentLoopback) {
 
 const denied = Object.freeze({status:"denied"});
 const unknown = Object.freeze({status:"unknown"});
-const maxBytes = 256 * 1024;
-const requestTimeoutMs = 30_000;
 
 /** @param {ArrayBuffer} buffer */
 async function digest(buffer) {
@@ -68,11 +68,9 @@ function articleAccess({directory, name, sha256, bytes}, host, data) {
   }
   if (!AbortSignal.any || !AbortSignal.timeout) throw new TypeError("WebDAV cancellation unavailable");
   const base = collection(directory, developmentLoopback);
-  if (typeof sha256 !== "string" || !/^[a-f0-9]{64}$/.test(sha256) ||
-      name !== "article-" + sha256.slice(0, 16) + ".txt" ||
-      !Number.isSafeInteger(bytes) || bytes < 1 || bytes > maxBytes) {
-    throw new TypeError("Invalid article version");
-  }
+  const first = data ? "create" : "verify";
+  const initial = filesWebDAVPlan({sha256, bytes, purpose:first});
+  if (!initial || initial.name !== name) throw new TypeError("Invalid article version");
   const url = new URL(name, base);
   const target = url.href;
   const receipt = {file:name, bytes, sha256};
@@ -80,8 +78,9 @@ function articleAccess({directory, name, sha256, bytes}, host, data) {
   /** @param {Scope["purpose"]} purpose */
   function request(purpose) {
     if (!data && (purpose !== "verify" || url.origin !== location.origin)) return null;
-    const write = purpose === "create";
-    const method = write ? "PUT" : "GET";
+    const plan = purpose === first ? initial : filesWebDAVPlan({sha256, bytes, purpose});
+    if (!plan || plan.name !== name || (purpose === "create") !== (plan.method === "PUT")) return null;
+    const {method, timeoutMs} = plan;
     const scope = Object.freeze({directory:base, target, method, purpose, name, sha256, bytes});
     try {
       if (signal.aborted || authorize(scope) !== true || signal.aborted) return null;
@@ -89,15 +88,16 @@ function articleAccess({directory, name, sha256, bytes}, host, data) {
       return null;
     }
     // The deadline also covers consuming the body and verifying its digest.
-    const deadline = performance.now() + requestTimeoutMs;
-    const lifetime = AbortSignal.any([signal, AbortSignal.timeout(requestTimeoutMs)]);
+    const deadline = performance.now() + timeoutMs;
+    const lifetime = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
     const response = fetch(target, {
       method, credentials:"omit", redirect:"error", mode:data ? "cors" : "same-origin", cache:"no-store",
       referrerPolicy:"no-referrer", signal:lifetime,
-      ...(write ? {headers:{"If-None-Match":"*", "Content-Type":"text/plain;charset=UTF-8"}, body:data} : {}),
+      ...(plan.method === "PUT" && data
+        ? {headers:{"If-None-Match":plan.ifNoneMatch, "Content-Type":plan.contentType}, body:data} : {}),
     });
     // A busy event loop can deliver the timeout after the result microtask.
-    return {response, expired:() => lifetime.aborted || performance.now() >= deadline};
+    return {response, plan, expired:() => lifetime.aborted || performance.now() >= deadline};
   }
 
   // Compare against the snapshot if available, otherwise hash the bounded body.
@@ -109,7 +109,7 @@ function articleAccess({directory, name, sha256, bytes}, host, data) {
       const pending = request(purpose);
       if (!pending) return purpose === "verify" ? denied : unknown;
       const response = await pending.response;
-      if (pending.expired() || response.status !== 200 || !response.body) {
+      if (pending.expired() || webDAVResponse(pending.plan, response.status) !== "compare" || !response.body) {
         response.body?.cancel().catch(() => {});
         return unknown;
       }
@@ -152,7 +152,7 @@ function articleAccess({directory, name, sha256, bytes}, host, data) {
  * @param {Host} host
  */
 export async function prepareArticleWebDAV({directory, name, sha256, bytes}, host) {
-  if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length > maxBytes) {
+  if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length > MAX_ARTICLE_BYTES) {
     throw new TypeError("Invalid article version");
   }
   const data = new Uint8Array(bytes);
@@ -170,9 +170,10 @@ export async function prepareArticleWebDAV({directory, name, sha256, bytes}, hos
         const response = await pending.response;
         response.body?.cancel().catch(() => {});
         if (pending.expired()) return unknown;
-        if (response.status === 409 || response.status === 412) return {status:"conflict", file:name};
-        if (response.status === 201) return check("readback");
-        if ([400, 401, 403, 404, 405, 413, 415, 422].includes(response.status)) return {status:"failed"};
+        const step = webDAVResponse(pending.plan, response.status);
+        if (step === "conflict") return {status:"conflict", file:name};
+        if (step === "readback") return check("readback");
+        if (step === "failed") return {status:"failed"};
       } catch {
         // The server may have committed before a timeout, disconnect or abort.
       }

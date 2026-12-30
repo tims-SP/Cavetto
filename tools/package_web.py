@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 APPS = ("shell", "shell-deck", "feed-reader", "staging-board", "file-manager",
         "home", "images", "books", "video")
 WEB = ROOT / "platforms/web"
-SITE = ("index.html", "site.css", "start.js", "application.js", "save-location.js", "article-webdav.js", "files-webdav.js", "package-review.js", "verify-app.js", "trial-view.js", "app-storage.js", "reader.js", "_headers", "app.webmanifest")
+SITE = ("index.html", "site.css", "start.js", "application.js", "save-location.js", "files-webdav.js", "package-review.js", "verify-app.js", "trial-view.js", "app-storage.js", "reader.js", "_headers", "app.webmanifest")
 MODULES = ("board-item-intake", "builtin-access", "foundation", "local-file", "spidermonkey", "spidermonkey-worker", "wasi",
            "video", "video-static", "video-worker")
 
@@ -173,6 +173,7 @@ def stage(pkg: Path, site: Path, *, webdav: bool = False) -> None:
     for module in MODULES:
         name = f"cavetto-{module}.js"
         (site / name).write_bytes(read_asset(WEB / name))
+    (site / "article-webdav.js").write_bytes(article_webdav_module())
     (site / "cavetto-image-sharing.js").write_bytes(bundle_module(WEB / "cavetto-image-sharing.ts"))
     icon = ROOT / "assets/brand/cavetto/app-icons/cavetto-app-icon-dark-1024.svg"
     (site / "cavetto.svg").write_bytes(read_asset(icon))
@@ -199,6 +200,12 @@ def bundle_module(source: Path) -> bytes:
     if not bundled:
         raise ValueError(f"Missing generated Web module: {source.name}")
     return bundled
+
+
+def article_webdav_module() -> bytes:
+    """Bundle the Files policy into the trusted browser adapter before offline hashing."""
+    read_asset(ROOT / "apps/foundation/files-webdav.ts")
+    return bundle_module(WEB / "site/article-webdav.js")
 
 
 def bundle_workers(site: Path) -> None:

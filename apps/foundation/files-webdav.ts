@@ -48,3 +48,40 @@ export function filesWebDAVPlan(request: unknown): ArticlePlan | null {
       return null;
   }
 }
+
+type ResponseStep = "readback" | "compare" | "conflict" | "failed" | "unknown";
+
+/** An HTTP status can require evidence, but never proves a save by itself. */
+export function webDAVResponse(plan: ArticlePlan, status: number): ResponseStep {
+  if (plan.method === "GET") return status === plan.successStatus ? "compare" : "unknown";
+  if (status === plan.successStatus) return "readback";
+  if (plan.conflictStatuses.some(code => code === status)) return "conflict";
+  // On a disconnect, an ambiguous server reply or a timeout the write may
+  // already have committed. Never schedule a second PUT.
+  return [400, 401, 403, 404, 405, 413, 415, 422].includes(status) ? "failed" : "unknown";
+}
+
+type CheckableStatus = null | "unknown" | "recovered" | "saved";
+interface JournalVersion extends ArticleVersion {
+  readonly status: CheckableStatus | "conflict" | "failed" | "cancelled";
+}
+
+/** A check requires fresh approval. This is never an automatic retry. */
+export function canVerifyWebDAV(status: unknown): status is CheckableStatus {
+  return status === null || status === "unknown" || status === "recovered" || status === "saved";
+}
+
+/** Decode a Files journal entry without admitting paths, grants or a body. */
+export function webDAVJournal(record: unknown): JournalVersion | null {
+  if (!articleVersion(record) || Object.keys(record).length !== 4 ||
+      !Object.hasOwn(record, "webdav") || !("webdav" in record) || record.webdav !== 1 ||
+      !Object.hasOwn(record, "result") || !("result" in record)) return null;
+  const {sha256, bytes, result} = record;
+  if (result === null) return {sha256, bytes, status:null};
+  if (typeof result !== "object" || Array.isArray(result) ||
+      Object.keys(result).length !== 1 || !Object.hasOwn(result, "status") || !("status" in result)) return null;
+  const {status} = result;
+  if (status === null || (!canVerifyWebDAV(status) && status !== "conflict" &&
+      status !== "failed" && status !== "cancelled")) return null;
+  return {sha256, bytes, status};
+}

@@ -3,7 +3,7 @@
 // The deployment fixes one collection on this origin. Only the trusted page
 // owns its URL, permission lifetime and the per-request network authority.
 import { mountSaveLocation } from "./save-location.js";
-import { prepareArticleWebDAV, verifyArticleWebDAV } from "./article-webdav.js";
+import { canVerifyWebDAV, prepareArticleWebDAV, verifyArticleWebDAV, webDAVJournal } from "./article-webdav.js";
 
 /**
  * @typedef {{bytes:number, sha256:string, status:string | null}} Version
@@ -13,30 +13,6 @@ import { prepareArticleWebDAV, verifyArticleWebDAV } from "./article-webdav.js";
  * @typedef {{url:string, signal:AbortSignal}} Grant
  * @typedef {() => boolean} Gesture
  */
-
-/** @param {unknown} record */
-function previousStatus(record) {
-  if (!record || typeof record !== "object" || !("result" in record)) return;
-  const result = record.result;
-  if (result === null) return null;
-  if (typeof result === "object" && result && Object.keys(result).join() === "status" &&
-      "status" in result && typeof result.status === "string") return result.status;
-}
-
-const terminal = new Set(["conflict", "failed", "cancelled"]);
-const recheckable = new Set([null, "unknown", "recovered", "saved"]);
-
-/** @param {unknown} record @returns {Version | null} */
-function journalVersion(record) {
-  const status = previousStatus(record);
-  if (!record || typeof record !== "object" || !("webdav" in record) || record.webdav !== 1 ||
-      Object.keys(record).sort().join() !== "bytes,result,sha256,webdav" ||
-      !("sha256" in record) || typeof record.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(record.sha256) ||
-      !("bytes" in record) || typeof record.bytes !== "number" || !Number.isSafeInteger(record.bytes) ||
-      record.bytes < 1 || record.bytes > 262144 ||
-      status === undefined || (!recheckable.has(status) && !(status && terminal.has(status)))) return null;
-  return {sha256:record.sha256, bytes:record.bytes, status};
-}
 
 /** @param {() => void} changed */
 export function filesWebDAV(changed) {
@@ -68,8 +44,8 @@ export function filesWebDAV(changed) {
   function restore(record) {
     // Retire verification of the old journal, not a new save's chooser.
     if (pending && offer?.candidate === pending) offer = null;
-    const version = journalVersion(record);
-    if (version?.status && terminal.has(version.status)) {
+    const version = webDAVJournal(record);
+    if (version && !canVerifyWebDAV(version.status)) {
       pending = null;
       return {status:version.status};
     }
@@ -173,8 +149,8 @@ export function filesWebDAV(changed) {
     dispose() { ui.dispose(); slot.remove(); },
     /** @param {unknown} record @param {Version} version */
     matches(record, version) {
-      const current = journalVersion(record);
-      return current && recheckable.has(current.status) && current.status === version.status &&
+      const current = webDAVJournal(record);
+      return current && canVerifyWebDAV(current.status) && current.status === version.status &&
         current.sha256 === version.sha256 && current.bytes === version.bytes;
     },
   };
