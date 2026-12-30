@@ -1,6 +1,7 @@
 // Spec: docs/specs/node-compat.md
 // Resolve only application files and functions already compiled into this bundle.
 import {mainEntry} from "./module-main.ts";
+import {commonJSConditions, invalidTarget, packageTarget} from "./module-exports.ts";
 import {Buffer} from "node:buffer";
 import {posix} from "node:path";
 import {fileURLToPath} from "./url-helpers.ts";
@@ -60,61 +61,24 @@ function resolvePath(fs:FS, path:string):string|undefined {
   if(found)return found;
   if(isDirectory(fs,path))return packageEntry(fs,path);
 }
-// Match the CommonJS conditions from module.ts in declaration order.
-// A null target explicitly blocks later matching conditions.
-function selectTarget(value: unknown, manifest: string): string | null | undefined {
-  if (typeof value === "string" || value === null || value === undefined) return value;
-  if (typeof value !== "object" || Array.isArray(value)) {
-    throw Object.assign(new Error("Invalid exports target in " + manifest), {code: "ERR_INVALID_PACKAGE_TARGET"});
-  }
-  const entries = Object.entries(value);
-  if (entries.some(([key]) => /^(0|[1-9]\d*)$/.test(key))) invalidPackage(manifest);
-  for (const [key, target] of entries) {
-    if (["node", "require", "node-addons", "module-sync", "default"].includes(key)) {
-      const match = selectTarget(target, manifest);
-      if (match !== undefined) return match;
-    }
-  }
-}
-
 // Only bare package requests go through exports. Once a map is found,
 // never fall through to main, extension probing or a parent package.
-function packageExport(fs: FS, dir: string, subpath: string): string | undefined {
+function packageExport(fs: FS, dir: string, subpath: string, conditions: readonly string[]): string | undefined {
   const manifest = posix.join(dir, "package.json");
   if (!isFile(fs, manifest)) return;
   const data = readManifest(fs, manifest);
   if (!Object.hasOwn(data, "exports") || data.exports == null) return;
-  const map = data.exports;
-  let selected: unknown = subpath === "." ? map : undefined;
-  if (typeof map === "object" && !Array.isArray(map)) {
-    const keys = Object.keys(map);
-    if (keys.some(key => key.startsWith("."))) {
-      if (keys.some(key => !key.startsWith("."))) invalidPackage(manifest);
-      selected = Object.getOwnPropertyDescriptor(map, subpath)?.value;
-    }
-  }
-  const target = selectTarget(selected, manifest);
-  if (target == null) {
-    throw Object.assign(new Error("Package subpath '" + subpath + "' is not defined by \"exports\" in " + manifest),
-      {code: "ERR_PACKAGE_PATH_NOT_EXPORTED"});
-  }
-  function invalidTarget(): never {
-    throw Object.assign(new Error("Invalid exports target in " + manifest), {code: "ERR_INVALID_PACKAGE_TARGET"});
-  }
-  // Resolve an exact JSON file, never a URL, a native addon or source code.
-  if (!target.startsWith("./") || /[\\%?#*\0]/.test(target) ||
-      target.slice(2).split("/").some(part => !part || part === "." || part === ".." ||
-        part.toLowerCase() === "node_modules")) invalidTarget();
+  const target = packageTarget(data.exports, subpath, manifest, conditions);
   const path = posix.join(dir, target);
   if (!path.endsWith(".json") || !isFile(fs, path)) {
-    throw Object.assign(new Error("Cannot find module '" + path + "'"), {code: "MODULE_NOT_FOUND"});
+    throw Object.assign(new Error("Cannot find module '" + path + "'"), {code: "MODULE_NOT_FOUND", path: dir});
   }
   const file = fs.realpathSync(path);
-  if (!file.startsWith(fs.realpathSync(dir) + "/") || !file.endsWith(".json")) invalidTarget();
+  if (!file.startsWith(fs.realpathSync(dir) + "/") || !file.endsWith(".json")) invalidTarget(manifest, subpath, target);
   return file;
 }
 
-export function findModuleFile(id:string, roots:string[]) {
+export function findModuleFile(id:string, roots:string[], conditions:readonly string[]=commonJSConditions) {
   const fs=process.getBuiltinModule("fs");
   if(!fs || id.startsWith("node:"))return;
   const parts = id.split("/");
@@ -124,7 +88,7 @@ export function findModuleFile(id:string, roots:string[]) {
   for(const base of bases){
     if (bare) {
       const dir = posix.resolve(base, ...name);
-      const found = packageExport(fs, dir, parts.length ? "./" + parts.join("/") : ".");
+      const found = packageExport(fs, dir, parts.length ? "./" + parts.join("/") : ".", conditions);
       if (found) return found;
     }
     const path=posix.resolve(base,id);

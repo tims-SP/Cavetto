@@ -2,6 +2,7 @@
 // JavaScript is bundled ahead of time. Synchronous hooks can redirect a
 // request to a registered builtin or supply JSON data.
 import {mainEntry} from "./module-main.ts";
+import {commonJSConditions as conditions} from "./module-exports.ts";
 import {findModuleFile,parseJSON,readJSON} from "./module-json.ts";
 import {hasHooks,resolveHooks,loadHooks,type ResolveResult,type LoadResult} from "./module-hooks.ts";
 export {registerHooks} from "./module-hooks.ts";
@@ -62,20 +63,23 @@ const cache:Record<string,Module> = Object.create(null);
 // Repeated requires from the same directory can reuse a resolved file. The
 // module cache remains authoritative when a caller explicitly deletes a key.
 const aliases=new Map<string,string>();
-const conditions=Object.freeze(["require","node","node-addons","module-sync"]);
 
 function resolveRequest(id:string,file:string,onlyResolve:boolean,options?:unknown,isMain=false) {
   if(typeof id!=="string")throw invalidType(onlyResolve?"request":"id","string",id);
   if(!onlyResolve && !id)throw Object.assign(new TypeError("The argument 'id' must be a non-empty string. Received ''"),{code:"ERR_INVALID_ARG_VALUE"});
   const roots=options===undefined?undefined:resolvePaths(id,options,file);
-  function fallback(request:string):ResolveResult {
+  function fallback(request:string,context?:{conditions?:readonly string[]}):ResolveResult {
     if(typeof request!=="string")throw invalidType("path","string",request);
+    const active=context?.conditions===undefined?conditions:context.conditions;
+    if(!Array.isArray(active)){
+      throw Object.assign(new TypeError("The property 'context.conditions' expected an array. Received "+inspect(active)),{code:"ERR_INVALID_ARG_VALUE"});
+    }
     let url:string,format:string|undefined;
     if(isBuiltin(request)){
       url=request.startsWith("node:")?request:"node:"+request;
       if(!onlyResolve && request.startsWith("node:"))format="builtin";
     } else {
-      const target=request && findModuleFile(request,roots??lookupPaths(file,request)??[]);
+      const target=request && findModuleFile(request,roots??lookupPaths(file,request)??[],active);
       if(!target){
         if(!onlyResolve && request.startsWith("node:"))throw Object.assign(new Error("No such built-in module: "+request),{code:"ERR_UNKNOWN_BUILTIN_MODULE"});
         let message="Cannot find module '"+request+"'";
