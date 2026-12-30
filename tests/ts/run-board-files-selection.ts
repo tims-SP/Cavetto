@@ -180,6 +180,48 @@ const board = app("staging-board");
   assert.match(board.text(board.node("board-file-remove-status")[0]), /original file is unchanged/);
   assert.equal(board.visible("board-file-shares"), false);
 }
+// An image and a history item may have the same ID in distinct receiver stores.
+assert.deepEqual(board.message("board_item_protocol"), {version:1, remove:true});
+for (const kind of ["image-item", "history-text"] as const) {
+  const id = "00000000-0000-4000-8000-000000000001";
+  const ref = {kind, id};
+  const lists = {items:[], boardImages:[id], boardHistory:[id]};
+  const opened = {...lists, boardSnapshot:kind === "image-item" ?
+    {kind, snapshotId:id, bytes:68,
+      preview:"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="} :
+    {kind, snapshotId:id, text:"One note", source:{sourceId:"history", itemId:id, objectVersion:"1",
+      ownerId:"Receiver", state:"saved", capturedAt:1}}};
+  await board.load(lists);
+  await board.click("board-snapshot-" + kind + "-" + id, {action:"board_open_snapshot", ...ref});
+  await board.load(opened);
+  assert.equal(board.visible("board-item-remove"), false);
+  await board.click("board-close-snapshot", {action:"board_close_snapshot"});
+  const ready = {...opened, boardItemEpoch:"open"};
+  const approval = {...ready, boardItemRemoval:{...ref,token:"once"}};
+  const start = {action:"review_board_item_removal", ...ref, epoch:"open"};
+  await board.load(ready);
+  await board.click("board-item-remove", start);
+  await board.load({...approval, boardItemRemoval:{id, token:"once",
+    kind:kind === "image-item" ? "history-text" : "image-item"}});
+  assert.equal(board.visible("board-item-remove-confirm"), false);
+  await board.load(approval);
+  const close = board.node("board-close-snapshot")[0];
+  const held = board.node("board-item-remove-confirm")[0];
+  board.queue({...approval, boardItemEpoch:"reopened"});
+  await board.click("board-item-remove-confirm", null, held);
+  await board.click("board-close-snapshot", null, close);
+  await board.load(ready);
+  await board.click("board-item-remove", start);
+  await board.load(approval);
+  await board.click("board-item-remove-cancel", {action:"cancel_board_item_removal", ...ref, token:"once"});
+  await board.load(ready);
+  await board.click("board-item-remove", start);
+  await board.load(approval);
+  await board.click("board-item-remove-confirm", {action:"confirm_board_item_removal", ...ref, token:"once"});
+  await board.load({...lists, boardItemRemovalStatus:"removed"});
+  assert.match(board.text(board.node("board-item-remove-status")[0]), /source is unchanged/);
+  assert.equal(board.visible("board-close-snapshot"), false);
+}
 await board.load({items: entries});
 const oldTitle = board.node("board-title")[0];
 assert.equal(board.node("board-title")[1].attrs.get("selectable"), true);

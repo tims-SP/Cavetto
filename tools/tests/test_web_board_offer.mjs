@@ -245,6 +245,65 @@ for (const app of ["reader", "board"]) {
   assert.equal(builtinAccess.allowed("save"), false);
 }
 
+// Only the live Board can confirm an opened image or history copy. Neither
+// the file handle nor the receipt's private digest is sent to the app.
+{
+  const actor = {signal:new AbortController().signal, fitsMailbox:() => true};
+  const recipient = {image:{instance:actor}, remove:true};
+  const id = crypto.randomUUID();
+  const records = new Map(["image-item","history-text"].map(kind => [kind, [id]]));
+  let writes = 0;
+  const host = {
+    crypto, AbortController, AbortSignal, document:{visibilityState:"visible"}, closed:false,
+    vms:[,,actor], stopped:() => false, boardRecipient:recipient, section:"home", active:2,
+    stateMessage:value => ({value}), openBoardSnapshot:undefined, boardItemError:undefined,
+    boardItemRemovalStatus:undefined, library:{boardItems:{
+      list:async kind => records.get(kind),
+      async remove(pin, live) {
+        assert.ok(live());
+        assert.equal(pin.sha256, "private");
+        writes++;
+        records.set(pin.kind, []);
+        return true;
+      },
+    }},
+  };
+  vm.runInNewContext('"use strict";\n' +
+    functions("function liveBoardRecipient()", "function imagesVisible(") +
+    functions("async function boardItemRemoval(", "function liveFilesBoard("), host);
+  for (const kind of records.keys()) {
+    const selected = host.openBoardSnapshot = {
+      recipient, value:{kind, snapshotId:id}, pin:{kind,id,sha256:"private"}, epoch:crypto.randomUUID(),
+    };
+    const invoke = (action, payload, allow = true, owner = 2) => host.boardItemRemoval(owner, [{
+      phase:"target", event_type:"click", public_id:"board-item-remove" + (action === "review" ? "" : "-" + action),
+    }], {action:action + "_board_item_removal",kind,id,...payload}, () => allow);
+    const before = writes;
+    const epoch = selected.epoch;
+    await assert.rejects(invoke("review", {epoch}, true, 3), /directly in Board/);
+    await invoke("review", {epoch:"stale"});
+    assert.equal(selected.token, undefined);
+    await invoke("review", {epoch});
+    const frame = await host.boardItemProjection({items:[]});
+    assert.equal(frame.boardItemEpoch, epoch);
+    assert.equal(JSON.stringify(frame).includes("private"), false);
+    const token = frame.boardItemRemoval.token;
+    await invoke("cancel", {token});
+    await invoke("confirm", {token});
+    await invoke("review", {epoch});
+    assert.notEqual(selected.token, token);
+    await invoke("confirm", {token});
+    await invoke("confirm", {token:selected.token}, false);
+    assert.equal(writes, before);
+    await invoke("review", {epoch});
+    await invoke("confirm", {token:selected.token});
+    assert.equal(writes, before + 1);
+    assert.equal(host.openBoardSnapshot, undefined);
+    assert.equal((await host.boardItemProjection({})).boardItemRemovalStatus, "removed");
+    if (kind === "image-item") assert.deepEqual(records.get("history-text"), [id]);
+  }
+}
+
 // The Shell observes a stable row, without receiving a path or cancellation handle.
 {
   const host = {
