@@ -173,6 +173,7 @@ pub(super) fn one_shot(method: &str, args: &Value, input: &[u8]) -> TaskResult {
 }
 
 enum Codec {
+    Web(Box<super::web_codec::Codec>),
     Brotli(Brotli),
     ZstdPending {
         level: Option<i32>,
@@ -205,6 +206,14 @@ impl Stream {
             cancelled: Arc::default(),
         };
         let codec = match args[0].as_str() {
+            Some(method) if method.starts_with("web.") && level == -1 && dictionary.is_empty() => {
+                let encoder = super::web_codec::Codec::new(
+                    &method[4..],
+                    budget.output,
+                    budget.cancelled.clone(),
+                )?;
+                Codec::Web(Box::new(encoder))
+            }
             Some("brotliCompress") if (-1..=11).contains(&level) => {
                 let quality = if level == -1 { 4 } else { level as u32 };
                 Codec::Brotli(Brotli::new(Some(quality), dictionary))
@@ -272,6 +281,7 @@ impl Stream {
         }
         let mut result = Vec::new();
         match &mut self.codec {
+            Codec::Web(codec) => return codec.write(input, flush == Flush::Finish),
             Codec::Brotli(codec) => codec.write(input, flush, &mut self.budget, &mut result)?,
             Codec::ZstdPending { .. } => return Err(INVALID),
             Codec::ZstdEncoder { encoder, remaining } => {
