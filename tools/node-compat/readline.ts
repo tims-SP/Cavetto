@@ -273,8 +273,10 @@ class LineReader extends EventEmitter {
     }
     if (name === "up" || name === "down" || (ctrl && (name === "p" || name === "n"))) {
       const dir = name === "up" || name === "p" ? "up" : "down";
-      const prefix = search && !this.line.includes("\n")
-        ? (this.#prefix ??= this.line.slice(0, this.cursor)) : "";
+      if (search && this.#prefix === undefined && !this.line.includes("\n")) {
+        this.#prefix = this.line.slice(0, this.cursor);
+      }
+      const prefix = this.#prefix ?? "";
       const next = this.#history.navigate(dir, this.line, prefix);
       if (next === undefined) return true;
       this.#editor.replaceFromHistory(next);
