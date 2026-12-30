@@ -406,6 +406,29 @@ impl FileTable {
         slot.release();
         empty(Value::Null)
     }
+    #[cfg(target_os = "linux")]
+    pub(super) fn advise(file: &File, args: &Value) -> TaskResult {
+        let offset = args[1]
+            .as_u64()
+            .filter(|x| *x <= MAX_OFFSET)
+            .ok_or("EINVAL: advise offset")?;
+        let length = args[2]
+            .as_u64()
+            .filter(|x| *x <= MAX_OFFSET)
+            .ok_or("EINVAL: advise length")?;
+        let advice = match args[3].as_u64().ok_or("EINVAL: advise hint")? {
+            0 => rustix::fs::Advice::Normal,
+            1 => rustix::fs::Advice::Sequential,
+            2 => rustix::fs::Advice::Random,
+            3 => rustix::fs::Advice::WillNeed,
+            4 => rustix::fs::Advice::DontNeed,
+            5 => rustix::fs::Advice::NoReuse,
+            _ => return Err("EINVAL: advise hint".into()),
+        };
+        rustix::fs::fadvise(file, offset, std::num::NonZeroU64::new(length), advice)
+            .map_err(|e| ioerr(std::io::Error::from(e)))?;
+        empty(Value::Null)
+    }
     pub(super) fn run(
         &self,
         root: Option<&Dir>,
@@ -540,28 +563,7 @@ impl FileTable {
                 empty(Value::Null)
             }
             #[cfg(target_os = "linux")]
-            "fs.fd.advise" => {
-                let offset = args[1]
-                    .as_u64()
-                    .filter(|x| *x <= MAX_OFFSET)
-                    .ok_or("EINVAL: advise offset")?;
-                let length = args[2]
-                    .as_u64()
-                    .filter(|x| *x <= MAX_OFFSET)
-                    .ok_or("EINVAL: advise length")?;
-                let advice = match args[3].as_u64().ok_or("EINVAL: advise hint")? {
-                    0 => rustix::fs::Advice::Normal,
-                    1 => rustix::fs::Advice::Sequential,
-                    2 => rustix::fs::Advice::Random,
-                    3 => rustix::fs::Advice::WillNeed,
-                    4 => rustix::fs::Advice::DontNeed,
-                    5 => rustix::fs::Advice::NoReuse,
-                    _ => return Err("EINVAL: advise hint".into()),
-                };
-                rustix::fs::fadvise(&f.file, offset, std::num::NonZeroU64::new(length), advice)
-                    .map_err(|e| ioerr(std::io::Error::from(e)))?;
-                empty(Value::Null)
-            }
+            "fs.fd.advise" => Self::advise(&f.file, args),
             "fs.fd.truncate" => {
                 let size = args[1]
                     .as_u64()

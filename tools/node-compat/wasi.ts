@@ -5,7 +5,7 @@ import {rpc, taskSync} from "./bridge.cjs";
 import {standardReadiness} from "./stdio.ts";
 import {clockNow, clockResolution, pollOneoff, POLL_FD_READWRITE} from "./wasi-poll.ts";
 import {
-  directoryEntries, directoryMetadata, directoryRights, directoryStat, directoryTimes,
+  adviseDirectory, directoryEntries, directoryMetadata, directoryRights, directoryStat, directoryTimes,
   fileRights, pathNames, pathOperations, syncDirectory, uint64, validTimeFlags, writeStat,
   type Directory, type Rights,
 } from "./wasi-path.ts";
@@ -502,7 +502,9 @@ export class WASI {
             const [,offset,length] = args;
             if (typeof offset !== "bigint" || typeof length !== "bigint" || offset < 0n || length < 0n) return INVAL;
             if (offset + length > BigInt(Number.MAX_SAFE_INTEGER)) return OVERFLOW;
-            return withFile(u32(args[0]),file=>{
+            const dir = dirs.get(fd);
+            if (dir && name === "fd_advise") return adviseDirectory(dir,Number(offset),Number(length),u32(args[3]));
+            return withFile(fd,file=>{
               const range = [file,Number(offset),Number(length)];
               if (name === "fd_allocate") taskSync("fs.fd.allocate",range);
               else taskSync("fs.fd.advise",[...range,u32(args[3])]);

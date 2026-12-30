@@ -543,6 +543,8 @@ impl Authority {
                 #[cfg(target_os = "linux")]
                 "fs.wasi.open" => wasi::open(&self.files, dir, &p, args),
                 #[cfg(target_os = "linux")]
+                "fs.wasi.advise" => FileTable::advise(&dir.open(".").map_err(ioerr)?, args),
+                #[cfg(target_os = "linux")]
                 "fs.wasi.subdirTimes" => {
                     let entry = dir.open(".").map_err(ioerr)?;
                     let request = wasi::times(args, &entry.metadata().map_err(ioerr)?)?;

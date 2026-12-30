@@ -160,6 +160,7 @@ pub(super) fn bind(app: &Dir, name: &str, args: &Value) -> Result<Bound, String>
         "unlink" => ("fs.unlink", json!([path])),
         "readdir" if path == "." => ("fs.readdir", json!([path, false])),
         "sync" if path == "." => ("fs.wasi.sync", json!([path])),
+        "advise" if path == "." => ("fs.wasi.advise", json!([path, args[5], args[6], args[7]])),
         _ => return Err("ENOTSUP: WASI directory operation".into()),
     };
     Ok(Bound {

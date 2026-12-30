@@ -61,6 +61,11 @@ export function directoryEntries(dir: Directory) {
   return taskSync("fs.wasi.readdir",target(dir,"."));
 }
 
+export function adviseDirectory(dir: Directory, offset: number, length: number, hint: number) {
+  taskSync("fs.wasi.advise",[...target(dir,"."),offset,length,hint]);
+  return 0;
+}
+
 export function syncDirectory(dir: Directory) {
   taskSync("fs.wasi.sync",target(dir,"."));
   return 0;
