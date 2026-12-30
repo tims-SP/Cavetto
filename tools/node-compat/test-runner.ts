@@ -1,5 +1,6 @@
 // Spec: docs/specs/node-compat.md
 // Run already-bundled tests in the current realm. No file discovery or process spawning.
+import {inspect} from "node:util";
 import {MockTracker,integer,invalid} from "./test-mock.ts";
 import {assertions,createAssertions,expectation,snapshot,validateFailure,type Expectation} from "./test-assertions.ts";
 import {abortError,addAbortListener} from "./events.ts";
@@ -18,7 +19,7 @@ function scheduleDeadline(callback:()=>void, ms:number) {
   return startDeadline(callback,ms);
 }
 
-type Options = {name?:string;fn?:Callback;plan?:number;only?:boolean; expectFailure?:boolean|string|object; concurrency?: number | boolean; skip?: string | boolean; todo?: string | boolean; timeout?: number; signal?: AbortSignal};
+type Options = {name?:string;fn?:Callback;tags?:readonly string[];plan?:number;only?:boolean; expectFailure?:boolean|string|object; concurrency?: number | boolean; skip?: string | boolean; todo?: string | boolean; timeout?: number; signal?: AbortSignal};
 type HookOptions = Pick<Options, "signal" | "timeout">;
 type Hook = {fn: Callback; options: HookOptions; running?: Promise<void>};
 type Callback = (context: TestContext, done: (error?: Error) => void) => unknown;
@@ -30,12 +31,47 @@ type Work = () => Promise<void>;
 function unsupported(name: string): never {
   throw Object.assign(new Error("Unsupported test option: " + name), {code: "ENOTSUP"});
 }
+const noTags: readonly string[] = Object.freeze([]);
+let warnedTags = false;
+function testTags(tags: unknown, inherited = noTags): readonly string[] {
+  if (tags === undefined) return inherited;
+  if (!Array.isArray(tags)) invalid("options.tags", "an instance of Array", tags);
+  if (!tags.length) return inherited;
+  if (!warnedTags) {
+    warnedTags = true;
+    process.emitWarning("Test tags is an experimental feature and might change at any time", "ExperimentalWarning");
+  }
+  const values = new Set(inherited);
+  for (let i = 0; i < tags.length; ++i) {
+    const value = tags[i];
+    const name = "options.tags[" + i + "]";
+    if (typeof value !== "string") invalid(name, "of type string", value);
+    const lower = value.toLowerCase();
+    let reason: string | undefined;
+    if (!lower) reason = "must not be empty";
+    else if (/[\t-\r &|!()*]/.test(value)) {
+      reason = "contains a forbidden character. Tags must not contain whitespace, " +
+        "operator characters (&, |, !, (, ), *), or be the reserved words 'and', 'or', or 'not'";
+    } else if (lower === "and" || lower === "or" || lower === "not") {
+      reason = "must not be the reserved word 'and', 'or', or 'not'";
+    }
+    if (reason) {
+      const rendered = inspect(value);
+      const received = rendered.length > 128 ? rendered.slice(0, 128) + "..." : rendered;
+      throw Object.assign(new TypeError("The property '" + name + "' " + reason + ". Received " + received),
+        {code: "ERR_INVALID_ARG_VALUE"});
+    }
+    values.add(lower);
+  }
+  return Object.freeze([...values]);
+}
+
 function parse(args: Input[]): Description {
   const callback = args.find(arg => typeof arg === "function");
   const name = args.find(arg => typeof arg === "string") || callback?.name || "<anonymous>";
   const options = {...args.find(arg => typeof arg === "object")};
   for (const key of Object.keys(options)) {
-    if (!["name", "fn", "plan", "skip", "todo", "only", "expectFailure", "timeout", "signal", "concurrency"].includes(key)) unsupported(key);
+    if (!["name", "fn", "tags", "plan", "skip", "todo", "only", "expectFailure", "timeout", "signal", "concurrency"].includes(key)) unsupported(key);
   }
   const limit = options.concurrency;
   if (limit != null && typeof limit !== "boolean") {
@@ -136,6 +172,8 @@ class Subtests {
 class TestContext {
   readonly name: string;
   readonly fullName: string;
+  readonly #tags: readonly string[];
+  get tags() { return this.#tags; }
   readonly attempt=0;
   passed=false;
   waitFor<T>(condition:()=>T|Promise<T>,options:{interval?:number;timeout?:number}={}) {
@@ -239,6 +277,7 @@ class TestContext {
     this.children = new Subtests(suite, options.concurrency, parent?.children.limit);
     this.ancestors = parent ? [...parent.ancestors, parent] : [undefined];
     this.name = name;
+    this.#tags = options.tags ?? noTags;
     this.suite = suite;
     this.fullName = parent ? parent.fullName + " > " + name : name;
   }
@@ -420,6 +459,8 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
 
 let rootContext:TestContext|undefined;
 function schedule(description: Description, suite: boolean, parent?: TestContext): Promise<void> {
+  // Snapshot declarations before a queued test can observe later mutations.
+  description.options.tags = testTags(description.options.tags, parent?.tags);
   if (description.options.only) {
     if (parent) parent.onlyChildren=true;
     else onlyTopLevel=true;
