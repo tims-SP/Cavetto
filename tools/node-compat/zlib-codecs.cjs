@@ -237,7 +237,15 @@ function installCodecs(out,CodecStream,fast,family=brotli) {
       }
       _transform(chunk,encoding,callback){
         const marker=flushMarkers.get(chunk);
-        this.#write(chunk,marker??this.#flushFlag,false,callback);
+        let flag=marker??this.#flushFlag;
+        const {ending,length,buffered,bufferedIndex}=this._writableState;
+        // clearBuffer nulls the current slot before advancing bufferedIndex.
+        // Later zero-length writes still have their own operation and callback.
+        if(ending&&length===chunk.byteLength&&
+          (bufferedIndex>=buffered.length||buffered[buffered.length-1]===null)){
+          flag=Math.max(flag,this.#finishFlag);
+        }
+        this.#write(chunk,flag,false,callback);
       }
       _flush(callback){
         this.#finishing=!this.#stream.closed;
