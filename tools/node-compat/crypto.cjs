@@ -219,7 +219,11 @@ function randomInt(min,max,cb){
  const draw=()=>{let n;do{n=randomBytes(6).readUIntBE(0,6)}while(n>=lim);return min+n%range};
  if(cb===undefined)return draw();
  if(typeof cb!=='function')throw invalid('callback');
- queueMicrotask(()=>cb(null,draw()));
+ queueMicrotask(()=>{
+  let value;
+  try{value=draw()}catch(cause){cb(cause);return}
+  cb(null,value);
+ });
 }
 function timingSafeEqual(a,b){if(!ArrayBuffer.isView(a)&&!(a instanceof ArrayBuffer)||!ArrayBuffer.isView(b)&&!(b instanceof ArrayBuffer))throw invalid('buffer required');return sync('equal',[],bytes(a),bytes(b))}
 const {received}=require('./argument-errors.ts');
