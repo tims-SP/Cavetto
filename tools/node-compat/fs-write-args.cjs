@@ -1,0 +1,33 @@
+// Spec: docs/specs/node-compat.md
+// Shared by native descriptors and explicitly transferred worker handles.
+// Keep this argument normalization independent of the native task bridge.
+const {Buffer}=require('buffer');
+const {validateOffsetLengthWrite}=require('./fs-range.cjs');
+const MAX=8*1024*1024;
+const fail=(message,code='ERR_INVALID_ARG_TYPE')=>Object.assign(TypeError(message),{code});
+const rangeError=(name,suffix,received)=>Object.assign(RangeError('The value of "'+name+'" is out of range. '+suffix+' Received '+received),{code:'ERR_OUT_OF_RANGE'});
+const pos=v=>v===undefined||v===null||v===-1?null:(Number.isSafeInteger(v)&&v>=0?v:(()=>{throw fail('invalid file position','ERR_OUT_OF_RANGE')})());
+const view=v=>{if(!ArrayBuffer.isView(v))throw fail('The "buffer" argument must be a Buffer or ArrayBufferView');return Buffer.from(v.buffer,v.byteOffset,v.byteLength)};
+function checkRange(b,offset,length){
+ if(!Number.isSafeInteger(offset)||!Number.isSafeInteger(length)||offset<0||length<0||offset>b.length||length>b.length-offset||length>MAX)throw fail('invalid buffer range','ERR_OUT_OF_RANGE');
+}
+function writeArgs(data,offset,length,position){
+ if(typeof data==='string'){
+  if(typeof offset==='string')offset=undefined;
+  if(typeof length==='string'&&length.toLowerCase()==='hex'&&data.length%2)
+    throw fail("The argument 'encoding' is invalid for data of length "+data.length+". Received '"+length+"'",'ERR_INVALID_ARG_VALUE');
+  const bytes=Buffer.from(data,typeof length==='string'?length:'utf8');checkRange(bytes,0,bytes.length);return {buffer:data,bytes,position:pos(offset)}}
+ if(offset&&typeof offset==='object'){const o=offset;offset=o.offset;length=o.length;position=o.position}
+ if(!ArrayBuffer.isView(data))throw fail('The "buffer" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received '+require('./argument-errors.ts').received(data));
+ const bytes=view(data);
+ if(offset===undefined||offset===null)offset=0;
+ else if(typeof offset!=='number')throw fail('The "offset" argument must be of type number. Received '+require('./argument-errors.ts').received(offset));
+ else if(!Number.isInteger(offset))throw rangeError('offset','It must be an integer.',offset);
+ else if(offset<0||offset>Number.MAX_SAFE_INTEGER)throw rangeError('offset','It must be >= 0 && <= '+Number.MAX_SAFE_INTEGER+'.',offset);
+ if(typeof length!=='number')length=bytes.length-offset;
+ validateOffsetLengthWrite(offset,length,bytes.length);
+ checkRange(bytes,offset,length);
+ return {buffer:data,bytes:bytes.subarray(offset,offset+length),position:pos(position)};
+}
+
+module.exports={MAX,fail,rangeError,pos,view,writeArgs};

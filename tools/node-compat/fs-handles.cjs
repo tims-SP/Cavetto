@@ -5,13 +5,10 @@ const {Readable,Writable}=require('stream');
 const {taskSync,taskAsync}=require('./bridge.cjs');
 const {ownership,permissions,descriptor,timestamp,creationMode,lengthOption}=require('./fs-metadata.ts');
 const {assertEncoding}=require('./fs-directory.ts');
-const {validateOffsetLengthRead,validateOffsetLengthWrite}=require('./fs-range.cjs');
-const MAX=8*1024*1024;
-const fail=(message,code='ERR_INVALID_ARG_TYPE')=>Object.assign(TypeError(message),{code});
+const {validateOffsetLengthRead}=require('./fs-range.cjs');
+const {MAX,fail,rangeError,pos,view,writeArgs}=require('./fs-write-args.cjs');
 const mode=(v,def=0o666)=>v===undefined||v===null?def:permissions(v);
 const {stringToFlags:checkFlags}=require('./fs-flags.ts');
-const rangeError=(name,suffix,received)=>Object.assign(RangeError('The value of "'+name+'" is out of range. '+suffix+' Received '+received),{code:'ERR_OUT_OF_RANGE'});
-const pos=v=>v===undefined||v===null||v===-1?null:(Number.isSafeInteger(v)&&v>=0?v:(()=>{throw fail('invalid file position','ERR_OUT_OF_RANGE')})());
 function readPosition(value){
  if(value==null||value===-1||value===-1n)return null;
  if(typeof value!=='number'&&typeof value!=='bigint')throw fail('The "position" argument must be of type bigint or integer. Received '+require('./argument-errors.ts').received(value));
@@ -21,13 +18,9 @@ function readPosition(value){
  return Number(value);
 }
 const id=v=>{if(typeof v!=='number')throw fail('The "fd" argument must be of type number. Received '+require('./argument-errors.ts').received(v));if(!Number.isSafeInteger(v)||(v<3&&v!==1))throw fail('invalid file descriptor','EBADF');return v};
-const view=v=>{if(!ArrayBuffer.isView(v))throw fail('The "buffer" argument must be a Buffer or ArrayBufferView');return Buffer.from(v.buffer,v.byteOffset,v.byteLength)};
 const mustCallback=cb=>{if(typeof cb!=='function')throw fail('callback required');return cb};
 const wrap=(start,cb,unpack)=>{mustCallback(cb);start().then(v=>unpack?cb(null,...unpack(v)):cb(null,v),e=>cb(e))};
 const wrapVoid=(start,cb)=>{mustCallback(cb);start().then(()=>cb(null),e=>cb(e))};
-function checkRange(b,offset,length){
- if(!Number.isSafeInteger(offset)||!Number.isSafeInteger(length)||offset<0||length<0||offset>b.length||length>b.length-offset||length>MAX)throw fail('invalid buffer range','ERR_OUT_OF_RANGE');
-}
 function readArgs(buffer,offset,length,position){
  if(buffer&&typeof buffer==='object'&&!ArrayBuffer.isView(buffer)){const o=buffer;buffer=o.buffer===undefined?Buffer.alloc(16384):o.buffer===null?o:o.buffer;offset=o.offset;length=o.length;position=o.position}
  else if(offset&&typeof offset==='object'){const o=offset;offset=o.offset;length=o.length;position=o.position}
@@ -45,25 +38,6 @@ function readArgs(buffer,offset,length,position){
  if(length>MAX)throw rangeError('length','It must be <= '+Math.min(MAX,Math.max(bytes.length-offset,0))+'.',length);
  return {buffer,bytes,offset,length,position:readPosition(position)};
 }
-function writeArgs(data,offset,length,position){
- if(typeof data==='string'){
-  if(typeof offset==='string')offset=undefined;
-  if(typeof length==='string'&&length.toLowerCase()==='hex'&&data.length%2)
-    throw fail("The argument 'encoding' is invalid for data of length "+data.length+". Received '"+length+"'",'ERR_INVALID_ARG_VALUE');
-  const bytes=Buffer.from(data,typeof length==='string'?length:'utf8');checkRange(bytes,0,bytes.length);return {buffer:data,bytes,position:pos(offset)}}
- if(offset&&typeof offset==='object'){const o=offset;offset=o.offset;length=o.length;position=o.position}
- if(!ArrayBuffer.isView(data))throw fail('The "buffer" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received '+require('./argument-errors.ts').received(data));
- const bytes=view(data);
- if(offset===undefined||offset===null)offset=0;
- else if(typeof offset!=='number')throw fail('The "offset" argument must be of type number. Received '+require('./argument-errors.ts').received(offset));
- else if(!Number.isInteger(offset))throw rangeError('offset','It must be an integer.',offset);
- else if(offset<0||offset>Number.MAX_SAFE_INTEGER)throw rangeError('offset','It must be >= 0 && <= '+Number.MAX_SAFE_INTEGER+'.',offset);
- if(typeof length!=='number')length=bytes.length-offset;
- validateOffsetLengthWrite(offset,length,bytes.length);
- checkRange(bytes,offset,length);
- return {buffer:data,bytes:bytes.subarray(offset,offset+length),position:pos(position)};
-}
-
 function badFd(error,op){
  const syscall=({stat:'fstat',utimes:'futime',chmod:'fchmod',chown:'fchown',
    truncate:'ftruncate',sync:'fsync',datasync:'fdatasync'})[op]||op;
