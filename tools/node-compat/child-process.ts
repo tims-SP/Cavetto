@@ -41,25 +41,38 @@ export class ChildProcess extends EventEmitter {
   killed = false;
   #id: number | undefined;
   #complete = false;
+  #starting = false;
+  #started = false;
 
   constructor(file?: string, args: string[]=[], options: Options={}, callback?: Callback, clusterId?: number) {
     super();
-    if(dcChannel.hasSubscribers) dcChannel.publish({process:this});
-    if(arguments.length) {
-      if(typeof file!=="string") throw Object.assign(new TypeError("Expected file"),{code:"ERR_INVALID_ARG_TYPE"});
-      this.#start(file,args,options,callback,clusterId);
+    this.#starting=arguments.length>0;
+    try {
+      if(dcChannel.hasSubscribers) dcChannel.publish({process:this});
+      if(arguments.length) {
+        if(typeof file!=="string") throw Object.assign(new TypeError("Expected file"),{code:"ERR_INVALID_ARG_TYPE"});
+        this.#start(file,args,options,callback,clusterId);
+      }
+    } finally {
+      this.#starting=false;
     }
   }
   spawn(options:Options & {file:string,args?:string[],envPairs?:string[]}) {
-    if(!options || typeof options!=="object" || Array.isArray(options))
-      throw Object.assign(new TypeError("Expected an options object"),{code:"ERR_INVALID_ARG_TYPE"});
-    const {file,args=[],envPairs,...opts}=options;
-    if(envPairs!==undefined && !Array.isArray(envPairs) || !Array.isArray(args))
-      throw Object.assign(new TypeError("Expected an array"),{code:"ERR_INVALID_ARG_TYPE"});
-    if(envPairs?.length) throw failure("EACCES");
-    if(this.spawnfile!==null) throw failure("EBUSY");
-    // ChildProcess.spawn receives the low-level argv, including argv[0].
-    return this.#start(file,args.slice(1),opts);
+    if(this.#starting) throw failure("EBUSY");
+    this.#starting=true;
+    try {
+      if(!options || typeof options!=="object" || Array.isArray(options))
+        throw Object.assign(new TypeError("Expected an options object"),{code:"ERR_INVALID_ARG_TYPE"});
+      const {file,args=[],envPairs,...opts}=options;
+      if(envPairs!==undefined && !Array.isArray(envPairs) || !Array.isArray(args))
+        throw Object.assign(new TypeError("Expected an array"),{code:"ERR_INVALID_ARG_TYPE"});
+      if(envPairs?.length) throw failure("EACCES");
+      if(this.#started) throw failure("EBUSY");
+      // ChildProcess.spawn receives the low-level argv, including argv[0].
+      return this.#start(file,args.slice(1),opts);
+    } finally {
+      this.#starting=false;
+    }
   }
   #start(file:string,args:string[],options:Options,callback?:Callback,clusterId?:number) {
     const entry=file===process.execPath;
@@ -68,6 +81,7 @@ export class ChildProcess extends EventEmitter {
     const {signal,encoding="utf8",stdio}=options;
     const killSignal = terminationSignal(options.killSignal);
     const output=(data:Buffer)=>decode(data,encoding);
+    this.#started=true;
     this.spawnfile=file;
     this.spawnargs=[file,...argv];
     if(spawnChannel.hasSubscribers) spawnChannel.start.publish({process:this,options:{file,args:this.spawnargs}});
