@@ -450,7 +450,10 @@ class ClientRequest extends OutgoingMessage {
    if(!this.hasHeader('host')&&Array.isArray(this.options.headers)&&this.options.setDefaultHeaders!==false&&this.options.setHost!==false){
      this.setHeader('Host',this.host+':'+this.port);
    }
-   if(this.options.setDefaultHeaders!==false&&!this.hasHeader('connection'))this.setHeader('Connection',this.agent?'keep-alive':'close');
+   // A finite socket limit lets an agent hand the connection straight to
+   // a waiting request even when idle keep-alive is disabled.
+   const canPool=pooled&&(this.agent.keepAlive||Number.isFinite(this.agent.maxSockets));
+   if(this.options.setDefaultHeaders!==false&&!this.hasHeader('connection'))this.setHeader('Connection',canPool?'keep-alive':'close');
    if(this.hasHeader('transfer-encoding')&&(!this.#chunked||this.hasHeader('content-length')||String(this.getHeader('transfer-encoding')).toLowerCase()!=='chunked'))throw error('HPE_UNEXPECTED_CONTENT_LENGTH','ambiguous request framing');
    if(this.#chunked&&!this.hasHeader('transfer-encoding'))this.setHeader('Transfer-Encoding','chunked');
    if(!this.#chunked&&this.hasHeader('trailer'))throw error('ERR_HTTP_TRAILER_INVALID','Trailers are invalid with this transfer encoding');
@@ -499,17 +502,32 @@ class ClientRequest extends OutgoingMessage {
       if(transfers.length&&transfers[0].toLowerCase()!=='chunked')throw error('HPE_INVALID_TRANSFER_ENCODING','unsupported response framing');
       if(lengths.length&&Number(lengths[0])>MAX_BODY)throw error('EFBIG','response body limit');
       res=new IncomingMessage(socket);res.joinDuplicateHeaders=!!this.options.joinDuplicateHeaders;this.res=res;res.statusCode=info.statusCode;res.statusMessage=info.statusMessage;res.httpVersionMajor=info.versionMajor;res.httpVersionMinor=info.versionMinor;res.httpVersion=info.versionMajor+'.'+info.versionMinor;res.rawHeaders=info.headers.slice();
-      res.once('close',()=>{if(!res.complete)socket.destroy()});
+      res.req=this;
+      res.once('close',()=>{
+        // A consumer may destroy a fully parsed but unread response. Its
+        // end event will never run and this socket cannot be pooled.
+        if(!res.readableEnded&&socket._httpMessage===this&&!socket.destroyed)socket.destroy();
+      });
       const release=()=>{
         if(!done||!parser||!res.complete||socket._httpMessage!==this)return;
-        const keepAlive=pooled&&info.shouldKeepAlive&&!socket.destroyed&&!res.aborted&&
-          String(this.getHeader('connection')).toLowerCase()!=='close'&&parser.state==='RESPONSE_LINE'&&!parser.line;
+        socket.removeListener('timeout',timeout);
+        const keepAlive=canPool&&info.shouldKeepAlive&&!socket.destroyed&&!res.aborted&&
+          !/(?:^|,)\s*close\s*(?:,|$)/i.test(String(this.getHeader('connection')))&&
+          parser.state==='RESPONSE_LINE'&&!parser.line;
         if(keepAlive&&!this.writableFinished&&!this.destroyed){
           this.once('finish',release);
           return;
         }
         const reusable=keepAlive&&this.writableFinished&&!socket.writableLength&&!socket.writableNeedDrain;
-        if(!reusable){socket.destroy();return}
+        if(!reusable){
+          // Wait for previously accepted socket writes (including a TLS
+          // shutdown) before the normal close path releases the parser.
+          if(!socket.destroyed&&socket.writable){
+            if(typeof socket.destroySoon==='function')socket.destroySoon();
+            else socket.end();
+          }
+          return;
+        }
         cleanup();
         this.#socketClosePending=false;
         this.destroyed=true;
@@ -533,7 +551,6 @@ class ClientRequest extends OutgoingMessage {
      done=true;
      res.complete=true;
      res.push(null);
-     if(!pooled||(!this.agent.keepAlive&&this.agent.maxSockets===Infinity))socket.destroy();
    };
    const onData=chunk=>{
      if(!parser)return;
