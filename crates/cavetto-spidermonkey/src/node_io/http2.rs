@@ -350,6 +350,7 @@ pub(super) async fn drive(
     emitter.send(Event::Connected(socket, json!({"alpnProtocol":"h2"}), None));
     let mut active = FuturesUnordered::new();
     let mut uploads = HashMap::<u64, oneshot::Sender<Value>>::new();
+    let mut extended = HashMap::<u64, oneshot::Sender<()>>::new();
     // A clean GOAWAY can finish the connection before the per-stream
     // tasks publish their already received response frames. Drain those
     // tasks before Resource::drop announces the transport close.
@@ -384,8 +385,13 @@ pub(super) async fn drive(
                     }
                 }
                 Some(Command::Http2(request, None)) => {
-                    if let Some(tx)=request["id"].as_u64().and_then(|id|uploads.remove(&id)){
-                        let _=tx.send(request);
+                    let id = request["id"].as_u64().context("missing stream id")?;
+                    if request["cancel"] == true {
+                        if let Some(stop) = extended.remove(&id) {
+                            let _ = stop.send(());
+                        }
+                    } else if let Some(tx) = uploads.remove(&id) {
+                        let _ = tx.send(request);
                     }
                 }
                 Some(Command::Http2(request, Some(permit))) => {
@@ -395,12 +401,30 @@ pub(super) async fn drive(
                         uploads.insert(id,tx);
                         Some(rx)
                     } else { None };
+                    let stop = request.get("protocol").map(|_| {
+                        let (tx, rx) = oneshot::channel();
+                        extended.insert(id, tx);
+                        rx
+                    });
                     let sender = sender.clone();
                     let peer_settings = peer_settings.clone();
                     let marks = marks.clone();
                     let emitter = emitter.clone();
                     active.push(async move {
-                        let value = match tokio::time::timeout(Duration::from_secs(15), fetch(marks, sender, peer_settings, request, deferred, emitter, socket)).await {
+                        let exchange = tokio::time::timeout(Duration::from_secs(15),
+                            fetch(marks, sender, peer_settings, request, deferred, emitter, socket));
+                        let response = if let Some(stop) = stop {
+                            // Cancelling also drops the SETTINGS wait, the
+                            // in-progress h2 stream and its pending upload.
+                            tokio::select! {
+                                biased;
+                                _ = stop => return (id, json!({"trailers":null}), permit),
+                                result = exchange => result,
+                            }
+                        } else {
+                            exchange.await
+                        };
+                        let value = match response {
                             Ok(Ok(value)) => value,
                             Ok(Err(error)) => stream_error(error),
                             Err(_) => json!({"error":"HTTP/2 request timed out"}),
@@ -414,6 +438,7 @@ pub(super) async fn drive(
             Some(result) = active.next(), if !active.is_empty() => {
                 let (id,value,permit) = result;
                 uploads.remove(&id);
+                extended.remove(&id);
                 emitter.send(Event::Http2(socket, json!([id,value]), Some(permit)));
             }
         }

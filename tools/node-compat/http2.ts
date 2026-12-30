@@ -153,6 +153,7 @@ class ClientSession extends EventEmitter {
   get encrypted() { return this.socket ? !!this.socket.encrypted : this.origin.protocol==="https:"; }
   get alpnProtocol() { return this.encrypted ? "h2" : "h2c"; }
   #pending = new Map<number, ClientStream>();
+  #extended = new WeakSet<ClientStream>();
   #queue = new Map<ClientStream, [string|undefined,Pair[]|undefined]>();
   closed = false;
   destroyed = false;
@@ -240,6 +241,12 @@ class ClientSession extends EventEmitter {
     this.#streamId+=2;
     this.#pending.set(stream.id, stream);
     stream.once("close", () => {
+      if(this.#extended.delete(stream) && this.#pending.has(stream.id) && !this.destroyed && this.#id!==undefined) {
+        // A stream can close before SETTINGS or before its deferred body.
+        // Only an admitted stream can receive this terminal continuation.
+        try { rpc("h2_request",this.#id,{id:stream.id,finish:true,cancel:true}); }
+        catch { /* An already revoked or closed transport owns teardown. */ }
+      }
       this.#pending.delete(stream.id);
       this.#queue.delete(stream);
       this.#finish();
@@ -303,6 +310,7 @@ class ClientSession extends EventEmitter {
       rpc("h2_request",this.#id,{id,url,method,scheme,protocol:extended ? String(protocol) : undefined,
         endStream:stream.endStream,order:wireOrder(headers),headers:markPairs(headers,pairs),
         body,trailers,deferred:stream.deferred});
+      if(extended) this.#extended.add(stream);
       if(onClientStreamStartChannel.hasSubscribers) onClientStreamStartChannel.publish({stream,headers});
       if(body!==undefined) stream[reportBody]();
     } catch (error) {
