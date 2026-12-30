@@ -1552,6 +1552,20 @@ unsafe extern "C" fn node_op(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -
             #[cfg(not(target_os = "linux"))]
             let waited = false;
             Ok(serde_json::Value::Bool(waited))
+        } else if req[0] == "wasi_sched_yield" {
+            #[cfg(target_os = "linux")]
+            let yielded = req.as_array().is_some_and(|request| {
+                request.len() == 2 && request[1].as_array().is_some_and(Vec::is_empty)
+            }) && state.interrupt.wait_wasi_clock(0)
+                && {
+                    // A zero-duration budget check releases the interrupt
+                    // lock before relinquishing the VM thread's time slice.
+                    std::thread::yield_now();
+                    state.interrupt.wait_wasi_clock(0)
+                };
+            #[cfg(not(target_os = "linux"))]
+            let yielded = false;
+            Ok(serde_json::Value::Bool(yielded))
         } else {
             node.borrow_mut().op(req, packet)
         };

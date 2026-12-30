@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 // Preview 1 imports only operate on the supplied memory and instance-local descriptors.
 import {Buffer} from "node:buffer";
-import {taskSync} from "./bridge.cjs";
+import {rpc, taskSync} from "./bridge.cjs";
 import {clockNow, clockResolution, pollOneoff, POLL_FD_READWRITE} from "./wasi-poll.ts";
 import {
   directoryEntries, directoryRights, directoryStat, fileRights, pathNames, pathOperations, writeStat,
@@ -32,7 +32,7 @@ const descriptorSignatures: Record<string,Signature> = {
   fd_filestat_get:[2], fd_filestat_set_size:[2,1], fd_filestat_set_times:[4,1,2],
   fd_pread:[5,3], fd_prestat_get:[2], fd_prestat_dir_name:[3], fd_pwrite:[5,3],
   fd_read:[4], fd_readdir:[5,3], fd_renumber:[2], fd_seek:[4,1],
-  fd_sync:[1], fd_tell:[2], fd_write:[4], poll_oneoff:[4],
+  fd_sync:[1], fd_tell:[2], fd_write:[4], poll_oneoff:[4], sched_yield:[0],
 };
 function validArguments(signature:Signature, args:(number|bigint)[]) {
   const [arity,wide,secondWide] = signature;
@@ -365,7 +365,7 @@ export class WASI {
         this.#code = code;
         throw this.#exit;
       },
-      sched_yield: ()=>0,
+      sched_yield: ()=>rpc("wasi_sched_yield") === true ? 0 : NOSYS,
     };
     const pending = [
       "proc_raise","sock_accept","sock_recv","sock_send","sock_shutdown",
