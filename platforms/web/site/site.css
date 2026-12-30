@@ -47,7 +47,7 @@ button, #local-file-download footer a {
 button:hover, #local-file-download footer a:hover { background: #c5deca; }
 button:focus-visible, #local-file-download footer a:focus-visible { outline: 2px solid white; outline-offset: 4px; }
 
-#package-review, #installed-app, #local-file-download {
+#package-review, #installed-app, #cavetto-picker-dialog, #local-file-download {
   color: inherit;
   background: #272926;
   border: 1px solid #565a55;
@@ -57,8 +57,8 @@ button:focus-visible, #local-file-download footer a:focus-visible { outline: 2px
   overflow: auto;
   padding: 1.25rem;
 }
-#package-review::backdrop, #installed-app::backdrop, #local-file-download::backdrop { background: rgb(0 0 0 / 65%); }
-#package-review h2, #installed-app h2, #local-file-download h2 { margin: 0; font-size: 1.3rem; }
+#package-review::backdrop, #installed-app::backdrop, #cavetto-picker-dialog::backdrop, #local-file-download::backdrop { background: rgb(0 0 0 / 65%); }
+#package-review h2, #installed-app h2, #cavetto-picker-dialog h2, #local-file-download h2 { margin: 0; font-size: 1.3rem; }
 #package-list article { margin-top: 1rem; border-top: 1px solid #565a55; overflow-wrap: anywhere; }
 #package-list h3 { margin: .8rem 0 .25rem; font-size: 1rem; }
 #package-list p { margin: 0 0 .7rem; color: #caccbe; }
@@ -69,9 +69,9 @@ button:focus-visible, #local-file-download footer a:focus-visible { outline: 2px
 #package-review dt { margin-top: .6rem; color: #caccbe; }
 #package-review dd { margin: 0; font: .95rem/1.4 monospace; overflow-wrap: anywhere; }
 #package-review dd.signed-name { font-family: "Cavetto Han", monospace; }
-#package-review footer, #installed-app footer, #local-file-download footer { display: flex; flex-wrap: wrap; gap: .75rem; justify-content: end; }
-#package-close, #installed-close, #installed-cancel, #local-file-download button { color: inherit; background: #484b46; }
-#local-file-download { box-sizing: border-box; overflow-wrap: anywhere; }
+#package-review footer, #installed-app footer, #cavetto-picker-dialog footer, #local-file-download footer { display: flex; flex-wrap: wrap; gap: .75rem; justify-content: end; }
+#package-close, #installed-close, #installed-cancel, #cavetto-picker-cancel, #local-file-download button { color: inherit; background: #484b46; }
+#cavetto-picker-dialog, #local-file-download { box-sizing: border-box; overflow-wrap: anywhere; }
 #local-file-download footer > * { box-sizing: border-box; min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: center; }
 #local-file-download footer a { text-decoration: none; }
 #local-file-download button:hover { background: #565a55; }

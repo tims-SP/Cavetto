@@ -323,7 +323,7 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
       if (initial.installedPickerProtocol !== 1) throw Error("Installed picker protocol unavailable");
       picker = localFiles.projectPicker(name + " · v" + installedPicker.grant.version,
         installedPicker.request, installedPicker.wake,
-        AbortSignal.any([lifetime.signal, installedPicker.signal]));
+        AbortSignal.any([lifetime.signal, installedPicker.signal]), installedPicker.current);
     } else if (maySelect) {
       picker = localFiles.projectPicker(projectPicker.appId,
         (body, signal) => projectRequest("picker", projectTicket, body, signal), wake, lifetime.signal);

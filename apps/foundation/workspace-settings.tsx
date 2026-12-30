@@ -162,7 +162,9 @@ export function AccessReview(props: PaneProps & { capability: ReviewCapability; 
           {session()?.platform === "web"
             ? storage()
               ? "Match the app ID and version. Choose Check access or Refresh access on that row to block or restore private storage."
-              : "Feed requests for installed apps are unavailable on the web."
+              : matches().some(row => row.app.canPickFeed)
+                ? "Check the app ID and version. Choose Check access or Refresh access to allow or block feed requests."
+                : "Feed requests for installed apps are unavailable on the web."
             : (session()?.managerOpen ? "In the open manager, " : "Choose Manage packages, then ")
               + "match the app ID and version. Choose Manage → "
               + (storage() ? "Storage access" : "Feed requests")

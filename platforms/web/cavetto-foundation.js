@@ -4882,6 +4882,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       }
       if (!review) packageReview.launch(item);
       else if (action.capability === "storage.app") packageReview.reviewStorage(item);
+      else if (item.canPickFeed && packageReview.reviewPicker) packageReview.reviewPicker(item);
       else item.access = {capability:"file.picker", state:"unsupported"};
       return publish();
     }

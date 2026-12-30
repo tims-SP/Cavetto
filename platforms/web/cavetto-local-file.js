@@ -183,7 +183,7 @@ function confirmRecipient(appId, signal) {
 
 // The Worker completes its current input turn before the chooser opens.
 // Results return via the same generation's serialized command queue.
-export function projectPicker(appId, request, wake, worker) {
+export function projectPicker(appId, request, wake, worker, beforeRead) {
   // A page can leave while its Worker and a queued reply are still alive.
   const page = new AbortController();
   const lifetime = AbortSignal.any([worker, page.signal]);
@@ -209,6 +209,8 @@ export function projectPicker(appId, request, wake, worker) {
       }
       const chosen = await confirmRecipient(appId, signal);
       if (!chosen.file) return {ok:false, code:chosen.code};
+      if (beforeRead && !await beforeRead()) return {ok:false, code:"DENIED"};
+      if (signal.aborted) return {ok:false, code:"TIMEOUT"};
       const reading = AbortSignal.any([signal, AbortSignal.timeout(6500)]);
       let onAbort;
       let result;

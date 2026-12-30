@@ -43,12 +43,12 @@ async function prepareNameFace(session) {
   }
 }
 
-// The signed Web host only exposes private storage. The chooser used to
-// select a package and key belongs to the installer, never to the app.
-function pickerNotice(capabilities, separator = " ") {
-  return capabilities.includes("file.picker")
-    ? separator + "File selection (file.picker) is unavailable to installed web apps."
-    : "";
+// Selecting a package or publisher key never grants access to a feed.
+function pickerNotice(capabilities, available, granted = false) {
+  if (!capabilities.includes("file.picker")) return "";
+  if (!available) return "File selection (file.picker) is unavailable to installed web apps.";
+  return granted ? "Feed requests (file.picker) require a separate confirmation and choice each time."
+    : "Feed requests (file.picker) are blocked. To allow them, use Settings → Privacy & security → Feed requests.";
 }
 
 function checkRecord(saved, id) {
@@ -79,6 +79,8 @@ function checkRecord(saved, id) {
   if (active !== null && (!["a", "b"].includes(active?.slot) || !hash(active.digest) ||
       !version(active.version) || active.version > saved.highest ||
       (active.storage !== undefined && (!validStorage(active) || !validInstallation(saved.installation))) ||
+      (active.picker !== undefined && (!["granted", "denied"].includes(active.picker) ||
+        !validInstallation(saved.installation))) ||
       (state === "stable" && saved.installation !== undefined && !validStorage(active)) ||
       !version(active.epoch) || !version(active.revision) || !version(active.frame) ||
       (active.version === saved.highest && active.digest !== saved.digest))) {
@@ -418,7 +420,61 @@ function render(view, status, module, epoch, batches, revision, signal, session)
   });
 }
 
-export function packageReview(store, digest, {verify, open, hostModule, track = task => task}) {
+// The signed release has already been opened under the package lock. Recheck
+// that same installation after asynchronous choices, reads and queued delivery.
+// Parsing stays in the production Reader worker. No path or file name goes
+// to the installed application or to a development bridge.
+function feedSession(store, row, bundle, generation, signal, mounted, parseFeed) {
+  const {id, publisher, installation, active} = row;
+  const manifest = JSON.parse(bundle.manifest);
+  if (row.state !== "stable" || row.enabled === false || !validInstallation(installation) ||
+      active.picker !== "granted" || generation === active.epoch || manifest.artifact_id !== id ||
+      manifest.version !== active.version || !manifest.capabilities.includes("file.picker")) {
+    throw Error("Missing signed picker session");
+  }
+  const snapshot = JSON.stringify(row);
+  const live = () => !signal.aborted && mounted();
+  async function current() {
+    if (!live()) return false;
+    const latest = await store.read(id);
+    return live() && JSON.stringify(latest) === snapshot;
+  }
+  let pending, notify;
+  const denied = {ok:false, code:"DENIED"};
+  return {
+    signal, current,
+    grant:{protocol:1, scope:{id, publisher, installation, digest:active.digest, generation},
+      version:active.version, source_digest:manifest.artifact_digest},
+    bind(wake) { notify = wake; },
+    wake() { if (live()) notify?.(); },
+    async request({action, requestId, kind, text}, deadline) {
+      if (action === "cancel") {
+        if (pending === requestId) pending = undefined;
+        return {ok:true};
+      }
+      if (kind !== "feed" || !version(requestId) || deadline.aborted) return denied;
+      if (action === "begin") {
+        if (pending !== undefined) return {ok:false, code:"BUSY"};
+        pending = requestId;
+        if (await current() && !deadline.aborted && document.visibilityState === "visible") return {ok:true};
+        pending = undefined;
+        return denied;
+      }
+      if (action !== "finish" || pending !== requestId) return denied;
+      try {
+        if (!await current() || deadline.aborted) return denied;
+        const records = await parseFeed(text, deadline);
+        if (!Array.isArray(records) || !records.length) return {ok:false, code:"INVALID_CONTENT"};
+        return await current() && !deadline.aborted ? {ok:true} : denied;
+      } catch (error) {
+        return {ok:false, code:deadline.aborted ? "TIMEOUT" :
+          error?.code === "INVALID_FILE" ? "INVALID_CONTENT" : "IO_ERROR"};
+      } finally { pending = undefined; }
+    },
+  };
+}
+
+export function packageReview(store, digest, {verify, open, hostModule, parseFeed, trackPicker, track = task => task}) {
   const dialog = document.querySelector("#package-review");
   if (!dialog?.showModal || self !== top) return null;
   // The next workspace recovers installations at startup. Do not hand it
@@ -439,6 +495,9 @@ export function packageReview(store, digest, {verify, open, hostModule, track = 
   const managed = new Map();
   let session, view;
   const trial = open && hostModule ? startTrial : null;
+  const feedPicker = !!(trial && globalThis.isSecureContext && navigator.userActivation &&
+    typeof parseFeed === "function" && typeof trackPicker === "function" &&
+    document.querySelector("#cavetto-picker-dialog")?.showModal);
   async function startTrial(token, signal, issue, info, epoch, installedStorage) {
     const bundle = await trialBundle(store, info, token, signal, epoch, installedStorage);
     signal.throwIfAborted();
@@ -661,9 +720,9 @@ export function packageReview(store, digest, {verify, open, hostModule, track = 
       // can scroll the name and publisher out of a compact dialog.
       name.tabIndex = -1;
       name.focus();
-      const picker = pickerNotice(info.capabilities);
+      const picker = pickerNotice(info.capabilities, feedPicker);
       if (typeof trial !== "function") {
-        status.textContent = "This build cannot safely start an installation trial. Nothing was installed." + picker;
+        status.textContent = "This build cannot safely start an installation trial. Nothing was installed." + (picker ? " " + picker : "");
         return;
       }
       const asksStorage = info.capabilities.includes("storage.app");
@@ -673,7 +732,7 @@ export function packageReview(store, digest, {verify, open, hostModule, track = 
         (characters.some(cp => cp > 127 && (!usesHan || !covered(cp))) ? " If you can’t read the full app name, close this window." : "") +
         (current?.retained ? " Saved private data will be restored. Choose its access again." : "") +
         (asksStorage ? " Allowing storage lets this version read and save private app data, including data from earlier versions." : "") +
-        (picker ? picker + " Choosing the package and key gives the app no access to your files." : "") +
+        (picker ? " " + picker + " Choosing the package and key gives the app no access to your files." : "") +
         (info.capabilities.some(id => id !== "storage.app" && id !== "file.picker")
           ? " Other requested permissions are unavailable." : "");
       approve.hidden = false;
@@ -730,8 +789,11 @@ export function packageReview(store, digest, {verify, open, hostModule, track = 
     if (appDialog?.open) appDialog.close();
   }
 
-  function showInstalled(item, reviewOnly) {
+  function showInstalled(item, reviewCapability) {
     if (active || session || !item?.enabled || !appDialog || appDialog.open) return;
+    const reviewOnly = !!reviewCapability;
+    const capability = reviewCapability || "storage.app";
+    const pickerReview = capability === "file.picker";
     const controller = new AbortController();
     active = controller;
     const {signal} = controller;
@@ -761,11 +823,11 @@ export function packageReview(store, digest, {verify, open, hostModule, track = 
     // final storage operation have retired. Re-check the exact release from
     // the trusted catalog. A late catalog update cannot redirect this click.
     function accessState(state) {
-      item.access = {capability:"storage.app", state};
+      item.access = {capability, state};
       review.onchange?.();
     }
     // A previous read is no longer evidence of the current stored policy.
-    if (item.capabilities.includes("storage.app")) {
+    if (item.capabilities.includes(capability)) {
       accessState("checking");
       signal.addEventListener("abort", () => {
         if (item.access?.state === "checking") accessState("unavailable");
@@ -782,7 +844,10 @@ export function packageReview(store, digest, {verify, open, hostModule, track = 
       const approved = {...item, name:item.label};
       const startup = AbortSignal.any([signal, AbortSignal.timeout(30000)]);
       const hasStorage = validStorage(row.active) && approved.capabilities.includes("storage.app");
-      const granted = hasStorage && row.active.storage === "granted";
+      const hasPicker = feedPicker && validInstallation(row.installation) && approved.capabilities.includes("file.picker");
+      const policy = pickerReview ? "picker" : "storage";
+      const hasPolicy = pickerReview ? hasPicker : hasStorage;
+      const granted = hasPolicy && row.active[policy] === "granted";
       const stopped = new AbortController();
       let live = AbortSignal.any([signal, stopped.signal]);
       let vm, frame, lease;
@@ -794,7 +859,7 @@ export function packageReview(store, digest, {verify, open, hostModule, track = 
           const bytes = await store.load(item.id, row.active.slot, MAX_PACKAGE);
           const info = await inspect(verify, digest, bytes, new Uint8Array(row.publicKey).buffer, startup);
           startup.throwIfAborted();
-          if (!hasStorage || !info.capabilities.includes("storage.app") || info.id !== item.id ||
+          if (!hasPolicy || !info.capabilities.includes(capability) || info.id !== item.id ||
               info.publisher !== item.publisher || info.version !== item.version ||
               info.digest !== item.digest || info.name !== item.label) throw Error("Stale access review");
           declarations = info.capabilities;
@@ -808,7 +873,11 @@ export function packageReview(store, digest, {verify, open, hostModule, track = 
           // timeout only limits opening, never an established editing session.
           const bundle = await trialBundle(store, approved, undefined, signal, epoch, lease?.invoke);
           startup.throwIfAborted();
-          vm = await open(bundle, {signal:startup});
+          const mounted = () => active === controller && appDialog.open && frame?.isConnected &&
+            !live.aborted && item.running && review.installed.includes(item);
+          const installedPicker = hasPicker && row.active.picker === "granted"
+            ? feedSession(store, row, bundle, epoch, live, mounted, parseFeed) : undefined;
+          vm = await open(bundle, {signal:startup, installedPicker});
           startup.throwIfAborted();
           live = AbortSignal.any([live, vm.signal]);
           const {batches, revision} = vm.initial;
@@ -818,35 +887,45 @@ export function packageReview(store, digest, {verify, open, hostModule, track = 
           await render(frame, status, hostModule, epoch, batches, revision,
             AbortSignal.any([startup, live]), {
               signal:live, stop:() => stopped.abort(),
-              dispatch:events => {
+              bindPicker:installedPicker && ((owner, notify) => {
+                if (owner !== frame || !frame.isConnected || !appDialog.open || live.aborted) throw Error("Retired view");
+                const capture = trackPicker(frame.contentWindow, live);
+                installedPicker.bind(notify);
+                return events => mounted() ? capture(events) : undefined;
+              }),
+              poll:() => vm.poll(),
+              dispatch:(events, gesture) => {
                 live.throwIfAborted();
-                return vm.dispatch(events);
+                return vm.dispatch(events, gesture);
               },
             });
           live.throwIfAborted();
           item.running = true;
         }
-        if (hasStorage) item.access = {capability:"storage.app", state:row.active.storage};
+        if (hasPolicy) item.access = {capability, state:row.active[policy] ?? "denied"};
         review.onchange?.();
+        const picker = pickerNotice(declarations, hasPicker, row.active.picker === "granted");
         const summary = item.id + " · v" + item.version + (reviewOnly
-          ? " · Publisher SHA-256 " + item.publisher + " · Declared storage.app" : "") +
-          pickerNotice(declarations, " · ");
+          ? " · Publisher SHA-256 " + item.publisher + " · Declared " + capability : "") +
+          (picker && !pickerReview ? " · " + picker : "");
         function describeAccess() {
           if (live.aborted) return;
-          permission.hidden = !hasStorage;
-          permission.textContent = granted ? "Block private storage" : "Allow private storage";
+          permission.hidden = !hasPolicy;
+          permission.textContent = (granted ? "Block " : "Allow ") + (pickerReview ? "feed requests" : "private storage");
           cancel.hidden = true;
-          status.textContent = summary + (hasStorage
-            ? granted ? " · Private storage allowed" : " · Private storage blocked"
+          status.textContent = summary + (hasPolicy
+            ? (pickerReview ? " · Feed requests" : " · Private storage") + (granted ? " allowed" : " blocked")
             : "");
         }
         describeAccess();
         on(cancel, "click", describeAccess);
         on(permission, "click", event => {
-          if (!direct(event) || !hasStorage || live.aborted) return;
+          if (!direct(event) || !hasPolicy || live.aborted) return;
           if (cancel.hidden) {
-            const question = granted ? "Block access? Existing data will be kept."
-              : "Allow access to its private data, including earlier versions?";
+            const question = pickerReview
+              ? granted ? "Block future feed requests?" : "Allow this app to ask for one RSS or Atom file at a time? You still choose each time. Only text is shared."
+              : granted ? "Block access? Existing data will be kept."
+                : "Allow access to its private data, including earlier versions?";
             status.textContent = summary + " · " + question + (reviewOnly ? "" : " The app will close.");
             permission.textContent = reviewOnly ? (granted ? "Confirm block" : "Confirm access")
               : granted ? "Close and block access" : "Close and allow access";
@@ -857,7 +936,8 @@ export function packageReview(store, digest, {verify, open, hostModule, track = 
           accessState("checking");
           permission.hidden = cancel.hidden = true;
           close.disabled = true;
-          status.textContent = summary + (granted ? " · Blocking private storage…" : " · Allowing private storage…");
+          status.textContent = summary + (granted ? " · Blocking " : " · Allowing ") +
+            (pickerReview ? "feed requests…" : "private storage…");
           stopped.abort();
         });
         await new Promise(resolve => live.addEventListener("abort", resolve, {once:true}));
@@ -879,13 +959,15 @@ export function packageReview(store, digest, {verify, open, hostModule, track = 
             latest.active.revision !== row.active.revision || latest.active.frame !== row.active.frame ||
             JSON.stringify(latest.publicKey) !== JSON.stringify(row.publicKey) ||
             latest.highest !== row.highest || latest.digest !== row.digest ||
-            latest.active.storage !== row.active.storage) throw Error("Stale permission change");
+            latest.active.storage !== row.active.storage || latest.active.picker !== row.active.picker) {
+          throw Error("Stale permission change");
+        }
         signal.throwIfAborted();
-        latest.active.storage = decision;
+        latest.active[policy] = decision;
         await store.select(item.id, latest);
         const catalog = managed.get(item.id);
         if (catalog) catalog.record = latest;
-        item.access = {capability:"storage.app", state:decision};
+        item.access = {capability, state:decision};
         review.onchange?.();
         if (!signal.aborted) closeApp();
       }
@@ -904,7 +986,9 @@ export function packageReview(store, digest, {verify, open, hostModule, track = 
     });
   }
   const review = {
-    show, launch:item => showInstalled(item, false), reviewStorage:item => showInstalled(item, true),
+    show, launch:item => showInstalled(item),
+    reviewStorage:item => showInstalled(item, "storage.app"),
+    reviewPicker:item => showInstalled(item, "file.picker"),
     close() { closeApp(); finish(); }, installed:[], incomplete:false,
     async recover() {
       const installed = [];
@@ -920,6 +1004,8 @@ export function packageReview(store, digest, {verify, open, hostModule, track = 
             // An installed identity alone does not authorize a launch.
             if (info) installed.push({id, label:info.name, version:info.version,
               publisher:info.publisher, digest:info.digest, capabilities:info.capabilities,
+              ...(feedPicker && validInstallation(record.installation) && info.capabilities.includes("file.picker")
+                ? {canPickFeed:true} : {}),
               enabled:record.enabled !== false && Boolean(appDialog && trial), running:false});
           } catch { incomplete = true; }
         }

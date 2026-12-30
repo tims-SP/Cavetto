@@ -49,6 +49,17 @@
       <button id="installed-cancel" hidden>Cancel</button>
     </footer>
   </dialog>
+  <dialog id="cavetto-picker-dialog" aria-labelledby="cavetto-picker-title" aria-describedby="cavetto-picker-scope">
+    <h2 id="cavetto-picker-title">Share a feed with this app?</h2>
+    <div id="cavetto-picker-scope">
+      <p><strong id="cavetto-picker-app"></strong> will receive the full text of one RSS or Atom file, up to 2 MiB.</p>
+      <p>Cavetto checks the file on this computer. The app receives no file path or permission to open other files.</p>
+    </div>
+    <footer>
+      <button id="cavetto-picker-cancel" type="button" autofocus>Cancel</button>
+      <button id="cavetto-picker-open" type="button">Choose file…</button>
+    </footer>
+  </dialog>
   <aside id="notice" hidden>
     <span role="status"></span>
     <button aria-label="Dismiss">OK</button>

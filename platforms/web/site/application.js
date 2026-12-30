@@ -366,6 +366,7 @@ function workspaceResources(lifetime, pending) {
     typeof hostBindings.export_local_opml === "function" &&
     functions.has("preview_local_opml") && functions.has("export_local_opml");
   const epub = typeof hostBindings.parse_local_epub === "function" && functions.has("parse_local_epub");
+  const parseFeed = (text, deadline) => track(parseReader({text}, active(deadline)));
   return {
     boardArticleEdit:true,
     canSelectFeed:true,
@@ -373,10 +374,10 @@ function workspaceResources(lifetime, pending) {
     providerSignal:active,
     packageReview:(store, digest, open) => packageReview(store, digest, {
       verify:(bytes, key, signal) => track(cavetto_web_verify_app(bytes, key, active(signal))),
-      open, hostModule, track,
+      open, hostModule, track, parseFeed, trackPicker:trackFileGestures,
     }),
     bundle:(name, deadline) => track(bundle(name, active(deadline))),
-    parseFeed:(text, deadline) => track(parseReader({text}, active(deadline))),
+    parseFeed,
     parseLocalEpub:epub ? (name, bytes, deadline) =>
       track(parseLocalEpub(name, bytes, active(deadline))) : undefined,
     canSelectOpml,

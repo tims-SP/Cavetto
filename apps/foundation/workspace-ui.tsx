@@ -20,6 +20,7 @@ interface Installed {
   running?: boolean;
   publisher: string | null;
   capabilities?: readonly string[];
+  canPickFeed?: boolean;
   digest?: string | null;
   access?: { capability: "storage.app" | "file.picker"; state: InstalledAccessState };
 }
