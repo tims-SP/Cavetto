@@ -207,7 +207,7 @@ function operationError(error,op,path,other){
 }
 const s=(op,p,...a)=>{p=name(p);try{return taskSync('fs.'+op,[p,...a])}catch(e){throw operationError(e,op,p,a[0])}};
 const a=async(op,p,...args)=>{p=name(p);try{return await taskAsync('fs.'+op,[p,...args])}catch(e){throw operationError(e,op,p,args[0])}};
-const abort=signal=>{if(signal?.aborted)throw Object.assign(Error('The operation was aborted'),{name:'AbortError',code:'ABORT_ERR'})};
+const abort=signal=>{if(signal?.aborted)throw Object.assign(Error('The operation was aborted',{cause:signal.reason}),{name:'AbortError',code:'ABORT_ERR'})};
 const gather=(data,o)=>gatherBytes(data,o,abort);
 
 const {statfsCounters,ownership,permissions,timestamp,creationMode}=require('./fs-metadata.ts');
