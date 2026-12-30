@@ -75,6 +75,17 @@ Cancel save is offered while waiting or preparing. The request may race with the
 
 This is a local provider projection. Revision is scoped to one task. Durable stream cursors, replay, multiple subscribers, provider-independent Task operations and remote cancellation are still open in [Task and Event design](../../rfcs/APPLICATION_TASK_EVENT_DESIGN.md).
 
+## Optional WebDAV destination on the installed Linux desktop
+
+Remote saves are off by default. The operator can set `CAVETTO_FILES_WEBDAV_URL` in the [desktop launch environment](../../../crates/cavetto-dev-host/src/sm_host/desktop.rs) to one existing HTTPS collection, for example `https://files.example.org/dav/`. Use a lowercase public DNS name, a directory path and a final slash. The [collection rules](../../../crates/cavetto-foundation-host/src/remote/collection.rs) exclude credentials, explicit ports, query strings and fragments. Invalid settings leave local saving available. The gateway sends no login credentials. Restrict collection access at the service and require atomic conditional creation and immediate read-back. Anyone able to read the collection can see the content and digest-derived filenames.
+
+1. Open the bundled **Files** app and choose **Choose WebDAV folder**. If you see **Update Files**, review the change and confirm it. This updates the bundled role. Choose the folder again to request site access. Review the Board connection in **Apps** if the update reset it.
+2. Check the displayed site and directory. Choose **Allow for this session** to enable the destination. Core retains the site decision. Files requires a fresh user confirmation after each restart. Use **Revoke WebDAV access** to stop further transfers and revoke the stored site decision.
+3. On Board, choose **Save as** for an article. Select the WebDAV destination and choose **Review upload details**. Check the title, public filename and byte count. Only **Upload and verify** authorizes creation and read-back. **Cancel upload** ends the request. Start a new save from Board to choose again.
+4. After an interruption or a restart, allow the site again if needed. When Files offers **Check remote copy**, choose it for a single read-only GET of the recorded version. A match confirms the current contents. The original upload remains unconfirmed. A local Home receipt can still appear alongside the remote check.
+
+The [Linux gateway adapter](../../../crates/cavetto-foundation-host/src/remote/provider.rs) uses a 10-second timeout per request within the Files plan's 30-second limit. A conflict preserves the existing object. A timeout or revocation after sending a request can leave the outcome unknown. Files never repeats the PUT automatically.
+
 ## Optional WebDAV destination on the standalone Web site
 
 The default site offers the local library. For a private deployment with an existing same-origin HTTPS collection at `/dav/`, the operator can opt in with `python3 tools/package_web.py --out site --webdav`. Only enable this on a trusted private service that enforces conditional creation with `If-None-Match: *`, returns 201 for new files and supports immediate read-back. Requests omit credentials, prohibit redirects and bypass the offline asset cache. A browser sign-in cookie cannot authorize the transfer. The operator remains responsible for restricting access to the collection. Never expose it as a public writable directory.
