@@ -183,7 +183,7 @@ function displayGetters(value: unknown, options: InspectOptions): string | undef
     const start=(referenced.has(obj) ? "<ref *"+referenced.get(obj)+"> " : "")+prefix;
     if (!parts.length) return start+"{}";
     const single=start+"{ "+parts.join(", ")+" }";
-    if (!single.includes("\n") && single.length<=breakLength) return single;
+    if (options.compact !== false && !single.includes("\n") && single.length<=breakLength) return single;
     return start+"{\n  "+parts.join(",\n").replaceAll("\n","\n  ")+"\n}";
   }
   return render(value,depthLimit,fields);
@@ -280,7 +280,7 @@ function displayTypedArray(value: unknown, options: InspectOptions): string | un
     if (!d?.enumerable) continue;
     if (!("value" in d)) return undefined;
     if (d.value && typeof d.value === "object") return undefined;
-    const label = typeof key === "symbol" ? String(key) : /^[a-zA-Z_$][\w$]*$/.test(key) ? key : display(key, options);
+    const label = typeof key === "symbol" ? "[" + display(key, options) + "]" : /^[a-zA-Z_$][\w$]*$/.test(key) ? key : display(key, options);
     extras.push(label + ": " + display(d.value, nested));
   }
   if (options.sorted) extras.sort(typeof options.sorted === "function" ? options.sorted : undefined);
