@@ -733,19 +733,28 @@ function startSave(library, folder, record, id, wake, remote, transfer, authorit
       }
       if (!verify) {
         const journal = {...intent, result:transfer ? {status:result.status} : result};
-        if (!transfer && authority && recoveryScope?.reminders && result.status === "saved" &&
-            result.file === data.file && result.sha256 === data.sha256 && result.bytes === totalBytes &&
-            authority.scopeGuard()) {
-          try {
+        try {
+          if (!transfer && authority && recoveryScope?.reminders && result.status === "saved" &&
+              result.file === data.file && result.sha256 === data.sha256 && result.bytes === totalBytes &&
+              authority.scopeGuard()) {
             journal.activity = {nonce:crypto.randomUUID(), generation:recoveryScope.lease.rule.generation};
-          } catch { /* The optional reminder must not prevent saving the receipt. */ }
+          }
+        } catch { /* The optional reminder must not prevent saving the receipt. */ }
+        try {
+          await library.store(LAST_SAVE, journal);
+        } catch (error) {
+          if (!journal.activity) throw error;
+          // The receipt can fit even when the optional reminder does not.
+          delete journal.activity;
+          await library.store(LAST_SAVE, journal);
         }
-        await library.store(LAST_SAVE, journal);
-        if (journal.activity && authority.scopeGuard()) {
-          // Keep public release identities on this page, never a grant or a lease.
-          const {caller, provider} = recoveryScope.lease.rule.grant;
-          confirmedLocal.set(result, {...journal.activity, board:caller.digest, files:provider.digest});
-        }
+        try {
+          if (journal.activity && authority.scopeGuard()) {
+            // Keep public release identities on this page, never a grant or a lease.
+            const {caller, provider} = recoveryScope.lease.rule.grant;
+            confirmedLocal.set(result, {...journal.activity, board:caller.digest, files:provider.digest});
+          }
+        } catch { /* The optional reminder must not invalidate the saved receipt. */ }
         if (transfer) remote.restore(journal);
         // The backend entered read-back and the final unknown was journaled.
         // An intent alone cannot distinguish a conflict from a published copy.
