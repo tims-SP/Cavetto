@@ -363,4 +363,7 @@ export class Worker extends EventEmitter {
     }
     return new Promise<number>(resolve => this.once("exit", resolve));
   }
+  async [Symbol.asyncDispose]() {
+    await this.terminate();
+  }
 }
