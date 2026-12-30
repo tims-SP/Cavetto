@@ -16,6 +16,13 @@ type Options = {
 };
 type Level = "log" | "info" | "debug" | "warn" | "error";
 function ignore() {}
+// Node derives the trace and printable timer labels separately. User
+// objects can observe each conversion and the string conversion hint.
+function timerLabel(label: string) {
+  void `time::${label}`;
+  return `${label}`;
+}
+
 function duration(ms:number) {
   if(ms<1000) return Number(ms.toFixed(3))+"ms";
   if(ms<60000) return (ms/1000).toFixed(3)+"s";
@@ -146,7 +153,7 @@ class Output {
     this.#counts.delete(`${label}`);
   }
   time(label="default") {
-    label=""+label;
+    label=timerLabel(label);
     if(this._times.has(label)) process.emitWarning("Label '"+label+"' already exists for console.time()");
     else this._times.set(label,performance.now());
   }
@@ -155,9 +162,9 @@ class Output {
     if(start===undefined) process.emitWarning("No such label '"+label+"' for console."+method+"()");
     else this.log("%s: %s",label,duration(performance.now()-start),...args);
   }
-  timeLog(label="default",...args:unknown[]) {this.#elapsed("timeLog",""+label,args);}
+  timeLog(label="default",...args:unknown[]) {this.#elapsed("timeLog",timerLabel(label),args);}
   timeEnd(label="default") {
-    label=""+label;
+    label=timerLabel(label);
     this.#elapsed("timeEnd",label,[]);
     this._times.delete(label);
   }
