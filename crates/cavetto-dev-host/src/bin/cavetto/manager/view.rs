@@ -18,6 +18,16 @@ const MUTED: &str = "#A1A1AA";
 const ALERT: &str = "#FFA4A4";
 const SUCCESS: &str = "#64E2B5";
 
+// Preserve the exact signed sequence, including spaces, joiners and marks.
+// Spaces between ASCII tokens allow the review card to wrap at narrow widths.
+#[cfg(target_os = "linux")]
+fn signed_name_code_points(name: &str) -> String {
+    name.chars()
+        .map(|ch| format!("U+{:04X}", u32::from(ch)))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn request_changes(changes: Option<&RequestChanges>) -> Vec<String> {
     let Some(changes) = changes else {
         return vec!["Could not verify the installed app to compare requests.".into()];
@@ -147,10 +157,11 @@ impl Tree {
                     self.text(parent, &info.name, 20, INK);
                     self.text(
                         parent,
-                        "Some characters in the signed app name may be missing. Check the app ID and the full publisher fingerprint.",
+                        "Some characters in the signed app name may be missing. Compare these Unicode code points with a trusted source.",
                         14,
                         ALERT,
                     );
+                    self.text(parent, &signed_name_code_points(&info.name), 14, INK);
                 }
             }
             self.text(
