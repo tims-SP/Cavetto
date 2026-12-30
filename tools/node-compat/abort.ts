@@ -13,28 +13,37 @@ function trackAbortListeners(signal: EventTarget) {
   const remove = signal.removeEventListener.bind(signal);
   const entries = new Map<Handler, Map<boolean, EventListener>>();
   const ordered = new Map<EventListener, Handler>();
-  let current: Event | undefined;
-  let recording = false;
-  const resistant = new Set<EventListener>();
+  let sequence = 0;
+  const frames = new WeakMap<Event, {limit: number; stopped: boolean}>();
   const cleanups = new Map<EventListener, Set<() => void>>();
   function forget(fn: Handler, capture: boolean) {
     const variants = entries.get(fn);
     const entry = variants?.get(capture);
     if (entry && variants?.delete(capture)) {
       ordered.delete(entry);
-      resistant.delete(entry);
       const releases = cleanups.get(entry);
       cleanups.delete(entry);
       if (!variants.size) entries.delete(fn);
       if (releases) for (const release of releases) release();
     }
   }
-  // A manually dispatched event must not consume the recorder. Capture the
-  // controller's event before onabort can stop delivery to protected listeners.
-  function record(event: Event) {
-    if (recording) current ??= event;
-  }
-  add("abort", record);
+  // The shim creates a distinct wrapper for each dispatch, including nested ones.
+  add("abort", (event: Event) => {
+    const frame = {limit: sequence, stopped: false};
+    frames.set(event, frame);
+    // Let the shim keep walking its list and applying each passive flag.
+    // The per-dispatch gate skips ordinary listeners without using up once.
+    const stopPropagation = event.stopPropagation;
+    Object.defineProperty(event, "stopImmediatePropagation", {
+      configurable: true,
+      writable: true,
+      value(this: Event) {
+        const active = frames.get(this);
+        if (active) active.stopped = true;
+        stopPropagation.call(this);
+      },
+    });
+  });
   let handler: unknown;
   const wrappedHandler: EventListener = (event: Event) => {
     if (typeof handler === "function") handler.call(signal, event);
@@ -95,15 +104,21 @@ function trackAbortListeners(signal: EventTarget) {
         }
         return;
       }
-      const invoke = (event: Event) => {
+      const registered = ++sequence;
+      const invoke = function(this: EventTarget, event: Event) {
+        const frame = frames.get(event);
+        if (frame && (registered > frame.limit || (frame.stopped && !isResistant))) return;
         // The base dispatcher may have retained a listener removed by an earlier callback.
         if (entries.get(fn)?.get(capture) !== invoke) return;
-        if (once) forget(fn, capture);
-        if (typeof fn === "function") fn.call(signal, event);
+        if (once) {
+          remove(type, invoke, capture);
+          forget(fn, capture);
+        }
+        if (typeof fn === "function") fn.call(this, event);
         else fn.handleEvent(event);
       };
       try {
-        add(type, invoke, {capture, once, passive});
+        add(type, invoke, {capture, passive});
       } catch (error) {
         release?.();
         throw error;
@@ -111,7 +126,6 @@ function trackAbortListeners(signal: EventTarget) {
       bound = invoke;
       if (release) cleanups.set(invoke, new Set([release]));
       group.set(capture, invoke);
-      if (isResistant) resistant.add(invoke);
       entries.set(fn, group);
       ordered.set(invoke, fn);
       checkTargetLimit(signal, type, count(), "[AbortSignal]");
@@ -124,29 +138,6 @@ function trackAbortListeners(signal: EventTarget) {
       forget(fn, capture);
     }},
   });
-  return (dispatch: () => void) => {
-    // Listeners registered by a callback must never receive the current abort
-    // through the protected fallback, even when propagation was stopped.
-    const pending = [...resistant];
-    recording = true;
-    try {
-      dispatch();
-    } finally {
-      recording = false;
-      remove("abort", record);
-    }
-    const event = current;
-    current = undefined;
-    if (!event) return;
-    // Ordinary dispatch already removed once listeners. Deliver the original
-    // event only to protected registrations skipped by stopImmediatePropagation.
-    for (const invoke of pending) {
-      if (!resistant.has(invoke)) continue;
-      remove("abort", invoke);
-      invoke(event);
-    }
-    current = undefined;
-  };
 }
 
 export function resistAbort(signal: AbortSignal, listener: EventListener): () => void {
@@ -169,12 +160,11 @@ export function signalAborted(signal: globalThis.AbortSignal): boolean {
 // Retain the same signal identity as readable-stream and other bundled packages.
 export class AbortController extends BaseController {
   #reason: unknown;
-  readonly #dispatchAbort: (dispatch: () => void) => void;
   constructor() {
     super();
     dependents.set(this.signal, new Set());
     setTargetLimit(this.signal, 0);
-    this.#dispatchAbort = trackAbortListeners(this.signal as unknown as globalThis.AbortSignal);
+    trackAbortListeners(this.signal as unknown as globalThis.AbortSignal);
     Object.defineProperties(this.signal, {
       reason: {get: () => this.#reason},
       throwIfAborted: {value: () => {
@@ -199,7 +189,7 @@ export class AbortController extends BaseController {
   }
 
   #notify() {
-    this.#dispatchAbort(() => super.abort());
+    super.abort();
   }
 }
 
