@@ -65,7 +65,7 @@ const Agent=require('./crypto-options.ts').callable(class Agent extends http.Age
   return socket;
  }
 });
-const globalAgent=new Agent();
+const globalAgent=new Agent({keepAlive:true,scheduling:'lifo',timeout:5000});
 const request=(input,o,cb)=>{if(typeof o==='function'){cb=o;o={}}return http.requestFor('https:',input,o,cb)};
 function get(...args){const r=request(...args);r.end();return r}
 class SecureServer extends http.Server {

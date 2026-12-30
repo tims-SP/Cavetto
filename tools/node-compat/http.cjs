@@ -100,7 +100,7 @@ class IncomingMessage extends UpstreamIncomingMessage {
   }
 }
 const {Agent}=require('./http-agent.cjs');
-const globalAgent=new Agent();
+const globalAgent=new Agent({keepAlive:true,scheduling:'lifo',timeout:5000});
 function setGlobalProxyFromEnv(env=process.env){
  validateEnv(env);
  const httpProxy=proxyConfig(env,'http:',true);
@@ -413,7 +413,8 @@ class ClientRequest extends OutgoingMessage {
    const requestScope=context.snapshot();
    if(this.destroyed)return;
    let ip=this.options.hostname||this.options.host||this.options.lookup?this.host:'127.0.0.1';
-   if(ip==='localhost'&&!this.options.lookup)ip=this.options.family===6?'::1':'127.0.0.1';
+   const family=this.options.family==='IPv6'?6:this.options.family==='IPv4'?4:this.options.family;
+   if(ip==='localhost'&&!this.options.lookup)ip=family===6?'::1':'127.0.0.1';
    const config=this.agent?.[route];
    const proxy=config&&!this.options.socketPath&&!config.bypass(ip,this.port)?config:null;
    // Check before DNS or Agent acquisition, then check the exact wire target
@@ -423,10 +424,10 @@ class ClientRequest extends OutgoingMessage {
    const header=this.getHeader('host')??(Array.isArray(this.options.headers)?host+':'+port:'');
    const managed=rpc('http.authorize',method,protocol,host,port,path,header,unsupported);
    const snapshot=managed?{host,protocol,port}:null;
-   if(!this.options.socketPath&&(proxy||!this.options.lookup)&&!net.isIP(ip)){const r=await dns.promises.lookup(ip,{family:this.options.family||0});ip=r.address}
+   if(!this.options.socketPath&&(proxy||!this.options.lookup)&&!net.isIP(ip)){const r=await dns.promises.lookup(ip,{family:family||0});ip=r.address}
    if(this.destroyed)return;
    const target={host:ip,port:this.port,path:this.options.socketPath,lookup:this.options.lookup,
-    family:this.options.family,hints:this.options.hints,localAddress:this.options.localAddress,
+    family,hints:this.options.hints,localAddress:this.options.localAddress,
     autoSelectFamily:this.options.autoSelectFamily};
    if(proxy){
      target.host=proxy.host;

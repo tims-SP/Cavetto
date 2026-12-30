@@ -142,6 +142,8 @@ class Agent extends EventEmitter {
   reuseSocket(socket,request){
     socket[idle]?.();
     socket.ref();
+    // Idle time and server keep-alive hints belong to the previous request.
+    if(socket.timeout||this.options.timeout)socket.setTimeout(this.options.timeout||0);
     request.reusedSocket=true;
   }
   addRequest(req,options,port,localAddress){
