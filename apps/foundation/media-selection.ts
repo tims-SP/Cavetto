@@ -53,7 +53,12 @@ export function createCursor<T>(
 export function publicMediaReceipt(receipt?: Record<string, unknown> | null): Record<string, unknown> {
   const result: Record<string, unknown> = {};
   if (!receipt) return result;
-  if (["saved", "conflict", "failed", "unknown"].includes(String(receipt.status))) result.status = receipt.status;
+  // A damaged index can contain arrays or objects instead of labels.
+  // Never coerce stored values or pass their contents to the visible receipt.
+  const { status, reason } = receipt;
+  if (typeof status === "string" && ["saved", "conflict", "failed", "unknown"].includes(status)) {
+    result.status = status;
+  }
   if (typeof receipt.file === "string" && /^(?:Documents\/images\/image-[0-9a-f]{16}\.png|Documents\/books\/excerpt-[0-9a-f]{12}\.md)$/.test(receipt.file)) {
     result.file = receipt.file;
   }
@@ -63,7 +68,10 @@ export function publicMediaReceipt(receipt?: Record<string, unknown> | null): Re
   }
   if (typeof receipt.copyFor === "string" && /^[0-9a-f]{16}$/.test(receipt.copyFor)) result.copyFor = receipt.copyFor;
   if (receipt.warning === "index_update_failed") result.warning = receipt.warning;
-  if (["source_unavailable", "write_failed", "image already imported", "book already imported", "The destination could not be written."].includes(String(receipt.reason))) result.reason = receipt.reason;
+  if (typeof reason === "string" && [
+    "source_unavailable", "write_failed", "image already imported", "book already imported",
+    "The destination could not be written.",
+  ].includes(reason)) result.reason = reason;
   return result;
 }
 
