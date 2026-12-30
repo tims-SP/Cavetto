@@ -1,14 +1,14 @@
 import {TimerDeadlines} from "./timer-deadlines.ts";
 import {AsyncResource} from "./async-hooks.cjs";
 
-type Operation = "timer" | "immediate" | "clear" | "timer_ref";
+export type TimerOperation = "timer" | "immediate" | "clear" | "timer_ref";
 type Control = {
-  (op: Operation, ...args: (number | boolean)[]): boolean;
+  (op: TimerOperation, ...args: (number | boolean)[]): boolean;
   (op: "now"): number;
 };
 type Callback = (...args: unknown[]) => void;
 
-export function createTimers(rpc: Control, allocate: () => number) {
+export function createTimers(rpc: Control, allocate: () => number, ordered = false) {
   let warnedNegative = false;
   let warnedNaN = false;
   function coerceDelay(value: number) {
@@ -64,7 +64,7 @@ export function createTimers(rpc: Control, allocate: () => number) {
     #start() {
       const handle = this;
       const id = this.#schedule;
-      const due = this.#immediate ? 0 : rpc("now") + this.#delay;
+      const due = this.#immediate || ordered ? 0 : rpc("now") + this.#delay;
       const admitted = this.#immediate
         ? rpc("immediate", id)
         : rpc("timer", id, this.#delay, this.#repeat);
@@ -86,7 +86,7 @@ export function createTimers(rpc: Control, allocate: () => number) {
       this.#resource = resource;
       if (!this.#referenced) rpc("timer_ref", id, false);
       handles.set(this.#id, this);
-      if (this.#immediate) {
+      if (this.#immediate || ordered) {
         schedules.set(id, function* () { yield* handle.#fire(); });
         return;
       }

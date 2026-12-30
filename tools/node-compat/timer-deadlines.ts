@@ -1,5 +1,5 @@
 // Spec: docs/specs/node-compat.md
-// First deadlines only. Schedule IDs break ties and allow eager cancellation.
+// Schedule IDs break deadline ties and allow eager cancellation.
 export class TimerDeadlines {
   private readonly heap: number[] = [];
   private readonly pos = new Map<number, number>();
@@ -62,6 +62,11 @@ export class TimerDeadlines {
   firstDue(now: number): number | undefined {
     const id = this.first();
     return id !== undefined && this.deadlines.get(id)! <= now ? id : undefined;
+  }
+
+  firstDeadline(): number | undefined {
+    const id = this.first();
+    return id === undefined ? undefined : this.deadlines.get(id);
   }
 
   first(): number | undefined {
