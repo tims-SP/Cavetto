@@ -160,13 +160,13 @@ export function attachCluster(emitter: EventEmitter, launchId: number): void {
 
   const disconnect = (kind:string): void => {
     if (!connected) return;
-    try {
-      rpc("cluster_send", launchId, [kind]);
-    } catch {}
+    // A full IPC socket rejects the packet. Leave the channel connected so
+    // the caller can retry, and do not mistake a later close for a request.
+    rpc("cluster_send", launchId, [kind]);
     connected = false;
     target.connected = false;
   };
-  graceful.set(target,()=>{voluntary=true;disconnect("disconnect");});
+  graceful.set(target,()=>{disconnect("disconnect");voluntary=true;});
   target.disconnect=()=>{
     if(!connected){
       target.emit("error",Object.assign(new Error("IPC channel is already disconnected"),{code:"ERR_IPC_DISCONNECTED"}));
