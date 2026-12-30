@@ -163,6 +163,7 @@ function* dispatchBatch(standalone){
 Object.defineProperty(globalThis,'__cavettoNodePump',{value:pump,writable:false,configurable:false});
 function workerPacket(request,value,transfer){
  const response=transfer?.length ? control(request,value,undefined,...transfer) : control(request,value);
+ if(response===-2) throw Object.assign(new Error("Worker clone packet exceeds its byte budget"),{code:"ENOBUFS"});
  if(response===false) throw new (require("./dom-exception.ts").DomError)("Invalid Worker transfer list","DataCloneError");
  return result(response);
 }

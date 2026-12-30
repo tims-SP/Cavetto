@@ -1626,15 +1626,27 @@ unsafe extern "C" fn node_op(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -
         }
         let req: serde_json::Value = serde_json::from_str(&input).map_err(|e| e.to_string())?;
         let packet = if req[0] == "worker_start" && !args.get(1).get().is_undefined() {
-            Some(worker_data::ClonePacket::capture(cx, args)?)
+            worker_data::ClonePacket::capture(cx, args).map(Some)
         } else if req[0] == "worker_post_clone" {
             // An explicitly undefined value is a valid structured message.
-            let (mut packet, _) =
-                worker_data::ClonePacket::message(cx, args, worker_data::MESSAGE_LIMIT)?;
-            packet.port = req[1][1] == true;
-            Some(packet)
+            worker_data::ClonePacket::message(cx, args, worker_data::MESSAGE_LIMIT).map(
+                |(mut packet, _)| {
+                    packet.port = req[1][1] == true;
+                    Some(packet)
+                },
+            )
         } else {
-            None
+            Ok(None)
+        };
+        let packet = match packet {
+            Ok(packet) => packet,
+            Err(error) if error.starts_with("ENOBUFS:") => {
+                // Refusing a large packet is recoverable. No queue or
+                // transfer has been touched at this point.
+                args.rval().set(mozjs::jsval::Int32Value(-2));
+                return Ok(());
+            }
+            Err(error) => return Err(error),
         };
         let starting = req[0] == "worker_start";
         let transfers = if packet.is_some() && args.argc_ > 3 {

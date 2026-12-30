@@ -6,6 +6,7 @@ import {control} from "./worker-control.ts";
 import {environment} from "./process-env.ts";
 export {SHARE_ENV} from "./process-env.ts";
 import {EventEmitter} from "node:events";
+import {Buffer} from "node:buffer";
 import {connectPort,emitTransferred,MessageChannel,MessagePort,portsBusy} from "./message-port.ts";
 import {PortLinks,type PortOffer,type PortClosure} from "./thread-port.ts";
 export {MessageChannel,MessagePort,receiveMessageOnPort} from "./message-port.ts";
@@ -74,17 +75,20 @@ let closed = false;
 let checkingExit = false;
 let exiting = false;
 let size = 0;
+function full():never {
+  throw Object.assign(new Error("Worker outbox full"),{code:"ENOBUFS"});
+}
 function transmit(kind:"post"|"service",text:string) {
-  if (count >= outboxLimit || size + text.length > 262144) throw new Error("Worker outbox full");
-  post(kind,text);
+  const bytes = Buffer.byteLength(text);
+  if (count >= outboxLimit || size + bytes > 262144 || post(kind,text) === false) full();
   ++count;
-  size+=text.length;
+  size += bytes;
 }
 function postPacket(kind:"post_clone"|"post_port_clone",snapshot:unknown,buffers:ArrayBuffer[]) {
-  if (count >= outboxLimit || size >= 262144) throw new Error("Worker outbox full");
+  if (count >= outboxLimit || size >= 262144) full();
   const bytes = post(kind,snapshot,262144 - size,...buffers);
   if (bytes === -1) throw workerMessageError();
-  if (bytes < 0) throw Object.assign(new Error("Worker outbox full"),{code:"ENOBUFS"});
+  if (bytes < 0) full();
   count++;
   size += bytes;
 }
@@ -143,7 +147,7 @@ export const parentPort = connectPort({
     }
     // Loader registration is a synchronous, private JSON exchange.
     if (isInternalThread) return transmit("post",encodeMessage(value,buffers));
-    if (count >= outboxLimit || size >= 262144) throw new Error("Worker outbox full");
+    if (count >= outboxLimit || size >= 262144) full();
     const snapshot = prepareWorkerMessage(value,262144 - size);
     // An enumerable getter may itself have sent messages or closed the port.
     if (closed) return;

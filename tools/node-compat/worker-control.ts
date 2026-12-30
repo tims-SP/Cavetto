@@ -3,7 +3,7 @@
 import type {Result} from "./command-options";
 type Control = {
   (op:"keys"|"buffers"): unknown[];
-  (op:"post"|"service", message:string): void;
+  (op:"post"|"service", message:string): boolean;
   (op:"post_clone"|"post_port_clone", message:unknown, remaining:number, ...transfer:ArrayBuffer[]): number;
   (op:"env", message:string): unknown;
   (op:"entry_spawn_sync", message:string): Result;

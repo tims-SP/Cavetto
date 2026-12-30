@@ -338,7 +338,14 @@ fn handle(state: &State, cx: &mut JSContext, args: &CallArgs) -> Result<(), Stri
             let remaining = node_id(args, 2)
                 .filter(|&size| size <= 262_144)
                 .ok_or("EINVAL: worker outbox budget")?;
-            let (mut packet, size) = ClonePacket::message(cx, args, remaining as usize)?;
+            let (mut packet, size) = match ClonePacket::message(cx, args, remaining as usize) {
+                Ok(message) => message,
+                Err(error) if error.starts_with("ENOBUFS:") => {
+                    args.rval().set(mozjs::jsval::Int32Value(-2));
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            };
             packet.port = op == "post_port_clone";
             let Some(transfers) = BufferTransfers::check(cx, args, MESSAGE_LIMIT) else {
                 // A rejected list is a catchable DataCloneError in the caller.
@@ -362,14 +369,18 @@ fn handle(state: &State, cx: &mut JSContext, args: &CallArgs) -> Result<(), Stri
             };
             let msg = string_arg(cx, args, 1)?;
             if msg.len() > 262144 {
-                return Err("ENOBUFS: worker message".into());
+                args.rval().set(mozjs::jsval::BooleanValue(false));
+                return Ok(());
             }
             let value: Json = serde_json::from_str(&msg).map_err(|e| e.to_string())?;
-            child
+            let sent = child
                 .sender
                 .try_send(Outgoing::Frame(json!([kind, value])))
-                .map_err(|_| "ENOBUFS: worker outbox")?;
-            child.wake.notify();
+                .is_ok();
+            args.rval().set(mozjs::jsval::BooleanValue(sent));
+            if sent {
+                child.wake.notify();
+            }
         }
         _ => return Err("unknown worker operation".into()),
     }
