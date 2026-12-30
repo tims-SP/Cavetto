@@ -59,9 +59,11 @@ pub(super) struct AsyncContext {
     empty: RefCell<Root>,
     queued: RefCell<VecDeque<(usize, Root)>>,
     #[cfg(not(target_os = "wasi"))]
-    rejections: RefCell<VecDeque<(Root, bool, Option<Root>)>>,
+    rejections: RefCell<VecDeque<(Root, Root)>>,
     #[cfg(not(target_os = "wasi"))]
-    notifying: RefCell<VecDeque<(Root, bool, Option<Root>)>>,
+    notifying: RefCell<VecDeque<(Root, Root)>>,
+    #[cfg(not(target_os = "wasi"))]
+    handled: RefCell<VecDeque<Root>>,
     count: Cell<usize>,
     cleanup: RefCell<VecDeque<(Box<Heap<*mut JSFunction>>, Root)>>,
     tracer_installed: Cell<bool>,
@@ -100,6 +102,8 @@ impl AsyncContext {
             rejections: RefCell::default(),
             #[cfg(not(target_os = "wasi"))]
             notifying: RefCell::default(),
+            #[cfg(not(target_os = "wasi"))]
+            handled: RefCell::default(),
             count: Cell::new(0),
             cleanup: RefCell::default(),
             tracer_installed: Cell::new(false),
@@ -205,6 +209,7 @@ impl AsyncContext {
         {
             self.rejections.borrow_mut().clear();
             self.notifying.borrow_mut().clear();
+            self.handled.borrow_mut().clear();
         }
         self.cleanup.borrow_mut().clear();
         self.queued.borrow_mut().clear();
@@ -221,19 +226,20 @@ impl AsyncContext {
     // attached during the same checkpoint cancels the pending notification.
     #[cfg(not(target_os = "wasi"))]
     pub(super) fn track_rejection(&self, promise: *mut JSObject, handled: bool) {
-        if handled {
-            for queue in [&self.rejections, &self.notifying] {
-                let mut pending = queue.borrow_mut();
-                if let Some(index) = pending.iter().position(|(item, _, _)| item.get() == promise) {
-                    pending.remove(index);
-                    return;
-                }
-            }
+        if !handled {
+            self.rejections.borrow_mut().push_back((root(promise), self.current.borrow().clone()));
+            return;
         }
-        let frame = (!handled).then(|| self.current.borrow().clone());
-        self.rejections
-            .borrow_mut()
-            .push_back((root(promise), handled, frame));
+        // Roots follow a moving GC. Only compare the current pointer while
+        // the queue is borrowed and no application code can run.
+        let mut pending = self.rejections.borrow_mut();
+        if let Some(index) = pending.iter().position(|(item, _)| item.get() == promise) {
+            pending.remove(index);
+        } else if !self.notifying.borrow().iter().any(|(item, _)| item.get() == promise) {
+            // A later entry in the frozen batch has not been announced yet.
+            // Only an already announced rejection gets a handled event.
+            self.handled.borrow_mut().push_back(root(promise));
+        }
     }
 
     // Keep the current batch rooted across callbacks. New rejections wait until
@@ -249,13 +255,25 @@ impl AsyncContext {
             jsapi::HandleValueArray,
             jsval::{ObjectValue, UndefinedValue},
         };
-        if self.rejections.borrow().is_empty() {
+        if self.rejections.borrow().is_empty() && self.handled.borrow().is_empty() {
             return Ok(false);
         }
-        self.notifying.swap(&self.rejections);
+        // Drain late handlers first, including those installed by a handler.
+        // Only then freeze this checkpoint's unhandled notifications.
+        let mut frozen = false;
         loop {
-            let next = self.notifying.borrow_mut().pop_front();
-            let Some((target, handled, frame)) = next else { break };
+            let next = if frozen { None } else { self.handled.borrow_mut().pop_front() };
+            let (target, frame) = if let Some(target) = next {
+                (target, None)
+            } else {
+                if !frozen {
+                    self.notifying.swap(&self.rejections);
+                    frozen = true;
+                }
+                let Some((target, frame)) = self.notifying.borrow_mut().pop_front() else { break };
+                (target, Some(frame))
+            };
+            let handled = frame.is_none();
             rooted!(&in(cx) let promise = target.get());
             rooted!(&in(cx) let saved = self.current.borrow().get());
             if let Some(frame) = frame {
@@ -372,16 +390,18 @@ unsafe extern "C" fn trace(trc: *mut JSTracer, data: *mut c_void) {
         a.current.borrow().trace(trc);
         a.empty.borrow().trace(trc);
         #[cfg(not(target_os = "wasi"))]
-        for (promise, _, frame) in a
+        for (promise, frame) in a
             .rejections
             .borrow()
             .iter()
             .chain(a.notifying.borrow().iter())
         {
             promise.trace(trc);
-            if let Some(frame) = frame {
-                frame.trace(trc);
-            }
+            frame.trace(trc);
+        }
+        #[cfg(not(target_os = "wasi"))]
+        for promise in a.handled.borrow().iter() {
+            promise.trace(trc);
         }
         for (_, r) in a.queued.borrow().iter() {
             r.trace(trc);
