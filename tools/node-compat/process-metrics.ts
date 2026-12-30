@@ -56,15 +56,17 @@ export const machineInfo = {
     return Object.assign(Object.create(null),user);
   },
   getPriority(pid=0) {
-    checkPid(pid,"get");
+    checkPid(pid);
+    if (pid !== 0 && pid !== process.pid) priorityError("get",false);
     return rpc("os_priority");
   },
   setPriority(pid: number, priority?: number) {
     if (priority === undefined) {priority=pid;pid=0;}
-    checkPid(pid,"set");
+    checkPid(pid);
     if (typeof priority !== "number") invalid("priority","number",priority);
     if (!Number.isInteger(priority) || priority < -20 || priority > 19)
       throw Object.assign(new RangeError('The value of "priority" is out of range.'),{code:"ERR_OUT_OF_RANGE"});
+    if (pid !== 0 && pid !== process.pid) priorityError("set",false);
     try {rpc("os_set_priority",priority);}
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EACCES") throw error;
@@ -73,11 +75,10 @@ export const machineInfo = {
   },
 };
 
-function checkPid(pid: number,operation: "get"|"set") {
+function checkPid(pid: number) {
   if (typeof pid !== "number") invalid("pid","number",pid);
   if (!Number.isInteger(pid) || pid < -2147483648 || pid > 2147483647)
     throw Object.assign(new RangeError('The value of "pid" is out of range.'),{code:"ERR_OUT_OF_RANGE"});
-  if (pid !== 0 && pid !== process.pid) priorityError(operation,false);
 }
 function priorityError(operation: "get"|"set",forbidden:boolean): never {
   const syscall = "uv_os_"+operation+"priority";
