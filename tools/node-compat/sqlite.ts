@@ -312,7 +312,8 @@ export class DatabaseSync {
   #id: number | undefined;
   readonly #options: Options;
   readonly limits: Record<string, number> = {};
-  constructor(path: string, options: Options = {}) {
+  constructor(path: string | Buffer, options: Options = {}) {
+    if (Buffer.isBuffer(path) && Buffer.compare(path, Buffer.from(":memory:")) === 0) path = ":memory:";
     if (path !== ":memory:") throw invalid("Only :memory: is available", "EACCES");
     checkOptions(options, {open:"boolean", readOnly:"boolean", timeout:"number", defensive:"boolean",
       enableForeignKeyConstraints:"boolean", enableDoubleQuotedStringLiterals:"boolean",
