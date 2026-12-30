@@ -249,31 +249,47 @@ export class Session {
 
 class SQLTagStore {
   readonly #entries = new Map<string, StatementSync>();
-  readonly #valid: () => boolean;
-  readonly db: DatabaseSync;
-  readonly capacity: number;
-  get size() { return this.#entries.size; }
-  constructor(db: DatabaseSync, capacity: number, valid: () => boolean) {
-    this.db = db;
-    this.capacity = capacity;
-    this.#valid = valid;
+  readonly #check: () => void;
+  readonly #db: DatabaseSync;
+  readonly #capacity: number;
+  declare readonly db: DatabaseSync;
+  declare readonly capacity: number;
+  declare readonly size: number;
+  constructor(token: symbol, db: DatabaseSync, capacity: number, check: () => void) {
+    if (token !== construct) throw invalid("Illegal constructor", "ERR_ILLEGAL_CONSTRUCTOR");
+    this.#db = db;
+    this.#capacity = capacity;
+    this.#check = check;
+    Object.defineProperties(this, {
+      db: {enumerable:true, configurable:false, get: () => this.#db},
+      capacity: {enumerable:true, configurable:false, get: () => this.#capacity},
+      size: {enumerable:true, configurable:false, get: () => this.#entries.size}
+    });
   }
   clear() { this.#entries.clear(); }
   #statement(strings: TemplateStringsArray) {
-    if (!this.#valid()) throw invalid("database is not open", "ERR_INVALID_STATE");
-    if (!Array.isArray(strings) || strings.some(s => typeof s !== "string")) {
+    this.#check();
+    if (!Array.isArray(strings)) {
       throw invalid("First argument must be an array of strings (template literal).");
     }
-    const sql = strings.join("?");
+    const length = strings.length;
+    let sql = "";
+    for (let i = 0; i < length; i++) {
+      const part = strings[i];
+      if (typeof part !== "string") throw invalid("Template literal parts must be strings.");
+      if (i !== 0) sql += "?";
+      sql += part;
+    }
     if (!sql.replace(/(?:--[^\n]*|\/\*[\s\S]*?\*\/|[;\s])/g, "")) {
       throw invalid("SQL contains no statements", "ERR_INVALID_ARG_VALUE");
     }
-    const entry = this.#entries.get(sql) ?? this.db.prepare(sql);
-    if (entry[tagParameters]() !== strings.length - 1) {
+    this.#check();
+    const entry = this.#entries.get(sql) ?? this.#db.prepare(sql);
+    if (entry[tagParameters]() !== length - 1) {
       throw invalid("SQL parameters must be bound using template literal placeholders", "ERR_INVALID_ARG_VALUE");
     }
     this.#entries.delete(sql);
-    if (this.size >= this.capacity) {
+    if (this.#entries.size >= this.#capacity) {
       const oldest = this.#entries.keys().next();
       if (!oldest.done) this.#entries.delete(oldest.value);
     }
@@ -500,7 +516,10 @@ export class DatabaseSync {
     if (!Number.isSafeInteger(maxSize) || maxSize < 1 || maxSize > 0x7fffffff) {
       throw invalid('The "maxSize" argument must be a positive integer.', "ERR_OUT_OF_RANGE");
     }
-    return new SQLTagStore(this, maxSize, () => this.#id === id);
+    return new SQLTagStore(construct, this, maxSize, () => {
+      if (this.#id !== id) throw invalid("database is not open", "ERR_INVALID_STATE");
+      this.#access();
+    });
   }
   createSession(options: {table?: string, db?: string} = {}) {
     const id = this.#handle();
