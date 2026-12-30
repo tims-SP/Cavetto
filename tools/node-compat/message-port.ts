@@ -43,8 +43,11 @@ function finishClose(port: MessagePort) {
   pendingClose.delete(port);
   unreference(port);
   const finish = () => {
+    const discarded = queues.get(port);
     queues.delete(port);
     closing.delete(port);
+    // Unread entries still own any endpoints transferred with the message.
+    if (discarded) for (const entry of discarded) discardPorts(entry);
     port.dispatchEvent(new Event("close"));
   };
   if (typeof setImmediate === "function") setImmediate(finish);
@@ -134,27 +137,41 @@ class Port extends EventTarget {
     }
     const list = transferItems(transferList,this);
     const connection = connections.get(this);
-    if (connection) return connection.postMessage(message,list);
+    if (connection) {
+      connection.postMessage(message,list);
+      return connections.get(this) === connection;
+    }
     const transfer = Array.from(list);
+    const entry = {message,ports:transfer.filter(isPort)};
     const peer = peers.get(this);
-    if (!peer) return;
+    if (!peer) {
+      // Detached ports still serialize. No recipient can own the new ends.
+      discardPorts(cloneForPort(entry,transfer));
+      return pendingClose.has(this) ? false : undefined;
+    }
     const queue = queues.get(peer);
-    if (!queue) return;
+    if (!queue) invalidTransfer();
     const reserved = reservations.get(queue) ?? 0;
     if (queue.length + reserved >= 4096) throw Object.assign(new Error("Message queue full"), {code: "ENOBUFS"});
+    const validate = () => {
+      if (peers.get(this) !== peer || queues.get(peer) !== queue) invalidTransfer();
+    };
+    if (entry.ports.includes(peer)) {
+      // A destination transferred to itself is consumed only after successful
+      // serialization. Nothing can be delivered to its former queue.
+      discardPorts(cloneForPort(entry,transfer,validate));
+      process.emitWarning("The target port was posted to itself, and the communication channel was lost");
+      return true;
+    }
     reservations.set(queue,reserved + 1);
     try {
-      const ports = transfer.filter(isPort);
-      const entry:Entry = ports.length ? {message,ports} : {message};
-      const cloned = cloneForPort(entry,transfer,() => {
-        if (peers.get(this) !== peer || queues.get(peer) !== queue) invalidTransfer();
-      });
-      queue.push(cloned);
+      queue.push(cloneForPort(entry,transfer,validate));
     } finally {
       if (reserved) reservations.set(queue,reserved);
       else reservations.delete(queue);
     }
     peer.#schedule();
+    return true;
   }
   #schedule() {
     finishIfDrained(this);
@@ -206,6 +223,12 @@ class Port extends EventTarget {
       peer.#schedule();
     }
   }
+}
+
+const closePort = Port.prototype.close;
+function discardPorts(entry:Entry) {
+  if (!Object.hasOwn(entry,"ports") || !entry.ports) return;
+  for (const port of entry.ports) closePort.call(port);
 }
 
 function invalidPort() {
