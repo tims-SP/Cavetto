@@ -113,6 +113,7 @@ export function lockResult(frame:LockReply) { pending.get(frame.id)?.(frame); }
 class LockManager {
   constructor(token:symbol) { if(token!==secret) throw new TypeError("Illegal constructor"); }
   async query() {
+    if(!(this instanceof LockManager)) throw Object.assign(new TypeError('Value of "this" must be of type LockManager'),{code:"ERR_INVALID_THIS"});
     const id=next++;
     try {
       return await new Promise<Snapshot>((resolve,reject)=>{
@@ -145,7 +146,9 @@ class LockManager {
     let stopListening: (() => void) | undefined;
     let release = false;
     let withdrawn=false;
+    let receivedGrant=false;
     publish("start",{name,mode});
+    const run=async (rejectRequest?:(reason:unknown)=>void)=>{
     try {
       // Resume the callback in the requesting Promise's async context.
       let revoke!:(error:unknown)=>void;
@@ -153,8 +156,11 @@ class LockManager {
       const granted=new Promise<boolean>((resolve,reject)=>{
         if (signal) {
           const abort = () => {
-            withdrawn = true;
-            reject(signal.reason);
+            rejectRequest?.(signal.reason || new DomError("The operation was aborted","AbortError"));
+            if(!receivedGrant) {
+              withdrawn=true;
+              resolve(false);
+            }
           };
           // A synchronous locks.request.start subscriber may have cancelled
           // the request before its listener was attached.
@@ -162,10 +168,12 @@ class LockManager {
           if (signal.aborted) return abort();
         }
         pending.set(id,frame=>{
-          stopListening?.();
-          stopListening = undefined;
+          if(frame.kind!=="grant") {
+            stopListening?.();
+            stopListening=undefined;
+          }
           switch(frame.kind) {
-            case "grant": resolve(true);break;
+            case "grant": receivedGrant=true;withdrawn=false;resolve(true);break;
             case "miss": release=false;resolve(false);break;
             case "stolen": release=false;revoke(new DomError("Lock was stolen","AbortError"));break;
             case "overflow": release=false;reject(new DomError("Lock capacity exceeded","QuotaExceededError"));break;
@@ -175,6 +183,9 @@ class LockManager {
         send({kind:"request",id,...info});
       });
       return await Promise.race([revoked,granted.then(held=>{
+        stopListening?.();
+        stopListening=undefined;
+        if(signal?.aborted) return undefined;
         publish(held?"grant":"miss",held?{name,mode}:{name,mode,ifAvailable});
         return callback(held?new Lock(secret,name,mode):null);
       })]);
@@ -185,6 +196,11 @@ class LockManager {
       if(release) send({kind:withdrawn?"withdraw":"release",id});
       publish("end",{...info,error:failure});
     }
+    };
+    if(!signal) return run();
+    return new Promise<unknown>((resolve,reject)=>{
+      run(reject).then(resolve,reject);
+    });
   }
   get [Symbol.toStringTag]() { return "LockManager"; }
 }
