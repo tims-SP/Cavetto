@@ -862,6 +862,10 @@ const packages = Symbol("signed packages");
 const businessPath = (id, installation, slot) =>
   ["sandboxes", id, "business", installation, slot + ".json"];
 
+class HomeFileTooLarge extends Error {
+  constructor() { super("Library file exceeds the size limit"); }
+}
+
 class BoardChanged extends Error {}
 
 function matchesBoard(saved, expected) {
@@ -980,7 +984,7 @@ export async function openLibrary(installation, authority) {
       const handle = await existing(dir, parts[parts.length - 1]);
       if (!handle || handle.kind !== "file") throw Error("Library file not found");
       const file = await handle.getFile();
-      if (file.size > limit) throw Error("Library file exceeds the size limit");
+      if (file.size > limit) throw new HomeFileTooLarge();
       return file;
     };
     const versionPath = async relative => ["system", "home-versions",
@@ -1839,7 +1843,8 @@ export async function openLibrary(installation, authority) {
       const key = relativeParts(relative).join("/");
       const data = await read("files", key);
       if (!data) throw Error("Library file not found");
-      if (data.byteLength > limit) throw Error("Library file exceeds the size limit");
+      if (!(data instanceof ArrayBuffer) && !ArrayBuffer.isView(data)) throw Error("Invalid library file");
+      if (data.byteLength > limit) throw new HomeFileTooLarge();
       return data;
     },
     async homeVersion(relative) {
@@ -2962,7 +2967,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   const canCopyImage = profile === "release" && Boolean(resources.open) && !boot.installation;
   const excerptExportPath = sha256 => "Documents/books/excerpt-" + sha256.slice(0, 12) + ".md";
   const unconfirmed = "Export unconfirmed.";
-  async function mediaExportReceipt(key, state, {file, bytes, sha256, copyOf}) {
+  async function mediaExportReceipt(key, state, {file, bytes, sha256, copyOf}, compareConflict = false) {
     const image = key === indexes.images;
     // Allow for PNG overhead on a 32-megapixel RGBA canvas. An excerpt
     // contains three bounded strings and a passage number.
@@ -2976,17 +2981,19 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       : copyOf === item.id && file === imageCopyPath(sha256))
       : file === excerptExportPath(sha256);
     if (!matches) return {status:"unknown"};
+    // Only the original PNG conflict can offer a copy. A length mismatch
+    // is conclusive without reading past the expected byte count.
+    const mismatch = {status:compareConflict ? "different" : "unknown"};
     try {
       const actual = await library.readHome(file, bytes);
-      if (actual.byteLength === bytes && await digest(actual) === sha256) {
-        const result = {status:"saved", file, bytes, sha256};
-        if (image && copyOf !== undefined) result.copyOf = copyOf;
-        return result;
-      }
-    } catch {
-      // A committed file may be unreadable. Never retry the write or remove it.
+      if (actual.byteLength !== bytes || await digest(actual) !== sha256) return mismatch;
+      const result = {status:"saved", file, bytes, sha256};
+      if (image && copyOf !== undefined) result.copyOf = copyOf;
+      return result;
+    } catch (error) {
+      // Permission, I/O and digest failures cannot establish a difference.
+      return error instanceof HomeFileTooLarge ? mismatch : {status:"unknown"};
     }
-    return {status:"unknown"};
   }
   const mediaSnapshots = new Map();
   // Keep each fallback in its provider's sandbox. Only a verified export
@@ -4845,11 +4852,12 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         // A matching copy is an idempotent retry. A short name alone never
         // proves that an existing destination contains these rendered bytes.
         const result = await mediaExportReceipt(indexes.images, images,
-          {file, bytes:bytes.byteLength, sha256, copyOf:copy ? id : undefined});
+          {file, bytes:bytes.byteLength, sha256, copyOf:copy ? id : undefined},
+          exists && !copy && canCopyImage);
         if (exists && (!copy || result.status !== "saved")) {
           images.receipt = {status:"conflict", file, reason:"The destination could not be written."};
           images.status = "Already exists. Existing file unchanged.";
-          if (!copy && canCopyImage && result.status !== "saved" && imageCopyPath(sha256) !== file) {
+          if (result.status === "different" && imageCopyPath(sha256) !== file) {
             images.receipt.copyFor = id;
             images.receipt.copyDigest = sha256;
             images.status += " Save a copy to keep both.";
