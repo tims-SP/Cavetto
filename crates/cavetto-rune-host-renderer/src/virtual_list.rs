@@ -241,7 +241,6 @@ pub(super) fn list(view: &RuneView, node: &SceneNode, font: Type, depth: usize) 
     let mut items = col()
         .key(format!("vrows-{generation}-{id}-{subscription}"))
         .w_full()
-        .growth(GrowthSpec::default())
         .virtual_rows_key_with(
             rows.count,
             rows.height,
@@ -267,6 +266,12 @@ pub(super) fn list(view: &RuneView, node: &SceneNode, font: Type, depth: usize) 
             }
             false
         });
+    if !rows.fixed {
+        // A growth stack scrolls against presented row heights. Fixed rows
+        // must instead use their layout extent, including the spacers for
+        // unmounted rows, even during a redraw at the end of the list.
+        items = items.growth(GrowthSpec::default());
+    }
     if let Some(index) = number(node, "scrollToIndex").filter(|i| *i < rows.count) {
         let target = format!("vr-{id}-{index}");
         items = items
