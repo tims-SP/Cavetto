@@ -355,7 +355,7 @@ async function checkSavedDeck(base) {
         }
       },
     };
-    vm.runInNewContext(functions("function collect(", "const boardVmGenerations=") +
+    vm.runInNewContext(functions("function collectBatches(", "const boardVmGenerations=") +
       functions("const stateMessage =", "let readerSaveBusy") +
       functions("function checkDeckBoot(", "function cancel("), host);
     const initial = host.publish("deck", {initialDeck:true});
@@ -406,7 +406,7 @@ async function checkAppsRemount(base) {
     vms:[prior], profile:"release", resources:{}, boot:{}, theme:"dark", prefsError:false,
     packageReview:null, activity:() => [], builtinBundles:[], currentShell:"shell",
     loadShellBundle:async () => ({manifest:"{}"}), validate() {}, hasButton:() => true,
-    workspaceLifetime:new AbortController(),
+    closed:false, workspaceLifetime:new AbortController(),
     async open() {
       const actor = new AbortController();
       return {initial:{batches:[]}, signal:actor.signal, close:() => actor.abort(),
@@ -426,9 +426,14 @@ async function checkAppsRemount(base) {
     () => ({trusted:true, scope:host.section, actors:{...actors, shell:host.vms[0]}, identities:releases}),
     () => wakes++);
   await host.builtinAccess.initialize();
-  vm.runInNewContext(functions("async function publish(layout", "function cancel(") +
+  // The real scheduler derives timer owners from the committed Shell and
+  // mounted providers. Keep this fixture's actors through both handoffs.
+  vm.runInNewContext(functions("let frameProof, published =", "let recent =") +
+    functions("function collectBatches(", "function collect(") +
+    functions("async function publish(layout", "function cancel(") +
     functions("function projection(mounted", "function homePayload(") +
     functions("async function poll()", "async function loadShellBundle("), host);
+  host.enableTimers(true);
   await host.builtinAccess.review("save", prior);
   wakes = 0;
   await assert.rejects(host.publish("rows"), /Storage full/);
@@ -438,6 +443,7 @@ async function checkAppsRemount(base) {
   assert.equal(wakes, 0);
   fail = false;
   await host.publish("rows");
+  host.enableTimers(true);
   assert.equal(seen.at(-1).revokeSaved, false);
   assert.equal(wakes, 1);
   assert.ok(await host.poll(), "the new Apps owner needs its own connection projection");
