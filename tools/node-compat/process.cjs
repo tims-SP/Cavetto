@@ -56,15 +56,8 @@ function hrtime(prev) {
 }
 hrtime.bigint = () => BigInt(Math.floor(rpc("now") * 1e6));
 
-function emitWarning(warning, options = {}, code) {
-  const opts = typeof options === "string" ? {type: options, code} : options;
-  const error = warning instanceof Error ? warning : Object.assign(new Error(String(warning)), {
-    name: opts.type ?? "Warning", code: opts.code, detail: opts.detail,
-  });
-  nextTick(() => {
-    if (!proc.emit("warning", error)) console.warn(String(error));
-  });
-}
+const events = new EventEmitter();
+const emitWarning = require("./process-warning.ts").warningEmitter(events, nextTick);
 // Rune does not grant applications a native addon ABI. Match Node's
 // disabled-addon mode, including rejection before coercing guest arguments.
 function dlopen() {
@@ -76,7 +69,7 @@ Object.defineProperty(dlopen,"name",{value:"dlopen",configurable:true});
 const {getBuiltinModule} = require("./module-builtins.ts");
 // The working directory is realm-local and always inside the app capability.
 let directory = "/";
-const proc = Object.assign(new EventEmitter(), {
+const proc = Object.assign(events, {
   features: Object.freeze({tls: true, openssl_is_boringssl: false, rustCryptoExtensions: rpc("native_crypto_extensions")}),
   env: require("./process-env.ts").environment(rpc("env")), execPath: "/cavetto", argv: ["/cavetto",...rpc("entry_argv")], argv0: "cavetto", execArgv: [], platform: "cavetto",
   title: "cavetto",

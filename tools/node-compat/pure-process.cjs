@@ -1,2 +1,21 @@
-module.exports={env:{},platform:'cavetto',nextTick:(f,...a)=>queueMicrotask(()=>f(...a)),cwd:()=>'/',
- emitWarning:m=>console.warn(m)};
+// Spec: docs/specs/node-compat.md
+// The isolated child worker installs its own process and thread bindings.
+const proc = __CAVETTO_WEB__ ? new (require("events").EventEmitter)() : {};
+function nextTick(callback, ...args) {
+  if (typeof callback !== "function") {
+    throw Object.assign(new TypeError("callback must be a function"), {code: "ERR_INVALID_ARG_TYPE"});
+  }
+  queueMicrotask(() => callback(...args));
+}
+Object.assign(proc, {
+  env: {}, platform: "cavetto", nextTick, cwd: () => "/",
+  emitWarning: __CAVETTO_WEB__ ? require("./process-warning.ts").warningEmitter(proc, nextTick)
+    : message => console.warn(message),
+});
+if (__CAVETTO_WEB__) {
+  Object.assign(proc, {
+    argv: ["/cavetto", "/app/index.js"], execArgv: [],
+    getBuiltinModule: require("./module-builtins.ts").getBuiltinModule,
+  });
+}
+module.exports = proc;
