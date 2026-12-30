@@ -151,8 +151,10 @@ fn fixed_limit(min: Option<LengthValue>, max: Option<LengthValue>) -> Option<f32
 // The editor must retain its actual size inside an independently sized
 // clip. Relative constraints and flexible dimensions require parent layout.
 fn editor_size(layout: &LayoutProps) -> Option<[f32; 2]> {
+    // place() uses Rune's grow(), which sets a zero basis even for
+    // flexGrow=0. Disabling shrink afterwards does not undo that basis.
     if layout.flex.is_some()
-        || layout.flex_grow.unwrap_or_default() != 0.
+        || layout.flex_grow.is_some()
         || layout.flex_shrink.unwrap_or_default() != 0.
     {
         return None;
