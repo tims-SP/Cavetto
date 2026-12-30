@@ -4,6 +4,7 @@ import {inspect} from "node:util";
 import {Console} from "./console.ts";
 import {Interface, type EditKey} from "./readline.ts";
 import {LineHistory} from "./readline-history.ts";
+import {ReplHistoryFile} from "./repl-history-file.ts";
 import {commandErrored, completionPrefix, continueLine, editKey, submittedCursor} from "./readline-editor.ts";
 
 declare const __CAVETTO_WEB__: boolean;
@@ -92,8 +93,8 @@ export class REPLServer extends Interface {
   #loading = false;
   #initialPrompt = this.getPrompt();
   #sequence = 0;
-  #historyPath: string | undefined;
-  #historySetup = 0;
+  #historyFile: ReplHistoryFile | undefined;
+  #historyPaused = false;
   last: unknown = undefined;
   underscoreAssigned = false;
   lastError: unknown = undefined;
@@ -215,9 +216,7 @@ export class REPLServer extends Interface {
         }
         if (!this.closed) this.displayPrompt();
       }});
-      this.on("history", () => {
-        if (this.#historyPath) process.getBuiltinModule("fs").writeFileSync(this.#historyPath,this.history.join("\n"));
-      });
+      this.on("history", () => this.#historyFile?.changed(this.history));
     }
     this.on("line", (line:string) => {
       interrupted = false;
@@ -315,30 +314,55 @@ export class REPLServer extends Interface {
       historySize: size === undefined ? this.historySize : size,
       removeHistoryDuplicates: removeHistoryDuplicates ?? false,
     });
-    const setup = ++this.#historySetup;
-    this.#historyPath = undefined;
+    this.#stopHistory();
     this.history = next.history;
     this.historyIndex = next.historyIndex;
     this.historySize = next.historySize;
     this.removeHistoryDuplicates = next.removeHistoryDuplicates;
-    if (!ready) return;
+    if (!ready) return this.#resumeHistory();
     const path = typeof options.filePath === "string" ? options.filePath.trim() : options.filePath;
-    if (__CAVETTO_WEB__ || path === "" || path === undefined) return ready(null, this);
-    process.nextTick(() => {
-      if (this.closed || setup !== this.#historySetup) return;
-      try {
-        const fs = process.getBuiltinModule("fs");
-        if (!fs.existsSync(path)) fs.writeFileSync(path,"");
-        const data = fs.readFileSync(path,"utf8");
-        const previous = data ? data.split(/\r?\n+/) : [];
-        for (const line of previous) {
-          if (this.history.length >= this.historySize) break;
-          this.history.push(line);
-        }
-        this.#historyPath = path;
-      } catch (error) { ready(error as Error, this); return; }
-      ready(null, this);
+    if (__CAVETTO_WEB__ || path === "" || this.closed) {
+      this.#resumeHistory();
+      return ready(null, this);
+    }
+    let initializing = true;
+    const file = new ReplHistoryFile(failed => {
+      if (this.#historyFile !== file || this.closed) return;
+      if (failed) {
+        const message = initializing ? "Could not open history file." : "Could not update history file.";
+        this.output?.write("\nError: " + message + "\nREPL session history will not be persisted.\n");
+      } else {
+        this.emit("flushHistory");
+      }
+      if (this.#historyFile !== file || this.closed) return;
+      if (failed) this.#historyFile = undefined;
+      if (initializing) {
+        initializing = false;
+        this.#resumeHistory();
+        ready(null, this);
+      }
     });
+    this.#historyFile = file;
+    void file.open(path, this);
+    if (!this.paused) {
+      this.#historyPaused = true;
+      this.pause();
+    }
+  }
+  #resumeHistory() {
+    if (!this.#historyPaused) return;
+    this.#historyPaused = false;
+    if (!this.closed) this.resume();
+  }
+  #stopHistory() {
+    const file = this.#historyFile;
+    this.#historyFile = undefined;
+    file?.close();
+  }
+  override close() {
+    this.#historyPaused = false;
+    this.#stopHistory();
+    super.close();
   }
   clearBufferedCommand() { this.#buffer = ""; }
   createContext(): Context {
