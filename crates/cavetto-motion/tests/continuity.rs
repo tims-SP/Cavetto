@@ -242,6 +242,46 @@ fn spatial_track(driver: DriverKind) -> MotionTrackDescriptor {
 }
 
 #[test]
+fn deterministic_substeps_land_on_the_exact_clip_midpoint() {
+    let mut domain = MotionDomain::default();
+    domain.clock.set_mode(ClockMode::DeterministicTest);
+    let clip = |x, y| {
+        MotionValue::ClipRect(RectValue {
+            x,
+            y,
+            width: 80.,
+            height: 60.,
+        })
+    };
+    let mut track = spatial_track(DriverKind::Tween {
+        duration_ms: 200,
+        easing: EasingCurve::Linear,
+    });
+    track.channel = MotionPropertyChannel::ClipRect;
+    track.from = clip(20., 10.);
+    track.to = clip(60., 50.);
+    domain.submit_track(track).unwrap();
+
+    let sample = domain.advance_ms(100.);
+    assert_eq!((sample.timestamp_us, sample.frame_index), (100_000, 6));
+    assert_eq!(sample.resolved_channels[0].value, clip(40., 30.));
+}
+
+#[test]
+fn deterministic_substeps_keep_the_last_microsecond_without_an_extra_frame() {
+    let mut domain = MotionDomain::default();
+    domain.clock.reset(7, Some(ClockMode::DeterministicTest));
+    for (ms, time, frame) in [(0.0004, 7, 0), (0.0005, 8, 1), (16.668, 16_676, 3)] {
+        let sample = domain.advance_ms(ms);
+        assert_eq!((sample.timestamp_us, sample.frame_index), (time, frame));
+    }
+    domain.clock.reset(u64::MAX - 1, None);
+    let sample = domain.advance_ms(1.);
+    assert_eq!((sample.timestamp_us, sample.frame_index), (u64::MAX, 1));
+    assert_eq!(domain.clock.mode, ClockMode::DeterministicTest);
+}
+
+#[test]
 fn size_only_progress_resize_then_reverse_preserve_position_and_velocity() {
     let mut domain = MotionDomain::default();
     domain.update_layout_snapshot(rect("thumb", 40.));
