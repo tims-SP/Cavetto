@@ -527,7 +527,7 @@ module.exports=fs;
 const tree=require('./fs-tree.ts').tree(fs,promises,name,{
  sync:(...args)=>s('copyLink',...args,creationMode(undefined,0o777)),
  async:(...args)=>a('copyLink',...args,creationMode(undefined,0o777)),
-});
+},(stats,parent,leaf)=>new Dirent(stats,parent,leaf));
 fs.cpSync=tree.cpSync;
 fs.globSync=tree.globSync;
 promises.cp=tree.cp;

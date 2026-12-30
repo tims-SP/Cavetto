@@ -156,11 +156,12 @@ function normalizeGlob(patterns: string | string[],opt: Glob={},name: (p: unknow
     throw invalidType("patterns","string",patterns);
   }
   const include=(Array.isArray(patterns)?stringPatterns(patterns,"patterns"):[patterns])
-    .map(expr=>compile(expr.replace(/^\.\//,"")));
+    .map(expr=>compile(expr.replace(/^\.\//,"") || expr));
   return {cwd,include,ignore,exclude,withFileTypes,followSymlinks};
 }
 
-type Probe = Dirent[] | BigIntStats | undefined;
+type Probe = Dirent[] | BigIntStats | Stats | undefined;
+type EntryFactory = (stats: Stats | BigIntStats,parent: string,leaf: string) => Dirent;
 type GlobStep = {read: Maybe<Probe>} | {match: string | Dirent};
 
 function missingTarget(error: unknown) {
@@ -169,7 +170,14 @@ function missingTarget(error: unknown) {
   throw error;
 }
 
-function *glob(io: IO,options: ReturnType<typeof normalizeGlob>): Generator<GlobStep,void,Probe> {
+function globListing(io: IO,dir: string) {
+  try {
+    const list=io.list(dir);
+    return list instanceof Promise ? list.catch(missingTarget) : list;
+  } catch (error) { return missingTarget(error); }
+}
+
+function *glob(io: IO,options: ReturnType<typeof normalizeGlob>,entryFrom: EntryFactory): Generator<GlobStep,void,Probe> {
   const {cwd,include,ignore,exclude,withFileTypes,followSymlinks}=options;
   // Absolute patterns are anchored at the application root. Mixing them
   // with relative patterns must preserve both result spellings.
@@ -183,6 +191,16 @@ function *glob(io: IO,options: ReturnType<typeof normalizeGlob>): Generator<Glob
     // A pattern ending in /** can match the directory with a trailing slash
     // even when it doesn't suppress the directory entry itself.
     if (ignore.some(rule=>rule.match(dir)||rule.match(dir+"/"))) continue;
+    if (prefix==="" || prefix==="/") {
+      const matchesRoot=rules.some(rule=>prefix==="/" ? rule.match("/") : rule.set.some(parts=>
+        (parts[0]===GLOBSTAR || parts[0]===".") && (parts.length===1 || (parts.length===2 && parts[1]===""))));
+      if (matchesRoot) {
+        const stat=yield {read:io.stat(dir)};
+        if (!stat || Array.isArray(stat) || (!stat.isDirectory() && !stat.isSymbolicLink())) continue;
+        const root=withFileTypes ? entryFrom(stat,path.dirname(dir),path.basename(dir)) : prefix || ".";
+        if (typeof exclude!=="function" || !exclude(root)) yield {match:root};
+      }
+    }
     let branch=ancestors;
     if (followSymlinks) {
       const target=yield {read:io.follow(dir)};
@@ -194,7 +212,7 @@ function *glob(io: IO,options: ReturnType<typeof normalizeGlob>): Generator<Glob
       if (ancestors.has(identity)) continue;
       branch=new Set(ancestors).add(identity);
     }
-    const list=yield {read:io.list(dir)};
+    const list=yield {read:globListing(io,dir)};
     if (!Array.isArray(list)) continue;
     for (const entry of list) {
       const candidate=path.join(prefix,entry.name);
@@ -203,11 +221,23 @@ function *glob(io: IO,options: ReturnType<typeof normalizeGlob>): Generator<Glob
       if (ignore.some(rule=>rule.match(absolute))) continue;
       let descend=false;
       let match: string | Dirent | undefined;
+      let directory=entry.isDirectory();
+      let pendingLink=followSymlinks && entry.isSymbolicLink();
       for (const rule of rules) {
-        if (match===undefined && rule.match(candidate)) {
-          match=withFileTypes?entry:candidate;
+        if (match===undefined) {
+          if (rule.match(candidate)) match=withFileTypes?entry:candidate;
+          else if ((directory || pendingLink) && rule.match(candidate+"/")) {
+            // A trailing slash can only match a directory. Keep the link's
+            // own Dirent in results even when its target is a directory.
+            if (pendingLink) {
+              const target=yield {read:io.follow(absolute)};
+              directory=!!target && !Array.isArray(target) && target.isDirectory();
+              pendingLink=false;
+            }
+            if (directory) match=withFileTypes?entry:candidate;
+          }
         }
-        if (!descend && (entry.isDirectory() || (followSymlinks && entry.isSymbolicLink()))) {
+        if (!descend && (directory || pendingLink)) {
           const parts=candidate.split("/");
           descend=rule.set.some(branch=>{
             let end=branch.length;
@@ -226,7 +256,7 @@ function *glob(io: IO,options: ReturnType<typeof normalizeGlob>): Generator<Glob
 
 export function tree(
   fs: typeof import("node:fs"), promises: typeof import("node:fs/promises"),
-  name: (p: unknown) => string, links: {sync: CopyLink; async: CopyLink},
+  name: (p: unknown) => string, links: {sync: CopyLink; async: CopyLink}, entryFrom: EntryFactory,
 ) {
   const sync: IO={
     linkIdentity:file=>fs.lstatSync(file,{bigint:true}),
@@ -274,7 +304,7 @@ export function tree(
     while(!step.done) step=work.next(await step.value);
   }
   function globSync(pattern: string|string[],opt: Glob={}) {
-    const work=glob(sync,normalizeGlob(pattern,opt,name));
+    const work=glob(sync,normalizeGlob(pattern,opt,name),entryFrom);
     const matches: (Dirent|string)[]=[];
     let step=work.next();
     while(!step.done) {
@@ -290,7 +320,7 @@ export function tree(
     return matches;
   }
   async function *iterate(options: ReturnType<typeof normalizeGlob>) {
-    const work=glob(asyncIO,options);
+    const work=glob(asyncIO,options,entryFrom);
     let step=work.next();
     while(!step.done) {
       if ("read" in step.value) step=work.next(await step.value.read);
