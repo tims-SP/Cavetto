@@ -6,9 +6,43 @@ use super::{flag, InputState, RuneView};
 use cavetto_scene_mutation::{Scene, SceneNode};
 use rune::{text_input, Color, El, TextEdit, TextStyle};
 use serde_json::Value;
+use std::ops::{Deref, DerefMut};
+
+const LINE_BREAKS: [char; 4] = ['\n', '\r', '\u{2028}', '\u{2029}'];
+
+pub(super) struct Editor {
+    model: TextEdit,
+    multiline: bool,
+}
+
+impl Deref for Editor {
+    type Target = TextEdit;
+
+    fn deref(&self) -> &TextEdit {
+        &self.model
+    }
+}
+
+impl DerefMut for Editor {
+    fn deref_mut(&mut self) -> &mut TextEdit {
+        &mut self.model
+    }
+}
+
+impl Editor {
+    // Rune folds interior line breaks into spaces in plain single-line fields.
+    // Strip only the breaks before Rune records the paste as one undo step.
+    pub(super) fn paste(&mut self, text: &str) {
+        if !self.multiline && text.contains(LINE_BREAKS) {
+            self.model.paste(&text.replace(LINE_BREAKS, ""));
+        } else {
+            self.model.paste(text);
+        }
+    }
+}
 
 pub(super) struct Field {
-    pub(super) edit: TextEdit,
+    pub(super) edit: Editor,
     pub(super) epoch: u64,
     pub(super) pending: bool,
     binding: u64,
@@ -35,13 +69,13 @@ fn enabled(node: &SceneNode) -> bool {
 
 impl Field {
     fn mount(node: &SceneNode, binding: u64) -> Self {
-        let mut edit = TextEdit::new(value(node));
+        let mut model = TextEdit::new(value(node));
         let multiline = node.name == "textarea";
-        edit.set_single_line(!multiline);
-        edit.set_line_home_end(true);
-        edit.set_return_inserts_newline(multiline);
+        model.set_single_line(!multiline);
+        model.set_line_home_end(true);
+        model.set_return_inserts_newline(multiline);
         Self {
-            edit,
+            edit: Editor { model, multiline },
             epoch: epoch(node).unwrap_or(0),
             pending: false,
             binding,
@@ -140,7 +174,7 @@ impl Binding {
         })
     }
 
-    fn access(self, view: &mut RuneView) -> Option<&mut TextEdit> {
+    fn access(self, view: &mut RuneView) -> Option<&mut Editor> {
         if !self.current(view, view.scene.node(self.id)?) {
             return None;
         }
@@ -166,7 +200,8 @@ impl Binding {
             // before emitting the controlled value, without resetting history,
             // caret or IME state. A CR followed by a folded CRLF is two lines.
             if node.name == "textarea" && field.edit.text.contains('\r') {
-                field.edit.amend_text(field.edit.text.replace('\r', "\n"));
+                let normalized = field.edit.text.replace('\r', "\n");
+                field.edit.amend_text(normalized);
             }
             field.epoch = field.epoch.saturating_add(1);
             field.pending = true;
@@ -198,11 +233,7 @@ pub(crate) fn validate_type(view: &RuneView, id: u64, text: &str) -> Result<(), 
     if !enabled(node) || read_only(node) {
         return Err("NODE_NOT_ACTIONABLE: expected a writable input");
     }
-    if node.name == "input"
-        && text
-            .chars()
-            .all(|c| matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}'))
-    {
+    if node.name == "input" && text.chars().all(|c| LINE_BREAKS.contains(&c)) {
         return Err("INVALID_ARGUMENT: a single-line input cannot contain line breaks");
     }
     let field = view
@@ -273,7 +304,10 @@ pub(crate) fn field(
 ) -> El {
     #[cfg(target_arch = "wasm32")]
     let observable = view.text_probe.get().is_some()
-        && !node.attrs.get("type").and_then(Value::as_str)
+        && !node
+            .attrs
+            .get("type")
+            .and_then(Value::as_str)
             .is_some_and(|kind| kind.eq_ignore_ascii_case("password"))
         && !flag(node, "password")
         && !flag(node, "secureTextEntry");
@@ -294,7 +328,7 @@ pub(crate) fn field(
         id: node.id,
         token: field.binding,
     };
-    let multiline = node.name == "textarea";
+    let multiline = field.edit.multiline;
     let mut editor = text_input(&field.edit, style)
         .color(ink)
         .min_w(0.)
@@ -317,9 +351,21 @@ pub(crate) fn field(
     }
     if enabled(node) {
         editor = editor
-            .on_edit_opt(move |view: &mut RuneView| binding.access(view))
+            .on_edit_opt(move |view: &mut RuneView| binding.access(view).map(|e| &mut e.model))
             .on_input_change(move |view: &mut RuneView, _| binding.notify(view, false))
             .on_submit(move |view: &mut RuneView, _| binding.notify(view, true));
+        if !multiline && !read_only(node) {
+            editor = editor.on_input_paste(move |view: &mut RuneView, content, _| {
+                if !content.has_plain() || !content.text().contains(LINE_BREAKS) {
+                    return false;
+                }
+                // Rune observes the changed model and sends on_input_change.
+                if let Some(edit) = binding.access(view) {
+                    edit.paste(content.text());
+                }
+                true
+            });
+        }
     } else {
         editor = editor.disabled(true);
     }
