@@ -45,8 +45,8 @@ function callbackify(original: Function): Function {
   for (const key of Reflect.ownKeys(descriptors)) {
     Object.setPrototypeOf(descriptors[key]!, null);
   }
-  if (typeof descriptors.length?.value === "number") descriptors.length.value++;
-  if (typeof descriptors.name?.value === "string") descriptors.name.value += "Callbackified";
+  if (typeof descriptors.length!.value === "number") descriptors.length!.value++;
+  if (typeof descriptors.name!.value === "string") descriptors.name!.value += "Callbackified";
   Object.defineProperties(callbackified, descriptors);
   return callbackified;
 }
