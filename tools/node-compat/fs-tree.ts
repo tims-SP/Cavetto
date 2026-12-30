@@ -227,11 +227,34 @@ function missingTarget(error: unknown) {
   throw error;
 }
 
-function globListing(io: IO,dir: string) {
+function globProbe<T>(read: () => Maybe<T>): Maybe<T | undefined> {
   try {
-    const list=io.list(dir);
-    return list instanceof Promise ? list.catch(missingTarget) : list;
+    const value = read();
+    return value instanceof Promise ? value.catch(missingTarget) : value;
   } catch (error) { return missingTarget(error); }
+}
+
+// Named path components need only lstat. Enumerating an unrelated large
+// directory can otherwise exhaust the provider's bounded listing budget.
+function literalChildren(prefix: string, rules: readonly Minimatch[]) {
+  const consumed = prefix === "/" ? [""] : prefix ? prefix.split("/") : [];
+  const names = new Set<string>();
+  for (const rule of rules) {
+    branches: for (const parts of rule.set) {
+      for (let i = 0; i < consumed.length; i++) {
+        const part = parts[i];
+        if (part === undefined) continue branches;
+        if (typeof part !== "string") return;
+        if (part !== consumed[i]) continue branches;
+      }
+      const leaf = parts[consumed.length];
+      if (leaf === undefined || leaf === "") continue;
+      if (leaf === "." && parts.slice(consumed.length + 1).every(part => part === "")) continue;
+      if (typeof leaf !== "string" || leaf === "." || leaf === "..") return;
+      names.add(leaf);
+    }
+  }
+  return names;
 }
 
 function *glob(io: IO,options: ReturnType<typeof normalizeGlob>,entryFrom: EntryFactory): Generator<GlobStep,void,Probe> {
@@ -266,7 +289,7 @@ function *glob(io: IO,options: ReturnType<typeof normalizeGlob>,entryFrom: Entry
       const matchesRoot=rules.some(rule=>prefix ? rule.match(prefix) || rule.match(prefix+"/") : rule.set.some(parts=>
         (parts[0]===GLOBSTAR || parts[0]===".") && (parts.length===1 || (parts.length===2 && parts[1]===""))));
       if (matchesRoot) {
-        const stat=yield {read:io.stat(dir)};
+        const stat=yield {read:globProbe(() => io.stat(dir))};
         if (!stat || Array.isArray(stat) || (!stat.isDirectory() && !stat.isSymbolicLink())) continue;
         const root=withFileTypes ? entryFrom(stat,path.dirname(dir),path.basename(dir)) : prefix || ".";
         if (typeof exclude!=="function" || !exclude(root)) yield {match:root};
@@ -283,8 +306,21 @@ function *glob(io: IO,options: ReturnType<typeof normalizeGlob>,entryFrom: Entry
       if (ancestors.has(identity)) continue;
       branch=new Set(ancestors).add(identity);
     }
-    const list=yield {read:globListing(io,dir)};
-    if (!Array.isArray(list)) continue;
+    const names = literalChildren(prefix, rules);
+    let list: Dirent[];
+    if (names) {
+      list = [];
+      for (const leaf of names) {
+        const absolute = path.join(dir, leaf);
+        if (ignore.some(rule => rule.match(absolute))) continue;
+        const stat = yield {read: globProbe(() => io.stat(absolute))};
+        if (stat && !Array.isArray(stat)) list.push(entryFrom(stat, dir, leaf));
+      }
+    } else {
+      const entries = yield {read: globProbe(() => io.list(dir))};
+      if (!Array.isArray(entries)) continue;
+      list = entries;
+    }
     for (const entry of list) {
       const candidate=path.join(prefix,entry.name);
       const absolute=path.resolve(cwd,candidate);
