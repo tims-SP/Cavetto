@@ -81,6 +81,16 @@ function pathResult(value,options){
  // encoding:'buffer' must round-trip an opaque path into the next operation.
  return encoded(typeof value==='string'?value:Buffer.from(value.unixBytes,'base64'),options);
 }
+// Capture encoding before submitting a native pathname request. In particular,
+// a caller changing options later must not turn an opaque result into text.
+function syncPathResult(op,path,options){
+ const enc=directoryOptions(options).encoding;
+ return pathResult(namedSync(op,name(path)),enc);
+}
+function asyncPathResult(op,path,options,label){
+ const enc=directoryOptions(options).encoding;
+ return namedAsync(op,name(path,label)).then(value=>pathResult(value,enc));
+}
 function openDirectory(root,entries,options){
  for(const entry of entries){
   if(entry.nameBytes)entry.name=Buffer.from(entry.nameBytes,'base64');
@@ -410,7 +420,7 @@ const fs={
  lchmod:undefined,lchmodSync:undefined,
  linkSync(existing,path){s('link',...linkArgs(existing,path))},
  symlinkSync(target,path,type){s('symlink',...symlinkArgs(target,path,type))},
- readlinkSync(path,options){assertEncoding(options);return pathResult(s('readlink',path),options)},
+ readlinkSync(path,options){return syncPathResult('readlink',path,options)},
  chownSync(path,uid,gid){s('chown',name(path),...ownership(uid,gid))},
  lchownSync(path,uid,gid){s('lchown',name(path),...ownership(uid,gid))},
  statfsSync(p,o){
@@ -438,7 +448,7 @@ const fs={
   const root=boundPath(p),opts=dirOptions(directoryOptions(o,true));
   return openDirectory(root,namedSync('readdir',root.base,opts.recursive),opts);
  },
- realpathSync(p,o){assertEncoding(o);return pathResult(s('realpath',p),o)},
+ realpathSync(p,o){return syncPathResult('realpath',p,o)},
  truncateSync(p,len=0){s('truncate',p,lengthOption(len))},
  rmSync,
  copyFileSync(p,q,mode){return copySync(...copyArgs(p,q,mode))},
@@ -458,7 +468,7 @@ const fs={
 const promises={
  async link(existing,path){await a('link',...linkArgs(existing,path))},
  async symlink(target,path,type){await a('symlink',...symlinkArgs(target,path,type))},
- async readlink(path,options){assertEncoding(options);return pathResult(await a('readlink',path),options)},
+ async readlink(path,options){return asyncPathResult('readlink',path,options,'oldPath')},
  async chown(path,uid,gid){await a('chown',name(path),...ownership(uid,gid))},
  async lchown(path,uid,gid){await a('lchown',name(path),...ownership(uid,gid))},
  async statfs(p,o){
@@ -499,7 +509,7 @@ const promises={
   return readDirectory(boundPath(p),opts,true);
  },
  async opendir(p,o){return openDirectoryAsync(boundPath(p),directoryOptions(o,true))},
- async realpath(p,o){assertEncoding(o);return pathResult(await a('realpath',p),o)},
+ async realpath(p,o){return asyncPathResult('realpath',p,o)},
  async truncate(p,len=0){await a('truncate',p,lengthOption(len))},
  async rm(p,o){return remove(name(p),validateRmOptions(o))},
  async copyFile(p,q,mode){return copyAsync(...copyArgs(p,q,mode))},
@@ -546,8 +556,8 @@ for(const k of Object.keys(promises))fs[k]=(...args)=>{const cb=args.pop();if(['
     const opts=readdirOptions(options);
     return wrap(()=>readDirectory(path,opts),cb);
   }
-  if(k==='realpath')assertEncoding(args[1]);
-  if(['chmod','utimes','lutimes','realpath'].includes(k))name(args[0]);
+  if(k==='realpath')return wrap(()=>asyncPathResult(k,args[0],args[1]),cb);
+  if(['chmod','utimes','lutimes'].includes(k))name(args[0]);
   if(k==='copyFile'){
     const params=copyArgs(...args);
     return wrap(()=>copyAsync(...params),cb,true);
@@ -570,9 +580,7 @@ fs.symlink=(target,path,type,cb)=>{
 };
 fs.readlink=(path,options,cb)=>{
  if(typeof options==='function'){cb=options;options=undefined}
- assertEncoding(options);
- const p=name(path);
- wrap(()=>promises.readlink(p,options),cb,false);
+ wrap(()=>asyncPathResult('readlink',path,options),cb);
 };
 fs.access=(p,mode,cb)=>{
  if(typeof mode==='function'){cb=mode;mode=undefined}
@@ -612,20 +620,27 @@ function* missingPrefixes(target,error){
     pos=end;
   }
 }
+function legacyTarget(path){
+  const target=name(path);
+  // The JS realpath walk starts at cwd for the empty input. Bind its
+  // diagnostic lstat walk to the same cwd, including virtual root.
+  if(target==='')return process.cwd();
+  return typeof target==='string'&&!target.startsWith('/')?'/'+target:target;
+}
 function legacyRealpathSync(path, options) {
-  assertEncoding(options);
-  const target = name(path);
-  try { return pathResult(s('realpath', target), options); } catch (error) {
+  const enc=directoryOptions(options).encoding;
+  const target=legacyTarget(path);
+  try { return pathResult(namedSync('realpath',target),enc); } catch (error) {
     for(const candidate of missingPrefixes(target,error))fs.lstatSync(candidate);
     throw error;
   }
 }
 function legacyRealpath(path, options, callback) {
   if (typeof options === 'function') { callback = options; options = undefined; }
-  assertEncoding(options);
-  const target = name(path);
+  const enc=directoryOptions(options).encoding;
+  const target=legacyTarget(path);
   return wrap(async()=>{
-    try{return pathResult(await a('realpath',target),options)}
+    try{return pathResult(await namedAsync('realpath',target),enc)}
     catch(error){
       for(const candidate of missingPrefixes(target,error))await promises.lstat(candidate);
       throw error;
