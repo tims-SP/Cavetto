@@ -118,6 +118,7 @@ class Agent extends EventEmitter {
     let name=[o.host||'localhost',o.port||'',o.localAddress||''].join(':');
     if(o.family===4||o.family===6)name+=':'+o.family;
     if(o.socketPath)name+=':'+o.socketPath;
+    if(o.localPort!==undefined&&o.localPort!==0)name+=':source:'+option(o.localPort);
     return name;
   }
   createConnection(options,callback){

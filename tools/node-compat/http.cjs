@@ -448,7 +448,8 @@ class ClientRequest extends OutgoingMessage {
    if(!this.options.socketPath&&(proxy||!this.options.lookup)&&!net.isIP(ip)){const r=await dns.promises.lookup(ip,{family:family||0});ip=r.address}
    if(this.destroyed)return;
    const target={host:ip,port:this.port,path:this.options.socketPath,lookup:this.options.lookup,
-    family,hints:this.options.hints,localAddress:this.options.localAddress,
+    family,hints:this.options.hints,localAddress:this.options.localAddress??this.agent?.options?.localAddress,
+    localPort:this.options.localPort??this.agent?.options?.localPort,
     autoSelectFamily:this.options.autoSelectFamily};
    if(proxy){
      target.host=proxy.host;
