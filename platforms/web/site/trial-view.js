@@ -70,12 +70,27 @@ function interactive(session, revision) {
   const fail = () => session.stop();
   addEventListener("runepanic", fail, {once:true, signal:session.signal});
   addEventListener("pagehide", fail, {once:true, signal:session.signal});
-  function receive(_, input) {
+  function commit(turn) {
+    if (!turn || session.signal.aborted || !frameElement) return;
+    if (turn.batches.length) revision = commitBatches(turn.batches, false).sceneRevision;
+    if (revision !== turn.revision) fail();
+  }
+  // Claim the *current* physical gesture synchronously. Its activation
+  // still needs the exact LocalInput and the Worker's direct button check.
+  const capture = session.bindPicker?.(frameElement, () => {
+    queue = queue.then(async () => {
+      if (!session.signal.aborted) commit(await session.poll());
+    }).catch(fail);
+  });
+  function receive(json, input) {
     if (session.signal.aborted || pending.size >= 32) {
       input.free();
       if (!session.signal.aborted) fail();
       return;
     }
+    let gesture;
+    try { gesture = capture?.(JSON.parse(json)); }
+    catch { input.free(); fail(); return; }
     pending.add(input);
     queue = queue.then(async () => {
       if (session.signal.aborted) return;
@@ -83,10 +98,7 @@ function interactive(session, revision) {
       try { events = JSON.parse(input.resolve()); }
       catch { return; } // the input's painted origin was retired
       if (!events.length || events.some(event => event.scene_revision !== revision)) return;
-      const turn = await session.dispatch(events);
-      if (session.signal.aborted || !frameElement) return;
-      if (turn.batches.length) revision = commitBatches(turn.batches, false).sceneRevision;
-      if (revision !== turn.revision) fail();
+      commit(await session.dispatch(events, gesture));
     }).catch(fail).finally(() => release(input));
   }
   window.__cavettoWebHostOnEvents = receive;

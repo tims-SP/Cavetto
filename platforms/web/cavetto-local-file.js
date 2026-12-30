@@ -33,11 +33,24 @@ function rememberInput(event) {
   latestInput = {event, number:gestureNumber};
 }
 
-export function trackFileGestures() {
-  window.addEventListener("pagehide", retireGesture);
-  document.addEventListener("visibilitychange", retireGesture);
+export function trackFileGestures(source = window, signal) {
+  // A signed app draws into a same-origin, disposable Rune view. The top
+  // page observes that view's native events and keeps ownership of consent.
+  const owner = source === window ? document : source.document;
+  source.addEventListener("pagehide", retireGesture, {signal});
+  owner.addEventListener("visibilitychange", retireGesture, {signal});
   for (const type of ["pointerdown", "pointerup", "pointercancel", "click", "keydown", "keyup"]) {
-    window.addEventListener(type, rememberInput, {capture:true});
+    source.addEventListener(type, rememberInput, {capture:true, signal});
+  }
+  if (source !== window) {
+    const current = () => !signal?.aborted && source.document === owner &&
+      source.parent === window && document.activeElement === source.frameElement &&
+      owner.visibilityState === "visible";
+    return events => {
+      if (!current() || latestInput?.event?.target?.ownerDocument !== owner) return;
+      const gesture = fileGesture(events);
+      if (gesture) return () => current() && gesture();
+    };
   }
 }
 

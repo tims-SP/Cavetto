@@ -134,7 +134,9 @@ async function prepare(url, deadline, wake, validate, candidate, media, resource
       // The workspace cannot close providers it hasn't received yet. Let
       // page retirement cancel their first turn as well as the bundle reads.
       const signal = resources?.providerSignal?.(options?.signal) ?? options?.signal;
-      return openVM(bundle, starting ? deadline : performance.now() + 8000, mailboxes, {provider:true, signal});
+      return openVM(bundle, starting ? deadline : performance.now() + 8000, mailboxes, {
+        provider:true, signal, installedPicker:resources && !starting ? options?.installedPicker : undefined,
+      });
     };
     const workspace = await foundation(boot, open, wake, validate, resources ?? previewResources, localFiles, media);
     starting = false;
@@ -155,7 +157,7 @@ async function projectRequest(path, ticket, body, signal) {
   return response.json();
 }
 
-async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal}) {
+async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal, installedPicker}) {
   function remaining() {
     const ms = Math.ceil(deadline - performance.now());
     if (ms <= 0) throw Error("SpiderMonkey initialization deadline exceeded");
@@ -173,7 +175,20 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
   const maySelect = projectTicket && !provider && projectPicker?.protocol === 1 &&
     typeof projectPicker.appId === "string" && projectPicker.appId &&
     ["127.0.0.1","localhost","[::1]"].includes(location.hostname);
-  const megabytes = maySelect || name === "feed-reader" || name === "books" ? 8 : name === "images" ? 4 : 1;
+  // Only the verified release manager can supply this host-side session.
+  // Never accept a grant supplied in a bundle or a Preview command.
+  if (Object.hasOwn(boot, "picker")) throw Error("Unexpected picker grant");
+  if (installedPicker) {
+    const {grant, request, wake, current, signal} = installedPicker;
+    if (!provider || projectTicket || projectPicker || grant?.protocol !== 1 ||
+        !Number.isSafeInteger(grant.scope?.generation) || grant.scope.generation < 1 ||
+        grant.scope.id !== name || typeof request !== "function" || typeof wake !== "function" ||
+        typeof current !== "function" || !(signal instanceof AbortSignal) || signal.aborted) {
+      throw Error("Invalid installed picker session");
+    }
+    application.picker = grant;
+  }
+  const megabytes = maySelect || installedPicker || name === "feed-reader" || name === "books" ? 8 : name === "images" ? 4 : 1;
   const lifetime = new AbortController();
   const inputLimit = megabytes << 20;
   let mailbox = mailboxes.allocate(Int32Array.BYTES_PER_ELEMENT + inputLimit, name);
@@ -304,15 +319,22 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
     if (maySelect && initial.pickerProtocol !== 1) {
       throw Error("Update the Web Preview kit. This application requires a file picker Worker.");
     }
-    picker = maySelect && localFiles.projectPicker(projectPicker.appId,
-      (body, signal) => projectRequest("picker", projectTicket, body, signal), wake, lifetime.signal);
+    if (installedPicker) {
+      if (initial.installedPickerProtocol !== 1) throw Error("Installed picker protocol unavailable");
+      picker = localFiles.projectPicker(name + " · v" + installedPicker.grant.version,
+        installedPicker.request, installedPicker.wake,
+        AbortSignal.any([lifetime.signal, installedPicker.signal]));
+    } else if (maySelect) {
+      picker = localFiles.projectPicker(projectPicker.appId,
+        (body, signal) => projectRequest("picker", projectTicket, body, signal), wake, lifetime.signal);
+    }
   } catch (error) {
     close(error);
     throw error;
   } finally {
     signal?.removeEventListener("abort", cancel);
   }
-  let active = false;
+  let active = !!installedPicker;
   return {
     initial,
     close,
@@ -341,7 +363,9 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
     },
     async dispatch(events, gesture) {
       if (!picker || !active || !gesture?.()) return this.send(events, 5000);
-      const result = await this.send({picker_events:events}, 5000);
+      const result = await this.send(installedPicker
+        ? {picker_events:events, picker_generation:installedPicker.grant.scope.generation}
+        : {picker_events:events}, 5000);
       picker.accept(result.reply);
       return result;
     },
@@ -349,6 +373,10 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
       const message = picker && picker.next();
       if (!message) return null;
       try {
+        // The selection may have queued behind newer events in the same
+        // window. Recheck the installation before sending any document text.
+        if (installedPicker && (!await installedPicker.current() ||
+            lifetime.signal.aborted || installedPicker.signal.aborted)) throw Error("Picker retired");
         const turn = await this.send({message});
         if (turn.reply === "true") return turn;
       } catch {
