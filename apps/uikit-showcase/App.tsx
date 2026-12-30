@@ -308,11 +308,11 @@ export function UIKitShowcaseApp() {
             <column id="showcase-collections-panel" gap={10}>
               <Card id="showcase-collections-card" title="Collections & Navigation (10)" description="Menubar, NavigationMenu, Tabs, Accordion, Collapsible, Select, Combobox, Command, Sidebar, ScrollArea">
                 <row gap={8} align="center">
-                  <Menubar id="showcase-menubar" menus={[
+                  <Menubar id="showcase-menubar" name="Page commands" menus={[
                     { label: "First page", onSelect: () => setPage(1) },
                     { label: "Last page", onSelect: () => setPage(5) },
                   ]} />
-                  <NavigationMenu id="showcase-navmenu" items={[
+                  <NavigationMenu id="showcase-navmenu" name="Component sections" items={[
                     { label: "Inputs", href: "base" }, { label: "Motion", href: "motion" },
                   ]} onNavigate={(href) => setSection(href === "motion" ? "motion" : "base")} />
                 </row>

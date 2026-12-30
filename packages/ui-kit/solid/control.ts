@@ -11,7 +11,7 @@ export function controlName(value: string | undefined) {
   return value?.trim() ? value : undefined;
 }
 
-/** Name a landmark from plain visible content without stringifying JSX. */
+/** Use plain visible content for a name without stringifying JSX. */
 export function contentName(value: unknown) {
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
   return typeof value === "string" ? controlName(value) : undefined;

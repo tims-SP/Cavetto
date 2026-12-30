@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, mapArray, Show } from "solid-js";
-import { choiceName, liveChoice } from "./control";
+import { choiceName, contentName, controlName, liveChoice } from "./control";
 import type { Element } from "solid-js";
 import { themes } from "../tokens.js";
 import { Button } from "./base.jsx";
@@ -95,6 +95,7 @@ interface MenuItem {
 
 interface MenubarProps {
   id?: string | undefined;
+  name?: string | undefined;
   menus?: MenuItem[] | undefined;
 }
 
@@ -105,6 +106,7 @@ interface NavigationItem {
 
 interface NavigationMenuProps {
   id?: string | undefined;
+  name?: string | undefined;
   items?: NavigationItem[] | undefined;
   onNavigate?: ((href?: string) => void) | undefined;
 }
@@ -412,9 +414,18 @@ export function Command(props: CommandProps) {
 export function Menubar(props: MenubarProps) {
   const menus = () => props.menus || [];
   return (
-    <row id={props.id} role="menubar" gap={6}>
+    <row id={props.id} role="menubar" name={controlName(props.name)} gap={6}>
       <For each={menus()}>
-        {(m: MenuItem) => <button variant="ghost" size="sm" onClick={m.onSelect}>{m.label}</button>}
+        {(m: MenuItem) => {
+          const label = createMemo(() => m.label);
+          const name = () => contentName(label());
+          return (
+            <button variant="ghost" size="sm" role={m.onSelect && name() ? "menuitem" : undefined}
+              name={name()} onClick={m.onSelect}>
+              {label()}
+            </button>
+          );
+        }}
       </For>
     </row>
   );
@@ -424,7 +435,7 @@ export function Menubar(props: MenubarProps) {
 export function NavigationMenu(props: NavigationMenuProps) {
   const items = () => props.items || [];
   return (
-    <row id={props.id} role="navigation" gap={8}>
+    <row id={props.id} role="navigation" name={controlName(props.name)} gap={8}>
       <For each={items()}>
         {(it: NavigationItem) => <button variant="ghost" size="sm" onClick={() => props.onNavigate?.(it.href)}>{it.label}</button>}
       </For>
