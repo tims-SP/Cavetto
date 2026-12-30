@@ -287,7 +287,7 @@ impl UiBackendHost for RuneUiBackend {
     fn identity(&self) -> UiBackendIdentity {
         UiBackendIdentity {
             backend_id: "rune".into(),
-            implementation: "anomalyco/rune@0fd8df2c22868b647138cae634ff9f9911ac6344".into(),
+            implementation: "anomalyco/rune@813f8af736da6c7e739dcaf6f3c4357448d29212".into(),
             backend_label: "Rune".into(),
             supports_offscreen_capture: true,
             supports_window_loop: true,
