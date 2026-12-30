@@ -137,7 +137,12 @@ export function createActivityPages() {
   const [allPage, setAllPage] = createSignal(0);
   const [issuesPage, setIssuesPage] = createSignal(0);
   const [issues, setIssues] = createSignal(false);
+  let visit = 0;
   return {
+    beginVisit() {
+      const current = ++visit;
+      return () => current === visit;
+    },
     issues,
     toggle: () => setIssues(!issues()),
     current: () => issues() ? issuesPage() : allPage(),
@@ -155,6 +160,8 @@ export function createActivityPages() {
 interface ActivityProps { activity: ReturnType<typeof createActivityPages>; }
 
 function Activity(props: PaneProps & ActivityProps) {
+  const currentVisit = props.activity.beginVisit();
+  const active = () => currentVisit() && props.state.workspace?.section === "activity";
   const tasks = () => props.state.workspace?.tasks;
   const latest = () => props.state.workspace?.latestSave;
   const filesAvailable = () => canOpenApplication(props.state, "files");
@@ -205,7 +212,7 @@ function Activity(props: PaneProps & ActivityProps) {
   const pagination = () => pages() > 1 && JSON.stringify([issues(), page(), pages()]);
   function turn(target: string, delta: number) {
     flush();
-    if (target !== pagination()) return;
+    if (!active() || target !== pagination()) return;
     props.activity.select(Math.max(0, Math.min(page() + delta, pages() - 1)));
   }
   return (
@@ -285,7 +292,7 @@ function Activity(props: PaneProps & ActivityProps) {
               {target => (
                 <Action id="activity-filter" compact primary={issues()} onClick={() => {
                   flush();
-                  if (target === filterTarget()) props.activity.toggle();
+                  if (active() && tasks()?.length && target === filterTarget()) props.activity.toggle();
                 }}>
                   {target === "all" ? "Show all saves" : "Show issues"}
                 </Action>
