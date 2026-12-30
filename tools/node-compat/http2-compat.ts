@@ -35,7 +35,7 @@ type Http2Stream = Duplex & FileMethods & {
   endAfterHeaders:boolean;
   sentHeaders?:SentFields;
   sentInfoHeaders?:Fields[];
-  sentTrailers?:Fields;
+  readonly sentTrailers?:Fields;
   sendTrailers(headers:Fields):void;
   additionalHeaders(fields:Fields):void;
   readonly pushAllowed:boolean;
@@ -306,8 +306,16 @@ export class Http2ServerResponse extends Stream {
       this.#ended=this.#finished=true;
       this.emit("finish");
     };
+    const sendTrailers=()=>{
+      if(!stream.sentTrailers && !stream.destroyed && !stream.closedByUser) stream.sendTrailers(this.#trailers);
+    };
+    stream.on("wantTrailers",sendTrailers);
     stream.once("finish",finish);
-    stream.once("close",()=>{finish(); this.emit("close");});
+    stream.once("close",()=>{
+      stream.off("wantTrailers",sendTrailers);
+      finish();
+      this.emit("close");
+    });
   }
   get writableEnded() { return this.finished; }
   get writableFinished() { return this.#finished; }
@@ -375,7 +383,7 @@ export class Http2ServerResponse extends Stream {
     delete this.#fields[key];
   }
   setTrailer(name:string,value:Value) { this.#trailers[field(name,value)]=value; }
-  addTrailers(fields:Fields) { for(const [k,v] of Object.entries(fields)) this.setTrailer(k,v); }
+  addTrailers(fields:Fields) { for(const key of Object.keys(fields)) this.setTrailer(key,fields[key]!); }
   writeHead(status:number, message?:string|Fields|HeaderList, headers?:Fields|HeaderList) {
     if(this.#finished || this.destroyed || this.stream.closed || this.stream.closedByUser) return this;
     this.#check();
@@ -412,7 +420,7 @@ export class Http2ServerResponse extends Stream {
     // writeHead delegates status validation to respond() after all headers.
     this.#status=status;
     this.#fields[":status"]=status;
-    this.stream.respond(this.#fields,{sendDate:this.sendDate});
+    this.stream.respond(this.#fields,{waitForTrailers:true,sendDate:this.sendDate});
     return this;
   }
   writeInformation(status:number,headers?:Fields|null) {
@@ -472,7 +480,6 @@ export class Http2ServerResponse extends Stream {
     if(typeof encoding==="function") {cb=encoding;encoding=undefined;}
     if(this.finished || this.destroyed) { if(cb) process.nextTick(cb); return this; }
     this.flushHeaders();
-    if(Object.keys(this.#trailers).length) this.stream.sendTrailers(this.#trailers);
     this.#ending=this.#ended=true;
     if(chunk!==undefined) this.stream.end(chunk,encoding ?? "utf8",cb);
     else this.stream.end(cb);
@@ -509,7 +516,13 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
   const headers=Object.assign(receivedFields(pseudo,meta.sensitive),input.headers);
   const raw=rawFields(Object.entries(pseudo).flatMap(([key,value])=>[key,String(value)]).concat(input.rawHeaders),meta.order);
   let waitForTrailers=false;
+  let sentTrailers:Fields|undefined;
   let finishTrailers:(()=>void)|undefined;
+  function releaseTrailers() {
+    const finish=finishTrailers;
+    finishTrailers=undefined;
+    finish?.();
+  }
   const stream=new ServerHttp2Stream({
     read() { input.resume(); },
     write(chunk,encoding,done) {
@@ -522,16 +535,22 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
     },
     final(done) {
       process.nextTick(()=>{
-        if(waitForTrailers && !stream.sentTrailers && stream.listenerCount("wantTrailers")) {
-          finishTrailers=()=>output.end(done);
-          stream.emit("wantTrailers");
-        } else output.end(done);
+        if(stream.destroyed) return done();
+        if(!waitForTrailers || stream.closedByUser) return output.end(done);
+        // Writable enters _final only after the last DATA callback. Hold
+        // the final callback until the trailer owner sends or closes.
+        finishTrailers=()=>{
+          if(stream.destroyed) done();
+          else output.end(done);
+        };
+        if(!stream.emit("wantTrailers")) stream.sendTrailers({});
       });
     },
     destroy(err,done) {
       clearIdleTimeout(stream);
+      releaseTrailers();
       stream.rstCode ??= err ? 2 : 0;
-      if(!output.writableFinished && !stream.writableEnded) {
+      if(!output.writableFinished && !output.writableEnded && (!stream.writableEnded || waitForTrailers)) {
         stream.emit("aborted");
         // Pass the reset reason to the native stream before discarding its slot.
         Object.assign(output,{_http2Reset:stream.rstCode ?? (err?2:0)});
@@ -629,18 +648,27 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
     }
   };
   Object.assign(stream,fileMethods(stream,meta.method==="HEAD"));
-  stream.sendTrailers=fields=>{
-    if(stream.destroyed) throw error("ERR_HTTP2_INVALID_STREAM","The stream has been destroyed");
-    if(stream.sentTrailers) throw error("ERR_HTTP2_TRAILERS_ALREADY_SENT","Trailers have already been sent");
-    if(waitForTrailers && !finishTrailers) throw error("ERR_HTTP2_TRAILERS_NOT_READY","Trailers are not ready");
+  Object.defineProperty(stream,"sentTrailers",{get:()=>sentTrailers});
+  function checkTrailers() {
+    if(stream.destroyed || stream.closed || stream.closedByUser)
+      throw error("ERR_HTTP2_INVALID_STREAM","The stream has been destroyed");
+    if(sentTrailers) throw error("ERR_HTTP2_TRAILERS_ALREADY_SENT","Trailing headers have already been sent");
+    if(!finishTrailers) throw error("ERR_HTTP2_TRAILERS_NOT_READY",
+      "Trailing headers cannot be sent until after the wantTrailers event is emitted");
+  }
+  stream.sendTrailers=input=>{
+    checkTrailers();
+    headerObject("headers",input);
+    const fields=snapshot(input);
     validateFields(fields,"trailers",this.strictSingleValueFields);
+    // A header getter may have closed the stream or submitted its own block.
+    checkTrailers();
     output.addTrailers(fields);
     const response=output as ServerResponse & {_trailers:[string,string][]|Pair[]};
     response._trailers=markPairs(fields,response._trailers.map(([key,value])=>[key,value]));
-    stream.sentTrailers=snapshot(fields);
+    sentTrailers=fields;
     activity();
-    finishTrailers?.();
-    finishTrailers=undefined;
+    setImmediate(releaseTrailers);
   };
   stream.additionalHeaders=input=>{
     if(stream.destroyed || stream.closed || stream.closedByUser)
@@ -667,10 +695,9 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
     if(cb) stream.once("close",cb);
     stream.closedByUser=true;
     clearIdleTimeout(stream);
-    finishTrailers?.();
-    finishTrailers=undefined;
     stream.rstCode=code;
     if(!stream.headersSent || code!==0) stream.destroy();
+    else if(finishTrailers) releaseTrailers();
     else stream.end();
   };
   trackStream(stream,"server");
