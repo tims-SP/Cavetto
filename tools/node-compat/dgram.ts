@@ -1,5 +1,6 @@
 // Spec: docs/specs/node-compat.md. The host binds to one authorized peer.
 import {channel} from "./diagnostics.ts";
+import {resistAbort} from "./abort.ts";
 import {EventEmitter} from "node:events";
 import {Buffer} from "node:buffer";
 import {received} from "./argument-errors.ts";
@@ -66,6 +67,7 @@ export class Socket extends EventEmitter {
   #connecting: Endpoint | undefined;
   #connectCallback: Callback | undefined;
   #closed = false;
+  #removeAbort: (() => void) | undefined;
   #referenced = true;
   #pending = new Map<number, {callback?: Callback, size: number}>();
 
@@ -89,17 +91,27 @@ export class Socket extends EventEmitter {
     this.#receiveBlockList = settings.receiveBlockList;
     if (listener) this.on("message", listener);
     const signal = settings.signal;
-    if (signal) {
+    if (signal !== undefined) {
+      if (!signal || typeof signal !== "object" || !("aborted" in signal)) {
+        throw Object.assign(new TypeError('The "options.signal" property must be an instance of AbortSignal. Received '+received(signal)),
+          {code:"ERR_INVALID_ARG_TYPE"});
+      }
       const abort = () => { if (!this.#closed) this.close(); };
       if (signal.aborted) abort();
-      else {
-        signal.addEventListener("abort", abort, {once: true});
-        this.once("close", () => signal.removeEventListener("abort", abort));
-      }
+      else this.#removeAbort = resistAbort(signal, abort);
     }
-    if (udpSocketChannel.hasSubscribers) {
-      udpSocketChannel.publish({socket: this});
+    try {
+      if (udpSocketChannel.hasSubscribers) udpSocketChannel.publish({socket: this});
+    } catch (error) {
+      this.#detachAbort();
+      throw error;
     }
+  }
+
+  #detachAbort() {
+    const remove = this.#removeAbort;
+    this.#removeAbort = undefined;
+    remove?.();
   }
 
   #wildcard() { return this.type === "udp4" ? "0.0.0.0" : "::"; }
@@ -416,7 +428,16 @@ export class Socket extends EventEmitter {
     this.#connectCallback = undefined;
     const pending = Array.from(this.#pending.values());
     this.#pending.clear();
-    process.nextTick(() => this.emit("close"));
+    // Keep the registration until close, independent of user close listeners.
+    try {
+      process.nextTick(() => {
+        this.#detachAbort();
+        this.emit("close");
+      });
+    } catch (error) {
+      this.#detachAbort();
+      throw error;
+    }
     if (wrapped) this.removeListener("connect",wrapped);
     const error = fail(reason.startsWith("EACCES") ? "EACCES" : "EIO", reason || "socket closed");
     for (const item of pending) item.callback?.(error);
