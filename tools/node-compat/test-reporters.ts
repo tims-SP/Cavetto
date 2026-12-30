@@ -401,7 +401,8 @@ function tapDetails(indent: string, data: Data, failed: boolean) {
 export async function* tap(source: Source) {
   yield "TAP version 13\n";
   for await (const {type, data} of source) {
-    const indent = "    ".repeat(data.nesting ?? 0);
+    const indent = type === "test:coverage" || type === "test:plan" || type === "test:start" ||
+      type === "test:pass" || type === "test:fail" ? "    ".repeat(data.nesting ?? 0) : "";
     switch (type) {
       case "test:coverage":
         if (data.summary) yield coverageTable(data.summary, indent + "# ");
