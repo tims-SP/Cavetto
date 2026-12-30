@@ -414,8 +414,14 @@ function connectOptions(args) {
 function connect(...args) {
  const {options, callback} = connectOptions(args);
  const socket = new TLSSocket(options);
- if (callback) socket.once("secureConnect", callback);
- return dial(socket, options);
+ try{
+  if (callback) socket.once("secureConnect", callback);
+  return dial(socket, options);
+ }catch(err){
+  // Only the new TLS wrapper owns the factory's reservation.
+  try{bound.release(socket)}catch{}
+  throw err;
+ }
 }
 function tlsVersion(options){
  const method=options?.secureProtocol;

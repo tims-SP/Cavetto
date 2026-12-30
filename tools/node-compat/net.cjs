@@ -1138,7 +1138,15 @@ class Server extends EventEmitter{
  }
 }
 Object.defineProperty(Server.prototype,"listening",{enumerable:true});
-function createConnection(...args){return new Socket(typeof args[0]==='object'&&args[0]||{}).connect(...args)}
+function createConnection(...args){
+ const socket=new Socket(typeof args[0]==='object'&&args[0]||{});
+ try{return socket.connect(...args)}
+ catch(err){
+  // A failed factory call leaves no socket for the caller to retry or close.
+  try{bound.release(socket)}catch{}
+  throw err;
+ }
+}
 // Node also accepts net.Server(listener) and net.Socket() without new.
 function callable(ctor,name){
  Object.defineProperty(ctor,'name',{value:name});
