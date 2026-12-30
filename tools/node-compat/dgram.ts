@@ -599,8 +599,8 @@ export class Socket extends EventEmitter {
     if (failures.length) throw failures[0];
   }
   close(callback?: () => void) {
+    if (typeof callback === "function") this.on("close", callback);
     this.#active();
-    if (typeof callback === "function") this.once("close", callback);
     try { this.#releaseBinding(); }
     finally { this.hostClosed(""); }
     return this;
