@@ -62,28 +62,34 @@ function missingPath(error: unknown) {
   throw error;
 }
 
-function *checkCopyDirectory(io: IO, source: string, target: string, exists: boolean): Generator<unknown,void,unknown> {
-  // A parent symlink can redirect an apparently disjoint destination
-  // back into the source. Resolve the nearest existing ancestor before
-  // mkdir, even when several levels still need to be created.
-  const from=yield io.realpath(source);
-  if (typeof from!=="string") throw failure("ENOENT",source);
+type CopyBranch = {
+  source: BigIntStats; destination: BigIntStats;
+  input: string; output: string; parent?: CopyBranch;
+};
+type CopyTask = {file: string; target: string; parent?: CopyBranch;
+  finish?: CopyBranch & {created: boolean}};
+
+function within(root: string, child: string) {
+  return child===root || child.startsWith(root.replace(/\/$/,"")+"/");
+}
+
+// A symlink in a missing destination's parent chain can redirect it into
+// the source. Resolve the nearest existing ancestor before creating anything.
+function *copyDirectoryTarget(io: IO, target: string, exists: boolean): Generator<unknown,string,unknown> {
   let parent=exists ? target : path.dirname(target);
   for (;;) {
     const actual=yield io.realpath(parent);
     if (typeof actual==="string") {
-      if (actual===from || actual.startsWith(from.replace(/\/$/,"")+"/"))
-        throw failure("ERR_FS_CP_EINVAL",target);
-      return;
+      const expected=(yield io.copyStat(parent,true)) as BigIntStats | undefined;
+      const resolved=(yield io.copyStat(actual,false)) as BigIntStats | undefined;
+      if (!expected?.isDirectory() || !identical(resolved,expected)) throw failure("EACCES",target);
+      return path.join(actual,path.relative(parent,target));
     }
     const next=path.dirname(parent);
     if (next===parent) throw failure("ENOENT",parent);
     parent=next;
   }
 }
-
-type CopyTask = {file: string; target: string;
-  finish?: {source: BigIntStats; destination: BigIntStats; created: boolean}};
 
 function identical(current: BigIntStats | undefined, original: BigIntStats) {
   return current!==undefined && current.dev===original.dev && current.ino===original.ino;
@@ -102,26 +108,33 @@ function *copyReferent(io: IO, file: string, expected: BigIntStats): Generator<u
 function *copy(io: IO, src: string,dest: string,opt: Copy): Generator<unknown,void,unknown> {
   const queue: CopyTask[]=[{file:src,target:dest}];
   while (queue.length) {
-    const {file,target,finish}=queue.pop()!;
+    const {file,target,parent,finish}=queue.pop()!;
     if (finish) {
       // Child writes change the parent timestamps. A filter can also
       // replace either directory, so verify both before editing metadata.
-      const source=(yield io.copyStat(file,false)) as BigIntStats | undefined;
-      const current=(yield io.copyStat(target,false)) as BigIntStats | undefined;
+      const source=(yield io.copyStat(finish.input,false)) as BigIntStats | undefined;
+      const current=(yield io.copyStat(finish.output,false)) as BigIntStats | undefined;
       if (!source?.isDirectory() || !current?.isDirectory() ||
           !identical(source,finish.source) || !identical(current,finish.destination))
         throw failure("EACCES",target);
-      if (opt.preserveTimestamps) yield io.times(target,source);
+      if (opt.preserveTimestamps) yield io.times(finish.output,source);
       const mode=Number(current.mode & source.mode & 0o700n);
-      if (finish.created && mode!==Number(current.mode & 0o700n)) yield io.chmod(target,mode);
+      if (finish.created && mode!==Number(current.mode & 0o700n)) yield io.chmod(finish.output,mode);
       continue;
     }
     if (opt.filter && !(yield opt.filter(file,target))) continue;
-    const from=path.resolve(file), to=path.resolve(target);
-    if (from===to || to.startsWith(from.replace(/\/$/,"")+"/")) {
-      throw failure("ERR_FS_CP_EINVAL",target);
+    if (within(path.resolve(file),path.resolve(target))) throw failure("ERR_FS_CP_EINVAL",target);
+    // Filters receive the caller's paths. Traversal beneath a followed
+    // directory uses its verified virtual location, even for long link chains.
+    const inputPath=parent ? path.join(parent.input,path.basename(file)) : file;
+    const outputPath=parent ? path.join(parent.output,path.basename(target)) : target;
+    if (parent && opt.filter) {
+      const sourceDir=(yield io.copyStat(parent.input,false)) as BigIntStats | undefined;
+      const destDir=(yield io.copyStat(parent.output,false)) as BigIntStats | undefined;
+      if (!identical(sourceDir,parent.source) || !identical(destDir,parent.destination))
+        throw failure("EACCES",target);
     }
-    const entry=(yield io.copyStat(file,false)) as BigIntStats | undefined;
+    const entry=(yield io.copyStat(inputPath,false)) as BigIntStats | undefined;
     if (!entry) throw failure("ENOENT",file);
     if (entry.isSymbolicLink() && !opt.dereference) {
       // The provider pins both parents and the link before creating any
@@ -131,30 +144,47 @@ function *copy(io: IO, src: string,dest: string,opt: Copy): Generator<unknown,vo
     }
     if (entry.isSymbolicLink() && process.platform!=="linux") throw failure("ENOTSUP",file);
     const source=entry.isSymbolicLink()
-      ? (yield io.copyStat(file,true)) as BigIntStats | undefined : entry;
+      ? (yield io.copyStat(inputPath,true)) as BigIntStats | undefined : entry;
     if (!source) throw failure("ENOENT",file);
-    const destEntry=(yield io.copyStat(target,false)) as BigIntStats | undefined;
+    const destEntry=(yield io.copyStat(outputPath,false)) as BigIntStats | undefined;
     if (opt.dereference && destEntry?.isSymbolicLink() && process.platform!=="linux")
       throw failure("ENOTSUP",target);
     const existing=opt.dereference && destEntry?.isSymbolicLink()
-      ? (yield io.copyStat(target,true)) as BigIntStats | undefined : destEntry;
+      ? (yield io.copyStat(outputPath,true)) as BigIntStats | undefined : destEntry;
     if (destEntry && !existing) throw failure("ENOTSUP",target);
     if (identical(existing,source)) throw failure("ERR_FS_CP_EINVAL",target);
     if (source.isDirectory()) {
       if (!opt.recursive) throw failure("ERR_FS_EISDIR",file);
-      if (entry.isSymbolicLink() || destEntry?.isSymbolicLink()) throw failure("ENOTSUP",file);
+      if (destEntry?.isSymbolicLink() && !opt.dereference) throw failure("ENOTSUP",target);
       if (existing && !existing.isDirectory()) throw failure("ERR_FS_CP_DIR_TO_NON_DIR",target);
-      yield* checkCopyDirectory(io,file,target,!!existing);
-      if (existing && opt.force===false && opt.errorOnExist) throw failure("ERR_FS_CP_EEXIST",target);
-      if (!existing) yield io.mkdir(target);
-      if (opt.preserveTimestamps || (!existing && (source.mode & 0o700n)!==0o700n)) {
-        const destination=(yield io.copyStat(target,false)) as BigIntStats | undefined;
-        if (!destination?.isDirectory()) throw failure("EACCES",target);
-        queue.push({file,target,finish:{source,destination,created:!existing}});
+      // The chain is per traversal branch. Sibling aliases are independent,
+      // but a link back to a source ancestor would otherwise expand forever.
+      for (let ancestor: CopyBranch | undefined=parent; ancestor; ancestor=ancestor.parent) {
+        if (identical(source,ancestor.source)) throw failure("ELOOP",file);
+        if (identical(source,ancestor.destination) || identical(existing,ancestor.source) ||
+            identical(existing,ancestor.destination)) throw failure("ERR_FS_CP_EINVAL",target);
       }
-      const entries=(yield io.list(file)) as Dirent[];
+      const input=yield* copyReferent(io,inputPath,source);
+      const output=yield* copyDirectoryTarget(io,outputPath,!!existing);
+      if (within(input,output) || (opt.dereference && within(output,input)))
+        throw failure("ERR_FS_CP_EINVAL",target);
+      for (let ancestor: CopyBranch | undefined=parent; ancestor; ancestor=ancestor.parent) {
+        if (within(ancestor.input,output) || within(ancestor.output,input))
+          throw failure("ERR_FS_CP_EINVAL",target);
+      }
+      if (existing && opt.force===false && opt.errorOnExist) throw failure("ERR_FS_CP_EEXIST",target);
+      if (!existing) yield io.mkdir(output);
+      const destination=(yield io.copyStat(output,false)) as BigIntStats | undefined;
+      if (!destination?.isDirectory() || (existing && !identical(destination,existing)))
+        throw failure("EACCES",target);
+      const branch: CopyBranch={input,output,source,destination,parent};
+      if (opt.preserveTimestamps || (!existing && (source.mode & 0o700n)!==0o700n)) {
+        queue.push({file,target,finish:{...branch,created:!existing}});
+      }
+      const entries=(yield io.list(input)) as Dirent[];
       for (const entry of entries.reverse()) {
-        queue.push({file:path.join(file,entry.name),target:path.join(target,entry.name)});
+        queue.push({file:path.join(file,entry.name),target:path.join(target,entry.name),
+          parent:opt.dereference ? branch : undefined});
       }
     } else {
       if (source.isSocket()) throw failure("ERR_FS_CP_SOCKET",target);
@@ -168,15 +198,18 @@ function *copy(io: IO, src: string,dest: string,opt: Copy): Generator<unknown,vo
         if (opt.errorOnExist) throw failure("ERR_FS_CP_EEXIST",target);
         continue;
       }
-      const input=entry.isSymbolicLink() ? yield* copyReferent(io,file,source) : file;
-      if (!existing) yield io.mkdir(path.dirname(target));
+      const input=entry.isSymbolicLink() ? yield* copyReferent(io,inputPath,source) : inputPath;
+      for (let ancestor: CopyBranch | undefined=parent; ancestor; ancestor=ancestor.parent) {
+        if (within(ancestor.output,input)) throw failure("ERR_FS_CP_EINVAL",target);
+      }
+      if (!existing) yield io.mkdir(path.dirname(outputPath));
       const mode=opt.mode ?? 0;
       // Replace a destination link, never truncate its referent. Fail if
       // another entry appears between unlink and exclusive creation.
       const replaceLink=destEntry?.isSymbolicLink() && (mode & 4)===0;
-      if (replaceLink) yield io.unlink(target);
-      yield io.copy(input,target,replaceLink ? mode | 1 : mode);
-      if (opt.preserveTimestamps) yield io.times(target,source);
+      if (replaceLink) yield io.unlink(outputPath);
+      yield io.copy(input,outputPath,replaceLink ? mode | 1 : mode);
+      if (opt.preserveTimestamps) yield io.times(outputPath,source);
     }
   }
 }
