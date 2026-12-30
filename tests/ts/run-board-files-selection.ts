@@ -71,6 +71,7 @@ function app(name: "staging-board" | "file-manager") {
     dispatch({publicId, eventType: "click", ...(targetNodeId === undefined ? {} : {targetNodeId})});
   return {
     node, text, queue, press, has: (id: number) => nodes.has(id),
+    message: (type: string, value?: unknown): unknown => JSON.parse(receive({type, value: structuredClone(value)})),
     async load(value: Record<string, unknown>) {
       queue(value);
       await tick();
@@ -92,6 +93,26 @@ const second = "b".repeat(64);
 const title = "Shared article";
 const entries = [first, second].map(id => ({id, title, canRead: true, canSave: true}));
 const board = app("staging-board");
+{
+  // The same application that renders the ordered rows must choose the ordinal.
+  assert.deepEqual(board.message("board_file_text_protocol"), {version:1, openShared:true, document:true});
+  const read = (value: unknown) => board.message("board_file_text", value);
+  const prior = {kind:"file-text", snapshotId:"a".repeat(36), text:"Earlier"};
+  const previous = {version:1, snapshots:[prior, {...prior}]};
+  const append = {snapshotId:"b".repeat(36), text:"秋 · 📚"};
+  const next = {version:1, snapshots:[...previous.snapshots, {kind:"file-text", ...append}]};
+  assert.deepEqual(read({}), {status:"ready", rows:[]});
+  assert.deepEqual(read({previous, append}), {status:"received", ordinal:2, next});
+  assert.deepEqual(read({previous:next}), {status:"ready", rows:next.snapshots});
+  assert.deepEqual(read({previous:next, append}), {status:"duplicate"});
+  assert.deepEqual(read({previous:null, append}), {status:"invalid"});
+  assert.deepEqual(read({append:{...append, path:"private.txt"}}), {status:"invalid"});
+  assert.deepEqual(read({append:{...append, text:"秋".repeat(88000)}}), {status:"too-large"});
+  assert.deepEqual(read({previous:{version:1, snapshots:Array(32).fill(prior)}, append}), {status:"full"});
+  await board.load({items:[], fileSnapshots:next.snapshots, fileSnapshotFocus:append.snapshotId});
+  assert.equal(board.text(board.node("board-file-share-" + append.snapshotId)[0]), "Open shared text 2");
+  assert.equal(board.text(board.node("board-file-share-text")[0]), append.text);
+}
 await board.load({items: entries});
 const oldTitle = board.node("board-title")[0];
 assert.equal(board.node("board-title")[1].attrs.get("selectable"), true);
@@ -277,6 +298,15 @@ for (const id of ["save-1", 1]) {
   await files.load(viewed);
   const body = files.node("file-preview-text")[0];
   const share = files.node("files-share-board-share-a")[0];
+  for (const [receipt, expected] of [
+    [{status:"received", ordinal:2}, /Open shared text 2/],
+    [{status:"full"}, /32 shared texts/],
+    [{status:"too-large"}, /256 KiB/],
+    [{status:"received", ordinal:0}, /Could not share/],
+  ] as const) {
+    await files.load({...viewed, fileSharing: {...viewed.fileSharing, receipt}});
+    assert.match(files.text(files.node("files-board-sharing-status")[0]), expected);
+  }
   await files.load({...viewed, fileSharing: {...viewed.fileSharing, status: "Shared with Board.", shared: "snapshot-a"}});
   const show = files.node("files-open-board-snapshot-a")[0];
   await files.click("files-open-board-snapshot-a", {action: "open_shared_text", id: "snapshot-a"}, show);
