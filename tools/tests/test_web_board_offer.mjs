@@ -112,6 +112,89 @@ await builtinAccess.initialize();
   host.changeSection("home");
   await host.apply(0, {action:"workspace", section:"activity"});
   assert.deepEqual(projection().activityWatch, {selected:id, updated:false, error:false});
+
+  // A live completion belongs to this page. Drive the static site's real
+  // receipt adapter with independent scene and application revisions.
+  const site = readFileSync("platforms/web/site/application.js", "utf8");
+  const begin = site.indexOf("function visibleTogether(");
+  const end = site.indexOf("export async function launch(", begin);
+  assert.ok(begin >= 0 && end > begin);
+  vm.runInContext(site.slice(begin, end), host);
+  const canvas = {isConnected:true, getBoundingClientRect:() => ({left:0, top:0, width:800, height:600})};
+  const frames = [];
+  const row = (id, y, children = []) => ({id, states:{visible:true}, children,
+    bounds:{coordinateSpace:"window-logical", x:10, y, width:180, height:24}});
+  const root = row("workspace-activity", 0);
+  root.bounds = {...root.bounds, x:0, width:800, height:600};
+  const snap = {ok:true, generation:1, sceneRevision:29, frameSeq:10, editPending:false, gcp:{root}};
+  Object.assign(host, {
+    document:{visibilityState:"visible", hasFocus:() => true, elementFromPoint:() => canvas},
+    innerWidth:800, innerHeight:600, importChanged:false, snapshot:null, tag:{...activity, board, files},
+    requestAnimationFrame:fn => frames.push(fn), cavetto_web_snapshot:() => JSON.stringify(snap),
+  });
+  const paint = host.paintReceipt(new AbortController().signal, 1, () => canvas);
+  host.resources.whenPainted = paint.whenPainted;
+  async function returnToUpdate() {
+    host.task = {snapshot:{revision:1, phase:"waiting", totalBytes:12}};
+    host.archiveLastTask();
+    host.observe();
+    const next = projection().tasks[0];
+    const button = "activity-follow-" + next.id;
+    assert.equal(host.followActivity(0, [{event_type:"click", phase:"target", public_id:button}],
+      {action:"follow_activity_task", id:next.id, revision:1}), true);
+    host.changeSection("home");
+    host.task.snapshot = {revision:2, phase:"finished"};
+    host.task.result = {...result};
+    vm.runInContext("confirmedLocal.set(task.result, tag)", host);
+    host.observe();
+    assert.deepEqual(history.state, marker);
+    await host.apply(0, {action:"workspace", section:"activity"});
+    root.children = [row("activity-watch-update", 60), row("row", 100, [row(button, 100)])];
+    return {surfaces:[[[["attr", 1, "id", button]]]]};
+  }
+  function submit(packet, committed = packet) {
+    const view = projection();
+    host.revision = view.revision;
+    host.confirmActivityPaint(packet, view);
+    paint.committed(committed, JSON.stringify({ok:true, sceneRevision:29}));
+    paint.drawn(9, 29, true);
+    paint.drawn(10, 29, true);
+  }
+  const packet = await returnToUpdate();
+  submit({surfaces:[[]]}); // The status alone survived the filter.
+  submit(packet, structuredClone(packet));
+  assert.equal(frames.length, 0);
+  for (const change of [{generation:2}, {sceneRevision:30}, {frameSeq:11}, {editPending:true}]) {
+    submit(packet);
+    const prior = {...snap};
+    Object.assign(snap, change);
+    frames.shift()();
+    Object.assign(snap, prior);
+    assert.deepEqual(history.state, marker);
+  }
+  submit(packet);
+  root.children[1].bounds.y = 0; // A clipped row can still expose its button.
+  frames.shift()();
+  assert.deepEqual(history.state, marker);
+  root.children[1].bounds.y = 100;
+  submit(packet);
+  assert.equal(frames.length, 1);
+  frames.shift()();
+  assert.equal(history.state, null);
+  assert.equal(projection().activityWatch.updated, true);
+  assert.equal(host.activityReminder().pending, undefined);
+
+  const missed = await returnToUpdate();
+  submit(missed);
+  host.changeSection("home");
+  frames.shift()();
+  assert.deepEqual(history.state, marker, "a late draw after leaving cannot acknowledge the notice");
+  assert.deepEqual(structuredClone(host.activityReminder().pending), marker.cavettoUnread);
+  await host.apply(0, {action:"workspace", section:"activity"});
+  journal.activity = {...activity, nonce:crypto.randomUUID()};
+  submit(await returnToUpdate());
+  assert.equal(frames.length, 0, "matching bytes from a different publication cannot confirm the original notice");
+  assert.deepEqual(history.state, marker);
 }
 
 const scope = {
