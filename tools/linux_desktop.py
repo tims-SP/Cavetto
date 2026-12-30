@@ -128,9 +128,13 @@ def verify_media_link(video, scripts, target_dir):
     script = events[0]
     libs = script.get("linked_libs")
     expected = {f"static={name}" for name in MEDIA_LIBS}
-    if (not isinstance(libs, list) or not all(isinstance(lib, str) for lib in libs)
-            or not expected.issubset(libs)
-            or any(lib not in expected and lib.rsplit("=", 1)[-1] in MEDIA_LIBS for lib in libs)):
+    if not isinstance(libs, list) or not all(isinstance(lib, str) for lib in libs):
+        raise ValueError("Expected static media archives in the Cargo link receipt")
+    # Cargo permits [KIND[:MODIFIERS]=]NAME[:RENAME]. Each media library
+    # must appear once under its own name, even alongside system libraries.
+    media = [lib for lib in libs
+             if any(name in MEDIA_LIBS for name in lib.rsplit("=", 1)[-1].split(":"))]
+    if len(media) != len(expected) or set(media) != expected:
         raise ValueError("Expected static media archives in the Cargo link receipt")
     out = script.get("out_dir")
     if not isinstance(out, str):
@@ -148,6 +152,8 @@ def verify_dynamic(dynamic):
     """Use the existing C-locale readelf report before invoking the staged executable."""
     if re.search(r"\((?:RPATH|RUNPATH)\)|\(NEEDED\)[^\n]*\[[^\]\n]*/", dynamic):
         raise ValueError("Desktop ELF refers to a private library path")
+    if re.search(r"\(\s*(?:FILTER|AUXILIARY|AUDIT|DEPAUDIT)\s*\)", dynamic, re.I):
+        raise ValueError("Unexpected desktop ELF filter or audit dependency")
     needed = 0
     for line in dynamic.splitlines():
         if not re.search(r"\(\s*NEEDED\b", line, re.I):

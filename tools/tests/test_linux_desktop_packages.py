@@ -403,6 +403,9 @@ class LinuxDesktopPackageTests(unittest.TestCase):
                          (video, {**links, "linked_libs": None})):
                 with self.subTest(unexpected=pair), self.assertRaises(ValueError):
                     check(*pair)
+            for extra in ("static=avcodec", "dylib=avcodec:renamed", "dylib=other:avcodec"):
+                with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, "static media"):
+                    check(video, {**links, "linked_libs": [*links["linked_libs"], extra]})
             for index in range(6):
                 altered = links["linked_libs"].copy()
                 altered[index] = altered[index].replace("static=", "dylib=")
@@ -444,6 +447,9 @@ class LinuxDesktopPackageTests(unittest.TestCase):
 
         valid = entry("libc.so.6") + entry("libavif.so.16") + entry("libstdc++.so.6")
         desktop.verify_dynamic(valid)
+        for tag in ("FILTER", "AUXILIARY", "AUDIT", "DEPAUDIT"):
+            with self.subTest(tag=tag), self.assertRaisesRegex(ValueError, "filter or audit"):
+                desktop.verify_dynamic(valid + f"({tag}) Library: [other.so]\n")
         for soname in ("libavcodec.so.62", "libavutil.so", "libswscale.so.8.1.100", "libswresample.so",
                        "libavformat.so.62", "libavfilter.so", "libmpv.so.2", "libminiaudio.so",
                        "libAVDevice.so.1", "libpostproc-custom.so", "libcavetto_media.so",
