@@ -19,6 +19,7 @@ type IO = {
   copyLink: CopyLink;
   stat(file: string): Maybe<Stats | undefined>;
   statTarget?(file: string): Stats | undefined;
+  realpath(file: string): Maybe<string | undefined>;
   list(dir: string): Maybe<Dirent[]>;
   mkdir(dir: string): Maybe<unknown>;
   unlink(file: string): Maybe<unknown>;
@@ -55,6 +56,31 @@ function normalizeCopy(opt: Copy = {}): Copy {
   return o;
 }
 
+function missingPath(error: unknown) {
+  if ((error as NodeJS.ErrnoException)?.code==="ENOENT") return undefined;
+  throw error;
+}
+
+function *checkCopyDirectory(io: IO, source: string, target: string, exists: boolean): Generator<unknown,void,unknown> {
+  // A parent symlink can redirect an apparently disjoint destination
+  // back into the source. Resolve the nearest existing ancestor before
+  // mkdir, even when several levels still need to be created.
+  const from=yield io.realpath(source);
+  if (typeof from!=="string") throw failure("ENOENT",source);
+  let parent=exists ? target : path.dirname(target);
+  for (;;) {
+    const actual=yield io.realpath(parent);
+    if (typeof actual==="string") {
+      if (actual===from || actual.startsWith(from.replace(/\/$/,"")+"/"))
+        throw failure("ERR_FS_CP_EINVAL",target);
+      return;
+    }
+    const next=path.dirname(parent);
+    if (next===parent) throw failure("ENOENT",parent);
+    parent=next;
+  }
+}
+
 function *copy(io: IO, src: string,dest: string,opt: Copy): Generator<unknown,void,unknown> {
   const queue: [string,string][]=[[src,dest]];
   while (queue.length) {
@@ -87,6 +113,7 @@ function *copy(io: IO, src: string,dest: string,opt: Copy): Generator<unknown,vo
     if (source.isDirectory()) {
       if (!opt.recursive) throw failure("ERR_FS_EISDIR",file);
       if (existing && !existing.isDirectory()) throw failure("ERR_FS_CP_DIR_TO_NON_DIR",target);
+      yield* checkCopyDirectory(io,file,target,!!existing);
       if (!existing) yield io.mkdir(target);
       const entries=(yield io.list(file)) as Dirent[];
       for (const entry of entries.reverse()) {
@@ -267,6 +294,10 @@ export function tree(
     copyLink:links.sync,
     times:(file,st)=>fs.utimesSync(file,st.atime,st.mtime),
     statTarget:file=>fs.statSync(file,{throwIfNoEntry:false}),
+    realpath:file=>{
+      try { return fs.realpathSync.native(file); }
+      catch (error) { return missingPath(error); }
+    },
     stat:file=>fs.lstatSync(file,{throwIfNoEntry:false}),
     list:dir=>fs.readdirSync(dir,{withFileTypes:true}),
     mkdir:dir=>fs.mkdirSync(dir,{recursive:true}),
@@ -278,10 +309,8 @@ export function tree(
     follow:file=>promises.stat(file,{bigint:true}).catch(missingTarget),
     copyLink:links.async,
     times:(file,st)=>promises.utimes(file,st.atime,st.mtime),
-    stat:async file=>{
-      try { return await promises.lstat(file); }
-      catch(e) { if ((e as NodeJS.ErrnoException).code==="ENOENT") return undefined; throw e; }
-    },
+    stat:file=>promises.lstat(file).catch(missingPath),
+    realpath:file=>promises.realpath(file).catch(missingPath),
     list:dir=>promises.readdir(dir,{withFileTypes:true}),
     mkdir:dir=>promises.mkdir(dir,{recursive:true}),
     unlink:file=>promises.unlink(file),
