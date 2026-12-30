@@ -175,6 +175,7 @@ def stage(pkg: Path, site: Path, *, webdav: bool = False) -> None:
         (site / name).write_bytes(read_asset(WEB / name))
     (site / "article-webdav.js").write_bytes(article_webdav_module())
     (site / "cavetto-image-sharing.js").write_bytes(bundle_module(WEB / "cavetto-image-sharing.ts"))
+    (site / "cavetto-files-sharing.js").write_bytes(bundle_module(WEB / "cavetto-files-sharing.ts"))
     icon = ROOT / "assets/brand/cavetto/app-icons/cavetto-app-icon-dark-1024.svg"
     (site / "cavetto.svg").write_bytes(read_asset(icon))
     (site / "welcome.xml").write_bytes(read_asset(ROOT / "apps/foundation/welcome.xml"))

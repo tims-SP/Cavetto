@@ -18,7 +18,6 @@ const FOLDERS = {documents: "Documents", archive: "Archive"};
 const FILE_PREVIEW_LIMIT = 64 << 10;
 const BOARD_FILE_SNAPSHOTS = "board-file-snapshots.json";
 const BOARD_FILE_LIMIT = 256 << 10;
-const BOARD_FILE_COUNT = 32;
 const FILE_SHARE_POLICY = "files-board-sharing.json";
 const FILE_SHARE_POLICY_LIMIT = 1024;
 const sameFileBytes = (data, wanted) => data instanceof ArrayBuffer && data.byteLength === wanted.length &&
@@ -31,14 +30,6 @@ function fileSharePolicy(value) {
   return {generation:value.generation, blocked:value.blocked};
 }
 
-function boardFileSnapshots(value) {
-  if (value === undefined) return [];
-  if (value?.version !== 1 || Object.keys(value).length !== 2 || !Array.isArray(value.snapshots) ||
-      value.snapshots.length > BOARD_FILE_COUNT || !value.snapshots.every(item => item?.kind === "file-text" &&
-        Object.keys(item).length === 3 && typeof item.snapshotId === "string" && /^[a-f0-9-]{36}$/.test(item.snapshotId) &&
-        typeof item.text === "string")) throw Error("Invalid Board file snapshot store");
-  return value.snapshots;
-}
 const readableExport = path => /^(Documents|Archive)\/(article|excerpt)-[a-f0-9]{16}\.txt$/.test(path);
 
 async function existing(dir, name) {
@@ -2019,7 +2010,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   let importTask = null, importStatus = "", importChanged = false, recentImport = null;
   const booksLifetime = new AbortController();
   let filesRead, filesFrame, filesPreview, filesPreviewStatus, filesOperation, filesPreviewPin;
-  let filesBoard, filesShare, filesShareStatus, filesPolicy, filesPolicyStatus, boardSnapshotRows;
+  let filesBoard, filesShare, filesShareReceipt, filesPolicy, filesPolicyStatus, boardSnapshotRows;
   let filesRequest = 0;
   let filesDownloadActor, filesDownload, filesDownloadOperation, filesDownloadStatus;
   let boardRecipient, openBoardSnapshot, boardItemError, imageSharing;
@@ -2131,7 +2122,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const op = {source, endpoints, controller, snapshotId:crypto.randomUUID()};
     filesShare = op;
     source.shared = undefined;
-    filesShareStatus = undefined;
+    filesShareReceipt = undefined;
     filesPolicyStatus = undefined;
     const live = () => filesShare === op && !signal.aborted && liveFilesBoard() && filesBoard === endpoints &&
       filesVisible() && !task && !picker && !importTask && filesPreviewPin === source && filesRequest === source.requestId;
@@ -2142,32 +2133,22 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         const guard = () => Boolean(live() && !approved.aborted && document.visibilityState === "visible");
         requireScopeGuard(guard);
         const previous = await library.read(BOARD_FILE_SNAPSHOTS, undefined, BOARD_FILE_LIMIT);
-        const snapshots = boardFileSnapshots(previous);
-        if (snapshots.length >= BOARD_FILE_COUNT) {
-          return `Could not share this file. Board already holds ${BOARD_FILE_COUNT} shared texts. The file is still in Files.`;
-        }
-        const ids = new Set(snapshots.map(row => row.snapshotId));
-        if (ids.has(op.snapshotId)) throw Error("Shared text identity changed");
-        const snapshot = {kind:"file-text", snapshotId:op.snapshotId, text:source.preview.text};
-        const next = {version:1, snapshots:[...snapshots, snapshot]};
-        if (new TextEncoder().encode(JSON.stringify(next)).length > BOARD_FILE_LIMIT) {
-          return `Could not share this file. Board's shared texts would exceed ${BOARD_FILE_LIMIT >> 10} KiB. The file is still in Files.`;
-        }
-        await library.compareAndStoreAuthorized(BOARD_FILE_SNAPSHOTS, previous, next,
+        requireScopeGuard(guard);
+        const candidate = resources.prepareBoardShare(previous, op.snapshotId, source.preview.text);
+        if (candidate.status !== "received") return {status:candidate.status};
+        await library.compareAndStoreAuthorized(BOARD_FILE_SNAPSHOTS, previous, candidate.next,
           BOARD_FILE_LIMIT, guard, {key:FILE_SHARE_POLICY, limit:FILE_SHARE_POLICY_LIMIT, condition(value) {
             const current = fileSharePolicy(value);
             return !current.blocked && current.generation === policy.generation;
           }}, {...source, signal:approved});
-        if (live()) source.shared = {id:op.snapshotId, generation:policy.generation};
-        // Board numbers the first occurrence of each snapshot in storage order.
-        return `Shared with Board. Under “Text shared from Files”, choose “Open shared text ${ids.size + 1}”.`;
+        if (live()) source.shared = {id:op.snapshotId, generation:policy.generation, endpoints};
+        return {status:"received", ordinal:candidate.ordinal};
       });
     }
     void share().then(result => {
-      if (live()) filesShareStatus = result;
+      if (live()) filesShareReceipt = result;
     }).catch(error => {
-      if (live()) filesShareStatus = error?.code === "DENIED"
-        ? "File share cancelled." : "Could not share this file. Check Board sharing and select it again.";
+      if (live()) filesShareReceipt = {status:error?.code === "DENIED" ? "denied" : "failed"};
     }).finally(() => {
       if (filesShare !== op) return;
       filesShare = undefined;
@@ -2179,7 +2160,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   function sharedTextReceipt() {
     const source = filesPreviewPin;
     const receipt = source?.shared;
-    if (receipt && liveFilesBoard() && filesBoard.openShared && filesVisible() &&
+    if (receipt && receipt.endpoints === filesBoard && liveFilesBoard() && filesBoard.openShared && filesVisible() &&
         !filesShare && !filesOperation && !task && !picker && !importTask &&
         source.requestId === filesRequest && source.preview === filesPreview &&
         filesPolicy && !filesPolicy.blocked && filesPolicy.generation === receipt.generation) return receipt;
@@ -2212,7 +2193,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     if (!liveFilesBoard() || !filesVisible() || !gesture?.()) return;
     cancelFilesShare();
     if (filesPreviewPin) filesPreviewPin.shared = undefined;
-    filesShareStatus = undefined;
+    filesShareReceipt = undefined;
     filesPolicyStatus = undefined;
     try {
       const raw = await library.read(FILE_SHARE_POLICY, undefined, FILE_SHARE_POLICY_LIMIT);
@@ -2278,7 +2259,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     cancelFilesDownload();
     cancelFilesShare();
     filesPreviewPin = undefined;
-    filesShareStatus = undefined;
+    filesShareReceipt = undefined;
     filesOperation?.controller.abort();
     filesOperation = undefined;
     filesPreview = undefined;
@@ -3622,7 +3603,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         }
         const sharing = liveFilesBoard() && filesPolicy && {generation:filesPolicy.generation,
           blocked:filesPolicy.blocked, selection:filesPolicy.blocked ? undefined : filesPreviewPin?.selection,
-          shared:sharedTextReceipt()?.id, status:filesShareStatus ?? filesPolicyStatus};
+          shared:sharedTextReceipt()?.id, receipt:filesShareReceipt,
+          // Older Files releases read only status. Both versions use the
+          // app's own rendering of the result from the committed operation.
+          status:filesShareReceipt ? resources.filesBoardMessage(filesShareReceipt) : filesPolicyStatus};
         const projected = {...data, filePreviewEpoch:filesFrame.epoch, filePreview:filesPreview,
           filePreviewStatus:filesPreviewStatus, fileSharing:sharing || undefined};
         if (currentFilesDownload(filesDownload) && filesVisible(layout)) {
@@ -3715,7 +3699,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       if (index !== 2) return payload;
       if (liveFilesBoard()) {
         try {
-          if (!filesOperation) boardSnapshotRows = boardFileSnapshots(await library.read(BOARD_FILE_SNAPSHOTS, undefined, BOARD_FILE_LIMIT));
+          if (!filesOperation) boardSnapshotRows = resources.readBoardFiles(
+            await library.read(BOARD_FILE_SNAPSHOTS, undefined, BOARD_FILE_LIMIT));
           const withSnapshots = {...payload, fileSnapshots:boardSnapshotRows};
           // Reserve space for the shortcut before sizing the other Board
           // items. Only the final dispatch can authorize this selection.
@@ -4849,7 +4834,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
           Object.keys(action).some(key => key !== "action" && key !== "id")) throw Error("Choose the shared text directly in Files.");
       boardFileFocus = await locateSharedText(action.id, gesture);
       if (!boardFileFocus) {
-        filesShareStatus = "Could not confirm this selection. Open Board to review shared texts.";
+        filesShareReceipt = {status:"unavailable"};
         return publish(skin, {filesPreviewOnly:true});
       }
     }
@@ -5126,7 +5111,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     }
     if (!boot.installation && identities["file-manager"] && identities["staging-board"] &&
         vms[3].signal instanceof AbortSignal && vms[2].signal instanceof AbortSignal &&
-        typeof resources.confirmFilesBoardShare === "function") {
+        typeof resources.confirmFilesBoardShare === "function" && typeof resources.readBoardFiles === "function" &&
+        typeof resources.prepareBoardShare === "function" && typeof resources.filesBoardMessage === "function") {
       try {
         const protocol = await message(2, {type:"board_file_text_protocol"});
         if (protocol?.version === 1) filesBoard = Object.freeze({

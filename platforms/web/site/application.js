@@ -7,6 +7,7 @@ import init, {
 } from "./pkg/cavetto_rune_web_host.js";
 import * as hostBindings from "./pkg/cavetto_rune_web_host.js";
 import { createImageShareAdapter } from "./cavetto-image-sharing.js";
+import { readBoardFiles, prepareBoardShare, filesBoardMessage } from "./cavetto-files-sharing.js";
 import { prepareEngine, SpiderMonkeyWorker } from "./cavetto-spidermonkey.js";
 import { filesWebDAV } from "./files-webdav.js";
 import { packageReview } from "./package-review.js";
@@ -563,6 +564,7 @@ export async function launch(warn, fail, page, retain) {
           bindHomeFileRead:homeFileReadGate(signal),
           confirmFilesDownload:filesDownloadConfirmation(signal),
           createImageShareAdapter, confirmBoardItemShare,
+          readBoardFiles, prepareBoardShare, filesBoardMessage,
           confirmFilesBoardShare:(offer, publish) => confirmBoardShare({...offer, kind:"file-text"}, publish)},
       );
     } catch { return stop(); }

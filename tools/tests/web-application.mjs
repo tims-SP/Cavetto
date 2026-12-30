@@ -146,6 +146,7 @@ export async function open(block, clock = performance, hooks = {}) {
   stub("files-webdav", {filesWebDAV:null});
   stub("package-review", {packageReview:(_store, _digest, bindings) => bindings});
   stub("cavetto-image-sharing", {createImageShareAdapter:null});
+  stub("cavetto-files-sharing", {readBoardFiles:null, prepareBoardShare:null, filesBoardMessage:null});
   stub("cavetto-local-file", {fileGesture() {}, trackFileGestures() {}});
   stub("cavetto-foundation", {async foundation(_boot, _open, notify, _validate, resources) {
     wake = notify;

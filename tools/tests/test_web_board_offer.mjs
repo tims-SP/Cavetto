@@ -8,6 +8,7 @@ import {buildApplication} from "../app-build.mjs";
 import {BoardList} from "../../apps/foundation/board-list.ts";
 import {changeBoardDocument} from "../../apps/foundation/board-document.ts";
 import {BuiltinAccess} from "../../platforms/web/cavetto-builtin-access.js";
+import {filesBoardMessage, prepareBoardShare, readBoardFiles} from "../../platforms/web/cavetto-files-sharing.ts";
 
 const source = readFileSync("platforms/web/cavetto-foundation.js", "utf8");
 function functions(start, end) {
@@ -325,9 +326,9 @@ for (const app of ["reader", "board"]) {
     filesBoard:{sender,recipient,openShared:true}, filesFrame:{epoch:"list", files:names}, filesRequest:0,
     filesRead:async ({candidateId}) => new TextEncoder().encode(candidateId), filesOperation:undefined,
     filesPreview:undefined, filesPreviewPin:undefined, filesPreviewStatus:undefined,
-    filesShare:undefined, filesShareStatus:undefined, filesPolicyStatus:undefined, filesPolicy:undefined,
+    filesShare:undefined, filesShareReceipt:undefined, filesPolicyStatus:undefined, filesPolicy:undefined,
     stateMessage:value => ({type:"state", value}),
-    resources:{async confirmFilesBoardShare(_, publish) {
+    resources:{filesBoardMessage, prepareBoardShare, readBoardFiles, async confirmFilesBoardShare(_, publish) {
       if (outcome === "deny") throw Object.assign(Error("Cancelled"), {code:"DENIED"});
       return publish(signal);
     }},
@@ -365,6 +366,7 @@ for (const app of ["reader", "board"]) {
     assert.match(shared.status, message);
     if (outcome === "allow") {
       assert.match(shared.status, /Open shared text 1/);
+      assert.deepEqual(structuredClone(shared.receipt), {status:"received", ordinal:1});
       assert.equal(shared.shared, saved.get("board-file-snapshots.json").snapshots[0].snapshotId);
       assert.equal(await host.locateSharedText(shared.shared, () => false), undefined);
       assert.equal((await host.locateSharedText(shared.shared, () => true)).text, "list:0");
@@ -392,6 +394,7 @@ for (const app of ["reader", "board"]) {
   const checking = host.confirmSharedText(focus, rows);
   host.filesBoard = {...endpoints};
   assert.equal(await checking, false, "a new endpoint pair cannot inherit a pending selection");
+  assert.equal((await sharing()).shared, undefined, "a replacement Board cannot reuse a shortcut");
   host.filesBoard = endpoints;
   saved.set("files-board-sharing.json", {version:1, generation:2, blocked:false});
   assert.equal(await host.confirmSharedText(focus, rows), false, "re-enabling sharing cannot restore an old selection");
