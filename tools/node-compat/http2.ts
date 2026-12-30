@@ -153,7 +153,7 @@ class ClientSession extends EventEmitter {
   get encrypted() { return this.socket ? !!this.socket.encrypted : this.origin.protocol==="https:"; }
   get alpnProtocol() { return this.encrypted ? "h2" : "h2c"; }
   #pending = new Map<number, ClientStream>();
-  #extended = new WeakSet<ClientStream>();
+  #admitted = new WeakSet<ClientStream>();
   #responseEnded = new WeakSet<ClientStream>();
   #queue = new Map<ClientStream, [string|undefined,Pair[]|undefined]>();
   closed = false;
@@ -253,7 +253,7 @@ class ClientSession extends EventEmitter {
       // After a remote half-close, normal Duplex auto-destruction can
       // precede the native write acknowledgement. Let it finish draining.
       if(this.#responseEnded.has(stream) && stream.readableEnded && stream.writableFinished) return;
-      if(this.#extended.delete(stream) && this.#pending.has(stream.id) && !this.destroyed && this.#id!==undefined) {
+      if(this.#admitted.delete(stream) && this.#pending.has(stream.id) && !this.destroyed && this.#id!==undefined) {
         // A stream can close before SETTINGS or before its deferred body.
         // Only an admitted stream can receive this terminal continuation.
         try { rpc("h2_request",this.#id,{id:stream.id,finish:true,cancel:true}); }
@@ -322,7 +322,7 @@ class ClientSession extends EventEmitter {
       rpc("h2_request",this.#id,{id,url,method,scheme,protocol:extended ? String(protocol) : undefined,
         endStream:stream.endStream,order:wireOrder(headers),headers:markPairs(headers,pairs),
         body,trailers,deferred:stream.deferred});
-      if(extended) this.#extended.add(stream);
+      this.#admitted.add(stream);
       if(onClientStreamStartChannel.hasSubscribers) onClientStreamStartChannel.publish({stream,headers});
       if(body!==undefined) stream[reportBody]();
     } catch (error) {
