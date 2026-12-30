@@ -2,6 +2,7 @@ const {Duplex}=require('stream');
 const {idle}=require('./http-symbols.ts');
 const {EventEmitter}=require('events');
 const {abortError,addAbortListener}=require('./events.ts');
+const {watchAbort}=require('./event-abort-listener.ts');
 const {received}=require('./argument-errors.ts');
 const {Buffer}=require('buffer');
 const b=require('./bridge.cjs'),timers=require('./timers.cjs'),context=require('./async-context.cjs');
@@ -831,7 +832,7 @@ class Server extends EventEmitter{
   if(typeof port==='function'){callback=port;port=0}
   if(netServerListen.hasSubscribers){ netServerListen.asyncStart.publish({server:this,options:typeof port==="object"?port:{port,host,backlog}}); }
   const binding=port instanceof BoundSocket ? bound.transfer(port,this) : undefined;
-  if(binding)port=typeof binding.address==='string'?{path:binding.address}:{host:binding.address.address,port:binding.address.port};
+  if(binding)port=typeof binding.address==='string'?{__proto__:null,path:binding.address}:{__proto__:null,host:binding.address.address,port:binding.address.port};
   const path=typeof port==='object'?port.path:typeof port==='string'&&!/^\d+$/.test(port)?port:undefined;
   if(typeof port==='object'){host=port.host;port=port.port}
   if(host==='localhost')host='127.0.0.1';
@@ -852,8 +853,11 @@ class Server extends EventEmitter{
    Object.assign(e,{syscall:'listen',address,errno:-98,
     message:'listen EADDRINUSE: address already in use '+where});
    if(path===undefined)e.port=Number(port);
-   if(netServerListen.hasSubscribers)netServerListen.error.publish({server:this,error:e});
-   process.nextTick(()=>this.emit('error',e));
+   try{
+    if(netServerListen.hasSubscribers)netServerListen.error.publish({server:this,error:e});
+   }finally{
+    process.nextTick(()=>this.emit('error',e));
+   }
    return this;
   }
   this.#generation={connections:0,closing:false,closed:false,scheduled:false};
@@ -863,20 +867,47 @@ class Server extends EventEmitter{
   this._scope=context.snapshot();
   this._listening=true;
   b.servers.set(this._id,this);
-  if(signal!==undefined){
-   try{
-    const watch=addAbortListener(signal,()=>{
-     if(this._id===endpoint.id&&this.listening)this.close();
-    });
-    this.#unwatch=()=>watch[Symbol.dispose]();
-   }catch(err){this.close();throw err}
+  const generation=this.#generation;
+  let listener;
+  try{
+   if(signal!==undefined){
+    const onAbort=()=>{
+     if(this.#generation===generation&&this._id===endpoint.id&&this.listening)this.close();
+    };
+    if(signal.aborted)process.nextTick(onAbort);
+    else{
+     this.#unwatch=watchAbort(signal,onAbort);
+     if(signal.aborted)process.nextTick(onAbort);
+    }
+   }
+   if(callback){
+    if(typeof callback!=='function')throw Object.assign(TypeError('The "listener" argument must be of type function'),{code:'ERR_INVALID_ARG_TYPE'});
+    let fired=false;
+    listener=(...args)=>{
+     if(fired||this.#generation!==generation)return;
+     fired=true;
+     this.removeListener('listening',listener);
+     return Reflect.apply(callback,this,args);
+    };
+    listener.listener=callback;
+    this.on('listening',listener);
+   }
+   if(netServerListen.hasSubscribers)netServerListen.asyncEnd.publish({server:this});
+   queueMicrotask(()=>{if(this.#generation===generation&&this.listening&&this._id===endpoint.id){
+     if(b.clusterEvents.has(0))require('./cluster-channel.ts').notifyListening(this._address);
+     if(this.#generation===generation&&this.listening)this.emit('listening');
+     else if(listener)this.removeListener('listening',listener);
+    }else if(listener)this.removeListener('listening',listener)});
+  }catch(err){
+   if(this.#generation===generation&&this._id===endpoint.id){
+    try{this.close()}catch{}
+    const unwatch=this.#unwatch;
+    this.#unwatch=undefined;
+    try{unwatch?.()}catch{}
+   }
+   if(listener)try{this.removeListener('listening',listener)}catch{}
+   throw err;
   }
-  if(callback)this.once('listening',callback);
-  if(netServerListen.hasSubscribers)netServerListen.asyncEnd.publish({server:this});
-  queueMicrotask(()=>{if(this.listening&&this._id===endpoint.id){
-    if(b.clusterEvents.has(0))require('./cluster-channel.ts').notifyListening(this._address);
-    this.emit('listening');
-   }else if(callback)this.removeListener('listening',callback)});
   return this;
  }
  _socket(){return new Socket(this.options)}
