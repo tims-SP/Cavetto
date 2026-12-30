@@ -130,6 +130,7 @@ export function createTimers(rpc: Control, allocate: () => number, ordered = fal
       handles.delete(this.#id);
       schedules.delete(this.#schedule);
       deadlines.remove(this.#schedule);
+      if (this.#immediate) this.#referenced = false;
       this.#resource = undefined;
     }
 
@@ -163,7 +164,9 @@ export function createTimers(rpc: Control, allocate: () => number, ordered = fal
     }
 
     #reference(value: boolean) {
-      if (schedules.has(this.#schedule) && this.#referenced !== value) rpc("timer_ref", this.#schedule, value);
+      const active = schedules.has(this.#schedule);
+      if (this.#immediate && !active) return this;
+      if (active && this.#referenced !== value) rpc("timer_ref", this.#schedule, value);
       this.#referenced = value;
       return this;
     }
