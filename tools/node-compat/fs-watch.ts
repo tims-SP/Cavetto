@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md. Check the capability for every sample.
 // Poll virtual paths only, keeping no host directory handle between samples.
 import {EventEmitter} from "node:events";
-import {resistAbort} from "./abort.ts";
+import {watchAbort} from "./event-abort-listener.ts";
 import {AsyncResource} from "./async-context.cjs";
 import {resolve} from "node:path";
 import {Buffer} from "node:buffer";
@@ -238,7 +238,7 @@ export class FSWatcher extends EventEmitter {
     // succeeds, when the disposer exists and the caller can observe the event.
     let requested = false;
     let close: (() => void) | undefined;
-    const remove = resistAbort(signal, () => {
+    const remove = watchAbort(signal, () => {
       if (close) close();
       else requested = true;
     });
@@ -306,15 +306,31 @@ export class FSWatcher extends EventEmitter {
     if (this.#closed) return;
     this.#scope.hold(() => {
       try {
-        if (this.#args[1]) this.close();
-        else this.#dispose();
-        this.#scope.run(() => this.emit("error", error));
+        try {
+          if (this.#args[1]) this.close();
+          else this.#dispose();
+        } finally { this.#scope.run(() => this.emit("error", error)); }
       } finally { this.#scope.end(); }
     });
   }
   #diff(current: Map<string, Entry>, removed = false) {
     if (this.#closed) return;
-    this.#scope.hold(() => this.#deliver(current, removed));
+    this.#scope.hold(() => {
+      try { this.#deliver(current, removed); }
+      finally {
+        // A change listener can throw or close the watcher. If it remains
+        // subscribed, advance the snapshot and keep exactly one poll alive.
+        if (!this.#closed) {
+          this.#previous = current;
+          this.#setResources();
+          if (removed) this.close();
+          else {
+            try { this.#schedule(); }
+            catch (error) { this.#fail(error); }
+          }
+        }
+      }
+    });
   }
   #deliver(current: Map<string, Entry>, removed: boolean) {
     const unlinked = this.#unlinked;
@@ -345,8 +361,8 @@ export class FSWatcher extends EventEmitter {
         if (this.#closed) return;
         if (ignored) continue;
       } catch (error) {
-        this.close();
-        this.#scope.run(() => this.emit("error", error));
+        try { this.close(); }
+        finally { this.#scope.run(() => this.emit("error", error)); }
         return;
       }
       if (this.#closed) return;
@@ -355,13 +371,6 @@ export class FSWatcher extends EventEmitter {
         encoding === "buffer" ? bytes : bytes.toString(encoding as BufferEncoding);
       this.#scope.run(() => this.emit("change", rename ? "rename" : "change", filename));
       if (this.#closed) return;
-    }
-    this.#previous = current;
-    this.#setResources();
-    if (removed) this.close();
-    else {
-      try { this.#schedule(); }
-      catch (error) { this.#fail(error); }
     }
   }
   ref() { this.#referenced = true; this.#setResources(); this.#timer?.ref(); return this; }
@@ -382,21 +391,21 @@ export class FSWatcher extends EventEmitter {
   }
   close() {
     if (this.#closed) return;
-    try { this.#dispose(); }
-    catch (error) {
-      this.#scope.end();
-      throw error;
-    }
     const notify = () => {
       try { this.#scope.run(() => this.emit("close")); }
       finally { this.#scope.end(); }
     };
-    if (this.#args[1]) notify();
-    else {
-      try { process.nextTick(notify); }
-      catch (error) {
-        this.#scope.end();
-        throw error;
+    // A custom abort remover may throw after all host resources are
+    // detached. Pending promises.watch() consumers still need a wake-up.
+    try { this.#dispose(); }
+    finally {
+      if (this.#args[1]) notify();
+      else {
+        try { process.nextTick(notify); }
+        catch (error) {
+          this.#scope.end();
+          throw error;
+        }
       }
     }
   }
