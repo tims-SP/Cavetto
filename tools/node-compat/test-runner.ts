@@ -572,7 +572,12 @@ function schedule(description: Description, suite: boolean, parent?: TestContext
     const root=rootContext ??= new TestContext("<root>",true);
     let failed = false;
     try {
-      await runHooks(globals.before.splice(0), root);
+      // A root before hook runs once. Every top-level child must observe
+      // that same outcome, including a rejection from an earlier child.
+      for (const hook of globals.before) {
+        hook.running ??= runHooks([hook], root);
+        await hook.running;
+      }
       await work();
     } catch (error) {
       failed = true;
