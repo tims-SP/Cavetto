@@ -3682,13 +3682,9 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         try {
           if (!filesOperation) boardSnapshotRows = boardFileSnapshots(await library.read(BOARD_FILE_SNAPSHOTS, undefined, BOARD_FILE_LIMIT));
           const withSnapshots = {...payload, fileSnapshots:boardSnapshotRows};
-          if (boardFileFocus) {
-            // Navigation only. Deliver the Board-owned copy, never the file
-            // preview or a new grant, and never fall back to a namesake.
-            if (await confirmSharedText(boardFileFocus, boardSnapshotRows)) {
-              withSnapshots.fileSnapshotFocus = boardFileFocus.id;
-            } else withSnapshots.fileSnapshotError = "Could not find the shared text. Check the saved items on Board.";
-          }
+          // Reserve space for the shortcut before sizing the other Board
+          // items. Only the final dispatch can authorize this selection.
+          if (boardFileFocus) withSnapshots.fileSnapshotFocus = boardFileFocus.id;
           payload = vms[2].fitsMailbox({message:stateMessage(withSnapshots)}) ? withSnapshots :
             {...payload, fileSnapshotError:"Shared text could not be displayed. Saved snapshots are unchanged."};
         } catch {
@@ -3713,6 +3709,15 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       }
       if (workspace) {
         shellState.workspace = projection(mounted, nextShell, manifest, candidate ?? vms[0]);
+      }
+      // Listing Board images and history, loading a companion, or opening
+      // a shell can outlive the original Files delegation. Check the actual
+      // projected rows and policy here, with no more I/O before dispatch.
+      const boardState = boardFileFocus && providerStates[mounted.indexOf(2)];
+      if (boardState?.fileSnapshotFocus && !await confirmSharedText(boardFileFocus, boardState.fileSnapshots)) {
+        delete boardState.fileSnapshotFocus;
+        // Fits the space reserved for the 36-character snapshot ID.
+        boardState.fileSnapshotError = "Choose a saved item on Board.";
       }
       const pending = [candidate
         ? candidate.dispatch({message:{type:"state", value:shellState}})

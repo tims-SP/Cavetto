@@ -321,6 +321,13 @@ for (const app of ["reader", "board"]) {
   assert.equal(await host.confirmSharedText(focus, rows), true);
   assert.equal(await host.confirmSharedText(focus, [...rows, rows[1]]), false);
   assert.equal(await host.confirmSharedText(focus, [{...rows[1], text:"changed"}]), false);
+  const endpoints = host.filesBoard;
+  const checking = host.confirmSharedText(focus, rows);
+  host.filesBoard = {...endpoints};
+  assert.equal(await checking, false, "a new endpoint pair cannot inherit a pending selection");
+  host.filesBoard = endpoints;
+  saved.set("files-board-sharing.json", {version:1, generation:2, blocked:false});
+  assert.equal(await host.confirmSharedText(focus, rows), false, "re-enabling sharing cannot restore an old selection");
   saved.set("files-board-sharing.json", {version:1, generation:1, blocked:true});
   assert.equal(await host.confirmSharedText(focus, rows), false);
   assert.equal(await host.locateSharedText(shared.shared, () => true), undefined);
