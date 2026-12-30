@@ -48,10 +48,12 @@ function schedule() {
     scheduled=false;
     for (const channel of [...channels.values()]) {
       const s=state(channel);
-      const batch=s.inbox.splice(0,256);
-      if (s.inbox.length) schedule();
+      const batch=s.inbox.slice(0,256);
+      if (s.inbox.length>batch.length) schedule();
       for(const item of batch) {
         if(!s.active) break;
+        if(s.inbox[0]!==item) continue;
+        s.inbox.shift();
         channel.dispatchEvent(new MessageEvent("message",{data:item.message}));
       }
     }
