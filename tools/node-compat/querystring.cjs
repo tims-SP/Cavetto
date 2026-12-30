@@ -86,6 +86,7 @@ function parse(input, sep, eq, options) {
   let key;
   let inValue = false;
   const emit = end => {
+    'use strict';
     if (!inValue && start === end && pieces === '') return;
     const last = finish(end);
     if (!inValue) key = last;
@@ -95,7 +96,7 @@ function parse(input, sep, eq, options) {
     if (existing === undefined) {
       out[key] = value;
     } else if (Array.isArray(existing)) {
-      existing.push(value);
+      existing[existing.length] = value;
     } else {
       out[key] = [existing, value];
     }
