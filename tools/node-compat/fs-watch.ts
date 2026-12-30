@@ -99,7 +99,9 @@ class WatchScope {
   #ending = false;
 
   init(type: "FSEVENTWRAP" | "STATWATCHER") {
-    this.#resource = new AsyncResource(type);
+    const resource = new AsyncResource(type);
+    if (this.#ending) resource.emitDestroy();
+    else this.#resource = resource;
   }
   #destroy() {
     const resource = this.#resource;
@@ -462,7 +464,9 @@ type StatProvider = {
 export function polling(fs: StatProvider, missing: (bigint:boolean) => FileStat) {
   const files = new Map<string,StatWatcher>();
   const adjustRefs = Symbol("adjustRefs");
+  let initialize: (watcher: StatWatcher, listener: StatListener) => void;
   class StatWatcher extends EventEmitter {
+    static { initialize = (watcher, listener) => watcher.#initialize(listener); }
     readonly #scope = new WatchScope();
     #timer: ReturnType<typeof setTimeout> | undefined;
     #previous: FileStat | undefined;
@@ -482,14 +486,21 @@ export function polling(fs: StatProvider, missing: (bigint:boolean) => FileStat)
       this.#bigint = !!options.bigint;
       this.#referenced = !!options.persistent;
       if (!this.#referenced) this.#refCount = 0;
-      this.#previous = fs.statSync(path,{throwIfNoEntry:false,bigint:this.#bigint});
-      this.#scope.init("STATWATCHER");
+    }
+    #initialize(listener: StatListener) {
       try {
+        this.on("change",listener);
+        this.#previous = fs.statSync(this.#path,{throwIfNoEntry:false,bigint:this.#bigint});
+        if (this.#closed) return;
+        this.#scope.init("STATWATCHER");
+        if (this.#closed) return;
         if (!this.#previous) process.nextTick(() => {
           if (!this.#closed) this.#scope.run(() => this.emit("change",this.#copy(),this.#copy()));
         });
         this.#schedule();
       } catch (error) {
+        if (files.get(this.#path) === this) files.delete(this.#path);
+        if (this.#closed) throw error;
         this.#closed = true;
         try { if (this.#timer) clearTimeout(this.#timer); }
         finally { this.#scope.end(); }
@@ -566,7 +577,7 @@ export function polling(fs: StatProvider, missing: (bigint:boolean) => FileStat)
     stop() {
       if (this.#closed) return;
       this.#closed = true;
-      files.delete(this.#path);
+      if (files.get(this.#path) === this) files.delete(this.#path);
       const notify = () => {
         try { this.#scope.run(() => this.emit("stop")); }
         finally { this.#scope.end(); }
@@ -596,11 +607,14 @@ export function polling(fs: StatProvider, missing: (bigint:boolean) => FileStat)
         throw Object.assign(new TypeError("Expected a numeric polling interval"),{code:"ERR_INVALID_ARG_TYPE"});
       if (!Number.isInteger(interval) || interval < 0 || interval > 0x7fffffff)
         throw Object.assign(new RangeError("Invalid polling interval"),{code:"ERR_OUT_OF_RANGE"});
+      // An init hook can watch or unwatch the same path. Reserve one slot
+      // first so nested callers share this watcher and cannot orphan a timer.
       watcher = new StatWatcher(path,settings);
       files.set(path,watcher);
-    } else {
-      watcher[adjustRefs]("add");
+      initialize(watcher,listener);
+      return watcher;
     }
+    watcher[adjustRefs]("add");
     return watcher.on("change",listener);
   }
   function unwatchFile(file: string, listener?: StatListener) {
