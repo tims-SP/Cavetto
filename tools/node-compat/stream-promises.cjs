@@ -123,7 +123,7 @@ function installWebMethods() {
   const {addAbortListener} = require("./event-abort-listener.ts");
   const {abortError,invalidStreamArgument} = require("./web-readable.ts");
   const callbackFinished = stream.finished;
-  const unobserved = target => target instanceof web.ReadableStream || target instanceof web.WritableStream;
+  const isWebTarget = target => target instanceof web.ReadableStream || target instanceof web.WritableStream;
   const unavailable = () => Object.assign(new Error("Web stream has no observed reader or writer"), {code: "ENOTSUP"});
 
   function observe(target, options, done, completion) {
@@ -144,33 +144,35 @@ function installWebMethods() {
       cleanup();
       Reflect.apply(notify, target, args);
     }
-    if (signal !== undefined) {
-      if (!signal || typeof signal.aborted !== "boolean") invalidStreamArgument("options.signal", signal, "an instance of AbortSignal");
-      const abort = () => settle(abortError(signal.reason));
-      if (signal.aborted) {
-        process.nextTick(abort);
-        return cleanup;
-      }
-      subscription = addAbortListener(signal, abort);
+    if (signal !== undefined && (!signal || typeof signal !== "object" || !("aborted" in signal))) {
+      invalidStreamArgument("options.signal", signal, "an instance of AbortSignal");
     }
-    completion.then(() => process.nextTick(settle), error => process.nextTick(settle, error));
+    // A pre-aborted wait needs no reader or writer and must not leave a
+    // subscription behind when this stream has no completion notification.
+    const abort = () => settle(abortError(signal.reason));
+    if (signal?.aborted) {
+      process.nextTick(abort);
+      return cleanup;
+    }
+    if (!completion) throw unavailable();
+    if (signal) subscription = addAbortListener(signal, abort);
+    const finish = value => process.nextTick(settle, value);
+    completion.then(finish, finish);
     return cleanup;
   }
 
   expose("finished", function finished(target, options, done) {
     const completion = webCompletion(target);
-    if (!completion && unobserved(target)) throw unavailable();
-    if (!completion) return Reflect.apply(callbackFinished, this, arguments);
+    if (!completion && !isWebTarget(target)) return Reflect.apply(callbackFinished, this, arguments);
     if (arguments.length === 2) return observe(target, undefined, options, completion);
     return observe(target, options, done, completion);
   }, function finishedPromise(target, options) {
     const completion = webCompletion(target);
-    if (!completion && unobserved(target)) return Promise.reject(unavailable());
-    if (!completion) return finished(target, options);
+    if (!completion && !isWebTarget(target)) return finished(target, options);
     const cleanup = options?.cleanup;
     if (cleanup && typeof cleanup !== "boolean") invalidStreamArgument("cleanup", cleanup, "of type boolean");
     return new Promise((resolve, reject) => {
-      observe(target, options, (...args) => args.length ? reject(args[0]) : resolve(), completion);
+      observe(target, options, error => error ? reject(error) : resolve(), completion);
     });
   });
 }
