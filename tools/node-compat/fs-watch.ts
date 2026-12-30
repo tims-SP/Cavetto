@@ -150,7 +150,10 @@ export class FSWatcher extends EventEmitter {
     watchers.add(this.#note);
     try {
       this.#setResources();
-      if (signal?.aborted) { this.close(); return; }
+      if (signal?.aborted) {
+        process.nextTick(() => this.close());
+        return;
+      }
       signal?.addEventListener("abort", this.#abort, {once: true});
       this.#schedule();
     } catch (error) {
@@ -212,7 +215,9 @@ export class FSWatcher extends EventEmitter {
         }
       }
       try {
-        if (this.#ignore(name)) continue;
+        const ignored = this.#ignore(name);
+        if (this.#closed) return;
+        if (ignored) continue;
       } catch (error) {
         this.close();
         this.emit("error", error);
@@ -291,7 +296,7 @@ export async function* changes(resolvePath: () => string, options: ChangeOptions
   if (signal?.aborted) throw abortError();
   const queue: Change[] = [];
   let finished = false;
-  let failed: unknown;
+  let failed: {error: unknown} | undefined;
   let wake: (() => void) | undefined;
   const watcher = new FSWatcher(path, {...options,throwIfNoEntry:true}, (eventType, filename) => {
     // User limits may lower the queue bound, never increase the host cap.
@@ -300,17 +305,17 @@ export async function* changes(resolvePath: () => string, options: ChangeOptions
       return;
     }
     if (queue.length >= maxPending || queue.length >= limit) {
-      failed = Object.assign(Error("watch queue limit"), {code: "ERR_FS_WATCH_QUEUE_OVERFLOW"});
+      failed = {error: Object.assign(Error("watch queue limit"), {code: "ERR_FS_WATCH_QUEUE_OVERFLOW"})};
       watcher.close();
     } else queue.push({eventType, filename});
     wake?.();
   });
-  watcher.once("error", error => { failed = error; wake?.(); });
+  watcher.once("error", error => { failed = {error}; wake?.(); });
   watcher.once("close", () => { finished = true; wake?.(); });
   try {
     for (;;) {
       if (signal?.aborted) throw abortError();
-      if (failed) throw failed;
+      if (failed) throw failed.error;
       const change=queue.shift();
       if (change) yield change;
       else if (finished) return;
