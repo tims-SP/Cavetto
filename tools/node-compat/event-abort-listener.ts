@@ -1,0 +1,33 @@
+// Spec: docs/specs/node-compat.md
+// A Worker can register protected stream listeners without installing the
+// main realm's async_hooks provider or the rest of the events module.
+import {resistAbort} from "./abort.ts";
+import {received} from "./argument-errors.ts";
+
+export function addAbortListener(signal: AbortSignal, listener: EventListener) {
+  if (typeof signal !== "object" || signal === null || !("aborted" in signal)) {
+    throw invalidArg(`The "signal" argument must be an instance of AbortSignal. Received ${received(signal)}`);
+  }
+  if (typeof listener !== "function") {
+    throw invalidArg(`The "listener" argument must be of type function. Received ${received(listener)}`);
+  }
+  let remove: (() => void) | undefined;
+  if (signal.aborted) queueMicrotask(() => Reflect.apply(listener, undefined, []));
+  else remove = resistAbort(signal, listener);
+  return {
+    __proto__: null,
+    [Symbol.dispose]() {
+      remove?.();
+      remove = undefined;
+    },
+  };
+}
+
+export function invalidArg(message: string) {
+  const error = Object.assign(new TypeError(message), {code: "ERR_INVALID_ARG_TYPE"});
+  Object.defineProperty(error, "toString", {
+    value() {return this.name+" ["+this.code+"]: "+this.message;},
+    configurable: true, writable: true,
+  });
+  return error;
+}

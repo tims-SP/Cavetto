@@ -247,6 +247,7 @@ async function workerSource(entry, {plugins = [], define = {}, after = "", inter
     globalThis.Buffer=require('buffer').Buffer;
     if (!__CAVETTO_INTERNAL_LOADER__) {
       require("./thread-timers.ts").install();
+      require("events").addAbortListener=require("./event-abort-listener.ts").addAbortListener;
       require("./stream-promises.cjs");
     }
     globalThis.crypto=require('crypto').webcrypto;

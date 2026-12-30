@@ -55,6 +55,16 @@ globalThis.AbortSignal = abort.AbortSignal;
 const url = require("whatwg-url");
 globalThis.URL = url.URL;
 globalThis.URLSearchParams = url.URLSearchParams;
+// crypto loads streams, which capture events.addAbortListener on import.
+// Install the protected listener before any Transform can capture a fallback.
+const events = require("events");
+const eventApi = require("./events.ts");
+Object.assign(events, {
+  EventEmitterAsyncResource: eventApi.EventEmitterAsyncResource,
+  once: eventApi.once, on: eventApi.on, addAbortListener: eventApi.addAbortListener,
+  getEventListeners: eventApi.getEventListeners, getMaxListeners: eventApi.getMaxListeners,
+  setMaxListeners: eventApi.setMaxListeners,
+});
 const crypto = require("./crypto.cjs");
 globals.installCrypto(crypto);
 const perf = __CAVETTO_WEB__ ? require("./web-performance.ts") : require("./performance.ts");
@@ -110,14 +120,6 @@ Object.assign(stream,{
   duplexPair:adapters.duplexPair,
 });
 const streamPromises = require("./stream-promises.cjs");
-const events = require("events");
-const eventApi = require("./events.ts");
-Object.assign(events, {
-  EventEmitterAsyncResource: eventApi.EventEmitterAsyncResource,
-  once: eventApi.once, on: eventApi.on, addAbortListener: eventApi.addAbortListener,
-  getEventListeners: eventApi.getEventListeners, getMaxListeners: eventApi.getMaxListeners,
-  setMaxListeners: eventApi.setMaxListeners,
-});
 const readline = require("./readline.ts");
 
 const util = Object.assign(require("util"),require("./handled-promise.ts"),{getCallSites:require("./call-sites.ts").getCallSites});

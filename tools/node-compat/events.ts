@@ -7,6 +7,8 @@ import {setTargetLimit, targetLimit} from "./event-target-limits.ts";
 import {resistAbort, resistantOption, type ResistantOptions} from "./abort.ts";
 
 import {validateMaxListeners} from "./listener-limit.ts";
+import {addAbortListener, invalidArg} from "./event-abort-listener.ts";
+export {addAbortListener};
 
 type Emitter = EventEmitter | EventTarget;
 type Listener = (...args: unknown[]) => void;
@@ -43,34 +45,6 @@ function listen(target: Emitter, name: Name, callback: Listener, once = false) {
   const options: ResistantOptions | undefined = once ? {once: true, [resistantOption]: true} : undefined;
   target.addEventListener(name, callback, options);
   return () => target.removeEventListener(name, callback);
-}
-
-export function addAbortListener(signal: AbortSignal, listener: EventListener) {
-  if (typeof signal !== "object" || signal === null || !("aborted" in signal)) {
-    throw invalidArg(`The "signal" argument must be an instance of AbortSignal. Received ${received(signal)}`);
-  }
-  if (typeof listener !== "function") {
-    throw invalidArg(`The "listener" argument must be of type function. Received ${received(listener)}`);
-  }
-  let remove: (() => void) | undefined;
-  if (signal.aborted) queueMicrotask(() => Reflect.apply(listener, undefined, []));
-  else remove = resistAbort(signal, listener);
-  return {
-    __proto__: null,
-    [Symbol.dispose]() {
-      remove?.();
-      remove = undefined;
-    },
-  };
-}
-
-function invalidArg(message: string) {
-  const error = Object.assign(new TypeError(message), {code: "ERR_INVALID_ARG_TYPE"});
-  Object.defineProperty(error, "toString", {
-    value() {return this.name+" ["+this.code+"]: "+this.message;},
-    configurable: true, writable: true,
-  });
-  return error;
 }
 
 function outOfRange(message: string) {
