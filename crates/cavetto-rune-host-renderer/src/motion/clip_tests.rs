@@ -107,6 +107,7 @@ fn admitted_track_replaces_the_old_element_before_reusing_its_key() {
     stream.sample(&mut domain, &scene, epoch, true);
     stream.sample(&mut domain, &stale, epoch, true);
     assert_eq!(domain.scene_owner("hero"), Some(3));
+    assert_eq!(scene.motion_tracks()["grow"].0, Some(3));
     assert_eq!(domain.tracks["width"].state, TrackState::Cancelled);
     let current = &domain.tracks["grow"];
     assert_eq!(current.state, TrackState::Paused);
@@ -205,4 +206,28 @@ fn rejected_new_element_does_not_erase_the_same_nodes_fill_cleanup() {
             assert!(domain.resolved_channels.is_empty());
         }
     }
+}
+
+#[test]
+fn a_late_cancel_does_not_remove_the_new_clip_declaration() {
+    let mut scene = panels();
+    scene
+        .apply_batch(&[submit(2, "grow", "clip_rect")])
+        .unwrap();
+    scene
+        .apply_batch(&[
+            submit(3, "grow", "clip_rect"),
+            json!(["attr", 2, "id", "retired"]),
+            json!(["attr", 3, "id", "hero"]),
+        ])
+        .unwrap();
+    assert_eq!(scene.motion_tracks()["grow"].0, Some(3));
+    scene
+        .apply_batch(&[control(2, "cancel"), json!(["remove", 1, 2])])
+        .unwrap();
+    assert_eq!(scene.motion_tracks()["grow"].0, Some(3));
+    scene
+        .apply_batch(&[submit(3, "grow", "clip_rect"), control(3, "cancel")])
+        .unwrap();
+    assert!(!scene.motion_tracks().contains_key("grow"));
 }

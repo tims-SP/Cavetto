@@ -444,6 +444,9 @@ impl Scene {
         if pruned {
             candidate.prune_motion(&detached_names);
         }
+        if candidate.next_motion_seq != self.data.next_motion_seq && !candidate.clip_requests.is_empty() {
+            candidate.project_clip_declarations(batch);
+        }
         candidate.revision += 1;
         if needs_diag_recompute {
             candidate.recompute_diagnostics();
@@ -889,6 +892,8 @@ impl Scene {
             .collect())
     }
 
+    /// Requested descriptors for this immutable Scene. A renderer can still
+    /// reject a request. Only its MotionDomain knows the admitted tracks.
     pub fn motion_tracks(&self) -> &BTreeMap<String, (Option<u64>, cavetto_motion::MotionTrackDescriptor)> {
         &self.data.motion_tracks
     }

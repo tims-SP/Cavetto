@@ -208,6 +208,64 @@ impl SceneData {
         Ok(())
     }
 
+    // A clip submitted before an ID change or an old node's cleanup must
+    // still have a declaration in the final Scene. This view never grants
+    // admission. Keep ordinary declarations until their own retirement.
+    pub(super) fn project_clip_declarations(&mut self, batch: &[super::Mutation]) {
+        use cavetto_motion::{MotionPropertyChannel::ClipRect, TrackControlOp::Cancel};
+        let mut cancelled = BTreeSet::new();
+        let mut selected = BTreeSet::new();
+        let matches = |id: u64, element: &str| {
+            self.nodes.get(&id).is_some_and(|node| {
+                super::contract::extract_public_id(&node.attrs)
+                    .unwrap_or_else(|| format!("node-{id}"))
+                    == element
+            })
+        };
+        for op in batch.iter().rev() {
+            let super::Mutation::Motion { id, command } = op else {
+                continue;
+            };
+            match command {
+                MotionOp::ControlTrack {
+                    track_id,
+                    action: Cancel,
+                } => {
+                    cancelled.insert((*id, track_id));
+                }
+                MotionOp::SubmitTrack { track } if track.channel == ClipRect => {
+                    let Some(node) = *id else { continue };
+                    let name = &track.identity.element_id;
+                    let key = &track.track_id;
+                    if selected.contains(key)
+                        || cancelled.contains(&(*id, key))
+                        || cancelled.contains(&(None, key))
+                        || !matches(node, name)
+                        || !self
+                            .clip_requests
+                            .get(&(node, key.clone()))
+                            .is_some_and(|names| names.contains(name))
+                    {
+                        continue;
+                    }
+                    if self.motion_tracks.get(key).is_some_and(|(prior, old)| {
+                        old.channel != ClipRect
+                            || prior.is_some_and(|previous| {
+                                previous != node
+                                    && old.identity.element_id == *name
+                                    && matches(previous, name)
+                            })
+                    }) {
+                        continue;
+                    }
+                    self.motion_tracks.insert(key.clone(), (*id, track.clone()));
+                    selected.insert(key);
+                }
+                _ => {}
+            }
+        }
+    }
+
     pub(super) fn prune_motion(&mut self, detached: &BTreeMap<String, u64>) {
         // One scan after pruning all removed roots, including identities
         // whose label was changed or which never had a public selector.
