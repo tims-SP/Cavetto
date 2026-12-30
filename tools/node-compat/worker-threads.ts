@@ -32,6 +32,24 @@ export function getEnvironmentData(key: unknown) { return environment.get(key); 
 const token = Symbol("MessageChannel");
 type Entry = {message: unknown};
 const queues = new WeakMap<MessagePort, Entry[]>();
+const pendingClose = new WeakSet<MessagePort>();
+const closing = new WeakSet<MessagePort>();
+
+function finishClose(port: MessagePort) {
+  if (closing.has(port) || !queues.has(port)) return;
+  closing.add(port);
+  pendingClose.delete(port);
+  port.unref();
+  setImmediate(() => {
+    queues.delete(port);
+    closing.delete(port);
+    port.emit("close");
+  });
+}
+
+function finishIfDrained(port: MessagePort) {
+  if (pendingClose.has(port) && queues.get(port)?.length === 0) finishClose(port);
+}
 
 /** Entangled, realm-local ports. Each message is cloned at send time. */
 class Port extends EventEmitter {
@@ -67,15 +85,18 @@ class Port extends EventEmitter {
     const queue = queues.get(peer);
     if (!queue) return;
     if (queue.length >= 4096) throw Object.assign(new Error("Message queue full"), {code: "ENOBUFS"});
-    queue.push({message: structuredClone(message,{transfer})});
+    const cloned = structuredClone(message,{transfer});
+    if (this.#peer !== peer || queues.get(peer) !== queue) return;
+    queue.push({message: cloned});
     peer.#schedule();
   }
   #schedule() {
-    if (this.#scheduled || !this.#started || !queues.get(this)?.length) return;
+    finishIfDrained(this);
+    if (closing.has(this) || this.#scheduled || !this.#started || !queues.get(this)?.length) return;
     this.#scheduled = true;
     setImmediate(() => {
       this.#scheduled = false;
-      if (!this.#started) return;
+      if (closing.has(this) || !this.#started) return;
       const entry = queues.get(this)?.shift();
       if (!entry) return;
       try { this.emit("message", entry.message); }
@@ -97,20 +118,19 @@ class Port extends EventEmitter {
   }
   get onmessage() { return this.#handler; }
   start() { this.#started = true; this.#schedule(); }
-  ref() { this.#referenced = true; }
+  ref() { if (!closing.has(this) && queues.has(this)) this.#referenced = true; }
   unref() { this.#referenced = false; }
   hasRef() { return this.#referenced; }
   close(callback?: () => void) {
-    const peer = this.#peer;
-    if (!peer) return;
+    if (closing.has(this) || !queues.has(this)) return;
     if (callback) this.once("close", callback);
-    for (const port of [this, peer]) {
-      port.#peer = undefined;
-      port.unref();
-      setImmediate(() => {
-        queues.delete(port);
-        port.emit("close");
-      });
+    const peer = this.#peer;
+    this.#peer = undefined;
+    if (peer) peer.#peer = undefined;
+    finishClose(this);
+    if (peer) {
+      pendingClose.add(peer);
+      peer.#schedule();
     }
   }
 }
@@ -137,7 +157,9 @@ for(const [ctor,name] of [[MessagePort,"MessagePort"],[MessageChannel,"MessageCh
 export function receiveMessageOnPort(port: MessagePort|BroadcastChannel) {
   if(port instanceof BroadcastChannel) return receiveBroadcast(port);
   if (!(port instanceof MessagePort)) throw Object.assign(new TypeError('The "port" argument must be a MessagePort instance'),{code:"ERR_INVALID_ARG_TYPE"});
-  return queues.get(port)?.shift();
+  const entry = queues.get(port)?.shift();
+  finishIfDrained(port);
+  return entry;
 }
 
 import {workerEnvironment} from "./process-env.ts";
