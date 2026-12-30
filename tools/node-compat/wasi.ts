@@ -2,7 +2,7 @@
 // Preview 1 imports only operate on the supplied memory and instance-local descriptors.
 import {Buffer} from "node:buffer";
 import {taskSync} from "./bridge.cjs";
-import {clockNow, pollOneoff} from "./wasi-poll.ts";
+import {clockNow, clockResolution, pollOneoff} from "./wasi-poll.ts";
 import {
   directoryEntries, directoryRights, directoryStat, fileRights, pathNames, pathOperations, writeStat,
   uint64, validTimeFlags, type Directory, type Rights,
@@ -241,11 +241,13 @@ export class WASI {
       args_get: argv.get, args_sizes_get: argv.sizes,
       environ_get: environ.get, environ_sizes_get: environ.sizes,
       clock_res_get(view,id,out) {
+        if (!Number.isInteger(out) || out + 8 > view.byteLength) return OVERFLOW;
         if (id > 3) return INVAL;
-        view.setBigUint64(out,id === 0 ? 1000000n : 1n,true);
+        view.setBigUint64(out,clockResolution(id),true);
         return 0;
       },
       clock_time_get(view,id,_precision,out) {
+        if (!Number.isInteger(out) || out + 8 > view.byteLength) return OVERFLOW;
         if (id > 3) return INVAL;
         view.setBigUint64(out,clockNow(id),true);
         return 0;

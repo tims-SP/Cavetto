@@ -11,11 +11,17 @@ type Rights = (fd: number) => {base: bigint} | undefined;
 type Event = {user: bigint; type: number; error: number};
 type Alarm = {start: bigint; delay: bigint; user: bigint};
 
+// Nanoseconds per tick of the actual host APIs. Both CPU counters come
+// from getrusage in microseconds, even when the kernel has a finer clock.
+export function clockResolution(id: number): bigint {
+  return id === 0 ? 1000000n : id === 1 ? 1n : 1000n;
+}
+
 export function clockNow(id: number): bigint {
-  if (id === 0) return BigInt(Date.now()) * 1000000n;
+  if (id === 0) return BigInt(Date.now()) * clockResolution(id);
   if (id === 1) return process.hrtime.bigint();
   const cpu = id === 3 ? process.threadCpuUsage() : process.cpuUsage();
-  return BigInt(cpu.user + cpu.system) * 1000n;
+  return BigInt(cpu.user + cpu.system) * clockResolution(id);
 }
 
 export function pollOneoff(
