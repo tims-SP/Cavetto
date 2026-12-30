@@ -31,6 +31,7 @@ self.addEventListener("messageerror", invalidBoot);
 // at a time and can terminate this Worker even during non-returning JS.
 self.onmessage = async ({data}) => {
   self.onmessage = invalidBoot;
+  /** @type {Int32Array} */
   let size;
   let first;
   try {

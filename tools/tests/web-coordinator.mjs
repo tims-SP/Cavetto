@@ -8,7 +8,7 @@ import {workerWasm} from "./web-worker-fixture.mjs";
 
 // Drive the real Worker and WASI stream imports. Only the command's I/O
 // sequence is scripted. Leave input waiting even for a malformed turn.
-async function workerRecords({startup, repeat, interrupt, reply = Buffer.from("\n")} = {}) {
+async function workerRecords({startup = {}, repeat = false, interrupt = "", reply = Buffer.from("\n")} = {}) {
   const mailbox = new SharedArrayBuffer(Math.max(8, reply.length + 4));
   const size = new Int32Array(mailbox, 0, 1);
   const module = new WebAssembly.Module(workerWasm());
@@ -102,7 +102,7 @@ export function coordinatorTests() {
 
   test("WASI consumes only a single complete mailbox record", async () => {
     for (const line of ["{}", "{}\n{}", "{}\n{}\n"]) {
-      const run = await workerRecords({reply:Buffer.from(line)});
+      const run = await workerRecords({reply:new TextEncoder().encode(line)});
       const {frames, reads, pending, cleared} = await run(null, '{"batches":[]}\n', null);
       assert.deepEqual(reads, ["{}\n"]);
       assert.equal(frames.at(-1).error, "Invalid SpiderMonkey Worker response");
