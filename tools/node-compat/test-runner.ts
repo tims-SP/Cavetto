@@ -76,6 +76,62 @@ let onlyTopLevel = false;
 let registered = false;
 let failure: {name: string, error: unknown} | undefined;
 
+// Suites collect declarations during their callback. A normal test must
+// instead release available slots immediately so it can await its own child.
+class Subtests {
+  readonly limit: number;
+  readonly #pending: (() => void)[] = [];
+  readonly #tasks = new Set<Promise<void>>();
+  #next = 0;
+  #running = 0;
+  #closed = false;
+  #held: boolean;
+  failure?: {error: unknown};
+
+  constructor(held: boolean, concurrency: Options["concurrency"], inherited = 1) {
+    this.#held = held;
+    this.limit = concurrency === true ? Infinity : concurrency === false ? 1 : concurrency ?? inherited;
+  }
+  add(work: Work) {
+    if (this.#closed) {
+      throw Object.assign(new Error("parent test has already finished"), {code: "ERR_TEST_FAILURE"});
+    }
+    const ready = new Promise<void>(start => this.#pending.push(start));
+    const done = ready.then(() => {
+      if (!this.#closed) return work();
+    });
+    this.#tasks.add(done);
+    const release = () => {
+      this.#tasks.delete(done);
+      this.#running--;
+      this.#pump();
+    };
+    // Observe each rejection immediately, including fire-and-forget children.
+    // A failure still frees its slot and never drops the remaining siblings.
+    void done.then(release, error => {
+      this.failure ??= {error};
+      release();
+    });
+    this.#pump();
+    return this.#held ? Promise.resolve() : done;
+  }
+  #pump() {
+    if (this.#held) return;
+    while (this.#next < this.#pending.length && (this.#closed || this.#running < this.limit)) {
+      this.#running++;
+      this.#pending[this.#next++]!();
+    }
+    if (this.#next === this.#pending.length) this.#next = this.#pending.length = 0;
+  }
+  close() { this.#closed = true; }
+  async drain() {
+    this.#held = false;
+    this.#pump();
+    // Children can register further work in this parent while draining.
+    while (this.#tasks.size) await Promise.allSettled(this.#tasks);
+  }
+}
+
 class TestContext {
   readonly name: string;
   readonly fullName: string;
@@ -155,12 +211,12 @@ class TestContext {
   readonly controller = new AbortController();
   readonly signal = this.controller.signal;
   readonly hooks: Record<HookKind, Hook[]> = {before: [], after: [], beforeEach: [], afterEach: []};
-  readonly children: Promise<void>[] = [];
+  readonly children: Subtests;
   readonly suite: boolean;
-  readonly planned: Work[] = [];
   skipped = false;
   todoMode = false;
-  constructor(name: string, suite: boolean, parent?: TestContext) {
+  constructor(name: string, suite: boolean, parent?: TestContext, options: Options = {}) {
+    this.children = new Subtests(suite, options.concurrency, parent?.children.limit);
     this.name = name;
     this.suite = suite;
     this.fullName = parent ? parent.fullName + " > " + name : name;
@@ -229,7 +285,7 @@ async function runHooks(hooks: Hook[], context: TestContext) {
 
 async function execute(description: Description, suite: boolean, parent?: TestContext) {
   const {callback, name, options} = description;
-  const context = new TestContext(name, suite, parent);
+  const context = new TestContext(name, suite, parent, options);
   if (options.skip || ((parent?.onlyChildren ?? onlyTopLevel) && !options.only)) {
     console.log("SKIP " + context.fullName);
     return;
@@ -239,37 +295,40 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
   let unexpectedPass=false;
   try {
     await current.run(context, async () => {
-      let firstFailure: {error: unknown} | undefined;
+      const {children} = context;
       try {
         if (!suite) await current.run(parent,()=>runHooks(hooks.beforeEach, context));
         if (callback) await limited(() => invoke(callback, context), options);
         await runHooks(context.hooks.before, context);
-        const limit = options.concurrency === true ? context.planned.length : options.concurrency || 1;
-        const queue = context.planned.values();
-        const run = async () => { for (const child of queue) await child(); };
-        const results = await Promise.allSettled(Array.from({length: Math.min(limit,context.planned.length)},run));
-        for (const result of results) if (result.status === "rejected") throw result.reason;
-        await Promise.all(context.children);
-        await context.verifyPlan();
-        context.passed=!options.expectFailure;
       } catch (error) {
-        firstFailure = {error};
-      } finally {
-        context.controller.abort();
-        try {
-          await runHooks(context.hooks.after, context);
-        } catch (error) {
-          firstFailure ??= {error};
+        children.failure ??= {error};
+        children.close();
+      }
+      try {
+        await children.drain();
+        if (!children.failure) {
+          await context.verifyPlan();
+          context.passed = !options.expectFailure;
         }
+      } catch (error) {
+        children.failure ??= {error};
+      } finally {
+        children.close();
         if (!suite) {
           try {
             await current.run(parent,()=>runHooks(hooks.afterEach, context));
           } catch (error) {
-            firstFailure ??= {error};
+            children.failure ??= {error};
           }
         }
+        try {
+          await runHooks(context.hooks.after, context);
+        } catch (error) {
+          children.failure ??= {error};
+        }
+        context.controller.abort();
       }
-      if (firstFailure) throw firstFailure.error;
+      if (children.failure) throw children.failure.error;
     });
     if (options.expectFailure && !context.skipped) {
       unexpectedPass=true;
@@ -301,15 +360,7 @@ function schedule(description: Description, suite: boolean, parent?: TestContext
   }
   parent?.countAssertion();
   const work = () => execute(description, suite, parent);
-  if (parent?.suite) {
-    parent.planned.push(work);
-    return Promise.resolve();
-  }
-  if (parent) {
-    const done = work();
-    parent.children.push(done);
-    return done;
-  }
+  if (parent) return parent.children.add(work);
   if (!__CAVETTO_WEB__ && !registered) {
     registered = true;
     process.on("exit", () => {
