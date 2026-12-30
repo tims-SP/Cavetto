@@ -429,3 +429,139 @@ fn confirmed_delivery_rejects_foreign_owners_and_cancellation_after_completion()
     );
     assert_eq!(gateway.permissions.generation_handle_count(GENERATION), 0);
 }
+
+fn installed_transfer(root: &Path) -> Arc<AppGateway> {
+    Arc::new(
+        AppGateway::open_declared(
+            root,
+            "transfer",
+            GENERATION,
+            &[crate::CAP_HTTP_CREATE_REVIEW.to_owned()],
+        )
+        .unwrap(),
+    )
+}
+
+fn change_transfer_site(gateway: &AppGateway, allow: bool) {
+    let review = gateway
+        .review_http_transfer_site(GENERATION, NEIGHBOR)
+        .unwrap();
+    assert_eq!(review.host(), HOST);
+    assert_ne!(review.allowed(), allow);
+    gateway
+        .apply_http_transfer_site(GENERATION, review, allow)
+        .unwrap();
+}
+
+#[test]
+fn transfer_declaration_requires_an_installed_owner_and_two_independent_confirmations() {
+    let dir = tempfile::tempdir().unwrap();
+    let declarations = [
+        CAP_NET_HTTP.to_owned(),
+        crate::CAP_HTTP_CREATE_REVIEW.to_owned(),
+    ];
+    assert!(AppGateway::open_declared(dir.path(), "both", GENERATION, &declarations).is_err());
+    let session = AppGateway::session(dir.path().join("session"), GENERATION).unwrap();
+    assert!(session
+        .review_http_transfer_site(GENERATION, NEIGHBOR)
+        .is_err());
+    let gateway = installed_transfer(dir.path());
+    let create = || gateway.review_http_create(GENERATION, NEIGHBOR, "旅行".into());
+    let read = || gateway.review_http_readback(GENERATION, NEIGHBOR);
+    assert!(create().is_err());
+    assert!(read().is_err());
+    change_transfer_site(&gateway, true);
+    assert!(gateway.review_http_read(GENERATION, NEIGHBOR).is_err());
+    assert!(gateway.review_http_readback("stale", NEIGHBOR).is_err());
+    assert!(gateway
+        .review_http_create("stale", NEIGHBOR, "old".into())
+        .is_err());
+    assert!(gateway.review_http_readback(GENERATION, RESOURCE).is_err());
+    assert!(gateway
+        .review_http_readback(GENERATION, "https://other.example.org/")
+        .is_err());
+    for capability in &declarations {
+        assert!(gateway
+            .invoke(GENERATION, capability, "request", &serde_json::Value::Null)
+            .is_err());
+    }
+    let payload = create().unwrap();
+    assert_eq!(payload.bytes(), "旅行".len());
+    assert_eq!(payload.resource(), NEIGHBOR);
+    let put = payload.confirm().unwrap();
+    let get = read().unwrap().confirm().unwrap();
+    put.check_authority().unwrap();
+    get.check_authority().unwrap();
+    assert!(put.cancel().unwrap());
+    assert!(!put.cancel().unwrap());
+    assert!(put.check_authority().is_err());
+    get.check_authority().unwrap();
+    assert!(get.cancel().unwrap());
+    assert!(get.check_authority().is_err());
+    assert_eq!(gateway.permissions.generation_handle_count(GENERATION), 0);
+}
+
+#[test]
+fn transfer_regrant_never_reactivates_a_review_or_a_confirmed_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let gateway = installed_transfer(dir.path());
+    let create = || {
+        gateway
+            .review_http_create(GENERATION, NEIGHBOR, "data".into())
+            .unwrap()
+    };
+    let read = || gateway.review_http_readback(GENERATION, NEIGHBOR).unwrap();
+    change_transfer_site(&gateway, true);
+    for policy in [
+        None,
+        Some(crate::CAP_HTTP_CREATE_REVIEW),
+        Some(CAP_NET_HTTP),
+    ] {
+        let preview = create();
+        let pending_read = read();
+        let put = create().confirm().unwrap();
+        let get = read().confirm().unwrap();
+        if let Some(capability) = policy {
+            gateway.set_os_denied(GENERATION, capability, true).unwrap();
+            assert!(gateway
+                .review_http_transfer_site(GENERATION, NEIGHBOR)
+                .is_err());
+            gateway
+                .set_os_denied(GENERATION, capability, false)
+                .unwrap();
+        } else {
+            change_transfer_site(&gateway, false);
+        }
+        change_transfer_site(&gateway, true);
+        assert!(preview.confirm().is_err());
+        assert!(pending_read.confirm().is_err());
+        assert!(put.check_authority().is_err());
+        assert!(get.check_authority().is_err());
+        assert_eq!(gateway.permissions.generation_handle_count(GENERATION), 0);
+    }
+    let put = create().confirm().unwrap();
+    let get = read().confirm().unwrap();
+    gateway
+        .revoke(GENERATION, crate::CAP_HTTP_CREATE_REVIEW)
+        .unwrap();
+    change_transfer_site(&gateway, true);
+    assert!(put.check_authority().is_err());
+    assert!(get.check_authority().is_err());
+    let before_shutdown = create().confirm().unwrap();
+    let old_site = gateway
+        .review_http_transfer_site(GENERATION, NEIGHBOR)
+        .unwrap();
+    gateway.shutdown();
+    let replacement = installed_transfer(dir.path());
+    assert!(before_shutdown.check_authority().is_err());
+    assert!(replacement
+        .apply_http_transfer_site(GENERATION, old_site, false)
+        .is_err());
+    replacement
+        .review_http_readback(GENERATION, NEIGHBOR)
+        .unwrap()
+        .confirm()
+        .unwrap()
+        .check_authority()
+        .unwrap();
+}
