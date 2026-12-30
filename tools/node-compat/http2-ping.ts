@@ -63,6 +63,7 @@ export class SessionPings {
 
   receive(update:PingEvent): void {
     if ("ping" in update) {
+      if (this.owner.destroyed) return;
       this.owner.emit("ping", Buffer.from(update.ping));
       return;
     }
