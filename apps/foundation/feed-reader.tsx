@@ -2,12 +2,14 @@
 import { start, Heading, Action, searchKey, theme } from "./app.tsx";
 import { compactListTitle, FilterSummary, ReadingJump, ReadingSize, WorkList } from "./work-list.tsx";
 import { mediaTitles } from "./media-titles.ts";
+import { createRemoval } from "./media-selection.ts";
+import { RemoveItem } from "./media-workspace.tsx";
 import { foldSearchWidth } from "./search-key.ts";
 import { Button, Input } from "../../packages/ui-kit/solid/index.js";
 import { Animated } from "../../packages/ui-kit/solid/motion.jsx";
 import { For, Show, createEffect, createMemo, createSignal, flush } from "solid-js";
 
-import { planSubscriptions, type Subscription, type SubscriptionDirectory, type SubscriptionPreview } from "./reader-subscriptions.ts";
+import { planSubscriptions, SUBSCRIPTION_LIMIT, type Subscription, type SubscriptionDirectory, type SubscriptionPreview } from "./reader-subscriptions.ts";
 import {
   mergeOnlineSubscriptions, type OnlineSubscriptionAction, type OnlineSubscriptionSource,
   type OnlineSubscriptionState, type OnlineSubscriptions, type SubscriptionRefresh,
@@ -20,12 +22,17 @@ interface OpmlState {
   available: boolean;
   unavailable?: boolean;
   catalog: SubscriptionDirectory;
+  removalToken?: string;
   preview?: SubscriptionPreview | null;
   status?: string;
 }
 
 // The saved directory is independent of the import preview and online article cache.
-function SavedDirectory(props: { entries: readonly Subscription[] }) {
+function SavedDirectory(props: {
+  entries: readonly Subscription[];
+  removalToken: string | undefined;
+  request: (action: string, data?: Record<string, unknown>) => void;
+}) {
   const [open, setOpen] = createSignal(false);
   const [picked, pick] = createSignal<string>();
   const key = (entry: Subscription) => JSON.stringify([entry.url, entry.title, entry.folder]);
@@ -33,6 +40,17 @@ function SavedDirectory(props: { entries: readonly Subscription[] }) {
     const choice = picked();
     if (open() && choice) return props.entries.find(entry => key(entry) === choice);
   });
+  const removable = createMemo(() => {
+    const entry = selected(), token = props.removalToken;
+    if (!entry || typeof token !== "string" || !token) return;
+    const index = props.entries.indexOf(entry);
+    if (index < 0) return;
+    return { id: key(entry), name: entry.title, token, index };
+  });
+  const removal = createRemoval(removable, id => {
+    const target = removable();
+    if (target?.id === id) props.request("remove_opml", { token: target.token, index: target.index });
+  }, () => removable()?.token, () => removable()?.index.toString());
   return (
     <column gap={6} minWidth={0} width="full">
       <Button id="reader-directory" label="Browse directory" name="Browse saved OPML directory" expanded={open()} theme={theme().name}
@@ -49,6 +67,11 @@ function SavedDirectory(props: { entries: readonly Subscription[] }) {
               <label id="reader-directory-folder" selectable width="full" color={theme().muted}>{selected()?.folder}</label>
             </Show>
             <label id="reader-directory-url" selectable width="full" color={theme().ink}>{selected()?.url}</label>
+            <Show when={removable()}>{target => (
+              <RemoveItem id="reader-directory" confirmId={"reader-directory-remove-confirm-" + target().index}
+                removal={removal} label="Remove subscription"
+                warning={"Remove “" + target().name + "” from the saved directory? Your articles and exports will stay in place."} />
+            )}</Show>
           </column>
         )}</Show>
       </Show>
@@ -84,6 +107,13 @@ function SubscriptionPanel(props: {
       </row>
       <Show when={props.value?.available}>
         <label color={theme().muted}>Import previews a local directory. No feed is fetched and your current article stays open.</label>
+        <Show when={!props.value?.unavailable && (props.value?.catalog.entries.length ?? 0) >= SUBSCRIPTION_LIMIT}>
+          <label id="reader-directory-full" width="full" color={theme().muted}>
+            {props.value?.preview ? "Directory full. Cancel import to manage saved subscriptions."
+              : props.value?.removalToken ? "Directory full. Open Browse directory and remove a subscription to make room."
+              : "Directory full."}
+          </label>
+        </Show>
         <Show when={props.value?.preview?.token} keyed>{token => (
           <column gap={6}>
             <label id="reader-opml-preview" role="status" color={theme().ink}>{plan()?.added.length} new · {plan()?.skipped} skipped</label>
@@ -103,7 +133,9 @@ function SubscriptionPanel(props: {
         )}</Show>
         <Show when={!!props.value?.catalog.entries.length}>
           <Show when={!props.value?.unavailable}>
-            <SavedDirectory entries={props.value?.catalog.entries ?? []} />
+            <SavedDirectory entries={props.value?.catalog.entries ?? []} request={props.request}
+              removalToken={props.value?.available && !props.value.unavailable && !props.value.preview && !props.pending
+                ? props.value.removalToken : undefined} />
           </Show>
           <row align="center" gap={8} flexWrap={true}>
             <Input id="reader-opml-name" name="OPML export filename" value={name()} onInput={setName} theme={theme().name} />

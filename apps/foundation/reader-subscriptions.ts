@@ -1,4 +1,6 @@
 // Spec: docs/product/features/FTR-ECO-003-article-save.md
+export const SUBSCRIPTION_LIMIT = 32;
+
 export interface Subscription {
   url: string;
   title: string;
@@ -22,7 +24,7 @@ export function planSubscriptions(directory: SubscriptionDirectory, preview: Sub
   let skipped = preview.skipped;
   const added: Subscription[] = [];
   for (const entry of preview.entries) {
-    if (known.has(entry.url) || entries.length >= 32) {
+    if (known.has(entry.url) || entries.length >= SUBSCRIPTION_LIMIT) {
       skipped++;
       continue;
     }

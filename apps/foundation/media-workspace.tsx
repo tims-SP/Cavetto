@@ -108,7 +108,7 @@ export function MediaImport(props: ImportProps) {
 }
 
 interface RemovalProps {
-  id: Library | "book-excerpt";
+  id: Library | "book-excerpt" | "reader-directory";
   confirmId?: string;
   removal: ReturnType<typeof createRemoval>;
   label: string;
