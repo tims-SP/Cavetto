@@ -197,7 +197,7 @@ class ClientSession extends EventEmitter {
     this.#queue.clear();
     this.emit("connect", this, this.socket);
   }
-  hostResponse([id, result]: [number, Result|SessionUpdate|{uploadComplete:true}|{promised:Headers;sensitive?:string[]}]) {
+  hostResponse([id, result]: [number, Result|SessionUpdate|{uploadComplete:true}|{cancelled:true}|{promised:Headers;sensitive?:string[]}]) {
     if ("localSettings" in result || "remoteSettings" in result || "settingsError" in result || "ping" in result || "pong" in result) {
       this.#control.receive(result);
       return;
@@ -205,6 +205,7 @@ class ClientSession extends EventEmitter {
     if("promised" in result) {
       const stream=new ClientStream(this,result.promised,false,true,-id);
       this.#pending.set(id,stream);
+      stream.once("close",()=>{if(this.#pending.delete(id)) this.#finish();});
       const headers=receivedFields(result.promised,result.sensitive);
       if(onClientStreamCreatedChannel.hasSubscribers) onClientStreamCreatedChannel.publish({stream,headers});
       if(onClientStreamStartChannel.hasSubscribers) onClientStreamStartChannel.publish({stream,headers});
@@ -213,7 +214,14 @@ class ClientSession extends EventEmitter {
       return;
     }
     const stream = this.#pending.get(id);
-    if ("uploadComplete" in result) {
+    if ("cancelled" in result) {
+      this.#pending.delete(id);
+      if(stream && !stream.destroyed) {
+        // A cancelled push uses NGHTTP2_CANCEL without a synthetic error.
+        stream.rstCode=constants.NGHTTP2_CANCEL;
+        stream.destroy();
+      }
+    } else if ("uploadComplete" in result) {
       this.#pending.delete(id);
     } else {
       if ("trailers" in result && result.pendingUpload) {

@@ -191,6 +191,24 @@ async fn fetch(
     finish(response, promises, &marks, &emitter, socket, &request_id).await
 }
 
+// Every promised stream published to JS needs exactly one terminal event.
+// The parent exchange may drop this future at any await (deadline, abort,
+// transport shutdown or a failure in the concurrent response reader).
+struct PushCompletion<'a> {
+    emitter: &'a Emitter,
+    socket: u64,
+    key: Value,
+    result: Option<Value>,
+}
+
+impl Drop for PushCompletion<'_> {
+    fn drop(&mut self) {
+        let result = self.result.take().unwrap_or_else(|| json!({"cancelled":true}));
+        let message = Value::Array(vec![self.key.take(), result]);
+        self.emitter.send(Event::Http2(self.socket, message, None));
+    }
+}
+
 async fn finish(
     response: hyper::Response<h2::RecvStream>,
     mut promises: client::PushPromises,
@@ -220,13 +238,14 @@ async fn finish(
                 json!([key,{"promised":headers,"sensitive":marks.take(id,Kind::Request,req.headers())}]),
                 None,
             ));
+            let mut completion = PushCompletion { emitter, socket, key, result: None };
             let value = match result.await {
-                Ok(response) => deliver(response, marks, emitter, socket, &key)
+                Ok(response) => deliver(response, marks, emitter, socket, &completion.key)
                     .await
                     .unwrap_or_else(stream_error),
                 Err(e) => stream_error(e.into()),
             };
-            emitter.send(Event::Http2(socket, json!([key, value]), None));
+            completion.result = Some(value);
         }
         Ok::<_, anyhow::Error>(())
     };
