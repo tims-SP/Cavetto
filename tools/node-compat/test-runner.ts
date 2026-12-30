@@ -80,12 +80,19 @@ function parse(args: Input[]): Description {
   }
   validateLimits(options);
   if (options.fn!==undefined && typeof options.fn!=="function") invalid("options.fn","of type function",options.fn);
-  if (options.plan!==undefined) integer(options.plan,"options.plan",0);
+  if (options.plan!==undefined) planCount(options.plan, "options.plan");
   return {callback:options.fn ?? callback, name:options.name ?? name, options};
 }
 
 function range(name:string):never {
   throw Object.assign(new RangeError("The value of "+name+" is out of range"),{code:"ERR_OUT_OF_RANGE"});
+}
+function planCount(count: number, name: string) {
+  integer(count, name, 0);
+  if (count > 0xffffffff) range(name);
+}
+function failureFor(message: string, failureType = "testCodeFailure") {
+  return Object.assign(new Error(message, {cause: message}), {code: "ERR_TEST_FAILURE", failureType});
 }
 function delay(value:number,name:string) {
   if (typeof value!=="number") invalid(name,"of type number",value);
@@ -236,11 +243,12 @@ class TestContext {
   #done:(()=>void)|undefined;
   onlyChildren=false;
   plan(count:number, options:{wait?:number|boolean}={}) {
-    if (this.#plan) throw Object.assign(new Error("cannot set plan more than once"),{code:"ERR_TEST_FAILURE"});
-    integer(count,"count",0);
+    if (this.#plan) throw failureFor("cannot set plan more than once");
+    planCount(count, "count");
     if (!options || typeof options!=="object" || Array.isArray(options)) invalid("options","of type object",options);
     const {wait=false}=options;
-    if (typeof wait!=="number" && typeof wait!=="boolean") invalid("options.wait","one of type boolean or number",wait);
+    if (typeof wait === "number") delay(wait, "options.wait");
+    else if (typeof wait !== "boolean") invalid("options.wait","one of type boolean or number",wait);
     this.#plan={count,wait};
   }
   countAssertion() {
@@ -250,19 +258,24 @@ class TestContext {
   async verifyPlan() {
     if (!this.#plan) return;
     const {count,wait}=this.#plan;
-    if (this.#count<count && wait) {
+    if (this.#count < count && wait !== false) {
       let timer: ReturnType<typeof setTimeout>|undefined;
       try {
-        await limited(() => new Promise<void>(resolve => {
+        await limited(() => new Promise<void>((resolve, reject) => {
           this.#done = resolve;
-          if (typeof wait === "number") timer = scheduleDeadline(resolve, wait);
+          if (typeof wait === "number") {
+            timer = scheduleDeadline(() => reject(failureFor(
+              `plan timed out after ${wait}ms with ${this.#count} assertions when expecting ${count}`,
+              "testTimeoutFailure",
+            )), wait);
+          }
         }), {signal: this.signal});
       } finally {
         if (timer!==undefined) clearDeadline(timer);
         this.#done=undefined;
       }
     }
-    if (this.#count!==count) throw Object.assign(new Error(`plan expected ${count} assertions but received ${this.#count}`),{code:"ERR_TEST_FAILURE"});
+    if (this.#count !== count) throw failureFor(`plan expected ${count} assertions but received ${this.#count}`);
   }
   readonly controller = new AbortController();
   readonly signal = this.controller.signal;
