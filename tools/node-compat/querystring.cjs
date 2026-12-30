@@ -48,8 +48,8 @@ function parse(input, sep, eq, options) {
   const fastPath = (sep === undefined || sep === '&') && (eq === undefined || eq === '=') &&
     exportsObj.unescape === unescape &&
     (!options || (options.maxKeys === undefined && options.decodeURIComponent === undefined));
-  sep = String(sep || '&') || '&';
-  eq = String(eq || '=') || '=';
+  sep = sep ? String(sep) : '&';
+  eq = eq ? String(eq) : '=';
 
   let maxKeys = 1000;
   let decode = unescape;
@@ -83,15 +83,15 @@ function parse(input, sep, eq, options) {
   const sepLen = sep.length;
   const eqLen = eq.length;
 
-  let key;
-  let inValue = false;
+  let key = '';
+  let inValue = eqLen === 0;
   const emit = end => {
     'use strict';
     if (!inValue && start === end && pieces === '') return;
     const last = finish(end);
     if (!inValue) key = last;
     const value = inValue ? last : '';
-    inValue = false;
+    inValue = eqLen === 0;
     if (out[key] === undefined) {
       out[key] = value;
     } else {
@@ -138,7 +138,8 @@ function parse(input, sep, eq, options) {
       else if (hex) hex = nibble(input.charCodeAt(i)) < 0 ? 0 : hex + 1;
     }
   }
-  emit(len);
+  if (eqLen === 0 && start === len) return out;
+  emit(inValue && sepLen === 0 ? start : len);
   return out;
 }
 
