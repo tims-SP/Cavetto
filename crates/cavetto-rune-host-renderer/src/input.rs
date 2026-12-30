@@ -26,7 +26,8 @@ pub(crate) use overlay::{overlay, overlay_root};
 
 use super::{node_key, RuneView};
 use cavetto_scene_mutation::contract::{
-    extract_public_id, parse_focus_props, parse_layout_and_visual, NodeCategory, OverflowProp,
+    extract_public_id, parse_focus_props, parse_heading_level, parse_layout_and_visual, NodeCategory,
+    OverflowProp,
 };
 use cavetto_scene_mutation::{Scene, SceneNode};
 use rune::{Color, El};
@@ -299,7 +300,12 @@ pub(crate) fn toggle(node: &SceneNode) -> El {
 
 fn accessible(node: &SceneNode, mut el: El) -> El {
     let role = match node.attrs.get("role").and_then(|v| v.as_str()) {
-        Some("heading") => "heading",
+        Some("heading") => {
+            if let Some(level) = parse_heading_level(&node.attrs) {
+                el = el.level(level);
+            }
+            "heading"
+        }
         Some("paragraph") => "paragraph",
         Some("status") => "status",
         Some("alert") => "alert",

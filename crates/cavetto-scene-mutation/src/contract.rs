@@ -883,6 +883,15 @@ pub fn parse_slider_props(attrs: &Map<String, Value>) -> Result<SliderProps, &'s
     Ok(SliderProps { min, max, step, value })
 }
 
+/// An explicit heading level is semantic metadata, independent of font size.
+pub fn parse_heading_level(attrs: &Map<String, Value>) -> Option<u32> {
+    if attrs.get("role")?.as_str()? != "heading" {
+        return None;
+    }
+    let level = u32::try_from(attrs.get("aria-level")?.as_u64()?).ok()?;
+    (1..=6).contains(&level).then_some(level)
+}
+
 pub fn parse_focus_props(attrs: &Map<String, Value>) -> FocusProps {
     let mut focus = FocusProps::default();
     if let Some(b) = attrs.get("focusable").and_then(Value::as_bool) {
@@ -1215,6 +1224,18 @@ pub(super) fn parse_with_text_context(
     for (k, v) in attrs {
         match k.as_str() {
             "min" | "max" | "step" if slider => {}
+            "aria-level" if attrs.get("role").is_some_and(|role| role == "heading") => {
+                if parse_heading_level(attrs).is_none() {
+                    diagnostics.push(HostDiagnostic {
+                        code: DiagnosticCode::InvalidPropertyType,
+                        severity: DiagnosticSeverity::Warning,
+                        scene_node_id: Some(node_id),
+                        public_id: public_id.map(str::to_owned),
+                        target: k.clone(),
+                        explanation: "heading aria-level must be an integer from 1 to 6".into(),
+                    });
+                }
+            }
             "selectable" if plain_text.is_some() => {
                 if !v.is_boolean() || plain_text == Some(false) {
                     let (code, message) = if v.is_boolean() {
