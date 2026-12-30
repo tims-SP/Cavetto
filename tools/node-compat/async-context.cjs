@@ -99,8 +99,8 @@ function emit(key, ...args) {
   }
 }
 function executionAsyncResource() { return snapshot().get(currentResource) ?? root; }
-function executionAsyncId() { return snapshot().get(currentResource)?.asyncId() ?? 1; }
-function triggerAsyncId() { return snapshot().get(currentResource)?.triggerAsyncId() ?? 0; }
+let executionAsyncId;
+let triggerAsyncId;
 
 const destroyRegistry = new FinalizationRegistry(id => emit("destroy", id));
 function hasDestroyHook() {
@@ -115,6 +115,14 @@ class AsyncResource {
   #id;
   #trigger;
   #destroyed = false;
+  static {
+    executionAsyncId = function executionAsyncId() {
+      return snapshot().get(currentResource)?.#id ?? 1;
+    };
+    triggerAsyncId = function triggerAsyncId() {
+      return snapshot().get(currentResource)?.#trigger ?? 0;
+    };
+  }
   constructor(type, options = Object.create(null)) {
     if (typeof type !== "string") throw invalid("type must be a string");
     let requireManualDestroy = false;
