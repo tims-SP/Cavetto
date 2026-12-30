@@ -82,6 +82,19 @@ pub(super) struct Lease {
     lock: File,
 }
 
+impl Drop for Lease {
+    fn drop(&mut self) {
+        // A concurrent fork can keep the open file description alive until exec.
+        // Release its lock here even if this is not the last descriptor.
+        while let Err(error) = self.lock.unlock() {
+            if error.kind() != io::ErrorKind::Interrupted {
+                // File::drop still closes our descriptor if explicit unlock fails.
+                break;
+            }
+        }
+    }
+}
+
 fn check_lease(root: &Path, lease: &Lease) -> io::Result<()> {
     let original = lease.directory.metadata()?;
     let actual = fs::symlink_metadata(root)?;
