@@ -38,6 +38,7 @@ pub(crate) enum ClipPlacement {
     Element,
     Viewport,
     Panel,
+    IntrinsicPanel,
     Editor,
     IntrinsicEditor,
 }
@@ -76,7 +77,11 @@ pub(crate) fn clip_placement(
         };
         let width = spec.scope == OverlayIntent::Sheet || assigned(layout.width);
         let height = spec.scope == OverlayIntent::Drawer || assigned(layout.height);
-        return (width && height).then_some(ClipPlacement::Panel);
+        return Some(if width && height {
+            ClipPlacement::Panel
+        } else {
+            ClipPlacement::IntrinsicPanel
+        });
     }
     if kind == NodeCategory::VirtualList {
         return crate::virtual_list::has_viewport(node).then_some(ClipPlacement::Viewport);
@@ -287,19 +292,49 @@ pub(crate) struct PanelClip {
     frame: El,
     key: String,
     pub(crate) rect: Option<[f32; 4]>,
+    intrinsic: bool,
+    measure: Option<El>,
 }
 
 impl PanelClip {
-    pub(super) fn new(frame: El, generation: u64, id: u64, rect: Option<[f32; 4]>) -> Self {
+    pub(super) fn new(
+        frame: El,
+        key: String,
+        rect: Option<[f32; 4]>,
+        intrinsic: bool,
+        measure: impl FnOnce() -> El,
+    ) -> Self {
         Self {
             frame,
-            key: viewport_key(generation, id),
+            key,
             rect: motion_clip(Some(ClipPlacement::Panel), rect),
+            intrinsic,
+            measure: (intrinsic && rect.is_some()).then(measure),
         }
     }
 
     pub(crate) fn wrap(self, panel: El) -> El {
-        native_window(self.frame, panel, self.key, None, self.rect)
+        // A percentage basis sizes to content until the portal's root
+        // constraints resolve. Both paths keep the keyed panel first.
+        let flow = |item: El| {
+            item.grow(1.)
+                .shrink()
+                .min_w(0.)
+                .min_h(0.)
+                .flex_basis_frac(0.)
+        };
+        if self.intrinsic && self.rect.is_none() {
+            return self
+                .frame
+                .key(self.key)
+                .child(rune::col().contents().child(flow(panel)));
+        }
+        let window = native_window(self.frame, panel, self.key, None, self.rect);
+        if let Some(measure) = self.measure {
+            window.child(flow(measure))
+        } else {
+            window
+        }
     }
 }
 
@@ -317,7 +352,7 @@ fn native_window(
         return frame.child(window.child(content.absolute(0., 0.).w_full().h_full()));
     }
     // Rune registers missing reads too, then settles the keyed outer box
-    // in this commit. The empty first pass cannot reveal an unmasked field
+    // in this commit. The empty first pass cannot reveal unmasked content
     // or feed back into the independent outer layout. Zero is a valid size.
     let [width, height] = size
         .filter(|size| size.iter().all(|v| v.is_finite() && *v >= 0.))

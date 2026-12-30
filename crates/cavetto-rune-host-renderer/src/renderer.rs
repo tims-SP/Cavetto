@@ -122,7 +122,7 @@ pub(super) fn render(view: &RuneView) -> El {
 }
 
 pub(crate) fn render_node(view: &RuneView, id: u64, inherited: Type, depth: usize) -> Option<El> {
-    element(view, id, inherited, depth, false)
+    element(view, id, inherited, depth, RenderMode::Scene)
 }
 
 pub(super) fn project(view: &RuneView, id: u64, mut inherited: Type) -> Option<El> {
@@ -142,7 +142,7 @@ pub(super) fn project(view: &RuneView, id: u64, mut inherited: Type) -> Option<E
         }
         inherited = inherited.inherit(&visual);
     }
-    element(view, id, inherited, 0, true)
+    element(view, id, inherited, 0, RenderMode::Projection)
 }
 
 fn row_layout(kind: NodeCategory, layout: &LayoutProps) -> bool {
@@ -152,13 +152,48 @@ fn row_layout(kind: NodeCategory, layout: &LayoutProps) -> bool {
     )
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RenderMode {
+    Scene,
+    Projection,
+    Measure,
+}
+
+// A panel is a row or column whose own padding, wrap and gap contribute to
+// its intrinsic size. Reuse its children's real layout inputs, without any
+// delivery, focus, portal, virtual-row or media bindings.
+fn measure_panel(
+    view: &RuneView,
+    node: &SceneNode,
+    font: Type,
+    depth: usize,
+    layout: &LayoutProps,
+) -> El {
+    let mut body = if row_layout(NodeCategory::OverlayScope, layout) {
+        row()
+    } else {
+        col()
+    };
+    for &id in &node.children {
+        if let Some(child) = element(view, id, font, depth + 1, RenderMode::Measure) {
+            body = body.child(child);
+        }
+    }
+    layout_children(body, layout)
+        .scroll(ScrollSpec::default())
+        .inert()
+        .opacity(0.)
+}
+
 fn element(
     view: &RuneView,
     id: u64,
     inherited: Type,
     depth: usize,
-    projecting: bool,
+    mode: RenderMode,
 ) -> Option<El> {
+    let observing = mode == RenderMode::Scene;
+    let measuring = mode == RenderMode::Measure;
     let node = view.scene.node(id)?;
     let category = NodeCategory::from_node(&node.kind, &node.name);
     // Explicit text can be the only spacing between independently laid out
@@ -169,10 +204,17 @@ fn element(
     let (mut layout, mut visual, overlay, recipe) =
         view.scene.parse_node_layout(node, &mut Vec::new());
     // A presentation proxy never owns an editor binding or layout key.
-    if projecting && node.is_text_field() {
+    if (mode == RenderMode::Projection && node.is_text_field())
+        || (measuring && category == NodeCategory::OverlayScope && overlay.is_some())
+    {
         return None;
     }
-    let placement = clip_placement(&view.scene, node, category, &layout, overlay.as_ref());
+    let placement = if measuring && node.is_text_field() {
+        // The read-only snapshot participates directly in the sizing pass.
+        None
+    } else {
+        clip_placement(&view.scene, node, category, &layout, overlay.as_ref())
+    };
     view.stream
         .apply_to_node(&view.scene, node, &mut visual, &mut layout);
     if layout.hidden || overlay.as_ref().is_some_and(|spec| !spec.open) {
@@ -202,7 +244,7 @@ fn element(
         layout.height.get_or_insert(LengthValue::Px(160.));
         layout.flex_shrink.get_or_insert(0.);
     }
-    if projecting && depth == 0 {
+    if mode == RenderMode::Projection && depth == 0 {
         // Geometry already includes the endpoint transform, but a live
         // sample may have collapsed since those bounds were captured.
         if collapsed_transform(view, &visual) {
@@ -222,7 +264,9 @@ fn element(
     let run = joined_text(&view.scene, node, category);
     let rendered_text = |value: String| {
         #[cfg(target_arch = "wasm32")]
-        view.observe_text(&value);
+        if !measuring {
+            view.observe_text(&value);
+        }
         #[cfg(target_os = "linux")]
         if view.review_fonts
             && node.name == "label"
@@ -249,7 +293,15 @@ fn element(
     let mut el = match (category, run) {
         (NodeCategory::Image, _) => view.images.element(&view.scene, node, font),
         (NodeCategory::CustomPaint, _) => custom_paint::element(node, &visual, font),
+        (NodeCategory::VirtualList, _)
+            if measuring && placement == Some(ClipPlacement::Viewport) =>
+        {
+            col()
+        }
         (NodeCategory::VirtualList, _) => super::virtual_list::list(view, node, font, depth),
+        (NodeCategory::Input | NodeCategory::Textarea, _) if measuring => {
+            input::measure_field(view, node, font.style())
+        }
         (NodeCategory::Input | NodeCategory::Textarea, _) => input::field(
             view,
             node,
@@ -289,7 +341,7 @@ fn element(
                 container = container.child(rendered_text(content));
             } else {
                 for &child in &node.children {
-                    if let Some(item) = element(view, child, font, depth + 1, projecting) {
+                    if let Some(item) = element(view, child, font, depth + 1, mode) {
                         container = container.child(item);
                     }
                 }
@@ -297,7 +349,7 @@ fn element(
             container
         }
     };
-    if !projecting {
+    if observing {
         if category == NodeCategory::Surface {
             el = view.media.attach(id, el);
         }
@@ -338,7 +390,9 @@ fn element(
     let needs_measure =
         placement == Some(ClipPlacement::IntrinsicEditor) && visual.clip_rect.is_some();
     let viewport = placement == Some(ClipPlacement::Viewport);
+    let intrinsic_panel = placement == Some(ClipPlacement::IntrinsicPanel);
     let frame = if viewport
+        || intrinsic_panel
         || matches!(
             placement,
             Some(ClipPlacement::Editor | ClipPlacement::Panel)
@@ -356,14 +410,14 @@ fn element(
         };
         if category == NodeCategory::VirtualList {
             frame = super::virtual_list::viewport(frame);
-        } else if !viewport {
+        } else if !viewport && !intrinsic_panel {
             // Rune floors even a zero flex basis at the padding sum. An
             // absolute child pins to the padding box, so the window still
             // starts at (0, 0) and text receives its inset only once.
             frame = layout_padding(frame, &layout);
         }
         frame = place_node(frame);
-        if !projecting && viewport {
+        if observing && viewport {
             frame = frame.key(rounded_clip::viewport_key(view.generation, id));
         }
         if let Some(transform) = visual.transform_2d.take() {
@@ -385,6 +439,17 @@ fn element(
         el = place_node(el);
         None
     };
+    if measuring {
+        // The live tree alone owns decorations, effects, observers and keys.
+        if viewport {
+            el = el.scroll(ScrollSpec::default());
+        }
+        return Some(if let Some(frame) = frame {
+            frame.child(el)
+        } else {
+            el
+        });
+    }
     el = decorate(view, el, &visual, &recipe);
     if let Some(sigma) = visual.content_blur.filter(|s| *s > 0.) {
         el = if view.painter.get().is_gpu() {
@@ -409,7 +474,7 @@ fn element(
             NodeCategory::Scroll | NodeCategory::VirtualList | NodeCategory::Textarea
         )
     {
-        el = if !projecting
+        el = if observing
             && category == NodeCategory::Scroll
             && node
                 .attrs
@@ -437,12 +502,19 @@ fn element(
             el.clip_rounded(visual.radius.unwrap_or(0.))
         };
     }
-    if !projecting {
+    if observing {
         el = pointer(view, node, el, category);
         el = input::interactive(view, node, el);
         if let (NodeCategory::OverlayScope, Some(spec)) = (category, overlay) {
-            let clip =
-                frame.map(|frame| PanelClip::new(frame, view.generation, id, visual.clip_rect));
+            let clip = frame.map(|frame| {
+                PanelClip::new(
+                    frame,
+                    rounded_clip::viewport_key(view.generation, id),
+                    visual.clip_rect,
+                    intrinsic_panel,
+                    || measure_panel(view, node, font, depth, &layout),
+                )
+            });
             return Some(input::overlay(view, node, el, &spec, clip));
         }
     }
