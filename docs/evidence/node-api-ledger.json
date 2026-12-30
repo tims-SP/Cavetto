@@ -455,7 +455,7 @@
       "platform_limits": [],
       "restrictions": [
         "buffer 6.0.3 加 Blob、File 和编码适配，未覆盖全部 Node 编码及边界",
-        "嵌套 DOMException 克隆与完整 transfer 列表仍待验证。",
+        "Linux 和启用 Node 的 Web Preview 通过同一实例内的结构化克隆复制内存 Blob、File 和 DOMException。拒绝文件绑定的 Blob。仅由访问器动态返回的宿主对象可能丢失原类型，未实现完整转移列表。",
         "容量由 buffer 6 和 SpiderMonkey 决定。字符串超过上限时的 RangeError 文本与 V8 有差异。",
         "SlowBuffer 容量上限为 2147483647，Node 24 为 9007199254740991。超限错误文本保留各自上限。"
       ],
@@ -476,7 +476,9 @@
         "tools/node-compat/buffer-fill.ts",
         "tools/node-compat/buffer-write.ts",
         "tools/node-compat/buffer-inspect.ts",
-        "tools/node-compat/argument-errors.ts"
+        "tools/node-compat/argument-errors.ts",
+        "tools/node-compat/signal-transfer.ts",
+        "tools/node-compat/clone-policy.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1546,7 +1548,7 @@
       "restrictions": [
         "TCP 只允许已授权的端点。监听限已授权的数字回环地址，域名须另获 DNS 授权。localAddress 限同族回环地址",
         "Linux 支持宿主单独授权的应用私有 Unix 域套接字路径和 Linux 抽象名称，客户端只连接本代监听的套接字",
-        "单个 BlockList 在同一上下文克隆后共享规则，尚未覆盖跨线程共享或嵌套克隆。地址规则顺序可能与 Node 不同。超出 20 位的 IPv6 flowlabel 抛出 RangeError。",
+        "同一 Linux 实例内的结构化克隆支持嵌套 SocketAddress 与 BlockList。BlockList 副本共享规则，未覆盖跨线程共享。地址规则顺序可能与 Node 不同。超出 20 位的 IPv6 flowlabel 抛出 RangeError。",
         "读写计数覆盖本轮连接。bufferSize 统计尚未交给宿主的 JavaScript 缓冲数据，不含操作系统发送队列。",
         "TCP 选项由宿主通过 socket2 设置，系统可能清除流量类别的低两位。unref 不释放连接配额。BoundSocket 的通配地址映射到已授权回环地址，端口 0 授权可复用本代预留端口。",
         "子线程的 net 仅支持接收、返还或关闭预绑定句柄及用它启动服务器。未开放子线程自行绑定和主动连接。"
@@ -1570,7 +1572,10 @@
         "tools/node-compat/worker-net.ts",
         "tools/node-compat/worker-threads.ts",
         "tools/node-compat/child-port.ts",
-        "tools/node-compat/worker-data.ts"
+        "tools/node-compat/worker-data.ts",
+        "tools/node-compat/signal-transfer.ts",
+        "tools/node-compat/clone-policy.ts",
+        "tools/node-compat/bootstrap.cjs"
       ],
       "evidence": [
         "tools/node-compat/net-diagnostics-interop.mts",
@@ -1863,7 +1868,7 @@
         "Web Preview 提供单调时钟、标记、测量、资源计时、观察者和 timerify。未提供原生事件循环统计和直方图。"
       ],
       "restrictions": [
-        "支持手动记录资源计时。Linux 的全局 fetch 复用 HTTP 解析器计时，重定向链合并成一条记录。没有收到响应头时不登记，无法观测的体积留空。利用率按当前应用等待宿主输入的时间计算。直方图共享限同应用的顶层结构化克隆，嵌套对象和跨 Worker 传递未覆盖。",
+        "支持手动记录资源计时。Linux 的全局 fetch 复用 HTTP 解析器计时，重定向链合并成一条记录。没有收到响应头时不登记，无法观测的体积留空。利用率按当前应用等待宿主输入的时间计算。同一 Linux 实例内的结构化克隆可以共享直方图的测量数据，支持嵌套引用。不传递事件循环监视器的定时器，未覆盖跨 Worker 共享。",
         "排除 V8 特有 GC 类型、标记与统计，保留通用计时和性能观察"
       ],
       "source_refs": [
@@ -1884,7 +1889,9 @@
         "tools/node-compat/local-timers.ts",
         "tools/node-compat/fetch-timing.ts",
         "tools/node-compat/http.cjs",
-        "tools/node-compat/build.cjs"
+        "tools/node-compat/build.cjs",
+        "tools/node-compat/signal-transfer.ts",
+        "tools/node-compat/clone-policy.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -2765,7 +2772,8 @@
         "test-util-format.js 中清空原型后显示 Object，未保留旧类名。aborted 的回收路径依赖 WeakRef 和 FinalizationRegistry，未强制触发回收。",
         "只在同一上下文转移 AbortSignal。对访问器动态返回的信号未验证遗漏转移列表时的错误。",
         "官方 callbackify 栈断言依赖 V8，deprecate 文件还使用私有 internal/util.pendingDeprecate。",
-        "Linux 仅独占进程可开启 SIGINT 追踪。普通宿主拒绝接管信号，Worker 返回 ERR_WORKER_UNSUPPORTED_OPERATION。"
+        "Linux 仅独占进程可开启 SIGINT 追踪。普通宿主拒绝接管信号，Worker 返回 ERR_WORKER_UNSUPPORTED_OPERATION。",
+        "Linux 与启用 Node 的 Web Preview 支持显式转移标记过的 AbortSignal。限同一实例内的结构化克隆。"
       ],
       "source_refs": [
         "tools/node-compat/builtin-registry.json",
@@ -2787,7 +2795,10 @@
         "crates/cavetto-spidermonkey/src/node_host/sigint.rs",
         "tools/node-compat/assert-error.ts",
         "tools/node-compat/util-functions.ts",
-        "tools/node-compat/myers-diff.ts"
+        "tools/node-compat/myers-diff.ts",
+        "tools/node-compat/blob-storage.ts",
+        "tools/node-compat/clone-policy.ts",
+        "tools/node-compat/bootstrap.cjs"
       ],
       "evidence": [
         "tools/node-compat/README.md",

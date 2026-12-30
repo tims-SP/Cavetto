@@ -110,7 +110,7 @@ npm run test:node:engine
 - **独立脚本和嵌入应用**。定时器的 ref、unref 和 refresh 影响原生引用计数。官方样例驱动在连续两轮无待处理工作后调用实例内的 process.exit，检查退出码、回调计数、警告和退出断言。退出时实例回收未显式关闭的文件描述符。驱动仍检查退出后及关闭后的资源计数。嵌入应用不会因为定时器取消引用而自动退出。
 - **TLS 公开接口**。checkServerIdentity 独立检查已解析证书的 DNS、IP 和备用名称，支持国际化域名、通配符与 CN 回退。TLS 握手仍由 Rustls 验证证书链和主机名。SecureContext 支持工厂和构造器，客户端通过上下文传递 CA，仍须匹配宿主授权。协议版本、曲线、会话票据和密码套件等参数可校验类型，尚未完整接入单连接协商。getCiphers、默认密码套件和 getCertificateCompressionAlgorithms 反映实际 Rustls 构建。默认 ring 构建返回九个套件，证书压缩列表为空。
 
-- **地址规则**。BlockList 支持单个和批量地址、范围、子网、CIDR、删除、清空和 JSON 导入导出。IPv4 与对应的映射 IPv6 使用相同的地址位。单独通过本地消息端口克隆时，包装对象独立、规则共享。未覆盖跨线程与嵌套克隆。规则顺序可能与参考端不同。SocketAddress 的 IPv6 flowlabel 超过 20 位时抛出 RangeError，参考端在边界输入处触发了进程断言。完整上游 SocketAddress 文件依赖私有绑定，公开行为在 [双端对照](../../tools/node-compat/events-interop.mts) 中单独核验。
+- **地址规则**。BlockList 支持单个和批量地址、范围、子网、CIDR、删除、清空和 JSON 导入导出。IPv4 与对应的映射 IPv6 使用相同的地址位。同一实例内单独或嵌套克隆时，包装对象独立、规则共享。未覆盖跨线程共享。规则顺序可能与参考端不同。SocketAddress 的 IPv6 flowlabel 超过 20 位时抛出 RangeError，参考端在边界输入处触发了进程断言。完整上游 SocketAddress 文件依赖私有绑定，公开行为在 [双端对照](../../tools/node-compat/events-interop.mts) 中单独核验。
 - **套接字生命周期**。Tokio 将本地端点随连接事件传给应用。TCP 关闭后保留对端和已读写字节数，重连时重置。大块写入按 1 MiB 分批发送，最后一次确认后调用写回调。bufferSize 仅统计尚未交给宿主的 JavaScript 缓冲数据。原生端 [套接字对照](../../tools/node-compat/socket-interop.mts) 校验 TCP 状态、地址、计数、UDP 事件、缓冲区大小以及 TTY 原型方法。应用未连接真实终端。
 - **UDP 同步接口**。bindSync 立即返回本地地址，connectSync 立即设置远端，listening 与 connect 事件在 nextTick 分发。通配地址只覆盖本实例的回环端点。宿主为本实例配置相同的 127.0.0.1:0 收发端点并显式开启 dual_stack_loopback 时，增加独立的 [::1]:0 范围。固定对端不扩展。发送时同时匹配同代实例、地址和端口。每个本地 UDP 接收端最多保留 32 条已发送但尚未交付的记录，内容计入队列字节配额。发送端关闭后仍按来源和内容匹配，每次接收只消费一条记录。socket2 提供收发缓冲区、TTL、广播与组播选项，成员管理限回环接口，加入组播组不扩大允许收发的地址范围。IPv4 已对照指定来源及普通成员的加入与退出。IPv6 指定来源成员操作返回 ENOTSUP。
 - **网络拦截**。TCP 客户端和服务端、UDP 连接、发送与接收分别应用地址规则。宿主授权检查仍然独立。对端没有发送数据便关闭连接时，在空读缓冲区推进 EOF，保留尚未读取的数据。
@@ -178,7 +178,10 @@ npm run test:node:engine
 - **Linux 应用子进程引导**。仅为宿主授权的应用重入复用 Node 引导脚本的 Stencil。父代在私有临时目录生成缓存，启动时将缓存链接到本次子进程的独立目录，始终传递宿主提供的源码。专用宿主必须使用该私有目录作为子进程状态根，不能从应用可写目录加载引导缓存。引导与应用分别校验，遵守[运行时的缓存与执行边界](runtime-and-core.md)。临时目录创建或链接失败时仍可从源码启动。宿主从 NodeObserver 的 entry_bootstrap 读取引导命中、编译和失效次数，以及本次引导的解码尝试次数 `last_decodes` 和脱敏缓存失败记录 `last_cache_failures`，从 entry_cache_error 读取首次创建或传递失败的操作和错误类别。撤权后不交付在途子进程的输出。
 
 - **进程和线程**。子进程与预打包 Worker 的 ref 和 unref 会更新宿主活动任务计数。同步执行只阻塞调用线程，Tokio 继续处理超时、管道与撤权。工作线程的逻辑名称通过启动数据传入。
-- **原生 Web 接口**。全局 fetch、Headers、Request、Response 复用 node-fetch 2 和应用的网络授权，response.body 仍为 Node 流。DOMException 的顶层结构化克隆保留消息、名称、代码及堆栈。不可克隆标记检查数据属性，未覆盖访问器动态返回的嵌套对象。标记不可转移的对象会拒绝转移，一般转移列表仍未实现。
+- **原生 Web 接口**。全局 fetch、Headers、Request、Response 复用 node-fetch 2 和应用的网络授权，response.body 仍为 Node 流。
+- **同一实例内的结构化克隆**。Linux 和启用 Node 的 Web Preview 通过[已有结构化克隆入口](../../tools/node-compat/blob-storage.ts)复制内存 Blob、File 和 DOMException。Linux 还可克隆 SocketAddress、BlockList 和直方图。拒绝包含文件读取能力的 Blob。普通数据属性、数组、Map 的键和值、Set、错误的 `cause` 以及已中止信号的原因可以与消息中的其他位置共享对象，保留重复引用和循环。
+- [转移信号](../../tools/node-compat/signal-transfer.ts)须由 `util.transferableAbortController()` 创建或经 `util.transferableAbortSignal()` 标记，并在转移列表中显式列出。克隆后源信号的真实中止会通知接收端。手动派发名为 `abort` 的事件不会中止副本。转移列表还支持可转移的 ArrayBuffer，未实现通用端口转移。
+- [克隆前检查](../../tools/node-compat/clone-policy.ts)沿数据属性收集宿主对象，避免重复调用源对象的 getter。仅由访问器临时产生且没有其他可见引用的嵌套宿主对象可能失去原类型。这里的支持不扩大 Worker 消息允许传递的类型。
 - **Web**。WASI 启用 `node-compat-web` 并按 manifest 加载 Web 引导代码。按 [内置注册表](../../tools/node-compat/builtin-registry.json) 的 54 个入口扣除 [构建器](../../tools/node-compat/build.cjs) 中的 17 个原生专用入口，Web 构建允许导入 37 个模块名（含别名）。原生文件、网络、`worker_threads`、子进程、SQLite 等能力仍不开放。构建静态导入时直接拒绝不可用的内建模块。各端具体语义以台账与对应测试为准。
 
 ### 回归入口
@@ -323,7 +326,7 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 - 单独诊断的 `test-runner-mocking.js` 仍因私有字段访问异常文案而失败。`test-runner-aftereach-runtime-skip.js` 在 SpiderMonkey 通过，参考端显式跳过两个子测试，也未计入双端通过数。
 - `node:test/reporters` 的五个公开名称均可加载。双端冒烟用合成事件检查 JUnit 嵌套和转义、Spec 缩进与诊断、LCOV 多文件覆盖率输出。未接入 Node CLI 加载报告器和重定向输出的流程，因此未将上游 CLI 测试计为通过。TAP 仍为简化实现，Spec 覆盖率表、颜色和错误堆栈尚未对齐。
 - 原生 `node:perf_hooks` 支持手动记录资源计时，含网络阶段、响应体属性、缓冲区溢出事件与观察者。Linux 的全局 [fetch 计时](../../tools/node-compat/fetch-timing.ts)按首次请求的 URL 登记，去掉用户名、密码和片段。重定向沿用同一条记录，取最终响应状态和接收时间。解析器报告编码体积，未观测的解码体积保持未定义。未收到最终响应头时不登记。事件循环利用率按当前应用进入宿主事件循环后等待下一次输入的时长计算，应用内同步操作计为活跃时间。未接入 fetch 自动采集。常量表用于读取参考数值，不采集 V8 垃圾回收事件。
-- 原生 `node:perf_hooks` 的稀疏 HDR 直方图支持快照、差分、合并、滑动窗口和事件循环延迟监控。`timerify` 支持构造调用以及同步和异步函数采样。Rust 使用 minicbor 处理直方图编码，使用 statrs 计算置信区间和分位数密度。与 Node 双向核对了 15 组 CBOR 字节，密度估计使用上游 R 参考数据验证。直方图共享仅覆盖同一应用内的顶层结构化克隆，尚未覆盖嵌套对象和跨 Worker 传递。
+- 原生 `node:perf_hooks` 的稀疏 HDR 直方图支持快照、差分、合并、滑动窗口和事件循环延迟监控。`timerify` 支持构造调用以及同步和异步函数采样。Rust 使用 minicbor 处理直方图编码，使用 statrs 计算置信区间和分位数密度。与 Node 双向核对了 15 组 CBOR 字节，密度估计使用上游 R 参考数据验证。同一应用实例内单独或嵌套克隆直方图时共享测量数据，副本不获得事件循环监视器的定时器。未覆盖跨 Worker 传递。
 - 原生 `node:repl` 的 `isValidSyntax` 通过 Rust 绑定解析并直接释放 SpiderMonkey stencil，不实例化、缓存或执行输入。顶层 await 的支持仍受脚本解析语境限制。编辑模式支持补全共同前缀。额外运行的 `test-repl-custom-eval.js` 在 SpiderMonkey 通过，参考 Node 超时。
 - 原生 `node:repl` 支持自定义求值回调、上下文重置、点命令、历史文件及退出事件。终端模式支持回显、退格与行首 Ctrl+D。默认脚本求值依赖引擎上下文，仍不可用。测试套件支持通过 `concurrency` 并行调度子用例。
 - 原生 [`node:wasi`](../../tools/node-compat/wasi.ts) 的 preview1 和 unstable 均提供 Node 24.24.0 的 46 个导入名。支持为已有实例绑定线性内存、初始化、运行、参数与环境编码、时钟、随机数、标准流与退出码。参数和环境先检查字符串区和指针区，再写入来宾内存。应用 CSP 保持不变。Web 不注册此模块。
