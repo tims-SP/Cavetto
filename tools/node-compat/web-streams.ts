@@ -206,7 +206,7 @@ function pipeMember(member: "readable" | "writable", value: unknown): asserts va
   }
 }
 
-function checkPipeSource(value: object) {
+function checkReadableThis(value: object) {
   try { readableLocked.call(value); }
   catch {
     throw Object.assign(new TypeError('Value of "this" must be of type ReadableStream'), {code: "ERR_INVALID_THIS"});
@@ -252,12 +252,12 @@ function startPipe(source: object, writable: unknown, options: streams.StreamPip
 const {pipeTo, pipeThrough} = {
   pipeTo(this: object, destination: unknown) {
     try {
-      checkPipeSource(this);
+      checkReadableThis(this);
       return startPipe(this, destination, arguments[1]);
     } catch (error) { return Promise.reject(error); }
   },
   pipeThrough(this: object, transform: {readable?: unknown; writable?: unknown} | null) {
-    checkPipeSource(this);
+    checkReadableThis(this);
     const readable = transform?.readable;
     pipeMember("readable", readable);
     const pump = startPipe(this, transform?.writable, arguments[1]);
@@ -268,7 +268,7 @@ const {pipeTo, pipeThrough} = {
 Object.defineProperty(streams.ReadableStream.prototype, "pipeTo", {value: pipeTo});
 Object.defineProperty(streams.ReadableStream.prototype, "pipeThrough", {value: pipeThrough});
 
-const tee = streams.ReadableStream.prototype.tee;
+const byteTee = streams.ReadableStream.prototype.tee;
 const releaseByob = streams.ReadableStreamBYOBReader.prototype.releaseLock;
 
 // A byte stream's own tee already copies bytes and supports BYOB on both
@@ -299,7 +299,13 @@ export function ReadableStreamTee<T>(stream: streams.ReadableStream<T>, cloneFor
   if (locked) {
     throw Object.assign(new TypeError("Invalid state: ReadableStream is locked"), {code: "ERR_INVALID_STATE"});
   }
-  if (!cloneForBranch2 || byteSource(stream)) return tee.call(stream);
+  if (byteSource(stream)) {
+    // Preserve the provider's BYOB semantics. As for constructed byte
+    // streams, an abort signal observes completion without erroring bytes.
+    const branches = byteTee.call(stream);
+    for (const branch of branches) new WebControl().bind(branch);
+    return branches;
+  }
 
   const reader = new streams.ReadableStreamDefaultReader(stream);
   trackWebLock(stream, reader, reader.closed);
@@ -338,9 +344,9 @@ export function ReadableStreamTee<T>(stream: streams.ReadableStream<T>, cloneFor
       if (done) return process.nextTick(end, "close");
       reading = false;
       try {
-        // Clone before either consumer can mutate the chunk. The canceled
-        // second branch no longer needs a copy.
-        const second = outputs[1] ? cloneForPort(value, []) : value;
+        // Standard tee shares object identity. The opt-in copy must be
+        // complete before either consumer can mutate the original chunk.
+        const second = cloneForBranch2 && outputs[1] ? cloneForPort(value, []) : value;
         outputs[0]?.enqueue(value);
         outputs[1]?.enqueue(second);
         supplied = true;
@@ -380,3 +386,13 @@ export function ReadableStreamTee<T>(stream: streams.ReadableStream<T>, cloneFor
   void reader.closed.catch(error => end("error", error));
   return [branch(0), branch(1)];
 }
+
+// The provider's default tee hides both controllers. Use the same observed
+// branches as ReadableStreamTee so abort can target either branch alone.
+const {tee} = {
+  tee(this: streams.ReadableStream<unknown>) {
+    checkReadableThis(this);
+    return ReadableStreamTee(this);
+  },
+};
+Object.defineProperty(streams.ReadableStream.prototype, "tee", {value: tee});
