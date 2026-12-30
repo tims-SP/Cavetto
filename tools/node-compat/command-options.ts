@@ -7,6 +7,7 @@ export type Options = {
   timeout?:number;
   maxBuffer?:number;
   signal?:AbortSignal;
+  killSignal?:string|number;
   encoding?:BufferEncoding | "buffer" | null;
   stdio?:"ignore" | "pipe" | ["ignore",number,"pipe"] | ["ignore","ignore","ignore","ipc"];
   shell?:false;
@@ -46,12 +47,13 @@ export function normalize(file:string,args:string[]|Options,options:Options,entr
       throw Object.assign(new RangeError("Invalid child process limit"),{code:"ERR_OUT_OF_RANGE"});
     }
   }
-  if(signal!=null && !(signal instanceof AbortSignal)) invalid("options.signal");
+  if(signal!==undefined && !(signal instanceof AbortSignal)) invalid("options.signal");
   if(encoding && encoding!=="buffer" && !Buffer.isEncoding(encoding)) throw failure("ERR_UNKNOWN_ENCODING");
   const entryIpc=asyncLaunch && entry && Array.isArray(stdio) && stdio.length===4 && stdio[0]==="ignore" && stdio[1]==="ignore" && stdio[2]==="ignore" && stdio[3]==="ipc";
   const deniedPath=!/^[a-zA-Z0-9_.-]+$/.test(file);
   if((deniedPath && !asyncLaunch) || shell || (stdio!=null && stdio!=="pipe" && stdio!=="ignore" && !entryIpc)) throw failure("EACCES");
   const allowed=["timeout","maxBuffer","encoding","signal","stdio","shell"];
+  if(asyncLaunch) allowed.push("killSignal");
   if(entry) {
     allowed.push("env");
     if(entryIpc) allowed.push("detached");

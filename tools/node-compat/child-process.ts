@@ -5,6 +5,8 @@ import { Buffer } from "node:buffer";
 import { Readable } from "node:stream";
 import { childEvents, rpc } from "./bridge.cjs";
 import { bind } from "./async-context.cjs";
+import {resistAbort} from "./abort.ts";
+import {abortError} from "./events.ts";
 import {channel,tracingChannel} from "./diagnostics.ts";
 
 import {fileURLToPath} from "./url-helpers.ts";
@@ -16,6 +18,15 @@ export {spawnSync,execSync,execFileSync} from "./command-sync";
 type Callback = (error: Error | null, stdout: string | Buffer, stderr: string | Buffer) => void;
 const dcChannel=channel("child_process");
 const spawnChannel=tracingChannel("child_process.spawn");
+function terminationSignal(value: string | number | undefined) {
+  const name = value == null ? "SIGTERM" : typeof value === "number" ? signalName(value)
+    : typeof value === "string" ? value.toUpperCase() : undefined;
+  if (!name || !Object.hasOwn(require("./linux-constants.json").os.signals,name)) {
+    throw Object.assign(new TypeError("Unknown signal: "+value),{code:"ERR_UNKNOWN_SIGNAL"});
+  }
+  if (!["SIGKILL","SIGTERM","SIGINT","SIGHUP"].includes(name)) throw failure("ENOTSUP");
+  return name;
+}
 export class ChildProcess extends EventEmitter {
   readonly stdin = null;
   stdout?: Readable | null;
@@ -55,6 +66,7 @@ export class ChildProcess extends EventEmitter {
     const {argv,options:opts,entryIpc,deniedPath}=normalize(entry?"cavetto":file,args,options,entry,true);
     options=opts;
     const {signal,encoding="utf8",stdio}=options;
+    const killSignal = terminationSignal(options.killSignal);
     const output=(data:Buffer)=>decode(data,encoding);
     this.spawnfile=file;
     this.spawnargs=[file,...argv];
@@ -65,7 +77,11 @@ export class ChildProcess extends EventEmitter {
     const out=this.stdout, err=this.stderr;
     let completeCallback: (() => void) | undefined;
     if (callback) this.once("close", () => { completeCallback?.(); });
-    const abort = () => this.kill();
+    let cancelled = false;
+    let unwatch: (() => void) | undefined;
+    const abort = () => {
+      if (!cancelled && !this.#complete) cancelled = this.kill(killSignal);
+    };
     // Capture the host-owned pid locally: the public pid is mutable and may be
     // reused by the host after this launch exits.
     let launchPid: number | undefined;
@@ -74,7 +90,7 @@ export class ChildProcess extends EventEmitter {
       if (this.#complete) return;
       this.#complete = true;
       if (launchPid !== undefined && launchId !== undefined) exited(launchPid, launchId);
-      signal?.removeEventListener("abort", abort);
+      unwatch?.();
       const stdout = Buffer.from(result.stdout ?? "", "base64");
       const stderr = Buffer.from(result.stderr ?? "", "base64");
       if (stdout.length) out?.push(stdout);
@@ -83,12 +99,15 @@ export class ChildProcess extends EventEmitter {
       err?.push(null);
       this.exitCode = result.code ?? null;
       this.signalCode=signalName(result.signal);
-      const reason = signal?.aborted ? "ABORT_ERR" : result.error;
-      const error = reason ? failure(reason) : this.exitCode === 0 ? null :
+      // A later abort cannot turn a launch failure or a rejected kill into a cancellation.
+      const reason = result.error ?? (cancelled ? "ABORT_ERR" : undefined);
+      const error = reason === "ABORT_ERR" && signal ? abortError(signal)
+        : reason ? failure(reason) : this.exitCode === 0 ? null :
         Object.assign(Error("Child process exited unsuccessfully"), {code:this.exitCode});
       if (reason) {
         if (!callback || this.listenerCount("error")) this.emit("error", error);
         if (callback) callback(error, output(stdout), output(stderr));
+        if (cancelled && !result.error) this.emit("exit", this.exitCode, this.signalCode);
       } else {
         if (callback) completeCallback = () => callback(error, output(stdout), output(stderr));
         this.emit("exit", this.exitCode, this.signalCode);
@@ -122,8 +141,12 @@ export class ChildProcess extends EventEmitter {
     }
     if(spawnChannel.hasSubscribers) spawnChannel.end.publish({process:this});
     childEvents.set(this.#id, Object.assign(finish,{referenced:true}));
-    signal?.addEventListener("abort", abort, {once:true});
     queueMicrotask(() => this.emit("spawn"));
+    if (signal) {
+      // A synchronous diagnostics subscriber can abort during launch.
+      if (signal.aborted) queueMicrotask(abort);
+      else unwatch = resistAbort(signal, abort);
+    }
     return 0;
   }
   #reference(active:boolean) {
@@ -136,13 +159,8 @@ export class ChildProcess extends EventEmitter {
   }
   ref(){this.#reference(true);}
   unref(){this.#reference(false);}
-  kill(signal = "SIGTERM") {
-    if(!["SIGKILL","SIGTERM","SIGINT","SIGHUP"].includes(signal)) {
-      if(!Object.hasOwn(require("./linux-constants.json").os.signals,signal)) {
-        throw Object.assign(new TypeError("Unknown signal: "+signal),{code:"ERR_UNKNOWN_SIGNAL"});
-      }
-      throw failure("ENOTSUP");
-    }
+  kill(value: string | number = "SIGTERM") {
+    const signal = terminationSignal(value);
     if (this.#complete || this.#id === undefined) return false;
     const sent:boolean = rpc("child_kill", this.#id,signal);
     this.killed ||= sent;
