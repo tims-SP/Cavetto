@@ -763,7 +763,14 @@ export class SpiderMonkeyWorker {
     } else {
       throw Error(`Unsupported SpiderMonkey Worker command: ${type}`);
     }
-    this.#emit(turn);
+    try {
+      this.#emit(turn);
+    } catch (error) {
+      // Match a failed wake publication. Only a committed scene can arm
+      // these clocks again, even if the VM replied with an immediate timer.
+      this.#vm?.enableTimers?.(false);
+      throw error;
+    }
     const proof = {engine: turn.engine, instances:turn.instances ?? 1, storage:turn.storage, nodes: turn.nodes, revision: turn.revision};
     if (type === "init") this.#send({type:"ready", proof, debuggerSupported:false});
     else this.#send({type:"cmd_result", id, ok:true, data: payloadData !== undefined ? payloadData : {proof}});
