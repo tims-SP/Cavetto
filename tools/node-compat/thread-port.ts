@@ -53,7 +53,7 @@ export class PortLinks {
     };
   }
 
-  prepare(value:unknown, handles:readonly unknown[], startup=false) {
+  prepare(value:unknown, handles:readonly unknown[], environment?:Map<unknown,unknown>) {
     if (!handles.some(item => item instanceof MessagePort)) return;
     const ports = handles.map(item => item instanceof MessagePort ? item : invalid());
     const moving = new Set(ports);
@@ -71,7 +71,7 @@ export class PortLinks {
       for (const {port,peer} of plans) if (transferablePeer(port) !== peer) invalid();
     };
     validate();
-    const {data,buffers,ids} = startup ? packWorkerStartup(value,ports) : packWorkerData(value,ports);
+    const {data,buffers,ids} = environment ? packWorkerStartup(value,environment,ports) : packWorkerData(value,ports);
     const frame:PortOffer = {kind:"ports",ids:plans.map(plan=>plan.id),data};
     const commit = () => {
       const finish = plans.map(({port,peer,id}) => {

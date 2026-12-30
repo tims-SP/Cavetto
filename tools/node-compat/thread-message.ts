@@ -93,19 +93,19 @@ export function validateWorkerBuffers(buffers:readonly ArrayBuffer[], startup=fa
 }
 
 type StartupPolicy = {
-  slots:number; bytes:number; metadata:number;
+  slots:number; bytes:number; metadata:number; environment:Map<unknown,unknown>;
   lease(value:object):object|undefined;
 };
 
 // A single SpiderMonkey packet carries the whole startup graph. Native
 // resources stay in the existing ticket and key channels. Fresh, unforgeable
 // object identities inside the packet retain aliases to those resources.
-export function packWorkerStartup(input:unknown,transfers:readonly object[]=[]) {
+export function packWorkerStartup(input:unknown,environment:Map<unknown,unknown>,transfers:readonly object[]=[]) {
   const markers=new nativeMap<object,object>();
   for (const handle of transfers) markers.set(handle,{});
   const ids:number[]=[];
   const policy:StartupPolicy = {
-    slots:transfers.length, bytes:0, metadata:0,
+    slots:transfers.length, bytes:0, metadata:0, environment,
     lease(value) {
       const ticket=markers.get(value);
       if (ticket) return ticket;
@@ -126,6 +126,7 @@ export function packWorkerStartup(input:unknown,transfers:readonly object[]=[]) 
 export function prepareWorkerMessage(input:unknown, remaining = 65_536, startup?:StartupPolicy):unknown {
   const seen = new nativeMap<object,unknown>();
   let left = Math.min(remaining,65_536);
+  let copyingEnvironment = false;
   function charge(size:number) {
     if (size > left) unsupported();
     left -= size;
@@ -141,7 +142,7 @@ export function prepareWorkerMessage(input:unknown, remaining = 65_536, startup?
   function binary(buffer:object) {
     if (!startup && seen.has(buffer)) return;
     const shared = startup && Shared && buffer instanceof Shared;
-    if (!shared && !(buffer instanceof NativeBuffer)) unsupported();
+    if (shared ? copyingEnvironment : !(buffer instanceof NativeBuffer)) unsupported();
     // Ordinary messages charge each backing once. Startup retains the
     // original per-view slot and backing budget, including shared memory.
     let size:number;
@@ -177,6 +178,7 @@ export function prepareWorkerMessage(input:unknown, remaining = 65_536, startup?
     if (seen.has(value)) return seen.get(value);
     const lease = startup?.lease(value);
     if (lease) {
+      if (copyingEnvironment) unsupported();
       seen.set(value,lease);
       return lease;
     }
@@ -254,7 +256,14 @@ export function prepareWorkerMessage(input:unknown, remaining = 65_536, startup?
     }
     return copy;
   }
+  if (!startup) return visit(input,0);
+  // Snapshot the environment first, with no leases or shared memory. The
+  // same seen table then preserves object keys and aliases in workerData
+  // without walking getters twice or giving the environment a second budget.
+  copyingEnvironment=true;
+  const environment=visit(startup.environment,0);
+  copyingEnvironment=false;
   const value=visit(input,0);
-  if (startup) startup.metadata=65_536-left;
-  return value;
+  startup.metadata=65_536-left;
+  return {value,environment};
 }

@@ -102,13 +102,14 @@ export class Worker extends EventEmitter {
     const value=this.#loader ? options.workerData ?? null : options.workerData;
     const {handles,buffers:transfer} = workerTransfers(options.transferList ?? [],true);
     if (this.#loader && transfer.length) throw workerMessageError();
-    const ports = this.#loader ? undefined : this.#ports.prepare(value,handles,true);
-    const startup = handles.length && !ports ? prepareBindings(value,handles,!this.#loader) : undefined;
-    const {data, buffers, ids} = ports ?? startup ?? (this.#loader ? packWorkerData(value) : packWorkerStartup(value));
+    const ports = this.#loader ? undefined : this.#ports.prepare(value,handles,environment);
+    const startup = handles.length && !ports ? prepareBindings(value,handles,this.#loader ? undefined : environment) : undefined;
+    const {data, buffers, ids} = ports ?? startup ?? (this.#loader ? packWorkerData(value) : packWorkerStartup(value,environment));
     const variables=workerEnvironment(options.env,rpc);
     const input = encodeMessage({
       filename,variables,
-      id: this.#id, name:this.#name, data, environment: Array.from(environment),
+      id: this.#id, name:this.#name, data,
+      ...(this.#loader ? {environment:Array.from(environment)} : {}),
       stdin: stdinEnabled,
       resourceLimits: this.#resourceLimits,
       ...(startup ? {tickets:startup.frame.tickets} : {}),

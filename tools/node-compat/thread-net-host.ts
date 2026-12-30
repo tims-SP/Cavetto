@@ -21,7 +21,7 @@ type Owner={
 };
 const owners=new Map<number,Owner>();
 
-export function prepareBindings(value:unknown,list:readonly unknown[],startup=false) {
+export function prepareBindings(value:unknown,list:readonly unknown[], environment?:Map<unknown,unknown>) {
   checkTransfer(list);
   const handles=list.map(item=>{
     if(item && typeof item==="object" && transferFd(item)!==undefined) return item;
@@ -30,7 +30,7 @@ export function prepareBindings(value:unknown,list:readonly unknown[],startup=fa
     return item;
   });
   if(new Set(handles).size!==handles.length) throw new DomError("Duplicate transfer","DataCloneError");
-  const {data,buffers,ids}=startup ? packWorkerStartup(value,handles) : packWorkerData(value,handles);
+  const {data,buffers,ids}=environment ? packWorkerStartup(value,environment,handles) : packWorkerData(value,handles);
   const binary=buffers.slice(handles.length);
   // A getter traversed during packing could itself consume a handle.
   const tickets=handles.map(handle=>{

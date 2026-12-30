@@ -28,7 +28,7 @@ type CpuRequest = {kind: "cpu"; request: number};
 
 import {unpackWorkerData, type Payload} from "./worker-data.ts";
 export {markAsUncloneable,markAsUntransferable,isMarkedAsUntransferable} from "./clone-policy";
-type WorkerInput = {filename: string; variables: [string,string][]|null; id: number; name?: string; data: Payload; tickets?: Transfer["tickets"]; ports?:number[]; environment: [unknown, unknown][]; stdin?: boolean; resourceLimits?: {stackSizeMb?: number}};
+type WorkerInput = {filename: string; variables: [string,string][]|null; id: number; name?: string; data: Payload; tickets?: Transfer["tickets"]; ports?:number[]; environment?: [unknown, unknown][]; stdin?: boolean; resourceLimits?: {stackSizeMb?: number}};
 const host = globalThis as typeof globalThis & {
   __cavettoThreadInput: WorkerInput;
   __cavettoThreadReceive: (message: unknown) => void;
@@ -61,14 +61,20 @@ const links = new PortLinks(-1,
   text => { transmit("service",text); return true; },
   (packet,buffers) => { postPacket(packet,buffers,packet[0]); return true; },
   id => timers && !exiting ? control("receive",id) : undefined);
-export const workerData = input.ports && timers
+const decoded = input.ports && timers
   ? links.accept({kind:"ports",ids:input.ports,data:input.data},control("buffers"),control("keys")).message
   : input.tickets ? unpackTransfer({kind:"bindings",tickets:input.tickets,data:input.data},control("buffers"),control("keys"))
   : unpackWorkerData(input.data,control("buffers"),control("keys"));
+// Loader and legacy bundles carry their environment in JSON. Ordinary
+// Workers clone both fields together, including nested Worker generations.
+const snapshot = input.environment === undefined
+  ? decoded as {value:unknown;environment:Map<unknown,unknown>}
+  : {value:decoded,environment:input.environment};
+export const workerData = snapshot.value;
 const descendants:typeof import("./worker-child-provider.ts")|undefined =
   __CAVETTO_INTERNAL_LOADER__ || !timers ? undefined : require("./worker-child-provider.ts");
 const env = descendants?.environment ?? new Map<unknown,unknown>();
-for (const [key,value] of input.environment) env.set(key,value);
+for (const [key,value] of snapshot.environment) env.set(key,value);
 export const Worker:typeof import("./worker-instance.ts").Worker|undefined =
   __CAVETTO_INTERNAL_LOADER__ || !descendants ? undefined : require("./worker-instance.ts").Worker;
 export function getEnvironmentData(key: unknown) { return env.get(key); }
