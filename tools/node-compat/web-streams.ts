@@ -89,6 +89,33 @@ function trackIterator(stream: object, iterator: object) {
   if (control) iterators.set(iterator, control);
 }
 
+// The direct constructors bypass getReader()/getWriter(). Observe exactly
+// the lock requested by the caller, including a derived class's super().
+function observeLock<T extends typeof streams.ReadableStreamDefaultReader |
+  typeof streams.ReadableStreamBYOBReader | typeof streams.WritableStreamDefaultWriter>(
+  provider: T, closed: () => Promise<void>,
+) {
+  const ctor = new Proxy(provider, {
+    construct(target, args: unknown[], newTarget) {
+      const lock = Reflect.construct(target, args, newTarget);
+      // Reflect.construct may have supplied an unrelated prototype. Do
+      // not turn a successful construction into a leaked lock on failure.
+      let promise: Promise<void>;
+      try { promise = closed.call(lock); } catch { return lock; }
+      trackWebLock(args[0] as object, lock, promise);
+      return lock;
+    },
+  });
+  Object.defineProperty(provider.prototype, "constructor", {value: ctor});
+  return ctor;
+}
+
+export const lockConstructors = {
+  ReadableStreamDefaultReader: observeLock(streams.ReadableStreamDefaultReader, readerClosed),
+  ReadableStreamBYOBReader: observeLock(streams.ReadableStreamBYOBReader, byobClosed),
+  WritableStreamDefaultWriter: observeLock(streams.WritableStreamDefaultWriter, writerClosed),
+};
+
 function readerOptions(key: "values" | "getReader", options: unknown) {
   if (options == null) return undefined;
   if (typeof options !== "object" && typeof options !== "function") {
