@@ -11,7 +11,7 @@ const controllers = new WeakMap<object, State>();
 function observe(proto: object, key: "enqueue" | "close" | "error") {
   const descriptor = Object.getOwnPropertyDescriptor(proto, key)!;
   const method = {
-    [key](this: object, ...args: unknown[]) {
+    forward(this: object, ...args: unknown[]) {
       const result = Reflect.apply(descriptor.value, this, args);
       const state = controllers.get(this);
       if (state) {
@@ -20,8 +20,11 @@ function observe(proto: object, key: "enqueue" | "close" | "error") {
       }
       return result;
     },
-  }[key];
-  Object.defineProperty(method, "length", {value: descriptor.value.length, configurable: true});
+  }.forward;
+  Object.defineProperties(method, {
+    name: {value: key, configurable: true},
+    length: {value: descriptor.value.length, configurable: true},
+  });
   Object.defineProperty(proto, key, {...descriptor, value: method});
   return method;
 }
