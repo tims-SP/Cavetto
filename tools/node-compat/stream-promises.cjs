@@ -78,7 +78,8 @@ function submitWithOptions(stages, {signal, end}) {
 
 function pipeline(...args) {
   return new Promise((resolve, reject) => {
-    const options = optionsTail(args[args.length - 1]) ? args.pop() : undefined;
+    const tail = optionsTail(args[args.length - 1]) ? args.pop() : undefined;
+    const options = tail ? {signal: tail.signal, end: tail.end} : undefined;
     const stages = args.length === 1 && Array.isArray(args[0]) ? args[0] : args;
     checkTargets(stages);
     const last = stages.length - 1;
