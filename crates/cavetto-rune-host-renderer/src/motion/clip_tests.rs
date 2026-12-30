@@ -156,3 +156,53 @@ fn provider_rejection_and_retirement_never_target_the_shell() {
     assert_eq!(domain.scene_owner("hero"), Some(2));
     assert_eq!(domain.tracks["grow"].state, TrackState::Running);
 }
+
+#[test]
+fn rejected_new_element_does_not_erase_the_same_nodes_fill_cleanup() {
+    for mounted in [false, true] {
+        for detach in [false, true] {
+            let mut scene = panels();
+            let shell = panels();
+            let publish = |scene: &Scene| {
+                if mounted {
+                    shell
+                        .mount_surfaces(&[("other", scene, 7)], scene.revision())
+                        .unwrap()
+                } else {
+                    scene.clone()
+                }
+            };
+            let mut domain = domain();
+            let mut stream = Stream::default();
+            let epoch = Instant::now();
+            scene
+                .apply_batch(&[
+                    json!(["motion",3,{"op":"register_identity",
+                    "identity":{"scene_id":"main","element_id":"hero"}}]),
+                    submit(2, "grow", "clip_rect"),
+                    control(2, "finish"),
+                ])
+                .unwrap();
+            stream.sample(&mut domain, &publish(&scene), epoch, true);
+            let key = if mounted { "@surface/7/grow" } else { "grow" };
+            let name = if mounted { "@surface/7/hero" } else { "hero" };
+            assert_eq!(domain.tracks[key].state, TrackState::Completed);
+            let mut wrong = submit(2, "grow", "clip_rect");
+            wrong[2]["track"]["identity"]["element_id"] = json!("other");
+            scene.apply_batch(&[wrong]).unwrap();
+            stream.sample(&mut domain, &publish(&scene), epoch, true);
+            assert_eq!(domain.tracks[key].descriptor.identity.element_id, name);
+            assert_eq!(domain.tracks[key].state, TrackState::Completed);
+            let cleanup = if detach {
+                json!(["remove", 1, 2])
+            } else {
+                json!(["motion",2,{"op":"evict_element","element_id":"hero","reason":"cleanup"}])
+            };
+            scene.apply_batch(&[cleanup]).unwrap();
+            stream.sample(&mut domain, &publish(&scene), epoch, true);
+            assert!(!domain.tracks.contains_key(key));
+            assert_eq!(domain.scene_owner(name), None);
+            assert!(domain.resolved_channels.is_empty());
+        }
+    }
+}

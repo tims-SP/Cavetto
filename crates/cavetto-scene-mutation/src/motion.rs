@@ -60,10 +60,19 @@ impl SceneData {
         }
     }
 
-    fn remove_tracks(&mut self, name: &str, retired: Option<u64>) {
-        self.clip_requests.retain(|(node, _), element| {
-            element.as_str() != name || retired.is_some_and(|owner| owner != *node)
+    fn remove_clip_requests(&mut self, name: &str, retired: Option<u64>) -> bool {
+        let mut removed = false;
+        self.clip_requests.retain(|(node, _), elements| {
+            if retired.is_none_or(|owner| owner == *node) {
+                removed |= elements.remove(name);
+            }
+            !elements.is_empty()
         });
+        removed
+    }
+
+    fn remove_tracks(&mut self, name: &str, retired: Option<u64>) {
+        self.remove_clip_requests(name, retired);
         self.motion_tracks.retain(|_, (node, track)| {
             track.identity.element_id != name
                 || retired.zip(*node).is_some_and(|(owner, id)| owner != id)
@@ -117,10 +126,12 @@ impl SceneData {
                 // Admission depends on the final tree and renderer. A request
                 // must not unbind another node or overwrite its control key.
                 if let Some(node) = id {
-                    self.clip_requests.insert(
-                        (node, track.track_id.clone()),
-                        track.identity.element_id.clone(),
-                    );
+                    // Reusing this key for another element can fail. Retain
+                    // every possible cleanup target until its own eviction.
+                    self.clip_requests
+                        .entry((node, track.track_id.clone()))
+                        .or_default()
+                        .insert(track.identity.element_id.clone());
                 }
                 self.motion_tracks
                     .entry(track.track_id.clone())
@@ -143,14 +154,7 @@ impl SceneData {
                 if let Some(node) = id {
                     let owner = self.motion_elements.get(element_id).copied().flatten();
                     if owner != id {
-                        if self
-                            .clip_requests
-                            .iter()
-                            .any(|((candidate, _), name)| *candidate == node && name == element_id)
-                        {
-                            self.clip_requests.retain(|(candidate, _), name| {
-                                *candidate != node || name != element_id
-                            });
+                        if self.remove_clip_requests(element_id, Some(node)) {
                             self.motion_tracks.retain(|_, (owner, track)| {
                                 *owner != id || track.identity.element_id != *element_id
                             });
@@ -219,10 +223,10 @@ impl SceneData {
             false
         });
         let mut candidates = BTreeSet::new();
-        self.clip_requests.retain(|(node, _), name| {
+        self.clip_requests.retain(|(node, _), elements| {
             let keep = self.nodes.contains_key(node);
             if !keep {
-                candidates.insert((*node, name.clone()));
+                candidates.extend(elements.iter().map(|name| (*node, name.clone())));
             }
             keep
         });

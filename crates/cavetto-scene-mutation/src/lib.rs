@@ -375,7 +375,7 @@ struct SceneData {
     motion_tracks: BTreeMap<String, (Option<u64>, cavetto_motion::MotionTrackDescriptor)>,
     // Requested clip targets may outlive the latest descriptor when its
     // replacement fails admission. These are candidates, never grants.
-    clip_requests: BTreeMap<(u64, String), String>,
+    clip_requests: BTreeMap<(u64, String), BTreeSet<String>>,
     // Explicit numeric owner, or a public-name reference from a global command.
     motion_elements: BTreeMap<String, Option<u64>>,
     motion_groups: motion::GroupOwners,
