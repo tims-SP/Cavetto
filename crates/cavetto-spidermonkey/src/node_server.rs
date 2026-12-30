@@ -313,6 +313,7 @@ enum Event {
     ClientHello(u64, u64, Value, hello::Reply),
     HelloFailed(u64, u64),
     Connection(u64, u64, Value, ConnectionControl),
+    Http2Settings(u64, u64, Value, RequestGrant),
     Trailers(u64, Vec<String>, Vec<String>),
     ConnectionClosed(u64, u64),
     Request(u64, Value, RequestSlot),
@@ -1887,6 +1888,11 @@ impl NodeServer {
                     self.connections.insert(id, control);
                     if !info.is_null() && self.listeners.get(&server).is_some_and(|s| s.grant.valid()) {
                         out.push(json!(["http_connection", server, [id, info]]));
+                    }
+                }
+                Event::Http2Settings(server, id, settings, grant) => {
+                    if grant.valid() {
+                        out.push(json!(["http2_settings", server, [id, settings]]));
                     }
                 }
                 Event::ConnectionClosed(server, id) => {

@@ -22,8 +22,13 @@ impl Settings {
         }
         // Seven standard 6-byte parameters. Never allocate based on an
         // unchecked argument from a guest, even if it bypasses the JS API.
-        let wire = input.as_str().filter(|s| s.len() <= 56).ok_or("EINVAL: invalid HTTP/2 settings")?;
-        let bytes = STANDARD.decode(wire).map_err(|_| "EINVAL: invalid HTTP/2 settings")?;
+        let wire = input
+            .as_str()
+            .filter(|s| s.len() <= 56)
+            .ok_or("EINVAL: invalid HTTP/2 settings")?;
+        let bytes = STANDARD
+            .decode(wire)
+            .map_err(|_| "EINVAL: invalid HTTP/2 settings")?;
         if bytes.len() % 6 != 0 {
             return Err("EINVAL: invalid HTTP/2 settings length".into());
         }
@@ -67,7 +72,8 @@ impl Settings {
 
     pub(crate) fn server(self) -> h2::server::Builder {
         let mut builder = h2::server::Builder::new();
-        builder.max_concurrent_streams(self.streams.unwrap_or(32))
+        builder
+            .max_concurrent_streams(self.streams.unwrap_or(32))
             .max_header_list_size(self.headers.unwrap_or(super::LIST_LIMIT as u32));
         if let Some(size) = self.table {
             builder.header_table_size(size);
@@ -82,5 +88,144 @@ impl Settings {
             builder.enable_connect_protocol();
         }
         builder
+    }
+}
+
+// h2 0.4 handles SETTINGS and ACK but exposes neither the transactions nor
+// their full contents. Observe only stream-zero SETTINGS, after TLS, in both
+// directions. A peer update is reported when h2 writes its ACK. Our update is
+// reported only when the peer ACKs a frame we actually wrote.
+#[derive(Default)]
+struct Frames {
+    skip: usize,
+    scratch: [u8; 9],
+    used: usize,
+    remaining: usize,
+    changes: Value,
+}
+
+impl Frames {
+    fn consume(&mut self, mut bytes: &[u8], mut frame: impl FnMut(Option<Value>)) {
+        while !bytes.is_empty() {
+            if self.skip != 0 {
+                let n = self.skip.min(bytes.len());
+                self.skip -= n;
+                bytes = &bytes[n..];
+                continue;
+            }
+            let width = if self.remaining == 0 { 9 } else { 6 };
+            let n = (width - self.used).min(bytes.len());
+            self.scratch[self.used..self.used + n].copy_from_slice(&bytes[..n]);
+            bytes = &bytes[n..];
+            self.used += n;
+            if self.used < width {
+                continue;
+            }
+            self.used = 0;
+            let data = &self.scratch;
+            if width == 9 {
+                let len = u32::from_be_bytes([0, data[0], data[1], data[2]]) as usize;
+                let ack = data[4] & 1 != 0;
+                if data[3] != 4
+                    || super::id(&data[5..]) != Some(0)
+                    || len % 6 != 0
+                    || (ack && len != 0)
+                {
+                    self.skip = len;
+                    continue;
+                }
+                if ack {
+                    frame(None);
+                    continue;
+                }
+                self.changes = serde_json::json!({});
+                self.remaining = len;
+            } else {
+                // Keep only the last value of each supported setting. Even
+                // a long sequence of unknown IDs has constant memory cost.
+                let id = u16::from_be_bytes([data[0], data[1]]);
+                let value = u32::from_be_bytes([data[2], data[3], data[4], data[5]]);
+                match id {
+                    1 => self.changes["headerTableSize"] = value.into(),
+                    2 => self.changes["enablePush"] = (value != 0).into(),
+                    3 => self.changes["maxConcurrentStreams"] = value.into(),
+                    4 => self.changes["initialWindowSize"] = value.into(),
+                    5 => self.changes["maxFrameSize"] = value.into(),
+                    6 => {
+                        self.changes["maxHeaderSize"] = value.into();
+                        self.changes["maxHeaderListSize"] = value.into();
+                    }
+                    8 => self.changes["enableConnectProtocol"] = (value != 0).into(),
+                    _ => {}
+                }
+                self.remaining -= 6;
+            }
+            if self.remaining == 0 {
+                frame(Some(self.changes.take()));
+            }
+        }
+    }
+}
+
+pub(super) struct Exchange {
+    sent: Frames,
+    received: Frames,
+    local: Option<Value>,
+    remote: std::collections::VecDeque<Value>,
+    notify: Box<dyn Fn(Value) + Send + Sync>,
+}
+
+impl Exchange {
+    pub(super) fn new(server: bool, notify: impl Fn(Value) + Send + Sync + 'static) -> Self {
+        let preface = Frames {
+            skip: 24,
+            ..Default::default()
+        };
+        let (sent, received) = if server {
+            (Frames::default(), preface)
+        } else {
+            (preface, Frames::default())
+        };
+        Self {
+            sent,
+            received,
+            local: None,
+            remote: Default::default(),
+            notify: Box::new(notify),
+        }
+    }
+
+    pub(super) fn read(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        let mut overflow = false;
+        self.received.consume(bytes, |update| {
+            if let Some(fields) = update {
+                // h2 ACKs each peer frame before processing another one. The
+                // transport can nevertheless supply several frames per read.
+                if self.remote.len() >= 32 {
+                    overflow = true;
+                } else {
+                    self.remote.push_back(fields);
+                }
+            } else if let Some(settings) = self.local.take() {
+                (self.notify)(serde_json::json!({"localSettings":settings}));
+            }
+        });
+        if overflow {
+            return Err(std::io::Error::other(
+                "HTTP/2 pending settings budget exceeded",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn written(&mut self, bytes: &[u8]) {
+        self.sent.consume(bytes, |update| {
+            if let Some(fields) = update {
+                // h2 enforces a single outstanding local configuration.
+                self.local = Some(fields);
+            } else if let Some(settings) = self.remote.pop_front() {
+                (self.notify)(serde_json::json!({"remoteSettings":settings}));
+            }
+        });
     }
 }

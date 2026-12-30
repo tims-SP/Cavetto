@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 // Rust h2 owns framing, flow control and connection state. Delivery to JS is bounded.
 export {sensitiveHeaders, getDefaultSettings, getPackedSettings, getUnpackedSettings} from "./http2-settings.ts";
-import {packSessionSettings, type Settings} from "./http2-settings.ts";
+import {packSessionSettings, SessionSettings, type Settings, type SettingsUpdate} from "./http2-settings.ts";
 import {promisify} from "node:util";
 import {channel} from "./diagnostics.ts";
 import {received} from "./argument-errors.ts";
@@ -13,7 +13,7 @@ import {Duplex} from "node:stream";
 import {bindDuplex, type Transport} from "./http2-duplex.ts";
 import {rpc, sockets, servers} from "./bridge.cjs";
 import {Server,validateHeaderName,validateHeaderValue} from "node:http";
-import {dispatch, priority, disconnected, sessionFor, Http2ServerRequest, Http2ServerResponse} from "./http2-compat.ts";
+import {dispatch, priority, disconnected, sessionFor, receiveSettings, Http2ServerRequest, Http2ServerResponse} from "./http2-compat.ts";
 export {Http2ServerRequest, Http2ServerResponse};
 import {isIP} from "./net.cjs";
 import {promises as dns} from "./dns.cjs";
@@ -137,6 +137,10 @@ class ClientSession extends EventEmitter {
   #streamId=1;
   #transport?:ReturnType<typeof bindDuplex>;
   readonly type=1;
+  #settings = new SessionSettings(this);
+  get localSettings() { return this.#settings.local; }
+  get remoteSettings() { return this.#settings.remote; }
+  get pendingSettingsAck() { return this.#settings.pending; }
   get socket() { return this.#transport?.view; }
   get encrypted() { return this.socket ? !!this.socket.encrypted : this.origin.protocol==="https:"; }
   get alpnProtocol() { return this.encrypted ? "h2" : "h2c"; }
@@ -181,7 +185,11 @@ class ClientSession extends EventEmitter {
     this.#queue.clear();
     this.emit("connect", this, this.socket);
   }
-  hostResponse([id, result]: [number, Result|{promised:Headers;sensitive?:string[]}]) {
+  hostResponse([id, result]: [number, Result|SettingsUpdate|{promised:Headers;sensitive?:string[]}]) {
+    if ("localSettings" in result || "remoteSettings" in result) {
+      this.#settings.receive(result);
+      return;
+    }
     if("promised" in result) {
       const stream=new ClientStream(this,result.promised,false,true,-id);
       this.#pending.set(id,stream);
@@ -335,7 +343,15 @@ type Handler = (req: Http2ServerRequest, res: Http2ServerResponse) => void;
 function server(tls: boolean, options: Options | Handler = {}, listener?: Handler) {
   if (typeof options === "function") { listener = options; options = {}; }
   if (options.key || options.cert) throw failure("EACCES");
-  const instance = Object.assign(new Server(), {_tls: tls, _http2: true, _h2Settings:packSessionSettings(options.settings,true), strictSingleValueFields:options.strictSingleValueFields!==false, dispatch, _disconnected: disconnected});
+  const instance = Object.assign(new Server(), {
+    _tls: tls, _http2: true, _h2Settings:packSessionSettings(options.settings,true),
+    strictSingleValueFields:options.strictSingleValueFields!==false, dispatch, _disconnected: disconnected,
+    _settings: receiveSettings,
+    _session(this:Server, id:number, socket:import("node:net").Socket) {
+      const session = sessionFor(this,id,socket);
+      if (!session.destroyed) session.emit("connect",session,socket);
+    },
+  });
   if (!tls) Object.assign(instance,{_acceptDuplex:(socket:Transport)=>acceptDuplex(instance,socket)});
   if (listener) instance.on("request", listener);
   return instance;

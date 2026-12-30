@@ -411,8 +411,9 @@ module.exports=function install(http){
   }
   _connected(key,info){
    const socket=new RequestSocket(null,info);
-   this._incoming.set(key,socket);
+   if(!this._http2)this._incoming.set(key,socket);
    this.emit('connection',socket);
+   if(this._http2)this._session(key,socket);
   }
   _disconnected(key){
    const socket=this._incoming.get(key);

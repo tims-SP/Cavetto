@@ -267,7 +267,12 @@ pub(super) async fn drive(
             bail!("HTTP/2 ALPN negotiation failed");
         }
     }
-    let (stream, marks) = node_hpack::observe(stream, false);
+    let (mut stream, marks) = node_hpack::observe(stream, false);
+    let updates = emitter.clone();
+    stream.on_settings(false, move |settings| {
+        // Stream zero is reserved by HTTP/2 for connection-level messages.
+        updates.send(Event::Http2(socket, json!([0, settings]), None));
+    });
     let (sender, connection) = settings.client()
         .handshake::<_, Bytes>(stream)
         .await

@@ -90,6 +90,7 @@ function* dispatchBatch(standalone){
  if(kind==='tls_hello'){const server=servers.get(id);if(server)server._tlsHello(value);else rpc("tls_hello_reply",value.token,-1,null);continue}
  if(kind==='tls_hello_failed'){servers.get(id)?._tlsHelloFailed(value);continue}
  if(kind==='http_connection'){servers.get(id)?._connected(...value);continue}
+ if(kind==='http2_settings'){servers.get(id)?._settings(...value);continue}
  if(kind==='http_disconnected'){servers.get(id)?._disconnected(value);continue}
  if(kind==='http_request'){const server=servers.get(value.server);if(server)server._request(id,value);else rpc('http_abort',id);continue}
  if(kind==='http_trailers'){

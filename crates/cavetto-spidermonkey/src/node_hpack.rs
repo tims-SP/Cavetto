@@ -242,6 +242,7 @@ pub(crate) struct Observed<I> {
     inner: I,
     observer: Option<Observer>,
     writer: order::Writer,
+    settings: Option<settings::Exchange>,
 }
 
 pub(crate) fn observe<I>(inner: I, server: bool) -> (Observed<I>, Marks) {
@@ -260,9 +261,20 @@ pub(crate) fn observe<I>(inner: I, server: bool) -> (Observed<I>, Marks) {
             inner,
             observer: Some(observer),
             writer: order::Writer::new(marks.1.clone(), server),
+            settings: None,
         },
         marks,
     )
+}
+
+impl<I> Observed<I> {
+    pub(crate) fn on_settings(
+        &mut self,
+        server: bool,
+        notify: impl Fn(serde_json::Value) + Send + Sync + 'static,
+    ) {
+        self.settings = Some(settings::Exchange::new(server, notify));
+    }
 }
 
 impl<I: AsyncRead + Unpin> AsyncRead for Observed<I> {
@@ -273,6 +285,9 @@ impl<I: AsyncRead + Unpin> AsyncRead for Observed<I> {
     ) -> Poll<io::Result<()>> {
         let n = buf.filled().len();
         std::task::ready!(Pin::new(&mut self.inner).poll_read(cx, buf))?;
+        if let Some(settings) = self.settings.as_mut() {
+            settings.read(&buf.filled()[n..])?;
+        }
         if let Some(observer) = self.observer.as_mut() {
             if observer.read(&buf.filled()[n..]).is_none() {
                 // A failed decoder cannot resolve subsequent dynamic indices.
@@ -289,7 +304,11 @@ impl<I: AsyncWrite + Unpin> AsyncWrite for Observed<I> {
         src: &[u8],
     ) -> Poll<io::Result<usize>> {
         let this = self.get_mut();
-        this.writer.write(&mut this.inner, cx, src)
+        let n = std::task::ready!(this.writer.write(&mut this.inner, cx, src))?;
+        if let Some(settings) = &mut this.settings {
+            settings.written(&src[..n]);
+        }
+        Poll::Ready(Ok(n))
     }
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         let this = &mut *self;

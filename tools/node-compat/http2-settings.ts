@@ -107,3 +107,35 @@ export function packSessionSettings(settings: Settings | undefined, server: bool
   }
   return packed.toString("base64");
 }
+
+export type SettingsUpdate = {localSettings:Settings} | {remoteSettings:Settings};
+type Owner = {connecting:boolean; destroyed:boolean; emit(event:string, value:Settings):boolean};
+
+export class SessionSettings {
+  #local: Settings | undefined;
+  #remote: Settings | undefined;
+  pending = true;
+
+  constructor(private readonly owner: Owner) {}
+
+  get local(): Settings {
+    if (this.owner.connecting || this.owner.destroyed) return {};
+    return this.#local ??= getDefaultSettings();
+  }
+  get remote(): Settings {
+    if (this.owner.connecting || this.owner.destroyed) return {};
+    return this.#remote ??= getDefaultSettings();
+  }
+
+  receive(update: SettingsUpdate): void {
+    if (this.owner.destroyed) return;
+    if ("localSettings" in update) {
+      this.pending = false;
+      this.#local = Object.assign(getDefaultSettings(), this.#local, update.localSettings);
+      this.owner.emit("localSettings", this.#local);
+    } else {
+      this.#remote = Object.assign(getDefaultSettings(), this.#remote, update.remoteSettings);
+      this.owner.emit("remoteSettings", this.#remote);
+    }
+  }
+}

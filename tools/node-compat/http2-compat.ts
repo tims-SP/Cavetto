@@ -3,6 +3,7 @@
 // even when several requests share the same underlying TCP connection.
 import {Duplex, Readable, Stream} from "node:stream";
 import {channel} from "./diagnostics.ts";
+import {SessionSettings, type SettingsUpdate} from "./http2-settings.ts";
 import {trackStream} from "./http2-diagnostics.ts";
 import type {Socket} from "node:net";
 import {Socket as NetSocket} from "./net.cjs";
@@ -68,6 +69,11 @@ function field(name:string, value:Value) {
 class ServerSession extends Stream {
   [kTimeout]:ReturnType<typeof setTimeout>|undefined;
   readonly type=0;
+  #settings = new SessionSettings(this);
+  get localSettings() { return this.#settings.local; }
+  get remoteSettings() { return this.#settings.remote; }
+  get pendingSettingsAck() { return this.#settings.pending; }
+  hostSettings(update: SettingsUpdate) { this.#settings.receive(update); }
   readonly connecting=false;
   closed=false;
   destroyed=false;
@@ -96,6 +102,9 @@ class ServerSession extends Stream {
   }
 }
 const sessions=new WeakMap<Server,Map<number,ServerSession>>();
+export function receiveSettings(this:Server,connection:number,update:SettingsUpdate) {
+  sessions.get(this)?.get(connection)?.hostSettings(update);
+}
 export function disconnected(this:Server,connection:number) {
   const active=sessions.get(this);
   const session=active?.get(connection);

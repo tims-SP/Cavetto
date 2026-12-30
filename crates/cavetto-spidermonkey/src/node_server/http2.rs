@@ -104,7 +104,12 @@ pub(super) async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
 ) {
     let mut cancel = grant.cancel.subscribe();
     let mut stop = grant.stop_accepting.subscribe();
-    let (stream,marks) = crate::node_hpack::observe(stream,true);
+    let (mut stream,marks) = crate::node_hpack::observe(stream,true);
+    let updates = events.clone();
+    let owner = grant.clone();
+    stream.on_settings(true, move |settings| {
+        let _ = updates.send(Event::Http2Settings(server, connection, settings, owner.clone()));
+    });
     let builder = settings.server();
     let mut conn = tokio::select! {
         _=cancelled(&mut cancel)=>return,
@@ -120,7 +125,14 @@ pub(super) async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     let supplied=grant.listener.is_none();
     if !supplied {
         let control=ConnectionControl {server,active:Arc::downgrade(&active),drain,stop:stop_socket};
-        if events.send(Event::Connection(server,connection,Value::Null,control)).is_err(){return;}
+        let info = json!({
+            "localAddress": local.map(|addr| addr.ip().to_string()),
+            "localPort": local.map(|addr| addr.port()),
+            "remoteAddress": peer.map(|addr| addr.ip().to_string()),
+            "remotePort": peer.map(|addr| addr.port()),
+            "encrypted": encrypted,
+        });
+        if events.send(Event::Connection(server,connection,info,control)).is_err(){return;}
     }
     let mut draining = false;
     let mut tasks = FuturesUnordered::new();
