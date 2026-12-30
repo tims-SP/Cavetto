@@ -175,6 +175,7 @@ pub struct LocalInput {
     origin: Scene,
     chain: Vec<HostEvent>,
     editing: Option<Rc<u64>>,
+    on_stale: Option<Box<dyn FnOnce() + Send + Sync>>,
 }
 
 #[wasm_bindgen]
@@ -182,12 +183,23 @@ impl LocalInput {
     pub fn resolve(&mut self) -> Result<String, JsValue> {
         let runtime = page()?;
         let host = runtime.shared.0.lock();
-        if host.generation != self.generation
-            || !host.scene.accept_native_input(&self.origin, &mut self.chain)
-        {
+        if host.generation != self.generation {
+            drop(host);
+            self.on_stale = None;
+            return Err(JsValue::from_str("Stale input revision or binding"));
+        }
+        if !host.scene.accept_native_input(&self.origin, &mut self.chain) {
+            let changed = !host.scene.same_snapshot(&self.origin);
+            drop(host);
+            if let Some(on_stale) = self.on_stale.take() {
+                if changed {
+                    on_stale();
+                }
+            }
             return Err(JsValue::from_str("Stale input revision or binding"));
         }
         drop(host);
+        self.on_stale = None;
         let events =
             serde_json::to_string(&self.chain).map_err(|e| JsValue::from_str(&e.to_string()))?;
         if self.editing.is_none()
@@ -204,7 +216,16 @@ impl LocalInput {
 struct BrowserInput;
 
 impl BrowserInput {
-    fn enqueue(generation: u64, origin: &Scene, mut chain: Vec<HostEvent>) -> Result<(), String> {
+    fn enqueue(generation: u64, origin: &Scene, chain: Vec<HostEvent>) -> Result<(), String> {
+        Self::enqueue_with_retry(generation, origin, chain, None)
+    }
+
+    fn enqueue_with_retry(
+        generation: u64,
+        origin: &Scene,
+        mut chain: Vec<HostEvent>,
+        on_stale: Option<Box<dyn FnOnce() + Send + Sync>>,
+    ) -> Result<(), String> {
         if chain.is_empty() {
             return Ok(());
         }
@@ -224,6 +245,7 @@ impl BrowserInput {
                 origin: origin.clone(),
                 chain,
                 editing: None,
+                on_stale,
             },
         );
         Ok(())
@@ -238,6 +260,17 @@ impl UiEventSink for BrowserInput {
         events: Vec<HostEvent>,
     ) -> Result<(), String> {
         Self::enqueue(generation, origin, events)
+    }
+
+    fn dispatch_range_change_with_retry(
+        &self,
+        generation: u64,
+        origin: &Scene,
+        events: Vec<HostEvent>,
+        on_stale: Box<dyn FnOnce() + Send + Sync>,
+        _on_capacity: Option<&Arc<dyn Fn() + Send + Sync>>,
+    ) -> Result<(), String> {
+        Self::enqueue_with_retry(generation, origin, events, Some(on_stale))
     }
 
     fn dispatch_native_events(
