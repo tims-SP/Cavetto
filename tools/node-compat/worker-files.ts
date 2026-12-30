@@ -138,6 +138,42 @@ async function writeAll(ticket:FileTicket, bytes:Buffer, position:number|null, s
 
 type Lease = {ticket:FileTicket; busy:number; streams:number; finishClose?:()=>void};
 const leases = new WeakMap<object,Lease>();
+// Stop callbacks retain the stream and its handle. They cannot be part of
+// the lease retained by the finalizer, or observable as event listeners.
+const streamStops = new WeakMap<FileHandle,Set<()=>void>>();
+
+function finishIfIdle(lease:Lease) {
+  if (lease.busy || lease.streams || !lease.finishClose) return;
+  const finish = lease.finishClose;
+  delete lease.finishClose;
+  finish();
+}
+
+function releaseStream(handle:FileHandle, stop:()=>void) {
+  const lease=leases.get(handle);
+  const stops=streamStops.get(handle);
+  if (!lease || !stops?.delete(stop)) return;
+  if (!stops.size) streamStops.delete(handle);
+  lease.streams--;
+  finishIfIdle(lease);
+}
+
+function registerStream(handle:FileHandle, stream:Readable|Writable, stop:()=>void, signal?:AbortSignal) {
+  const lease=leases.get(handle);
+  if (!lease || lease.finishClose) throw makeError("EBADF");
+  const stops=streamStops.get(handle) ?? new Set<()=>void>();
+  streamStops.set(handle,stops);
+  stops.add(stop);
+  lease.streams++;
+  try {
+    // addAbortSignal can destroy the stream or close the handle synchronously.
+    if (signal !== undefined) addAbortSignal(signal,stream);
+  } catch (error) {
+    releaseStream(handle,stop);
+    throw error;
+  }
+}
+
 // Hold only the lease, never the FileHandle or any of its streams. A pending
 // operation can still own the descriptor after the handle becomes unreachable.
 const abandoned = new FinalizationRegistry<Lease>(lease => {
@@ -148,12 +184,15 @@ const abandoned = new FinalizationRegistry<Lease>(lease => {
       retire(lease.ticket);
     }
   };
-  if (lease.busy) lease.finishClose=finish;
-  else finish();
+  // No stream retaining this handle is reachable. An outstanding IO
+  // operation can still hold its numeric lease until the reply arrives.
+  lease.streams=0;
+  lease.finishClose=finish;
+  finishIfIdle(lease);
 });
 export function returnId(handle:object) {
   const lease=leases.get(handle);
-  return lease?.busy===0 && lease.streams===0 && !activeFileStream(handle) ? lease.ticket.id : undefined;
+  return lease?.busy===0 && lease.streams===0 && !lease.finishClose && !activeFileStream(handle) ? lease.ticket.id : undefined;
 }
 export function detach(handle:object) {
   abandoned.unregister(handle);
@@ -161,7 +200,6 @@ export function detach(handle:object) {
 }
 
 const transferred = Symbol("transferred FileHandle");
-const closing = Symbol("FileHandle closing");
 class FileHandle extends EventEmitter {
   get fd() {return leases.get(this)?.ticket.fd ?? -1;}
   #closePromise: Promise<void> | null = null;
@@ -174,8 +212,8 @@ class FileHandle extends EventEmitter {
     abandoned.register(this,lease,this);
   }
 
-  // Reserve before evaluating any options getters. A call to close detaches
-  // immediately, but its final frame must follow all outstanding operations.
+  // Reserve before evaluating any options getters. An attached writer may
+  // still need the descriptor for its buffered chunks and final sync.
   async #run<T>(operation:(ticket:FileTicket)=>Promise<T>):Promise<T> {
     const lease=leases.get(this);
     if (!lease) throw makeError("EBADF", "EBADF: file descriptor is closed");
@@ -186,7 +224,8 @@ class FileHandle extends EventEmitter {
     try { return await operation(lease.ticket); }
     finally {
       activeOperations--;
-      if (--lease.busy === 0) lease.finishClose?.();
+      lease.busy--;
+      finishIfIdle(lease);
     }
   }
 
@@ -317,7 +356,7 @@ class FileHandle extends EventEmitter {
     return new Interface({input:this.createReadStream(options),crlfDelay:Infinity});
   }
   readableWebStream(options:Parameters<typeof fileWebStream>[1]={}) {
-    return fileWebStream(this,options,() => leases.has(this) ? undefined : "closed");
+    return fileWebStream(this,options,() => !leases.has(this) ? "closed" : this.#closePromise ? "closing" : undefined);
   }
   createReadStream(options:CreateReadStreamOptions={}) {
     return createReadStream(null,{...options,fd:this});
@@ -330,14 +369,19 @@ class FileHandle extends EventEmitter {
     if (this.#closePromise !== null) return this.#closePromise;
     const lease=leases.get(this);
     if (!lease) return Promise.resolve();
-    detach(this);
+    // Publish one promise before stopping any stream. Stream destruction
+    // releases its own reservation before joining this same close.
+    abandoned.unregister(this);
     this.#closePromise = new Promise<void>((resolve,reject) => {
-      const finish = () => send(lease.ticket,{op:"close"}).then(() => resolve(),reject);
-      if (lease.busy) lease.finishClose = finish;
-      else finish();
+      lease.finishClose = () => {
+        leases.delete(this);
+        send(lease.ticket,{op:"close"}).then(() => resolve(),reject);
+      };
     });
+    finishIfIdle(lease);
     stopFileStream(this);
-    this.emit(closing);
+    const stops=streamStops.get(this);
+    if (stops) for (const stop of stops) stop();
     this.emit("close");
     return this.#closePromise;
   }
@@ -357,7 +401,6 @@ export function adoptFile(ticket: FileTicket): FileHandle {
 // start keeps the descriptor's own cursor, including after a prior read.
 export class ReadStream extends Readable {
   readonly #handle: FileHandle;
-  readonly #lease: Lease;
   readonly #retire = () => this.destroy();
   #pending: Promise<unknown> | undefined;
   fd: number | null;
@@ -377,19 +420,10 @@ export class ReadStream extends Readable {
     const lease = leases.get(fd);
     if (!lease) throw makeError("EBADF");
     this.#handle = fd;
-    this.#lease = lease;
     this.fd = lease.ticket.fd;
     this.start = this.pos = start;
     this.end = end;
-    lease.streams++;
-    try {
-      fd.once(closing,this.#retire);
-      if (signal !== undefined) addAbortSignal(signal,this);
-    } catch (error) {
-      fd.off(closing,this.#retire);
-      lease.streams--;
-      throw error;
-    }
+    registerStream(fd,this,this.#retire,signal);
   }
 
   get pending() { return this.fd === null; }
@@ -428,9 +462,8 @@ export class ReadStream extends Readable {
     // A paused reader also observes FileHandle.close(). Let any active
     // operation settle before releasing this stream's transfer reservation.
     Promise.resolve(this.#pending).catch(failure=>{error ??= failure;}).then(() => {
-      this.#handle.off(closing,this.#retire);
-      this.#lease.streams--;
       this.fd = null;
+      releaseStream(this.#handle,this.#retire);
       return this.#handle.close();
     }).then(()=>done(error),failure=>done(error ?? failure));
   }
@@ -448,9 +481,17 @@ export function createReadStream(path:unknown, options?:CreateReadStreamOptions)
 // nor an integer descriptor can select a file from the worker realm.
 export class WriteStream extends Writable {
   readonly #handle: FileHandle;
-  readonly #lease: Lease;
   readonly #flush: boolean;
-  readonly #retire = () => this.destroy();
+  readonly #retire = () => {
+    if (this.destroyed) return;
+    if (this.writableFinished || this.errored) this.destroy();
+    else {
+      // Explicit close must release even a writer created with autoClose
+      // disabled. A failed write need not emit finish.
+      this.autoClose = true;
+      this.end();
+    }
+  };
   #pending: Promise<void> | undefined;
   #position: number | null;
   #written = 0;
@@ -468,20 +509,10 @@ export class WriteStream extends Writable {
     const lease = leases.get(fd);
     if (!lease) throw makeError("EBADF");
     this.#handle = fd;
-    this.#lease = lease;
     this.#flush = flush === true;
     this.#position = start ?? null;
     this.fd = lease.ticket.fd;
-    lease.streams++;
-    try {
-      fd.once(closing,this.#retire);
-      // An already-aborted signal can synchronously enter _destroy.
-      if (signal !== undefined) addAbortSignal(signal,this);
-    } catch (error) {
-      fd.off(closing,this.#retire);
-      lease.streams--;
-      throw error;
-    }
+    registerStream(fd,this,this.#retire,signal);
   }
 
   get pending() { return this.fd === null; }
@@ -519,9 +550,8 @@ export class WriteStream extends Writable {
       await this.#pending;
       if (this.#flush && this.#handle.fd !== -1) await this.#handle.sync();
     } finally {
-      this.#handle.off(closing,this.#retire);
-      this.#lease.streams--;
       this.fd = null;
+      releaseStream(this.#handle,this.#retire);
       await this.#handle.close();
     }
   }
@@ -537,11 +567,7 @@ export class WriteStream extends Writable {
       return;
     }
     if (callback) this.once("close",callback);
-    if (this.writableFinished) this.destroy();
-    else {
-      this.once("finish",this.#retire);
-      this.end();
-    }
+    this.#retire();
   }
 }
 
