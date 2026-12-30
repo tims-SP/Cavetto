@@ -308,7 +308,9 @@ async function workerSource(entry, {plugins = [], define = {}, after = "", inter
     if (!__CAVETTO_INTERNAL_LOADER__) {
       require("./host-globals.cjs").installEncoding();
       require("./thread-timers.ts").install();
-      require("events").addAbortListener=require("./event-abort-listener.ts").addAbortListener;
+      const {on,once}=require("./event-iterator.ts");
+      const {addAbortListener}=require("./event-abort-listener.ts");
+      Object.assign(require("events"),{on,once,addAbortListener});
     }
     globalThis.crypto=require('crypto').webcrypto;
     const util=Object.assign(require("util"),require("./handled-promise.ts"),{getCallSites:require("./call-sites.ts").getCallSites});
