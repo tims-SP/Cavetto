@@ -32,20 +32,56 @@ impl Review {
 }
 
 impl Workspace {
-    fn image_controls_ready(&self, role: usize) -> bool {
+    pub(super) fn image_role_ready(&self, role: usize) -> bool {
         self.dashboard.section == crate::workspace::Section::Home
             && (self.active == role || self.companion() == Some(role))
             && self.picker.is_none()
             && self.library.request.is_none()
             && !self.saving()
             && !self.remote.checking()
+            && self.home_actor(role).is_some()
+    }
+
+    fn image_controls_ready(&self, role: usize) -> bool {
+        self.image_role_ready(role)
             && self
                 .home_files
                 .board
                 .as_ref()
                 .is_some_and(|binding| binding.image_copies)
             && self.home_actor(BOARD).is_some()
-            && self.home_actor(role).is_some()
+    }
+
+    pub(crate) fn export_image(
+        &mut self,
+        runtime: &Runtime,
+        id: &str,
+        copy: bool,
+        lease: cavetto_core::storage::AppStorageLease,
+    ) -> Result<(), String> {
+        use crate::providers::PngExport;
+        let offer = self.image_role_ready(IMAGES)
+            && self.home_worker_current(runtime, IMAGES)
+            && self.home_role_current(IMAGES);
+        let mode = match (copy, offer) {
+            (true, false) => return Err(DENIED.into()),
+            (true, true) => PngExport::Copy,
+            (false, true) => PngExport::OfferCopy,
+            (false, false) => PngExport::Original,
+        };
+        let app = &self.apps[&IMAGES];
+        let worker = runtime.subject(app.target)?.clone();
+        let business = self.core.data_dir(&app.subject)?;
+        self.media
+            .images
+            .export_png_file(&self.core, &business, id, mode, || {
+                lease.permits(&app.subject)
+                    && runtime
+                        .subject(app.target)
+                        .is_ok_and(|live| live == &worker && live.is_live())
+            })?;
+        self.status = format!("Images · {}", self.media.images.status);
+        Ok(())
     }
 
     fn image_recipient(&self) -> Result<Recipient, String> {

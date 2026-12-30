@@ -198,7 +198,7 @@ impl Workspace {
                     open.review = None;
                 }
             }
-            ImageIntent::Share { .. } | ImageIntent::Locate(_) => return,
+            ImageIntent::Share { .. } | ImageIntent::Locate(_) | ImageIntent::Copy(_) => return,
         }
         self.home_files.gallery.view = Some(view);
     }

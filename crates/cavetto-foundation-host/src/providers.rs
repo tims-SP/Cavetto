@@ -27,6 +27,11 @@ use std::{
     time::SystemTime,
 };
 
+#[cfg(target_os = "linux")]
+mod image_export;
+#[cfg(target_os = "linux")]
+pub(crate) use image_export::PngExport;
+
 const MAX_IMAGES: usize = 200;
 const MAX_BOOKS: usize = 64;
 const MAX_VIDEOS: usize = 64;
@@ -223,6 +228,7 @@ fn write_state<T: Serialize>(dir: &Path, file: &str, state: &T) -> Result<(), St
     storage::write_private(&dir.join(file), &bytes).map_err(err_msg)
 }
 
+#[cfg(not(target_os = "linux"))]
 fn write_export(core: &Core, file: &str, bytes: &[u8], saved: String) -> (String, Option<Value>) {
     export_result(file, saved, core.write_home_file(file, bytes))
 }
@@ -258,7 +264,7 @@ fn finish_export(
 ) -> Result<(), String> {
     if let Err(error) = index {
         let Some(result) =
-            receipt.filter(|r| matches!(r["status"].as_str(), Some("saved" | "conflict")))
+            receipt.filter(|r| matches!(r["status"].as_str(), Some("saved" | "conflict" | "unknown")))
         else {
             return Err(error);
         };
@@ -376,7 +382,7 @@ fn commit_removal<T: Serialize>(
 
 // ---------- Images ----------
 
-#[derive(Clone, Serialize, Deserialize, Default)]
+#[derive(Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
 struct ImageRecord {
     id: String,
@@ -457,6 +463,8 @@ impl ImagesState {
                 return Err("invalid saved image edits or tags".into());
             }
         }
+        #[cfg(target_os = "linux")]
+        state.retire_copy_offer();
         state.restore_preview(dir);
         Ok(state)
     }
@@ -719,6 +727,7 @@ impl ImagesState {
         Ok(true)
     }
 
+    #[cfg(not(target_os = "linux"))]
     pub fn export(&mut self, core: &Core, business: &Path, id: &str) -> Result<(), String> {
         let record = self.find(id)?.clone();
         let data = record.read(business)?;

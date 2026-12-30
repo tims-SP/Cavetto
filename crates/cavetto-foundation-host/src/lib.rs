@@ -511,6 +511,9 @@ enum Action {
     },
     ImagesExport {
         id: String,
+        #[cfg(target_os = "linux")]
+        #[serde(default)]
+        copy: bool,
     },
     ImagesRemove {
         id: String,
@@ -2894,6 +2897,11 @@ impl Workspace {
                     self.status = format!("Images · {}", self.media.images.status);
                 }
             }
+            #[cfg(target_os = "linux")]
+            (IMAGES, ImagesExport { id, copy: false }) => {
+                self.export_image(runtime, &id, false, operation.ok_or(provider_storage::DENIED)?)?;
+            }
+            #[cfg(not(target_os = "linux"))]
             (IMAGES, ImagesExport { id }) => {
                 let business = self.core.data_dir(&self.apps[&IMAGES].subject)?;
                 self.media.images.export(&self.core, &business, &id)?;

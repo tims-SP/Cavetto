@@ -94,6 +94,12 @@ impl Workspace {
     }
 
     pub(crate) fn refresh_home_actors(&mut self, runtime: &mut Runtime, visible: &[usize]) {
+        if !visible.contains(&IMAGES)
+            || !self.image_role_ready(IMAGES)
+            || !self.home_worker_current(runtime, IMAGES)
+        {
+            self.media.images.retire_copy_offer();
+        }
         if !self.home_files.enabled
             || !self.dashboard.provider_management()
             || self.signed_save.is_some()

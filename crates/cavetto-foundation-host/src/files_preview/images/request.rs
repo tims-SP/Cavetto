@@ -10,6 +10,7 @@ pub(in crate::files_preview) enum ImageIntent {
         reply: Option<(String, bool)>,
     },
     Locate(String),
+    Copy(String),
     Open(String),
     Close,
     Remove(Removal),
@@ -17,7 +18,7 @@ pub(in crate::files_preview) enum ImageIntent {
 
 impl ImageIntent {
     pub(in crate::files_preview) fn role(&self) -> usize {
-        if matches!(self, Self::Share { .. } | Self::Locate(_)) {
+        if matches!(self, Self::Share { .. } | Self::Locate(_) | Self::Copy(_)) {
             IMAGES
         } else {
             BOARD
@@ -57,6 +58,9 @@ impl ImageIntent {
                     },
                     format!("image-share-board-{operation}-{generation}-{selection}-{request}"),
                 )
+            }
+            Action::ImagesExport { id, copy: true } => {
+                (Self::Copy(id.clone()), "image-export-copy".into())
             }
             Action::ImagesOpenShared { id } => {
                 (Self::Locate(id.clone()), format!("image-open-board-{id}"))
@@ -114,6 +118,14 @@ impl Workspace {
     }
 
     pub(in crate::files_preview) fn image_epoch(&self, intent: &ImageIntent) -> Option<&str> {
+        // An export to Home does not read or require Board.
+        if let ImageIntent::Copy(id) = intent {
+            return if self.image_role_ready(IMAGES) && !self.storage_expired() {
+                self.media.images.copy_digest(id)
+            } else {
+                None
+            };
+        }
         if !self.image_controls_ready(intent.role()) {
             return None;
         }
@@ -140,6 +152,18 @@ impl Workspace {
         match intent {
             ImageIntent::Share { reply, .. } => self.apply_image_share(runtime, reply),
             ImageIntent::Locate(_) => self.locate_image(runtime),
+            ImageIntent::Copy(id) => {
+                self.retire_image_selection();
+                let result = self
+                    .provider_storage(IMAGES, ())
+                    .and_then(|lease| self.export_image(runtime, &id, true, lease));
+                if result.is_err() {
+                    self.media.images.retire_copy_offer();
+                    self.media.images.status =
+                        "Could not confirm this copy. Check Files before exporting again.".into();
+                    self.status = self.media.images.status.clone();
+                }
+            }
             other => self.apply_image_view(runtime, other),
         }
     }
