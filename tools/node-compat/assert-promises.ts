@@ -10,7 +10,7 @@ type Validation = string | RegExp | ((value: unknown) => boolean) | object | Err
 const fulfilled = Symbol("fulfilled");
 
 function isPromise(value: unknown): value is Promise<unknown> {
-  if (value instanceof Promise) return true;
+  if (types.isPromise(value)) return true;
   if (typeof value !== "object" || value === null) return false;
   return typeof Reflect.get(value, "then") === "function" &&
     typeof Reflect.get(value, "catch") === "function";
