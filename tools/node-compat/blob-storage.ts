@@ -58,7 +58,7 @@ export function installBlobClone(cloneHistogram: typeof import("./histogram.ts")
       if (value instanceof File) {
         return finish(new File([value],value.name,{type:value.type,lastModified:value.lastModified}) as T);
       }
-      return finish(value.slice(0,value.size,value.type) as T);
+      return finish(value.slice(0,undefined,value.type) as T);
     }
     if (value instanceof ArrayBuffer && buffers.size === 1 && buffers.has(value) && transfer) {
       return transfer.call(value) as T;

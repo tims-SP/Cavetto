@@ -136,15 +136,15 @@ export class Blob {
   async bytes() { return new Uint8Array(await this.#readArrayBuffer()); }
   arrayBuffer() { return this.#readArrayBuffer(); }
   async text() { return new TextDecoder().decode(await this.#readArrayBuffer()); }
-  slice(start=0, end=this.size, type = "") {
-    const size = this.size;
+  slice(start=0, end?: number, type = "") {
+    const size = storage.get(this)!.reduce((sum,item)=>sum+item.size,0);
     const normalize = (v:number) => {
       const value = +v || 0;
       const lower = Math.floor(value);
       const n = value - lower === 0.5 && lower % 2 === 0 ? lower : Math.round(value);
       return n < 0 ? Math.max(0,size+n) : Math.min(size,n);
     };
-    const first = normalize(start), last = normalize(end);
+    const first = normalize(start), last = end === undefined ? size : normalize(end);
     const segments: Segment[] = [];
     let position = 0;
     for (const part of storage.get(this)!) {
