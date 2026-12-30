@@ -93,7 +93,10 @@ export function createReport() {
       release:{...process.release},osName:os.type(),osRelease:os.release(),
       osVersion:os.version(),osMachine:os.machine(),cpus,host:os.hostname(),
       ...(config.excludeNetwork ? {} : {networkInterfaces:Object.entries(os.networkInterfaces())
-        .flatMap(([name,rows])=>(rows ?? []).map(row=>({name,...row})))}),
+        .flatMap(([name,rows])=>(rows ?? []).map(row=>({
+          name,internal:row.internal,mac:row.mac,address:row.address,netmask:row.netmask,
+          family:row.family,...(row.family==="IPv6" ? {scopeid:row.scopeid} : {}),
+        })))}),
     };
     const stats = process.resourceUsage();
     const {rss,heapTotal,heapUsed} = process.memoryUsage();
