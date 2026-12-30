@@ -56,6 +56,9 @@ interface BoardState {
   boardHistory?: readonly string[];
   boardSnapshot?: SharedSnapshot;
   boardItemError?: string;
+  boardItemEpoch?: string;
+  boardItemRemoval?: { kind: SharedSnapshot["kind"]; id: string; token: string };
+  boardItemRemovalStatus?: "removed" | "changed" | "failed";
   excerpt?: {id:string; offset:number; next:number; total:number; text:string};
 }
 
@@ -67,7 +70,8 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
   function writePending() {
     return hasPending("board_save_edit") || hasPending("remove") || hasPending("save_as") ||
       hasPending("review_shared_text_removal") || hasPending("confirm_shared_text_removal") ||
-      hasPending("cancel_shared_text_removal");
+      hasPending("cancel_shared_text_removal") || hasPending("review_board_item_removal") ||
+      hasPending("confirm_board_item_removal") || hasPending("cancel_board_item_removal");
   }
   function beforeBoardAction() {
     flush();
@@ -86,9 +90,11 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
   });
   // A normal provider refresh clones the same snapshots. Keep the rendered
   // text and its selection until the content, owner or ordered rows change.
-  const openSnapshot = createMemo<SharedSnapshot | undefined>(previous => {
-    const next = state().boardSnapshot;
-    return sameSnapshot(previous, next) ? previous : next;
+  type OpenItem = { value: SharedSnapshot; epoch: string | undefined };
+  const openSnapshot = createMemo<OpenItem | undefined>(previous => {
+    const {boardSnapshot:value, boardItemEpoch:epoch} = state();
+    if (!value) return;
+    return previous && previous.epoch === epoch && sameSnapshot(previous.value, value) ? previous : {value, epoch};
   });
   const sharedFiles = createMemo<readonly FilesTextSnapshot[]>(previous => {
     const snapshots = state().fileSnapshots;
@@ -108,7 +114,17 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
     return previous && files.some(row => row.snapshotId === previous.snapshotId && row.text === previous.text)
       ? previous : undefined;
   });
-  type RemovalTarget = { row: FilesTextSnapshot; epoch: string; ordinal: number };
+  type RemovalTarget = { row: FilesTextSnapshot | SharedSnapshot; epoch: string; ordinal: number };
+  const itemRemovalTarget = createMemo<RemovalTarget | undefined>(previous => {
+    const opened = openSnapshot();
+    if (!opened || typeof opened.epoch !== "string" || !opened.epoch) return;
+    const {value:row, epoch} = opened;
+    const ids = row.kind === "image-item" ? state().boardImages : state().boardHistory;
+    if (!ids || ids.filter(id => id === row.snapshotId).length !== 1) return;
+    const ordinal = ids.indexOf(row.snapshotId) + 1;
+    return previous?.row === row && previous.epoch === epoch && previous.ordinal === ordinal
+      ? previous : { row, epoch, ordinal };
+  });
   const removalTarget = createMemo<RemovalTarget | undefined>(previous => {
     const row = selectedSharedFile();
     const {fileSnapshotEpoch:epoch, fileSnapshots} = state();
@@ -123,47 +139,60 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
     return previous?.row === row && previous.epoch === epoch && previous.ordinal === ordinal
       ? previous : { row, epoch, ordinal };
   });
-  const removalStatus = () => {
-    switch (state().fileSnapshotRemovalStatus) {
-      case "removed": return "Shared text removed from Board. The original file is unchanged.";
-      case "changed": return "Shared texts changed. Check the copy on Board before trying again.";
+  const removalStatus = (item = false) => {
+    switch (item ? state().boardItemRemovalStatus : state().fileSnapshotRemovalStatus) {
+      case "removed": return item ? "Copy removed from Board. The source is unchanged." :
+        "Shared text removed from Board. The original file is unchanged.";
+      case "changed": return "Shared items changed. Check the copy on Board before trying again.";
       case "failed": return "Could not confirm removal. Check Board before trying again.";
     }
   };
   function RemovalActions(target: RemovalTarget) {
-    const id = target.row.snapshotId;
+    const {kind, snapshotId:id} = target.row;
+    const file = kind === "file-text";
+    const current = file ? removalTarget : itemRemovalTarget;
+    const button = file ? "board-file-remove" : "board-item-remove";
+    const subject = file ? "shared text" : kind === "image-item" ? "shared image" : "history item";
+    const ref = file ? { id } : { id, kind };
+    const actions = file
+      ? {review:"review_shared_text_removal", cancel:"cancel_shared_text_removal", confirm:"confirm_shared_text_removal"}
+      : {review:"review_board_item_removal", cancel:"cancel_board_item_removal", confirm:"confirm_board_item_removal"};
+    const permit = () => {
+      if (file) return state().fileSnapshotRemoval;
+      const pending = state().boardItemRemoval;
+      return pending?.kind === kind ? pending : undefined;
+    };
     // Opening a row again, even with identical text, starts a new review.
     // A token already visible before this click cannot authorize it.
     const [review, setReview] = createSignal<{ previous: string | undefined }>();
     function begin() {
-      if (!beforeBoardAction() || removalTarget() !== target || confirmation()) return;
-      setReview({ previous: state().fileSnapshotRemoval?.token });
-      request("review_shared_text_removal", { id, epoch: target.epoch });
+      if (!beforeBoardAction() || current() !== target || confirmation()) return;
+      setReview({ previous: permit()?.token });
+      request(actions.review, { ...ref, epoch: target.epoch });
     }
     function confirmation() {
-      const pending = state().fileSnapshotRemoval;
+      const pending = permit();
       const started = review();
       if (started && pending?.id === id && typeof pending.token === "string" &&
           pending.token && pending.token !== started.previous) return pending.token;
     }
-    function finish(action: "confirm_shared_text_removal" | "cancel_shared_text_removal", token: string) {
-      if (!beforeBoardAction() || removalTarget() !== target || confirmation() !== token) return;
+    function finish(action: "confirm" | "cancel", token: string) {
+      if (!beforeBoardAction() || current() !== target || confirmation() !== token) return;
       setReview(undefined);
-      request(action, { id, token });
+      request(actions[action], { ...ref, token });
     }
     return (
       <Show when={confirmation()} keyed fallback={
-        <Action id="board-file-remove" quiet onClick={begin}>Remove this copy…</Action>
+        <Action id={button} quiet onClick={begin}>Remove this copy…</Action>
       }>
         {token => <column gap={8} minWidth={0}>
           <label role="status" width="full">
-            {"Remove shared text " + target.ordinal + " from Board? The original file will stay in Files."}
+            {"Remove " + subject + " " + target.ordinal + " from Board? " +
+              (file ? "The original file will stay in Files." : "The source will stay unchanged.")}
           </label>
           <row gap={8} flexWrap={true}>
-            <Action id="board-file-remove-cancel"
-              onClick={() => finish("cancel_shared_text_removal", token)}>Cancel</Action>
-            <Action id="board-file-remove-confirm" danger
-              onClick={() => finish("confirm_shared_text_removal", token)}>Remove copy</Action>
+            <Action id={button + "-cancel"} onClick={() => finish("cancel", token)}>Cancel</Action>
+            <Action id={button + "-confirm"} danger onClick={() => finish("confirm", token)}>Remove copy</Action>
           </row>
         </column>}
       </Show>
@@ -466,8 +495,17 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
           </column>
         </Show>
       )}</For>
-      <Show when={openSnapshot()} keyed>{snapshot => (
-        <column gap={8} minWidth={0}>
+      <Show when={removalStatus(true)}>
+        <label id="board-item-remove-status" role="status">{removalStatus(true)}</label>
+      </Show>
+      <Show when={openSnapshot()} keyed>{opened => {
+        const snapshot = opened.value;
+        return <column gap={8} minWidth={0}>
+          <Action id="board-close-snapshot" quiet onClick={() => {
+            if (!beforeBoardAction()) return;
+            if (openSnapshot() === opened) request("board_close_snapshot");
+          }}>Close shared item</Action>
+          <Show when={itemRemovalTarget()} keyed>{target => RemovalActions(target)}</Show>
           {snapshot.kind === "image-item" ? (
             <image id="board-shared-image" src={snapshot.preview} alt="Shared image" width="full" height={240} fit="contain" />
           ) : (
@@ -478,12 +516,8 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
               </label>
             </>
           )}
-          <Action id="board-close-snapshot" quiet onClick={() => {
-            if (!beforeBoardAction()) return;
-            if (openSnapshot() === snapshot) request("board_close_snapshot");
-          }}>Close shared item</Action>
-        </column>
-      )}</Show>
+        </column>;
+      }}</Show>
       <Show when={!state().unavailable} fallback={
         <column gap={10} minWidth={0} background={theme().group} padding={16} radius={12}>
           <label id="board-unavailable" color={theme().bad}>
@@ -678,5 +712,5 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
 }, board_list_protocol: () => ({version:1}),
   board_file_text_protocol: () => ({version:1, openShared:true, document:true, remove:true}),
   board_file_text: boardFileText,
-  board_item_protocol: () => ({version:1}),
+  board_item_protocol: () => ({version:1, remove:true}),
 });

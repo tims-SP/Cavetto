@@ -86,7 +86,7 @@ async function checkShellRejection(status) {
       status, active:2, skin:"columns", section:"home", VALID_SKINS:new Set(["columns"]),
       NAMES:roles, vms:[{initial:{}, nodes:0}, {}, {nodes:0}], manifests:[{}],
       observe() {}, stopped:() => false, companionFor:() => null,
-      boardEditing:null, player:{stop() {}}, filesFrame:null, imagesVisible:() => false,
+      boardEditing:null, openBoardSnapshot:undefined, player:{stop() {}}, filesFrame:null, imagesVisible:() => false,
       imageSharing:null, providerPayload:() => null, liveFilesBoard:() => false,
       boardItemProjection:payload => payload, failedProviders:() => [], recent:[],
       shellFor:() => "shell", workspace:false, changes:[], revision:0,

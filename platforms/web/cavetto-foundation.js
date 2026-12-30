@@ -2104,7 +2104,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   let filesBoard, filesShare, filesShareReceipt, filesPolicy, filesPolicyStatus, boardSnapshotRows;
   let filesRequest = 0;
   let filesDownloadActor, filesDownload, filesDownloadOperation, filesDownloadStatus;
-  let boardRecipient, openBoardSnapshot, boardItemError, imageSharing;
+  let boardRecipient, openBoardSnapshot, boardItemError, boardItemRemovalStatus, imageSharing;
   let boardSharingChanged = false;
 
   function wakeBoardSharing() {
@@ -2178,17 +2178,76 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     });
   }
 
+  async function boardItemRemoval(owner, events, action, gesture) {
+    const first = events[0], recipient = liveBoardRecipient(), selected = openBoardSnapshot;
+    const review = action.action === "review_board_item_removal";
+    const cancel = action.action === "cancel_board_item_removal";
+    const button = review ? "board-item-remove" : cancel ? "board-item-remove-cancel" : "board-item-remove-confirm";
+    if (!recipient?.remove || owner !== 2 || events.length !== 1 || first.phase !== "target" ||
+        first.origin_node_id != null || first.event_type !== "click" || first.public_id !== button) {
+      throw Error("Choose the removal action directly in Board.");
+    }
+    if (selected?.recipient !== recipient || selected.value.kind !== action.kind ||
+        selected.value.snapshotId !== action.id || (review ? selected.epoch !== action.epoch :
+          !selected.token || selected.token !== action.token)) return;
+    boardItemRemovalStatus = undefined;
+    selected.token = undefined;
+    if (cancel) return;
+    if (document.visibilityState !== "visible" || !gesture?.()) {
+      boardItemRemovalStatus = "failed";
+      return;
+    }
+    if (review) {
+      selected.token = crypto.randomUUID();
+      return;
+    }
+    // Confirmation is independent of the sender. Only the selected Board
+    // copy is eligible, under the same foreground recipient and authority.
+    selected.removing = new AbortController();
+    const signal = AbortSignal.any([selected.removing.signal, vms[2].signal, AbortSignal.timeout(6500)]);
+    const live = () => !signal.aborted && liveBoardRecipient() === recipient && !stopped(2) &&
+      section === "home" && (active === 2 || companionFor(active) === 2) &&
+      document.visibilityState === "visible" && openBoardSnapshot === selected;
+    try {
+      const removed = await library.boardItems.remove(selected.pin, live, signal);
+      boardItemRemovalStatus = removed ? "removed" : "changed";
+    } catch {
+      boardItemRemovalStatus = "failed";
+    } finally {
+      if (openBoardSnapshot === selected) openBoardSnapshot = undefined;
+    }
+  }
+
   async function boardItemProjection(payload) {
-    if (!liveBoardRecipient()) return payload;
+    const recipient = liveBoardRecipient();
+    if (!recipient) return payload;
     const next = {...payload};
     for (const [kind, field] of [["image-item", "boardImages"], ["history-text", "boardHistory"]]) {
       try { next[field] = await library.boardItems.list(kind); }
       catch { next.boardItemError = "Could not list all shared items. Saved snapshots are unchanged."; }
     }
     next.boardItemError ||= boardItemError;
-    next.boardSnapshot = openBoardSnapshot;
+    const selected = openBoardSnapshot;
+    if (selected) {
+      const {kind, snapshotId:id} = selected.value;
+      const ids = kind === "image-item" ? next.boardImages : next.boardHistory;
+      if (selected.recipient !== recipient || !ids?.includes(id)) {
+        openBoardSnapshot = undefined;
+        boardItemRemovalStatus = "changed";
+      } else {
+        next.boardSnapshot = selected.value;
+        if (recipient.remove) {
+          next.boardItemEpoch = selected.epoch;
+          if (selected.token) next.boardItemRemoval = {kind, id, token:selected.token};
+        }
+      }
+    }
+    if (boardItemRemovalStatus) next.boardItemRemovalStatus = boardItemRemovalStatus;
     if (vms[2].fitsMailbox({message:stateMessage(next)})) return next;
+    openBoardSnapshot = undefined;
     delete next.boardSnapshot;
+    delete next.boardItemEpoch;
+    delete next.boardItemRemoval;
     next.boardItemError = "This shared item exceeds the display limit.";
     return vms[2].fitsMailbox({message:stateMessage(next)}) ? next : payload;
   }
@@ -3902,6 +3961,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const aux = stopped(companion) ? null : companion;
     const mounted = shellOnly ? [] : aux && aux !== active ? [active, aux] : [active];
     if (!mounted.includes(2) || boardFileFocus || !liveFilesBoard()) retireRemoval();
+    if (!mounted.includes(2) && openBoardSnapshot) openBoardSnapshot.token = undefined;
     if (boardEditing) {
       if (!mounted.includes(2)) boardEditing.retire();
       if (section !== "apps") boardEditing.cancel();
@@ -5126,6 +5186,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       else await setFilesSharePolicy(action.generation, gesture);
       return publish(skin, {filesPreviewOnly:true});
     }
+    if (action?.action === "review_board_item_removal" || action?.action === "confirm_board_item_removal" ||
+        action?.action === "cancel_board_item_removal") {
+      await boardItemRemoval(owner, events, action, gesture);
+      return publish();
+    }
     if (action?.action === "board_open_snapshot" || action?.action === "board_close_snapshot") {
       const first = events[0], recipient = liveBoardRecipient();
       const opening = action.action === "board_open_snapshot";
@@ -5135,20 +5200,25 @@ export async function foundation(boot, open, wake, validate, resources, localFil
           (opening && (!Object.hasOwn(BOARD_ITEM_TYPES, action.kind) || !boardSnapshotId(action.id)))) {
         throw Error("Choose a shared item directly in Board.");
       }
-      boardItemError = undefined;
+      boardItemError = boardItemRemovalStatus = undefined;
       openBoardSnapshot = undefined;
       if (opening) {
         try {
-          const snapshot = await library.boardItems.read(action.kind, action.id);
+          const pin = {kind:action.kind, id:action.id};
+          const snapshot = await library.boardItems.read(action.kind, action.id, file => Object.assign(pin, file));
           if (!snapshot) throw Error("Shared snapshot unavailable");
+          const bytes = await snapshot.arrayBuffer();
           const value = action.kind === "image-item"
             ? {kind:action.kind, snapshotId:action.id, bytes:snapshot.size,
-              preview:await previewUri(await renderImage(await snapshot.arrayBuffer(), {rotation:0, brightness:0}, "preview"))}
-            : readBoardHistorySnapshot(JSON.parse(await snapshot.text()));
+              preview:await previewUri(await renderImage(bytes, {rotation:0, brightness:0}, "preview"))}
+            : readBoardHistorySnapshot(JSON.parse(new TextDecoder("utf-8", {fatal:true}).decode(bytes)));
           if (action.kind === "history-text" && value?.snapshotId !== action.id) {
             throw Error("Invalid shared history item");
           }
-          if (liveBoardRecipient() === recipient) openBoardSnapshot = value;
+          if (recipient.remove) Object.assign(pin, {size:bytes.byteLength, sha256:await digest(bytes)});
+          if (liveBoardRecipient() === recipient) {
+            openBoardSnapshot = {recipient, value, pin, epoch:crypto.randomUUID()};
+          }
         } catch { boardItemError = "Could not open this shared item. Saved snapshots are unchanged."; }
       }
       return publish();
@@ -5362,7 +5432,16 @@ export async function foundation(boot, open, wake, validate, resources, localFil
           boardRecipient = Object.freeze({
             image:Object.freeze({instance:vms[2], generation}),
             history:Object.freeze({instanceId, generation}),
+            remove:protocol.remove === true && typeof library.boardItems.remove === "function",
           });
+          if (boardRecipient.remove) document.addEventListener("visibilitychange", () => {
+            if (document.visibilityState === "visible" || !openBoardSnapshot) return;
+            openBoardSnapshot.removing?.abort();
+            if (openBoardSnapshot.token) {
+              openBoardSnapshot.token = undefined;
+              wakeBoardSharing();
+            }
+          }, {signal:vms[2].signal});
         }
       } catch { /* Older Board releases continue with their existing protocols. */ }
       if (boardRecipient && typeof resources.confirmBoardItemShare === "function") {
