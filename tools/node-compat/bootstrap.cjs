@@ -66,9 +66,12 @@ path.matchesGlob=path.posix.matchesGlob;
 
 const {TextEncoderStream, TextDecoderStream} = require("./text-encoding.ts");
 // Use the same constructors as Blob.stream() and the Node stream adapters.
-const web = {...require("./web-streams.ts").streams, TextEncoderStream, TextDecoderStream};
+const codecs = require("./web-codec.ts");
+const web = {...require("./web-streams.ts").streams, TextEncoderStream, TextDecoderStream,
+  CompressionStream: codecs.CompressionStream, DecompressionStream: codecs.DecompressionStream};
 const binary = require("./binary.ts");
 Object.assign(globalThis, web, {Blob: binary.Blob, File: binary.File});
+web.ReadableStreamTee = codecs.ReadableStreamTee;
 Object.assign(buffer, binary, {atob: globalThis.atob, btoa: globalThis.btoa});
 const objectURLs = new Map();
 url.URL.createObjectURL = blob => {
@@ -152,9 +155,6 @@ if (!__CAVETTO_WEB__) {
   modules.console = globalThis.console = Object.assign(new Console(process.stdout,process.stderr),{Console});
   Object.assign(buffer,require("./transcode.ts"));
   require("./blob-storage.ts").installBlobClone(require("./histogram.ts").cloneHistogram);
-  const codecs = require("./web-codec.ts");
-  Object.assign(web,codecs);
-  Object.assign(globalThis,{CompressionStream:codecs.CompressionStream,DecompressionStream:codecs.DecompressionStream});
   const fs = require("./fs.cjs");
   const dns = require("./dns.cjs");
   const {os, extra,systemErrors} = require("./linux-constants.json");

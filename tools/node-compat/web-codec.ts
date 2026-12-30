@@ -1,38 +1,55 @@
-// Spec: docs/specs/node-compat.md. Native jobs own the codec and input limit.
-// The stream collects a single bounded member and emits its result on close.
+// Spec: docs/specs/node-compat.md
+import {Buffer} from "node:buffer";
 import {TransformStream, ReadableStream} from "web-streams-polyfill";
-import {taskAsync} from "./bridge.cjs";
+import {codecBytes, codecOutputLimit} from "./codec-options.ts";
+
+declare const __CAVETTO_WEB__: boolean;
+// Keep the native task bridge out of the Web Preview bootstrap.
+const provider: typeof import("./web-portable-codec.ts") | typeof import("./bridge.cjs") =
+  __CAVETTO_WEB__ ? require("./web-portable-codec.ts") : require("./bridge.cjs");
 
 const formats = new Map([
   ["gzip",["gzip","gunzip"]],["deflate",["deflate","inflate"]],
   ["deflate-raw",["deflateRaw","inflateRaw"]],["brotli",["brotliCompress","brotliDecompress"]],
 ]);
-const limit = 8*1024*1024;
+const limit = codecOutputLimit(undefined);
+
 function codec(format: string, decode: boolean) {
   const names = formats.get(format);
-  if (!names) throw Object.assign(new TypeError("Invalid compression format"),{code:"ERR_INVALID_ARG_VALUE"});
-  const task = decode ? "zlib.web."+names[1] : "zlib."+names[0];
+  if (!names || (__CAVETTO_WEB__ && format === "brotli")) {
+    throw Object.assign(new TypeError("Invalid compression format"), {code: "ERR_INVALID_ARG_VALUE"});
+  }
   let size = 0;
+  function input(value: unknown) {
+    if (value === null) throw Object.assign(new TypeError("Expected a BufferSource"), {code: "ERR_STREAM_NULL_VALUES"});
+    if (typeof value === "string" && Buffer.byteLength(value) > limit - size) {
+      throw Object.assign(new RangeError("Compression input limit"), {code: "EFBIG"});
+    }
+    const bytes = codecBytes(value);
+    if (!(bytes.buffer instanceof ArrayBuffer)) {
+      throw Object.assign(new TypeError("Expected a BufferSource"), {code: "ERR_INVALID_ARG_TYPE"});
+    }
+    size += bytes.length;
+    if (size > limit) throw Object.assign(new RangeError("Compression input limit"), {code: "EFBIG"});
+    return bytes;
+  }
+
+  if ("portableCodec" in provider) return provider.portableCodec(format, decode, limit, input);
+  // The native worker accepts a single bounded member at close.
+  const {taskAsync} = provider;
+  const task = decode ? "zlib.web."+names[1] : "zlib."+names[0];
   const chunks: Uint8Array[] = [];
   return new TransformStream<unknown,Uint8Array>({
     transform(value) {
-      let chunk: Uint8Array;
-      if (typeof value === "string") chunk = Buffer.from(value);
-      else if (value instanceof ArrayBuffer) chunk = new Uint8Array(value);
-      else if (ArrayBuffer.isView(value) && value.buffer instanceof ArrayBuffer)
-        chunk = new Uint8Array(value.buffer,value.byteOffset,value.byteLength);
-      else throw Object.assign(new TypeError("Expected a BufferSource"), {
-        code:value === null ? "ERR_STREAM_NULL_VALUES" : "ERR_INVALID_ARG_TYPE",
-      });
-      size += chunk.length;
-      if (size > limit) throw Object.assign(new RangeError("Compression input limit"),{code:"EFBIG"});
-      if (chunk.length) chunks.push(chunk.slice());
+      const chunk = input(value);
+      if (chunk.length) chunks.push(new Uint8Array(chunk));
     },
+    cancel() { chunks.length = 0; },
     async flush(controller) {
-      const input = Buffer.concat(chunks,size);
+      const data = Buffer.concat(chunks,size);
       chunks.length = 0;
       try {
-        const output: Uint8Array = await taskAsync(task,[-1,limit],input);
+        const output: Uint8Array = await taskAsync(task,[-1,limit],data);
         if (output.length) controller.enqueue(output);
       } catch (cause) {
         if (decode && (cause as NodeJS.ErrnoException).code === "Z_DATA_ERROR")
