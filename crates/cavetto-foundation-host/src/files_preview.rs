@@ -1,19 +1,20 @@
 //! Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md.
-//! Linux desktop mediation for the built-in Files and Board roles.
-use crate::{sha256_hex, Mounted, Runtime, Subject, Target, Workspace, BOARD, FILES};
+//! Linux desktop mediation for the built-in Files, Images and Board roles.
+use crate::{sha256_hex, Mounted, Runtime, Subject, Target, Workspace, BOARD, FILES, IMAGES};
 use cavetto_core::storage::{AppStorageLease, HomeText, HomeTextReview};
 use serde_json::{json, Value};
 use std::time::Instant;
 
 mod approval;
 mod board;
+mod images;
 mod projection;
 mod removal;
 mod request;
 mod store;
 
-pub use request::HomeTextRequest;
 use removal::{Removal, Removals};
+pub use request::HomeTextRequest;
 use request::Intent;
 use store::{Index, Policy};
 
@@ -24,6 +25,9 @@ pub(crate) struct HomeFiles {
     enabled: bool,
     sequence: u64,
     files: Option<Binding>,
+    images: Option<Binding>,
+    sender: images::Sender,
+    gallery: images::Gallery,
     board: Option<Binding>,
     frame: Option<Frame>,
     pending: Option<Review>,
@@ -41,6 +45,7 @@ struct Binding {
     worker: Subject,
     supported: bool,
     remove: bool,
+    image_copies: bool,
 }
 
 impl Binding {
@@ -129,6 +134,10 @@ impl Workspace {
             self.home_files.focus = None;
             self.home_files.removals = Removals::default();
         }
+        if !enabled {
+            self.retire_image_selection();
+            self.home_files.gallery = images::Gallery::default();
+        }
         self.home_files.enabled = enabled;
     }
 
@@ -142,6 +151,7 @@ impl Workspace {
         let binding = match role {
             BOARD => self.home_files.board.as_ref()?,
             FILES => self.home_files.files.as_ref()?,
+            IMAGES => self.home_files.images.as_ref()?,
             _ => return None,
         };
         (binding.supported && binding.current(self.apps.get(&role)?)).then_some(&binding.owner)

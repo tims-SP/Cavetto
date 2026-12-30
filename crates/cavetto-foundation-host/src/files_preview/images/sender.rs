@@ -1,0 +1,219 @@
+//! Selection and one-use consent stay with the live Images surface.
+use super::*;
+use crate::sha256_hex;
+use cavetto_core::{storage::AppStorageLease, Subject};
+use std::sync::Arc;
+
+#[derive(Default)]
+pub(in crate::files_preview) struct Sender {
+    generation: u64,
+    selection: Option<Selection>,
+}
+
+struct Selection {
+    id: String,
+    item: String,
+    preview: Arc<str>,
+    owner: Subject,
+    lease: AppStorageLease,
+    recipient: Recipient,
+    review: Option<Review>,
+    notice: Option<&'static str>,
+}
+
+impl Selection {
+    fn current(&self, workspace: &Workspace) -> bool {
+        workspace.image_controls_ready(IMAGES)
+            && workspace.home_actor(IMAGES) == Some(&self.owner)
+            && self.lease.permits(&self.owner)
+            && self.recipient.current(workspace)
+            && workspace
+                .media
+                .images
+                .selected_preview()
+                .is_some_and(|(id, preview)| id == self.item && Arc::ptr_eq(preview, &self.preview))
+    }
+
+    fn snapshot_id(&self, request: &str) -> String {
+        let digest =
+            sha256_hex(format!("image-preview/{}/{request}", self.owner.generation()).as_bytes());
+        format!(
+            "{}-{}-{}-{}-{}",
+            &digest[..8],
+            &digest[8..12],
+            &digest[12..16],
+            &digest[16..20],
+            &digest[20..32]
+        )
+    }
+}
+
+impl Workspace {
+    pub(crate) fn retire_image_selection(&mut self) {
+        self.home_files.sender.selection = None;
+    }
+
+    pub(crate) fn select_image(
+        &mut self,
+        id: Option<&str>,
+        generation: Option<u64>,
+    ) -> Result<(), String> {
+        if let Some(next) = generation {
+            if self.home_actor(IMAGES).is_none()
+                || next <= self.home_files.sender.generation
+                || next >= 1 << 53
+            {
+                return Err(DENIED.into());
+            }
+            self.home_files.sender.generation = next;
+        } else if id.is_none() {
+            return Err(DENIED.into());
+        }
+        let business = self.core.data_dir(&self.apps[&IMAGES].subject)?;
+        if let Some(id) = id {
+            self.media.images.select(&business, id)
+        } else {
+            self.media.images.clear_selection(&business)
+        }
+    }
+
+    fn bind_image_selection(&mut self) -> Option<Selection> {
+        let (item, preview) = self.media.images.selected_preview()?;
+        let selected = Selection {
+            id: self.home_files.next_id().ok()?,
+            item: item.to_owned(),
+            preview: preview.clone(),
+            owner: self.home_actor(IMAGES)?.clone(),
+            lease: self.provider_storage(IMAGES, ()).ok()?,
+            recipient: self.image_recipient().ok()?,
+            review: None,
+            notice: None,
+        };
+        selected.current(self).then_some(selected)
+    }
+
+    pub(crate) fn image_sharing_payload(&mut self, payload: &mut Value) {
+        if self.home_actor(IMAGES).is_none() || payload["storageDenied"] == true {
+            self.retire_image_selection();
+            return;
+        }
+        // Keep the selection counter synchronized when Board is unavailable.
+        // An empty object grants no delivery action.
+        payload["imageSharing"] = json!({});
+        if !self.image_controls_ready(IMAGES) {
+            self.retire_image_selection();
+            return;
+        }
+        if !self
+            .home_files
+            .sender
+            .selection
+            .as_ref()
+            .is_some_and(|s| s.current(self))
+        {
+            self.home_files.sender.selection = self.bind_image_selection();
+        }
+        let sender = &mut self.home_files.sender;
+        let Some(selected) = &mut sender.selection else {
+            return;
+        };
+        if selected.review.as_ref().is_some_and(|r| !r.current()) {
+            selected.review = None;
+            selected.notice = Some("changed");
+        }
+        let mut sharing = json!({"selection":{
+            "id":selected.item,"selectionId":selected.id,"selectionGeneration":sender.generation,
+        }});
+        if let Some(review) = &selected.review {
+            sharing["selection"]["requestId"] = json!(review.token);
+            sharing["approval"] = json!(review.token);
+        }
+        if let Some(notice) = selected.notice {
+            sharing["notice"] = json!(notice);
+        }
+        payload["imageSharing"] = sharing;
+    }
+
+    pub(super) fn sender_epoch(
+        &self,
+        selection: &str,
+        generation: u64,
+        request: Option<&str>,
+    ) -> Option<&str> {
+        let sender = &self.home_files.sender;
+        let shown = sender.selection.as_ref()?;
+        (shown.id == selection
+            && sender.generation == generation
+            && shown.current(self)
+            && shown.review.as_ref().is_none_or(Review::current)
+            && request == shown.review.as_ref().map(|r| r.token.as_str()))
+        .then_some(&shown.id)
+    }
+
+    pub(super) fn apply_image_share(
+        &mut self,
+        runtime: &mut Runtime,
+        reply: Option<(String, bool)>,
+    ) {
+        let Some(mut selected) = self.home_files.sender.selection.take() else {
+            return;
+        };
+        if !selected.current(self)
+            || !self.home_worker_current(runtime, BOARD)
+            || !self.home_role_current(BOARD)
+        {
+            return;
+        }
+        // Take the review before any receiver operation. A failed read-back
+        // cannot be retried with the previous consent.
+        selected.notice = match (reply, selected.review.take()) {
+            (None, None) => {
+                let Ok(token) = self.home_files.next_id() else {
+                    return;
+                };
+                selected.review = Some(Review::new(token));
+                None
+            }
+            (Some((token, confirm)), Some(review)) if token == review.token && review.current() => {
+                Some(if confirm {
+                    self.deliver_image(runtime, &selected, &review)
+                        .unwrap_or("unconfirmed")
+                } else {
+                    "cancelled"
+                })
+            }
+            _ => Some("changed"),
+        };
+        self.home_files.sender.selection = Some(selected);
+    }
+
+    fn deliver_image(
+        &self,
+        runtime: &mut Runtime,
+        selected: &Selection,
+        review: &Review,
+    ) -> Result<&'static str, String> {
+        let id = selected.snapshot_id(&review.token);
+        let png = cavetto_host_images::inline_png_bytes(&selected.preview)?;
+        let root = self.core.data_dir(&selected.recipient.board)?;
+        let image = Index::image(&root, &id, true).map_err(|_| DENIED)?;
+        let ids = image.image_ids().map_err(|_| DENIED)?;
+        if image.bytes().is_some() || !review.current() || !selected.current(self) {
+            return Err(DENIED.into());
+        }
+        if self.image_index(runtime, &selected.recipient, &ids, Some(("append", &id)))? == "full" {
+            return Ok("full");
+        }
+        image
+            .commit(png, || {
+                review.current()
+                    && selected.current(self)
+                    && self.home_worker_current(runtime, IMAGES)
+                    && self.home_worker_current(runtime, BOARD)
+                    && self.home_role_current(IMAGES)
+                    && self.home_role_current(BOARD)
+            })
+            .map_err(|_| DENIED)?;
+        Ok("sent")
+    }
+}

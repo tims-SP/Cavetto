@@ -63,6 +63,7 @@ impl Workspace {
         }
         match intent {
             Intent::Remove(action) => self.apply_removal(runtime, action),
+            Intent::Image(action) => self.apply_image_intent(runtime, action),
             Intent::Close => self.home_files.clear_selection(),
             Intent::Preview(id) => {
                 self.home_files.clear_selection();

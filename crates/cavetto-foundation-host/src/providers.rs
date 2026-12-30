@@ -517,6 +517,24 @@ impl ImagesState {
         image.inline().map(Arc::from)
     }
 
+    #[cfg(target_os = "linux")]
+    pub(super) fn clear_selection(&mut self, business: &Path) -> Result<(), String> {
+        let mut next = self.clone();
+        next.selected = None;
+        next.preview = None;
+        next.status.clear();
+        self.commit(business, next)
+    }
+
+    // The page already owns the edited pixels. Never reopen the original or
+    // use a cache file as the content of a share approval.
+    #[cfg(target_os = "linux")]
+    pub(super) fn selected_preview(&self) -> Option<(&str, &Arc<str>)> {
+        let id = self.selected.as_deref()?;
+        self.find(id).ok()?;
+        Some((id, self.preview.as_ref()?))
+    }
+
     fn restore_preview(&mut self, business: &Path) {
         self.preview = None;
         let Some(id) = self.selected.as_deref() else {

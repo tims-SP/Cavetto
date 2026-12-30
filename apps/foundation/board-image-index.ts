@@ -21,7 +21,7 @@ export function boardImageIndex(message: unknown) {
     const id = fields.append;
     if (!validId(id) || ids.includes(id)) return invalid;
     if (ids.length === LIMIT) return { status: "full" };
-    return { status: "received", ids: [...ids, id] };
+    return { status: "received", ids: [...ids, id].sort() };
   }
   const id = fields.remove;
   if (!Object.hasOwn(fields, "remove") || !validId(id) || !ids.includes(id)) return invalid;

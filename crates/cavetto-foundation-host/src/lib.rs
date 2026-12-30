@@ -443,9 +443,52 @@ enum Action {
     ImagesImport {
         path: String,
     },
+    #[cfg(not(target_os = "linux"))]
     ImagesSelect {
         id: String,
     },
+    #[cfg(target_os = "linux")]
+    ImagesSelect {
+        #[serde(deserialize_with = "Option::<String>::deserialize")]
+        id: Option<String>,
+        #[serde(rename = "selectionGeneration")]
+        generation: Option<u64>,
+    },
+    #[cfg(target_os = "linux")]
+    ImagesShareItem {
+        #[serde(rename = "selectionId")]
+        selection: String,
+        #[serde(rename = "selectionGeneration")]
+        generation: u64,
+    },
+    #[cfg(target_os = "linux")]
+    ImagesConfirmShare {
+        #[serde(rename = "selectionId")]
+        selection: String,
+        #[serde(rename = "selectionGeneration")]
+        generation: u64,
+        #[serde(rename = "requestId")]
+        request: String,
+    },
+    #[cfg(target_os = "linux")]
+    ImagesCancelShare {
+        #[serde(rename = "selectionId")]
+        selection: String,
+        #[serde(rename = "selectionGeneration")]
+        generation: u64,
+        #[serde(rename = "requestId")]
+        request: String,
+    },
+    #[cfg(target_os = "linux")]
+    BoardOpenSnapshot { kind: String, id: String },
+    #[cfg(target_os = "linux")]
+    BoardCloseSnapshot {},
+    #[cfg(target_os = "linux")]
+    ReviewBoardItemRemoval { kind: String, id: String, epoch: String },
+    #[cfg(target_os = "linux")]
+    ConfirmBoardItemRemoval { kind: String, id: String, token: String },
+    #[cfg(target_os = "linux")]
+    CancelBoardItemRemoval { kind: String, id: String, token: String },
     ImagesEdit {
         id: String,
         edit: String,
@@ -1829,6 +1872,9 @@ impl Workspace {
                 #[cfg(target_os = "linux")]
                 if idx == BOARD {
                     self.home_board_payload(runtime, &mut payload);
+                    self.board_images_payload(runtime, &mut payload);
+                } else if idx == IMAGES {
+                    self.image_sharing_payload(&mut payload);
                 }
                 if matches!(idx, IMAGES | BOOKS | VIDEO) {
                     self.library.suggest(&mut payload);
@@ -2420,6 +2466,12 @@ impl Workspace {
         };
         let operation = self.storage_for_action(owner, &action)?;
         let add_tag_only = matches!(&action, ImagesAddTag { .. });
+        #[cfg(target_os = "linux")]
+        if owner == IMAGES {
+            // A change of selection, an edit or a new import invalidates
+            // even an approval for an identical preview.
+            self.retire_image_selection();
+        }
         match (owner, action) {
             (SHELL, DismissProviderAccess {}) if self.apps_visible() => {
                 self.status = "Access unchanged.".into();
@@ -2792,6 +2844,12 @@ impl Workspace {
                 self.media.images.import(&business, &cache, &root, &path)?;
                 self.status = format!("Images · {}", self.media.images.status);
             }
+            #[cfg(target_os = "linux")]
+            (IMAGES, ImagesSelect { id, generation }) => {
+                self.select_image(id.as_deref(), generation)?;
+                self.status = format!("Images · {}", self.media.images.status);
+            }
+            #[cfg(not(target_os = "linux"))]
             (IMAGES, ImagesSelect { id }) => {
                 let business = self.core.data_dir(&self.apps[&IMAGES].subject)?;
                 self.media.images.select(&business, &id)?;

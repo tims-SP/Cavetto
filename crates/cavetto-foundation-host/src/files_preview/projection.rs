@@ -10,6 +10,13 @@ impl Workspace {
         };
         match role {
             FILES => crate::remote::current_files_role(self, app.subject.version()),
+            IMAGES => bundled_manifest(APPS[IMAGES]).is_ok_and(|manifest| {
+                self.core.matches_active_package(
+                    &app.subject,
+                    &manifest,
+                    b"images:images:foundation",
+                ) == Ok(true)
+            }),
             BOARD => bundled_manifest(APPS[BOARD]).is_ok_and(|manifest| {
                 self.core.matches_active_package(
                     &app.subject,
@@ -24,6 +31,7 @@ impl Workspace {
     pub(super) fn home_worker_current(&self, runtime: &Runtime, role: usize) -> bool {
         let binding = match role {
             FILES => &self.home_files.files,
+            IMAGES => &self.home_files.images,
             BOARD => &self.home_files.board,
             _ => return false,
         };
@@ -52,6 +60,8 @@ impl Workspace {
         }
         let (message, expected) = if role == FILES {
             ("files_home_protocol", json!({"version":1}))
+        } else if role == IMAGES {
+            ("images_share_protocol", json!({"version":1,"review":true}))
         } else {
             (
                 "board_file_text_protocol",
@@ -62,12 +72,24 @@ impl Workspace {
         let remove = role == BOARD
             && reply == json!({"version":1,"openShared":true,"document":true,"remove":true});
         let supported = reply == expected || remove;
+        let image_copies = role == BOARD
+            && supported
+            && runtime
+                .message(app.target, &json!({"type":"board_item_protocol"}))
+                .is_ok_and(|value| value == json!({"version":1,"remove":true}))
+            && runtime
+                .message(
+                    app.target,
+                    &json!({"type":"board_image_index","value":{"ids":[]}}),
+                )
+                .is_ok_and(|value| value == json!({"status":"ready","ids":[]}));
         Some(Binding {
             target: app.target,
             owner: app.subject.clone(),
             worker,
             supported,
             remove,
+            image_copies,
         })
     }
 
@@ -75,19 +97,33 @@ impl Workspace {
         if !self.home_files.enabled
             || !self.dashboard.provider_management()
             || self.signed_save.is_some()
-            || (!visible.contains(&FILES) && !visible.contains(&BOARD))
+            || (!visible.contains(&FILES)
+                && !visible.contains(&BOARD)
+                && !visible.contains(&IMAGES))
         {
             self.home_files.leave();
             self.home_files.focus = None;
             self.home_files.removals = Removals::default();
+            self.retire_image_selection();
+            self.home_files.gallery = images::Gallery::default();
             return;
         }
-        if !self.home_worker_current(runtime, FILES) {
+        if !visible.contains(&IMAGES) {
+            self.retire_image_selection();
+        } else if !self.home_worker_current(runtime, IMAGES) {
+            self.home_files.sender = images::Sender::default();
+            self.home_files.images = self.bind_home_actor(runtime, IMAGES);
+        }
+        if !self.home_worker_current(runtime, FILES)
+            && (visible.contains(&FILES) || visible.contains(&BOARD))
+        {
             self.home_files.leave();
             self.home_files.focus = None;
             self.home_files.files = self.bind_home_actor(runtime, FILES);
         }
         if !self.home_worker_current(runtime, BOARD) {
+            self.retire_image_selection();
+            self.home_files.gallery = images::Gallery::default();
             self.home_files.removals = Removals::default();
             if self.home_files.board.take().is_some() {
                 self.home_files.leave();
@@ -99,6 +135,7 @@ impl Workspace {
             self.home_files.leave();
         }
         if !visible.contains(&BOARD) {
+            self.home_files.gallery = images::Gallery::default();
             self.home_files.removals = Removals::default();
             self.home_files.focus = None;
         }

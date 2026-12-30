@@ -1,4 +1,4 @@
-use super::{Removal, Workspace, BOARD, DENIED, FILES};
+use super::{images::ImageIntent, Removal, Workspace, BOARD, DENIED, FILES};
 use crate::{Action, HostEvent, Subject};
 use cavetto_scene_mutation::contract::EventPhase;
 use serde_json::Value;
@@ -13,20 +13,22 @@ pub(super) enum Intent {
     Confirm(String),
     Dismiss(String),
     Remove(Removal),
+    Image(ImageIntent),
 }
 
 impl Intent {
     pub(super) fn role(&self) -> usize {
-        if matches!(self, Self::Remove(_)) {
-            BOARD
-        } else {
-            FILES
+        match self {
+            Self::Remove(_) => BOARD,
+            Self::Image(image) => image.role(),
+            _ => FILES,
         }
     }
 
     fn epoch<'a>(&self, workspace: &'a Workspace) -> Option<&'a str> {
         match self {
             Self::Remove(removal) => workspace.removal_epoch(removal),
+            Self::Image(image) => workspace.image_epoch(image),
             _ if workspace.home_ready() => Some(&workspace.home_files.frame.as_ref()?.epoch),
             _ => None,
         }
@@ -103,7 +105,10 @@ impl Workspace {
                 }),
                 "board-file-remove-cancel".into(),
             ),
-            _ => return Ok(None),
+            _ => match ImageIntent::from_action(action) {
+                Some((intent, control)) => (Intent::Image(intent), control),
+                None => return Ok(None),
+            },
         };
         let node = self.scene.node(event.target_node_id).ok_or(DENIED)?;
         if owner != intent.role()

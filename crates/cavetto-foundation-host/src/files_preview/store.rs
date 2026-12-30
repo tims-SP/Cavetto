@@ -2,6 +2,7 @@
 //! Host-private indexes. When both are required, hold the policy first and
 //! the receiver second. Never block the desktop waiting for another writer.
 use crate::storage::{self, PrivateSnapshot};
+mod images;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
@@ -38,7 +39,7 @@ impl Index {
         Self::open(root, SNAPSHOTS, SNAPSHOT_LIMIT, writable)
     }
 
-    fn open(root: &Path, name: &str, limit: u64, writable: bool) -> io::Result<Self> {
+    fn lock(root: &Path, writable: bool) -> io::Result<File> {
         if !root.symlink_metadata()?.is_dir() {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
@@ -48,6 +49,12 @@ impl Index {
         } else {
             directory.try_lock_shared()?;
         }
+        Self::verify_directory(root, &directory)?;
+        Ok(directory)
+    }
+
+    fn open(root: &Path, name: &str, limit: u64, writable: bool) -> io::Result<Self> {
+        let directory = Self::lock(root, writable)?;
         let path = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd())).join(name);
         let mut index = Self {
             root: root.to_owned(),
@@ -64,8 +71,12 @@ impl Index {
     }
 
     fn check_directory(&self) -> io::Result<()> {
-        let current = self.root.symlink_metadata()?;
-        let pinned = self.directory.metadata()?;
+        Self::verify_directory(&self.root, &self.directory)
+    }
+
+    fn verify_directory(root: &Path, directory: &File) -> io::Result<()> {
+        let current = root.symlink_metadata()?;
+        let pinned = directory.metadata()?;
         if !current.is_dir() || current.dev() != pinned.dev() || current.ino() != pinned.ino() {
             return Err(io::ErrorKind::PermissionDenied.into());
         }

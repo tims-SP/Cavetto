@@ -1,0 +1,121 @@
+//! Map application intents to the exact controls in the authenticated scene.
+use super::*;
+use crate::Action;
+
+#[derive(Clone, Eq, PartialEq)]
+pub(in crate::files_preview) enum ImageIntent {
+    Share {
+        selection: String,
+        generation: u64,
+        reply: Option<(String, bool)>,
+    },
+    Open(String),
+    Close,
+    Remove(Removal),
+}
+
+impl ImageIntent {
+    pub(in crate::files_preview) fn role(&self) -> usize {
+        if matches!(self, Self::Share { .. }) {
+            IMAGES
+        } else {
+            BOARD
+        }
+    }
+
+    pub(in crate::files_preview) fn from_action(action: &Action) -> Option<(Self, String)> {
+        let (intent, control) = match action {
+            Action::ImagesShareItem {
+                selection,
+                generation,
+            } => (
+                Self::Share {
+                    selection: selection.clone(),
+                    generation: *generation,
+                    reply: None,
+                },
+                format!("image-share-board-{generation}-{selection}"),
+            ),
+            Action::ImagesConfirmShare {
+                selection,
+                generation,
+                request,
+            }
+            | Action::ImagesCancelShare {
+                selection,
+                generation,
+                request,
+            } => {
+                let confirm = matches!(action, Action::ImagesConfirmShare { .. });
+                let operation = if confirm { "confirm" } else { "cancel" };
+                (
+                    Self::Share {
+                        selection: selection.clone(),
+                        generation: *generation,
+                        reply: Some((request.clone(), confirm)),
+                    },
+                    format!("image-share-board-{operation}-{generation}-{selection}-{request}"),
+                )
+            }
+            Action::BoardOpenSnapshot { kind, id } if kind == "image-item" => (
+                Self::Open(id.clone()),
+                format!("board-snapshot-image-item-{id}"),
+            ),
+            Action::BoardCloseSnapshot {} => (Self::Close, "board-close-snapshot".into()),
+            Action::ReviewBoardItemRemoval { kind, id, epoch } if kind == "image-item" => (
+                Self::Remove(Removal::Review {
+                    id: id.clone(),
+                    epoch: epoch.clone(),
+                }),
+                "board-item-remove".into(),
+            ),
+            Action::ConfirmBoardItemRemoval { kind, id, token } if kind == "image-item" => (
+                Self::Remove(Removal::Confirm {
+                    id: id.clone(),
+                    token: token.clone(),
+                }),
+                "board-item-remove-confirm".into(),
+            ),
+            Action::CancelBoardItemRemoval { kind, id, token } if kind == "image-item" => (
+                Self::Remove(Removal::Cancel {
+                    id: id.clone(),
+                    token: token.clone(),
+                }),
+                "board-item-remove-cancel".into(),
+            ),
+            _ => return None,
+        };
+        Some((intent, control))
+    }
+}
+
+impl Workspace {
+    pub(in crate::files_preview) fn image_epoch(&self, intent: &ImageIntent) -> Option<&str> {
+        if !self.image_controls_ready(intent.role()) {
+            return None;
+        }
+        match intent {
+            ImageIntent::Share {
+                selection,
+                generation,
+                reply,
+            } => self.sender_epoch(
+                selection,
+                *generation,
+                reply.as_ref().map(|(token, _)| token.as_str()),
+            ),
+            _ => self.gallery_epoch(intent),
+        }
+    }
+
+    pub(in crate::files_preview) fn apply_image_intent(
+        &mut self,
+        runtime: &mut Runtime,
+        intent: ImageIntent,
+    ) {
+        match intent {
+            ImageIntent::Share { reply, .. } => self.apply_image_share(runtime, reply),
+            other => self.apply_image_view(runtime, other),
+        }
+    }
+}
