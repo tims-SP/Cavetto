@@ -40,6 +40,7 @@ pub(crate) struct InputState {
     generation: u64,
     scene: Scene,
     fields: BTreeMap<u64, fields::Field>,
+    pub(super) editor_ancestors: std::collections::BTreeSet<u64>,
     slider_preview: BTreeMap<u64, f64>,
     drags: drag::Captures,
     drawer_preview: BTreeMap<u64, overlay::DrawerPreview>,

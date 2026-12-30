@@ -308,13 +308,35 @@ pub(super) fn editor(
     let Some(frame) = frame else {
         // Preserve the live field's path when starting/cancelling a mask.
         // In the absence of a mask it sizes itself directly in the parent.
-        return rune::col()
-            .key(key)
-            .contents()
-            .child(rune::col().contents().child(field));
+        return resting_window(key, field);
     };
     let clip = motion_clip(Some(ClipPlacement::Editor), rect);
     native_window(frame, field, key, editor_size(layout), clip)
+}
+
+fn resting_window(key: String, content: El) -> El {
+    rune::col()
+        .key(key)
+        .contents()
+        .child(rune::col().contents().child(content))
+}
+
+// A clip_path layer cannot stop Rune from starting native editing under a
+// transparent part of an ancestor. Clip the whole real subtree in its own
+// local space, before scrolling or descendant transforms move the editor.
+pub(super) fn editor_ancestor(
+    frame: Option<El>,
+    content: El,
+    key: String,
+    rect: Option<[f32; 4]>,
+) -> El {
+    let Some(frame) = frame else {
+        return resting_window(key, content);
+    };
+    let Some(clip) = motion_clip(Some(ClipPlacement::Element), rect) else {
+        return frame.key(key).child(rune::col().contents().child(content));
+    };
+    native_window(frame, content, key, None, Some(clip))
 }
 
 // Portal placement and any fit-to-screen constraints belong to the outer
@@ -336,10 +358,7 @@ impl PanelClip {
     // An unmasked menu keeps its original fit and intrinsic content sizing.
     // Keep the two ancestor slots so an active keyboard menu stays mounted.
     pub(crate) fn resting_menu(panel: El, generation: u64, id: u64) -> El {
-        rune::col()
-            .key(viewport_key(generation, id))
-            .contents()
-            .child(rune::col().contents().child(panel))
+        resting_window(viewport_key(generation, id), panel)
     }
 
     pub(super) fn new(

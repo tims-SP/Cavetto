@@ -159,9 +159,49 @@ enum RenderMode {
     Measure,
 }
 
-// A panel is a row or column whose own padding, wrap and gap contribute to
-// its intrinsic size. Reuse its children's real layout inputs, without any
-// delivery, focus, portal, virtual-row or media bindings.
+fn container(kind: NodeCategory, layout: &LayoutProps) -> El {
+    if matches!(kind, NodeCategory::Checkbox | NodeCategory::Switch) {
+        return row().gap(8.).items_center().center();
+    }
+    let el = if row_layout(kind, layout) {
+        row()
+    } else {
+        col()
+    };
+    if kind == NodeCategory::Button {
+        el.center()
+    } else {
+        el
+    }
+}
+
+// The editor subtree remains the first, absolutely positioned child. Only
+// its siblings participate in sizing, with no events, keys or extra portals.
+fn measure_children(
+    mut body: El,
+    view: &RuneView,
+    node: &SceneNode,
+    font: Type,
+    depth: usize,
+    kind: NodeCategory,
+) -> El {
+    if kind == NodeCategory::VirtualList {
+        // Its viewport never derives a height from the resident slice.
+        return body;
+    }
+    if matches!(kind, NodeCategory::Checkbox | NodeCategory::Switch) {
+        body = body.child(input::toggle(node).inert().opacity(0.));
+    }
+    for &id in &node.children {
+        if let Some(child) = element(view, id, font, depth + 1, RenderMode::Measure) {
+            body = body.child(child.inert().opacity(0.));
+        }
+    }
+    body
+}
+
+// Scroll panels contribute one body to their outer frame, including the
+// original padding, wrap and gap. Never mount a second virtual row source.
 fn measure_panel(
     view: &RuneView,
     node: &SceneNode,
@@ -169,20 +209,23 @@ fn measure_panel(
     depth: usize,
     layout: &LayoutProps,
 ) -> El {
-    let mut body = if row_layout(NodeCategory::OverlayScope, layout) {
-        row()
-    } else {
-        col()
-    };
-    for &id in &node.children {
-        if let Some(child) = element(view, id, font, depth + 1, RenderMode::Measure) {
-            body = body.child(child);
-        }
-    }
+    let kind = NodeCategory::from_node(&node.kind, &node.name);
+    let body = measure_children(container(kind, layout), view, node, font, depth, kind);
     layout_children(body, layout)
         .scroll(ScrollSpec::default())
         .inert()
         .opacity(0.)
+}
+
+fn viewport_content(el: El, kind: NodeCategory, layout: &LayoutProps) -> El {
+    let el = el.grow(1.).shrink().min_w(0.).min_h(0.);
+    if kind != NodeCategory::VirtualList && !matches!(layout.height, Some(LengthValue::Px(_))) {
+        // A percentage basis fills a definite frame and resolves to content
+        // when the frame height depends on the children.
+        el.flex_basis_frac(0.)
+    } else {
+        el
+    }
 }
 
 fn element(
@@ -256,7 +299,6 @@ fn element(
         visual.transform_2d = None;
     }
     let font = inherited.inherit(&visual);
-    let is_row = row_layout(category, &layout);
     let text = || {
         node.attrs
             .get("text")
@@ -320,19 +362,14 @@ fn element(
                 .into_owned(),
         ),
         (_, run) => {
-            let mut container = if matches!(category, NodeCategory::Checkbox | NodeCategory::Switch)
-            {
-                row().gap(8.).items_center().child(input::toggle(node))
-            } else if is_row {
-                row()
-            } else {
-                col()
-            };
+            let mut container = container(category, &layout);
+            if matches!(category, NodeCategory::Checkbox | NodeCategory::Switch) {
+                container = container.child(input::toggle(node));
+            }
             if matches!(
                 category,
                 NodeCategory::Button | NodeCategory::Checkbox | NodeCategory::Switch
             ) {
-                container = container.center();
                 if node.children.is_empty() {
                     if let Some(value) = node.label_text().or_else(text) {
                         container = container.child(rendered_text(value.into_owned()));
@@ -391,11 +428,19 @@ fn element(
     let needs_measure =
         placement == Some(ClipPlacement::IntrinsicEditor) && visual.clip_rect.is_some();
     let viewport = placement == Some(ClipPlacement::Viewport);
+    let editor_ancestor = observing
+        && matches!(
+            placement,
+            Some(ClipPlacement::Element | ClipPlacement::Viewport)
+        )
+        && view.inputs.editor_ancestors.contains(&id);
+    let native_box = editor_ancestor && !viewport && visual.clip_rect.is_some();
     let intrinsic_panel = placement == Some(ClipPlacement::IntrinsicPanel);
     let resting_menu = visual.clip_rect.is_none()
         && category == NodeCategory::OverlayScope
         && overlay.as_ref().is_some_and(PanelClip::anchored_menu);
     let needs_frame = viewport
+        || native_box
         || intrinsic_panel
         || matches!(
             placement,
@@ -405,36 +450,34 @@ fn element(
     let frame = if needs_frame && !resting_menu {
         // Keep the clip outside the original keyed element. Its scroll,
         // input and focus owners must survive starting and cancelling a mask.
-        let mut frame = col().items_stretch().min_w(0.);
-        if !needs_measure || category != NodeCategory::Input {
-            // A measured single line retains its automatic height floor.
-            frame = frame.min_h(0.);
-        }
-        if category == NodeCategory::VirtualList {
-            frame = super::virtual_list::viewport(frame);
-        } else if !viewport && !intrinsic_panel {
-            // Rune floors even a zero flex basis at the padding sum. An
-            // absolute child pins to the padding box, so the window still
-            // starts at (0, 0) and text receives its inset only once.
-            frame = layout_padding(frame, &layout);
-        }
+        let mut frame = if native_box {
+            // Measure in the same parent direction, with the same automatic
+            // minimums, wrapping, padding and gaps as the in-flow element.
+            layout_children(container(category, &layout), &layout)
+        } else {
+            let mut frame = col().items_stretch().min_w(0.);
+            if !needs_measure || category != NodeCategory::Input {
+                // A measured single line retains its automatic height floor.
+                frame = frame.min_h(0.);
+            }
+            if category == NodeCategory::VirtualList {
+                frame = super::virtual_list::viewport(frame);
+            } else if !viewport && !intrinsic_panel {
+                // An absolute child pins to the padding box. Text still
+                // receives its inset only once.
+                frame = layout_padding(frame, &layout);
+            }
+            frame
+        };
         frame = place_node(frame);
-        if observing && viewport {
+        if observing && viewport && !editor_ancestor {
             frame = frame.key(rounded_clip::viewport_key(view.generation, id));
         }
         if let Some(transform) = visual.transform_2d.take() {
             frame = subtree_transform(view, frame, transform);
         }
         if viewport {
-            el = el.grow(1.).shrink().min_w(0.).min_h(0.);
-            if category != NodeCategory::VirtualList
-                && !matches!(layout.height, Some(LengthValue::Px(_)))
-            {
-                // grow() sets a zero-point basis. A 0% basis still fills a
-                // definite frame, but resolves to content while its height
-                // is unknown, before the frame applies min/max constraints.
-                el = el.flex_basis_frac(0.);
-            }
+            el = viewport_content(el, category, &layout);
         }
         Some(frame)
     } else {
@@ -537,6 +580,19 @@ fn element(
             editor = editor.child(measure);
         }
         return Some(editor);
+    }
+    if editor_ancestor {
+        let key = rounded_clip::viewport_key(view.generation, id);
+        let mut owner = rounded_clip::editor_ancestor(frame, el, key, visual.clip_rect);
+        if visual.clip_rect.is_some() {
+            if viewport {
+                let measure = measure_panel(view, node, font, depth, &layout);
+                owner = owner.child(viewport_content(measure, category, &layout));
+            } else {
+                owner = measure_children(owner, view, node, font, depth, category);
+            }
+        }
+        return Some(owner);
     }
     if let Some(frame) = frame {
         el = frame.child(el);

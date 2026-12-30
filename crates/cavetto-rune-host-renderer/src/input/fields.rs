@@ -3,7 +3,7 @@
 //! An old callback must never address a newly mounted field with the same ID.
 
 use super::{flag, InputState, RuneView};
-use cavetto_scene_mutation::{Scene, SceneNode};
+use cavetto_scene_mutation::{contract::NodeCategory, Scene, SceneNode};
 use rune::{text_input, Color, El, TextEdit, TextStyle};
 use serde_json::Value;
 
@@ -99,11 +99,36 @@ impl InputState {
             field.reconcile(node, old);
             true
         });
+        // Native text input receives pointer presses before command handlers.
+        // Keep its clipping ancestors stable across animation frames. A sparse
+        // list can acquire an editor on any newly loaded page of rows.
+        self.editor_ancestors.clear();
         for node in scene.nodes().values() {
-            if node.is_text_field() {
+            let mut parent = if node.is_text_field() {
                 self.fields
                     .entry(node.id)
                     .or_insert_with(|| Field::mount(node, next_binding()));
+                node.parent
+            } else if super::category(node) == NodeCategory::VirtualList {
+                Some(node.id)
+            } else {
+                continue;
+            };
+            while let Some(outer) = parent.and_then(|id| scene.node(id)) {
+                if super::is_portal(scene, outer)
+                    || matches!(
+                        super::category(outer),
+                        NodeCategory::Image
+                            | NodeCategory::CustomPaint
+                            | NodeCategory::Input
+                            | NodeCategory::Textarea
+                            | NodeCategory::Comment
+                    )
+                    || !self.editor_ancestors.insert(outer.id)
+                {
+                    break;
+                }
+                parent = outer.parent;
             }
         }
     }
