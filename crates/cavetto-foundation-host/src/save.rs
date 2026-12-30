@@ -5,7 +5,7 @@ pub(super) mod admission;
 
 use super::{
     sha256_hex,
-    storage::{self, Folder, Receipt, ARTICLE_LIMIT},
+    storage::{self, Folder, LockedFile, Receipt, ARTICLE_LIMIT},
     Operation, Workspace, BOARD, FILES,
 };
 use cavetto_core::{
@@ -196,7 +196,7 @@ struct LibraryWriter {
     state_dir: PathBuf,
     record: LastSave,
     admission: Option<mpsc::Receiver<Binding>>,
-    lease: Option<File>,
+    lease: Option<LockedFile>,
     authorized: Box<dyn Fn() -> bool + Send>,
 }
 
@@ -219,7 +219,7 @@ impl LibraryWriter {
         Ok(true)
     }
 
-    fn acquire(&self, cancelled: &dyn Fn() -> bool) -> io::Result<Option<File>> {
+    fn acquire(&self, cancelled: &dyn Fn() -> bool) -> io::Result<Option<LockedFile>> {
         let lock = self.home.join(".save.lock");
         match lock.symlink_metadata() {
             Ok(meta) if meta.is_file() => {}
@@ -236,11 +236,15 @@ impl LibraryWriter {
         Self::wait_for_lock(lease, cancelled)
     }
 
-    fn wait_for_lock(lease: File, cancelled: &dyn Fn() -> bool) -> io::Result<Option<File>> {
+    fn wait_for_lock(lease: File, cancelled: &dyn Fn() -> bool) -> io::Result<Option<LockedFile>> {
         let deadline = Instant::now() + LOCK_TIMEOUT;
         while !cancelled() {
             match lease.try_lock() {
-                Ok(()) => return Ok(Some(lease)),
+                Ok(()) => {
+                    #[cfg(target_os = "linux")]
+                    let lease = LockedFile::acquired(lease);
+                    return Ok(Some(lease));
+                }
                 Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
                     thread::sleep(LOCK_RETRY);
                 }

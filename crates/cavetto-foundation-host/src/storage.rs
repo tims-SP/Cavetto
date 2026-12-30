@@ -14,6 +14,49 @@ pub(super) use snapshot::{
     lock_private_directory, private_revision, verify_private_directory, PrivateRevision,
 };
 
+// A concurrent fork can retain the open file description until exec. Release
+// the lock when the host operation ends even if this is not the last handle.
+#[cfg(target_os = "linux")]
+pub(super) struct LockedFile {
+    file: File,
+    held: bool,
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) type LockedFile = File;
+
+#[cfg(target_os = "linux")]
+impl LockedFile {
+    // Take ownership only after a shared or exclusive lock succeeded.
+    pub(super) fn acquired(file: File) -> Self {
+        Self { file, held: true }
+    }
+
+    pub(super) fn file(&self) -> &File {
+        &self.file
+    }
+
+    // A displayed index keeps the original descriptor pinned between gestures.
+    pub(super) fn release(&mut self) -> io::Result<()> {
+        while self.held {
+            match self.file.unlock() {
+                Ok(()) => self.held = false,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for LockedFile {
+    fn drop(&mut self) {
+        // File::drop still closes the descriptor if explicit unlock fails.
+        let _ = self.release();
+    }
+}
+
 #[derive(Clone)]
 pub struct Article {
     pub id: String,

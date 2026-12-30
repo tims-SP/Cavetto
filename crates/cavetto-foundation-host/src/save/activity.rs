@@ -37,11 +37,11 @@ struct Selection {
 // The directory inode stays stable across atomic index replacements.
 // Acquisition is nonblocking and leaves no lock file in private data.
 #[cfg(target_os = "linux")]
-fn lock_selection(index: &Path) -> Result<std::fs::File, String> {
+fn lock_selection(index: &Path) -> Result<storage::LockedFile, String> {
     let directory =
         std::fs::File::open(index.parent().ok_or(UNAVAILABLE)?).map_err(|_| UNAVAILABLE)?;
     directory.try_lock().map_err(|_| UNAVAILABLE)?;
-    Ok(directory)
+    Ok(storage::LockedFile::acquired(directory))
 }
 
 fn save(
@@ -295,7 +295,7 @@ impl Workspace {
             .map_err(|_| UNAVAILABLE.into())
     }
 
-    fn activity_checkpoint(&mut self) -> Result<(PathBuf, Option<std::fs::File>), String> {
+    fn activity_checkpoint(&mut self) -> Result<(PathBuf, Option<storage::LockedFile>), String> {
         let checkpoint = self.activity_index().and_then(|path| {
             #[cfg(target_os = "linux")]
             let guard = Some(lock_selection(&path)?);
