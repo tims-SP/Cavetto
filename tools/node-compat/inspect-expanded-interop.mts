@@ -89,6 +89,11 @@ function run(){
   const via = new Set();
   Object.defineProperty([...ancestor][0], inspect.custom, {value(){return via;}});
   Object.defineProperty(via, inspect.custom, {value(){return ancestor;}});
+  const owner = new Map();
+  owner.set("child", {[inspect.custom](){return owner;}});
+  const nested = {[inspect.custom](depth, options){return depth + ":" + options.depth;}};
+  const symbolCycle = {};
+  symbolCycle[Symbol("back")] = symbolCycle;
   result.collections = [
     inspect(map), inspect(set), inspect(loop), inspect(getter),
     inspect(map,{maxArrayLength:1}), inspect(set,{maxArrayLength:0}),
@@ -100,6 +105,11 @@ function run(){
     inspect(new Set([labelled]),{depth:0,customInspect:false}),
     inspect(parent),
     inspect(ancestor),
+    inspect(owner, {depth:null}),
+    inspect(new Set([nested]), {depth:3}),
+    inspect({[inspect.custom](){return redirect;}}),
+    process.getBuiltinModule("util").format("%s", {map, set}),
+    process.getBuiltinModule("util").formatWithOptions({customInspect:false},"%s",symbolCycle),
     inspect(new Set([redirect]),{depth:0}),
     inspect(new Map([[1,styled]]),{colors:true,depth:null}),
     inspect(redirect,{stylize:(text,kind)=>kind+"<"+text+">"}),

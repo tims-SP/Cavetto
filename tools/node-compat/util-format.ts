@@ -376,31 +376,19 @@ function hookOptions(options: InspectOptions) {
   };
 }
 
+interface InspectContext {
+  options: InspectOptions;
+  format?: (collection: Collection, depth: number | null) => string;
+}
+
 function displayCollection(value: Collection, options: InspectOptions) {
   const active = new Set<Collection>();
   const references = new Map<Collection, number>();
   const max = options.maxArrayLength === null ? Infinity : Math.max(0, options.maxArrayLength ?? 100);
   const special = (text: string) => options.colors ? "\x1b[36m" + text + "\x1b[39m" : text;
 
-  function format(collection: Collection, depth: number | null, replacements?: Set<Collection>): string {
-    // Replacement hooks run at the same depth, even beyond the depth limit.
-    // Bound a chain of redirects separately from cycles in the rendered tree.
-    if (options.customInspect !== false && !replacements?.has(collection) && (replacements?.size ?? 0) < 64) {
-      const hook = Reflect.get(collection, custom);
-      if (typeof hook === "function" && hook !== inspectValue &&
-          Object.getOwnPropertyDescriptor(collection, "constructor")?.value?.prototype !== collection) {
-        const result: unknown = Reflect.apply(hook, collection, [depth, hookOptions(options), inspectValue]);
-        if (typeof result === "string") return result;
-        if (result !== collection) {
-          if (result instanceof Map || result instanceof Set) {
-            replacements ??= new Set();
-            replacements.add(collection);
-            return format(result, depth, replacements);
-          }
-          return display(result, {...options, depth, customInspect:false});
-        }
-      }
-    }
+  const context = {options, format};
+  function format(collection: Collection, depth: number | null): string {
     if (active.has(collection)) {
       const id = references.get(collection) ?? references.size + 1;
       references.set(collection, id);
@@ -414,8 +402,7 @@ function displayCollection(value: Collection, options: InspectOptions) {
     if ((depth !== null && depth < 0 && size > 0) || active.size >= 64) return special("[" + kind + "]");
     const childDepth = depth === null ? null : depth - 1;
     const nested = {...options, depth: childDepth};
-    const render = (item: unknown) => item instanceof Map || item instanceof Set
-      ? format(item, childDepth) : display(item, nested);
+    const render = (item: unknown) => display(item, nested, context);
 
     active.add(collection);
     const entries: string[] = [];
@@ -455,20 +442,31 @@ function displayCollection(value: Collection, options: InspectOptions) {
   return format(value, options.depth === undefined ? 2 : options.depth);
 }
 
-export function display(value:unknown, options:InspectOptions):string {
-  if (value instanceof Map || value instanceof Set) return displayCollection(value, options);
-  if(value && (typeof value==="object" || typeof value==="function") && options.customInspect!==false) {
+export function display(value:unknown, options:InspectOptions, context?:InspectContext, replacements?:Set<object>):string {
+  const depth = options.depth === undefined ? 2 : options.depth;
+  // Run every replacement at the same depth and retain the active collection
+  // path, including when an ordinary object's hook returns its containing Set.
+  if(value && (typeof value==="object" || typeof value==="function") && options.customInspect!==false &&
+     !replacements?.has(value) && (replacements?.size ?? 0)<64) {
     const hook=Reflect.get(value,custom);
     if (Buffer.isBuffer(value) && typeof hook !== "function") {
       const typed = displayTypedArray(value,{...options,compact:false,customInspect:false});
       if (typed !== undefined) return typed;
     }
-    if(typeof hook==="function" && hook!==inspectValue) {
-      const user = hookOptions(options);
-      const result:unknown=Reflect.apply(hook,value,[user.depth,user,inspectValue]);
+    if(typeof hook==="function" && hook!==inspectValue &&
+       Object.getOwnPropertyDescriptor(value,"constructor")?.value?.prototype!==value) {
+      const user = hookOptions(context?.options ?? options);
+      const result:unknown=Reflect.apply(hook,value,[depth,user,inspectValue]);
       if(typeof result==="string") return result;
-      if(result!==value) return display(result,{...options,customInspect:false});
+      if(result!==value) {
+        replacements ??= new Set();
+        replacements.add(value);
+        return display(result,options,context,replacements);
+      }
     }
+  }
+  if (value instanceof Map || value instanceof Set) {
+    return context?.format ? context.format(value,depth) : displayCollection(value,options);
   }
   const buffer = displayBuffer(value,options);
   if (buffer !== undefined) return buffer;
@@ -590,6 +588,19 @@ function shallow(value:object,options:InspectOptions):string {
     if(gap>0) fields.push("<"+gap+" empty item"+(gap>1?"s":"")+">");
   };
   const opts={...options,depth:0,colors:false};
+  let circular=false;
+  function member(item:unknown) {
+    if (item===value) {
+      circular=true;
+      return "[Circular *1]";
+    }
+    if (item instanceof Map || item instanceof Set) return display(item,{...opts,depth:-1},{options:opts});
+    if (item && typeof item==="object" &&
+        (objectKeys(item).length || Object.getOwnPropertySymbols(item).some(key=>Object.getOwnPropertyDescriptor(item,key)?.enumerable))) {
+      return Array.isArray(item) ? "[Array]" : "[Object]";
+    }
+    return display(item,opts);
+  }
   let trailing=false;
   for(const key of Reflect.ownKeys(value)){
     const d=Object.getOwnPropertyDescriptor(value,key);
@@ -603,15 +614,14 @@ function shallow(value:object,options:InspectOptions):string {
       label=(typeof key==="symbol" ? String(key) : /^[a-zA-Z_$][\w$]*$/.test(key)?key:display(key,opts))+": ";
     }
     const item:unknown=d.value;
-    const text=d.get ? (d.set?"[Getter/Setter]":"[Getter]") : d.set ? "[Setter]" :
-      item && typeof item==="object" && objectKeys(item).length ?
-      (Array.isArray(item) ? "[Array]" : "[Object]") : display(item,opts);
+    const text=d.get ? (d.set?"[Getter/Setter]":"[Getter]") : d.set ? "[Setter]" : member(item);
     fields.push(label+text);
   }
   if(array && !trailing) skip(value.length);
-  if(!array && fields.join(", ").length+prefix.length+4>(options.breakLength??80))
-    return prefix+"{\n  "+fields.join(",\n  ")+"\n}";
-  return prefix+(array?"[":"{")+(fields.length?" "+fields.join(", ")+" ":"")+(array?"]":"}");
+  const start=(circular?"<ref *1> ":"")+prefix;
+  if(!array && fields.join(", ").length+start.length+4>(options.breakLength??80))
+    return start+"{\n  "+fields.join(",\n  ")+"\n}";
+  return start+(array?"[":"{")+(fields.length?" "+fields.join(", ")+" ":"")+(array?"]":"}");
 }
 
 function ownsToString(value: object) {
@@ -631,7 +641,7 @@ function stringValue(value:unknown, options:InspectOptions) {
   // Node treats an own converter as explicit even if it reuses a built-in.
   if (typeof convert==="function" && ownsToString(value)) return String(value);
   if (value instanceof Map || value instanceof Set) {
-    return displayCollection(value, {...options, depth:0, colors:false, compact:3});
+    return display(value, {...options, depth:0, colors:false, compact:3});
   }
   if (Object.prototype.toString.call(value)==="[object Object]" || Array.isArray(value)) return shallow(value,options);
   return display(value,{...options,depth:0,colors:false,compact:3});
