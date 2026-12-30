@@ -330,26 +330,27 @@ export class StatementSync {
         } else {
           row = this.#execute("next", state.cursor) as Encoded[] | null;
         }
+        if (row !== null) {
+          return Object.assign(Object.create(null) as object, {done:false as const, value:this.#row(names, row)});
+        }
       } catch (error) {
         done = true;
+        nested = undefined;
         if (this.#cursor === state) {
           // A failure may have preceded dispatch. Native return is idempotent.
-          try { this.#releaseCursor(); } catch { /* keep the step error */ }
+          try { this.#releaseCursor(); } catch { /* keep the original error */ }
           this.#cursors.unregister(state);
           this.#cursor = undefined;
           state.cursor = undefined;
         }
         throw error;
       }
-      if (row === null) {
-        done = true;
-        nested = undefined;
-        this.#cursors.unregister(state);
-        if (this.#cursor === state) this.#cursor = undefined;
-        state.cursor = undefined;
-        return drained();
-      }
-      return Object.assign(Object.create(null) as object, {done:false as const, value:this.#row(names, row)});
+      done = true;
+      nested = undefined;
+      this.#cursors.unregister(state);
+      if (this.#cursor === state) this.#cursor = undefined;
+      state.cursor = undefined;
+      return drained();
     };
     const iterator = {next, return:end, [Symbol.iterator]() {return this;}};
     Object.setPrototypeOf(iterator, Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]())));
