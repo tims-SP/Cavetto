@@ -1531,6 +1531,7 @@ impl MotionDomain {
         let now_us = self.clock.now_us;
         let frame_idx = self.clock.frame_index;
         let reduce_motion = self.reduce_motion;
+        let mut decay_positions = Vec::new();
 
         let track_ids: Vec<String> = self.tracks.keys().cloned().collect();
         for tid in track_ids {
@@ -1625,23 +1626,24 @@ impl MotionDomain {
                     config,
                     initial_velocity,
                 } => {
-                    let mut next_pos = Vec::with_capacity(track.start_scalars.len());
-                    let mut next_vel = Vec::with_capacity(track.start_scalars.len());
+                    decay_positions.clear();
+                    decay_positions.reserve(track.start_scalars.len());
+                    track.current_velocity.clear();
+                    track.current_velocity.reserve(track.start_scalars.len());
                     let mut all_settled = true;
                     for (idx, &p0) in track.start_scalars.iter().enumerate() {
                         let v0 = initial_velocity.get(idx).copied().unwrap_or(0.0);
                         let (pos, vel, settled) =
                             step_inertial_decay(*config, p0, v0, active_elapsed_ms as f32);
-                        next_pos.push(pos);
-                        next_vel.push(vel);
+                        decay_positions.push(pos);
+                        track.current_velocity.push(vel);
                         if !settled {
                             all_settled = false;
                         }
                     }
-                    if let Ok(val) = track.effective_from.from_scalars(&next_pos) {
+                    if let Ok(val) = track.effective_from.from_scalars(&decay_positions) {
                         track.current_value = val;
                     }
-                    track.current_velocity = next_vel;
                     completed_pass = all_settled;
                 }
                 DriverKind::GestureDriven { .. } | DriverKind::ExternalValue => {}
@@ -1736,10 +1738,23 @@ impl MotionDomain {
             let dt_s = ((now_us.saturating_sub(sess.started_at_us)) as f32 / 1_000_000.0).max(0.0);
             let s0 = [src.rect.x, src.rect.y, src.rect.width, src.rect.height];
             let s1 = [dst.rect.x, dst.rect.y, dst.rect.width, dst.rect.height];
-            let (pos, vel, settled) = if reduce_motion.enabled {
-                (s1.to_vec(), vec![0.0; 4], true)
+            let mut pos = s1;
+            let mut vel = [0.0; 4];
+            let settled = if reduce_motion.enabled {
+                true
             } else {
-                step_vector_spring(phys, &s0, &sess.initial_velocity, &s1, dt_s, 0.25)
+                crate::solver::step_vector_spring_into(
+                    phys,
+                    &s0,
+                    &sess.initial_velocity,
+                    &s1,
+                    dt_s,
+                    0.25,
+                    |i, res| {
+                        pos[i] = res.position;
+                        vel[i] = res.velocity;
+                    },
+                )
             };
             let rect = RectValue {
                 x: pos[0],
@@ -1747,7 +1762,7 @@ impl MotionDomain {
                 width: pos[2].max(0.0),
                 height: pos[3].max(0.0),
             };
-            sess.velocity = [vel[0], vel[1], vel[2], vel[3]];
+            sess.velocity = vel;
             // Size-only changes move edges too. Project the entire bounds
             // vector so overshoot and reversal have the correct sign.
             let delta = (0..4).map(|i| (s1[i] - s0[i]).powi(2)).sum::<f32>();
@@ -1774,7 +1789,7 @@ impl MotionDomain {
                     channel: Some(MotionPropertyChannel::Rect),
                     state: None,
                     value: Some(MotionValue::Rect(rect)),
-                    velocity: vel,
+                    velocity: vel.to_vec(),
                     interruption_policy: None,
                     capability: sess.proxy.as_ref().map(|p| p.capability.clone()),
                     message: Some(format!("shared session '{}' completed", sess.shared_id)),
