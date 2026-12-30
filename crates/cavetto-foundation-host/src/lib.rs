@@ -318,6 +318,12 @@ enum Action {
     #[cfg(target_os = "linux")]
     OpenSharedText { id: String },
     #[cfg(target_os = "linux")]
+    ReviewSharedTextRemoval { id: String, epoch: String },
+    #[cfg(target_os = "linux")]
+    ConfirmSharedTextRemoval { id: String, token: String },
+    #[cfg(target_os = "linux")]
+    CancelSharedTextRemoval { id: String, token: String },
+    #[cfg(target_os = "linux")]
     HomeConfirm { id: String },
     #[cfg(target_os = "linux")]
     HomeDismiss { id: String },

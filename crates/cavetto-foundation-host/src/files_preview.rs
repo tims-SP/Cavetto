@@ -8,10 +8,12 @@ use std::time::Instant;
 mod approval;
 mod board;
 mod projection;
+mod removal;
 mod request;
 mod store;
 
 pub use request::HomeTextRequest;
+use removal::{Removal, Removals};
 use request::Intent;
 use store::{Index, Policy};
 
@@ -30,6 +32,7 @@ pub(crate) struct HomeFiles {
     notice: Option<String>,
     receipt: Option<Value>,
     focus: Option<Selection>,
+    removals: Removals,
 }
 
 struct Binding {
@@ -124,6 +127,7 @@ impl Workspace {
         if !enabled {
             self.home_files.leave();
             self.home_files.focus = None;
+            self.home_files.removals = Removals::default();
         }
         self.home_files.enabled = enabled;
     }

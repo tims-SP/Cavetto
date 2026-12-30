@@ -3,7 +3,7 @@
 use super::*;
 use std::time::Duration;
 
-const REVIEW_TIME: Duration = Duration::from_secs(65);
+pub(super) const REVIEW_TIME: Duration = Duration::from_secs(65);
 
 impl Frame {
     fn name(&self, id: &str) -> Option<&str> {
@@ -27,9 +27,10 @@ impl Workspace {
         runtime: &mut Runtime,
         request: HomeTextRequest,
     ) -> Result<(), String> {
+        let role = request.intent.role();
         if !request.current(self)
-            || !self.home_worker_current(runtime, FILES)
-            || !self.home_role_current(FILES)
+            || !self.home_worker_current(runtime, role)
+            || !self.home_role_current(role)
         {
             return Err(DENIED.into());
         }
@@ -45,7 +46,7 @@ impl Workspace {
     }
 
     fn handle_home_text(&mut self, runtime: &mut Runtime, intent: Intent) -> Result<(), String> {
-        let owner = self.home_actor(FILES).ok_or(DENIED)?.clone();
+        let owner = self.home_actor(intent.role()).ok_or(DENIED)?.clone();
         let needs_board = matches!(
             intent,
             Intent::Share(_) | Intent::Open(_) | Intent::Policy(_)
@@ -61,6 +62,7 @@ impl Workspace {
             return Err(DENIED.into());
         }
         match intent {
+            Intent::Remove(action) => self.apply_removal(runtime, action),
             Intent::Close => self.home_files.clear_selection(),
             Intent::Preview(id) => {
                 self.home_files.clear_selection();

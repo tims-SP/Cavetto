@@ -1,4 +1,4 @@
-use super::{Workspace, DENIED, FILES};
+use super::{Removal, Workspace, BOARD, DENIED, FILES};
 use crate::{Action, HostEvent, Subject};
 use cavetto_scene_mutation::contract::EventPhase;
 use serde_json::Value;
@@ -12,6 +12,25 @@ pub(super) enum Intent {
     Policy(u64),
     Confirm(String),
     Dismiss(String),
+    Remove(Removal),
+}
+
+impl Intent {
+    pub(super) fn role(&self) -> usize {
+        if matches!(self, Self::Remove(_)) {
+            BOARD
+        } else {
+            FILES
+        }
+    }
+
+    fn epoch<'a>(&self, workspace: &'a Workspace) -> Option<&'a str> {
+        match self {
+            Self::Remove(removal) => workspace.removal_epoch(removal),
+            _ if workspace.home_ready() => Some(&workspace.home_files.frame.as_ref()?.epoch),
+            _ => None,
+        }
+    }
 }
 
 /// One action on a specific published frame. It cannot be constructed by JS.
@@ -34,13 +53,8 @@ impl std::fmt::Debug for HomeTextRequest {
 impl HomeTextRequest {
     pub(super) fn current(&self, workspace: &Workspace) -> bool {
         self.revision == workspace.scene.revision()
-            && workspace.home_ready()
-            && workspace.home_actor(FILES) == Some(&self.owner)
-            && workspace
-                .home_files
-                .frame
-                .as_ref()
-                .is_some_and(|frame| frame.epoch == self.epoch)
+            && workspace.home_actor(self.intent.role()) == Some(&self.owner)
+            && self.intent.epoch(workspace) == Some(self.epoch.as_str())
     }
 }
 
@@ -68,11 +82,31 @@ impl Workspace {
             ),
             Action::HomeConfirm { id } => (Intent::Confirm(id.clone()), "file-home-confirm".into()),
             Action::HomeDismiss { id } => (Intent::Dismiss(id.clone()), "file-home-dismiss".into()),
+            Action::ReviewSharedTextRemoval { id, epoch } => (
+                Intent::Remove(Removal::Review {
+                    id: id.clone(),
+                    epoch: epoch.clone(),
+                }),
+                "board-file-remove".into(),
+            ),
+            Action::ConfirmSharedTextRemoval { id, token } => (
+                Intent::Remove(Removal::Confirm {
+                    id: id.clone(),
+                    token: token.clone(),
+                }),
+                "board-file-remove-confirm".into(),
+            ),
+            Action::CancelSharedTextRemoval { id, token } => (
+                Intent::Remove(Removal::Cancel {
+                    id: id.clone(),
+                    token: token.clone(),
+                }),
+                "board-file-remove-cancel".into(),
+            ),
             _ => return Ok(None),
         };
         let node = self.scene.node(event.target_node_id).ok_or(DENIED)?;
-        if owner != FILES
-            || !self.home_ready()
+        if owner != intent.role()
             || event.event_type != "click"
             || event.phase != EventPhase::Target
             || event.origin_node_id.is_some()
@@ -87,9 +121,9 @@ impl Workspace {
             return Err(DENIED.into());
         }
         Ok(Some(HomeTextRequest {
+            owner: self.home_actor(owner).ok_or(DENIED)?.clone(),
+            epoch: intent.epoch(self).ok_or(DENIED)?.to_owned(),
             intent,
-            owner: self.home_actor(FILES).ok_or(DENIED)?.clone(),
-            epoch: self.home_files.frame.as_ref().ok_or(DENIED)?.epoch.clone(),
             revision: self.scene.revision().checked_add(1).ok_or(DENIED)?,
         }))
     }

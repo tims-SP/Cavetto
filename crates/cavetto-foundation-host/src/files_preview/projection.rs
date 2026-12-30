@@ -79,6 +79,7 @@ impl Workspace {
         {
             self.home_files.leave();
             self.home_files.focus = None;
+            self.home_files.removals = Removals::default();
             return;
         }
         if !self.home_worker_current(runtime, FILES) {
@@ -87,6 +88,7 @@ impl Workspace {
             self.home_files.files = self.bind_home_actor(runtime, FILES);
         }
         if !self.home_worker_current(runtime, BOARD) {
+            self.home_files.removals = Removals::default();
             if self.home_files.board.take().is_some() {
                 self.home_files.leave();
                 self.home_files.focus = None;
@@ -97,6 +99,7 @@ impl Workspace {
             self.home_files.leave();
         }
         if !visible.contains(&BOARD) {
+            self.home_files.removals = Removals::default();
             self.home_files.focus = None;
         }
     }
@@ -226,13 +229,18 @@ impl Workspace {
 
     pub(crate) fn home_board_payload(&mut self, runtime: &mut Runtime, payload: &mut Value) {
         let focus = self.home_files.focus.take();
+        if focus.is_some() {
+            self.home_files.removals = Removals::default();
+        }
         if self.home_actor(BOARD).is_none()
             || payload["storageDenied"] == true
             || payload["unavailable"] == true
         {
+            self.home_files.removals = Removals::default();
             return;
         }
         let Ok(rows) = self.read_home_snapshots(runtime) else {
+            self.home_files.removals = Removals::default();
             payload["fileSnapshotError"] = json!("Could not read shared texts. Reopen Board.");
             return;
         };
@@ -260,23 +268,30 @@ impl Workspace {
                 }
             }
         }
-        if rows.as_array().is_some_and(|r| !r.is_empty()) {
-            payload["fileSnapshots"] = rows;
-        }
+        self.home_files.removals.project(payload);
+        payload["fileSnapshots"] = rows;
     }
 
-    fn read_home_snapshots(&self, runtime: &mut Runtime) -> Result<Value, String> {
-        let owner = self.home_actor(BOARD).ok_or(DENIED)?;
-        let storage = self.provider_storage(BOARD, ())?;
-        let root = self.core.data_dir(owner)?;
+    fn read_home_snapshots(&mut self, runtime: &mut Runtime) -> Result<Value, String> {
+        let board = self.home_actor(BOARD).ok_or(DENIED)?.clone();
+        let recipient = Recipient {
+            board,
+            lease: self.provider_storage(BOARD, ())?,
+        };
+        let root = self.core.data_dir(&recipient.board)?;
         let index = Index::snapshots(&root, false).map_err(|_| DENIED)?;
-        if index.bytes().is_none() {
-            return Ok(json!([]));
-        }
-        board::rows(runtime, self.apps[&BOARD].target, &index, |runtime| {
-            self.home_worker_current(runtime, BOARD)
-                && self.home_actor(BOARD) == Some(owner)
-                && storage.permits(owner)
-        })
+        let rows = if index.bytes().is_none() {
+            json!([])
+        } else {
+            board::rows(runtime, self.apps[&BOARD].target, &index, |runtime| {
+                self.home_worker_current(runtime, BOARD) && recipient.current(self)
+            })?
+        };
+        self.display_removals(
+            recipient,
+            index,
+            rows.as_array().is_some_and(|r| !r.is_empty()),
+        )?;
+        Ok(rows)
     }
 }
