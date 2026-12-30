@@ -25,12 +25,14 @@ export function addAbortListener(signal: AbortSignal, listener: EventListener) {
   }
   let remove: (() => void) | undefined;
   if (signal.aborted) queueMicrotask(() => Reflect.apply(listener, undefined, []));
-  else remove = resistAbort(signal, listener);
+  else {
+    resistAbort(signal, listener);
+    remove = () => signal.removeEventListener("abort", listener);
+  }
   return {
     __proto__: null,
     [Symbol.dispose]() {
       remove?.();
-      remove = undefined;
     },
   };
 }
