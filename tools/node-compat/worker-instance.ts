@@ -16,6 +16,7 @@ import {workerEnvironment} from "./process-env.ts";
 import {received} from "./argument-errors.ts";
 import {packWorkerData} from "./worker-data.ts";
 import {parentRoute,PortLinks,type PortOffer,type PortClosure} from "./thread-port.ts";
+import type {PortDelivery} from "./message-port.ts";
 import {
   encodeMessage, packWorkerStartup, prepareWorkerMessage, validateWorkerBuffers, workerMessageError,
   workerTransfers, type WorkerTransfer,
@@ -129,16 +130,14 @@ export class Worker extends EventEmitter {
     workerEvents.set(this.#id, Object.assign((kind: string, value: unknown) => {
       if (kind === "port") {
         const offer = this.#ports.deliver(value);
-        if (offer && !this.emit("message",offer.message)) this.#ports.discard(offer.ids);
+        if (offer) this.#publishPorts(offer);
         return;
       }
       if (kind === "service") {
         const frame=value as Request|Returned|CpuReply|StdioFrame|PortOffer|PortClosure|DescendantRequest;
         if (frame.kind === "closePorts") return this.#ports.retire(frame.ids);
         if (frame.kind === "ports") {
-          const {message} = this.#ports.accept(frame);
-          if (!this.emit("message",message)) this.#ports.discard(frame.ids);
-          return;
+          return this.#publishPorts(this.#ports.accept(frame));
         }
         if (frame.kind === "cpu") {
           const pending = this.#cpuPending.get(frame.request);
@@ -207,6 +206,14 @@ export class Worker extends EventEmitter {
     process.nextTick(() => process.emit("worker", this));
     if (workerThreadsChannel.hasSubscribers) {
       workerThreadsChannel.publish({worker: this});
+    }
+  }
+  #publishPorts(offer:PortDelivery) {
+    let delivered = true;
+    try { delivered = this.emit("message",offer.message); }
+    finally {
+      if (delivered) offer.releaseUnused();
+      else offer.discard();
     }
   }
   /** Forward a worker output stream to an application stream without ending it. */

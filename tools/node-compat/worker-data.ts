@@ -66,13 +66,13 @@ export function packWorkerData(input: unknown, transfers: readonly object[] = []
 // Native structured clone preserves marker identity, including in Map keys
 // and cycles. Only the marker table can name a validated ticket or key.
 // A caller's object with the same properties remains an ordinary object.
-function restoreStartup(data:Startup,buffers:unknown[],keys:object[]) {
+function restoreStartup(data:Startup,buffers:unknown[],keys:object[],used?:Set<unknown>) {
   if (buffers.length !== data.startup+1) fail();
-  return restoreWorkerGraph(buffers[data.startup] as WorkerGraph,[...buffers.slice(0,data.startup),...keys]);
+  return restoreWorkerGraph(buffers[data.startup] as WorkerGraph,[...buffers.slice(0,data.startup),...keys],used);
 }
 
 export type WorkerGraph = {value:unknown;markers:object[]};
-export function restoreWorkerGraph(packet:WorkerGraph,leases:readonly unknown[]) {
+export function restoreWorkerGraph(packet:WorkerGraph,leases:readonly unknown[],used?:Set<unknown>) {
   if (!packet || !Array.isArray(packet.markers) || packet.markers.length !== leases.length) fail();
   if (!leases.length) return packet.value;
   const replacements = new Map<object,unknown>();
@@ -84,7 +84,11 @@ export function restoreWorkerGraph(packet:WorkerGraph,leases:readonly unknown[])
   const seen = new Set<object>();
   function restore(value:unknown):unknown {
     if (!value || typeof value !== "object") return value;
-    if (replacements.has(value)) return replacements.get(value);
+    if (replacements.has(value)) {
+      const replacement = replacements.get(value);
+      used?.add(replacement);
+      return replacement;
+    }
     if (seen.has(value) || ArrayBuffer.isView(value)) return value;
     seen.add(value);
     if (value instanceof Map) {
@@ -107,14 +111,16 @@ export function restoreWorkerGraph(packet:WorkerGraph,leases:readonly unknown[])
   return restore(packet.value);
 }
 
-export function unpackWorkerData(data: Payload, buffers: unknown[], descriptors: unknown[]) {
+export function unpackWorkerData(data: Payload, buffers: unknown[], descriptors: unknown[], used?:Set<unknown>) {
   const handles = descriptors.map(d => keys?.adopt(d) ?? fail());
   function unpack(value: Payload): unknown {
     if (value === null || typeof value !== "object") return value;
-    if ("startup" in value) return restoreStartup(value,buffers,handles);
+    if ("startup" in value) return restoreStartup(value,buffers,handles,used);
     if ("items" in value) return value.items.map(unpack);
     if ("fields" in value) return Object.fromEntries(value.fields.map(([k, v]) => [k, unpack(v)]));
-    return (value.key ? handles : buffers)[value.slot] ?? fail();
+    const replacement = (value.key ? handles : buffers)[value.slot] ?? fail();
+    used?.add(replacement);
+    return replacement;
   }
   return unpack(data);
 }

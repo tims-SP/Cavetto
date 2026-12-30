@@ -7,7 +7,7 @@ import {environment} from "./process-env.ts";
 export {SHARE_ENV} from "./process-env.ts";
 import {EventEmitter} from "node:events";
 import {Buffer} from "node:buffer";
-import {connectPort,emitTransferred,MessageChannel,MessagePort,portsBusy} from "./message-port.ts";
+import {connectPort,emitTransferred,MessageChannel,MessagePort,portsBusy,type PortDelivery} from "./message-port.ts";
 import {PortLinks,type PortOffer,type PortClosure} from "./thread-port.ts";
 export {MessageChannel,MessagePort,receiveMessageOnPort} from "./message-port.ts";
 import {connect,deliver,busy,type CpuReply,type Reply} from "./thread-services.ts";
@@ -57,12 +57,20 @@ process.argv=[process.execPath,input.filename];
 process.env=input.variables===null
   ? environment({},request=>post("env",JSON.stringify(request)))
   : environment(Object.fromEntries(input.variables));
+const outboxLimit = 128;
+let count = 0;
+let size = 0;
 const links = new PortLinks(-1,
   text => { transmit("service",text); return true; },
   (packet,buffers) => { postPacket(packet,buffers,packet[0]); return true; },
   id => timers && !exiting ? control("receive",id) : undefined);
+function startupMessage(ids:number[]) {
+  const offer = links.accept({kind:"ports",ids,data:input.data},control("buffers"),control("keys"));
+  offer.releaseUnused();
+  return offer.message;
+}
 const decoded = input.ports && timers
-  ? links.accept({kind:"ports",ids:input.ports,data:input.data},control("buffers"),control("keys")).message
+  ? startupMessage(input.ports)
   : input.tickets ? unpackTransfer({kind:"bindings",tickets:input.tickets,data:input.data},control("buffers"),control("keys"))
   : unpackWorkerData(input.data,control("buffers"),control("keys"));
 // Loader and legacy bundles carry their environment in JSON. Ordinary
@@ -82,12 +90,9 @@ export function setEnvironmentData(key: unknown, value?: unknown) {
   if (value === undefined) env.delete(key);
   else env.set(key, value);
 }
-const outboxLimit = 128;
-let count = 0;
 let closed = false;
 let checkingExit = false;
 let exiting = false;
-let size = 0;
 function full():never {
   throw Object.assign(new Error("Worker outbox full"),{code:"ENOBUFS"});
 }
@@ -111,7 +116,7 @@ if (timers) Object.defineProperty(host,"__cavettoThreadReceivePort",{
   value:(packet:unknown) => {
     if (exiting) return;
     const offer = links.deliver(packet);
-    if (offer) receivePort({kind:"message",value:offer.message,ports:offer.ports,ids:offer.ids});
+    if (offer) receivePort({kind:"ports",offer});
   },
 });
 Object.setPrototypeOf(process,EventEmitter.prototype);
@@ -132,8 +137,7 @@ host.__cavettoThreadService = frame => {
     if (!timers || closed || exiting) return links.discard(frame.ids);
     // Bind before queuing the parent message so following port packets
     // have a destination even while parentPort has no listener.
-    const {message,ports} = links.accept(frame);
-    return receivePort({kind:"message",value:message,ports,ids:frame.ids});
+    return receivePort({kind:"ports",offer:links.accept(frame)});
   }
   if (frame.kind === "stdio") {
     if (frame.channel === "stdin") stdinStream.receive(frame);
@@ -181,7 +185,7 @@ export const parentPort = connectPort({
   receive() {
     if (closed || exiting) return;
     const entry = waiting.shift();
-    if (entry) return {message:unpack(entry)};
+    if (entry) return entry.kind === "ports" ? entry.offer : {message:unpack(entry)};
     // Both probes are head-only and cannot consume a service frame, a
     // different endpoint's packet or a later message ahead of either.
     if (timers) return control("receive") ?? links.receiveOffer();
@@ -204,14 +208,12 @@ Object.defineProperty(process, "stderr", {value: stderrStream, configurable: tru
 // cannot stop that queue. Retain at most one inbox of already bounded frames,
 // leaving transfer tickets with the owner until an actual listener exists.
 const inboxLimit = 16;
-type Incoming = Transfer | {kind:"message"; value:unknown; ports?:MessagePort[]; ids?:number[]};
+type Incoming = Transfer | {kind:"message"; value:unknown} | {kind:"ports"; offer:PortDelivery};
 const waiting: Incoming[] = [];
 const retiring: Transfer["tickets"] = [];
 function drop(entry:Incoming) {
-  if (entry.kind !== "bindings") {
-    if (entry.ids) links.discard(entry.ids,entry.ports);
-    return;
-  }
+  if (entry.kind === "ports") return entry.offer.discard();
+  if (entry.kind === "message") return;
   if (!timers) return discardTransfer(entry);
   // A ticket needs one service frame. Never adopt it for a discarded
   // message, or rely on a JS finalizer to return a file or socket.
@@ -221,11 +223,11 @@ function drop(entry:Incoming) {
   }
   retiring.push(...entry.tickets);
 }
-function unpack(entry:Incoming) {
+function unpack(entry:Exclude<Incoming,{kind:"ports"}>) {
   return entry.kind === "bindings" ? unpackTransfer(entry) : entry.value;
 }
 function dispatch(entry:Incoming) {
-  if (entry.kind === "message" && entry.ports) return emitTransferred(parentPort,entry.value,entry.ports);
+  if (entry.kind === "ports") return emitTransferred(parentPort,entry.offer.message,entry.offer.ports);
   parentPort.emit("message",unpack(entry));
 }
 function receivePort(entry:Incoming) {

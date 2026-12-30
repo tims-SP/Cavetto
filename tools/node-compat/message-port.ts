@@ -11,7 +11,8 @@ import {
 import {transferItems,type WorkerTransfer} from "./thread-message.ts";
 
 const token = Symbol("MessageChannel");
-type Entry = {message: unknown; ports?:MessagePort[]; discard?:()=>void};
+export type PortDelivery = {message:unknown; ports:MessagePort[]; discard():void; releaseUnused():void};
+type Entry = {message:unknown} & Partial<PortDelivery>;
 let isPort:(item:unknown)=>item is MessagePort;
 type Connection = {
   postMessage(value:unknown,transfer:WorkerTransfer):void;
@@ -262,6 +263,11 @@ export function receiveMessageOnPort(port: MessagePort|BroadcastChannel) {
   // Already dispatched entries precede any packets still in the native FIFO.
   const entry = queues.get(port)?.shift() ?? connections.get(port)?.receive?.();
   finishIfDrained(port);
+  // The synchronous API returns only the value, never MessageEvent.ports.
+  if (entry && Object.hasOwn(entry,"releaseUnused")) {
+    try { entry.releaseUnused!(); }
+    catch (error) { port.emit("messageerror",error); }
+  }
   return entry && {message:entry.message};
 }
 

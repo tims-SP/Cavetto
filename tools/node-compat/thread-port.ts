@@ -4,7 +4,7 @@
 import {checkTransfer} from "./clone-policy.ts";
 import {DomError} from "./dom-exception.ts";
 import {
-  connectPort,discardPort,endPort,enqueuePort,MessagePort,portInboxLimit,preparePort,queuedMessages,
+  connectPort,discardPort,endPort,enqueuePort,MessagePort,portInboxLimit,preparePort,queuedMessages,type PortDelivery,
 } from "./message-port.ts";
 import {
   encodeMessage,packPortMessage,packWorkerStartup,prepareWorkerMessage,
@@ -153,7 +153,7 @@ export class PortLinks {
     return true;
   }
 
-  #bind(ids:number[],decode:(ports:MessagePort[])=>unknown) {
+  #bind(ids:number[],decode:(ports:MessagePort[],used:Set<unknown>)=>unknown):PortDelivery {
     if (this.#closed || !Array.isArray(ids) || !ids.length || ids.length > capacity) invalid();
     let received = 0;
     for (const id of this.#links.keys()) if (id*this.side < 0) received++;
@@ -166,19 +166,32 @@ export class PortLinks {
       last = -id*this.side;
     }
     const ports = ids.map(id=>connectPort(this.#connection(id)));
-    const message = decode(ports);
+    // A value-only receive has no event.ports array. Record exactly which
+    // markers the decoder encounters, including aliases in Maps and Sets.
+    const used = new Set<unknown>();
+    const message = decode(ports,used);
     this.#lastAccepted = last;
     ids.forEach((id,index)=>this.#links.set(id,ports[index]!));
-    return {ids,message,ports};
+    const releaseUnused = () => {
+      const unused:MessagePort[] = [];
+      const tickets:number[] = [];
+      ports.forEach((port,index) => {
+        if (used.has(port)) return;
+        unused.push(port);
+        tickets.push(ids[index]!);
+      });
+      if (tickets.length) this.discard(tickets,unused);
+    };
+    return {message,ports,releaseUnused,discard:()=>this.discard(ids,ports)};
   }
 
   // Startup data and older JSON service frames keep their original decoder.
   accept(frame:PortOffer,buffers:unknown[]=[],keys:unknown[]=[]) {
-    return this.#bind(frame.ids,ports => this.#unpack(frame,ports,buffers,keys));
+    return this.#bind(frame.ids,(ports,used) => this.#unpack(frame,ports,buffers,keys,used));
   }
 
-  #unpack(frame:PortOffer,ports:MessagePort[],buffers:unknown[],keys:unknown[]) {
-    const message = unpackWorkerData(frame.data,[...ports,...buffers],keys);
+  #unpack(frame:PortOffer,ports:MessagePort[],buffers:unknown[],keys:unknown[],used:Set<unknown>) {
+    const message = unpackWorkerData(frame.data,[...ports,...buffers],keys,used);
     if (frame.data && typeof frame.data === "object" && "startup" in frame.data) {
       const {portQueues} = message as {portQueues?:unknown[][]};
       if (portQueues) {
@@ -201,20 +214,19 @@ export class PortLinks {
     if (!Array.isArray(packet) || packet.length !== start + 3) invalid();
     const ids = packet[start+1];
     if (!Array.isArray(ids) || ids[0] !== packet[start] || (target !== undefined && ids.includes(target))) invalid();
-    return this.#bind(ids,ports => restoreWorkerGraph(packet[start+2],ports));
+    return this.#bind(ids,(ports,used) => restoreWorkerGraph(packet[start+2],ports,used));
   }
 
   #entry(id:number,packet:unknown) {
     if (!Array.isArray(packet) || packet[0] !== id || id === 0 || Math.abs(id) >= offerRoute) invalid();
     if (packet.length === 2) return {message:packet[1]};
-    const {ids,message,ports} = this.#offer(packet,id);
-    return {message,ports,discard:()=>this.discard(ids,ports)};
+    return this.#offer(packet,id);
   }
 
   receiveOffer() {
     if (this.side !== -1 || this.#closed) return;
     const packet = this.receive(offerRoute);
-    if (packet !== undefined) return {message:this.#offer(packet).message};
+    if (packet !== undefined) return this.#offer(packet);
   }
 
   deliver(packet:unknown) {
