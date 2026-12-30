@@ -21,14 +21,19 @@ function validateRmOptions(options){
 // directory entry's exact identity before removing anything. Keep the whole
 // backoff bounded, including when retryDelay is zero.
 const transient=new Set(['EBUSY','EMFILE','ENFILE','ENOTEMPTY','EPERM']);
-function removal(op,path,options){
+// Synchronous callers occupy the VM while they wait. Bound both host
+// round trips and total sleep, subject to the earlier per-turn deadline.
+const syncBudget={wait:1000,retries:64};
+const asyncBudget={wait:30000,retries:30000};
+function removal(op,path,options,budget){
  const {recursive,retryDelay,maxRetries}=options;
  const force=op==='rm'&&options.force;
  const args=[op,path,recursive,force];
  const retry=process.platform==='linux'&&recursive&&maxRetries>0;
- let attempts=0,remaining=30000;
+ const limit=Math.min(maxRetries,budget.retries);
+ let attempts=0,remaining=budget.wait;
  function delay(error){
-   if(!transient.has(error.code)||attempts>=maxRetries)throw error;
+   if(!transient.has(error.code)||attempts>=limit)throw error;
    const ms=Math.max(1,++attempts*retryDelay);
    if(ms>remaining)throw error;
    remaining-=ms;
@@ -37,7 +42,7 @@ function removal(op,path,options){
  return {args,force,retry,delay};
 }
 function removeSync(invoke,op,path,options){
- const {args,force,retry,delay}=removal(op,path,options);
+ const {args,force,retry,delay}=removal(op,path,options,syncBudget);
  if(!retry){invoke(...args);return}
  let stat;
  try{stat=invoke('lstat',path,true)}
@@ -55,7 +60,7 @@ function removeSync(invoke,op,path,options){
  }
 }
 async function removeAsync(invoke,op,path,options){
- const {args,force,retry,delay}=removal(op,path,options);
+ const {args,force,retry,delay}=removal(op,path,options,asyncBudget);
  if(!retry){await invoke(...args);return}
  let stat;
  try{stat=await invoke('lstat',path,true)}
