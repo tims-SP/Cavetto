@@ -322,7 +322,15 @@ class Socket extends Duplex{
  }
  ref(){this._unref=false;this._option('ref',true);return this}
  unref(){this._unref=true;this._option('ref',false);return this}
- destroySoon(){this.end();return this}
+ destroySoon(){
+  if(this.writable&&!this.writableEnded)this.end();
+  if(this.writableFinished)this.destroy();
+  else if(!this.destroyed){
+   const finish=()=>this.destroy();
+   this.once('finish',finish);
+   this.once('close',()=>this.removeListener('finish',finish));
+  }
+ }
  address(){return this.localAddress ? {...this._local} : {}}
  get pending(){return this.connecting||(this._id===null&&!this._tlsTransport)}
  get readyState(){
