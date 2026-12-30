@@ -284,6 +284,8 @@ export class Worker extends EventEmitter {
         return service(this.#id,frame);
       }
       if (kind === "exit") {
+        this.removeAllListeners("message");
+        this.removeAllListeners("messageerror");
         disconnect(this.#id);
         workerEvents.delete(this.#id);
         for (const pending of this.#cpuPending.values()) {
@@ -297,6 +299,7 @@ export class Worker extends EventEmitter {
         this.#stderr.finish();
       }
       this.emit(kind, kind === "error" ? new Error(String(value)) : value);
+      if (kind === "exit") this.removeAllListeners();
     },{referenced:true}));
     process.nextTick(() => process.emit("worker", this));
     if (workerThreadsChannel.hasSubscribers) {
@@ -383,12 +386,21 @@ export class Worker extends EventEmitter {
       }
     });
   }
-  async terminate(): Promise<number> {
-    if (this.#id === -1) return 0;
+  terminate(callback?: (error: null, exitCode: number) => void): Promise<number>;
+  terminate(callback?: (error: null, exitCode: number) => void): Promise<number | undefined> {
+    this.ref();
+    if (typeof callback === "function") {
+      process.emitWarning(
+        "Passing a callback to worker.terminate() is deprecated. It returns a Promise instead.",
+        "DeprecationWarning", "DEP0132");
+      if (this.#id === -1) return Promise.resolve(undefined);
+      this.once("exit", (exitCode: number) => callback(null, exitCode));
+    }
+    if (this.#id === -1) return Promise.resolve(undefined);
     if (!this.#stopping) {
       rpc("worker_stop", this.#id);
       this.#stopping = true;
     }
-    return new Promise(resolve => this.once("exit", resolve));
+    return new Promise<number>(resolve => this.once("exit", resolve));
   }
 }
