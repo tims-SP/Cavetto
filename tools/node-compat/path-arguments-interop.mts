@@ -52,13 +52,17 @@ const payload = (() => {
   try {
     for (const dir of ["/library/notes", "/export/tmp"]) {
       process.cwd = () => dir;
+      valid.push(path.win32.resolve("D:/base", "C:foo"),
+        path.win32.resolve("//host/share/root", "C:foo"),
+        path.win32.resolve("c:/base", "D:/other", "C:foo"));
       for (const api of [path.posix, path.win32]) {
         valid.push(api.resolve(), api.resolve("book", "first.txt"),
           api.resolve("..", "shared"), api.relative("book", "/archive/entry"));
       }
     }
     process.cwd = () => { throw new Error("unexpected cwd lookup"); };
-    valid.push(path.resolve("/fixed"), path.win32.resolve("C:/fixed"));
+    valid.push(path.resolve("/fixed"), path.win32.resolve("C:/fixed"),
+      path.win32.resolve(null, "C:book", "/fixed"), path.win32.resolve("/fixed", "C:book"));
   } finally {
     process.cwd = originalCwd;
   }

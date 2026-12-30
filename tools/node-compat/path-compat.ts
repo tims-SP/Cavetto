@@ -71,14 +71,27 @@ export function installPathCompat(path:typeof import("node:path")) {
       return extname(input);
     };
     api.resolve=(...paths)=>{
-      // Stop once earlier values cannot affect the root or Windows device.
-      for(let i=paths.length-1;i>=0;i--){
-        const value=paths[i];
-        if(typeof value!=="string")invalid("paths["+i+"]","string",value);
-        if (isAbsolute(value) &&
-            (api === path.posix || /^(?:[a-z]:|[\\/]{2}[^\\/]+[\\/]+[^\\/]+)/i.test(value))) {
+      // A drive-relative segment binds the drive before an earlier root is
+      // found. Roots on other drives cannot replace the virtual directory.
+      let drive: string | undefined;
+      let rooted = false;
+      for (let i = paths.length - 1; i >= 0; i--) {
+        const value = paths[i];
+        if (typeof value !== "string") invalid("paths[" + i + "]", "string", value);
+        if (api === path.posix) {
+          if (isAbsolute(value)) return resolve(...paths);
+          continue;
+        }
+        const current = /^[a-z]:/i.exec(value)?.[0].toLowerCase();
+        if (current) {
+          if (drive && drive !== current) continue;
+          drive = current;
+        } else if (/^[\\/]{2}[^\\/]+[\\/]+[^\\/]+/.test(value)) {
+          if (drive) continue;
           return resolve(...paths);
         }
+        rooted ||= isAbsolute(value);
+        if (rooted && drive) return resolve(...paths);
       }
       // Both lexical path dialects run inside the same app. The package
       // assumes a fixed root, so read the current virtual directory here.
