@@ -22,21 +22,14 @@ function illegal(): never {
 type MarkOptions = {detail?: unknown; startTime?: number};
 type MeasureOptions = {start?: number | string; end?: number | string; duration?: number; detail?: unknown};
 
-// Web Preview runs in a WASI realm. Its wall clock has millisecond
-// granularity and can move backwards, unlike the native elapsed clock.
-const clock = Date.now;
-const epoch = clock();
-let elapsed = 0;
-function now(): number {
-  if (native) return native.rpc("now");
-  elapsed = Math.max(elapsed, clock() - epoch);
-  return elapsed;
-}
-
-function schedule(callback: () => void): void {
-  if (__CAVETTO_WEB__) queueMicrotask(callback);
-  else setImmediate(callback);
-}
+// WASI and native realms each provide a monotonic clock. Only the absolute
+// time origin consults the wall clock, once before application evaluation.
+const now: () => number = __CAVETTO_WEB__
+  ? require("./web-timers.ts").webElapsed
+  : () => native!.rpc("now");
+// Node queues observer delivery and resource-buffer overflow as immediates
+// after the current microtask checkpoint. Retain the real provider.
+const schedule = globalThis.setImmediate;
 
 function duration(value: number) {
   if (typeof value !== "number") {
@@ -385,7 +378,7 @@ class NodeTiming {
   }
 }
 
-const timeOrigin = native ? clock() - now() : epoch;
+const timeOrigin = Date.now() - now();
 export class Performance extends EventTarget("resourcetimingbufferfull") {
   declare readonly nodeTiming: NodeTiming;
   declare readonly eventLoopUtilization: typeof eventLoopUtilization;
