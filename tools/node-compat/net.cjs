@@ -48,6 +48,8 @@ function onReadableStreamEnd(){
  if(this[idle])this.destroy();
 }
 class Socket extends Duplex{
+ #attempt;
+ #pendingWrite;
  constructor(opts={}){
   super({allowHalfOpen:!!opts.allowHalfOpen,autoDestroy:true,highWaterMark:opts.highWaterMark,readableHighWaterMark:opts.readableHighWaterMark,writableHighWaterMark:opts.writableHighWaterMark});
   if(b.clusterEvents.has(0) && Number.isInteger(opts.fd) && opts.fd>=4){
@@ -85,10 +87,9 @@ class Socket extends Duplex{
   if(typeof port==='object'){o=port;cb=typeof host==='function'?host:cb}
   else if(typeof port==='string'&&!/^\d+$/.test(port)){o={path:port};cb=typeof host==='function'?host:cb}
   else{o={port,host:typeof host==='string'?host:undefined};cb=typeof host==='function'?host:cb}
-  if(cb)this.once('connect',cb);
-  return this._connect(o,null);
+  return this._connect(o,null,undefined,null,null,cb);
  }
- _connect(o,name,ca,alpnProtocols=null,session=null){
+ _connect(o,name,ca,alpnProtocols=null,session=null,onConnect){
   if(netClientSocketChannel.hasSubscribers){ netClientSocketChannel.publish({socket:this}); }
   const reservation=bound.reserved(this);
   if(reservation){
@@ -114,78 +115,93 @@ class Socket extends Duplex{
   if(o.noDelay!==undefined)this._noDelay=!!o.noDelay;
   if(o.keepAlive!==undefined)this.setKeepAlive(o.keepAlive,o.keepAliveInitialDelay);
   const signal=o.signal;
+  if(signal!==undefined&&(!signal||typeof signal.aborted!=='boolean'||typeof signal.addEventListener!=='function'))
+   throw Object.assign(TypeError('Expected an AbortSignal'),{code:'ERR_INVALID_ARG_TYPE'});
+  const port=this._pipe?undefined:portNumber(o.port);
+  if(onConnect)this.once('connect',onConnect);
+  const attempt=this.#attempt={onConnect};
+  const current=()=>this.#attempt===attempt&&!this.destroyed;
+  const fail=err=>{if(current())this.destroy(err)};
+  this.connecting=true;
   if(signal!==undefined){
-   if(!signal||typeof signal.aborted!=='boolean'||typeof signal.addEventListener!=='function')
-    throw Object.assign(TypeError('Expected an AbortSignal'),{code:'ERR_INVALID_ARG_TYPE'});
-   const abort=()=>this.destroy(require('./events.ts').abortError(signal));
+   const abort=()=>{if(current())fail(require('./events.ts').abortError(signal))};
    if(signal.aborted){queueMicrotask(abort);return this}
    signal.addEventListener('abort',abort,{once:true});
-   this.once('close',()=>signal.removeEventListener('abort',abort));
+   attempt.unwatch=()=>signal.removeEventListener('abort',abort);
   }
-  if(o.path!==undefined){
-   this.connecting=true;
-   try{
-    this._id=b.rpc('unix_connect',o.path,name,ca,reservation?.id);
-    if(reservation)bound.consumed(this);
-    b.sockets.set(this._id,this);
-    if(this._unref)this._option("ref",false);
-    if(this._wantRead)this._read();
-   }catch(e){queueMicrotask(()=>this.destroy(e))}
-   return this;
-  }
-  const port=portNumber(o.port);
-  this.connecting=true;
-  const host=o.host||'localhost';
-  const open=(ip,family)=>{
-   if(this.destroyed)return;
-   const type=family===6?'IPv6':'IPv4';
-   if(o.blockList?.check(ip,type))throw error('IP address blocked','ERR_IP_BLOCKED');
-   this._destination={address:ip,port,family:type};
-   if(reservation && reservation.address.family!==type)
-    throw Object.assign(error('connect EINVAL','EINVAL'),{syscall:'connect',address:ip,port});
-   this._id=b.rpc('connect',ip,port,name,name!==null,false,ca,o.localAddress,o.rejectUnauthorized===false,null,o[route],reservation?.id,alpnProtocols,
-     name!==null && !!this._trace,session,name!==null && !!this.encrypted,
-     this._tlsVersion);
+  const timeout=o.timeout;
+  if(!current())return this;
+  if(timeout)this.setTimeout(timeout);
+  const dial=(...args)=>{
+   if(!current())return;
+   const id=b.rpc(...args);
+   if(!current()){b.rpc('command',id,'close');return}
+   this._id=id;
    if(reservation)bound.consumed(this);
-   b.sockets.set(this._id,this);
+   b.sockets.set(id,this);
    if(this._unref)this._option("ref",false);
    if(this._wantRead)this._read();
   };
+  if(this._pipe){
+   try{dial('unix_connect',o.path,name,ca,reservation?.id)}
+   catch(e){queueMicrotask(()=>fail(e))}
+   return this;
+  }
+  const host=o.host||'localhost';
+  const open=(ip,family)=>{
+   if(!current())return;
+   const type=family===6?'IPv6':'IPv4';
+   if(o.blockList?.check(ip,type))throw error('IP address blocked','ERR_IP_BLOCKED');
+   if(!current())return;
+   this._destination={address:ip,port,family:type};
+   if(reservation && reservation.address.family!==type)
+    throw Object.assign(error('connect EINVAL','EINVAL'),{syscall:'connect',address:ip,port});
+   dial('connect',ip,port,name,name!==null,false,ca,o.localAddress,o.rejectUnauthorized===false,null,o[route],reservation?.id,alpnProtocols,
+     name!==null && !!this._trace,session,name!==null && !!this.encrypted,
+     this._tlsVersion);
+  };
   const family=isIP(host);
   if(family){
-   try{open(host,family)}catch(e){queueMicrotask(()=>this.destroy(e))}
+   try{open(host,family)}catch(e){queueMicrotask(()=>fail(e))}
   }else{
    // Resolving a name never grants TCP. Each address is rechecked by the host.
    const all=(o.autoSelectFamily??selectFamily)&&!o.family&&!o.localAddress;
-   // The implicit loopback address needs no DNS permission. Preserve the
-   // lookup turn so a synchronous server.close() runs before the connect.
-   const resolve=o.lookup===undefined
-    ?(!o.host
-      ?Promise.resolve([o.family===6 ? {address:"::1",family:6} : {address:"127.0.0.1",family:4}])
-      :dns.lookup(host,{family:o.family,all}).then(value=>Array.isArray(value)?value:[value]))
-    :new Promise((resolve,reject)=>{
-      o.lookup(host,{family:o.family||0,hints:o.hints||0,all},(err,value,family)=>{
-       if(err){reject(err);return}
-       resolve(Array.isArray(value)?value:[{address:value,family}]);
-      });
-    });
-   this._resolving=resolve.then(rows=>{
+   // Install the wait before calling user lookup. It may synchronously
+   // write, destroy and even start another connection on the same Socket.
+   if(!current())return this;
+   const {promise,resolve,reject}=Promise.withResolvers();
+   const pending=promise.then(value=>{
+    if(!current())return;
+    const rows=Array.isArray(value)?value:[value];
     if(!rows.length)throw error('No addresses returned by lookup','ENOTFOUND');
-    if(this.destroyed)return;
     for(const [i,row] of rows.entries()){
-     if(!row||!row.family||isIP(row.address)!==row.family)throw error('Invalid address returned by lookup','ERR_INVALID_IP_ADDRESS');
-     this.emit('lookup',null,row.address,row.family,host);
-     try{open(row.address,row.family);return}catch(e){
+     if(!current())return;
+     const {address,family}=row??{};
+     if(!family||isIP(address)!==family)throw error('Invalid address returned by lookup','ERR_INVALID_IP_ADDRESS');
+     this.emit('lookup',null,address,family,host);
+     try{open(address,family);return}catch(e){
       if(i===rows.length-1||e.code!=='EACCES')throw e;
      }
     }
    },e=>{
-    if(!this.destroyed)this.emit('lookup',e,undefined,undefined,host);
+    if(current())this.emit('lookup',e,undefined,undefined,host);
     throw e;
    });
-   this._resolving.then(()=>{this._resolving=null},e=>this.destroy(e));
+   this._resolving=pending;
+   pending.then(()=>{if(current())this._resolving=null},fail);
+   try{
+    if(o.lookup===undefined){
+     // Implicit loopback needs no DNS capability, but still uses the lookup turn.
+     if(!o.host)resolve(o.family===6?{address:"::1",family:6}:{address:"127.0.0.1",family:4});
+     else resolve(dns.lookup(host,{family:o.family,all}));
+    }else{
+     o.lookup(host,{family:o.family||0,hints:o.hints||0,all},(err,value,family)=>{
+      if(err)reject(err);
+      else resolve(Array.isArray(value)?value:{address:value,family});
+     });
+    }
+   }catch(err){reject(err)}
   }
-  if(o.timeout)this.setTimeout(o.timeout);
   return this;
  }
  _adoptEndpoints(info){
@@ -194,20 +210,50 @@ class Socket extends Duplex{
   this._peer=endpoint(info.remoteAddress,info.remotePort,info.remoteFamily);
  }
  hostConnected(tls,local){
+  const id=this._id;
+  if(this.#attempt)this.#attempt.onConnect=undefined;
   if(local)this._local=local;
   if(this._destination)this._peer=this._destination;
   this.connecting=false;this._touch();
   this._applyOptions();
   if(tls){this.authorized=!this.authorizationError;this._tlsInfo=tls;this.emit('secureConnect')}
   else this.emit('connect');
-  this.emit('ready');if(this._wantRead)this._read();else if(!this.destroyed&&!this.isPaused())this.read(0);
+  if(this.destroyed||this._id!==id)return;
+  this.emit('ready');
+  if(this.destroyed||this._id!==id)return;
+  if(this._wantRead)this._read();else if(!this.isPaused())this.read(0);
  }
  hostData(bytes){if(this[idle])return this.destroy();this._bytesRead+=bytes.byteLength;this._touch();this.push(Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength))}
  hostWritten(cb){const f=this._writes.get(cb);if(f){this._writes.delete(cb);this._touch();f()}}
- hostClosed(reason){this._id=null;this.connecting=false;for(const cb of this._writes.values())cb(error(reason||'socket closed'));this._writes.clear();if(reason)this.destroy(error(reason));else{this.push(null);this.destroy()}}
+ hostClosed(reason){
+  const attempt=this.#attempt;
+  this._id=null;this.connecting=false;
+  this.#drainWrites(error(reason||'socket closed'));
+  if(this.destroyed||this.#attempt!==attempt)return;
+  if(reason)this.destroy(error(reason));else{this.push(null);this.destroy()}
+ }
+ #drainWrites(err){
+  // A failed native write can reenter _destroy through Duplex.onwrite.
+  const callbacks=this._writes;
+  this._writes=new Map();
+  for(const cb of callbacks.values())cb(err);
+ }
+ #awaitSocket(retry,cb){
+  // Duplex serializes one _write or _final across DNS and TLS acceptance.
+  // Finish it during teardown, before _undestroy can reuse the write state.
+  const pending=this._resolving;
+  this.#pendingWrite={pending,retry,cb};
+  pending.then(()=>this.#resume(pending),err=>this.#resume(pending,err));
+ }
+ #resume(pending,err){
+  const write=this.#pendingWrite;
+  if(!write||write.pending!==pending)return;
+  this.#pendingWrite=undefined;
+  if(err)write.cb(err);else write.retry();
+ }
  _read(){this._wantRead=true;if(this._id!==null)b.rpc('command',this._id,'resume')}
  _write(chunk,enc,cb){
-  if(this._resolving){this._resolving.then(()=>this._write(chunk,enc,cb),cb);return}
+  if(this._resolving)return this.#awaitSocket(()=>this._write(chunk,enc,cb),cb);
   if(this._id===null){cb(error('socket not connected'));return}
   // Keep only one bounded native payload in flight. Writable retains the
   // original chunk until all slices finish, and calls the user callback once.
@@ -238,7 +284,7 @@ class Socket extends Duplex{
   advance();
  }
  _final(cb){
-  if(this._resolving){this._resolving.then(()=>this._final(cb),cb);return}
+  if(this._resolving)return this.#awaitSocket(()=>this._final(cb),cb);
   // A TLS peer may have already sent EOF. Wait for close_notify to flush
   // before Writable can auto-destroy and cancel the native socket.
   if(this.encrypted && this._id!==null){
@@ -252,7 +298,24 @@ class Socket extends Duplex{
   if(this._id!==null)b.rpc('command',this._id,'end');
   cb();
  }
- _cleanup(err,cb){bound.release(this);this._hadError=!!err;this.connecting=false;if(this._id!==null){const id=this._id;this._id=null;b.sockets.delete(id);b.rpc('command',id,'close')}if(this._timeout)timers.clearTimeout(this._timeout);for(const f of this._writes.values())f(err||error('socket destroyed'));this._writes.clear();cb(err)}
+ _cleanup(err,cb){
+  const attempt=this.#attempt;
+  const waiting=this.#pendingWrite;
+  this.#pendingWrite=this.#attempt=undefined;
+  this._resolving=null;
+  bound.release(this);
+  this._hadError=!!err;
+  this.connecting=false;
+  if(this._id!==null){
+   const id=this._id;this._id=null;b.sockets.delete(id);b.rpc('command',id,'close');
+  }
+  if(this._timeout)timers.clearTimeout(this._timeout);
+  attempt?.unwatch?.();
+  if(attempt?.onConnect)this.removeListener('connect',attempt.onConnect);
+  this.#drainWrites(err||error('socket destroyed'));
+  if(waiting)waiting.cb(err||error('Socket closed before the connection was established','ERR_SOCKET_CLOSED_BEFORE_CONNECTION'));
+  cb(err);
+ }
  _destroy(err,cb){
   // A TLS peer that already sent EOF may be waiting for our close_notify. When
   // the application explicitly destroys the socket after secureConnection on
