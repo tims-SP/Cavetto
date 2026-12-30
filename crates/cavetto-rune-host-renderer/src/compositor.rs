@@ -167,10 +167,6 @@ impl Compositor<RuneView> for Painter {
 
     fn render_cpu(&mut self, frame: &mut CpuFrame<'_, RuneView>) {
         let filters = &frame.rt.state.filters;
-        if filters.retry_projection.get() {
-            retry_projection(frame, &self.software_pixels);
-            return;
-        }
         filters.reset_draw();
         let nested = if filters.has_backdrop.get() {
             software::nested_backdrops(frame.rt.instances())
@@ -178,6 +174,12 @@ impl Compositor<RuneView> for Painter {
             0
         };
         filters.omitted_nested.set(nested);
+        // Replaying a complete frame (or clearing it) does not execute
+        // any filters from the current tree, even after a GPU handoff.
+        if filters.retry_projection.get() {
+            retry_projection(frame, &self.software_pixels);
+            return;
+        }
         // Look at the submitted layers, including a GPU-built view when
         // device loss hands this same frame to the CPU compositor.
         let affine = software::ENABLED
@@ -214,7 +216,7 @@ impl Compositor<RuneView> for Painter {
                 Err(reason) if affine => {
                     // The built tree carries the full matrix. Never let
                     // Rune drop it for paint while leaving it in the hit tree.
-                    filters.rejected.set(Some(reason));
+                    filters.rejected.set(rejected.or(Some(reason)));
                     retry_projection(frame, &self.software_pixels);
                     return;
                 }
