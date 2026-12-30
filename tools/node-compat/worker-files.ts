@@ -285,23 +285,18 @@ class FileHandle extends EventEmitter {
   readFile(options:ReadFileOptions = {}): Promise<Buffer | string> {
     return this.#run(async ticket => {
       const {encoding,signal,buffer} = readOptions(options);
-      let target:Buffer|undefined;
-      let size=0;
-      if (buffer !== undefined) {
-        checkAborted(signal);
-        const metadata = await statMetadata(ticket,false);
-        checkAborted(signal);
-        const length = metadata.file === true ? metadata.size : 0;
-        if (typeof length !== "number" || !Number.isSafeInteger(length) || length < 0) throw makeError("EIO");
-        if (length > MAX) throw makeError("EFBIG","EFBIG: file too large");
-        // The factory sees the full file size, even at a nonzero cursor.
-        // The shared helper uses the view's intrinsic offset and byte length.
-        size=length;
-        target=destination(buffer,size);
-      }
+      checkAborted(signal);
+      const metadata = await statMetadata(ticket,false);
+      checkAborted(signal);
+      const size = metadata.file === true ? metadata.size : 0;
+      if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 0) throw makeError("EIO");
+      if (buffer !== undefined && size > MAX) throw makeError("EFBIG","EFBIG: file too large");
+      // The factory sees the full file size, even at a nonzero cursor.
+      // The shared helper uses the view's intrinsic offset and byte length.
+      const target:Buffer|undefined = buffer === undefined ? undefined : destination(buffer,size);
 
       const chunks: Buffer[] = [];
-      const limit = size || Math.min(target?.byteLength ?? MAX,MAX);
+      const limit = Math.min(size || (target?.byteLength ?? MAX),MAX);
       let total = 0;
       while (total < limit) {
         checkAborted(signal);
@@ -314,13 +309,14 @@ class FileHandle extends EventEmitter {
         else chunks.push(chunk);
         total += chunk.length;
       }
-      // A zero stat size may mean an unknown length. Probe one byte at
-      // the bound instead of silently truncating or allocating a larger view.
-      if (!size && total === limit) {
+      // Unknown lengths and large files with a nonzero cursor may fill
+      // the budget exactly. Preserve the next byte for the next read.
+      if ((!size || size > limit) && total === limit) {
         checkAborted(signal);
-        const extra = await readChunk(ticket,1,null);
+        const {more} = await send(ticket,{op:"probe"});
         checkAborted(signal);
-        if (extra.length) {
+        if (typeof more !== "boolean") throw makeError("EIO");
+        if (more) {
           if (limit === MAX) throw makeError("EFBIG","EFBIG: file too large");
           const name = typeof buffer === "function" ? "options.buffer()" : "options.buffer";
           throw fail("The property '"+name+".byteLength' is too small to contain the entire file. Received "+limit,

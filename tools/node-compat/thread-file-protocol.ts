@@ -6,8 +6,8 @@ export type FileOperation =
   | {op:"stat";bigint:boolean}
   | {op:"read";length:number;position:number|null}
   | {op:"write";data:string;position:number|null}
-  | {op:"sync"|"datasync"|"close"};
+  | {op:"sync"|"datasync"|"close"|"probe"};
 export type FileRequest={kind:"file";id:number;request:number} & FileOperation;
-export type FileReply={kind:"file";request:number;metadata?:FileMetadata;data?:string;bytesWritten?:number;error?:string};
+export type FileReply={kind:"file";request:number;metadata?:FileMetadata;more?:boolean;data?:string;bytesWritten?:number;error?:string};
 export const fileChunk=24*1024;
 export const fileInflight=8;

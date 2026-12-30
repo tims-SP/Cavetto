@@ -2,6 +2,7 @@
 import type {BigIntStats,Stats} from "node:fs";
 import type {FileHandle} from "node:fs/promises";
 import {Buffer} from "node:buffer";
+import {probeFile} from "./file-transfer.ts";
 import {fileChunk,fileInflight,type FileMetadata,type FileReply,type FileRequest} from "./thread-file-protocol.ts";
 
 type FileOwner={held:Map<number,FileHandle>; active:number};
@@ -69,6 +70,7 @@ export class FileHub {
         await handle.close();
         return send({});
       }
+      if(frame.op==="probe") return send({more:await probeFile(handle)});
       if(frame.op==="stat") {
         if(typeof frame.bigint!=="boolean") return send({error:"EINVAL"});
         const stats=await handle.stat({bigint:frame.bigint});
