@@ -59,7 +59,7 @@ function validateDelay(delay) {
   }
 }
 
-function wait(schedule, delay, value, options = {}, immediate = false) {
+function wait(schedule, delay, value, options = { __proto__: null }, immediate = false) {
   return new Promise((resolve, reject) => {
     if (!immediate) validateDelay(delay);
     const { signal, ref } = validateOptions(options);

@@ -10,10 +10,10 @@ const kScheduler = Symbol("kScheduler");
 const kInvalidThis = "ERR_INVALID_THIS";
 const kIllegalConstructor = "ERR_ILLEGAL_CONSTRUCTOR";
 
-function setTimeout(delay, value, options = {}) { return wait(timers.setTimeout, delay, value, options); }
-function setImmediate(value, options = {}) { return wait(timers.setImmediate, 0, value, options, true); }
+function setTimeout(delay, value, options = { __proto__: null }) { return wait(timers.setTimeout, delay, value, options); }
+function setImmediate(value, options = { __proto__: null }) { return wait(timers.setImmediate, 0, value, options, true); }
 
-async function* setInterval(delay, value, options = {}) {
+async function* setInterval(delay, value, options = { __proto__: null }) {
   validateDelay(delay);
   const { signal, ref } = validateOptions(options);
   let pending = 0;
