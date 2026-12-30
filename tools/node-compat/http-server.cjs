@@ -273,7 +273,8 @@ module.exports=function install(http){
     this.setHeader('Connection','close');
    }
    const pairs=[];for(const {name,value}of this.headers.values())for(const v of [].concat(value))pairs.push([name,String(v)]);
-   const server=responseServers.get(this);
+   const owner=responseServers.get(this);
+   const server=owner?.server;
    const timeout=server?.keepAliveTimeout;
    if(server&&!this.hasHeader('connection')&&!removedConnections.has(this)&&!this._removedConnection){
     const close=this.shouldKeepAlive===false||this.maxRequestsOnConnectionReached||/(?:^|,)\s*close\s*(?:,|$)/i.test(this.req.headers?.connection||'')||
@@ -282,7 +283,7 @@ module.exports=function install(http){
     if(!close&&!this.hasHeader('keep-alive')){
      if(Number.isFinite(timeout)&&timeout>0){
       const max=typeof server.maxRequestsPerSocket==="number"?~~server.maxRequestsPerSocket:0;
-      const advertised=this._id!==undefined&&this.req.httpVersion!=='2.0'?Math.min(timeout,2147483647):timeout;
+      const advertised=this._id!==undefined&&this.req.httpVersion!=='2.0'?Math.min(timeout,2147483647,owner.limit):timeout;
       pairs.push(['Keep-Alive','timeout='+Math.floor(advertised/1000)+(max>0?', max='+max:'')]);
      }
     }
@@ -772,7 +773,11 @@ module.exports=function install(http){
    const socket=req.socket;
    if(this._http2)socket.setTimeout(this.timeout);
    else{
-    if(req.httpVersion==='1.1')responseServers.set(res,this);
+    if(req.httpVersion==='1.1'){
+     // Hyper fixes the next header deadline when accepting the connection.
+     const limit=m.headerDeadlineMs;
+     responseServers.set(res,{server:this,limit:Number.isFinite(limit)&&limit>0?limit:2147483647});
+    }
     this._watchTimeout(req,res);
    }
    this._connections.add(socket);
