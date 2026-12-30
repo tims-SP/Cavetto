@@ -20,6 +20,9 @@ const arrayBufferByteLength = Object.getOwnPropertyDescriptor(ArrayBuffer.protot
 const sharedArrayBufferByteLength = typeof SharedArrayBuffer === "undefined" ? undefined :
   Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength")!.get!;
 const arrayBufferDetached = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "detached")?.get;
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, "length")!.get!;
+const typedArrayTag = Object.getOwnPropertyDescriptor(typedArrayPrototype, Symbol.toStringTag)!.get!;
 
 function isBinaryBuffer(value: unknown) {
   return value instanceof ArrayBuffer || (typeof SharedArrayBuffer !== "undefined" && value instanceof SharedArrayBuffer);
@@ -159,7 +162,8 @@ function displayGetters(value: unknown, options: InspectOptions): string | undef
       return "[Circular *"+referenced.get(item)+"]";
     }
     if (depth<0) return Array.isArray(item) ? "[Array]" : "[Object]";
-    if (Array.isArray(item) || isBinaryBuffer(item) || custom in item) return display(item,{...options,depth});
+    if (Array.isArray(item) || ArrayBuffer.isView(item) || isBinaryBuffer(item) ||
+        (options.customInspect !== false && custom in item)) return display(item,{...options,depth});
     return render(item,depth,descriptors(item));
   }
 
@@ -221,9 +225,10 @@ function inspectSpecial(value: unknown, options: InspectOptions): string | undef
   return start + "\n  " + parts.join(",\n").replaceAll("\n", "\n  ") + "\n}";
 }
 
-function compactBytes(value: Uint8Array): string {
-  const length = value.length;
-  const entries = Array.from(Uint8Array.prototype.subarray.call(value, 0, 100), String);
+function compactBytes(value: Uint8Array, length: number): string {
+  // Inspect existing elements without invoking a species constructor.
+  const entries: string[] = [];
+  for (let i = 0; i < Math.min(length, 100); i++) entries.push(String(value[i]));
   const header = "Uint8Array(" + length + ") [";
   if (length === 0) return header + "]";
   if (entries.length <= 6) return header + " " + entries.join(", ") + " ]";
@@ -254,18 +259,23 @@ function displayTypedArray(value: unknown, options: InspectOptions): string | un
   if (!ArrayBuffer.isView(value) || value instanceof DataView || options.compact !== false ||
       options.customInspect !== false || options.showHidden) return undefined;
   const array = value as unknown as ArrayLike<number | bigint>;
-  const tag = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag)!.get!.call(value);
+  const tag = typedArrayTag.call(value);
+  if (tag === undefined) return undefined;
+  const length: number = typedArrayLength.call(value);
   const buffer = Buffer.isBuffer(value);
-  const header = (buffer ? "Buffer(" + array.length + ") [" + tag + "]" : String(tag) + "(" + array.length + ")") + " [";
+  const header = (buffer ? "Buffer(" + length + ") [" + tag + "]" : String(tag) + "(" + length + ")") + " [";
   const limit = Math.max(0, options.maxArrayLength === null ? Infinity : options.maxArrayLength ?? 100);
   const nested = {...options, depth: options.depth == null ? options.depth : options.depth - 1};
   const parts: string[] = [];
-  const count = Math.min(array.length, limit);
+  const count = Math.min(length, limit);
+  // Node 24 uses the intrinsic length to bound access but the public length
+  // to calculate the truncation label.
+  const remaining = array.length - count;
   for (let i = 0; i < count; i++) parts.push(display(array[i], nested));
-  if (array.length > limit) parts.push("... " + (array.length - limit) + " more item" + (array.length - limit > 1 ? "s" : ""));
+  if (remaining > 0) parts.push("... " + remaining + " more item" + (remaining > 1 ? "s" : ""));
   const extras: string[] = [];
   for (const key of Reflect.ownKeys(value)) {
-    if (typeof key === "string" && /^(0|[1-9]\d*)$/.test(key) && Number(key) < array.length) continue;
+    if (typeof key === "string" && /^(0|[1-9]\d*)$/.test(key) && Number(key) < length) continue;
     const d = Object.getOwnPropertyDescriptor(value, key);
     if (!d?.enumerable) continue;
     if (!("value" in d)) return undefined;
@@ -298,7 +308,7 @@ function displayExpanded(value: unknown, options: InspectOptions): string | unde
     if (options.customInspect !== false && custom in item) return undefined;
     if (active.has(item) || active.size >= 64) return undefined;
     if(item instanceof Date || item instanceof RegExp || item instanceof Set || item instanceof Map ||
-       ArrayBuffer.isView(item) || item instanceof ArrayBuffer) return undefined;
+       ArrayBuffer.isView(item) || isBinaryBuffer(item)) return undefined;
     const array = Array.isArray(item);
     const proto = Object.getPrototypeOf(item);
     let prefix = proto === null ? "[Object: null prototype] " : "";
@@ -474,15 +484,17 @@ export function display(value:unknown, options:InspectOptions, context?:InspectC
   if (expanded!==undefined) return expanded;
   const special = inspectSpecial(value,options);
   if (special !== undefined) return special;
-  if (ArrayBuffer.isView(value) && !(value instanceof DataView) && !Buffer.isBuffer(value) &&
-      value.byteLength === 0 && !options.showHidden && !Reflect.ownKeys(value).length) {
-    const name=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype),Symbol.toStringTag)!.get!.call(value);
-    return name+"(0) []";
+  if (ArrayBuffer.isView(value) && !options.showHidden && !Buffer.isBuffer(value)) {
+    const name = typedArrayTag.call(value);
+    if (name !== undefined) {
+      const length: number = typedArrayLength.call(value);
+      if (length === 0 && !Reflect.ownKeys(value).length) return name+"(0) []";
+      if (name === "Uint8Array" && value instanceof Uint8Array && Object.getPrototypeOf(value) === Uint8Array.prototype && !options.colors &&
+          !options.sorted && (options.compact ?? 3) === 3 && (options.breakLength ?? 80) === 80 &&
+          (options.maxArrayLength === undefined || options.maxArrayLength === 100) &&
+          Reflect.ownKeys(value).length === length) return compactBytes(value, length);
+    }
   }
-  if (value instanceof Uint8Array && Object.getPrototypeOf(value) === Uint8Array.prototype &&
-      !options.showHidden && !options.colors && !options.sorted && (options.compact ?? 3) === 3 &&
-      (options.breakLength ?? 80) === 80 && (options.maxArrayLength === undefined || options.maxArrayLength === 100) &&
-      Reflect.ownKeys(value).length === value.length) return compactBytes(value);
   const typed = displayTypedArray(value,options);
   if (typed !== undefined) return typed;
   const getters = displayGetters(value,options);

@@ -30,6 +30,25 @@ function run(){
 
   // Uint16Array
   state.u16=inspect(new Uint16Array([1,2,65535]),opts);
+  const shadowed=new Uint16Array([4,8]);
+  Object.defineProperties(shadowed,{
+    length:{value:1},
+    byteLength:{get(){throw Error("inspect read shadowed byteLength");}}
+  });
+  state.shadowed=inspect(shadowed,opts);
+  const oldSpecies=Object.getOwnPropertyDescriptor(Uint8Array,Symbol.species);
+  try{
+    Object.defineProperty(Uint8Array,Symbol.species,{configurable:true,get(){throw Error("species");}});
+    state.species=inspect(new Uint8Array([1,2]));
+  }finally{
+    if(oldSpecies)Object.defineProperty(Uint8Array,Symbol.species,oldSpecies);
+    else delete Uint8Array[Symbol.species];
+  }
+  const pair={get tag(){return "pair";}};
+  const child={get tag(){return "child";},parent:pair};
+  Object.defineProperty(child,inspect.custom,{value(){throw Error("disabled hook");}});
+  pair.child=child;
+  state.disabledHook=inspect(pair,{customInspect:false,getters:true,depth:null,breakLength:Infinity});
 
   // Int16Array
   state.i16=inspect(new Int16Array([-1,0,32767]),opts);
