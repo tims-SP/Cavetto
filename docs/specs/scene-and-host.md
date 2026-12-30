@@ -32,6 +32,10 @@
 
 - **标题和实时区域**沿用 Scene 的显式角色。[Rune 渲染器](../../crates/cavetto-rune-host-renderer/src/input.rs::accessible)将 `heading`、`paragraph`、`status` 和 `alert` 分别投射为标题、段落、礼貌播报和即时警报。只有 `role="heading"` 接受可选的 [`aria-level`](../../crates/cavetto-scene-mutation/src/contract.rs::parse_heading_level)，其值为 1 至 6 的 JSON 整数。无效值产生诊断并保留 Rune 的默认层级。层级与字号独立。这些属性不会增加焦点、点击监听器或系统权限。
 
+- **结构和分组**按显式角色映射 `banner`、`region`、`form`、`group`、`toolbar`、`menubar` 和 `tree`。树中的 `treeitem` 使用现有按钮及其选择、展开状态。静态表格由 `table`、`row`、`columnheader` 和 `cell` 表达。普通布局行不自动变成表格行，静态表格也不启用交互网格的焦点导航。
+
+- **只读进度条**在 `panel` 等容器上声明 `role="progressbar"`，并通过 `name` 或 `label` 提供非空白的可读名称。[可选的 `value`](../../crates/cavetto-scene-mutation/src/contract.rs::parse_progress_value) 是 0 至 100 的有限 JSON 数字，允许小数。缺值表示进度未知。越界或类型错误会产生诊断，宿主不报告具体进度。进度条不接收滑块的步进或赋值动作。
+
 - **上下文操作**。带直接 contextmenu 监听器的可用 button 使用 [Rune 的次键手势](../../crates/cavetto-rune-host-renderer/src/input.rs::context_action)。完成后沿当前根的正常派发链发送 contextmenu，point 是窗口逻辑坐标。键盘请求可使用焦点元素的边缘坐标。菜单应使用同根 anchorRef 定位并恢复焦点。事件不授予系统权限。编辑器、独立选区、内嵌可聚焦控件或跨应用的子树保留平台原有路径。见[交互规范](../design-system/INTERACTION_MODEL.md)。
 
 - **数值滑块**使用没有子节点的 `row` 作为轨道，设置 `role="slider"`、`min`、`max`、`step` 和 `value`。四个数值均须为有限 JSON 数字，范围宽度须为正且有限，当前值须在闭区间内，步进须为正且在两个端点可表示。无效配置产生诊断并拒绝操作。轨道的 `change` 监听器接收数值型 `event.value`。按压和拖动只改变本地预览，取消不提交。释放、键盘步进或辅助功能调整完成后，宿主向当前应用提交变化，应用回写新的受控值。名为 `slider` 的角色不赋予应用任何系统权限。参见[属性校验](../../crates/cavetto-scene-mutation/src/contract.rs::parse_slider_props)和[Rune 轨道](../../crates/cavetto-rune-host-renderer/src/input/slider.rs)。
