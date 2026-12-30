@@ -79,3 +79,51 @@ pub(super) fn append(
         .map_err(|_| DENIED)?;
     Ok(json!({"status":"received","ordinal":ordinal}))
 }
+
+fn unique_position(rows: &[Value], id: &str) -> Result<usize, String> {
+    let mut matches = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row["snapshotId"] == id);
+    let (position, row) = matches.next().ok_or(DENIED)?;
+    if matches.next().is_some() || row["kind"] != "file-text" {
+        return Err(DENIED.into());
+    }
+    Ok(position)
+}
+
+pub(super) fn selected_text(index: &Index, id: &str) -> Result<String, String> {
+    let (_, rows) = previous(index)?;
+    let position = unique_position(&rows, id)?;
+    Ok(rows[position]["text"].as_str().ok_or(DENIED)?.to_owned())
+}
+
+pub(super) fn remove(
+    runtime: &mut Runtime,
+    target: Target,
+    index: &Index,
+    id: &str,
+    text: &str,
+    authorized: impl Fn(&Runtime) -> bool,
+) -> Result<(), String> {
+    let (mut value, mut rows) = previous(index)?;
+    let position = unique_position(&rows, id)?;
+    if rows.remove(position) != json!({"kind":"file-text","snapshotId":id,"text":text})
+        || !index.current()
+        || !authorized(runtime)
+    {
+        return Err(DENIED.into());
+    }
+    value["remove"] = json!({"snapshotId":id});
+    let reply = runtime.message(target, &json!({"type":"board_file_text","value":value}))?;
+    // Board decides whether removal is valid. Only the reviewed row can
+    // disappear, even if the receiver returns a different valid document.
+    let expected = json!({"version":1,"snapshots":rows});
+    if reply["status"] != "removed" || reply["next"] != expected {
+        return Err(DENIED.into());
+    }
+    let data = serde_json::to_vec(&expected).map_err(|_| DENIED)?;
+    index
+        .commit(data, || authorized(runtime))
+        .map_err(|_| DENIED.into())
+}

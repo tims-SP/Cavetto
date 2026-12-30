@@ -58,12 +58,16 @@ impl Workspace {
                 json!({"version":1,"openShared":true,"document":true}),
             )
         };
-        let supported = runtime.message(app.target, &json!({"type":message})) == Ok(expected);
+        let reply = runtime.message(app.target, &json!({"type":message})).ok()?;
+        let remove = role == BOARD
+            && reply == json!({"version":1,"openShared":true,"document":true,"remove":true});
+        let supported = reply == expected || remove;
         Some(Binding {
             target: app.target,
             owner: app.subject.clone(),
             worker,
             supported,
+            remove,
         })
     }
 

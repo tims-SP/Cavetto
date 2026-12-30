@@ -37,6 +37,7 @@ struct Binding {
     owner: Subject,
     worker: Subject,
     supported: bool,
+    remove: bool,
 }
 
 impl Binding {

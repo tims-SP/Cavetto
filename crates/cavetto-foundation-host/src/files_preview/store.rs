@@ -83,6 +83,23 @@ impl Index {
             }
     }
 
+    // Keep both identities pinned between gestures without retaining a
+    // directory lock. A confirmation must reopen under an exclusive lock.
+    pub(super) fn displayed(self) -> io::Result<Self> {
+        if self.writable || self.previous.is_none() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        self.directory.unlock()?;
+        Ok(self)
+    }
+
+    pub(super) fn same_revision(&self, locked: &Self) -> bool {
+        self.root == locked.root
+            && self.bytes() == locked.bytes()
+            && self.current()
+            && locked.current()
+    }
+
     pub(super) fn bytes(&self) -> Option<&[u8]> {
         self.previous.as_ref().map(PrivateSnapshot::bytes)
     }
