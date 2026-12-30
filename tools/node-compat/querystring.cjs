@@ -3,6 +3,7 @@ const {Buffer}=require('buffer');
 const nibble=code=>code>=48&&code<=57?code-48:code>=65&&code<=70?code-55:code>=97&&code<=102?code-87:-1;
 const stringIndexOf=Function.prototype.call.bind(String.prototype.indexOf);
 const stringCharCodeAt=Function.prototype.call.bind(String.prototype.charCodeAt);
+const stringSlice=Function.prototype.call.bind(String.prototype.slice);
 function unescapeBuffer(value,spaces=false){
  if(stringIndexOf(value,'%')===-1&&(!spaces||stringIndexOf(value,'+')===-1)){
   return Buffer.from(value,'latin1');
@@ -94,7 +95,7 @@ function parse(input, sep, eq, options) {
   let pieces = '';
   let hex = 0;
   const finish = end => {
-    const raw = pieces + input.slice(start, end);
+    const raw = pieces + stringSlice(input, start, end);
     const encoded = hex === 3;
     pieces = '';
     hex = 0;
@@ -154,7 +155,7 @@ function parse(input, sep, eq, options) {
     }
     eqIndex = 0;
     if (input[i] === '+') {
-      pieces += input.slice(start, i) + space;
+      pieces += stringSlice(input, start, i) + space;
       start = i + 1;
       if (!inValue && hex < 3) hex = 0;
     } else if (!custom && hex < 3) {
