@@ -285,7 +285,7 @@ impl DomainCapabilityProvider for LinuxCredentials {
                 AvailabilityState::Available
             } else {
                 AvailabilityState::TemporarilyUnavailable {
-                    reason: "Encrypted Secret Service unavailable or timed out".into(),
+                    reason: "Credential capability temporarily unavailable".into(),
                 }
             },
             DeploymentReadiness::Ready,
