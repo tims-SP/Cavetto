@@ -539,30 +539,45 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    ownedDescriptors.set(owner,fd);
    return fd;
  }
- function streamOptions(o,reading){
-   if(o==null)o={};
-   if(typeof o==='string')o={encoding:o};
-   if(typeof o!=='object')throw fail('Expected stream options');
+ function streamOptions(input,reading){
+   // Choose the descriptor or path from one snapshot. A second fd getter
+   // must never redirect a caller-owned stream to an implicit 'w' open.
+   const o={__proto__:null,...fileOptions(input)};
    assertEncoding(o);
-   if(o.signal!==undefined&&!(o.signal instanceof AbortSignal))throw fail('Invalid signal');
-   if(!reading&&o.flush!=null&&typeof o.flush!=='boolean')throw fail('Invalid flush');
-   const {invalidType}=require("./module-errors.ts");
+   assertFileSignal(o.signal);
+   const {invalidType,moduleError}=require("./module-errors.ts");
    const fd=o.fd;
-   if(fd!==undefined&&fd!==null){
-    const valid=typeof fd==='number'||fd instanceof FileHandle;
-    if(!valid)throw invalidType('options.fd','number or an instance of FileHandle',fd);
-    if(typeof fd==='number'){
-      if(!Number.isInteger(fd))throw rangeError('fd','It must be an integer.',fd);
-      if(fd<0||fd>2147483647)throw rangeError('fd','It must be >= 0 && <= 2147483647.',fd);
-    }
+   if(o.windowsHandle!=null){
+     if(fd!=null)throw moduleError('ERR_INCOMPATIBLE_OPTION_PAIR',
+       'Option "windowsHandle" cannot be used in combination with option "fd"');
+     throw moduleError('ERR_FEATURE_UNAVAILABLE_ON_PLATFORM',
+       'The feature windowsHandle is unavailable on the current platform, which is being used to run Node.js');
    }
+   if(fd!=null){
+     if(typeof fd==='number'){
+       if(!Number.isInteger(fd))throw rangeError('fd','It must be an integer.',fd);
+       if(fd<0||fd>2147483647)throw rangeError('fd','It must be >= 0 && <= 2147483647.',fd);
+     }else if(!(fd instanceof FileHandle)){
+       throw invalidType('options.fd','number or an instance of FileHandle',fd);
+     }else if(o.fs){
+       throw Object.assign(Error('The FileHandle with fs method is not implemented'),{code:'ERR_METHOD_NOT_IMPLEMENTED'});
+     }
+   }
+   if(!reading&&o.flush!=null&&typeof o.flush!=='boolean')throw invalidType('options.flush','boolean',o.flush);
    if(o.fs){
-     const methods=reading?['read']:typeof o.fs.writev==='function'?[]:['write'];
-     if(o.fd==null)methods.push('open');
+     const methods=[];
+     if(fd==null)methods.push('open');
+     if(reading)methods.push('read');
+     else{
+       if(o.fs.write||!o.fs.writev)methods.push('write');
+       if(o.fs.writev)methods.push('writev');
+     }
      if(o.autoClose!==false)methods.push('close');
-     if(o.flush)methods.push('fsync');
-     if(!reading&&o.fs.writev!=null)methods.push('writev');
-     for(const method of methods)if(typeof o.fs[method]!=='function')throw invalidType('options.fs.'+method,'function',o.fs[method]);
+     if(!reading&&o.flush!=null)methods.push('fsync');
+     for(const method of methods){
+       const fn=o.fs[method];
+       if(typeof fn!=='function')throw invalidType('options.fs.'+method,'function',fn);
+     }
    }
    return o;
  }
@@ -573,7 +588,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  }
  function streamHandle(owner,p,o,flags){
    const existing=o.fd,custom=o.fs;
-   owner.options={autoClose:o.autoClose,flush:o.flush};
+   owner.options={autoClose:o.autoClose,flush:flags==='w'&&o.flush===true};
    owner.io=custom||fs;
    // O_RDONLY is zero. A WriteStream must never promote it to O_TRUNC.
    owner.flags=o.flags===undefined?flags:o.flags;
@@ -582,7 +597,6 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    if(existing!=null){
      owner.fd=existing instanceof FileHandle?existing.fd:existing;
      if(existing instanceof FileHandle){
-       if(custom)throw Object.assign(Error('The FileHandle with fs method is not implemented'),{code:'ERR_METHOD_NOT_IMPLEMENTED'});
        owner.handle=existing;
        attached.add(existing);
        existing.once(closing,()=>owner.destroy());
