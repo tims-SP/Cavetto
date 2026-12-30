@@ -91,9 +91,10 @@ export function fileMethods(stream:Output):FileMethods {
           const checked=!stat ? undefined : owned ? options.statCheck?.call(stream,stat,headers) :
             options.statCheck?.call(stream,stat,headers,range);
           if(checked===false || stream.headersSent || stream.destroyed) return finish();
-          offset=range.offset;
-          remaining=stat ? Math.max(0,stat.size-offset) : Infinity;
-          if(range.length>=0) remaining=Math.min(remaining,range.length);
+          offset=!owned && stat ? range.offset|0 : range.offset;
+          const length=!owned && stat ? range.length|0 : range.length;
+          remaining=owned && stat ? Math.max(0,stat.size-offset) : Infinity;
+          if(length>=0) remaining=Math.min(remaining,length);
           if(owned) headers["content-length"]=remaining;
           for(const key of Object.keys(headers)) {
             if(key.startsWith(":") && key!==":status") throw fail("ERR_HTTP2_INVALID_PSEUDOHEADER","Invalid pseudoheader "+key);
@@ -109,7 +110,7 @@ export function fileMethods(stream:Output):FileMethods {
             busy=false;
             if(err) return finish(fail("ERR_HTTP2_STREAM_ERROR","Stream closed with error code NGHTTP2_INTERNAL_ERROR"));
             if(!n || stream.destroyed) return finish();
-            offset+=n;
+            if(owned || offset!==-1) offset+=n;
             remaining-=n;
             stream.write(chunk.subarray(0,n),next);
           });
