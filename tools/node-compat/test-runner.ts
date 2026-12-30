@@ -129,6 +129,7 @@ class Subtests {
   readonly #tasks = new Set<Promise<void>>();
   #next = 0;
   #running = 0;
+  #failed = 0;
   #closed = false;
   #held: boolean;
   failure: Failure | undefined;
@@ -151,14 +152,14 @@ class Subtests {
       this.#running--;
       this.#pump();
     };
-    // Observe each rejection immediately, including fire-and-forget children.
-    // A failure still frees its slot and never drops the remaining siblings.
-    void done.then(release, error => {
-      this.failure ??= {error};
+    // Awaiting t.test waits for completion. A failing child still lets its
+    // parent schedule and await siblings, including with concurrency one.
+    const complete = done.then(release, () => {
+      this.#failed++;
       release();
     });
     this.#pump();
-    return this.#held ? Promise.resolve() : done;
+    return this.#held ? Promise.resolve() : complete;
   }
   #pump() {
     if (this.#held) return;
@@ -169,6 +170,11 @@ class Subtests {
     if (this.#next === this.#pending.length) this.#next = this.#pending.length = 0;
   }
   get pending() { return this.#tasks.size > 0; }
+  childFailure(): Failure | undefined {
+    if (!this.#failed) return;
+    const message = this.#failed + (this.#failed === 1 ? " subtest failed" : " subtests failed");
+    return {error: failureFor(message, "subtestsFailed")};
+  }
   close() { this.#closed = true; }
   async drain() {
     this.#held = false;
@@ -547,6 +553,12 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
         } catch (error) {
           hookFailed(error);
         }
+        // As in Node's postRun, a parent's own failure takes precedence.
+        // Each direct child is counted once, independently of its descendants.
+        if (!children.failure) {
+          children.failure = children.childFailure();
+          if (children.failure) context.recordResult(children.failure);
+        }
         try { context.controller.abort(); }
         finally { if (started) trace.end(); }
       }
@@ -632,7 +644,9 @@ function schedule(description: Description, suite: boolean, parent?: TestContext
       process.exitCode = 1;
     },
   );
-  return done;
+  // The runner reports failure through its diagnostics and exit status.
+  // Awaiting a top-level declaration, like awaiting t.test(), is a join.
+  return topLevel;
 }
 
 function define(suite: boolean) {
