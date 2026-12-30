@@ -474,6 +474,8 @@ scoped_tls::scoped_thread_local!(static APPLYING: ApplyScope);
 struct ApplyScope {
     owner: Arc<()>,
     phase: std::cell::Cell<ApplyPhase>,
+    deadline: Instant,
+    failed: Arc<AtomicBool>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -486,6 +488,18 @@ enum ApplyPhase {
 }
 
 impl ApplyScope {
+    fn remaining(&self) -> rusqlite::Result<Duration> {
+        if self.failed.load(Ordering::Relaxed) {
+            return Err(InvalidQuery);
+        }
+        let wait = self.deadline.saturating_duration_since(Instant::now());
+        if wait.is_zero() {
+            self.failed.store(true, Ordering::Relaxed);
+            return Err(InvalidQuery);
+        }
+        Ok(wait)
+    }
+
     fn authorize(
         &self,
         action: AuthAction<'_>,
@@ -506,7 +520,7 @@ impl ApplyScope {
                         self.phase.set(Open);
                         Allow
                     }
-                    Some("0") => Allow,
+                    Some("0") if self.phase.get() == Open => Allow,
                     _ => Deny,
                 }
             }
@@ -521,7 +535,11 @@ impl ApplyScope {
                         self.phase.set(Authorized);
                         Allow
                     }
-                    (Open, Release) if normal() == Allow => Allow,
+                    // The bundled sqlite3changeset_apply_strm checks the
+                    // RELEASE result and runs its own rollback on failure.
+                    // Never retry by name outside this scope: an outer user
+                    // savepoint can have the very same name.
+                    (Open, Release) if self.remaining().is_ok() && normal() == Allow => Allow,
                     // Only the engine's failure path can issue this rollback.
                     // The JS callback may have thrown and cannot be re-entered.
                     (Open, Rollback) => {
@@ -558,6 +576,8 @@ fn apply(
     let scope = ApplyScope {
         owner: owner.apply_owner.clone(),
         phase: std::cell::Cell::new(ApplyPhase::Starting),
+        deadline: *owner.deadline.lock().map_err(|_| InvalidQuery)?,
+        failed: failed.clone(),
     };
     let result = APPLYING.set(&scope, || {
         owner.db.apply_strm(

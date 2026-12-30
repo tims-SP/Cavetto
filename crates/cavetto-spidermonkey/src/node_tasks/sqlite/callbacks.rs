@@ -30,15 +30,32 @@ pub(super) struct Callbacks(pub SyncSender<Frame>);
 
 impl Callbacks {
     fn invoke(&self, args: Value) -> Result<Value> {
+        if super::APPLYING.is_set() {
+            return super::APPLYING.with(|scope| {
+                let result = self.exchange(args, || scope.remaining());
+                if result.is_err() {
+                    scope
+                        .failed
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                result
+            });
+        }
+        self.exchange(args, || Ok(Duration::from_secs(5)))
+    }
+
+    fn exchange(&self, args: Value, remaining: impl Fn() -> Result<Duration>) -> Result<Value> {
+        // A changeset shares one statement deadline across every callback.
+        // Check before sending and after receiving, including a late resume.
+        remaining()?;
         let (send, recv) = sync_channel(1);
         self.0
             .send(Frame::Callback(args, send))
             .map_err(|_| InvalidQuery)?;
         loop {
-            match recv
-                .recv_timeout(Duration::from_secs(5))
-                .map_err(|_| InvalidQuery)?
-            {
+            let reply = recv.recv_timeout(remaining()?).map_err(|_| InvalidQuery)?;
+            remaining()?;
+            match reply {
                 Reply::Return(value) => return value.ok_or(InvalidQuery),
                 Reply::Query(op, params) => {
                     if !CURRENT.is_set() {
