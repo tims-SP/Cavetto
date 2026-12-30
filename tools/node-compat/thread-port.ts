@@ -24,6 +24,7 @@ export class PortLinks {
     private readonly side:1|-1,
     private readonly service:(text:string)=>boolean,
     private readonly post:(packet:Envelope,buffers:ArrayBuffer[])=>boolean,
+    private readonly receive:(id:number)=>unknown,
   ) {}
 
   #connection(id:number) {
@@ -36,6 +37,13 @@ export class PortLinks {
         // A value getter can close the sending port. Never detach a buffer
         // until the actual packet has been accepted for this live endpoint.
         if (this.#links.has(id) && !this.post([id,snapshot],buffers)) this.retire([id]);
+      },
+      receive:() => {
+        if (!this.#links.has(id)) return;
+        const packet = this.receive(id);
+        if (packet === undefined) return;
+        if (!Array.isArray(packet) || packet.length !== 2 || packet[0] !== id) invalid();
+        return {message:packet[1]};
       },
       close:() => {
         if (!this.#links.has(id)) return;

@@ -172,7 +172,8 @@ for(const [ctor,name] of [[MessagePort,"MessagePort"],[MessageChannel,"MessageCh
 export function receiveMessageOnPort(port: MessagePort|BroadcastChannel) {
   if(port instanceof BroadcastChannel) return receiveBroadcast(port);
   if (!(port instanceof MessagePort)) throw Object.assign(new TypeError('The "port" argument must be a MessagePort instance'),{code:"ERR_INVALID_ARG_TYPE"});
-  const entry = connections.get(port)?.receive?.() ?? queues.get(port)?.shift();
+  // Already dispatched entries precede any packets still in the native FIFO.
+  const entry = queues.get(port)?.shift() ?? connections.get(port)?.receive?.();
   finishIfDrained(port);
   return entry;
 }

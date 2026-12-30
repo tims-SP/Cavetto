@@ -40,6 +40,9 @@ function cryptoKeyAsync(key,usage,op,args=[],a=zero,b=zero,c=zero,d=zero,derive=
 const sockets=new Map(),servers=new Map(),responses=new Map();let next=1000000;
 const {timer, clear, fire, activeTimers, flushDue}=require("./timer-handles.ts").createTimers(rpc, () => next++);
 const workerEvents = new Map();
+// A suspended poll can already own older packets. A synchronous port read
+// may not leapfrog them, including when a timer yields mid-batch.
+const pendingWorkerFrames = new Map();
 const clusterEvents=new Map();
 const childEvents=new Map();
 const iterations=new Set();
@@ -64,6 +67,7 @@ function* dispatchBatch(standalone){
  for(let i=0;i<events.length;i++){
    const event=events[i];
    if(event[0]!=='worker')continue;
+   pendingWorkerFrames.set(event[1],(pendingWorkerFrames.get(event[1])||0)+1);
    const port=event[2][0]==='port_clone';
    if(!port&&event[2][0]!=='clone')continue;
    const id=event[1],frame=event[2];
@@ -95,6 +99,9 @@ function* dispatchBatch(standalone){
  if(kind==='cluster'){clusterEvents.get(id)?.(value);continue}
  if(kind==='child'){const finish=childEvents.get(id);childEvents.delete(id);finish?.(value);continue}
  if(kind==='worker'){
+   const left=pendingWorkerFrames.get(id)-1;
+   if(left)pendingWorkerFrames.set(id,left);
+   else pendingWorkerFrames.delete(id);
    // A later timer may suspend the batch. Release the pump's reference to
    // the delivered graph immediately, even when the listener throws.
    try{workerEvents.get(id)?.(value[0],value[1])}finally{value[1]=undefined}
@@ -168,8 +175,11 @@ function workerPacket(request,value,transfer){
  return result(response);
 }
 /** @param {ArrayBuffer[]} [transfer] */
+function receiveWorkerPort(id,port){
+ if(!pendingWorkerFrames.has(id))return control('["worker_receive_port",[]]',id,port);
+}
 function postWorkerMessage(id,value,transfer,port=false){
- return workerPacket(JSON.stringify(["worker_post_clone",port?[id,true]:[id]]),value,transfer);
+ return workerPacket(JSON.stringify(["worker_post_clone",port?[id,value[0]]:[id]]),value,transfer);
 }
 /** @param {ArrayBuffer[]} [transfer] */
 function startWorker(id,filename,input,ids,buffers,shareEnv,transfer){
@@ -190,4 +200,4 @@ function activeResources() {
  for(const count of watchResources.values())for(let i=0;i<count;i++)active.push('FSEventWrap');
  return active.concat(activeTimers(watchTimers));
 }
-module.exports={iterations,activeResources,watchResources,watchTimers,childEvents,clusterEvents,workerEvents,startWorker,postWorkerMessage,rpc,write,read,timer,clear,sockets,servers,responses,taskSync,taskAsync,cryptoSync,cryptoAsync,cryptoKeyAsync,nextId:()=>next++};
+module.exports={iterations,activeResources,watchResources,watchTimers,childEvents,clusterEvents,workerEvents,startWorker,postWorkerMessage,receiveWorkerPort,rpc,write,read,timer,clear,sockets,servers,responses,taskSync,taskAsync,cryptoSync,cryptoAsync,cryptoKeyAsync,nextId:()=>next++};

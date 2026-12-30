@@ -58,7 +58,8 @@ process.env=input.variables===null
   : environment(Object.fromEntries(input.variables));
 const links = new PortLinks(-1,
   text => { transmit("service",text); return true; },
-  (packet,buffers) => { postPacket("post_port_clone",packet,buffers); return true; });
+  (packet,buffers) => { postPacket(packet,buffers,packet[0]); return true; },
+  id => timers && !exiting ? control("receive",id) : undefined);
 export const workerData = input.ports && timers
   ? links.accept({kind:"ports",ids:input.ports,data:input.data},control("buffers"),control("keys")).message
   : input.tickets ? unpackTransfer({kind:"bindings",tickets:input.tickets,data:input.data},control("buffers"),control("keys"))
@@ -84,9 +85,11 @@ function transmit(kind:"post"|"service",text:string) {
   ++count;
   size += bytes;
 }
-function postPacket(kind:"post_clone"|"post_port_clone",snapshot:unknown,buffers:ArrayBuffer[]) {
+function postPacket(snapshot:unknown,buffers:ArrayBuffer[],endpoint?:number) {
   if (count >= outboxLimit || size >= 262144) full();
-  const bytes = post(kind,snapshot,262144 - size,...buffers);
+  const bytes = endpoint === undefined
+    ? post("post_clone",snapshot,262144 - size,...buffers)
+    : post("post_port_clone",snapshot,262144 - size,endpoint,...buffers);
   if (bytes === -1) throw workerMessageError();
   if (bytes < 0) full();
   count++;
@@ -152,13 +155,14 @@ export const parentPort = connectPort({
     // An enumerable getter may itself have sent messages or closed the port.
     if (closed) return;
     validateWorkerBuffers(buffers);
-    postPacket("post_clone",snapshot,buffers);
+    postPacket(snapshot,buffers);
   },
   close() { closed = true; },
   receive() {
     if (closed || exiting) return;
     const entry = waiting.shift();
     if (entry) return {message:unpack(entry)};
+    if (timers) return control("receive");
   },
 });
 

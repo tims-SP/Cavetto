@@ -33,7 +33,7 @@ import {received} from "./argument-errors.ts";
 export {SHARE_ENV} from "./process-env.ts";
 import {packWorkerData} from "./worker-data.ts";
 import {PortLinks,type PortOffer,type PortClosure} from "./thread-port.ts";
-import {postWorkerMessage, rpc, startWorker, workerEvents} from "./bridge.cjs";
+import {postWorkerMessage, receiveWorkerPort, rpc, startWorker, workerEvents} from "./bridge.cjs";
 import {
   encodeMessage, prepareWorkerMessage, validateWorkerBuffers, workerMessageError,
   workerTransfers, type WorkerTransfer,
@@ -89,7 +89,8 @@ export class Worker extends EventEmitter {
   readonly #ports = new PortLinks(1,
     text => !this.#loader && !this.#stopping && this.#id !== -1 && Boolean(rpc("worker_service",this.#id,text)),
     (packet,buffers) => !this.#loader && !this.#stopping && this.#id !== -1 &&
-      Boolean(postWorkerMessage(this.#id,packet,buffers,true)));
+      Boolean(postWorkerMessage(this.#id,packet,buffers,true)),
+    id => !this.#loader && !this.#stopping && this.#id !== -1 ? receiveWorkerPort(this.#id,id) : undefined);
   readonly #name: string;
   readonly #stdin: StdioWriter | null;
   readonly #stdout: StdioReader;

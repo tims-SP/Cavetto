@@ -4,7 +4,10 @@ import type {Result} from "./command-options";
 type Control = {
   (op:"keys"|"buffers"): unknown[];
   (op:"post"|"service", message:string): boolean;
-  (op:"post_clone"|"post_port_clone", message:unknown, remaining:number, ...transfer:ArrayBuffer[]): number;
+  (op:"post_clone", message:unknown, remaining:number, ...transfer:ArrayBuffer[]): number;
+  (op:"post_port_clone", message:unknown, remaining:number, endpoint:number, ...transfer:ArrayBuffer[]): number;
+  (op:"receive"): {message:unknown}|undefined;
+  (op:"receive",endpoint:number): unknown;
   (op:"env", message:string): unknown;
   (op:"entry_spawn_sync", message:string): Result;
   (op:"cpu"): {kind:"cpu";user:number;system:number};
