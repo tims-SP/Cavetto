@@ -6,6 +6,8 @@ export type FileOperation =
   | {op:"stat";bigint:boolean}
   | {op:"truncate";length:number}
   | {op:"utimes";atime:number;mtime:number}
+  | {op:"chmod";mode:number}
+  | {op:"chown";uid:number;gid:number}
   | {op:"read";length:number;position:number|null}
   | {op:"write";data:string;position:number|null}
   | {op:"sync"|"datasync"|"close"|"probe"};

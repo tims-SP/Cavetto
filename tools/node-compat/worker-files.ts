@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { Buffer } from "node:buffer";
 import { addAbortSignal, finished, Readable, Writable } from "node:stream";
 import { Stats } from "./fs-stats.cjs";
-import { lengthOption, timestamp } from "./fs-metadata.ts";
+import { lengthOption, ownership, permissions, timestamp } from "./fs-metadata.ts";
 import { writeStreamChunks } from "./fs-stream-write.ts";
 import { destination, readArgs, readOptions } from "./fs-read-args.cjs";
 import { activeFileStream, fileWebStream, stopFileStream } from "./fs-web-stream.ts";
@@ -265,6 +265,19 @@ class FileHandle extends EventEmitter {
     return this.#run(async ticket => {
       const bigint=options?.bigint===true;
       return Stats.fromMetadata(await statMetadata(ticket,bigint),{bigint});
+    });
+  }
+
+  chmod(mode:number|string) {
+    return this.#run(async ticket => {
+      await send(ticket,{op:"chmod",mode:permissions(mode)});
+    });
+  }
+
+  chown(uid:number, gid:number) {
+    return this.#run(async ticket => {
+      ownership(uid,gid);
+      await send(ticket,{op:"chown",uid,gid});
     });
   }
 

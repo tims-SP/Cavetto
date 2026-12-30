@@ -92,6 +92,18 @@ export class FileHub {
         await handle.close();
         return send({});
       }
+      // FileHandle validates the numeric owner IDs again. Its native
+      // provider enforces the owner-only mode mask and linked-file policy.
+      if(frame.op==="chmod") {
+        if(!Number.isInteger(frame.mode) || frame.mode<0 || frame.mode>0o777) return send({error:"EINVAL"});
+        await handle.chmod(frame.mode);
+        return send({});
+      }
+      if(frame.op==="chown") {
+        if(!Number.isInteger(frame.uid) || !Number.isInteger(frame.gid)) return send({error:"EINVAL"});
+        await handle.chown(frame.uid,frame.gid);
+        return send({});
+      }
       if(frame.op==="utimes") {
         if(!Number.isFinite(frame.atime) || !Number.isFinite(frame.mtime)) return send({error:"EINVAL"});
         // The Worker has already normalized numeric -1 to the current
