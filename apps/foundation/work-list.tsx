@@ -47,10 +47,11 @@ export function FilterSummary(props: { id: string; count: number; onClear: () =>
 // never open, remove, pause or replace the item in the adjacent workspace.
 export function WorkList<T>(props: ListProps<T>) {
   const [query, setQuery] = createSignal("");
+  const filter = createMemo(() => searchKey(query().trim()));
   type Selection = { key: string | number };
   const [page, setPage] = createSignal<{ offset: number; owner: Selection }>();
   const matches = createMemo(() => {
-    const target = searchKey(query().trim());
+    const target = filter();
     const indices: number[] = [];
     props.items.forEach((item, index) => {
       if (!target || searchKey(props.title(item)).includes(target)) {
@@ -77,15 +78,21 @@ export function WorkList<T>(props: ListProps<T>) {
     if (manual && manual.owner === selection()) return Math.min(last(), manual.offset);
     return Math.max(0, Math.floor(matches().indexOf(selected()) / PAGE_SIZE));
   });
-  const scrolling = () => !!props.viewport && !query().trim() && last() > 0;
+  const scrolling = createMemo(() => !!props.viewport && !query().trim() && last() > 0);
   const rows = createMemo(() => scrolling() ? matches()
     : matches().slice(offset() * PAGE_SIZE, (offset() + 1) * PAGE_SIZE));
+  // The same source row can move to a different button position after a
+  // search. Retire its listeners with the page, preserving ordinary ticks.
+  const resultPage = createMemo(() => scrolling() ? undefined : { filter: filter(), offset: offset() });
   function search(value: string) {
     setPage(undefined);
     setQuery(value);
   }
-  function turn(delta: number) {
-    setPage({ offset: Math.max(0, Math.min(last(), offset() + delta)), owner: selection() });
+  function turn(owner: NonNullable<ReturnType<typeof resultPage>>, delta: -1 | 1) {
+    flush();
+    if (resultPage() !== owner) return;
+    const next = owner.offset + delta;
+    if (next >= 0 && next <= last()) setPage({ offset: next, owner: selection() });
   }
   function label(index: number) {
     const item = props.items[index];
@@ -210,19 +217,17 @@ export function WorkList<T>(props: ListProps<T>) {
       <Show when={query()}>
         <FilterSummary id={props.id} count={matches().length} onClear={() => search("")} />
       </Show>
-      <Show when={scrolling()} fallback={
-        <>
+      <Show when={resultPage()} keyed fallback={<WindowedRows />}>
+        {current => <>
           <Rows />
           <Show when={last() > 0}>
             <row justify="between" gap={6} align="center" flexWrap={true}>
-              <Action id={props.id + "-earlier"} compact disabled={offset() === 0} onClick={() => turn(-1)}>Earlier</Action>
+              <Action id={props.id + "-earlier"} compact disabled={offset() === 0} onClick={() => turn(current, -1)}>Earlier</Action>
               <label fontSize={13} color={theme().muted}>{offset() + 1 + " / " + (last() + 1)}</label>
-              <Action id={props.id + "-later"} compact disabled={offset() >= last()} onClick={() => turn(1)}>Later</Action>
+              <Action id={props.id + "-later"} compact disabled={offset() >= last()} onClick={() => turn(current, 1)}>Later</Action>
             </row>
           </Show>
-        </>
-      }>
-        <WindowedRows />
+        </>}
       </Show>
     </column>
   );

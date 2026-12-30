@@ -644,3 +644,18 @@ for (const kind of ["collection", "tag"]) {
   expectExport(g);
   assert.deepEqual(warnings, []);
 }
+
+// The first lake keeps source index 1, but moves up one slot when the
+// unrelated selection is filtered out. Only the new result page owns it.
+load([], "");
+const lakes = Array.from({ length: 5 }, (_, index) => image("lake-" + index));
+load([a, ...lakes], a.id);
+const oldResult = node("image-pick-1");
+const oldLater = node("image-later");
+assert.ok(dispatch({ publicId: "image-search", eventType: "input", targetNodeId: node("image-search"),
+  value: "lake", inputEpoch: 1 }));
+tick();
+click("image-later", null, oldLater);
+click("image-pick-1", null, oldResult);
+click("image-pick-1", { action: "images_select", id: "lake-0" });
+assert.deepEqual(warnings, []);
