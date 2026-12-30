@@ -19,7 +19,10 @@
 - **权限不降级**：所有文件/网络/DNS 访问均走 `AppGateway` 与动态作用域；DNS 解析不自动扩张 TCP 权限；TLS 证书必须校验。
 - **托管应用的 HTTP 客户端**。原生 `node_compat: true` 应用需声明 `network.http`，宿主通过 `Runtime::configure_node_apps_with_http` 配置每代的 `HttpScope`。普通 `configure_node_apps` 不提供 HTTP 范围。每条范围匹配方法、协议、主机、有效端口和按路径段划分的前缀。DNS、TCP 和 TLS 仍分别校验，HTTP 权限不授予原始套接字，原始 TCP 授权也不会生成 HTTP 范围。不要给只需受限 HTTP 的不可信应用授权任意原始 TCP。
 - [HTTP 客户端](../../tools/node-compat/http.cjs) 在解析地址前、获得连接并发出请求头前分别调用 [AppGateway](../../crates/cavetto-capability-gateway/src/app_gateway.rs) 复查。HTTP 与 HTTPS 共享这一路径，返回 3xx 时不自动跟随。托管路径拒绝无法核对目标的代理、自定义 lookup、createConnection 和 Unix socketPath。显式独立兼容测试宿主使用原有端点策略。HTTP/1 在写出请求头前绑定套接字，撤销 `network.http` 会关闭这些连接，不影响独立的 TCP 授权。已传输的数据和远端已执行的操作无法撤回。见 [原生权限测试](../../crates/cavetto-spidermonkey/tests/node_application.rs) 和 [Node 对照](../../tools/node-compat/http-scopes-interop.mts)。
-- [HTTP/2](../../tools/node-compat/http2.ts) 在 DNS 查询前检查来源，原生端在建连时复核协议、主机、端口与 TLS 名称。每条流在提交时独立校验方法、URL、`Host` 和伪首部。托管客户端拒绝自定义传输和 CONNECT。撤权会关闭绑定的 HTTP/2 会话，包括等待关闭的会话和仍在途的流。见 [明文与 TLS 权限测试](../../crates/cavetto-spidermonkey/tests/node_server.rs) 和 [并行请求对照](../../tools/node-compat/http2-concurrent-interop.mts)。以上不覆盖原始套接字协议内容、Web Fetch 或持久化审计。
+- [HTTP/2](../../tools/node-compat/http2.ts) 在 DNS 查询前检查来源，原生端在建连时复核协议、主机、端口与 TLS 名称。每条流在提交时独立校验方法、URL、`Host` 和伪首部。托管客户端拒绝自定义传输和 CONNECT。撤权会关闭绑定的 HTTP/2 会话，包括等待关闭的会话和仍在途的流。见 [明文与 TLS 权限测试](../../crates/cavetto-spidermonkey/tests/node_server.rs) 和 [并行请求对照](../../tools/node-compat/http2-concurrent-interop.mts)。以上授权检查不覆盖原始套接字协议内容或 Web Fetch。
+- **托管客户端的授权审计**。[开发宿主](../../crates/cavetto-dev-host/src/sm_host.rs) 把当前会话的 Evidence Store 传给 [`Runtime::set_node_http_evidence`](../../crates/cavetto-spidermonkey/src/native.rs)。每个新应用代次在激活时绑定一次审计目标，已有代次沿用原目标。审计配置不授予网络访问权。开发宿主默认仍调用 `configure_node_apps`，未配置 HTTP 范围。
+- 绑定后，[网络网关](../../crates/cavetto-capability-gateway/src/network.rs) 在 HTTP、HTTPS 请求授权及 HTTP/2 来源和逐流授权时，尝试提交 `network.gateway.request`。记录包含规范化方法、来源（协议、主机、端口）、允许或拒绝及原因，不含 URL 路径、查询参数、请求头或正文。同一请求可能触发多次授权，网关前的参数错误可能不产生事件。记录反映授权决策，不能据此判断传输结果或请求数量。
+- 审计记录按宿主进程和会话索引，保留应用代次。网关的 `current_span_id` 为空，[写入记录时](../../crates/cavetto-evidence-store/src/envelope.rs) 不包含 `trace_id` 或 `span_id`，无法关联宿主调用链。提交失败不改变授权结果，持久化可能缺失。此项仅按源码登记，未计入实测。
 
 ---
 
