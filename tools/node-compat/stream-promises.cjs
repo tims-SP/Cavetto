@@ -33,15 +33,31 @@ function consumeDestination(destination) {
   };
 }
 
+function submitWithOptions(stages, {signal, end}) {
+  // Read the option getters only once. The provider wires the signal to
+  // every stage, but its pipeline AbortError omits the caller's reason.
+  const request = submit(stages, {signal, end});
+  if (!signal) return request;
+  return request.catch(error => {
+    if (signal.aborted && error instanceof Error && !("cause" in error) &&
+        Object.getOwnPropertyDescriptor(error, "code")?.value === "ABORT_ERR" &&
+        Object.getOwnPropertyDescriptor(error, "name")?.value === "AbortError") {
+      const reason = signal.reason;
+      if (reason !== error) {
+        Reflect.defineProperty(error, "cause", {value: reason, writable: true, configurable: true});
+      }
+    }
+    throw error;
+  });
+}
+
 function pipeline(...args) {
   return new Promise((resolve, reject) => {
-    const options = optionsTail(args[args.length - 1]);
-    const count = args.length - Number(options);
-    const array = count === 1 && Array.isArray(args[0]);
-    const stages = array ? args[0] : args;
-    const last = (array ? stages.length : count) - 1;
+    const options = optionsTail(args[args.length - 1]) ? args.pop() : undefined;
+    const stages = args.length === 1 && Array.isArray(args[0]) ? args[0] : args;
+    const last = stages.length - 1;
     if (last <= 0 || typeof stages[last] !== "function") {
-      resolve(submit(...args));
+      resolve(options ? submitWithOptions(stages, options) : submit(...args));
       return;
     }
 
@@ -53,11 +69,10 @@ function pipeline(...args) {
       return;
     }
 
-    // Keep signal validation, end policy and teardown with the promise API.
     // Copy the caller's array before replacing just its terminal function.
-    const copy = stages.slice(0, last + 1);
+    const copy = Array.prototype.slice.call(stages);
     copy[last] = consumeDestination(copy[last]);
-    resolve(submit(copy, args[count]));
+    resolve(submitWithOptions(copy, options));
   });
 }
 
