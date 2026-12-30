@@ -91,6 +91,7 @@ def summarize(current, prior):
     totals['mean_tasks'] = round(sum(tasks.values()) / len(seen), 2)
     totals['mean_replies'] = round(received / len(seen), 2)
     return dict(name=current['name'], revision=current['revision'], state=current['state'],
+                **({'source_only': True} if current.get('source_only') is True else {}),
                 workload=current['workload'],
                 receipts=current['receipts'], timing=current['timing'],
                 catalog=catalog_progress(current['revision'], since=current.get('since')),
@@ -105,6 +106,8 @@ def render(data):
     lines = [f"{data['name']}  {data['revision']}",
              f"本批 {work['tasks']} 项任务，{work['groups']} 组，收到 {progress['received']} 组回复，"
              f"{len(progress['complete_tasks'])} 项任务回复已齐"]
+    if data.get('source_only') is True:
+        lines.append('source_only=true，仅静态提案，非正式开发申请，不作为预检或验收凭据。')
     if data['state'] == 'registered':
         lines.append('已登记，尚未派发。当前没有执行记录，无法据此判断预检结果。')
     for task, cases in progress['preview'].items():

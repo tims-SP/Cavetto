@@ -283,7 +283,36 @@ def restrict(groups, cases):
     return {key: group for key, group in groups.items() if key in keys}
 
 
-def plan(name, revision, topics, *, since=None, cases=(), workload=None, prior=(), unchanged=None):
+def source_plan(p, paths):
+    """Bind this checkout to an impact plan, without creating an audit receipt."""
+    snapshot(p.revision)
+    base = architecture_base(p.revision, p.base)
+    inputs = sorted(set(source_paths(paths)) | {'docs/product/catalog.json'})
+    # context() has already matched each editable file against its pinned blob.
+    # Check the plan driver and its catalog as well, even with clean filters.
+    script = 'tools/architecture_check.py'
+    index = blob_index(p.revision, {script, 'tools/architecture_gate.py', 'docs/product/catalog.json'})
+    for path, data in read_blobs({path: oid for path, (oid, _) in index.items()}).items():
+        target = N / path
+        if target.resolve() != N.resolve() / path or target.read_bytes() != data:
+            raise Halt('static plan input differs from candidate')
+    cmd = [sys.executable, '-B', script, 'plan', '--base', base, '--json']
+    for path in inputs:
+        cmd.extend(('--path', path))
+    try:
+        report = json.loads(subprocess.check_output(cmd, cwd=N, timeout=1200))
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        raise Halt('source-only architecture plan failed') from exc
+    snapshot(p.revision)
+    if (not isinstance(report, dict) or report.get('base') != base or report.get('candidate') != 'worktree'
+            or not isinstance(report.get('changed'), list) or not set(inputs).issubset(report['changed'])
+            or report.get('errors') != [] or not isinstance(report.get('impact'), dict)):
+        raise Halt('invalid source-only architecture plan')
+    return dict(revision=p.revision, base=base, paths=inputs, impact=identity(report['impact']))
+
+
+def plan(name, revision, topics, *, since=None, cases=(), workload=None, prior=(), unchanged=None,
+         source_only=False):
     import engine
     import investigate
     import proposals
@@ -299,16 +328,21 @@ def plan(name, revision, topics, *, since=None, cases=(), workload=None, prior=(
         __file__, engine.__file__, investigate.__file__, proposals.__file__, proposal_changes.__file__)]
     callers = {key: CALLERS[key] for key in groups if key in CALLERS}
     keys = sorted(groups) if cases or prior else ()
-    contract = identity([scripts, CONTRACT, groups, callers, architecture_base(revision, BASE), since, keys])
+    base = architecture_base(revision, BASE)
+    signature = [scripts, CONTRACT, groups, callers, base, since, keys]
+    if source_only:
+        signature.append('source-only')
+    contract = identity(signature)
     owners = Counter(row[0] for row in groups.values())
     if workload is not None:
         workload.update(implementation_workload(owners))
     return Plan(name, revision, 'develop', topics=sorted(owners),
-                contract=contract, since=since, cases=keys)
+                contract=contract, since=since, cases=keys, source_only=source_only)
 
 
 def resolve(p):
-    if not p.topics or plan(p.name, p.revision, p.topics, since=p.since, cases=p.cases).record() != p.record():
+    if (not p.topics or plan(p.name, p.revision, p.topics, since=p.since, cases=p.cases,
+                             source_only=p.source_only).record() != p.record()):
         raise Halt('implementation scope or baseline changed')
 
 
@@ -451,6 +485,8 @@ def context(p, *, coverage=None):
         row = rows[topic]
         brief = (f"{topic} {row['title']}\n要求 {row['contract']}\n验收 {row['acceptance']}\n"
                  f"本组 {goal}。只据所给生产源码，不推断其他端。")
+        if p.source_only:
+            brief += '\n仅作源码提案。未运行正式预检，不构成验收或合入批准。'
         job = topic, row['risk'], brief, source
         room = check_context(f"{CONTRACT}\n基线 {p.base} 候选 {p.revision}\n{prompt(job)}", 'develop')
         spec_count = 0
@@ -571,6 +607,8 @@ def production_paths(jobs):
 
 def prepare_master(p, *, coverage=None):
     """Run the controller's own check under the fresh batch definition lock."""
+    if p.source_only:
+        raise Halt('master preparation requires regular development')
     from field_intake import preflight
     paths = production_paths(context(p, coverage=coverage))
     return preflight(p.name, N, p.revision, architecture_base(p.revision, p.base), paths, master_only=True)
@@ -578,8 +616,15 @@ def prepare_master(p, *, coverage=None):
 
 class Development:
     def __init__(self, p, registry, *, paired=None):
-        from field_intake import preflight
         self.name = p.name
+        self.source_only = p.source_only
+        if self.source_only:
+            self.jobs = context(p)
+            report = source_plan(p, production_paths(self.jobs))
+            print('development source plan', json.dumps(report), file=sys.stderr, flush=True)
+            self._register(p, registry)
+            return
+        from field_intake import preflight
         if paired is not None:
             from load_sample import Sampler
             sample = Sampler()
@@ -637,6 +682,9 @@ class Development:
                     stream.flush()
                 except (OSError, ValueError):
                     pass
+        self._register(p, registry)
+
+    def _register(self, p, registry):
         snapshot(p.revision)
         action = Action(self.work, True, version=identity([p.contract, self.jobs]))
         self.flow = Flow(registry.db, p.name, p.revision, p.base, {'develop': action},
@@ -651,5 +699,8 @@ class Development:
         snapshot(ctx.revision)
         proposal = validate(answer, job[-1])
         meta = proof((I / stamp['receipt']).with_suffix('.meta.json'))
-        return Result(dict(task=job[0], case=key, proposal=proposal, opinion={'decision': proposal['decision']},
-                           meta=meta, **stamp))
+        result = dict(task=job[0], case=key, proposal=proposal, opinion={'decision': proposal['decision']},
+                      meta=meta, **stamp)
+        if self.source_only:
+            result['source_only'] = True
+        return Result(result)

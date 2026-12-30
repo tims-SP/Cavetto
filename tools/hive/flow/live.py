@@ -79,6 +79,8 @@ def main(argv=None):
     started = monotonic()
     p=argparse.ArgumentParser()
     p.add_argument('names',nargs='*')
+    p.add_argument('--source-only',action='store_true',
+                   help='仅接入已登记的具名源码开发批次，生成提案')
     p.add_argument('--follow-develop',action='append',default=[],metavar='NAME',
                    help='仅在点名开发批次活跃期间补入指定的后续开发批次，可重复')
     p.add_argument('--feed',action='store_true')
@@ -113,6 +115,10 @@ def main(argv=None):
     p.add_argument('--refill',type=int,choices=range(1,4),metavar='N',
                    help='按本轮进度、待处理量和磁盘余量分次再接入最多 N 组，限 1 到 3。支持 --auto')
     args=p.parse_args(argv)
+    if args.source_only and (not args.names or args.feed or args.settings or args.discover
+            or args.from_verify is not None or args.frontier or args.auto or args.pending_reviews
+            or args.after_delivery or args.retire_settled or args.refill or args.paired_preflight):
+        p.error('--source-only requires named development batches only')
     if args.follow_develop and (not args.names or args.feed or args.settings or args.resume
             or args.discover or args.from_verify is not None or args.frontier or args.auto
             or args.pending_reviews or args.after_delivery or args.retire_settled):
@@ -158,12 +164,24 @@ def main(argv=None):
         if not args.auto:p.error('--auto-width requires --auto')
     elif args.width is not None and not 1<=args.width<=100:p.error('invalid --width')
     router=None
+    if args.source_only or args.follow_develop:
+        registry=Registry()
+    if args.source_only and not args.follow_develop:
+        with snapshot(registry.db) as c:
+            version=None
+            for name in dict.fromkeys(args.names):
+                plan=registry.registered(c,name)
+                if plan.mode!='develop' or not plan.source_only or plan.after:
+                    raise Halt('expected registered source-only development batches')
+                if version is not None and version!=(plan.revision,plan.base):
+                    raise Halt('expected implementation batches on one revision and base')
+                version=(plan.revision,plan.base)
     if args.follow_develop:
         from routing import DevelopmentFeed
         def notify(status):
             print('development supply',json.dumps(status),flush=True)
-        registry=Registry()
-        router=DevelopmentFeed(registry,args.names,args.follow_develop,notify=notify)
+        router=DevelopmentFeed(registry,args.names,args.follow_develop,notify=notify,
+                               **({'source_only':True} if args.source_only else {}))
     if args.from_verify and (args.feed or args.settings or args.discover or args.frontier or not args.names):
         p.error('--from-verify requires only an ordered delivery list')
     if args.after_delivery:
@@ -227,7 +245,10 @@ def main(argv=None):
                 if args.board:publish()
                 return 2 if selected.get('remaining') else 0
         configuring = monotonic()
-        station=Station(registry) if args.follow_develop else Station()
+        if args.source_only:
+            station=Station(registry,source_only=True)
+        else:
+            station=Station(registry) if args.follow_develop else Station()
         if args.auto_capacity:
             from adaptive import Admission
             station.fleet.admission=Admission()

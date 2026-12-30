@@ -37,8 +37,11 @@ class Plan:
     workers:int|None=None
     since:str|None=None
     cases:tuple=()
+    source_only:bool=False
 
     def record(self):
+        if type(self.source_only) is not bool or (self.source_only and self.mode!='develop'):
+            raise ValueError('source-only requires an implementation plan')
         if not isinstance(self.cases,(list,tuple)) or (self.cases and self.mode!='develop'):
             raise ValueError('expected implementation cases')
         if self.since is not None and (self.mode!='develop' or not isinstance(self.since,str) or not re.fullmatch('[0-9a-f]{40}',self.since)):
@@ -70,6 +73,7 @@ class Plan:
         if not isinstance(self.after,(list,tuple)) or len(self.after)>32 or any(label(n)==self.name for n in self.after):
             raise ValueError('invalid batch dependency')
         value=dict(asdict(self),topics=sorted(set(self.topics)),after=sorted(set(self.after)))
+        if not self.source_only:value.pop('source_only')
         if self.workers is None:value.pop('workers')
         if self.since is None:value.pop('since')
         if self.cases:value['cases']=sorted({label(key) for key in self.cases})
@@ -154,6 +158,7 @@ class Registry:
                 if spec.mode in ADVISORY:raise Halt('advisory work cannot authorize downstream work')
                 if spec.name!=source or spec.record()!=parent[0] or identity(parent[0])!=parent[1]:
                     raise Halt('prerequisite definition changed')
+                if spec.source_only:raise Halt('a source-only proposal cannot satisfy a prerequisite')
                 rev,base=spec.revision,spec.base
             elif has_runs:
                 row=c.execute('SELECT revision,base FROM flow_run WHERE name=?',(source,)).fetchone()
@@ -223,13 +228,13 @@ class Registry:
             if requirements(c,name):raise Halt('waiting for upstream acceptance')
         return plan
 
-    def pending(self,*,local_only=False,only=None):
+    def pending(self,*,local_only=False,only=None,source_only=False):
         with snapshot(self.db) as c:
             # Named recovery already has the transitive parent set. Restrict
             # the indexed lookup before probing any jobs or evidence gates.
             sql="SELECT p.name,p.spec FROM flow_plan p"
-            where=[]
-            args=[]
+            where=["coalesce(json_extract(p.spec,'$.source_only'),0)=?"]
+            args=[int(source_only)]
             if only is not None:
                 where.append("p.name IN (SELECT value FROM json_each(?))")
                 args.append(json.dumps(sorted(only)))
@@ -246,7 +251,8 @@ class Registry:
                     and not requirements(c,r[0])]
 
 def declare(plan, *, prepare_master=False, coverage=None, master_check=None):
-    if prepare_master and plan.mode!='develop':raise Halt('master preparation requires development')
+    if prepare_master and (plan.mode!='develop' or plan.source_only):
+        raise Halt('master preparation requires regular development')
     scoped(plan)
     with exclusive('definition-'+plan.name):
         reg=Registry()
@@ -373,7 +379,8 @@ def publish_and_reschedule(publish):
 
 
 class Station:
-    def __init__(self,registry=None,loader=build):
+    def __init__(self,registry=None,loader=build,*,source_only=False):
+        self.source_only=source_only
         self.registry=registry or Registry()
         self.loader=loader
         self.checks={}
@@ -383,6 +390,7 @@ class Station:
 
     def prepare(self,name,*,paired=None):
         plan=self.registry.load(name)
+        if plan.source_only!=self.source_only:raise Halt('use the registered development mode')
         if self.loader is build and paired is not None:
             pool,summary=build(plan,cache=self.cache,paired=paired)
         else:
@@ -413,11 +421,14 @@ class Station:
         # Only discovery and general-purpose routers inspect the entire queue.
         # The built-in route may append more requested names on every pass.
         following=isinstance(router,DevelopmentFeed)
+        if self.source_only and (discover or retry or self.checks or not requested
+                                 or (router is not None and not following)):
+            raise Halt('source-only requires named implementation batches')
         if following and (discover or retry or resume or self.checks or self.registry.db!=router.db
                           or explicit_names!=frozenset(router.initial)):
             raise Halt('development feed requires its named foreground station')
         scope=None if discover or (router is not None and not following) else requested
-        if router is None and self.loader is build:router=Routing()
+        if router is None and self.loader is build and not self.source_only:router=Routing()
         if not discover and not self.checks and not requested:raise Halt('no work specified')
         end=None if seconds is None else time.time()+seconds
         # Initial request order only. Never emit names, absolute times or results.
@@ -432,7 +443,7 @@ class Station:
         defer=independent=observers=paired_busy=fresh=development=None
         reservations=[]
         observer_trees=review_trees=warmup_choice=None
-        if self.loader is build and not (local_only or discover or retry or resume or self.checks):
+        if self.loader is build and not (self.source_only or local_only or discover or retry or resume or self.checks):
             if self.fleet.admission is not None and not (initial or paired_preflight):
                 development=prepare_ahead.single_development(self.registry,requested)
             defer=prepare_ahead.shared_triage(initial,requested)
@@ -494,6 +505,7 @@ class Station:
             loading[name]=future
             future.add_done_callback(lambda _:self.fleet.signal.set())
         def available(blocked):
+            if self.source_only:return []
             if discover:return self.registry.pending(local_only=local_only)
             return self.registry.prerequisites(requested,blocked,local_only=local_only)
         def outstanding():
@@ -606,7 +618,7 @@ class Station:
                       self.checks.keys()==explicit_names-review_trees.keys()):
                     review,=(pair for pair in fresh if pair[0]!=busy)
                     review_trees=None
-            if (self.loader is build and not local_only and not warming and
+            if (self.loader is build and not self.source_only and not local_only and not warming and
                     (not loading or overlap or busy_source or review)):
                 comparison={} if fresh else None
                 ahead=prepare_ahead.select(self.registry,requested,self.checks,blocked,

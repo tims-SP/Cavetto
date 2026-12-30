@@ -6,8 +6,9 @@ class DevelopmentFeed:
     """Follow a finite list while the named development station has work."""
     after=None
 
-    def __init__(self,registry,names,follow,*,notify=None):
+    def __init__(self,registry,names,follow,*,notify=None,source_only=False):
         from graph import Halt,label
+        self.source_only=source_only
         initial=tuple(dict.fromkeys(names))
         self.follow=tuple(dict.fromkeys(follow))
         if not initial or not self.follow or any(len(label(name))>54 for name in self.follow):
@@ -28,11 +29,24 @@ class DevelopmentFeed:
                 version=(plan.revision,plan.base)
                 if plan.mode!='develop' or plan.after or (self.version and version!=self.version):
                     raise Halt('expected implementation batches on one revision and base')
+                if plan.source_only!=self.source_only:
+                    raise Halt('use the registered development mode')
                 if self.overlaps(plan):raise Halt('overlapping implementation scope')
                 self.version=version
                 self.topics.update(plan.topics)
                 self.cases.update(plan.cases)
                 if not plan.cases:self.whole.update(plan.topics)
+            if self.source_only:
+                reserved=set(self.cases)
+                for name in self.follow:
+                    if not c.execute('SELECT 1 FROM flow_plan WHERE name=?',(name,)).fetchone():continue
+                    plan=registry.registered(c,name)
+                    if (plan.mode!='develop' or not plan.source_only or plan.after
+                            or (plan.revision,plan.base)!=self.version
+                            or not self.topics.issuperset(plan.topics) or self.overlaps(plan)
+                            or reserved.intersection(plan.cases)):
+                        raise Halt('invalid source-only development follow-up')
+                    reserved.update(plan.cases)
         if self.topics==self.whole:raise Halt('--follow-develop needs a case-limited starting batch')
 
     def overlaps(self,plan):
@@ -51,7 +65,8 @@ class DevelopmentFeed:
                 (json.dumps(sorted(remaining)),))))
         # Station serializes stamp/run pairs. Route exactly this observation:
         # rereading pending in the worker could drop a pause/resume transition.
-        self.pending=tuple(registry.pending(only=remaining)) if registered else ()
+        self.pending=tuple(registry.pending(only=remaining,
+            **({'source_only':True} if self.source_only else {}))) if registered else ()
         return registered,self.pending
 
     def run(self,registry,names,blocked,*,discover,local_only):
@@ -69,6 +84,7 @@ class DevelopmentFeed:
                     self.reasons[name]='invalid_registration'
                     continue
                 if plan.mode!='develop' or plan.after:reason='not_development'
+                elif plan.source_only!=self.source_only:reason='different_development_mode'
                 elif (plan.revision,plan.base)!=self.version:reason='different_revision_or_base'
                 elif not self.topics.issuperset(plan.topics):reason='outside_topics'
                 elif self.overlaps(plan):reason='overlap'

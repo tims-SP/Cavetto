@@ -92,6 +92,10 @@ def checked_answer(row, batch, key, seen, root):
     require(row['state'] == 'done' or
             (role == 'develop' and row['state'] in ('waiting', 'blocked', 'stale')))
     require(isinstance(result, dict) and result.get('case') == key and result.get('task') in batch.topics)
+    if getattr(batch, 'source_only', False):
+        require(batch.mode == 'develop' and role == 'develop' and result.get('source_only') is True)
+    else:
+        require('source_only' not in result)
     out = root / result['receipt']
     require(out.parent == root / 'logs' / 'flow-artifacts' / batch.name
             and re.fullmatch('[a-f0-9]{32}[.]json', out.name) and out not in seen)
@@ -300,6 +304,8 @@ def implementation(batch, run, pairs, blocked, current, case, detail):
 
 
 def with_selection(result, batch):
+    if getattr(batch, 'source_only', False):
+        result['source_only'] = True
     if batch.since is not None:
         result['since'] = batch.since
     if batch.cases:

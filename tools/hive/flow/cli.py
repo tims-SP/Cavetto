@@ -104,6 +104,8 @@ def parser():
                 comparison(s)
                 s.add_argument('--case',action='append',default=[],metavar='UNIT',
                     help='仅派发指定的已登记实施组，可重复。须在 --topic 和 --since 选定的范围内')
+                s.add_argument('--source-only',action='store_true',
+                    help='仅为 --develop 登记源码提案。live 须显式选择同一模式，不产生验收证据')
                 s.add_argument('--prepare-master',action='store_true',
                     help='仅用于新建 --develop 批次，在登记前完成主控架构预检，live 仍独立检查实施席')
                 variant.add_argument('--develop',action='store_true',
@@ -316,6 +318,8 @@ def main(args=None):
         if getattr(a,'prior_inbox',None) and not a.develop:raise Halt('--prior-inbox requires queue --develop')
         if getattr(a,'case',None) and not a.develop:raise Halt('--case requires queue --develop')
         if getattr(a,'prepare_master',False) and not a.develop:raise Halt('--prepare-master requires queue --develop')
+        if getattr(a,'source_only',False) and (not a.develop or a.prepare_master):
+            raise Halt('--source-only requires queue --develop without --prepare-master')
         if getattr(a,'develop',False):
             if a.workers is not None or a.linux or a.after or a.with_focus or a.revision:
                 raise Halt('--develop uses current production sources with optional --topic, --since and --case')
@@ -324,7 +328,7 @@ def main(args=None):
             workload={}
             unchanged={}
             p=plan(a.name,git(N,'rev-parse','HEAD'),a.topic,since=a.since,cases=a.case,workload=workload,
-                   prior=a.prior_inbox,unchanged=unchanged)
+                   prior=a.prior_inbox,unchanged=unchanged,source_only=a.source_only)
             if a.prepare_master:
                 coverage,master_check={},{}
                 declare(p,prepare_master=True,coverage=coverage,master_check=master_check)
@@ -333,6 +337,7 @@ def main(args=None):
             elapsed=round(time.monotonic()-started,6)
             result=dict(queued=[p.name],revision=p.revision,topics=p.topics,waiting=Registry().blocked(),
                         workload=workload,queue_seconds=elapsed)
+            if p.source_only:result.update(source_only=True)
             if a.prepare_master:result.update(master_prepared=True,context=coverage,master_check=master_check)
             if a.prior_inbox:result['unchanged']=unchanged
             if p.since is not None:result['since']=p.since
