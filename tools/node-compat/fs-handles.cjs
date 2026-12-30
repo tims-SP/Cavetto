@@ -493,10 +493,27 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  fs.appendFile=(p,d,o,cb)=>writeCallback(p,d,o,cb,true);
  // Stream adapters use the public callback hooks when replaced by the app.
  // Keep the direct Rust-owned buffer path for unmodified reads.
- const nativeRead=fs.read;
+ const nativeRead=fs.read,nativeOpen=fs.open,nativeClose=fs.close;
  const closing=Symbol('file handle closing');
+ const ownedDescriptors=new WeakMap();
+ function invokeMethod(io,fn,...args){
+   return new Promise((resolve,reject)=>{
+     Reflect.apply(fn,io,[...args,(err,value)=>err?reject(err):resolve(value)]);
+   });
+ }
  function invoke(io,method,...args){
-   return new Promise((resolve,reject)=>io[method](...args,(err,value)=>err?reject(err):resolve(value)));
+   return invokeMethod(io,io[method],...args);
+ }
+ async function openStream(owner,custom){
+   const io=owner.io,open=io.open;
+   if(custom||io!==fs||open!==nativeOpen){
+     return invokeMethod(io,open,owner.path,owner.flags,owner.mode);
+   }
+   // Only a successful internal open earns a managed close. Neither public
+   // stream.fd nor an application-supplied open callback proves ownership.
+   const fd=await openA(owner.path,owner.flags,owner.mode);
+   ownedDescriptors.set(owner,fd);
+   return fd;
  }
  function streamOptions(o,reading){
    if(o==null)o={};
@@ -531,9 +548,9 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    return n;
  }
  function streamHandle(owner,p,o,flags){
-   const existing=o.fd;
+   const existing=o.fd,custom=o.fs;
    owner.options={autoClose:o.autoClose,flush:o.flush};
-   owner.io=o.fs||fs;
+   owner.io=custom||fs;
    // O_RDONLY is zero. A WriteStream must never promote it to O_TRUNC.
    owner.flags=o.flags===undefined?flags:o.flags;
    owner.mode=o.mode??0o666;
@@ -541,7 +558,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    if(existing!=null){
      owner.fd=existing instanceof FileHandle?existing.fd:existing;
      if(existing instanceof FileHandle){
-       if(o.fs)throw Object.assign(Error('The FileHandle with fs method is not implemented'),{code:'ERR_METHOD_NOT_IMPLEMENTED'});
+       if(custom)throw Object.assign(Error('The FileHandle with fs method is not implemented'),{code:'ERR_METHOD_NOT_IMPLEMENTED'});
        owner.handle=existing;
        attached.add(existing);
        existing.once(closing,()=>owner.destroy());
@@ -549,7 +566,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      return Promise.resolve(owner.handle);
    }
    owner.path=typeof p==='object'&&p?.protocol==='file:'?name(p):p;
-   if(!o.fs)name(p);
+   if(!custom)name(p);
    return new Promise((resolve,reject)=>process.nextTick(()=>{
      if(owner.open!==readOpen&&owner.open!==writeOpen){
        // A legacy open override signals completion via emit(). Defer
@@ -574,14 +591,14 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
        try{owner.open()}catch(e){restore();reject(e)}
        return;
      }
-     invoke(owner.io,'open',owner.path,owner.flags,owner.mode).then(fd=>{
+     openStream(owner,custom).then(fd=>{
        owner.fd=fd;resolve();owner.emit('open',fd);owner.emit('ready');
      },reject);
    }));
  }
  async function closeStream(owner,o){
    try{await owner.opening}catch{return}
-   if(owner.fd==null)return;
+   if(owner.fd==null){ownedDescriptors.delete(owner);return}
    try{
      if(o.flush){
        if(owner.handle)await owner.handle.sync();
@@ -590,8 +607,17 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    }finally{
      try{
        if(owner.handle)await owner.handle.close();
-       else await invoke(owner.io,'close',owner.fd);
-     }finally{owner.fd=null}
+       else{
+         const io=owner.io,close=io.close,fd=owner.fd;
+         if(io===fs&&close===nativeClose&&fd!=null&&ownedDescriptors.get(owner)===fd){
+           ownedDescriptors.delete(owner);
+           await releaseTemporary(fd);
+         }else await invokeMethod(io,close,fd);
+       }
+     }finally{
+       ownedDescriptors.delete(owner);
+       owner.fd=null;
+     }
    }
  }
  function readOpen(){process.emitWarning('ReadStream.prototype.open() is deprecated','DeprecationWarning','DEP0135')}
