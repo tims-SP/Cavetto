@@ -22,12 +22,13 @@ export function createLocalTimers(elapsed: () => number) {
   const internal = new WeakSet<object>();
   let references = 0;
   let serial = 0;
+  let enqueueOrder = 0;
   let cutoff = 0;
   let lastId = 0;
   let nextDeadline: number | undefined;
 
   function schedule(id: number, ms: number) {
-    deadlines.add(id, elapsed() + ms);
+    deadlines.add(id, elapsed() + ms, ++enqueueOrder);
     nextDeadline = deadlines.firstDeadline();
   }
 
