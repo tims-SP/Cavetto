@@ -1725,7 +1725,7 @@
       "reference_export_count": 16,
       "platform_limits": [],
       "restrictions": [
-        "path-browserify-win32 的虚拟根路径语义，未对齐真实平台工作目录"
+        "相对路径使用应用当前的虚拟工作目录。路径方言只处理字符串，不读取宿主工作目录或每盘工作目录。"
       ],
       "source_refs": [
         "tools/node-compat/builtin-registry.json",
@@ -1757,7 +1757,7 @@
       "reference_export_count": 16,
       "platform_limits": [],
       "restrictions": [
-        "path-browserify-win32 的虚拟根路径语义，未对齐真实平台工作目录"
+        "相对路径使用应用当前的虚拟工作目录。路径方言只处理字符串，不读取宿主工作目录或每盘工作目录。"
       ],
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",
@@ -1788,7 +1788,7 @@
       "reference_export_count": 16,
       "platform_limits": [],
       "restrictions": [
-        "path-browserify-win32 的虚拟根路径语义，未对齐真实平台工作目录"
+        "相对路径使用应用当前的虚拟工作目录。路径方言只处理字符串，不读取宿主工作目录或每盘工作目录。"
       ],
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",

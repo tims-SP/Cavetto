@@ -75,9 +75,14 @@ export function installPathCompat(path:typeof import("node:path")) {
       for(let i=paths.length-1;i>=0;i--){
         const value=paths[i];
         if(typeof value!=="string")invalid("paths["+i+"]","string",value);
-        if(isAbsolute(value) && (api===path.posix || /^(?:[a-z]:|[\\/]{2}[^\\/]+[\\/]+[^\\/]+)/i.test(value)))break;
+        if (isAbsolute(value) &&
+            (api === path.posix || /^(?:[a-z]:|[\\/]{2}[^\\/]+[\\/]+[^\\/]+)/i.test(value))) {
+          return resolve(...paths);
+        }
       }
-      return api===path ? resolve(cwd(),...paths) : resolve(...paths);
+      // Both lexical path dialects run inside the same app. The package
+      // assumes a fixed root, so read the current virtual directory here.
+      return resolve(cwd(), ...paths);
     };
   }
   const {win32}=path;
