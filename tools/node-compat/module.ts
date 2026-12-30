@@ -249,6 +249,21 @@ function initialize(mod:Module,filename:string,resolution:ResolveResult) {
   mod.loaded=true;
 }
 
+function createMainModule(filename: string) {
+  const main = new Module(filename, null);
+  Object.defineProperty(main, "id", {value: ".", enumerable: true, configurable: true, writable: true});
+  main.filename = filename;
+  main.paths = localPaths(filename);
+  Object.assign(process, {mainModule: main});
+  return main;
+}
+
+// Bootstrap consumes this factory privately. The global require, require.main
+// and process.mainModule must all use the same caller and local search paths.
+export function createMainRequire(filename: string) {
+  return makeRequire(createMainModule(filename), filename);
+}
+
 const startedESM = new Set<string>();
 export function runMain(main:unknown=process.argv[1]):void {
   if(typeof main!=="string")throw invalidType("paths[0]","string",main);
@@ -266,10 +281,8 @@ export function runMain(main:unknown=process.argv[1]):void {
     return;
   }
   if(cache[target])return;
-  const mod=new Module(target,null);
-  Object.defineProperty(mod,"id",{value:".",enumerable:true,configurable:true,writable:true});
+  const mod = createMainModule(target);
   cache[target]=mod;
-  Object.assign(process,{mainModule:mod});
   try {
     initialize(mod,target,resolution);
   } catch(error) {
