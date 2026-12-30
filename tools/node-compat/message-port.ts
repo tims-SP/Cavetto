@@ -187,24 +187,35 @@ export function receiveMessageOnPort(port: MessagePort|BroadcastChannel) {
 }
 
 
-// The originating endpoint is replaced only after its peer's transport
-// accepted the transfer. A paused queue must never disappear on handoff.
-export function transferablePeer(port: MessagePort) {
-  if (closing.has(port) || queues.get(port)?.length !== 0) return;
-  return peers.get(port);
-}
-export function movePort(port: MessagePort, peer: MessagePort, connection: Connection) {
-  peers.delete(port);
-  peers.delete(peer);
-  connections.set(peer,connection);
-  return () => finishClose(port);
+export const portInboxLimit = 16;
+
+// A getter in workerData or another launch option may synchronously consume
+// and replace an entry. Compare the entries themselves, even for equal values.
+export function preparePort(port: MessagePort, limit: number) {
+  const peer = peers.get(port);
+  const queue = queues.get(port);
+  const peerQueue = peer && queues.get(peer);
+  if (!peer || !queue || !peerQueue || queue.length > limit ||
+      reservations.has(queue) || reservations.has(peerQueue)) return;
+  const entries = queue.slice();
+  const valid = () => peers.get(port) === peer && queues.get(port) === queue &&
+    !reservations.has(queue) && !reservations.has(peerQueue) && queue.length === entries.length &&
+    entries.every((entry,index) => queue[index] === entry);
+  const move = (connection: Connection) => {
+    peers.delete(port);
+    peers.delete(peer);
+    connections.set(peer,connection);
+    queue.length = 0;
+    return () => finishClose(port);
+  };
+  return {peer, messages:entries.map(entry => entry.message), valid, move};
 }
 
 export function queuedMessages(port:MessagePort) { return queues.get(port)?.length ?? 0; }
 export function enqueuePort(port:MessagePort,message:unknown,full:boolean) {
   const queue = queues.get(port);
   if (!queue || closing.has(port) || pendingClose.has(port)) return;
-  if (full || queue.length >= 16) {
+  if (full || queue.length >= portInboxLimit) {
     port.emit("messageerror",Object.assign(new Error("Worker port inbox full"),{code:"ENOBUFS"}));
     return;
   }

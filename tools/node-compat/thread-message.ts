@@ -94,18 +94,21 @@ export function validateWorkerBuffers(buffers:readonly ArrayBuffer[], startup=fa
 
 type StartupPolicy = {
   slots:number; bytes:number; metadata:number; environment:Map<unknown,unknown>;
+  portQueues:unknown[][]|undefined;
   lease(value:object):object|undefined;
 };
 
 // A single SpiderMonkey packet carries the whole startup graph. Native
 // resources stay in the existing ticket and key channels. Fresh, unforgeable
 // object identities inside the packet retain aliases to those resources.
-export function packWorkerStartup(input:unknown,environment:Map<unknown,unknown>,transfers:readonly object[]=[]) {
+export function packWorkerStartup(
+  input:unknown, environment:Map<unknown,unknown>, transfers:readonly object[]=[], portQueues?:unknown[][],
+) {
   const markers=new nativeMap<object,object>();
   for (const handle of transfers) markers.set(handle,{});
   const ids:number[]=[];
   const policy:StartupPolicy = {
-    slots:transfers.length, bytes:0, metadata:0, environment,
+    slots:transfers.length, bytes:0, metadata:0, environment, portQueues,
     lease(value) {
       const ticket=markers.get(value);
       if (ticket) return ticket;
@@ -264,6 +267,9 @@ export function prepareWorkerMessage(input:unknown, remaining = 65_536, startup?
   const environment=visit(startup.environment,0);
   copyingEnvironment=false;
   const value=visit(input,0);
+  // Pending messages go through the same graph walk and native packet.
+  // Their views, backing bytes and metadata consume the same startup limits.
+  const portQueues=startup.portQueues && visit(startup.portQueues,0);
   startup.metadata=65_536-left;
-  return {value,environment};
+  return portQueues ? {value,environment,portQueues} : {value,environment};
 }

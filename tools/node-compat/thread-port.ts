@@ -3,7 +3,7 @@
 // channel, never a descriptor or an address in a different worker's table.
 import {checkTransfer} from "./clone-policy.ts";
 import {DomError} from "./dom-exception.ts";
-import {connectPort,endPort,enqueuePort,MessagePort,movePort,queuedMessages,transferablePeer} from "./message-port.ts";
+import {connectPort,endPort,enqueuePort,MessagePort,portInboxLimit,preparePort,queuedMessages} from "./message-port.ts";
 import {encodeMessage,packWorkerStartup,prepareWorkerMessage,validateWorkerBuffers,workerTransfers,type WorkerTransfer} from "./thread-message.ts";
 import {packWorkerData,unpackWorkerData,type Payload} from "./worker-data.ts";
 
@@ -58,25 +58,31 @@ export class PortLinks {
     const ports = handles.map(item => item instanceof MessagePort ? item : invalid());
     const moving = new Set(ports);
     if (moving.size !== ports.length || this.#next + ports.length > Number.MAX_SAFE_INTEGER) invalid();
+    // Only a fresh Worker has a known empty inbox. Runtime offers cannot
+    // assume how much space is left in the receiver's paused queues.
+    let available = environment ? portInboxLimit : 0;
     const plans = ports.map(port => {
-      const peer = transferablePeer(port);
-      if (!peer || moving.has(peer)) invalid();
-      return {port,peer,id:this.side*this.#next++};
+      const plan = preparePort(port,available);
+      if (!plan || moving.has(plan.peer)) invalid();
+      available -= plan.messages.length;
+      return {...plan,id:this.side*this.#next++};
     });
     const validate = () => {
       checkTransfer(ports);
       let used = 0;
       for (const id of this.#links.keys()) if (id*this.side > 0) used++;
       if (this.#closed || used + ports.length > capacity) invalid();
-      for (const {port,peer} of plans) if (transferablePeer(port) !== peer) invalid();
+      for (const plan of plans) if (!plan.valid()) invalid();
     };
     validate();
-    const {data,buffers,ids} = environment ? packWorkerStartup(value,environment,ports) : packWorkerData(value,ports);
+    const queues = environment && available < portInboxLimit ? plans.map(plan => plan.messages) : undefined;
+    const {data,buffers,ids} = environment
+      ? packWorkerStartup(value,environment,ports,queues) : packWorkerData(value,ports);
     const frame:PortOffer = {kind:"ports",ids:plans.map(plan=>plan.id),data};
     const commit = () => {
-      const finish = plans.map(({port,peer,id}) => {
+      const finish = plans.map(({move,peer,id}) => {
         this.#links.set(id,peer);
-        return movePort(port,peer,this.#connection(id));
+        return move(this.#connection(id));
       });
       // Close notifications may run scheduling hooks. Commit the whole set first.
       for (const release of finish) release();
@@ -108,6 +114,20 @@ export class PortLinks {
     }
     const ports = ids.map(id=>connectPort(this.#connection(id)));
     const message = unpackWorkerData(frame.data,[...ports,...buffers],keys);
+    if (frame.data && typeof frame.data === "object" && "startup" in frame.data) {
+      const {portQueues} = message as {portQueues?:unknown[][]};
+      if (portQueues) {
+        if (this.#links.size || !Array.isArray(portQueues) || portQueues.length !== ids.length) invalid();
+        let remaining = portInboxLimit;
+        for (const [index,queue] of portQueues.entries()) {
+          if (!Array.isArray(queue) || queue.length > remaining) invalid();
+          remaining -= queue.length;
+          for (const value of queue) enqueuePort(ports[index]!,value,false);
+        }
+        // The startup snapshot may live for the entire lifetime of the realm.
+        portQueues.length = 0;
+      }
+    }
     ids.forEach((id,index)=>this.#links.set(id,ports[index]!));
     return {message,ports};
   }
@@ -118,7 +138,7 @@ export class PortLinks {
     if (!port) return;
     // Keep the aggregate paused queue within the native link's own bound,
     // even if the application creates many channels without listeners.
-    const limit = this.side === 1 ? 128 : 16;
+    const limit = this.side === 1 ? 128 : portInboxLimit;
     let queued = 0;
     for (const endpoint of this.#links.values()) {
       queued += queuedMessages(endpoint);
