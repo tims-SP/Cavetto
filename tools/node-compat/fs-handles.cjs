@@ -1,7 +1,7 @@
 // Node-shaped descriptor operations over opaque native generation-owned IDs.
 // JS only manages argument normalization and stream backpressure.
 const {Buffer}=require('buffer');
-const {Readable,Writable}=require('stream');
+const {Readable,Writable,finished}=require('stream');
 const {taskSync,taskAsync}=require('./bridge.cjs');
 const {ownership,permissions,descriptor,timestamp,creationMode,lengthOption}=require('./fs-metadata.ts');
 const {assertEncoding}=require('./fs-directory.ts');
@@ -591,45 +591,73 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      if(!(this instanceof ReadStream))return new ReadStream(p,o);
      o=streamOptions(o,true);
      Readable.call(this,{highWaterMark:o.highWaterMark??65536,autoDestroy:o.autoClose!==false,emitClose:o.emitClose!==false,encoding:o.encoding,signal:o.signal});
-     this.fd=null;this.bytesRead=0;this.position=o.start===undefined?null:offset(o.start,'start');
+     this.fd=null;this.bytesRead=0;this.pos=o.start===undefined?undefined:offset(o.start,'start');
      this.end=o.end===undefined||o.end===Infinity?Infinity:offset(o.end,'end');
-     if(this.end<this.position)throw Object.assign(RangeError('The value of "start" is out of range. It must be <= "end" (here: '+this.end+'). Received '+this.position),{code:'ERR_OUT_OF_RANGE'});
+     if(this.end<this.pos)throw Object.assign(RangeError('The value of "start" is out of range. It must be <= "end" (here: '+this.end+'). Received '+this.pos),{code:'ERR_OUT_OF_RANGE'});
      this.opening=streamHandle(this,p,o,'r');this.opening.catch(e=>this.destroy(e));
  }
  Object.setPrototypeOf(ReadStream.prototype,Readable.prototype);
+ const reading=new WeakMap();
+ async function readChunk(stream,size){
+   const handle=await stream.opening;
+   if(stream.destroyed)return;
+   // An omitted start limits this stream without seeking the descriptor.
+   const count=Math.min(Math.max(size,1),65536,stream.end-(stream.pos??stream.bytesRead)+1);
+   if(count<=0)return;
+   if(!handle&&stream.io===fs&&fs.read===nativeRead){
+     // The stream owns this Rust-backed buffer. No second copy is needed.
+     const bytes=await call('read',stream.fd,[count,pos(stream.pos)]);
+     return Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+   }
+   const target=Buffer.alloc(count);
+   const {bytesRead,buffer}=handle ? await handle.read(target,0,count,stream.pos) :
+     await new Promise((resolve,reject)=>{
+       stream.io.read(stream.fd,target,0,count,stream.pos,(error,bytesRead,buffer=target)=>{
+         if(error)reject(error);
+         else resolve({bytesRead,buffer});
+       });
+     });
+   if(!Number.isSafeInteger(bytesRead)||bytesRead<0||bytesRead>count)throw fail('invalid read count','EIO');
+   if(!bytesRead)return;
+   if(!ArrayBuffer.isView(buffer)||bytesRead>buffer.byteLength)throw fail('invalid read buffer','EIO');
+   const data=view(buffer);
+   return data.length===bytesRead?data:Buffer.from(data.subarray(0,bytesRead));
+ }
  ReadStream.prototype._read=function(size){
-     if(this.reading)return;this.reading=true;
-     (async()=>{const h=await this.opening;if(this.destroyed)return;
-       let count=Math.min(Math.max(size,1),65536);
-       // An omitted start limits this stream without seeking the descriptor.
-       count=Math.min(count,this.end-(this.position??this.bytesRead)+1);
-       if(count<=0){this.reading=false;this.push(null);return}
-       // The stream owns its output; unlike fs.read(callerBuffer), it can
-       // consume the Rust-owned external ArrayBuffer without a second copy.
-       let data;
-       if(h){
-         const buffer=Buffer.alloc(count);
-         const {bytesRead}=await h.read(buffer,0,count,this.position);
-         data=buffer.subarray(0,bytesRead);
-       }
-       else if(this.io===fs&&fs.read===nativeRead){
-         const bytes=await call('read',this.fd,[count,pos(this.position)]);
-         data=Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength);
-       }
-       else{
-         const buffer=Buffer.alloc(count);
-         const n=await invoke(this.io,'read',this.fd,buffer,0,count,this.position);
-         data=buffer.subarray(0,n);
-       }
-       const bytesRead=data.length;
-       this.reading=false;if(this.destroyed)return;
-       if(!bytesRead){this.push(null);return}
-       this.bytesRead+=bytesRead;if(this.position!==null)this.position+=bytesRead;
+   if(this.destroyed||reading.has(this))return;
+   const pending=readChunk(this,size);
+   reading.set(this,pending);
+   const failRead=error=>{
+     if(this.autoClose)this.destroy(error);
+     else this.emit('error',error);
+   };
+   pending.then(data=>{
+     reading.delete(this);
+     if(this.destroyed)return;
+     try{
+       if(!data?.length){this.push(null);return}
+       this.bytesRead+=data.length;
+       if(this.pos!==undefined)this.pos+=data.length;
        this.push(data);
-     })().catch(e=>{this.reading=false;if(this.autoClose)this.destroy(e);else this.emit("error",e)});
+     }catch(error){failRead(error)}
+   },error=>{
+     reading.delete(this);
+     // Destruction observes this same operation and reports its error once.
+     if(!this.destroyed)failRead(error);
+   });
  };
- ReadStream.prototype._destroy=function(e,cb){closeStream(this,this.options).then(()=>cb(e),err=>cb(e||err))};
- ReadStream.prototype.close=function(cb){if(cb)this.once('close',cb);this.options.autoClose=true;this.destroy()};
+ ReadStream.prototype._destroy=function(error,done){
+   // The descriptor may be owned by a custom fs provider. Never close it
+   // until its outstanding read has settled, even after cancellation.
+   const pending=reading.get(this);
+   Promise.resolve().then(()=>pending??this.opening).catch(readError=>{error||=readError})
+     .then(()=>closeStream(this,this.options))
+     .then(()=>done(error),closeError=>done(error||closeError));
+ };
+ ReadStream.prototype.close=function(callback){
+   if(typeof callback==='function')finished(this,callback);
+   this.destroy();
+ };
  function WriteStream(p,o={}){
      if(!(this instanceof WriteStream))return new WriteStream(p,o);
      o=streamOptions(o,false);
