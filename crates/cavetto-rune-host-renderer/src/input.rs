@@ -15,11 +15,11 @@ mod slider;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use fields::{field, FIELD_PADDING};
 #[cfg(any(test, not(target_family = "wasm")))]
 pub(crate) use fields::type_text;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use fields::validate_type;
+pub(crate) use fields::{field, measure_field, FIELD_PADDING};
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use overlay::{dismiss_overlay, is_modal};
 pub(crate) use overlay::{overlay, overlay_root};

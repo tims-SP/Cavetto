@@ -333,16 +333,24 @@ fn element(
         }
         place(item, &layout)
     };
+    let intrinsic_editor = placement == Some(ClipPlacement::IntrinsicEditor);
     let frame = if matches!(
         placement,
         Some(ClipPlacement::Viewport | ClipPlacement::Editor)
-    ) {
+    ) || (intrinsic_editor && visual.clip_rect.is_some())
+    {
         // Keep the clip outside the original keyed element. Its scroll,
         // input and focus owners must survive starting and cancelling a mask.
-        let mut frame = col().items_stretch().min_w(0.).min_h(0.);
+        let frame = col().items_stretch().min_w(0.);
+        let mut frame = if intrinsic_editor && category == NodeCategory::Input {
+            // Match Rune's single_line shrink factor and automatic height floor.
+            frame.shrink()
+        } else {
+            frame.min_h(0.)
+        };
         if category == NodeCategory::VirtualList {
             frame = super::virtual_list::viewport(frame);
-        } else if placement == Some(ClipPlacement::Editor) {
+        } else if intrinsic_editor || placement == Some(ClipPlacement::Editor) {
             // Rune floors even a zero flex basis at the padding sum. An
             // absolute child pins to the padding box, so the window still
             // starts at (0, 0) and text receives its inset only once.
@@ -429,17 +437,16 @@ fn element(
             el = input::overlay(view, node, el, &spec);
         }
     }
-    if let Some(frame) = frame {
-        if placement == Some(ClipPlacement::Editor) {
-            let key = format!("viewport-{}", node_key(view.generation, id));
-            return Some(rounded_clip::editor(
-                frame,
-                el,
-                key,
-                &layout,
-                visual.clip_rect,
-            ));
+    if intrinsic_editor || placement == Some(ClipPlacement::Editor) {
+        let key = format!("viewport-{}", node_key(view.generation, id));
+        let mut editor = rounded_clip::editor(frame, el, key, &layout, visual.clip_rect);
+        if intrinsic_editor && visual.clip_rect.is_some() {
+            // Keep the editable subtree first on every frame.
+            editor = editor.child(input::measure_field(view, node, font.style()));
         }
+        return Some(editor);
+    }
+    if let Some(frame) = frame {
         el = frame.child(el);
     }
     Some(rounded_clip::apply(el, placement, visual.clip_rect))

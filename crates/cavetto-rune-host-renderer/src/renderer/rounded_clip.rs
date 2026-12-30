@@ -37,6 +37,7 @@ pub(crate) enum ClipPlacement {
     Element,
     Viewport,
     Editor,
+    IntrinsicEditor,
 }
 
 // Decide from the declared layout, before sampling. Starting or cancelling
@@ -48,8 +49,10 @@ pub(crate) fn clip_placement(
     layout: &LayoutProps,
 ) -> Option<ClipPlacement> {
     if node.is_text_field() {
-        return (editor_size(layout).is_some() || measured_editor(scene, node, layout))
-            .then_some(ClipPlacement::Editor);
+        if editor_size(layout).is_some() {
+            return Some(ClipPlacement::Editor);
+        }
+        return measured_editor(scene, node, layout);
     }
     if kind == NodeCategory::VirtualList {
         return crate::virtual_list::has_viewport(node).then_some(ClipPlacement::Viewport);
@@ -157,33 +160,20 @@ fn independent_axes(layout: &LayoutProps, parent: [bool; 2], main: Option<usize>
     })
 }
 
-fn measured_editor(scene: &Scene, node: &SceneNode, layout: &LayoutProps) -> bool {
-    // Reject intrinsic axes before walking ancestors, even assuming the
-    // parent could supply both dimensions.
-    if layout.flex_grow.or(layout.flex).unwrap_or_default() <= 0.
-        && independent_axes(layout, [true; 2], None) != [true; 2]
-    {
-        return false;
-    }
-
+fn measured_editor(scene: &Scene, node: &SceneNode, layout: &LayoutProps) -> Option<ClipPlacement> {
     let mut ancestors = Vec::new();
     let mut current = node;
     while let Some(id) = current.parent {
-        let Some(parent) = scene.node(id) else {
-            return false;
-        };
+        let parent = scene.node(id)?;
         let kind = NodeCategory::from_node(&parent.kind, &parent.name);
-        if ancestors.len() >= 128
-            || (ancestors.is_empty()
-                && matches!(kind, NodeCategory::VirtualList | NodeCategory::OverlayScope))
-        {
-            return false;
+        if ancestors.len() >= 128 {
+            return None;
         }
         ancestors.push((parent, kind));
         current = parent;
     }
     if scene.root_id() != Some(current.id) {
-        return false;
+        return None;
     }
     let mut axes = [true; 2];
     let mut main = None;
@@ -192,7 +182,7 @@ fn measured_editor(scene: &Scene, node: &SceneNode, layout: &LayoutProps) -> boo
         // Only descendants can establish known axes again at either boundary.
         if kind == NodeCategory::VirtualList {
             if !crate::virtual_list::has_viewport(parent) {
-                return false;
+                return None;
             }
             axes = [false; 2];
             main = Some(1); // Rows::child wraps each item in its own column.
@@ -230,21 +220,33 @@ fn measured_editor(scene: &Scene, node: &SceneNode, layout: &LayoutProps) -> boo
             || layout.flex.is_some()
             || layout.flex_shrink.unwrap_or_default() > 0.)
     {
-        return false;
+        return Some(ClipPlacement::IntrinsicEditor);
     }
-    independent_axes(layout, axes, main) == [true; 2]
+    Some(if independent_axes(layout, axes, main) == [true; 2] {
+        ClipPlacement::Editor
+    } else {
+        ClipPlacement::IntrinsicEditor
+    })
 }
 
 // Rune's clip_path affects paint only. A plain ancestor with clip_rounded
 // also clips native editor hits. Moving the child back by the same amount
 // preserves the document origin, caret, IME and textarea scroll coordinates.
 pub(super) fn editor(
-    frame: El,
+    frame: Option<El>,
     field: El,
     key: String,
     layout: &LayoutProps,
     rect: Option<[f32; 4]>,
 ) -> El {
+    let Some(frame) = frame else {
+        // Preserve the live field's path when starting/cancelling a mask.
+        // In the absence of a mask it sizes itself directly in the parent.
+        return rune::col()
+            .key(key)
+            .contents()
+            .child(rune::col().contents().child(field));
+    };
     let clip = motion_clip(Some(ClipPlacement::Editor), rect);
     let size = editor_size(layout).or_else(|| clip.and_then(|_| rune::memo::layout_size(&key)));
     let frame = frame.key(key);

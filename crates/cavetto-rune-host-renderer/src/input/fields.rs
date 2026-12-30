@@ -266,6 +266,50 @@ pub(super) fn placeholder_color(ink: Color, fill: Option<Color>) -> Color {
 
 pub(crate) const FIELD_PADDING: f32 = 8.;
 
+fn placeholder(node: &SceneNode) -> Option<&str> {
+    node.attrs
+        .get("placeholder")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+}
+
+fn document(editor: El) -> El {
+    editor
+        .padding(FIELD_PADDING)
+        .w_full()
+        .min_h_frac(1.)
+        .shrink_by(0.)
+        .wrap_anywhere()
+        .return_inserts_newline(true)
+}
+
+// In-flow counterpart to an absolutely positioned clipped field. Use the
+// same shaped snapshot (including preedit and placeholder metrics), never
+// a second binding, focus key, text probe or event source. Inert also
+// excludes the measurement subtree from Rune's accessibility mirrors.
+pub(crate) fn measure_field(view: &RuneView, node: &SceneNode, style: TextStyle) -> El {
+    let Some(field) = view.inputs.fields.get(&node.id) else {
+        return rune::text(value(node)).font(style).inert().opacity(0.);
+    };
+    let mut editor = text_input(&field.edit, style).min_w(0.).read_only(true);
+    if let Some(label) = placeholder(node) {
+        editor = editor.placeholder(label, Color::srgb(0));
+    }
+    let measure = if node.name == "textarea" {
+        // A constrained viewport must not contribute the overflow of a
+        // long document to a surrounding scroll container.
+        rune::col()
+            .min_w(0.)
+            .min_h(0.)
+            .shrink()
+            .scroll(rune::ScrollSpec::default())
+            .child(document(editor))
+    } else {
+        editor.single_line()
+    };
+    measure.inert().opacity(0.)
+}
+
 pub(crate) fn field(
     view: &RuneView,
     node: &SceneNode,
@@ -307,12 +351,7 @@ pub(crate) fn field(
         .indent_with_tab(false)
         .read_only(read_only(node))
         .reveal_caret_on_focus(true);
-    if let Some(label) = node
-        .attrs
-        .get("placeholder")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(label) = placeholder(node) {
         #[cfg(target_arch = "wasm32")]
         if observable && field.edit.text.is_empty() {
             view.observe_text(label);
@@ -334,14 +373,8 @@ pub(crate) fn field(
         // reveal the caret and map pointer and IME coordinates after a wheel.
         let editor = super::focus_target(view, node, editor)
             .key(super::focus_key(view, node.id))
-            .no_focus_ring()
-            .padding(FIELD_PADDING)
-            .w_full()
-            .min_h_frac(1.)
-            .shrink_by(0.)
-            .wrap_anywhere()
-            .return_inserts_newline(true);
-        rune::col().min_w(0.).child(editor)
+            .no_focus_ring();
+        rune::col().min_w(0.).child(document(editor))
     } else {
         super::command::keyboard(view, node, editor.single_line(), move |view| {
             binding.access(view).is_none_or(|edit| edit.is_composing())

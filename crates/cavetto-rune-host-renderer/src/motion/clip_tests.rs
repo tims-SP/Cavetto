@@ -83,11 +83,11 @@ fn text_clip_follows_the_owner_of_the_shaped_run() {
 }
 
 #[test]
-fn editor_clip_requires_two_axes_resolved_without_measuring_the_field() {
+fn editor_clip_survives_switches_between_intrinsic_and_assigned_axes() {
     for kind in ["input", "textarea"] {
         let mut scene = owners(kind);
         let accepted = |scene: &Scene| ClipTargets::default().supports(scene, Some(2), "hero");
-        assert!(!accepted(&scene));
+        assert!(accepted(&scene));
         scene
             .apply_batch(&[
                 json!(["attr", 2, "width", "full"]),
@@ -105,7 +105,7 @@ fn editor_clip_requires_two_axes_resolved_without_measuring_the_field() {
         scene
             .apply_batch(&[json!(["attr", 2, "height", "auto"])])
             .unwrap();
-        assert_eq!(accepted(&scene), kind == "textarea");
+        assert!(accepted(&scene));
         scene
             .apply_batch(&[json!(["attr", 2, "minHeight", 0])])
             .unwrap();
@@ -113,7 +113,7 @@ fn editor_clip_requires_two_axes_resolved_without_measuring_the_field() {
         scene
             .apply_batch(&[json!(["attr", 1, "height", "auto"])])
             .unwrap();
-        assert!(!accepted(&scene));
+        assert!(accepted(&scene));
         scene
             .apply_batch(&[
                 json!(["attr", 1, "height", 180]),
@@ -124,9 +124,9 @@ fn editor_clip_requires_two_axes_resolved_without_measuring_the_field() {
         scene
             .apply_batch(&[json!(["attr", 1, "overflow", "scroll"])])
             .unwrap();
-        assert!(!accepted(&scene));
+        assert!(accepted(&scene));
 
-        // The row builder is outside the root view's measurement scope.
+        // A direct virtual row child gets its own measurement, not the list height.
         scene
             .apply_batch(&[
                 json!(["remove", 1, 2]),
@@ -139,9 +139,16 @@ fn editor_clip_requires_two_axes_resolved_without_measuring_the_field() {
                 json!(["attr", 2, "flexGrow", null]),
             ])
             .unwrap();
+        assert!(accepted(&scene));
+        scene
+            .apply_batch(&[json!(["attr", 4, "itemCount", 1_000_001])])
+            .unwrap();
         assert!(!accepted(&scene));
         scene
-            .apply_batch(&[json!(["attr", 2, "width", 160])])
+            .apply_batch(&[
+                json!(["attr", 4, "itemCount", 1]),
+                json!(["attr", 2, "width", 160]),
+            ])
             .unwrap();
         assert!(accepted(&scene));
     }
