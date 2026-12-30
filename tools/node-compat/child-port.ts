@@ -10,13 +10,13 @@ import {Buffer} from "node:buffer";
 import {connectPort,emitTransferred,MessageChannel,MessagePort,portsBusy,portStarted,type PortDelivery} from "./message-port.ts";
 import {PortLinks,type PortOffer,type PortClosure} from "./thread-port.ts";
 export {MessageChannel,MessagePort,receiveMessageOnPort} from "./message-port.ts";
-import {connect,deliver,busy,type CpuReply,type Reply} from "./thread-services.ts";
+import {connect,deliver,busy,type CpuReply,type Reply,type Request} from "./thread-services.ts";
 export {BroadcastChannel} from "./broadcast.ts";
 export {locks} from "./web-locks.ts";
 export {postMessageToThread} from "./thread-services.ts";
 import {netBusy,receiveNet,unpackTransfer,discardTicket,setupNet,sendBack,type CleanupItem} from "./child-net-channel.ts";
 import {filesBusy,receiveFile,setupFiles} from "./worker-files.ts";
-import type {DescendantReply} from "./thread-replies.ts";
+import type {DescendantReply,DescendantRequest} from "./thread-replies.ts";
 import type {FileReply} from "./thread-file-protocol.ts";
 import type {NetReply,Transfer} from "./thread-net-protocol.ts";
 import {
@@ -60,7 +60,9 @@ process.env=input.variables===null
 const outboxLimit = 128;
 const inboxLimit = 16;
 // Startup can own unused tickets before the service providers are installed.
-const retiring: CleanupItem[] = [];
+type LockCleanup={kind:"release"|"withdraw"; id:number; owner:number|undefined};
+type Retirement=CleanupItem|LockCleanup;
+const retiring: Retirement[] = [];
 let retirementFailure:Error|undefined;
 const uptime = process.uptime;
 const retryLimit = 10;
@@ -130,10 +132,23 @@ if (timers) Object.defineProperty(host,"__cavettoThreadReceivePort",{
 Object.setPrototypeOf(process,EventEmitter.prototype);
 installFinalization(process);
 process.exit=exit;
-connect(threadId,frame=>transmit("service",encodeMessage(frame)),timers?.markInternal);
+function sendService(frame:Request|DescendantRequest) {
+  const text=encodeMessage(frame);
+  try { transmit("service",text); }
+  catch (error) {
+    // A completed callback has no remaining JS owner to release its lock.
+    // Queue only the unadmitted teardown, never a request or user payload.
+    const request=frame.kind==="descendant" ?
+      (frame.action==="request" ? frame.request : undefined) : frame;
+    if (!timers || exiting || (error as NodeJS.ErrnoException)?.code!=="ENOBUFS" ||
+        (request?.kind!=="release" && request?.kind!=="withdraw")) throw error;
+    retire([{kind:request.kind,id:request.id,owner:frame.kind==="descendant"?frame.id:undefined}]);
+  }
+}
+connect(threadId,sendService,timers?.markInternal);
 setupNet(frame=>transmit("service",encodeMessage(frame)),ticket=>retire([ticket]));
 setupFiles(frame=>transmit("service",encodeMessage(frame)),ticket=>retire([ticket]));
-descendants?.setup(frame=>transmit("service",encodeMessage(frame)));
+descendants?.setup(sendService);
 host.__cavettoThreadService = frame => {
   if (frame.kind==="descendant") return void descendants?.forward(frame);
   if(frame.kind==="file") return receiveFile(frame);
@@ -226,9 +241,9 @@ function drop(entry:Incoming) {
   }
   retire(entry.tickets);
 }
-function retire(tickets:CleanupItem[]) {
-  // A ticket needs one service frame. Never adopt it for a discarded
-  // message, or rely on a JS finalizer to return a file or socket.
+function retire(tickets:Retirement[]) {
+  // Each teardown uses one service frame. Never adopt a discarded
+  // transfer, or rely on a JS finalizer to return a file or socket.
   if (retiring.length + tickets.length > inboxLimit * outboxLimit) {
     // A terminal overflow disconnects the owner and releases all leases.
     retirementFailure ??= Object.assign(new Error("Worker transfer backlog full"), {code:"ENOBUFS"});
@@ -250,7 +265,15 @@ function drainTickets() {
   let sent = 0;
   try {
     while (count < outboxLimit && sent < retiring.length) {
-      discardTicket(retiring[sent]!);
+      const item=retiring[sent]!;
+      if ("owner" in item) {
+        const {kind,id,owner}=item;
+        const request={kind,id};
+        if (owner===undefined) transmit("service",encodeMessage(request));
+        else if (descendants?.owns(owner)) {
+          transmit("service",encodeMessage({kind:"descendant",id:owner,action:"request",request}));
+        }
+      } else discardTicket(item);
       sent++;
     }
     retries = retryAt = 0;

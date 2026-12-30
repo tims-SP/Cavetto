@@ -54,6 +54,8 @@ export class ThreadReplies {
     }
   }
 
+  hasRoute(id:number) { return this.#routes.has(id); }
+
   forget(id:number) {
     const wake=this.#backlog.get(id)?.wake;
     this.#backlog.delete(id);

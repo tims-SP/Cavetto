@@ -33,6 +33,8 @@ export function service(from:number,frame:Request|DescendantRequest) {
   }
   upstream({kind:"descendant",id:from,action:"request",request:frame});
 }
+// A queued release must not outlive the route which originally sent it.
+export function owns(id:number) { return started.has(id) || replies.hasRoute(id); }
 export function disconnect(id:number) {
   for (const child of replies.forget(id)) upstream({kind:"descendant",id:child,action:"stop"});
   if (started.delete(id)) upstream({kind:"descendant",id,action:"stop"});
