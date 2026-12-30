@@ -1,7 +1,9 @@
 // Spec: docs/specs/node-compat.md
-import {EventEmitter} from "node:events";
+import {received} from "./argument-errors.ts";
+import {setTargetLimit,targetLimit} from "./event-target-limits.ts";
+import {validateMaxListeners} from "./listener-limit.ts";
 import {BroadcastChannel,receiveBroadcast} from "./broadcast.ts";
-import {notifyPort,type MessageEvent} from "./message-events.ts";
+import {bindPortEvents,CustomEvent,Event,EventTarget,eventTargetSnapshots,MessageEvent} from "./message-events.ts";
 import type {WorkerTransfer} from "./thread-message.ts";
 
 const token = Symbol("MessageChannel");
@@ -12,12 +14,7 @@ type Connection = {
   receive?():Entry|undefined;
 };
 const connections = new WeakMap<MessagePort,Connection>();
-const dispatching = new WeakMap<MessagePort,{data:unknown;ports:MessagePort[]}>();
-export function emitTransferred(target:MessagePort,data:unknown,ports:MessagePort[]) {
-  dispatching.set(target,{data,ports});
-  try { target.emit("message",data); }
-  finally { dispatching.delete(target); }
-}
+export let emitTransferred:(target:MessagePort,data:unknown,ports:MessagePort[])=>void;
 const peers = new WeakMap<MessagePort,MessagePort>();
 const references = new Set<MessagePort>();
 let schedulePort:(port:MessagePort)=>void;
@@ -45,7 +42,7 @@ function finishClose(port: MessagePort) {
   const finish = () => {
     queues.delete(port);
     closing.delete(port);
-    port.emit("close");
+    port.dispatchEvent(new Event("close"));
   };
   if (typeof setImmediate === "function") setImmediate(finish);
   else process.nextTick(finish);
@@ -56,8 +53,16 @@ function finishIfDrained(port: MessagePort) {
 }
 
 /** Local peers and the parent link share the same listener and reference state. */
-class Port extends EventEmitter {
-  static { schedulePort = port => port.#schedule(); }
+class Port extends EventTarget {
+  static {
+    schedulePort = port => port.#schedule();
+    emitTransferred = (target,data,ports) => target.#emit("message",data,ports);
+  }
+  readonly #events = bindPortEvents(this,(type,active) => {
+    if (type !== "message") return;
+    if (active) { this.ref(); this.start(); }
+    else { this.unref(); this.#started = false; }
+  });
   #started = false;
   #scheduled = false;
   #handler: ((event:MessageEvent)=>void)|null=null;
@@ -70,15 +75,54 @@ class Port extends EventEmitter {
       peers.set(this,peer);
       peers.set(peer,this);
     }
-    this.on("newListener", name => {
-      if (name === "message") { this.ref(); this.start(); }
-    });
-    this.on("removeListener", name => {
-      if (name === "message" && !this.listenerCount("message")) {
-        this.unref();
-        this.#started = false;
+  }
+  get [Symbol.toStringTag]() { return "MessagePort"; }
+  on(type:string,listener:(value:unknown)=>void) {
+    this.#events.add(type,listener,false);
+    return this;
+  }
+  addListener(type:string,listener:(value:unknown)=>void) { return this.on(type,listener); }
+  once(type:string,listener:(value:unknown)=>void) {
+    this.#events.add(type,listener,true);
+    return this;
+  }
+  off(type:string,listener:(value:unknown)=>void,options?:EventListenerOptions|boolean) {
+    this.removeEventListener(type,listener,options);
+    return this;
+  }
+  removeListener(type:string,listener:(value:unknown)=>void,options?:EventListenerOptions|boolean) {
+    return this.off(type,listener,options);
+  }
+  listenerCount(type:string) { return this.#events.count(String(type)); }
+  eventNames() { return this.#events.names(); }
+  getMaxListeners() { return targetLimit(this); }
+  setMaxListeners(count:number) {
+    validateMaxListeners(count);
+    setTargetLimit(this,count);
+  }
+  removeAllListeners(type?:string) {
+    for (const name of type===undefined ? this.eventNames() : [String(type)]) {
+      for (const listener of eventTargetSnapshots(this,name) ?? []) {
+        this.removeEventListener(name,listener,false);
+        this.removeEventListener(name,listener,true);
       }
-    });
+    }
+    return this;
+  }
+  emit(type:string,data?:unknown) {
+    if (typeof type !== "string") {
+      throw Object.assign(new TypeError('The "type" argument must be of type string. Received '+received(type)),
+        {code:"ERR_INVALID_ARG_TYPE"});
+    }
+    return this.#emit(type,data,[]);
+  }
+  #emit(type:string,data:unknown,ports:MessagePort[]) {
+    if (!this.#events.count(type)) return false;
+    const event = type === "message" || type === "messageerror"
+      ? new MessageEvent(type,{data,ports:ports as unknown as globalThis.MessagePort[]})
+      : new CustomEvent(type,{detail:data});
+    this.#events.emit(event,data);
+    return true;
   }
   postMessage(message: unknown, transferList: WorkerTransfer = []) {
     const connection = connections.get(this);
@@ -115,22 +159,18 @@ class Port extends EventEmitter {
       finally { this.#schedule(); }
     });
   }
-  #dispatch = (data: unknown) => {
-    const entry = dispatching.get(this);
-    const ports = entry && Object.is(entry.data,data) ? entry.ports : [];
-    notifyPort(this,"message",data,this.#handler,ports as unknown as globalThis.MessagePort[]);
-  };
-  #dispatchError = (data: unknown) => notifyPort(this,"messageerror",data,this.#errorHandler);
+  #dispatch = (event:MessageEvent) => this.#handler?.(event);
+  #dispatchError = (event:MessageEvent) => this.#errorHandler?.(event);
   get onmessageerror() { return this.#errorHandler; }
   set onmessageerror(fn:((event:MessageEvent)=>void)|null) {
-    if (this.#errorHandler) this.off("messageerror",this.#dispatchError);
     this.#errorHandler=typeof fn==="function" ? fn : null;
-    if (this.#errorHandler) this.on("messageerror",this.#dispatchError);
+    if (this.#errorHandler) this.addEventListener("messageerror",this.#dispatchError);
+    else this.removeEventListener("messageerror",this.#dispatchError);
   }
   set onmessage(fn: ((event:MessageEvent)=>void) | null) {
-    if (this.#handler) this.off("message", this.#dispatch);
     this.#handler = typeof fn==="function" ? fn : null;
-    if (this.#handler) this.on("message", this.#dispatch);
+    if (this.#handler) this.addEventListener("message",this.#dispatch);
+    else this.removeEventListener("message",this.#dispatch);
   }
   get onmessage() { return this.#handler; }
   start() { this.#started = true; this.#schedule(); }
@@ -144,7 +184,7 @@ class Port extends EventEmitter {
   hasRef() { return references.has(this); }
   close(callback?: () => void) {
     if (closing.has(this) || !queues.has(this)) return;
-    if (callback) this.once("close", callback);
+    if (typeof callback === "function") this.once("close", callback);
     connections.get(this)?.close();
     connections.delete(this);
     const peer = peers.get(this);

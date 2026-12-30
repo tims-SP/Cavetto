@@ -165,19 +165,26 @@ export class CloseEvent extends Event {
 
 type Listener = ((e:MessageEvent)=>void)|{handleEvent(e:MessageEvent):void};
 export let eventTargetSnapshots: (target: unknown, type: string | symbol) => Listener[] | undefined;
-type Registration = {once:boolean;capture:boolean;resistant:boolean} & (
+type ListenerChange = (type:string,active:boolean)=>void;
+// Node and DOM listeners on a MessagePort share registration order, removal,
+// abort, once and propagation. Only the argument delivered to them differs.
+export let bindPortEvents:(target:EventTarget,change:ListenerChange)=>{
+  add(type:string,listener:Listener,once:boolean):void;
+  emit(event:Event,value:unknown):void;
+  count(type:string):number;
+  names():string[];
+};
+type Registration = {once:boolean;capture:boolean;resistant:boolean;node:boolean} & (
   {listener:Listener;owner?:undefined} | {listener:WeakRef<Listener>;owner:WeakRef<object>}
 );
 const keepAlive=new WeakMap<object,WeakMap<Registration,Listener>>();
 const weakHandler=Symbol.for("cavetto.events.weakHandler");
 function live(r:Registration):Listener|undefined { return r.owner ? r.listener.deref() : r.listener; }
 // Retain only while both the resource and this specific registration live.
-const deadRegistry = new FinalizationRegistry<WeakRef<Set<Registration>>>(ref=>{
-  const list=ref.deref();
-  if(!list) return;
-  for(const r of list) if(!live(r)){
-    list.delete(r);
-  }
+let prune:(target:EventTarget,type:string)=>void;
+const deadRegistry = new FinalizationRegistry<{ref:WeakRef<EventTarget>;type:string}>(({ref,type})=>{
+  const target = ref.deref();
+  if (target) prune(target,type);
 });
 // Each signal option registers its own one-shot hook, even on duplicate
 // adds. A removed listener can be added again before the signal aborts.
@@ -204,6 +211,21 @@ function onAbort(target:WeakRef<EventTarget>, type:string, callback:WeakRef<List
 export class EventTarget {
   constructor() { setTargetLimit(this); }
   static {
+    bindPortEvents = (target,change) => {
+      target.#change = change;
+      return {
+        add:(type,listener,once) => target.#add(type,listener,{once},true),
+        emit:(event,value) => target.#dispatch(event,value),
+        names:() => [...target.#listeners.keys()],
+        count:type => target.#listeners.get(type)?.size ?? 0,
+      };
+    };
+    prune = (target,type) => {
+      const list = target.#listeners.get(type);
+      if (!list) return;
+      for (const entry of list) if (!live(entry)) list.delete(entry);
+      if (!list.size) target.#empty(type);
+    };
     eventTargetSnapshots = (target, type) => {
       if (!(target instanceof EventTarget)) return;
       if (typeof type !== "string") return [];
@@ -217,6 +239,11 @@ export class EventTarget {
     };
   }
   #listeners=new Map<string,Set<Registration>>();
+  #change?:ListenerChange;
+  #empty(type:string) {
+    this.#listeners.delete(type);
+    this.#change?.(type,false);
+  }
   static #checkThis(value:unknown):void {
     if (typeof value!=="object" || value===null || !(#listeners in (value))) {
       throw Object.assign(new TypeError('Value of "this" must be of type EventTarget'),{code:"ERR_INVALID_THIS"});
@@ -229,6 +256,9 @@ export class EventTarget {
   }
   addEventListener(type:string,listener:Listener|null,opts:ResistantOptions|boolean={}) {
     EventTarget.#checkThis(this);
+    this.#add(type,listener,opts,false);
+  }
+  #add(type:string,listener:Listener|null,opts:ResistantOptions|boolean,node:boolean) {
     EventTarget.#checkListener(listener);
     type=`${type}`;
     if (!listener) return;
@@ -248,16 +278,17 @@ export class EventTarget {
     for(const r of list) if(live(r)===listener && r.capture===capture)return;
     const resource=typeof opts==="boolean" ? undefined : (opts as { [weakHandler]?: object } | null | undefined)?.[weakHandler];
     const entry:Registration = resource
-      ? {listener:new WeakRef(listener),capture,once,resistant,owner:new WeakRef(resource)}
-      : {listener,capture,once,resistant};
+      ? {listener:new WeakRef(listener),capture,once,resistant,node,owner:new WeakRef(resource)}
+      : {listener,capture,once,resistant,node};
     if (resource) {
       let map=keepAlive.get(resource);
       if(!map) { map=new WeakMap(); keepAlive.set(resource,map); }
       map.set(entry,listener);
-      deadRegistry.register(listener,new WeakRef(list),entry);
+      deadRegistry.register(listener,{ref:new WeakRef(this),type},entry);
     }
     list.add(entry);
     this.#listeners.set(type,list);
+    if (list.size===1) this.#change?.(type,true);
     checkTargetLimit(this,type,list.size);
   }
   removeEventListener(type:string,listener:Listener|null,opts:EventListenerOptions|boolean={}) {
@@ -275,10 +306,13 @@ export class EventTarget {
       }
       list.delete(r);
     }
-    if (!list.size) this.#listeners.delete(type);
+    if (!list.size) this.#empty(type);
   }
   dispatchEvent(event:Event) {
     EventTarget.#checkThis(this);
+    return this.#dispatch(event,event);
+  }
+  #dispatch(event:Event,nodeValue:unknown) {
     const state=states.get(event);
     if (!state) throw Object.assign(new TypeError('The "event" argument must be an instance of Event. Received '+received(event)),{code:"ERR_INVALID_ARG_TYPE"});
     if (state.current) throw new DomError("Already dispatching","InvalidStateError");
@@ -291,21 +325,13 @@ export class EventTarget {
         const callback=live(r);
         if(!callback)continue;
         if (r.once) this.removeEventListener(event.type,callback,r.capture);
-        if(typeof callback==="function") callback.call(this,event as MessageEvent);
-        else callback.handleEvent(event as MessageEvent);
+        const value = (r.node ? nodeValue : event) as MessageEvent;
+        if(typeof callback==="function") callback.call(this,value);
+        else callback.handleEvent(value);
       }
     } finally { state.current=null;state.stopped=false; }
     return !state.cancelled;
   }
-}
-
-export function notifyPort(target:object,type:string,data:unknown,fn:((e:MessageEvent)=>void)|null,ports:MessagePort[]=[]) {
-  if (!fn) return;
-  const event=new MessageEvent(type,{data,ports});
-  const state=states.get(event)!;
-  state.target=state.current=target;
-  try { fn.call(target,event); }
-  finally { state.current=null; }
 }
 
 for(const [name,ctor] of Object.entries({Event,EventTarget,MessageEvent,CloseEvent,CustomEvent})) {
