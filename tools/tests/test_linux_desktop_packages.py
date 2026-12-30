@@ -650,6 +650,9 @@ class LinuxDesktopPackageTests(unittest.TestCase):
                     check({**adapter, "manifest_path": peers[0]["manifest_path"]}, *peers)
                 with self.assertRaisesRegex(ValueError, "source"):
                     check({**adapter, "target": {**adapter["target"], "src_path": peers[0]["target"]["src_path"]}}, *peers)
+            with self.assertRaisesRegex(ValueError, "Unexpected Cargo desktop executable"):
+                check(engine, foundation, host, {"reason": "compiler-artifact",
+                      "target": {"name": "extra", "kind": ["bin"]}, "executable": "release/extra"})
             with self.assertRaisesRegex(ValueError, "control server"):
                 check(engine, foundation, host, {"reason": "compiler-artifact", "target": {"name": "cavetto_dev_mcp"}})
             for tool in ("cavetto-dev", "cavetto-dev-host", "cavetto-web-bridge"):
@@ -847,6 +850,18 @@ class LinuxDesktopPackageTests(unittest.TestCase):
                      "libwayland-client0", "libfontconfig1", "libfreetype6"):
             self.assertIn(name, deps)
         self.assertNotIn("libvulkan1", deps)
+
+    def test_package_inspection_uses_one_copy_matching_the_build_receipt(self):
+        for name in ("Cavetto-1.0.0-linux-x86_64.tar.gz", "cavetto_1.0.0_amd64.deb"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temp:
+                archive = self.file(name, b"built")
+                checksum = desktop.digest_file(archive)
+                snapshot = desktop._inspection_copy(archive, Path(temp), checksum)
+                archive.write_bytes(b"replaced")
+                self.assertEqual(snapshot.read_bytes(), b"built")
+                with tempfile.TemporaryDirectory() as another:
+                    with self.assertRaisesRegex(ValueError, "changed before inspection"):
+                        desktop._inspection_copy(archive, Path(another), checksum)
 
     @unittest.skipUnless(shutil.which("dpkg-deb"), "Debian package parser required")
     def test_both_packages_remain_bound_to_the_initial_payload_until_publication(self):

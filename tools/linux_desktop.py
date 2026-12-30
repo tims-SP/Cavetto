@@ -268,6 +268,8 @@ def cargo_release(output, target_dir):
                 video = event
             desktop_assets.check_release_target(name)
             if name != "cavetto" or target.get("kind") != ["bin"]:
+                if event.get("executable") is not None:
+                    raise ValueError(f"Unexpected Cargo desktop executable: {name}")
                 continue
             if artifact is not None:
                 raise ValueError("Ambiguous Cavetto desktop binaries in Cargo messages")
@@ -391,10 +393,23 @@ def extract_archive(archive, name, temp):
     return temp / name
 
 
-def check_archive(archive, name, arch, version, verified):
+def _inspection_copy(source, directory, checksum):
+    """Keep every reader on the same receipt-bound bytes until inspection ends."""
+    if not stat.S_ISREG(source.lstat().st_mode):
+        raise ValueError(f"Invalid desktop package: {source.name}")
+    snapshot = directory / source.name
+    with source.open("rb") as incoming, snapshot.open("xb") as output:
+        shutil.copyfileobj(incoming, output)
+    if digest_file(snapshot) != checksum:
+        raise ValueError(f"Desktop package changed before inspection: {source.name}")
+    return snapshot
+
+
+def check_archive(archive, name, arch, version, verified, *, checksum):
     with tempfile.TemporaryDirectory() as directory:
         temp = Path(directory)
-        release = extract_archive(archive, name, temp)
+        snapshot = _inspection_copy(archive, temp, checksum)
+        release = extract_archive(snapshot, name, temp)
         if desktop_assets.package_files(release) != verified:
             raise ValueError("Portable package differs from the verified desktop")
         read_notices(release / "README.txt")
@@ -480,14 +495,15 @@ def write_deb(payload, destination, arch, version, revision, epoch, verified):
         run("dpkg-deb", "--root-owner-group", "-Zgzip", "-z6", "--build", root, destination, timeout=600,
             env={**os.environ, "SOURCE_DATE_EPOCH": str(epoch)})
         checksum = digest_file(destination)
-        if run("dpkg-deb", "-f", destination, "Architecture") != ARCHITECTURES[arch]:
+        snapshot = _inspection_copy(destination, work, checksum)
+        if run("dpkg-deb", "-f", snapshot, "Architecture") != ARCHITECTURES[arch]:
             raise ValueError("Wrong Debian package architecture")
         metadata = work / "metadata"
-        run("dpkg-deb", "-e", destination, metadata)
+        run("dpkg-deb", "-e", snapshot, metadata)
         if desktop_assets.package_files(metadata) != {Path("control"): hashlib.sha256(control_bytes).hexdigest()}:
             raise ValueError("Debian control archive differs from the staged desktop")
         extracted = work / "unpacked"
-        run("dpkg-deb", "-x", destination, extracted)
+        run("dpkg-deb", "-x", snapshot, extracted)
         installed = extracted / "usr/bin/cavetto"
         if desktop_assets.package_files(extracted) != expected:
             raise ValueError("Debian package differs from the staged desktop")
@@ -578,7 +594,7 @@ def _assemble(out, deb, verified_bundle, arch, binary, *, media, assets, cargo_d
         archive = work / (name + ".tar.gz")
         write_archive(root, archive, epoch)
         files = {archive.name: digest_file(archive)}
-        check_archive(archive, name, arch, version, verified)
+        check_archive(archive, name, arch, version, verified, checksum=files[archive.name])
         if deb:
             revision = f"local{epoch}.{files[archive.name][:10]}"
             filename = f"cavetto_{version}+{revision}_{ARCHITECTURES[arch]}.deb"
