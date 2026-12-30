@@ -92,7 +92,6 @@ function resolveRequest(id:string,file:string,onlyResolve:boolean,options?:unkno
   if(typeof id!=="string")throw invalidType(onlyResolve?"request":"id","string",id);
   if(!onlyResolve && !id)throw Object.assign(new TypeError("The argument 'id' must be a non-empty string. Received ''"),{code:"ERR_INVALID_ARG_VALUE"});
   const parent = origin?.parent;
-  const roots=options===undefined?undefined:resolvePaths(id,options,file,parent);
   function fallback(request:string,context?:{conditions?:readonly string[]}):ResolveResult {
     if(typeof request!=="string")throw invalidType("path","string",request);
     const active=context?.conditions===undefined?conditions:context.conditions;
@@ -105,7 +104,10 @@ function resolveRequest(id:string,file:string,onlyResolve:boolean,options?:unkno
       if(!onlyResolve && request.startsWith("node:"))format="builtin";
     } else {
       const base=request.startsWith("#") && !origin?.imports?undefined:origin?.file;
-      const target=request && findModuleFile(request,roots??lookupPaths(file,request,parent)??[],active,base);
+      // A resolve hook may change a bare request into a relative path (or
+      // vice versa). Choose roots for the request that reaches the fallback.
+      const roots = resolvePaths(request, options, file, parent);
+      const target = request && findModuleFile(request, roots, active, base);
       if(!target){
         if(!onlyResolve && request.startsWith("node:"))throw Object.assign(new Error("No such built-in module: "+request),{code:"ERR_UNKNOWN_BUILTIN_MODULE"});
         let message="Cannot find module '"+request+"'";
@@ -118,7 +120,8 @@ function resolveRequest(id:string,file:string,onlyResolve:boolean,options?:unkno
     return Object.setPrototypeOf({url,format,importAttributes:undefined},null);
   }
   if(!hasHooks())return fallback(id);
-  return resolveHooks(id,{parentURL:isMain?undefined:pathToFileURL(file).href,importAttributes:undefined,conditions},fallback);
+  const parentURL = !isMain && parent?.filename ? pathToFileURL(file).href : undefined;
+  return resolveHooks(id, {parentURL, importAttributes: undefined, conditions}, fallback);
 }
 
 function resolvedName(request:string,url:string){
