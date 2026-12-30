@@ -483,12 +483,20 @@ export function createBrowserPlayer({media, engine, owner, wake, open}) {
       const s = session;
       if (!s) return false;
       if (s.seeking || !s.confirmed || !["playing", "paused"].includes(s.phase)) throw Error("Wait for playback.");
-      // The decoder clock may have advanced since the last publication.
-      // Keep that published checkpoint until a new picture confirms the seek.
+      // Only a synchronous refusal can use the live clock. Once dispatched,
+      // keep the published checkpoint until a new picture confirms the seek.
+      const before = position(s);
       s.seeking = true;
       const failure = "Could not seek to the requested position.";
       timeout(s, 10000, failure);
-      try { s.decoder.seek(seconds); } catch { if (session === s) stop(failure); }
+      try {
+        s.decoder.seek(seconds);
+      } catch {
+        if (session === s && s.seeking) {
+          s.position = before;
+          stop(failure);
+        }
+      }
       return true;
     },
     checkedCaptions(input) {
