@@ -42,9 +42,10 @@ function bufferError(op:string,invalid:boolean) {
     {name:"SystemError",code:"ERR_SOCKET_BUFFER_SIZE",info:{errno,code,message,syscall},errno,syscall});
 }
 
-function bytes(value: Message) {
+function bytes(value: unknown, list?: Message[]) {
   if (typeof value === "string") return Buffer.from(value);
-  if (!ArrayBuffer.isView(value)) throw fail("ERR_INVALID_ARG_TYPE", "datagram must contain bytes or text");
+  if (!ArrayBuffer.isView(value)) argument(list ? "buffer list arguments" : "buffer",
+    "string or an instance of Buffer, TypedArray, or DataView", list ?? value);
   return Buffer.from(value.buffer, value.byteOffset, value.byteLength);
 }
 
@@ -345,7 +346,6 @@ export class Socket extends EventEmitter {
     const sliced = connected ? typeof args[1] === "number" :
       !!args[3] || (!!args[2] && typeof args[2] !== "function");
     if (sliced) {
-      if (Array.isArray(message)) argument("buffer","Buffer, TypedArray, DataView, or string",message);
       const data = bytes(message);
       const offset = (args[0] as number) >>> 0;
       const length = (args[1] as number) >>> 0;
@@ -358,7 +358,14 @@ export class Socket extends EventEmitter {
     }
     if (connected && ((args[2] && !(sliced && typeof args[2] === "function")) || args[3]))
       throw fail("ERR_SOCKET_DGRAM_IS_CONNECTED", "unexpected destination");
-    const views = Array.isArray(message) ? message.map(bytes) : [bytes(message)];
+    const views: Buffer[] = [];
+    if (Array.isArray(message)) {
+      // Sparse arrays have invalid entries too. Report the original list,
+      // without letting map() skip holes or select a custom species.
+      for (let i = 0, n = message.length; i < n; i++) views.push(bytes(message[i],message));
+    } else {
+      views.push(bytes(message));
+    }
     const port = connected ? this.#destination!.port : portNumber(args[sliced ? 2 : 0],1);
     let address = connected ? this.#destination!.address : args[sliced ? 3 : 1];
     let candidate = connected ? args[sliced ? 2 : 0] : args[sliced ? 4 : 2];
@@ -407,14 +414,18 @@ export class Socket extends EventEmitter {
     if (reason) this.emit("error", error);
   }
   close(callback?: () => void) {
+    if (typeof callback === "function") this.on("close", callback);
     this.#active();
-    if (callback) this.once("close", callback);
     if (this.#id !== undefined) {
       sockets.delete(this.#id);
       rpc("command", this.#id, "close");
     }
     this.hostClosed("");
     return this;
+  }
+  async [Symbol.asyncDispose]() {
+    if (this.#closed) return;
+    await new Promise<void>(resolve => { this.close(resolve); });
   }
 }
 
