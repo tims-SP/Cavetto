@@ -8,12 +8,13 @@ export type ResistantOptions = AddEventListenerOptions & {[resistantOption]?: bo
 
 // Keep EventTarget listener introspection in sync with once/removal semantics.
 type Handler = EventListenerOrEventListenerObject;
-function trackAbortListeners(signal: EventTarget & {readonly aborted: boolean}) {
+function trackAbortListeners(signal: EventTarget) {
   const add = signal.addEventListener.bind(signal);
   const remove = signal.removeEventListener.bind(signal);
   const entries = new Map<Handler, Map<boolean, EventListener>>();
   let count = 0;
   let current: Event | undefined;
+  let recording = false;
   const resistant = new Set<EventListener>();
   function forget(fn: Handler, capture: boolean) {
     const variants = entries.get(fn);
@@ -27,7 +28,7 @@ function trackAbortListeners(signal: EventTarget & {readonly aborted: boolean}) 
   // A manually dispatched event must not consume the recorder. Capture the
   // controller's event before onabort can stop delivery to protected listeners.
   function record(event: Event) {
-    if (signal.aborted) current ??= event;
+    if (recording) current ??= event;
   }
   add("abort", record);
   Object.defineProperties(signal, {
@@ -68,8 +69,13 @@ function trackAbortListeners(signal: EventTarget & {readonly aborted: boolean}) 
     // Listeners registered by a callback must never receive the current abort
     // through the protected fallback, even when propagation was stopped.
     const pending = [...resistant];
-    dispatch();
-    remove("abort", record);
+    recording = true;
+    try {
+      dispatch();
+    } finally {
+      recording = false;
+      remove("abort", record);
+    }
     const event = current;
     current = undefined;
     if (!event) return;
@@ -90,12 +96,18 @@ export function resistAbort(signal: AbortSignal, listener: EventListener): () =>
   return () => signal.removeEventListener("abort", listener, opts);
 }
 
+// A composite follows the original sources directly, even through nested any().
+type Dependent = {controller: AbortController; detach: () => void};
+const dependents = new WeakMap<object, Set<Dependent>>();
+const compositeSources = new WeakMap<object, Set<globalThis.AbortSignal>>();
+
 // Retain the same signal identity as readable-stream and other bundled packages.
 export class AbortController extends BaseController {
   #reason: unknown;
   readonly #dispatchAbort: (dispatch: () => void) => void;
   constructor() {
     super();
+    dependents.set(this.signal, new Set());
     setTargetLimit(this.signal, 0);
     this.#dispatchAbort = trackAbortListeners(this.signal as unknown as globalThis.AbortSignal);
     Object.defineProperties(this.signal, {
@@ -109,6 +121,19 @@ export class AbortController extends BaseController {
   override abort(reason: unknown = new DOMException("This operation was aborted","AbortError")) {
     if (this.signal.aborted) return;
     this.#reason = reason;
+    // Lock all dependent states before a source listener can abort a second
+    // source. Deliver the events only after the source has finished dispatch.
+    const pending = [...dependents.get(this.signal)!];
+    for (const {controller} of pending) controller.#reason = reason;
+    for (const {detach} of pending) detach();
+    try {
+      this.#notify();
+    } finally {
+      for (const {controller} of pending) controller.#notify();
+    }
+  }
+
+  #notify() {
     this.#dispatchAbort(() => super.abort());
   }
 }
@@ -154,22 +179,43 @@ export const AbortSignal = Object.assign(BaseSignal, {
       index++;
     }
     const controller = new AbortController();
+    const roots = new Set<globalThis.AbortSignal>();
     for (const source of sources) {
       if (source.aborted) {
         controller.abort(source.reason);
         return controller.signal;
       }
+      const nested = compositeSources.get(source);
+      if (nested) for (const root of nested) roots.add(root);
+      else roots.add(source);
     }
+    // The package changes its internal flag when the event is dispatched.
+    // Expose the already locked state during the earlier source callbacks.
+    const result = controller.signal as unknown as globalThis.AbortSignal;
+    Object.defineProperty(result, "aborted", {get: () => result.reason !== undefined});
+    compositeSources.set(result, roots);
     const remove: (() => void)[] = [];
-    const options: ResistantOptions = {[resistantOption]: true};
-    for (const source of sources) {
-      // A composite follows the source state. Synthetic events leave all
-      // subscriptions in place until a source actually aborts.
+    const detach = () => {
+      compositeSources.delete(result);
+      for (const cleanup of remove) cleanup();
+      remove.length = 0;
+    };
+    const link = {controller, detach};
+    for (const source of roots) {
+      const group = dependents.get(source);
+      if (group) {
+        group.add(link);
+        remove.push(() => group.delete(link));
+        continue;
+      }
+      // A signal from the underlying package has no controller hook here.
+      // Synthetic events leave its subscription intact.
       const follow = () => {
         if (!source.aborted) return;
-        for (const cleanup of remove) cleanup();
+        detach();
         controller.abort(source.reason);
       };
+      const options: ResistantOptions = {[resistantOption]: true};
       source.addEventListener("abort", follow, options);
       remove.push(() => source.removeEventListener("abort", follow));
     }
