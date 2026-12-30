@@ -10,7 +10,7 @@ use h2::{client, Reason};
 use hyper::Request;
 use serde_json::{json, Value};
 use std::{collections::HashMap, future::poll_fn, time::Duration};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 async fn upload(output: &mut h2::SendStream<Bytes>, request: &Value) -> Result<()> {
     let mut bytes =
@@ -55,6 +55,7 @@ fn field(pair: &Value) -> Result<(hyper::header::HeaderName, hyper::header::Head
 async fn fetch(
     marks: Marks,
     sender: client::SendRequest<Bytes>,
+    mut peer_settings: watch::Receiver<bool>,
     request: Value,
     deferred: Option<oneshot::Receiver<Value>>,
     emitter: Emitter,
@@ -62,10 +63,30 @@ async fn fetch(
 ) -> Result<Value> {
     let request_id = request["id"].clone();
     let method = request["method"].as_str().context("missing method")?;
+    let url = request["url"].as_str().context("missing URL")?;
     let mut builder = Request::builder()
         .method(method)
-        .version(hyper::Version::HTTP_2)
-        .uri(request["url"].as_str().context("missing URL")?);
+        .version(hyper::Version::HTTP_2);
+    let extended = request.get("protocol");
+    if let Some(value) = extended {
+        let protocol = value.as_str().context("invalid HTTP/2 protocol")?;
+        let uri = url.parse::<hyper::Uri>()?;
+        // An extension is metadata on this existing, admitted connection.
+        // Never reinterpret it as a header or a new connection target.
+        if method != "CONNECT"
+            || hyper::header::HeaderName::from_bytes(protocol.as_bytes()).is_err()
+            || !matches!(uri.scheme_str(), Some("http" | "https"))
+            || uri.scheme_str() != request["scheme"].as_str()
+            || uri.authority().is_none_or(|a| a.host().is_empty() || a.as_str().contains('@'))
+            || !uri.path().starts_with('/')
+            || url.contains('#')
+        {
+            return Err(h2::Error::from(Reason::PROTOCOL_ERROR).into());
+        }
+        builder = builder.uri(uri).extension(h2::ext::Protocol::from(protocol));
+    } else {
+        builder = builder.uri(url);
+    }
     for pair in request["headers"].as_array().context("missing headers")? {
         let (name, value) = field(pair)?;
         builder = builder.header(name, value);
@@ -74,8 +95,19 @@ async fn fetch(
         && request["endStream"] == true
         && request["body"] == ""
         && request["trailers"].is_null();
-    let mut ready = sender.ready().await?;
     let head = builder.body(())?;
+    if extended.is_some() {
+        // A request may be queued before the peer preface arrives. The
+        // ordinary request timeout bounds this wait as well as the response.
+        peer_settings.wait_for(|seen| *seen).await?;
+        if !sender.is_extended_connect_protocol_enabled() {
+            return Err(h2::Error::from(Reason::PROTOCOL_ERROR).into());
+        }
+    }
+    let mut ready = sender.ready().await?;
+    if extended.is_some() && !ready.is_extended_connect_protocol_enabled() {
+        return Err(h2::Error::from(Reason::PROTOCOL_ERROR).into());
+    }
     let order = request["order"]
         .as_array()
         .into_iter()
@@ -269,7 +301,13 @@ pub(super) async fn drive(
     }
     let (mut stream, marks) = node_hpack::observe(stream, false);
     let updates = emitter.clone();
+    let (seen, peer_settings) = watch::channel(false);
     let capture = stream.on_control(false, move |settings| {
+        // This notification follows h2 validation and its SETTINGS ACK.
+        // The receiver consults h2 itself for the current negotiated value.
+        if settings.get("remoteSettings").is_some() {
+            seen.send_replace(true);
+        }
         // Stream zero is reserved by HTTP/2 for connection-level messages.
         updates.send(Event::Http2(socket, json!([0, settings]), None));
     });
@@ -327,10 +365,11 @@ pub(super) async fn drive(
                         Some(rx)
                     } else { None };
                     let sender = sender.clone();
+                    let peer_settings = peer_settings.clone();
                     let marks = marks.clone();
                     let emitter = emitter.clone();
                     active.push(async move {
-                        let value = match tokio::time::timeout(Duration::from_secs(15), fetch(marks, sender, request, deferred, emitter, socket)).await {
+                        let value = match tokio::time::timeout(Duration::from_secs(15), fetch(marks, sender, peer_settings, request, deferred, emitter, socket)).await {
                             Ok(Ok(value)) => value,
                             Ok(Err(error)) => stream_error(error),
                             Err(_) => json!({"error":"HTTP/2 request timed out"}),

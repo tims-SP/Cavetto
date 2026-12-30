@@ -44,11 +44,17 @@ impl Plans {
         }
         let mut positions = Vec::new();
         if request {
-            for key in [":method", ":scheme", ":authority", ":path"] {
+            // h2 emits an extended CONNECT protocol after the URI pseudoheaders.
+            let pseudo: &[&str] = if indexes.contains_key(":protocol") {
+                &[":method", ":scheme", ":authority", ":path", ":protocol"]
+            } else {
+                &[":method", ":scheme", ":authority", ":path"]
+            };
+            for &key in pseudo {
                 let Some(i) = indexes.get_mut(key).and_then(VecDeque::pop_front) else {
                     return;
                 };
-                if i >= 4 {
+                if i >= pseudo.len() {
                     return;
                 }
                 positions.push((i, None));
