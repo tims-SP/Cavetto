@@ -77,14 +77,30 @@ export function restore(thread:number,frame:Returned) {
   const owner=owners.get(thread);
   if(!owner || new Set(frame.ids).size!==frame.ids.length)
     throw new DomError("Invalid transfer","DataCloneError");
+  // Validate the entire return against this worker before removing any
+  // lease. A return without a receiver still consumes the sender's handles.
   const handles=frame.ids.map(id=>{
-    const handle=owner.held.get(id) ?? returningFile(thread,id);
-    if(!handle) throw new DomError("Socket already adopted","DataCloneError");
-    return handle;
+    const socket=owner.held.get(id);
+    if (socket) return {handle:socket,discard:()=>release(socket)};
+    const file=returningFile(thread,id);
+    if (!file) throw new DomError("Invalid returned handle","DataCloneError");
+    return {handle:file,discard:()=>{ void file.close().catch(()=>{}); }};
   });
-  const value=unpackWorkerData(frame.data,handles,[]);
-  for(const id of frame.ids) if(!owner.held.delete(id)) detachFile(thread,id);
-  return value;
+  const used=new Set<unknown>();
+  let message:unknown, decoded=false;
+  try {
+    message=unpackWorkerData(frame.data,handles.map(entry=>entry.handle),[],used);
+    decoded=true;
+  } finally {
+    for(const id of frame.ids) if(!owner.held.delete(id)) detachFile(thread,id);
+    if (!decoded) for(const entry of handles) entry.discard();
+  }
+  const unused=handles.filter(entry=>!used.has(entry.handle));
+  return {
+    message,
+    discard() { for(const entry of handles) entry.discard(); },
+    releaseUnused() { for(const entry of unused) entry.discard(); },
+  };
 }
 
 export class SocketHub {

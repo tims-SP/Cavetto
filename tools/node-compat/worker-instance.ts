@@ -131,7 +131,7 @@ export class Worker extends EventEmitter {
       if (kind === "port" || kind === "message" || kind === "messageerror") this.#ports.drainReleases();
       if (kind === "port") {
         const offer = this.#ports.deliver(value);
-        if (offer) this.#publishPorts(offer);
+        if (offer) this.#publishTransfer(offer);
         return;
       }
       if (kind === "service") {
@@ -139,7 +139,7 @@ export class Worker extends EventEmitter {
         if (frame.kind === "closePorts") return this.#ports.retire(frame.ids);
         this.#ports.drainReleases();
         if (frame.kind === "ports") {
-          return this.#publishPorts(this.#ports.accept(frame));
+          return this.#publishTransfer(this.#ports.accept(frame));
         }
         if (frame.kind === "cpu") {
           const pending = this.#cpuPending.get(frame.request);
@@ -153,7 +153,7 @@ export class Worker extends EventEmitter {
           }
           return;
         }
-        if(frame.kind==="returnBindings") return this.emit("message",restore(this.#id,frame));
+        if(frame.kind==="returnBindings") return this.#publishTransfer(restore(this.#id,frame));
         if (frame.kind === "stdio") {
           if (frame.channel === "stdin") {
             if ("closed" in frame) this.#stdin?.disconnect();
@@ -210,7 +210,7 @@ export class Worker extends EventEmitter {
       workerThreadsChannel.publish({worker: this});
     }
   }
-  #publishPorts(offer:PortDelivery) {
+  #publishTransfer(offer:Omit<PortDelivery,"ports">) {
     let delivered = true;
     try { delivered = this.emit("message",offer.message); }
     finally {
