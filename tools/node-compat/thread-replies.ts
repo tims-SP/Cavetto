@@ -8,9 +8,6 @@ import type {StdioFrame} from "./worker-stdio.ts";
 import {encodeMessage} from "./thread-message.ts";
 
 const schedule = globalThis.setTimeout, cancel = globalThis.clearTimeout;
-// A compact lock failure fits even with the descendant envelope and two
-// 16-digit request and thread IDs. Queue accounting uses encoded text length.
-const overflowSize=96;
 function full():never {
   throw Object.assign(new Error("Worker service inbox full"),{code:"ENOBUFS"});
 }
@@ -181,13 +178,12 @@ export class ThreadReplies {
     }
     const room=this.#remaining(target,frame.kind==="file" ? undefined : 0);
     if (room.frames<1) full();
-    // A burst of tiny queries can repeatedly return the same large lock
-    // snapshot. Leave room for a rejection in each remaining slot instead
-    // of allowing the last successful snapshot to consume the byte budget.
-    if (frame.kind==="state" && room.size-text.length<(room.frames-1)*overflowSize) {
-      return this.reply(to,{kind:"overflow",id:frame.id});
+    if (room.size<text.length) {
+      // A small query can return a large lock snapshot. Retry only that
+      // response as the existing compact rejection on the same route.
+      if (frame.kind==="state") return this.reply(to,{kind:"overflow",id:frame.id});
+      full();
     }
-    if (room.size<text.length) full();
     if (!queue) {
       // Publish the oldest frame before timer initialization can reenter.
       queue={items:[text],size:text.length,wake:undefined};
