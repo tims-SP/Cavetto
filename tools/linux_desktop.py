@@ -9,7 +9,6 @@ import os
 from pathlib import Path
 import platform
 import re
-import shlex
 import shutil
 import stat
 import subprocess
@@ -21,10 +20,12 @@ from urllib.parse import unquote
 
 if __package__:
     from . import build_han, build_media, desktop_assets
+    from . import build_paths as compiler_paths
     from .verify_package import inspect_elf
 else:
     import build_han
     import build_media
+    import build_paths as compiler_paths
     import desktop_assets
     from verify_package import inspect_elf
 
@@ -72,27 +73,12 @@ def verify_inputs(verified_bundle):
 
 
 def build_paths():
-    home = Path.home()
-    roots = {"home": home, "source": ROOT,
-             "target": ROOT / os.environ.get("CARGO_TARGET_DIR", "target"),
-             "cargo": ROOT / (os.environ.get("CARGO_HOME") or home / ".cargo"),
-             "rustup": ROOT / (os.environ.get("RUSTUP_HOME") or home / ".rustup"),
-             "media": build_media.cache_dir()}
-    # Cargo can emit either the configured path or its symlink destination.
-    return {p: label for label, root in roots.items() for p in (root, root.resolve()) if p.parent != p}
+    target = ROOT / os.environ.get("CARGO_TARGET_DIR", "target")
+    return compiler_paths.build_paths(ROOT, target, media=build_media.cache_dir())
 
 
 def remap_build_paths(env, directory):
-    # Let Cargo resolve rustflags (including target-specific settings) first.
-    # rustc uses the last matching prefix, so map nested caches last.
-    paths = sorted(build_paths().items(), key=lambda pair: len(pair[0].parts))
-    flags = [f"--remap-path-prefix={path}=cavetto/{label}" for path, label in paths]
-    prior = env.get("RUSTC_WRAPPER", env.get("CARGO_BUILD_RUSTC_WRAPPER"))
-    command = shlex.quote(prior) + " " if prior else ""
-    wrapper = Path(directory) / "rustc-wrapper"
-    wrapper.write_text('#!/bin/sh\nexec ' + command + '"$@" ' + shlex.join(flags) + '\n')
-    wrapper.chmod(0o700)
-    env["RUSTC_WRAPPER"] = str(wrapper)
+    compiler_paths.remap_build_paths(env, directory, build_paths())
 
 
 def verify_embedded(binary, assets):
