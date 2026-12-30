@@ -353,6 +353,71 @@ function displayExpanded(value: unknown, options: InspectOptions): string | unde
   return value && typeof value==="object" ? format(value,depthLimit) : undefined;
 }
 
+type Collection = Map<unknown, unknown> | Set<unknown>;
+const mapSize = Object.getOwnPropertyDescriptor(Map.prototype, "size")!.get!;
+const setSize = Object.getOwnPropertyDescriptor(Set.prototype, "size")!.get!;
+
+function displayCollection(value: Collection, options: InspectOptions) {
+  const active = new Set<Collection>();
+  const references = new Map<Collection, number>();
+  const max = options.maxArrayLength === null ? Infinity : Math.max(0, options.maxArrayLength ?? 100);
+  const special = (text: string) => options.colors ? "\x1b[36m" + text + "\x1b[39m" : text;
+
+  function format(collection: Collection, depth: number | null): string {
+    if (active.has(collection)) {
+      const id = references.get(collection) ?? references.size + 1;
+      references.set(collection, id);
+      return special("[Circular *" + id + "]");
+    }
+    const map = collection instanceof Map;
+    const kind = map ? "Map" : "Set";
+    let size: number;
+    try { size = (map ? mapSize : setSize).call(collection); }
+    catch { return legacyInspect(collection, options); }
+    if ((depth !== null && depth < 0 && size > 0) || active.size >= 64) return special("[" + kind + "]");
+    const childDepth = depth === null ? null : depth - 1;
+    const nested = {...options, depth: childDepth};
+    const render = (item: unknown) => item instanceof Map || item instanceof Set
+      ? format(item, childDepth) : display(item, nested);
+
+    active.add(collection);
+    const entries: string[] = [];
+    // Bound the walk by the initial size even if an inspection hook adds entries.
+    const limit = Math.min(size, max) || 0;
+    if (map) {
+      for (const [key, item] of Map.prototype.entries.call(collection)) {
+        if (entries.length >= limit) break;
+        entries.push(render(key) + " => " + render(item));
+      }
+    } else {
+      for (const item of Set.prototype.values.call(collection)) {
+        if (entries.length >= limit) break;
+        entries.push(render(item));
+      }
+    }
+    const remaining = size - entries.length;
+    if (remaining > 0) entries.push("... " + remaining + " more item" + (remaining > 1 ? "s" : ""));
+    for (const key of Reflect.ownKeys(collection)) {
+      const d = Object.getOwnPropertyDescriptor(collection, key);
+      if (!d || (!d.enumerable && !options.showHidden)) continue;
+      const name = typeof key === "symbol" ? "[" + display(key, options) + "]" : !d.enumerable ? "[" + key + "]" :
+        /^[a-zA-Z_$][\w$]*$/.test(key) ? key : display(key, options);
+      entries.push(name + ": " + ("value" in d ? render(d.value) : accessorText(collection, d, options, render)));
+    }
+    active.delete(collection);
+    if (options.sorted) entries.sort(typeof options.sorted === "function" ? options.sorted : undefined);
+    const ref = references.get(collection);
+    const prefix = ref ? special("<ref *" + ref + ">") + " " : "";
+    const title = prefix + kind + "(" + size + ")";
+    if (!entries.length) return title + " {}";
+    const inline = title + " { " + entries.join(", ") + " }";
+    const width = options.colors ? inline.replace(/\x1b\[\d+m/g, "").length : inline.length;
+    if (options.compact !== false && !inline.includes("\n") && width <= (options.breakLength ?? 80)) return inline;
+    return title + " {\n  " + entries.join(",\n").replaceAll("\n", "\n  ") + "\n}";
+  }
+  return format(value, options.depth === undefined ? 2 : options.depth);
+}
+
 export function display(value:unknown, options:InspectOptions):string {
   if(value && (typeof value==="object" || typeof value==="function") && options.customInspect!==false) {
     const hook=Reflect.get(value,custom);
@@ -366,28 +431,7 @@ export function display(value:unknown, options:InspectOptions):string {
       if(result!==value) return display(result,{...options,customInspect:false});
     }
   }
-  if (options.compact === false && !options.showHidden && (value instanceof Map || value instanceof Set) &&
-      !Reflect.ownKeys(value).some(key=>Object.prototype.propertyIsEnumerable.call(value,key))) {
-    const primitive = (item:unknown) => item === null || typeof item !== "object" && typeof item !== "function";
-    const entries: string[] = [];
-    let flat = true;
-    if (value instanceof Map) {
-      for (const [key,item] of Map.prototype.entries.call(value)) {
-        if (!primitive(item) || !primitive(key)) {flat=false;break;}
-        entries.push(display(key,options)+" => "+display(item,options));
-      }
-    } else {
-      for (const item of Set.prototype.values.call(value)) {
-        if (!primitive(item)) {flat=false;break;}
-        entries.push(display(item,options));
-      }
-    }
-    if (flat) {
-      if (options.sorted) entries.sort(typeof options.sorted==="function" ? options.sorted : undefined);
-      const title = (value instanceof Map ? "Map" : "Set")+"("+entries.length+")";
-      return title+(entries.length ? " {\n  "+entries.join(",\n  ")+"\n}" : " {}");
-    }
-  }
+  if (value instanceof Map || value instanceof Set) return displayCollection(value, options);
   const buffer = displayBuffer(value,options);
   if (buffer !== undefined) return buffer;
   const expanded = displayExpanded(value,options);
@@ -548,10 +592,8 @@ function stringValue(value:unknown, options:InspectOptions) {
       !ArrayBuffer.isView(value)) return String(value);
   // Node treats an own converter as explicit even if it reuses a built-in.
   if (typeof convert==="function" && ownsToString(value)) return String(value);
-  if(value instanceof Set || value instanceof Map) {
-    const entries=value instanceof Map ?
-      Array.from(value,([k,v])=>display(k,options)+" => "+display(v,options)) : Array.from(value,v=>display(v,options));
-    return (value instanceof Map?"Map":"Set")+"("+value.size+") {"+(value.size?" "+entries.join(", ")+" ":"")+"}";
+  if (value instanceof Map || value instanceof Set) {
+    return displayCollection(value, {...options, depth:0, colors:false, compact:3});
   }
   if (Object.prototype.toString.call(value)==="[object Object]" || Array.isArray(value)) return shallow(value,options);
   return display(value,{...options,depth:0,colors:false,compact:3});

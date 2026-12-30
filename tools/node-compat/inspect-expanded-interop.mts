@@ -65,6 +65,20 @@ function run(){
     result[k]=inspect(v,opts);
   }
 
+  const map = new Map([["x",1],["y",2],["z",3]]);
+  const set = new Set([3,2,1]);
+  const loop = new Map();
+  loop.set("self", loop);
+  const getter = new Set([1]);
+  Object.defineProperty(getter, "note", {enumerable:true,get(){throw Error("unexpected getter");}});
+  result.collections = [
+    inspect(map), inspect(set), inspect(loop), inspect(getter),
+    inspect(map,{maxArrayLength:1}), inspect(set,{maxArrayLength:0}),
+    inspect(map,{maxArrayLength:null,compact:false}), inspect(set,{sorted:true,maxArrayLength:2}),
+    inspect(new Set([map]),{depth:0}),
+    process.getBuiltinModule("util").formatWithOptions({maxArrayLength:1},"%s",map),
+  ];
+
   // deepStrictEqual comparisons to surface inspect output in error messages
   const a1=[1,2];
   a1.extra=1;
