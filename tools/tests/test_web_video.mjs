@@ -1068,6 +1068,38 @@ for (const paused of [true, false]) {
   });
 }
 
+for (const [from, target] of [[1, 8], [8, 1]]) {
+  test("a stale native picture cannot confirm a seek from " + from + " to " + target, async t => {
+    const h = setup(t, "browser");
+    await h.play();
+    h.video.currentTime = from;
+    h.video.deliver(from);
+    h.player.take();
+    const previous = globalThis.VideoFrame;
+    let start = from, closed = 0;
+    globalThis.VideoFrame = class {
+      timestamp = start * us;
+      duration = us;
+      close() { closed++; }
+    };
+    t.after(() => { if (previous) globalThis.VideoFrame = previous; else delete globalThis.VideoFrame; });
+    h.player.seek(target);
+    h.video.fire("seeked");
+    h.tick(.01);
+    h.tick(.02);
+    assert.equal(h.player.take(), null);
+    assert.equal(h.video.muted, true);
+    assert.deepEqual(h.paints, [from]);
+    start = target - .5;
+    h.tick(.03);
+    h.tick(.04);
+    assert.equal(h.player.take().position, target);
+    assert.equal(h.video.muted, false);
+    assert.deepEqual(h.paints, [from, target]);
+    assert.equal(closed, 2);
+  });
+}
+
 test("a picture ending before an audio-only tail cannot confirm a forward seek", async t => {
   const h = setup(t, "browser");
   await h.play();

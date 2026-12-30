@@ -74,7 +74,7 @@ function browserDecoder(canvas, sink) {
   const lifetime = new AbortController();
   let url, callback, paintRequest, playRequest, presented = 0, framesBeforeSeek;
   let awaitingSeek = false, restoring = false, frameSeen = false, loaded = false;
-  let mutedForSeek = false, endSeek;
+  let mutedForSeek = false, endSeek, seekTarget;
   video.disableRemotePlayback = true;
   video.disablePictureInPicture = true;
   video.playsInline = true;
@@ -106,6 +106,7 @@ function browserDecoder(canvas, sink) {
   function seekTo(target) {
     unobserve();
     awaitingSeek = true;
+    seekTarget = Math.round(target * US);
     framesBeforeSeek = presented;
     // A playing element can resume its audio before the new canvas picture.
     if (presented && !video.paused && !video.muted) video.muted = mutedForSeek = true;
@@ -147,15 +148,22 @@ function browserDecoder(canvas, sink) {
     const width = video.videoWidth, height = video.videoHeight;
     if (!video.seeking && video.readyState >= 2 && width && height && Number.isFinite(time)) {
       try {
-        // A browser may hold the last picture through an audio-only tail.
-        // When available, compare its actual interval with the final microsecond.
-        if (endSeek) {
+        // seeked advances the clock before some compositors replace the
+        // picture. When exposed, check its interval, including held frames.
+        if (seekTarget !== undefined) {
           const frame = optionalOutput(() => new VideoFrame(video));
           if (frame) {
             const {timestamp, duration} = frame;
             frame.close();
-            if (duration > 0 && timestamp + duration < Math.round(video.duration * US)) {
+            if (endSeek && duration > 0 && timestamp + duration < Math.round(video.duration * US)) {
               sink.failed("No playable video frame at this position.");
+              return;
+            }
+            const clock = Math.round(time * US);
+            if (!endSeek && Number.isSafeInteger(timestamp) &&
+                (timestamp > Math.max(clock, seekTarget) ||
+                 (duration > 0 && timestamp + duration <= Math.min(clock, seekTarget)))) {
+              schedulePaint();
               return;
             }
           }
@@ -166,6 +174,7 @@ function browserDecoder(canvas, sink) {
           canvas.height = height;
         }
         ctx.drawImage(video, 0, 0);
+        seekTarget = undefined;
         presented++;
         if (mutedForSeek) video.muted = mutedForSeek = false;
         // Some browsers already report ended at the last drawable instant.
