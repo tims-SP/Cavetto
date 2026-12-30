@@ -62,6 +62,7 @@ export function installTypes(types: object) {
   };
 
   const isView = ArrayBuffer.isView;
+  typeRecord.isArrayBufferView = isView;
   const getTag = Object.getOwnPropertyDescriptor(
     Object.getPrototypeOf(Int8Array.prototype), Symbol.toStringTag,
   )!.get!;
