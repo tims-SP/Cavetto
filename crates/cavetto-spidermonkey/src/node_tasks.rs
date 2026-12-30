@@ -78,11 +78,47 @@ pub(super) fn virtual_path(s: &str) -> Result<PathBuf, String> {
     checked_components(Path::new(s.trim_start_matches('/')))
 }
 
+// Component iteration discards a trailing slash or dot. Neither may turn a
+// request for a directory into permission to open or truncate a regular file.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PathSuffix {
+    None,
+    Slash,
+    Dot,
+}
+
+impl PathSuffix {
+    fn from_bytes(path: &[u8]) -> Self {
+        if !cfg!(target_os = "linux") {
+            return Self::None;
+        }
+        let end = path.iter().rposition(|b| *b != b'/').map_or(0, |i| i + 1);
+        if path[..end].ends_with(b"/.") {
+            Self::Dot
+        } else if end < path.len() {
+            Self::Slash
+        } else {
+            Self::None
+        }
+    }
+
+    pub(super) fn regular_error(self, dir: &Dir, path: &Path, create: bool) -> String {
+        if create && self == Self::Slash {
+            return "EISDIR: cannot create a file with a trailing slash".into();
+        }
+        match dir.metadata(path) {
+            Ok(m) if m.is_dir() => "EISDIR: illegal operation on a directory".into(),
+            Ok(_) => "ENOTDIR: directory required".into(),
+            Err(e) => ioerr(e),
+        }
+    }
+}
+
 // A Node Buffer path on Unix need not be UTF-8. Decode it before checking
 // components, then use the same capability-relative filesystem as strings.
-pub(super) fn file_path(value: &Value) -> Result<PathBuf, String> {
+pub(super) fn file_path(value: &Value) -> Result<(PathBuf, PathSuffix), String> {
     if let Some(path) = value.as_str() {
-        return virtual_path(path);
+        return Ok((virtual_path(path)?, PathSuffix::from_bytes(path.as_bytes())));
     }
     #[cfg(unix)]
     if let Some(encoded) = value["unixBytes"].as_str() {
@@ -93,7 +129,8 @@ pub(super) fn file_path(value: &Value) -> Result<PathBuf, String> {
             return Err("EACCES: invalid virtual path".into());
         }
         let start = bytes.iter().position(|b| *b != b'/').unwrap_or(bytes.len());
-        return checked_components(Path::new(std::ffi::OsStr::from_bytes(&bytes[start..])));
+        let path = checked_components(Path::new(std::ffi::OsStr::from_bytes(&bytes[start..])))?;
+        return Ok((path, PathSuffix::from_bytes(&bytes)));
     }
     Err("EINVAL: file path".into())
 }
@@ -555,10 +592,15 @@ impl Authority {
             };
             #[cfg(not(target_os = "linux"))]
             let target_dir = dir;
-            let p = file_path(&args[0])?;
+            let (p, suffix) = file_path(&args[0])?;
             match op {
+                "fs.read" | "fs.write" | "fs.truncate" if suffix != PathSuffix::None => {
+                    Err(suffix.regular_error(dir, &p, op == "fs.write"))
+                }
                 #[cfg(target_os = "linux")]
-                "fs.wasi.open" => wasi::open(&self.files, dir, &p, args),
+                "fs.wasi.open" => {
+                    wasi::open(&self.files, dir, &p, suffix != PathSuffix::None, args)
+                }
                 #[cfg(target_os = "linux")]
                 "fs.wasi.advise" => FileTable::advise(&dir.open(".").map_err(ioerr)?, args),
                 #[cfg(target_os = "linux")]
@@ -615,12 +657,15 @@ impl Authority {
                     empty(Value::Null)
                 }
                 "fs.stat" | "fs.lstat" => {
-                    let m = if op == "fs.lstat" {
+                    let m = if op == "fs.lstat" && suffix == PathSuffix::None {
                         dir.symlink_metadata(&p)
                     } else {
                         dir.metadata(&p)
                     }
                     .map_err(ioerr)?;
+                    if suffix != PathSuffix::None && !m.is_dir() {
+                        return Err("ENOTDIR: directory required".into());
+                    }
                     empty(stat_json(m, args[1].as_bool() == Some(true)))
                 }
                 "fs.link" => links::hard_link(dir, &p, target_dir, args),
@@ -890,7 +935,7 @@ impl Authority {
                     empty(Value::Null)
                 }
                 "fs.rename" => {
-                    let to = file_path(&args[1])?;
+                    let (to, _) = file_path(&args[1])?;
                     if p == Path::new(".") || to == Path::new(".") {
                         return Err("EACCES: protected root".into());
                     }

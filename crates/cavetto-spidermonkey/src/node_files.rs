@@ -4,8 +4,8 @@
 use super::{
     node_io::Metrics,
     node_tasks::{
-        body, bounded, empty, ioerr, stat_json, open_regular_mode, SyncMode, file_path, TaskResult,
-        FS_CAPABILITY, MAX_BINARY,
+        body, bounded, empty, file_path, ioerr, open_regular_mode, stat_json, PathSuffix, SyncMode,
+        TaskResult, FS_CAPABILITY, MAX_BINARY,
     },
 };
 use cap_std::fs::{Dir, File, OpenOptions};
@@ -161,6 +161,7 @@ pub(super) struct FileTable {
 }
 
 // Values from the virtual Linux ABI, never raw platform flags.
+const CREAT: u64 = 64;
 const EXCL: u64 = 128;
 const NONBLOCK: u64 = 2048;
 const DIRECTORY: u64 = 65536;
@@ -175,7 +176,6 @@ const LINUX_LOOKUP: u64 = if cfg!(target_os = "linux") {
 fn flags(bits: u64) -> Result<(OpenOptions, bool, SyncMode), String> {
     const WR: u64 = 1;
     const RW: u64 = 2;
-    const CREAT: u64 = 64;
     const TRUNC: u64 = 512;
     const APPEND: u64 = 1024;
     const DSYNC: u64 = 4096;
@@ -276,7 +276,7 @@ impl FileTable {
         mode: &Value,
         wasi: Option<WasiOpen>,
     ) -> TaskResult {
-        let path = file_path(p)?;
+        let (path, suffix) = file_path(p)?;
         if self.closed.load(Ordering::Acquire) {
             return Err("EACCES: generation closed".into());
         }
@@ -363,7 +363,7 @@ impl FileTable {
                 } else {
                     root.metadata(&path)
                 };
-                if bits & DIRECTORY != 0 {
+                if bits & DIRECTORY != 0 || suffix != PathSuffix::None {
                     if !metadata.map_err(ioerr)?.is_dir() {
                         return Err("ENOTDIR: directory required".into());
                     }
@@ -371,6 +371,8 @@ impl FileTable {
                 } else {
                     metadata.is_ok_and(|m| m.is_dir())
                 }
+            } else if suffix != PathSuffix::None {
+                return Err(suffix.regular_error(root, &path, bits & CREAT != 0));
             } else {
                 false
             };

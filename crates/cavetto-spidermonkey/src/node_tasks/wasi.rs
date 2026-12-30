@@ -206,7 +206,13 @@ pub(super) fn times(args: &Value, meta: &cap_std::fs::Metadata) -> Result<Value,
 /// The preview1 adapter checks guest rights and owns guest descriptors.
 /// Only regular files consume persistent native slots. Directory identities
 /// are revalidated by bind(), including before opening a grandchild.
-pub(super) fn open(files: &FileTable, dir: &Dir, path: &Path, args: &Value) -> TaskResult {
+pub(super) fn open(
+    files: &FileTable,
+    dir: &Dir,
+    path: &Path,
+    directory_suffix: bool,
+    args: &Value,
+) -> TaskResult {
     let follow = args[2].as_bool().ok_or("EINVAL: WASI lookup flags")?;
     let flags = args[3]
         .as_u64()
@@ -221,16 +227,11 @@ pub(super) fn open(files: &FileTable, dir: &Dir, path: &Path, args: &Value) -> T
         .filter(|n| *n <= 31)
         .ok_or("EINVAL: WASI descriptor flags")?;
     let create = flags & 1 != 0;
-    // file_path normalizes both trailing separators and a final dot.
-    // Keep the guest's directory requirement before admitting a regular file.
-    let directory = flags & 2 != 0
-        || args[0]
-            .as_str()
-            .is_some_and(|p| p.ends_with('/') || p.ends_with("/."));
+    let directory = flags & 2 != 0 || directory_suffix;
     let exclusive = create && flags & 4 != 0;
     let truncate = flags & 8 != 0;
     let append = fdflags & 1 != 0;
-    let metadata = if follow {
+    let metadata = if follow && !exclusive {
         dir.metadata(path)
     } else {
         dir.symlink_metadata(path)
