@@ -34,7 +34,7 @@ L4 可以使用同一上游提交的 `rune-headless` 公共行为组件。该依
 
 Cavetto Motion 持有唯一的时间线和通道求值。已应用的修订不能重复回放。根切换和卸载会回收对应轨道。确定性测试必须显式推进时钟。合成能力以节点实际属性、截图、命中测试和对应设备验证为准。后端不暴露私有模糊算法选择器。
 
-Rune 自动选择绘制路径，启动及设备切换期也会重新评估。Linux 和 Web 窗口由 CPU 绘制时，平移、等比缩放和直角旋转沿用常规路径。包含一般仿射图层或嵌套背景模糊的帧通过 [Rune 软件效果](../../crates/cavetto-rune-host-renderer/src/compositor/software.rs) 合成。以当帧实际图层为准，即使 CPU 临时接管为 GPU 构建的视图也须处理其中的矩阵。GPU 接手后从原始 Scene 恢复请求，使用 Rune 的图层模糊。软件 Vulkan 和物理 GPU 分别记载。
+Rune 自动选择绘制路径，启动及设备切换期也会重新评估。Linux 和 Web 窗口由 CPU 绘制时，平移、等比缩放和直角旋转通常沿用常规路径。启用 `ClipRect` 的锚定菜单优先使用下述共享仿射图层。包含一般仿射图层或嵌套背景模糊的帧通过 [Rune 软件效果](../../crates/cavetto-rune-host-renderer/src/compositor/software.rs) 合成。以当帧实际图层为准，即使 CPU 临时接管为 GPU 构建的视图也须处理其中的矩阵。GPU 接手后从原始 Scene 恢复请求，使用 Rune 的图层模糊。软件 Vulkan 和物理 GPU 分别记载。
 
 [子树变换](../../crates/cavetto-rune-host-renderer/src/renderer.rs)对当前采样的剪切角按 180° 周期归约，保留 Motion 原始轨迹。任一归约角为 ±90°，或两角之和为 ±90° 时，子树不绘制、不接收指针或键盘焦点。其他角度仍按矩阵可逆性判断。CPU 降级前也使用同一规则。旋转恰好为 90° 的整数倍时，仿射矩阵和像素原点补偿使用精确的轴向系数，邻近角度不吸附。共享元素投影也检查来源和祖先的当帧变换。矩阵退化或支点补偿溢出时，即使仍保留端点几何，也不绘制该投影。
 
@@ -75,7 +75,10 @@ CPU 内容模糊另有独立预算，每帧每个窗口累计处理至多 2,097,
 [`OverlayScope`](../../crates/cavetto-rune-host-renderer/src/input/overlay.rs) 解析出 `OverlaySpec` 时，裁剪目标是根图层中的真实滚动面板。原位置的零尺寸占位元素和面板外的背景不参与裁剪。命中检查从面板处停止向逻辑父级追溯。未配置弹层属性的同名容器仍按原位行列排版，继承父级裁剪。
 
 - [面板外框](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs::PanelClip)接受根图层的尺寸、定位和可用空间约束。任一轴依赖内容时，仅在遮罩生效期间使用[透明测量子树](../../crates/cavetto-rune-host-renderer/src/renderer.rs::measure_panel)，沿用原有排版、换行和间距。测量不挂接编辑、事件、媒体、虚拟行或嵌套弹层。抽屉拖动时，裁剪窗口与面板一同移动。
-- 锚定菜单的外框和真实菜单按同一触发器定位。菜单保留滚动、焦点、键盘导航及无障碍触发器关系。指定的锚点无法解析，或菜单另设 `transform2d` 或 `Transform2D` 轨道时，不接受菜单本身的 `ClipRect`。Rune 会分别按窗口坐标重新定位两层，不能保证独立变换后的边界一致。
+- 锚定菜单的外框和真实滚动菜单按同一触发器、拟合尺寸和对齐方式定位。真实菜单保留原有键、焦点、键盘导航、模态行为和无障碍触发器关联。指定的锚点无法解析时，菜单本身不接受 `ClipRect`。
+- 菜单的 `transform2d` 和 `Transform2D` 轨道可与 `ClipRect` 同时使用。Rune 再次锚定内层时会重算位移和缩放，但保留外框的变换图层和层内裁剪。GPU 或允许[软件仿射](../../crates/cavetto-rune-host-renderer/src/compositor.rs::begin_view)的 CPU 在[外框](../../crates/cavetto-rune-host-renderer/src/renderer.rs::subtree_transform)上只应用一次 `transform_matrix`，纯平移和等比缩放也走该路径。命中按同一图层逆变换到局部坐标。
+- 软件仿射未启用、超出预算或失败后回退时，CPU 保留菜单裁剪和可表示的直角旋转，像素旋转原点按拟合后的外框尺寸换算。此时绘制和命中一同舍弃无法跨两次锚定传递的独立平移、缩放及其他不可表示的分量，降级记入 `adapted_transforms`。奇异变换仍折叠子树。
+- 使用 [`on_any_press` 处理外部关闭](../../crates/cavetto-rune-host-renderer/src/input/overlay.rs::behavior)的弹层在指针按下当帧按面板局部坐标检查矩形和静态圆角。被遮罩裁掉的圆角按面板外部处理，原有触发器豁免仍然生效。
 
 [`input` 和 `textarea` 的裁剪](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs)支持固定尺寸、按父级分配和由内容撑开的布局。不参与伸缩的固定像素尺寸可直接使用。普通流中的单行输入框沿用 Rune 的 `single_line` 默认收缩系数 1，即使指定像素宽高，兄弟元素也可能挤压它。此时与相对尺寸一样，通过 `memo::layout_size` 读取带键外框实际分配的宽高。绝对定位不参与主轴伸缩，显式 `flexShrink={0}` 仍禁止收缩。外框保留布局内边距，遮罩同时限制绘制和指针命中。内层编辑器保留原坐标、编辑绑定、键盘焦点和输入法组合。[实时共享过渡](motion.md)的只读绘制代理不复制编辑器。原场景的编辑器独占输入和焦点，仍可独立裁剪。
 
@@ -86,6 +89,8 @@ CPU 内容模糊另有独立预算，每帧每个窗口累计处理至多 2,097,
 - [虚拟行](../../crates/cavetto-rune-host-renderer/src/virtual_list.rs)由独立的纵向容器承载，[弹层](../../crates/cavetto-rune-host-renderer/src/input/overlay.rs)在根节点的独立滚动面板中布局。[判定尺寸来源](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs::measured_editor)时不跨越这两处边界推算原父级的尺寸。直接子元素可按内容测量，内层容器仍可建立新的尺寸基准。
 
 依赖固有尺寸的输入框在没有遮罩时直接参与父级排版。激活遮罩后，[测量元素](../../crates/cavetto-rune-host-renderer/src/input/fields.rs::measure_field)在正常流中按原编辑模型的只读快照排版，计入正在组合的文本、占位符和多行换行。它保持透明，标记为 `inert`，没有节点键、编辑绑定或事件回调，不能获得焦点或进入无障碍树。实际输入框始终是同一路径上的第一个子树，裁剪窗口在布局完成后按局部矩形定位并反向抵消内容位移。取消遮罩会移除测量元素。[编辑器裁剪用例](../../crates/cavetto-rune-host-renderer/src/input/behavior/clipped_fields.rs)覆盖内容变化、单次输入回调和组合文本跨裁剪状态保留。
+
+普通容器、滚动视口和虚拟列表的 `ClipRect` 也约束其子树内的原生编辑器。[编辑器祖先](../../crates/cavetto-rune-host-renderer/src/input/fields.rs::sync_fields)在弹层边界停止追溯。遮罩启用时，[原生裁剪窗口](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs::editor_ancestor)同时限制绘制和原生指针按下，滚动内容与编辑器保持原有键和输入绑定。虚拟列表仅由真实视口挂接行与请求数据，测量不重复创建行。
 
 子树绘制与[指针命中](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs)共用目标局部坐标下的采样矩形。遮罩生效时，采样矩形与目标边界及已有的静态裁剪区域取交集，宽或高非正时裁剪区域为空。撤销后恢复原来的溢出策略。画布保留原始绘制坐标。可点击容器、按钮、切换控件、画布、独立图片、媒体表面和独立文本的按下和释放分别按各自画面的局部矩形判定。按住时，无关场景更新保留原手势，替换监听器或重新挂载会取消手势。按下时落在裁剪区域外，之后移除遮罩也不会触发点击。
 
