@@ -18,6 +18,8 @@ mod async_context;
 mod call_sites;
 #[cfg(target_os = "wasi")]
 mod web_capability;
+#[cfg(all(feature = "node-compat-web", target_os = "wasi"))]
+mod web_timers;
 #[cfg(not(target_os = "wasi"))]
 mod worker;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
@@ -224,6 +226,8 @@ pub(super) struct State {
     web_crypto: Option<RefCell<super::node_crypto::CryptoTable>>,
     #[cfg(all(feature = "node-compat-web", target_os = "wasi"))]
     web_binary: Option<Arc<super::node_binary::BinaryMetrics>>,
+    #[cfg(all(feature = "node-compat-web", target_os = "wasi"))]
+    web_clock: Option<std::time::Instant>,
     #[cfg(not(target_os = "wasi"))]
     interrupt: Arc<worker::Interrupt>,
     #[cfg(not(target_os = "wasi"))]
@@ -286,6 +290,7 @@ impl State {
                 binary.clone(),
             ))),
             web_binary: Some(binary),
+            web_clock: Some(std::time::Instant::now()),
             ..Self::default()
         }
     }
@@ -803,13 +808,16 @@ pub(super) fn run(
         }
     }
     #[cfg(all(feature = "node-compat-web", target_os = "wasi"))]
-    if state.web_crypto.is_some() {
+    rooted!(&in(cx) let mut web_driver = UndefinedValue());
+    #[cfg(all(feature = "node-compat-web", target_os = "wasi"))]
+    if state.web_clock.is_some() {
         for (name, f, n) in [
             (
                 c"__cavettoNodeCrypto",
                 node_crypto as unsafe extern "C" fn(*mut RawJSContext, u32, *mut Value) -> bool,
                 5,
             ),
+            (c"__cavettoTimerClock", web_timers::clock, 0),
             (c"__cavettoAsyncSwap", async_context::swap, 1),
             (c"__cavettoMarkPromise", mark_promise, 1),
             (c"__cavettoBuiltinClass", node_builtin_class, 1),
@@ -830,7 +838,7 @@ pub(super) fn run(
             cx,
             global,
             include_str!("../../../tools/node-compat/dist/bootstrap-web.js"),
-            result.handle_mut(),
+            web_driver.handle_mut(),
             opts,
         )
         .map_err(|_| exception(cx))?;

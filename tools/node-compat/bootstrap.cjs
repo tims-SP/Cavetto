@@ -4,7 +4,15 @@ globalThis.global = globalThis;
 globalThis.process = __CAVETTO_WEB__ ? require("./pure-process.cjs") : require("./process.cjs");
 Object.defineProperty(globalThis,Symbol.toStringTag,{value:"global",configurable:true});
 Object.defineProperty(globalThis.process,Symbol.toStringTag,{value:"process",writable:true});
-if (!__CAVETTO_WEB__) Object.assign(globalThis, require("./timers.cjs"));
+if (__CAVETTO_WEB__) {
+  // Install the six real functions before reading timers.promises. It loads
+  // AbortSignal.timeout, which retains the original setTimeout provider.
+  const timers = require("./timers.cjs");
+  for (const api of ["setTimeout","clearTimeout","setInterval","clearInterval","setImmediate","clearImmediate"]) {
+    globalThis[api] = timers[api];
+  }
+  process.getActiveResourcesInfo = require("./web-timers.ts").activeResources;
+} else Object.assign(globalThis, require("./timers.cjs"));
 const buffer = require("buffer");
 // buffer@6 closes over its own from(), bypassing the Node ArrayBuffer checks.
 function validateSize(size) {
@@ -134,6 +142,7 @@ Object.assign(util,require("./assertions.ts").installAssertions(util.isDeepStric
 const {createTracing, getEnabledCategories} = require("./trace-events.ts");
 Object.defineProperty(optional.os,"EOL",{value:"\n",configurable:true,enumerable:true,writable:false});
 const modules = {
+  timers: require("./timers.cjs"), "timers/promises": require("./timer-promises.cjs"),
   "node:sea": require("./sea.ts"), domain: require("./domain.ts").installDomains(),
   tty: require("./tty.ts"), trace_events: {createTracing, getEnabledCategories},
   buffer, events, stream, "stream/promises": require("stream/promises"),
@@ -168,7 +177,6 @@ if (!__CAVETTO_WEB__) {
   globalThis.process.kill = require("./process-signals.ts").kill;
   const constants = Object.assign({}, fs.constants, os.errno, os.signals, os.dlopen, os.priority, extra);
   Object.assign(modules, {
-    timers: require("./timers.cjs"), "timers/promises": require("./timer-promises.cjs"),
     net: require("./net.cjs"), tls: require("./tls.cjs"),
     constants, fs, "fs/promises": fs.promises,
     http: require("./http.cjs"), https: require("./https.cjs"), http2: require("./http2.ts"),
@@ -283,3 +291,4 @@ if (!__CAVETTO_WEB__) {
     modules.module.enableCompileCache();
   }
 }
+if (__CAVETTO_WEB__) module.exports = require("./web-timers.ts").drive;

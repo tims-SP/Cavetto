@@ -6,7 +6,6 @@ import {checkTime, invalidState, MockClock} from "./mock-clock.ts";
 import {mockDate} from "./mock-date.ts";
 import {wait} from "./timer-wait.cjs";
 
-declare const __CAVETTO_WEB__:boolean;
 const supported = ["setTimeout","setInterval","setImmediate","Date","scheduler.wait","AbortSignal.timeout"] as const;
 type Api = typeof supported[number];
 type Options = {apis?:readonly Api[]; now?:number|Date};
@@ -67,16 +66,14 @@ function restore(undo:Restore[]):void {
 }
 
 function install(clock:MockClock, apis:Set<Api>, undo:Restore[]):void {
-  // Web Preview can run in-memory tests without registering native timers.
-  const timers:typeof import("node:timers") | undefined =
-    __CAVETTO_WEB__ ? undefined : require("./timers.cjs");
+  const timers:typeof import("node:timers") = require("./timers.cjs");
   for (const api of apis) {
     if (api === "Date") {
       replace(undo, globalThis, api, mockDate(globalThis.Date,clock.now));
     } else if (api === "AbortSignal.timeout") {
       replace(undo, globalThis.AbortSignal, "timeout", timeoutMethod(clock.setTimeout,true));
     } else if (api === "scheduler.wait") {
-      if (timers) replace(undo, timers.promises.scheduler, "wait",
+      replace(undo, timers.promises.scheduler, "wait",
         (delay:number, options?:object) => wait(clock.setTimeout, delay, undefined, options));
     } else {
       const clear = "clear" + api.slice(3);
@@ -89,7 +86,7 @@ function install(clock:MockClock, apis:Set<Api>, undo:Restore[]):void {
       }
       // timer-promises.cjs resolves these methods at scheduling time. The
       // same handles therefore own promise cancellation and interval cleanup.
-      for (const target of timers ? [globalThis,timers] : [globalThis]) {
+      for (const target of [globalThis,timers]) {
         replace(undo, target, api, fn);
         replace(undo, target, clear, clock.clear);
       }

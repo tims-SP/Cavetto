@@ -8,7 +8,11 @@ const host = globalThis as {__cavettoTimerClock?: () => number};
 const clock = host.__cavettoTimerClock;
 delete host.__cavettoTimerClock;
 if (typeof clock !== "function") throw new Error("Missing Web timer clock");
-const now = clock;
+const elapsed = clock;
+const ceil = Math.ceil;
+export function webElapsed(): number {
+  return elapsed();
+}
 const deadlines = new TimerDeadlines();
 const intervals = new Map<number, number>();
 const internal = new WeakSet<object>();
@@ -19,7 +23,7 @@ let lastId = 0;
 function control(op: "now"): number;
 function control(op: TimerOperation, ...args: (number | boolean)[]): boolean;
 function control(op: TimerOperation | "now", ...args: (number | boolean)[]) {
-  if (op === "now") return now();
+  if (op === "now") return webElapsed();
   const [id, delay, repeat] = args;
   if (typeof id !== "number") return false;
   if (op === "clear") {
@@ -32,7 +36,7 @@ function control(op: TimerOperation | "now", ...args: (number | boolean)[]) {
   if (intervals.size >= 16384) return false;
   const ms = op === "immediate" ? 0 : Number(delay);
   intervals.set(id, repeat ? ms : 0);
-  deadlines.add(id, now() + ms);
+  deadlines.add(id, webElapsed() + ms);
   return true;
 }
 
@@ -49,17 +53,19 @@ export function activeResources() {
 export function drive(first?: boolean): number | boolean {
   if (first === undefined) {
     const due = deadlines.firstDeadline();
-    return due === undefined ? -1 : Math.max(0, Math.ceil(due - now()));
+    if (due === undefined) return -1;
+    const remaining = due - webElapsed();
+    return remaining > 0 ? ceil(remaining) : 0;
   }
   if (first) {
-    cutoff = now();
+    cutoff = webElapsed();
     lastId = serial;
   }
   const id = deadlines.firstDue(cutoff);
   if (id === undefined || id > lastId) return false;
   const repeat = intervals.get(id);
   if (repeat) {
-    deadlines.add(id, now() + repeat);
+    deadlines.add(id, webElapsed() + repeat);
   } else {
     deadlines.remove(id);
     intervals.delete(id);

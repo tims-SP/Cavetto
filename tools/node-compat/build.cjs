@@ -127,7 +127,7 @@ function makeBoot(web) {
   };
 }
 const nativeOnly = new Set(["fs", "fs/promises", "constants", "net", "tls", "http", "https", "http2",
-  "dns", "dns/promises", "timers", "timers/promises", "dgram", "node:sqlite", "worker_threads", "child_process", "cluster", "repl", "wasi"]);
+  "dns", "dns/promises", "dgram", "node:sqlite", "worker_threads", "child_process", "cluster", "repl", "wasi"]);
 const names = new Set(registry.registered);
 const webNames = new Set(registry.registered.filter(id => !nativeOnly.has(id)));
 // Share a single table per application realm. Prefix-only modules such as
@@ -164,6 +164,10 @@ const webApp = resolver(webNames);
 async function buildBootstrap(web = false) {
   fs.mkdirSync(path.join(here, "dist"), {recursive: true});
   await esbuild.build({...base, entryPoints: ["bootstrap.cjs"], outfile: web ? "dist/bootstrap-web.js" : "dist/bootstrap.js",
+    // Keep the driver inside a lexical wrapper. The Worker roots the script's
+    // completion value directly, without publishing a callable global.
+    ...(web ? {globalName: "cavettoTimerDriver", banner: {js: "(() => {"},
+      footer: {js: "return cavettoTimerDriver; })();"}} : {}),
     define: {__CAVETTO_WEB__: String(web), __CAVETTO_BUILTINS__: JSON.stringify([...(web ? webNames : names)])},
     plugins: [codecBudgets, makeBoot(web)], minify: true, legalComments:"eof"});
 }
