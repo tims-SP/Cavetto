@@ -24,7 +24,7 @@ export interface FileMethods {
 
 function fail(code:string,message:string) { return Object.assign(new Error(message),{code}); }
 
-export function fileMethods(stream:Output):FileMethods {
+export function fileMethods(stream:Output,headRequest:boolean):FileMethods {
   function send(source:PathLike|Descriptor,owned:boolean,fields:Fields={},options:Options={}) {
     const fs:typeof import("node:fs")=require("./fs.cjs");
     if(stream.destroyed) throw fail("ERR_HTTP2_INVALID_STREAM","The stream has been destroyed");
@@ -35,7 +35,7 @@ export function fileMethods(stream:Output):FileMethods {
     }
     const headers:Fields=Object.assign(Object.create(null),fields);
     const status=Number(headers[":status"]??200);
-    if([204,205,304].includes(status)) throw fail("ERR_HTTP2_PAYLOAD_FORBIDDEN",
+    if(headRequest || [204,205,304].includes(status)) throw fail("ERR_HTTP2_PAYLOAD_FORBIDDEN",
       "Responses with "+status+" status must not have a payload");
     for(const key of ["offset","length","statCheck","onError"] as const) {
       const value=options[key];

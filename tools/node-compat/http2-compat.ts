@@ -553,7 +553,7 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
       process.nextTick(()=>{if(!stream.writableEnded) stream.end();});
     }
   };
-  Object.assign(stream,fileMethods(stream));
+  Object.assign(stream,fileMethods(stream,meta.method==="HEAD"));
   stream.sendTrailers=fields=>{
     if(stream.destroyed) throw error("ERR_HTTP2_INVALID_STREAM","The stream has been destroyed");
     if(stream.sentTrailers) throw error("ERR_HTTP2_TRAILERS_ALREADY_SENT","Trailers have already been sent");
