@@ -258,7 +258,7 @@ async function workerSource(entry, {plugins = [], define = {}, after = "", inter
     ...Object.keys(aliases).filter(id => id !== "sys"), "path",
   ];
   const workerPort = {name: "worker-port", setup(build) {
-    build.onResolve({filter: /^(?:node:)?[a-z_-]+(?:\/[a-z_-]+)?$/}, args => {
+    build.onResolve({filter: /^(?:node:)?[a-z0-9_-]+(?:\/[a-z0-9_-]+)?$/}, args => {
       const id=args.path.replace(/^node:/,"");
       if (!Object.hasOwn(aliases,id)) return;
       // Installation patches the original npm module, not its public proxy.
