@@ -162,7 +162,7 @@ class LineReader extends EventEmitter {
       const prefix = search ? (this.#prefix ??= this.line.slice(0, this.cursor)) : "";
       const next = this.#history.navigate(dir, this.line, prefix);
       if (next === undefined) return true;
-      this.line = next;
+      this.#editor.replaceFromHistory(next);
       this.#refreshLine();
       return true;
     }

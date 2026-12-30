@@ -42,6 +42,14 @@ export class TerminalEditor {
     this.line = this.line.slice(0, at) + text + this.line.slice(at);
     this.#cursor = at + text.length;
   }
+  replaceFromHistory(line: string) {
+    // History navigation edits the current command. Keep its previous text
+    // and cursor available to undo instead of resetting the editing session.
+    this.#record();
+    this.#resetYank();
+    this.line = line;
+    this.#cursor = line.length;
+  }
   replaceBeforeCursor(length: number, text: string) {
     const end = this.#cursor;
     const start = end - length;
