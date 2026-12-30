@@ -1,6 +1,6 @@
 // HTTP/1.1 client semantics on the scoped TCP/TLS provider. The
 // separate native listener uses Hyper; no redirect policy or proxy bypass.
-const {Writable}=require('stream'),{Buffer}=require('buffer');
+const {Writable,finished}=require('stream'),{Buffer}=require('buffer');
 const dc=require('./diagnostics.ts');
 const onClientRequestCreatedChannel=dc.channel('http.client.request.created');
 const onClientRequestStartChannel=dc.channel('http.client.request.start');
@@ -72,7 +72,31 @@ class IncomingMessage extends UpstreamIncomingMessage {
     return this._abortController.signal;
   }
   _read(){this.socket?.resume()}
-  destroy(e){const done=this.complete;if(!done&&!this.destroyed&&!this.aborted){this.aborted=true;this.emit('aborted')}const result=super.destroy(e);if(done)this.aborted=false;return result}
+  destroy(e){
+    const done=this.complete&&(this.req?.res!==this||this.readableEnded);
+    if(!done&&!this.destroyed&&!this.aborted){this.aborted=true;this.emit('aborted')}
+    const result=super.destroy(e);
+    if(done)this.aborted=false;
+    return result;
+  }
+  _destroy(err,cb){
+    if(this.req?.res!==this)return super._destroy(err,cb);
+    // Parsing can finish while the response is still buffered. Destroying
+    // an unread response aborts its socket, never a subsequent owner's.
+    this.aborted=!this.complete||!this.readableEnded;
+    if(!this.aborted&&!err)return cb();
+    // Node lets listeners installed just after destroy() observe the error.
+    // An unobserved response error must not become an uncaught exception.
+    const finish=cause=>process.nextTick(()=>cb(this.listenerCount('error')?cause||err:null));
+    const socket=this.socket;
+    if(this.aborted&&socket&&!socket.destroyed&&socket._httpMessage===this.req){
+      const cleanup=finished(socket,cause=>{
+        cleanup();
+        finish(cause?.code==='ERR_STREAM_PREMATURE_CLOSE'?null:cause);
+      });
+      socket.destroy(err);
+    }else finish();
+  }
 }
 const {Agent}=require('./http-agent.cjs');
 const globalAgent=new Agent();
@@ -477,6 +501,14 @@ class ClientRequest extends OutgoingMessage {
    raw+='\r\n';if(raw.length>16384)throw error('HPE_HEADER_OVERFLOW','outgoing header budget');
    let parser=acquireParser();let res,done=false,bodyBytes=0,interim=false;
    const fail=e=>{
+     if(socket._httpMessage!==this||this.#errorEmitted)return;
+     if(done&&res?.complete){
+       // The transport can still fail between parser completion and release.
+       this.#requestError??=e;
+       this.#emitRequestError();
+       if(!socket.destroyed)socket.destroy();
+       return;
+     }
      if(done||this.destroyed)return;
      done=true;
      this.destroy(e);
@@ -503,11 +535,6 @@ class ClientRequest extends OutgoingMessage {
       if(lengths.length&&Number(lengths[0])>MAX_BODY)throw error('EFBIG','response body limit');
       res=new IncomingMessage(socket);res.joinDuplicateHeaders=!!this.options.joinDuplicateHeaders;this.res=res;res.statusCode=info.statusCode;res.statusMessage=info.statusMessage;res.httpVersionMajor=info.versionMajor;res.httpVersionMinor=info.versionMinor;res.httpVersion=info.versionMajor+'.'+info.versionMinor;res.rawHeaders=info.headers.slice();
       res.req=this;
-      res.once('close',()=>{
-        // A consumer may destroy a fully parsed but unread response. Its
-        // end event will never run and this socket cannot be pooled.
-        if(!res.readableEnded&&socket._httpMessage===this&&!socket.destroyed)socket.destroy();
-      });
       const release=()=>{
         if(!done||!parser||!res.complete||socket._httpMessage!==this)return;
         socket.removeListener('timeout',timeout);
