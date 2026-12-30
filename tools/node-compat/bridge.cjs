@@ -164,10 +164,12 @@ function workerPacket(request,value,transfer){
  if(response===false) throw new (require("./dom-exception.ts").DomError)("Invalid Worker transfer list","DataCloneError");
  return result(response);
 }
-function postWorkerMessage(id,value,transfer=undefined){
+/** @param {ArrayBuffer[]} [transfer] */
+function postWorkerMessage(id,value,transfer){
  return workerPacket(JSON.stringify(["worker_post_clone",[id]]),value,transfer);
 }
-function startWorker(id,filename,input,ids,buffers,shareEnv,transfer=undefined){
+/** @param {ArrayBuffer[]} [transfer] */
+function startWorker(id,filename,input,ids,buffers,shareEnv,transfer){
  return workerPacket(JSON.stringify(['worker_start',[id,filename,input,ids,shareEnv]]),buffers,transfer);
 }
 const watchResources=new Map(), watchTimers=new WeakSet();
