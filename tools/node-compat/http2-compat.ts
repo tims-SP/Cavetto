@@ -420,7 +420,7 @@ export class Http2ServerResponse extends Stream {
     // writeHead delegates status validation to respond() after all headers.
     this.#status=status;
     this.#fields[":status"]=status;
-    this.stream.respond(this.#fields,{waitForTrailers:true,sendDate:this.sendDate});
+    this.stream.respond(this.#fields,{endStream:this.#ending,waitForTrailers:true,sendDate:this.sendDate});
     return this;
   }
   writeInformation(status:number,headers?:Fields|null) {
@@ -479,10 +479,12 @@ export class Http2ServerResponse extends Stream {
     if(typeof chunk==="function") {cb=chunk;chunk=undefined;}
     if(typeof encoding==="function") {cb=encoding;encoding=undefined;}
     if(this.finished || this.destroyed) { if(cb) process.nextTick(cb); return this; }
-    this.flushHeaders();
+    // An empty end() can finish in the initial header block. A final
+    // payload still needs a writable stream after the headers are sent.
+    if(chunk!=null) this.write(chunk,encoding);
     this.#ending=this.#ended=true;
-    if(chunk!==undefined) this.stream.end(chunk,encoding ?? "utf8",cb);
-    else this.stream.end(cb);
+    this.flushHeaders();
+    this.stream.end(cb);
     return this;
   }
   destroy(error?:Error) {
@@ -622,41 +624,59 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
   };
   Object.defineProperty(stream,"headersSent",{get:()=>output.headersSent});
   stream.priority=priority;
+  function checkOpen() {
+    if(stream.destroyed || stream.closed || stream.closedByUser)
+      throw error("ERR_HTTP2_INVALID_STREAM","The stream has been destroyed");
+  }
+  function checkResponse(informational=false) {
+    checkOpen();
+    if(!stream.headersSent) return;
+    if(informational) throw error("ERR_HTTP2_HEADERS_AFTER_RESPOND","Cannot specify additional headers after response initiated");
+    throw error("ERR_HTTP2_HEADERS_SENT","Response has already been initiated.");
+  }
   stream.respond=(input={},options={})=>{
+    checkResponse();
+    headerObject("options",options);
+    const endStream=!!options.endStream;
+    const trailers=!!options.waitForTrailers;
+    if(!Array.isArray(input)) headerObject("headers",input);
     const fields:SentFields=Array.isArray(input) ? snapshot(input) : Object.assign(Object.create(null),input);
     const supplied=pseudoValue(fields,":status");
     const status=(Number(supplied)|0) || 200;
     if(status<200 || status>599) throw error("ERR_HTTP2_STATUS_INVALID","Invalid status code: "+status,RangeError);
     if(!Array.isArray(input) || supplied===undefined) fields[":status"]=status;
     validateFields(fields,"response",this.strictSingleValueFields);
-    if(options.sendDate!==false && !Object.keys(fields).some(name=>name.toLowerCase()==="date")) {
-      fields.date=new Date().toUTCString();
+    if(!Object.keys(fields).some(name=>name.toLowerCase()==="date")) {
+      const sendDate=options.sendDate;
+      if(sendDate==null || sendDate) fields.date=new Date().toUTCString();
     }
-    output.writeHead(status,outgoing(fields));
+    const wire=outgoing(fields);
+    // Options, headers or value coercion may have committed a response.
+    checkResponse();
+    output.writeHead(status,wire);
     stream.sentHeaders=fields;
-    waitForTrailers=!!options.waitForTrailers;
+    waitForTrailers=trailers;
     output.flushHeaders();
     activity();
+    if(endStream) stream.end();
+    else if(meta.method==="HEAD" || [204,205,304].includes(status)) {
+      process.nextTick(()=>{if(!stream.writableEnded) stream.end();});
+    }
     if(serverStreamFinish.hasSubscribers) {
       // READY | HEADERS_SENT, followed by HEAD_REQUEST and HAS_TRAILERS.
       const flags=0x1 | 0x4 | (meta.method==="HEAD" ? 0x8 : 0) | (waitForTrailers ? 0x20 : 0);
       serverStreamFinish.publish({stream,headers:fields,flags});
     }
-    if(options.endStream) stream.end();
-    else if(meta.method==="HEAD" || [204,205,304].includes(status)) {
-      process.nextTick(()=>{if(!stream.writableEnded) stream.end();});
-    }
   };
   Object.assign(stream,fileMethods(stream,meta.method==="HEAD"));
   Object.defineProperty(stream,"sentTrailers",{get:()=>sentTrailers});
   function checkTrailers() {
-    if(stream.destroyed || stream.closed || stream.closedByUser)
-      throw error("ERR_HTTP2_INVALID_STREAM","The stream has been destroyed");
+    checkOpen();
     if(sentTrailers) throw error("ERR_HTTP2_TRAILERS_ALREADY_SENT","Trailing headers have already been sent");
     if(!finishTrailers) throw error("ERR_HTTP2_TRAILERS_NOT_READY",
       "Trailing headers cannot be sent until after the wantTrailers event is emitted");
   }
-  stream.sendTrailers=input=>{
+  stream.sendTrailers=(input={})=>{
     checkTrailers();
     headerObject("headers",input);
     const fields=snapshot(input);
@@ -671,9 +691,7 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
     setImmediate(releaseTrailers);
   };
   stream.additionalHeaders=input=>{
-    if(stream.destroyed || stream.closed || stream.closedByUser)
-      throw error("ERR_HTTP2_INVALID_STREAM","The stream has been destroyed");
-    if(stream.headersSent) throw error("ERR_HTTP2_HEADERS_AFTER_RESPOND","Cannot specify additional headers after response initiated");
+    checkResponse(true);
     headerObject("headers",input);
     const fields=snapshot(input);
     const status=Number(fields[":status"])|0;
@@ -682,7 +700,9 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
       throw error("ERR_HTTP2_INVALID_INFO_STATUS","Invalid informational status code: "+status,RangeError);
     fields[":status"]=status;
     validateFields(fields,"response",this.strictSingleValueFields);
-    output.writeInformation(status,outgoing(fields));
+    const wire=outgoing(fields);
+    checkResponse(true);
+    output.writeInformation(status,wire);
     activity();
     (stream.sentInfoHeaders??=[]).push(fields);
   };
