@@ -6,6 +6,7 @@ import {control} from "./worker-control.ts";
 import {environment} from "./process-env.ts";
 export {SHARE_ENV} from "./process-env.ts";
 import {EventEmitter} from "node:events";
+import {notifyPort,type MessageEvent} from "./message-events.ts";
 import {connect,deliver,busy,type CpuReply,type Reply} from "./thread-services.ts";
 export {BroadcastChannel} from "./broadcast.ts";
 export {locks} from "./web-locks.ts";
@@ -97,7 +98,26 @@ function deliverCpu(frame: CpuRequest) {
   }
   transmit("service", encodeMessage(reply));
 }
+type PortHandler = ((event:MessageEvent)=>void)|null;
 class ParentPort extends EventEmitter {
+  // Property subscriptions use the same listener list, reference decision
+  // and FIFO as EventEmitter consumers of parentPort.
+  #handler:PortHandler=null;
+  #errorHandler:PortHandler=null;
+  #dispatch = (data:unknown) => notifyPort(this,"message",data,this.#handler);
+  #dispatchError = (data:unknown) => notifyPort(this,"messageerror",data,this.#errorHandler);
+  get onmessage() { return this.#handler; }
+  set onmessage(fn:PortHandler) {
+    if (this.#handler) this.off("message",this.#dispatch);
+    this.#handler=typeof fn==="function" ? fn : null;
+    if (this.#handler) this.on("message",this.#dispatch);
+  }
+  get onmessageerror() { return this.#errorHandler; }
+  set onmessageerror(fn:PortHandler) {
+    if (this.#errorHandler) this.off("messageerror",this.#dispatchError);
+    this.#errorHandler=typeof fn==="function" ? fn : null;
+    if (this.#errorHandler) this.on("messageerror",this.#dispatchError);
+  }
   postMessage(value: unknown, transfer: readonly unknown[] = []) {
     if (closed) return;
     if(transfer.length) return sendBack(value,transfer,frame=>transmit("service",encodeMessage(frame)));
@@ -113,6 +133,9 @@ class ParentPort extends EventEmitter {
     size += bytes;
   }
   close() { closed = true; }
+}
+for (const key of ["onmessage","onmessageerror"]) {
+  Object.defineProperty(ParentPort.prototype,key,{enumerable:true});
 }
 export const parentPort = new ParentPort();
 
