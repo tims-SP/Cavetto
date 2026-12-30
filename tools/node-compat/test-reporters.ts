@@ -10,11 +10,14 @@ type CoverageFile = {
   totalBranchCount:number; coveredBranchCount:number;
   totalLineCount:number; coveredLineCount:number;
 };
+type ReportError = Error & {failureType?:string;code?:string;actual?:unknown;expected?:unknown;operator?:string};
 type Data = {
   name?:string; message?:string; nesting?:number; level?:string;
-  skip?:boolean|string; todo?:boolean|string; expectFailure?:boolean;
+  testNumber?:number; count?:number;
+  tests?:{name:string;file?:string;line?:number;column?:number}[];
+  skip?:boolean|string; todo?:boolean|string; expectFailure?:boolean|string;
   file?:string; line?:number; column?:number; classname?:string;
-  details?:{duration_ms:number; passed_on_attempt?:number; error?:Error & {failureType?:string;code?:string}};
+  details?:{duration_ms?:number; type?:string; passed_on_attempt?:number; error?:ReportError};
   summary?:{workingDirectory:string; files:CoverageFile[]};
 };
 type Entry = {type:string; data:Data};
@@ -247,16 +250,114 @@ async function* junitReporter(source:Source) {
 }
 export {junitReporter as junit};
 
+const tapControls: Record<string, string> = {
+  "\b": "b", "\f": "f", "\n": "n", "\r": "r", "\t": "t", "\v": "v",
+};
+function tapEscape(text: string) {
+  return text.replace(/[\b\f\n\r\t\v]/g, c => "\\" + tapControls[c])
+    .replaceAll("\\", "\\\\").replaceAll("#", "\\#");
+}
+
+function tapDirective(data: Data) {
+  const {skip, todo, expectFailure} = data;
+  const reason = skip ?? todo ?? expectFailure;
+  if (reason === undefined) return "";
+  const kind = skip !== undefined ? "SKIP" : todo !== undefined ? "TODO" : "EXPECTED FAILURE";
+  const detail = typeof reason === "string" && (reason || kind === "EXPECTED FAILURE") ? " " + tapEscape(reason) : "";
+  return " # " + kind + detail;
+}
+
+function tapField(indent: string, name: string, value: unknown, seen = new Set<object>()): string {
+  if (value === undefined) return "";
+  const key = indent + name + ":";
+  if (value === null) return key + " ~\n";
+  if (typeof value === "object") {
+    if (seen.has(value)) return key + " <Circular>\n";
+    const date = value instanceof Date ? " " + value.toISOString() : "";
+    return key + date + "\n" + tapFields(indent + "  ", value, seen);
+  }
+  if (typeof value === "string" && value.includes("\n")) {
+    return key + " |-\n" + value.split(/\r?\n/).map(line => indent + "  " + line + "\n").join("");
+  }
+  return key + " " + inspect(value, {colors:false,breakLength:Infinity}) + "\n";
+}
+
+const wrappedFailures = new Set(["testCodeFailure", "hookFailed", "uncaughtException", "unhandledRejection"]);
+function tapFields(indent: string, value: object, seen: Set<object>): string {
+  seen.add(value);
+  let output = "";
+  for (const key of Object.keys(value)) {
+    if (value instanceof Error && (key === "cause" || key === "code")) continue;
+    const field = Object.getOwnPropertyDescriptor(value, key);
+    if (field && "value" in field) output += tapField(indent, key, field.value, seen);
+  }
+  if (!(value instanceof Error)) return output;
+
+  const error = value as ReportError;
+  const cause = error.code === "ERR_TEST_FAILURE" && wrappedFailures.has(error.failureType ?? "") &&
+    error.cause instanceof Error ? error.cause as ReportError : undefined;
+  const problem = cause ?? error;
+  output += tapField(indent, "error", problem.message ?? error.message);
+  if (problem.code || error.code) output += tapField(indent, "code", problem.code ?? error.code);
+  if (problem.name && problem.name !== "Error") output += tapField(indent, "name", problem.name);
+  if ("actual" in problem && "expected" in problem) {
+    output += tapField(indent, "expected", problem.expected, new Set(seen));
+    output += tapField(indent, "actual", problem.actual, new Set(seen));
+    output += tapField(indent, "operator", problem.operator);
+  }
+  const stack = problem.stack ?? error.stack;
+  const frames = typeof stack === "string" ? stack.split(/\r?\n/).filter(line => /^    at ./.test(line)) : [];
+  if (frames.length) {
+    output += indent + "stack: |-\n" + frames.map(line => indent + "  " + line.slice(7) + "\n").join("");
+  }
+  return output;
+}
+
+function tapDetails(indent: string, data: Data, failed: boolean) {
+  const {details, file, line, column} = data;
+  let output = indent + "---\n";
+  output += tapField(indent, "duration_ms", details?.duration_ms);
+  output += tapField(indent, "type", details?.type);
+  if (failed && file) output += tapField(indent, "location", file + ":" + line + ":" + column);
+  if (details?.error) output += tapFields(indent, details.error, new Set());
+  return output + indent + "...\n";
+}
+
 export async function* tap(source: Source) {
   yield "TAP version 13\n";
-  let count = 0;
   for await (const {type, data} of source) {
-    if (type === "test:diagnostic") yield "# " + String(data.message).replaceAll("\n", "\n# ") + "\n";
-    if (type !== "test:pass" && type !== "test:fail") continue;
-    const status = type === "test:pass" ? "ok" : "not ok";
-    const directive = data.skip ? " # SKIP" : data.todo ? " # TODO" : "";
-    const name = String(data.name).replace(/[\r\n]/g, " ").replaceAll("#", "\\#");
-    yield `${status} ${++count} - ${name}${directive}\n`;
+    const indent = "    ".repeat(data.nesting ?? 0);
+    switch (type) {
+      case "test:plan":
+        yield indent + "1.." + data.count + "\n";
+        break;
+      case "test:start":
+        yield indent + "# Subtest: " + tapEscape(String(data.name)) + "\n";
+        break;
+      case "test:log":
+      case "test:diagnostic":
+        yield indent + "# " + tapEscape(String(data.message)) + "\n";
+        break;
+      case "test:stdout":
+      case "test:stderr":
+        for (const line of String(data.message).split(/\r?\n/)) {
+          if (line) yield "# " + tapEscape(line) + "\n";
+        }
+        break;
+      case "test:interrupted":
+        for (const test of data.tests ?? []) {
+          const location = test.file ? " at " + test.file + ":" + test.line + ":" + test.column : "";
+          yield "# " + tapEscape("Interrupted while running: " + test.name + location) + "\n";
+        }
+        break;
+      case "test:pass":
+      case "test:fail": {
+        const status = type === "test:pass" ? "ok " : "not ok ";
+        const title = data.name ? " - " + tapEscape(data.name) : "";
+        yield indent + status + data.testNumber + title + tapDirective(data) + "\n";
+        yield tapDetails(indent + "  ", data, type === "test:fail");
+        break;
+      }
+    }
   }
-  yield "1.." + count + "\n";
 }

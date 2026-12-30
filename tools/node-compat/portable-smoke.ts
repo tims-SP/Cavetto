@@ -304,7 +304,25 @@ async function portableModules() {
 }
 
 async function reporterOutputs() {
-  const {junit,lcov,spec} = require("node:test/reporters") as typeof import("./test-reporters.ts");
+  const {junit,lcov,spec,tap} = require("node:test/reporters") as typeof import("./test-reporters.ts");
+  const error = Object.assign(new Error("broken"), {code:"EFAIL"});
+  Object.defineProperty(error, "stack", {value:"", enumerable:false});
+  const tapLines: string[] = [];
+  for await (const line of tap([
+    {type:"test:start",data:{name:"group"}},
+    {type:"test:pass",data:{name:"child #1",nesting:1,testNumber:4,skip:"later"}},
+    {type:"test:plan",data:{nesting:1,count:4}},
+    {type:"test:stdout",data:{message:"first\r\n\nsecond\n"}},
+    {type:"test:fail",data:{name:"group",testNumber:1,file:"app.ts",line:4,column:8,
+      details:{duration_ms:2,type:"suite",error}}},
+    {type:"test:plan",data:{count:1}},
+  ])) tapLines.push(line);
+  assert.deepEqual(tapLines, [
+    "TAP version 13\n", "# Subtest: group\n", "    ok 4 - child \\#1 # SKIP later\n",
+    "      ---\n      ...\n", "    1..4\n", "# first\n", "# second\n", "not ok 1 - group\n",
+    "  ---\n  duration_ms: 2\n  type: 'suite'\n  location: 'app.ts:4:8'\n  error: 'broken'\n  code: 'EFAIL'\n  ...\n",
+    "1..1\n",
+  ]);
   const suite = {name:"group",nesting:0,details:{duration_ms:123}};
   const leaf = {name:'a < "&',nesting:1,details:{duration_ms:5},skip:"later"};
   const events = [
