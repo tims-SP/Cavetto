@@ -89,9 +89,15 @@ async function* setInterval(delay, value, options = {}) {
   const { signal, ref } = validateOptions(options);
   let pending = 0;
   let resume;
+  const wake = (aborted) => {
+    if (!resume) return;
+    const resolve = resume;
+    resume = undefined;
+    resolve(aborted ? Promise.reject(abortError(signal)) : undefined);
+  };
   const interval = timers.setInterval(() => {
     pending += 1;
-    resume?.();
+    wake(false);
   }, delay);
   let closed = false;
   let removeAbort;
@@ -104,7 +110,7 @@ async function* setInterval(delay, value, options = {}) {
     try {
       close();
     } finally {
-      resume?.();
+      wake(true);
     }
   };
   try {
@@ -114,7 +120,6 @@ async function* setInterval(delay, value, options = {}) {
     while (!signal?.aborted || pending) {
       if (!pending) {
         await new Promise(resolve => { resume = resolve; });
-        resume = undefined;
       }
       while (pending > 0) {
         pending -= 1;
