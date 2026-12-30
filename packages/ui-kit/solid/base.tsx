@@ -3,7 +3,7 @@ import { resolveButtonRecipe, resolveCardRecipe, resolveTheme, themes, scales } 
 import type { ButtonSize, ButtonVariant } from "../tokens.js";
 import { emitMotion } from "../../../shared/scene.js";
 import type { SceneNode } from "../../../shared/scene.js";
-import { controlName, liveChoice, type ControlProps } from "./control";
+import { controlName, hasContent, liveChoice, type ControlProps } from "./control";
 
 interface BaseProps { id?: string | undefined; children?: unknown; }
 interface ButtonProps extends BaseProps, ControlProps {
@@ -106,10 +106,16 @@ export function Badge(props: BadgeProps) {
 /** UI Kit primitive for the `Card` component. */
 export function Card(props: CardProps) {
   const r = createMemo(() => resolveCardRecipe(props.theme));
-  const t = createMemo(() => resolveTheme(props.theme));
+  const name = createMemo(() => {
+    const title = props.title;
+    if (typeof title === "number" && Number.isFinite(title)) return String(title);
+    return typeof title === "string" ? controlName(title) : undefined;
+  });
   return (
-    <column id={props.id} role="region" background={r().background} color={r().color} borderColor={r().borderColor} borderWidth={r().borderWidth} radius={r().radius} padding={r().padding} gap={r().gap}>
-      <Show when={props.title}>
+    <column id={props.id} role={name() ? "region" : undefined} name={name()}
+      background={r().background} color={r().color} borderColor={r().borderColor}
+      borderWidth={r().borderWidth} radius={r().radius} padding={r().padding} gap={r().gap}>
+      <Show when={hasContent(props.title)}>
         <label fontSize={scales.fontSize.lg} fontWeight="semibold">{props.title}</label>
       </Show>
       <Show when={props.description}>
