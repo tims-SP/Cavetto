@@ -49,6 +49,7 @@ interface FileState {
   remoteCheckpoint?: { id: string; label: string };
   files: string[];
   listError?: string;
+  fileHomeReview?: { id: string; step: "read" | "share"; file: string };
   filePreviewEpoch?: string;
   filePreview?: { file: string; text: string };
   fileDownload?: string;
@@ -62,6 +63,10 @@ interface FileState {
   canOpenHome?: boolean;
   importPending?: boolean;
   importStatus?: string;
+}
+
+function isHomeTextExport(file: string) {
+  return /^(Documents|Archive)\/(article|excerpt)-[a-f0-9]{16}\.txt$/.test(file);
 }
 
 // The provider supplies a display name, never a URL or an account credential.
@@ -321,7 +326,7 @@ start<FileState>({ files: [] }, (state, request) => {
     if (!epoch || frame.listError) return [];
     const visible = new Set(matches());
     return frame.files.flatMap((file, index) => visible.has(file) &&
-      /^(Documents|Archive)\/(article|excerpt)-[a-f0-9]{16}\.txt$/.test(file)
+      isHomeTextExport(file)
       ? [{file, id: `${epoch}:${index}`}] : []);
   });
   const previewPageSize = 32;
@@ -481,6 +486,56 @@ start<FileState>({ files: [] }, (state, request) => {
       </>
     );
   }
+  function HomeReview() {
+    return <Show when={state().fileHomeReview && state()} keyed>{frame => {
+      const review = frame.fileHomeReview;
+      if (!review) return null;
+      const { id, step, file } = review;
+      if (typeof id !== "string" || !id.trim() || (step !== "read" && step !== "share")) return null;
+      const validFile = typeof file === "string" && isHomeTextExport(file)
+        && frame.files.includes(file) && !frame.listError && !!frame.filePreviewEpoch
+        && (step === "read" || (frame.filePreview?.file === file
+          && !!frame.fileSharing?.selection && !frame.fileSharing.blocked));
+      const [settled, setSettled] = createSignal(false);
+      let mounted = true;
+      let consumed = false;
+      onCleanup(() => { mounted = false; });
+      const finish = (action: "home_confirm" | "home_dismiss") => {
+        flush();
+        if (!mounted || consumed || state() !== frame || state().fileHomeReview !== review ||
+            review.id !== id || review.step !== step || review.file !== file) return;
+        if (action === "home_confirm" && (!validFile || saving() || frame.importPending ||
+            frame.picker || frame.remoteReview || !frame.files.includes(file) ||
+            (step === "share" && (frame.filePreview?.file !== file ||
+              !frame.fileSharing?.selection || frame.fileSharing.blocked)))) return;
+        consumed = true;
+        setSettled(true);
+        request(action, { id });
+      };
+      return (
+        <column id="file-home-review"
+          gap={10} background={theme().group} padding={12} radius={10} minWidth={0}>
+          <Heading level={3}>{step === "read" ? "Read from Cavetto Home?" : "Share with Board?"}</Heading>
+          <Show when={validFile}>
+            <label width="full" color={theme().ink}>{file}</label>
+          </Show>
+          <label width="full" color={theme().muted} fontSize={13}>
+            {!validFile ? "File details are unavailable. Cancel and select the file again."
+              : step === "read" ? "Allow Files to read this file once for a read-only preview."
+                : "Board will keep a separate copy of the previewed text. Blocking future shares keeps this copy."}
+          </label>
+          <row flexWrap={true} gap={6}>
+            <Action id="file-home-confirm" primary disabled={settled() || !validFile}
+              onClick={() => finish("home_confirm")}>
+              {step === "read" ? "Allow once" : "Share once"}
+            </Action>
+            <Action id="file-home-dismiss" quiet disabled={settled()}
+              onClick={() => finish("home_dismiss")}>Cancel</Action>
+          </row>
+        </column>
+      );
+    }}</Show>;
+  }
   function RemoteReview() {
     return <Show when={state().remoteReview && state()} keyed>{frame => {
       const review = frame.remoteReview;
@@ -606,6 +661,7 @@ start<FileState>({ files: [] }, (state, request) => {
           </Action>
         )}
       </Show>
+      <HomeReview />
       <RemoteReview />
       <Show when={publicRemoteText(state(), state().remoteNotice) && state().remoteNotice} keyed>
         {notice => <label id="file-remote-notice" role="status" width="full" color={theme().muted}>{notice}</label>}
@@ -871,6 +927,7 @@ start<FileState>({ files: [] }, (state, request) => {
     </column>
   );
 }, {
+  files_home_protocol: () => ({ version: 1 }),
   files_webdav_protocol: () => ({ version: 1 }),
   files_webdav: filesWebDAVPlan,
 });
