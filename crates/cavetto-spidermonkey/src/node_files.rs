@@ -159,9 +159,19 @@ pub(super) struct FileTable {
     metrics: Arc<Metrics>,
     closed: AtomicBool,
 }
-fn flags(v: &Value) -> Result<(OpenOptions, bool, SyncMode), String> {
-    // Public numbers are Cavetto's virtual POSIX flag constants; no host
-    // native integer flags or c-string modes are forwarded unvalidated.
+
+// Values from the virtual Linux ABI, never raw platform flags.
+const NONBLOCK: u64 = 2048;
+const DIRECTORY: u64 = 65536;
+const NOFOLLOW: u64 = 131072;
+const SYNC: u64 = 1052672;
+const LINUX_LOOKUP: u64 = if cfg!(target_os = "linux") {
+    NONBLOCK | DIRECTORY | NOFOLLOW
+} else {
+    0
+};
+
+fn flags(bits: u64) -> Result<(OpenOptions, bool, SyncMode), String> {
     const WR: u64 = 1;
     const RW: u64 = 2;
     const CREAT: u64 = 64;
@@ -169,9 +179,8 @@ fn flags(v: &Value) -> Result<(OpenOptions, bool, SyncMode), String> {
     const TRUNC: u64 = 512;
     const APPEND: u64 = 1024;
     const DSYNC: u64 = 4096;
-    const SYNC: u64 = 1052672;
-    let bits = v.as_u64().ok_or("EINVAL: file flags")?;
-    if bits & !(WR | RW | CREAT | EXCL | TRUNC | APPEND | SYNC) != 0
+    if bits & !(WR | RW | CREAT | EXCL | TRUNC | APPEND | SYNC | LINUX_LOOKUP) != 0
+        || (bits & DIRECTORY != 0 && bits & (WR | RW | CREAT | TRUNC | APPEND) != 0)
         || !matches!(bits & SYNC, 0 | DSYNC | SYNC)
         || bits & 3 == 3
         || (bits & EXCL != 0 && bits & CREAT == 0)
@@ -272,7 +281,8 @@ impl FileTable {
         if self.closed.load(Ordering::Acquire) {
             return Err("EACCES: generation closed".into());
         }
-        let (options, append, synchronous) = flags(flag)?;
+        let bits = flag.as_u64().ok_or("EINVAL: file flags")?;
+        let (options, append, synchronous) = flags(bits)?;
         let mode = if mode.is_null() {
             0o666
         } else {
@@ -342,22 +352,41 @@ impl FileTable {
             // A read-only directory descriptor shares the generation and
             // permission lifetime of a regular fd. Resolve it under the same
             // directory capability, without exposing an ambient OS fd.
-            let file = if wasi.is_none()
-                && flag.as_u64() == Some(0)
-                && root.metadata(&path).is_ok_and(|m| m.is_dir())
-            {
+            let no_follow = bits & NOFOLLOW != 0 || wasi.as_ref().is_some_and(|o| o.no_follow);
+            let directory_flags = if cfg!(target_os = "linux") {
+                LINUX_LOOKUP | SYNC
+            } else {
+                0
+            };
+            let directory = if wasi.is_none() && bits & !directory_flags == 0 {
+                let metadata = if no_follow {
+                    root.symlink_metadata(&path)
+                } else {
+                    root.metadata(&path)
+                };
+                if bits & DIRECTORY != 0 {
+                    if !metadata.map_err(ioerr)?.is_dir() {
+                        return Err("ENOTDIR: directory required".into());
+                    }
+                    true
+                } else {
+                    metadata.is_ok_and(|m| m.is_dir())
+                }
+            } else {
+                false
+            };
+            let file = if directory {
                 // cap-std directory capabilities may use O_PATH on Linux.
                 // fsync needs a readable directory fd, still scoped to root.
                 #[cfg(target_os = "linux")]
                 {
                     use cap_std::fs::OpenOptionsExt;
-                    options.custom_flags(libc::O_DIRECTORY | libc::O_NONBLOCK);
+                    options.custom_flags(libc::O_DIRECTORY | synchronous.open_flags(no_follow));
                     root.open_with(&path, &options).map_err(ioerr)?
                 }
                 #[cfg(not(target_os = "linux"))]
                 File::from_std(root.open_dir(&path).map_err(ioerr)?.into_std_file())
             } else {
-                let no_follow = wasi.as_ref().is_some_and(|o| o.no_follow);
                 open_regular_mode(root, &path, &mut options, synchronous, no_follow)?
             };
             let mut guard = slot.file.lock().map_err(|_| "EIO: file lock")?;
@@ -370,7 +399,7 @@ impl FileTable {
                 file,
                 append,
                 #[cfg(target_os = "linux")]
-                wasi_nonblock: wasi.as_ref().is_some_and(|o| o.nonblock),
+                wasi_nonblock: bits & NONBLOCK != 0 || wasi.as_ref().is_some_and(|o| o.nonblock),
                 metrics: self.metrics.clone(),
             });
             Ok(())

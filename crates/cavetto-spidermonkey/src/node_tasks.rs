@@ -159,6 +159,22 @@ pub(super) enum SyncMode {
     Data,
     All,
 }
+#[cfg(unix)]
+impl SyncMode {
+    pub(super) fn open_flags(self, no_follow: bool) -> i32 {
+        let sync = match self {
+            SyncMode::None => 0,
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            SyncMode::Data => libc::O_DSYNC,
+            #[cfg(not(any(target_os = "linux", target_os = "android")))]
+            SyncMode::Data => libc::O_SYNC,
+            SyncMode::All => libc::O_SYNC,
+        };
+        let lookup = if no_follow { libc::O_NOFOLLOW } else { 0 };
+        libc::O_NONBLOCK | sync | lookup
+    }
+}
+
 pub(super) fn open_regular_mode(
     dir: &Dir,
     path: &Path,
@@ -183,16 +199,7 @@ pub(super) fn open_regular_mode(
     #[cfg(unix)]
     {
         use cap_std::fs::OpenOptionsExt;
-        let sync = match synchronous {
-            SyncMode::None => 0,
-            #[cfg(any(target_os = "linux", target_os = "android"))]
-            SyncMode::Data => libc::O_DSYNC,
-            #[cfg(not(any(target_os = "linux", target_os = "android")))]
-            SyncMode::Data => libc::O_SYNC,
-            SyncMode::All => libc::O_SYNC,
-        };
-        let lookup = if no_follow { libc::O_NOFOLLOW } else { 0 };
-        options.custom_flags(libc::O_NONBLOCK | sync | lookup);
+        options.custom_flags(synchronous.open_flags(no_follow));
     }
     let file = dir.open_with(path, options).map_err(ioerr)?;
     let metadata = file.metadata().map_err(ioerr)?;
